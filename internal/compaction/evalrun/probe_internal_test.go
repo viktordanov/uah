@@ -1,0 +1,149 @@
+package evalrun
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/llm"
+
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine/embedded"
+)
+
+// fixtureSessions holds the synthetic fixture session.
+const fixtureSessions = "testdata/sessions"
+
+// remoteWindow compacts the fixture session (about 11k tokens) once and
+// leaves the remote compaction's history under the window once stubbed;
+// chainWindow (chain_test.go's 8,000) compacts it three times.
+const remoteWindow = 10_000
+
+// TestProbeSession_SendsTheRecordsView is M2 offline: for each strategy's
+// cut of the fixture session, the session cut after its item with the
+// record as its compaction log, opened on the embedded engine, sends the
+// expected view: the history up to the cut rewritten by the record, then
+// the probe. S2's item comes from a fake endpoint.
+func TestProbeSession_SendsTheRecordsView(t *testing.T) {
+	ctx := context.Background()
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	f, err := StartFakeModel(ctx)
+	require.NoError(t, err)
+	t.Cleanup(f.Close)
+	remote, err := embedded.NewLabRemote("openai-codex", f.URL, "gpt-6.2-astra", llm.ReasoningEffort("high"), "test", envFunc(FakeCodexEnv(t.TempDir())))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = remote.Close() })
+	plan := Plan{Name: "t", Rounds: []int{1, 2}, Strategies: []string{"S0", "S00", "S1a", "S1b", "S2", "S3"}, Probes: []string{ProbeGoal}, Repeats: 1}
+	prep, err := Prepare(ctx, plan, ids[0], PrepareOptions{Lab: fixtureSessions, Scratch: t.TempDir(), Summaries: &Summaries{}, Remote: remote.For, Window: remoteWindow})
+	require.NoError(t, err)
+	later := Plan{Name: "t", Rounds: []int{2, 3}, Strategies: []string{"S1a", "S3"}, Probes: []string{ProbeGoal}, Repeats: 1}
+	more, err := Prepare(ctx, later, ids[0], PrepareOptions{Lab: fixtureSessions, Scratch: t.TempDir(), Summaries: &Summaries{}, Window: 8_000})
+	require.NoError(t, err)
+	for _, c := range more.Cuts {
+		c.Name += "-small"
+		prep.Cuts = append(prep.Cuts, c)
+		if r, ok := more.Records[strings.TrimSuffix(c.Name, "-small")]; ok {
+			prep.Records[c.Name] = r
+		}
+	}
+
+	byName := map[string]ProbeCut{}
+	for _, c := range prep.Cuts {
+		byName[c.Name] = c
+	}
+	prefix := ids[0][:8]
+	assert.Equal(t, "the strategy is not on this branch", byName[prefix+"-S1b-r1"].Skipped)
+	assert.NotContains(t, byName, prefix+"-S0-r2", "the controls run at the first round only")
+	first := byName[prefix+"-S0-r1"]
+	require.Empty(t, first.Skipped)
+	for _, s := range []string{"S1a", "S2", "S3"} {
+		assert.Equal(t, first.Point, byName[prefix+"-"+s+"-r1"].Point, "%s compacts first where the raw history reaches the limit", s)
+	}
+	assert.Equal(t, "remote", byName[prefix+"-S2-r1"].Method)
+
+	probed := 0
+	for _, c := range prep.Cuts {
+		if c.Skipped != "" || c.Kind == kindEmpty {
+			continue
+		}
+		t.Run(c.Name, func(t *testing.T) {
+			var rec *compaction.Record
+			if r, ok := prep.Records[c.Name]; ok {
+				rec = &r
+			}
+			require.Equal(t, c.Kind == kindChained, rec != nil)
+			require.Positive(t, c.Seq)
+			state := t.TempDir()
+			require.NoError(t, WriteProbeSession(fixtureSessions, state, c, rec))
+			if rec != nil {
+				recs, _, err := compaction.OpenLog(filepath.Join(state, "sessions"), c.Session).Records()
+				require.NoError(t, err)
+				require.Len(t, recs, 1, "the record is the log's only line")
+				assert.True(t, recs[0].At.After(c.At), "dated after the cut, so no earlier rewind sets it aside")
+			}
+			ws := filepath.Join(state, "workspace")
+			require.NoError(t, os.MkdirAll(ws, 0o700))
+			require.NoError(t, stubSkill(ws))
+			got, err := capture(ctx, state, ws, c.Session, time.Minute)
+			require.NoError(t, err)
+			want, err := expectedView(prep.History, c, rec, probeMessage)
+			require.NoError(t, err)
+			got, want = withoutUpdates(got), withoutUpdates(want)
+			require.Len(t, got, len(want), "the engine applied the record")
+			a, err := compaction.Hash(got[1:])
+			require.NoError(t, err)
+			b, err := compaction.Hash(want[1:])
+			require.NoError(t, err)
+			assert.Equal(t, b, a, "the request is the record's view, then the probe")
+			assert.Less(t, c.ViewTokens, c.RawTokens+1)
+		})
+		probed++
+	}
+	assert.Equal(t, 8, probed, "S0, S1a, S2 and S3 at round 1, and S1a and S3 at rounds 2 and 3 in a smaller window")
+}
+
+// TestReplayHistory_StopsAfterMaxRounds: a live replay pays only for the
+// rounds the probes need, and each round keeps its point and record.
+func TestReplayHistory_StopsAfterMaxRounds(t *testing.T) {
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	history, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
+	require.NoError(t, err)
+	chains, err := ReplayHistory(context.Background(), ids[0], history, ChainOptions{Strategies: OnlyChained(ChainStrategies(), []string{"uah automatic"}), Window: 8_000, MaxRounds: 2})
+	require.NoError(t, err)
+	require.Len(t, chains, 1)
+	require.Len(t, chains[0].Rounds, 2)
+	for _, r := range chains[0].Rounds {
+		require.NotNil(t, r.Record)
+		view, err := compaction.Apply(history[:r.Point], *r.Record)
+		require.NoError(t, err, "round %d's record applies to the history up to its point", r.K)
+		assert.Equal(t, r.Floor, compaction.EstimateTokens(view))
+	}
+}
+
+func TestParseStream(t *testing.T) {
+	out := []byte(`{"type":"session_opened"}
+{"type":"compaction_started","trigger":"auto"}
+{"type":"model_responded","usage":{"input":1000,"cached_input":200,"output":30,"reasoning":10}}
+{"type":"assistant_message","text":"thinking aloud","final":false}
+{"type":"assistant_message","text":"the answer","final":true}
+not json
+{"type":"run_finished"}
+`)
+	a := parseStream(out)
+	assert.Equal(t, "the answer", a.Text)
+	assert.Equal(t, Tokens{Input: 1000, Cached: 200, Output: 30, Reasoning: 10}, a.Usage)
+	assert.Equal(t, 1, a.Requests)
+	assert.Equal(t, 1, a.Compactions)
+	assert.False(t, a.Valid(), "a run that compacted is not a probe of the record")
+
+	a = parseStream([]byte(`{"type":"runner_error","message":"status 400"}` + "\n"))
+	assert.Equal(t, "status 400", a.Error)
+	assert.False(t, a.Valid())
+}

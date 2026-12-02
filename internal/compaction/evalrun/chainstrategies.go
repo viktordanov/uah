@@ -1,9 +1,12 @@
 package evalrun
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -33,7 +36,14 @@ func (f CompactorFunc) Compact(ctx context.Context, history []llm.Item, prev *co
 type Env struct {
 	Window, Limit int64
 	Summaries     *Summaries
+	// Remote is the provider's remote compaction (nil: none).
+	Remote RemoteFor
 }
+
+// RemoteFor is the provider's remote compaction of one compaction: of
+// history, the system message first, whose latest record is latest (nil:
+// none), so the call can send that record's item and effort.
+type RemoteFor func(history []llm.Item, latest *compaction.Record) compaction.RemoteCompactor
 
 // Chained is a named Compactor.
 type Chained struct {
@@ -53,9 +63,9 @@ var errNothingToCover = errors.New("nothing to compact")
 // n calls is a stub, and every call and reasoning item stays.
 func ChainStrategies() []Chained {
 	return []Chained{
-		{Name: "codex (summary)", Compactor: chainSummary(false)},
+		{Name: CodexSummary, Compactor: chainSummary(false)},
 		{Name: "summary + ledger", Compactor: chainSummary(true)},
-		{Name: "uah automatic", Compactor: chainAutomatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
+		{Name: UahAutomatic, Compactor: chainAutomatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
 		{Name: "codex remote (item ≈ summary)", Opaque: true, Compactor: CompactorFunc(chainRemote)},
 		{Name: "mask (last 3 calls)", Compactor: chainMask(3)},
 		{Name: "mask (last 5 calls)", Compactor: chainMask(5)},
@@ -101,6 +111,46 @@ func chainRemote(ctx context.Context, history []llm.Item, prev *compaction.Recor
 	rec.Summary = opaque(compaction.ApproxTokens(rec.Summary))
 
 	return rec, call, nil
+}
+
+// RemoteChained is Codex's remote compaction made for real, as uah's
+// Automatic makes it on a provider that has one: the view goes to the
+// provider (Env.Remote) and its item replaces the covered history, after
+// the user messages up to 64,000 tokens and before uah's ledger. There is
+// no elision and no local summary to fall back on: a failed call fails the
+// replay.
+func RemoteChained() Chained {
+	return Chained{Name: RemoteStrategy, Opaque: true, Compactor: CompactorFunc(chainRemoteLive)}
+}
+
+// RemoteStrategy is RemoteChained's name.
+const RemoteStrategy = "codex remote (real)"
+
+func chainRemoteLive(ctx context.Context, history []llm.Item, prev *compaction.Record, env Env) (compaction.Record, int64, error) {
+	if env.Remote == nil {
+		return compaction.Record{}, 0, errors.New("the real remote compaction needs the provider's remote compaction")
+	}
+	req := compaction.Request{Input: history, Latest: prev, Trigger: compaction.TriggerAuto, Start: time.Now()}
+	var failed bytes.Buffer // Automatic logs why the remote call failed before it falls back
+	rec, err := compaction.Automatic{}.Compact(ctx, req, compaction.Env{
+		Window: env.Window, Limit: env.Limit, Remote: env.Remote(history, prev),
+		Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+			return compaction.Summary{}, fmt.Errorf("the remote compaction failed: %s", strings.TrimSpace(failed.String()))
+		},
+		Logger: slog.New(slog.NewTextHandler(&failed, nil)),
+	})
+	if errors.Is(err, compaction.ErrNothingToCompact) {
+		return compaction.Record{}, 0, errNothingToCover
+	}
+	if err != nil {
+		return compaction.Record{}, 0, err
+	}
+	var call int64
+	if rec.Stats != nil {
+		call = rec.Stats.Call.Input
+	}
+
+	return rec, max(call, 1), nil
 }
 
 // elideEnough is how far under the limit uah's elision must bring the

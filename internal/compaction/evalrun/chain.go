@@ -38,6 +38,12 @@ type ChainOptions struct {
 	// Verify checks the running estimate against the rewritten request at
 	// every request point, for tests: slow on long sessions.
 	Verify bool
+	// MaxRounds stops each chain after this many compactions (0: none), so
+	// a live run pays only for the rounds it needs.
+	MaxRounds int
+	// Remote is the provider's remote compaction, for a strategy that
+	// makes a real one (nil: none).
+	Remote RemoteFor
 }
 
 // ChainRounds is how many rounds a chained replay measures by default.
@@ -100,6 +106,11 @@ type Round struct {
 	// Facts are eval.Measure's, with the raw history as the case's request
 	// before (nil after the measured rounds).
 	Facts *eval.Result
+	// Point is the index in the history of the request point where it
+	// compacted: the record covers items of history[:Point], and the
+	// request it rewrote is that one. Record is the record it made.
+	Point  int
+	Record *compaction.Record
 }
 
 // RunChain replays each session of target with each strategy: the whole
@@ -129,7 +140,7 @@ func RunChain(ctx context.Context, target string, opts ChainOptions) (ChainRepor
 	if opts.Rounds == 0 {
 		opts.Rounds = ChainRounds
 	}
-	env := Env{Window: opts.Window, Limit: compaction.AutoLimit(opts.Window, compaction.DefaultAutoPercent), Summaries: opts.Summaries}
+	env := opts.env()
 	rep := ChainReport{Window: env.Window, Limit: env.Limit, Rounds: opts.Rounds, Strategies: opts.Strategies}
 	for _, id := range ids {
 		start := time.Now()
@@ -160,6 +171,35 @@ func RunChain(ctx context.Context, target string, opts ChainOptions) (ChainRepor
 	return rep, nil
 }
 
+// env is the strategies' environment for the options, with their defaults
+// set.
+func (opts ChainOptions) env() Env {
+	return Env{Window: opts.Window, Limit: compaction.AutoLimit(opts.Window, compaction.DefaultAutoPercent), Summaries: opts.Summaries, Remote: opts.Remote}
+}
+
+// CaptureHistory is the whole history of the session id in dir, as the
+// chained replay walks it, captured in scratch.
+func CaptureHistory(ctx context.Context, scratch, dir, id string) ([]llm.Item, error) {
+	return captureWhole(ctx, ChainOptions{Scratch: scratch, CaptureTimeout: chainCaptureTimeout}, dir, id)
+}
+
+// ReplayHistory runs the strategies of opts on one session's history, as
+// RunChain does after its capture. Window, Summaries and Rounds take their
+// defaults when unset.
+func ReplayHistory(ctx context.Context, id string, history []llm.Item, opts ChainOptions) ([]Chain, error) {
+	if opts.Window == 0 {
+		opts.Window = compaction.DefaultContextWindow
+	}
+	if opts.Summaries == nil {
+		opts.Summaries = &Summaries{}
+	}
+	if opts.Rounds == 0 {
+		opts.Rounds = ChainRounds
+	}
+
+	return replaySession(ctx, id, history, opts, opts.env())
+}
+
 // captureWhole captures the session's whole history: the request after
 // its last item, without the capture's own message.
 func captureWhole(ctx context.Context, opts ChainOptions, dir, id string) ([]llm.Item, error) {
@@ -176,13 +216,21 @@ func captureWhole(ctx context.Context, opts ChainOptions, dir, id string) ([]llm
 	if err != nil {
 		return nil, err
 	}
-	if n := len(history); n > 1 {
-		if m, ok := history[n-1].Data.(llm.Message); ok && compaction.IsUserMessage(history[n-1]) && m.Text == probeMessage {
-			history = history[:n-1]
+
+	return withoutCapture(history), nil
+}
+
+// withoutCapture is a captured request without the capture's own message
+// and what the engine put after it: a configuration update, when the
+// capture's effort differs from the session's last.
+func withoutCapture(history []llm.Item) []llm.Item {
+	for i := len(history) - 1; i >= max(1, len(history)-3); i-- {
+		if m, ok := history[i].Data.(llm.Message); ok && compaction.IsUserMessage(history[i]) && m.Text == probeMessage {
+			return history[:i]
 		}
 	}
 
-	return history, nil
+	return history
 }
 
 // replaySession runs every strategy on one session's history, in
@@ -194,7 +242,7 @@ func replaySession(ctx context.Context, id string, history []llm.Item, opts Chai
 	var wg sync.WaitGroup
 	for i, s := range opts.Strategies {
 		wg.Go(func() {
-			runs[i], errs[i] = r.run(ctx, s, env, opts.Rounds, opts.Verify)
+			runs[i], errs[i] = r.run(ctx, s, env, opts)
 			runs[i].Session = id
 		})
 	}
@@ -271,7 +319,8 @@ func (r *replay) userAfter(from, to int) bool {
 // is kept running: the view's estimate after the latest compaction plus
 // the raw items added since, which is what applying the record gives
 // (Verify checks it).
-func (r *replay) run(ctx context.Context, s Chained, env Env, rounds int, verify bool) (Chain, error) {
+func (r *replay) run(ctx context.Context, s Chained, env Env, opts ChainOptions) (Chain, error) {
+	rounds, verify := opts.Rounds, opts.Verify
 	c := Chain{Strategy: s.Name, Requests: len(r.points), RawTokens: r.cum[len(r.history)]}
 	var rec *compaction.Record
 	base, mark := int64(0), 0 // the view's estimate at history[:mark]
@@ -280,14 +329,9 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, rounds int, verify
 		if err := ctx.Err(); err != nil {
 			return c, err
 		}
-		est := base + r.cum[p] - r.cum[mark]
-		if rec != nil && r.detaches(mark, p, rec.Covered) {
-			view, err := compaction.Apply(r.history[:p], *rec)
-			if err != nil {
-				return c, fmt.Errorf("failed to apply the latest record: %w", err)
-			}
-			est = compaction.EstimateTokens(view)
-			base, mark = est, p
+		est, err := r.estimate(p, rec, &base, &mark)
+		if err != nil {
+			return c, err
 		}
 		if verify {
 			if err := r.verify(p, rec, est); err != nil {
@@ -315,17 +359,11 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, rounds int, verify
 		if err != nil {
 			return c, fmt.Errorf("failed to apply the new record: %w", err)
 		}
-		round := Round{K: len(c.Rounds) + 1, At: r.cum[p], Before: est, Floor: compaction.EstimateTokens(view), Interval: -1, Summary: call > 0, CallInput: call}
+		round := Round{K: len(c.Rounds) + 1, At: r.cum[p], Before: est, Floor: compaction.EstimateTokens(view), Interval: -1, Summary: call > 0, CallInput: call, Point: p, Record: &next}
 		if round.K <= rounds {
-			before := in
-			if rec != nil {
-				if before, err = compaction.Apply(in, *rec); err != nil {
-					return c, fmt.Errorf("failed to apply the latest record: %w", err)
-				}
+			if err := r.measure(&round, rec, view, env); err != nil {
+				return c, err
 			}
-			round.CacheMiss = eval.CacheMiss(before, view)
-			facts := eval.Measure(eval.Case{Before: in, Later: r.later(p), Window: env.Window}, view)
-			round.Facts = &facts
 		}
 		if round.Floor >= env.Limit {
 			round.Stuck, stuckAt = true, p
@@ -335,9 +373,47 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, rounds int, verify
 		}
 		c.Rounds = append(c.Rounds, round)
 		rec, base, mark = &next, round.Floor, p
+		if opts.MaxRounds > 0 && len(c.Rounds) >= opts.MaxRounds {
+			break
+		}
 	}
 
 	return c, nil
+}
+
+// estimate is the request's estimate at the point p: the view's at mark
+// (base) and the raw items since, or the view's again when a late tool
+// result there detaches from a covered call, which moves base and mark.
+func (r *replay) estimate(p int, rec *compaction.Record, base *int64, mark *int) (int64, error) {
+	if rec == nil || !r.detaches(*mark, p, rec.Covered) {
+		return *base + r.cum[p] - r.cum[*mark], nil
+	}
+	view, err := compaction.Apply(r.history[:p], *rec)
+	if err != nil {
+		return 0, fmt.Errorf("failed to apply the latest record: %w", err)
+	}
+	*base, *mark = compaction.EstimateTokens(view), p
+
+	return *base, nil
+}
+
+// measure adds a measured round's facts and cache miss: the request at its
+// point, rewritten by the latest record (nil: none), against the view the
+// new record gives.
+func (r *replay) measure(round *Round, latest *compaction.Record, view []llm.Item, env Env) error {
+	in := r.history[:round.Point]
+	before := in
+	if latest != nil {
+		var err error
+		if before, err = compaction.Apply(in, *latest); err != nil {
+			return fmt.Errorf("failed to apply the latest record: %w", err)
+		}
+	}
+	round.CacheMiss = eval.CacheMiss(before, view)
+	facts := eval.Measure(eval.Case{Before: in, Later: r.later(round.Point), Window: env.Window}, view)
+	round.Facts = &facts
+
+	return nil
 }
 
 // detaches reports whether a tool result among history[from:to] belongs

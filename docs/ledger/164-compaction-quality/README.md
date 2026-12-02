@@ -6,5 +6,6 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 - [Compaction strategies](../../design/compaction-strategies.md): the design, the harness, the hypotheses, the decision rules, and the results (E0, E1). It stays in `docs/design/` because it outlives the item.
 
 - [test-tree.md](test-tree.md): the test tree for the real-call runs: method, cases, strategies, probes with their references and expectations, validity checks, and the budget. Draft for the owner's review.
+- [pilot-plan.json](pilot-plan.json): the pilot's plan for `uah compaction probe` (the runner is described in [Measuring compaction](../../../internal/compaction/README.md#probes-with-real-calls)).
 
 The pilot's results and later reports go here.
