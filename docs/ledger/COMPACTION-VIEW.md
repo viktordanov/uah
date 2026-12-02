@@ -25,8 +25,9 @@ COMPACTION-VIEW
 │   ├── probe runner, references, judge (V1: 13 of 13 cuts)                   [done]
 │   ├── pilot: 258 calls, report in the folder                                [done]
 │   ├── full run: 773 calls; today's uah best at rounds 3+                    [done]
-│   ├── S4 hybrid: built and measured offline, then a live run               [run]
-│   └── E6: real tasks, the winner against today's uah                       [later]
+│   ├── S4 hybrid: bigger and worse live                                     [done]
+│   ├── S1c (today's uah + 4k ledger): best, +0.9k tokens                     [done]
+│   └── E6: real tasks, S1c against today's uah                               [run]
 │
 └── done
     └── 163 compaction loop fix: fix/compaction-developer, not on main        [done]

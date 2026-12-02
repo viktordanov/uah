@@ -19,7 +19,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 162 | Prompts from below the root agent | researched | Owner: go or not; measure four questions; research subagent questions and PR #12 |
-| 164 | Compaction quality after many rounds | in progress | Claude: S4 hybrid live run, then E6 real tasks |
+| 164 | Compaction quality after many rounds | in progress | Agent: E6 real tasks, S1c (4k ledger) against today |
 | 165 | One model profile in the harness | done on `feat/compaction-strategy` | Nothing; closes when it reaches main |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -137,8 +137,8 @@ Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [co
 - 2026-12-02 · Six sessions copied, research report (H1 to H14), `compaction.Strategy` and the chained replay (1eaf20aa); E0 (1eaf41a5) and E1 found B1 to B3; the owner agreed the view's three groups; branch `ledger/164-compaction-quality`.
 - 2026-12-02 · Owner approved the test tree and the pilot, to run with B1 to B3 merged; no shipping until the owner says.
 - 2026-12-02 · Pilot ran (258 calls; `164-compaction-quality/pilot-report.md`, 1eaf95b0): probes tell ceiling from floor; four probe measures need fixing; replays cannot decide B1.
-- 2026-12-03 · B1 live test (`b1-live.md`, 1eaf97c4): on gpt-6.2 any change before a reasoning item drops the later ones; 9/9 tasks passed either way; stub stays.
-- 2026-12-03 · Full run (773 calls, `full-report.md`): today's uah best at rounds 3+ (rules 90%, 16k tokens); Claude Code-style ties at 3.5× tokens; Codex local lowest.
+- 2026-12-03 · B1 closed (`b1-live.md`). Full run (`full-report.md`): today's uah best of S1a, S1b, S3 and S5 at rounds 3+.
+- 2026-12-03 · S4 hybrid lost live (54k tokens, failures 41%); S1c, today's uah with a 4k ledger, best: failures 66% against 58%, +0.9k tokens (`s1c-report.md`).
 
 ### 165 · One model profile in the harness
 
