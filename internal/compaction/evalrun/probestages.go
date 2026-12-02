@@ -97,12 +97,12 @@ func newProbeRun(plan Plan, opts ProbeOptions) (*probeRun, error) {
 			return nil, fmt.Errorf("failed to make %s: %w", d, err)
 		}
 	}
-	data, err := json.MarshalIndent(plan, "", "  ")
-	if err != nil {
-		return nil, err
+	var saved Plan
+	if readJSON(filepath.Join(dir, "plan.json"), &saved) == nil && !saved.sameCuts(plan) {
+		return nil, fmt.Errorf("the plan's cases differ from those run %s was prepared with: give the plan a new name", plan.Name)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "plan.json"), data, 0o600); err != nil {
-		return nil, fmt.Errorf("failed to save the plan: %w", err)
+	if err := writeJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
+		return nil, err
 	}
 
 	return &probeRun{plan: plan, opts: opts, dir: dir, budget: &budget{path: filepath.Join(dir, "calls.count"), max: plan.MaxCalls}}, nil

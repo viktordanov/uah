@@ -218,15 +218,37 @@ type V1Result struct {
 	MismatchWhat string `json:"mismatch_what,omitempty"`
 	// SameInstructions compares the system prompts; they differ by the
 	// workspace and the date, which no strategy controls.
-	SameInstructions     bool   `json:"same_instructions"`
-	SentInstructions     int    `json:"sent_instructions_bytes"`
-	ExpectedInstructions int    `json:"expected_instructions_bytes"`
-	Error                string `json:"error,omitempty"`
+	SameInstructions     bool `json:"same_instructions"`
+	SentInstructions     int  `json:"sent_instructions_bytes"`
+	ExpectedInstructions int  `json:"expected_instructions_bytes"`
+	// Model, Effort, Tier and Tools are the sent request's: the plan's
+	// model and effort, the default tier, and no tool, hosted ones too.
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+	Tier   string `json:"tier,omitempty"`
+	Tools  int    `json:"tools"`
+	// Settings says whether the model and effort are the plan's.
+	Settings bool   `json:"settings"`
+	Error    string `json:"error,omitempty"`
 }
 
 // OK reports whether the run sent exactly the expected view.
 func (v V1Result) OK() bool {
-	return v.Error == "" && v.Requests == 1 && v.Compactions == 0 && v.Mismatch == -1 && v.Sent == v.Expected
+	return v.Error == "" && v.Requests == 1 && v.Compactions == 0 && v.Mismatch == -1 && v.Sent == v.Expected && v.Tools == 0 && v.Settings
+}
+
+// sentSettings reads a request body's model, effort, tier and tools.
+func sentSettings(body []byte, v *V1Result) {
+	var req struct {
+		Model     string `json:"model"`
+		Reasoning struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+		Tier  string            `json:"service_tier"`
+		Tools []json.RawMessage `json:"tools"`
+	}
+	_ = json.Unmarshal(body, &req)
+	v.Model, v.Effort, v.Tier, v.Tools = req.Model, req.Reasoning.Effort, req.Tier, len(req.Tools)
 }
 
 // expectedBody encodes the expected view as the openai-codex client sends
@@ -459,6 +481,8 @@ func v1Cut(ctx context.Context, f *FakeModel, opts V1Options, env []string, prep
 	}
 	v.Cut, v.Strategy = c.Name, c.Strategy
 	v.Requests, v.Compactions, v.Error = len(bodies), a.Compactions, a.Error
+	sentSettings(sent, &v)
+	v.Settings = v.Model == plan.Model && v.Effort == plan.Effort
 
 	return v, nil
 }
@@ -468,10 +492,16 @@ func v1Cut(ctx context.Context, f *FakeModel, opts V1Options, env []string, prep
 func emptyCheck(sent []byte, probe string) V1Result {
 	v := V1Result{Mismatch: -1}
 	var users []string
+	var system strings.Builder
+	system.WriteString(instructionsOf(sent))
 	for i, it := range inputOf(sent) {
 		switch {
 		case itemType(it) == "configuration_update":
 			v.SentUpdates++
+
+			continue
+		case itemRole(it) == "system":
+			system.WriteString(textOf(it))
 
 			continue
 		case itemRole(it) == "user":
@@ -482,6 +512,7 @@ func emptyCheck(sent []byte, probe string) V1Result {
 		v.Sent++
 	}
 	v.Expected = v.Sent
+	v.SentInstructions = system.Len()
 	if len(users) != 1 || users[0] != probe {
 		v.Mismatch, v.MismatchWhat = len(users), fmt.Sprintf("%d user messages, the probe only expected", len(users))
 	}

@@ -205,6 +205,14 @@ func (p Plan) Validate() error {
 	return errors.Join(errs...)
 }
 
+// sameCuts reports whether two plans give the same cuts and references:
+// a run keeps its saved cuts, so only the repeats, the concurrency, the
+// budget and the probes may change between its starts.
+func (p Plan) sameCuts(q Plan) bool {
+	return slices.Equal(p.Sessions, q.Sessions) && slices.Equal(p.Rounds, q.Rounds) && slices.Equal(p.Strategies, q.Strategies) &&
+		p.Model == q.Model && p.Effort == q.Effort && p.Window == q.Window && p.TailTokens == q.TailTokens
+}
+
 // maxRound is the highest round the plan probes.
 func (p Plan) maxRound() int { return slices.Max(p.Rounds) }
 

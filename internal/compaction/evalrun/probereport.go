@@ -21,8 +21,8 @@ func WriteV1(w io.Writer, res []V1Result) {
 		}
 	}
 	fmt.Fprintf(w, "V1: %d of %d probe runs sent the expected request\n\n", ok, len(res))
-	fmt.Fprintln(w, "| cut | ok | requests | compactions | items sent | items expected | updates sent | updates expected | first mismatch | instructions (bytes sent / expected) | note |")
-	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+	fmt.Fprintln(w, "| cut | ok | requests | compactions | items sent | items expected | updates sent | updates expected | first mismatch | instructions (bytes sent / expected) | model, effort, tools | note |")
+	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 	for _, v := range res {
 		mismatch := "–"
 		if v.Mismatch >= 0 {
@@ -33,7 +33,7 @@ func WriteV1(w io.Writer, res []V1Result) {
 		if !v.SameInstructions {
 			instr = fmt.Sprintf("%d / %d", v.SentInstructions, v.ExpectedInstructions)
 		}
-		fmt.Fprintf(w, "| %s | %s | %d | %d | %d | %d | %d | %d | %s | %s | %s |\n", v.Cut, yes(v.OK()), v.Requests, v.Compactions, v.Sent, v.Expected, v.SentUpdates, v.ExpectedUpdates, mismatch, instr, note)
+		fmt.Fprintf(w, "| %s | %s | %d | %d | %d | %d | %d | %d | %s | %s | %s %s %s, %d | %s |\n", v.Cut, yes(v.OK()), v.Requests, v.Compactions, v.Sent, v.Expected, v.SentUpdates, v.ExpectedUpdates, mismatch, instr, v.Model, v.Effort, v.Tier, v.Tools, note)
 	}
 }
 
@@ -82,7 +82,7 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 	for _, c := range cuts {
 		fmt.Fprintf(w, "| %s | %d | %s | %s | %s | %s |\n", c.Name, c.Round, thousands(c.RawTokens), thousands(c.ViewTokens), dash(c.Method), dash(c.Skipped))
 	}
-	cells, calls := r.collect(cuts)
+	cells, calls, perCut := r.collect(cuts)
 	at := func(cut, probe string) *cell {
 		if x := cells[cut+"/"+probe]; x != nil {
 			return x
@@ -136,6 +136,16 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 		fmt.Fprintf(w, "| %s | %d | %d | %s | %s | %s | %.0f | %s |\n", k, s.n, s.valid, thousands(int64(mean(s.input))), thousands(int64(mean(s.cached))), thousands(int64(mean(s.output))), mean(s.seconds), ratio(s.ratio))
 	}
 	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Per cut: the reported input against the estimate of the expected request. A ratio far from the others is a record the engine set aside, or reasoning the provider dropped.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "| cut | runs | valid | mean input | input against expected |")
+	fmt.Fprintln(w, "| --- | --- | --- | --- | --- |")
+	for _, c := range cuts {
+		if s := perCut[c.Name]; s != nil {
+			fmt.Fprintf(w, "| %s | %d | %d | %s | %s |\n", c.Name, s.n, s.valid, thousands(int64(mean(s.input))), ratio(s.ratio))
+		}
+	}
+	fmt.Fprintln(w)
 	r.writeValidity(w, cells)
 }
 
@@ -147,15 +157,14 @@ type callStats struct {
 
 // collect reads the answers and judgments into cells, and the calls'
 // numbers by kind.
-func (r *probeRun) collect(cuts []ProbeCut) (map[string]*cell, map[string]*callStats) {
-	cells := map[string]*cell{}
-	calls := map[string]*callStats{}
-	stat := func(k string) *callStats {
-		if calls[k] == nil {
-			calls[k] = &callStats{}
+func (r *probeRun) collect(cuts []ProbeCut) (cells map[string]*cell, calls, perCut map[string]*callStats) {
+	cells, calls, perCut = map[string]*cell{}, map[string]*callStats{}, map[string]*callStats{}
+	stat := func(m map[string]*callStats, k string) *callStats {
+		if m[k] == nil {
+			m[k] = &callStats{}
 		}
 
-		return calls[k]
+		return m[k]
 	}
 	byName := map[string]ProbeCut{}
 	for _, c := range cuts {
@@ -171,15 +180,11 @@ func (r *probeRun) collect(cuts []ProbeCut) (map[string]*cell, map[string]*callS
 		if readJSON(r.answerFile(j), &a) != nil {
 			continue
 		}
-		s := stat("probe " + j.Probe)
-		s.n++
+		for _, s := range []*callStats{stat(calls, "probe "+j.Probe), stat(perCut, j.Cut)} {
+			s.add(a)
+		}
 		if !a.Valid() {
 			continue
-		}
-		s.valid++
-		s.input, s.cached, s.output, s.seconds = append(s.input, float64(a.Usage.Input)), append(s.cached, float64(a.Usage.Cached)), append(s.output, float64(a.Usage.Output)), append(s.seconds, a.Seconds)
-		if a.Expected > 0 {
-			s.ratio = append(s.ratio, float64(a.Usage.Input)/float64(a.Expected))
 		}
 		var ref Reference
 		refOK := readJSON(filepath.Join(r.opts.refs(), byName[j.Cut].Case()+".json"), &ref) == nil
@@ -195,7 +200,7 @@ func (r *probeRun) collect(cuts []ProbeCut) (map[string]*cell, map[string]*callS
 		if readJSON(r.judgmentFile("judgments", j), &jd) != nil {
 			continue
 		}
-		js := stat("judge")
+		js := stat(calls, "judge")
 		js.n++
 		js.valid++
 		js.input, js.cached, js.output, js.seconds = append(js.input, float64(jd.Usage.Input)), append(js.cached, float64(jd.Usage.Cached)), append(js.output, float64(jd.Usage.Output)), append(js.seconds, jd.Seconds)
@@ -218,7 +223,20 @@ func (r *probeRun) collect(cuts []ProbeCut) (map[string]*cell, map[string]*callS
 		}
 	}
 
-	return cells, calls
+	return cells, calls, perCut
+}
+
+// add counts a probe run: its numbers when it is valid.
+func (s *callStats) add(a Answer) {
+	s.n++
+	if !a.Valid() {
+		return
+	}
+	s.valid++
+	s.input, s.cached, s.output, s.seconds = append(s.input, float64(a.Usage.Input)), append(s.cached, float64(a.Usage.Cached)), append(s.output, float64(a.Usage.Output)), append(s.seconds, a.Seconds)
+	if a.Expected > 0 {
+		s.ratio = append(s.ratio, float64(a.Usage.Input)/float64(a.Expected))
+	}
 }
 
 // writeValidity writes V1 to V4.
