@@ -49,3 +49,25 @@ func TestEstimator_CountsReasoningByItsTokens(t *testing.T) {
 	assert.Equal(t, int64(100+700+5_838), compaction.Estimator{Model: "gpt-6-astra", Reasoned: known}.Tokens(items))
 	assert.Equal(t, int64(100+700+5_838), compaction.Estimator{Reasoned: known}.InUse(items, 0), "with no usage, the whole request is estimated")
 }
+
+// TestEstimator_CountsTheTools: a whole request's estimate adds its tool
+// definitions, which the provider's attribution reports when it has it.
+func TestEstimator_CountsTheTools(t *testing.T) {
+	tools := []llm.Tool{{Type: llm.ToolFunction, Name: "Bash", Description: strings.Repeat("d", 400), Parameters: map[string]any{"type": "object"}}}
+	n := compaction.ToolTokens(tools)
+	assert.Greater(t, n, int64(100))
+	assert.Less(t, n, int64(140))
+	items := []llm.Item{msg(llm.RoleUser, strings.Repeat("u", 400))}
+	est := compaction.Estimator{Tools: n}
+	assert.Equal(t, 100+n, est.Request(items))
+	assert.Equal(t, int64(100), est.Tokens(items), "a part of a request has no tools")
+	assert.Equal(t, 100+n, est.InUse(items, 0))
+
+	got, ok := compaction.ReportedToolTokens(llm.Usage{Raw: []byte(`{"attribution":{"items":{},"request_fields":{"tools":{"input_tokens":8578,"cached_tokens":8578}}}}`)})
+	assert.True(t, ok)
+	assert.Equal(t, int64(8_578), got)
+	_, ok = compaction.ReportedToolTokens(llm.Usage{Raw: []byte(`{"input_tokens":5}`)})
+	assert.False(t, ok)
+	_, ok = compaction.ReportedToolTokens(llm.Usage{})
+	assert.False(t, ok)
+}

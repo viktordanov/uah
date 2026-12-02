@@ -40,10 +40,15 @@ func SummaryRequest(view []llm.Item, prompt string) (system string, input []llm.
 // history when a summary call overflows the window. A tool result whose call
 // was dropped becomes a user-role note.
 func Trim(items []llm.Item, budget int64) []llm.Item {
-	total := EstimateTokens(items)
+	return Estimator{}.Trim(items, budget)
+}
+
+// Trim is the package's Trim with this estimator.
+func (e Estimator) Trim(items []llm.Item, budget int64) []llm.Item {
+	total := e.Tokens(items)
 	start := 0
 	for start < len(items)-1 && total > budget {
-		total -= EstimateTokens(items[start : start+1])
+		total -= e.Tokens(items[start : start+1])
 		start++
 	}
 	if start == 0 {
@@ -75,6 +80,9 @@ type SummaryCall struct {
 	CacheKey string
 	// Prompt ends the call ("": Codex's); see Settings.SummaryPrompt.
 	Prompt string
+	// Estimate estimates the history for the trim (the zero value is
+	// Codex's estimate). The call sends no tools.
+	Estimate Estimator
 }
 
 // Summarize asks the model for a summary of view with the call's prompt and
@@ -86,12 +94,14 @@ type SummaryCall struct {
 func Summarize(ctx context.Context, call SummaryCall, view []llm.Item) (Summary, error) {
 	system, input := SummaryRequest(view, call.Prompt)
 	history, prompt := input[:len(input)-1], input[len(input)-1]
-	budget := call.Window - EstimateTokens([]llm.Item{prompt}) - EstimateTokens([]llm.Item{llmcall.Message(llm.RoleSystem, system)})
+	est := call.Estimate
+	est.Tools = 0
+	budget := call.Window - est.Tokens([]llm.Item{prompt}) - est.Tokens([]llm.Item{llmcall.Message(llm.RoleSystem, system)})
 	for attempt := 0; ; attempt++ {
 		trimmed := history
 		if budget > 0 {
-			trimmed, _, _ = ElideToFit(history, budget)
-			trimmed = Trim(trimmed, budget)
+			trimmed, _, _ = est.ElideToFit(history, budget)
+			trimmed = est.Trim(trimmed, budget)
 		}
 		res, err := llmcall.Call(ctx, call.Adapter, llmcall.Request{
 			Model: call.Model, Effort: call.Effort, Instructions: system,
@@ -103,6 +113,6 @@ func Summarize(ctx context.Context, call SummaryCall, view []llm.Item) (Summary,
 		if !errors.Is(err, llmcall.ErrContextWindow) || attempt == overflowRetries || len(trimmed) <= 1 {
 			return Summary{}, fmt.Errorf("failed to summarize the context: %w", err)
 		}
-		budget = EstimateTokens(trimmed) * 3 / 4
+		budget = est.Tokens(trimmed) * 3 / 4
 	}
 }

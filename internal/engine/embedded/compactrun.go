@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -40,7 +41,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 
 		return
 	}
-	warning := c.stillFull(req.Input, rec, trigger)
+	warning := c.stillFull(req.Input, req.Tools, rec, trigger)
 	c.mu.Lock()
 	c.job = nil
 	c.record, c.stale, c.used = &rec, false, 0
@@ -65,7 +66,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 // stillFull warns when an automatic compaction left the context at or
 // near the automatic limit: without the warning, and the stop that goes
 // with it, every later request would compact again.
-func (c *compactor) stillFull(input []llm.Item, rec compaction.Record, trigger compaction.Trigger) string {
+func (c *compactor) stillFull(input []llm.Item, tools []llm.Tool, rec compaction.Record, trigger compaction.Trigger) string {
 	limit := c.autoLimit()
 	if trigger != compaction.TriggerAuto || limit == 0 {
 		return ""
@@ -78,10 +79,10 @@ func (c *compactor) stillFull(input []llm.Item, rec compaction.Record, trigger c
 	// as a skill a $mention loaded, which the next compaction covers; calls
 	// kept verbatim (compact_keep_recent_calls) count.
 	c.mu.Lock()
-	est := c.estimatorLocked()
+	est := c.estimatorLocked(tools)
 	est.Reasoned = maps.Clone(est.Reasoned)
 	c.mu.Unlock()
-	kept := est.Tokens(view) - tailOf(view, pendingCount(input, rec.Covered))
+	kept := est.Request(view) - tailOf(view, pendingCount(input, rec.Covered))
 	if kept*100 < limit*stillFullPercent {
 		return ""
 	}
@@ -161,12 +162,13 @@ func (c *compactor) env(req llm.Request, opts llm.RequestOptions, ask compaction
 		Limit:     c.autoLimit(),
 		Settings:  c.settings,
 		Model:     c.next.currentModel(),
-		Summarize: c.localSummary(req.Model.ReasoningEffort, opts.CacheKey, ask.focus),
+		Summarize: c.localSummary(req.Model.ReasoningEffort, opts.CacheKey, ask.focus, req.Tools),
 		Logger:    c.logger,
 	}
 	c.mu.Lock()
-	env.Reasoned = maps.Clone(c.reasoned) // the strategy runs without c.mu
+	est := c.estimatorLocked(req.Tools)
 	c.mu.Unlock()
+	env.Reasoned, env.Tools = maps.Clone(est.Reasoned), est.Tools // the strategy runs without c.mu
 	if c.remote {
 		env.Remote = remoteCompactor{c: c, req: req, opts: opts, latest: latest}
 	}
@@ -177,7 +179,7 @@ func (c *compactor) env(req llm.Request, opts llm.RequestOptions, ask compaction
 // localSummary asks the summary model with the configured prompt and the
 // user's focus. The effort is compact_effort, else the session's; the
 // window is the summary model's.
-func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus string) compaction.Summarizer {
+func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus string, tools []llm.Tool) compaction.Summarizer {
 	if c.settings.Effort != "" {
 		effort = c.settings.Effort
 	}
@@ -186,10 +188,15 @@ func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus str
 		window = compaction.ContextWindow(c.settings.Model, 0, c.windows)
 	}
 
+	c.mu.Lock()
+	est := c.estimatorLocked(tools)
+	c.mu.Unlock()
+	est.Model, est.Reasoned = cmp.Or(c.settings.Model, est.Model), maps.Clone(est.Reasoned)
+
 	return func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
 		return compaction.Summarize(ctx, compaction.SummaryCall{ // Summarize wraps its errors
 			Adapter: c.next.direct(), Model: c.settings.Model, Effort: effort, CacheKey: cacheKey,
-			Window: window, Prompt: c.settings.SummaryPrompt(focus),
+			Window: window, Prompt: c.settings.SummaryPrompt(focus), Estimate: est,
 		}, view)
 	}
 }

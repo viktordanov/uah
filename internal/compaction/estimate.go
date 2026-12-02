@@ -24,7 +24,7 @@ func InUse(view []llm.Item, lastTotal int64) int64 {
 // InUse is the package's InUse with this estimator.
 func (e Estimator) InUse(view []llm.Item, lastTotal int64) int64 {
 	if lastTotal <= 0 {
-		return e.Tokens(view)
+		return e.Request(view)
 	}
 	start := len(view)
 	for start > 0 && !modelGenerated(view[start-1]) {
@@ -52,9 +52,58 @@ func EstimateTokens(items []llm.Item) int64 {
 // Reasoned has for it; an item it lacks counts its encrypted length
 // divided by ReasoningBytesPerToken for the model, or Codex's estimate
 // when the model has no ratio. The zero Estimator is Codex's estimate.
+//
+// Tools is the tokens of the request's tool definitions, which a request
+// estimate (Request) adds and Codex's leaves out: 6,300 to 27,000 tokens
+// on the owner's sessions. Set it with ToolTokens, or better with the
+// count a response reported for the same tools (ReportedToolTokens).
 type Estimator struct {
 	Model    string
 	Reasoned Reasoned
+	Tools    int64
+}
+
+// Request is the estimate of a whole request with items as its input: the
+// items and the tool definitions. Tokens is for a part of one.
+func (e Estimator) Request(items []llm.Item) int64 {
+	return e.Tokens(items) + e.Tools
+}
+
+// ToolTokens is the estimate of tool definitions as Codex estimates text:
+// their JSON bytes divided by four. The provider's own count can be
+// higher (a hosted tool's instructions are not in its definition), so use
+// ReportedToolTokens when a response gave it for the same tools.
+func ToolTokens(tools []llm.Tool) int64 {
+	var total int64
+	for _, t := range tools {
+		b, err := json.Marshal(t)
+		if err == nil {
+			total += (int64(len(b)) + bytesPerToken - 1) / bytesPerToken
+		}
+	}
+
+	return total
+}
+
+// ReportedToolTokens is the tokens the provider counted for the request's
+// tool definitions, from the usage's per-item attribution
+// (request_fields.tools.input_tokens, which the OpenAI Responses API
+// sends on openai-codex); ok is false when the usage has none.
+func ReportedToolTokens(u llm.Usage) (tokens int64, ok bool) {
+	var raw struct {
+		Attribution struct {
+			RequestFields struct {
+				Tools *struct {
+					InputTokens int64 `json:"input_tokens"`
+				} `json:"tools"`
+			} `json:"request_fields"`
+		} `json:"attribution"`
+	}
+	if len(u.Raw) == 0 || json.Unmarshal(u.Raw, &raw) != nil || raw.Attribution.RequestFields.Tools == nil {
+		return 0, false
+	}
+
+	return raw.Attribution.RequestFields.Tools.InputTokens, true
 }
 
 // Tokens is the estimate of items.

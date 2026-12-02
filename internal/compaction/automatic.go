@@ -165,14 +165,14 @@ func remote(ctx context.Context, req Request, env Env) (Record, error) {
 		return Record{}, ErrNothingToCompact
 	}
 	est := env.Estimator()
-	view, stubbed, _ := est.ElideToFit(req.view(covered), env.Window*remoteFit/100)
-	if est.Tokens(view) > env.Window {
+	view, stubbed, _ := est.ElideToFit(req.view(covered), env.Window*remoteFit/100-est.Tools)
+	if est.Request(view) > env.Window {
 		return Record{}, errRemoteTooLarge
 	}
 	if len(stubbed) > 0 && env.Logger != nil {
 		env.Logger.LogAttrs(ctx, slog.LevelInfo, "stubbed the newest tool outputs to fit the remote compaction",
 			slog.Int("outputs", len(stubbed)),
-			slog.Int64("tokens", est.Tokens(view)),
+			slog.Int64("tokens", est.Request(view)),
 			slog.Int64("window", env.Window))
 	}
 	item, usage, err := env.Remote.CompactRemote(ctx, view)
