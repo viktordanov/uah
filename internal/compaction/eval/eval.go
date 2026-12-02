@@ -59,10 +59,10 @@ func ActorOf(item llm.Item) Actor {
 }
 
 // Compose is the estimated tokens per actor.
-func Compose(items []llm.Item) map[Actor]int64 {
+func Compose(items []llm.Item, est compaction.Estimator) map[Actor]int64 {
 	out := map[Actor]int64{}
 	for _, item := range items {
-		out[ActorOf(item)] += compaction.EstimateTokens([]llm.Item{item})
+		out[ActorOf(item)] += est.Tokens([]llm.Item{item})
 	}
 
 	return out
@@ -78,10 +78,15 @@ type Case struct {
 	Focus string
 	// Window is the model's context window, for the headroom.
 	Window int64
+	// Estimate estimates the requests as the engine does for the session:
+	// with its model, its responses' reasoning tokens, and its tools (the
+	// zero value is Codex's estimate, without tools).
+	Estimate compaction.Estimator
 }
 
 // Result is one strategy's effect on one case.
 type Result struct {
+	// Before and After are the whole requests' estimates, with the tools.
 	Before, After int64
 	// ByActor are the tokens per actor after, and ByActorBefore before.
 	ByActor, ByActorBefore map[Actor]int64
@@ -131,13 +136,13 @@ const MaxLater = 20
 // before it.
 func Measure(c Case, after []llm.Item) Result {
 	r := Result{
-		Before: compaction.EstimateTokens(c.Before), After: compaction.EstimateTokens(after),
-		ByActor: Compose(after), ByActorBefore: Compose(c.Before),
+		Before: c.Estimate.Request(c.Before), After: c.Estimate.Request(after),
+		ByActor: Compose(after, c.Estimate), ByActorBefore: Compose(c.Before, c.Estimate),
 	}
 	if c.Window > 0 {
 		r.Headroom = c.Window - r.After
 	}
-	r.CacheMiss = CacheMiss(c.Before, after)
+	r.CacheMiss = CacheMiss(c.Before, after, c.Estimate)
 	covered := c.Before[min(1, len(c.Before)) : 1+compaction.Coverable(c.Before)]
 	text := visibleText(after[min(1, len(after)):]) // the system prompt keeps what it always has
 	r.Recall = recall(compaction.ExtractFacts(covered), c.Focus, text)
@@ -152,8 +157,8 @@ func Measure(c Case, after []llm.Item) Result {
 // CacheMiss is the tokens of after past the longest prefix it shares with
 // before: what the first request after a rewrite pays uncached when the
 // cache holds before.
-func CacheMiss(before, after []llm.Item) int64 {
-	return compaction.EstimateTokens(after[commonPrefix(before, after):])
+func CacheMiss(before, after []llm.Item, est compaction.Estimator) int64 {
+	return est.Tokens(after[commonPrefix(before, after):])
 }
 
 // commonPrefix is how many items a and b share from the start.

@@ -45,26 +45,34 @@ func Capture(ctx context.Context, scratch, sessionsDir, id string, p Point) ([]l
 // CaptureWithin is Capture with its own time limit: a whole long session
 // takes longer to open than a minute.
 func CaptureWithin(ctx context.Context, scratch, sessionsDir, id string, p Point, timeout time.Duration) ([]llm.Item, error) {
+	input, _, err := CaptureRequest(ctx, scratch, sessionsDir, id, p, timeout)
+
+	return input, err
+}
+
+// CaptureRequest is CaptureWithin with the tools the request offered: the
+// capture's own, which are not the session's.
+func CaptureRequest(ctx context.Context, scratch, sessionsDir, id string, p Point, timeout time.Duration) ([]llm.Item, []llm.Tool, error) {
 	state, err := os.MkdirTemp(scratch, "case-")
 	if err != nil {
-		return nil, fmt.Errorf("failed to make a scratch home: %w", err)
+		return nil, nil, fmt.Errorf("failed to make a scratch home: %w", err)
 	}
 	defer os.RemoveAll(state)
 	dir := filepath.Join(state, "sessions")
 	workspace := filepath.Join(state, "workspace")
 	for _, d := range []string{dir, workspace} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, fmt.Errorf("failed to make %s: %w", d, err)
+			return nil, nil, fmt.Errorf("failed to make %s: %w", d, err)
 		}
 	}
 	if err := Cut(filepath.Join(sessionsDir, id+".session.jsonl"), filepath.Join(dir, id+".session.jsonl"), p.Seq); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := copyRewinds(sessionsDir, dir, id, p.At); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := stubSkill(workspace); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	return capture(ctx, state, workspace, id, timeout)
@@ -87,7 +95,7 @@ func copyRewinds(from, to, id string, at time.Time) error {
 	return nil
 }
 
-func capture(ctx context.Context, state, workspace, id string, timeout time.Duration) ([]llm.Item, error) {
+func capture(ctx context.Context, state, workspace, id string, timeout time.Duration) ([]llm.Item, []llm.Tool, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client := &captureClient{}
@@ -112,22 +120,22 @@ func capture(ctx context.Context, state, workspace, id string, timeout time.Dura
 		Settings: session.Settings{Provider: captureProvider, Model: model, Workspace: workspace, MaxAttempts: 1},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to open the cut session: %w", err)
+		return nil, nil, fmt.Errorf("failed to open the cut session: %w", err)
 	}
 	defer s.Close()
 	if _, err := s.Submit(probeMessage); err != nil {
-		return nil, fmt.Errorf("failed to start the capture run: %w", err)
+		return nil, nil, fmt.Errorf("failed to start the capture run: %w", err)
 	}
 	why, err := waitIdle(ctx, s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	input := client.first()
+	input, tools := client.first()
 	if input == nil {
-		return nil, fmt.Errorf("the capture run sent no model request (%s)", why)
+		return nil, nil, fmt.Errorf("the capture run sent no model request (%s)", why)
 	}
 
-	return input, nil
+	return input, tools, nil
 }
 
 // waitIdle waits for the run to end; why is its status and errors.
@@ -190,12 +198,13 @@ func offline(string, string, func(string) string) (models.Source, error) {
 type captureClient struct {
 	mu    sync.Mutex
 	input []llm.Item
+	tools []llm.Tool
 }
 
 func (c *captureClient) Respond(_ context.Context, req llm.Request, _ llm.RequestOptions) (llm.Response, error) {
 	c.mu.Lock()
 	if c.input == nil {
-		c.input = req.Input
+		c.input, c.tools = req.Input, req.Tools
 	}
 	c.mu.Unlock()
 
@@ -204,11 +213,11 @@ func (c *captureClient) Respond(_ context.Context, req llm.Request, _ llm.Reques
 	}}}, nil
 }
 
-func (c *captureClient) first() []llm.Item {
+func (c *captureClient) first() ([]llm.Item, []llm.Tool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return c.input
+	return c.input, c.tools
 }
 
 func (c *captureClient) Close() error { return nil }

@@ -79,7 +79,7 @@ func summarized(keep int, ledger bool) apply {
 // callInput is what the summary call sends: the covered history and the
 // prompt.
 func callInput(c eval.Case, rec compaction.Record) int64 {
-	return compaction.EstimateTokens(c.Before[:1+rec.Covered]) + int64(compaction.ApproxTokens(compaction.Prompt))
+	return c.Estimate.Tokens(c.Before[:1+rec.Covered]) + int64(compaction.ApproxTokens(compaction.Prompt))
 }
 
 func summaryRecord(ctx context.Context, c eval.Case, s *Summaries, keep int) (compaction.Record, bool, error) {
@@ -122,9 +122,12 @@ func elided(rules compaction.Elision) apply {
 // ledger. There is no earlier compaction and no remote one.
 func automatic(rules compaction.Elision, keep int) apply {
 	return func(ctx context.Context, c eval.Case, s *Summaries) ([]llm.Item, int64, error) {
-		used := compaction.EstimateTokens(c.Before)
+		used := c.Estimate.Request(c.Before)
 		req := compaction.Request{Input: c.Before, Trigger: compaction.TriggerAuto, Focus: c.Focus, Used: used, Start: time.Now()}
-		env := compaction.Env{Window: c.Window, Limit: used, Settings: compaction.Settings{Elision: rules, KeepCalls: keep}, Summarize: s.summarizer()}
+		env := compaction.Env{
+			Window: c.Window, Limit: used, Settings: compaction.Settings{Elision: rules, KeepCalls: keep}, Summarize: s.summarizer(),
+			Model: c.Estimate.Model, Reasoned: c.Estimate.Reasoned, Tools: c.Estimate.Tools,
+		}
 		rec, err := compaction.Automatic{}.Compact(ctx, req, env)
 		switch {
 		case errors.Is(err, compaction.ErrNothingToCompact):

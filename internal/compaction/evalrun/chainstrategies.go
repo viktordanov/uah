@@ -28,11 +28,13 @@ func (f CompactorFunc) Compact(ctx context.Context, history []llm.Item, prev *co
 	return f(ctx, history, prev, env)
 }
 
-// Env is what a Compactor works with: the window, the automatic limit, and
-// where its summaries come from.
+// Env is what a Compactor works with: the window, the automatic limit,
+// where its summaries come from, and the session's estimator, as the
+// engine's (estimates.at).
 type Env struct {
 	Window, Limit int64
 	Summaries     *Summaries
+	Estimate      compaction.Estimator
 }
 
 // Chained is a named Compactor.
@@ -117,11 +119,11 @@ const elideEnough = 3
 // tail.
 func chainAutomatic(rules compaction.Elision, keep int) CompactorFunc {
 	return func(ctx context.Context, history []llm.Item, prev *compaction.Record, env Env) (compaction.Record, int64, error) {
-		if rec, ok, err := elideOn(history, prev, rules, env.Limit*elideEnough/4); ok || err != nil {
+		if rec, ok, err := elideOn(history, prev, rules, env.Limit*elideEnough/4, env.Estimate); ok || err != nil {
 			return rec, 0, err
 		}
 
-		return summaryCovering(ctx, history, coverage(history, keep, covered(prev), env.Window), prev, env, true)
+		return summaryCovering(ctx, history, coverage(history, keep, covered(prev), env), prev, env, true)
 	}
 }
 
@@ -133,18 +135,18 @@ func chainMask(n int) CompactorFunc {
 	rules := compaction.Elision{AfterCalls: n}
 
 	return func(ctx context.Context, history []llm.Item, prev *compaction.Record, env Env) (compaction.Record, int64, error) {
-		if rec, ok, err := elideOn(history, prev, rules, env.Limit-1); ok || err != nil {
+		if rec, ok, err := elideOn(history, prev, rules, env.Limit-1, env.Estimate); ok || err != nil {
 			return rec, 0, err
 		}
 
-		return summaryCovering(ctx, history, coverage(history, compaction.DefaultKeepCalls, covered(prev), env.Window), prev, env, true)
+		return summaryCovering(ctx, history, coverage(history, compaction.DefaultKeepCalls, covered(prev), env), prev, env, true)
 	}
 }
 
 // elideOn adds the outputs the rules pick to the latest record, in the
 // rules' shape; ok is false when they pick none or leave the context over
 // budget tokens.
-func elideOn(history []llm.Item, prev *compaction.Record, rules compaction.Elision, budget int64) (compaction.Record, bool, error) {
+func elideOn(history []llm.Item, prev *compaction.Record, rules compaction.Elision, budget int64, est compaction.Estimator) (compaction.Record, bool, error) {
 	var base compaction.Record
 	if prev != nil {
 		base = *prev
@@ -159,7 +161,7 @@ func elideOn(history []llm.Item, prev *compaction.Record, rules compaction.Elisi
 	}
 	rec := base.WithHidden(ids, rules.ShapeFor(""))
 	after, err := compaction.Apply(history, rec)
-	if err != nil || compaction.EstimateTokens(after) > budget {
+	if err != nil || est.Request(after) > budget {
 		return compaction.Record{}, false, err
 	}
 
@@ -178,10 +180,10 @@ func covered(rec *compaction.Record) int {
 // coverage is the engine's: all but the new messages and the last keep
 // calls, never less than the latest record covers, and everything when
 // the kept calls would take more than a quarter of the window.
-func coverage(history []llm.Item, keep, prev int, window int64) int {
+func coverage(history []llm.Item, keep, prev int, env Env) int {
 	all := compaction.Coverable(history)
 	n := max(compaction.CoverableKeeping(history, keep), prev)
-	if n == 0 || compaction.EstimateTokens(history[1+n:]) > window/4 {
+	if n == 0 || env.Estimate.Tokens(history[1+n:]) > env.Window/4 {
 		return all
 	}
 
@@ -195,7 +197,7 @@ func summaryCovering(ctx context.Context, history []llm.Item, n int, prev *compa
 	if n == 0 {
 		return compaction.Record{}, 0, errNothingToCover
 	}
-	summary, call, err := chainSummaryText(ctx, history[:1+n], prev, env.Summaries)
+	summary, call, err := chainSummaryText(ctx, history[:1+n], prev, env)
 	if err != nil {
 		return compaction.Record{}, 0, err
 	}
@@ -221,7 +223,8 @@ func summaryCovering(ctx context.Context, history []llm.Item, n int, prev *compa
 // is in it, as uah's and Codex's calls read the view. The cache key is the
 // hash of that view, which for a first compaction is the covered items'
 // hash. call is the call's input: the view and the prompt.
-func chainSummaryText(ctx context.Context, covered []llm.Item, prev *compaction.Record, s *Summaries) (string, int64, error) {
+func chainSummaryText(ctx context.Context, covered []llm.Item, prev *compaction.Record, env Env) (string, int64, error) {
+	s := env.Summaries
 	view := covered
 	if prev != nil {
 		v, err := compaction.Apply(covered, *prev)
@@ -244,5 +247,5 @@ func chainSummaryText(ctx context.Context, covered []llm.Item, prev *compaction.
 		text += " " + hash[:12]
 	}
 
-	return text, compaction.EstimateTokens(view) + int64(compaction.ApproxTokens(compaction.Prompt)), nil
+	return text, env.Estimate.Tokens(view) + int64(compaction.ApproxTokens(compaction.Prompt)), nil
 }

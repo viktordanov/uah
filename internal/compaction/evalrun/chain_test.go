@@ -17,8 +17,9 @@ import (
 )
 
 // chainWindow is small enough that the fixture session (about 11k tokens,
-// 5.5k of them the system message) compacts at least three times.
-const chainWindow = 8_000
+// 5.5k of them the system message, and the capture's tools, which every
+// request estimate counts) compacts at least three times.
+const chainWindow = 9_000
 
 // TestRunChain_Fixtures replays the fixture session whole with every
 // strategy and holds each to its bounds. Verify checks the running

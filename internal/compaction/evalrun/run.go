@@ -101,9 +101,13 @@ func runSession(ctx context.Context, dir, id string, opts Options, rep *Report, 
 	if err != nil {
 		return 0, err
 	}
+	ests, err := readEstimates(ctx, dir, id)
+	if err != nil {
+		return 0, err
+	}
 	n := 0
 	for _, p := range points {
-		before, err := Capture(ctx, opts.Scratch, dir, id, p)
+		before, tools, err := CaptureRequest(ctx, opts.Scratch, dir, id, p, captureTimeout)
 		if err != nil {
 			rep.Skipped++
 			if opts.Progress != nil {
@@ -112,7 +116,8 @@ func runSession(ctx context.Context, dir, id string, opts Options, rep *Report, 
 
 			continue
 		}
-		if opts.MaxCaseTokens > 0 && compaction.EstimateTokens(before) > opts.MaxCaseTokens {
+		est := ests.at(p.Seq, tools)
+		if opts.MaxCaseTokens > 0 && est.Request(before) > opts.MaxCaseTokens {
 			continue
 		}
 		if p.Record != nil {
@@ -125,7 +130,7 @@ func runSession(ctx context.Context, dir, id string, opts Options, rep *Report, 
 				rep.Exact++
 			}
 		}
-		c := eval.Case{Name: fmt.Sprintf("%.8s#%d", id, p.Seq), Before: before, Later: later.after(p.Seq), Focus: p.Focus, Window: opts.Window}
+		c := eval.Case{Name: fmt.Sprintf("%.8s#%d", id, p.Seq), Before: before, Later: later.after(p.Seq), Focus: p.Focus, Window: opts.Window, Estimate: est}
 		for _, s := range opts.Strategies {
 			after, call, err := s.Apply(ctx, c, opts.Summaries)
 			if err != nil {
