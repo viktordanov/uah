@@ -8,9 +8,9 @@ Marks: `[done]` finished (on `main` unless the row names a branch) · `[run]` an
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| B1 | Elision rewrites old tool outputs in place | `[next]` | Agent: fix first |
-| B3 | The token estimate counts encrypted reasoning about 12× too high | `[next]` | Agent: after B1 |
-| B2 | `input_transformations` is never read | `[next]` | Agent: with B1 |
+| B1 | Elision rewrites old tool outputs in place | `[run]` | Agent on `fix/compaction-bugs`; 164's pilot picks the default |
+| B3 | The token estimate counts encrypted reasoning about 12× too high | `[run]` | Agent on `fix/compaction-bugs` |
+| B2 | `input_transformations` is never read | `[run]` | Agent on `fix/compaction-bugs` |
 
 No ledger item is open here. B1 to B3 are also in [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
 
