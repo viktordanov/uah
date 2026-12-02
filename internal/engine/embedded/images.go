@@ -1,6 +1,8 @@
 package embedded
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
 
@@ -21,10 +23,13 @@ func (e *Engine) pastedImages(req llm.Request) llm.Request {
 // carries its images as tag lines (internal/images), and each request is
 // rewritten here: the message loses its tags, and each image follows it as a
 // ViewImage call and its result, the one input the runner's Responses
-// encoder sends images in. The rewrite depends only on the request, so the
-// prompt cache still matches from one request to the next.
+// encoder sends images in. The rewrite depends only on the message and the
+// image, not on the message's place (imageCallID), so the prompt cache
+// still matches from one request to the next, and after a compaction or an
+// elision removes items before the message.
 func withImages(req llm.Request, dataURL func(ref string) (string, error)) llm.Request {
 	var out []llm.Item
+	seen := map[string]int{} // the messages with images so far, by their text
 	for i, item := range req.Input {
 		msg, ok := item.Data.(llm.Message)
 		if !ok || item.Type != llm.ItemMessage || msg.Role != llm.RoleUser {
@@ -45,11 +50,14 @@ func withImages(req llm.Request, dataURL func(ref string) (string, error)) llm.R
 		if out == nil {
 			out = append(make([]llm.Item, 0, len(req.Input)+2*len(imgs)), req.Input[:i]...)
 		}
+		seen[msg.Text]++
+		occurrence := seen[msg.Text]
+		raw := msg.Text
 		msg.Text = text
 		item.Data = msg
 		out = append(out, item)
 		for n, img := range imgs {
-			out = append(out, imageItems(fmt.Sprintf("uah_image_%d_%d", i, n+1), img, dataURL)...)
+			out = append(out, imageItems(imageCallID(raw, occurrence, n+1, img.Ref), img, dataURL)...)
 		}
 	}
 	if out != nil {
@@ -57,6 +65,20 @@ func withImages(req llm.Request, dataURL func(ref string) (string, error)) llm.R
 	}
 
 	return req
+}
+
+// imageCallID names the ViewImage call of a message's nth image (from 1) by
+// what stays the same from request to request: the image's file in the
+// store, and the message's text with its tag lines. occurrence (from 1)
+// tells identical messages apart, and n the same image pasted twice in one
+// message. The message's place in the request is not part of it: a
+// compaction or an elision removes items before the message, and a new ID
+// would change the request's prefix (a prompt-cache miss; on gpt-6.2 the
+// server drops the later reasoning).
+func imageCallID(text string, occurrence, n int, ref string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d\x00%s", ref, n, occurrence, text))
+
+	return "uah_image_" + hex.EncodeToString(sum[:10])
 }
 
 // imageItems are one pasted image as a ViewImage call and its result.

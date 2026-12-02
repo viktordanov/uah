@@ -1,43 +1,119 @@
 {
   "models": [
     {
-      "slug": "gpt-6-astra",
-      "supports_reasoning_effort_updates": true,
-      "display_name": "GPT-6-Astra",
-      "description": "Frontier intelligence for the most demanding work.",
+      "slug": "gpt-6.2-sol",
+      "display_name": "GPT-6.2-Sol",
+      "description": "Fast, go-to model for coding and everyday work.",
       "visibility": "list",
-      "supported_in_api": true,
+      "priority": 1,
+      "context_window": 500000,
+      "max_context_window": 872000,
+      "default_reasoning_level": "low",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
+        }
+      ],
+      "service_tiers": [
+        {
+          "id": "priority"
+        },
+        {
+          "id": "ultrafast"
+        }
+      ],
+      "available_in_plans": [
+        "business",
+        "edu",
+        "edu_plus",
+        "edu_pro",
+        "education",
+        "ent26",
+        "enterprise",
+        "enterprise_cbp_automation",
+        "enterprise_cbp_trial",
+        "enterprise_cbp_usage_based",
+        "finserv",
+        "go",
+        "hc",
+        "hc_consumption",
+        "law",
+        "plus",
+        "pro",
+        "prolite",
+        "promax",
+        "quorum",
+        "rosalind_academic",
+        "sci",
+        "self_serve_business_prolite",
+        "self_serve_business_usage_based",
+        "team"
+      ],
+      "minimal_client_version": "0.166.0",
+      "apply_patch_tool_type": "freeform",
+      "support_verbosity": true,
+      "default_verbosity": "low",
+      "supports_reasoning_effort_updates": true
+    },
+    {
+      "slug": "gpt-6.2-astra",
+      "display_name": "GPT-6.2-Astra",
+      "description": "Our most capable model for complex coding and professional work.",
+      "visibility": "list",
       "priority": 2,
       "context_window": 272000,
       "max_context_window": 872000,
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
-          "effort": "low"
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
         },
         {
-          "effort": "medium"
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
         },
         {
-          "effort": "high"
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
         },
         {
-          "effort": "xhigh"
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
         },
         {
-          "effort": "max"
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra"
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
         }
-      ],
-      "additional_speed_tiers": [
-        "fast"
       ],
       "service_tiers": [
         {
-          "id": "priority",
-          "name": "Fast"
+          "id": "priority"
         }
       ],
       "available_in_plans": [
@@ -52,64 +128,65 @@
         "enterprise_cbp_trial",
         "enterprise_cbp_usage_based",
         "finserv",
-        "free",
-        "free_workspace",
         "go",
         "hc",
-        "k12",
+        "hc_consumption",
+        "law",
         "plus",
         "pro",
         "prolite",
         "promax",
         "quorum",
+        "rosalind_academic",
         "sci",
         "self_serve_business_prolite",
         "self_serve_business_usage_based",
         "team"
       ],
-      "minimal_client_version": "0.153.0",
+      "minimal_client_version": "0.166.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_reasoning_effort_updates": true
     },
     {
-      "slug": "gpt-6.1-sol",
-      "supports_reasoning_effort_updates": true,
-      "display_name": "GPT-6.1-Sol",
-      "description": "Latest workhorse model for coding and everyday work.",
+      "slug": "gpt-6.1-terra",
+      "display_name": "GPT-6.1 Terra",
+      "description": "Efficient model that excels at visual understanding and computer use.",
       "visibility": "list",
-      "supported_in_api": true,
-      "priority": 1,
-      "context_window": 272000,
+      "priority": 3,
+      "context_window": 500000,
       "max_context_window": 872000,
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
-          "effort": "low"
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
         },
         {
-          "effort": "medium"
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
         },
         {
-          "effort": "high"
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
         },
         {
-          "effort": "xhigh"
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
         },
         {
-          "effort": "max"
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra"
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
         }
-      ],
-      "additional_speed_tiers": [
-        "fast"
       ],
       "service_tiers": [
         {
-          "id": "priority",
-          "name": "Fast"
+          "id": "priority"
         }
       ],
       "available_in_plans": [
@@ -128,6 +205,7 @@
         "free_workspace",
         "go",
         "hc",
+        "hc_consumption",
         "k12",
         "law",
         "plus",
@@ -135,6 +213,7 @@
         "prolite",
         "promax",
         "quorum",
+        "rosalind_academic",
         "sci",
         "self_serve_business_prolite",
         "self_serve_business_usage_based",
@@ -143,118 +222,45 @@
       "minimal_client_version": "0.153.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_reasoning_effort_updates": true
     },
     {
-      "slug": "gpt-6-sol",
-      "supports_reasoning_effort_updates": true,
-      "display_name": "GPT-6-Sol",
-      "description": "Previous generation workhorse model.",
-      "visibility": "list",
-      "supported_in_api": true,
-      "priority": 3,
-      "context_window": 272000,
-      "max_context_window": 872000,
-      "default_reasoning_level": "medium",
-      "supported_reasoning_levels": [
-        {
-          "effort": "low"
-        },
-        {
-          "effort": "medium"
-        },
-        {
-          "effort": "high"
-        },
-        {
-          "effort": "xhigh"
-        },
-        {
-          "effort": "max"
-        },
-        {
-          "effort": "ultra"
-        }
-      ],
-      "additional_speed_tiers": [
-        "fast"
-      ],
-      "service_tiers": [
-        {
-          "id": "priority",
-          "name": "Fast"
-        }
-      ],
-      "default_service_tier": "priority",
-      "available_in_plans": [
-        "business",
-        "edu",
-        "edu_plus",
-        "edu_pro",
-        "education",
-        "ent26",
-        "enterprise",
-        "enterprise_cbp_automation",
-        "enterprise_cbp_trial",
-        "enterprise_cbp_usage_based",
-        "finserv",
-        "free",
-        "free_workspace",
-        "go",
-        "hc",
-        "k12",
-        "plus",
-        "pro",
-        "prolite",
-        "quorum",
-        "sci",
-        "self_serve_business_prolite",
-        "self_serve_business_usage_based",
-        "team"
-      ],
-      "minimal_client_version": "0.155.0",
-      "apply_patch_tool_type": "freeform",
-      "support_verbosity": true,
-      "default_verbosity": "low"
-    },
-    {
-      "slug": "gpt-6-luna",
-      "supports_reasoning_effort_updates": true,
-      "display_name": "GPT-6-Luna",
-      "description": "Fast and affordable model for easier tasks.",
-      "visibility": "list",
-      "supported_in_api": true,
+      "slug": "gpt-reserve",
+      "display_name": "GPT-Reserve",
+      "description": "Fast and affordable agentic coding model.",
+      "visibility": "hide",
       "priority": 4,
       "context_window": 272000,
       "max_context_window": 872000,
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
-          "effort": "low"
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
         },
         {
-          "effort": "medium"
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
         },
         {
-          "effort": "high"
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
         },
         {
-          "effort": "xhigh"
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
         },
         {
-          "effort": "max"
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
         }
-      ],
-      "additional_speed_tiers": [
-        "fast"
       ],
       "service_tiers": [
         {
-          "id": "priority",
-          "name": "Fast"
+          "id": "priority"
         }
       ],
-      "default_service_tier": "priority",
       "available_in_plans": [
         "business",
         "edu",
@@ -271,11 +277,242 @@
         "free_workspace",
         "go",
         "hc",
+        "hc_consumption",
         "k12",
+        "law",
         "plus",
         "pro",
         "prolite",
+        "promax",
         "quorum",
+        "rosalind_academic",
+        "sci",
+        "self_serve_business_prolite",
+        "self_serve_business_usage_based",
+        "team"
+      ],
+      "minimal_client_version": "0.144.0",
+      "apply_patch_tool_type": "freeform",
+      "support_verbosity": true,
+      "default_verbosity": "low"
+    },
+    {
+      "slug": "gpt-6.1-sol",
+      "display_name": "GPT-6.1-Sol",
+      "description": "Previous generation model for coding and everyday work.",
+      "visibility": "list",
+      "priority": 5,
+      "context_window": 500000,
+      "max_context_window": 872000,
+      "default_reasoning_level": "low",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
+        }
+      ],
+      "service_tiers": [
+        {
+          "id": "priority"
+        }
+      ],
+      "available_in_plans": [
+        "business",
+        "edu",
+        "edu_plus",
+        "edu_pro",
+        "education",
+        "ent26",
+        "enterprise",
+        "enterprise_cbp_automation",
+        "enterprise_cbp_trial",
+        "enterprise_cbp_usage_based",
+        "finserv",
+        "free",
+        "free_workspace",
+        "go",
+        "hc",
+        "hc_consumption",
+        "k12",
+        "law",
+        "plus",
+        "pro",
+        "prolite",
+        "promax",
+        "quorum",
+        "rosalind_academic",
+        "sci",
+        "self_serve_business_prolite",
+        "self_serve_business_usage_based",
+        "team"
+      ],
+      "minimal_client_version": "0.153.0",
+      "apply_patch_tool_type": "freeform",
+      "support_verbosity": true,
+      "default_verbosity": "low",
+      "supports_reasoning_effort_updates": true
+    },
+    {
+      "slug": "gpt-6-astra",
+      "display_name": "GPT-6-Astra",
+      "description": "Previous generation model for complex coding and professional work.",
+      "visibility": "list",
+      "priority": 6,
+      "context_window": 272000,
+      "max_context_window": 872000,
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
+        }
+      ],
+      "service_tiers": [
+        {
+          "id": "priority"
+        }
+      ],
+      "available_in_plans": [
+        "business",
+        "edu",
+        "edu_plus",
+        "edu_pro",
+        "education",
+        "ent26",
+        "enterprise",
+        "enterprise_cbp_automation",
+        "enterprise_cbp_trial",
+        "enterprise_cbp_usage_based",
+        "finserv",
+        "free",
+        "free_workspace",
+        "go",
+        "hc",
+        "hc_consumption",
+        "k12",
+        "law",
+        "plus",
+        "pro",
+        "prolite",
+        "promax",
+        "quorum",
+        "rosalind_academic",
+        "sci",
+        "self_serve_business_prolite",
+        "self_serve_business_usage_based",
+        "team"
+      ],
+      "minimal_client_version": "0.153.0",
+      "apply_patch_tool_type": "freeform",
+      "support_verbosity": true,
+      "default_verbosity": "low",
+      "supports_reasoning_effort_updates": true
+    },
+    {
+      "slug": "gpt-6-sol",
+      "display_name": "GPT-6-Sol",
+      "description": "Legacy model for coding and everyday work.",
+      "visibility": "list",
+      "priority": 7,
+      "context_window": 272000,
+      "max_context_window": 872000,
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
+        }
+      ],
+      "service_tiers": [
+        {
+          "id": "priority"
+        }
+      ],
+      "available_in_plans": [
+        "business",
+        "edu",
+        "edu_plus",
+        "edu_pro",
+        "education",
+        "ent26",
+        "enterprise",
+        "enterprise_cbp_automation",
+        "enterprise_cbp_trial",
+        "enterprise_cbp_usage_based",
+        "finserv",
+        "free",
+        "free_workspace",
+        "go",
+        "hc",
+        "hc_consumption",
+        "k12",
+        "law",
+        "plus",
+        "pro",
+        "prolite",
+        "promax",
+        "quorum",
+        "rosalind_academic",
         "sci",
         "self_serve_business_prolite",
         "self_serve_business_usage_based",
@@ -284,45 +521,43 @@
       "minimal_client_version": "0.155.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_reasoning_effort_updates": true
     },
     {
-      "slug": "gpt-5.6-sol",
-      "display_name": "GPT-5.6-Sol",
-      "description": "Older generation workhorse model.",
+      "slug": "gpt-6-luna",
+      "display_name": "GPT-6-Luna",
+      "description": "Fast and affordable model for easier tasks.",
       "visibility": "list",
-      "supported_in_api": true,
-      "priority": 5,
+      "priority": 8,
       "context_window": 272000,
       "max_context_window": 872000,
-      "default_reasoning_level": "low",
+      "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
-          "effort": "low"
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
         },
         {
-          "effort": "medium"
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
         },
         {
-          "effort": "high"
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
         },
         {
-          "effort": "xhigh"
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
         },
         {
-          "effort": "max"
-        },
-        {
-          "effort": "ultra"
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
         }
-      ],
-      "additional_speed_tiers": [
-        "fast"
       ],
       "service_tiers": [
         {
-          "id": "priority",
-          "name": "Fast"
+          "id": "priority"
         }
       ],
       "available_in_plans": [
@@ -341,12 +576,91 @@
         "free_workspace",
         "go",
         "hc",
+        "hc_consumption",
         "k12",
+        "law",
         "plus",
         "pro",
         "prolite",
         "promax",
         "quorum",
+        "rosalind_academic",
+        "sci",
+        "self_serve_business_prolite",
+        "self_serve_business_usage_based",
+        "team"
+      ],
+      "minimal_client_version": "0.155.0",
+      "apply_patch_tool_type": "freeform",
+      "support_verbosity": true,
+      "default_verbosity": "low",
+      "supports_reasoning_effort_updates": true
+    },
+    {
+      "slug": "gpt-5.6-sol",
+      "display_name": "GPT-5.6-Sol",
+      "description": "Legacy model for coding and everyday work.",
+      "visibility": "list",
+      "priority": 9,
+      "context_window": 272000,
+      "max_context_window": 872000,
+      "default_reasoning_level": "low",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
+        }
+      ],
+      "service_tiers": [
+        {
+          "id": "priority"
+        }
+      ],
+      "available_in_plans": [
+        "business",
+        "edu",
+        "edu_plus",
+        "edu_pro",
+        "education",
+        "ent26",
+        "enterprise",
+        "enterprise_cbp_automation",
+        "enterprise_cbp_trial",
+        "enterprise_cbp_usage_based",
+        "finserv",
+        "free",
+        "free_workspace",
+        "go",
+        "hc",
+        "hc_consumption",
+        "k12",
+        "law",
+        "plus",
+        "pro",
+        "prolite",
+        "promax",
+        "quorum",
+        "rosalind_academic",
         "sci",
         "self_serve_business_prolite",
         "self_serve_business_usage_based",
@@ -360,40 +674,41 @@
     {
       "slug": "gpt-5.6-terra",
       "display_name": "GPT-5.6-Terra",
-      "description": "Older balanced model for straightforward work.",
+      "description": "Legacy balanced model for agentic coding.",
       "visibility": "list",
-      "supported_in_api": true,
-      "priority": 8,
+      "priority": 10,
       "context_window": 272000,
       "max_context_window": 872000,
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
-          "effort": "low"
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
         },
         {
-          "effort": "medium"
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
         },
         {
-          "effort": "high"
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
         },
         {
-          "effort": "xhigh"
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
         },
         {
-          "effort": "max"
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra"
+          "effort": "ultra",
+          "description": "Maximum reasoning with automatic task delegation"
         }
-      ],
-      "additional_speed_tiers": [
-        "fast"
       ],
       "service_tiers": [
         {
-          "id": "priority",
-          "name": "Fast"
+          "id": "priority"
         }
       ],
       "available_in_plans": [
@@ -412,12 +727,15 @@
         "free_workspace",
         "go",
         "hc",
+        "hc_consumption",
         "k12",
+        "law",
         "plus",
         "pro",
         "prolite",
         "promax",
         "quorum",
+        "rosalind_academic",
         "sci",
         "self_serve_business_prolite",
         "self_serve_business_usage_based",
@@ -431,37 +749,37 @@
     {
       "slug": "gpt-5.6-luna",
       "display_name": "GPT-5.6-Luna",
-      "description": "Older fast and efficient model.",
+      "description": "Legacy fast model for simpler tasks.",
       "visibility": "list",
-      "supported_in_api": true,
-      "priority": 9,
+      "priority": 11,
       "context_window": 272000,
       "max_context_window": 872000,
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
-          "effort": "low"
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
         },
         {
-          "effort": "medium"
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
         },
         {
-          "effort": "high"
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
         },
         {
-          "effort": "xhigh"
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
         },
         {
-          "effort": "max"
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
         }
-      ],
-      "additional_speed_tiers": [
-        "fast"
       ],
       "service_tiers": [
         {
-          "id": "priority",
-          "name": "Fast"
+          "id": "priority"
         }
       ],
       "available_in_plans": [
@@ -480,12 +798,15 @@
         "free_workspace",
         "go",
         "hc",
+        "hc_consumption",
         "k12",
+        "law",
         "plus",
         "pro",
         "prolite",
         "promax",
         "quorum",
+        "rosalind_academic",
         "sci",
         "self_serve_business_prolite",
         "self_serve_business_usage_based",
@@ -497,12 +818,79 @@
       "default_verbosity": "low"
     },
     {
+      "slug": "codex-auto-review",
+      "display_name": "Codex Auto Review",
+      "description": "Automatic approval review model for Codex.",
+      "visibility": "hide",
+      "priority": 12,
+      "context_window": 272000,
+      "max_context_window": 872000,
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Fast responses with lighter reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Balances speed and reasoning depth for everyday tasks"
+        },
+        {
+          "effort": "high",
+          "description": "Greater reasoning depth for complex problems"
+        },
+        {
+          "effort": "xhigh",
+          "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        }
+      ],
+      "service_tiers": [
+        {
+          "id": "priority"
+        }
+      ],
+      "available_in_plans": [
+        "business",
+        "edu",
+        "edu_plus",
+        "edu_pro",
+        "education",
+        "ent26",
+        "enterprise",
+        "enterprise_cbp_automation",
+        "enterprise_cbp_trial",
+        "enterprise_cbp_usage_based",
+        "finserv",
+        "go",
+        "hc",
+        "hc_consumption",
+        "law",
+        "plus",
+        "pro",
+        "prolite",
+        "promax",
+        "quorum",
+        "rosalind_academic",
+        "sci",
+        "self_serve_business_prolite",
+        "self_serve_business_usage_based",
+        "team"
+      ],
+      "minimal_client_version": "0.98.0",
+      "apply_patch_tool_type": "freeform",
+      "support_verbosity": true,
+      "default_verbosity": "low"
+    },
+    {
       "slug": "gpt-daybreak-blue-latest",
       "display_name": "Daybreak Blue",
       "description": "Latest frontier agentic coding model for broad defensive cybersecurity work.",
       "visibility": "hide",
-      "supported_in_api": true,
-      "priority": 11,
+      "priority": 13,
       "context_window": 272000,
       "max_context_window": 872000,
       "default_reasoning_level": "low",
@@ -526,8 +914,6 @@
           "effort": "ultra"
         }
       ],
-      "additional_speed_tiers": [],
-      "service_tiers": [],
       "available_in_plans": [
         "business",
         "edu",
@@ -562,8 +948,7 @@
       "display_name": "Daybreak Red",
       "description": "Cyber-permissive variant of our latest frontier agentic coding model for advanced, authorized cybersecurity research.",
       "visibility": "hide",
-      "supported_in_api": true,
-      "priority": 12,
+      "priority": 14,
       "context_window": 372000,
       "max_context_window": 372000,
       "default_reasoning_level": "medium",
@@ -587,8 +972,6 @@
           "effort": "ultra"
         }
       ],
-      "additional_speed_tiers": [],
-      "service_tiers": [],
       "available_in_plans": [
         "business",
         "edu",
@@ -623,8 +1006,7 @@
       "display_name": "GPT-5.5",
       "description": "Legacy coding model.",
       "visibility": "list",
-      "supported_in_api": true,
-      "priority": 13,
+      "priority": 15,
       "context_window": 272000,
       "max_context_window": 272000,
       "default_reasoning_level": "medium",
@@ -642,13 +1024,9 @@
           "effort": "xhigh"
         }
       ],
-      "additional_speed_tiers": [
-        "fast"
-      ],
       "service_tiers": [
         {
-          "id": "priority",
-          "name": "Fast"
+          "id": "priority"
         }
       ],
       "available_in_plans": [
@@ -679,71 +1057,6 @@
         "team"
       ],
       "minimal_client_version": "0.124.0",
-      "apply_patch_tool_type": "freeform",
-      "support_verbosity": true,
-      "default_verbosity": "low"
-    },
-    {
-      "slug": "codex-auto-review",
-      "display_name": "Codex Auto Review",
-      "description": "Automatic approval review model for Codex.",
-      "visibility": "hide",
-      "supported_in_api": true,
-      "priority": 43,
-      "context_window": 272000,
-      "max_context_window": 872000,
-      "default_reasoning_level": "medium",
-      "supported_reasoning_levels": [
-        {
-          "effort": "low"
-        },
-        {
-          "effort": "medium"
-        },
-        {
-          "effort": "high"
-        },
-        {
-          "effort": "xhigh"
-        },
-        {
-          "effort": "max"
-        }
-      ],
-      "additional_speed_tiers": [
-        "fast"
-      ],
-      "service_tiers": [
-        {
-          "id": "priority",
-          "name": "Fast"
-        }
-      ],
-      "available_in_plans": [
-        "business",
-        "edu",
-        "edu_plus",
-        "edu_pro",
-        "education",
-        "ent26",
-        "enterprise",
-        "enterprise_cbp_automation",
-        "enterprise_cbp_trial",
-        "enterprise_cbp_usage_based",
-        "finserv",
-        "go",
-        "hc",
-        "plus",
-        "pro",
-        "prolite",
-        "promax",
-        "quorum",
-        "sci",
-        "self_serve_business_prolite",
-        "self_serve_business_usage_based",
-        "team"
-      ],
-      "minimal_client_version": "0.98.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low"

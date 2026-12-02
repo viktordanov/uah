@@ -8,12 +8,12 @@ import (
 	"sync"
 )
 
-// bundledJSON is the offline fallback: the fields uah uses from Codex's
-// codex-rs/models-manager/models.json at rust-v0.159.1, in Codex's shape so
-// the ChatGPT backend's response and this file share one parser. The
-// supports_reasoning_effort_updates flags are from later lists: Codex's
-// models.json at main b741e48 (gpt-6-astra, gpt-6.1-sol) and the ChatGPT
-// backend's list of 2026-10-03 (gpt-6-sol, gpt-6-luna).
+// bundledJSON is the offline fallback: the fields uah uses from the ChatGPT
+// backend's model list of 2026-11-26, in Codex's shape so the backend's
+// response and this file share one parser. The models that list lacks
+// (gpt-daybreak-*, gpt-5.5) are from Codex's
+// codex-rs/models-manager/models.json at rust-v0.159.1. TestRefreshBundled
+// rewrites the file from a cached list (see the package README).
 //
 //go:embed bundled.json
 var bundledJSON []byte

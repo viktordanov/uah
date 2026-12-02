@@ -21,7 +21,7 @@ type Elision struct {
 	BigAfterCalls int
 	// Shape is how an elided output is hidden: a stub in its place
 	// (ShapeStub, the zero value), or its call and output deleted whole
-	// (ShapeDelete). ShapeAuto asks EditsInPlaceSafe for the model.
+	// (ShapeDelete). ShapeAuto is ShapeStub on every model today.
 	Shape ElideShape
 }
 
@@ -36,25 +36,23 @@ const (
 	// ShapeDelete deletes whole model responses (Deletable, Delete): a
 	// response's calls, their outputs, its reasoning and its messages
 	// go together, or the response stays as it was. On gpt-6.2-astra a
-	// response with only some of its calls deleted makes the server
-	// remove every later reasoning item, as a stub does (B1's live A/B,
-	// docs/ledger/164-compaction-quality/b1-live.md).
+	// deletion makes the server remove every later reasoning item, as a
+	// stub does, whether it takes part of a response or whole responses
+	// (B1's live test, docs/ledger/164-compaction-quality/b1-live.md).
 	ShapeDelete ElideShape = "delete"
-	// ShapeAuto is ShapeStub where EditsInPlaceSafe says edits keep the
-	// reasoning, else ShapeDelete.
+	// ShapeAuto picks the shape for the model. It is ShapeStub on every
+	// model: where EditsInPlaceSafe holds, a stub keeps the reasoning, and
+	// where it does not, a deletion loses the reasoning as a stub does
+	// (B1), so deleting would only hide more.
 	ShapeAuto ElideShape = "auto"
 )
 
 // ShapeFor is the shape elision uses on model: the configured one, with
-// ShapeAuto resolved, and the zero value as ShapeStub.
-func (e Elision) ShapeFor(model string) ElideShape {
-	switch e.Shape {
-	case ShapeDelete:
+// ShapeAuto resolved (ShapeStub, see ShapeAuto), and the zero value as
+// ShapeStub. Only a configured ShapeDelete deletes.
+func (e Elision) ShapeFor(_ string) ElideShape {
+	if e.Shape == ShapeDelete {
 		return ShapeDelete
-	case ShapeAuto:
-		if !EditsInPlaceSafe(model) {
-			return ShapeDelete
-		}
 	}
 
 	return ShapeStub

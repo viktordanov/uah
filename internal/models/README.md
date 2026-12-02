@@ -5,7 +5,7 @@
 uah asks the provider which models the login can use, as Codex does: the list comes from the provider at runtime, is cached for five minutes with its ETag, and falls back to Codex's bundled catalog only when the provider cannot be asked. A new model therefore needs no uah release. When the provider's list is at hand, a model it lacks is refused with the nearest names: by `/model`, by `spawn_agent`, and as a warning in `uah doctor`; `-m` at start and the configuration's `model` are not checked: the model goes to the provider as written.
 <!-- /memoria:export -->
 
-This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The facts about Codex were checked against Codex `rust-v0.156.1`, the bundled catalog against `rust-v0.159.1`, and the facts about the runner against unreal-agent v0.1.1.
+This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The facts about Codex were checked against Codex `rust-v0.156.1`, the bundled catalog against the ChatGPT backend's list of 2026-11-26 and, for the models that list lacks, `rust-v0.159.1`, and the facts about the runner against unreal-agent v0.1.1.
 
 1. [Models and catalogs](#models-and-catalogs)
 2. [Model profiles](#model-profiles)
@@ -20,10 +20,19 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 | --- | --- | --- |
 | `live` | The provider returned it in this process | yes |
 | `cached` | The provider returned it earlier; read from the cache | yes |
-| `bundled` | `bundled.json`, from Codex's `models-manager/models.json` | no |
+| `bundled` | `bundled.json`, from the ChatGPT backend's list and Codex's `models-manager/models.json` | no |
 | `none` | No list is known for the provider | no |
 
-`bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it.
+`bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it. It holds the backend's list of 2026-11-26, in the backend's order, and after it the models of Codex's `models.json` at `rust-v0.159.1` that the list lacks (gpt-daybreak-blue-latest, gpt-daybreak-red-latest, gpt-5.5). A model the file lacks is unknown to a session without a cached list: it gets no effort updates, no verbosity, and the default window (B5 was gpt-6.2-astra).
+
+### Refresh the bundled catalog
+
+Do this when the provider's list has a model that `bundled.json` lacks, or when an entry changed.
+
+1. Run `uah models --refresh` with a ChatGPT login. This writes the login's list to `~/.uah/models/openai-codex.json`.
+2. Run `UAH_REFRESH_BUNDLED=$HOME/.uah/models/openai-codex.json go test ./internal/models -run TestRefreshBundled -count=1`. The test rewrites `bundled.json`: each cached model replaces its entry or is added, with the list's priority, and a bundled model that the list lacks stays after the list. It writes only model metadata, not the cache's identity, ETag, or time. Without the variable, the test is skipped.
+3. Update the date of the list in `codex.go` (`bundledJSON`), in this README, and in `TestBundled_KnowsTheCurrentModels` (`manager_test.go`). Add the new models to that test.
+4. Run `go test ./...`. Tests that show the bundled list, such as the windows in `uah models` and the `spawn_agent` message, can change.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="models" files="model.go suggest.go" -->
@@ -33,9 +42,9 @@ Lists are ordered by Codex's `priority`, lowest first; a model without a priorit
 
 `Catalog.Metadata` finds the entry whose metadata applies to an ID in Codex's order: the exact ID, then the longest ID that starts it (`gpt-5.5-2026-01-01` → `gpt-5.5`), then the same after one simple namespace (`openai/gpt-5.5` → `gpt-5.5`). The model profiles find their row with the same matcher (`match`). `Window` uses it: the session provider's last catalog first, then the bundled one. `compaction.ContextWindow` is the one function every caller uses for a context window: `model_context_window` when it is set, then the catalog the caller passes (a `Manager.Window`), then 272,000 tokens (`DefaultWindow`). There is no process-wide catalog: `app.Setup` builds one per session (`Result.Models`) and hands it to the embedded engine, the subagents' model check, and the TUI; `uah config` uses the shipped catalog alone (`BundledWindow`), and the cached list at any age (`Cached`) for the default model.
 
-`Catalog.Verbosity` picks a request's `text.verbosity` as Codex's `ModelClient` does (`core/src/client.rs`): a model whose entry has `support_verbosity` gets `model_verbosity` when it is set, else the entry's `default_verbosity`; any other model, or one no entry describes, gets none, and a `model_verbosity` set for it is reported as ignored (Codex warns). `Manager.Verbosity` answers from the provider's last list, else the bundled one, as `ApplyPatch` does. Codex's catalog at rust-v0.159.1 marks every model as supporting verbosity, with `low` as the default except `gpt-daybreak-red-latest` (`high`).
+`Catalog.Verbosity` picks a request's `text.verbosity` as Codex's `ModelClient` does (`core/src/client.rs`): a model whose entry has `support_verbosity` gets `model_verbosity` when it is set, else the entry's `default_verbosity`; any other model, or one no entry describes, gets none, and a `model_verbosity` set for it is reported as ignored (Codex warns). `Manager.Verbosity` answers from the provider's last list, else the bundled one, as `ApplyPatch` does. The bundled catalog marks every model as supporting verbosity, with `low` as the default except `gpt-daybreak-red-latest` (`high`).
 
-`Manager.EffortUpdates` says whether a request's effort can change with a `configuration_update` item in the history ([effort updates](../engine/README.md#adaptive-effort)), as Codex's `reasoning_effort_override_enabled` (`core/src/client.rs`): on openai or openai-codex, for a model whose entry has `supports_reasoning_effort_updates`, from the provider's last list, else the bundled one. The bundled flags come from later lists: Codex's models.json (gpt-6-astra and gpt-6.1-sol) and the ChatGPT backend's (gpt-6-sol and gpt-6-luna); the gpt-5 models have none.
+`Manager.EffortUpdates` says whether a request's effort can change with a `configuration_update` item in the history ([effort updates](../engine/README.md#adaptive-effort)), as Codex's `reasoning_effort_override_enabled` (`core/src/client.rs`): on openai or openai-codex, for a model whose entry has `supports_reasoning_effort_updates`, from the provider's last list, else the bundled one. The bundled flags come from the ChatGPT backend's list: every gpt-6 model but gpt-reserve has one; the gpt-5 models have none.
 
 `Suggest` returns up to three near misses: the same words in another order first (`gpt-luna-6` → `gpt-6-luna`), then an edit distance within a third of the ID's length.
 <!-- /memoria:section -->
@@ -51,7 +60,7 @@ Models count tokens differently, and they accept different changes to the histor
 | `Window` | The context window. It comes from the catalog, not from the table: `Manager.Profile` reads the session provider's catalog and `BundledProfile` reads the shipped catalog. When no catalog knows the model, it is `DefaultWindow` (272,000 tokens, as Codex). |
 | `BytesPerToken` | The bytes of text in one token, for estimates. It is 4 on every row (Codex's estimate). |
 | `ReasoningBytesPerToken` | The bytes of a reasoning item's encrypted content for one reasoning token, used when the response's reasoning tokens are not known. 0 means Codex's estimate from the length. It is 32 on gpt-6.2 and later models (B3), else 0. |
-| `EditsInPlace` | True when an old tool output can be replaced by a stub without a loss. False means: delete whole items only. On gpt-6.2, an edit makes the server drop every later reasoning item (`prefix_mismatch`, E1). |
+| `EditsInPlace` | True when earlier history may change without losing the model's reasoning: an old tool output replaced by a stub, or whole items deleted. False means that any change before a reasoning item loses it. On gpt-6.2, an edit in place (E1) and a deletion of whole model responses (B1's live test) both make the server drop every later reasoning item (`prefix_mismatch`). |
 | `ReplaysReasoning` | True when the reasoning of earlier turns goes to the model and counts as input. Before GPT-5.6, the server drops it. |
 
 `ProfileFor(model)` finds the row with the catalog's matcher, but ignores case: the exact family, then the longest family that starts the ID, then the same after one simple namespace. A model that no row matches gets the default row: Codex's estimate, edits in place, and all reasoning counted, which is what uah did before the table. The `gpt-` row catches OpenAI models that no other row names, such as gpt-6.3, gpt-6.10, or gpt-7, and treats them as gpt-6.2, the newest measured model. The `gpt-4`, `gpt-daybreak`, and `gpt-oss` rows keep older, unknown, and open-weight GPT models out of it. Only gpt-6.2 is measured (E1); the other rows come from the research report.
@@ -82,7 +91,7 @@ A `Source` lists one provider's models for one login. `NewSource` builds it from
 
 The Codex catalog is also the authority for `/speed ultrafast`: the exact model must advertise the tier for this login. For a workspace or unknown plan, uah reads the authenticated `/wham/config/bundle` requirements before offering it; a failed policy check removes Ultrafast but leaves the other speeds available. The cache identity includes the reported plan and client version.
 
-`client_version` is pinned independently of the bundled catalog, because the backend can gate new models on it; Codex sends its own version (`client_version_to_whole`). The bundled catalog remains from rust-v0.159.1. No request follows a redirect, so credentials go only to the configured host. The ETag comes from the response header.
+`client_version` is pinned independently of the bundled catalog, because the backend can gate new models on it; Codex sends its own version (`client_version_to_whole`). The bundled catalog comes from the backend's list of 2026-11-26 (see [Refresh the bundled catalog](#refresh-the-bundled-catalog)). No request follows a redirect, so credentials go only to the configured host. The ETag comes from the response header.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="cache" files="cache.go manager.go" -->
@@ -105,7 +114,7 @@ Shell completion calls `Cached`. It reads the provider's file without reading cr
 Only a list from the provider (`live` or `cached`, not empty) can refuse a model. With the bundled list or no list, any model passes as before, so a model newer than uah still works.
 
 - `Catalog.Check` gives the `/model` wording: "gpt-luna-6 is not available on openai-codex; did you mean gpt-6-luna?"
-- `Manager.Validate(ctx, provider, model)` is for `spawn_agent`. It uses `OnlineIfUncached` and gives Codex's wording plus the near misses: "Unknown model \`gpt-luna-6\` for spawn_agent. Available models: gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-sol, gpt-5.6-terra. Did you mean \`gpt-6-luna\`?"
+- `Manager.Validate(ctx, provider, model)` is for `spawn_agent`. It uses `OnlineIfUncached` and gives Codex's wording plus the near misses: "Unknown model \`gpt-luna-6\` for spawn_agent. Available models: gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra. Did you mean \`gpt-6-luna\`?"
 
 Both return an `*UnavailableError` that matches `ErrUnavailable`, with the suggestions and the first five visible models as fields.
 <!-- /memoria:section -->

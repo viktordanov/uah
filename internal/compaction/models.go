@@ -6,14 +6,16 @@ import "github.com/viktordanov/uah/internal/models"
 // profile (internal/models/profiles.go, item 165): a change to a model's
 // behavior is one row there.
 
-// EditsInPlaceSafe reports whether the model's provider keeps the
-// reasoning items after an input item that changed since an earlier
-// request. On gpt-6.2-astra it does not: an output stubbed in place makes
-// the server remove every later reasoning item (input_transformations,
-// reason prefix_mismatch), so elision there should delete whole items
-// (ShapeDelete), which keeps them (experiment E1,
-// docs/design/compaction-strategies.md). gpt-6.2 and later are taken to
-// behave so; only gpt-6.2-astra was checked.
+// EditsInPlaceSafe reports whether earlier history may change without
+// losing the model's reasoning: whether the provider keeps the reasoning
+// items after an input item that changed or was removed since an earlier
+// request. On gpt-6.2-astra it does not: an output stubbed in place
+// (experiment E1, docs/design/compaction-strategies.md) and a deletion of
+// whole model responses (B1's live test,
+// docs/ledger/164-compaction-quality/b1-live.md) both make the server
+// remove every later reasoning item (input_transformations, reason
+// prefix_mismatch), so no elision shape keeps them there. gpt-6.2 and
+// later are taken to behave so; only gpt-6.2-astra was checked.
 func EditsInPlaceSafe(model string) bool {
 	return models.ProfileFor(model).EditsInPlace
 }

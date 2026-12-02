@@ -132,7 +132,7 @@ func TestAutomatic_DeleteNeverChangesPartOfAResponse(t *testing.T) {
 	input := append(atomicTurn(), calls(12, func(i int) int { return 100 + 300*(i%3) })...)
 	input = append(input, msg(llm.RoleUser, "more"))
 	env := compaction.Env{Window: 100_000, Limit: 30_000, Model: "gpt-6.2-astra", Settings: compaction.Settings{Elision: compaction.Elision{
-		AfterCalls: 10, BigTokens: 2_000, BigAfterCalls: 3, Shape: compaction.ShapeAuto,
+		AfterCalls: 10, BigTokens: 2_000, BigAfterCalls: 3, Shape: compaction.ShapeDelete,
 	}}}
 	rec, err := compaction.Automatic{}.Compact(context.Background(), compaction.Request{Input: input, Trigger: compaction.TriggerAuto, Start: time.Now()}, env)
 	require.NoError(t, err)
@@ -194,29 +194,31 @@ func TestApply_DeletedCallsStayPrefixStable(t *testing.T) {
 func TestElision_ShapeFor(t *testing.T) {
 	assert.Equal(t, compaction.ShapeStub, compaction.Elision{}.ShapeFor("gpt-6.2-astra"), "the default stays the stub, on every model")
 	assert.Equal(t, compaction.ShapeDelete, compaction.Elision{Shape: compaction.ShapeDelete}.ShapeFor("gpt-6-astra"))
+	// auto stubs on every model: where edits are safe a stub keeps the
+	// reasoning, and on gpt-6.2 a deletion loses it as a stub does (B1).
 	auto := compaction.Elision{Shape: compaction.ShapeAuto}
-	for model, want := range map[string]compaction.ElideShape{
-		"gpt-6.2-astra":        compaction.ShapeDelete,
-		"gpt-6.3":              compaction.ShapeDelete,
-		"gpt-6.10-mini":        compaction.ShapeDelete,
-		"gpt-7":                compaction.ShapeDelete,
-		"openai/gpt-6.2-astra": compaction.ShapeDelete,
-		"GPT-6.2":              compaction.ShapeDelete,
-		"gpt-6-astra":          compaction.ShapeStub,
-		"gpt-6.1-sol":          compaction.ShapeStub,
-		"gpt-5.6":              compaction.ShapeStub,
-		"gpt-oss-120b":         compaction.ShapeStub,
-		"claude-opus-5-5":      compaction.ShapeStub,
-		"":                     compaction.ShapeStub,
+	for model, safe := range map[string]bool{
+		"gpt-6.2-astra":        false,
+		"gpt-6.3":              false,
+		"gpt-6.10-mini":        false,
+		"gpt-7":                false,
+		"openai/gpt-6.2-astra": false,
+		"GPT-6.2":              false,
+		"gpt-6-astra":          true,
+		"gpt-6.1-sol":          true,
+		"gpt-5.6":              true,
+		"gpt-oss-120b":         true,
+		"claude-opus-5-5":      true,
+		"":                     true,
 	} {
-		assert.Equal(t, want, auto.ShapeFor(model), model)
-		assert.Equal(t, want == compaction.ShapeStub, compaction.EditsInPlaceSafe(model), model)
+		assert.Equal(t, compaction.ShapeStub, auto.ShapeFor(model), model)
+		assert.Equal(t, safe, compaction.EditsInPlaceSafe(model), model)
 	}
 }
 
 // TestAutomatic_ElidesInTheConfiguredShape: the elision pass deletes whole
-// calls in ShapeDelete and stubs them otherwise; a summary after it keeps
-// the deleted calls still after what it covers.
+// calls in ShapeDelete and stubs them otherwise, ShapeAuto included; a
+// summary after it keeps the deleted calls still after what it covers.
 func TestAutomatic_ElidesInTheConfiguredShape(t *testing.T) {
 	ctx := context.Background()
 	input := append([]llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "go")}, calls(14, func(int) int { return 500 })...)
@@ -230,6 +232,12 @@ func TestAutomatic_ElidesInTheConfiguredShape(t *testing.T) {
 	assert.Empty(t, stubbed.Deleted)
 
 	env.Settings.Elision.Shape = compaction.ShapeAuto
+	auto, err := compaction.Automatic{}.Compact(ctx, req, env)
+	require.NoError(t, err)
+	assert.Equal(t, stubbed.Elided, auto.Elided, "auto stubs on gpt-6.2-astra: a deletion would lose the reasoning too")
+	assert.Empty(t, auto.Deleted)
+
+	env.Settings.Elision.Shape = compaction.ShapeDelete
 	deleted, err := compaction.Automatic{}.Compact(ctx, req, env)
 	require.NoError(t, err)
 	assert.Empty(t, deleted.Elided)

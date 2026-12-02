@@ -94,6 +94,6 @@ func TestModelsMarksNewDefault(t *testing.T) {
 
 	require.Equal(t, 0, res.code, res.stderr)
 	assert.Equal(t, "2 models from openai-codex (live list)\n"+
-		"gpt-6.1-sol · 272k context · effort low (low, medium, high, xhigh, max, ultra) · fast · default\n"+
+		"gpt-6.1-sol · 500k context · effort low (low, medium, high, xhigh, max, ultra) · fast · default\n"+
 		"gpt-6-sol · 272k context · effort medium (low, medium, high, xhigh, max, ultra) · fast\n", res.stdout, "the bundled catalog fills in what the list leaves out")
 }

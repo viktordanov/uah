@@ -26,7 +26,7 @@ Adapted in uah:
 | `internal/instructions/codex.go` (`SubagentNote`) | Two lines of the subagent role text, `model_messages.multi_agent.role.subagent` in `codex-rs/models-manager/models.json` |
 | `internal/instructions/environment.go` | The `<environment_context>` format (`codex-rs/core/src/context/world_state/environment.rs`, `core/src/context/environment_context.rs`) |
 | `internal/tui/render/markdown/table.go` | Table layout: padding, gaps, rules, fitting columns to the width, and the key/value records (`codex-rs/tui/src/markdown_render.rs`, `markdown_render/table_key_value.rs`) |
-| `internal/models/bundled.json` | The bundled model catalog, `codex-rs/models-manager/models.json` (a subset of its fields) |
+| `internal/models/bundled.json` | The bundled model catalog in the shape of `codex-rs/models-manager/models.json` (a subset of its fields); the models the ChatGPT backend no longer lists are from that file |
 | `internal/engine/codexauth/refresh.go` | The ChatGPT token refresh: the request, the client ID and endpoint, and how a refusal is classified (`codex-rs/login/src/auth/manager.rs`, `login/src/oauth/client.rs`, `login/src/oauth/error.rs`) |
 | `internal/cmdparse/parsed.go`, `parse.go`, `summarize.go`, `operands.go`, `format.go`, `script.go`, and `parse_test.go` | The command classifier at `rust-v0.159.1`: `codex-rs/shell-command/src/parse_command.rs` (reads, listings, searches, and its tests), `codex-rs/protocol/src/parse_command.rs` (`ParsedCommand`), and the word-only command check in `codex-rs/shell-command/src/bash.rs`, parsed with `mvdan.cc/sh` instead of tree-sitter; without PowerShell |
 

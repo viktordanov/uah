@@ -25,9 +25,12 @@ package models
 //     usage's per-item attribution on the owner's six sessions is 32 bytes
 //     of encrypted content for each reasoning token. The estimate uses it
 //     only when the response's reported reasoning tokens are missing.
+//   - B1: B1's live test, docs/ledger/164-compaction-quality/b1-live.md
+//     (gpt-6.2-astra, 2026-12-03): deleting whole model responses also
+//     makes the server drop every later reasoning item.
 //
-// EditsInPlace is measured only on gpt-6.2 (E1). On the rows before it,
-// true is assumed from Q4's "GPT-6.2 and later".
+// EditsInPlace is measured only on gpt-6.2 (E1, B1). On the rows before
+// it, true is assumed from Q4's "GPT-6.2 and later".
 //
 // BytesPerToken is Codex's 4 on every row. ReasoningBytesPerToken is 0
 // (Codex's estimate from the length) except on gpt-6.2 and on "gpt-", the
@@ -67,10 +70,12 @@ var profiles = []Profile{
 	// out of this row. Source: Q4.
 	{Family: "gpt-6.1-", BytesPerToken: 4, EditsInPlace: true, ReplaysReasoning: true},
 
-	// GPT-6.2 (gpt-6.2-astra): an output edited in place makes the server
-	// drop every later reasoning item (prefix_mismatch); deleting whole
-	// items keeps them. Old reasoning counts as input, about one token for
-	// each reasoning token it took to make. Source: E1. E0 measured the
+	// GPT-6.2 (gpt-6.2-astra): any change before a reasoning item makes the
+	// server drop every later reasoning item (prefix_mismatch), whether an
+	// output edited in place (E1) or whole model responses deleted (B1), so
+	// no elision shape keeps the reasoning. Old reasoning counts as input,
+	// about one token for each reasoning token it took to make. Source: E1,
+	// B1. E0 measured the
 	// estimate at 1.42 of the reported input here; per item, Codex's
 	// estimate of reasoning is about 5 times the tokens the server
 	// attributes. Source: E1; ReasoningBytesPerToken from B3 (six

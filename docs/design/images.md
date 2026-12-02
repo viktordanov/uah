@@ -108,7 +108,7 @@ The text takes the same path as any message: session, engine, runner inbox, and 
 
 ### The model request
 
-The embedded engine's switcher rewrites every request, compaction summaries included (`embedded/images.go`). A user message with tags loses them. Each image then follows the message as a `ViewImage` call with `{"path": "[Image #1]"}` and its result: the image's data URL and the line "[Image #1], pasted by the user with their message; W×H". The call IDs (`uah_image_<item>_<n>`) come from the item's place in the request, so the rewrite is the same on every request and the prompt cache still matches. A missing file becomes an error text in the result, and the pair stays valid.
+The embedded engine's switcher rewrites every request, compaction summaries included (`embedded/images.go`). A user message with tags loses them. Each image then follows the message as a `ViewImage` call with `{"path": "[Image #1]"}` and its result: the image's data URL and the line "[Image #1], pasted by the user with their message; W×H". Each call ID is `uah_image_` and 20 hex digits of a SHA-256 over the image's file name in the store, its number in the message, and the message's text with its tags. A count tells identical messages apart. The ID does not depend on the message's place in the request, so the rewrite is the same on every request, and the prompt cache still matches after a compaction or an elision removes earlier items. Until B6, the ID came from that place (`uah_image_<item>_<n>`), so a compaction renamed every later image and changed the request's prefix; a session resumed after the change sends new IDs once. A missing file becomes an error text in the result, and the pair stays valid.
 
 ### The TUI
 

@@ -12,8 +12,8 @@ COMPACTION-VIEW
 │   ├── B2  input_transformations read; warns only on prefix_mismatch          [done]
 │   ├── B3  reasoning counted from reported tokens (1.42 → 0.90 on gpt-6.2)    [done]
 │   ├── B4  tool definitions counted; evaluation estimates as the engine       [done]
-│   ├── B5  bundled model list lacks gpt-6.2-astra                            [next]
-│   └── B6  pasted-image calls renamed by compaction (to verify)              [next]
+│   ├── B5  bundled model list now has the gpt-6.2 models (1eaf309a)          [done]
+│   └── B6  pasted-image calls keep their IDs across compaction (1eaf2020)    [done]
 │
 ├── 2. One place for model differences ─ 165 · ledger/165-model-profile
 │   ├── 165 profile table + readers                                           [done]
@@ -38,14 +38,13 @@ COMPACTION-VIEW
 |---|---|---|---|
 | B1 | Elision drops gpt-6.2's later reasoning | `[done]` | Closed as model behavior: 9/9 tasks passed either way (`164-compaction-quality/b1-live.md`) |
 | B2 to B4 | `input_transformations`, reasoning and tool estimates | `[done]` | Nothing: on `feat/compaction-strategy` |
-| B5 | The bundled model list lacks gpt-6.2-astra | `[next]` | Agent |
-| B6 | Pasted-image calls are named by request position | `[next]` | Agent: verify first |
+| B5, B6 | Bundled model list; stable pasted-image IDs | `[done]` | Nothing: on `feat/compaction-strategy` |
 
 ## 2. One place for model differences
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 165 | One model profile in the harness ([folder](165-model-profile/README.md)) | `[run]` | Agent: correct the gpt-6.2 row after B1 (with B5, B6) |
+| 165 | One model profile in the harness ([folder](165-model-profile/README.md)) | `[done]` | Nothing: on `feat/compaction-strategy` (1eafa29a corrected gpt-6.2) |
 
 ## 3. Prove which compaction is best
 

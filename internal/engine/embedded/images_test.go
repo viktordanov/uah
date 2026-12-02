@@ -49,7 +49,10 @@ func TestEmbedded_SendsPastedImages(t *testing.T) {
 	first := reqs[0]
 	assert.Equal(t, []string{"what is [Image #1] next to [Image #2]?"}, first.UserTexts, "the tags never reach the model")
 	assert.Equal(t, []string{url}, first.ToolImages)
-	assert.Equal(t, []string{"uah_image_1_1", "uah_image_1_2"}, first.CallIDs)
+	require.Len(t, first.CallIDs, 2)
+	assert.True(t, strings.HasPrefix(first.CallIDs[0], "uah_image_"), first.CallIDs[0])
+	assert.NotEqual(t, first.CallIDs[0], first.CallIDs[1], "each image has its own call")
+	assert.Equal(t, first.CallIDs, reqs[1].CallIDs, "and keeps it on the next request")
 	require.Len(t, first.ToolOutputs, 2)
 	assert.Contains(t, first.ToolOutputs[0], "[Image #1], pasted by the user")
 	assert.Contains(t, first.ToolOutputs[1], "[Image #2] pasted by the user is no longer available")
@@ -99,4 +102,39 @@ func TestEmbedded_ResumesAMigratedSession(t *testing.T) {
 	require.Len(t, reqs, 2)
 	assert.Equal(t, []string{url}, reqs[1].ToolImages, "the image resolves in the new home")
 	assert.Equal(t, "what is [Image #1]?", reqs[1].UserTexts[0])
+}
+
+// TestEmbedded_APastedImageKeepsItsCallIDAcrossACompaction (B6): the
+// compaction removes the tool call before the message with the image, and the
+// image's ViewImage call keeps its ID in the summary request and after it.
+func TestEmbedded_APastedImageKeepsItsCallIDAcrossACompaction(t *testing.T) {
+	e := newEnv(t,
+		fakellm.Reply{Commands: []string{"echo one"}},
+		fakellm.Reply{Text: "answer one"},
+		fakellm.Reply{Text: "a square"},
+		fakellm.Reply{Text: "SUMMARY"},
+		fakellm.Reply{Text: "answer three"},
+	)
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 12, 8))))
+	img, err := images.Store{Dir: images.DirIn(e.StateDir)}.Put(buf.Bytes())
+	require.NoError(t, err)
+	img.Label = images.Label(1)
+
+	s, ev := e.open(t, e.compacting(0), "")
+	ask(t, s, ev, "first")
+	ask(t, s, ev, images.Join("what is [Image #1]?", []images.Image{img}))
+	require.NoError(t, s.Compact())
+	ask(t, s, ev, "third")
+
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 5)
+	asked := reqs[2]
+	require.Equal(t, []string{"call-1-0", asked.CallIDs[1]}, asked.CallIDs)
+	imageID := asked.CallIDs[1]
+	assert.True(t, strings.HasPrefix(imageID, "uah_image_"), imageID)
+	assert.Equal(t, []string{"call-1-0", imageID}, reqs[3].CallIDs, "the summary request")
+	assert.Equal(t, []string{"first", "what is [Image #1]?", summaryText("SUMMARY"), "third"}, reqs[4].UserTexts)
+	assert.Equal(t, []string{imageID}, reqs[4].CallIDs, "the command's call is gone, and the image keeps its ID")
+	assert.Len(t, reqs[4].ToolImages, 1)
 }
