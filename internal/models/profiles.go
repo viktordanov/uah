@@ -22,8 +22,9 @@ package models
 //     measured by uah.
 //   - B3: the fix of B3 on the Bugs list (docs/ledger/BUGS-VIEW.md),
 //     fix/compaction-bugs 1eaf0e40: on gpt-6.2-astra, the median of the
-//     usage's per-item attribution on the owner's sessions is 32 bytes of
-//     encrypted content for each reasoning token.
+//     usage's per-item attribution on the owner's six sessions is 32 bytes
+//     of encrypted content for each reasoning token. The estimate uses it
+//     only when the response's reported reasoning tokens are missing.
 //
 // EditsInPlace is measured only on gpt-6.2 (E1). On the rows before it,
 // true is assumed from Q4's "GPT-6.2 and later".
@@ -39,7 +40,8 @@ var profiles = []Profile{
 
 	// OpenAI models that no row below names, such as gpt-6.3, gpt-6.10, or
 	// gpt-7: as gpt-6.2, the newest measured. Source: Q4 ("GPT-6.2 and
-	// later"), B3.
+	// later"); ReasoningBytesPerToken from B3 (six sessions, used only when
+	// a response's reported reasoning tokens are missing).
 	{Family: "gpt-", BytesPerToken: 4, ReasoningBytesPerToken: 32, EditsInPlace: false, ReplaysReasoning: true},
 
 	// GPT-4 (gpt-4o, gpt-4.1): older models, kept out of the "gpt-" row;
@@ -71,7 +73,9 @@ var profiles = []Profile{
 	// each reasoning token it took to make. Source: E1. E0 measured the
 	// estimate at 1.42 of the reported input here; per item, Codex's
 	// estimate of reasoning is about 5 times the tokens the server
-	// attributes. Source: E1, B3.
+	// attributes. Source: E1; ReasoningBytesPerToken from B3 (six
+	// sessions, used only when a response's reported reasoning tokens are
+	// missing).
 	{Family: "gpt-6.2", BytesPerToken: 4, ReasoningBytesPerToken: 32, EditsInPlace: false, ReplaysReasoning: true},
 
 	// gpt-daybreak-*: the generation is not known, so the default's values,

@@ -26,7 +26,7 @@ The rows:
 | `gpt-daybreak` | yes | yes | 0 | Generation not known; the default's values, as fix/compaction-bugs had them |
 | `gpt-oss` (open weights) | yes | yes | 0 | The default's values, kept out of `gpt-` |
 
-`BytesPerToken` is 4 on every row: Codex's estimate. Only E1 is measured by uah. "Assumed" edits in place come from Q4's "GPT-6.2 and later"; E1 tested gpt-6.2 alone.
+`BytesPerToken` is 4 on every row: Codex's estimate. The estimate of a reasoning item uses the reasoning tokens its response reported first (`compaction.Estimator`, from the B3 fix); `ReasoningBytesPerToken` is only the fallback for an item without them, and 0 there keeps Codex's formula. Only E1 is measured by uah. "Assumed" edits in place come from Q4's "GPT-6.2 and later"; E1 tested gpt-6.2 alone.
 
 ## What reads it
 
