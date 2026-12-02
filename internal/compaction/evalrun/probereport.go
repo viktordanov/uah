@@ -93,7 +93,7 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "## Scores")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Mean over the repeats, and the spread (highest − lowest) in brackets. P1 to P3 are the judge's 0–5, P5 its 0/1 (same intent); P4 is the recall of the changed files.")
+	fmt.Fprintln(w, "Mean over the repeats, and the spread (highest − lowest) in brackets. P1 to P3 are the judge's 0–5, P5 its 0/1 (same intent); P4 is the recall of the changed files, which the reference takes from apply_patch calls only.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "| cut | "+strings.Join(p.Probes, " | ")+" |")
 	fmt.Fprintln(w, "| --- |"+strings.Repeat(" --- |", len(p.Probes)))
@@ -115,7 +115,9 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "## Other measures")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "| cut | P2 rules recalled | P2 rules invented | P3 failing commands named | P4 precision | P5 reasonable (0–2) |")
+	fmt.Fprintln(w, "P4's precision is a lower bound: a file changed by a shell command (a redirect, mv, cp, rm) is not in the reference, so listing it counts against the answer.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "| cut | P2 rules recalled | P2 rules invented | P3 failing commands named | P4 precision (at least) | P5 reasonable (0–2) |")
 	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- |")
 	for _, c := range cuts {
 		if c.Skipped != "" {
@@ -138,11 +140,11 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Per cut: the reported input against the estimate of the expected request, and the input items the provider removed before the model read them (its input_transformations). A ratio far from the others is a record the engine set aside, or reasoning the provider removed.")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "| cut | runs | valid | mean input | input against expected | items the provider removed (mean) |")
-	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- |")
+	fmt.Fprintln(w, "| cut | runs | valid | mean input | input against expected | items the provider removed (mean) | changes by type, action and reason (mean per run) |")
+	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- | --- |")
 	for _, c := range cuts {
 		if s := perCut[c.Name]; s != nil {
-			fmt.Fprintf(w, "| %s | %d | %d | %s | %s | %s |\n", c.Name, s.n, s.valid, thousands(int64(mean(s.input))), ratio(s.ratio), meanSpread(s.removed, false))
+			fmt.Fprintf(w, "| %s | %d | %d | %s | %s | %s | %s |\n", c.Name, s.n, s.valid, thousands(int64(mean(s.input))), ratio(s.ratio), meanSpread(s.removed, false), s.changeText())
 		}
 	}
 	fmt.Fprintln(w)
@@ -153,6 +155,9 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 type callStats struct {
 	n, valid                                       int
 	input, cached, output, seconds, ratio, removed []float64
+	// changes are the provider's input changes by "type action reason",
+	// one count per valid run.
+	changes map[string][]float64
 }
 
 // collect reads the answers and judgments into cells, and the calls'
@@ -238,6 +243,31 @@ func (s *callStats) add(a Answer) {
 		s.ratio = append(s.ratio, float64(a.Usage.Input)/float64(a.Expected))
 	}
 	s.removed = append(s.removed, float64(a.Removed()))
+	if s.changes == nil {
+		s.changes = map[string][]float64{}
+	}
+	counts := a.ChangeCounts()
+	for k := range counts {
+		if _, ok := s.changes[k]; !ok {
+			s.changes[k] = make([]float64, s.valid-1) // the earlier runs had none
+		}
+	}
+	for k := range s.changes {
+		s.changes[k] = append(s.changes[k], float64(counts[k]))
+	}
+}
+
+// changeText is the mean changes per run, by type, action and reason.
+func (s *callStats) changeText() string {
+	if len(s.changes) == 0 {
+		return "no change"
+	}
+	parts := make([]string, 0, len(s.changes))
+	for _, k := range slices.Sorted(maps.Keys(s.changes)) {
+		parts = append(parts, fmt.Sprintf("%s %.1f", k, mean(s.changes[k])))
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 // writeValidity writes V1 to V4.

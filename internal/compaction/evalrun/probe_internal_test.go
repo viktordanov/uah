@@ -43,7 +43,7 @@ func TestProbeSession_SendsTheRecordsView(t *testing.T) {
 	prep, err := Prepare(ctx, plan, ids[0], PrepareOptions{Lab: fixtureSessions, Scratch: t.TempDir(), Summaries: &Summaries{}, Remote: remote.For, Window: remoteWindow})
 	require.NoError(t, err)
 	later := Plan{Name: "t", Rounds: []int{2, 3}, Strategies: []string{"S1a", "S3"}, Probes: []string{ProbeGoal}, Repeats: 1}
-	more, err := Prepare(ctx, later, ids[0], PrepareOptions{Lab: fixtureSessions, Scratch: t.TempDir(), Summaries: &Summaries{}, Window: 8_000})
+	more, err := Prepare(ctx, later, ids[0], PrepareOptions{Lab: fixtureSessions, Scratch: t.TempDir(), Summaries: &Summaries{}, Remote: remote.For, Window: 8_000})
 	require.NoError(t, err)
 	for _, c := range more.Cuts {
 		c.Name += "-small"
@@ -66,6 +66,7 @@ func TestProbeSession_SendsTheRecordsView(t *testing.T) {
 		assert.Equal(t, first.Point, byName[prefix+"-"+s+"-r1"].Point, "%s compacts first where the raw history reaches the limit", s)
 	}
 	assert.Equal(t, "remote", byName[prefix+"-S2-r1"].Method)
+	assert.Contains(t, []string{"elide", "remote"}, byName[prefix+"-S1a-r1"].Method, "S1a elides, else asks the provider, as a session on openai-codex does")
 
 	probed := 0
 	for _, c := range prep.Cuts {
@@ -115,7 +116,7 @@ func TestReplayHistory_StopsAfterMaxRounds(t *testing.T) {
 	require.NoError(t, err)
 	history, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
 	require.NoError(t, err)
-	chains, err := ReplayHistory(context.Background(), ids[0], history, ChainOptions{Strategies: OnlyChained(ChainStrategies(), []string{"uah automatic"}), Window: 8_000, MaxRounds: 2})
+	chains, err := ReplayHistory(context.Background(), ids[0], history, ChainOptions{Strategies: OnlyChained(ChainStrategies(), []string{"summary + ledger"}), Window: 8_000, MaxRounds: 2})
 	require.NoError(t, err)
 	require.Len(t, chains, 1)
 	require.Len(t, chains[0].Rounds, 2)
@@ -155,8 +156,8 @@ time=2026-12-02T10:00:02Z level=INFO msg="the provider changed the request's inp
 `)
 	got := parseTransformations(log)
 	assert.Equal(t, []Transformation{
-		{Kind: "turn", Model: "gpt-6.2-astra", Removed: 3, Changes: "reasoning removed prefix_mismatch: 3"},
-		{Kind: "direct", Model: "gpt-6-astra", Removed: 1, Changes: "reasoning removed turn_boundary: 1"},
+		{Kind: "turn", Model: "gpt-6.2-astra", Removed: 3, Changes: "reasoning removed prefix_mismatch: 3", Counts: []InputCount{{Type: "reasoning", Action: "removed", Reason: "prefix_mismatch", Count: 3}}},
+		{Kind: "direct", Model: "gpt-6-astra", Removed: 1, Changes: "reasoning removed turn_boundary: 1", Counts: []InputCount{{Type: "reasoning", Action: "removed", Reason: "turn_boundary", Count: 1}}},
 	}, got)
 	assert.Equal(t, 4, Answer{Transformations: got}.Removed())
 	assert.Empty(t, parseTransformations([]byte("level=INFO msg=other\n")))
@@ -182,13 +183,34 @@ func TestPlan_SessionModelsAndRounds(t *testing.T) {
 	assert.True(t, p.sameCuts(q), "more repeats or calls keep the cuts")
 }
 
-func TestProbeStrategy_S1aTakesEitherName(t *testing.T) {
+func TestProbeStrategies_AreProductionAndCodex(t *testing.T) {
 	s, ok := probeStrategy("S1a")
 	require.True(t, ok)
 	c, ok := chainedFor(s)
 	require.True(t, ok)
-	assert.Contains(t, []string{"uah automatic (stub)", "uah automatic"}, c.Name)
-	s, ok = probeStrategy("uah automatic (delete)")
+	assert.Equal(t, ProductionStub, c.Name)
+	s, ok = probeStrategy(ProductionDelete)
 	require.True(t, ok, "S1b by its name")
 	assert.Equal(t, "S1b", s.ID)
+	_, ok = chainedFor(s)
+	_, deletes := deleteElision(compaction.DefaultElision)
+	assert.Equal(t, deletes, ok, "S1b runs once the delete shape is on the branch")
+	s, _ = probeStrategy("S3")
+	c, ok = chainedFor(s)
+	require.True(t, ok)
+	assert.Equal(t, compaction.CodexPrompt, c.Prompt, "S3 is Codex's local summary with Codex's prompt")
+}
+
+func TestProductionChained_FailsWithoutTheRemote(t *testing.T) {
+	_, _, err := chainProduction(compaction.DefaultElision)(context.Background(), nil, nil, Env{})
+	assert.Error(t, err)
+}
+
+func TestParseCounts(t *testing.T) {
+	assert.Equal(t, []InputCount{
+		{Type: "reasoning", Action: "removed", Reason: "prefix_mismatch", Count: 3},
+		{Type: "message", Action: "removed", Count: 1},
+	}, parseCounts("reasoning removed prefix_mismatch: 3; message removed : 1; garbage"))
+	a := Answer{Transformations: []Transformation{{Counts: parseCounts("reasoning removed prefix_mismatch: 3")}, {Counts: parseCounts("reasoning removed prefix_mismatch: 2")}}}
+	assert.Equal(t, map[string]int{"reasoning removed prefix_mismatch": 5}, a.ChangeCounts())
 }

@@ -51,6 +51,9 @@ type Chained struct {
 	// Opaque is a strategy whose summary the rules cannot read.
 	Opaque    bool
 	Compactor Compactor
+	// Prompt, when set, is the prompt of its summaries instead of the
+	// replay's (ChainOptions.Prompted gives them).
+	Prompt string
 }
 
 // errNothingToCover means a compactor found nothing it can compact.

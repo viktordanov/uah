@@ -44,6 +44,9 @@ type ChainOptions struct {
 	// Remote is the provider's remote compaction, for a strategy that
 	// makes a real one (nil: none).
 	Remote RemoteFor
+	// Prompted gives the summaries for a strategy with its own prompt
+	// (Chained.Prompt); nil, or a nil result, uses Summaries.
+	Prompted func(prompt string) *Summaries
 }
 
 // ChainRounds is how many rounds a chained replay measures by default.
@@ -242,6 +245,12 @@ func replaySession(ctx context.Context, id string, history []llm.Item, opts Chai
 	var wg sync.WaitGroup
 	for i, s := range opts.Strategies {
 		wg.Go(func() {
+			env := env
+			if s.Prompt != "" && opts.Prompted != nil {
+				if sums := opts.Prompted(s.Prompt); sums != nil {
+					env.Summaries = sums
+				}
+			}
 			runs[i], errs[i] = r.run(ctx, s, env, opts)
 			runs[i].Session = id
 		})

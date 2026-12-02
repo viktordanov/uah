@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -224,18 +225,39 @@ func (r *probeRun) prepare(ctx context.Context) error {
 func (r *probeRun) prepareSession(ctx context.Context, id, scratch, file string) error {
 	model := r.plan.modelFor(r.opts.sessions(), id)
 	effort := llm.ReasoningEffort(r.plan.Effort)
-	live, closeLive, err := Live(probeProvider, model, effort, "", r.opts.getenv())
+	var closers []func() error
+	defer func() {
+		for _, c := range closers {
+			_ = c()
+		}
+	}()
+	summaries := func(prompt string) (*Summaries, error) {
+		live, closeLive, err := Live(probeProvider, model, effort, prompt, r.opts.getenv())
+		if err != nil {
+			return nil, err
+		}
+		closers = append(closers, closeLive)
+
+		return &Summaries{Dir: filepath.Join(r.opts.summaries(), model), Prompt: prompt, Live: func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
+			if err := r.budget.take(); err != nil {
+				return compaction.Summary{}, err
+			}
+
+			return live(ctx, view)
+		}}, nil
+	}
+	sums, err := summaries("")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = closeLive() }()
-	sums := &Summaries{Dir: filepath.Join(r.opts.summaries(), model), Live: func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
-		if err := r.budget.take(); err != nil {
-			return compaction.Summary{}, err
+	prompted := map[string]*Summaries{}
+	for _, c := range probeChains() {
+		if c.Prompt != "" && prompted[c.Prompt] == nil {
+			if prompted[c.Prompt], err = summaries(c.Prompt); err != nil {
+				return err
+			}
 		}
-
-		return live(ctx, view)
-	}}
+	}
 	var remote RemoteFor
 	if r.needsRemote() {
 		lab, err := embedded.NewLabRemote(probeProvider, "", model, effort, probeCacheKey, r.opts.getenv())
@@ -245,7 +267,10 @@ func (r *probeRun) prepareSession(ctx context.Context, id, scratch, file string)
 		defer lab.Close()
 		remote = cachedRemote(lab.For, r.opts.remotes(), model, r.budget)
 	}
-	prep, err := Prepare(ctx, r.plan, id, PrepareOptions{Lab: r.opts.sessions(), Scratch: scratch, Summaries: sums, Remote: remote, Window: r.plan.Window, Progress: r.opts.Progress})
+	prep, err := Prepare(ctx, r.plan, id, PrepareOptions{
+		Lab: r.opts.sessions(), Scratch: scratch, Summaries: sums, Remote: remote, Window: r.plan.Window, Progress: r.opts.Progress,
+		Prompted: func(prompt string) *Summaries { return prompted[prompt] },
+	})
 	if err != nil {
 		return err
 	}
@@ -254,7 +279,9 @@ func (r *probeRun) prepareSession(ctx context.Context, id, scratch, file string)
 			return err
 		}
 	}
-	r.opts.logf("session %.8s on %s: summaries %d cached, %d from the model, %d stubs", id, model, sums.Sources[SourceCache], sums.Sources[SourceModel], sums.Sources[SourceStub])
+	for _, s := range append([]*Summaries{sums}, slices.Collect(maps.Values(prompted))...) {
+		r.opts.logf("session %.8s on %s: summaries (prompt %d bytes) %d cached, %d from the model, %d stubs", id, model, len(s.Prompt), s.Sources[SourceCache], s.Sources[SourceModel], s.Sources[SourceStub])
+	}
 
 	return writeJSON(file, prep.Cuts)
 }

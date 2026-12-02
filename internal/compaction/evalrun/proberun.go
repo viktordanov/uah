@@ -93,6 +93,57 @@ type Transformation struct {
 	Model   string `json:"model"`
 	Removed int    `json:"removed"`
 	Changes string `json:"changes"`
+	// Counts are Changes by item type, action and reason.
+	Counts []InputCount `json:"counts,omitempty"`
+}
+
+// InputCount is how many items of a type the provider changed with an
+// action (removed) for a reason (prefix_mismatch).
+type InputCount struct {
+	Type   string `json:"type"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
+}
+
+// parseCounts reads the engine's grouped changes: "<type> <action>
+// <reason>: <count>", joined by "; ".
+func parseCounts(changes string) []InputCount {
+	var out []InputCount
+	for part := range strings.SplitSeq(changes, "; ") {
+		head, n, ok := strings.Cut(part, ": ")
+		count, err := strconv.Atoi(strings.TrimSpace(n))
+		if !ok || err != nil {
+			continue
+		}
+		f := strings.SplitN(strings.TrimSpace(head), " ", 3)
+		c := InputCount{Count: count}
+		for i, v := range f {
+			switch i {
+			case 0:
+				c.Type = v
+			case 1:
+				c.Action = v
+			case 2:
+				c.Reason = v
+			}
+		}
+		out = append(out, c)
+	}
+
+	return out
+}
+
+// ChangeCounts sums the run's changes by action and reason.
+func (a Answer) ChangeCounts() map[string]int {
+	out := map[string]int{}
+	for _, t := range a.Transformations {
+		for _, c := range t.Counts {
+			out[strings.TrimSpace(c.Type+" "+c.Action+" "+c.Reason)] += c.Count
+		}
+	}
+
+	return out
 }
 
 // Removed is how many input items the provider removed in the run.
@@ -125,8 +176,11 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 		args = append(args, "--session", c.Session)
 	}
 	model := cmp.Or(c.Model, e.Model)
-	// The engine logs every response's input changes at info.
-	args = append(args, "--tools", "", "--sandbox", "read-only", "-C", ws, "-m", model, "-e", e.Effort, "--json", "--max-attempts", "1", "--log-level", "info")
+	// The engine logs every response's input changes at info. Adaptive
+	// effort, which the sessions turned on, stays off, so the effort is the
+	// plan's (or what the session's own effort updates set).
+	args = append(args, "--tools", "", "--sandbox", "read-only", "-C", ws, "-m", model, "-e", e.Effort, "--adaptive-effort", "off",
+		"--json", "--max-attempts", "1", "--log-level", "info")
 	if e.BaseURL != "" {
 		args = append(args, "--base-url", e.BaseURL)
 	}
@@ -240,6 +294,7 @@ func parseTransformations(log []byte) []Transformation {
 				t.Changes = v
 			}
 		}
+		t.Counts = parseCounts(t.Changes)
 		out = append(out, t)
 	}
 

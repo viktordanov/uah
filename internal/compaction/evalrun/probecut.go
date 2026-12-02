@@ -65,9 +65,12 @@ type PrepareOptions struct {
 	// Lab holds the session copies; Scratch is where captures go.
 	Lab, Scratch string
 	Summaries    *Summaries
-	Remote       RemoteFor
-	Window       int64
-	Progress     io.Writer
+	// Prompted gives the summaries of a strategy with its own prompt (S3's
+	// Codex prompt).
+	Prompted func(prompt string) *Summaries
+	Remote   RemoteFor
+	Window   int64
+	Progress io.Writer
 }
 
 // Prepare captures a session's history, replays the plan's chained
@@ -92,7 +95,7 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 			chained = append(chained, c)
 		}
 	}
-	chains, err := ReplayHistory(ctx, id, history, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: slices.Max(plan.roundsFor(id)), Remote: opts.Remote})
+	chains, err := ReplayHistory(ctx, id, history, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: slices.Max(plan.roundsFor(id)), Remote: opts.Remote, Prompted: opts.Prompted})
 	if err != nil {
 		return Prepared{}, err
 	}

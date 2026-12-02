@@ -438,7 +438,9 @@ func RunV1(ctx context.Context, plan Plan, opts V1Options) ([]V1Result, error) {
 		remotes = append(remotes, remote)
 		opts.Remote = remote.For
 		if opts.SummaryRoot != "" {
-			opts.Summaries = &Summaries{Dir: filepath.Join(opts.SummaryRoot, model)}
+			dir := filepath.Join(opts.SummaryRoot, model)
+			opts.Summaries = &Summaries{Dir: dir}
+			opts.Prompted = func(prompt string) *Summaries { return &Summaries{Dir: dir, Prompt: prompt} }
 		}
 		prep, saved := Prepared{}, false
 		if opts.Saved != nil {

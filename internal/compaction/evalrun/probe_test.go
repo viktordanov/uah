@@ -47,7 +47,7 @@ func TestLoadPlan_RejectsWhatItCannotRun(t *testing.T) {
 }
 
 func TestLoadPlan_TakesAChainedStrategyByName(t *testing.T) {
-	_, err := evalrun.LoadPlan(writePlan(t, `{"name":"x","sessions":["a"],"rounds":[1],"strategies":["mask (last 5 calls)","uah automatic"]}`))
+	_, err := evalrun.LoadPlan(writePlan(t, `{"name":"x","sessions":["a"],"rounds":[1],"strategies":["mask (last 5 calls)","summary + ledger","codex local (Codex's prompt)"]}`))
 	assert.NoError(t, err)
 }
 

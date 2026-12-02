@@ -51,25 +51,21 @@ type ProbeStrategy struct {
 	Kind  string
 }
 
-// ProbeStrategies are the test tree's strategies. S1a is "uah automatic
-// (stub)" once the B1 fix names the elision shapes, and "uah automatic"
-// before. S1b and S4 come from other branches: until their Chained
-// strategy exists, a plan that names them reports them as skipped.
+// ProbeStrategies are the test tree's strategies. S1a and S1b are uah's
+// automatic compaction as it runs on openai-codex, elision (stubs, or
+// whole calls deleted) then the real remote compaction; S3 is Codex's
+// local summary with Codex's prompt. S1b needs the delete shape from
+// fix/compaction-bugs (deleteElision) and S4 the hybrid: until then a plan
+// that names them reports them as skipped.
 var ProbeStrategies = []ProbeStrategy{
 	{ID: "S0", Kind: kindRaw},
 	{ID: "S00", Kind: kindEmpty},
-	{ID: "S1a", Names: []string{"uah automatic (stub)", automaticName}, Kind: kindChained},
-	{ID: "S1b", Names: []string{"uah automatic (delete)"}, Kind: kindChained},
+	{ID: "S1a", Names: []string{ProductionStub}, Kind: kindChained},
+	{ID: "S1b", Names: []string{ProductionDelete}, Kind: kindChained},
 	{ID: "S2", Names: []string{RemoteStrategy}, Kind: kindChained},
-	{ID: "S3", Names: []string{codexSummaryName}, Kind: kindChained},
+	{ID: "S3", Names: []string{CodexLocal}, Kind: kindChained},
 	{ID: "S4", Names: []string{"hybrid"}, Kind: kindChained},
 }
-
-// Chained strategies' names, as ChainStrategies gives them.
-const (
-	automaticName    = "uah automatic"
-	codexSummaryName = "codex (summary)"
-)
 
 // probeStrategy finds a strategy by its ID, or by a chained name.
 func probeStrategy(id string) (ProbeStrategy, bool) {
@@ -78,7 +74,7 @@ func probeStrategy(id string) (ProbeStrategy, bool) {
 			return s, true
 		}
 	}
-	for _, c := range ChainStrategies() {
+	for _, c := range probeChains() {
 		if c.Name == id {
 			return ProbeStrategy{ID: id, Names: []string{id}, Kind: kindChained}, true
 		}
@@ -90,7 +86,7 @@ func probeStrategy(id string) (ProbeStrategy, bool) {
 // chainedFor is the Chained strategy that makes s's records: the first of
 // its names this branch has; false when it has none.
 func chainedFor(s ProbeStrategy) (Chained, bool) {
-	all := append(ChainStrategies(), RemoteChained())
+	all := probeChains()
 	for _, name := range s.Names {
 		for _, c := range all {
 			if c.Name == name {
