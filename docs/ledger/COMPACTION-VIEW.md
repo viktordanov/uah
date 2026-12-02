@@ -13,7 +13,8 @@ COMPACTION-VIEW
 │   └── B3  reasoning tokens estimated ~12× too high: meter, stop checks off   [run]
 │
 ├── 2. One place for model differences ─ 165 · ledger/165-model-profile
-│   └── 165 model profile: window, token counting, safe edits, reasoning      [run]
+│   ├── 165 profile table + readers (1eaf2483, 1eafa7fe)                       [done]
+│   └── wire B1 and B3's seams to it, after both merge                        [later]
 │
 ├── 3. Prove which compaction is best ── 164 · ledger/164-compaction-quality
 │   ├── harness: Strategy seam, chained replay, E0, E1                        [done]
@@ -38,7 +39,7 @@ COMPACTION-VIEW
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 165 | One model profile in the harness ([folder](165-model-profile/README.md)) | `[run]` | Agent; B1 and B3's model checks move into it after both merge |
+| 165 | One model profile in the harness ([folder](165-model-profile/README.md)) | `[later]` | Claude: wire B1 and B3 to it after both merge |
 
 ## 3. Prove which compaction is best
 

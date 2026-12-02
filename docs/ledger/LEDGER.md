@@ -20,7 +20,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 162 | Prompts from below the root agent | researched | Owner: go or not; measure four questions; research subagent questions and PR #12 |
 | 164 | Compaction quality after many rounds | in progress | Claude: the test tree; owner reviews it; then the pilot |
-| 165 | One model profile in the harness | in progress | Agent building on `ledger/165-model-profile` |
+| 165 | One model profile in the harness | in progress | Claude: wire B1 and B3 to it once both branches merge |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -148,6 +148,7 @@ Folder: [165-model-profile/](165-model-profile/README.md). View: [COMPACTION-VIE
 **Progress.**
 - 2026-12-02 · Added. B1 and B3 are the cases a profile would have caught.
 - 2026-12-02 · An agent builds it on `ledger/165-model-profile` (`~/Projects/Code/uah-worktrees/ledger-165-model-profile`), beside the B1 to B3 fixes.
+- 2026-12-02 · Built (1eaf2483, 1eafa7fe): `models.Profile` table in `internal/models/profiles.go`, read by the meter; no behavior change. Left: B1 and B3's seams.
 
 ## Done
 
