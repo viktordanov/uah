@@ -2,7 +2,7 @@
 
 Date: 2026-12-02. Bug B1 ([BUGS-VIEW.md](../BUGS-VIEW.md)): elision rewrites old tool outputs in place, and on gpt-6.2-astra the server then removes the later reasoning items. The pilot (commit 1eaf95b0, `pilot-report.md` on `ledger/164-compaction-quality`) showed that replays cannot decide it, because the server also removes reasoning when a replayed request differs from the original. So this test uses live sessions.
 
-**Verdict: the default stays `stub`; `auto` does not become the default.** The delete shape fails the first part of the rule: it did not remove fewer reasoning items. The cause is that every delete pass also deleted part of at least one response, and a changed response makes the server drop every later reasoning item, as a stub does. Confidence: high that delete as built does not fix B1 (the first delete pass of every run partly deleted a response, and the counts match). Low on any quality difference between the shapes: both arms passed every run.
+**Verdict: the default stays `stub`; `auto` does not become the default.** The delete shape fails the first part of the rule: it did not remove fewer reasoning items. In live sessions, the first elision pass of either shape made the server remove every reasoning item then in view, except those deleted with their responses (stub 34 of 34, delete 26 of 28). Confidence: high that delete as built does not fix B1 (18 of 18 runs agree). Low on any quality difference between the shapes: both arms passed every run. The totals do not show that delete is worse either: see [the totals](#results).
 
 ## Method
 
@@ -45,7 +45,7 @@ Totals over the 9 runs of each arm:
 | output tokens | 124,991 | 119,311 | −4.5% |
 | wall time (s) | 4,352 | 4,008 | −7.9% |
 | elisions | 21 | 27 | |
-| remote summaries | 9 | 7 | |
+| remote summaries | 9 | 6 | |
 
 Every removal had the reason `prefix_mismatch`. No `model_mismatch` appeared, no local summary ran, and no run stopped automatic compaction.
 
@@ -69,9 +69,23 @@ Per task, the median (lowest–highest):
 | | reasoning removed | 40 (11–88) | 36 (10–56) |
 | | removed per turn request | 0.85 (0.26–1.60) | 0.82 (0.23–1.30) |
 
-## Why delete removes reasoning too
+## The first elision pass
 
-The session files show the cause. An elision pass picks old calls one by one, so it often hides some calls of a response and keeps the others: for example, a response of a message and five calls loses its last two calls. In all 9 delete runs, the first elision pass already deleted part of 1 to 6 responses, and the later passes added more. A partly deleted response no longer matches what the server made, so the server removes every reasoning item after it (`prefix_mismatch`). That is the same loss as a stub. E1 deleted only whole responses, which is the case that keeps the reasoning; the [compaction README](../../../internal/compaction/README.md) notes that E1 did not check a response that keeps some of its calls. Delete also elided more often (27 passes against 21), and each new pass changes the prefix again. That explains the higher count on chat-go-jobqueue.
+The sums above count the same removed items again on every later request, and a remote summary ends them, so they depend on how many requests and summaries a run had (stub 9 summaries, delete 6). A cleaner measure is the first turn request after each run's first elision pass: the reasoning items the server removed, against the reasoning items then in view (from the session file, before the pass).
+
+| arm | runs | reasoning items in view | removed on the next turn request | not removed |
+| --- | --- | --- | --- | --- |
+| stub | 9 | 34 | 34 | 0 |
+| delete | 9 | 28 | 26 | 2, both deleted with their responses |
+
+In every run, the first hidden call was in the session's first response, the opening read with many calls, and the pass hid only some of that response's calls. So the first pass changed the first response, and the server then removed every later reasoning item (`prefix_mismatch`): in each of the 18 runs, the count on the next request was exactly that number. That fits "a changed response drops every later reasoning item". In the delete arm, every pass deleted part of at least one response (1 to 6 in the first pass).
+
+Two explanations fit these runs equally, and the data cannot separate them:
+
+- A response with only some of its calls deleted no longer matches what the server made. E1 deleted call and output pairs in a small synthetic history, which kept the reasoning; the [compaction README](../../../internal/compaction/README.md) notes that E1 did not check a response that keeps some of its calls.
+- Any deletion before a reasoning item mismatches in a live session. E1 sent full requests over HTTP; live runs send incremental requests over the WebSocket transport, which E1 did not check.
+
+Delete also elided more often (27 passes against 21), and each new pass changes the prefix again. That explains part of the higher count on chat-go-jobqueue.
 
 Gpt-6.2-astra sends few reasoning items in these runs: 4 to 16 in a session, most responses have none. That is why the counts are low in both arms.
 
@@ -79,22 +93,47 @@ Gpt-6.2-astra sends few reasoning items in these runs: 4 to 16 in a session, mos
 
 Delete becomes the default on gpt-6.2 (shape `auto`) if it removes far fewer reasoning items, solves at least as many tasks, and costs no more than 20% extra tokens.
 
-- **Far fewer reasoning items removed:** no. 945 against 676 in total, a median of 52 against 45 per run, and 1.30 against 1.29 per turn request.
+- **Far fewer reasoning items removed:** no. The first pass removed 26 of 28 items in view against 34 of 34; the sums are 945 against 676, a median of 52 against 45 per run, and 1.30 against 1.29 per turn request.
 - **At least as many tasks solved:** yes, 9 of 9 in both arms. All checks passed, so they do not separate the arms.
 - **At most 20% more tokens:** yes. Delete used 3.8% fewer input and output tokens.
 
 The first condition fails, so the default stays `stub`.
 
-**Next step for B1:** a shape that never changes part of a response. For example, hide a response's calls only when the rules pick all of them, delete them together with the response's reasoning, and leave the other responses unchanged. Test it with this setup, as a third value of `UAH_ELIDE_SHAPE`.
+**Next step for B1:** a few-call `tools/compactprobe` check on gpt-6.2-astra that separates the two explanations: a whole response deleted, against part of a response deleted, over the WebSocket transport with incremental sends. If deleting whole responses keeps the reasoning, a shape that hides a response's calls only when the rules pick all of them (and leaves the other responses unchanged) is the candidate, tested with this setup as another value of `UAH_ELIDE_SHAPE`.
 
 ## What limits the result
 
 - **Three runs per task and arm.** That is enough to see that delete is not far better. It is not enough to show a small difference in either direction, or any difference in task success, since all runs passed.
 - **The 50,000-token limit is artificial.** Real sessions compact at about 245,000 tokens and elide less often. The mechanism does not depend on the limit.
-- **Remote compaction is mixed in.** A remote summary replaces the history, which ends the earlier removals, in both arms (stub 9, delete 7).
+- **Remote compaction is mixed in.** A remote summary replaces the history, which ends the earlier removals, in both arms (stub 9, delete 6). Delete needed fewer summaries; with 3 runs per task, that may be chance.
 - **B5 applies to both arms.** With a fresh state directory, uah does not know gpt-6.2-astra and sends no effort updates. That is the same in both arms.
 - **The log is at its default level, warn.** Removals with a routine reason (`turn_boundary`) are logged only at info, so they are not counted. None is expected on gpt-6.2, which keeps earlier reasoning.
-- **Runs used:** 18 counted, plus 2 smoke runs at 50,000 (one chat-go-bookmarks run per arm, which showed the same thing: stub 39 removed, delete 42) and 2 completed runs at 40,000, about 25 minutes of extra model time. The 18 runs took 72 minutes, with both arms at the same time.
+- **Runs used:** 24 started, over the cap of about 20: the 18 counted; 2 smoke runs at 50,000 (one chat-go-bookmarks run per arm, which showed the same thing: stub 39 removed, delete 42); 2 completed runs at 40,000; and 2 chat-go-jobqueue runs at 40,000 stopped after a few minutes. The extra runs took about 25 minutes of model time. The 18 runs took 72 minutes, with both arms at the same time.
+
+## Every run
+
+Removed is the sum over turn requests; requests are the main agent's (no run spawned subagents).
+
+| arm | task | repeat | passed | requests | input | cached | output | wall (s) | elisions | remote | removed | requests with a removal |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| stub | chat-go-bookmarks | 1 | yes | 35 | 1,299,686 | 1,235,456 | 8,299 | 309 | 1 | 0 | 36 | 9 |
+| stub | chat-go-bookmarks | 2 | yes | 28 | 1,050,135 | 982,016 | 8,548 | 280 | 1 | 0 | 24 | 8 |
+| stub | chat-go-bookmarks | 3 | yes | 35 | 1,282,977 | 1,215,488 | 8,622 | 305 | 1 | 0 | 45 | 9 |
+| stub | chat-go-jobqueue | 1 | yes | 53 | 1,979,803 | 1,857,280 | 17,747 | 635 | 2 | 1 | 99 | 25 |
+| stub | chat-go-jobqueue | 2 | yes | 57 | 2,250,098 | 2,065,536 | 15,386 | 542 | 4 | 1 | 173 | 28 |
+| stub | chat-go-jobqueue | 3 | yes | 53 | 2,089,267 | 1,935,744 | 17,110 | 588 | 3 | 1 | 160 | 25 |
+| stub | go-large-repo-guide | 1 | yes | 55 | 2,057,229 | 1,796,864 | 17,240 | 574 | 5 | 2 | 88 | 37 |
+| stub | go-large-repo-guide | 2 | yes | 47 | 1,654,146 | 1,419,264 | 16,901 | 572 | 3 | 2 | 40 | 25 |
+| stub | go-large-repo-guide | 3 | yes | 43 | 1,599,751 | 1,469,056 | 15,138 | 547 | 1 | 2 | 11 | 11 |
+| delete | chat-go-bookmarks | 1 | yes | 35 | 1,233,784 | 1,169,664 | 8,356 | 296 | 1 | 0 | 27 | 9 |
+| delete | chat-go-bookmarks | 2 | yes | 34 | 1,270,120 | 1,195,648 | 8,871 | 319 | 1 | 0 | 52 | 13 |
+| delete | chat-go-bookmarks | 3 | yes | 34 | 1,205,765 | 1,141,120 | 8,144 | 299 | 1 | 0 | 27 | 9 |
+| delete | chat-go-jobqueue | 1 | yes | 50 | 1,977,265 | 1,819,648 | 15,977 | 585 | 5 | 1 | 287 | 39 |
+| delete | chat-go-jobqueue | 2 | yes | 56 | 2,214,557 | 2,053,120 | 16,579 | 569 | 4 | 1 | 354 | 40 |
+| delete | chat-go-jobqueue | 3 | yes | 49 | 1,826,242 | 1,679,488 | 15,656 | 521 | 3 | 1 | 96 | 20 |
+| delete | go-large-repo-guide | 1 | yes | 43 | 1,607,905 | 1,438,592 | 15,780 | 482 | 4 | 1 | 10 | 10 |
+| delete | go-large-repo-guide | 2 | yes | 43 | 1,648,932 | 1,480,960 | 15,178 | 469 | 4 | 1 | 56 | 28 |
+| delete | go-large-repo-guide | 3 | yes | 44 | 1,697,478 | 1,493,504 | 14,770 | 468 | 4 | 1 | 36 | 31 |
 
 ## B6
 
