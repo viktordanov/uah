@@ -9,6 +9,7 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 - [pilot-plan.json](pilot-plan.json): the pilot's plan for `uah compaction probe` (the runner is described in [Measuring compaction](../../../internal/compaction/README.md#probes-with-real-calls)).
 - [full-plan.json](full-plan.json): the full run's plan: c28a8447, ddafa339 and 04f2d8c1, each on its own model, at rounds 1, 3 and 6 or the last round reached; strategies S0, S00, S1a, S1b, S3 and S5 (Claude Code's shape).
 - [full-s4-plan.json](full-s4-plan.json): the same cases and models for S4 alone, uah's hybrid ([The hybrid strategy](../../../internal/compaction/README.md#the-hybrid-strategy)), at most 250 calls, in its own run folder (`full-s4`).
+- [full-s1c-plan.json](full-s1c-plan.json): the same cases and models for S1c alone, today's uah (S1a) with the ledger capped at 2,000 tokens instead of 850, at most 250 calls, in its own run folder (`full-s1c`).
 - [s4-offline.md](s4-offline.md): S4 against uah automatic, the Codex summary and S5 in the chained replay on the six sessions, with stub summaries, and V1 for S4's cuts (2026-12-03).
 
 - [pilot-report.md](pilot-report.md): the pilot's numbers (2026-12-02): 13 cuts, 258 calls, then 109 more to rescore P2 to P5; scores per cut and probe, the provider's input changes, and the validity checks.

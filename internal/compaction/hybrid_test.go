@@ -127,7 +127,7 @@ func TestHybrid_SummarizesOnlyTheNewStretch(t *testing.T) {
 // the older half is summarized again from its raw items, long outputs as
 // stubs, never from the summaries.
 func TestHybrid_MergesTheOldestEntriesFromTheirRawItems(t *testing.T) {
-	r := &recorder{size: 400} // 100 tokens a summary
+	r := &recorder{size: 400}                            // 100 tokens a summary
 	h := compaction.Hybrid{KeepCalls: 1, LogTokens: 350} // two entries fit, three do not
 	long := strings.Repeat("o", 2000)
 	hist := []llm.Item{msg(llm.RoleSystem, "sys")}

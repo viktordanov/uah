@@ -10,11 +10,13 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 )
 
-// LedgerMaxTokens caps the state ledger. Each list keeps its newest entries
-// and says how many it left out.
+// LedgerMaxTokens caps the state ledger by default (Settings.LedgerTokens
+// sets another cap). Each list keeps its newest entries and says how many
+// it left out.
 const LedgerMaxTokens = 850
 
-// The ledger's share of LedgerMaxTokens, in bytes, per section.
+// The ledger's share of LedgerMaxTokens, in bytes, per section; a larger
+// cap scales each share.
 const (
 	ledgerChangedBytes = 1000
 	ledgerFailingBytes = 1100
@@ -29,13 +31,24 @@ const (
 // Ledger is the state ledger uah appends to a summary: the facts of the
 // covered items (ExtractFacts) in a fixed, compact format, so what the
 // next turns rely on survives however the model wrote the summary. It is
-// empty when the items established none of it.
+// empty when the items established none of it. It is LedgerWithin at
+// LedgerMaxTokens.
 func Ledger(covered []llm.Item, focus string) string {
+	return LedgerWithin(covered, focus, LedgerMaxTokens)
+}
+
+// LedgerWithin is the state ledger capped at about maxTokens: each
+// section's share of LedgerMaxTokens scaled to it (LedgerMaxTokens when
+// maxTokens is not positive).
+func LedgerWithin(covered []llm.Item, focus string, maxTokens int) string {
+	if maxTokens <= 0 {
+		maxTokens = LedgerMaxTokens
+	}
 	f := ExtractFacts(covered)
 	var sections []string
 	add := func(title string, entries []string, budget int) {
 		if len(entries) > 0 {
-			sections = append(sections, title+": "+fit(entries, budget))
+			sections = append(sections, title+": "+fit(entries, budget*maxTokens/LedgerMaxTokens))
 		}
 	}
 	add("Changed files (apply_patch)", byDirectory(changedEntries(f.Changed)), ledgerChangedBytes)

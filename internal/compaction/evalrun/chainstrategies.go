@@ -64,7 +64,9 @@ var errNothingToCover = errors.New("nothing to compact")
 // ChainStrategies are the strategies the chained replay compares: Codex's
 // local summary, the summary with uah's ledger, uah's automatic compaction
 // (elision first, then a summary that keeps the last calls) with each
-// elision shape (stubs in place, or the calls deleted whole), Codex's remote
+// elision shape (stubs in place, or the calls deleted whole) and, with
+// stubs, its ledger capped at 2k, 4k and 8k tokens (S1c's candidates),
+// Codex's remote
 // shape, masking (hypothesis H1): every tool output older than the last
 // n calls is a stub, and every call and reasoning item stays; and the
 // probes' S4 (UahHybrid) and S5 (ClaudeCodeStyle).
@@ -72,8 +74,11 @@ func ChainStrategies() []Chained {
 	return []Chained{
 		{Name: "codex (summary)", Compactor: chainSummary(false)},
 		{Name: "summary + ledger", Compactor: chainSummary(true)},
-		{Name: "uah automatic (stub)", Compactor: chainAutomatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
-		{Name: "uah automatic (delete)", Compactor: chainAutomatic(deleting(compaction.DefaultElision), compaction.DefaultKeepCalls)},
+		{Name: "uah automatic (stub)", Compactor: chainAutomatic(compaction.DefaultElision, compaction.LedgerMaxTokens)},
+		{Name: "uah automatic (delete)", Compactor: chainAutomatic(deleting(compaction.DefaultElision), compaction.LedgerMaxTokens)},
+		{Name: "uah automatic (ledger 2k)", Compactor: chainAutomatic(compaction.DefaultElision, 2_000)},
+		{Name: "uah automatic (ledger 4k)", Compactor: chainAutomatic(compaction.DefaultElision, 4_000)},
+		{Name: "uah automatic (ledger 8k)", Compactor: chainAutomatic(compaction.DefaultElision, 8_000)},
 		{Name: "codex remote (item ≈ summary)", Opaque: true, Compactor: CompactorFunc(chainRemote)},
 		{Name: "mask (last 3 calls)", Compactor: chainMask(3)},
 		{Name: "mask (last 5 calls)", Compactor: chainMask(5)},
@@ -104,8 +109,13 @@ func OnlyChained(all []Chained, names []string) []Chained {
 // chainSummary covers every coverable item with a summary, as Codex's
 // local compaction does, and adds uah's ledger when asked.
 func chainSummary(ledger bool) CompactorFunc {
+	tokens := 0
+	if ledger {
+		tokens = compaction.LedgerMaxTokens
+	}
+
 	return func(ctx context.Context, history []llm.Item, prev *compaction.Record, env Env) (compaction.Record, int64, error) {
-		return summaryCovering(ctx, history, compaction.Coverable(history), prev, env, ledger)
+		return summaryCovering(ctx, history, compaction.Coverable(history), prev, env, tokens)
 	}
 }
 
@@ -113,7 +123,7 @@ func chainSummary(ledger bool) CompactorFunc {
 // tokens (a quarter of the window at most), then the provider's item, of
 // the summary's size offline. The provider reads the whole view.
 func chainRemote(ctx context.Context, history []llm.Item, prev *compaction.Record, env Env) (compaction.Record, int64, error) {
-	rec, call, err := summaryCovering(ctx, history, compaction.Coverable(history), prev, env, false)
+	rec, call, err := summaryCovering(ctx, history, compaction.Coverable(history), prev, env, 0)
 	if err != nil {
 		return rec, call, err
 	}
@@ -171,15 +181,15 @@ const elideEnough = 3
 // chainAutomatic is the engine's automatic compaction (compactrun.go):
 // the elision rules' stubs on top of the latest record when they bring
 // the context to three quarters of the limit, else a summary with the
-// ledger that keeps the last keep calls, carrying the stubs still in the
-// tail.
-func chainAutomatic(rules compaction.Elision, keep int) CompactorFunc {
+// ledger (capped at ledger tokens) that keeps the last calls
+// (DefaultKeepCalls), carrying the stubs still in the tail.
+func chainAutomatic(rules compaction.Elision, ledger int) CompactorFunc {
 	return func(ctx context.Context, history []llm.Item, prev *compaction.Record, env Env) (compaction.Record, int64, error) {
 		if rec, ok, err := elideOn(history, prev, rules, env.Limit*elideEnough/4, env.Estimate); ok || err != nil {
 			return rec, 0, err
 		}
 
-		return summaryCovering(ctx, history, coverage(history, keep, covered(prev), env), prev, env, true)
+		return summaryCovering(ctx, history, coverage(history, compaction.DefaultKeepCalls, covered(prev), env), prev, env, ledger)
 	}
 }
 
@@ -195,7 +205,7 @@ func chainMask(n int) CompactorFunc {
 			return rec, 0, err
 		}
 
-		return summaryCovering(ctx, history, coverage(history, compaction.DefaultKeepCalls, covered(prev), env), prev, env, true)
+		return summaryCovering(ctx, history, coverage(history, compaction.DefaultKeepCalls, covered(prev), env), prev, env, compaction.LedgerMaxTokens)
 	}
 }
 
@@ -248,8 +258,9 @@ func coverage(history []llm.Item, keep, prev int, env Env) int {
 
 // summaryCovering summarizes the first n items after the system message
 // and makes the record: the cap on kept user messages for the window, the
-// stubs of the latest record still in the tail, and the ledger when asked.
-func summaryCovering(ctx context.Context, history []llm.Item, n int, prev *compaction.Record, env Env, ledger bool) (compaction.Record, int64, error) {
+// stubs of the latest record still in the tail, and the ledger capped at
+// ledger tokens (0: none).
+func summaryCovering(ctx context.Context, history []llm.Item, n int, prev *compaction.Record, env Env, ledger int) (compaction.Record, int64, error) {
 	if n == 0 {
 		return compaction.Record{}, 0, errNothingToCover
 	}
@@ -267,8 +278,8 @@ func summaryCovering(ctx context.Context, history []llm.Item, n int, prev *compa
 		rec.Elided = compaction.StillElided(history[1+n:], prev.Elided)
 		rec.Deleted = compaction.StillElided(history[1+n:], prev.Deleted)
 	}
-	if ledger {
-		rec.Ledger = compaction.Ledger(history[1+rec.Floor:1+n], "")
+	if ledger > 0 {
+		rec.Ledger = compaction.LedgerWithin(history[1+rec.Floor:1+n], "", ledger)
 	}
 
 	return rec, call, nil

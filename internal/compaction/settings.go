@@ -39,6 +39,18 @@ type Settings struct {
 	// Remote compacts on a provider that can into its encrypted item, as
 	// Codex does on OpenAI providers (remote_compaction).
 	Remote bool
+	// LedgerTokens caps the state ledger a summary or a remote compaction
+	// sends (LedgerWithin); 0 is LedgerMaxTokens.
+	LedgerTokens int
+}
+
+// ledgerTokens is the configured cap on the state ledger, or the default.
+func (s Settings) ledgerTokens() int {
+	if s.LedgerTokens > 0 {
+		return s.LedgerTokens
+	}
+
+	return LedgerMaxTokens
 }
 
 // DefaultKeepCalls is how many recent tool calls a summary leaves verbatim:

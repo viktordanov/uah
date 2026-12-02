@@ -203,7 +203,7 @@ func TestProbeStrategies_AreProductionAndCodex(t *testing.T) {
 }
 
 func TestProductionChained_FailsWithoutTheRemote(t *testing.T) {
-	_, _, err := chainProduction(compaction.DefaultElision)(context.Background(), nil, nil, Env{})
+	_, _, err := chainProduction(compaction.DefaultElision, 0)(context.Background(), nil, nil, Env{})
 	assert.Error(t, err)
 }
 

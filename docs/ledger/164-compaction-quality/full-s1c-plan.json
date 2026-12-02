@@ -1,0 +1,30 @@
+{
+  "name": "full-s1c",
+  "sessions": [
+    "c28a8447",
+    "ddafa339",
+    "04f2d8c1"
+  ],
+  "rounds": [
+    1,
+    3,
+    6
+  ],
+  "last_reached": true,
+  "strategies": [
+    "S1c"
+  ],
+  "probes": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5"
+  ],
+  "repeats": 2,
+  "concurrency": 8,
+  "model": "gpt-6.2-astra",
+  "effort": "high",
+  "max_calls": 250,
+  "seed": 164
+}

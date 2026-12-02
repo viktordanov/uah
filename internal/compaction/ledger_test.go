@@ -130,3 +130,17 @@ func TestApply_SendsTheLedgerAfterTheSummary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"system: sys", "user: fix it", "user: " + compaction.SummaryPrefix + "\nSUMMARY\n\n<uah_state_ledger>\nx\n</uah_state_ledger>", "user: next"}, texts(out))
 }
+
+// TestLedgerWithin_ScalesEachSection: a larger cap keeps more of each
+// list, and stays under it.
+func TestLedgerWithin_ScalesEachSection(t *testing.T) {
+	var parts [][]llm.Item
+	for i := range 200 {
+		parts = append(parts, bash(fmt.Sprintf("c%d", i), fmt.Sprintf("go test ./pkg%d/...", i), "FAIL\nExit code: 1"))
+	}
+	items := history(parts...)
+	small, large := compaction.Ledger(items, ""), compaction.LedgerWithin(items, "", 4*compaction.LedgerMaxTokens)
+	assert.Greater(t, strings.Count(large, "go test"), 3*strings.Count(small, "go test"))
+	assert.LessOrEqual(t, compaction.ApproxTokens(large), 4*compaction.LedgerMaxTokens+30, "the cap and the frame")
+	assert.Equal(t, small, compaction.LedgerWithin(items, "", 0), "0 is the default cap")
+}
