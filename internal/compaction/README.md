@@ -162,7 +162,7 @@ A failed compaction never loses the request: it goes out uncompacted, and the en
 | The provider rejects the summary call, or it times out | Reported; the request goes out uncompacted. |
 | The model answers without text | Reported as a failure (`llmcall.ErrNoText`); Codex would store "(no summary available)" and drop the history, which loses more. |
 | The summary input overflows the window | Trimmed and retried, as in [The summary call](#the-summary-call). |
-| The provider answers a remote compaction without an item, or fails | The local summary runs instead, as in Codex. |
+| The provider answers a remote compaction without an item, or fails, or the engine cannot save its record | The local summary runs instead, as in Codex. For a record that cannot be saved, the engine runs the strategy again without the remote compaction. |
 | The history of a remote compaction is estimated to be over 95% of the window | The newest tool outputs go as stubs (`ElideToFit`) until it fits, as Codex's remote compaction trims them; the record, the ledger, and the stats are of the full history. When it is still over the window with every output a stub, the local summary runs instead, with no remote call. |
 | Automatic compaction fails three times in a row | Automatic compaction stops for the rest of the run; `/compact` still works. |
 | An automatic compaction leaves the context above the limit | Reported as a warning (`engine.Compacted.Warning`); automatic compaction stops for the rest of the run. |

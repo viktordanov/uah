@@ -96,13 +96,27 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	if strategy == nil {
 		strategy = compaction.Automatic{}
 	}
-	rec, err := strategy.Compact(ctx, compaction.Request{
-		Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start,
-	}, c.env(req, opts, ask, latest))
+	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
+	env := c.env(req, opts, ask, latest)
+	rec, err := strategy.Compact(ctx, creq, env)
 	if err != nil {
 		return compaction.Record{}, err
 	}
-	if err := c.log.Append(rec); err != nil {
+	err = c.log.Append(rec)
+	if err != nil && env.Remote != nil && rec.Stats != nil && rec.Stats.Strategy == compaction.StrategyRemote && ctx.Err() == nil {
+		// A remote record that cannot be saved is a failed remote
+		// compaction: the strategy runs again without it, as Codex falls
+		// back to the local summary.
+		if c.logger != nil {
+			c.logger.LogAttrs(ctx, slog.LevelWarn, "remote compaction failed; summarizing locally", slog.String("error", err.Error()))
+		}
+		env.Remote = nil
+		if rec, err = strategy.Compact(ctx, creq, env); err != nil {
+			return compaction.Record{}, err
+		}
+		err = c.log.Append(rec)
+	}
+	if err != nil {
 		return compaction.Record{}, err
 	}
 

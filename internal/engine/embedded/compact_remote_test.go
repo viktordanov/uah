@@ -2,6 +2,7 @@ package embedded_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -113,6 +114,33 @@ func TestEmbedded_RemoteCompactionFallsBackToASummary(t *testing.T) {
 	require.Len(t, done, 1)
 	assert.Empty(t, done[0].Err)
 	assert.Equal(t, compaction.StrategyLocal, done[0].Stats.Strategy)
+}
+
+// TestEmbedded_RemoteCompactionThatCannotBeSavedFallsBackToASummary: a
+// remote record the log refuses counts as a failed remote compaction, so
+// the local summary runs, as it does for a failed call.
+func TestEmbedded_RemoteCompactionThatCannotBeSavedFallsBackToASummary(t *testing.T) {
+	e := newEnv(t,
+		fakellm.Reply{Commands: []string{"echo one"}},
+		fakellm.Reply{Text: "answer one"},
+		fakellm.Reply{Compaction: "ENCRYPTED-1"},
+		fakellm.Reply{Text: "SUMMARY"},
+		fakellm.Reply{Text: "answer two"},
+	)
+	s, ev := e.open(t, e.remoteCompacting(), "")
+	ask(t, s, ev, "first")
+	// A log the engine can read but not write.
+	require.NoError(t, os.WriteFile(filepath.Join(e.StateDir, "sessions", s.ID()+".compaction.jsonl"), nil, 0o400))
+	require.NoError(t, s.Compact())
+	ask(t, s, ev, "second")
+
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 5)
+	assert.Contains(t, inputTypes(t, reqs[2]), "compaction_trigger")
+	assert.Equal(t, []string{"first", compaction.Prompt}, reqs[3].UserTexts, "the local summary")
+	_, done := compactions(ev.all)
+	require.Len(t, done, 1)
+	assert.NotEmpty(t, done[0].Err, "the summary's record cannot be saved either")
 }
 
 func TestEmbedded_ACompactFocusUsesTheSummary(t *testing.T) {
