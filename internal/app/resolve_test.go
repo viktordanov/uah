@@ -456,6 +456,16 @@ func TestResolve(t *testing.T) {
 			want: func(r *app.Resolved) {},
 		},
 		{
+			name: "UAH_ELIDE_SHAPE=delete",
+			in:   func(in *app.Inputs) { in.ElideShape = "delete" },
+			want: func(r *app.Resolved) { r.Compaction.Elision.Shape = compaction.ShapeDelete },
+		},
+		{
+			name: "UAH_ELIDE_SHAPE=auto",
+			in:   func(in *app.Inputs) { in.ElideShape = "auto" },
+			want: func(r *app.Resolved) { r.Compaction.Elision.Shape = compaction.ShapeAuto },
+		},
+		{
 			name: "goals: off, a token budget cap, no continuation cap, and a run for each",
 			cfg:  config.Config{Features: config.Features{Goals: new(false)}, Goals: config.Goals{MaxGoalTokenBudget: 50_000, MaxContinuations: new(0), TurnsPerRun: new(0)}},
 			want: func(r *app.Resolved) { r.Goals = goal.Settings{Disabled: true, MaxTokenBudget: 50_000} },
@@ -548,6 +558,7 @@ func TestResolveUsageErrors(t *testing.T) {
 		{name: "advisor command without a program", cfg: config.Config{Advisor: config.Advisor{Command: []string{" ", "-p"}}}, want: "advisor.command starts with an empty program name"},
 		{name: "invalid advisor input", cfg: config.Config{Advisor: config.Advisor{Command: []string{"claude"}, Input: "xml"}}, want: `invalid advisor.input "xml" (want text or json)`},
 		{name: "invalid advisor max_input_tokens", cfg: config.Config{Advisor: config.Advisor{MaxInputTokens: new(int64(0))}}, want: "invalid advisor.max_input_tokens 0 (want 1 or more)"},
+		{name: "invalid UAH_ELIDE_SHAPE", in: func(in *app.Inputs) { in.ElideShape = "trim" }, want: `invalid UAH_ELIDE_SHAPE "trim" (want stub, delete, or auto)`},
 		{name: "invalid UAH_ADVISOR", in: func(in *app.Inputs) { in.Advisor = "maybe" }, want: `invalid UAH_ADVISOR "maybe" (want on or off)`},
 		{name: "invalid review timeout", cfg: config.Config{Review: config.Review{Timeout: "-1s"}}, want: `invalid review.timeout "-1s"`},
 		{name: "relative review policy_file", cfg: config.Config{Review: config.Review{PolicyFile: "review.md"}}, want: `invalid review.policy_file "review.md"`},

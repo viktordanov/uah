@@ -916,6 +916,7 @@ The variables uah reads, with the flag and key each one matches; a variable with
 | `UAH_ASK` | `--ask` | `approval_policy` | The approval policy |
 | `UAH_ADAPTIVE_EFFORT` | `--adaptive-effort` | `adaptive_effort` | Adaptive effort: off, 1-step, or 2-steps |
 | `UAH_CONTEXT_PREPARATION` | `--no-context-preparation` (off) | `context_preparation` | Context preparation: on or off |
+| `UAH_ELIDE_SHAPE` | none | none | How elision (`compact_elide_after_calls`) hides an old tool output: `stub` (the default) replaces it with a stub in place; `delete` removes the call and its output whole; `auto` deletes on models where an edit in place makes the provider drop the later reasoning (gpt-6.2 and later) and stubs elsewhere. A switch for comparing them; it has no configuration key |
 | `UAH_REQUEST_USER_INPUT` | none | `[tools.experimental_request_user_input] enabled` | The agent's question tool: on or off |
 | `UAH_TOOL_BRIDGE` | none | `[tools.bridge] enabled` | The tool bridge (`uah tool` inside commands): on or off |
 | `UAH_ADVISOR` | none | `[advisor] model` and `command` | The advisor: `off` turns it off, also for `/advisor`. uah sets it to `off` for an advisor command |

@@ -39,6 +39,10 @@ const (
 	// EnvRequestUserInput is on or off: off stops offering the agent's
 	// question tool, as [tools.experimental_request_user_input] enabled.
 	EnvRequestUserInput = "UAH_REQUEST_USER_INPUT"
+	// EnvElideShape is stub, delete, or auto: how elision hides an old
+	// tool output (compaction.ElideShape), for the B1 A/B runs; it has no
+	// configuration key.
+	EnvElideShape = "UAH_ELIDE_SHAPE"
 	// EnvToolBridge is on or off: off stops commands from calling the
 	// session's tools with `uah tool`.
 	EnvToolBridge = "UAH_TOOL_BRIDGE"

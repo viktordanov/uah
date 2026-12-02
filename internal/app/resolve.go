@@ -70,6 +70,9 @@ type Inputs struct {
 	// EffortUpdates is UAH_EFFORT_UPDATES: off turns effort updates off, a
 	// switch for tests and A/B runs ("": unset, on).
 	EffortUpdates string
+	// ElideShape is UAH_ELIDE_SHAPE: stub, delete, or auto ("": unset,
+	// stub), a switch for A/B runs of elision's shape.
+	ElideShape string
 	// ModelVerbosity is --model-verbosity or its environment variable
 	// ("": unset).
 	ModelVerbosity string
@@ -238,7 +241,7 @@ func Resolve(in Inputs, resumed session.Info, cfg config.Config) (Resolved, erro
 	if err != nil {
 		return Resolved{}, err
 	}
-	compact, promptFile, err := pickCompaction(cfg, &s)
+	compact, promptFile, err := pickCompaction(cfg, in.ElideShape, &s)
 	if err != nil {
 		return Resolved{}, err
 	}

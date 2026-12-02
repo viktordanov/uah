@@ -17,9 +17,10 @@ import (
 // pickCompaction checks the compaction keys: the automatic limit (Codex's
 // 90% by default, lowered by model_auto_compact_token_limit), the summary
 // model, effort, and prompt, the kept-message cap, and the context window
-// override, which goes into the settings for the context meter. It returns
-// the prompt file Setup reads when compact_prompt is not set.
-func pickCompaction(cfg config.Config, s *session.Settings) (compaction.Settings, string, error) {
+// override, which goes into the settings for the context meter; shape is
+// UAH_ELIDE_SHAPE. It returns the prompt file Setup reads when
+// compact_prompt is not set.
+func pickCompaction(cfg config.Config, shape string, s *session.Settings) (compaction.Settings, string, error) {
 	c := compaction.Settings{
 		Percent: compaction.DefaultAutoPercent, TokenLimit: cfg.ModelAutoCompactTokenLimit,
 		Model: cfg.CompactModel, Effort: llm.ReasoningEffort(cfg.CompactEffort),
@@ -56,6 +57,9 @@ func pickCompaction(cfg config.Config, s *session.Settings) (compaction.Settings
 	if err != nil {
 		return c, "", usage(err)
 	}
+	if c.Elision.Shape, err = pickElideShape(shape); err != nil {
+		return c, "", err
+	}
 	var file string
 	if c.Prompt == "" {
 		if file, err = promptPath("experimental_compact_prompt_file", cfg.ExperimentalCompactPromptFile); err != nil {
@@ -65,6 +69,17 @@ func pickCompaction(cfg config.Config, s *session.Settings) (compaction.Settings
 	s.ContextWindow = cfg.ModelContextWindow
 
 	return c, file, nil
+}
+
+// pickElideShape checks UAH_ELIDE_SHAPE: stub, delete, or auto; unset
+// leaves the zero value, which elision takes as stub, uah's default.
+func pickElideShape(value string) (compaction.ElideShape, error) {
+	switch shape := compaction.ElideShape(value); shape {
+	case "", compaction.ShapeStub, compaction.ShapeDelete, compaction.ShapeAuto:
+		return shape, nil
+	}
+
+	return "", usage(fmt.Errorf("invalid %s %q (want stub, delete, or auto)", EnvElideShape, value))
 }
 
 // promptPath checks a prompt file key: an absolute path or one under ~/,
