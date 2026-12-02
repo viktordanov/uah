@@ -18,8 +18,9 @@ COMPACTION-VIEW
 │
 ├── 3. Prove which compaction is best ── 164 · ledger/164-compaction-quality
 │   ├── harness: Strategy seam, chained replay, E0, E1                        [done]
-│   ├── test tree: prompts, ground truth, expectations                        [run]
-│   ├── pilot: about 60 real gpt-6.2-astra calls                              [later]
+│   ├── test tree: prompts, ground truth, expectations (approved)             [done]
+│   ├── probe runner, references, judge                                       [run]
+│   ├── pilot: 80 probes, after group 1 and the runner land (approved)        [later]
 │   ├── full run: strategies × 3 sessions × rounds 1, 3, 6                    [later]
 │   └── hybrid strategies: delete-mask, pinned user words, no re-summary      [later]
 │
@@ -45,10 +46,10 @@ COMPACTION-VIEW
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 164 | Compaction quality after many rounds ([folder](164-compaction-quality/README.md)) | `[run]` | Claude: the test tree; then the owner reviews it before the pilot |
+| 164 | Compaction quality after many rounds ([folder](164-compaction-quality/README.md)) | `[run]` | Agent: the runner; then Claude runs the approved pilot with group 1 merged |
 
 Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and decision rules", "Results").
 
 ## Order (from Claude)
 
-Groups 1 and 2 run side by side; 2 takes over the model checks 1 adds. Group 3 prepares meanwhile, and its pilot also decides B1's default shape.
+Groups 1 and 2 run side by side; 2 takes over the model checks 1 adds. Group 3 prepares meanwhile; its pilot waits for group 1 (owner, 2026-12-02) and decides B1's default shape. Nothing ships until the owner says.
