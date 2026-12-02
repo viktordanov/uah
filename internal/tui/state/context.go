@@ -50,8 +50,8 @@ func (s *State) onEngineEvent(ev core.Event) bool {
 		s.notice(LevelDebug, fmt.Sprintf("reconnecting, attempt %d of %d: %s", e.Attempt, e.MaxAttempts, e.Reason))
 	case engine.ReconnectEnded:
 		s.live().Retry = nil
-	case engine.EffortUpdatesOff:
-		s.notice(session.LevelWarning, e.Text())
+	case engine.EffortUpdatesOff, engine.AutoCompactionStopped:
+		s.warnText(ev)
 	case engine.ModelProgress:
 		s.onProgress(e)
 	case engine.AutoReviewing:
@@ -133,4 +133,11 @@ func (s *State) onCompacted(e engine.Compacted) {
 		s.notice(session.LevelWarning, e.Warning)
 	}
 	s.notice(LevelDebug, "summary: "+e.Summary)
+}
+
+// warnText shows an engine event that has a line of its own as a warning.
+func (s *State) warnText(ev core.Event) {
+	if w, ok := ev.(interface{ Text() string }); ok {
+		s.notice(session.LevelWarning, w.Text())
+	}
 }

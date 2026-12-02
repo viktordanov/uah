@@ -163,6 +163,14 @@ func sessionEventDTO(event core.Event) (any, bool) {
 			Message string `json:"message"`
 			Error   string `json:"error"`
 		}{header("effort_updates_off", e.At), e.Text(), e.Err}, true
+	case engine.AutoCompactionStopped:
+		return struct {
+			sessionHeader
+
+			Message string `json:"message"`
+			Tokens  int64  `json:"tokens"`
+			Limit   int64  `json:"limit"`
+		}{header("auto_compaction_stopped", e.At), e.Text(), e.Tokens, e.Limit}, true
 	}
 
 	return nil, false

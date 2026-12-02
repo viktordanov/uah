@@ -91,10 +91,29 @@ func ExtractFacts(items []llm.Item) Facts {
 			if call, ok := x.calls[d.CallID]; ok {
 				x.onResult(call, ResultText(d))
 			}
+		case llm.Message:
+			if name := mentionedSkill(d); name != "" {
+				x.skills = appendNew(x.skills, name) // a $mention loaded it, as SkillUse does
+			}
 		}
 	}
 
 	return x.facts()
+}
+
+// mentionedSkill is the name of the skill a $mention loaded into the
+// developer message m ("<skill>\n<name>…</name>"), "" when it is no such message.
+func mentionedSkill(m llm.Message) string {
+	rest, ok := strings.CutPrefix(m.Text, "<skill>\n<name>")
+	if m.Role != llm.RoleDeveloper || !ok {
+		return ""
+	}
+	name, _, ok := strings.Cut(rest, "</name>")
+	if !ok {
+		return ""
+	}
+
+	return name
 }
 
 type factReader struct {

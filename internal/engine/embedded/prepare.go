@@ -15,6 +15,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/operation"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/sandbox"
@@ -77,7 +78,7 @@ func (w *wiring) doneForkNote(req core.Request, s runStore) {
 }
 
 // forkTempNote corrects the prepared context a fork copied from its parent.
-const forkTempNote = "You are a fork of the session above, with a session of your own: $TMPDIR (%s) is your private scratch directory, writable in every mode, and %s, which the context above names, is your parent's, not yours."
+const forkTempNote = compaction.ForkNotePrefix + ", with a session of your own: $TMPDIR (%s) is your private scratch directory, writable in every mode, and %s, which the context above names, is your parent's, not yours."
 
 // facts are what the adapters know about the session: its workspace and
 // the instruction files in its system prompt, or the ones its system

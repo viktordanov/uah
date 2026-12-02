@@ -8,6 +8,7 @@ import (
 
 	"github.com/viktordanov/uah-core/harness/llm"
 
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/goal"
 )
 
@@ -70,21 +71,43 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 	return picked
 }
 
-// Developer is the developer messages among covered, in order, which a
-// compaction keeps whole: the harness's own context, such as the context a
-// session starts with (internal/contextprep), as Codex keeps its initial
-// context. The goal's steering (the budget limit, an edited objective),
-// which a run gets as a developer message, is left to the summary.
+// Developer is the developer messages among covered that a compaction
+// keeps whole: the harness's own context, as Codex keeps its initial
+// context. That is the session's first prepared context (internal/contextprep)
+// and a fork's last note on its $TMPDIR (ForkNotePrefix), one of each.
+// Every other developer message, such as a subagent's or a background
+// shell's end, a skill a $mention loaded, a review's note, or the goal's
+// steering, is left to the summary with the rest of the covered history:
+// kept whole, they piled up over a long run until a compaction freed
+// nothing and the session compacted after every command.
 func Developer(covered []llm.Item) []llm.Item {
+	prepared, fork := -1, -1
+	for i, item := range covered {
+		m, ok := item.Data.(llm.Message)
+		if !ok || item.Type != llm.ItemMessage || m.Role != llm.RoleDeveloper {
+			continue
+		}
+		switch {
+		case prepared < 0 && contextprep.IsPrepared(m.Text):
+			prepared = i
+		case strings.HasPrefix(m.Text, ForkNotePrefix):
+			fork = i
+		}
+	}
 	var out []llm.Item
-	for _, item := range covered {
-		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleDeveloper && !goal.IsContext(m.Text) {
-			out = append(out, item)
+	for _, i := range []int{prepared, fork} {
+		if i >= 0 {
+			out = append(out, covered[i])
 		}
 	}
 
 	return out
 }
+
+// ForkNotePrefix begins the developer message a fork's first run gets on
+// its own $TMPDIR (internal/engine/embedded, forkTempNote), which a
+// compaction keeps.
+const ForkNotePrefix = "You are a fork of the session above"
 
 // Configured is the effort the last configuration update among covered
 // set, "" when covered has none. A compaction drops the updates it covers,

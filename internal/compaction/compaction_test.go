@@ -1,7 +1,9 @@
 package compaction_test
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 )
 
 func msg(role llm.Role, text string) llm.Item {
@@ -62,8 +65,9 @@ func TestApply_KeepsUserMessagesAndReplacesTheRest(t *testing.T) {
 }
 
 func TestApply_KeepsDeveloperMessages(t *testing.T) {
+	prepared := contextprep.Open + "\nthe prepared context\n" + contextprep.Close
 	history := []llm.Item{
-		msg(llm.RoleSystem, "sys"), msg(llm.RoleDeveloper, "prepared"), msg(llm.RoleUser, "first"),
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleDeveloper, prepared), msg(llm.RoleUser, "first"),
 		call("a"), result("a", "out a"), msg(llm.RoleAssistant, "done"),
 	}
 	rec, err := compaction.NewRecord(history, "the summary", compaction.TriggerManual, "m", time.Now())
@@ -73,8 +77,49 @@ func TestApply_KeepsDeveloperMessages(t *testing.T) {
 	got, err := compaction.Apply(history, rec)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"system: sys", "developer: prepared", "user: " + compaction.SummaryPrefix + "\nthe summary",
+		"system: sys", "developer: " + prepared, "user: " + compaction.SummaryPrefix + "\nthe summary",
 	}, texts(got))
+}
+
+// TestApply_LeavesOtherDeveloperMessagesToTheSummary: a compaction keeps
+// the harness's own context, the session's first prepared context and the
+// last fork note, and leaves every other developer message (a subagent's
+// or a background shell's end, a skill a $mention loaded, a second prepared
+// context) to the summary, so they do not pile up over a long run until a
+// compaction frees nothing; the ledger names the mentioned skill.
+func TestApply_LeavesOtherDeveloperMessagesToTheSummary(t *testing.T) {
+	prepared := contextprep.Open + "\nthe prepared context\n" + contextprep.Close
+	history := []llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleDeveloper, prepared), msg(llm.RoleUser, "first")}
+	for i := range 50 {
+		history = append(history, msg(llm.RoleDeveloper, "Subagent Ada finished: a long report "+strings.Repeat("x", 4000)+string(rune('a'+i%26))))
+	}
+	history = append(history,
+		msg(llm.RoleDeveloper, prepared),
+		msg(llm.RoleDeveloper, "<skill>\n<name>deploy</name>\n<path>/s/deploy/SKILL.md</path>\nhow to deploy\n</skill>"),
+		msg(llm.RoleDeveloper, compaction.ForkNotePrefix+": an older note"),
+		msg(llm.RoleDeveloper, compaction.ForkNotePrefix+": the fork's note"),
+		call("a"), result("a", "out a"), msg(llm.RoleAssistant, "done"),
+	)
+	rec, err := compaction.NewRecord(history, "the summary", compaction.TriggerAuto, "m", time.Now())
+	require.NoError(t, err)
+
+	got, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"system: sys", "developer: " + prepared, "developer: " + compaction.ForkNotePrefix + ": the fork's note",
+		"user: first", "user: " + compaction.SummaryPrefix + "\nthe summary",
+	}, texts(got))
+	assert.Contains(t, compaction.Ledger(history[1:], ""), "deploy", "the ledger names a skill a $mention loaded")
+
+	// A record saved before the change applies the same way: it holds only
+	// the covered items' hash and shape, so a session it left full shrinks.
+	saved, err := json.Marshal(rec)
+	require.NoError(t, err)
+	var loaded compaction.Record
+	require.NoError(t, json.Unmarshal(saved, &loaded))
+	again, err := compaction.Apply(history, loaded)
+	require.NoError(t, err)
+	assert.Equal(t, texts(got), texts(again))
 }
 
 func effortUpdate(effort llm.ReasoningEffort) llm.Item {
@@ -195,4 +240,18 @@ func TestApply_ToolOutputsRenderedAgain(t *testing.T) {
 		_, err = compaction.Apply(slices.Delete(slices.Clone(history), 2, 4), r)
 		require.ErrorIs(t, err, compaction.ErrMismatch, "a call left out")
 	}
+}
+
+// TestCoverable_LeavesThePendingTurn: the messages at the end, a skill a
+// $mention loaded before its user message among them, are not covered.
+func TestCoverable_LeavesThePendingTurn(t *testing.T) {
+	history := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "first"), call("a"), result("a", "out a"), msg(llm.RoleAssistant, "done"),
+		msg(llm.RoleDeveloper, "<skill>\n<name>deploy</name>\n</skill>"), msg(llm.RoleUser, "$deploy now"),
+	}
+	assert.Equal(t, 4, compaction.Coverable(history))
+	assert.Equal(t, 4, compaction.Coverable(append(history, effortUpdate(llm.ReasoningEffortLow))), "an effort update after it too")
+
+	steered := append(history[:5:5], msg(llm.RoleDeveloper, "the goal's budget is spent"), msg(llm.RoleUser, "next"))
+	assert.Equal(t, 5, compaction.Coverable(steered), "another developer message is covered, as a /clear drops it")
 }

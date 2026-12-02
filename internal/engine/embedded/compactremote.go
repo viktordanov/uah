@@ -21,7 +21,7 @@ import (
 // stubbed for the call only, as Codex's remote compaction trims it; the
 // record, the ledger, and the stats are of the history as it is.
 func (c *compactor) remoteCompact(ctx context.Context, req llm.Request, opts llm.RequestOptions, ask compactionAsk, start time.Time) (compaction.Record, error) {
-	covered := compaction.Coverable(req.Input)
+	covered := max(compaction.Coverable(req.Input), c.recordFloor(req.Input))
 	if covered == 0 {
 		return compaction.Record{}, errNothingToCompact
 	}

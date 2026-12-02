@@ -25,6 +25,14 @@ var errNothingToCompact = errors.New("there is nothing to compact yet")
 // repeated before every model request.
 const maxAutoFailures = 3
 
+// stillFullPercent is how full of the automatic limit the context may be,
+// as the first response after an automatic compaction reports it, before
+// automatic compaction stops for the run: compacting again would free
+// almost nothing, and the session would compact after every command. The
+// estimate stillFull checks cannot see a remote compaction's item, so only
+// this response's count tells.
+const stillFullPercent = 95
+
 // compactor is the llm.Adapter the coordinator calls, in front of the
 // switcher. It rewrites every request with the session's latest compaction,
 // and compacts first when /compact asked for it or the context in use
@@ -78,6 +86,12 @@ type compactor struct {
 	job     *compactionJob
 	// autoFailures counts failed automatic compactions in a row.
 	autoFailures int
+	// measureAuto is set after an automatic compaction until the next
+	// response reports what it left (afterAuto); autoTail is the estimate of
+	// that request's items the compaction left uncovered, which the
+	// response counts too.
+	measureAuto bool
+	autoTail    int64
 	// failed is the last compaction's error in this run, nil after one
 	// that succeeded (overflow).
 	failed error
@@ -143,6 +157,7 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 			return llm.Response{}, ctx.Err()
 		}
 	}
+	history := req.Input
 	ctx, req.Input = c.applyPinned(ctx, req.Input)
 	if err := c.overflow(req.Input); err != nil {
 		return llm.Response{}, err
@@ -151,10 +166,41 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 	if err == nil {
 		c.mu.Lock()
 		c.used = resp.Usage.InputTokens + resp.Usage.OutputTokens
+		if c.measureAuto && c.record != nil {
+			// The rewritten request's pending messages, a steer that joined
+			// the job included: the same last items as the history's.
+			c.autoTail = tailOf(req.Input, pendingCount(history, c.record.Covered))
+		}
+		stopped := c.afterAutoLocked(resp.Usage.InputTokens)
 		c.mu.Unlock()
+		if stopped != nil {
+			c.emit(*stopped)
+		}
 	}
 
 	return resp, err
+}
+
+// afterAutoLocked checks, on the first response after an automatic
+// compaction, the context it left, the input that response reports (its
+// own output is new, for the next compaction to cover): still at
+// stillFullPercent of the automatic limit or more, it stops automatic
+// compaction for the run and returns the event that says so. A response
+// with no usage ends the check too, as a later one measures more than the
+// compaction left. It holds c.mu.
+func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
+	if !c.measureAuto {
+		return nil
+	}
+	c.measureAuto = false
+	limit := c.autoLimit()
+	kept := input - c.autoTail // the uncovered tail, such as a pending skill, the next compaction can cover
+	if input == 0 || limit == 0 || kept*100 < limit*stillFullPercent {
+		return nil
+	}
+	c.autoFailures = maxAutoFailures
+
+	return &engine.AutoCompactionStopped{At: time.Now(), Tokens: input, Limit: limit}
 }
 
 // startOrJoin returns the compaction job this request waits for: the one in

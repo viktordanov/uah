@@ -45,6 +45,10 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	c.job = nil
 	c.record, c.stale, c.used = &rec, false, 0
 	c.autoFailures, c.failed = 0, nil
+	// A summary or a remote compaction that the estimate did not already
+	// find still full is measured by the next response; an elision only
+	// is not: a still-full one leads to a summary next time.
+	c.measureAuto = trigger == compaction.TriggerAuto && warning == "" && (rec.Stats == nil || rec.Stats.Strategy != compaction.StrategyElide)
 	if warning != "" {
 		// Another compaction cannot shrink what stays: the system prompt,
 		// the kept user messages, and a summary.
@@ -59,7 +63,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 }
 
 // stillFull warns when an automatic compaction left the context at or
-// above the automatic limit: without the warning, and the stop that goes
+// near the automatic limit: without the warning, and the stop that goes
 // with it, every later request would compact again.
 func (c *compactor) stillFull(input []llm.Item, rec compaction.Record, trigger compaction.Trigger) string {
 	limit := c.autoLimit()
@@ -67,12 +71,19 @@ func (c *compactor) stillFull(input []llm.Item, rec compaction.Record, trigger c
 		return ""
 	}
 	view, err := compaction.Apply(input, rec)
-	if err != nil || compaction.EstimateTokens(view) < limit {
+	if err != nil {
+		return ""
+	}
+	// What the compaction kept: the view less the pending messages, such
+	// as a skill a $mention loaded, which the next compaction covers; calls
+	// kept verbatim (compact_keep_recent_calls) count.
+	kept := compaction.EstimateTokens(view) - tailOf(view, pendingCount(input, rec.Covered))
+	if kept*100 < limit*stillFullPercent {
 		return ""
 	}
 
-	return fmt.Sprintf("the context is still about %d tokens after compacting, above the automatic limit of %d; "+
-		"automatic compaction stops for this run (/compact still works)", compaction.EstimateTokens(view), limit)
+	return fmt.Sprintf("the context is still about %d tokens after compacting, near the automatic limit of %d; "+
+		"automatic compaction stops for this run (/compact still works)", kept, limit)
 }
 
 func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.RequestOptions, ask compactionAsk) (compaction.Record, error) {
@@ -137,13 +148,9 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 // never less than the latest compaction covers, and everything when the
 // kept calls would take more than a quarter of the window.
 func (c *compactor) coverage(input []llm.Item) int {
-	all := compaction.Coverable(input)
-	covered := compaction.CoverableKeeping(input, c.settings.KeepCalls)
-	c.mu.Lock()
-	if c.record != nil && !c.stale {
-		covered = max(covered, c.record.Covered)
-	}
-	c.mu.Unlock()
+	floor := c.recordFloor(input)
+	all := max(compaction.Coverable(input), floor)
+	covered := max(compaction.CoverableKeeping(input, c.settings.KeepCalls), floor)
 	window := compaction.ContextWindow(c.next.currentModel(), c.window, c.windows)
 	if covered == 0 || compaction.EstimateTokens(input[1+covered:]) > window/4 {
 		return all
@@ -250,4 +257,32 @@ func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus str
 			Window: window, Prompt: c.settings.SummaryPrompt(focus),
 		}, view)
 	}
+}
+
+// tailOf is the estimate of the last n items of a compacted request, the
+// ones a compaction left uncovered (Apply keeps them, one for one).
+func tailOf(view []llm.Item, n int) int64 {
+	n = min(max(n, 0), len(view))
+
+	return compaction.EstimateTokens(view[len(view)-n:])
+}
+
+// recordFloor is how many items of input the latest compaction covers, when
+// it still applies: a new compaction covers at least as many, so a /clear
+// stays cleared even when the messages after it are pending again.
+func (c *compactor) recordFloor(input []llm.Item) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.record == nil || c.stale || c.record.Covered > len(input)-1 {
+		return 0
+	}
+
+	return c.record.Covered
+}
+
+// pendingCount is how many items at the end of input are the pending
+// turn's messages, which a compaction covering covered items leaves as they
+// are.
+func pendingCount(input []llm.Item, covered int) int {
+	return max(len(input)-1-max(compaction.Coverable(input), covered), 0)
 }

@@ -165,12 +165,13 @@ func (r Record) matches(covered []llm.Item) error {
 }
 
 // Coverable is how many items after input's system message a compaction
-// covers: all of them except the user messages at the end, which are new
-// input that goes after the summary, as Codex compacts before recording it.
+// covers: all of them except the user and developer messages at the end,
+// which are new input that goes after the summary, as Codex compacts before
+// recording it; a skill a $mention loaded comes with its message.
 func Coverable(input []llm.Item) int {
 	n := len(input) - 1
-	for n > 0 && IsUserMessage(input[n]) {
-		n--
+	for n > 0 && (IsUserMessage(input[n]) || isMentionedSkill(input[n]) || input[n].Type == llm.ItemConfigurationUpdate) {
+		n-- // the pending turn's messages, a skill its $mention loaded and an effort update among them
 	}
 
 	return max(n, 0)
@@ -372,4 +373,12 @@ func CoverableKeeping(input []llm.Item, calls int) int {
 	}
 
 	return i
+}
+
+// isMentionedSkill reports whether item is a skill a $mention loaded; other
+// developer messages, such as a goal's steering, are not the new turn's.
+func isMentionedSkill(item llm.Item) bool {
+	m, ok := item.Data.(llm.Message)
+
+	return ok && item.Type == llm.ItemMessage && mentionedSkill(m) != ""
 }

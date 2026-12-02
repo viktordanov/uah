@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -47,6 +48,25 @@ type Rewound struct {
 }
 
 func (e Rewound) OccurredAt() time.Time { return e.At }
+
+// AutoCompactionStopped means the first response after an automatic
+// compaction reported the context still near the automatic limit, so
+// automatic compaction stops for the run: another would free almost
+// nothing. Tokens is what that response reported, Limit the limit.
+type AutoCompactionStopped struct {
+	At     time.Time
+	Tokens int64
+	Limit  int64
+}
+
+func (e AutoCompactionStopped) OccurredAt() time.Time { return e.At }
+
+// Text is the one line a front end shows for it.
+func (e AutoCompactionStopped) Text() string {
+	return fmt.Sprintf("the context is still about %s tokens after compacting, near the automatic limit of %s, "+
+		"so automatic compaction stops for this run; /new starts a session with an empty context",
+		compaction.Commas(e.Tokens), compaction.Commas(e.Limit))
+}
 
 // EffortUpdatesOff means the backend rejected a request's effort updates
 // (its configuration_update items): the engine sent the request again
