@@ -26,7 +26,8 @@ const (
 func probeChains() []Chained {
 	all := append(ChainStrategies(), RemoteChained(),
 		Chained{Name: ProductionStub, Compactor: chainProduction(stubbing(compaction.DefaultElision))},
-		Chained{Name: CodexLocal, Compactor: chainSummary(false), Prompt: compaction.CodexPrompt})
+		Chained{Name: CodexLocal, Compactor: chainSummary(false), Prompt: compaction.CodexPrompt},
+		claudeCodeChained())
 	if rules, ok := deleteElision(compaction.DefaultElision); ok {
 		all = append(all, Chained{Name: ProductionDelete, Compactor: chainProduction(rules)})
 	}

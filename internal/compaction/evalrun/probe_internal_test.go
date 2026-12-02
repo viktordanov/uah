@@ -330,3 +330,61 @@ func TestPrepare_LastReachedStandsIn(t *testing.T) {
 	assert.Less(t, rounds[1], 6)
 	assert.Equal(t, 1, skipped, "and only once: 9 is skipped")
 }
+
+func TestSummaryOf_DropsTheAnalysis(t *testing.T) {
+	assert.Equal(t, "1. Primary request", SummaryOf("<analysis>thinking</analysis>\n<summary>\n1. Primary request\n</summary>"))
+	assert.Equal(t, "before after", SummaryOf("before <analysis>thinking</analysis>after"))
+	assert.Equal(t, StubSummary, SummaryOf(StubSummary))
+}
+
+func TestReload_SkillsAndRecentFiles(t *testing.T) {
+	call := func(id, name, args string) llm.Item {
+		return llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: id, Name: name, Arguments: args}}
+	}
+	result := func(id, text string) llm.Item {
+		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}}
+	}
+	items := []llm.Item{
+		call("s1", "SkillUse", `{"name":"go-testing"}`), result("s1", "skill body"),
+		call("b1", "Bash", `{"command":"cat docs/notes.md"}`), result("b1", "notes content"),
+		call("b2", "Bash", `{"command":"cat big.go"}`), result("b2", strings.Repeat("x", 4*reloadFileTokens+8)),
+		call("b3", "Bash", `{"command":"echo hi > out.txt"}`), result("b3", ""),
+		call("s2", "SkillUse", `{"name":"go-testing"}`), result("s2", "skill body again"),
+	}
+	got := Reload(items)
+	assert.Equal(t, 1, strings.Count(got, "<skill "), "a skill once, its last body")
+	assert.Contains(t, got, "skill body again")
+	assert.Contains(t, got, "<file path=\"docs/notes.md\">\nnotes content\n</file>")
+	assert.Contains(t, got, `<file path="big.go"/>`, "a file over the budget comes back as its path")
+	assert.Contains(t, got, `<file path="out.txt"/>`, "a file never read comes back as its path")
+	assert.Empty(t, Reload(nil))
+}
+
+// TestClaudeCodeStyle_KeepsEveryUserMessage: S5 covers everything but
+// the pending turn and keeps every earlier user message, however long.
+func TestClaudeCodeStyle_KeepsEveryUserMessage(t *testing.T) {
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	history, est, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
+	require.NoError(t, err)
+	chains, err := ReplayHistory(context.Background(), ids[0], history, est, ChainOptions{Strategies: []Chained{claudeCodeChained()}, Window: 8_000, MaxRounds: 2})
+	require.NoError(t, err)
+	require.NotEmpty(t, chains[0].Rounds)
+	for _, r := range chains[0].Rounds {
+		view, err := compaction.Apply(history[:r.Point], *r.Record)
+		require.NoError(t, err)
+		users := func(items []llm.Item) int {
+			n := 0
+			for _, it := range items {
+				if compaction.IsUserMessage(it) && !compaction.IsHeartbeat(it) {
+					n++
+				}
+			}
+
+			return n
+		}
+		assert.Equal(t, users(history[:r.Point])+1, users(view), "round %d: every user message, and the summary message", r.K)
+		assert.Contains(t, r.Record.Summary, standingNote)
+		assert.Equal(t, compaction.Coverable(history[:r.Point]), r.Record.Covered, "everything but the pending turn")
+	}
+}

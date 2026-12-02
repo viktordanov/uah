@@ -244,7 +244,7 @@ func baseReference(name string, history []llm.Item, point int, tailTokens int64)
 		ref.Changed = appendNewPath(ref.Changed, c.Path)
 	}
 	for _, item := range history[1:point] {
-		if c, ok := item.Data.(llm.ToolCall); ok && c.Name == "Bash" {
+		if c, ok := item.Data.(llm.ToolCall); ok && c.Name == toolBash {
 			for _, p := range ShellChanged(compaction.Argument(c.Arguments, "command")) {
 				ref.Changed = appendNewPath(ref.Changed, p)
 			}

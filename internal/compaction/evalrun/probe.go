@@ -54,7 +54,8 @@ type ProbeStrategy struct {
 // ProbeStrategies are the test tree's strategies. S1a and S1b are uah's
 // automatic compaction as it runs on openai-codex, elision (stubs, or
 // whole calls deleted) then the real remote compaction; S3 is Codex's
-// local summary with Codex's prompt. S4, the hybrid, is not here yet:
+// local summary with Codex's prompt; S5 is Claude Code's shape
+// (ClaudeCodeStyle). S4, the hybrid, is not here yet:
 // a plan that names it reports it as skipped.
 var ProbeStrategies = []ProbeStrategy{
 	{ID: "S0", Kind: kindRaw},
@@ -64,6 +65,7 @@ var ProbeStrategies = []ProbeStrategy{
 	{ID: "S2", Names: []string{RemoteStrategy}, Kind: kindChained},
 	{ID: "S3", Names: []string{CodexLocal}, Kind: kindChained},
 	{ID: "S4", Names: []string{"hybrid"}, Kind: kindChained},
+	{ID: "S5", Names: []string{ClaudeCodeStyle}, Kind: kindChained},
 }
 
 // probeStrategy finds a strategy by its ID, or by a chained name.
