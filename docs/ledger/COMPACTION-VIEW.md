@@ -23,7 +23,8 @@ COMPACTION-VIEW
 │   ├── harness: Strategy seam, chained replay, E0, E1                        [done]
 │   ├── test tree: prompts, ground truth, expectations (approved)             [done]
 │   ├── probe runner, references, judge (V1: 13 of 13 cuts)                   [done]
-│   ├── pilot: 80 probes (approved)                                           [run]
+│   ├── pilot: 258 calls, report in the folder                                [done]
+│   ├── fix four probe measures; B1 needs a live test                         [wait]
 │   ├── full run: strategies × 3 sessions × rounds 1, 3, 6                    [later]
 │   └── hybrid strategies: delete-mask, pinned user words, no re-summary      [later]
 │
@@ -50,7 +51,7 @@ COMPACTION-VIEW
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 164 | Compaction quality after many rounds ([folder](164-compaction-quality/README.md)) | `[run]` | Agent: the runner; then Claude runs the approved pilot with group 1 merged |
+| 164 | Compaction quality after many rounds ([folder](164-compaction-quality/README.md)) | `[wait]` | Owner: the B1 live test and the full run |
 
 Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and decision rules", "Results").
 
