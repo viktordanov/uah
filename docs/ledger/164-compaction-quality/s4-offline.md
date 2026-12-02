@@ -52,22 +52,30 @@ Each cell is the median over the sessions that reached round k. k = 1: 6 session
 | | 3 | 49,078 | 12% | 0% | 21% | 3 of 3 | 81% |
 | | 6 | 55,719 | 45% | 0% | 35% | 1 of 1 | 45% |
 
-On c28a8447, S4 keeps every changed file through round 7, then 97% to 90% by round 10. It keeps every failing command through round 5, then 71% to 89% in rounds 6 to 10. In the same rounds, uah automatic keeps 68% to 94% of the changed files and 56% to 85% of the failing commands. Every strategy kept 100% of the user messages, so these sessions do not test the pinning (H13): all their user messages fit in each cap.
+On c28a8447, S4 keeps every changed file through round 7, then 97% to 90% by round 10. It keeps every failing command through round 5, then 71% to 89% in rounds 6 to 10. In the same rounds, uah automatic keeps 68% to 94% of the changed files and 56% to 85% of the failing commands.
 
 ## S4's floor, by part
 
-The parts of S4's request after compaction, in tokens, with stub summaries (c28a8447 rounds 1 to 8, ddafa339 and 04f2d8c1 rounds 1 to 3):
+The parts of S4's request after compaction, in tokens, with stub summaries, from the same replay as the tables above (c28a8447 rounds 1 to 10, ddafa339 and 04f2d8c1 rounds 1 to 3). The parts add up to each round's floor.
 
 | part | range over the rounds measured |
 | --- | --- |
-| system message | 5,600 |
+| system message | 7,800 |
 | tools | 6,300 to 24,600 (the session's) |
-| pinned user messages | 1,400 to 13,300 |
-| state (files, attempts, reads, skills named) | 700 to 3,300 |
+| prepared context | 0 to 700 |
+| pinned user messages | 1,100 to 13,400 |
+| state (files, attempts, reads, skills named) | 700 to 3,600 |
 | skill bodies loaded again | 7,800 to 24,300 |
-| last 5 tool calls, verbatim | 4,100 to 30,800 |
+| last 5 tool calls, verbatim | 1,600 to 46,900 |
+| summary log | stubs only |
 
-The skill bodies, which use S5's caps (5,000 tokens each and 25,000 in all), are the largest part that S4 adds. Without them, S4's floor is lower by that much.
+The last calls are as large as in uah automatic's summary. Of the parts that S4 adds, the skill bodies are the largest. They use S5's caps: 5,000 tokens each and 25,000 in all.
+
+## What this does not show
+
+- **Space against today's uah.** uah automatic's large floors here are elision rounds. Codex's remote shape (the item at the summary's size, with the user messages up to 64,000 tokens) has the same floors offline as Codex's summary: 20,754, 21,540 and 27,471 at rounds 1, 3 and 6. In the pilot, today's uah (elision, then the real remote compaction) sent 13,194 tokens at round 3. S4 is larger than both.
+- **Merges.** Stub summaries never fill the log's cap, so no merge ran here; the unit tests cover it. A merge is a second summary call in that compaction. On a long session, the oldest merged stretch grows each round. When its items, with long tool outputs as stubs, no longer fit one call, the merge stops and the log grows past its cap.
+- **Pinning (H13).** Every strategy kept 100% of the user messages, because all the user messages of these sessions fit in each cap.
 
 ## V1
 
