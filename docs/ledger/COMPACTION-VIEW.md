@@ -8,7 +8,7 @@ Marks: `[done]` finished · `[run]` an agent is working now · `[wait]` waits fo
 COMPACTION-VIEW
 │
 ├── 1. Fix what's broken ─────────────── Bugs list · merged into feat/compaction-strategy
-│   ├── B1  delete-shape elision built; default picked by 164's pilot          [later]
+│   ├── B1  closed: on gpt-6.2 any earlier change drops reasoning; no harm seen [done]
 │   ├── B2  input_transformations read; warns only on prefix_mismatch          [done]
 │   ├── B3  reasoning counted from reported tokens (1.42 → 0.90 on gpt-6.2)    [done]
 │   ├── B4  tool definitions counted; evaluation estimates as the engine       [done]
@@ -36,7 +36,7 @@ COMPACTION-VIEW
 
 | # | Bug | Mark | Waits for |
 |---|---|---|---|
-| B1 | Elision rewrites old tool outputs in place | `[later]` | 164's pilot picks the default shape |
+| B1 | Elision drops gpt-6.2's later reasoning | `[done]` | Closed as model behavior: 9/9 tasks passed either way (`164-compaction-quality/b1-live.md`) |
 | B2 to B4 | `input_transformations`, reasoning and tool estimates | `[done]` | Nothing: on `feat/compaction-strategy` |
 | B5 | The bundled model list lacks gpt-6.2-astra | `[next]` | Agent |
 | B6 | Pasted-image calls are named by request position | `[next]` | Agent: verify first |

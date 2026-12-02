@@ -19,7 +19,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 162 | Prompts from below the root agent | researched | Owner: go or not; measure four questions; research subagent questions and PR #12 |
-| 164 | Compaction quality after many rounds | in progress | Owner: 2 decisions on the pilot (B1 test, full run) |
+| 164 | Compaction quality after many rounds | in progress | Claude: the full run (approved) is probing |
 | 165 | One model profile in the harness | ready for review | Owner: review the table in `internal/models/profiles.go` |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -134,12 +134,10 @@ Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [co
 **Intent.** The owner, 2026-12-02, after 163: compaction that still works after many rounds, measured on the owner's real sessions (approved) with chained compaction on gpt-6.2-astra; one `compaction.Strategy` that can change in isolation; "beat Codex's compaction". Agreed 2026-12-02: a test tree of cases, strategies with real summaries, and probes (P1 goal, P2 constraints, P3 state, P4 files, P5 next step), each asked twice and graded by a blind judge; a pilot of about 60 calls first; then the hybrid strategies.
 
 **Progress.**
-- 2026-12-02 · Six sessions copied to `~/.uah/cache/compaction-lab`; research report gave H1 to H14; `compaction.Strategy` and the chained replay (1eaf20aa).
-- 2026-12-02 · E0: every recorded compaction reproduces (1eaf41a5, 1eaf99b2); estimate against reported input 1.42 on gpt-6.2-astra (Bugs list B3).
-- 2026-12-02 · E1: an output stubbed in place drops the later reasoning (`prefix_mismatch`); whole-item deletes keep it (B1, B2).
-- 2026-12-02 · The owner agreed the compaction view's three groups; this item works on `ledger/164-compaction-quality` (`~/Projects/Code/uah-worktrees/ledger-164-compaction-quality`).
+- 2026-12-02 · Six sessions copied, research report (H1 to H14), `compaction.Strategy` and the chained replay (1eaf20aa); E0 (1eaf41a5) and E1 found B1 to B3; the owner agreed the view's three groups; branch `ledger/164-compaction-quality`.
 - 2026-12-02 · Owner approved the test tree and the pilot, to run with B1 to B3 merged; no shipping until the owner says.
 - 2026-12-02 · Pilot ran (258 calls; `164-compaction-quality/pilot-report.md`, 1eaf95b0): probes tell ceiling from floor; four probe measures need fixing; replays cannot decide B1.
+- 2026-12-03 · B1 live test (`b1-live.md`, 1eaf97c4): on gpt-6.2 any change before a reasoning item drops the later ones; 9/9 tasks passed either way; stub stays.
 
 ### 165 · One model profile in the harness
 
