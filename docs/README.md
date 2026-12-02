@@ -68,6 +68,7 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md): where the compaction bugs, the model profile (165), and compaction quality (164) stand.
+6. Item folders, each with an index of the item's results: [162](ledger/162-password-prompts/README.md), [164](ledger/164-compaction-quality/README.md), [165](ledger/165-model-profile/README.md).
 
 Maintenance:
 

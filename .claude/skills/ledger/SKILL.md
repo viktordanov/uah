@@ -23,10 +23,11 @@ Files:
   **Later** (ideas and owner decisions that are not items yet), one
   section per open item under **Items** (intent and dated progress), and
   the **Done** table.
-- `NNN-shortname/`: an item's results (`research.md`, logs, draft
-  patches). It appears with the first result. Most uah items keep their
-  research in a design record under `docs/design/` instead; the item's
-  section links it.
+- `NNN-shortname/`: the item's folder, which appears with its first
+  result. Results, briefs, test trees and reports for the item go here
+  (`research.md`, logs, draft patches), with a `README.md` that indexes
+  them, one line per file. `docs/design/` keeps only designs that outlive
+  the item; the folder's README links them. See **Item folders**.
 - `RESEARCH.md`: the brief and output format for a research agent.
 - `AGENT-RULES.md`: the rules for any agent that builds, runs or tests
   uah. Include it in every such brief.
@@ -35,6 +36,22 @@ Files:
 
 Numbers: plain numbers (`164`), and `P1` to `P8` for the performance lane,
 which keep their `P`. Never renumber, never reuse a number.
+
+## Keep it condensed
+
+The ledger must stay short enough to read: `LEDGER.md` under about 400
+lines. Detail goes to the item's folder or a design record, never into
+the ledger.
+
+- The Open table is the overview: `Next` is at most about 15 words and
+  names who acts ("Owner: …", "Agent: …", "Research: …").
+- An open item's section: Intent at most about 6 lines, Progress at most
+  about 5 dated lines. Fold older progress into one line ("2026-09 to 11:
+  …") and move the detail to the item's folder.
+- Done rows are one line: the outcome in at most about 12 words, then the
+  release and commits.
+- Views stay one screen where they can: the items table first, sections
+  only for what the table cannot hold.
 
 ## Rules for every operation
 
@@ -58,14 +75,18 @@ which keep their `P`. Never renumber, never reuse a number.
   memoria check
   ```
   Use `--result updated` when you changed the README itself (for example
-  its index of `docs/ledger/`). The note must not start with `--`.
+  its index of `docs/ledger/`). The note must not start with `--`. An item
+  folder's `README.md` is a Memoria document of its own: `docs/README.md`
+  hands the folder to it by linking it (the "Item folders" line), so a
+  change in the folder makes that README pending; review and ack it too.
   `memoria check` must pass before a commit. Never edit `memoria.lock` by
   hand. An edit to this skill's files makes the root `README.md` pending
   instead (it covers `.claude/`): review and ack `README.md` the same way,
   and commit `memoria.lock` with the skill.
 - Change only `docs/ledger/` (and `memoria.lock`, and `docs/README.md` when
   its index changes), and commit only those paths:
-  `git commit -m "chore(ledger): <what>" -- docs/ledger/ memoria.lock`.
+  `git commit -m "chore(ledger): <what>" -- docs/ledger/ memoria.lock`
+  (add new files first: `git add docs/ledger/`).
   Other changes in the checkout are not yours. Never use `--no-verify` or
   change `core.hooksPath`. `.claude` is ignored by git: commit a change to
   this skill with `-- .claude/skills/ledger/`, and add a new file first
@@ -109,8 +130,8 @@ which keep their `P`. Never renumber, never reuse a number.
    **Progress.**
    - YYYY-MM-DD · Added. <known facts: commits, files, branches>
    ```
-   Add a `Folder:` or `Design:` line under the heading when the item has
-   one.
+   Add `Folder:`, `Design:` and `View:` links under the heading when the
+   item has them.
 5. If the owner's words change the overall direction, update Direction too.
 6. Report the number, title and intent as written, so the owner can
    correct it.
@@ -173,8 +194,10 @@ Both tables have three columns:
   report), rounded to 10. Show 100% only when the step is done and you
   verified it. Being on main is its own row, not part of 100%. Say once,
   under the tables, that the percentages are estimates.
-- **Branch:** the branch the work is on, and the one that holds it when
-  branches are stacked. `main` once it is merged.
+- **Branch:** the branch the work is on: the item's
+  `ledger/NNN-shortname` (see **Worktrees**), and the one that holds it
+  when branches are stacked. The ledger's own branch once it is merged,
+  `main` once that reaches main.
 
 When the owner names a view ("status of compaction"), the tables hold only
 that view's items. Otherwise group the rows by view when more than one
@@ -205,6 +228,36 @@ exception: it also holds the Bugs list itself.
 - **Delete a view** only when the owner says its target is finished. The
   deleting commit names it, so it can be recovered from history.
   `BUGS-VIEW.md` is never deleted.
+
+## Item folders
+
+Every open item with results has `docs/ledger/NNN-shortname/`. When you
+create one:
+
+1. Write its `README.md`: a title (`# NNN · Title`), links back to the
+   item's section and its views, then one line per file in the folder and
+   per design record it relies on.
+2. Link it from the item's section (`Folder:`) and from the "Item folders"
+   line of `docs/README.md`'s Work list.
+3. Review and ack the new README and `docs/README.md` (see the Memoria
+   rule).
+
+## Worktrees
+
+An item that gets built, or researched with fixes, works on its own
+branch and worktree:
+
+1. Create them from the branch the ledger lives on:
+   `git worktree add -b ledger/NNN-shortname ~/Projects/Code/uah-worktrees/ledger-NNN-shortname <ledger branch>`.
+2. Record the branch in the item's Progress and in every view that lists
+   the item, and name it in status answers.
+3. When the work is verified (`AGENT-RULES.md`, rule 17), merge it into
+   the ledger's branch with `git merge --no-ff ledger/NNN-shortname -m
+   "chore(ledger): merge NNN shortname"`.
+4. Then remove the worktree and the branch:
+   `git worktree remove ~/Projects/Code/uah-worktrees/ledger-NNN-shortname`
+   and `git branch -d ledger/NNN-shortname`. Record the merge commit in
+   Progress.
 
 ## Record progress or change an item
 
@@ -249,7 +302,8 @@ The owner names the items ("research 128, 162"). For each:
    another goal. Send it back with the gaps if not.
 4. Set the Open row to `researched` with a Next (usually "Owner: N
    decisions"), add one progress line with the size, the runner and the
-   plan in brief, and commit the folder and the ledger together.
+   plan in brief, link a new folder as **Item folders** says, and commit
+   the folder and the ledger together.
 5. Report per item: the summary, the size, and the decisions it puts to
    the owner.
 
@@ -266,10 +320,11 @@ dropped (the owner says so):
    `| YYYY-MM-DD | NNN | Title | <outcome in a few words, commits> |`;
    for a dropped item, `Dropped: <reason>`; for a merged one,
    `Merged into NNN`. Name the release when there is one (`v1.18.0`).
-3. Delete its folder `NNN-shortname/` if it exists. The closing commit
-   keeps it in history: in its message body, name the folder and say it
-   can be recovered with
-   `git show <commit>^:docs/ledger/NNN-shortname/research.md`.
+3. Delete its folder `NNN-shortname/` if it exists, and its link from
+   `docs/README.md`. Move any design that outlives the item to
+   `docs/design/` first. The closing commit keeps the folder in history:
+   in its message body, name the folder and say it can be recovered with
+   `git show <commit>^:docs/ledger/NNN-shortname/`.
 4. Update every view that lists it, then Memoria, then commit:
    `chore(ledger): close NNN <shortname>`.
 

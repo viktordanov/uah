@@ -1,14 +1,10 @@
 # Ledger
 
-What is open, what the owner wants from it and why, and how far it has come. This file is the source of truth for intent: research and implementation follow it, and when the intent cannot hold they say so here. Nothing outside it gets built; an idea that comes up while working goes under [Later](#later), not into the work.
+What is open, what the owner wants from it and why, and how far it has come. This file is the source of truth for intent; research and implementation follow it. Nothing outside it gets built: an idea that comes up while working goes under [Later](#later).
 
-The `ledger` skill (`.claude/skills/ledger/SKILL.md`) holds the process. [RESEARCH.md](RESEARCH.md) is the brief for research agents, and [AGENT-RULES.md](AGENT-RULES.md) the rules for any agent that builds, runs or tests uah.
+The `ledger` skill (`.claude/skills/ledger/SKILL.md`) holds the process. [RESEARCH.md](RESEARCH.md) is the brief for research agents, [AGENT-RULES.md](AGENT-RULES.md) the rules for any agent that builds, runs or tests uah. Views group items for one target: [COMPACTION-VIEW.md](COMPACTION-VIEW.md) and [BUGS-VIEW.md](BUGS-VIEW.md), which stays open for good and holds the Bugs list. An item's results go in its folder `NNN-shortname/`; designs that outlive an item stay in [docs/design](../design/).
 
-Views (`*-VIEW.md`) group items for one target and show where each stands; they hold no intent. Today: [COMPACTION-VIEW.md](COMPACTION-VIEW.md) (compaction and the model profile, tracks A to C) and [BUGS-VIEW.md](BUGS-VIEW.md), which stays open for good and holds the Bugs list.
-
-The ledger is for big ideas and bigger efforts. Bugs and small fixes get fixed directly; the ones waiting are on the Bugs list, removed when fixed. Most items keep their research and decisions in a design record under [docs/design](../design/), which the item links.
-
-Until 2026-12-02 the ledger was `docs/ledger.md`, with round tables, lanes, and a log of every merge; `git show 1eaf20aa:docs/ledger.md` shows its last committed version.
+The ledger is for big ideas and bigger efforts; bugs and small fixes go on the Bugs list or get fixed directly. Until 2026-12-02 the ledger was `docs/ledger.md` (`git show 1eaf20aa:docs/ledger.md`).
 
 ## Open
 
@@ -17,51 +13,51 @@ Until 2026-12-02 the ledger was `docs/ledger.md`, with round tables, lanes, and 
 | P1 | Calibrate the performance harness against real use | open | Not started |
 | P3 | Keep resume flat in long sessions | open | Not started |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
-| P7 | An agent-level harness and improvement loop | in progress | The harness is built and in use; the automated improvement loop is not |
+| P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
-| 128 | Go test result cache in GitHub Actions | open | Measure the gain first; the plan is in the section |
-| 134 | Keep reviewing the sandbox's path spellings and symlinks | open | `uah exec` review rounds on `internal/sandbox` and `internal/patch` until one is clean |
-| 162 | Password prompts in the agent's commands | researched | Owner: go or not; four questions to measure first ([design](../design/shell-prompts.md#verdict-and-open-questions)) |
-| 164 | Compaction quality after many rounds (track C) | in progress | The pilot (about 60 real calls), then the test tree, then the hybrid strategies |
-| 165 | One model profile in the harness (track B) | open | Build after the Bugs list's A1 to A3 |
+| 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
+| 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
+| 162 | Password prompts in the agent's commands | researched | Owner: go or not; four questions to measure first |
+| 164 | Compaction quality after many rounds (track C) | in progress | Agent: the pilot (about 60 real calls), then the test tree |
+| 165 | One model profile in the harness (track B) | open | Agent: build after the Bugs list's A1 to A3 |
 
-Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work, such as research or a branch, waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused: plain numbers for items, `P1` to `P8` for the performance lane, which keep their `P`. **(from Claude)** marks intent the owner has not stated; the owner confirms or rewrites it.
+Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
 ## Direction
 
-- **Codex is the reference.** **(from Claude, read from the items)** uah does what Codex does ("as Codex does" runs through most items), checked against Codex's source, and says where it differs and why. Where measured, it goes further: for compaction, the owner's aim is to "beat Codex's compaction" (164).
-- **Distance from Unreal Agent** (owner, 2026-10-02): uah runs on uah-core, its own runner (93), with its own variables (105); a new name is deferred (116).
-- **Measure, then keep.** **(from Claude, read from the items)** A change to how the agent works is tried behind a switch, measured with the agent benchmark (P7) or the compaction harness (164), and kept only if it wins on time or tokens without losing quality; what loses is removed (90, 91, 92, 114).
-- **Performance for what a person feels:** starting and resuming, long sessions, slow networks, an idle TUI left open, not the harness's own numbers (the performance lane, P1 to P8). The waste found so far is cleared (81, 85, 88, 89); what is left is structural or outside uah.
-- **Lean on libraries and existing tech**, and keep each file to one concern ([AGENT-RULES.md](AGENT-RULES.md), rules 1 and 2).
+- **Codex is the reference.** **(from Claude, read from the items)** uah does what Codex does, checked against its source, and says where it differs. Where measured it goes further: the owner wants to "beat Codex's compaction" (164).
+- **Distance from Unreal Agent** (owner, 2026-10-02): uah-core is uah's own runner (93), the variables are `UAH_LLM_*` (105); a new name is deferred (116).
+- **Measure, then keep.** **(from Claude, read from the items)** A change to how the agent works is measured (P7, 164) and kept only if it wins without losing quality (90, 91, 92, 114).
+- **Performance for what a person feels:** starting and resuming, long sessions, slow networks, an idle TUI; not the harness's own numbers (P1 to P8).
+- **Lean on libraries**, one concern per file ([AGENT-RULES.md](AGENT-RULES.md), rules 1 and 2).
 - **Models are handled in one place** (owner, 2026-12-02): "different models count tokens differently. That feels like something we should be able to centrally handle on a harness model interface" (165).
 
 ## Later
 
 Ideas and owner decisions that are not items. The owner promotes one to an item.
 
-- Investigate avoiding a manually pinned Codex `client_version` for model discovery (owner, 2026-11-17): Codex's 0.169.0 catalog included `gpt-6.2-astra` and `gpt-6.2-sol` while uah's 0.159.1 request did not. v1.17.1 bumps the advertised version to 0.169.0 independently of the bundled catalog. Compare version-gated responses, derive a compatible version without a Codex installation, and account for cache invalidation and offline fallback.
-- A decision model for effort routing (owner, 2026-10-02): a small, fast model judges each turn and picks its reasoning effort, instead of adaptive effort's fixed rule. Compare against adaptive effort with agentbench, counting the extra call's latency and cost.
-- Stop reading `~/.codex/AGENTS.md` and `~/.codex/skills` by default; `uah import codex` copies them into `~/.uah` once, visibly, and an opt-in `codex_home = true` keeps live sharing. Repository `AGENTS.md` and `.agents/skills` stay (owner, 2026-09-25).
-- Rewrite the repository history as agreed with the owner on 2026-09-29 (generic names in design records; tags moved; old history backed up locally).
-- Subagents: stopping a child while the parent is idle; Codex's v2 tools, `items`, and `fork_context`; Codex's completion notification into the parent's history ([subagents design](../design/subagents.md)).
-- Auto-review (122): the openai API-key provider reviews with the session model (Codex uses gpt-5.6-luna); the reviewer starts anew at 100,000 input tokens rather than compacting as Codex does, and does not start anew on a compaction or rewind of the session.
-- Approvals: "No, and tell the agent what to do" has no text field; no per-session cache of approved commands.
-- MCP: resource subscriptions and mentions of resource templates; neither Codex nor uah has them (123, [MCP design](../design/mcp.md)).
-- Compaction: on a switch to a model with a smaller window, Codex first compacts with the previous model; uah compacts with the new one, which trims the oldest history. Claude Code's "Compact Instructions" in CLAUDE.md steer every summary; uah has `compact_prompt` only.
-- `/config`: Claude Code's `/config key=value` form, a search field, and more rows (the sandbox's network access, the reviewer).
-- From the Pi study (2026-10-03), nice to have: `/btw` side questions, OpenTelemetry export, a `statusLine` command.
-- Owner: the GitHub repository's description still reads "A terminal coding agent that works like Codex, running on unreal-agent" (checked 2026-10-04).
-- Owner decision: a PreToolUse hook's "allow" beats `approval_policy = "never"` today ([configuration](../configuration.md)); keep it so, or let `never` win.
-- Owner decision: remove the legacy `UAGENT_CONFIG` and `UAGENT_STATE_DIR` warnings in `internal/home/home.go`.
-- Parked, unmerged branches from 114: `lane/mcpdefer`, `lane/planlower`, `lane/allturns` in uah, and `lane/mcpdefer`, `lane/allturns` in uah-core. Kept for reference; do not delete without the owner.
+- Derive Codex's `client_version` for model discovery instead of pinning it (owner, 2026-11-17): 0.159.1 did not list `gpt-6.2-astra`; v1.17.1 advertises 0.169.0.
+- A small model picks each turn's effort instead of adaptive effort's fixed rule (owner, 2026-10-02); compare with agentbench, latency and cost included.
+- Stop reading `~/.codex/AGENTS.md` and `~/.codex/skills` by default; `uah import codex` copies them once, `codex_home = true` keeps sharing (owner, 2026-09-25).
+- Rewrite the repository history as agreed on 2026-09-29 (generic names in design records, tags moved, old history backed up).
+- Subagents: stop a child while the parent is idle; Codex's v2 tools, `items`, `fork_context`, and its completion notification ([subagents](../design/subagents.md)).
+- Auto-review (122): the API-key provider reviews with the session model; the reviewer restarts at 100,000 tokens instead of compacting.
+- Approvals: a text field for "No, and tell the agent"; a per-session cache of approved commands.
+- MCP: resource subscriptions and resource-template mentions; Codex has neither ([MCP design](../design/mcp.md)).
+- Compaction: compact with the old model before a switch to a smaller window, as Codex; Claude Code's "Compact Instructions".
+- `/config`: `/config key=value`, a search field, more rows (network access, the reviewer).
+- From the Pi study (2026-10-03): `/btw` side questions, OpenTelemetry export, a `statusLine` command.
+- Owner: the GitHub description still says "running on unreal-agent" (checked 2026-10-04).
+- Owner decision: a PreToolUse "allow" beats `approval_policy = "never"` today; keep it, or let `never` win.
+- Owner decision: remove the legacy `UAGENT_CONFIG` and `UAGENT_STATE_DIR` warnings (`internal/home/home.go`).
+- Parked branches from 114 (`lane/mcpdefer`, `lane/planlower`, `lane/allturns` in uah and uah-core): keep; do not delete without the owner.
 
 ## Items
 
 ### P1 · Calibrate the performance harness against real use
 
-**Intent.** Test sessions that compact as real ones do (the large fixture has no compaction, so its 20 MB requests overstate a real request, which the context window caps near 1 MB), a launch-to-prompt scenario (login, model list, MCP connect), memory over a long session, and `-real ~/.uah` as a regular run of the [performance harness](../../tools/perf/README.md).
+**Intent.** Make the [performance harness](../../tools/perf/README.md) match real use: test sessions that compact as real ones do (the large fixture never compacts, so its 20 MB requests overstate a real one, capped near 1 MB), a launch-to-prompt scenario (login, model list, MCP connect), memory over a long session, and `-real ~/.uah` as a regular run.
 
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
@@ -75,26 +71,25 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 ### P4 · Measure the cost per command
 
-**Intent.** Measure the sandbox start and the runner's fsyncs per command, which add up when a turn runs dozens of commands; fix only if it shows.
+**Intent.** Measure the sandbox start and the fsyncs per command, which add up when a turn runs dozens of commands; fix only if it shows.
 
 **Progress.**
-- 2026-10-01 · Added with the performance lane (5 to 7 fsyncs per command then).
-- 2026-10-01 · 88 synced session writes in groups: a turn of six commands and a patch went from 51 syncs to 21. The per-command sandbox start is not measured yet.
+- 2026-10-01 · Added (5 to 7 fsyncs per command then). Item 88 cut a turn's syncs from 51 to 21; the sandbox start is not measured.
 
 ### P7 · An agent-level harness and improvement loop
 
 Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
-**Intent.** A suite of coding tasks with pass/fail checks, run by `uah exec` and `codex exec` on the same model and effort with repeats, recording each run's timeline (model, tools, waits, overlapping calls, turns, tokens) and its critical path; then a loop where an analysis agent proposes one change at a time (async scheduling, prompts, tool design), tried behind a flag and kept only if it wins on time or tokens without losing pass rate. Starts with mining the owner's real sessions for async use. Real model calls approved by the owner ("Full harness and loop").
+**Intent.** Coding tasks with pass/fail checks, run by `uah exec` and `codex exec` on the same model and effort with repeats, each run's timeline and critical path recorded. Then a loop where an analysis agent proposes one change at a time, tried behind a flag and kept only if it wins on time or tokens without losing pass rate. Real model calls approved by the owner ("Full harness and loop").
 
 **Progress.**
-- 2026-10-01 · Harness built (1eaf330f, 1eafe446): 35 tasks in Go, Python and JavaScript, ten of them the archetypes the session mining found, each validated by `-dry`; `uah exec --json` and `codex exec --json` parsed into one timeline (Codex's requests inferred from the gaps between its commands); per run, where the model's time goes; the owner's `auto` permission mode by default; resume, a run cap, and a report with a uah-against-Codex table.
-- 2026-10-02 · 40 tasks (1eaf62f1): `go-large-repo-bug` in a vendored aws/smithy-go v1.22.4 (Apache 2.0, in THIRD_PARTY_NOTICES), `ci-log-triage`, and three uah-only tasks with follow-up prompts through `uah exec --stdin`. The timeline records compactions. Smoke at high effort: all 9 runs passed; uah 160 s on the large-repo bug (Codex 133 s), 396 s on the logs (Codex 374 s); the seven-prompt guide task ran 2,394 s with 50 requests and compacted once at 254,000 tokens.
-- 2026-10-02 · **(from Claude, read from the item rows)** The harness measured 90, 91, 92, 94 and 106; the full suite ran 35 × 10 for 92 (adaptive effort at 1 step: −22% wall and −31% cost against Codex). The automated improvement loop is not built.
+- 2026-10-01 · Harness built (1eaf330f, 1eafe446): 35 tasks from the owner's session archetypes, one timeline for uah and Codex, a report against Codex.
+- 2026-10-02 · 40 tasks (1eaf62f1): a 27,000-line vendored repository, CI logs, follow-up prompts; the timeline records compactions. Smoke: 9 of 9 passed.
+- 2026-10-02 · **(from Claude, read from the rows)** It measured 90, 91, 92, 94 and 106; the full suite (35 × 10) gave 92's −22% wall and −31% cost against Codex. The loop is not built.
 
 ### P8 · An open-source benchmark subset for harness comparisons
 
-**Intent.** The owner, 2026-10-02: survey the public benchmarks people use to compare agent harnesses and models (Terminal-Bench, which unreal-agent's own Harbor adapter targets; SWE-bench Verified and its successors; multi-language ones), pick the most trusted, and build a small-to-medium, diverse subset that agentbench (or Harbor) runs for uah and Codex; use it for the quality work (`/review` and beyond) instead of only our own tasks.
+**Intent.** The owner, 2026-10-02: survey the public benchmarks used to compare agent harnesses and models (Terminal-Bench, SWE-bench Verified and its successors, multi-language ones), pick the most trusted, and build a small, diverse subset that agentbench (or Harbor) runs for uah and Codex, for the quality work (`/review` and beyond).
 
 **Progress.**
 - 2026-10-02 · Added (1eaffac1).
@@ -108,60 +103,56 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 ### 128 · Go test result cache in GitHub Actions
 
-**Intent.** The owner, 2026-10-04: "Go test result cache in GitHub Actions, if possible": CI reuses the test results of packages that did not change between runs.
+**Intent.** The owner, 2026-10-04: "Go test result cache in GitHub Actions, if possible": CI reuses the test results of packages that did not change.
 
 **Progress.**
-- 2026-10-04 · Analysis, nothing built. Every job in `ci.yml` uses `actions/setup-go` with `cache: true`, keyed on the OS, the Go version and `go.sum`'s hash, saved only on a miss, so new test results never reach it. Needed: `cache: false`, an `actions/cache` step for GOCACHE (and GOMODCACHE) with a key per run and `restore-keys` on a per-job prefix, trimming so it does not grow without bound. Go keys a cached result on the environment variables a test read and the size and modification time of every file it opened, and `actions/checkout` gives every file a new modification time, so tests that open files miss unless the job resets modification times from git. Gain: measure first; large for docs-only and single-package pushes. Risks: a cached pass hides a flaky test or an occasional race until its package changes; keys must include the ref; a reset needs documenting (bump the key prefix).
+- 2026-10-04 · Analysed, not built. `setup-go`'s cache is keyed on `go.sum` and saved only on a miss, so new results never reach it. Plan: `cache: false`, an `actions/cache` step for GOCACHE keyed per run with per-job `restore-keys`, trimming, and modification times reset from git (Go keys results on opened files' mtimes). Risks: a cached pass hides a flaky test or a rare race; keys must include the ref. Measure the gain first.
 
 ### 134 · Keep reviewing the sandbox's path spellings and symlinks
 
-**Intent.** The owner, 2026-10-04, after v1.9.1: seven security review rounds of 133 kept finding edge cases further from session grants (5, 4, 3, 2, 2, 6, 4 findings), mostly in the sandbox itself: unlistable directories, protected symlinks whose targets are other roots, the order of bubblewrap binds. Keep reviewing until a round is clean.
+**Intent.** The owner, 2026-10-04, after v1.9.1: seven security review rounds of 133 kept finding edge cases (5, 4, 3, 2, 2, 6, 4 findings), mostly in the sandbox: unlistable directories, protected symlinks into other roots, the order of bubblewrap binds. Keep reviewing until a round is clean.
 
 **Progress.**
-- 2026-10-04 · 133 shipped with all findings fixed and `sandbox.Canonical` as the one spelling point. Left: further `uah exec` review rounds on `internal/sandbox` and `internal/patch` alone until one comes back clean; run the bubblewrap tests on a Linux machine, not only in CI; measure `CanWrite` with a large `$TMPDIR` (about 2 ms with 8,700 entries) and decide whether a bounded lookup is needed.
+- 2026-10-04 · 133 shipped with every finding fixed and `sandbox.Canonical` as the one spelling point. Left: `uah exec` review rounds on `internal/sandbox` and `internal/patch`; the bubblewrap tests on a Linux machine; `CanWrite` with a large `$TMPDIR` (about 2 ms at 8,700 entries).
 
 ### 162 · Password prompts in the agent's commands
 
-Design: [shell-prompts.md](../design/shell-prompts.md).
+Folder: [162-password-prompts/](162-password-prompts/README.md). Design: [shell-prompts.md](../design/shell-prompts.md).
 
 **Intent.** The owner, 2026-12-01: a command the agent runs can stop at a password prompt (`sudo`, an ssh key passphrase, a git HTTPS login), which nothing answers. Research an unintrusive, shell-native prompt for the user, only if it is safe and keeps what the user types out of the transcript and the model.
 
 **Progress.**
-- 2026-12-01 · Researched: possible for `sudo` and ssh key passphrases through the programs' askpass hooks (`SUDO_ASKPASS`, `SSH_ASKPASS` with `SSH_ASKPASS_REQUIRE=force`, `GIT_ASKPASS`), with `uah askpass` answering over the session's tool bridge from a masked prompt beside the approvals. Safe only if the helper answers a known program (its parent's real path, outside what the agent can write), never the agent calling it; git HTTPS last. Neither Codex nor Claude Code answers such prompts. Not built: four open questions to measure first.
+- 2026-12-01 · Researched: possible for `sudo` and ssh through the askpass hooks, answered by `uah askpass` over the tool bridge from a masked prompt; safe only if the helper answers a known program, never the agent. git HTTPS last. Four questions to measure before building.
 
 ### 164 · Compaction quality after many rounds (track C)
 
-Design: [compaction-strategies.md](../design/compaction-strategies.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
+Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [compaction-strategies.md](../design/compaction-strategies.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
 
-**Intent.** The owner, 2026-12-02, after 163: compaction that still works after many rounds. The evaluation measured only a session's first compaction, and elision leaves reasoning and tool calls as they are. Experiment on the owner's real sessions, with their approval, with chained compaction and probes on gpt-6.2-astra: drop tool results and keep the calls, reload skills and the prepared context, keep the start and the end word for word with a literal summary between, and more; make compaction one `compaction.Strategy` that can change in isolation; "beat Codex's compaction".
-
-Agreed with the owner on 2026-12-02: measure quality with real gpt-6.2-astra calls in a hierarchical test tree: cases (the sessions and their cut points), then strategies with real summaries, then probes (P1 the goal, P2 the constraints, P3 the state, P4 the files, P5 the next step), each answered twice and graded by a blind judge. A pilot of about 60 calls comes first. Then the hybrid strategies (whole-item deletes, pinned user words, no summary of a summary).
+**Intent.** The owner, 2026-12-02, after 163: compaction that still works after many rounds, measured on the owner's real sessions (approved) with chained compaction on gpt-6.2-astra; one `compaction.Strategy` that can change in isolation; "beat Codex's compaction". Agreed 2026-12-02: a test tree of cases, strategies with real summaries, and probes (P1 goal, P2 constraints, P3 state, P4 files, P5 next step), each asked twice and graded by a blind judge; a pilot of about 60 calls first; then the hybrid strategies.
 
 **Progress.**
-- 2026-12-02 · Added. Six sessions approved and copied to `~/.uah/cache/compaction-lab`; an outside research report folded in (hypotheses H1 to H14).
-- 2026-12-02 · `compaction.Strategy` with `Automatic` as the default, and the chained replay (`uah compaction eval --chain`), on `feat/compaction-strategy` (1eaf20aa).
-- 2026-12-02 · E0: the capture keeps effort updates and every recorded compaction reproduces (1eaf41a5); the chain's running estimate stays exact after a late tool result (1eaf99b2). The token estimate against the reported input: 1.42 on gpt-6.2-astra, 0.9 on gpt-6-astra (Bugs list, A2).
-- 2026-12-02 · E1 (`tools/compactprobe`, 12 requests on gpt-6.2-astra): an output stubbed in place makes the server drop every later reasoning item (`prefix_mismatch`), so today's elision costs the model its recent reasoning; deleting call and output pairs whole keeps it (Bugs list, A1 and A3).
-- 2026-12-02 · The owner agreed three tracks: A (the bugs A1 to A3), B (165), C (this item, with the test tree above).
+- 2026-12-02 · Six sessions copied to `~/.uah/cache/compaction-lab`; the outside research report (`164-compaction-quality/research.md`) gave hypotheses H1 to H14.
+- 2026-12-02 · `compaction.Strategy` (`Automatic` the default) and the chained replay `uah compaction eval --chain`, on `feat/compaction-strategy` (1eaf20aa).
+- 2026-12-02 · E0: every recorded compaction reproduces (1eaf41a5, 1eaf99b2); estimate against reported input 1.42 on gpt-6.2-astra (Bugs list A2).
+- 2026-12-02 · E1: an output stubbed in place drops the later reasoning (`prefix_mismatch`); whole-item deletes keep it (A1, A3).
+- 2026-12-02 · The owner agreed tracks A (A1 to A3), B (165) and C (this item).
 
 ### 165 · One model profile in the harness (track B)
 
-View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
+Folder: [165-model-profile/](165-model-profile/README.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
 
-**Intent.** The owner, 2026-12-02: "different models count tokens differently. That feels like something we should be able to centrally handle on a harness model interface"; "we need a better mechanism for this. Like a central place so that updates, if it's necessary to do them over time, ... more central and easy to follow."
-
-**(from Claude)** One profile per model in `internal/models`: the window, how tokens are counted (reasoning included), whether in-place edits of the history are safe or only whole-item deletes, and whether old reasoning is replayed. The token estimator, elision and the compaction strategies read it instead of each knowing models on their own.
+**Intent.** The owner, 2026-12-02: "different models count tokens differently. That feels like something we should be able to centrally handle on a harness model interface"; "we need a better mechanism for this. Like a central place so that updates, if it's necessary to do them over time, ... more central and easy to follow." **(from Claude)** One profile per model in `internal/models` (the window, token counting with reasoning, whether in-place edits are safe, whether old reasoning is replayed), read by the estimator, elision and the compaction strategies.
 
 **Progress.**
-- 2026-12-02 · Added. A1 and A2 on the Bugs list are the cases it would have caught: elision edits in place, which gpt-6.2-astra punishes, and the estimate counts its encrypted reasoning about 12× too high.
+- 2026-12-02 · Added. A1 and A2 are the cases a profile would have caught.
 
 ## Done
 
-Newest first. The commit in brackets is the one that recorded the item done in the old ledger, usually the change itself, or the merge that brought a built branch to `main`. Dates come from that commit. The old ledger's full row for an item is in `git show 1eaf20aa:docs/ledger.md`.
+Newest first. The hash is the commit that recorded the item done, usually the change itself or the merge that brought it to `main`; the old ledger's full row is in `git show 1eaf20aa:docs/ledger.md`.
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
-| 2026-12-02 | 163 | Compaction after every command on gpt-6.2-astra | Developer messages no longer pile up; automatic compaction stops when it frees nothing. On `fix/compaction-developer`, not on main (1eaf08ea) |
+| 2026-12-02 | 163 | Compaction after every command on gpt-6.2-astra | Developer messages stop piling up; a futile auto-compaction stops; not on main (1eaf08ea) |
 | 2026-11-27 | 161 | `uah exec - -m x` dropped `-m` | urfave/cli v3.14.0; v1.18.0 (1eaffbff) |
 | 2026-11-27 | 160 | New settings after an update | A one-time notice, `uah config update`; v1.18.0 (1eaf2d6e) |
 | 2026-11-27 | 159 | The advisor tool | A model or a command backend; v1.18.0 (1eaf9acc) |
@@ -207,7 +198,7 @@ Newest first. The commit in brackets is the one that recorded the item done in t
 | 2026-10-03 | 119 | The status line keeps its times at any width | v1.8.3 (1eafc205) |
 | 2026-10-03 | 118 | Blocking questions with options | v1.8.2 (`docs/design/questions.md`) (1eaf385d) |
 | 2026-10-03 | 117 | Context preparation as a user-facing feature | The guide, `uah prompts status` and `prune`, system skills; v1.8.1 (1eafc85c) |
-| 2026-10-03 | 114 | Dropped after measurement for v1.8 | Dropped: deferred MCP tools (+38% wall), plan−1/−2, `all_turns`, Responses Lite; branches kept unmerged (1eaf0344) |
+| 2026-10-03 | 114 | Dropped after measurement for v1.8 | Dropped: deferred MCP tools, plan−1/−2, `all_turns`, Responses Lite; branches kept (1eaf0344) |
 | 2026-10-03 | 113 | Effort updates: no setting, and a fallback | v1.8.0 (1eaff056) |
 | 2026-10-03 | 112 | Effort changes keep the prompt cache | Codex's `configuration_update`, 99.5% cached; v1.8.0 (1eaf638b) |
 | 2026-10-03 | 110 | The model's verbosity as Codex sends it | `model_verbosity` (1eafdcc0) |
@@ -293,17 +284,17 @@ Newest first. The commit in brackets is the one that recorded the item done in t
 | 2026-09-24 | 32 | A real probe of fork prompt-cache reuse | Partial reuse on openai-codex (`docs/design/subagents.md`) (3c5a1dd8) |
 | 2026-09-24 | 31 | Custom agents as Markdown | Front matter agents; subagents never start subagents (3c5a1dd8) |
 | 2026-09-24 | 30 | Prompts you can customize | `[review] policy_file`, `uah prompts init` and `show` (516f5d72) |
-| 2026-09-24 | 29 | MCP approvals from the CLI and the prompt | `uah mcp approve`, "don't ask again for this tool"; the guard hook became `forbid` rules (516f5d72) |
+| 2026-09-24 | 29 | MCP approvals from the CLI and the prompt | `uah mcp approve`, "don't ask again"; the guard hook became `forbid` rules (516f5d72) |
 | 2026-09-24 | 28 | Tests for the process engine, codexauth, the notification codec; a complexity backstop | Done; CI race fixed (13921e36) |
 | 2026-09-24 | 27 | Session settings kept with the session | Model, effort, fast mode, permission mode in the sidecar (c715ebc3) |
 | 2026-09-24 | 26 | Permission modes on shift+tab | Read only, workspace, auto (c715ebc3) |
 | 2026-09-24 | 25 | `/config` | The basic settings in the TUI, saved through `tomledit` (96e52d81) |
 | 2026-09-24 | 24 | Compaction you can configure | Codex's keys plus `compact_model`, `compact_effort` (96e52d81) |
-| 2026-09-24 | 23 | Quality pass over the new concepts | 24 of 26 survey findings fixed, the 2 deferred fixed after item 28 (74863e2c) |
+| 2026-09-24 | 23 | Quality pass over the new concepts | All 26 survey findings fixed, 2 of them after item 28 (74863e2c) |
 | 2026-09-24 | 22 | Subagent handling | Steer in the agent view, Codex's notifications, run IDs (uagent v0.4.3) (788c5516) |
 | 2026-09-24 | 21 | Model catalog from the provider, as Codex | `internal/models`, cached, with a bundled fallback (03fb46dd) |
 | 2026-09-24 | 20 | Diff rendering like Codex and Claude Code | Codex's `apply_patch` with diffs in the transcript (8358667c) |
-| 2026-09-24 | 19 | The chosen TUI look | Amber on the terminal's background, λ band, tool column; the choices are in the old ledger's item 19 (3d035cbf) |
+| 2026-09-24 | 19 | The chosen TUI look | Amber, the λ band, the tool column; the choices are in git history (3d035cbf) |
 | 2026-09-24 | 18 | MCP validated for production | OAuth, `uah mcp`, `/mcp` (1963f970) |
 | 2026-09-24 | 17 | Subagents validated for production | Children identical to the main agent but their nested session ID (99fa77c0) |
 | 2026-09-24 | 16 | Compaction validated for production | Checked against Codex and hardened (3e32c024) |
