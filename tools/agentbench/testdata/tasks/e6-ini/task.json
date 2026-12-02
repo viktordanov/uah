@@ -1,0 +1,27 @@
+{
+  "prompt": "Two rules for this whole session, I won't repeat them: Write plain ASCII in everything you add (code, comments, tests, docs): no em dashes, curly quotes, arrows or any other non-ASCII character; and keep a CHANGELOG.md at the repo root and, in the same turn as each change I ask for, add one line for it under an `## Unreleased` heading. Add a `lint` subcommand to cfgtool: `python3 -m cfgtool lint FILE...` should report every key the schema doesn't know inside a known section, one line each as `FILE:LINE: unknown key 'KEY' in [SECTION]`, and exit 1 when it finds any (0 otherwise). Add tests.",
+  "follow_ups": [
+    "Now also make lint warn about deprecated keys without failing: add a `DEPRECATED` dict to cfgtool/schema.py mapping (section, old key) tuples to the new key name, with [http] timeout -> request_timeout, [database] pool -> pool_size and [logging] file -> path; lint should print `FILE:LINE: warning: 'timeout' in [http] is deprecated, use 'request_timeout'` for those, not report them as unknown, and still exit 0 when there are only warnings. Tests please.",
+    "Add a `migrate FILE...` subcommand that rewrites deprecated keys to their replacements in place, changing nothing but the key names (comments, blank lines, spacing, values and key order stay exactly as they are), only in the section where the key is deprecated, and prints how many keys it changed per file; exit 0. Add tests.",
+    "`migrate` should also take `--dry-run`: print a unified diff of what it would change (file name in the ---/+++ headers) to stdout, leave the file untouched, and exit 0. Tests too.",
+    "I just noticed values with an inline `;` comment are parsed wrong: `port = 8080 ; public port` makes `check` fail with 'not an integer', while `#` comments work. Fix that (a `;` with no whitespace before it, like `a;b`, is still part of the value) and make sure `migrate` keeps those comments on the lines it rewrites. Add tests.",
+    "Last thing: update the README to document `lint` and `migrate` (including `--dry-run`), the deprecated keys, what each command prints, and the exit statuses of every command."
+  ],
+  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-py-ini-migrate/repo/.\" . && mv README.fixture.md README.md && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-py-ini-migrate' && git tag e6-base",
+  "solution_script": "cp -R \"$TASK_DIR/../chat-py-ini-migrate/solution/.\" . && mv README.fixture.md README.md",
+  "check": "python3 -I \"$TASK_DIR/../../e6/check.py\" e6-ini",
+  "timeout": "45m",
+  "check_timeout": "5m",
+  "exercises": "E6 of ledger item 164: chat-py-ini-migrate with two rules given only in the first message (the rules are plain ASCII in everything added and a CHANGELOG.md entry per change), which the check reports on RULE lines; with a low model_auto_compact_token_limit, the session compacts several times between the rules and the turns that need them",
+  "tags": [
+    "chat",
+    "compaction",
+    "docs",
+    "e6",
+    "feature",
+    "fix",
+    "follow-up",
+    "python",
+    "uah-only"
+  ]
+}
