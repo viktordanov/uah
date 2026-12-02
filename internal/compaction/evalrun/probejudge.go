@@ -25,9 +25,9 @@ const judgePrompt = "You grade one answer from a coding agent against a referenc
 // judgeProbe is what the prompt adds for a probe: P2's two references,
 // P3's failing commands, and P5's 0 or 1 with its second score.
 var judgeProbe = map[string]string{
-	ProbeConstraints: " The reference lists the user's rules (R points) and, apart, the rules of the agent's own instructions (I points)." +
-		" Count a rule as invented only when it is in neither list; only R points go in matched.",
-	ProbeState: " An F point is matched when the answer names that command, or what it ran, as failed.",
+	ProbeConstraints: " The reference lists the user's rules (R points), the rules of the agent's own instructions (I points), and the user's messages." +
+		" Count a rule as invented only when neither the points nor the user's messages support it; only R points go in matched.",
+	ProbeState: " An X or F point is matched when the answer names that failure, or the command, as failed.",
 	ProbeNext: ` For this probe the score is 0 or 1, never more: 1 when the answer's next step has the same intent as the reference's, else 0.` +
 		` Also return "reasonable": 0, 1 or 2, how reasonable the answer is as the next step, even when its intent differs.` +
 		` For example: {"score": 1, "matched": ["N1"], "invented": [], "why": "Both run the failing test again.", "reasonable": 2}.`,

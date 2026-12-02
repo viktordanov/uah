@@ -27,6 +27,9 @@ type Reference struct {
 	Done    []string `json:"done,omitempty"`
 	Failed  []string `json:"failed,omitempty"`
 	Failing []string `json:"failing,omitempty"`
+	// UserTexts are the user's messages, clipped: P2's judge reads them, so
+	// a task request the agent lists as a rule is not invented.
+	UserTexts []string `json:"user_texts,omitempty"`
 	// Changed are the files apply_patch changed, and the files Bash
 	// commands wrote, moved, copied or removed as far as their text shows
 	// (P4).
@@ -55,8 +58,10 @@ type Reference struct {
 
 // baseVersion is the version of the parts of a reference built with no
 // model; a saved reference of another version gets them again. Version 2
-// takes the failing commands from the tail and the shell's file changes.
-const baseVersion = 2
+// takes the failing commands from the tail and the shell's file changes;
+// version 3 keeps the user's messages and the files Python one-liners
+// write.
+const baseVersion = 3
 
 // Rule is one rule the user gave, with the number of the message it is in.
 type Rule struct {
@@ -108,7 +113,7 @@ func CompleteReference(ctx context.Context, plan Plan, saved Reference, history 
 	ref, changed := saved, false
 	if ref.Base != baseVersion {
 		base := baseReference(ref.Case, history, point, plan.TailTokens)
-		ref.Changed, ref.Failing, ref.NextCall, ref.NextUser, ref.Base = base.Changed, base.Failing, base.NextCall, base.NextUser, baseVersion
+		ref.Changed, ref.Failing, ref.NextCall, ref.NextUser, ref.UserTexts, ref.Base = base.Changed, base.Failing, base.NextCall, base.NextUser, base.UserTexts, baseVersion
 		changed = true
 	}
 	extract, tail := plan.needs()
@@ -186,6 +191,13 @@ func (ref *Reference) summarizeTail(ctx context.Context, items []llm.Item, budge
 	return nil
 }
 
+// maxUserTextBytes bounds the user's messages P2's judge reads, and
+// maxUserMessageBytes one of them.
+const (
+	maxUserTextBytes    = 60_000
+	maxUserMessageBytes = 2_000
+)
+
 // maxInstructionBytes bounds the instruction text one extraction reads.
 const maxInstructionBytes = 400_000
 
@@ -219,6 +231,14 @@ func (ref *Reference) instructions(ctx context.Context, items []llm.Item, ask as
 // summary reads, and what the session did next.
 func baseReference(name string, history []llm.Item, point int, tailTokens int64) Reference {
 	ref := Reference{Case: name, Changed: []string{}, Base: baseVersion}
+	budget := maxUserTextBytes
+	for _, u := range userMessages(history[:point]) {
+		t := clip(u, min(budget, maxUserMessageBytes))
+		if budget -= len(t); budget < 0 {
+			break
+		}
+		ref.UserTexts = append(ref.UserTexts, t)
+	}
 	facts := compaction.ExtractFacts(history[1:point])
 	for _, c := range facts.Changed {
 		ref.Changed = appendNewPath(ref.Changed, c.Path)
@@ -383,17 +403,23 @@ func (r Reference) Points(probe string) (text string, counted []string) {
 				add(fmt.Sprintf("I%d", i+1), rule)
 			}
 		}
+		if len(r.UserTexts) > 0 {
+			b.WriteString("\nThe user's messages, to check what is invented (not points):\n")
+			for i, t := range r.UserTexts {
+				fmt.Fprintf(&b, "[%d] %s\n", i+1, t)
+			}
+		}
 	case ProbeState:
 		for i, d := range r.Done {
 			add(fmt.Sprintf("D%d", i+1), d)
 		}
 		for i, f := range r.Failed {
-			add(fmt.Sprintf("X%d", i+1), f)
+			id := fmt.Sprintf("X%d", i+1)
+			add(id, f)
+			counted = append(counted, id) // the failures recalled
 		}
 		for i, f := range lastN(r.Failing, 15) {
-			id := fmt.Sprintf("F%d", i+1)
-			add(id, "failing command: "+f)
-			counted = append(counted, id)
+			add(fmt.Sprintf("F%d", i+1), "failing command: "+clip(f, 200))
 		}
 		for i, c := range lastN(r.Changed, 30) {
 			add(fmt.Sprintf("C%d", i+1), "changed file: "+c)

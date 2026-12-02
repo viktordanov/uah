@@ -93,7 +93,7 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "## Scores")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Mean over the repeats, and the spread (highest − lowest) in brackets. P1 to P3 are the judge's 0–5, P5 its 0/1 (same intent); P4 is the recall of the changed files, which the reference takes from apply_patch calls only.")
+	fmt.Fprintln(w, "Mean over the repeats, and the spread (highest − lowest) in brackets. P1 to P3 are the judge's 0–5, P5 its 0/1 (same intent); P4 is the recall of the changed files, which the reference takes from apply_patch calls and the file changes Bash commands show.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "| cut | "+strings.Join(p.Probes, " | ")+" |")
 	fmt.Fprintln(w, "| --- |"+strings.Repeat(" --- |", len(p.Probes)))
@@ -115,9 +115,9 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "## Other measures")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "P4's precision is a lower bound: a file changed by a shell command (a redirect, mv, cp, rm) is not in the reference, so listing it counts against the answer.")
+	fmt.Fprintln(w, "P4's precision is a lower bound: a file a script or program wrote is not in the reference, so listing it counts against the answer. P3's failures recalled are the share of the tail's failures (X points) the judge matched.")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "| cut | P2 rules recalled | P2 rules invented | P3 failing commands named | P4 precision (at least) | P5 reasonable (0–2) |")
+	fmt.Fprintln(w, "| cut | P2 rules recalled | P2 rules invented | P3 failures recalled (X) | P4 precision (at least) | P5 reasonable (0–2) |")
 	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- |")
 	for _, c := range cuts {
 		if c.Skipped != "" {

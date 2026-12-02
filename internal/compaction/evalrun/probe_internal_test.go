@@ -293,6 +293,7 @@ func TestShellChanged(t *testing.T) {
 		`git mv a.go b.go`:                                     {"a.go", "b.go"},
 		`cat x > /dev/null; echo $HOME > $OUT; ls *.go`:        nil,
 		`go build ./... >> build.log 2> err.log`:               {"build.log"},
+		`python3 -c 'from pathlib import Path; Path("a/b.go").write_text(x); open("c.txt", "w")'`: {"a/b.go", "c.txt"},
 	} {
 		assert.Equal(t, want, ShellChanged(cmd), cmd)
 	}

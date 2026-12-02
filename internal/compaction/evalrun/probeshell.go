@@ -2,6 +2,7 @@ package evalrun
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -155,9 +156,16 @@ func ShellChanged(cmd string) []string {
 	for _, c := range simpleCommands(shellWords(cmd)) {
 		changedBy(redirected(c, add), add)
 	}
+	for _, m := range pythonWrite.FindAllStringSubmatch(cmd, -1) {
+		add(m[1] + m[2])
+	}
 
 	return out
 }
+
+// pythonWrite finds a file a Python one-liner writes: Path("x").write_text
+// or write_bytes, and open("x", "w") or "a".
+var pythonWrite = regexp.MustCompile(`Path\(\s*["']([^"']+)["']\s*\)\.write_(?:text|bytes)|open\(\s*["']([^"']+)["']\s*,\s*["'][wa]`)
 
 // changedBy gives the files a command without its redirections changes to
 // add.
