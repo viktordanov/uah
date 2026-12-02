@@ -19,8 +19,8 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 162 | Prompts from below the root agent | researched | Owner: go or not; measure four questions; research subagent questions and PR #12 |
-| 164 | Compaction quality after many rounds | in progress | Claude: the test tree; owner reviews it; then the pilot |
-| 165 | One model profile in the harness | in progress | Agent building on `ledger/165-model-profile` |
+| 164 | Compaction quality after many rounds | in progress | Claude: pilot (approved) once B1 to B3 and the runner land |
+| 165 | One model profile in the harness | ready for review | Owner: review the table in `internal/models/profiles.go` |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -138,6 +138,7 @@ Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [co
 - 2026-12-02 · E0: every recorded compaction reproduces (1eaf41a5, 1eaf99b2); estimate against reported input 1.42 on gpt-6.2-astra (Bugs list B3).
 - 2026-12-02 · E1: an output stubbed in place drops the later reasoning (`prefix_mismatch`); whole-item deletes keep it (B1, B2).
 - 2026-12-02 · The owner agreed the compaction view's three groups; this item works on `ledger/164-compaction-quality` (`~/Projects/Code/uah-worktrees/ledger-164-compaction-quality`).
+- 2026-12-02 · Owner approved the test tree and the pilot, to run with B1 to B3 merged; no shipping until the owner says.
 
 ### 165 · One model profile in the harness
 
@@ -148,6 +149,7 @@ Folder: [165-model-profile/](165-model-profile/README.md). View: [COMPACTION-VIE
 **Progress.**
 - 2026-12-02 · Added. B1 and B3 are the cases a profile would have caught.
 - 2026-12-02 · An agent builds it on `ledger/165-model-profile` (`~/Projects/Code/uah-worktrees/ledger-165-model-profile`), beside the B1 to B3 fixes.
+- 2026-12-02 · Built and merged (1eaf8589): `internal/models/profiles.go`, read by the meter, elision's shape and the reasoning estimate.
 
 ## Done
 

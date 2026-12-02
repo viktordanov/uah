@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -66,6 +68,42 @@ func (e AutoCompactionStopped) Text() string {
 	return fmt.Sprintf("the context is still about %s tokens after compacting, near the automatic limit of %s, "+
 		"so automatic compaction stops for this run; /new starts a session with an empty context",
 		compaction.Commas(e.Tokens), compaction.Commas(e.Limit))
+}
+
+// InputTransformed means the provider changed a turn request's input
+// before the model read it, as its response's input_transformations say
+// (the OpenAI Responses API). Removed counts the items it removed, which a
+// front end shows as a warning; Changes are all the changes, grouped. On
+// gpt-6.2-astra, an edit before a reasoning item removes every later
+// reasoning item (reason prefix_mismatch), so the model loses its earlier
+// thinking. The engine sends it once per run for each reason that points
+// to a uah bug: prefix_mismatch, and any reason it does not know. A reason
+// the model's design gives, turn_boundary, is only logged.
+type InputTransformed struct {
+	At      time.Time
+	Model   string
+	Removed int
+	Changes []InputChange
+}
+
+// InputChange is Count items of one Type that the provider changed with
+// Action (such as removed) for Reason (such as prefix_mismatch).
+type InputChange struct {
+	Type, Action, Reason string
+	Count                int
+}
+
+func (e InputTransformed) OccurredAt() time.Time { return e.At }
+
+// Text is the one line a front end shows for it.
+func (e InputTransformed) Text() string {
+	parts := make([]string, 0, len(e.Changes))
+	for _, c := range e.Changes {
+		parts = append(parts, fmt.Sprintf("%d %s %s (%s)", c.Count, c.Type, c.Action, cmp.Or(c.Reason, "no reason given")))
+	}
+
+	return "the provider changed the request before the model read it: " + strings.Join(parts, ", ") +
+		"; the model did not see those items"
 }
 
 // EffortUpdatesOff means the backend rejected a request's effort updates

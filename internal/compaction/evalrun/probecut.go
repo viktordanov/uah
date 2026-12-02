@@ -83,7 +83,7 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 		opts.Window = compaction.DefaultContextWindow
 	}
 	start := time.Now()
-	history, err := CaptureHistory(ctx, opts.Scratch, opts.Lab, id)
+	history, est, err := CaptureHistory(ctx, opts.Scratch, opts.Lab, id)
 	if err != nil {
 		return Prepared{}, fmt.Errorf("session %.8s: %w", id, err)
 	}
@@ -95,7 +95,7 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 			chained = append(chained, c)
 		}
 	}
-	chains, err := ReplayHistory(ctx, id, history, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: slices.Max(plan.roundsFor(id)), Remote: opts.Remote, Prompted: opts.Prompted})
+	chains, err := ReplayHistory(ctx, id, history, est, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: slices.Max(plan.roundsFor(id)), Remote: opts.Remote, Prompted: opts.Prompted})
 	if err != nil {
 		return Prepared{}, err
 	}

@@ -171,6 +171,26 @@ func sessionEventDTO(event core.Event) (any, bool) {
 			Tokens  int64  `json:"tokens"`
 			Limit   int64  `json:"limit"`
 		}{header("auto_compaction_stopped", e.At), e.Text(), e.Tokens, e.Limit}, true
+	case engine.InputTransformed:
+		type change struct {
+			Type   string `json:"type"`
+			Action string `json:"action"`
+			Reason string `json:"reason,omitempty"`
+			Count  int    `json:"count"`
+		}
+		changes := make([]change, 0, len(e.Changes))
+		for _, c := range e.Changes {
+			changes = append(changes, change{c.Type, c.Action, c.Reason, c.Count})
+		}
+
+		return struct {
+			sessionHeader
+
+			Message string   `json:"message"`
+			Model   string   `json:"model,omitempty"`
+			Removed int      `json:"removed"`
+			Changes []change `json:"changes"`
+		}{header("input_transformed", e.At), e.Text(), e.Model, e.Removed, changes}, true
 	}
 
 	return nil, false

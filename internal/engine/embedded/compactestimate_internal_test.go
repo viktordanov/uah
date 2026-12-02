@@ -1,0 +1,58 @@
+package embedded
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/llm"
+
+	"github.com/viktordanov/uah/internal/compaction"
+)
+
+// reasoningClient answers with one encrypted reasoning item, which took
+// 500 reasoning tokens to make.
+type reasoningClient struct{}
+
+func (reasoningClient) Respond(context.Context, llm.Request, llm.RequestOptions) (llm.Response, error) {
+	return llm.Response{
+		Output: []llm.Item{{ProviderID: "rs_1", Type: llm.ItemReasoning, Data: llm.Reasoning{
+			Raw: []byte(`{"type":"reasoning","id":"rs_1","encrypted_content":"` + strings.Repeat("A", 64_000) + `"}`),
+		}}},
+		Usage: llm.Usage{
+			InputTokens: 1_000, OutputTokens: 600, ReasoningTokens: 500,
+			Raw: []byte(`{"attribution":{"request_fields":{"tools":{"input_tokens":8578,"cached_tokens":8578}}},"input_tokens":1000}`),
+		},
+	}, nil
+}
+
+func (reasoningClient) Close() error { return nil }
+
+// TestCompactor_EstimatesReasoningByItsTokens: after a response, the
+// compactor counts its reasoning item as the reasoning tokens it took,
+// where Codex's estimate from the encrypted length counts 11,838, and a
+// whole request's tools as the response counted them for the same tools,
+// else by their definitions.
+func TestCompactor_EstimatesReasoningByItsTokens(t *testing.T) {
+	sw, err := newSwitcher("gpt-6-astra", variant{}, 1, func(variant) (Client, error) { return reasoningClient{}, nil })
+	require.NoError(t, err)
+	c := &compactor{ctx: t.Context(), next: sw, window: 272_000, settings: compaction.Settings{Percent: 90}, emit: func(core.Event) {}}
+	sys := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}
+	tools := []llm.Tool{{Type: llm.ToolFunction, Name: "Bash", Description: "Run a command.", Parameters: map[string]any{"type": "object"}}}
+	resp, err := c.Respond(t.Context(), llm.Request{Input: []llm.Item{sys}, Tools: tools}, llm.RequestOptions{})
+	require.NoError(t, err)
+
+	view := append([]llm.Item{sys}, resp.Output...)
+	assert.Equal(t, int64(11_838+1), compaction.EstimateTokens(view))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	assert.Equal(t, int64(500+1), c.estimatorLocked(nil).Tokens(view))
+	assert.Equal(t, int64(500+1+8_578), c.estimatorLocked(tools).InUse(view, 0), "the tools as the response counted them")
+	other := append(slices.Clone(tools), llm.Tool{Type: llm.ToolFunction, Name: "Read"})
+	assert.Equal(t, int64(500+1)+compaction.ToolTokens(other), c.estimatorLocked(other).InUse(view, 0), "other tools are estimated")
+	assert.Equal(t, int64(1_600+1), c.estimatorLocked(tools).InUse(append(view, sys), 1_600), "a reported total has the tools already")
+}

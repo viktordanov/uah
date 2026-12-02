@@ -2,9 +2,13 @@ package embedded
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -81,7 +85,16 @@ type compactor struct {
 	pending compaction.Trigger
 	focus   string
 	used    int64 // the last response's total tokens; 0 when unknown
-	job     *compactionJob
+	// reasoned are the reasoning tokens behind the session's reasoning
+	// items, from its responses, for the estimates (compaction.Estimator).
+	reasoned compaction.Reasoned
+	// toolTokens is what the last response reported for its tools, and
+	// toolKey those tools (toolsKey; "" for a response read back on resume,
+	// whose tools the session file does not keep: taken as the same).
+	toolTokens int64
+	toolKey    string
+	toolsKnown bool
+	job        *compactionJob
 	// autoFailures counts failed automatic compactions in a row.
 	autoFailures int
 	// measureAuto is set after an automatic compaction until the next
@@ -157,13 +170,17 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 	}
 	history := req.Input
 	ctx, req.Input = c.applyPinned(ctx, req.Input)
-	if err := c.overflow(req.Input); err != nil {
+	if err := c.overflow(req.Input, req.Tools); err != nil {
 		return llm.Response{}, err
 	}
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {
 		c.mu.Lock()
 		c.used = resp.Usage.InputTokens + resp.Usage.OutputTokens
+		c.reasonedLocked().Add(resp.Output, resp.Usage)
+		if n, ok := compaction.ReportedToolTokens(resp.Usage); ok {
+			c.toolTokens, c.toolKey, c.toolsKnown = n, toolsKey(req.Tools), true
+		}
 		if c.measureAuto && c.record != nil {
 			// The rewritten request's pending messages, a steer that joined
 			// the job included: the same last items as the history's.
@@ -209,7 +226,7 @@ func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compa
 	if c.job != nil {
 		return c.job
 	}
-	trigger, used, ok := c.dueLocked(req.Input)
+	trigger, used, ok := c.dueLocked(req.Input, req.Tools)
 	if !ok {
 		return nil
 	}
@@ -227,7 +244,7 @@ func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compa
 // context in use. Automatic compaction needs something new to summarize, so
 // a history that stays large after compacting does not compact on every
 // request. It holds c.mu.
-func (c *compactor) dueLocked(input []llm.Item) (compaction.Trigger, int64, bool) {
+func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Trigger, int64, bool) {
 	c.settleLocked(input)
 	covered, view, last := 0, input, c.used
 	if c.record != nil && !c.stale {
@@ -243,7 +260,7 @@ func (c *compactor) dueLocked(input []llm.Item) (compaction.Trigger, int64, bool
 		// again instead of overflowing the window.
 		last = 0
 	}
-	used := compaction.InUse(view, last)
+	used := c.estimatorLocked(tools).InUse(view, last)
 	if c.pending != "" {
 		return c.pending, used, true
 	}
@@ -261,6 +278,39 @@ type compactionAsk struct {
 	trigger compaction.Trigger
 	focus   string
 	used    int64
+}
+
+// estimatorLocked estimates requests to the current model that offer
+// tools, with the reasoning tokens of the session's responses, and the
+// tokens the last response reported for the same tools (else the tools'
+// estimate). It holds c.mu.
+func (c *compactor) estimatorLocked(tools []llm.Tool) compaction.Estimator {
+	est := compaction.Estimator{Model: c.next.currentModel(), Reasoned: c.reasoned, Tools: compaction.ToolTokens(tools)}
+	if c.toolsKnown && (c.toolKey == "" || c.toolKey == toolsKey(tools)) {
+		est.Tools = c.toolTokens
+	}
+
+	return est
+}
+
+// toolsKey identifies a request's tool definitions.
+func toolsKey(tools []llm.Tool) string {
+	b, err := json.Marshal(tools)
+	if err != nil {
+		return "?"
+	}
+	sum := sha256.Sum256(b)
+
+	return hex.EncodeToString(sum[:8])
+}
+
+// reasonedLocked is c.reasoned, made when there is none. It holds c.mu.
+func (c *compactor) reasonedLocked() compaction.Reasoned {
+	if c.reasoned == nil {
+		c.reasoned = compaction.Reasoned{}
+	}
+
+	return c.reasoned
 }
 
 // autoLimit is the tokens in use at which automatic compaction starts for
@@ -341,15 +391,20 @@ func (c *compactor) reportStale(err error, again bool) {
 // estimated to be over the model's window, with why, instead of sending a
 // request the provider can only refuse. Without a failure the request goes
 // out: the estimate is not exact, and the provider has the last word.
-func (c *compactor) overflow(input []llm.Item) error {
+func (c *compactor) overflow(input []llm.Item, tools []llm.Tool) error {
 	c.mu.Lock()
 	failed := c.failed
+	var est compaction.Estimator
+	if failed != nil {
+		est = c.estimatorLocked(tools)
+	}
+	est.Reasoned = maps.Clone(est.Reasoned) // the estimate runs without c.mu
 	c.mu.Unlock()
 	if failed == nil {
 		return nil
 	}
 	window := compaction.ContextWindow(c.next.currentModel(), c.window, c.windows)
-	if used := compaction.EstimateTokens(input); used > window {
+	if used := est.Request(input); used > window {
 		return fmt.Errorf("%w: it is about %d tokens, the window %d, and compacting it failed (%w); the request was not sent", errTooLarge, used, window, failed)
 	}
 
@@ -357,14 +412,26 @@ func (c *compactor) overflow(input []llm.Item) error {
 }
 
 // lastUsage is the context the session's last model response used (input
-// plus output tokens), so automatic compaction also works on a resumed run.
-func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID) (int64, error) {
+// plus output tokens), so automatic compaction also works on a resumed run;
+// the reasoning tokens behind each reasoning item of its responses; and the
+// tool tokens the last response that reported them counted (tools false:
+// none did).
+func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID) (used int64, reasoned compaction.Reasoned, toolTokens int64, tools bool, err error) {
 	items, err := allItems(ctx, store, id)
 	if err != nil {
-		return 0, err
+		return 0, nil, 0, false, err
+	}
+	reasoned = compaction.Reasoned{}
+	for _, item := range items {
+		if r, ok := item.Data.(sessionstore.ModelResponse); ok {
+			reasoned.Add(r.Response.Output, r.Response.Usage)
+			if n, ok := compaction.ReportedToolTokens(r.Response.Usage); ok {
+				toolTokens, tools = n, true
+			}
+		}
 	}
 
-	return usageIn(items), nil
+	return usageIn(items), reasoned, toolTokens, tools, nil
 }
 
 // usageIn is the context the last model response among the items used.

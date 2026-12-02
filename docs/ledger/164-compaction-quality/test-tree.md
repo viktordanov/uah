@@ -1,6 +1,6 @@
 # 164 · Test tree: compaction quality with real calls
 
-Status: draft for the owner's review, 2026-12-02. Nothing here has run yet.
+Status: approved by the owner, 2026-12-02. The pilot runs once B1 to B3 (`fix/compaction-bugs`) and the runner have landed. Nothing here has run yet.
 
 **The question.** After k compactions, can the agent still continue the work correctly, and which compaction keeps it best?
 

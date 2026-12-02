@@ -56,6 +56,13 @@ func TestReduce_EffortUpdatesOff(t *testing.T) {
 	assert.Equal(t, session.LevelWarning, last.Level)
 }
 
+func TestReduce_InputTransformed(t *testing.T) {
+	s, _ := apply(opened(), engine.InputTransformed{At: t0, Removed: 1, Changes: []engine.InputChange{{Type: "reasoning", Action: "removed", Reason: "prefix_mismatch", Count: 1}}})
+	last := s.Items[len(s.Items)-1]
+	assert.Equal(t, "the provider changed the request before the model read it: 1 reasoning removed (prefix_mismatch); the model did not see those items", last.Text)
+	assert.Equal(t, session.LevelWarning, last.Level)
+}
+
 func TestReduce_ReloadedCompactionAndInterrupt(t *testing.T) {
 	s := opened()
 	history := []session.LoadedRun{{

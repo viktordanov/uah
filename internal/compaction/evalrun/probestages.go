@@ -370,7 +370,7 @@ func (r *probeRun) history(ctx context.Context, cache map[string][]llm.Item, id 
 		return nil, fmt.Errorf("failed to make a scratch directory: %w", err)
 	}
 	defer os.RemoveAll(scratch)
-	h, err := CaptureHistory(ctx, scratch, r.opts.sessions(), id)
+	h, _, err := CaptureHistory(ctx, scratch, r.opts.sessions(), id)
 	if err != nil {
 		return nil, err
 	}

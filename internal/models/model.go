@@ -145,22 +145,17 @@ func (c Catalog) Lookup(id string) (Model, bool, []string) {
 }
 
 // Metadata finds the entry whose metadata applies to id, as Codex's
-// construct_model_info_from_candidates does: an exact ID, else the longest
-// ID that prefixes it (gpt-5.5-2026-01-01 → gpt-5.5), else the same after
-// one simple namespace (openai/gpt-5.5 → gpt-5.5).
+// construct_model_info_from_candidates does (see match).
 func (c Catalog) Metadata(id string) (Model, bool) {
-	if m, ok, _ := c.Lookup(id); ok {
-		return m, true
+	ids := make([]string, len(c.Models))
+	for i, m := range c.Models {
+		ids[i] = m.ID
 	}
-	if m, ok := longestPrefix(id, c.Models); ok {
-		return m, true
-	}
-	namespace, rest, found := strings.Cut(id, "/")
-	if !found || strings.Contains(rest, "/") || !simpleNamespace(namespace) {
-		return Model{}, false
+	if i := match(id, ids); i >= 0 {
+		return c.Models[i], true
 	}
 
-	return longestPrefix(rest, c.Models)
+	return Model{}, false
 }
 
 // Verbosity is the text.verbosity a request to the model carries, as
@@ -176,15 +171,37 @@ func (c Catalog) Verbosity(model, override string) (verbosity string, ignored bo
 	return "", override != ""
 }
 
-func longestPrefix(id string, models []Model) (Model, bool) {
-	var best Model
-	for _, m := range models {
-		if strings.HasPrefix(id, m.ID) && len(m.ID) > len(best.ID) {
-			best = m
+// match is the index of the key that applies to id, in Codex's order
+// (construct_model_info_from_candidates): the exact ID, else the longest
+// key that prefixes it (gpt-5.5-2026-01-01 → gpt-5.5), else the same after
+// one simple namespace (openai/gpt-5.5 → gpt-5.5); -1 when none does. The
+// catalog and the profile table both use it, so they match IDs alike.
+func match(id string, keys []string) int {
+	if i := slices.Index(keys, id); i >= 0 {
+		return i
+	}
+	if i := longestPrefix(id, keys); i >= 0 {
+		return i
+	}
+	namespace, rest, found := strings.Cut(id, "/")
+	if !found || strings.Contains(rest, "/") || !simpleNamespace(namespace) {
+		return -1
+	}
+
+	return longestPrefix(rest, keys)
+}
+
+// longestPrefix is the index of the longest non-empty key that prefixes
+// id, the first of equal ones; -1 when none does.
+func longestPrefix(id string, keys []string) int {
+	best := -1
+	for i, k := range keys {
+		if k != "" && strings.HasPrefix(id, k) && (best < 0 || len(k) > len(keys[best])) {
+			best = i
 		}
 	}
 
-	return best, best.ID != ""
+	return best
 }
 
 func simpleNamespace(s string) bool {

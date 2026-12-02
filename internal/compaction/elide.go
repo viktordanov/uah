@@ -19,6 +19,42 @@ type Elision struct {
 	// calls came after it (0: no rule for big outputs).
 	BigTokens     int64
 	BigAfterCalls int
+	// Shape is how an elided output is hidden: a stub in its place
+	// (ShapeStub, the zero value), or its call and output deleted whole
+	// (ShapeDelete). ShapeAuto asks EditsInPlaceSafe for the model.
+	Shape ElideShape
+}
+
+// ElideShape is how elision hides an old tool output.
+type ElideShape string
+
+const (
+	// ShapeStub replaces the output with a stub (Stub) and keeps its
+	// call. It is uah's default. On gpt-6.2-astra the server then removes
+	// every reasoning item after the first stub.
+	ShapeStub ElideShape = "stub"
+	// ShapeDelete deletes the call and its output whole (Delete), so the
+	// model's later reasoning stays; the model no longer sees that the
+	// call was made.
+	ShapeDelete ElideShape = "delete"
+	// ShapeAuto is ShapeStub where EditsInPlaceSafe says edits keep the
+	// reasoning, else ShapeDelete.
+	ShapeAuto ElideShape = "auto"
+)
+
+// ShapeFor is the shape elision uses on model: the configured one, with
+// ShapeAuto resolved, and the zero value as ShapeStub.
+func (e Elision) ShapeFor(model string) ElideShape {
+	switch e.Shape {
+	case ShapeDelete:
+		return ShapeDelete
+	case ShapeAuto:
+		if !EditsInPlaceSafe(model) {
+			return ShapeDelete
+		}
+	}
+
+	return ShapeStub
 }
 
 // DefaultElision is uah's default: outputs older than ten calls, and
@@ -90,13 +126,76 @@ func Elide(items []llm.Item, ids []string) []llm.Item {
 	return out
 }
 
+// Delete leaves out the call and the output of each call in ids. A
+// response's reasoning items go too when every other item of that
+// response was a deleted call: the provider takes a reasoning item only
+// before the item it led to. The rule looks only at each response's own
+// items (a run of items the model produced), so the items before an
+// unchanged point stay the same, which the prompt cache needs. items is
+// not changed.
+//
+// On gpt-6.2-astra, E1 found that deleting whole pairs keeps the
+// reasoning after them. It did not check a reasoning item that stays
+// before a kept call of a response whose other call was deleted.
+func Delete(items []llm.Item, ids []string) []llm.Item {
+	if len(ids) == 0 {
+		return items
+	}
+	deleted := set(ids)
+	gone := func(item llm.Item) bool {
+		switch d := item.Data.(type) {
+		case llm.ToolCall:
+			return deleted[d.CallID]
+		case llm.ToolResult:
+			return deleted[d.CallID]
+		}
+
+		return false
+	}
+	out := make([]llm.Item, 0, len(items))
+	for i := 0; i < len(items); {
+		if !modelGenerated(items[i]) {
+			if !gone(items[i]) {
+				out = append(out, items[i])
+			}
+			i++
+
+			continue
+		}
+		end := i
+		for end < len(items) && modelGenerated(items[end]) {
+			end++
+		}
+		response := items[i:end]
+		dropReasoning := slices.ContainsFunc(response, gone) && !slices.ContainsFunc(response, func(item llm.Item) bool {
+			_, reasoning := item.Data.(llm.Reasoning)
+
+			return !reasoning && !gone(item)
+		})
+		for _, item := range response {
+			_, reasoning := item.Data.(llm.Reasoning)
+			if !gone(item) && (!reasoning || !dropReasoning) {
+				out = append(out, item)
+			}
+		}
+		i = end
+	}
+
+	return out
+}
+
 // ElideToFit stubs tool outputs from the newest back until the estimate of
 // items is at most budget tokens, as Codex trims a history over the window
 // before a remote compaction. Each output keeps its item and call ID. ids
 // are the stubbed calls, newest first; ok is false when items is still over
 // budget with every output a stub. items is not changed.
 func ElideToFit(items []llm.Item, budget int64) (out []llm.Item, ids []string, ok bool) {
-	total := EstimateTokens(items)
+	return Estimator{}.ElideToFit(items, budget)
+}
+
+// ElideToFit is the package's ElideToFit with this estimator.
+func (e Estimator) ElideToFit(items []llm.Item, budget int64) (out []llm.Item, ids []string, ok bool) {
+	total := e.Tokens(items)
 	if total <= budget {
 		return items, nil, true
 	}
@@ -114,7 +213,7 @@ func ElideToFit(items []llm.Item, budget int64) (out []llm.Item, ids []string, o
 			continue
 		}
 		stub := llm.Item{ProviderID: out[i].ProviderID, Type: out[i].Type, Data: Stub(c, r)}
-		saved := EstimateTokens(out[i:i+1]) - EstimateTokens([]llm.Item{stub})
+		saved := e.Tokens(out[i:i+1]) - e.Tokens([]llm.Item{stub})
 		if saved <= 0 {
 			continue // already a stub, or too small for one
 		}
@@ -176,6 +275,21 @@ func (r Record) WithElided(ids []string) Record {
 
 	return r
 }
+
+// WithHidden is rec with the outputs of ids hidden in shape: as stubs
+// (Elided), or deleted with their calls (Deleted).
+func (r Record) WithHidden(ids []string, shape ElideShape) Record {
+	if shape == ShapeDelete {
+		r.Deleted = union(r.Deleted, ids)
+
+		return r
+	}
+
+	return r.WithElided(ids)
+}
+
+// Hidden are the calls whose outputs the record stubs or deletes.
+func (r Record) Hidden() []string { return union(r.Elided, r.Deleted) }
 
 // StillElided are the ids whose outputs are among items: what a new
 // summary keeps of the elisions before it, since it covers the rest.

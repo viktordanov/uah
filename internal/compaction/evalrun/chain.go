@@ -147,7 +147,7 @@ func RunChain(ctx context.Context, target string, opts ChainOptions) (ChainRepor
 	rep := ChainReport{Window: env.Window, Limit: env.Limit, Rounds: opts.Rounds, Strategies: opts.Strategies}
 	for _, id := range ids {
 		start := time.Now()
-		history, err := captureWhole(ctx, opts, dir, id)
+		history, est, err := captureWhole(ctx, opts, dir, id)
 		if err != nil {
 			rep.Skipped++
 			if opts.Progress != nil {
@@ -159,6 +159,8 @@ func RunChain(ctx context.Context, target string, opts ChainOptions) (ChainRepor
 		if err := opts.Summaries.Record(dir, id); err != nil {
 			return rep, err
 		}
+		env := env
+		env.Estimate = est
 		runs, err := replaySession(ctx, id, history, opts, env)
 		if err != nil {
 			return rep, err
@@ -175,21 +177,22 @@ func RunChain(ctx context.Context, target string, opts ChainOptions) (ChainRepor
 }
 
 // env is the strategies' environment for the options, with their defaults
-// set.
+// set; the estimator is the session's.
 func (opts ChainOptions) env() Env {
 	return Env{Window: opts.Window, Limit: compaction.AutoLimit(opts.Window, compaction.DefaultAutoPercent), Summaries: opts.Summaries, Remote: opts.Remote}
 }
 
 // CaptureHistory is the whole history of the session id in dir, as the
-// chained replay walks it, captured in scratch.
-func CaptureHistory(ctx context.Context, scratch, dir, id string) ([]llm.Item, error) {
+// chained replay walks it, captured in scratch, with the estimator for the
+// session's requests.
+func CaptureHistory(ctx context.Context, scratch, dir, id string) ([]llm.Item, compaction.Estimator, error) {
 	return captureWhole(ctx, ChainOptions{Scratch: scratch, CaptureTimeout: chainCaptureTimeout}, dir, id)
 }
 
 // ReplayHistory runs the strategies of opts on one session's history, as
-// RunChain does after its capture. Window, Summaries and Rounds take their
-// defaults when unset.
-func ReplayHistory(ctx context.Context, id string, history []llm.Item, opts ChainOptions) ([]Chain, error) {
+// RunChain does after its capture, with the session's estimator. Window,
+// Summaries and Rounds take their defaults when unset.
+func ReplayHistory(ctx context.Context, id string, history []llm.Item, est compaction.Estimator, opts ChainOptions) ([]Chain, error) {
 	if opts.Window == 0 {
 		opts.Window = compaction.DefaultContextWindow
 	}
@@ -199,28 +202,35 @@ func ReplayHistory(ctx context.Context, id string, history []llm.Item, opts Chai
 	if opts.Rounds == 0 {
 		opts.Rounds = ChainRounds
 	}
+	env := opts.env()
+	env.Estimate = est
 
-	return replaySession(ctx, id, history, opts, opts.env())
+	return replaySession(ctx, id, history, opts, env)
 }
 
 // captureWhole captures the session's whole history: the request after
-// its last item, without the capture's own message.
-func captureWhole(ctx context.Context, opts ChainOptions, dir, id string) ([]llm.Item, error) {
+// its last item, without the capture's own message; and the estimator for
+// the session's requests (estimates.at).
+func captureWhole(ctx context.Context, opts ChainOptions, dir, id string) ([]llm.Item, compaction.Estimator, error) {
 	_, page, err := sessionfile.Read(filepath.Join(dir, id+".session.jsonl"), 0, 0)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read session %s: %w", id, err)
+		return nil, compaction.Estimator{}, fmt.Errorf("failed to read session %s: %w", id, err)
 	}
 	if len(page.Items) == 0 {
-		return nil, errors.New("the session has no items")
+		return nil, compaction.Estimator{}, errors.New("the session has no items")
 	}
 	last := page.Items[len(page.Items)-1]
 	page.Items = nil
-	history, err := CaptureWithin(ctx, opts.Scratch, dir, id, Point{Seq: last.Sequence, At: last.RecordedAt}, opts.CaptureTimeout)
+	history, tools, err := CaptureRequest(ctx, opts.Scratch, dir, id, Point{Seq: last.Sequence, At: last.RecordedAt}, opts.CaptureTimeout)
 	if err != nil {
-		return nil, err
+		return nil, compaction.Estimator{}, err
+	}
+	ests, err := readEstimates(ctx, dir, id)
+	if err != nil {
+		return nil, compaction.Estimator{}, err
 	}
 
-	return withoutCapture(history), nil
+	return withoutCapture(history), ests.at(last.Sequence, tools), nil
 }
 
 // withoutCapture is a captured request without the capture's own message
@@ -239,7 +249,7 @@ func withoutCapture(history []llm.Item) []llm.Item {
 // replaySession runs every strategy on one session's history, in
 // parallel: they share nothing but the summaries, which lock.
 func replaySession(ctx context.Context, id string, history []llm.Item, opts ChainOptions, env Env) ([]Chain, error) {
-	r := newReplay(history)
+	r := newReplay(history, env.Estimate)
 	runs := make([]Chain, len(opts.Strategies))
 	errs := make([]error, len(opts.Strategies))
 	var wg sync.WaitGroup
@@ -268,6 +278,9 @@ func replaySession(ctx context.Context, id string, history []llm.Item, opts Chai
 // replay is one session's history, ready to walk.
 type replay struct {
 	history []llm.Item
+	// est estimates the session's requests; a request's estimate is the
+	// items' and est.Tools.
+	est compaction.Estimator
 	// cum[i] is the estimate of history[:i].
 	cum    []int64
 	points []int
@@ -281,11 +294,11 @@ type replay struct {
 	lateFrom []int
 }
 
-func newReplay(history []llm.Item) *replay {
-	r := &replay{history: history, cum: make([]int64, len(history)+1), points: requestPoints(history), lateFrom: make([]int, len(history))}
+func newReplay(history []llm.Item, est compaction.Estimator) *replay {
+	r := &replay{history: history, est: est, cum: make([]int64, len(history)+1), points: requestPoints(history), lateFrom: make([]int, len(history))}
 	callIndex := map[string]int{}
 	for i, item := range history {
-		r.cum[i+1] = r.cum[i] + compaction.EstimateTokens(history[i:i+1])
+		r.cum[i+1] = r.cum[i] + est.Tokens(history[i:i+1])
 		r.lateFrom[i] = -1
 		switch d := item.Data.(type) {
 		case llm.ToolCall:
@@ -332,7 +345,7 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, opts ChainOptions)
 	rounds, verify := opts.Rounds, opts.Verify
 	c := Chain{Strategy: s.Name, Requests: len(r.points), RawTokens: r.cum[len(r.history)]}
 	var rec *compaction.Record
-	base, mark := int64(0), 0 // the view's estimate at history[:mark]
+	base, mark := r.est.Tools, 0 // the request's estimate at history[:mark]
 	stuckAt := -1
 	for _, p := range r.points {
 		if err := ctx.Err(); err != nil {
@@ -368,7 +381,7 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, opts ChainOptions)
 		if err != nil {
 			return c, fmt.Errorf("failed to apply the new record: %w", err)
 		}
-		round := Round{K: len(c.Rounds) + 1, At: r.cum[p], Before: est, Floor: compaction.EstimateTokens(view), Interval: -1, Summary: call > 0, CallInput: call, Point: p, Record: &next}
+		round := Round{K: len(c.Rounds) + 1, At: r.cum[p], Before: est, Floor: r.est.Request(view), Interval: -1, Summary: call > 0, CallInput: call, Point: p, Record: &next}
 		if round.K <= rounds {
 			if err := r.measure(&round, rec, view, env); err != nil {
 				return c, err
@@ -401,7 +414,7 @@ func (r *replay) estimate(p int, rec *compaction.Record, base *int64, mark *int)
 	if err != nil {
 		return 0, fmt.Errorf("failed to apply the latest record: %w", err)
 	}
-	*base, *mark = compaction.EstimateTokens(view), p
+	*base, *mark = r.est.Request(view), p
 
 	return *base, nil
 }
@@ -418,8 +431,8 @@ func (r *replay) measure(round *Round, latest *compaction.Record, view []llm.Ite
 			return fmt.Errorf("failed to apply the latest record: %w", err)
 		}
 	}
-	round.CacheMiss = eval.CacheMiss(before, view)
-	facts := eval.Measure(eval.Case{Before: in, Later: r.later(round.Point), Window: env.Window}, view)
+	round.CacheMiss = eval.CacheMiss(before, view, r.est)
+	facts := eval.Measure(eval.Case{Before: in, Later: r.later(round.Point), Window: env.Window, Estimate: r.est}, view)
 	round.Facts = &facts
 
 	return nil
@@ -448,7 +461,7 @@ func (r *replay) verify(p int, rec *compaction.Record, est int64) error {
 			return err
 		}
 	}
-	if got := compaction.EstimateTokens(view); got != est {
+	if got := r.est.Request(view); got != est {
 		return fmt.Errorf("the running estimate at item %d is %d, the request's %d", p, est, got)
 	}
 

@@ -58,7 +58,7 @@ func TestProbeSession_SendsTheRecordsView(t *testing.T) {
 		byName[c.Name] = c
 	}
 	prefix := ids[0][:8]
-	assert.Equal(t, "the strategy is not on this branch", byName[prefix+"-S1b-r1"].Skipped)
+	assert.Empty(t, byName[prefix+"-S1b-r1"].Skipped, "S1b deletes whole calls")
 	assert.NotContains(t, byName, prefix+"-S0-r2", "the controls run at the first round only")
 	first := byName[prefix+"-S0-r1"]
 	require.Empty(t, first.Skipped)
@@ -91,7 +91,7 @@ func TestProbeSession_SendsTheRecordsView(t *testing.T) {
 			ws := filepath.Join(state, "workspace")
 			require.NoError(t, os.MkdirAll(ws, 0o700))
 			require.NoError(t, stubSkill(ws))
-			got, err := capture(ctx, state, ws, c.Session, time.Minute)
+			got, _, err := capture(ctx, state, ws, c.Session, time.Minute)
 			require.NoError(t, err)
 			want, err := expectedView(prep.History, c, rec, probeMessage)
 			require.NoError(t, err)
@@ -106,7 +106,7 @@ func TestProbeSession_SendsTheRecordsView(t *testing.T) {
 		})
 		probed++
 	}
-	assert.Equal(t, 8, probed, "S0, S1a, S2 and S3 at round 1, and S1a and S3 at rounds 2 and 3 in a smaller window")
+	assert.Equal(t, 9, probed, "S0, S1a, S1b, S2 and S3 at round 1, and S1a and S3 at rounds 2 and 3 in a smaller window")
 }
 
 // TestReplayHistory_StopsAfterMaxRounds: a live replay pays only for the
@@ -114,9 +114,9 @@ func TestProbeSession_SendsTheRecordsView(t *testing.T) {
 func TestReplayHistory_StopsAfterMaxRounds(t *testing.T) {
 	_, ids, err := Sessions(fixtureSessions)
 	require.NoError(t, err)
-	history, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
+	history, est, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
 	require.NoError(t, err)
-	chains, err := ReplayHistory(context.Background(), ids[0], history, ChainOptions{Strategies: OnlyChained(ChainStrategies(), []string{"summary + ledger"}), Window: 8_000, MaxRounds: 2})
+	chains, err := ReplayHistory(context.Background(), ids[0], history, est, ChainOptions{Strategies: OnlyChained(ChainStrategies(), []string{"summary + ledger"}), Window: 8_000, MaxRounds: 2})
 	require.NoError(t, err)
 	require.Len(t, chains, 1)
 	require.Len(t, chains[0].Rounds, 2)
@@ -124,7 +124,7 @@ func TestReplayHistory_StopsAfterMaxRounds(t *testing.T) {
 		require.NotNil(t, r.Record)
 		view, err := compaction.Apply(history[:r.Point], *r.Record)
 		require.NoError(t, err, "round %d's record applies to the history up to its point", r.K)
-		assert.Equal(t, r.Floor, compaction.EstimateTokens(view))
+		assert.Equal(t, r.Floor, est.Request(view))
 	}
 }
 
@@ -193,8 +193,7 @@ func TestProbeStrategies_AreProductionAndCodex(t *testing.T) {
 	require.True(t, ok, "S1b by its name")
 	assert.Equal(t, "S1b", s.ID)
 	_, ok = chainedFor(s)
-	_, deletes := deleteElision(compaction.DefaultElision)
-	assert.Equal(t, deletes, ok, "S1b runs once the delete shape is on the branch")
+	assert.True(t, ok, "S1b deletes whole calls")
 	s, _ = probeStrategy("S3")
 	c, ok = chainedFor(s)
 	require.True(t, ok)

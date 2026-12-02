@@ -17,8 +17,9 @@ import (
 )
 
 // chainWindow is small enough that the fixture session (about 11k tokens,
-// 5.5k of them the system message) compacts at least three times.
-const chainWindow = 8_000
+// 5.5k of them the system message, and the capture's tools, which every
+// request estimate counts) compacts at least three times.
+const chainWindow = 9_000
 
 // TestRunChain_Fixtures replays the fixture session whole with every
 // strategy and holds each to its bounds. Verify checks the running
@@ -58,7 +59,7 @@ func TestRunChain_Fixtures(t *testing.T) {
 		}
 	}
 
-	codex, ledger, auto := chains["codex (summary)"], chains["summary + ledger"], chains["uah automatic"]
+	codex, ledger, auto := chains["codex (summary)"], chains["summary + ledger"], chains["uah automatic (stub)"]
 	for i := range ledger.Rounds {
 		for _, k := range []eval.Kind{eval.KindChanged, eval.KindFailing, eval.KindRead, eval.KindSkills} {
 			assert.Equal(t, 1.0, ledger.Rounds[i].Facts.Recall[k].Share(), "round %d: the ledger keeps every %s", i+1, k)
@@ -68,6 +69,8 @@ func TestRunChain_Fixtures(t *testing.T) {
 	}
 	assert.Less(t, codex.Rounds[0].Facts.Recall[eval.KindChanged].Share(), 1.0, "the stub summary alone keeps no facts")
 	assert.Positive(t, auto.Rounds[0].Facts.UserKept.Total)
+	deleted := chains["uah automatic (delete)"]
+	assert.LessOrEqual(t, deleted.Rounds[0].Floor, auto.Rounds[0].Floor, "deleting a call and its output frees at least what its stub does")
 
 	masked := chains["mask (last 3 calls)"]
 	assert.False(t, masked.Rounds[0].Summary, "masking alone frees enough at first")

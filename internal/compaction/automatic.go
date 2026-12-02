@@ -58,7 +58,7 @@ func clearAll(req Request) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	stats := measure(req, rec, StrategyClear)
+	stats := measure(req, rec, StrategyClear, Estimator{})
 	rec.Stats = &stats
 
 	return rec, nil
@@ -70,7 +70,8 @@ func clearAll(req Request) (Record, error) {
 const elideEnough = 3
 
 // elide tries the cheaper step first: the old tool outputs the elision
-// rules pick become stubs, on top of the latest compaction. ok is false
+// rules pick become stubs, or are deleted with their calls in ShapeDelete,
+// on top of the latest compaction. ok is false
 // when elision is off, picks nothing, or would leave the context above
 // three quarters of the automatic limit; the summary runs then.
 func elide(req Request, env Env) (Record, bool) {
@@ -82,17 +83,17 @@ func elide(req Request, env Env) (Record, bool) {
 	if err != nil {
 		return Record{}, false // the summary handles a mismatch
 	}
-	ids := env.Settings.Elision.Elidable(view, base.Elided)
+	ids := env.Settings.Elision.Elidable(view, base.Hidden())
 	if len(ids) == 0 {
 		return Record{}, false
 	}
-	rec := base.WithElided(ids)
+	rec := base.WithHidden(ids, env.Settings.Elision.ShapeFor(env.Model))
 	rec.Trigger, rec.At, rec.Stats = TriggerAuto, time.Now().UTC(), nil
-	stats := measure(req, rec, StrategyElide)
+	stats := measure(req, rec, StrategyElide, env.Estimator())
 	if stats.After > env.Limit*elideEnough/4 {
 		return Record{}, false
 	}
-	stats.Elided = len(rec.Elided)
+	stats.Elided = len(rec.Elided) + len(rec.Deleted)
 	rec.Stats = &stats
 
 	return rec, true
@@ -119,9 +120,9 @@ func summarize(ctx context.Context, req Request, env Env) (Record, error) {
 	rec.Keep, rec.Focus = env.Settings.KeepFor(env.Window), strings.TrimSpace(req.Focus)
 	carry(&rec, req)
 	rec.Ledger = Ledger(req.Input[1+rec.Floor:1+rec.Covered], rec.Focus)
-	stats := measure(req, rec, StrategyLocal)
+	stats := measure(req, rec, StrategyLocal, env.Estimator())
 	stats.SummaryTokens, stats.Call = int64(ApproxTokens(summary.Text)), UsageOf(summary.Usage)
-	stats.LedgerTokens, stats.Elided = int64(ApproxTokens(rec.Ledger)), len(rec.Elided)
+	stats.LedgerTokens, stats.Elided = int64(ApproxTokens(rec.Ledger)), len(rec.Elided)+len(rec.Deleted)
 	rec.Stats = &stats
 
 	return rec, nil
@@ -135,7 +136,7 @@ func coverage(req Request, env Env) int {
 	floor := latestFloor(req)
 	all := max(Coverable(req.Input), floor)
 	covered := max(CoverableKeeping(req.Input, env.Settings.KeepCalls), floor)
-	if covered == 0 || EstimateTokens(req.Input[1+covered:]) > env.Window/4 {
+	if covered == 0 || env.Estimator().Tokens(req.Input[1+covered:]) > env.Window/4 {
 		return all
 	}
 
@@ -163,14 +164,15 @@ func remote(ctx context.Context, req Request, env Env) (Record, error) {
 	if covered == 0 {
 		return Record{}, ErrNothingToCompact
 	}
-	view, stubbed, _ := ElideToFit(req.view(covered), env.Window*remoteFit/100)
-	if EstimateTokens(view) > env.Window {
+	est := env.Estimator()
+	view, stubbed, _ := est.ElideToFit(req.view(covered), env.Window*remoteFit/100-est.Tools)
+	if est.Request(view) > env.Window {
 		return Record{}, errRemoteTooLarge
 	}
 	if len(stubbed) > 0 && env.Logger != nil {
 		env.Logger.LogAttrs(ctx, slog.LevelInfo, "stubbed the newest tool outputs to fit the remote compaction",
 			slog.Int("outputs", len(stubbed)),
-			slog.Int64("tokens", EstimateTokens(view)),
+			slog.Int64("tokens", est.Request(view)),
 			slog.Int64("window", env.Window))
 	}
 	item, usage, err := env.Remote.CompactRemote(ctx, view)
@@ -184,11 +186,11 @@ func remote(ctx context.Context, req Request, env Env) (Record, error) {
 	rec.Remote, rec.Keep = item, env.Settings.RemoteKeepFor(env.Window)
 	carry(&rec, req)
 	rec.Ledger = Ledger(req.Input[1+rec.Floor:1+rec.Covered], "")
-	stats := measure(req, rec, StrategyRemote)
+	stats := measure(req, rec, StrategyRemote, env.Estimator())
 	// The placeholder stands for the item, about as large as the call's output.
 	stats.After += usage.OutputTokens - int64(ApproxTokens(RemotePlaceholder(rec)))
 	stats.SummaryTokens, stats.Call = usage.OutputTokens, UsageOf(usage)
-	stats.LedgerTokens, stats.Elided = int64(ApproxTokens(rec.Ledger)), len(rec.Elided)
+	stats.LedgerTokens, stats.Elided = int64(ApproxTokens(rec.Ledger)), len(rec.Elided)+len(rec.Deleted)
 	rec.Stats = &stats
 
 	return rec, nil

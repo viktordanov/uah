@@ -136,6 +136,8 @@ func (p *printer) print(event core.Event) { //nolint:gocyclo // a dispatch switc
 		p.say("warning: " + e.Text())
 	case engine.AutoCompactionStopped:
 		p.say("warning: " + e.Text())
+	case engine.InputTransformed:
+		p.say("warning: " + e.Text())
 	case engine.WebSearch:
 		if e.Done {
 			p.say(e.Text())

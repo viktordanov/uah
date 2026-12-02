@@ -25,7 +25,7 @@ const (
 // (deleteElision).
 func probeChains() []Chained {
 	all := append(ChainStrategies(), RemoteChained(),
-		Chained{Name: ProductionStub, Compactor: chainProduction(compaction.DefaultElision)},
+		Chained{Name: ProductionStub, Compactor: chainProduction(stubbing(compaction.DefaultElision))},
 		Chained{Name: CodexLocal, Compactor: chainSummary(false), Prompt: compaction.CodexPrompt})
 	if rules, ok := deleteElision(compaction.DefaultElision); ok {
 		all = append(all, Chained{Name: ProductionDelete, Compactor: chainProduction(rules)})
@@ -48,9 +48,10 @@ func chainProduction(rules compaction.Elision) CompactorFunc {
 		var local int64
 		settings := compaction.Settings{Percent: compaction.DefaultAutoPercent, Elision: rules, KeepCalls: compaction.DefaultKeepCalls, Remote: true}
 		rec, err := compaction.Automatic{}.Compact(ctx, compaction.Request{Input: history, Latest: prev, Trigger: compaction.TriggerAuto, Start: time.Now()}, compaction.Env{
-			Window: env.Window, Limit: env.Limit, Settings: settings, Remote: env.Remote(history, prev),
+			Window: env.Window, Limit: env.Limit, Settings: settings, Model: env.Estimate.Model, Remote: env.Remote(history, prev),
+			Reasoned: env.Estimate.Reasoned, Tools: env.Estimate.Tools,
 			Summarize: func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
-				text, call, err := chainSummaryText(ctx, view, nil, env.Summaries) // the view has the latest record applied
+				text, call, err := chainSummaryText(ctx, view, nil, env) // the view has the latest record applied
 
 				local = call
 
