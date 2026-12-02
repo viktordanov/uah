@@ -24,9 +24,9 @@ COMPACTION-VIEW
 │   ├── test tree: prompts, ground truth, expectations (approved)             [done]
 │   ├── probe runner, references, judge (V1: 13 of 13 cuts)                   [done]
 │   ├── pilot: 258 calls, report in the folder                                [done]
-│   ├── fix four probe measures; B1 needs a live test                         [wait]
-│   ├── full run: strategies × 3 sessions × rounds 1, 3, 6                    [later]
-│   └── hybrid strategies: delete-mask, pinned user words, no re-summary      [later]
+│   ├── full run: 773 calls; today's uah best at rounds 3+                    [done]
+│   ├── S4 hybrid: built and measured offline, then a live run               [run]
+│   └── E6: real tasks, the winner against today's uah                       [later]
 │
 └── done
     └── 163 compaction loop fix: fix/compaction-developer, not on main        [done]
