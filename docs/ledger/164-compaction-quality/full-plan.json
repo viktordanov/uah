@@ -27,7 +27,7 @@
     "P5"
   ],
   "repeats": 2,
-  "concurrency": 4,
+  "concurrency": 8,
   "model": "gpt-6.2-astra",
   "effort": "high",
   "max_calls": 950,
