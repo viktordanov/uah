@@ -11,7 +11,9 @@ COMPACTION-VIEW
 │   ├── B1  delete-shape elision built; default picked by 164's pilot          [later]
 │   ├── B2  input_transformations read; warns only on prefix_mismatch          [done]
 │   ├── B3  reasoning counted from reported tokens (1.42 → 0.90 on gpt-6.2)    [done]
-│   └── B4  tool definitions counted; evaluation estimates as the engine       [done]
+│   ├── B4  tool definitions counted; evaluation estimates as the engine       [done]
+│   ├── B5  bundled model list lacks gpt-6.2-astra                            [next]
+│   └── B6  pasted-image calls renamed by compaction (to verify)              [next]
 │
 ├── 2. One place for model differences ─ 165 · ledger/165-model-profile
 │   ├── 165 profile table + readers                                           [done]
@@ -20,8 +22,8 @@ COMPACTION-VIEW
 ├── 3. Prove which compaction is best ── 164 · ledger/164-compaction-quality
 │   ├── harness: Strategy seam, chained replay, E0, E1                        [done]
 │   ├── test tree: prompts, ground truth, expectations (approved)             [done]
-│   ├── probe runner, references, judge                                       [run]
-│   ├── pilot: 80 probes, after group 1 and the runner land (approved)        [later]
+│   ├── probe runner, references, judge (V1: 13 of 13 cuts)                   [done]
+│   ├── pilot: 80 probes (approved)                                           [run]
 │   ├── full run: strategies × 3 sessions × rounds 1, 3, 6                    [later]
 │   └── hybrid strategies: delete-mask, pinned user words, no re-summary      [later]
 │
@@ -35,6 +37,8 @@ COMPACTION-VIEW
 |---|---|---|---|
 | B1 | Elision rewrites old tool outputs in place | `[later]` | 164's pilot picks the default shape |
 | B2 to B4 | `input_transformations`, reasoning and tool estimates | `[done]` | Nothing: on `feat/compaction-strategy` |
+| B5 | The bundled model list lacks gpt-6.2-astra | `[next]` | Agent |
+| B6 | Pasted-image calls are named by request position | `[next]` | Agent: verify first |
 
 ## 2. One place for model differences
 
