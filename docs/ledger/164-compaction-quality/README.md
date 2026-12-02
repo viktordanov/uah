@@ -9,4 +9,4 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 
 The pilot's results and later reports go here.
 
-- [b1-live.md](b1-live.md): the live A/B of elision's shape on gpt-6.2-astra (B1, 2026-12-02): `delete` removed no fewer reasoning items than `stub`, so the default stays `stub`; a smoke of response-atomic delete (2026-12-03) dropped the later reasoning too.
+- [b1-live.md](b1-live.md): the live A/B of elision's shape on gpt-6.2-astra (B1, 2026-12-02): `delete` removed no fewer reasoning items than `stub`, so the default stays `stub`; a smoke of response-atomic delete (2026-12-03) dropped the later reasoning too, so no elision shape fixes B1 on gpt-6.2.

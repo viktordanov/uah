@@ -2,7 +2,7 @@
 
 Date: 2026-12-02. Bug B1 ([BUGS-VIEW.md](../BUGS-VIEW.md)): elision rewrites old tool outputs in place, and on gpt-6.2-astra the server then removes the later reasoning items. The pilot (commit 1eaf95b0, `pilot-report.md` on `ledger/164-compaction-quality`) showed that replays cannot decide it, because the server also removes reasoning when a replayed request differs from the original. So this test uses live sessions.
 
-**Verdict: the default stays `stub`; `auto` does not become the default.** The delete shape fails the first part of the rule: it did not remove fewer reasoning items. In live sessions, the first elision pass of either shape made the server remove every reasoning item then in view, except those deleted with their responses (stub 34 of 34, delete 26 of 28). Confidence: high that delete as built does not fix B1 (18 of 18 runs agree). Low on any quality difference between the shapes: both arms passed every run. The totals do not show that delete is worse either: see [the totals](#results).
+**Verdict: the default stays `stub`; `auto` does not become the default; no elision shape fixes B1 (see [the conclusion](#conclusion)).** The delete shape fails the first part of the rule: it did not remove fewer reasoning items. In live sessions, the first elision pass of either shape made the server remove every reasoning item then in view, except those deleted with their responses (stub 34 of 34, delete 26 of 28). Confidence: high that delete as built does not fix B1 (18 of 18 runs agree). Low on any quality difference between the shapes: both arms passed every run. The totals do not show that delete is worse either: see [the totals](#results).
 
 ## Method
 
@@ -113,7 +113,13 @@ After the A/B, the delete shape was changed to take whole responses only (1eaf98
 
 All three passed, and every removal was `prefix_mismatch`. Both delete runs deleted only whole responses, yet the server removed every reasoning item after the first deleted response. So the first explanation above does not hold alone: in live sessions, deleting whole items before a reasoning item also drops the later reasoning, over either transport. These runs had no pasted image (B6), and no `configuration_update` item, because B5 keeps uah from sending effort updates. E1 deleted every call of its history, and its only reasoning came in a response after all of them, which may be why it kept it.
 
-So no elision shape that deletes or stubs items before a reasoning item keeps that reasoning on gpt-6.2-astra. The main A/B was not run again for this shape.
+The main A/B was not run again for this shape.
+
+## Conclusion
+
+On gpt-6.2-astra, any change before a reasoning item, an edit in place or a deletion, makes the server drop every later reasoning item. So no elision shape fixes B1. Both arms passed 9 of 9 at the same cost, so the loss shows no measurable harm on these tasks. The default stays `stub`; the response-atomic delete shape (1eaf9823) and the `UAH_ELIDE_SHAPE` switch stay for later tests.
+
+**Design consequence:** on such models only appending keeps the reasoning. A strategy should change earlier items rarely and in batches, at compaction boundaries, not a few at a time between them.
 
 ## What limits the result
 
