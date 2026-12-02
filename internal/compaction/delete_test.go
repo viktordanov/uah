@@ -92,7 +92,7 @@ func TestElision_ShapeFor(t *testing.T) {
 		"openai/gpt-6.2-astra": compaction.ShapeDelete,
 		"GPT-6.2":              compaction.ShapeDelete,
 		"gpt-6-astra":          compaction.ShapeStub,
-		"gpt-6.1":              compaction.ShapeStub,
+		"gpt-6.1-sol":          compaction.ShapeStub,
 		"gpt-5.6":              compaction.ShapeStub,
 		"gpt-oss-120b":         compaction.ShapeStub,
 		"claude-opus-5-5":      compaction.ShapeStub,

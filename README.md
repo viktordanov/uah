@@ -306,7 +306,7 @@ Each part of uah is documented next to its code:
 | [Subagents](internal/agents/README.md) | The multi-agent tools, roles, limits, and resume |
 | [Goals](internal/goal/README.md) | `/goal`, its texts, and its guards |
 | [Compaction](internal/compaction/README.md) | Compaction, the state ledger, and its evaluation |
-| [Model catalog](internal/models/README.md) | Which models a login can use |
+| [Model catalog](internal/models/README.md) | Which models a login can use, and the model profiles: how each model family counts tokens and which history edits it accepts |
 | [Plan usage](internal/usage/README.md) | The ChatGPT plan's rate limits |
 <!-- /memoria:section -->
 

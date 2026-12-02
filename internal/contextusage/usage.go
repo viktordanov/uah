@@ -15,6 +15,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/instructions"
+	"github.com/viktordanov/uah/internal/models"
 )
 
 // Category names, in the order /context lists them.
@@ -81,6 +82,7 @@ var skillTag = regexp.MustCompile(`(?s)<skill><name>(.*?)</name>.*?</skill>`)
 // buffer (none when automatic compaction is off). files are the instruction files the host
 // prompt holds, in order, as "## <path>" headers name them.
 func Analyze(req llm.Request, reported, window int64, auto compaction.Settings, files []string) Usage {
+	profile := models.ProfileFor(req.Model.ID)
 	cats := map[string]*Category{}
 	add := func(cat, item, text string) {
 		c, ok := cats[cat]
@@ -88,7 +90,7 @@ func Analyze(req llm.Request, reported, window int64, auto compaction.Settings, 
 			c = &Category{Name: cat}
 			cats[cat] = c
 		}
-		n := estimate(text)
+		n := profile.TokensForBytes(int64(len(text)))
 		c.Tokens += n
 		if item != "" {
 			c.Items = append(c.Items, Item{Name: item, Tokens: n})
@@ -198,9 +200,6 @@ func splitSystem(add func(cat, item, text string), text string, files []string) 
 		add(Instructions, "", instructions)
 	}
 }
-
-// estimate is Codex's approximation: about four bytes per token.
-func estimate(text string) int64 { return int64((len(text) + 3) / 4) }
 
 // scale makes the categories add up to the reported count, keeping their
 // proportions; it returns the total and whether it is only an estimate.

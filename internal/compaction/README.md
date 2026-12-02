@@ -137,6 +137,8 @@ On the six sessions of the [compaction strategies](../../docs/design/compaction-
 
 Without reported tool tokens, the measure uses the capture's tools, which are not the session's, so those two rows do not measure the fallback.
 
+The model facts the estimate and elision depend on, the bytes of encrypted reasoning per token (`ReasoningBytesPerToken`) and whether an in-place edit is safe (`EditsInPlaceSafe`), come from the model profile (`models.ProfileFor`, `internal/models/profiles.go`): a change to a model's behavior is one row there.
+
 The window comes from `ContextWindow`, the one function every caller uses: `model_context_window` when set, else the value of the model catalog the caller passes as a `WindowLookup` (the session's `models.Manager.Window`: the provider's list, cached, or Codex's bundled catalog), else 272,000 tokens. The package reads no global catalog.
 
 The engine runs a compaction as a job under the run, not under the request. The runner cancels a model request when a message arrives; the next request then waits for the same job instead of starting a second summary. An interrupt cancels the job, and the request that waited does not go out.

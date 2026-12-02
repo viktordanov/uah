@@ -5,13 +5,14 @@
 uah asks the provider which models the login can use, as Codex does: the list comes from the provider at runtime, is cached for five minutes with its ETag, and falls back to Codex's bundled catalog only when the provider cannot be asked. A new model therefore needs no uah release. When the provider's list is at hand, a model it lacks is refused with the nearest names: by `/model`, by `spawn_agent`, and as a warning in `uah doctor`; `-m` at start and the configuration's `model` are not checked: the model goes to the provider as written.
 <!-- /memoria:export -->
 
-This package holds the catalog types, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The facts about Codex were checked against Codex `rust-v0.156.1`, the bundled catalog against `rust-v0.159.1`, and the facts about the runner against unreal-agent v0.1.1.
+This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The facts about Codex were checked against Codex `rust-v0.156.1`, the bundled catalog against `rust-v0.159.1`, and the facts about the runner against unreal-agent v0.1.1.
 
 1. [Models and catalogs](#models-and-catalogs)
-2. [Sources](#sources)
-3. [The cache and the refresh](#the-cache-and-the-refresh)
-4. [Checking a model](#checking-a-model)
-5. [Extension points](#extension-points)
+2. [Model profiles](#model-profiles)
+3. [Sources](#sources)
+4. [The cache and the refresh](#the-cache-and-the-refresh)
+5. [Checking a model](#checking-a-model)
+6. [Extension points](#extension-points)
 
 A `Model` keeps the Codex fields that uah uses: the ID and display name, the context window and its maximum, the reasoning levels with their descriptions and the default effort, the service tiers (`priority` is uah's `/fast`), the priority order, whether it is hidden, the ChatGPT plans, the minimal Codex client version, the apply_patch tool type, whether the model supports verbosity with its default (Codex's `support_verbosity` and `default_verbosity`), and whether it takes effort updates (Codex's `supports_reasoning_effort_updates`). A `Catalog` is one provider's list and its `Origin`:
 
@@ -30,13 +31,40 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 
 Lists are ordered by Codex's `priority`, lowest first; a model without a priority comes after the others. Hidden models (Codex's visibility `hide`) are accepted but menus do not offer them.
 
-`Catalog.Metadata` finds the entry whose metadata applies to an ID in Codex's order: the exact ID, then the longest ID that starts it (`gpt-5.5-2026-01-01` → `gpt-5.5`), then the same after one simple namespace (`openai/gpt-5.5` → `gpt-5.5`). `Window` uses it: the session provider's last catalog first, then the bundled one. `compaction.ContextWindow` is the one function every caller uses for a context window: `model_context_window` when it is set, then the catalog the caller passes (a `Manager.Window`), then 272,000 tokens. There is no process-wide catalog: `app.Setup` builds one per session (`Result.Models`) and hands it to the embedded engine, the subagents' model check, and the TUI; `uah config` uses the shipped catalog alone (`BundledWindow`), and the cached list at any age (`Cached`) for the default model.
+`Catalog.Metadata` finds the entry whose metadata applies to an ID in Codex's order: the exact ID, then the longest ID that starts it (`gpt-5.5-2026-01-01` → `gpt-5.5`), then the same after one simple namespace (`openai/gpt-5.5` → `gpt-5.5`). The model profiles find their row with the same matcher (`match`). `Window` uses it: the session provider's last catalog first, then the bundled one. `compaction.ContextWindow` is the one function every caller uses for a context window: `model_context_window` when it is set, then the catalog the caller passes (a `Manager.Window`), then 272,000 tokens (`DefaultWindow`). There is no process-wide catalog: `app.Setup` builds one per session (`Result.Models`) and hands it to the embedded engine, the subagents' model check, and the TUI; `uah config` uses the shipped catalog alone (`BundledWindow`), and the cached list at any age (`Cached`) for the default model.
 
 `Catalog.Verbosity` picks a request's `text.verbosity` as Codex's `ModelClient` does (`core/src/client.rs`): a model whose entry has `support_verbosity` gets `model_verbosity` when it is set, else the entry's `default_verbosity`; any other model, or one no entry describes, gets none, and a `model_verbosity` set for it is reported as ignored (Codex warns). `Manager.Verbosity` answers from the provider's last list, else the bundled one, as `ApplyPatch` does. Codex's catalog at rust-v0.159.1 marks every model as supporting verbosity, with `low` as the default except `gpt-daybreak-red-latest` (`high`).
 
 `Manager.EffortUpdates` says whether a request's effort can change with a `configuration_update` item in the history ([effort updates](../engine/README.md#adaptive-effort)), as Codex's `reasoning_effort_override_enabled` (`core/src/client.rs`): on openai or openai-codex, for a model whose entry has `supports_reasoning_effort_updates`, from the provider's last list, else the bundled one. The bundled flags come from later lists: Codex's models.json (gpt-6-astra and gpt-6.1-sol) and the ChatGPT backend's (gpt-6-sol and gpt-6-luna); the gpt-5 models have none.
 
 `Suggest` returns up to three near misses: the same words in another order first (`gpt-luna-6` → `gpt-6-luna`), then an edit distance within a third of the ID's length.
+<!-- /memoria:section -->
+
+<!-- memoria:section id="profiles" files="profile.go profiles.go model.go" -->
+## Model profiles
+
+Models count tokens differently, and they accept different changes to the history. A `Profile` keeps these facts for one model family, in one table, `profiles.go`. Each row has a comment that names its source.
+
+| Field | Meaning |
+| --- | --- |
+| `Family` | The start of the model IDs that the row is for, such as `gpt-6.2`. The default row has `""`. |
+| `Window` | The context window. It comes from the catalog, not from the table: `Manager.Profile` reads the session provider's catalog and `BundledProfile` reads the shipped catalog. When no catalog knows the model, it is `DefaultWindow` (272,000 tokens, as Codex). |
+| `BytesPerToken` | The bytes of text in one token, for estimates. It is 4 on every row (Codex's estimate). |
+| `ReasoningBytesPerToken` | The bytes of a reasoning item's encrypted content for one reasoning token, used when the response's reasoning tokens are not known. 0 means Codex's estimate from the length. It is 32 on gpt-6.2 and later models (B3), else 0. |
+| `EditsInPlace` | True when an old tool output can be replaced by a stub without a loss. False means: delete whole items only. On gpt-6.2, an edit makes the server drop every later reasoning item (`prefix_mismatch`, E1). |
+| `ReplaysReasoning` | True when the reasoning of earlier turns goes to the model and counts as input. Before GPT-5.6, the server drops it. |
+
+`ProfileFor(model)` finds the row with the catalog's matcher, but ignores case: the exact family, then the longest family that starts the ID, then the same after one simple namespace. A model that no row matches gets the default row: Codex's estimate, edits in place, and all reasoning counted, which is what uah did before the table. The `gpt-` row catches OpenAI models that no other row names, such as gpt-6.3, gpt-6.10, or gpt-7, and treats them as gpt-6.2, the newest measured model. The `gpt-4`, `gpt-daybreak`, and `gpt-oss` rows keep older, unknown, and open-weight GPT models out of it. Only gpt-6.2 is measured (E1); the other rows come from the research report.
+
+Today, `compaction.EstimateTokens` reads the default row's `BytesPerToken`, `/context` (`internal/contextusage`) reads the row of the request's model, and `compaction.DefaultContextWindow` is `DefaultWindow`. Nothing reads `ReasoningBytesPerToken`, `EditsInPlace`, or `ReplaysReasoning` yet: the fixes for B1 and B3 on the Bugs list ([BUGS-VIEW.md](../../docs/ledger/BUGS-VIEW.md)) use them. The design is in [165-model-profile](../../docs/ledger/165-model-profile/design.md).
+
+### Change a row or add a model
+
+1. Open `profiles.go`. Find the row whose `Family` starts the model ID. If two rows start it, the longer one applies.
+2. To change how uah treats that family, change the value in that row. Write the source in the comment above the row: a document link, an experiment (such as E1), or the research report.
+3. To give a model its own values, add a row. Use the shortest family that is correct, such as `gpt-6.3`. Keep the rows sorted by family. If the family is a prefix of another family that must not share the row, end it with a dash (`gpt-6-` does not match `gpt-6.1-sol`, and `gpt-6.1-` does not match `gpt-6.10-sol`).
+4. Do not put a window in a row. The window comes from the catalog.
+5. Add the model to `TestProfileFor_MatchesTheFamily` in `profile_test.go`, and run `go test ./internal/models`. The tests check that the rows are sorted, that there is one default row, and that every value is positive.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="sources" files="source.go providers.go" -->
