@@ -16,7 +16,7 @@ func TestProfileFor_MatchesTheFamily(t *testing.T) {
 		"gpt-6.2-astra":            "gpt-6.2",
 		"gpt-6.2-astra-2026-11-01": "gpt-6.2", // a dated ID
 		"openai/gpt-6.2-astra":     "gpt-6.2", // one simple namespace
-		"gpt-6.1-sol":              "gpt-6.1",
+		"gpt-6.1-sol":              "gpt-6.1-",
 		"gpt-6-astra":              "gpt-6-",
 		"gpt-6-sol":                "gpt-6-",
 		"gpt-6-luna":               "gpt-6-",
@@ -27,9 +27,11 @@ func TestProfileFor_MatchesTheFamily(t *testing.T) {
 		"gpt-5":                    "gpt-5",
 		// Newer OpenAI models are treated as the newest measured one.
 		"gpt-6.3-astra":            "gpt-",
+		"gpt-6.10-sol":             "gpt-",
 		"gpt-7-sol":                "gpt-",
-		"gpt-daybreak-blue-latest": "gpt-",
-		"gpt-daybreak-red-latest":  "gpt-",
+		"GPT-6.2-Astra":            "gpt-6.2", // case is ignored
+		"gpt-daybreak-blue-latest": "gpt-daybreak",
+		"gpt-daybreak-red-latest":  "gpt-daybreak",
 		// Older and open-weight GPT models are not the "gpt-" fallback.
 		"gpt-4o":              "gpt-4",
 		"gpt-4.1-mini":        "gpt-4",
@@ -61,10 +63,27 @@ func TestProfileFor_SaysWhereEditsInPlaceLoseReasoning(t *testing.T) {
 	assert.True(t, models.ProfileFor("gpt-6.2-astra").ReplaysReasoning)
 }
 
+// The B1 and B3 fixes (fix/compaction-bugs) answered these from the model
+// ID before the profile: deletes only and 32 bytes a reasoning token from
+// gpt-6.2 on, else edits in place and Codex's estimate. The profile gives
+// the same answers, so their functions can read it.
+func TestProfileFor_AnswersAsTheCompactionSeamsDid(t *testing.T) {
+	for _, model := range []string{"gpt-6.2-astra", "openai/gpt-6.2-astra", "GPT-6.2-astra", "gpt-6.3-astra", "gpt-6.10-sol", "gpt-7-sol"} {
+		p := models.ProfileFor(model)
+		assert.False(t, p.EditsInPlace, model)
+		assert.InDelta(t, 32.0, p.ReasoningBytesPerToken, 0, model)
+	}
+	for _, model := range []string{"", "gpt-6-astra", "gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.5", "gpt-4o", "gpt-oss:20b", "gpt-daybreak-red-latest", "codex-auto-review", "claude-opus-5-5"} {
+		p := models.ProfileFor(model)
+		assert.True(t, p.EditsInPlace, model)
+		assert.Zero(t, p.ReasoningBytesPerToken, model)
+	}
+}
+
 func TestProfileFor_UnknownModelGetsTheDocumentedDefault(t *testing.T) {
 	p := models.ProfileFor("some-local-model")
 	assert.Equal(t, models.DefaultProfile(), p)
-	assert.Equal(t, models.Profile{BytesPerToken: 4, ReasoningRatio: 1, EditsInPlace: true, ReplaysReasoning: true}, p)
+	assert.Equal(t, models.Profile{BytesPerToken: 4, EditsInPlace: true, ReplaysReasoning: true}, p)
 	assert.Zero(t, p.Window, "ProfileFor has no catalog")
 }
 
@@ -82,7 +101,7 @@ func TestProfiles_TableIsWellFormed(t *testing.T) {
 			assert.Less(t, rows[i-1].Family, p.Family, "rows are sorted by family")
 		}
 		assert.Positive(t, p.BytesPerToken, p.Family)
-		assert.Positive(t, p.ReasoningRatio, p.Family)
+		assert.GreaterOrEqual(t, p.ReasoningBytesPerToken, 0.0, "%q: 0 is Codex's estimate", p.Family)
 		assert.Zero(t, p.Window, "%q: the window comes from the catalog, not the table", p.Family)
 	}
 	assert.Equal(t, 1, defaults, "one default row")

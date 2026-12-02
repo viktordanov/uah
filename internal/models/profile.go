@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 // Profile is how uah treats one model family: how it counts the tokens of
 // a request, and which changes to the history the provider accepts
 // without a loss. The values are in one table (profiles.go), so that a
@@ -17,10 +19,11 @@ type Profile struct {
 	WindowKnown bool
 	// BytesPerToken is the bytes of text in one token, for estimates.
 	BytesPerToken int64
-	// ReasoningRatio scales the estimate of an encrypted reasoning item
-	// (Codex's: 3/4 of the encoded length, less 650 bytes, at
-	// BytesPerToken). 1 is Codex's estimate.
-	ReasoningRatio float64
+	// ReasoningBytesPerToken is the bytes of a reasoning item's encrypted
+	// content that stand for one reasoning token, for an item whose
+	// response's reasoning tokens are not known. 0 keeps Codex's estimate
+	// from the length (3/4 of it, less 650 bytes, at BytesPerToken).
+	ReasoningBytesPerToken float64
 	// EditsInPlace is true when the history can be changed in place (an
 	// old tool output replaced by a stub) without a loss. When it is
 	// false, only whole items can be deleted: on gpt-6.2 an edit makes the
@@ -37,12 +40,13 @@ type Profile struct {
 const DefaultWindow = 272_000
 
 // ProfileFor is the table row for the model ID. It finds the row as the
-// catalog finds a model's metadata: the exact family, else the longest
-// family that starts the ID, else the same after one simple namespace
-// (openai/gpt-6.2-astra → gpt-6.2). A model that no row matches gets the
-// default row. Window is 0: use Manager.Profile or BundledProfile for it.
+// catalog finds a model's metadata, but ignores case: the exact family,
+// else the longest family that starts the ID, else the same after one
+// simple namespace (openai/gpt-6.2-astra → gpt-6.2). A model that no row
+// matches gets the default row. Window is 0: use Manager.Profile or
+// BundledProfile for it.
 func ProfileFor(model string) Profile {
-	if i := match(model, families); i >= 0 {
+	if i := match(strings.ToLower(model), families); i >= 0 {
 		return profiles[i]
 	}
 
