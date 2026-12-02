@@ -330,7 +330,7 @@ func (r *probeRun) record(c ProbeCut) (*compaction.Record, error) {
 // references builds each case's reference once, in the shared reference
 // folder.
 func (r *probeRun) references(ctx context.Context, cuts []ProbeCut) error {
-	histories := map[string][]llm.Item{}
+	histories := map[string]captured{}
 	done := map[string]bool{}
 	for _, c := range cuts {
 		if c.Skipped != "" || done[c.Case()] {
@@ -361,23 +361,36 @@ func (r *probeRun) references(ctx context.Context, cuts []ProbeCut) error {
 	return nil
 }
 
+// captured is a session's history and its estimator.
+type captured struct {
+	items []llm.Item
+	est   compaction.Estimator
+}
+
 // history captures a session's history once per stage.
-func (r *probeRun) history(ctx context.Context, cache map[string][]llm.Item, id string) ([]llm.Item, error) {
-	if h, ok := cache[id]; ok {
-		return h, nil
+func (r *probeRun) history(ctx context.Context, cache map[string]captured, id string) ([]llm.Item, error) {
+	c, err := r.captured(ctx, cache, id)
+
+	return c.items, err
+}
+
+// captured captures a session's history and estimator once per stage.
+func (r *probeRun) captured(ctx context.Context, cache map[string]captured, id string) (captured, error) {
+	if c, ok := cache[id]; ok {
+		return c, nil
 	}
 	scratch, err := os.MkdirTemp(filepath.Join(r.dir, "work"), "capture-")
 	if err != nil {
-		return nil, fmt.Errorf("failed to make a scratch directory: %w", err)
+		return captured{}, fmt.Errorf("failed to make a scratch directory: %w", err)
 	}
 	defer os.RemoveAll(scratch)
-	h, _, err := CaptureHistory(ctx, scratch, r.opts.sessions(), id)
+	h, est, err := CaptureHistory(ctx, scratch, r.opts.sessions(), id)
 	if err != nil {
-		return nil, err
+		return captured{}, err
 	}
-	cache[id] = h
+	cache[id] = captured{items: h, est: est}
 
-	return h, nil
+	return cache[id], nil
 }
 
 // answers runs every probe job without a saved valid answer, at the plan's
@@ -392,7 +405,7 @@ func (r *probeRun) answers(ctx context.Context, cuts []ProbeCut) error {
 	for _, c := range cuts {
 		byName[c.Name] = c
 	}
-	histories := map[string][]llm.Item{}
+	histories := map[string]captured{}
 	var todo []Job
 	for _, j := range r.plan.Jobs(cuts) {
 		var a Answer
@@ -407,7 +420,7 @@ func (r *probeRun) answers(ctx context.Context, cuts []ProbeCut) error {
 		if c.Kind == kindEmpty {
 			continue
 		}
-		h, err := r.history(ctx, histories, c.Session)
+		h, err := r.captured(ctx, histories, c.Session)
 		if err != nil {
 			return err
 		}
@@ -415,11 +428,11 @@ func (r *probeRun) answers(ctx context.Context, cuts []ProbeCut) error {
 		if err != nil {
 			return err
 		}
-		view, err := expectedView(h, c, rec, Probes[j.Probe])
+		view, err := expectedView(h.items, c, rec, Probes[j.Probe])
 		if err != nil {
 			return err
 		}
-		expected[j.Name()] = compaction.EstimateTokens(view)
+		expected[j.Name()] = h.est.Tokens(view) // a probe run sends no tools
 	}
 
 	return r.parallel(ctx, todo, func(ctx context.Context, j Job) error {
@@ -616,7 +629,7 @@ func (r *probeRun) saved(ctx context.Context, id string) (Prepared, bool, error)
 	if err != nil {
 		return Prepared{}, false, err
 	}
-	history, err := r.history(ctx, map[string][]llm.Item{}, id)
+	history, err := r.history(ctx, map[string]captured{}, id)
 	if err != nil {
 		return Prepared{}, false, err
 	}

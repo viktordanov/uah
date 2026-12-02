@@ -2,6 +2,7 @@ package evalrun
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,4 +220,38 @@ func TestNeedsRemote_ForTheProductionStrategies(t *testing.T) {
 		assert.True(t, (&probeRun{plan: Plan{Strategies: []string{"S0", s}}}).needsRemote(), s)
 	}
 	assert.False(t, (&probeRun{plan: Plan{Strategies: []string{"S0", "S00", "S3"}}}).needsRemote())
+}
+
+// imageResult is a view_image output that names the image in a state
+// directory's image store, as a capture renders it.
+func imageResult(state, file string) llm.Item {
+	return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "uah_image_1", Output: []llm.ToolResultOutput{{
+		Kind: llm.ToolResultText, Value: "Viewed " + state + "/images/" + file + ": 640x480",
+	}}}}
+}
+
+// TestSamePrefix_OnlyTheCapturesStateMayDiffer: two captures of a session
+// render a view_image output under their own scratch state directory, so
+// that path may differ; the image, or anything else, may not.
+func TestSamePrefix_OnlyTheCapturesStateMayDiffer(t *testing.T) {
+	system := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}}
+	user := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "look at it"}}
+	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "uah_image_1", Name: "ViewImage", Arguments: `{"path":"a.png"}`}}
+	capture := func(state, file string) []llm.Item {
+		return []llm.Item{system, user, call, imageResult(state, file), probeItem(probeMessage)}
+	}
+	replay := capture("/tmp/scratch/case-12345", "ab12.png")[:4]
+	require.NoError(t, samePrefix(capture("/tmp/scratch/case-987654321", "ab12.png"), replay), "another capture's state directory")
+	require.NoError(t, samePrefix(capture("/var/folders/x/T/probe-1/state", "ab12.png"), replay), "a probe run's state directory")
+	assert.Error(t, samePrefix(capture("/tmp/scratch/case-1", "cd34.png"), replay), "another image")
+	other := capture("/tmp/scratch/case-1", "ab12.png")
+	other[1] = llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "look at this"}}
+	assert.Error(t, samePrefix(other, replay), "any other difference")
+}
+
+func TestSameJSON_IgnoresOnlyTheStatePath(t *testing.T) {
+	a := json.RawMessage(`{"type":"function_call_output","output":"Viewed /tmp/a/case-1/images/x.png: 1x1"}`)
+	b := json.RawMessage(`{"output":"Viewed /Users/me/lab/probes/v1/work/state/images/x.png: 1x1","type":"function_call_output"}`)
+	assert.True(t, sameJSON(a, b))
+	assert.False(t, sameJSON(a, json.RawMessage(`{"type":"function_call_output","output":"Viewed /tmp/a/case-1/images/y.png: 1x1"}`)))
 }

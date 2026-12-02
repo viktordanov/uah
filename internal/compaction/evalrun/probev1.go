@@ -370,7 +370,9 @@ func textOf(raw json.RawMessage) string {
 	return b.String()
 }
 
-// sameJSON compares two JSON values whatever their key order.
+// sameJSON compares two JSON values whatever their key order, and with
+// the image store paths made the same: the expected view was captured in
+// another state directory than the probe run's (statePath).
 func sameJSON(a, b json.RawMessage) bool {
 	var x, y any
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
@@ -382,7 +384,7 @@ func sameJSON(a, b json.RawMessage) bool {
 	}
 	q, err := json.Marshal(y)
 
-	return err == nil && bytes.Equal(p, q)
+	return err == nil && bytes.Equal(withoutStatePaths(p), withoutStatePaths(q))
 }
 
 // V1Options are what V1 needs besides the plan.

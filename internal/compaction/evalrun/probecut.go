@@ -1,6 +1,7 @@
 package evalrun
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +37,8 @@ type ProbeCut struct {
 	Seq   uint64    `json:"seq"`
 	At    time.Time `json:"at"`
 	// RawTokens is the estimate of the raw history before the cut, and
-	// ViewTokens of the request the probe follows, the probe left out.
+	// ViewTokens of the request the probe follows, the probe left out:
+	// items only, as a probe run sends no tools.
 	RawTokens  int64 `json:"raw_tokens"`
 	ViewTokens int64 `json:"view_tokens"`
 	// Model is the session's model, which its probes use.
@@ -103,7 +106,7 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 	for _, c := range chains {
 		byChain[c.Strategy] = c
 	}
-	first := firstPoint(history, compaction.AutoLimit(opts.Window, compaction.DefaultAutoPercent))
+	first := firstPoint(history, compaction.AutoLimit(opts.Window, compaction.DefaultAutoPercent), est)
 	model := plan.modelFor(opts.Lab, id)
 	for _, k := range plan.roundsFor(id) {
 		for _, name := range plan.Strategies {
@@ -113,15 +116,15 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 			case s.Kind != kindChained && k != controlRound:
 				continue // the controls run at the first round only
 			case s.Kind != kindChained:
-				c.control(history, first, opts.Window)
+				c.control(history, first, opts.Window, est)
 			default:
 				chained, _ := chainedFor(s)
-				if err := prep.chained(&c, s, byChain[chained.Name]); err != nil {
+				if err := prep.chained(&c, s, byChain[chained.Name], est); err != nil {
 					return Prepared{}, err
 				}
 			}
 			if c.Point > 0 {
-				c.RawTokens = compaction.EstimateTokens(history[:c.Point])
+				c.RawTokens = est.Tokens(history[:c.Point])
 			}
 			prep.Cuts = append(prep.Cuts, c)
 		}
@@ -138,7 +141,7 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 
 // control sets a control's cut: the first compaction's point, where S0
 // sends the raw history when it fits the window, and S00 nothing of it.
-func (c *ProbeCut) control(history []llm.Item, first int, window int64) {
+func (c *ProbeCut) control(history []llm.Item, first int, window int64, est compaction.Estimator) {
 	c.Point = first
 	if first == 0 {
 		c.Skipped = "the session never reaches the limit"
@@ -148,15 +151,15 @@ func (c *ProbeCut) control(history []llm.Item, first int, window int64) {
 	if c.Kind == kindEmpty {
 		return
 	}
-	c.ViewTokens = compaction.EstimateTokens(history[:first])
-	if c.ViewTokens+compaction.EstimateTokens([]llm.Item{probeItem(Probes[ProbeGoal])}) > window {
+	c.ViewTokens = est.Tokens(history[:first])
+	if c.ViewTokens+est.Tokens([]llm.Item{probeItem(Probes[ProbeGoal])}) > window {
 		c.Skipped = "the raw history does not fit the window"
 	}
 }
 
 // chained sets a chained strategy's cut at its round from its chain, and
 // keeps the round's record.
-func (p *Prepared) chained(c *ProbeCut, s ProbeStrategy, chain Chain) error {
+func (p *Prepared) chained(c *ProbeCut, s ProbeStrategy, chain Chain, est compaction.Estimator) error {
 	if _, ok := chainedFor(s); !ok {
 		c.Skipped = "the strategy is not on this branch"
 
@@ -174,7 +177,7 @@ func (p *Prepared) chained(c *ProbeCut, s ProbeStrategy, chain Chain) error {
 	if err != nil {
 		return fmt.Errorf("cut %s: %w", c.Name, err)
 	}
-	c.ViewTokens = compaction.EstimateTokens(view)
+	c.ViewTokens = est.Tokens(view)
 	c.Method = method(*r.Record)
 	if r.Record.Stats != nil {
 		c.Method = string(r.Record.Stats.Strategy)
@@ -196,15 +199,12 @@ func method(rec compaction.Record) string {
 }
 
 // firstPoint is the request point where the first compaction happens: the
-// first whose raw history reaches the limit with something to cover (0:
-// none). Every strategy compacts there first.
-func firstPoint(history []llm.Item, limit int64) int {
-	var cum int64
-	at := 0
+// first whose request, estimated as the chained replay does (est), reaches
+// the limit with something to cover (0: none). Every strategy compacts
+// there first.
+func firstPoint(history []llm.Item, limit int64, est compaction.Estimator) int {
 	for _, p := range requestPoints(history) {
-		cum += compaction.EstimateTokens(history[at:p])
-		at = p
-		if cum >= limit && compaction.Coverable(history[:p]) > 0 {
+		if est.Request(history[:p]) >= limit && compaction.Coverable(history[:p]) > 0 {
 			return p
 		}
 	}
@@ -263,26 +263,45 @@ func samePrefix(got, want []llm.Item) error {
 		return fmt.Errorf("the capture has %d items, the replay %d", len(got), len(want))
 	}
 	// The system message names the capture's scratch workspace, so it
-	// differs from capture to capture.
-	a, err := compaction.Hash(got[min(1, len(got)):])
-	if err != nil {
-		return err
-	}
-	b, err := compaction.Hash(want[min(1, len(want)):])
-	if err != nil {
-		return err
-	}
-	if a != b {
-		for i := 1; i < len(got); i++ {
-			x, _ := compaction.Hash(got[i : i+1])
-			y, _ := compaction.Hash(want[i : i+1])
-			if x != y {
-				return fmt.Errorf("the capture differs from the replay at item %d (%s against %s)", i, got[i].Type, want[i].Type)
-			}
+	// differs from capture to capture; from the next item on, only the
+	// capture's own image store may.
+	for i := 1; i < len(got); i++ {
+		x, err := sameItemKey(got[i])
+		if err != nil {
+			return err
+		}
+		y, err := sameItemKey(want[i])
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(x, y) {
+			return fmt.Errorf("the capture differs from the replay at item %d (%s against %s)", i, got[i].Type, want[i].Type)
 		}
 	}
 
 	return nil
+}
+
+// statePath is a path into the image store of a capture's or a probe
+// run's own state directory: a view_image output names the image it
+// stored there, so each capture renders it under its own scratch
+// directory, and the store's place is all that differs.
+var statePath = regexp.MustCompile(`(?:/[^\s/"':]+)+/images/`)
+
+// withoutStatePaths is s with each image store path as "<state>/images/".
+func withoutStatePaths(s []byte) []byte {
+	return statePath.ReplaceAll(s, []byte("<state>/images/"))
+}
+
+// sameItemKey is an item's JSON with the image store paths made the same,
+// for comparing two captures' items.
+func sameItemKey(it llm.Item) ([]byte, error) {
+	data, err := json.Marshal(it)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode a history item: %w", err)
+	}
+
+	return withoutStatePaths(data), nil
 }
 
 func withoutUpdates(items []llm.Item) []llm.Item {
