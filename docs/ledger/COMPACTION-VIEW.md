@@ -45,7 +45,7 @@ COMPACTION-VIEW
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 165 | One model profile in the harness ([folder](165-model-profile/README.md)) | `[wait]` | Owner: review the profile table, `internal/models/profiles.go` |
+| 165 | One model profile in the harness ([folder](165-model-profile/README.md)) | `[run]` | Agent: correct the gpt-6.2 row after B1 (with B5, B6) |
 
 ## 3. Prove which compaction is best
 

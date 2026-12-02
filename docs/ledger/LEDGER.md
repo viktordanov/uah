@@ -20,7 +20,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 162 | Prompts from below the root agent | researched | Owner: go or not; measure four questions; research subagent questions and PR #12 |
 | 164 | Compaction quality after many rounds | in progress | Claude: the full run (approved) is probing |
-| 165 | One model profile in the harness | ready for review | Owner: review the table in `internal/models/profiles.go` |
+| 165 | One model profile in the harness | in progress | Agent: correct the gpt-6.2 row after B1; done when merged |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
