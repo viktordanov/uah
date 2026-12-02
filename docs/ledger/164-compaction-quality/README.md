@@ -15,4 +15,6 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 - [pilot-report.md](pilot-report.md): the pilot's numbers (2026-12-02): 13 cuts, 258 calls, then 109 more to rescore P2 to P5; scores per cut and probe, the provider's input changes, and the validity checks.
 - [pilot-plan.json](pilot-plan.json): the pilot's plan.
 
+- [s4-report.md](s4-report.md), [s1c-report.md](s1c-report.md): the live runs of S4 (hybrid) and S1c (today's uah with a 4k ledger) on the full run's sessions (2026-12-03).
+
 Later reports go here.
