@@ -38,7 +38,7 @@ func TestRun_Fixtures(t *testing.T) {
 		row[r.Strategy] = r
 	}
 	none, codex, ledger := row["none"], row["codex (summary)"], row["summary + ledger"]
-	keep5, elide, auto := row["summary + ledger + last 5 calls"], row["elide (10 calls, big after 3)"], row["uah automatic"]
+	keep5, elide, auto := row["summary + ledger + last 5 calls"], row["elide (10 calls, big after 3)"], row["uah automatic (stub)"]
 
 	assert.InDelta(t, 1.0, none.Ratio, 0.0001)
 	assert.Zero(t, none.Refetch.Found)

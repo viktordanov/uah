@@ -48,14 +48,16 @@ var errNothingToCover = errors.New("nothing to compact")
 
 // ChainStrategies are the strategies the chained replay compares: Codex's
 // local summary, the summary with uah's ledger, uah's automatic compaction
-// (elision first, then a summary that keeps the last calls), Codex's remote
+// (elision first, then a summary that keeps the last calls) with each
+// elision shape (stubs in place, or the calls deleted whole), Codex's remote
 // shape, and masking (hypothesis H1): every tool output older than the last
 // n calls is a stub, and every call and reasoning item stays.
 func ChainStrategies() []Chained {
 	return []Chained{
 		{Name: "codex (summary)", Compactor: chainSummary(false)},
 		{Name: "summary + ledger", Compactor: chainSummary(true)},
-		{Name: "uah automatic", Compactor: chainAutomatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
+		{Name: "uah automatic (stub)", Compactor: chainAutomatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
+		{Name: "uah automatic (delete)", Compactor: chainAutomatic(deleting(compaction.DefaultElision), compaction.DefaultKeepCalls)},
 		{Name: "codex remote (item ≈ summary)", Opaque: true, Compactor: CompactorFunc(chainRemote)},
 		{Name: "mask (last 3 calls)", Compactor: chainMask(3)},
 		{Name: "mask (last 5 calls)", Compactor: chainMask(5)},
@@ -139,8 +141,9 @@ func chainMask(n int) CompactorFunc {
 	}
 }
 
-// elideOn adds the outputs the rules pick to the latest record; ok is
-// false when they pick none or leave the context over budget tokens.
+// elideOn adds the outputs the rules pick to the latest record, in the
+// rules' shape; ok is false when they pick none or leave the context over
+// budget tokens.
 func elideOn(history []llm.Item, prev *compaction.Record, rules compaction.Elision, budget int64) (compaction.Record, bool, error) {
 	var base compaction.Record
 	if prev != nil {
@@ -150,12 +153,17 @@ func elideOn(history []llm.Item, prev *compaction.Record, rules compaction.Elisi
 	if err != nil {
 		return compaction.Record{}, false, fmt.Errorf("failed to apply the latest record: %w", err)
 	}
-	ids := rules.Elidable(view, base.Elided)
-	if len(ids) == 0 || compaction.EstimateTokens(compaction.Elide(view, ids)) > budget {
+	ids := rules.Elidable(view, base.Hidden())
+	if len(ids) == 0 {
 		return compaction.Record{}, false, nil
 	}
+	rec := base.WithHidden(ids, rules.ShapeFor(""))
+	after, err := compaction.Apply(history, rec)
+	if err != nil || compaction.EstimateTokens(after) > budget {
+		return compaction.Record{}, false, err
+	}
 
-	return base.WithElided(ids), true, nil
+	return rec, true, nil
 }
 
 // covered is how many items the record covers (0: none).
@@ -199,6 +207,7 @@ func summaryCovering(ctx context.Context, history []llm.Item, n int, prev *compa
 	if prev != nil {
 		rec.Floor = min(prev.Floor, n)
 		rec.Elided = compaction.StillElided(history[1+n:], prev.Elided)
+		rec.Deleted = compaction.StillElided(history[1+n:], prev.Deleted)
 	}
 	if ledger {
 		rec.Ledger = compaction.Ledger(history[1+rec.Floor:1+n], "")

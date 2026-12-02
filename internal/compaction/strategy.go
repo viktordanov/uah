@@ -88,11 +88,13 @@ func measure(req Request, rec Record, method Method) Stats {
 }
 
 // carry brings forward what the latest compaction keeps: the floor a
-// /clear set, and the elided outputs still after the covered items.
+// /clear set, and the elided and deleted calls still after the covered
+// items.
 func carry(rec *Record, req Request) {
 	if req.Latest != nil {
 		rec.Floor = min(req.Latest.Floor, rec.Covered)
 		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
+		rec.Deleted = StillElided(req.Input[1+rec.Covered:], req.Latest.Deleted)
 	}
 }
 
