@@ -217,14 +217,27 @@ type replay struct {
 	// callAt are the indexes of the tool calls, and calls the calls.
 	callAt []int
 	calls  []llm.ToolCall
+	// lateFrom[i] is, for a tool result, the index of its call (-1
+	// otherwise). A result that comes after a compaction covered its call
+	// (a late one) is a note after Apply, so the running estimate is
+	// computed again then.
+	lateFrom []int
 }
 
 func newReplay(history []llm.Item) *replay {
-	r := &replay{history: history, cum: make([]int64, len(history)+1), points: requestPoints(history)}
+	r := &replay{history: history, cum: make([]int64, len(history)+1), points: requestPoints(history), lateFrom: make([]int, len(history))}
+	callIndex := map[string]int{}
 	for i, item := range history {
 		r.cum[i+1] = r.cum[i] + compaction.EstimateTokens(history[i:i+1])
-		if c, ok := item.Data.(llm.ToolCall); ok {
-			r.callAt, r.calls = append(r.callAt, i), append(r.calls, c)
+		r.lateFrom[i] = -1
+		switch d := item.Data.(type) {
+		case llm.ToolCall:
+			r.callAt, r.calls = append(r.callAt, i), append(r.calls, d)
+			callIndex[d.CallID] = i
+		case llm.ToolResult:
+			if at, ok := callIndex[d.CallID]; ok {
+				r.lateFrom[i] = at
+			}
 		}
 	}
 
@@ -268,6 +281,14 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, rounds int, verify
 			return c, err
 		}
 		est := base + r.cum[p] - r.cum[mark]
+		if rec != nil && r.detaches(mark, p, rec.Covered) {
+			view, err := compaction.Apply(r.history[:p], *rec)
+			if err != nil {
+				return c, fmt.Errorf("failed to apply the latest record: %w", err)
+			}
+			est = compaction.EstimateTokens(view)
+			base, mark = est, p
+		}
 		if verify {
 			if err := r.verify(p, rec, est); err != nil {
 				return c, err
@@ -317,6 +338,19 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, rounds int, verify
 	}
 
 	return c, nil
+}
+
+// detaches reports whether a tool result among history[from:to] belongs
+// to a call among the first covered items after the system message, which
+// Apply turns into a note.
+func (r *replay) detaches(from, to, covered int) bool {
+	for i := from; i < to; i++ {
+		if at := r.lateFrom[i]; at >= 1 && at < 1+covered {
+			return true
+		}
+	}
+
+	return false
 }
 
 // verify checks the running estimate est at the request point p against

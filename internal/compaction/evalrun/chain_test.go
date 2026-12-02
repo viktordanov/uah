@@ -2,11 +2,14 @@ package evalrun_test
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/compaction/eval"
@@ -75,6 +78,25 @@ func TestRunChain_Fixtures(t *testing.T) {
 		}
 	}
 	assert.GreaterOrEqual(t, len(masked.Rounds), len(ledger.Rounds), "masking frees less, so it compacts at least as often")
+}
+
+// TestCaptureWithin_FirstUserMessageIsTheUsers checks that the first user
+// message the chain measures is what the user typed, not a message the
+// harness put before it.
+func TestCaptureWithin_FirstUserMessageIsTheUsers(t *testing.T) {
+	_, ids, err := evalrun.Sessions(fixtureDir)
+	require.NoError(t, err)
+	history, err := evalrun.CaptureWithin(context.Background(), t.TempDir(), fixtureDir, ids[0], evalrun.Point{Seq: math.MaxUint64, At: time.Now()}, time.Minute)
+	require.NoError(t, err)
+	for _, item := range history[1:] {
+		if compaction.IsUserMessage(item) {
+			m, _ := item.Data.(llm.Message)
+			assert.Equal(t, "fix the build; keep the public API as it is", m.Text)
+
+			return
+		}
+	}
+	t.Fatal("no user message")
 }
 
 func TestWriteChain_PrintsNumbersOnly(t *testing.T) {
