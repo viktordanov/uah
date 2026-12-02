@@ -8,4 +8,7 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 - [test-tree.md](test-tree.md): the test tree for the real-call runs: method, cases, strategies, probes with their references and expectations, validity checks, and the budget. Draft for the owner's review.
 - [pilot-plan.json](pilot-plan.json): the pilot's plan for `uah compaction probe` (the runner is described in [Measuring compaction](../../../internal/compaction/README.md#probes-with-real-calls)).
 
-The pilot's results and later reports go here.
+- [pilot-report.md](pilot-report.md): the pilot's numbers (2026-12-02): 13 cuts, 258 calls, scores per cut and probe, the provider's input changes, and the validity checks.
+- [pilot-plan.json](pilot-plan.json): the pilot's plan.
+
+Later reports go here.
