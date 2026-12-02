@@ -72,7 +72,8 @@ type Stats struct {
 	// the call's output tokens); LedgerTokens the state ledger's.
 	SummaryTokens int64 `json:"summary_tokens,omitempty"`
 	LedgerTokens  int64 `json:"ledger_tokens,omitempty"`
-	// Elided is how many tool outputs are stubs after the compaction.
+	// Elided is how many tool outputs are stubs, or deleted with their
+	// calls, after the compaction.
 	Elided int `json:"elided,omitempty"`
 	// Call is the summary call's usage; zero when none ran.
 	Call     Usage `json:"call,omitzero"`

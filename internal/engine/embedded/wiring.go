@@ -198,7 +198,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	registry = prefetch.wrap(registry)
 	sw.tools = w.bashTools
 	sw.images = w.e.pastedImages
-	sw.stream, sw.text, sw.diag = w.emit, opts.Stream, w.l.Stderr
+	sw.stream, sw.text, sw.diag, sw.logger = w.emit, opts.Stream, w.l.Stderr, w.e.cfg.Logger
 	sw.adaptive.steps = session.AdaptiveSteps(opts.AdaptiveEffort)
 	if err := w.effortUpdates(ctx, sw, s, req); err != nil {
 		return nil, err
@@ -294,7 +294,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 			slog.Int("lines", corrupt),
 		)
 	}
-	used, err := lastUsage(ctx, s.store, s.id)
+	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +313,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 
 	return &compactor{
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
-		record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used,
+		record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}, nil
 }
 

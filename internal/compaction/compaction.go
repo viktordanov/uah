@@ -97,6 +97,10 @@ type Record struct {
 	// Elided are the calls whose outputs the model sees as stubs (Elide),
 	// from this record's elision pass and the ones before it.
 	Elided []string `json:"elided,omitempty"`
+	// Deleted are the calls that the model does not see at all, the call
+	// and its output (Delete): elision in ShapeDelete. Like Elided, it
+	// holds this record's pass and the ones before it.
+	Deleted []string `json:"deleted,omitempty"`
 	// Remote is the provider's encrypted compaction item, for a remote
 	// compaction (StrategyRemote): later requests send it where the summary
 	// would be.
@@ -202,12 +206,12 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 // record: the system message, the covered developer messages (Developer),
 // the covered user messages that Kept keeps (up to the record's cap), the
 // summary, and the items after the covered ones, with the elided outputs as
-// stubs. The covered configuration updates are dropped (Configured). A tool result whose call was covered
+// stubs and the deleted calls left out. The covered configuration updates are dropped (Configured). A tool result whose call was covered
 // becomes a user-role note, so no output lacks its call. A record that
-// covers nothing only elides.
+// covers nothing only elides and deletes.
 func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 	if rec.Covered <= 0 || len(input) == 0 {
-		return Elide(input, rec.Elided), nil
+		return Delete(Elide(input, rec.Elided), rec.Deleted), nil
 	}
 	if len(input) < 1+rec.Covered {
 		return nil, fmt.Errorf("%w: it covers %d items, the history has %d", ErrMismatch, rec.Covered, len(input)-1)
@@ -226,7 +230,7 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 		out = append(out, rec.summaryItems()...)
 	}
 
-	return append(out, detachOrphans(Elide(tail, rec.Elided))...), nil
+	return append(out, detachOrphans(Delete(Elide(tail, rec.Elided), rec.Deleted))...), nil
 }
 
 // summaryItems are what replaces the covered items after the kept user

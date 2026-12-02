@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -49,9 +50,13 @@ type modelCall struct {
 	text            bool        // stream the text deltas
 	log             *searchLog  // record the web searches
 	remote          *remoteCall // a remote compaction's answer
-	max             int
-	diag            io.Writer // a line per attempt: the run's stderr.log
-	wake, done      chan struct{}
+	// logger gets the provider's changes to the input (inputchanges.go);
+	// warned holds the reasons already reported in this run.
+	logger     *slog.Logger
+	warned     *sync.Map
+	max        int
+	diag       io.Writer // a line per attempt: the run's stderr.log
+	wake, done chan struct{}
 	// effort goes in each attempt's line.
 	effort effortLine
 
@@ -120,7 +125,7 @@ type attemptDiag struct {
 func (s *switcher) observe(ctx context.Context, kind string) (context.Context, func(error) error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	c := &modelCall{ctx: ctx, stop: stop, kind: kind, emit: s.stream, max: s.max, streamIdle: s.streamIdle, diag: s.diag, wake: make(chan struct{}, 1), done: make(chan struct{}), final: map[string]bool{}}
-	c.guardianMarkers = s.guardianMarkers
+	c.guardianMarkers, c.logger, c.warned = s.guardianMarkers, s.logger, &s.warned
 	if id := s.latestResponse.Load(); id != nil {
 		c.parentResponse = *id
 	}

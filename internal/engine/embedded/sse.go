@@ -32,7 +32,11 @@ type streamEvent struct {
 	Error        apiError `json:"error"`
 	Response     struct {
 		ID    string   `json:"id"`
+		Model string   `json:"model"`
 		Error apiError `json:"error"`
+		// InputTransformations are the provider's changes to the request's
+		// input, in a terminal event (inputchanges.go).
+		InputTransformations []inputTransformation `json:"input_transformations"`
 	} `json:"response"`
 	Item struct {
 		ID     string          `json:"id"`
@@ -108,6 +112,7 @@ func (c *modelCall) event(ev streamEvent) {
 		}
 	case eventCompleted, eventIncomplete:
 		c.terminal = ev.Type
+		c.inputChangedLocked(ev.Response.Model, ev.Response.InputTransformations)
 	case "response.failed", eventError:
 		c.terminal, c.failure = ev.Type, cmp.Or(apiError{ev.Code, ev.Message}, ev.Error, ev.Response.Error)
 	case eventItemAdded, eventItemDone:

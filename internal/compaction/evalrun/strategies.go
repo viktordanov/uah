@@ -27,7 +27,8 @@ type apply func(ctx context.Context, c eval.Case, s *Summaries) ([]llm.Item, int
 
 // Strategies are the strategies the evaluation compares: the full history,
 // Codex's local summary, uah's additions one by one, elision alone, what
-// uah's automatic compaction does, and Codex's remote shape.
+// uah's automatic compaction does with each elision shape (stubs in place,
+// today's default, or the calls deleted whole), and Codex's remote shape.
 func Strategies() []Strategy {
 	return []Strategy{
 		{Name: "none", Apply: func(_ context.Context, c eval.Case, _ *Summaries) ([]llm.Item, int64, error) { return c.Before, 0, nil }},
@@ -37,7 +38,8 @@ func Strategies() []Strategy {
 		{Name: "summary + ledger + last 10 calls", Apply: summarized(10, true)},
 		{Name: "elide (10 calls)", Apply: elided(compaction.Elision{AfterCalls: 10})},
 		{Name: "elide (10 calls, big after 3)", Apply: elided(compaction.DefaultElision)},
-		{Name: "uah automatic", Apply: automatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
+		{Name: "uah automatic (stub)", Apply: automatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
+		{Name: "uah automatic (delete)", Apply: automatic(deleting(compaction.DefaultElision), compaction.DefaultKeepCalls)},
 		{Name: "codex remote (item ≈ summary)", Opaque: true, Apply: remote},
 	}
 }
@@ -77,7 +79,7 @@ func summarized(keep int, ledger bool) apply {
 // callInput is what the summary call sends: the covered history and the
 // prompt.
 func callInput(c eval.Case, rec compaction.Record) int64 {
-	return compaction.EstimateTokens(c.Before[:1+rec.Covered]) + int64(compaction.ApproxTokens(compaction.Prompt))
+	return c.Estimate.Tokens(c.Before[:1+rec.Covered]) + int64(compaction.ApproxTokens(compaction.Prompt))
 }
 
 func summaryRecord(ctx context.Context, c eval.Case, s *Summaries, keep int) (compaction.Record, bool, error) {
@@ -99,9 +101,16 @@ func summaryRecord(ctx context.Context, c eval.Case, s *Summaries, keep int) (co
 	return rec, err == nil, err
 }
 
+// deleting is rules with elision deleting whole calls (ShapeDelete).
+func deleting(rules compaction.Elision) compaction.Elision {
+	rules.Shape = compaction.ShapeDelete
+
+	return rules
+}
+
 func elided(rules compaction.Elision) apply {
 	return func(_ context.Context, c eval.Case, _ *Summaries) ([]llm.Item, int64, error) {
-		out, err := compaction.Apply(c.Before, compaction.Record{}.WithElided(rules.Elidable(c.Before, nil)))
+		out, err := compaction.Apply(c.Before, compaction.Record{}.WithHidden(rules.Elidable(c.Before, nil), rules.ShapeFor("")))
 
 		return out, 0, err
 	}
@@ -113,9 +122,12 @@ func elided(rules compaction.Elision) apply {
 // ledger. There is no earlier compaction and no remote one.
 func automatic(rules compaction.Elision, keep int) apply {
 	return func(ctx context.Context, c eval.Case, s *Summaries) ([]llm.Item, int64, error) {
-		used := compaction.EstimateTokens(c.Before)
+		used := c.Estimate.Request(c.Before)
 		req := compaction.Request{Input: c.Before, Trigger: compaction.TriggerAuto, Focus: c.Focus, Used: used, Start: time.Now()}
-		env := compaction.Env{Window: c.Window, Limit: used, Settings: compaction.Settings{Elision: rules, KeepCalls: keep}, Summarize: s.summarizer()}
+		env := compaction.Env{
+			Window: c.Window, Limit: used, Settings: compaction.Settings{Elision: rules, KeepCalls: keep}, Summarize: s.summarizer(),
+			Model: c.Estimate.Model, Reasoned: c.Estimate.Reasoned, Tools: c.Estimate.Tools,
+		}
 		rec, err := compaction.Automatic{}.Compact(ctx, req, env)
 		switch {
 		case errors.Is(err, compaction.ErrNothingToCompact):
