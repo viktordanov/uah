@@ -1,0 +1,94 @@
+package evalrun_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/compaction/eval"
+	"github.com/viktordanov/uah/internal/compaction/evalrun"
+)
+
+// chainWindow is small enough that the fixture session (about 11k tokens,
+// 5.5k of them the system message) compacts at least three times.
+const chainWindow = 8_000
+
+// TestRunChain_Fixtures replays the fixture session whole with every
+// strategy and holds each to its bounds. Verify checks the running
+// estimate against the rewritten request at every request point. No model
+// is called.
+func TestRunChain_Fixtures(t *testing.T) {
+	rep, err := evalrun.RunChain(context.Background(), fixtureDir, evalrun.ChainOptions{
+		Scratch: t.TempDir(), Strategies: evalrun.ChainStrategies(), Window: chainWindow, Progress: testLog{t}, Verify: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, rep.Sessions)
+	assert.Zero(t, rep.Skipped)
+	assert.Equal(t, compaction.AutoLimit(chainWindow, compaction.DefaultAutoPercent), rep.Limit)
+	assert.Zero(t, rep.Sources[evalrun.SourceModel], "no model calls")
+	require.Len(t, rep.Runs, len(evalrun.ChainStrategies()))
+
+	chains := map[string]evalrun.Chain{}
+	for _, c := range rep.Runs {
+		chains[c.Strategy] = c
+		assert.Greater(t, c.Requests, 10, "%s: the session's model requests", c.Strategy)
+		require.GreaterOrEqual(t, len(c.Rounds), 3, "%s: the chain compacts again and again", c.Strategy)
+		assert.Positive(t, c.Rate())
+		for i, r := range c.Rounds {
+			assert.Equal(t, i+1, r.K)
+			assert.GreaterOrEqual(t, r.Before, rep.Limit, "%s round %d: it compacts at the limit", c.Strategy, r.K)
+			assert.Less(t, r.Floor, r.Before, "%s round %d: compacting frees tokens", c.Strategy, r.K)
+			assert.False(t, r.Stuck, "%s round %d: the fixture fits under the limit", c.Strategy, r.K)
+			assert.Equal(t, r.Summary, r.CallInput > 0, "%s round %d: a call input only with a summary call", c.Strategy, r.K)
+			if i == len(c.Rounds)-1 {
+				assert.Equal(t, int64(-1), r.Interval, "the last round has no next one")
+			} else {
+				assert.Positive(t, r.Interval)
+			}
+			require.NotNil(t, r.Facts, "rounds up to %d are measured", evalrun.ChainRounds)
+			assert.Equal(t, eval.Count{Found: 1, Total: 1}, r.Facts.FirstUser, "%s round %d: the first user message stays whole", c.Strategy, r.K)
+			assert.LessOrEqual(t, r.CacheMiss, r.Floor)
+		}
+	}
+
+	codex, ledger, auto := chains["codex (summary)"], chains["summary + ledger"], chains["uah automatic"]
+	for i := range ledger.Rounds {
+		for _, k := range []eval.Kind{eval.KindChanged, eval.KindFailing, eval.KindRead, eval.KindSkills} {
+			assert.Equal(t, 1.0, ledger.Rounds[i].Facts.Recall[k].Share(), "round %d: the ledger keeps every %s", i+1, k)
+		}
+		assert.Greater(t, ledger.Rounds[i].Floor, codex.Rounds[i].Floor, "round %d: the ledger costs tokens", i+1)
+		assert.Positive(t, ledger.Rounds[i].CacheMiss, "round %d: a new summary breaks the cache after it", i+1)
+	}
+	assert.Less(t, codex.Rounds[0].Facts.Recall[eval.KindChanged].Share(), 1.0, "the stub summary alone keeps no facts")
+	assert.Positive(t, auto.Rounds[0].Facts.UserKept.Total)
+
+	masked := chains["mask (last 3 calls)"]
+	assert.False(t, masked.Rounds[0].Summary, "masking alone frees enough at first")
+	assert.Less(t, masked.Rounds[0].Floor, rep.Limit)
+	for _, r := range masked.Rounds {
+		if !r.Summary {
+			assert.Zero(t, r.CallInput, "masking calls no model")
+		}
+	}
+	assert.GreaterOrEqual(t, len(masked.Rounds), len(ledger.Rounds), "masking frees less, so it compacts at least as often")
+}
+
+func TestWriteChain_PrintsNumbersOnly(t *testing.T) {
+	rep, err := evalrun.RunChain(context.Background(), fixtureDir, evalrun.ChainOptions{
+		Scratch: t.TempDir(), Strategies: evalrun.OnlyChained(evalrun.ChainStrategies(), []string{"summary + ledger", "mask (last 5 calls)"}), Window: chainWindow,
+	})
+	require.NoError(t, err)
+	var b strings.Builder
+	evalrun.WriteChain(&b, rep)
+	out := b.String()
+	assert.Contains(t, out, "| summary + ledger | 1 |")
+	assert.Contains(t, out, "## mask (last 5 calls), per round")
+	assert.Contains(t, out, "| 3 | 1 |", "round 3 is reported")
+	for _, secret := range []string{"helper", "TestHelper", "main.go", "fix the build"} {
+		assert.NotContains(t, out, secret, "the tables carry no session content")
+	}
+}
