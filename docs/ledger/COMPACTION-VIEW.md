@@ -11,8 +11,8 @@ Marks: `[done]` finished (on `main` unless the row names a branch) · `[run]` an
 | A1 | Elision rewrites old tool outputs in place (Bugs list) | `[next]` | Agent: delete whole items instead |
 | A3 | `input_transformations` is never read (Bugs list) | `[next]` | Agent: with A1 |
 | A2 | The token estimate counts encrypted reasoning about 12× too high (Bugs list) | `[next]` | Agent: after A1 |
-| 165 | One model profile in the harness (track B) | `[later]` | Agent: after A1 to A3 |
-| 164 | Compaction quality after many rounds (track C) | `[next]` | Agent: the pilot, about 60 calls |
+| 165 | One model profile in the harness (track B), [folder](165-model-profile/README.md) | `[later]` | Agent: after A1 to A3 |
+| 164 | Compaction quality after many rounds (track C), [folder](164-compaction-quality/README.md) | `[next]` | Agent: the pilot, about 60 calls |
 | 163 | Compaction after every command on gpt-6.2-astra | `[done]` | Nothing: on `fix/compaction-developer` (1eaf08ea), not on `main` |
 
 ## 164 · Compaction quality
