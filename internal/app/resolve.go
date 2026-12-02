@@ -70,6 +70,9 @@ type Inputs struct {
 	// EffortUpdates is UAH_EFFORT_UPDATES: off turns effort updates off, a
 	// switch for tests and A/B runs ("": unset, on).
 	EffortUpdates string
+	// LedgerTokens is UAH_LEDGER_TOKENS: the state ledger's cap in tokens,
+	// a switch for A/B runs ("" or "0": unset, the default cap).
+	LedgerTokens string
 	// ModelVerbosity is --model-verbosity or its environment variable
 	// ("": unset).
 	ModelVerbosity string
@@ -238,7 +241,7 @@ func Resolve(in Inputs, resumed session.Info, cfg config.Config) (Resolved, erro
 	if err != nil {
 		return Resolved{}, err
 	}
-	compact, promptFile, err := pickCompaction(cfg, &s)
+	compact, promptFile, err := pickCompaction(cfg, in.LedgerTokens, &s)
 	if err != nil {
 		return Resolved{}, err
 	}

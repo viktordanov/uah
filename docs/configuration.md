@@ -916,6 +916,7 @@ The variables uah reads, with the flag and key each one matches; a variable with
 | `UAH_ASK` | `--ask` | `approval_policy` | The approval policy |
 | `UAH_ADAPTIVE_EFFORT` | `--adaptive-effort` | `adaptive_effort` | Adaptive effort: off, 1-step, or 2-steps |
 | `UAH_CONTEXT_PREPARATION` | `--no-context-preparation` (off) | `context_preparation` | Context preparation: on or off |
+| `UAH_LEDGER_TOKENS` | none | none | The cap, in tokens, on the state ledger a summary or a remote compaction adds (850 by default; 0 or unset keeps it). A switch for comparing ledger sizes; it has no configuration key |
 | `UAH_REQUEST_USER_INPUT` | none | `[tools.experimental_request_user_input] enabled` | The agent's question tool: on or off |
 | `UAH_TOOL_BRIDGE` | none | `[tools.bridge] enabled` | The tool bridge (`uah tool` inside commands): on or off |
 | `UAH_ADVISOR` | none | `[advisor] model` and `command` | The advisor: `off` turns it off, also for `/advisor`. uah sets it to `off` for an advisor command |

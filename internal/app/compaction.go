@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -17,9 +18,10 @@ import (
 // pickCompaction checks the compaction keys: the automatic limit (Codex's
 // 90% by default, lowered by model_auto_compact_token_limit), the summary
 // model, effort, and prompt, the kept-message cap, and the context window
-// override, which goes into the settings for the context meter. It returns
-// the prompt file Setup reads when compact_prompt is not set.
-func pickCompaction(cfg config.Config, s *session.Settings) (compaction.Settings, string, error) {
+// override, which goes into the settings for the context meter; ledger is
+// UAH_LEDGER_TOKENS. It returns the prompt file Setup reads when
+// compact_prompt is not set.
+func pickCompaction(cfg config.Config, ledger string, s *session.Settings) (compaction.Settings, string, error) {
 	c := compaction.Settings{
 		Percent: compaction.DefaultAutoPercent, TokenLimit: cfg.ModelAutoCompactTokenLimit,
 		Model: cfg.CompactModel, Effort: llm.ReasoningEffort(cfg.CompactEffort),
@@ -56,6 +58,9 @@ func pickCompaction(cfg config.Config, s *session.Settings) (compaction.Settings
 	if err != nil {
 		return c, "", usage(err)
 	}
+	if c.LedgerTokens, err = pickLedgerTokens(ledger); err != nil {
+		return c, "", err
+	}
 	var file string
 	if c.Prompt == "" {
 		if file, err = promptPath("experimental_compact_prompt_file", cfg.ExperimentalCompactPromptFile); err != nil {
@@ -65,6 +70,22 @@ func pickCompaction(cfg config.Config, s *session.Settings) (compaction.Settings
 	s.ContextWindow = cfg.ModelContextWindow
 
 	return c, file, nil
+}
+
+// pickLedgerTokens checks UAH_LEDGER_TOKENS: a whole number of tokens, 0
+// or more; unset or 0 leaves the zero value, which compaction takes as
+// compaction.LedgerMaxTokens.
+func pickLedgerTokens(value string) (int, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
+		return 0, usage(fmt.Errorf("invalid %s %q (want a token count, 0 or more)", EnvLedgerTokens, value))
+	}
+
+	return n, nil
 }
 
 // promptPath checks a prompt file key: an absolute path or one under ~/,

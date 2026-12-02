@@ -246,7 +246,7 @@ A failed compaction never loses the request: it goes out uncompacted, and the en
 | `Elision.Shape` | none yet | `ShapeStub`: outputs become stubs in place. `ShapeDelete` and `ShapeAuto` are for the evaluation until one is chosen |
 | `KeepCalls` | `compact_keep_recent_calls` | 5 (0 is Codex's shape) |
 | `Remote` | `remote_compaction` | true: on providers that have it (openai, openai-codex) |
-| `LedgerTokens` | none yet | 850 (`LedgerMaxTokens`); probe S1c measures 4,000 |
+| `LedgerTokens` | no key; `UAH_LEDGER_TOKENS` | 850 (`LedgerMaxTokens`); probe S1c measures 4,000 |
 
 `/context` shows the window above `Limit` as the auto-compaction buffer.
 <!-- /memoria:section -->
