@@ -99,7 +99,21 @@ Delete becomes the default on gpt-6.2 (shape `auto`) if it removes far fewer rea
 
 The first condition fails, so the default stays `stub`.
 
-**Next step for B1:** a few-call `tools/compactprobe` check on gpt-6.2-astra that separates the two explanations: a whole response deleted, against part of a response deleted, over the WebSocket transport with incremental sends. If deleting whole responses keeps the reasoning, a shape that hides a response's calls only when the rules pick all of them (and leaves the other responses unchanged) is the candidate, tested with this setup as another value of `UAH_ELIDE_SHAPE`.
+**Next step for B1:** the response-atomic shape was then built and smoked; it drops the reasoning too (below).
+
+## Response-atomic delete: smoke
+
+After the A/B, the delete shape was changed to take whole responses only (1eaf9823): a response's calls, outputs, reasoning and messages go together, or the response stays as it was. Smoke on 2026-12-03, one chat-go-bookmarks run per arm, limit 50,000, built from that commit:
+
+| run | elisions | responses changed in part | reasoning removed (sum) | turn requests with a removal | per request |
+| --- | --- | --- | --- | --- | --- |
+| stub | 1 | – (stubs) | 24 | 8 | 3 |
+| delete, WebSocket | 1 | 0 | 40 | 10 | 4 |
+| delete, HTTP (`responses_websocket = false`) | 1 | 0 | 36 | 9 | 4 |
+
+All three passed, and every removal was `prefix_mismatch`. Both delete runs deleted only whole responses, yet the server removed every reasoning item after the first deleted response. So the first explanation above does not hold alone: in live sessions, deleting whole items before a reasoning item also drops the later reasoning, over either transport. These runs had no pasted image (B6), and no `configuration_update` item, because B5 keeps uah from sending effort updates. E1 deleted every call of its history, and its only reasoning came in a response after all of them, which may be why it kept it.
+
+So no elision shape that deletes or stubs items before a reasoning item keeps that reasoning on gpt-6.2-astra. The main A/B was not run again for this shape.
 
 ## What limits the result
 
