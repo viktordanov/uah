@@ -15,6 +15,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/images"
 )
 
 // fixtureSessions holds the synthetic fixture session.
@@ -254,4 +255,30 @@ func TestSameJSON_IgnoresOnlyTheStatePath(t *testing.T) {
 	b := json.RawMessage(`{"output":"Viewed /Users/me/lab/probes/v1/work/state/images/x.png: 1x1","type":"function_call_output"}`)
 	assert.True(t, sameJSON(a, b))
 	assert.False(t, sameJSON(a, json.RawMessage(`{"type":"function_call_output","output":"Viewed /tmp/a/case-1/images/y.png: 1x1"}`)))
+}
+
+// TestPastedImages_FollowTheirPlaceInTheRequest: a session gives the model
+// a pasted image as a ViewImage call named by its message's place in the
+// request, so the history a record covers keeps the image's tag line (the
+// capture's RawImages), and the expected request is rewritten after Apply,
+// as the engine does.
+func TestPastedImages_FollowTheirPlaceInTheRequest(t *testing.T) {
+	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 2, Height: 2}
+	system := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}}
+	pasted := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: images.Join("see [Image #1]", []images.Image{img})}}
+	first := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "first"}}
+	callIDs := func(items []llm.Item) []string {
+		var out []string
+		for _, it := range items {
+			if c, ok := it.Data.(llm.ToolCall); ok {
+				out = append(out, c.CallID)
+			}
+		}
+
+		return out
+	}
+	before := embedded.WithPastedImages(llm.Request{Input: []llm.Item{system, first, pasted}}, "/lab/state").Input
+	after := embedded.WithPastedImages(llm.Request{Input: []llm.Item{system, pasted}}, "/lab/state").Input
+	assert.Equal(t, []string{"uah_image_2_1"}, callIDs(before))
+	assert.Equal(t, []string{"uah_image_1_1"}, callIDs(after), "the same image gets another ID once items before it are gone")
 }

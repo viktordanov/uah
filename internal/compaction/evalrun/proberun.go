@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/models"
 )
 
 // Exec runs probes with a uah binary (M3): `uah exec` on the cut's session
@@ -32,6 +33,12 @@ type Exec struct {
 	// provider and the environment as they are).
 	BaseURL string
 	Env     []string
+	// Models is the provider's model list as uah caches it
+	// (<state>/models/openai-codex.json), put in each run's state so the run
+	// knows the model as the session did: whether it takes effort updates,
+	// for one. Without it, a model the bundled list lacks (gpt-6.2-astra)
+	// gets none, and the history's items change ("": none).
+	Models  string
 	Timeout time.Duration
 }
 
@@ -166,6 +173,11 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 	for _, d := range []string{state, ws} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return Answer{}, fmt.Errorf("failed to make %s: %w", d, err)
+		}
+	}
+	if e.Models != "" {
+		if err := copyFile(e.Models, filepath.Join(models.CacheDir(state), filepath.Base(e.Models))); err != nil {
+			return Answer{}, err
 		}
 	}
 	args := []string{"exec", "--config", e.Config, "--state-dir", state}
@@ -337,4 +349,20 @@ func (b *budget) used() int {
 	n, _ := strconv.Atoi(strings.TrimSpace(string(data)))
 
 	return n
+}
+
+// copyFile copies a file, making the folder it goes in.
+func copyFile(from, to string) error {
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", filepath.Base(from), err)
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return fmt.Errorf("failed to make %s: %w", filepath.Dir(to), err)
+	}
+	if err := os.WriteFile(to, data, 0o600); err != nil {
+		return fmt.Errorf("failed to write %s: %w", filepath.Base(to), err)
+	}
+
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction/evalrun"
 	"github.com/viktordanov/uah/internal/home"
+	"github.com/viktordanov/uah/internal/models"
 )
 
 // compactionProbeCommand is the hidden `uah compaction probe`: ledger item
@@ -54,6 +55,11 @@ func compactionProbeAction(ctx context.Context, cmd *cli.Command) error {
 	}
 	lab := cmd.String("lab")
 	opts := evalrun.ProbeOptions{Lab: lab, Bin: bin, Progress: os.Stderr, Stages: cmd.StringSlice("stage")}
+	// The probe runs get the provider's model list the sessions saw, so a
+	// model the bundled list lacks keeps its effort updates.
+	if list := filepath.Join(models.CacheDir(home.Dir()), "openai-codex.json"); fileExists(list) {
+		opts.Models = list
+	}
 	switch {
 	case cmd.Bool("v1"):
 		res, err := evalrun.ProbeV1(ctx, plan, opts)
@@ -74,4 +80,11 @@ func compactionProbeAction(ctx context.Context, cmd *cli.Command) error {
 	fmt.Fprintln(os.Stderr, "report:", evalrun.ProbeDir(lab, plan)+"/report.md")
 
 	return evalrun.ProbeReport(plan, opts, os.Stdout)
+}
+
+// fileExists reports whether path names a file that can be read.
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+
+	return err == nil
 }

@@ -38,6 +38,10 @@ type ProbeOptions struct {
 	Stages []string
 	// Getenv finds the provider's login (os.Getenv when nil).
 	Getenv func(string) string
+	// Models is uah's cached model list of the provider
+	// (<home>/models/openai-codex.json). A run keeps a copy, made at its
+	// first start, and gives it to every probe run ("": none).
+	Models string
 }
 
 // The stages of a probe run, in order.
@@ -104,6 +108,14 @@ func newProbeRun(plan Plan, opts ProbeOptions) (*probeRun, error) {
 	}
 	if err := writeJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
 		return nil, err
+	}
+	if opts.Models != "" {
+		snapshot := filepath.Join(dir, "models", filepath.Base(opts.Models))
+		if _, err := os.Stat(snapshot); errors.Is(err, fs.ErrNotExist) {
+			if err := copyFile(opts.Models, snapshot); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	return &probeRun{plan: plan, opts: opts, dir: dir, budget: &budget{path: filepath.Join(dir, "calls.count"), max: plan.MaxCalls}}, nil
@@ -400,7 +412,7 @@ func (r *probeRun) answers(ctx context.Context, cuts []ProbeCut) error {
 	if err := WriteProbeConfig(config); err != nil {
 		return err
 	}
-	ex := Exec{Bin: r.opts.Bin, Config: config, Model: r.plan.Model, Effort: r.plan.Effort, Env: r.plan.execEnv()} // a cut's own model first
+	ex := Exec{Bin: r.opts.Bin, Config: config, Model: r.plan.Model, Effort: r.plan.Effort, Env: r.plan.execEnv(), Models: r.models()} // a cut's own model first
 	byName := map[string]ProbeCut{}
 	for _, c := range cuts {
 		byName[c.Name] = c
@@ -607,7 +619,7 @@ func ProbeV1(ctx context.Context, plan Plan, opts ProbeOptions) ([]V1Result, err
 	}
 	res, err := RunV1(ctx, plan, V1Options{
 		Lab: opts.sessions(), Scratch: work, Window: plan.Window, Progress: opts.Progress, SummaryRoot: opts.summaries(),
-		Exec: Exec{Bin: opts.Bin, Config: config, Model: plan.Model, Effort: plan.Effort, Env: plan.execEnv()},
+		Exec: Exec{Bin: opts.Bin, Config: config, Model: plan.Model, Effort: plan.Effort, Env: plan.execEnv(), Models: r.models()},
 		Work: work, Logs: r.dir,
 		Saved: r.saved,
 	})
@@ -616,6 +628,15 @@ func ProbeV1(ctx context.Context, plan Plan, opts ProbeOptions) ([]V1Result, err
 	}
 
 	return res, writeJSON(filepath.Join(r.dir, "v1.json"), res)
+}
+
+// models is the run's copy of the provider's model list ("": none).
+func (r *probeRun) models() string {
+	if r.opts.Models == "" {
+		return ""
+	}
+
+	return filepath.Join(r.dir, "models", filepath.Base(r.opts.Models))
 }
 
 // saved is a session's cuts and records as the prepare stage saved them,

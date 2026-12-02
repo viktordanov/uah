@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -287,7 +288,10 @@ func expectedBody(ctx context.Context, f *FakeModel, env []string, model string,
 	}
 	defer client.Close()
 	f.Reset()
-	if _, err := client.Respond(ctx, llm.Request{Model: llm.Model{ID: model, ReasoningEffort: effort}, Input: view}, llm.RequestOptions{}); err != nil {
+	// A session gives the model its pasted images as ViewImage calls, from
+	// its own image store, which the lab does not have (statePath).
+	req := embedded.WithPastedImages(llm.Request{Model: llm.Model{ID: model, ReasoningEffort: effort}, Input: view}, "/lab/state")
+	if _, err := client.Respond(ctx, req, llm.RequestOptions{}); err != nil {
 		return nil, fmt.Errorf("failed to encode the expected view: %w", err)
 	}
 	bodies := f.Bodies()
@@ -335,7 +339,7 @@ func compareBodies(sent, want []byte, rec *compaction.Record) V1Result {
 		}
 		if !sameJSON(got[i], e) {
 			v.Mismatch = i
-			v.MismatchWhat = fmt.Sprintf("sent %s/%s, expected %s/%s", itemType(got[i]), itemRole(got[i]), itemType(e), itemRole(e))
+			v.MismatchWhat = fmt.Sprintf("sent %s/%s, expected %s/%s%s", itemType(got[i]), itemRole(got[i]), itemType(e), itemRole(e), differingKeys(got[i], e))
 
 			return v
 		}
@@ -553,4 +557,29 @@ func emptyCheck(sent []byte, probe string) V1Result {
 	}
 
 	return v
+}
+
+// differingKeys names the top-level fields two items differ in, with each
+// value's length: their names and sizes only, never their content.
+func differingKeys(a, b json.RawMessage) string {
+	var x, y map[string]json.RawMessage
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return ""
+	}
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(x)) {
+		if !sameJSON(x[k], y[k]) {
+			out = append(out, fmt.Sprintf("%s (%d against %d bytes)", k, len(x[k]), len(y[k])))
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(y)) {
+		if _, ok := x[k]; !ok {
+			out = append(out, k+" (only expected)")
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+
+	return "; fields " + strings.Join(out, ", ")
 }
