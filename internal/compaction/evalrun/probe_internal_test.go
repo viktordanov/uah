@@ -282,3 +282,50 @@ func TestPastedImages_FollowTheirPlaceInTheRequest(t *testing.T) {
 	assert.Equal(t, []string{"uah_image_2_1"}, callIDs(before))
 	assert.Equal(t, []string{"uah_image_1_1"}, callIDs(after), "the same image gets another ID once items before it are gone")
 }
+
+func TestShellChanged(t *testing.T) {
+	for cmd, want := range map[string][]string{
+		`echo hi > notes.txt`:                                  {"notes.txt"},
+		`go test ./... 2>&1 | tee out.log`:                     {"out.log"},
+		`rtk proxy sh -c 'mv "a b.txt" docs/ && rm -f old.md'`: {"a b.txt", "docs/a b.txt", "old.md"},
+		`cp src.go dst.go; touch new.go`:                       {"src.go", "dst.go", "new.go"},
+		`sed -i '' 's/x/y/' main.go`:                           {"main.go"},
+		`git mv a.go b.go`:                                     {"a.go", "b.go"},
+		`cat x > /dev/null; echo $HOME > $OUT; ls *.go`:        nil,
+		`go build ./... >> build.log 2> err.log`:               {"build.log"},
+	} {
+		assert.Equal(t, want, ShellChanged(cmd), cmd)
+	}
+}
+
+func TestSearchMiss(t *testing.T) {
+	assert.True(t, searchMiss(`rtk proxy sh -c 'cd x && rg -n foo'`, 1), "a search that found nothing")
+	assert.True(t, searchMiss(`grep -q bar file.txt`, 1))
+	assert.False(t, searchMiss(`grep -q bar file.txt`, 2), "grep's error")
+	assert.False(t, searchMiss(`go test ./...`, 1))
+}
+
+// TestPrepare_LastReachedStandsIn: a round the replay does not reach is
+// probed at the last round it reaches, once.
+func TestPrepare_LastReachedStandsIn(t *testing.T) {
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	plan := Plan{Name: "t", Rounds: []int{1, 6, 9}, LastReached: true, Strategies: []string{"S3"}, Probes: []string{ProbeGoal}, Repeats: 1}
+	prep, err := Prepare(context.Background(), plan, ids[0], PrepareOptions{Lab: fixtureSessions, Scratch: t.TempDir(), Summaries: &Summaries{}, Window: 8_000})
+	require.NoError(t, err)
+	var rounds []int
+	skipped := 0
+	for _, c := range prep.Cuts {
+		if c.Skipped != "" {
+			skipped++
+
+			continue
+		}
+		rounds = append(rounds, c.Round)
+	}
+	require.Len(t, rounds, 2)
+	assert.Equal(t, 1, rounds[0])
+	assert.Greater(t, rounds[1], 1, "the last round reached stands in for 6")
+	assert.Less(t, rounds[1], 6)
+	assert.Equal(t, 1, skipped, "and only once: 9 is skipped")
+}

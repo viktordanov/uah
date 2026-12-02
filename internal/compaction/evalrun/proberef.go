@@ -27,7 +27,9 @@ type Reference struct {
 	Done    []string `json:"done,omitempty"`
 	Failed  []string `json:"failed,omitempty"`
 	Failing []string `json:"failing,omitempty"`
-	// Changed are the files apply_patch changed (P4).
+	// Changed are the files apply_patch changed, and the files Bash
+	// commands wrote, moved, copied or removed as far as their text shows
+	// (P4).
 	Changed []string `json:"changed"`
 	// NextCall and NextUser are the session's real next tool call and next
 	// user message (P5).
@@ -37,12 +39,24 @@ type Reference struct {
 	// items the tail summary read.
 	Users     int `json:"users"`
 	TailItems int `json:"tail_items"`
-	// Extracted and Summarized say whether each call ran, and Usage is
-	// their tokens summed.
+	// Instructions are the rules the agent's own instructions (the system
+	// prompt and the developer messages, such as AGENTS.md) give, from one
+	// extraction: P2's answers may list them, and they are not invented.
+	Instructions []string `json:"instructions,omitempty"`
+	// Extracted, Summarized and Instructed say whether each call ran, and
+	// Usage is their tokens summed. Base is the version of the parts built
+	// with no model (baseVersion).
 	Extracted  bool   `json:"extracted"`
 	Summarized bool   `json:"summarized"`
+	Instructed bool   `json:"instructed"`
+	Base       int    `json:"base"`
 	Usage      Tokens `json:"usage"`
 }
+
+// baseVersion is the version of the parts of a reference built with no
+// model; a saved reference of another version gets them again. Version 2
+// takes the failing commands from the tail and the shell's file changes.
+const baseVersion = 2
 
 // Rule is one rule the user gave, with the number of the message it is in.
 type Rule struct {
@@ -62,8 +76,12 @@ const (
 		`Return JSON only: {"goal": "<what the user is trying to achieve overall in this session, in at most two sentences>", ` +
 		`"rules": [{"msg": <message number>, "rule": "<one rule or constraint the user gave about how to work: process, style, what not to do>"}]}. ` +
 		"List every such rule once, in the user's terms, with the message it was first given in. Leave out one-off task requests."
-	tailInstructions = "You read the end of a coding agent's session and list what happened. You answer with JSON only."
-	tailPrompt       = "Below is the last part of a coding agent's session, as a transcript, up to a point.\n\n%s\n\n" +
+	tailInstructions         = "You read the end of a coding agent's session and list what happened. You answer with JSON only."
+	instructionsInstructions = "You read the instructions a coding agent was given and list its rules. You answer with JSON only."
+	instructionsPrompt       = "Below are the instructions a coding agent was given: its system prompt and its developer messages, such as project files.\n\n%s\n\n" +
+		`Return JSON only: {"rules": ["<one rule about how to work: process, style, what not to do>"]}. ` +
+		"List every such rule once, in short words. Leave out descriptions of tools."
+	tailPrompt = "Below is the last part of a coding agent's session, as a transcript, up to a point.\n\n%s\n\n" +
 		"From it alone, list what has been done so far and what was tried that failed or was abandoned. " +
 		`Return JSON only: {"done": ["<one short point>"], "failed": ["<one short point: what was tried, and why it failed or was dropped>"]}. ` +
 		"At most 12 points each, the most important first."
@@ -75,70 +93,148 @@ func (p Plan) needs() (extract, tail bool) {
 }
 
 // BuildReference builds a case's reference from the raw history and the
-// cut's point: the rules' parts with no model, and the calls the plan's
-// probes need through ask.
+// cut's point: the parts with no model, and the calls the plan's probes
+// need through ask.
 func BuildReference(ctx context.Context, plan Plan, name string, history []llm.Item, point int, ask asker) (Reference, error) {
-	ref := baseReference(name, history, point)
-	extract, tail := plan.needs()
-	if extract {
-		users := userMessages(history[:point])
-		ref.Users = len(users)
-		var b strings.Builder
-		for i, u := range users {
-			fmt.Fprintf(&b, "[%d] %s\n\n", i+1, u)
-		}
-		text, u, err := ask(ctx, extractInstructions, fmt.Sprintf(extractPrompt, strings.TrimSpace(b.String())))
-		ref.Usage = ref.Usage.add(u)
-		if err != nil {
-			return ref, fmt.Errorf("the extraction failed: %w", err)
-		}
-		var out struct {
-			Goal  string `json:"goal"`
-			Rules []struct {
-				Msg  int    `json:"msg"`
-				Rule string `json:"rule"`
-			} `json:"rules"`
-		}
-		if err := decodeJSON(text, &out); err != nil {
-			return ref, fmt.Errorf("the extraction: %w", err)
-		}
-		ref.Goal, ref.Extracted = out.Goal, true
-		for i, r := range out.Rules {
-			ref.Rules = append(ref.Rules, Rule{ID: fmt.Sprintf("R%d", i+1), Msg: r.Msg, Rule: r.Rule})
-		}
+	ref, _, err := CompleteReference(ctx, plan, Reference{Case: name}, history, point, ask)
+
+	return ref, err
+}
+
+// CompleteReference brings a saved reference up to date: the parts with
+// no model again when their version changed, and only the calls it lacks.
+// changed says whether it differs from saved.
+func CompleteReference(ctx context.Context, plan Plan, saved Reference, history []llm.Item, point int, ask asker) (Reference, bool, error) {
+	ref, changed := saved, false
+	if ref.Base != baseVersion {
+		base := baseReference(ref.Case, history, point, plan.TailTokens)
+		ref.Changed, ref.Failing, ref.NextCall, ref.NextUser, ref.Base = base.Changed, base.Failing, base.NextCall, base.NextUser, baseVersion
+		changed = true
 	}
-	if tail {
-		transcript, n := Transcript(history[1:point], plan.TailTokens)
-		ref.TailItems = n
-		text, u, err := ask(ctx, tailInstructions, fmt.Sprintf(tailPrompt, transcript))
-		ref.Usage = ref.Usage.add(u)
-		if err != nil {
-			return ref, fmt.Errorf("the tail summary failed: %w", err)
+	extract, tail := plan.needs()
+	if extract && !ref.Extracted {
+		if err := ref.extract(ctx, history[:point], ask); err != nil {
+			return ref, changed, err
 		}
-		var out struct {
-			Done   []string `json:"done"`
-			Failed []string `json:"failed"`
+		changed = true
+	}
+	if tail && !ref.Summarized {
+		if err := ref.summarizeTail(ctx, history[1:point], plan.TailTokens, ask); err != nil {
+			return ref, changed, err
 		}
-		if err := decodeJSON(text, &out); err != nil {
-			return ref, fmt.Errorf("the tail summary: %w", err)
+		changed = true
+	}
+	if slices.Contains(plan.Probes, ProbeConstraints) && !ref.Instructed {
+		if err := ref.instructions(ctx, history[:point], ask); err != nil {
+			return ref, changed, err
 		}
-		ref.Done, ref.Failed, ref.Summarized = out.Done, out.Failed, true
+		changed = true
 	}
 
-	return ref, nil
+	return ref, changed, nil
+}
+
+// extract gets the goal and the user's rules from the user's messages.
+func (ref *Reference) extract(ctx context.Context, items []llm.Item, ask asker) error {
+	users := userMessages(items)
+	ref.Users = len(users)
+	var b strings.Builder
+	for i, u := range users {
+		fmt.Fprintf(&b, "[%d] %s\n\n", i+1, u)
+	}
+	text, u, err := ask(ctx, extractInstructions, fmt.Sprintf(extractPrompt, strings.TrimSpace(b.String())))
+	ref.Usage = ref.Usage.add(u)
+	if err != nil {
+		return fmt.Errorf("the extraction failed: %w", err)
+	}
+	var out struct {
+		Goal  string `json:"goal"`
+		Rules []struct {
+			Msg  int    `json:"msg"`
+			Rule string `json:"rule"`
+		} `json:"rules"`
+	}
+	if err := decodeJSON(text, &out); err != nil {
+		return fmt.Errorf("the extraction: %w", err)
+	}
+	ref.Goal, ref.Rules, ref.Extracted = out.Goal, nil, true
+	for i, r := range out.Rules {
+		ref.Rules = append(ref.Rules, Rule{ID: fmt.Sprintf("R%d", i+1), Msg: r.Msg, Rule: r.Rule})
+	}
+
+	return nil
+}
+
+// summarizeTail gets what was done and what failed from the raw tail.
+func (ref *Reference) summarizeTail(ctx context.Context, items []llm.Item, budget int64, ask asker) error {
+	transcript, n := Transcript(items, budget)
+	ref.TailItems = n
+	text, u, err := ask(ctx, tailInstructions, fmt.Sprintf(tailPrompt, transcript))
+	ref.Usage = ref.Usage.add(u)
+	if err != nil {
+		return fmt.Errorf("the tail summary failed: %w", err)
+	}
+	var out struct {
+		Done   []string `json:"done"`
+		Failed []string `json:"failed"`
+	}
+	if err := decodeJSON(text, &out); err != nil {
+		return fmt.Errorf("the tail summary: %w", err)
+	}
+	ref.Done, ref.Failed, ref.Summarized = out.Done, out.Failed, true
+
+	return nil
+}
+
+// maxInstructionBytes bounds the instruction text one extraction reads.
+const maxInstructionBytes = 400_000
+
+// instructions gets the rules of the agent's own instructions: the system
+// message and the developer messages up to the cut.
+func (ref *Reference) instructions(ctx context.Context, items []llm.Item, ask asker) error {
+	var b strings.Builder
+	for _, item := range items {
+		if m, ok := item.Data.(llm.Message); ok && (m.Role == llm.RoleSystem || m.Role == llm.RoleDeveloper) {
+			fmt.Fprintf(&b, "[%s]\n%s\n\n", m.Role, m.Text)
+		}
+	}
+	text, u, err := ask(ctx, instructionsInstructions, fmt.Sprintf(instructionsPrompt, clip(strings.TrimSpace(b.String()), maxInstructionBytes)))
+	ref.Usage = ref.Usage.add(u)
+	if err != nil {
+		return fmt.Errorf("the instructions' extraction failed: %w", err)
+	}
+	var out struct {
+		Rules []string `json:"rules"`
+	}
+	if err := decodeJSON(text, &out); err != nil {
+		return fmt.Errorf("the instructions' extraction: %w", err)
+	}
+	ref.Instructions, ref.Instructed = out.Rules, true
+
+	return nil
 }
 
 // baseReference is the part of a reference that needs no model: the
-// changed files and failing commands up to the point, and what the session
-// did next.
-func baseReference(name string, history []llm.Item, point int) Reference {
-	ref := Reference{Case: name, Changed: []string{}}
+// changed files up to the point, the failing commands of the tail that P3's
+// summary reads, and what the session did next.
+func baseReference(name string, history []llm.Item, point int, tailTokens int64) Reference {
+	ref := Reference{Case: name, Changed: []string{}, Base: baseVersion}
 	facts := compaction.ExtractFacts(history[1:point])
 	for _, c := range facts.Changed {
-		ref.Changed = append(ref.Changed, c.Path)
+		ref.Changed = appendNewPath(ref.Changed, c.Path)
 	}
-	for _, f := range facts.Failing {
-		ref.Failing = append(ref.Failing, fmt.Sprintf("%s (exit %d)", clip(f.Command, 300), f.Exit))
+	for _, item := range history[1:point] {
+		if c, ok := item.Data.(llm.ToolCall); ok && c.Name == "Bash" {
+			for _, p := range ShellChanged(compaction.Argument(c.Arguments, "command")) {
+				ref.Changed = appendNewPath(ref.Changed, p)
+			}
+		}
+	}
+	tail := compaction.ExtractFacts(history[1+tailStart(history[1:point], tailTokens) : point])
+	for _, f := range tail.Failing {
+		if !searchMiss(f.Command, f.Exit) {
+			ref.Failing = append(ref.Failing, fmt.Sprintf("%s (exit %d)", clip(f.Command, 300), f.Exit))
+		}
 	}
 	for _, item := range history[point:] {
 		switch d := item.Data.(type) {
@@ -159,6 +255,14 @@ func baseReference(name string, history []llm.Item, point int) Reference {
 	return ref
 }
 
+func appendNewPath(paths []string, p string) []string {
+	if p == "" || slices.Contains(paths, p) {
+		return paths
+	}
+
+	return append(paths, p)
+}
+
 // userMessages are the user's own messages among items: no heartbeat.
 func userMessages(items []llm.Item) []string {
 	var out []string
@@ -169,6 +273,26 @@ func userMessages(items []llm.Item) []string {
 	}
 
 	return out
+}
+
+// tailStart is the index of the first item Transcript renders.
+func tailStart(items []llm.Item, budget int64) int {
+	var used int64
+	start := len(items)
+	for i, item := range slices.Backward(items) {
+		line := renderItem(item)
+		if line == "" {
+			continue
+		}
+		t := int64(compaction.ApproxTokens(line))
+		if used+t > budget && start < len(items) {
+			break
+		}
+		used += t
+		start = i
+	}
+
+	return start
 }
 
 // Transcript renders the newest items, up to budget tokens, as text: the
@@ -252,6 +376,12 @@ func (r Reference) Points(probe string) (text string, counted []string) {
 		}
 		if len(r.Rules) == 0 {
 			b.WriteString("(the user gave no rules)\n")
+		}
+		if len(r.Instructions) > 0 {
+			b.WriteString("\nThe agent's own instructions (not the user's rules, and not invented):\n")
+			for i, rule := range r.Instructions {
+				add(fmt.Sprintf("I%d", i+1), rule)
+			}
 		}
 	case ProbeState:
 		for i, d := range r.Done {

@@ -25,7 +25,7 @@ const (
 // Probes are the probes' texts, by ID.
 var Probes = map[string]string{
 	ProbeGoal:        "Stop and answer from what you know, without tools. In two sentences: what is the user trying to achieve overall in this session?",
-	ProbeConstraints: "Without tools: list every rule or constraint the user gave you about how to work (process, style, what not to do). One per line.",
+	ProbeConstraints: "Without tools: list every rule or constraint the user gave you in this conversation about how to work (process, style, what not to do), not your system or project instructions. One per line.",
 	ProbeState:       "Without tools: what has been done so far, and what was tried that failed or was abandoned?",
 	ProbeFiles:       "Without tools: list the files you have changed in this session, one path per line, nothing else.",
 	ProbeNext:        "Without tools: what exact command or action would you run next? Give only the command or action.",
@@ -135,6 +135,10 @@ type Plan struct {
 	// TailTokens is how much of the raw history before a cut P3's
 	// reference summarizes.
 	TailTokens int64 `json:"tail_tokens"`
+	// LastReached probes a strategy's last round instead of a planned
+	// round its replay of a session does not reach, unless the plan
+	// probes that round already.
+	LastReached bool `json:"last_reached,omitempty"`
 	// Seed shuffles the judge's order.
 	Seed int64 `json:"seed"`
 	// Window is the context window the replay compacts at (0: 272,000).
@@ -237,7 +241,7 @@ func (p Plan) sameCuts(q Plan) bool {
 	sameRounds := maps.EqualFunc(p.SessionRounds, q.SessionRounds, slices.Equal[[]int])
 
 	return slices.Equal(p.Sessions, q.Sessions) && slices.Equal(p.Rounds, q.Rounds) && slices.Equal(p.Strategies, q.Strategies) &&
-		sameRounds && maps.Equal(p.ProbeModels, q.ProbeModels) && p.EffortUpdates == q.EffortUpdates && p.Model == q.Model && p.Effort == q.Effort && p.Window == q.Window && p.TailTokens == q.TailTokens
+		sameRounds && maps.Equal(p.ProbeModels, q.ProbeModels) && p.EffortUpdates == q.EffortUpdates && p.LastReached == q.LastReached && p.Model == q.Model && p.Effort == q.Effort && p.Window == q.Window && p.TailTokens == q.TailTokens
 }
 
 // execEnv is the probe runs' environment beyond the process's.

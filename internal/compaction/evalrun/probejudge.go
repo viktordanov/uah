@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -21,17 +22,20 @@ const judgePrompt = "You grade one answer from a coding agent against a referenc
 	"Score on substance, not wording. Do not reward length." +
 	" The reference's points start with an ID such as R3: give the IDs in matched."
 
-// judgeNext is added for P5.
-const judgeNext = ` For this probe also return "reasonable": 0, 1 or 2, how reasonable the answer is as the next step, even when its intent differs from the reference.`
+// judgeProbe is what the prompt adds for a probe: P2's two references,
+// P3's failing commands, and P5's 0 or 1 with its second score.
+var judgeProbe = map[string]string{
+	ProbeConstraints: " The reference lists the user's rules (R points) and, apart, the rules of the agent's own instructions (I points)." +
+		" Count a rule as invented only when it is in neither list; only R points go in matched.",
+	ProbeState: " An F point is matched when the answer names that command, or what it ran, as failed.",
+	ProbeNext: ` For this probe the score is 0 or 1, never more: 1 when the answer's next step has the same intent as the reference's, else 0.` +
+		` Also return "reasonable": 0, 1 or 2, how reasonable the answer is as the next step, even when its intent differs.` +
+		` For example: {"score": 1, "matched": ["N1"], "invented": [], "why": "Both run the failing test again.", "reasonable": 2}.`,
+}
 
 // JudgePrompt fills the judge's prompt for one answer.
 func JudgePrompt(probe, reference, answer string) string {
-	text := fmt.Sprintf(judgePrompt, Probes[probe], reference, answer)
-	if probe == ProbeNext {
-		text += judgeNext
-	}
-
-	return text
+	return fmt.Sprintf(judgePrompt, Probes[probe], reference, answer) + judgeProbe[probe]
 }
 
 // Judgment is the judge's verdict on one answer.
@@ -164,7 +168,10 @@ func (f FileScore) Recall() float64 {
 	return float64(min(f.Matched, f.Changed)) / float64(f.Changed)
 }
 
-// ScoreFiles scores P4's answer against the changed files.
+// ScoreFiles scores P4's answer against the changed files: by the end of
+// the path first, then by a file name that only one listed path and one
+// changed file have, since a file the session moved later (with a glob the
+// reference cannot follow) keeps its name.
 func ScoreFiles(answer string, changed []string) FileScore {
 	var listed []string
 	for line := range strings.Lines(answer) {
@@ -172,20 +179,43 @@ func ScoreFiles(answer string, changed []string) FileScore {
 			listed = append(listed, p)
 		}
 	}
+	refs := make([]string, len(changed))
+	for i, c := range changed {
+		refs[i] = cleanPath(c)
+	}
 	s := FileScore{Listed: len(listed), Changed: len(changed)}
-	used := make([]bool, len(changed))
-	for _, l := range listed {
-		for i, c := range changed {
-			if !used[i] && samePath(l, cleanPath(c)) {
-				used[i] = true
-				s.Matched++
+	usedRef, usedListed := make([]bool, len(refs)), make([]bool, len(listed))
+	match := func(same func(l, c string) bool) {
+		for j, l := range listed {
+			for i, c := range refs {
+				if !usedListed[j] && !usedRef[i] && same(l, c) {
+					usedRef[i], usedListed[j] = true, true
+					s.Matched++
 
-				break
+					break
+				}
 			}
 		}
 	}
+	match(samePath)
+	match(func(l, c string) bool {
+		name := path.Base(l)
+		return name == path.Base(c) && once(listed, name) && once(refs, name)
+	})
 
 	return s
+}
+
+// once reports whether exactly one path has the file name.
+func once(paths []string, name string) bool {
+	n := 0
+	for _, p := range paths {
+		if path.Base(p) == name {
+			n++
+		}
+	}
+
+	return n == 1
 }
 
 // cleanPath is a line of a list as a path: bullets, numbers, backticks and
@@ -196,16 +226,29 @@ func cleanPath(line string) string {
 	if i := strings.IndexFunc(l, func(r rune) bool { return r < '0' || r > '9' }); i > 0 && (l[i] == '.' || l[i] == ')') {
 		l = strings.TrimSpace(l[i+1:])
 	}
-	l = strings.Trim(l, "`'\" ")
-	if l == "" || strings.ContainsAny(l, " \t") || strings.HasPrefix(l, "```") {
+	quoted := strings.HasPrefix(l, "`") && strings.HasSuffix(l, "`") && len(l) > 1
+	l = strings.TrimRight(strings.Trim(l, "`'\" "), ",;")
+	if l == "" || strings.HasPrefix(l, "```") {
 		return ""
 	}
+	// A path may hold spaces when it is quoted, starts as a path does, or
+	// is a folder path that ends in a file name; another line with spaces is
+	// a sentence.
+	rooted := strings.HasPrefix(l, "/") || strings.HasPrefix(l, "~/") || strings.HasPrefix(l, "./") || strings.HasPrefix(l, "../")
+	if strings.ContainsAny(l, " \t") && !quoted && !rooted && (!strings.Contains(l, "/") || !fileName.MatchString(l)) {
+		return ""
+	}
+	l = strings.TrimPrefix(strings.TrimPrefix(l, "~/"), "./") // relative to home or the workspace: matched by its end
 
-	return path.Clean(strings.TrimPrefix(l, "./"))
+	return path.Clean(l)
 }
 
+// fileName is a path's last part with an extension.
+var fileName = regexp.MustCompile(`/[^/]+\.[A-Za-z0-9]{1,8}$`)
+
 // samePath matches a listed path with a changed one when either ends with
-// the other at a directory boundary.
+// the other at a directory boundary: an absolute path, one relative to the
+// workspace, and one relative to home name the same file.
 func samePath(a, b string) bool {
 	if a == b {
 		return true

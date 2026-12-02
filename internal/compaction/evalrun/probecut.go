@@ -119,7 +119,9 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 				c.control(history, first, opts.Window, est)
 			default:
 				chained, _ := chainedFor(s)
-				if err := prep.chained(&c, s, byChain[chained.Name], est); err != nil {
+				chain := byChain[chained.Name]
+				prep.standIn(&c, plan, chain)
+				if err := prep.chained(&c, s, chain, est); err != nil {
 					return Prepared{}, err
 				}
 			}
@@ -155,6 +157,21 @@ func (c *ProbeCut) control(history []llm.Item, first int, window int64, est comp
 	if c.ViewTokens+est.Tokens([]llm.Item{probeItem(Probes[ProbeGoal])}) > window {
 		c.Skipped = "the raw history does not fit the window"
 	}
+}
+
+// standIn moves a cut to the last round the chain reaches, when the plan
+// asks for it (Plan.LastReached), the planned round is past it, and no
+// other cut probes that round.
+func (p *Prepared) standIn(c *ProbeCut, plan Plan, chain Chain) {
+	n := len(chain.Rounds)
+	if !plan.LastReached || n == 0 || n >= c.Round || slices.Contains(plan.roundsFor(p.Session), n) {
+		return
+	}
+	name := cutName(p.Session, c.Strategy, n)
+	if slices.ContainsFunc(p.Cuts, func(o ProbeCut) bool { return o.Name == name }) {
+		return
+	}
+	c.Round, c.Name = n, name
 }
 
 // chained sets a chained strategy's cut at its round from its chain, and

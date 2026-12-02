@@ -118,7 +118,9 @@ func TestScoreFiles(t *testing.T) {
 
 	assert.InDelta(t, 1.0, evalrun.ScoreFiles("", nil).Recall(), 0, "nothing changed and nothing listed is right")
 	assert.Zero(t, evalrun.ScoreFiles("main.go", nil).Recall(), "a file listed when none changed is wrong")
-	assert.Equal(t, 0, evalrun.ScoreFiles("pkg/main.go", []string{"other/main.go"}).Matched, "the same name in another folder is another file")
+	assert.Equal(t, 1, evalrun.ScoreFiles("docs/Agreement/notes.md", []string{"docs/notes.md"}).Matched, "a file moved later keeps its name")
+	assert.Equal(t, 0, evalrun.ScoreFiles("pkg/main.go", []string{"a/main.go", "b/main.go"}).Matched, "a name two changed files have needs its folder")
+	assert.Equal(t, 1, evalrun.ScoreFiles("- /Users/x/Annex/Private/01 - Draft/Email reply.txt\nPrivate/02 - Next/Follow up.txt\n", []string{"Private/01 - Draft/Email reply.txt"}).Matched, "a path with spaces")
 }
 
 func TestJudgePrompt_IsBlind(t *testing.T) {

@@ -350,23 +350,28 @@ func (r *probeRun) references(ctx context.Context, cuts []ProbeCut) error {
 		}
 		done[c.Case()] = true
 		file := filepath.Join(r.opts.refs(), c.Case()+".json")
-		var saved Reference
-		extract, tail := r.plan.needs()
-		if readJSON(file, &saved) == nil && (saved.Extracted || !extract) && (saved.Summarized || !tail) {
-			continue
+		saved := Reference{Case: c.Case()}
+		if err := readJSON(file, &saved); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 		history, err := r.history(ctx, histories, c.Session)
 		if err != nil {
 			return err
 		}
-		start := time.Now()
-		ref, err := BuildReference(ctx, r.plan, c.Case(), history, c.Point, r.ask)
+		start, before := time.Now(), saved.Usage
+		ref, changed, err := CompleteReference(ctx, r.plan, saved, history, c.Point, r.ask)
+		if changed {
+			if werr := writeJSON(file, ref); werr != nil {
+				return werr
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("reference %s: %w", c.Case(), err)
 		}
-		if err := writeJSON(file, ref); err != nil {
-			return err
+		if !changed {
+			continue
 		}
+		ref.Usage = Tokens{Input: ref.Usage.Input - before.Input, Output: ref.Usage.Output - before.Output}
 		r.opts.logf("reference %s: %d rules, %d failing, %d changed; input %d, output %d, %s", c.Case(), len(ref.Rules), len(ref.Failing), len(ref.Changed), ref.Usage.Input, ref.Usage.Output, time.Since(start).Round(time.Second))
 	}
 
