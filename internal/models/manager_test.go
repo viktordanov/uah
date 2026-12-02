@@ -207,7 +207,7 @@ func TestValidate(t *testing.T) {
 
 	many := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{Models: models.Bundled(models.ProviderCodex).Models})
 	require.EqualError(t, many.Validate(ctx, models.ProviderCodex, "gpt-luna-6"),
-		"Unknown model `gpt-luna-6` for spawn_agent. Available models: gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-sol. Did you mean `gpt-6-luna`?",
+		"Unknown model `gpt-luna-6` for spawn_agent. Available models: gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra. Did you mean `gpt-6-luna`?",
 		"Codex's message and its five listed models, as agents.CodexModels gives today")
 
 	down := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{Err: errors.New("offline")})
@@ -266,6 +266,50 @@ func TestEffortUpdates(t *testing.T) {
 	assert.False(t, m.EffortUpdates(models.ProviderCodex, "gpt-5.6-sol"), "an entry without it")
 	assert.False(t, m.EffortUpdates(models.ProviderCodex, "gpt-unlisted"), "no entry")
 	assert.False(t, m.EffortUpdates("openrouter", "gpt-6.1-sol"), "only OpenAI's providers, as in Codex")
+}
+
+// TestBundled_KnowsTheCurrentModels: with no cached list (a fresh state
+// directory), each model of the ChatGPT backend's current list resolves
+// from the bundled catalog with its own entry, so a session on it gets its
+// effort updates, verbosity, and window (B5). The list is the backend's of
+// 2026-11-26; refresh bundled.json and this list together.
+func TestBundled_KnowsTheCurrentModels(t *testing.T) {
+	m := models.New(models.Options{Dir: t.TempDir()})
+	current := []struct {
+		id      string
+		window  int64
+		updates bool
+	}{
+		{id: "gpt-6.2-sol", window: 500_000, updates: true},
+		{id: "gpt-6.2-astra", window: 272_000, updates: true},
+		{id: "gpt-6.1-terra", window: 500_000, updates: true},
+		{id: "gpt-reserve", window: 272_000},
+		{id: "gpt-6.1-sol", window: 500_000, updates: true},
+		{id: "gpt-6-astra", window: 272_000, updates: true},
+		{id: "gpt-6-sol", window: 272_000, updates: true},
+		{id: "gpt-6-luna", window: 272_000, updates: true},
+		{id: "gpt-5.6-sol", window: 272_000},
+		{id: "gpt-5.6-terra", window: 272_000},
+		{id: "gpt-5.6-luna", window: 272_000},
+		{id: "codex-auto-review", window: 272_000},
+	}
+	bundled := models.Bundled(models.ProviderCodex)
+	for _, tt := range current {
+		t.Run(tt.id, func(t *testing.T) {
+			md, ok, _ := bundled.Lookup(tt.id)
+			require.True(t, ok, "the bundled catalog has its own entry")
+			assert.Equal(t, tt.window, md.ContextWindow)
+			assert.Equal(t, "freeform", md.ApplyPatchTool)
+			assert.Equal(t, tt.updates, m.EffortUpdates(models.ProviderCodex, tt.id))
+			verbosity, ignored := m.Verbosity(models.ProviderCodex, tt.id, "")
+			assert.Equal(t, "low", verbosity)
+			assert.False(t, ignored)
+			window, known := models.BundledWindow(tt.id)
+			assert.True(t, known)
+			assert.Equal(t, tt.window, window)
+		})
+	}
+	assert.Equal(t, "gpt-6.2-sol", bundled.IDs()[0], "the backend's order: its first model leads the menus")
 }
 
 func TestApplyPatch(t *testing.T) {
