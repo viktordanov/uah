@@ -21,6 +21,7 @@ import (
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/models"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -84,16 +85,25 @@ func capture(ctx context.Context, state, workspace, id string) ([]llm.Item, erro
 	ctx, cancel := context.WithTimeout(ctx, captureTimeout)
 	defer cancel()
 	client := &captureClient{}
+	model := captureModel()
 	eng := embedded.New(embedded.Config{
 		StateDir: state, Provider: captureProvider,
-		Providers: []embedded.Provider{{Name: captureProvider, DefaultModel: captureModel, NewClient: func(embedded.ClientConfig) (embedded.Client, error) { return client, nil }}},
-		Getenv:    func(k string) string { return map[string]string{"SHELL": "/bin/sh", "HOME": state}[k] },
+		Providers: []embedded.Provider{{Name: captureProvider, DefaultModel: model, NewClient: func(embedded.ClientConfig) (embedded.Client, error) { return client, nil }}},
+		Getenv: func(k string) string {
+			return map[string]string{"SHELL": "/bin/sh", "HOME": state, "UAH_LLM_API_KEY": captureKey}[k]
+		},
 		Logger:    slog.New(slog.DiscardHandler),
 		Subagents: noSubagents{},
+		Models:    models.New(models.Options{NewSource: offline}),
+		// The history's configuration updates stay in the request, as the
+		// compactor sees them: without updates the request goes out without
+		// them, and no recorded compaction of a session that changed its
+		// effort covers the same items.
+		EffortUpdates: true,
 	})
 	s, err := session.Open(ctx, eng, session.Options{
 		ID: id, Resumed: true,
-		Settings: session.Settings{Provider: captureProvider, Model: captureModel, Workspace: workspace, MaxAttempts: 1},
+		Settings: session.Settings{Provider: captureProvider, Model: model, Workspace: workspace, MaxAttempts: 1},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the cut session: %w", err)
@@ -142,11 +152,32 @@ func waitIdle(ctx context.Context, s *session.Session) (why string, err error) {
 }
 
 // captureProvider is the provider whose client the capture replaces: one
-// the session accepts, with no hosted tools and no credentials.
-const captureProvider = "ollama"
+// whose models take effort updates (models.Manager.EffortUpdates), defined
+// here with no hosted tools and no remote compaction.
+const captureProvider = models.ProviderOpenAI
 
-// captureModel names the model a capture asks for.
-const captureModel = "evaluation"
+// captureKey passes the provider's credential check; the captured client
+// never sends it.
+const captureKey = "evaluation"
+
+// captureModel is the first bundled model of the provider that takes
+// effort updates, so the capture keeps the history's configuration
+// updates; "evaluation" when there is none.
+func captureModel() string {
+	for _, m := range models.Bundled(captureProvider).Models {
+		if m.EffortUpdates {
+			return m.ID
+		}
+	}
+
+	return "evaluation"
+}
+
+// offline is the capture's model source: the evaluation never asks a
+// provider for its list, so the bundled one serves.
+func offline(string, string, func(string) string) (models.Source, error) {
+	return nil, errors.New("the evaluation runs offline")
+}
 
 // captureClient keeps the first request and answers each with a final
 // message, so the run ends.
@@ -162,7 +193,7 @@ func (c *captureClient) Respond(_ context.Context, req llm.Request, _ llm.Reques
 	}
 	c.mu.Unlock()
 
-	return llm.Response{ID: captureModel, Stop: llm.StopComplete, Output: []llm.Item{{
+	return llm.Response{ID: "evaluation", Stop: llm.StopComplete, Output: []llm.Item{{
 		Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "ok", Phase: "final_answer"},
 	}}}, nil
 }

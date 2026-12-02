@@ -37,6 +37,8 @@ type Point struct {
 	Label string
 	// Focus is the recorded compaction's /compact focus.
 	Focus string
+	// Record is the recorded compaction, for a "recorded" point.
+	Record *compaction.Record
 }
 
 // Thresholds are the input sizes at which Points cuts a session: before
@@ -61,7 +63,7 @@ func Points(sessionsDir, id string) ([]Point, error) {
 			continue
 		}
 		if seq, at, ok := lastBefore(items, rec.At); ok {
-			out = append(out, Point{Seq: seq, At: at, Label: "recorded", Focus: rec.Focus})
+			out = append(out, Point{Seq: seq, At: at, Label: "recorded", Focus: rec.Focus, Record: &rec})
 		}
 	}
 

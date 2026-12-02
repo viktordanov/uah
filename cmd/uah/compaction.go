@@ -77,8 +77,8 @@ func compactionEvalAction(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	w := os.Stdout
-	fmt.Fprintf(w, "sessions: %d, cases: %d (skipped %d), recorded compactions reproduced: %d of %d\n",
-		rep.Sessions, rep.Cases, rep.Skipped, rep.Reproduced, rep.Recorded)
+	fmt.Fprintf(w, "sessions: %d, cases: %d (skipped %d), recorded compactions reproduced: %d of %d (%d with the same tool outputs)\n",
+		rep.Sessions, rep.Cases, rep.Skipped, rep.Reproduced, rep.Recorded, rep.Exact)
 	fmt.Fprintf(w, "summaries: %d recorded, %d cached, %d from the model, %d stubs\n\n",
 		rep.Sources[evalrun.SourceRecorded], rep.Sources[evalrun.SourceCache], rep.Sources[evalrun.SourceModel], rep.Sources[evalrun.SourceStub])
 	eval.Write(w, rep.Rows)

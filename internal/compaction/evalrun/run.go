@@ -35,11 +35,13 @@ type Options struct {
 type Report struct {
 	Sessions, Cases int
 	// Recorded are the cuts at the sessions' own compactions, and
-	// Reproduced those whose captured history hashes as the compaction's
-	// record does: the capture sends what the session sent.
-	Recorded, Reproduced int
-	Rows                 []eval.Aggregate
-	Sources              map[string]int
+	// Reproduced those whose record applies to the captured history, as
+	// the engine checks it: the items it covers, by Shape. Exact are those
+	// whose covered items also have the same tool outputs (Hash): the
+	// capture sends what the session sent.
+	Recorded, Reproduced, Exact int
+	Rows                        []eval.Aggregate
+	Sources                     map[string]int
 	// Skipped counts the cuts that failed to capture.
 	Skipped int
 }
@@ -113,10 +115,14 @@ func runSession(ctx context.Context, dir, id string, opts Options, rep *Report, 
 		if opts.MaxCaseTokens > 0 && compaction.EstimateTokens(before) > opts.MaxCaseTokens {
 			continue
 		}
-		if p.Label == "recorded" {
+		if p.Record != nil {
 			rep.Recorded++
-			if reproduces(dir, id, before) {
+			applies, exact := reproduces(*p.Record, before)
+			if applies {
 				rep.Reproduced++
+			}
+			if exact {
+				rep.Exact++
 			}
 		}
 		c := eval.Case{Name: fmt.Sprintf("%.8s#%d", id, p.Seq), Before: before, Later: later.after(p.Seq), Focus: p.Focus, Window: opts.Window}
@@ -136,24 +142,18 @@ func runSession(ctx context.Context, dir, id string, opts Options, rep *Report, 
 	return n, nil
 }
 
-// reproduces reports whether a recorded compaction covers exactly the
-// captured history's coverable items.
-func reproduces(dir, id string, before []llm.Item) bool {
-	records, _, err := compaction.OpenLog(dir, id).Records()
-	if err != nil {
-		return false
+// reproduces reports whether the recorded compaction rec applies to the
+// captured history (its covered items have its Shape, as Apply checks),
+// and whether they are exact (they have its Hash, tool outputs included).
+// It checks the record's own Covered: a compaction that kept the last calls
+// verbatim (compact_keep_recent_calls) covers fewer than Coverable.
+func reproduces(rec compaction.Record, before []llm.Item) (applies, exact bool) {
+	if _, err := compaction.Apply(before, rec); err != nil {
+		return false, false
 	}
-	hash, err := compaction.Hash(before[1 : 1+compaction.Coverable(before)])
-	if err != nil {
-		return false
-	}
-	for _, r := range records {
-		if r.Hash == hash {
-			return true
-		}
-	}
+	hash, err := compaction.Hash(before[1 : 1+rec.Covered])
 
-	return false
+	return true, err == nil && hash == rec.Hash
 }
 
 // callsAt are a session's tool calls with the sequence of the response
