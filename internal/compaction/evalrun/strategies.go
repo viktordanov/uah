@@ -101,7 +101,7 @@ func summaryRecord(ctx context.Context, c eval.Case, s *Summaries, keep int) (co
 	return rec, err == nil, err
 }
 
-// deleting is rules with elision deleting whole calls (ShapeDelete).
+// deleting is rules with elision deleting whole responses (ShapeDelete).
 func deleting(rules compaction.Elision) compaction.Elision {
 	rules.Shape = compaction.ShapeDelete
 
@@ -110,7 +110,7 @@ func deleting(rules compaction.Elision) compaction.Elision {
 
 func elided(rules compaction.Elision) apply {
 	return func(_ context.Context, c eval.Case, _ *Summaries) ([]llm.Item, int64, error) {
-		out, err := compaction.Apply(c.Before, compaction.Record{}.WithHidden(rules.Elidable(c.Before, nil), rules.ShapeFor("")))
+		out, err := compaction.Apply(c.Before, compaction.Record{}.WithHidden(rules.ToHide(c.Before, nil, rules.ShapeFor("")), rules.ShapeFor("")))
 
 		return out, 0, err
 	}

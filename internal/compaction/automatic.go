@@ -70,7 +70,7 @@ func clearAll(req Request) (Record, error) {
 const elideEnough = 3
 
 // elide tries the cheaper step first: the old tool outputs the elision
-// rules pick become stubs, or are deleted with their calls in ShapeDelete,
+// rules pick become stubs, or whole responses are deleted in ShapeDelete,
 // on top of the latest compaction. ok is false
 // when elision is off, picks nothing, or would leave the context above
 // three quarters of the automatic limit; the summary runs then.
@@ -83,11 +83,12 @@ func elide(req Request, env Env) (Record, bool) {
 	if err != nil {
 		return Record{}, false // the summary handles a mismatch
 	}
-	ids := env.Settings.Elision.Elidable(view, base.Hidden())
+	shape := env.Settings.Elision.ShapeFor(env.Model)
+	ids := env.Settings.Elision.ToHide(view, base.Hidden(), shape)
 	if len(ids) == 0 {
 		return Record{}, false
 	}
-	rec := base.WithHidden(ids, env.Settings.Elision.ShapeFor(env.Model))
+	rec := base.WithHidden(ids, shape)
 	rec.Trigger, rec.At, rec.Stats = TriggerAuto, time.Now().UTC(), nil
 	stats := measure(req, rec, StrategyElide, env.Estimator())
 	if stats.After > env.Limit*elideEnough/4 {

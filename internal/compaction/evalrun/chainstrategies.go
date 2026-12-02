@@ -155,7 +155,7 @@ func elideOn(history []llm.Item, prev *compaction.Record, rules compaction.Elisi
 	if err != nil {
 		return compaction.Record{}, false, fmt.Errorf("failed to apply the latest record: %w", err)
 	}
-	ids := rules.Elidable(view, base.Hidden())
+	ids := rules.ToHide(view, base.Hidden(), rules.ShapeFor(""))
 	if len(ids) == 0 {
 		return compaction.Record{}, false, nil
 	}

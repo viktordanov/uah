@@ -33,9 +33,12 @@ const (
 	// call. It is uah's default. On gpt-6.2-astra the server then removes
 	// every reasoning item after the first stub.
 	ShapeStub ElideShape = "stub"
-	// ShapeDelete deletes the call and its output whole (Delete), so the
-	// model's later reasoning stays; the model no longer sees that the
-	// call was made.
+	// ShapeDelete deletes whole model responses (Deletable, Delete): a
+	// response's calls, their outputs, its reasoning and its messages
+	// go together, or the response stays as it was. On gpt-6.2-astra a
+	// response with only some of its calls deleted makes the server
+	// remove every later reasoning item, as a stub does (B1's live A/B,
+	// docs/ledger/164-compaction-quality/b1-live.md).
 	ShapeDelete ElideShape = "delete"
 	// ShapeAuto is ShapeStub where EditsInPlaceSafe says edits keep the
 	// reasoning, else ShapeDelete.
@@ -101,6 +104,87 @@ func (e Elision) Elidable(view []llm.Item, elided []string) []string {
 	return out
 }
 
+// ToHide are the call IDs whose outputs elision hides now in shape:
+// Deletable for ShapeDelete, else Elidable. Resolve ShapeAuto with
+// ShapeFor first.
+func (e Elision) ToHide(view []llm.Item, hidden []string, shape ElideShape) []string {
+	if shape == ShapeDelete {
+		return e.Deletable(view, hidden)
+	}
+
+	return e.Elidable(view, hidden)
+}
+
+// Deletable are the call IDs of the whole model responses in view that
+// elision deletes now, in order. A response goes only with every call it
+// made, so no response is ever changed in part: the rules apply to the
+// response, by the age of its newest call and the size of all its outputs.
+// A response is kept when any of its calls is SkillUse or the advisor's,
+// has no output in view yet, or is already hidden (a record from before
+// this rule may have hidden part of it).
+func (e Elision) Deletable(view []llm.Item, hidden []string) []string {
+	if e.AfterCalls <= 0 {
+		return nil
+	}
+	after := map[string]int{} // tool calls before each call
+	tokens := map[string]int64{}
+	n := 0
+	for _, item := range view {
+		switch d := item.Data.(type) {
+		case llm.ToolCall:
+			after[d.CallID] = n
+			n++
+		case llm.ToolResult:
+			tokens[d.CallID] = EstimateTokens([]llm.Item{item})
+		}
+	}
+	done := set(hidden)
+	keep := func(c llm.ToolCall) bool {
+		_, answered := tokens[c.CallID]
+
+		return c.Name == toolSkillUse || c.Name == toolAdvisor || done[c.CallID] || !answered
+	}
+	var out []string
+	for _, calls := range responseCalls(view) {
+		if slices.ContainsFunc(calls, keep) {
+			continue
+		}
+		var size int64
+		for _, c := range calls {
+			size += tokens[c.CallID]
+		}
+		age := n - 1 - after[calls[len(calls)-1].CallID]
+		old := age >= e.AfterCalls || (e.BigTokens > 0 && size > e.BigTokens && age >= e.BigAfterCalls)
+		if old && size >= elideMinTokens {
+			for _, c := range calls {
+				out = append(out, c.CallID)
+			}
+		}
+	}
+
+	return out
+}
+
+// responseCalls are the calls of each model response in items that made
+// any, in order; a response is a run of items the model produced.
+func responseCalls(items []llm.Item) [][]llm.ToolCall {
+	var out [][]llm.ToolCall
+	var cur []llm.ToolCall
+	for i, item := range items {
+		if c, ok := item.Data.(llm.ToolCall); ok {
+			cur = append(cur, c)
+		}
+		if !modelGenerated(item) || i == len(items)-1 || !modelGenerated(items[i+1]) {
+			if len(cur) > 0 {
+				out = append(out, cur)
+			}
+			cur = nil
+		}
+	}
+
+	return out
+}
+
 // Elide replaces the output of each call in ids with a stub. items is not
 // changed.
 func Elide(items []llm.Item, ids []string) []llm.Item {
@@ -126,17 +210,20 @@ func Elide(items []llm.Item, ids []string) []llm.Item {
 	return out
 }
 
-// Delete leaves out the call and the output of each call in ids. A
-// response's reasoning items go too when every other item of that
-// response was a deleted call: the provider takes a reasoning item only
-// before the item it led to. The rule looks only at each response's own
-// items (a run of items the model produced), so the items before an
-// unchanged point stay the same, which the prompt cache needs. items is
-// not changed.
+// Delete leaves out the call and the output of each call in ids. When
+// every call of a response is deleted, the whole response goes: its
+// reasoning and its messages too, so what stays is exactly the responses
+// the provider made (Deletable picks only such responses). A response
+// with only some calls in ids, which a record from before that rule may
+// hold, loses those calls, and its reasoning only when nothing else of it
+// stays: the provider takes a reasoning item only before the item it led
+// to. The rule looks only at each response's own items (a run of items
+// the model produced), so the items before an unchanged point stay the
+// same, which the prompt cache needs. items is not changed.
 //
 // On gpt-6.2-astra, E1 found that deleting whole pairs keeps the
-// reasoning after them. It did not check a reasoning item that stays
-// before a kept call of a response whose other call was deleted.
+// reasoning after them; in live sessions, deleting part of a response
+// removed every later reasoning item (B1's live A/B).
 func Delete(items []llm.Item, ids []string) []llm.Item {
 	if len(ids) == 0 {
 		return items
@@ -167,6 +254,10 @@ func Delete(items []llm.Item, ids []string) []llm.Item {
 			end++
 		}
 		response := items[i:end]
+		i = end
+		if wholeResponseGone(response, gone) {
+			continue
+		}
 		dropReasoning := slices.ContainsFunc(response, gone) && !slices.ContainsFunc(response, func(item llm.Item) bool {
 			_, reasoning := item.Data.(llm.Reasoning)
 
@@ -178,10 +269,25 @@ func Delete(items []llm.Item, ids []string) []llm.Item {
 				out = append(out, item)
 			}
 		}
-		i = end
 	}
 
 	return out
+}
+
+// wholeResponseGone reports whether response made calls and every one is
+// deleted.
+func wholeResponseGone(response []llm.Item, gone func(llm.Item) bool) bool {
+	calls := 0
+	for _, item := range response {
+		if _, ok := item.Data.(llm.ToolCall); ok {
+			if !gone(item) {
+				return false
+			}
+			calls++
+		}
+	}
+
+	return calls > 0
 }
 
 // ElideToFit stubs tool outputs from the newest back until the estimate of
