@@ -11,5 +11,7 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 
 - [pilot-report.md](pilot-report.md): the pilot's numbers (2026-12-02): 13 cuts, 258 calls, then 109 more to rescore P2 to P5; scores per cut and probe, the provider's input changes, and the validity checks.
 - [pilot-plan.json](pilot-plan.json): the pilot's plan.
+- [full-report.md](full-report.md): the full run's numbers (2026-12-03): 3 gpt-6-astra sessions, rounds 1 to 6, S1a, S1b, S3 and S5 against the ceiling and floor, 773 calls.
+- [full-plan.json](full-plan.json): the full run's plan.
 
 Later reports go here.
