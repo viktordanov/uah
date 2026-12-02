@@ -190,7 +190,12 @@ func Delete(items []llm.Item, ids []string) []llm.Item {
 // are the stubbed calls, newest first; ok is false when items is still over
 // budget with every output a stub. items is not changed.
 func ElideToFit(items []llm.Item, budget int64) (out []llm.Item, ids []string, ok bool) {
-	total := EstimateTokens(items)
+	return Estimator{}.ElideToFit(items, budget)
+}
+
+// ElideToFit is the package's ElideToFit with this estimator.
+func (e Estimator) ElideToFit(items []llm.Item, budget int64) (out []llm.Item, ids []string, ok bool) {
+	total := e.Tokens(items)
 	if total <= budget {
 		return items, nil, true
 	}
@@ -208,7 +213,7 @@ func ElideToFit(items []llm.Item, budget int64) (out []llm.Item, ids []string, o
 			continue
 		}
 		stub := llm.Item{ProviderID: out[i].ProviderID, Type: out[i].Type, Data: Stub(c, r)}
-		saved := EstimateTokens(out[i:i+1]) - EstimateTokens([]llm.Item{stub})
+		saved := e.Tokens(out[i:i+1]) - e.Tokens([]llm.Item{stub})
 		if saved <= 0 {
 			continue // already a stub, or too small for one
 		}

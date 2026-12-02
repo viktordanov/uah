@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -81,7 +82,10 @@ type compactor struct {
 	pending compaction.Trigger
 	focus   string
 	used    int64 // the last response's total tokens; 0 when unknown
-	job     *compactionJob
+	// reasoned are the reasoning tokens behind the session's reasoning
+	// items, from its responses, for the estimates (compaction.Estimator).
+	reasoned compaction.Reasoned
+	job      *compactionJob
 	// autoFailures counts failed automatic compactions in a row.
 	autoFailures int
 	// measureAuto is set after an automatic compaction until the next
@@ -164,6 +168,7 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 	if err == nil {
 		c.mu.Lock()
 		c.used = resp.Usage.InputTokens + resp.Usage.OutputTokens
+		c.reasonedLocked().Add(resp.Output, resp.Usage)
 		if c.measureAuto && c.record != nil {
 			// The rewritten request's pending messages, a steer that joined
 			// the job included: the same last items as the history's.
@@ -243,7 +248,7 @@ func (c *compactor) dueLocked(input []llm.Item) (compaction.Trigger, int64, bool
 		// again instead of overflowing the window.
 		last = 0
 	}
-	used := compaction.InUse(view, last)
+	used := c.estimatorLocked().InUse(view, last)
 	if c.pending != "" {
 		return c.pending, used, true
 	}
@@ -261,6 +266,21 @@ type compactionAsk struct {
 	trigger compaction.Trigger
 	focus   string
 	used    int64
+}
+
+// estimatorLocked estimates requests to the current model, with the
+// reasoning tokens of the session's responses. It holds c.mu.
+func (c *compactor) estimatorLocked() compaction.Estimator {
+	return compaction.Estimator{Model: c.next.currentModel(), Reasoned: c.reasoned}
+}
+
+// reasonedLocked is c.reasoned, made when there is none. It holds c.mu.
+func (c *compactor) reasonedLocked() compaction.Reasoned {
+	if c.reasoned == nil {
+		c.reasoned = compaction.Reasoned{}
+	}
+
+	return c.reasoned
 }
 
 // autoLimit is the tokens in use at which automatic compaction starts for
@@ -343,13 +363,16 @@ func (c *compactor) reportStale(err error, again bool) {
 // out: the estimate is not exact, and the provider has the last word.
 func (c *compactor) overflow(input []llm.Item) error {
 	c.mu.Lock()
-	failed := c.failed
+	failed, est := c.failed, c.estimatorLocked()
+	if failed != nil {
+		est.Reasoned = maps.Clone(est.Reasoned) // the estimate runs without c.mu
+	}
 	c.mu.Unlock()
 	if failed == nil {
 		return nil
 	}
 	window := compaction.ContextWindow(c.next.currentModel(), c.window, c.windows)
-	if used := compaction.EstimateTokens(input); used > window {
+	if used := est.Tokens(input); used > window {
 		return fmt.Errorf("%w: it is about %d tokens, the window %d, and compacting it failed (%w); the request was not sent", errTooLarge, used, window, failed)
 	}
 
@@ -357,14 +380,21 @@ func (c *compactor) overflow(input []llm.Item) error {
 }
 
 // lastUsage is the context the session's last model response used (input
-// plus output tokens), so automatic compaction also works on a resumed run.
-func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID) (int64, error) {
+// plus output tokens), so automatic compaction also works on a resumed run,
+// and the reasoning tokens behind each reasoning item of its responses.
+func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID) (int64, compaction.Reasoned, error) {
 	items, err := allItems(ctx, store, id)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
+	}
+	reasoned := compaction.Reasoned{}
+	for _, item := range items {
+		if r, ok := item.Data.(sessionstore.ModelResponse); ok {
+			reasoned.Add(r.Response.Output, r.Response.Usage)
+		}
 	}
 
-	return usageIn(items), nil
+	return usageIn(items), reasoned, nil
 }
 
 // usageIn is the context the last model response among the items used.

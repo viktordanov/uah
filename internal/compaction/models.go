@@ -48,3 +48,21 @@ func gptAtLeast(model string, major, minor int) bool {
 
 	return gotMajor > major || gotMajor == major && gotMinor >= minor
 }
+
+// ReasoningBytesPerToken is how many bytes of a reasoning item's
+// encrypted content stand for one reasoning token on the model, for an
+// item whose response's reasoning tokens are not known (Estimator); 0
+// keeps Codex's estimate from the length. On gpt-6.2-astra the median is
+// 32 bytes for each token the provider counts (the usage's per-item
+// attribution on the owner's sessions); Codex's estimate there is about 5
+// times too high. gpt-6-astra keeps Codex's: there it is about 1.4 times
+// too high, and every reasoning item uah sends has its response's count.
+//
+// Item 165 replaces this function.
+func ReasoningBytesPerToken(model string) float64 {
+	if gptAtLeast(model, 6, 2) {
+		return 32
+	}
+
+	return 0
+}

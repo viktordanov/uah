@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -76,7 +77,11 @@ func (c *compactor) stillFull(input []llm.Item, rec compaction.Record, trigger c
 	// What the compaction kept: the view less the pending messages, such
 	// as a skill a $mention loaded, which the next compaction covers; calls
 	// kept verbatim (compact_keep_recent_calls) count.
-	kept := compaction.EstimateTokens(view) - tailOf(view, pendingCount(input, rec.Covered))
+	c.mu.Lock()
+	est := c.estimatorLocked()
+	est.Reasoned = maps.Clone(est.Reasoned)
+	c.mu.Unlock()
+	kept := est.Tokens(view) - tailOf(view, pendingCount(input, rec.Covered))
 	if kept*100 < limit*stillFullPercent {
 		return ""
 	}
@@ -159,6 +164,9 @@ func (c *compactor) env(req llm.Request, opts llm.RequestOptions, ask compaction
 		Summarize: c.localSummary(req.Model.ReasoningEffort, opts.CacheKey, ask.focus),
 		Logger:    c.logger,
 	}
+	c.mu.Lock()
+	env.Reasoned = maps.Clone(c.reasoned) // the strategy runs without c.mu
+	c.mu.Unlock()
 	if c.remote {
 		env.Remote = remoteCompactor{c: c, req: req, opts: opts, latest: latest}
 	}

@@ -52,7 +52,14 @@ type Env struct {
 	Remote RemoteCompactor
 	// Logger gets a line when a step falls back (nil: none).
 	Logger *slog.Logger
+	// Reasoned are the reasoning tokens behind the history's reasoning
+	// items, for the estimates (Estimator); nil estimates them from their
+	// length.
+	Reasoned Reasoned
 }
+
+// Estimator is the estimate for the session's current model.
+func (e Env) Estimator() Estimator { return Estimator{Model: e.Model, Reasoned: e.Reasoned} }
 
 // RemoteCompactor asks the provider for its encrypted compaction item over
 // view, the covered history as the model sees it, system message first.
@@ -76,12 +83,12 @@ func (e Env) summaryModel() string {
 }
 
 // measure is a compaction's stats before its summary's: the context in use
-// before, the estimate of the request after, the phase, and the time since
-// the start.
-func measure(req Request, rec Record, method Method) Stats {
+// before, the estimate of the request after (est), the phase, and the time
+// since the start.
+func measure(req Request, rec Record, method Method, est Estimator) Stats {
 	stats := Stats{Strategy: method, Phase: PhaseOf(req.Input), Before: req.Used, Duration: time.Since(req.Start).Milliseconds()}
 	if view, err := Apply(req.Input, rec); err == nil {
-		stats.After = EstimateTokens(view)
+		stats.After = est.Tokens(view)
 	}
 
 	return stats
