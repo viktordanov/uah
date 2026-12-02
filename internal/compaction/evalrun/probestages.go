@@ -288,7 +288,8 @@ func (r *probeRun) prepareSession(ctx context.Context, id, scratch, file string)
 
 func (r *probeRun) needsRemote() bool {
 	for _, name := range r.plan.Strategies {
-		if s, _ := probeStrategy(name); slices.Contains(s.Names, RemoteStrategy) {
+		s, _ := probeStrategy(name)
+		if slices.ContainsFunc(s.Names, func(n string) bool { return n == RemoteStrategy || n == ProductionStub || n == ProductionDelete }) {
 			return true
 		}
 	}

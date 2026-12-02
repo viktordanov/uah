@@ -213,3 +213,10 @@ func TestParseCounts(t *testing.T) {
 	a := Answer{Transformations: []Transformation{{Counts: parseCounts("reasoning removed prefix_mismatch: 3")}, {Counts: parseCounts("reasoning removed prefix_mismatch: 2")}}}
 	assert.Equal(t, map[string]int{"reasoning removed prefix_mismatch": 5}, a.ChangeCounts())
 }
+
+func TestNeedsRemote_ForTheProductionStrategies(t *testing.T) {
+	for _, s := range []string{"S1a", "S1b", "S2"} {
+		assert.True(t, (&probeRun{plan: Plan{Strategies: []string{"S0", s}}}).needsRemote(), s)
+	}
+	assert.False(t, (&probeRun{plan: Plan{Strategies: []string{"S0", "S00", "S3"}}}).needsRemote())
+}
