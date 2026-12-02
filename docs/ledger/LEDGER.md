@@ -18,7 +18,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 162 | Password prompts in the agent's commands | researched | Owner: go or not; four questions to measure first |
+| 162 | Prompts from below the root agent | researched | Owner: go or not; measure four questions; research subagent questions and PR #12 |
 | 164 | Compaction quality after many rounds | in progress | Agent: the pilot (about 60 real calls), then the test tree |
 | 165 | One model profile in the harness | open | Agent: build after the Bugs list's B1 to B3 |
 
@@ -115,14 +115,17 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-04 · 133 shipped with every finding fixed and `sandbox.Canonical` as the one spelling point. Left: `uah exec` review rounds on `internal/sandbox` and `internal/patch`; the bubblewrap tests on a Linux machine; `CanWrite` with a large `$TMPDIR` (about 2 ms at 8,700 entries).
 
-### 162 · Password prompts in the agent's commands
+### 162 · Prompts from below the root agent
 
 Folder: [162-password-prompts/](162-password-prompts/README.md). Design: [shell-prompts.md](../design/shell-prompts.md).
 
 **Intent.** The owner, 2026-12-01: a command the agent runs can stop at a password prompt (`sudo`, an ssh key passphrase, a git HTTPS login), which nothing answers. Research an unintrusive, shell-native prompt for the user, only if it is safe and keeps what the user types out of the transcript and the model.
 
+2026-12-02, as one item with it ("they feel related"): a subagent's `request_user_input` is refused today, while its approvals reach the user through the parent (`internal/agents/ask.go`); surface subagent questions too. A password answer goes to the asking program alone, never to a session **(from Claude)**. PR #12 (mwotton, a hook switches the TUI to a child's view): "I would not just accept the PR, I would consider the design and reimplement it."
+
 **Progress.**
 - 2026-12-01 · Researched: possible for `sudo` and ssh through the askpass hooks, answered by `uah askpass` over the tool bridge from a masked prompt; safe only if the helper answers a known program, never the agent. git HTTPS last. Four questions to measure before building.
+- 2026-12-02 · Widened to subagent questions and PR #12; no GitHub issue covers either.
 
 ### 164 · Compaction quality after many rounds
 
