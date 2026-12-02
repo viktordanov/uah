@@ -2,6 +2,7 @@ package evalrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -106,17 +107,42 @@ func elided(rules compaction.Elision) apply {
 	}
 }
 
-// automatic is the engine's automatic compaction, as if the case's request
-// had just reached the limit: the stubs alone when they bring it under
-// three quarters of that, else the summary and ledger.
+// automatic is the engine's automatic compaction (compaction.Automatic),
+// as if the case's request had just reached the limit: the stubs alone
+// when they bring it under three quarters of that, else the summary and
+// ledger. There is no earlier compaction and no remote one.
 func automatic(rules compaction.Elision, keep int) apply {
 	return func(ctx context.Context, c eval.Case, s *Summaries) ([]llm.Item, int64, error) {
-		out, _, err := elided(rules)(ctx, c, s)
-		if err == nil && compaction.EstimateTokens(out) <= compaction.EstimateTokens(c.Before)*3/4 {
-			return out, 0, nil
+		used := compaction.EstimateTokens(c.Before)
+		req := compaction.Request{Input: c.Before, Trigger: compaction.TriggerAuto, Focus: c.Focus, Used: used, Start: time.Now()}
+		env := compaction.Env{Window: c.Window, Limit: used, Settings: compaction.Settings{Elision: rules, KeepCalls: keep}, Summarize: s.summarizer()}
+		rec, err := compaction.Automatic{}.Compact(ctx, req, env)
+		switch {
+		case errors.Is(err, compaction.ErrNothingToCompact):
+			return c.Before, 0, nil
+		case err != nil:
+			return c.Before, 0, err
+		}
+		out, err := compaction.Apply(c.Before, rec)
+		if rec.Stats != nil && rec.Stats.Strategy == compaction.StrategyElide {
+			return out, 0, err // Apply's errors say what failed
 		}
 
-		return summarized(keep, true)(ctx, c, s)
+		return out, callInput(c, rec), err
+	}
+}
+
+// summarizer is a compaction.Summarizer over the summaries: the view's
+// covered items, after its system message, are what the hash is of.
+func (s *Summaries) summarizer() compaction.Summarizer {
+	return func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
+		hash, err := compaction.Hash(view[1:])
+		if err != nil {
+			return compaction.Summary{}, err
+		}
+		text, err := s.Get(ctx, view, hash)
+
+		return compaction.Summary{Text: text}, err
 	}
 }
 

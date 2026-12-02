@@ -1,0 +1,111 @@
+package compaction
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/viktordanov/uah-core/harness/llm"
+)
+
+// Strategy decides what a compaction does: from the history, the latest
+// record, and the trigger, it makes the next record, with its stats. The
+// engine decides when to compact, saves the record, and reports it; Apply
+// rewrites each later request with it. Automatic is the default.
+type Strategy interface {
+	Compact(ctx context.Context, req Request, env Env) (Record, error)
+}
+
+// Request is one compaction to make.
+type Request struct {
+	// Input is the model request's history, the system message first.
+	Input []llm.Item
+	// Latest is the session's latest compaction; nil when there is none or
+	// it no longer matches the history.
+	Latest  *Record
+	Trigger Trigger
+	// Focus is what a /compact asked the summary to focus on.
+	Focus string
+	// Used is the context in use when the compaction was due (Stats.Before),
+	// and Start when it started (Stats.Duration).
+	Used  int64
+	Start time.Time
+}
+
+// Env is what a strategy can use: the model's window and the automatic
+// limit, the settings, the summary call, and the provider's remote
+// compaction when it has one.
+type Env struct {
+	Window int64
+	// Limit is the automatic limit for the window; 0 means never.
+	Limit    int64
+	Settings Settings
+	// Model is the session's current model; the summary model is
+	// Settings.Model when set.
+	Model string
+	// Summarize writes a summary of the history as the model sees it.
+	Summarize Summarizer
+	// Remote is the provider's remote compaction; nil when the provider
+	// has none or remote_compaction is off.
+	Remote RemoteCompactor
+	// Logger gets a line when a step falls back (nil: none).
+	Logger *slog.Logger
+}
+
+// RemoteCompactor asks the provider for its encrypted compaction item over
+// view, the covered history as the model sees it, system message first.
+// It returns the item and what the call used.
+type RemoteCompactor interface {
+	CompactRemote(ctx context.Context, view []llm.Item) (jsontext.Value, llm.Usage, error)
+}
+
+// ErrNothingToCompact means the history has no item a compaction could
+// cover yet.
+var ErrNothingToCompact = errors.New("there is nothing to compact yet")
+
+// summaryModel is the model that writes the summary: compact_model, or the
+// session's current model, as Codex's local compaction uses.
+func (e Env) summaryModel() string {
+	if e.Settings.Model != "" {
+		return e.Settings.Model
+	}
+
+	return e.Model
+}
+
+// measure is a compaction's stats before its summary's: the context in use
+// before, the estimate of the request after, the phase, and the time since
+// the start.
+func measure(req Request, rec Record, method Method) Stats {
+	stats := Stats{Strategy: method, Phase: PhaseOf(req.Input), Before: req.Used, Duration: time.Since(req.Start).Milliseconds()}
+	if view, err := Apply(req.Input, rec); err == nil {
+		stats.After = EstimateTokens(view)
+	}
+
+	return stats
+}
+
+// carry brings forward what the latest compaction keeps: the floor a
+// /clear set, and the elided outputs still after the covered items.
+func carry(rec *Record, req Request) {
+	if req.Latest != nil {
+		rec.Floor = min(req.Latest.Floor, rec.Covered)
+		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
+	}
+}
+
+// view is the first 1+covered items of the history as the model sees them:
+// with the latest compaction applied, or as they are when there is none.
+func (r Request) view(covered int) []llm.Item {
+	items := r.Input[:1+covered]
+	if r.Latest == nil {
+		return items
+	}
+	if out, err := Apply(items, *r.Latest); err == nil {
+		return out
+	}
+
+	return items
+}

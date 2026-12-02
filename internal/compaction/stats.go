@@ -9,20 +9,21 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 )
 
-// Strategy names how a compaction shrank the context.
-type Strategy string
+// Method names how a compaction shrank the context: the step of a
+// Strategy that made the record.
+type Method string
 
 const (
 	// StrategyLocal is a summary the session's provider wrote as text
 	// (Codex's local compaction).
-	StrategyLocal Strategy = "local"
+	StrategyLocal Method = "local"
 	// StrategyRemote is the provider's encrypted compaction item (Codex's
 	// remote compaction v2).
-	StrategyRemote Strategy = "remote"
+	StrategyRemote Method = "remote"
 	// StrategyElide replaced old tool outputs with stubs, with no summary.
-	StrategyElide Strategy = "elide"
+	StrategyElide Method = "elide"
 	// StrategyClear is /clear: everything dropped, no summary.
-	StrategyClear Strategy = "clear"
+	StrategyClear Method = "clear"
 )
 
 // Phase says where in a turn a compaction ran: before the turn's first
@@ -63,10 +64,10 @@ func UsageOf(u llm.Usage) Usage {
 // in use (Codex's measure, InUse) and the estimate of the rewritten
 // request.
 type Stats struct {
-	Strategy Strategy `json:"strategy"`
-	Phase    Phase    `json:"phase,omitempty"`
-	Before   int64    `json:"tokens_before"`
-	After    int64    `json:"tokens_after"`
+	Strategy Method `json:"strategy"`
+	Phase    Phase  `json:"phase,omitempty"`
+	Before   int64  `json:"tokens_before"`
+	After    int64  `json:"tokens_after"`
 	// SummaryTokens is the summary's estimate (for a remote compaction,
 	// the call's output tokens); LedgerTokens the state ledger's.
 	SummaryTokens int64 `json:"summary_tokens,omitempty"`
