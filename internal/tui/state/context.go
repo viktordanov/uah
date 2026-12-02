@@ -50,7 +50,7 @@ func (s *State) onEngineEvent(ev core.Event) bool {
 		s.notice(LevelDebug, fmt.Sprintf("reconnecting, attempt %d of %d: %s", e.Attempt, e.MaxAttempts, e.Reason))
 	case engine.ReconnectEnded:
 		s.live().Retry = nil
-	case engine.EffortUpdatesOff, engine.AutoCompactionStopped:
+	case engine.EffortUpdatesOff, engine.AutoCompactionStopped, engine.InputTransformed:
 		s.warnText(ev)
 	case engine.ModelProgress:
 		s.onProgress(e)

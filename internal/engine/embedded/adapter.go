@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -73,6 +74,11 @@ type switcher struct {
 	// max is the attempt limit; diag gets the diagnostics (modelcall.go).
 	max  int
 	diag io.Writer
+	// logger gets the provider's changes to a request's input, and removed
+	// is how many items the last turn request had removed
+	// (inputchanges.go).
+	logger  *slog.Logger
+	removed atomic.Int64
 	// calls counts the model requests in flight; idle closes when it falls
 	// to zero (modelcall.go).
 	callsMu sync.Mutex

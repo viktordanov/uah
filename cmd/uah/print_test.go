@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -65,4 +67,21 @@ func TestPrinter_EffortUpdatesOff(t *testing.T) {
 	newPrinter(&out, false).print(engine.EffortUpdatesOff{Err: "rejected"})
 
 	assert.Contains(t, out.String(), "warning: effort updates were rejected by the backend; switching effort per request (cache misses on switches)")
+}
+
+// TestPrinter_InputTransformed warns on stderr when the provider removed
+// items from the request, and --json gives the counts.
+func TestPrinter_InputTransformed(t *testing.T) {
+	t.Parallel()
+	e := engine.InputTransformed{Model: "gpt-6.2-astra", Removed: 2, Changes: []engine.InputChange{{Type: "reasoning", Action: "removed", Reason: "prefix_mismatch", Count: 2}}}
+	var out bytes.Buffer
+	newPrinter(&out, false).print(e)
+	assert.Contains(t, out.String(), "warning: the provider changed the request before the model read it: 2 reasoning removed (prefix_mismatch)")
+
+	dto, ok := sessionEventDTO(e)
+	require.True(t, ok)
+	b, err := json.Marshal(dto)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"type":"input_transformed"`)
+	assert.Contains(t, string(b), `"model":"gpt-6.2-astra","removed":2,"changes":[{"type":"reasoning","action":"removed","reason":"prefix_mismatch","count":2}]`)
 }

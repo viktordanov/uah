@@ -198,7 +198,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	registry = prefetch.wrap(registry)
 	sw.tools = w.bashTools
 	sw.images = w.e.pastedImages
-	sw.stream, sw.text, sw.diag = w.emit, opts.Stream, w.l.Stderr
+	sw.stream, sw.text, sw.diag, sw.logger = w.emit, opts.Stream, w.l.Stderr, w.e.cfg.Logger
 	sw.adaptive.steps = session.AdaptiveSteps(opts.AdaptiveEffort)
 	if err := w.effortUpdates(ctx, sw, s, req); err != nil {
 		return nil, err
