@@ -60,7 +60,9 @@ which keep their `P`. Never renumber, never reuse a number.
   Use `--result updated` when you changed the README itself (for example
   its index of `docs/ledger/`). The note must not start with `--`.
   `memoria check` must pass before a commit. Never edit `memoria.lock` by
-  hand.
+  hand. An edit to this skill's files makes the root `README.md` pending
+  instead (it covers `.claude/`): review and ack `README.md` the same way,
+  and commit `memoria.lock` with the skill.
 - Change only `docs/ledger/` (and `memoria.lock`, and `docs/README.md` when
   its index changes), and commit only those paths:
   `git commit -m "chore(ledger): <what>" -- docs/ledger/ memoria.lock`.

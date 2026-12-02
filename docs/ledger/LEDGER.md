@@ -30,9 +30,9 @@ Status: `open` · `researching` · `researched` · `in progress` · `ready for r
 
 ## Direction
 
-- **Codex is the reference.** uah does what Codex does ("as Codex does" runs through most items), checked against Codex's source, and says where it differs and why. Where measured, it goes further: for compaction, the owner's aim is to "beat Codex's compaction" (164).
+- **Codex is the reference.** **(from Claude, read from the items)** uah does what Codex does ("as Codex does" runs through most items), checked against Codex's source, and says where it differs and why. Where measured, it goes further: for compaction, the owner's aim is to "beat Codex's compaction" (164).
 - **Distance from Unreal Agent** (owner, 2026-10-02): uah runs on uah-core, its own runner (93), with its own variables (105); a new name is deferred (116).
-- **Measure, then keep.** A change to how the agent works is tried behind a switch, measured with the agent benchmark (P7) or the compaction harness (164), and kept only if it wins on time or tokens without losing quality; what loses is removed (90, 91, 92, 114).
+- **Measure, then keep.** **(from Claude, read from the items)** A change to how the agent works is tried behind a switch, measured with the agent benchmark (P7) or the compaction harness (164), and kept only if it wins on time or tokens without losing quality; what loses is removed (90, 91, 92, 114).
 - **Performance for what a person feels:** starting and resuming, long sessions, slow networks, an idle TUI left open, not the harness's own numbers (the performance lane, P1 to P8). The waste found so far is cleared (81, 85, 88, 89); what is left is structural or outside uah.
 - **Lean on libraries and existing tech**, and keep each file to one concern ([AGENT-RULES.md](AGENT-RULES.md), rules 1 and 2).
 - **Models are handled in one place** (owner, 2026-12-02): "different models count tokens differently. That feels like something we should be able to centrally handle on a harness model interface" (165).
@@ -90,7 +90,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-01 · Harness built (1eaf330f, 1eafe446): 35 tasks in Go, Python and JavaScript, ten of them the archetypes the session mining found, each validated by `-dry`; `uah exec --json` and `codex exec --json` parsed into one timeline (Codex's requests inferred from the gaps between its commands); per run, where the model's time goes; the owner's `auto` permission mode by default; resume, a run cap, and a report with a uah-against-Codex table.
 - 2026-10-02 · 40 tasks (1eaf62f1): `go-large-repo-bug` in a vendored aws/smithy-go v1.22.4 (Apache 2.0, in THIRD_PARTY_NOTICES), `ci-log-triage`, and three uah-only tasks with follow-up prompts through `uah exec --stdin`. The timeline records compactions. Smoke at high effort: all 9 runs passed; uah 160 s on the large-repo bug (Codex 133 s), 396 s on the logs (Codex 374 s); the seven-prompt guide task ran 2,394 s with 50 requests and compacted once at 254,000 tokens.
-- 2026-10-02 · The harness measured 90, 91, 92, 94 and 106; the full suite ran 35 × 10 for 92 (adaptive effort at 1 step: −22% wall and −31% cost against Codex). The automated improvement loop is not built.
+- 2026-10-02 · **(from Claude, read from the item rows)** The harness measured 90, 91, 92, 94 and 106; the full suite ran 35 × 10 for 92 (adaptive effort at 1 step: −22% wall and −31% cost against Codex). The automated improvement loop is not built.
 
 ### P8 · An open-source benchmark subset for harness comparisons
 
@@ -197,8 +197,8 @@ Newest first. The commit in brackets is the one that recorded the item done in t
 | 2026-10-04 | 129 | Memory after streaming | Two leaks outside the TUI fixed; v1.8.5 (1eaf4cab) |
 | 2026-10-04 | 127 | Review fixes for the sandbox and the rules | v1.8.4 (1eaf1a1d) |
 | 2026-10-04 | 126 | Review fixes for `uah exec`, resume, `--no-instructions` | v1.8.4 (1eaf7217) |
-| 2026-10-04 | 125 | Subagent settings follow the parent and the child | v1.8.4 (b2b3974e) |
-| 2026-10-04 | 124 | MCP HTTP credentials stay at the server's origin | v1.8.4 (b2b3974e) |
+| 2026-10-04 | 125 | Subagent settings follow the parent and the child | v1.8.4 (1eaf4758) |
+| 2026-10-04 | 124 | MCP HTTP credentials stay at the server's origin | v1.8.4 (1eaf2358) |
 | 2026-10-04 | 123 | MCP, completed | Resources, prompts, restarts, logins in a session; v1.8.4 (merged 1eafc9fa) |
 | 2026-10-04 | 122 | Auto-review works as Codex's | One reviewer conversation per session; v1.8.4 (merged 1eaf30c9) |
 | 2026-10-04 | 121 | Crash cleanup never signals a reused process group | v1.8.4 (merged 1eafdc18) |
