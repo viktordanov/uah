@@ -324,6 +324,25 @@ func (r *probeRun) writeValidity(w io.Writer, cells map[string]*cell) {
 		}
 	}
 	fmt.Fprintf(w, "- **V4** (the repeats of a probe differ by ≤ 1 point): %d of %d cases.\n", within, pairs)
+	r.writeRescaled(w)
+}
+
+// writeRescaled counts the P5 verdicts the judge gave on the 0 to 5 scale,
+// which ParseJudgment turned into 0 or 1.
+func (r *probeRun) writeRescaled(w io.Writer) {
+	entries, _ := os.ReadDir(filepath.Join(r.dir, "judgments"))
+	rescaled, total := 0, 0
+	for _, e := range entries {
+		var jd Judgment
+		if readJSON(filepath.Join(r.dir, "judgments", e.Name()), &jd) != nil || jd.Job.Probe != ProbeNext {
+			continue
+		}
+		total++
+		if jd.Rescaled {
+			rescaled++
+		}
+	}
+	fmt.Fprintf(w, "- P5 verdicts the judge gave on the 0 to 5 scale, rescaled to 0 or 1 (3 or more is 1): %d of %d.\n", rescaled, total)
 }
 
 // writeV3 compares the judge's second verdicts with its first.

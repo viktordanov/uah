@@ -43,8 +43,11 @@ type Judgment struct {
 	Why      string   `json:"why"`
 	// Reasonable is P5's second score (nil: not asked).
 	Reasonable *float64 `json:"reasonable,omitempty"`
-	Usage      Tokens   `json:"usage"`
-	Seconds    float64  `json:"seconds"`
+	// Rescaled is set when the judge scored P5 on the 0 to 5 scale instead
+	// of 0 or 1: 3 or more counts as the same intent (1), less as not (0).
+	Rescaled bool    `json:"rescaled,omitempty"`
+	Usage    Tokens  `json:"usage"`
+	Seconds  float64 `json:"seconds"`
 }
 
 // ParseJudgment reads the judge's JSON, inside a code fence or prose when
@@ -68,8 +71,13 @@ func ParseJudgment(probe, text string) (Judgment, error) {
 		return Judgment{}, errors.New("the judge's JSON has no score")
 	}
 	top := 5.0
+	rescaled := false
 	if probe == ProbeNext {
 		top = 1
+		if *raw.Score > 1 && *raw.Score <= 5 { // the judge used the other probes' scale
+			*raw.Score = map[bool]float64{true: 1, false: 0}[*raw.Score >= 3]
+			rescaled = true
+		}
 	}
 	if *raw.Score < 0 || *raw.Score > top {
 		return Judgment{}, fmt.Errorf("the judge's score %g is outside 0 to %g", *raw.Score, top)
@@ -78,7 +86,7 @@ func ParseJudgment(probe, text string) (Judgment, error) {
 		return Judgment{}, fmt.Errorf("the judge's reasonable score %g is outside 0 to 2", *raw.Reasonable)
 	}
 
-	return Judgment{Score: *raw.Score, Matched: strs(raw.Matched), Invented: strs(raw.Invented), Why: raw.Why, Reasonable: raw.Reasonable}, nil
+	return Judgment{Score: *raw.Score, Matched: strs(raw.Matched), Invented: strs(raw.Invented), Why: raw.Why, Reasonable: raw.Reasonable, Rescaled: rescaled}, nil
 }
 
 // strs turns the judge's list into strings; a point may come as an object.

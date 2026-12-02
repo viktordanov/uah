@@ -86,8 +86,14 @@ func TestParseJudgment(t *testing.T) {
 		_, err := evalrun.ParseJudgment("P1", text)
 		assert.Error(t, err, name)
 	}
-	_, err = evalrun.ParseJudgment("P5", `{"score": 3}`)
-	assert.Error(t, err, "P5 scores 0 or 1")
+	for score, want := range map[string]float64{"5": 1, "3": 1, "2": 0} {
+		j, err = evalrun.ParseJudgment("P5", `{"score": `+score+`}`)
+		require.NoError(t, err, "P5 on the 0 to 5 scale is rescaled")
+		assert.InDelta(t, want, j.Score, 0, score)
+		assert.True(t, j.Rescaled, score)
+	}
+	_, err = evalrun.ParseJudgment("P5", `{"score": 6}`)
+	assert.Error(t, err, "past 5 on P5")
 }
 
 func TestMatchedShare_CountsTheReferenceIDs(t *testing.T) {
