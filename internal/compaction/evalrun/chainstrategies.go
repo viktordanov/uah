@@ -63,9 +63,9 @@ var errNothingToCover = errors.New("nothing to compact")
 // n calls is a stub, and every call and reasoning item stays.
 func ChainStrategies() []Chained {
 	return []Chained{
-		{Name: CodexSummary, Compactor: chainSummary(false)},
+		{Name: "codex (summary)", Compactor: chainSummary(false)},
 		{Name: "summary + ledger", Compactor: chainSummary(true)},
-		{Name: UahAutomatic, Compactor: chainAutomatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
+		{Name: "uah automatic", Compactor: chainAutomatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
 		{Name: "codex remote (item ≈ summary)", Opaque: true, Compactor: CompactorFunc(chainRemote)},
 		{Name: "mask (last 3 calls)", Compactor: chainMask(3)},
 		{Name: "mask (last 5 calls)", Compactor: chainMask(5)},

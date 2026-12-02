@@ -129,8 +129,9 @@ func (f *FakeModel) serve(w http.ResponseWriter, r *http.Request) {
 // typeMessage is a message item's type, and keyType the key that names an
 // item's or an event's type.
 const (
-	typeMessage = "message"
-	keyType     = "type"
+	typeMessage      = "message"
+	typeConfigUpdate = "configuration_update"
+	keyType          = "type"
 )
 
 // FakeCodexEnv is the environment that makes the openai-codex client
@@ -227,7 +228,12 @@ type V1Result struct {
 	Effort string `json:"effort"`
 	Tier   string `json:"tier,omitempty"`
 	Tools  int    `json:"tools"`
-	// Settings says whether the model and effort are the plan's.
+	// Effective is the effort the model reasons at: the last
+	// configuration update's when the request carries updates (a model
+	// that takes them, such as gpt-6-astra), else the request's.
+	Effective string `json:"effective_effort"`
+	// Settings says whether the model is the cut's and the effort the
+	// plan's, or set by the session's own updates.
 	Settings bool   `json:"settings"`
 	Error    string `json:"error,omitempty"`
 }
@@ -249,6 +255,18 @@ func sentSettings(body []byte, v *V1Result) {
 	}
 	_ = json.Unmarshal(body, &req)
 	v.Model, v.Effort, v.Tier, v.Tools = req.Model, req.Reasoning.Effort, req.Tier, len(req.Tools)
+	v.Effective = v.Effort
+	for _, it := range inputOf(body) {
+		var u struct {
+			Type      string `json:"type"`
+			Reasoning struct {
+				Effort string `json:"effort"`
+			} `json:"reasoning"`
+		}
+		if json.Unmarshal(it, &u) == nil && u.Type == typeConfigUpdate && u.Reasoning.Effort != "" {
+			v.Effective = u.Reasoning.Effort
+		}
+	}
 }
 
 // expectedBody encodes the expected view as the openai-codex client sends
@@ -291,7 +309,7 @@ func compareBodies(sent, want []byte, rec *compaction.Record) V1Result {
 		var items []json.RawMessage
 		for _, it := range inputOf(body) {
 			switch {
-			case itemType(it) == "configuration_update":
+			case itemType(it) == typeConfigUpdate:
 				updates++
 			case itemRole(it) == "system":
 				system += textOf(it)
@@ -376,6 +394,9 @@ type V1Options struct {
 	// Work is where each probe run's copy goes, and Logs where a failed
 	// run's output is kept ("": dropped).
 	Work, Logs string
+	// SummaryRoot holds the summary caches, one folder per model ("": the
+	// Summaries given).
+	SummaryRoot string
 	// Saved, when set, gives a session's cuts as a probe run prepared
 	// them, with real summaries; false prepares them here, offline.
 	Saved func(ctx context.Context, id string) (Prepared, bool, error)
@@ -396,18 +417,28 @@ func RunV1(ctx context.Context, plan Plan, opts V1Options) ([]V1Result, error) {
 	defer f.Close()
 	env := FakeCodexEnv(opts.Work)
 	opts.Exec.BaseURL, opts.Exec.Env = f.URL, append(slices.Clone(opts.Exec.Env), env...)
-	remote, err := embedded.NewLabRemote("openai-codex", f.URL, plan.Model, llm.ReasoningEffort(plan.Effort), "uah-compaction-v1", envFunc(env))
-	if err != nil {
-		return nil, err
-	}
-	defer remote.Close()
-	opts.Remote = remote.For
 	probe := Probes[ProbeGoal]
 	var out []V1Result
+	var remotes []*embedded.LabRemote
+	defer func() {
+		for _, r := range remotes {
+			_ = r.Close()
+		}
+	}()
 	for _, s := range plan.Sessions {
 		id, err := FindSession(opts.Lab, s)
 		if err != nil {
 			return out, err
+		}
+		model := plan.modelFor(opts.Lab, id)
+		remote, err := embedded.NewLabRemote("openai-codex", f.URL, model, llm.ReasoningEffort(plan.Effort), "uah-compaction-v1", envFunc(env))
+		if err != nil {
+			return out, err
+		}
+		remotes = append(remotes, remote)
+		opts.Remote = remote.For
+		if opts.SummaryRoot != "" {
+			opts.Summaries = &Summaries{Dir: filepath.Join(opts.SummaryRoot, model)}
 		}
 		prep, saved := Prepared{}, false
 		if opts.Saved != nil {
@@ -473,7 +504,7 @@ func v1Cut(ctx context.Context, f *FakeModel, opts V1Options, env []string, prep
 		if err != nil {
 			return V1Result{}, err
 		}
-		want, err := expectedBody(ctx, f, env, plan.Model, llm.ReasoningEffort(plan.Effort), view)
+		want, err := expectedBody(ctx, f, env, c.Model, llm.ReasoningEffort(plan.Effort), view)
 		if err != nil {
 			return V1Result{}, err
 		}
@@ -482,7 +513,7 @@ func v1Cut(ctx context.Context, f *FakeModel, opts V1Options, env []string, prep
 	v.Cut, v.Strategy = c.Name, c.Strategy
 	v.Requests, v.Compactions, v.Error = len(bodies), a.Compactions, a.Error
 	sentSettings(sent, &v)
-	v.Settings = v.Model == plan.Model && v.Effort == plan.Effort
+	v.Settings = v.Model == c.Model && (v.Effective == plan.Effort || v.SentUpdates > 0)
 
 	return v, nil
 }
@@ -496,7 +527,7 @@ func emptyCheck(sent []byte, probe string) V1Result {
 	system.WriteString(instructionsOf(sent))
 	for i, it := range inputOf(sent) {
 		switch {
-		case itemType(it) == "configuration_update":
+		case itemType(it) == typeConfigUpdate:
 			v.SentUpdates++
 
 			continue

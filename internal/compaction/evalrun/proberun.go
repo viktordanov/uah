@@ -3,6 +3,7 @@ package evalrun
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +55,7 @@ type Answer struct {
 	Session  string  `json:"session"`
 	Strategy string  `json:"strategy"`
 	Round    int     `json:"round"`
+	Model    string  `json:"model"`
 	Text     string  `json:"text"`
 	Usage    Tokens  `json:"usage"`
 	Seconds  float64 `json:"seconds"`
@@ -61,8 +64,13 @@ type Answer struct {
 	Requests    int `json:"requests"`
 	Compactions int `json:"compactions"`
 	// Expected is the estimate of the request the run should send.
-	Expected int64  `json:"expected"`
-	Error    string `json:"error,omitempty"`
+	Expected int64 `json:"expected"`
+	// Transformations are what the provider changed in each response's
+	// input before the model read it (its input_transformations), from the
+	// run's log; Warnings are the run's input_transformed events.
+	Transformations []Transformation `json:"transformations,omitempty"`
+	Warnings        int              `json:"warnings,omitempty"`
+	Error           string           `json:"error,omitempty"`
 }
 
 // Tokens are a response's usage.
@@ -75,6 +83,26 @@ type Tokens struct {
 
 func (t Tokens) add(u Tokens) Tokens {
 	return Tokens{Input: t.Input + u.Input, Cached: t.Cached + u.Cached, Output: t.Output + u.Output, Reasoning: t.Reasoning + u.Reasoning}
+}
+
+// Transformation is one response's input changes, as the engine logs
+// them: the request's kind (turn, direct), the model, the items removed,
+// and the changes grouped ("reasoning removed prefix_mismatch: 3").
+type Transformation struct {
+	Kind    string `json:"kind"`
+	Model   string `json:"model"`
+	Removed int    `json:"removed"`
+	Changes string `json:"changes"`
+}
+
+// Removed is how many input items the provider removed in the run.
+func (a Answer) Removed() int {
+	n := 0
+	for _, t := range a.Transformations {
+		n += t.Removed
+	}
+
+	return n
 }
 
 // Valid reports whether the run answered with one request and no
@@ -96,7 +124,9 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 		}
 		args = append(args, "--session", c.Session)
 	}
-	args = append(args, "--tools", "", "--sandbox", "read-only", "-C", ws, "-m", e.Model, "-e", e.Effort, "--json", "--max-attempts", "1")
+	model := cmp.Or(c.Model, e.Model)
+	// The engine logs every response's input changes at info.
+	args = append(args, "--tools", "", "--sandbox", "read-only", "-C", ws, "-m", model, "-e", e.Effort, "--json", "--max-attempts", "1", "--log-level", "info")
 	if e.BaseURL != "" {
 		args = append(args, "--base-url", e.BaseURL)
 	}
@@ -115,7 +145,8 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 	start := time.Now()
 	runErr := cmd.Run()
 	a := parseStream(stdout.Bytes())
-	a.Seconds = time.Since(start).Seconds()
+	a.Model, a.Seconds = model, time.Since(start).Seconds()
+	a.Transformations = parseTransformations(stderr.Bytes())
 	if runErr != nil && a.Error == "" {
 		// The run's output can hold session content, so the error names
 		// only the exit; its logs stay in the lab.
@@ -165,6 +196,8 @@ func parseStream(out []byte) Answer {
 			if e.Final {
 				a.Text = e.Text
 			}
+		case "input_transformed":
+			a.Warnings++
 		case "error", "runner_error", "run_failed":
 			a.Error = strings.TrimSpace(e.Message + " " + e.Detail)
 		}
@@ -174,6 +207,43 @@ func parseStream(out []byte) Answer {
 	}
 
 	return a
+}
+
+// transformedLog is the message of the engine's log line for a response's
+// input changes (internal/engine/embedded/inputchanges.go).
+const transformedLog = `msg="the provider changed the request's input"`
+
+// logAttr is one key=value of a log line, the value quoted or not.
+var logAttr = regexp.MustCompile(`(\w+)=("(?:[^"\\]|\\.)*"|\S+)`)
+
+// parseTransformations reads the input changes from a run's log.
+func parseTransformations(log []byte) []Transformation {
+	var out []Transformation
+	for line := range strings.Lines(string(log)) {
+		if !strings.Contains(line, transformedLog) {
+			continue
+		}
+		var t Transformation
+		for _, m := range logAttr.FindAllStringSubmatch(line, -1) {
+			v := m[2]
+			if u, err := strconv.Unquote(v); err == nil {
+				v = u
+			}
+			switch m[1] {
+			case "kind":
+				t.Kind = v
+			case "model":
+				t.Model = v
+			case "removed":
+				t.Removed, _ = strconv.Atoi(v)
+			case "changes":
+				t.Changes = v
+			}
+		}
+		out = append(out, t)
+	}
+
+	return out
 }
 
 // budget bounds a run's model calls, over every start of the run: the

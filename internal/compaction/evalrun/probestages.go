@@ -194,29 +194,9 @@ func (r *probeRun) directClient() (embedded.Client, error) {
 }
 
 // prepare replays each session with real summaries and saves its cuts and
-// records; a session whose cuts are saved is skipped.
+// records; a session whose cuts are saved is skipped. A session's
+// summaries and remote compactions use its own model (Plan.modelFor).
 func (r *probeRun) prepare(ctx context.Context) error {
-	live, closeLive, err := Live(probeProvider, r.plan.Model, llm.ReasoningEffort(r.plan.Effort), "", r.opts.getenv())
-	if err != nil {
-		return err
-	}
-	defer func() { _ = closeLive() }()
-	sums := &Summaries{Dir: r.opts.summaries(), Live: func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
-		if err := r.budget.take(); err != nil {
-			return compaction.Summary{}, err
-		}
-
-		return live(ctx, view)
-	}}
-	var remote RemoteFor
-	if r.needsRemote() {
-		lab, err := embedded.NewLabRemote(probeProvider, "", r.plan.Model, llm.ReasoningEffort(r.plan.Effort), probeCacheKey, r.opts.getenv())
-		if err != nil {
-			return err
-		}
-		defer lab.Close()
-		remote = cachedRemote(lab.For, r.opts.remotes(), r.plan.Model, r.budget)
-	}
 	scratch, err := os.MkdirTemp(filepath.Join(r.dir, "work"), "prepare-")
 	if err != nil {
 		return fmt.Errorf("failed to make a scratch directory: %w", err)
@@ -231,27 +211,57 @@ func (r *probeRun) prepare(ctx context.Context) error {
 		if _, err := os.Stat(file); err == nil {
 			continue
 		}
-		prep, err := Prepare(ctx, r.plan, id, PrepareOptions{Lab: r.opts.sessions(), Scratch: scratch, Summaries: sums, Remote: remote, Window: r.plan.Window, Progress: r.opts.Progress})
-		if err != nil {
-			return err
-		}
-		for name, rec := range prep.Records {
-			if err := writeJSON(filepath.Join(r.dir, "records", name+".json"), rec); err != nil {
-				return err
-			}
-		}
-		if err := writeJSON(file, prep.Cuts); err != nil {
+		if err := r.prepareSession(ctx, id, scratch, file); err != nil {
 			return err
 		}
 	}
-	r.opts.logf("summaries: %d cached, %d from the model, %d stubs", sums.Sources[SourceCache], sums.Sources[SourceModel], sums.Sources[SourceStub])
 
 	return nil
 }
 
+// prepareSession prepares one session with its model's summaries and
+// remote compaction, and saves its records and cuts.
+func (r *probeRun) prepareSession(ctx context.Context, id, scratch, file string) error {
+	model := r.plan.modelFor(r.opts.sessions(), id)
+	effort := llm.ReasoningEffort(r.plan.Effort)
+	live, closeLive, err := Live(probeProvider, model, effort, "", r.opts.getenv())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closeLive() }()
+	sums := &Summaries{Dir: filepath.Join(r.opts.summaries(), model), Live: func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
+		if err := r.budget.take(); err != nil {
+			return compaction.Summary{}, err
+		}
+
+		return live(ctx, view)
+	}}
+	var remote RemoteFor
+	if r.needsRemote() {
+		lab, err := embedded.NewLabRemote(probeProvider, "", model, effort, probeCacheKey, r.opts.getenv())
+		if err != nil {
+			return err
+		}
+		defer lab.Close()
+		remote = cachedRemote(lab.For, r.opts.remotes(), model, r.budget)
+	}
+	prep, err := Prepare(ctx, r.plan, id, PrepareOptions{Lab: r.opts.sessions(), Scratch: scratch, Summaries: sums, Remote: remote, Window: r.plan.Window, Progress: r.opts.Progress})
+	if err != nil {
+		return err
+	}
+	for name, rec := range prep.Records {
+		if err := writeJSON(filepath.Join(r.dir, "records", name+".json"), rec); err != nil {
+			return err
+		}
+	}
+	r.opts.logf("session %.8s on %s: summaries %d cached, %d from the model, %d stubs", id, model, sums.Sources[SourceCache], sums.Sources[SourceModel], sums.Sources[SourceStub])
+
+	return writeJSON(file, prep.Cuts)
+}
+
 func (r *probeRun) needsRemote() bool {
 	for _, name := range r.plan.Strategies {
-		if s, _ := probeStrategy(name); s.Name == RemoteStrategy {
+		if s, _ := probeStrategy(name); slices.Contains(s.Names, RemoteStrategy) {
 			return true
 		}
 	}
@@ -349,7 +359,7 @@ func (r *probeRun) answers(ctx context.Context, cuts []ProbeCut) error {
 	if err := WriteProbeConfig(config); err != nil {
 		return err
 	}
-	ex := Exec{Bin: r.opts.Bin, Config: config, Model: r.plan.Model, Effort: r.plan.Effort}
+	ex := Exec{Bin: r.opts.Bin, Config: config, Model: r.plan.Model, Effort: r.plan.Effort, Env: r.plan.execEnv()} // a cut's own model first
 	byName := map[string]ProbeCut{}
 	for _, c := range cuts {
 		byName[c.Name] = c
@@ -406,7 +416,8 @@ func (r *probeRun) answers(ctx context.Context, cuts []ProbeCut) error {
 		}
 		_ = os.RemoveAll(work)
 		a.Job, a.Session, a.Strategy, a.Round, a.Expected = j, c.Session, c.Strategy, c.Round, expected[j.Name()]
-		r.opts.logf("answer %s: input %d (expected about %d), output %d, %.0fs, requests %d, compactions %d%s", j.Name(), a.Usage.Input, a.Expected, a.Usage.Output, a.Seconds, a.Requests, a.Compactions, errNote(a.Error))
+		r.opts.logf("answer %s on %s: input %d (expected about %d), output %d, %.0fs, requests %d, compactions %d, items the provider removed %d%s",
+			j.Name(), a.Model, a.Usage.Input, a.Expected, a.Usage.Output, a.Seconds, a.Requests, a.Compactions, a.Removed(), errNote(a.Error))
 
 		return writeJSON(r.answerFile(j), a)
 	})
@@ -554,8 +565,8 @@ func ProbeV1(ctx context.Context, plan Plan, opts ProbeOptions) ([]V1Result, err
 		return nil, err
 	}
 	res, err := RunV1(ctx, plan, V1Options{
-		Lab: opts.sessions(), Scratch: work, Summaries: &Summaries{Dir: opts.summaries()}, Window: plan.Window, Progress: opts.Progress,
-		Exec: Exec{Bin: opts.Bin, Config: config, Model: plan.Model, Effort: plan.Effort},
+		Lab: opts.sessions(), Scratch: work, Window: plan.Window, Progress: opts.Progress, SummaryRoot: opts.summaries(),
+		Exec: Exec{Bin: opts.Bin, Config: config, Model: plan.Model, Effort: plan.Effort, Env: plan.execEnv()},
 		Work: work, Logs: r.dir,
 		Saved: r.saved,
 	})

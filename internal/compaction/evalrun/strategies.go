@@ -25,25 +25,19 @@ type Strategy struct {
 // input of the model call it made (0: none).
 type apply func(ctx context.Context, c eval.Case, s *Summaries) ([]llm.Item, int64, error)
 
-// The names of the strategies both evaluations and the probes compare.
-const (
-	CodexSummary = "codex (summary)"
-	UahAutomatic = "uah automatic"
-)
-
 // Strategies are the strategies the evaluation compares: the full history,
 // Codex's local summary, uah's additions one by one, elision alone, what
 // uah's automatic compaction does, and Codex's remote shape.
 func Strategies() []Strategy {
 	return []Strategy{
 		{Name: "none", Apply: func(_ context.Context, c eval.Case, _ *Summaries) ([]llm.Item, int64, error) { return c.Before, 0, nil }},
-		{Name: CodexSummary, Apply: summarized(0, false)},
+		{Name: "codex (summary)", Apply: summarized(0, false)},
 		{Name: "summary + ledger", Apply: summarized(0, true)},
 		{Name: "summary + ledger + last 5 calls", Apply: summarized(5, true)},
 		{Name: "summary + ledger + last 10 calls", Apply: summarized(10, true)},
 		{Name: "elide (10 calls)", Apply: elided(compaction.Elision{AfterCalls: 10})},
 		{Name: "elide (10 calls, big after 3)", Apply: elided(compaction.DefaultElision)},
-		{Name: UahAutomatic, Apply: automatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
+		{Name: "uah automatic", Apply: automatic(compaction.DefaultElision, compaction.DefaultKeepCalls)},
 		{Name: "codex remote (item ≈ summary)", Opaque: true, Apply: remote},
 	}
 }

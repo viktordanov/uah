@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -41,46 +43,59 @@ const (
 )
 
 // ProbeStrategy is a strategy the probes compare: its short ID, and for a
-// chained one the name of the Chained strategy that makes its records.
+// chained one the names its Chained strategy can have, the first found
+// making its records.
 type ProbeStrategy struct {
-	ID, Name, Kind string
+	ID    string
+	Names []string
+	Kind  string
 }
 
-// ProbeStrategies are the test tree's strategies. S1b and S4 come from
-// other branches: until their Chained strategy exists, a plan that names
-// them reports them as skipped.
+// ProbeStrategies are the test tree's strategies. S1a is "uah automatic
+// (stub)" once the B1 fix names the elision shapes, and "uah automatic"
+// before. S1b and S4 come from other branches: until their Chained
+// strategy exists, a plan that names them reports them as skipped.
 var ProbeStrategies = []ProbeStrategy{
 	{ID: "S0", Kind: kindRaw},
 	{ID: "S00", Kind: kindEmpty},
-	{ID: "S1a", Name: UahAutomatic, Kind: kindChained},
-	{ID: "S1b", Name: "uah automatic (delete)", Kind: kindChained},
-	{ID: "S2", Name: RemoteStrategy, Kind: kindChained},
-	{ID: "S3", Name: CodexSummary, Kind: kindChained},
-	{ID: "S4", Name: "hybrid", Kind: kindChained},
+	{ID: "S1a", Names: []string{"uah automatic (stub)", automaticName}, Kind: kindChained},
+	{ID: "S1b", Names: []string{"uah automatic (delete)"}, Kind: kindChained},
+	{ID: "S2", Names: []string{RemoteStrategy}, Kind: kindChained},
+	{ID: "S3", Names: []string{codexSummaryName}, Kind: kindChained},
+	{ID: "S4", Names: []string{"hybrid"}, Kind: kindChained},
 }
 
-// probeStrategy finds a strategy by its ID, or by its chained name.
+// Chained strategies' names, as ChainStrategies gives them.
+const (
+	automaticName    = "uah automatic"
+	codexSummaryName = "codex (summary)"
+)
+
+// probeStrategy finds a strategy by its ID, or by a chained name.
 func probeStrategy(id string) (ProbeStrategy, bool) {
 	for _, s := range ProbeStrategies {
-		if s.ID == id || (s.Name != "" && s.Name == id) {
+		if s.ID == id || slices.Contains(s.Names, id) {
 			return s, true
 		}
 	}
 	for _, c := range ChainStrategies() {
 		if c.Name == id {
-			return ProbeStrategy{ID: id, Name: id, Kind: kindChained}, true
+			return ProbeStrategy{ID: id, Names: []string{id}, Kind: kindChained}, true
 		}
 	}
 
 	return ProbeStrategy{}, false
 }
 
-// chainedFor is the Chained strategy that makes s's records; false when
-// this branch has none.
+// chainedFor is the Chained strategy that makes s's records: the first of
+// its names this branch has; false when it has none.
 func chainedFor(s ProbeStrategy) (Chained, bool) {
-	for _, c := range append(ChainStrategies(), RemoteChained()) {
-		if c.Name == s.Name {
-			return c, true
+	all := append(ChainStrategies(), RemoteChained())
+	for _, name := range s.Names {
+		for _, c := range all {
+			if c.Name == name {
+				return c, true
+			}
 		}
 	}
 
@@ -94,18 +109,30 @@ type Plan struct {
 	Name string `json:"name"`
 	// Sessions are session IDs, or unique prefixes, in the lab's sessions.
 	Sessions []string `json:"sessions"`
-	// Rounds are the compactions to probe after (1 is the first).
-	Rounds     []int    `json:"rounds"`
-	Strategies []string `json:"strategies"`
-	Probes     []string `json:"probes"`
+	// Rounds are the compactions to probe after (1 is the first), and
+	// SessionRounds a session's own, by ID prefix.
+	Rounds        []int            `json:"rounds"`
+	SessionRounds map[string][]int `json:"session_rounds,omitempty"`
+	Strategies    []string         `json:"strategies"`
+	Probes        []string         `json:"probes"`
 	// Repeats runs each probe this many times, each on a fresh copy.
 	Repeats int `json:"repeats"`
 	// Concurrency is how many model calls run at once.
 	Concurrency int `json:"concurrency"`
-	// Model and Effort are the probes', the summaries', the references'
-	// and the judge's.
+	// Model is the references' and the judge's model, and Effort every
+	// call's.
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
+	// ProbeModels names a session's model, by ID prefix: its probes, its
+	// summaries and its remote compactions use it. A session not named
+	// uses its own, the model its settings file names, since a session's
+	// reasoning items are only valid for the model that made them.
+	ProbeModels map[string]string `json:"probe_models,omitempty"`
+	// EffortUpdates is UAH_EFFORT_UPDATES for the probe runs ("": the
+	// engine's default). On a model that takes them, the session's own
+	// configuration updates set the effort the probe reasons at; off
+	// leaves them out and the effort is Effort.
+	EffortUpdates string `json:"effort_updates,omitempty"`
 	// MaxCalls bounds the run's model calls of every kind: summaries,
 	// remote compactions, references, probes and judgments. A run stops
 	// when it is spent; started again, it goes on from what it saved.
@@ -180,7 +207,7 @@ func (p Plan) Validate() error {
 	if len(p.Rounds) == 0 {
 		errs = append(errs, errors.New("the plan names no round"))
 	}
-	for _, k := range p.Rounds {
+	for _, k := range slices.Concat(append([][]int{p.Rounds}, slices.Collect(maps.Values(p.SessionRounds))...)...) {
 		if k < 1 {
 			errs = append(errs, fmt.Errorf("round %d: rounds start at 1", k))
 		}
@@ -198,6 +225,9 @@ func (p Plan) Validate() error {
 			errs = append(errs, fmt.Errorf("unknown probe %q", id))
 		}
 	}
+	if p.EffortUpdates != "" && p.EffortUpdates != "on" && p.EffortUpdates != "off" {
+		errs = append(errs, fmt.Errorf("effort_updates %q: on or off", p.EffortUpdates))
+	}
 	if p.Repeats < 1 || p.Concurrency < 1 || p.MaxCalls < 1 {
 		errs = append(errs, errors.New("repeats, concurrency and max_calls must be at least 1"))
 	}
@@ -209,12 +239,60 @@ func (p Plan) Validate() error {
 // a run keeps its saved cuts, so only the repeats, the concurrency, the
 // budget and the probes may change between its starts.
 func (p Plan) sameCuts(q Plan) bool {
+	sameRounds := maps.EqualFunc(p.SessionRounds, q.SessionRounds, slices.Equal[[]int])
+
 	return slices.Equal(p.Sessions, q.Sessions) && slices.Equal(p.Rounds, q.Rounds) && slices.Equal(p.Strategies, q.Strategies) &&
-		p.Model == q.Model && p.Effort == q.Effort && p.Window == q.Window && p.TailTokens == q.TailTokens
+		sameRounds && maps.Equal(p.ProbeModels, q.ProbeModels) && p.EffortUpdates == q.EffortUpdates && p.Model == q.Model && p.Effort == q.Effort && p.Window == q.Window && p.TailTokens == q.TailTokens
 }
 
-// maxRound is the highest round the plan probes.
-func (p Plan) maxRound() int { return slices.Max(p.Rounds) }
+// execEnv is the probe runs' environment beyond the process's.
+func (p Plan) execEnv() []string {
+	if p.EffortUpdates == "" {
+		return nil
+	}
+
+	return []string{"UAH_EFFORT_UPDATES=" + p.EffortUpdates}
+}
+
+// roundsFor are the rounds the plan probes a session at.
+func (p Plan) roundsFor(id string) []int {
+	for prefix, rounds := range p.SessionRounds {
+		if strings.HasPrefix(id, prefix) && len(rounds) > 0 {
+			return rounds
+		}
+	}
+
+	return p.Rounds
+}
+
+// modelFor is a session's model: the plan's for it, else its own, else
+// the plan's Model.
+func (p Plan) modelFor(lab, id string) string {
+	for prefix, model := range p.ProbeModels {
+		if strings.HasPrefix(id, prefix) {
+			return model
+		}
+	}
+	if m := SessionModel(lab, id); m != "" {
+		return m
+	}
+
+	return p.Model
+}
+
+// SessionModel is the model a session's settings file names ("": none).
+func SessionModel(lab, id string) string {
+	var f struct {
+		Settings struct {
+			Model string `json:"model"`
+		} `json:"settings"`
+	}
+	if readJSON(filepath.Join(lab, id+".uah.json"), &f) != nil {
+		return ""
+	}
+
+	return f.Settings.Model
+}
 
 // controlRound is the only round S0 and S00 run at: the first compaction's
 // cut, where every strategy compacts at the same point.

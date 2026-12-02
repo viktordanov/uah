@@ -21,7 +21,7 @@ func WriteV1(w io.Writer, res []V1Result) {
 		}
 	}
 	fmt.Fprintf(w, "V1: %d of %d probe runs sent the expected request\n\n", ok, len(res))
-	fmt.Fprintln(w, "| cut | ok | requests | compactions | items sent | items expected | updates sent | updates expected | first mismatch | instructions (bytes sent / expected) | model, effort, tools | note |")
+	fmt.Fprintln(w, "| cut | ok | requests | compactions | items sent | items expected | updates sent | updates expected | first mismatch | instructions (bytes sent / expected) | model, effort→effective, tools | note |")
 	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 	for _, v := range res {
 		mismatch := "–"
@@ -33,7 +33,7 @@ func WriteV1(w io.Writer, res []V1Result) {
 		if !v.SameInstructions {
 			instr = fmt.Sprintf("%d / %d", v.SentInstructions, v.ExpectedInstructions)
 		}
-		fmt.Fprintf(w, "| %s | %s | %d | %d | %d | %d | %d | %d | %s | %s | %s %s %s, %d | %s |\n", v.Cut, yes(v.OK()), v.Requests, v.Compactions, v.Sent, v.Expected, v.SentUpdates, v.ExpectedUpdates, mismatch, instr, v.Model, v.Effort, v.Tier, v.Tools, note)
+		fmt.Fprintf(w, "| %s | %s | %d | %d | %d | %d | %d | %d | %s | %s | %s %s→%s %s, %d | %s |\n", v.Cut, yes(v.OK()), v.Requests, v.Compactions, v.Sent, v.Expected, v.SentUpdates, v.ExpectedUpdates, mismatch, instr, v.Model, v.Effort, v.Effective, v.Tier, v.Tools, note)
 	}
 }
 
@@ -77,10 +77,10 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 	fmt.Fprintf(w, "Model %s, effort %s; %d repeats; model calls used %d of %d. Numbers only: answers, references and judgments stay in the lab.\n\n", p.Model, p.Effort, p.Repeats, r.budget.used(), p.MaxCalls)
 	fmt.Fprintln(w, "## Cuts")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "| cut | round | raw history | request before the probe | method | skipped |")
-	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- |")
+	fmt.Fprintln(w, "| cut | model | round | raw history | request before the probe | method | skipped |")
+	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- | --- |")
 	for _, c := range cuts {
-		fmt.Fprintf(w, "| %s | %d | %s | %s | %s | %s |\n", c.Name, c.Round, thousands(c.RawTokens), thousands(c.ViewTokens), dash(c.Method), dash(c.Skipped))
+		fmt.Fprintf(w, "| %s | %s | %d | %s | %s | %s | %s |\n", c.Name, dash(c.Model), c.Round, thousands(c.RawTokens), thousands(c.ViewTokens), dash(c.Method), dash(c.Skipped))
 	}
 	cells, calls, perCut := r.collect(cuts)
 	at := func(cut, probe string) *cell {
@@ -136,13 +136,13 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 		fmt.Fprintf(w, "| %s | %d | %d | %s | %s | %s | %.0f | %s |\n", k, s.n, s.valid, thousands(int64(mean(s.input))), thousands(int64(mean(s.cached))), thousands(int64(mean(s.output))), mean(s.seconds), ratio(s.ratio))
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Per cut: the reported input against the estimate of the expected request. A ratio far from the others is a record the engine set aside, or reasoning the provider dropped.")
+	fmt.Fprintln(w, "Per cut: the reported input against the estimate of the expected request, and the input items the provider removed before the model read them (its input_transformations). A ratio far from the others is a record the engine set aside, or reasoning the provider removed.")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "| cut | runs | valid | mean input | input against expected |")
-	fmt.Fprintln(w, "| --- | --- | --- | --- | --- |")
+	fmt.Fprintln(w, "| cut | runs | valid | mean input | input against expected | items the provider removed (mean) |")
+	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- |")
 	for _, c := range cuts {
 		if s := perCut[c.Name]; s != nil {
-			fmt.Fprintf(w, "| %s | %d | %d | %s | %s |\n", c.Name, s.n, s.valid, thousands(int64(mean(s.input))), ratio(s.ratio))
+			fmt.Fprintf(w, "| %s | %d | %d | %s | %s | %s |\n", c.Name, s.n, s.valid, thousands(int64(mean(s.input))), ratio(s.ratio), meanSpread(s.removed, false))
 		}
 	}
 	fmt.Fprintln(w)
@@ -151,8 +151,8 @@ func (r *probeRun) writeReport(w io.Writer, cuts []ProbeCut) {
 
 // callStats are one kind of call's numbers.
 type callStats struct {
-	n, valid                              int
-	input, cached, output, seconds, ratio []float64
+	n, valid                                       int
+	input, cached, output, seconds, ratio, removed []float64
 }
 
 // collect reads the answers and judgments into cells, and the calls'
@@ -237,6 +237,7 @@ func (s *callStats) add(a Answer) {
 	if a.Expected > 0 {
 		s.ratio = append(s.ratio, float64(a.Usage.Input)/float64(a.Expected))
 	}
+	s.removed = append(s.removed, float64(a.Removed()))
 }
 
 // writeValidity writes V1 to V4.

@@ -147,3 +147,48 @@ not json
 	assert.Equal(t, "status 400", a.Error)
 	assert.False(t, a.Valid())
 }
+
+func TestParseTransformations_ReadsTheEnginesLogLines(t *testing.T) {
+	log := []byte(`time=2026-12-02T10:00:00Z level=INFO msg="opened the session"
+time=2026-12-02T10:00:01Z level=WARN msg="the provider changed the request's input" kind=turn model=gpt-6.2-astra removed=3 changes="reasoning removed prefix_mismatch: 3"
+time=2026-12-02T10:00:02Z level=INFO msg="the provider changed the request's input" kind=direct model=gpt-6-astra removed=1 changes="reasoning removed turn_boundary: 1"
+`)
+	got := parseTransformations(log)
+	assert.Equal(t, []Transformation{
+		{Kind: "turn", Model: "gpt-6.2-astra", Removed: 3, Changes: "reasoning removed prefix_mismatch: 3"},
+		{Kind: "direct", Model: "gpt-6-astra", Removed: 1, Changes: "reasoning removed turn_boundary: 1"},
+	}, got)
+	assert.Equal(t, 4, Answer{Transformations: got}.Removed())
+	assert.Empty(t, parseTransformations([]byte("level=INFO msg=other\n")))
+}
+
+func TestPlan_SessionModelsAndRounds(t *testing.T) {
+	lab := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(lab, "b2d7-1.uah.json"), []byte(`{"settings":{"model":"gpt-6.2-astra"}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(lab, "04f2-1.uah.json"), []byte(`{"settings":{"model":"gpt-6-astra"}}`), 0o600))
+	p := Plan{Model: "judge-model", Rounds: []int{1, 2}, SessionRounds: map[string][]int{"04f2": {1, 3}}, ProbeModels: map[string]string{"c28a": "gpt-6.2-astra"}}
+	assert.Equal(t, "gpt-6.2-astra", p.modelFor(lab, "b2d7-1"), "a session is probed with its own model")
+	assert.Equal(t, "gpt-6-astra", p.modelFor(lab, "04f2-1"))
+	assert.Equal(t, "gpt-6.2-astra", p.modelFor(lab, "c28a-1"), "the plan can name it")
+	assert.Equal(t, "judge-model", p.modelFor(lab, "ffff-1"), "no settings file: the plan's model")
+	assert.Equal(t, []int{1, 3}, p.roundsFor("04f2-1"))
+	assert.Equal(t, []int{1, 2}, p.roundsFor("b2d7-1"))
+
+	q := p
+	q.ProbeModels = map[string]string{"c28a": "gpt-6-astra"}
+	assert.False(t, p.sameCuts(q), "another model gives other cuts")
+	q = p
+	q.Repeats, q.MaxCalls = 3, 500
+	assert.True(t, p.sameCuts(q), "more repeats or calls keep the cuts")
+}
+
+func TestProbeStrategy_S1aTakesEitherName(t *testing.T) {
+	s, ok := probeStrategy("S1a")
+	require.True(t, ok)
+	c, ok := chainedFor(s)
+	require.True(t, ok)
+	assert.Contains(t, []string{"uah automatic (stub)", "uah automatic"}, c.Name)
+	s, ok = probeStrategy("uah automatic (delete)")
+	require.True(t, ok, "S1b by its name")
+	assert.Equal(t, "S1b", s.ID)
+}

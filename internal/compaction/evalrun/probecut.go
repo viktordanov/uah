@@ -38,6 +38,8 @@ type ProbeCut struct {
 	// ViewTokens of the request the probe follows, the probe left out.
 	RawTokens  int64 `json:"raw_tokens"`
 	ViewTokens int64 `json:"view_tokens"`
+	// Model is the session's model, which its probes use.
+	Model string `json:"model"`
 	// Method is how the record compacted (elide, local, remote).
 	Method string `json:"method,omitempty"`
 	// Skipped says why the cut has no probes: the strategy is not on this
@@ -90,7 +92,7 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 			chained = append(chained, c)
 		}
 	}
-	chains, err := ReplayHistory(ctx, id, history, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: plan.maxRound(), Remote: opts.Remote})
+	chains, err := ReplayHistory(ctx, id, history, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: slices.Max(plan.roundsFor(id)), Remote: opts.Remote})
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -99,17 +101,19 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 		byChain[c.Strategy] = c
 	}
 	first := firstPoint(history, compaction.AutoLimit(opts.Window, compaction.DefaultAutoPercent))
-	for _, k := range plan.Rounds {
+	model := plan.modelFor(opts.Lab, id)
+	for _, k := range plan.roundsFor(id) {
 		for _, name := range plan.Strategies {
 			s, _ := probeStrategy(name)
-			c := ProbeCut{Name: cutName(id, s.ID, k), Session: id, Strategy: s.ID, Kind: s.Kind, Round: k}
+			c := ProbeCut{Name: cutName(id, s.ID, k), Session: id, Strategy: s.ID, Kind: s.Kind, Round: k, Model: model}
 			switch {
 			case s.Kind != kindChained && k != controlRound:
 				continue // the controls run at the first round only
 			case s.Kind != kindChained:
 				c.control(history, first, opts.Window)
 			default:
-				if err := prep.chained(&c, s, byChain[s.Name]); err != nil {
+				chained, _ := chainedFor(s)
+				if err := prep.chained(&c, s, byChain[chained.Name]); err != nil {
 					return Prepared{}, err
 				}
 			}
