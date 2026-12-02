@@ -70,6 +70,30 @@ func TestMeasure_ASummaryLosesWhatItDoesNotSay(t *testing.T) {
 	assert.Equal(t, eval.Count{Found: 1, Total: 1}, r.Recall[eval.KindTail])
 }
 
+// TestMeasure_FirstUserMessage holds the first user message to being kept
+// whole: the cap on kept messages keeps the newest, so a small cap
+// truncates the first, then drops it.
+func TestMeasure_FirstUserMessage(t *testing.T) {
+	before := []llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, strings.Repeat("keep the API; ", 40))}
+	before = append(before, bash("c1", "go build ./...", "ok")...)
+	before = append(before, msg(llm.RoleUser, strings.Repeat("then run the tests; ", 40)), msg(llm.RoleAssistant, "done"), msg(llm.RoleUser, "next"))
+	c := eval.Case{Before: before}
+	assert.Equal(t, eval.Count{Found: 1, Total: 1}, eval.Measure(c, before).FirstUser, "the full history keeps it")
+	for _, keep := range []int{300, 150} { // the first is truncated, then dropped
+		rec, err := compaction.NewRecord(before, "s", compaction.TriggerAuto, "", fixed)
+		assert.NoError(t, err)
+		rec.Keep = keep
+		after, err := compaction.Apply(before, rec)
+		assert.NoError(t, err)
+		assert.Equal(t, eval.Count{Found: 0, Total: 1}, eval.Measure(c, after).FirstUser, "a cap of %d tokens", keep)
+	}
+	rec, err := compaction.NewRecord(before, "s", compaction.TriggerAuto, "", fixed)
+	assert.NoError(t, err)
+	after, err := compaction.Apply(before, rec)
+	assert.NoError(t, err)
+	assert.Equal(t, eval.Count{Found: 1, Total: 1}, eval.Measure(c, after).FirstUser, "Codex's 20,000 tokens keep it")
+}
+
 func TestSummarize_MediansAndPools(t *testing.T) {
 	a := eval.Summarize("s", false, []eval.Result{
 		{Before: 100, After: 10, Refetch: eval.Count{Found: 1, Total: 4}},

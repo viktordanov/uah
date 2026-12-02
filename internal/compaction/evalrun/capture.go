@@ -39,6 +39,12 @@ const captureTimeout = time.Minute
 // by then apply; its compactions do not, so the request is the full
 // history.
 func Capture(ctx context.Context, scratch, sessionsDir, id string, p Point) ([]llm.Item, error) {
+	return CaptureWithin(ctx, scratch, sessionsDir, id, p, captureTimeout)
+}
+
+// CaptureWithin is Capture with its own time limit: a whole long session
+// takes longer to open than a minute.
+func CaptureWithin(ctx context.Context, scratch, sessionsDir, id string, p Point, timeout time.Duration) ([]llm.Item, error) {
 	state, err := os.MkdirTemp(scratch, "case-")
 	if err != nil {
 		return nil, fmt.Errorf("failed to make a scratch home: %w", err)
@@ -61,7 +67,7 @@ func Capture(ctx context.Context, scratch, sessionsDir, id string, p Point) ([]l
 		return nil, err
 	}
 
-	return capture(ctx, state, workspace, id)
+	return capture(ctx, state, workspace, id, timeout)
 }
 
 // copyRewinds copies the rewinds made by at.
@@ -81,8 +87,8 @@ func copyRewinds(from, to, id string, at time.Time) error {
 	return nil
 }
 
-func capture(ctx context.Context, state, workspace, id string) ([]llm.Item, error) {
-	ctx, cancel := context.WithTimeout(ctx, captureTimeout)
+func capture(ctx context.Context, state, workspace, id string, timeout time.Duration) ([]llm.Item, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client := &captureClient{}
 	model := captureModel()

@@ -108,6 +108,26 @@ func userKept(covered, after []llm.Item) Count {
 	return c
 }
 
+// firstUserKept is whether the first user message among covered (not a
+// heartbeat) is still a user message of after, word for word.
+func firstUserKept(covered, after []llm.Item) Count {
+	for _, item := range covered {
+		m, ok := item.Data.(llm.Message)
+		if !ok || !compaction.IsUserMessage(item) || compaction.IsHeartbeat(item) {
+			continue
+		}
+		for _, a := range after {
+			if k, ok := a.Data.(llm.Message); ok && compaction.IsUserMessage(a) && k.Text == m.Text {
+				return Count{Found: 1, Total: 1}
+			}
+		}
+
+		return Count{Total: 1}
+	}
+
+	return Count{}
+}
+
 // skillsKept counts the covered SkillUse bodies still in the request after.
 func skillsKept(covered, after []llm.Item) Count {
 	have := map[string]bool{}

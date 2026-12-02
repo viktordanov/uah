@@ -21,6 +21,8 @@ type Aggregate struct {
 	ByActor                       map[Actor]int64
 	Recall                        map[Kind]Count
 	UserKept, SkillsKept, Refetch Count
+	// FirstUser counts the cases whose first user message stays whole.
+	FirstUser Count
 }
 
 // Summarize aggregates a strategy's results.
@@ -42,6 +44,7 @@ func Summarize(strategy string, opaque bool, results []Result) Aggregate {
 			a.Recall[k] = a.Recall[k].Add(v)
 		}
 		a.UserKept, a.SkillsKept, a.Refetch = a.UserKept.Add(r.UserKept), a.SkillsKept.Add(r.SkillsKept), a.Refetch.Add(r.Refetch)
+		a.FirstUser = a.FirstUser.Add(r.FirstUser)
 	}
 	a.After, a.Ratio, a.Headroom, a.CacheMiss, a.CallInput = median(after), median(ratio), median(headroom), median(miss), median(call)
 
@@ -88,14 +91,14 @@ func Write(w io.Writer, rows []Aggregate) {
 	for _, k := range Kinds {
 		head = append(head, string(k))
 	}
-	head = append(head, "user messages", "skill bodies", "re-fetch")
+	head = append(head, "user messages", "first user message", "skill bodies", "re-fetch")
 	table(w, head, rows, func(a Aggregate) []string {
 		row := []string{a.Strategy}
 		for _, k := range Kinds {
 			row = append(row, share(a.Recall[k], a.Opaque))
 		}
 
-		return append(row, share(a.UserKept, false), share(a.SkillsKept, a.Opaque), share(a.Refetch, false))
+		return append(row, share(a.UserKept, false), share(a.FirstUser, false), share(a.SkillsKept, a.Opaque), share(a.Refetch, false))
 	})
 }
 

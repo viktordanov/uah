@@ -97,6 +97,9 @@ type Result struct {
 	// UserKept is the share of user message tokens kept word for word;
 	// SkillsKept the share of SkillUse bodies still there.
 	UserKept, SkillsKept Count
+	// FirstUser is whether the session's first user message is still
+	// there whole (Total 0: the covered history has none).
+	FirstUser Count
 	// Refetch counts the later calls that name a path read before whose
 	// output is gone, among the later calls (the next MaxLater).
 	Refetch Count
@@ -134,15 +137,23 @@ func Measure(c Case, after []llm.Item) Result {
 	if c.Window > 0 {
 		r.Headroom = c.Window - r.After
 	}
-	r.CacheMiss = r.After - compaction.EstimateTokens(after[:commonPrefix(c.Before, after)])
+	r.CacheMiss = CacheMiss(c.Before, after)
 	covered := c.Before[min(1, len(c.Before)) : 1+compaction.Coverable(c.Before)]
 	text := visibleText(after[min(1, len(after)):]) // the system prompt keeps what it always has
 	r.Recall = recall(compaction.ExtractFacts(covered), c.Focus, text)
 	r.UserKept = userKept(covered, after)
 	r.SkillsKept = skillsKept(covered, after)
+	r.FirstUser = firstUserKept(covered, after)
 	r.Refetch = refetch(covered, after, c.Later)
 
 	return r
+}
+
+// CacheMiss is the tokens of after past the longest prefix it shares with
+// before: what the first request after a rewrite pays uncached when the
+// cache holds before.
+func CacheMiss(before, after []llm.Item) int64 {
+	return compaction.EstimateTokens(after[commonPrefix(before, after):])
 }
 
 // commonPrefix is how many items a and b share from the start.
