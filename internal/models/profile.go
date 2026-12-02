@@ -24,10 +24,12 @@ type Profile struct {
 	// response's reasoning tokens are not known. 0 keeps Codex's estimate
 	// from the length (3/4 of it, less 650 bytes, at BytesPerToken).
 	ReasoningBytesPerToken float64
-	// EditsInPlace is true when the history can be changed in place (an
-	// old tool output replaced by a stub) without a loss. When it is
-	// false, only whole items can be deleted: on gpt-6.2 an edit makes the
-	// server drop every later reasoning item (prefix_mismatch).
+	// EditsInPlace is true when earlier history may change without losing
+	// the model's reasoning: an old tool output replaced by a stub, or
+	// whole items deleted. When it is false, any change before a reasoning
+	// item loses it: on gpt-6.2 an edit in place (E1) and a deletion of
+	// whole model responses (B1) both make the server drop every later
+	// reasoning item (prefix_mismatch).
 	EditsInPlace bool
 	// ReplaysReasoning is true when the reasoning items of earlier turns
 	// go to the model and count as input. When it is false, the server
