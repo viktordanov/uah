@@ -3,6 +3,7 @@ package evalrun_test
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,15 +27,20 @@ const chainWindow = 9_000
 // estimate against the rewritten request at every request point. No model
 // is called.
 func TestRunChain_Fixtures(t *testing.T) {
+	// S4 and S5 load skills again, and S5 files too, which the fixture's
+	// small window cannot hold; TestRunChain_Hybrid replays S4.
+	strategies := slices.DeleteFunc(evalrun.ChainStrategies(), func(s evalrun.Chained) bool {
+		return s.Name == evalrun.ClaudeCodeStyle || s.Name == evalrun.UahHybrid
+	})
 	rep, err := evalrun.RunChain(context.Background(), fixtureDir, evalrun.ChainOptions{
-		Scratch: t.TempDir(), Strategies: evalrun.ChainStrategies(), Window: chainWindow, Progress: testLog{t}, Verify: true,
+		Scratch: t.TempDir(), Strategies: strategies, Window: chainWindow, Progress: testLog{t}, Verify: true,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, rep.Sessions)
 	assert.Zero(t, rep.Skipped)
 	assert.Equal(t, compaction.AutoLimit(chainWindow, compaction.DefaultAutoPercent), rep.Limit)
 	assert.Zero(t, rep.Sources[evalrun.SourceModel], "no model calls")
-	require.Len(t, rep.Runs, len(evalrun.ChainStrategies()))
+	require.Len(t, rep.Runs, len(strategies))
 
 	chains := map[string]evalrun.Chain{}
 	for _, c := range rep.Runs {
@@ -115,5 +121,34 @@ func TestWriteChain_PrintsNumbersOnly(t *testing.T) {
 	assert.Contains(t, out, "| 3 | 1 |", "round 3 is reported")
 	for _, secret := range []string{"helper", "TestHelper", "main.go", "fix the build"} {
 		assert.NotContains(t, out, secret, "the tables carry no session content")
+	}
+}
+
+// TestRunChain_Hybrid replays the fixture with S4: the running estimate
+// matches the rewritten request (Verify), the first user message stays
+// every round, the summary log covers the raw history with no gap, and the
+// state keeps every changed file and failing command, however many rounds.
+func TestRunChain_Hybrid(t *testing.T) {
+	rep, err := evalrun.RunChain(context.Background(), fixtureDir, evalrun.ChainOptions{
+		Scratch: t.TempDir(), Strategies: evalrun.OnlyChained(evalrun.ChainStrategies(), []string{evalrun.UahHybrid}), Window: chainWindow, Verify: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, rep.Runs, 1)
+	c := rep.Runs[0]
+	require.GreaterOrEqual(t, len(c.Rounds), 2)
+	for _, r := range c.Rounds {
+		require.NotNil(t, r.Facts)
+		assert.Equal(t, eval.Count{Found: 1, Total: 1}, r.Facts.FirstUser, "round %d", r.K)
+		assert.True(t, r.Summary, "round %d: a summary call", r.K)
+		for _, k := range []eval.Kind{eval.KindChanged, eval.KindFailing} {
+			assert.Equal(t, 1.0, r.Facts.Recall[k].Share(), "round %d: the state keeps every %s", r.K, k)
+		}
+		log := r.Record.Log
+		require.NotEmpty(t, log)
+		assert.Zero(t, log[0].From)
+		for i := 1; i < len(log); i++ {
+			assert.Equal(t, log[i-1].To, log[i].From, "round %d: no gap in the log", r.K)
+		}
+		assert.Equal(t, r.Record.Covered, log[len(log)-1].To, "round %d: the log reaches the covered items' end", r.K)
 	}
 }

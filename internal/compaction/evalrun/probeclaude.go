@@ -121,19 +121,13 @@ func Reload(items []llm.Item) string {
 		}
 	}
 	var b strings.Builder
-	skills, used := map[string]bool{}, 0
-	for _, r := range slices.Backward(results) {
-		c, ok := calls[r.CallID]
-		name := compaction.Argument(c.Arguments, "name")
-		if !ok || c.Name != "SkillUse" || name == "" || skills[name] {
-			continue
-		}
-		skills[name] = true
-		body := clipTokens(compaction.ResultText(r), reloadSkillTokens)
+	used := 0
+	for _, s := range compaction.LoadedSkills(items) {
+		body := clipTokens(s.Body, reloadSkillTokens)
 		if used += compaction.ApproxTokens(body); used > reloadSkillsTotal {
 			break
 		}
-		fmt.Fprintf(&b, "<skill name=%q>\n%s\n</skill>\n", name, body)
+		fmt.Fprintf(&b, "<skill name=%q>\n%s\n</skill>\n", s.Name, body)
 	}
 	for _, p := range recentFiles(items, reloadFiles) {
 		out, ok := lastRead(results, calls, p)

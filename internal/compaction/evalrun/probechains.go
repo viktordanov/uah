@@ -20,14 +20,14 @@ const (
 )
 
 // probeChains are the chained strategies a probe can name: the chained
-// replay's, the real remote compaction, and the probes' own. S1b's is
+// replay's (S4 and S5 among them), the real remote compaction, and the
+// probes' own. S1b's is
 // there once this branch has elision that deletes whole calls
 // (deleteElision).
 func probeChains() []Chained {
 	all := append(ChainStrategies(), RemoteChained(),
 		Chained{Name: ProductionStub, Compactor: chainProduction(stubbing(compaction.DefaultElision))},
-		Chained{Name: CodexLocal, Compactor: chainSummary(false), Prompt: compaction.CodexPrompt},
-		claudeCodeChained())
+		Chained{Name: CodexLocal, Compactor: chainSummary(false), Prompt: compaction.CodexPrompt})
 	if rules, ok := deleteElision(compaction.DefaultElision); ok {
 		all = append(all, Chained{Name: ProductionDelete, Compactor: chainProduction(rules)})
 	}

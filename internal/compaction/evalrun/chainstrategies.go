@@ -65,8 +65,9 @@ var errNothingToCover = errors.New("nothing to compact")
 // local summary, the summary with uah's ledger, uah's automatic compaction
 // (elision first, then a summary that keeps the last calls) with each
 // elision shape (stubs in place, or the calls deleted whole), Codex's remote
-// shape, and masking (hypothesis H1): every tool output older than the last
-// n calls is a stub, and every call and reasoning item stays.
+// shape, masking (hypothesis H1): every tool output older than the last
+// n calls is a stub, and every call and reasoning item stays; and the
+// probes' S4 (UahHybrid) and S5 (ClaudeCodeStyle).
 func ChainStrategies() []Chained {
 	return []Chained{
 		{Name: "codex (summary)", Compactor: chainSummary(false)},
@@ -77,6 +78,8 @@ func ChainStrategies() []Chained {
 		{Name: "mask (last 3 calls)", Compactor: chainMask(3)},
 		{Name: "mask (last 5 calls)", Compactor: chainMask(5)},
 		{Name: "mask (last 10 calls)", Compactor: chainMask(10)},
+		hybridChained(),
+		claudeCodeChained(),
 	}
 }
 

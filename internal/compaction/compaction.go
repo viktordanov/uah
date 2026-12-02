@@ -108,6 +108,13 @@ type Record struct {
 	// Ledger is the state ledger uah generated from the covered items
 	// (Ledger), sent after the summary.
 	Ledger string `json:"ledger,omitempty"`
+	// Pin, when positive, keeps the covered user messages oldest first
+	// (Pinned) up to this many tokens, instead of Codex's newest first
+	// (Kept, Keep): the hybrid strategy's pinned user words.
+	Pin int `json:"pin,omitempty"`
+	// Log is the hybrid strategy's summary log: one entry per stretch of
+	// the raw covered history, oldest first. Summary is its rendered text.
+	Log []LogEntry `json:"log,omitempty"`
 	// Stats measure the compaction; records before uah measured them have
 	// none.
 	Stats *Stats `json:"stats,omitempty"`
@@ -204,7 +211,8 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 
 // Apply rewrites input, whose first item is the system message, with the
 // record: the system message, the covered developer messages (Developer),
-// the covered user messages that Kept keeps (up to the record's cap), the
+// the covered user messages that Kept keeps (up to the record's cap), or
+// Pinned when the record pins them, the
 // summary, and the items after the covered ones, with the elided outputs as
 // stubs and the deleted calls left out. The covered configuration updates are dropped (Configured). A tool result whose call was covered
 // becomes a user-role note, so no output lacks its call. A record that
@@ -221,7 +229,7 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 		return nil, err
 	}
 	developer := Developer(covered)
-	kept := Kept(covered[min(rec.Floor, len(covered)):], rec.keepTokens())
+	kept := rec.kept(covered[min(rec.Floor, len(covered)):])
 	out := make([]llm.Item, 0, 2+len(developer)+len(kept)+len(tail))
 	out = append(out, input[0])
 	out = append(out, developer...)
@@ -231,6 +239,16 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 	}
 
 	return append(out, detachOrphans(Delete(Elide(tail, rec.Elided), rec.Deleted))...), nil
+}
+
+// kept are the covered user messages the record keeps: Pinned when it
+// pins them, else Kept up to its cap.
+func (r Record) kept(covered []llm.Item) []llm.Item {
+	if r.Pin > 0 {
+		return Pinned(covered, r.Pin)
+	}
+
+	return Kept(covered, r.keepTokens())
 }
 
 // summaryItems are what replaces the covered items after the kept user
