@@ -30,6 +30,6 @@
   "concurrency": 4,
   "model": "gpt-6.2-astra",
   "effort": "high",
-  "max_calls": 800,
+  "max_calls": 950,
   "seed": 164
 }
