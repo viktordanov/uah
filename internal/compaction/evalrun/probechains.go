@@ -20,11 +20,11 @@ const (
 	CodexLocal       = "codex local (Codex's prompt)"
 )
 
-// LargerLedgerTokens is S1c's ledger cap (compaction.Settings.LedgerTokens):
-// in the chained replay of the six sessions, the smallest of 2k, 4k and 8k
-// that kept the failing commands as S4 keeps them (100, 100 and 87% at
-// rounds 1, 3 and 6, against 100, 84 and 77% at the default 850).
-const LargerLedgerTokens = 2_000
+// LargerLedgerTokens is S1c's ledger cap (compaction.Settings.LedgerTokens).
+// In the chained replay of the six sessions, 4k kept every failing command
+// at rounds 1, 3 and 6 (100, 84 and 77% at the default 850; 100, 100 and
+// 87% at 2k) for about 1.3k more tokens after a summary than 850.
+const LargerLedgerTokens = 4_000
 
 // probeChains are the chained strategies a probe can name: the chained
 // replay's (S4 and S5 among them), the real remote compaction, and the
