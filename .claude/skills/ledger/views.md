@@ -44,7 +44,7 @@ Rules for the shape:
   owner should look at them, not by number. `Waits for` names who acts
   and on what. The Open row in `LEDGER.md` stays the place for status.
 - **Bugs-list entries** can be rows too, by the name the Bugs list gives
-  them (`A1`), when they belong to the view's target. Their text stays in
+  them (`B1`), when they belong to the view's target. Their text stays in
   `BUGS-VIEW.md`.
 - **Sections are optional.** Add one only when an item has sub-steps,
   numbers or reading the table cannot hold. Keep it to facts and

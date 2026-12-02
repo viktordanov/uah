@@ -19,8 +19,8 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 162 | Password prompts in the agent's commands | researched | Owner: go or not; four questions to measure first |
-| 164 | Compaction quality after many rounds (track C) | in progress | Agent: the pilot (about 60 real calls), then the test tree |
-| 165 | One model profile in the harness (track B) | open | Agent: build after the Bugs list's A1 to A3 |
+| 164 | Compaction quality after many rounds | in progress | Agent: the pilot (about 60 real calls), then the test tree |
+| 165 | One model profile in the harness | open | Agent: build after the Bugs list's B1 to B3 |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -124,7 +124,7 @@ Folder: [162-password-prompts/](162-password-prompts/README.md). Design: [shell-
 **Progress.**
 - 2026-12-01 · Researched: possible for `sudo` and ssh through the askpass hooks, answered by `uah askpass` over the tool bridge from a masked prompt; safe only if the helper answers a known program, never the agent. git HTTPS last. Four questions to measure before building.
 
-### 164 · Compaction quality after many rounds (track C)
+### 164 · Compaction quality after many rounds
 
 Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [compaction-strategies.md](../design/compaction-strategies.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
 
@@ -133,18 +133,18 @@ Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [co
 **Progress.**
 - 2026-12-02 · Six sessions copied to `~/.uah/cache/compaction-lab`; the outside research report (`164-compaction-quality/research.md`) gave hypotheses H1 to H14.
 - 2026-12-02 · `compaction.Strategy` (`Automatic` the default) and the chained replay `uah compaction eval --chain`, on `feat/compaction-strategy` (1eaf20aa).
-- 2026-12-02 · E0: every recorded compaction reproduces (1eaf41a5, 1eaf99b2); estimate against reported input 1.42 on gpt-6.2-astra (Bugs list A2).
-- 2026-12-02 · E1: an output stubbed in place drops the later reasoning (`prefix_mismatch`); whole-item deletes keep it (A1, A3).
-- 2026-12-02 · The owner agreed tracks A (A1 to A3), B (165) and C (this item).
+- 2026-12-02 · E0: every recorded compaction reproduces (1eaf41a5, 1eaf99b2); estimate against reported input 1.42 on gpt-6.2-astra (Bugs list B3).
+- 2026-12-02 · E1: an output stubbed in place drops the later reasoning (`prefix_mismatch`); whole-item deletes keep it (B1, B2).
+- 2026-12-02 · The owner agreed the compaction view: this item, 165, and the Bugs list's B1 to B3.
 
-### 165 · One model profile in the harness (track B)
+### 165 · One model profile in the harness
 
 Folder: [165-model-profile/](165-model-profile/README.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
 
 **Intent.** The owner, 2026-12-02: "different models count tokens differently. That feels like something we should be able to centrally handle on a harness model interface"; "we need a better mechanism for this. Like a central place so that updates, if it's necessary to do them over time, ... more central and easy to follow." **(from Claude)** One profile per model in `internal/models` (the window, token counting with reasoning, whether in-place edits are safe, whether old reasoning is replayed), read by the estimator, elision and the compaction strategies.
 
 **Progress.**
-- 2026-12-02 · Added. A1 and A2 are the cases a profile would have caught.
+- 2026-12-02 · Added. B1 and B3 are the cases a profile would have caught.
 
 ## Done
 

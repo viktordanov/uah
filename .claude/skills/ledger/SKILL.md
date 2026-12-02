@@ -182,10 +182,10 @@ Both tables have three columns:
 |---|---|---|
 | 164 · Compaction quality (overall) | `[████░░░░░░] 40%` | `feat/compaction-strategy` |
 | ↳ The pilot, about 60 real calls | `[██░░░░░░░░] 20%` | `feat/compaction-strategy` |
-| A1 · Elision deletes whole items | `[░░░░░░░░░░] 0%` | — |
+| B1 · Elision deletes whole items | `[░░░░░░░░░░] 0%` | — |
 ```
 
-- **What:** the item number (or a Bugs-list name such as `A1`) and a short
+- **What:** the item number (or a Bugs-list name such as `B1`) and a short
   title. Sub-steps follow their item, with `↳`. Keep a table to about
   eight rows.
 - **Progress:** ten cells, one `█` for each 10 percent, `░` for the rest,
