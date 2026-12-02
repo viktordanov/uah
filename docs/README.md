@@ -52,6 +52,7 @@ Design:
 34. [Token statistics](design/token-stats.md): `uah stats`, the tokens of every session by day, week, month, model, workspace, or source, with descriptive statistics; what uah records, what TokScale does, the gaps (runs across midnight, auto-review), and the open decisions.
 35. [The advisor](design/advisor.md): how Claude Code's advisor tool works (the server tool, what it forwards, the system prompt's section on when to call it), and uah's `advisor`: a stronger model on the openai-codex subscription, or any program that reads the conversation on stdin, such as `claude -p` or `uah exec -`; the limits, the trust rules, and what the real runs found
 36. [New settings after an update](design/new-settings.md): how Codex and Claude Code record what they showed, the options for telling people about a new setting, and what uah does: a one-time notice in the TUI, `uah config update` adding the setting commented out, and the customization skill
+38. [Compaction strategies](design/compaction-strategies.md): experiments for compaction that still works after many rounds: what the owner's sessions show, how real sessions are used with approval, the research, the chained harness and its probes, hypotheses H1 to H14 with their decision rules and results, and one `compaction.Strategy` in the architecture.
 
 Reference:
 

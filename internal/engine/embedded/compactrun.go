@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -86,157 +85,85 @@ func (c *compactor) stillFull(input []llm.Item, rec compaction.Record, trigger c
 		"automatic compaction stops for this run (/compact still works)", kept, limit)
 }
 
+// compact makes the next record with the compactor's strategy and saves
+// it. A /clear runs no hook and reports no mismatch: it drops everything.
 func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.RequestOptions, ask compactionAsk) (compaction.Record, error) {
 	start := time.Now()
-	if ask.trigger == compaction.TriggerClear {
-		return c.clear(req.Input, ask, start)
-	}
-	c.mu.Lock()
-	stale := c.stale
-	c.mu.Unlock()
-	if stale {
-		c.reportStale(compaction.ErrMismatch, true)
-	}
-	if c.before != nil {
-		if err := c.before(ctx, ask.trigger); err != nil {
-			return compaction.Record{}, fmt.Errorf("compaction was stopped: %w", err)
+	if ask.trigger != compaction.TriggerClear {
+		c.mu.Lock()
+		stale := c.stale
+		c.mu.Unlock()
+		if stale {
+			c.reportStale(compaction.ErrMismatch, true)
+		}
+		if c.before != nil {
+			if err := c.before(ctx, ask.trigger); err != nil {
+				return compaction.Record{}, fmt.Errorf("compaction was stopped: %w", err)
+			}
 		}
 	}
-	if ask.trigger == compaction.TriggerAuto {
-		if rec, ok, err := c.elide(req.Input, ask, start); ok || err != nil {
-			return rec, err
-		}
+	latest := c.latest()
+	strategy := c.strategy
+	if strategy == nil {
+		strategy = compaction.Automatic{}
 	}
-	if c.usesRemote(ask) {
-		if rec, ok, err := c.tryRemote(ctx, req, opts, ask, start); ok {
-			return rec, err
-		}
-	}
-	covered := c.coverage(req.Input)
-	if covered == 0 {
-		return compaction.Record{}, errNothingToCompact
-	}
-	summarize := c.summarize
-	if summarize == nil {
-		summarize = c.localSummary(req.Model.ReasoningEffort, opts.CacheKey, ask.focus)
-	}
-	summary, err := summarize(ctx, c.apply(req.Input[:1+covered]))
+	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
+	env := c.env(req, opts, ask, latest)
+	rec, err := strategy.Compact(ctx, creq, env)
 	if err != nil {
 		return compaction.Record{}, err
 	}
-	rec, err := compaction.NewRecordCovering(req.Input, covered, summary.Text, ask.trigger, c.summaryModel(), time.Now().UTC())
-	if err != nil {
-		return compaction.Record{}, err
+	err = c.log.Append(rec)
+	if err != nil && env.Remote != nil && rec.Stats != nil && rec.Stats.Strategy == compaction.StrategyRemote && ctx.Err() == nil {
+		// A remote record that cannot be saved is a failed remote
+		// compaction: the strategy runs again without it, as Codex falls
+		// back to the local summary.
+		if c.logger != nil {
+			c.logger.LogAttrs(ctx, slog.LevelWarn, "remote compaction failed; summarizing locally", slog.String("error", err.Error()))
+		}
+		env.Remote = nil
+		if rec, err = strategy.Compact(ctx, creq, env); err != nil {
+			return compaction.Record{}, err
+		}
+		err = c.log.Append(rec)
 	}
-	window := compaction.ContextWindow(c.next.currentModel(), c.window, c.windows)
-	rec.Keep, rec.Focus = c.settings.KeepFor(window), strings.TrimSpace(ask.focus)
-	c.carry(&rec, req.Input)
-	rec.Ledger = compaction.Ledger(req.Input[1+rec.Floor:1+rec.Covered], rec.Focus)
-	stats := c.measure(req.Input, rec, ask, start, compaction.StrategyLocal)
-	stats.SummaryTokens, stats.Call = int64(compaction.ApproxTokens(summary.Text)), compaction.UsageOf(summary.Usage)
-	stats.LedgerTokens, stats.Elided = int64(compaction.ApproxTokens(rec.Ledger)), len(rec.Elided)
-	rec.Stats = &stats
-	if err := c.log.Append(rec); err != nil {
+	if err != nil {
 		return compaction.Record{}, err
 	}
 
 	return rec, nil
 }
 
-// coverage is how many items a summary covers: all but the new messages
-// and the last compact_keep_recent_calls tool calls, which stay verbatim;
-// never less than the latest compaction covers, and everything when the
-// kept calls would take more than a quarter of the window.
-func (c *compactor) coverage(input []llm.Item) int {
-	floor := c.recordFloor(input)
-	all := max(compaction.Coverable(input), floor)
-	covered := max(compaction.CoverableKeeping(input, c.settings.KeepCalls), floor)
-	window := compaction.ContextWindow(c.next.currentModel(), c.window, c.windows)
-	if covered == 0 || compaction.EstimateTokens(input[1+covered:]) > window/4 {
-		return all
-	}
-
-	return min(covered, all)
-}
-
-// elideEnough is how far under the automatic limit an elision pass must
-// bring the context to replace a summary, in quarters: otherwise the next
-// few requests would compact again.
-const elideEnough = 3
-
-// elide tries the cheaper step first: the old tool outputs the elision
-// rules pick become stubs, on top of the latest compaction. ok is false
-// when elision is off, picks nothing, or would leave the context above
-// three quarters of the automatic limit; the summary runs then.
-func (c *compactor) elide(input []llm.Item, ask compactionAsk, start time.Time) (compaction.Record, bool, error) {
+// latest is a copy of the session's latest compaction, nil when there is
+// none or it no longer matches the history.
+func (c *compactor) latest() *compaction.Record {
 	c.mu.Lock()
-	var base compaction.Record
-	if c.record != nil && !c.stale {
-		base = *c.record
+	defer c.mu.Unlock()
+	if c.record == nil || c.stale {
+		return nil
 	}
-	c.mu.Unlock()
-	view, err := compaction.Apply(input, base)
-	if err != nil {
-		return compaction.Record{}, false, nil // the summary handles a mismatch
-	}
-	ids := c.settings.Elision.Elidable(view, base.Elided)
-	if len(ids) == 0 {
-		return compaction.Record{}, false, nil
-	}
-	rec := base.WithElided(ids)
-	rec.Trigger, rec.At, rec.Stats = compaction.TriggerAuto, time.Now().UTC(), nil
-	stats := c.measure(input, rec, ask, start, compaction.StrategyElide)
-	if stats.After > c.autoLimit()*elideEnough/4 {
-		return compaction.Record{}, false, nil
-	}
-	stats.Elided = len(rec.Elided)
-	rec.Stats = &stats
-	if err := c.log.Append(rec); err != nil {
-		return compaction.Record{}, false, err
-	}
+	rec := *c.record
 
-	return rec, true, nil
+	return &rec
 }
 
-// measure is a compaction's stats before its summary's: the context in use
-// before, the estimate of the request after, the phase, and the time since
-// start.
-func (c *compactor) measure(input []llm.Item, rec compaction.Record, ask compactionAsk, start time.Time, strategy compaction.Strategy) compaction.Stats {
-	stats := compaction.Stats{Strategy: strategy, Phase: compaction.PhaseOf(input), Before: ask.used, Duration: time.Since(start).Milliseconds()}
-	if view, err := compaction.Apply(input, rec); err == nil {
-		stats.After = compaction.EstimateTokens(view)
+// env is what the strategy may use for this compaction: the current
+// model's window and automatic limit, the settings, the local summary
+// call, and the provider's remote compaction when it is on.
+func (c *compactor) env(req llm.Request, opts llm.RequestOptions, ask compactionAsk, latest *compaction.Record) compaction.Env {
+	env := compaction.Env{
+		Window:    compaction.ContextWindow(c.next.currentModel(), c.window, c.windows),
+		Limit:     c.autoLimit(),
+		Settings:  c.settings,
+		Model:     c.next.currentModel(),
+		Summarize: c.localSummary(req.Model.ReasoningEffort, opts.CacheKey, ask.focus),
+		Logger:    c.logger,
+	}
+	if c.remote {
+		env.Remote = remoteCompactor{c: c, req: req, opts: opts, latest: latest}
 	}
 
-	return stats
-}
-
-// clear records a /clear: every item so far is dropped from what the model
-// sees, with no summary and no model call. The session file keeps them.
-func (c *compactor) clear(input []llm.Item, ask compactionAsk, start time.Time) (compaction.Record, error) {
-	if compaction.Coverable(input) == 0 {
-		return compaction.Record{}, errNothingToCompact
-	}
-	rec, err := compaction.NewClear(input, time.Now().UTC())
-	if err != nil {
-		return compaction.Record{}, err
-	}
-	stats := c.measure(input, rec, ask, start, compaction.StrategyClear)
-	rec.Stats = &stats
-	if err := c.log.Append(rec); err != nil {
-		return compaction.Record{}, err
-	}
-
-	return rec, nil
-}
-
-// summaryModel is the model that writes the summary: compact_model, or the
-// session's current model, as Codex's local compaction uses.
-func (c *compactor) summaryModel() string {
-	if c.settings.Model != "" {
-		return c.settings.Model
-	}
-
-	return c.next.currentModel()
+	return env
 }
 
 // localSummary asks the summary model with the configured prompt and the
@@ -265,19 +192,6 @@ func tailOf(view []llm.Item, n int) int64 {
 	n = min(max(n, 0), len(view))
 
 	return compaction.EstimateTokens(view[len(view)-n:])
-}
-
-// recordFloor is how many items of input the latest compaction covers, when
-// it still applies: a new compaction covers at least as many, so a /clear
-// stays cleared even when the messages after it are pending again.
-func (c *compactor) recordFloor(input []llm.Item) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.record == nil || c.stale || c.record.Covered > len(input)-1 {
-		return 0
-	}
-
-	return c.record.Covered
 }
 
 // pendingCount is how many items at the end of input are the pending

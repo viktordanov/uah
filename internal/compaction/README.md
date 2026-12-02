@@ -5,19 +5,20 @@
 uah compacts a long conversation as Codex does: the earlier user messages stay verbatim, and the rest is replaced by a model-written handoff summary, or on OpenAI providers by the provider's encrypted compaction item. uah adds a state ledger read from the tool calls, keeps the last tool calls verbatim, first replaces old tool outputs with stubs when that frees enough, and measures every compaction, with an offline evaluation over recorded sessions.
 <!-- /memoria:export -->
 
-This package holds everything about compaction that does not depend on the engine: the request rewrite, the state ledger and the facts it lists, elision, the summary call over any runner `llm.Adapter`, the token estimates, the context window lookup, the compaction log, and the stats. The embedded engine (`internal/engine/embedded/compact.go` and the files next to it) decides when to compact, runs the summary call or the remote compaction, and emits the events. `eval` and `evalrun` below it measure strategies offline. The facts about Codex were checked against Codex `rust-v0.156.1` (local compaction) and `rust-v0.159.1` (remote compaction), and the facts about the runner against unreal-agent v0.1.1. The [design record](../../docs/design/compaction.md) has the measurements behind the defaults.
+This package holds everything about compaction that does not depend on the engine: the strategy that makes each record (`Strategy`, `Automatic`), the request rewrite, the state ledger and the facts it lists, elision, the summary call over any runner `llm.Adapter`, the token estimates, the context window lookup, the compaction log, and the stats. The embedded engine (`internal/engine/embedded/compact.go` and the files next to it) decides when to compact, gives the strategy the summary call and the provider's remote compaction, saves the record, and emits the events. `eval` and `evalrun` below it measure strategies offline. The facts about Codex were checked against Codex `rust-v0.156.1` (local compaction) and `rust-v0.159.1` (remote compaction), and the facts about the runner against unreal-agent v0.1.1. The [design record](../../docs/design/compaction.md) has the measurements behind the defaults.
 
 1. [The request rewrite](#the-request-rewrite)
-2. [What a summary keeps](#what-a-summary-keeps)
-3. [The summary call](#the-summary-call)
-4. [Remote compaction](#remote-compaction)
-5. [Persistence and resume](#persistence-and-resume)
-6. [Triggers](#triggers)
-7. [Measuring compaction](#measuring-compaction)
-8. [The context meter](#the-context-meter)
-9. [Failures](#failures)
-10. [Settings](#settings)
-11. [Extension points](#extension-points)
+2. [The strategy](#the-strategy)
+3. [What a summary keeps](#what-a-summary-keeps)
+4. [The summary call](#the-summary-call)
+5. [Remote compaction](#remote-compaction)
+6. [Persistence and resume](#persistence-and-resume)
+7. [Triggers](#triggers)
+8. [Measuring compaction](#measuring-compaction)
+9. [The context meter](#the-context-meter)
+10. [Failures](#failures)
+11. [Settings](#settings)
+12. [Extension points](#extension-points)
 <!-- /memoria:section -->
 
 <!-- memoria:section id="rewrite" files="compaction.go keep.go elide.go" -->
@@ -61,6 +62,21 @@ user       "also run the tests"
 A second compaction covers more items and replaces the first summary. Its summary call sees the first summary, so nothing is lost; the user messages still come from the covered items, so they stay verbatim.
 <!-- /memoria:section -->
 
+<!-- memoria:section id="strategy" files="strategy.go automatic.go" -->
+## The strategy
+
+A `Strategy` decides what a compaction does. `Compact` takes a `Request` (the history, the latest record, the trigger, the `/compact` focus, the context in use, and the start time) and an `Env` (the window, the automatic limit, the `Settings`, the current model, a `Summarizer`, an optional `RemoteCompactor`, and a logger). It returns the next record, with its stats. It does not save the record, and it does not decide when to compact: the engine does both. `Request.Latest` is nil when there is no record, or when the saved one no longer matches the history.
+
+`Automatic` is the default, and it is what uah does today:
+
+1. A `/clear` (`TriggerClear`) drops everything, with no model call (`NewClear`).
+2. An automatic compaction first tries elision on top of the latest record. It keeps the stubs when they bring the context to three quarters of the automatic limit or less.
+3. When `Env.Remote` is set and the `/compact` has no focus, it asks the provider for its remote compaction. A failure, other than a cancel or nothing to compact, is logged, and the local summary runs.
+4. Else it writes a local summary of all but the last tool calls, with the state ledger.
+
+`ErrNothingToCompact` means the history has nothing a compaction could cover yet. The engine's compactor and `evalrun`'s "uah automatic" run the same `Automatic` code.
+<!-- /memoria:section -->
+
 <!-- memoria:section id="keeps" files="ledger.go facts.go elide.go compaction.go" -->
 ## What a summary keeps
 
@@ -82,7 +98,7 @@ The history can be larger than the window, for example when one tool output fill
 <!-- memoria:section id="remote" files="compaction.go settings.go" -->
 ## Remote compaction
 
-Codex `rust-v0.159.1` compacts on its OpenAI providers by sending the turn's request with a `{"type":"compaction_trigger"}` input item after the history; the provider answers with one `{"type":"compaction","encrypted_content":...}` item, which later requests send after the kept user messages in place of the history. The runner's `llm.Item` (v0.1.1) has neither item, so the engine's transport carries them (`internal/engine/embedded/remotecompact.go`). This package holds the record's side: `Record.Remote` is the item as the provider sent it, `RemotePlaceholder` is the message `Apply` puts where it goes, `RemoteMarker` finds that message in a request body, and `Settings.RemoteKeepFor` is Codex's 64,000-token cap on kept user messages (`RemoteKeepTokens`), at most a quarter of the window. The item cannot be read, so the ledger follows it as its own message.
+Codex `rust-v0.159.1` compacts on its OpenAI providers by sending the turn's request with a `{"type":"compaction_trigger"}` input item after the history; the provider answers with one `{"type":"compaction","encrypted_content":...}` item, which later requests send after the kept user messages in place of the history. The runner's `llm.Item` (v0.1.1) has neither item, so the engine's transport carries them (`internal/engine/embedded/remotecompact.go`). `Automatic` makes the record: it applies the latest record, stubs the newest tool outputs when the history is over 95% of the window (`ElideToFit`), and sends that view through `Env.Remote`, the engine's `RemoteCompactor`. This package holds the record's side: `Record.Remote` is the item as the provider sent it, `RemotePlaceholder` is the message `Apply` puts where it goes, `RemoteMarker` finds that message in a request body, and `Settings.RemoteKeepFor` is Codex's 64,000-token cap on kept user messages (`RemoteKeepTokens`), at most a quarter of the window. The item cannot be read, so the ledger follows it as its own message.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="persistence" files="log.go compaction.go rewind.go" -->
@@ -102,7 +118,7 @@ Going back to an earlier message writes a `Rewind` to its own log, `sessions/<id
 
 - **Manual.** `/compact` compacts before the live run's next model request, or before the first request of the next run when the session is idle.
 - **Clear.** `/clear` records a compaction with the `clear` trigger and no summary (`NewClear`): every item so far is dropped from what the model sees, with no model call, and the session and its file stay the same. Its `Floor` is its `Covered`; `Apply` leaves the items below a record's floor out entirely, and a later compaction carries the floor forward, so a summary after a clear keeps only the user messages after it. Codex and Claude Code start a new session for `/clear`; uah stays in the session, and `/new` starts a new one.
-- **Automatic.** Before each model request, when the context in use reaches the automatic limit (`Settings.Limit`) and there is something new to cover. It first tries elision; the summary runs when the stubs leave the context above three quarters of the limit. The limit is `auto_compact_percent` of the window (`AutoLimit`; 90 by default, as Codex), lowered to `model_auto_compact_token_limit` when that is smaller, as Codex takes the lower of its token limit and 90% of the window. The second condition stops a history that stays large after a compaction from compacting on every request. An automatic compaction that leaves the context at 95% of the limit or more (the system prompt and the kept messages alone fill it) reports a warning and stops automatic compaction for the run, since another summary cannot shrink what stays. That check is an estimate, which cannot see a remote compaction's item, so the first response after an automatic compaction checks again with the tokens it reports: at 95% of the limit or more, automatic compaction stops for the run too (`engine.AutoCompactionStopped`, `auto_compaction_stopped` in `uah exec --json`).
+- **Automatic.** Before each model request, when the context in use reaches the automatic limit (`Settings.Limit`) and there is something new to cover. The strategy decides what to do (see [The strategy](#the-strategy)). `Automatic` first tries elision; the summary runs when the stubs leave the context above three quarters of the limit. The limit is `auto_compact_percent` of the window (`AutoLimit`; 90 by default, as Codex), lowered to `model_auto_compact_token_limit` when that is smaller, as Codex takes the lower of its token limit and 90% of the window. The second condition stops a history that stays large after a compaction from compacting on every request. An automatic compaction that leaves the context at 95% of the limit or more (the system prompt and the kept messages alone fill it) reports a warning and stops automatic compaction for the run, since another summary cannot shrink what stays. That check is an estimate, which cannot see a remote compaction's item, so the first response after an automatic compaction checks again with the tokens it reports: at 95% of the limit or more, automatic compaction stops for the run too (`engine.AutoCompactionStopped`, `auto_compaction_stopped` in `uah exec --json`).
 
 The context in use is Codex's measure (`InUse`, after `get_total_token_usage`): the last response's total tokens plus an estimate of the items added after the last item the model produced, such as tool outputs and new messages. When the last response reported no usage (a provider without usage, or the first request after a compaction), the whole request is estimated. The estimate is Codex's: the model-visible bytes divided by four, 7,373 bytes for an image, and three quarters of the encoded length less 650 for encrypted reasoning.
 
@@ -114,11 +130,11 @@ The engine runs a compaction as a job under the run, not under the request. The 
 <!-- memoria:section id="measuring" files="stats.go eval/eval.go eval/facts.go eval/report.go evalrun/cut.go evalrun/capture.go evalrun/strategies.go evalrun/summaries.go evalrun/run.go evalrun/chain.go evalrun/chainstrategies.go evalrun/chainreport.go" -->
 ## Measuring compaction
 
-Every record carries `Stats`: the `Strategy` (local, remote, elide, clear), the `Phase` (pre-turn or mid-turn, `PhaseOf`), the tokens in use before and the estimate after, the summary's and the ledger's tokens, the stubbed outputs, the summary call's `Usage`, and the duration. `Stats.Line` is the one-line form `uah exec` and `uah sessions show` print, and `Stats.Attrs` the engine's log line.
+Every record carries `Stats`: the `Strategy`, a `Method` (local, remote, elide, clear), the `Phase` (pre-turn or mid-turn, `PhaseOf`), the tokens in use before and the estimate after, the summary's and the ledger's tokens, the stubbed outputs, the summary call's `Usage`, and the duration. `Stats.Line` is the one-line form `uah exec` and `uah sessions show` print, and `Stats.Attrs` the engine's log line.
 
 `eval` measures a strategy's rewrite of one request, with no I/O: `Measure` compares the request after with the `Case`'s request before, for tokens per `Actor`, headroom, the tokens after the prefix both share (the first request's cache miss), the recall of each fact `Kind` outside the system message (`ExtractFacts` of the covered items), the user messages and SkillUse bodies kept, whether the first user message is still there whole (`FirstUser`), and `Refetch`: among the next 20 Bash calls the session made, those that name a path or repeat a command whose output is gone. `Summarize` aggregates a strategy's results and `Write` prints Markdown tables of numbers only.
 
-`evalrun` runs it on recorded sessions. `Points` picks the cuts: the session's recorded compactions and the requests that first reached `Thresholds` (50k to 200k input tokens). `Cut` copies the session file up to an item, with every `ProcessGroupID` zeroed, since uagent kills the process groups a session file records as live when a run starts. It then appends a canceled `operation` line for each operation not yet ended at the cut, so opening the copy never runs a command again in the session's workspace; the items keep their sequences, which `Points` and the rewinds name. `Capture` opens the copy on the embedded engine in a scratch home, with the session's rewinds made by then, a client that records the first request and ends the run, and subagent tool names known but not offered, and returns that request. It runs on a bundled model that takes effort updates, offline, so the history's configuration updates stay in the request as the compactor sees them. `Strategies` are the strategies it compares, built from this package's functions; `Summaries` supplies summaries from the session's compaction log, a cache, a model (`Live`, only when asked), or `StubSummary`. `Run` reports the aggregates and how many recorded compactions the capture reproduced: each record applies to its own cut's request at the record's `Covered` (by `Shape`, as `Apply` checks; a compaction that kept the last calls covers fewer than `Coverable`), and how many of those have the same tool outputs (`Hash`). The hidden `uah compaction eval` prints them.
+`evalrun` runs it on recorded sessions. `Points` picks the cuts: the session's recorded compactions and the requests that first reached `Thresholds` (50k to 200k input tokens). `Cut` copies the session file up to an item, with every `ProcessGroupID` zeroed, since uagent kills the process groups a session file records as live when a run starts. It then appends a canceled `operation` line for each operation not yet ended at the cut, so opening the copy never runs a command again in the session's workspace; the items keep their sequences, which `Points` and the rewinds name. `Capture` opens the copy on the embedded engine in a scratch home, with the session's rewinds made by then, a client that records the first request and ends the run, and subagent tool names known but not offered, and returns that request. It runs on a bundled model that takes effort updates, offline, so the history's configuration updates stay in the request as the compactor sees them. `Strategies` are the strategies it compares, built from this package's functions; "uah automatic" runs `Automatic`, as if the request had just reached the limit; `Summaries` supplies summaries from the session's compaction log, a cache, a model (`Live`, only when asked), or `StubSummary`. `Run` reports the aggregates and how many recorded compactions the capture reproduced: each record applies to its own cut's request at the record's `Covered` (by `Shape`, as `Apply` checks; a compaction that kept the last calls covers fewer than `Coverable`), and how many of those have the same tool outputs (`Hash`). The hidden `uah compaction eval` prints them.
 
 Those cuts measure only a session's first compaction. The chained replay (`RunChain`, `uah compaction eval --chain`) measures the rounds after it. It captures each session's whole history once, with a longer time limit (`CaptureWithin`). It walks the points where the session sent a model request: before each run of items the model produced. At each point, the strategy's latest record rewrites the history so far. The replay keeps the estimate running, from the view after the latest compaction plus the raw items added since, so it applies a record only when it compacts. When the estimate reaches the automatic limit (90% of the window) and there is something new to cover, the strategy compacts. A compaction that leaves the context at or above the limit is stuck, and the replay compacts again only after the next user message, as the engine stops for the run. The strategies are `Compactor`s, a small interface: from the history and the latest record, the next record and the summary call's input. `ChainStrategies` are Codex's summary, the summary with the ledger, uah's automatic compaction as `compactrun.go` does it, Codex's remote shape, and masking (every tool output older than the last 3, 5 or 10 calls a stub, every call and reasoning item kept, a summary when that does not get under the limit). A summary reads the view, with the previous summary in it, as uah's call does; the cache key is the hash of that view. Offline, a stub stands in, with the hash's start so that each round's stub differs. For each round, `Round` holds the floor, the raw history added before the next compaction, the summary call's input, the first request's tokens past the prefix it shares with the request before (`eval.CacheMiss`), and `eval.Measure`'s facts for the first `ChainRounds` rounds, with the raw history as the request before. `WriteChain` prints each strategy's totals and rate (compactions per million raw tokens), each round's medians over the sessions that reached it, and each session's compactions.
 
@@ -148,7 +164,7 @@ A failed compaction never loses the request: it goes out uncompacted, and the en
 | The provider rejects the summary call, or it times out | Reported; the request goes out uncompacted. |
 | The model answers without text | Reported as a failure (`llmcall.ErrNoText`); Codex would store "(no summary available)" and drop the history, which loses more. |
 | The summary input overflows the window | Trimmed and retried, as in [The summary call](#the-summary-call). |
-| The provider answers a remote compaction without an item, or fails | The local summary runs instead, as in Codex. |
+| The provider answers a remote compaction without an item, or fails, or the engine cannot save its record | The local summary runs instead, as in Codex. For a record that cannot be saved, the engine runs the strategy again without the remote compaction. |
 | The history of a remote compaction is estimated to be over 95% of the window | The newest tool outputs go as stubs (`ElideToFit`) until it fits, as Codex's remote compaction trims them; the record, the ledger, and the stats are of the full history. When it is still over the window with every output a stub, the local summary runs instead, with no remote call. |
 | Automatic compaction fails three times in a row | Automatic compaction stops for the rest of the run; `/compact` still works. |
 | An automatic compaction leaves the context above the limit | Reported as a warning (`engine.Compacted.Warning`); automatic compaction stops for the rest of the run. |
@@ -179,10 +195,11 @@ A failed compaction never loses the request: it goes out uncompacted, and the en
 `/context` shows the window above `Limit` as the auto-compaction buffer.
 <!-- /memoria:section -->
 
-<!-- memoria:section id="extension" files="summary.go compaction.go" -->
+<!-- memoria:section id="extension" files="strategy.go summary.go compaction.go" -->
 ## Extension points
 
-- **Another summary strategy.** A `Summarizer` takes the history as the model sees it and returns the summary and its usage. The engine's compactor uses `Summarize` with the configured model and prompt unless its `summarize` field is set, so another strategy plugs in there without touching the rewrite. Add it to `evalrun.Strategies` to measure it against the others.
+- **Another strategy.** Write a type with the `Strategy` method. It gets the history, the latest record, and the `Env`, and returns the next record. The engine compactor's `strategy` field holds it (`Automatic` when it is nil). No setting chooses a strategy yet, so to use one, set that field where `internal/engine/embedded/wiring.go` builds the compactor; nothing else in the engine changes. Add it to `evalrun.Strategies` to measure it against the others first.
+- **Another summary call.** A `Summarizer` takes the history as the model sees it and returns the summary and its usage. The engine gives `Summarize` with the configured model and prompt in `Env.Summarize`; `evalrun` gives its recorded or cached summaries.
 - **An opaque compaction.** A provider item that the runner cannot represent goes in `Record.Remote`, with a transport that swaps the placeholder for it, as the remote compaction does.
 - **Another rewrite.** `Record` and `Apply` are pure functions of the builder's items. A different rewrite keeps the same contract: a record covers a prefix of the history, and its shape guards it.
 - **Hooks.** The engine's `BeforeCompact` callback runs as each compaction starts; the `PreCompact` hook attaches there.

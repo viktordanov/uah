@@ -18,8 +18,6 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 )
 
-var errNothingToCompact = errors.New("there is nothing to compact yet")
-
 // maxAutoFailures stops automatic compaction for the rest of a run after
 // this many failed attempts in a row, so a failing summary call is not
 // repeated before every model request.
@@ -50,11 +48,11 @@ type compactor struct {
 	emit func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger
+	// strategy decides what each compaction does; compaction.Automatic
+	// when nil.
+	strategy compaction.Strategy
 	// remote compacts into the provider's encrypted item (compactremote.go).
 	remote bool
-	// summarize is the summary call; compaction.Summarize over the
-	// switcher's current client when nil. A remote strategy plugs in here.
-	summarize compaction.Summarizer
 	// before runs as each compaction starts; an error cancels it. It is where
 	// a PreCompact hook attaches.
 	before func(context.Context, compaction.Trigger) error
