@@ -3,6 +3,7 @@ package embedded
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 // reasoning item, reason prefix_mismatch: the model then works without its
 // earlier thinking, and nothing else says so (experiment E1 in
 // docs/design/compaction-strategies.md). So every change is logged, and a
-// turn request whose removals are new or grew reports InputTransformed.
+// turn request reports InputTransformed for a reason that points to a uah
+// bug, once per run for each reason. A reason the model's design gives
+// (routineReasons) is only logged.
 
 // inputTransformation is one change to the request's input.
 type inputTransformation struct {
@@ -28,6 +31,13 @@ type inputTransformation struct {
 
 // removedAction is the action of an item the provider left out.
 const removedAction = "removed"
+
+// routineReasons are the reasons the model's design gives, which are only
+// logged: models before GPT-5.6 drop the reasoning of earlier turns with
+// turn_boundary (OpenAI's reasoning guide). Every other reason, such as
+// prefix_mismatch and any reason uah does not know, means uah changed
+// what the provider had seen, so the user is warned.
+var routineReasons = map[string]bool{"turn_boundary": true}
 
 // inputChanges groups the changes by type, action and reason, in the
 // order they first appear, and counts the removed items.
@@ -53,21 +63,30 @@ func inputChanges(ts []inputTransformation) ([]engine.InputChange, int) {
 }
 
 // inputChangedLocked logs a response's input changes and, for a turn
-// request, reports them when the items removed are more than the last
-// turn request's: a stubbed output keeps removing the same reasoning on
+// request, reports the changes whose reason is not routine and was not
+// reported yet in this run: a stubbed output removes the same reasoning on
 // every later request, which the user needs to hear once. It holds c.mu.
 func (c *modelCall) inputChangedLocked(model string, ts []inputTransformation) {
 	changes, removed := inputChanges(ts)
-	last := int64(0)
-	if c.kind == kindTurn && c.removed != nil {
-		last = c.removed.Swap(int64(removed))
-	}
 	if len(changes) == 0 {
 		return
 	}
+	var warn []engine.InputChange
+	faults := false
+	for _, ch := range changes {
+		if routineReasons[ch.Reason] {
+			continue
+		}
+		faults = true
+		if c.kind == kindTurn && c.warned != nil {
+			if _, seen := c.warned.LoadOrStore(ch.Reason, true); !seen || slices.ContainsFunc(warn, func(w engine.InputChange) bool { return w.Reason == ch.Reason }) {
+				warn = append(warn, ch)
+			}
+		}
+	}
 	if c.logger != nil {
 		level := slog.LevelInfo
-		if removed > 0 {
+		if faults {
 			level = slog.LevelWarn
 		}
 		parts := make([]string, 0, len(changes))
@@ -80,7 +99,13 @@ func (c *modelCall) inputChangedLocked(model string, ts []inputTransformation) {
 			slog.Int("removed", removed),
 			slog.String("changes", strings.Join(parts, "; ")))
 	}
-	if c.kind == kindTurn && int64(removed) > last {
-		c.pushLocked(engine.InputTransformed{At: time.Now(), Model: model, Removed: removed, Changes: changes})
+	if len(warn) > 0 {
+		n := 0
+		for _, ch := range warn {
+			if ch.Action == removedAction {
+				n += ch.Count
+			}
+		}
+		c.pushLocked(engine.InputTransformed{At: time.Now(), Model: model, Removed: n, Changes: warn})
 	}
 }

@@ -76,7 +76,9 @@ func (e AutoCompactionStopped) Text() string {
 // front end shows as a warning; Changes are all the changes, grouped. On
 // gpt-6.2-astra, an edit before a reasoning item removes every later
 // reasoning item (reason prefix_mismatch), so the model loses its earlier
-// thinking. The engine sends it when Removed is new or grows.
+// thinking. The engine sends it once per run for each reason that points
+// to a uah bug: prefix_mismatch, and any reason it does not know. A reason
+// the model's design gives, turn_boundary, is only logged.
 type InputTransformed struct {
 	At      time.Time
 	Model   string

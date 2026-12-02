@@ -38,8 +38,10 @@ func completedWith(removed int, extra string) string {
 }
 
 // TestInputTransformations: each response's input changes are logged with
-// their counts; a turn request warns (InputTransformed) only when its
-// removals are new or grew, and a direct call only logs.
+// their counts. A turn request warns (InputTransformed) once per run for
+// each reason that points to a uah bug, prefix_mismatch or one uah does not
+// know; turn_boundary, the model's design, is only logged, and so is a
+// direct call.
 func TestInputTransformations(t *testing.T) {
 	var mu sync.Mutex
 	var got []engine.InputTransformed
@@ -59,19 +61,18 @@ func TestInputTransformations(t *testing.T) {
 		readAttempt(t, ctx.Value(callKey{}).(*modelCall), stream)
 		require.NoError(t, done(nil))
 	}
+	boundary := `{"type":"reasoning","id":"rs_old","action":"removed","reason":"turn_boundary"}`
 
-	send(kindTurn, completedWith(2, ""))
-	send(kindTurn, completedWith(2, "")) // the same stubs, the same loss: no second warning
-	send(kindDirect, completedWith(5, ""))
-	send(kindTurn, completedWith(3, `{"type":"message","id":"msg_x","action":"truncated","reason":"too_long"}`))
+	send(kindTurn, completedWith(0, boundary))                                                                   // routine: logged only
+	send(kindDirect, completedWith(5, ""))                                                                       // a direct call: logged only
+	send(kindTurn, completedWith(2, boundary))                                                                   // warns for prefix_mismatch
+	send(kindTurn, completedWith(3, ""))                                                                         // the same reason again: no warning
+	send(kindTurn, completedWith(0, `{"type":"message","id":"msg_x","action":"truncated","reason":"too_long"}`)) // a new reason warns
 	send(kindTurn, completedWith(0, ""))
 
 	want := []engine.InputTransformed{
 		{Model: "gpt-6.2-astra", Removed: 2, Changes: []engine.InputChange{{Type: "reasoning", Action: "removed", Reason: "prefix_mismatch", Count: 2}}},
-		{Model: "gpt-6.2-astra", Removed: 3, Changes: []engine.InputChange{
-			{Type: "reasoning", Action: "removed", Reason: "prefix_mismatch", Count: 3},
-			{Type: "message", Action: "truncated", Reason: "too_long", Count: 1},
-		}},
+		{Model: "gpt-6.2-astra", Changes: []engine.InputChange{{Type: "message", Action: "truncated", Reason: "too_long", Count: 1}}},
 	}
 	for i := range got {
 		got[i].At = want[0].At
@@ -81,8 +82,10 @@ func TestInputTransformations(t *testing.T) {
 		"the model did not see those items", got[0].Text())
 
 	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
-	require.Len(t, lines, 4, "every response with changes is logged, the last has none")
-	assert.Contains(t, lines[0], `level=WARN msg="the provider changed the request's input" kind=turn model=gpt-6.2-astra removed=2 changes="reasoning removed prefix_mismatch: 2"`)
-	assert.Contains(t, lines[2], "kind=direct")
-	assert.Contains(t, lines[3], `changes="reasoning removed prefix_mismatch: 3; message truncated too_long: 1"`)
+	require.Len(t, lines, 5, "every response with changes is logged, the last has none")
+	assert.Contains(t, lines[0], `level=INFO msg="the provider changed the request's input" kind=turn model=gpt-6.2-astra removed=1 changes="reasoning removed turn_boundary: 1"`)
+	assert.Contains(t, lines[1], "kind=direct")
+	assert.Contains(t, lines[2], `level=WARN`)
+	assert.Contains(t, lines[2], `changes="reasoning removed prefix_mismatch: 2; reasoning removed turn_boundary: 1"`)
+	assert.Contains(t, lines[3], `level=WARN`)
 }

@@ -707,7 +707,7 @@ uah exec --ephemeral -o answer.md "..."           # keep no session; write the f
 | `text_delta`, `reasoning_delta`, `stream_reset` | While the model writes, before the final `assistant_message` |
 | `web_search` | When a [web search](#36-web-search) starts and when it ends, with its query or URL |
 | `compaction_started`, `compacted` | Around a compaction; `compacted` has its `stats`: the strategy, the tokens before and after, and the summary call's usage |
-| `input_transformed` | The provider removed items from the request before the model read them, such as old reasoning after an edit (`changes`: the count for each type, action and reason). It is sent when the number of removed items is new or grows |
+| `input_transformed` | The provider removed items from the request before the model read them, such as old reasoning after an edit (`changes`: the count for each type, action and reason). It is sent once per run for each reason that points to a uah bug (`prefix_mismatch`, or a reason uah does not know); `turn_boundary`, the model's own design, is only logged |
 | `auto_reviewed` | After each auto-review: the command, the verdict, its risk and reason, how long the review took, and the reviewer's tokens |
 | `goal_updated`, `goal_continued`, `goal_cleared` | A [goal](#32-goals) changed (the goal, what changed, and who changed it), uah starts a run for it, or it was cleared; the progress lines say each change |
 | `error` | A message did not reach the agent, or a run failed |

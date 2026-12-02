@@ -51,9 +51,9 @@ type modelCall struct {
 	log             *searchLog  // record the web searches
 	remote          *remoteCall // a remote compaction's answer
 	// logger gets the provider's changes to the input (inputchanges.go);
-	// removed is the items the session's last turn request had removed.
+	// warned holds the reasons already reported in this run.
 	logger     *slog.Logger
-	removed    *atomic.Int64
+	warned     *sync.Map
 	max        int
 	diag       io.Writer // a line per attempt: the run's stderr.log
 	wake, done chan struct{}
@@ -125,7 +125,7 @@ type attemptDiag struct {
 func (s *switcher) observe(ctx context.Context, kind string) (context.Context, func(error) error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	c := &modelCall{ctx: ctx, stop: stop, kind: kind, emit: s.stream, max: s.max, streamIdle: s.streamIdle, diag: s.diag, wake: make(chan struct{}, 1), done: make(chan struct{}), final: map[string]bool{}}
-	c.guardianMarkers, c.logger, c.removed = s.guardianMarkers, s.logger, &s.removed
+	c.guardianMarkers, c.logger, c.warned = s.guardianMarkers, s.logger, &s.warned
 	if id := s.latestResponse.Load(); id != nil {
 		c.parentResponse = *id
 	}
