@@ -286,7 +286,7 @@ The TUI reports the session's status to the terminal as OSC 7501, the [program s
 <!-- memoria:section id="look" files="state/wait.go render/panel.go render/approval.go render/questions.go render/modelpicker.go render/theme.go render/compact.go render/toolline.go render/screen.go render/markdown.go render/markdown/markdown.go render/markdown/blocks.go render/markdown/inline.go render/markdown/table.go render/markdown/highlight.go render/markdown/code.go render/markdown/quote.go bubble/model.go bubble/composer.go render/diff.go render/words.go state/context.go render/backtrack.go render/selection.go render/copytext.go state/title.go render/review.go render/overlay.go" -->
 ## The look
 
-The compact view is shaped like Codex's, in amber. The choices came from the style swatchbook and are listed in the [ledger](../../docs/ledger.md) (item 19).
+The compact view is shaped like Codex's, in amber. The choices came from the style swatchbook and are listed in item 19 of the old ledger (`git show 1eaf20aa:docs/ledger.md`); the [ledger](../../docs/ledger/LEDGER.md#done) keeps its Done row.
 
 | Part | Drawn as | Code |
 | --- | --- | --- |

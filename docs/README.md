@@ -1,4 +1,4 @@
-<!-- memoria:section id="overview" files="guide.md design/harness.md design/tui.md design/implementation.md design/state.md design/sandbox-research.md design/sandbox.md design/subagents.md design/compaction.md design/mcp.md design/usage.md design/images.md configuration.md ledger.md documentation/architecture.md documentation/memoria.md context-preparation.md design/shell-mode.md design/streaming.md design/markdown.md design/rewind.md design/selection.md design/codex-auth.md design/hosting.md design/editor.md design/system-prompt.md design/web-search.md design/review.md design/prompt-history.md design/tool-calls.md design/keys.md design/questions.md design/goal.md design/file-links.md design/background-shells.md design/tool-bridge.md" -->
+<!-- memoria:section id="overview" files="guide.md design/harness.md design/tui.md design/implementation.md design/state.md design/sandbox-research.md design/sandbox.md design/subagents.md design/compaction.md design/mcp.md design/usage.md design/images.md configuration.md ledger/LEDGER.md ledger/AGENT-RULES.md ledger/RESEARCH.md ledger/BUGS-VIEW.md ledger/COMPACTION-VIEW.md documentation/architecture.md documentation/memoria.md context-preparation.md design/shell-mode.md design/streaming.md design/markdown.md design/rewind.md design/selection.md design/codex-auth.md design/hosting.md design/editor.md design/system-prompt.md design/web-search.md design/review.md design/prompt-history.md design/tool-calls.md design/keys.md design/questions.md design/goal.md design/file-links.md design/background-shells.md design/tool-bridge.md" -->
 # Documentation
 
 <!-- memoria:export id="summary" -->
@@ -52,6 +52,7 @@ Design:
 34. [Token statistics](design/token-stats.md): `uah stats`, the tokens of every session by day, week, month, model, workspace, or source, with descriptive statistics; what uah records, what TokScale does, the gaps (runs across midnight, auto-review), and the open decisions.
 35. [The advisor](design/advisor.md): how Claude Code's advisor tool works (the server tool, what it forwards, the system prompt's section on when to call it), and uah's `advisor`: a stronger model on the openai-codex subscription, or any program that reads the conversation on stdin, such as `claude -p` or `uah exec -`; the limits, the trust rules, and what the real runs found
 36. [New settings after an update](design/new-settings.md): how Codex and Claude Code record what they showed, the options for telling people about a new setting, and what uah does: a one-time notice in the TUI, `uah config update` adding the setting commented out, and the customization skill
+37. [Password prompts in the agent's commands](design/shell-prompts.md): research on answering a command's `sudo`, ssh, or git password prompt from the TUI through the programs' askpass hooks and the tool bridge, what Codex and Claude Code do, and the safety conditions; not built
 38. [Compaction strategies](design/compaction-strategies.md): experiments for compaction that still works after many rounds: what the owner's sessions show, how real sessions are used with approval, the research, the chained harness and its probes, hypotheses H1 to H14 with their decision rules and results, and one `compaction.Strategy` in the architecture.
 
 Reference:
@@ -62,7 +63,11 @@ Reference:
 
 Work:
 
-1. [Ledger](ledger.md): the definitive list of work in progress, its scope, lanes, and log.
+1. [Ledger](ledger/LEDGER.md): the owner's intent for each open item, its status and progress, the direction, ideas for later, and the Done table.
+2. [Agent rules](ledger/AGENT-RULES.md): the rules for any agent that builds, runs, or tests uah.
+3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
+4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
+5. [Compaction view](ledger/COMPACTION-VIEW.md): where the compaction bugs, the model profile (165), and compaction quality (164) stand.
 
 Maintenance:
 

@@ -257,7 +257,7 @@ On the four Go tasks with no network (`go-cli-exit-codes`, `go-data-race`, `go-f
 - **The second clause cost time elsewhere.** "Send independent ones as separate calls in the same response" gave no gain on the network tasks over the short sentence, and on the Go tasks `full` was slower in both rounds (+5% over 48 runs per arm, p ≈ 0.006 in a permutation test on log wall time per task), with about 5% more output tokens and 5% more tool calls. `short` measured level with the control (−1%, 24 runs per arm). uah's prompt already asks for independent calls in parallel, and the model followed it here.
 - No needless escalations: none on the Go tasks, and on `home-config-surgery`, whose escalation is a write under `~`, the count and pass rate did not change.
 
-Kept: the short sentence ([ledger](../ledger.md) 106).
+Kept: the short sentence ([ledger](../ledger/LEDGER.md#done) 106).
 
 ## Adaptive effort in chats
 
@@ -341,23 +341,23 @@ An earlier window, with the change before its last step (B), gave the same again
 
 | Date | Decision | Ledger |
 | --- | --- | --- |
-| 2026-10-02 | `apply_patch` is a freeform tool only, as in Codex; old sessions' JSON calls are still read and replayed | [90](../ledger.md) |
-| 2026-10-02 | No placeholder wakes is the default, with a 5-minute safety valve (a call still running after 5 minutes wakes the model with its output so far); debounce, wake-when-all-done and both foreground variants were removed | [91](../ledger.md) |
+| 2026-10-02 | `apply_patch` is a freeform tool only, as in Codex; old sessions' JSON calls are still read and replayed | [90](../ledger/LEDGER.md#done) |
+| 2026-10-02 | No placeholder wakes is the default, with a 5-minute safety valve (a call still running after 5 minutes wakes the model with its output so far); debounce, wake-when-all-done and both foreground variants were removed | [91](../ledger/LEDGER.md#done) |
 | 2026-10-02 | The prompt stays Codex's adapted prompt; prompt-only async changes did not pay off | |
-| 2026-10-02 | The wake valve stays at 5 minutes (A); a 60 s valve (B) measured the same and releasing quick results early (C) was worse | [91](../ledger.md) |
+| 2026-10-02 | The wake valve stays at 5 minutes (A); a 60 s valve (B) measured the same and releasing quick results early (C) was worse | [91](../ledger/LEDGER.md#done) |
 | 2026-10-02 | Automatic checks after an edit are dropped: the model still ran the tests after each edit, so the check added work | |
 | 2026-10-02 | The corrected preamble is dropped, from uah and the runner fork (v0.5.2): it changed nothing measurable | |
-| 2026-10-02 | Lower effort for follow-up turns and the primed first turn become Lean mode, a setting off by default (`lean = "off" | "1-step" | "2-steps"`, `/config`): a request after tool results only goes one or two effort levels below the user's, never below low | [92](../ledger.md) |
-| 2026-10-02 | Lean mode keeps r0, every follow-up after tool results lower; r1 to r3 and their classifier are removed: changing the effort between requests more often cost more cache than the lower effort saved ([Lean mode rules](#lean-mode-rules)) | [92](../ledger.md) |
-| 2026-10-02 | Escalation on failure is dropped: a step back up per failing follow-up in a row brought no quality gain and cost cache ([Escalation on failure](#escalation-on-failure)) | [92](../ledger.md) |
-| 2026-10-02 | Lean mode is renamed adaptive effort and becomes a session setting like the effort: the session keeps it in its sidecar, `--adaptive-effort` wins, `adaptive_effort` is the default for new sessions, and `/adaptive` or `/config` changes the current session from its next model request | [92](../ledger.md) |
-| 2026-10-02 | The approvals of one response's calls run at once: hooks, auto-reviews, and prompts start when the response is stored, an interrupt ends them, and "don't ask again" settles the other open prompts it covers ([Parallel approvals](#parallel-approvals)) | [94](../ledger.md) |
-| 2026-10-03 | Without network in the sandbox, `Bash`'s description tells the model that a network command, localhost included, fails there and should ask for `require_escalated` from the first try; the clause asking for separate calls in one response is left out, since it slowed tasks without network ([Network commands escalated up front](#network-commands-escalated-up-front)) | [106](../ledger.md) |
-| 2026-10-06 | Subagents are left alone: the completion notification goes into the parent's live run, `wait_agent` waits 4.5 minutes (at least 1) and says a timeout is normal, a child's status keeps every answer, a wait does not repeat an answer the parent was told, and the tool text says to message a running agent only with news from the user, an answer, or a failure ([Leaving subagents alone](#leaving-subagents-alone)) | [140](../ledger.md) |
+| 2026-10-02 | Lower effort for follow-up turns and the primed first turn become Lean mode, a setting off by default (`lean = "off" | "1-step" | "2-steps"`, `/config`): a request after tool results only goes one or two effort levels below the user's, never below low | [92](../ledger/LEDGER.md#done) |
+| 2026-10-02 | Lean mode keeps r0, every follow-up after tool results lower; r1 to r3 and their classifier are removed: changing the effort between requests more often cost more cache than the lower effort saved ([Lean mode rules](#lean-mode-rules)) | [92](../ledger/LEDGER.md#done) |
+| 2026-10-02 | Escalation on failure is dropped: a step back up per failing follow-up in a row brought no quality gain and cost cache ([Escalation on failure](#escalation-on-failure)) | [92](../ledger/LEDGER.md#done) |
+| 2026-10-02 | Lean mode is renamed adaptive effort and becomes a session setting like the effort: the session keeps it in its sidecar, `--adaptive-effort` wins, `adaptive_effort` is the default for new sessions, and `/adaptive` or `/config` changes the current session from its next model request | [92](../ledger/LEDGER.md#done) |
+| 2026-10-02 | The approvals of one response's calls run at once: hooks, auto-reviews, and prompts start when the response is stored, an interrupt ends them, and "don't ask again" settles the other open prompts it covers ([Parallel approvals](#parallel-approvals)) | [94](../ledger/LEDGER.md#done) |
+| 2026-10-03 | Without network in the sandbox, `Bash`'s description tells the model that a network command, localhost included, fails there and should ask for `require_escalated` from the first try; the clause asking for separate calls in one response is left out, since it slowed tasks without network ([Network commands escalated up front](#network-commands-escalated-up-front)) | [106](../ledger/LEDGER.md#done) |
+| 2026-10-06 | Subagents are left alone: the completion notification goes into the parent's live run, `wait_agent` waits 4.5 minutes (at least 1) and says a timeout is normal, a child's status keeps every answer, a wait does not repeat an answer the parent was told, and the tool text says to message a running agent only with news from the user, an answer, or a failure ([Leaving subagents alone](#leaving-subagents-alone)) | [140](../ledger/LEDGER.md#done) |
 
 ## Still running and next
 
-- Nothing is running. Next: adaptive effort's sticky rule for later user messages ([Adaptive effort in chats](#adaptive-effort-in-chats)), and a decision model for effort routing against adaptive effort ([ledger](../ledger.md)).
+- Nothing is running. Next: adaptive effort's sticky rule for later user messages ([Adaptive effort in chats](#adaptive-effort-in-chats)), and a decision model for effort routing against adaptive effort ([ledger](../ledger/LEDGER.md#later)).
 
 ## For release notes
 
@@ -368,4 +368,4 @@ An earlier window, with the change before its last step (B), gave the same again
 - Escalations the model asks for together are reviewed together: four auto-reviews in one response now take about one review's time (3.5 s against 11.9 s), −24% wall time on that task, and an interrupt during reviews stops them at once.
 - Network commands go out of the sandbox on the first try: the `Bash` tool now tells the model that the sandbox blocks the network, localhost included, so it asks for the escalation up front instead of after a failed run. On a task of four API calls whose prompt does not mention the sandbox, −26% wall time and one model request fewer; no change on tasks without network.
 - Subagents are left alone: the main agent now hears that one finished during its own turn, waits instead of polling, and no longer messages running agents for status. On four subagent tasks × 8 against v1.9.5: no timed-out waits (39 of 90 before), 32% fewer parent requests while agents work, 11% fewer input tokens, the same pass rate and wall time.
-- The agent benchmark has 40 tasks, including a 27,000-line open-source repo, follow-up prompts, and a session long enough to compact ([ledger P7](../ledger.md), [agentbench](../../tools/agentbench/README.md)); its smoke run passed all 9 runs.
+- The agent benchmark has 40 tasks, including a 27,000-line open-source repo, follow-up prompts, and a session long enough to compact ([ledger P7](../ledger/LEDGER.md#p7--an-agent-level-harness-and-improvement-loop), [agentbench](../../tools/agentbench/README.md)); its smoke run passed all 9 runs.

@@ -43,7 +43,7 @@ What the developer message is for, when a session gets it, and the blocks it is 
 Without it, a model writes POSIX `sh` in fish, uses GNU flags on macOS, writes into a read-only sandbox, searches the disk for AGENTS.md files that are already in its prompt, and reruns commands whose output was cut. Each mistake costs a failed command and a turn.
 
 - **Benchmark:** in the agent benchmark, v1.8.0 with context preparation took 13% less wall time and had 39% fewer failed commands than v1.7.5 without it.
-- **First measurements:** the first round is in the [ledger](ledger.md) (row 108): fish syntax errors fell from 22 to 0, heredoc failures from 25 to 0, and AGENTS.md searches from 45 to 0.
+- **First measurements:** the first round is in the [ledger](ledger/LEDGER.md#done) (item 108): fish syntax errors fell from 22 to 0, heredoc failures from 25 to 0, and AGENTS.md searches from 45 to 0.
 
 <sub>[↑ Back to top](#context-preparation)</sub>
 

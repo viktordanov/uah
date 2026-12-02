@@ -56,7 +56,7 @@ The MCP tools are still offered directly: the model picks per task.
 
 ## The A/B test
 
-The question is whether models use the bridge, and whether it saves requests and tokens where MCP results are large, without costing anything elsewhere. The [code-mode study](../ledger.md) (item 143) has the plan:
+The question is whether models use the bridge, and whether it saves requests and tokens where MCP results are large, without costing anything elsewhere. The [code-mode study](../ledger/LEDGER.md#done) (item 143) has the plan:
 
 - **Arms:** A, the bridge off (`UAH_TOOL_BRIDGE=off`); B, the bridge on; C, the bridge on with the MCP tools offered only through it, if B shows the model rarely reaches for it.
 - **Tasks:** the benchmark's three MCP tasks on its incidents fixture server, a paged search of about 55 KB a page and a lookup by ID ([MCP tasks](../../tools/agentbench/README.md#mcp-tasks): `mcp-open-sev1`, three pages and 21 lookups; `mcp-timeout-summary`, nine pages, about 500 KB; `mcp-escalation-owner`, two pages, 23 lookups, and a code change); three large-output tasks; six ordinary tasks as guards.
