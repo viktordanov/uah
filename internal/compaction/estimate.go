@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 
 	"github.com/viktordanov/uah-core/harness/llm"
+
+	"github.com/viktordanov/uah/internal/models"
 )
 
 // imageBytes is Codex's estimate for one image (RESIZED_IMAGE_BYTES_ESTIMATE
@@ -29,11 +31,13 @@ func InUse(view []llm.Item, lastTotal int64) int64 {
 }
 
 // EstimateTokens is Codex's estimate of the tokens items take in a request:
-// the model-visible bytes divided by four, rounded up.
+// the model-visible bytes at the default model profile's bytes per token
+// (four), rounded up.
 func EstimateTokens(items []llm.Item) int64 {
+	p := models.DefaultProfile()
 	var total int64
 	for _, item := range items {
-		total += (itemBytes(item) + bytesPerToken - 1) / bytesPerToken
+		total += p.TokensForBytes(itemBytes(item))
 	}
 
 	return total

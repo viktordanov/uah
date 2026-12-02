@@ -1,8 +1,11 @@
 package compaction
 
-// DefaultContextWindow is the window of a model the table does not know, as
-// Codex assumes for unknown models.
-const DefaultContextWindow = 272_000
+import "github.com/viktordanov/uah/internal/models"
+
+// DefaultContextWindow is the window of a model that no catalog knows, as
+// Codex assumes for unknown models: the model profiles' default
+// (models.DefaultWindow).
+const DefaultContextWindow = models.DefaultWindow
 
 // DefaultAutoPercent is Codex's automatic compaction limit: 90% of the window.
 const DefaultAutoPercent = 90

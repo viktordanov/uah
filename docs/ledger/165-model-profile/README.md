@@ -9,4 +9,4 @@ The evidence so far:
 - E1, in [Compaction strategies, Results](../../design/compaction-strategies.md#results): on gpt-6.2-astra an output edited in place makes the server drop every later reasoning item (Bugs list B1).
 - E0, recorded in the ledger (item 164) and not yet in the design record: the token estimate against the reported input is 1.42 on gpt-6.2-astra and 0.9 on gpt-6-astra (Bugs list B3).
 
-Nothing is built. Designs and results go here.
+Built on `ledger/165-model-profile`: the table, its lookup, and two readers; see [design.md](design.md). Designs and results go here.
