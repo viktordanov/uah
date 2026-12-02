@@ -30,6 +30,11 @@ func TestProfileFor_MatchesTheFamily(t *testing.T) {
 		"gpt-7-sol":                "gpt-",
 		"gpt-daybreak-blue-latest": "gpt-",
 		"gpt-daybreak-red-latest":  "gpt-",
+		// Older and open-weight GPT models are not the "gpt-" fallback.
+		"gpt-4o":              "gpt-4",
+		"gpt-4.1-mini":        "gpt-4",
+		"gpt-oss:20b":         "gpt-oss",
+		"openai/gpt-oss-120b": "gpt-oss",
 		// Models that no row names get the default.
 		"codex-auto-review":             "",
 		"anthropic/claude-opus-5-5":     "",

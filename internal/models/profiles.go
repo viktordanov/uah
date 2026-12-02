@@ -21,6 +21,9 @@ package models
 //     (https://developers.openai.com/api/docs/guides/reasoning); not
 //     measured by uah.
 //
+// EditsInPlace is measured only on gpt-6.2 (E1). On the rows before it,
+// true is assumed from Q4's "GPT-6.2 and later".
+//
 // BytesPerToken and ReasoningRatio are Codex's values on every row until a
 // measurement says otherwise: B3 on the Bugs list (docs/ledger/BUGS-VIEW.md)
 // sets gpt-6.2's ReasoningRatio.
@@ -35,6 +38,10 @@ var profiles = []Profile{
 	// is not known. Source: Q4 ("GPT-6.2 and later").
 	{Family: "gpt-", BytesPerToken: 4, ReasoningRatio: 1, EditsInPlace: false, ReplaysReasoning: true},
 
+	// GPT-4 (gpt-4o, gpt-4.1): older models, kept out of the "gpt-" row;
+	// the default's values. Source: Codex (as the default).
+	{Family: "gpt-4", BytesPerToken: 4, ReasoningRatio: 1, EditsInPlace: true, ReplaysReasoning: true},
+
 	// GPT-5 to GPT-5.5 (gpt-5, gpt-5-codex, gpt-5.1-codex-max, gpt-5.4,
 	// gpt-5.5): reasoning.context is current_turn, so the server drops the
 	// reasoning of earlier turns (turn_boundary). Source: Q4.
@@ -46,7 +53,8 @@ var profiles = []Profile{
 
 	// GPT-6 (gpt-6-astra, gpt-6-sol, gpt-6-luna). The trailing dash keeps
 	// gpt-6.1 and later out of this row. E0 measured the estimate at 0.9 of
-	// the reported input here. Source: Q4 (as GPT-5.6).
+	// the reported input here. Source: assumed as GPT-5.6 and GPT-6.1 (Q4
+	// does not name GPT-6).
 	{Family: "gpt-6-", BytesPerToken: 4, ReasoningRatio: 1, EditsInPlace: true, ReplaysReasoning: true},
 
 	// GPT-6.1 (gpt-6.1-sol): all_turns. Source: Q4.
@@ -58,4 +66,9 @@ var profiles = []Profile{
 	// each reasoning token it took to make. Source: E1. E0 measured the
 	// estimate at 1.42 of the reported input here: B3 sets ReasoningRatio.
 	{Family: "gpt-6.2", BytesPerToken: 4, ReasoningRatio: 1, EditsInPlace: false, ReplaysReasoning: true},
+
+	// gpt-oss (open weights, served by Ollama, OpenRouter, or Fireworks):
+	// kept out of the "gpt-" row; the default's values. Source: Codex (as
+	// the default).
+	{Family: "gpt-oss", BytesPerToken: 4, ReasoningRatio: 1, EditsInPlace: true, ReplaysReasoning: true},
 }

@@ -15,13 +15,15 @@ The rows:
 | --- | --- | --- | --- |
 | `""` (default) | yes | yes | What uah did before (Codex's estimate) |
 | `gpt-` (newer OpenAI models, gpt-daybreak) | no | yes | Research Q4: "GPT-6.2 and later" |
-| `gpt-5` (5 to 5.5) | yes | no | Research Q4: `current_turn` |
-| `gpt-5.6` | yes | yes | Research Q4: `all_turns` |
-| `gpt-6-` | yes | yes | Research Q4 |
-| `gpt-6.1` | yes | yes | Research Q4 |
+| `gpt-4` (gpt-4o, gpt-4.1) | yes | yes | The default's values, kept out of `gpt-` |
+| `gpt-5` (5 to 5.5) | yes (assumed) | no | Research Q4: `current_turn` |
+| `gpt-5.6` | yes (assumed) | yes | Research Q4: `all_turns` |
+| `gpt-6-` | yes (assumed) | yes (assumed) | Assumed as GPT-5.6 and GPT-6.1; Q4 does not name GPT-6 |
+| `gpt-6.1` | yes (assumed) | yes | Research Q4 |
 | `gpt-6.2` | no | yes | E1, measured |
+| `gpt-oss` (open weights) | yes | yes | The default's values, kept out of `gpt-` |
 
-`BytesPerToken` is 4 and `ReasoningRatio` is 1 on every row: Codex's estimate. Only E1 is measured by uah; the other rows come from the research report and are not checked.
+`BytesPerToken` is 4 and `ReasoningRatio` is 1 on every row: Codex's estimate. Only E1 is measured by uah. "Assumed" edits in place come from Q4's "GPT-6.2 and later"; E1 tested gpt-6.2 alone.
 
 ## What reads it
 
@@ -54,6 +56,8 @@ Constants that are the same estimate in other places: `bytesPerToken` in `intern
 `fix/compaction-bugs` adds two seams in `internal/compaction`. After both branches are on one branch, replace the body of each with a profile read:
 
 - The "edits in place are safe" seam: `return models.ProfileFor(model).EditsInPlace`.
-- The per-model reasoning ratio: `return models.ProfileFor(model).ReasoningRatio`. Move the measured value for gpt-6.2 from the seam into the `gpt-6.2` row of `profiles.go`, with E0 as its source.
+- The per-model reasoning ratio: `return models.ProfileFor(model).ReasoningRatio`. Move the measured value for gpt-6.2 from the seam into the `gpt-6.2` row of `profiles.go`, with E0 as its source. Decide whether the `gpt-` row (gpt-6.3, gpt-7, gpt-daybreak) takes the same value: it is described as gpt-6.2, but it keeps 1 until someone changes it.
 
-Then check that the `gpt-` row is wanted: it gives gpt-6.3, gpt-7, and gpt-daybreak deletes only.
+Expect one merge conflict: the loop in `compaction.EstimateTokens` (`estimate.go`), which this branch changed to `p.TokensForBytes(itemBytes(item))`. If B3 threads the model into the estimate, read `models.ProfileFor(model)` there instead of `models.DefaultProfile()`.
+
+Then check that the `gpt-` row is wanted: after B1, it gives gpt-6.3, gpt-7, and gpt-daybreak deletes only. The `gpt-4` and `gpt-oss` rows keep older and open-weight GPT models out of it. `Manager.Profile` and `BundledProfile` have no caller yet; windows still go through `compaction.ContextWindow`.
