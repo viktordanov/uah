@@ -3,6 +3,7 @@ package bubble_test
 import (
 	"context"
 	"regexp"
+	"strconv"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,16 @@ import (
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
 
+// longTask makes the child's transcript taller than the window, to scroll.
+var longTask = func() string {
+	var b strings.Builder
+	for i := range 60 {
+		b.WriteString(`\nstep ` + strconv.Itoa(i))
+	}
+
+	return b.String()
+}()
+
 var agentID = regexp.MustCompile(`"agent_id":"(subagent-[0-9a-f-]{36})"`)
 
 // childQuestionDeps opens interactive sessions whose main agent spawns a
@@ -29,7 +40,7 @@ func childQuestionDeps(t *testing.T, gate <-chan struct{}) (bubble.Deps, *fakell
 	t.Helper()
 	env := harnesstest.NewEnv(t)
 	llm := fakellm.New(t,
-		fakellm.Reply{Calls: []fakellm.Call{{Name: "spawn_agent", Args: `{"message":"CHILD-Q decide"}`}}},
+		fakellm.Reply{Calls: []fakellm.Call{{Name: "spawn_agent", Args: `{"message":"CHILD-Q decide` + longTask + `"}`}}},
 		fakellm.Reply{From: func(req fakellm.Request) fakellm.Reply {
 			id := agentID.FindStringSubmatch(strings.Join(req.ToolOutputs, "\n"))[1]
 
@@ -97,8 +108,15 @@ func TestTUI_ASubagentAsks(t *testing.T) {
 
 	d.key('o', term.ModCtrl)
 	d.waitFor("agent Ada · ctrl+o back to the main agent")
-	assert.Contains(t, d.view(), "CHILD-Q decide", "the child's transcript")
+	assert.Regexp(t, `Waiting for your answer to Ada \(\d+s • esc to skip\)`, d.view(), "the status line says esc skips")
 	assert.Contains(t, d.view(), "Which way should the migration take?", "the question stays")
+	d.until("the child's transcript", func() bool { return strings.Contains(d.view(), "step 59") })
+	assert.NotContains(t, d.view(), "step 2\n")
+	for range 6 {
+		d.send(term.KeyPressMsg{Code: term.KeyPgUp})
+	}
+	assert.Contains(t, d.view(), "step 2", "pgup scrolls the child's transcript while the picker shows")
+	assert.Contains(t, d.view(), "Which way should the migration take?")
 
 	d.key('o', term.ModCtrl)
 	d.until("the main view", func() bool { return !strings.Contains(d.view(), "ctrl+o back to the main agent") })

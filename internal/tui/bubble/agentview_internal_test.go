@@ -1,6 +1,8 @@
 package bubble
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +10,8 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -57,4 +61,33 @@ func TestAgentView_StaleOpenIsDropped(t *testing.T) {
 	assert.True(t, stopped, "the stale watch is stopped")
 	assert.Nil(t, next.(Model).st.View, "the view did not move")
 	assert.Nil(t, next.(Model).watch)
+}
+
+// TestKeepDraft_KeepsImages: a draft put aside for a subagent's questions
+// comes back with its images, though an answer typed meanwhile dropped
+// them; text left in the composer by questions that ended comes first.
+func TestKeepDraft_KeepsImages(t *testing.T) {
+	img := images.Image{Label: "[Image #1]", Ref: strings.Repeat("a", 64) + ".png", Width: 2, Height: 2}
+	asked := session.QuestionsAsked{ID: "q1", Questions: []engine.Question{{ID: "q", Header: "Pick", Question: "Which?"}}, AgentID: "a1", AgentPath: []string{"Ada"}}
+	for _, left := range []string{"", "my answer"} {
+		m := New(context.Background(), Deps{})
+		m.st.Attached = []images.Image{img}
+		m.composer.SetValue("look at [Image #1]")
+		m.st, _ = state.Reduce(m.st, asked)
+		assert.Empty(t, m.keepDraft(false))
+		assert.Empty(t, m.composer.Value(), "the picker has the composer")
+
+		m.st, _ = state.Reduce(m.st, state.DraftChanged{Draft: "my answer"})
+		assert.Empty(t, m.st.Attached, "an answer typed drops the images its text does not name")
+		m.composer.SetValue(left)
+		m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
+		m.keepDraft(true)
+
+		want := "look at [Image #1]"
+		if left != "" {
+			want = left + "\n" + want
+		}
+		assert.Equal(t, want, m.composer.Value())
+		assert.Equal(t, []images.Image{img}, m.st.Attached, "the images are back")
+	}
 }

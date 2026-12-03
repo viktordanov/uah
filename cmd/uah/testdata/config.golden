@@ -27,6 +27,7 @@ advisor.max_input_tokens                          150000                        
 advisor.timeout                                   10m0s                         default
 advisor.max_uses                                  5                             default
 advisor.subagents                                 false                         default
+questions.subagents                               false                         default
 model_verbosity                                   low                           default
 permission_mode                                   read-only                     env
 sandbox_mode                                      read-only                     env

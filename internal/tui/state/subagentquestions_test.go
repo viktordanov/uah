@@ -155,3 +155,13 @@ func TestSubagentQuestions_SkippedInTheAgentsTranscript(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0)
 	assert.Equal(t, []string{"skipped"}, s.Items[i].Answers)
 }
+
+// TestSubagentQuestions_Wait: the status line names the asking agent and
+// says esc skips, not that it interrupts.
+func TestSubagentQuestions_Wait(t *testing.T) {
+	s, _ := apply(childAsked(t), core.RunStarted{At: t0, RunID: "r1"})
+	w, ok := s.CurrentWait()
+	require.True(t, ok)
+	assert.Equal(t, "Waiting for your answer to Ada › Rex", w.What)
+	assert.Equal(t, "esc to skip", w.Hint)
+}

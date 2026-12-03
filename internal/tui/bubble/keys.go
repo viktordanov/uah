@@ -19,6 +19,9 @@ const (
 	keyBackspace = "backspace"
 	keyAltLeft   = "alt+left"
 	keyAltB      = "alt+b"
+	keyPgUp      = "pgup"
+	keyPgDown    = "pgdown"
+	keyShiftUp   = "shift+up"
 )
 
 // onKey maps keys to intents. The send keys (state.SendIntent): while the
@@ -39,12 +42,16 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		if intent := questionIntent(msg.String(), m.composer.Value(), q.Typing()); intent != nil {
 			return m.dispatch(intent)
 		}
+		switch msg.String() {
+		case keyPgUp, keyPgDown, keyShiftUp, "shift+down":
+			return m.scrollKey(msg.String()) // the transcript under the questions, such as the asking agent's
+		case "!", "/", "@":
+			if q.Typing() {
+				return m.typeKey(msg) // text, not shell mode or the menu
+			}
+		}
 		if !q.Typing() {
 			return m, nil // the options take no text, so no key starts an answer by accident
-		}
-		switch msg.String() {
-		case "!", "/", "@":
-			return m.typeKey(msg) // text, not shell mode or the menu
 		}
 	}
 	if m.st.Config != nil {
@@ -116,14 +123,8 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		if m.onLastRow() {
 			return m.scroll(-1)
 		}
-	case "pgup":
-		return m.scroll(max(m.h/2, 1))
-	case "pgdown":
-		return m.scroll(-max(m.h/2, 1))
-	case "shift+up":
-		return m.scroll(1)
-	case "shift+down":
-		return m.scroll(-1)
+	case keyPgUp, keyPgDown, keyShiftUp, "shift+down":
+		return m.scrollKey(msg.String())
 	case "end":
 		if draft == "" {
 			return m.dispatch(state.ScrollToBottom{})
@@ -336,6 +337,22 @@ func (m Model) onWheel(msg term.MouseWheelMsg) (term.Model, term.Cmd) {
 }
 
 // scroll moves the transcript, stopping at its first line.
+// scrollKey scrolls the transcript shown: half a window for pgup and
+// pgdown, a line for shift+↑ and shift+↓.
+func (m Model) scrollKey(key string) (term.Model, term.Cmd) {
+	page := max(m.h/2, 1)
+	switch key {
+	case keyPgUp:
+		return m.scroll(page)
+	case keyPgDown:
+		return m.scroll(-page)
+	case keyShiftUp:
+		return m.scroll(1)
+	}
+
+	return m.scroll(-1)
+}
+
 func (m Model) scroll(lines int) (term.Model, term.Cmd) {
 	if lines > 0 {
 		m.View() // refresh the limit: frames can lag behind a burst of wheel events

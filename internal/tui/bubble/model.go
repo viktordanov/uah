@@ -301,7 +301,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 			m.st, effects = state.Reduce(m.st, e)
 			cmds = append(cmds, m.apply(effects)...) // such as reading the usage after a run
 		}
-		m.keepDraft(asked)
+		cmds = append(cmds, m.keepDraft(asked)...)
 		// The agent's questions change the composer's hint.
 		m.composer.Placeholder = render.ShellPlaceholder(m.st)
 		// After the events: a batch that starts a run starts the clock.
@@ -421,22 +421,31 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 
 // keepDraft keeps what the user was writing when a subagent's questions
 // came, asked is whether questions showed before: the picker takes the
-// composer for its own answers and notes, so the draft waits aside and
-// comes back once no question is left, unless the composer holds text
-// again by then.
-func (m *Model) keepDraft(asked bool) {
+// composer for its own answers and notes, so the draft waits aside, with
+// its images, and comes back once no question is left, after any text
+// the composer holds by then.
+func (m *Model) keepDraft(asked bool) []term.Cmd {
 	q, ok := m.st.PendingQuestions()
 	switch {
 	case ok && !asked && q.AgentID != "" && m.composer.Value() != "":
-		m.keptDraft = m.composer.Value()
+		// With its images: an answer typed meanwhile drops those its text
+		// does not name.
+		m.keptDraft = images.Join(m.composer.Value(), m.st.Attached)
 		m.composer.Reset()
 	case !ok && m.keptDraft != "":
-		if m.composer.Value() == "" {
-			m.composer.SetValue(m.keptDraft)
-			m.composer.CursorEnd()
-		}
+		kept := m.keptDraft
 		m.keptDraft = ""
+		if left := m.composer.Value(); left != "" { // an answer typed for questions that ended unanswered
+			text, imgs := images.Split(kept)
+			kept = images.Join(left+"\n"+text, imgs)
+		}
+		var effects []state.Effect
+		m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept})
+
+		return m.apply(effects)
 	}
+
+	return nil
 }
 
 // now sets the state's clock to deps.Now. The clock ticks only while

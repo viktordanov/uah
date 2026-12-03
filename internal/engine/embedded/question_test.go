@@ -236,3 +236,24 @@ func TestQuestions_Previews(t *testing.T) {
 	ev.finished()
 	assert.JSONEq(t, `{"answers":{"h":{"answers":["Plain"]}}}`, e.llm.Requests()[1].ToolOutputs[0])
 }
+
+// TestQuestions_AChildOpenedDirectly: a subagent's session that the user
+// opens as their own (uah resume <child>) is not offered the tool, as
+// before subagents could ask: only an asker from its parent offers it.
+func TestQuestions_AChildOpenedDirectly(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "done"})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, AskUser: true})
+	s, err := session.Open(context.Background(), eng, session.Options{
+		ID: session.SubagentIDPrefix + "00000000-0000-4000-8000-000000000001", Settings: e.settings(), Interactive: true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+
+	_, err = s.Submit("hi")
+	require.NoError(t, err)
+	ev.finished()
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 1)
+	assert.NotContains(t, reqs[0].ToolNames, engine.QuestionToolName)
+}

@@ -244,6 +244,7 @@ func sessionSettings(in Inputs, o Origins, r Resolved, cfg config.Config) []Sett
 		overridden(l, "advisor.timeout", r.Advisor.Timeout.String(), func(c config.Config) any { return c.Advisor.Timeout }),
 		overridden(l, "advisor.max_uses", r.Advisor.MaxUses, func(c config.Config) any { return c.Advisor.MaxUses }),
 		overridden(l, "advisor.subagents", r.Advisor.Subagents, func(c config.Config) any { return c.Advisor.Subagents }),
+		overridden(l, "questions.subagents", cfg.SubagentQuestions(), func(c config.Config) any { return c.Questions.Subagents }),
 		one("model_verbosity", modelVerbosity(o, r), pick(input(in.ModelVerbosity, EnvModelVerbosity, env),
 			overrides(l, func(c config.Config) any { return c.ModelVerbosity }), FromDefault)),
 		one("permission_mode", string(s.Mode), modeSource(in, o)),

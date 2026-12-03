@@ -39,6 +39,8 @@ func (s State) CurrentWait() (Wait, bool) {
 		return Wait{What: "Stopping", Hint: "esc again to force", Since: l.Stopping}, true
 	case asked && !a.Answered:
 		return Wait{What: "Waiting for approval · " + s.shownCommand(a.Command), Since: a.Since}, true
+	case questioned && !q.Sent && q.AgentID != "": // esc skips it, and stops no run
+		return Wait{What: "Waiting for your answer to " + q.Asker(), Hint: "esc to skip", Since: q.Since}, true
 	case questioned && !q.Sent:
 		return Wait{What: "Waiting for your answer", Since: q.Since}, true
 	case l.Aside != nil:
