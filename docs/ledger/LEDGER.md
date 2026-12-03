@@ -18,7 +18,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 162 | Prompts from below the root agent | in progress | Agents building: commands without a terminal; subagent questions |
+| 162 | Prompts from below the root agent | ready for review | Owner: release; needs uah-core v0.11.1 pushed for the no-terminal part |
 | 164 | Compaction quality after many rounds | in progress | Owner: what next; the 8k ledger ships in v1.19.0 |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -127,6 +127,7 @@ Folder: [162-password-prompts/](162-password-prompts/README.md). Design: [shell-
 - 2026-12-02 · Widened to subagent questions and PR #12; no GitHub issue covers either.
 - 2026-12-03 · Owner: go. Phase A on `ledger/162-prompts-below-root`: two agents measure the four questions and fix the review's design flaws, and design subagent questions with PR #12; then the owner approves the design before any build.
 - 2026-12-03 · Researched (design v2, 1eaf79c5; subagent questions, 1eaf8d6b): ssh and git HTTPS dropped as unsafe, sudo narrow only. Owner: build only two parts, commands without a terminal (uah-core `feat/no-terminal`) and subagent questions (`ledger/162-subagent-questions`): off by default, a global setting, Esc skips, no jump but a key to go to the agent.
+- 2026-12-03 · Built. Commands start with no terminal: uah-core 1eafb22, local `main`, not pushed. Subagent questions behind `[questions] subagents`, with Esc to skip and ctrl+o to go to the asking agent, 3 review rounds, merged (1eaf2134).
 
 ### 164 · Compaction quality after many rounds
 
