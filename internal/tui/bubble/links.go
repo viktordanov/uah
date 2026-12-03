@@ -437,9 +437,9 @@ func (m Model) onPeekKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 		return scroll(-1)
 	case keyDown, "j", keyCtrlN:
 		return scroll(1)
-	case "pgup", "b", "shift+space":
+	case keyPgUp, "b", "shift+space":
 		return scroll(-max(rows-1, 1))
-	case "pgdown", "space", " ":
+	case keyPgDown, "space", " ":
 		return scroll(max(rows-1, 1))
 	case "g", "home":
 		return scroll(-maxPeekLines)

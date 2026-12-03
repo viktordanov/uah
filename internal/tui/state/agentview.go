@@ -51,6 +51,9 @@ type (
 	EffViewAgent struct{ ID string }
 	// EffCloseAgentView stops following it.
 	EffCloseAgentView struct{}
+	// EffCancelAgentView calls off a view still opening, and keeps the one
+	// shown.
+	EffCancelAgentView struct{}
 	// EffAgentSend gives the viewed agent a message, as send_input does;
 	// When says when it reaches the agent's live run, as for the main agent.
 	EffAgentSend struct {
@@ -66,6 +69,7 @@ type (
 
 func (EffViewAgent) effect()        {}
 func (EffCloseAgentView) effect()   {}
+func (EffCancelAgentView) effect()  {}
 func (EffAgentSend) effect()        {}
 func (EffAgentSteerQueued) effect() {}
 func (EffAgentInterrupt) effect()   {}
@@ -169,7 +173,12 @@ func (s *State) onAgentView(ev any) ([]Effect, bool) {
 
 			return []Effect{EffAgentSend{ID: v.ID, Text: s.withImages(text), When: when}}, true
 		}
-	case ScrollBy, ScrollToBottom, Anchored, ToggleDetails:
+	case ScrollBy, ScrollToBottom, Anchored:
+		if !s.ViewShown() { // the session's screen, which a prompt shows over the view
+			return nil, false
+		}
+		*v.St, _ = Reduce(*v.St, ev)
+	case ToggleDetails:
 		*v.St, _ = Reduce(*v.St, ev)
 	default:
 		return nil, false

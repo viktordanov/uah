@@ -1,6 +1,6 @@
 ---
 name: uah-customization
-description: How uah itself works and how to customize it - the prepared context a session starts with (context modules, `uah context`), prompts, hooks, skills, the advisor (`[advisor]`, `claude -p`), and configuration layers. Use when the user asks about uah's behavior, a setting, or what a new version can do, or wants to add or change a context module, prompt, hook, skill, the advisor, or a setting.
+description: How uah itself works and how to customize it - the prepared context a session starts with (context modules, `uah context`), prompts, hooks, skills, the advisor (`[advisor]`, `claude -p`), subagent questions (`[questions]`), and configuration layers. Use when the user asks about uah's behavior, a setting, or what a new version can do, or wants to add or change a context module, prompt, hook, skill, the advisor, or a setting.
 ---
 
 # uah: context preparation and customization
@@ -109,6 +109,15 @@ command = [
 ```
 
 Writing `[advisor]` changes the user's configuration: show the block and ask first, or offer `uah config update --config <file>`, with the user file the session reads (`uah config` names it; ask when unsure), as a new shell does not get the session's `--config`: it adds both of the first two kinds of example commented out for the user to uncomment. A file of its own, such as `~/.uah/config.d/advisor.toml`, is easy to remove later. uah reads the configuration when it starts, so the session that wrote the file still has the old advisor: tell the user to restart uah and check it in the new session.
+
+## Subagent questions
+
+`[questions] subagents = true` lets subagents ask the user a question with options (`request_user_input`) in the TUI, as the main agent does. It is off by default: a subagent then asks its parent in its final answer. The question shows above the composer with the agent's name, such as `agent Ada`; esc skips it (the subagent gets "the user skipped the question" and continues), and ctrl+o opens that agent's transcript while the question waits. Only the user file or a layer sets it; a project's file cannot. To turn it on, offer the block below for the user file, or `uah config update --config <file>`, which adds it commented out; ask before you write it, and tell the user to restart uah.
+
+```toml
+[questions]
+subagents = true
+```
 
 ## Other customization points
 

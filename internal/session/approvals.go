@@ -195,10 +195,10 @@ func (s *Session) onResolve(c cmdResolve) error {
 }
 
 // declinePending declines the pending approvals and cancels the pending
-// questions, so a waiting run can stop: all approvals, or only the run's,
+// questions, so a waiting run can stop: all of them, or only the run's,
 // which end with it.
 func (s *Session) declinePending(all bool) {
-	s.cancelQuestions()
+	s.cancelQuestions(all)
 	for id, p := range s.approvals {
 		if all || !p.anytime {
 			s.answer(id, approval.Decline)

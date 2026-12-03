@@ -109,16 +109,18 @@ func (r questionRegistry) Resolve(name string) (tool.Translator, bool) {
 }
 
 // offersQuestions reports whether the run's session gets the tool: with
-// Config.AskUser (a session a user drives), in the main agent's session,
-// and in a child forked from it (Forker), which keeps its parent's tools
-// so its requests keep the parent's prompt cache, and is refused at the
-// call, as Codex refuses every thread but the root. A scope or the
-// request can leave it out.
+// Config.AskUser (a session a user drives), in the main agent's session;
+// in a subagent's session that has an asker (Options.AskUser, which the
+// subagents give a child only when [questions] subagents is on); and in a
+// child forked from it (Forker), which keeps its parent's tools so its
+// requests keep the parent's prompt cache, and without an asker is
+// refused at the call, as Codex refuses every thread but the root. A
+// scope or the request can leave it out.
 func (w *wiring) offersQuestions(req core.Request) bool {
 	if !w.e.cfg.AskUser || slices.Contains(req.DisallowedTools, engine.QuestionToolName) {
 		return false
 	}
-	if !isSubagent(req.SessionID) {
+	if !isSubagent(req.SessionID) || w.askUser != nil {
 		return true
 	}
 	f, ok := w.e.cfg.Subagents.(interface{ Forked(sessionID string) bool })
@@ -131,8 +133,9 @@ func isSubagent(sessionID string) bool { return strings.HasPrefix(sessionID, ses
 // questionTranslator asks the user, then submits the answers as a job.
 type questionTranslator struct {
 	offered bool
-	// root is the main agent's session; only it may ask.
-	root bool
+	// subagent is a subagent's session: without ask, it is refused as
+	// Codex refuses every thread but the root.
+	subagent bool
 	// ctx bounds a wait decided in Translate: the run's approvals, ended
 	// early by an interrupt.
 	ctx context.Context
@@ -148,7 +151,7 @@ func (t questionTranslator) decide(ctx context.Context, call llm.ToolCall) submi
 	switch {
 	case !t.offered:
 		return refuse(tool.ErrorStatus(fmt.Sprintf("tool %q is not available in this session", engine.QuestionToolName), 0))
-	case !t.root:
+	case t.ask == nil && t.subagent:
 		return refuse(tool.ErrorStatus(questionRootOnly, 0))
 	case t.ask == nil:
 		return refuse(tool.ErrorStatus(questionNoUser, 0))
@@ -158,10 +161,14 @@ func (t questionTranslator) decide(ctx context.Context, call llm.ToolCall) submi
 		return refuse(tool.ErrorStatus(err.Error(), 0))
 	}
 	answers, err := t.ask(ctx, engine.QuestionRequest{CallID: call.CallID, Questions: questions})
-	if err != nil {
+	skipped := errors.Is(err, engine.ErrQuestionsSkipped)
+	switch {
+	case errors.Is(err, engine.ErrNoUser):
+		return refuse(tool.ErrorStatus(questionNoUser, 0))
+	case err != nil && !skipped:
 		return refuse(tool.ErrorStatus(questionCanceled, 0))
 	}
-	data, err := json.Marshal(engine.QuestionPlan{Questions: questions, Answers: answers})
+	data, err := json.Marshal(engine.QuestionPlan{Questions: questions, Answers: answers, Skipped: skipped})
 	if err != nil {
 		return refuse(tool.ErrorStatus(fmt.Sprintf("failed to encode the answers: %v", err), 0))
 	}
@@ -279,7 +286,7 @@ func (j *questionJobs) run(op operation.Operation, state operation.RemoteJobStat
 		}
 		op = *step.Operation
 	}
-	state.TerminalResult = engine.QuestionResult(plan.Answers)
+	state.TerminalResult = plan.Result()
 	step, err := operation.UpdateRemoteJob(op, state, operation.StatusCompleted)
 	if err == nil && step.Operation != nil {
 		j.send(*step.Operation)

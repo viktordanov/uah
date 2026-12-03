@@ -138,6 +138,12 @@ type Model struct {
 	// once it ends.
 	watch    *session.AgentWatch
 	watchGen int
+	// kept is the draft a subagent's questions put aside (keepdraft.go).
+	kept keptDraft
+	// viewIntent counts the view requests (opens and closes): only a watch
+	// that opens for the latest shows (onAgentOpened). watchIntent is the
+	// request the shown watch opened for, which its reopen keeps.
+	viewIntent, watchIntent int
 	// prompts appends to the history file in order (nil without one).
 	prompts *history.Recorder
 	// calls keeps the session calls in the order Update made them.
@@ -290,13 +296,14 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 			return m, next(msg.gen, msg.batches) // drain a closed session's last events
 		}
 		cmds := []term.Cmd{next(m.gen, msg.batches)}
+		_, asked := m.st.PendingQuestions()
 		for _, e := range msg.events {
 			var effects []state.Effect
 			m.st, effects = state.Reduce(m.st, e)
-			for _, eff := range effects { // such as reading the usage after a run
-				cmds = append(cmds, m.run(eff))
-			}
+			cmds = append(cmds, m.apply(effects)...) // such as reading the usage after a run
 		}
+		cmds = append(cmds, m.keepDraft(asked)...)
+		cmds = append(cmds, m.restoreDraft()...)
 		// The agent's questions change the composer's hint.
 		m.composer.Placeholder = render.ShellPlaceholder(m.st)
 		// After the events: a batch that starts a run starts the clock.
@@ -314,6 +321,12 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 	case agentOpenedMsg, agentEventsMsg, agentWatchEndedMsg:
 		return m.onAgentMsg(msg)
 	case withdrawnMsg:
+		if m.kept.on { // withdrawn before the questions came: it is the draft put aside
+			m.kept.text, m.kept.shell = msg.text, false
+
+			return m, nil
+		}
+
 		return m.dispatch(state.DraftRestored{Text: msg.text})
 	case tickMsg:
 		m = m.now()
@@ -375,23 +388,41 @@ func (m Model) dispatch(intent any) (term.Model, term.Cmd) {
 	shell := m.st.Shell
 	m.st, effects = state.Reduce(m.st, intent)
 	m.syncShell(shell)
-	cmds := []term.Cmd{m.afterChange()}
+	cmds := append([]term.Cmd{m.afterChange()}, m.apply(effects)...)
+	cmds = append(cmds, m.restoreDraft()...) // such as back in the view it was written in
+
+	return m, term.Batch(cmds...)
+}
+
+// apply runs the effects: those on the composer and the agent view here,
+// the rest as commands, held until a session opens when they need one.
+func (m *Model) apply(effects []state.Effect) []term.Cmd {
+	var cmds []term.Cmd
 	for _, e := range effects {
-		if d, ok := e.(state.EffSetDraft); ok {
-			m.composer.SetValue(d.Text)
+		switch e := e.(type) {
+		case state.EffSetDraft:
+			m.composer.SetValue(e.Text)
 			m.composer.CursorEnd()
 
 			continue
-		}
-		if ins, ok := e.(state.EffInsertText); ok {
-			m.composer.InsertString(ins.Text)
+		case state.EffInsertText:
+			m.composer.InsertString(e.Text)
 
 			continue
-		}
-		if _, ok := e.(state.EffCloseAgentView); ok {
+		case state.EffCloseAgentView:
 			m.stopWatch()
+			m.viewIntent++ // a view still opening stays closed
 
 			continue
+		case state.EffCancelAgentView:
+			// The view still opening stays closed; the one shown stays, and
+			// its watch may still reopen.
+			m.viewIntent++
+			m.watchIntent = m.viewIntent
+
+			continue
+		case state.EffViewAgent:
+			m.viewIntent++ // the latest request wins (onAgentOpened)
 		}
 		if m.sess == nil && needsSession(e) {
 			m.held = append(m.held, e) // sent once the session opens
@@ -401,7 +432,7 @@ func (m Model) dispatch(intent any) (term.Model, term.Cmd) {
 		cmds = append(cmds, m.run(e))
 	}
 
-	return m, term.Batch(cmds...)
+	return cmds
 }
 
 // now sets the state's clock to deps.Now. The clock ticks only while

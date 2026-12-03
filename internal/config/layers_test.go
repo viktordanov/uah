@@ -253,3 +253,47 @@ func TestConfigLayers_Advisor(t *testing.T) {
 		})
 	}
 }
+
+// TestConfigLayers_SubagentQuestions: [questions] subagents is off by
+// default, the user file or a layer turns it on, and a trusted project's
+// file can neither turn it on nor off: its key is ignored, with a notice.
+func TestConfigLayers_SubagentQuestions(t *testing.T) {
+	t.Run("off by default", func(t *testing.T) {
+		user, ws := layerHome(t)
+		cfg, _, err := config.Load(user, ws)
+		require.NoError(t, err)
+		assert.False(t, cfg.SubagentQuestions())
+	})
+
+	t.Run("the user file turns it on", func(t *testing.T) {
+		user, ws := layerHome(t)
+		write(t, user, "[questions]\nsubagents = true\n")
+		cfg, _, err := config.Load(user, ws)
+		require.NoError(t, err)
+		assert.True(t, cfg.SubagentQuestions())
+	})
+
+	t.Run("a layer turns it on", func(t *testing.T) {
+		user, ws := layerHome(t)
+		write(t, filepath.Join(config.LayerDir(), "questions.toml"), "[questions]\nsubagents = true\n")
+		cfg, _, err := config.Load(user, ws)
+		require.NoError(t, err)
+		assert.True(t, cfg.SubagentQuestions())
+	})
+
+	for _, c := range []struct{ user, project string }{{"false", "true"}, {"true", "false"}} {
+		t.Run("a trusted project's "+c.project+" is ignored, with a notice", func(t *testing.T) {
+			user, ws := layerHome(t)
+			write(t, user, "[questions]\nsubagents = "+c.user+"\n[projects.\""+ws+"\"]\ntrusted = true\n")
+			write(t, config.ProjectFile(ws), "model = \"gpt-6.1-sol\"\n[questions]\nsubagents = "+c.project+"\n")
+
+			l, err := config.LoadLayers(user, ws)
+
+			require.NoError(t, err)
+			assert.Equal(t, c.user == "true", l.Merged().SubagentQuestions(), "the user's choice stays")
+			assert.Equal(t, "gpt-6.1-sol", l.Merged().Model, "the project's other keys apply")
+			require.Len(t, l.Notices, 1)
+			assert.Contains(t, l.Notices[0], config.ProjectFile(ws)+": [questions] subagents is ignored")
+		})
+	}
+}

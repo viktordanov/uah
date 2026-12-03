@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,10 @@ import (
 // answer" the composer holds the answer. Enter answers the question and
 // goes to the next unanswered one, or sends every answer; tab and
 // shift+tab go between the questions; esc interrupts the run, as in Codex.
+// A subagent's questions ([questions] subagents) name the agent; esc skips
+// them, so the agent gets engine.QuestionSkipped and no run stops; ctrl+o
+// opens the agent's transcript under them, and ctrl+o (or alt+← on the
+// options) goes back. Nothing opens a view by itself.
 // See docs/design/questions.md.
 
 // Questions are the agent's questions waiting for the user's answers.
@@ -25,6 +30,11 @@ type Questions struct {
 	ID        string
 	CallID    string
 	Questions []engine.Question
+	// AgentID is the subagent the user can open, the session's own one
+	// that asks or whose subagent asks, and AgentPath the nicknames down
+	// to the one that asks ("" and nil: the main agent asks).
+	AgentID   string
+	AgentPath []string
 	// Current is the question shown.
 	Current int
 	// Choice is each question's chosen row: an option's index, or
@@ -65,8 +75,13 @@ type (
 	// the shown question with its choice.
 	QuestionAnswer struct{ Draft string }
 	// QuestionDismiss is esc: it drops a note being written, or
-	// interrupts the run, which cancels the questions.
+	// interrupts the run, which cancels the questions, or skips a
+	// subagent's questions.
 	QuestionDismiss struct{}
+	// QuestionAgent is ctrl+o: it opens the transcript of the subagent
+	// that asks, under the questions, or goes back from it. Back only goes
+	// back (alt+←).
+	QuestionAgent struct{ Back bool }
 )
 
 // EffAnswerQuestions sends the answers.
@@ -75,7 +90,30 @@ type EffAnswerQuestions struct {
 	Answers engine.Answers
 }
 
+// EffSkipQuestions skips a subagent's questions.
+type EffSkipQuestions struct{ ID string }
+
 func (EffAnswerQuestions) effect() {}
+func (EffSkipQuestions) effect()   {}
+
+// Asker is the agent that asks, as the panel names it: "Ada", or "Ada ›
+// Rex" for Ada's subagent Rex ("": the main agent).
+func (q *Questions) Asker() string { return strings.Join(q.AgentPath, " › ") }
+
+// ViewShown reports whether the screen shows the agent view: it is open,
+// and no approval or question covers it, but a subagent's questions whose
+// agent the user opened (ctrl+o), which show over it.
+func (s State) ViewShown() bool {
+	return s.View != nil && len(s.Approvals) == 0 && (len(s.Questions) == 0 || s.AskerShown())
+}
+
+// AskerShown reports whether the agent view shows the asking subagent's
+// transcript under its questions (ctrl+o).
+func (s State) AskerShown() bool {
+	q, ok := s.PendingQuestions()
+
+	return ok && q.AgentID != "" && s.AskerView == q.ID && s.View != nil && s.View.ID == q.AgentID
+}
 
 // PendingQuestions are the questions the picker shows, if any.
 func (s State) PendingQuestions() (*Questions, bool) {
@@ -101,8 +139,8 @@ func (q *Questions) Typing() bool { return !q.Sent && (q.Noting >= 0 || q.OwnRow
 func (s *State) askQuestions(e session.QuestionsAsked) {
 	n := len(e.Questions)
 	q := Questions{
-		ID: e.ID, CallID: e.CallID, Questions: e.Questions, Choice: make([]int, n), Notes: make([][]string, n),
-		Own: make([]string, n), Noting: -1, Done: make([]bool, n), Since: e.At,
+		ID: e.ID, CallID: e.CallID, Questions: e.Questions, AgentID: e.AgentID, AgentPath: e.AgentPath,
+		Choice: make([]int, n), Notes: make([][]string, n), Own: make([]string, n), Noting: -1, Done: make([]bool, n), Since: e.At,
 	}
 	for i, question := range e.Questions {
 		q.Notes[i] = make([]string, len(question.Options))
@@ -111,15 +149,95 @@ func (s *State) askQuestions(e session.QuestionsAsked) {
 	s.Scroll = 0
 }
 
-// closeQuestions drops answered or canceled questions.
-func (s *State) closeQuestions(e session.QuestionsAnswered) {
-	for i, q := range s.Questions {
-		if q.ID == e.ID {
-			s.Questions = append(s.Questions[:i:i], s.Questions[i+1:]...)
-
-			return
-		}
+// onPrompts takes the session's approvals and questions as they come and
+// end.
+func (s *State) onPrompts(ev any) ([]Effect, bool) {
+	switch e := ev.(type) {
+	case session.ApprovalRequested:
+		s.requestApproval(e)
+	case session.ApprovalResolved:
+		s.resolveApproval(e)
+	case session.QuestionsAnswered:
+		return s.closeQuestions(e), true
+	default:
+		return nil, false
 	}
+
+	return nil, true
+}
+
+// closeQuestions drops answered, skipped, or canceled questions. A
+// subagent's leave a line in the transcript, as an approval does, since
+// its call is not in it. A ctrl+o view of the agent that has not opened
+// yet is called off, so it does not move a user who already answered; one
+// that opened stays, as the user chose it, and so does a view the user
+// had open before.
+func (s *State) closeQuestions(e session.QuestionsAnswered) []Effect {
+	i := slices.IndexFunc(s.Questions, func(q Questions) bool { return q.ID == e.ID })
+	if i < 0 {
+		return nil
+	}
+	q := s.Questions[i]
+	s.Questions = slices.Delete(s.Questions, i, i+1)
+	if q.AgentID != "" {
+		s.noteAnswered(q, e)
+	}
+	if s.AskerView != q.ID {
+		return nil
+	}
+	s.AskerView = ""
+	if s.View != nil && s.View.ID == q.AgentID {
+		return nil
+	}
+
+	return []Effect{EffCancelAgentView{}}
+}
+
+// noteAnswered records what became of a subagent's questions: "Ada asked:
+// Header → answer", one part per question.
+func (s *State) noteAnswered(q Questions, e session.QuestionsAnswered) {
+	headers := make([]string, 0, len(q.Questions))
+	for _, question := range q.Questions {
+		headers = append(headers, question.Header)
+	}
+	switch {
+	case e.Canceled:
+		s.notice(session.LevelInfo, q.Asker()+"'s question ended unanswered: "+strings.Join(headers, ", "))
+	case e.Skipped:
+		s.notice(session.LevelInfo, q.Asker()+" asked: "+strings.Join(headers, ", ")+" → skipped")
+	default:
+		parts := make([]string, 0, len(q.Questions))
+		for _, line := range AnswerLines(q.Questions, e.Answers) {
+			header, answer, _ := strings.Cut(line, ": ")
+			parts = append(parts, header+" → "+answer)
+		}
+		s.notice(session.LevelInfo, q.Asker()+" asked: "+strings.Join(parts, "; "))
+	}
+}
+
+// askerView opens or leaves the transcript of the subagent that asks.
+func (s *State) askerView(q *Questions, back bool) []Effect {
+	switch {
+	case q.AgentID == "":
+		return nil
+	case s.AskerView == q.ID && (s.View == nil || s.View.ID != q.AgentID): // still opening
+		s.AskerView = ""
+
+		return []Effect{EffCancelAgentView{}}
+	case s.AskerView == q.ID:
+		s.AskerView = ""
+		s.View = nil
+
+		return []Effect{EffCloseAgentView{}}
+	case back:
+		return nil
+	}
+	s.AskerView = q.ID
+	if s.View != nil && s.View.ID == q.AgentID {
+		return nil
+	}
+
+	return []Effect{EffViewAgent{ID: q.AgentID}}
 }
 
 // onQuestions handles the picker's intents.
@@ -132,6 +250,10 @@ func (s *State) onQuestions(ev any) ([]Effect, bool) {
 		switch ev.(type) {
 		case QuestionMove, QuestionPick, QuestionNote, QuestionSwitch, QuestionAnswer:
 			return nil, true
+		case QuestionDismiss:
+			if q.AgentID != "" { // skipped already: esc never reaches the main agent's run
+				return nil, true
+			}
 		}
 	}
 	switch e := ev.(type) {
@@ -160,13 +282,20 @@ func (s *State) onQuestions(ev any) ([]Effect, bool) {
 	case QuestionAnswer:
 		return q.enter(e.Draft), true
 	case QuestionDismiss:
-		if q.Noting >= 0 {
+		switch {
+		case q.Noting >= 0:
 			q.Noting = -1
 
 			return []Effect{EffSetDraft{}}, true
+		case q.AgentID != "":
+			q.Sent = true
+
+			return []Effect{EffSetDraft{}, EffSkipQuestions{ID: q.ID}}, true
 		}
 
 		return s.interrupt(), true
+	case QuestionAgent:
+		return s.askerView(q, e.Back), true
 	default:
 		return nil, false
 	}
@@ -293,7 +422,12 @@ func ChoiceLabel(q engine.Question, row int) string {
 // onQuestionsAnswered puts the answers under the call's line, one per
 // question: its header and the answer, live and in a loaded transcript.
 func (s *State) onQuestionsAnswered(e engine.QuestionsAnswered) {
-	s.update("call:"+e.CallID, func(it *Item) { it.Answers = AnswerLines(e.Questions, e.Answers) })
+	s.update("call:"+e.CallID, func(it *Item) {
+		it.Answers = AnswerLines(e.Questions, e.Answers)
+		if e.Skipped {
+			it.Answers = []string{"skipped"}
+		}
+	})
 }
 
 // AnswerLines say what the user answered, a line per question: "Header:

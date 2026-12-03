@@ -9,11 +9,8 @@ import "github.com/viktordanov/uah/internal/tui/state"
 // frame the terminal draws next, whose items the cache then holds.
 func (m Model) anchor() Model {
 	st := m.st
-	if v := m.st.View; v != nil {
-		if len(m.st.Approvals) > 0 || len(m.st.Questions) > 0 {
-			return m // the session's transcript shows: render/screen.go
-		}
-		st = *v.St
+	if m.st.ViewShown() { // else the session's transcript shows: render/screen.go
+		st = *m.st.View.St
 	}
 	if m.st.Mode != state.ModeChat || m.st.Backtrack != nil || m.st.Find != nil || !st.Pinned() || m.w <= 0 || m.h <= 0 {
 		return m

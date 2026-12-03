@@ -18,10 +18,15 @@ func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	st := *v.St
 	st.History = s.History // the composer and its ctrl+r search are the session's
 	st.FileLinks, st.Host = s.FileLinks, s.Host
+	keys := " · alt+← alt+→ switch agents · esc esc interrupts"
+	if s.AskerShown() { // the agent's question, over its transcript (ctrl+o)
+		st.Questions = s.Questions
+		keys = " · ctrl+o back to the main agent"
+	}
 	out, row := screen(st, c.view, f)
 	c.maxScroll, c.bottom, c.scrolled = c.view.maxScroll, c.view.bottom, c.view.scrolled
 	c.pill, c.top = c.view.pill, c.view.top+1 // under the header line; the agent view takes no selection
-	header := " " + c.styles.accent.Render("agent "+v.Nickname) + c.styles.dim.Render(" · alt+← alt+→ switch agents · esc esc interrupts")
+	header := " " + c.styles.accent.Render("agent "+v.Nickname) + c.styles.dim.Render(keys)
 
 	return ansi.Truncate(header, f.Width, "") + "\n" + out, row + 1
 }

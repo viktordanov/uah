@@ -50,7 +50,10 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Mode == state.ModePicker {
 		return c.styles.picker(s, f), -1
 	}
-	if s.View != nil && len(s.Approvals) == 0 && len(s.Questions) == 0 { // an approval or a question is the session's: it shows there
+	// An approval or a question is the session's: it shows there, but for
+	// a subagent's question whose agent the user opened (ctrl+o), which
+	// shows over that agent's transcript.
+	if s.ViewShown() {
 		return agentScreen(s, c, f)
 	}
 	var top []string
@@ -395,7 +398,11 @@ func (st *Styles) statusLine(s state.State, w int) string {
 		return st.workingLine(s.Now, state.Wait{What: "Opening the session"}, time.Time{}, w)
 	case live:
 		return st.workingLine(s.Now, wait, s.Live.Started, w)
-	case s.Busy:
+	}
+	if wait, ok := s.AskerWait(); ok { // a subagent asks while the main agent is idle
+		return st.workingLine(s.Now, wait, wait.Since, w)
+	}
+	if s.Busy {
 		return st.workingLine(s.Now, state.Wait{What: "Starting"}, time.Time{}, w)
 	}
 

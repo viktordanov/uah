@@ -89,7 +89,7 @@ func (w *wiring) tools(ctx, approvals context.Context, req core.Request, session
 	}
 	registry = withPatch(registry, offersPatch(w.e.models, req), w.patchGate(approvals, req))
 	registry = w.withAgents(registry, req)
-	registry = withQuestions(registry, questionTranslator{offered: w.offersQuestions(req), root: !isSubagent(req.SessionID), ctx: approvals, ask: w.askUser})
+	registry = withQuestions(registry, questionTranslator{offered: w.offersQuestions(req), subagent: isSubagent(req.SessionID), ctx: approvals, ask: w.askUser})
 	registry = withGoals(registry, goalTranslator{offered: w.offersGoals(req), root: !isSubagent(req.SessionID), ctx: approvals, goal: w.goal})
 	offered, refused := w.offersAdvisor(req)
 	registry = withAdvisor(registry, advisorTranslator{offered: offered, refused: refused}, w.e.cfg.Advisor.maxUses())
@@ -230,7 +230,7 @@ func (w *wiring) withAgents(registry tool.Registry, req core.Request) tool.Regis
 	}
 	offered := a.Attach(engine.AgentParent{
 		SessionID: req.SessionID, Request: req, Settings: w.parentSettings(req),
-		Ask: w.askAnytime, Emit: emit, Inject: w.inject, Grants: w.grants,
+		Ask: w.askAnytime, AskUser: w.askUserAnytime, Emit: emit, Inject: w.inject, Grants: w.grants,
 	})
 
 	return withAgents(registry, offered, a.ToolNames(), req.DisallowedTools)

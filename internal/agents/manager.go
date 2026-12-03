@@ -54,6 +54,10 @@ type Config struct {
 	// MaxWait is how long wait_agent waits without a timeout, and the
 	// longest timeout it takes (max_wait; 0: engine.DefaultMaxWait).
 	MaxWait time.Duration
+	// Questions lets children ask the user (request_user_input) through
+	// their parents, as their approvals go ([questions] subagents; off:
+	// a plain child is not offered the tool, a forked child is refused).
+	Questions bool
 }
 
 // DefaultStallAfter is twice the runner's tool heartbeat (10 minutes),
@@ -291,7 +295,8 @@ func (m *Manager) role(name string) (Role, error) {
 // liveSettings). Only what makes it a child differs: its ID, its sidecar's
 // source and parent, approvals asked through the parent, the parent's
 // grants (shared, so a directory either makes writable is writable for
-// both), the parent's permission mode, and its model and effort: the spawn call's, else the
+// both), questions asked through the parent when subagents may ask, the
+// parent's permission mode, and its model and effort: the spawn call's, else the
 // role's, else the configured defaults, else the parent's. A fork takes
 // the spawn call's, else the parent's: its request is to share the
 // parent's prefix, which neither a role nor a default may change. A
@@ -307,6 +312,7 @@ func (m *Manager) childOptions(p engine.AgentParent, c *child, role Role, rec re
 	opts := m.tmpl
 	opts.ID, opts.Resumed, opts.Source, opts.Parent = c.id, saved != nil, session.SourceSubagent, c.parent
 	opts.Ask, opts.Hooks, opts.Grants = m.askFor(c), opts.Hooks.Clone(), p.Grants
+	opts.AskUser = m.questionsFor(c, p)
 	opts.FirstPrompt = "" // the root session's, when it was resumed
 	// A child's text never streams: neither its parent nor its view shows
 	// it as it arrives.

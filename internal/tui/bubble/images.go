@@ -87,6 +87,13 @@ func (m Model) pasteImage() term.Cmd {
 // onPaste attaches a pasted or dropped image path; any other paste goes to
 // the composer as text.
 func (m Model) onPaste(msg term.PasteMsg) (term.Model, term.Cmd) {
+	if q, ok := m.st.PendingQuestions(); ok {
+		if q.Typing() {
+			m.composer.Paste(msg.Content) // the answer, not a panel the questions cover
+		}
+
+		return m, nil
+	}
 	if m.st.History.Search != nil {
 		return m.dispatch(state.SearchType{Text: msg.Content}) // a paste goes into the query
 	}

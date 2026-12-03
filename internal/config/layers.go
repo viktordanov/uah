@@ -135,6 +135,12 @@ func LoadLayers(userPath, workspace string) (Layers, error) {
 		l.Notices = append(l.Notices, path+": [advisor] command, input, and max_input_tokens are ignored: "+
 			"the advisor's command runs outside the sandbox, so only the user file or a layer sets them")
 	}
+	if l.Project.Questions.Subagents != nil {
+		// Who may stop to ask the user is the user's choice, not a
+		// checkout's: only the user's files set it.
+		l.Project.Questions.Subagents = nil
+		l.Notices = append(l.Notices, path+": [questions] subagents is ignored: only the user file or a layer sets it")
+	}
 	// Checked once the ignored keys are gone, so a model beside them works.
 	if err := validateAdvisor(path, l.Project.Advisor); err != nil {
 		return Layers{}, err

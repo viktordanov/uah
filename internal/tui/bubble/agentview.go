@@ -11,7 +11,12 @@ import (
 // Messages of the agent view: a watch that opened, and a batch of the
 // watched agent's events. gen drops batches of a watch that ended.
 type (
-	agentOpenedMsg struct{ w *session.AgentWatch }
+	// agentOpenedMsg is a watch that opened for the view request intent
+	// (Model.viewIntent).
+	agentOpenedMsg struct {
+		w      *session.AgentWatch
+		intent int
+	}
 	agentEventsMsg struct {
 		gen     int
 		id      string
@@ -39,8 +44,12 @@ func (m Model) onAgentMsg(msg term.Msg) (term.Model, term.Cmd) {
 	return m, nil
 }
 
-// watchAgent starts following an agent of the session.
-func (m Model) watchAgent(id string) term.Cmd {
+// watchAgent starts following an agent of the session, for the latest
+// view request.
+func (m Model) watchAgent(id string) term.Cmd { return m.watchAgentFor(id, m.viewIntent) }
+
+// watchAgentFor starts following an agent for the view request intent.
+func (m Model) watchAgentFor(id string, intent int) term.Cmd {
 	sess := m.sess
 
 	return func() term.Msg {
@@ -52,15 +61,22 @@ func (m Model) watchAgent(id string) term.Cmd {
 			return state.Failed{Err: err}
 		}
 
-		return agentOpenedMsg{w: w}
+		return agentOpenedMsg{w: w, intent: intent}
 	}
 }
 
 // onAgentOpened shows the agent's transcript and follows its events, in
-// batches as the session's are.
+// batches as the session's are. A watch that opened after a later view
+// request (a switch, a close, or answered questions that called off their
+// ctrl+o view) is stopped unseen, so a slow open never moves the user.
 func (m Model) onAgentOpened(msg agentOpenedMsg) (term.Model, term.Cmd) {
+	if msg.intent != m.viewIntent {
+		msg.w.Stop()
+
+		return m, nil
+	}
 	m.stopWatch()
-	m.watch = msg.w
+	m.watch, m.watchIntent = msg.w, msg.intent
 	m.watchGen++
 	batches := make(chan []core.Event)
 	go batch(msg.w.Next, batches)
@@ -91,7 +107,7 @@ func (m Model) onAgentWatchEnded(msg agentWatchEndedMsg) (term.Model, term.Cmd) 
 		return m, nil
 	}
 
-	return m, m.watchAgent(msg.id)
+	return m, m.watchAgentFor(msg.id, m.watchIntent) // a newer request still opening wins
 }
 
 // nextAgent waits for the watched agent's next batch, and reports when its

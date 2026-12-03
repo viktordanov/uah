@@ -99,6 +99,10 @@ type State struct {
 	// Questions are the agent's questions waiting for the user's answers,
 	// in order (questions.go).
 	Questions []Questions
+	// AskerView is the questions whose asking subagent the user opened
+	// with ctrl+o: while they show, the agent's transcript shows under
+	// them ("": none).
+	AskerView string
 	Live      *Live
 	Busy      bool // from a message sent until the session is idle
 	Totals    Totals

@@ -163,6 +163,9 @@ type Config struct {
 	// Advisor configures the advisor tool: a stronger model the agent asks
 	// for advice (docs/design/advisor.md).
 	Advisor Advisor `toml:"advisor"`
+	// Questions configures who may ask the user questions
+	// (request_user_input) beyond the main agent.
+	Questions Questions `toml:"questions"`
 
 	// Projects are keyed by absolute workspace path.
 	Projects map[string]Project `toml:"projects"`
@@ -300,6 +303,19 @@ func (a Agents) MaxThreadsValue() *int {
 	}
 
 	return a.MaxThreads
+}
+
+// Questions is uah's [questions] table. Subagents lets subagents ask the
+// user (request_user_input) through their parents, in the TUI (off when
+// unset). Only the user file and the layers set it: a project file's is
+// ignored, with a notice (LoadLayers).
+type Questions struct {
+	Subagents *bool `toml:"subagents"`
+}
+
+// SubagentQuestions reports whether subagents may ask the user.
+func (c Config) SubagentQuestions() bool {
+	return c.Questions.Subagents != nil && *c.Questions.Subagents
 }
 
 // AgentsDir holds the user's agent role files (*.toml), as Codex's.

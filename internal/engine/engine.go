@@ -117,6 +117,10 @@ type Options struct {
 	// AskUser asks the user the agent's questions (request_user_input) and
 	// waits for the answers; nil means no one can, as in a headless run.
 	AskUser AskUser
+	// AskUserAnytime asks like AskUser, also after the run ends: a
+	// subagent's questions, as AskAnytime asks its approvals (nil: no one
+	// can).
+	AskUserAnytime AskUser
 	// Notify adds an engine event to the session's stream, also after the
 	// run ends, such as a subagent's progress (nil: the run's stream).
 	Notify func(core.Event)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/viktordanov/uah/internal/contextusage"
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -62,3 +63,21 @@ func (m *Manager) Waiting(parentID, id string) int {
 
 // ForkDepthNote is what a fork at the depth limit is told before its task.
 const ForkDepthNote = forkDepthNote
+
+// NestedQuestions is how Rex asks the user, Rex being the subagent of Ada,
+// the root session's subagent, with ask as the root's asker: the chain the
+// runs of Ada's and Rex's sessions would attach, which MaxDepth keeps from
+// being spawned. interruptAda interrupts Ada.
+func NestedQuestions(ask engine.AskUser) (rex engine.AskUser, interruptAda func()) {
+	m := New(Config{MaxDepth: 1, Questions: true})
+	ada, r := newChild("ada-id", "root-id", "", "Ada"), newChild("rex-id", "ada-id", "", "Rex")
+	m.parents["root-id"] = engine.AgentParent{SessionID: "root-id", AskUser: ask}
+	m.parents["ada-id"] = engine.AgentParent{SessionID: "ada-id", AskUser: m.questionsFor(ada, m.parents["root-id"])}
+	interrupt := func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		ada.cancelAsks()
+	}
+
+	return m.questionsFor(r, m.parents["ada-id"]), interrupt
+}
