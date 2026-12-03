@@ -24,6 +24,7 @@ func TestReasoned_SharesTheResponsesReasoningTokens(t *testing.T) {
 	r := compaction.Reasoned{}
 	r.Add([]llm.Item{encrypted("rs_a", 3_000), msg(llm.RoleAssistant, "x"), encrypted("rs_b", 1_000)}, llm.Usage{InputTokens: 900, OutputTokens: 700, ReasoningTokens: 600})
 	r.Add([]llm.Item{encrypted("rs_c", 5_000)}, llm.Usage{})
+	r.Add([]llm.Item{encrypted("rs_d", 5_000)}, llm.Usage{InputTokens: 900, OutputTokens: 700}) // no reasoning breakdown: the length counts
 	noID := encrypted("", 100)
 	noID.Data = llm.Reasoning{Raw: []byte(`{"type":"reasoning","id":"rs_raw","encrypted_content":"AAAA"}`)}
 	r.Add([]llm.Item{noID}, llm.Usage{OutputTokens: 9, ReasoningTokens: 8})

@@ -167,8 +167,8 @@ func (c *compactor) env(req llm.Request, opts llm.RequestOptions, ask compaction
 	}
 	c.mu.Lock()
 	est := c.estimatorLocked(req.Tools)
+	env.Reasoned, env.Tools = maps.Clone(est.Reasoned), est.Tools // a snapshot: the strategy runs without c.mu
 	c.mu.Unlock()
-	env.Reasoned, env.Tools = maps.Clone(est.Reasoned), est.Tools // the strategy runs without c.mu
 	if c.remote {
 		env.Remote = remoteCompactor{c: c, req: req, opts: opts, latest: latest}
 	}
@@ -190,8 +190,9 @@ func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus str
 
 	c.mu.Lock()
 	est := c.estimatorLocked(tools)
+	est.Reasoned = maps.Clone(est.Reasoned) // a snapshot, taken under c.mu
 	c.mu.Unlock()
-	est.Model, est.Reasoned = cmp.Or(c.settings.Model, est.Model), maps.Clone(est.Reasoned)
+	est.Model = cmp.Or(c.settings.Model, est.Model)
 
 	return func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
 		return compaction.Summarize(ctx, compaction.SummaryCall{ // Summarize wraps its errors

@@ -139,10 +139,11 @@ func (e Estimator) reasoningTokens(item llm.Item, r llm.Reasoning) int64 {
 type Reasoned map[string]int64
 
 // Add records the reasoning items of a response's output with the
-// response's usage. A response that reported no usage adds nothing, so
-// its items keep the estimate from their length.
+// response's usage. A response that reported no reasoning tokens (no
+// usage, or usage without the reasoning breakdown) adds nothing, so its
+// items keep the estimate from their length.
 func (r Reasoned) Add(output []llm.Item, usage llm.Usage) {
-	if usage.InputTokens == 0 && usage.OutputTokens == 0 {
+	if usage.ReasoningTokens <= 0 {
 		return
 	}
 	type part struct {
