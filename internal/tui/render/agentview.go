@@ -238,7 +238,7 @@ func agentEntries(s state.State) []agentEntry {
 		case ok:
 			entries = append(entries, agentEntry{name, " asks you", true})
 		case s.AgentLive(it):
-			entries = append(entries, agentEntry{it.Name, " " + elapsed(s.Now.Sub(it.Started)), false})
+			entries = append(entries, agentEntry{state.Nickname(it), " " + elapsed(s.Now.Sub(it.Started)), false})
 		}
 	}
 

@@ -207,6 +207,15 @@ func TestScreen_AgentsLineAsks(t *testing.T) {
 	}
 }
 
+// TestScreen_AgentsLineNickname: a resumed agent that got another
+// nickname shows the one it has now, as its program status does.
+func TestScreen_AgentsLineNickname(t *testing.T) {
+	s := apply(running(1), engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Bea", State: engine.AgentRunning, Started: t0})
+	_, lines, _ := frameScreen(s, render.Amber, 80, 24)
+	assert.True(t, strings.HasPrefix(lines[1], "  main  ›  Bea "), "%q", lines[1])
+	assert.NotContains(t, lines[1], "Ada")
+}
+
 // TestAt_UnderTheAgentsLine: the breadcrumb and its blank rows are not text
 // to select: they map to nothing, and the transcript's rows under them map
 // to the same lines.

@@ -168,17 +168,17 @@ func (s State) agentStatus() []ProgramStatus {
 		if it.Agent == nil {
 			continue
 		}
-		if j, ok := latest[nickname(it)]; !ok || !it.Agent.Started.Before(agents[j].Agent.Started) {
-			latest[nickname(it)] = i
+		if j, ok := latest[Nickname(it)]; !ok || !it.Agent.Started.Before(agents[j].Agent.Started) {
+			latest[Nickname(it)] = i
 		}
 	}
 	var out []ProgramStatus
 	for i, it := range agents {
 		a := it.Agent
-		if a == nil || latest[nickname(it)] != i {
+		if a == nil || latest[Nickname(it)] != i {
 			continue
 		}
-		r := ProgramStatus{ID: "agent/" + nickname(it), Agent: a.ID, Title: agentTitle(it)}
+		r := ProgramStatus{ID: "agent/" + Nickname(it), Agent: a.ID, Title: agentTitle(it)}
 		switch {
 		case s.staleRun(*a):
 			continue
@@ -216,17 +216,23 @@ func (s State) seenEnd(a engine.AgentUpdated) bool {
 	return ok && started.Equal(a.Started)
 }
 
-// nickname is a subagent's nickname now: a resumed child may get another
+// Nickname is a subagent's nickname now: a resumed child may get another
 // than the one its line was added with, when a newer child took it.
-func nickname(it Item) string { return cmp.Or(it.Agent.Nickname, it.Name) }
+func Nickname(it Item) string {
+	if it.Agent == nil {
+		return it.Name
+	}
+
+	return cmp.Or(it.Agent.Nickname, it.Name)
+}
 
 func agentTitle(it Item) string {
 	role := cmp.Or(it.Agent.Role, it.Label)
 	if role == "" {
-		return nickname(it)
+		return Nickname(it)
 	}
 
-	return nickname(it) + " (" + role + ")"
+	return Nickname(it) + " (" + role + ")"
 }
 
 // agentActivity is the tool call a subagent runs, else "Working".
