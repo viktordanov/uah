@@ -51,6 +51,9 @@ type (
 	EffViewAgent struct{ ID string }
 	// EffCloseAgentView stops following it.
 	EffCloseAgentView struct{}
+	// EffCancelAgentView calls off a view still opening, and keeps the one
+	// shown.
+	EffCancelAgentView struct{}
 	// EffAgentSend gives the viewed agent a message, as send_input does;
 	// When says when it reaches the agent's live run, as for the main agent.
 	EffAgentSend struct {
@@ -66,6 +69,7 @@ type (
 
 func (EffViewAgent) effect()        {}
 func (EffCloseAgentView) effect()   {}
+func (EffCancelAgentView) effect()  {}
 func (EffAgentSend) effect()        {}
 func (EffAgentSteerQueued) effect() {}
 func (EffAgentInterrupt) effect()   {}

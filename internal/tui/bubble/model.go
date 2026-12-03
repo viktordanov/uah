@@ -141,8 +141,9 @@ type Model struct {
 	// keptDraft is the draft a subagent's questions put aside (keepDraft).
 	keptDraft string
 	// viewIntent counts the view requests (opens and closes): only a watch
-	// that opens for the latest shows, as PR #12's watchIntent does.
-	viewIntent int
+	// that opens for the latest shows (onAgentOpened). watchIntent is the
+	// request the shown watch opened for, which its reopen keeps.
+	viewIntent, watchIntent int
 	// prompts appends to the history file in order (nil without one).
 	prompts *history.Recorder
 	// calls keeps the session calls in the order Update made them.
@@ -405,6 +406,10 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 			m.viewIntent++ // a view still opening stays closed
 
 			continue
+		case state.EffCancelAgentView:
+			m.viewIntent++ // the view still opening stays closed; the one shown stays
+
+			continue
 		case state.EffViewAgent:
 			m.viewIntent++ // the latest request wins (onAgentOpened)
 		}
@@ -422,8 +427,8 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 // keepDraft keeps what the user was writing when a subagent's questions
 // came, asked is whether questions showed before: the picker takes the
 // composer for its own answers and notes, so the draft waits aside, with
-// its images, and comes back once no question is left, after any text
-// the composer holds by then.
+// its images, and comes back once no question is left, in place of an
+// answer left in the composer by questions that ended unanswered.
 func (m *Model) keepDraft(asked bool) []term.Cmd {
 	q, ok := m.st.PendingQuestions()
 	switch {
@@ -433,12 +438,10 @@ func (m *Model) keepDraft(asked bool) []term.Cmd {
 		m.keptDraft = images.Join(m.composer.Value(), m.st.Attached)
 		m.composer.Reset()
 	case !ok && m.keptDraft != "":
+		// As it was, never joined to an answer typed for questions that
+		// ended unanswered: the draft may be a shell command.
 		kept := m.keptDraft
 		m.keptDraft = ""
-		if left := m.composer.Value(); left != "" { // an answer typed for questions that ended unanswered
-			text, imgs := images.Split(kept)
-			kept = images.Join(left+"\n"+text, imgs)
-		}
 		var effects []state.Effect
 		m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept})
 

@@ -63,6 +63,7 @@ func childQuestionDeps(t *testing.T, gate <-chan struct{}) (bubble.Deps, *fakell
 		return env.Getenv(key)
 	}
 	mgr := agents.New(agents.Config{MaxDepth: 1, Questions: true})
+	t.Cleanup(func() { _ = mgr.Close() }) // the child writes its files until it closes
 	eng := embedded.New(embedded.Config{StateDir: env.StateDir, Provider: "openai", Getenv: getenv, AskUser: true, Subagents: mgr})
 	settings := session.Settings{Provider: "openai", Model: "gpt-test", Effort: "high", Workspace: env.Workspace, BaseURL: llm.URL}
 
@@ -71,6 +72,9 @@ func childQuestionDeps(t *testing.T, gate <-chan struct{}) (bubble.Deps, *fakell
 			opts := session.Options{ID: id, Settings: settings, Interactive: true, SessionsDir: env.StateDir + "/sessions", Source: session.SourceTUI}
 			mgr.Bind(eng, opts)
 			s, err := session.Open(ctx, eng, opts)
+			if err == nil {
+				t.Cleanup(func() { _ = s.Close() }) // before the state directory goes
+			}
 
 			return s, nil, err
 		},

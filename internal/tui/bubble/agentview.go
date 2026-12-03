@@ -46,8 +46,11 @@ func (m Model) onAgentMsg(msg term.Msg) (term.Model, term.Cmd) {
 
 // watchAgent starts following an agent of the session, for the latest
 // view request.
-func (m Model) watchAgent(id string) term.Cmd {
-	sess, intent := m.sess, m.viewIntent
+func (m Model) watchAgent(id string) term.Cmd { return m.watchAgentFor(id, m.viewIntent) }
+
+// watchAgentFor starts following an agent for the view request intent.
+func (m Model) watchAgentFor(id string, intent int) term.Cmd {
+	sess := m.sess
 
 	return func() term.Msg {
 		if sess == nil {
@@ -73,7 +76,7 @@ func (m Model) onAgentOpened(msg agentOpenedMsg) (term.Model, term.Cmd) {
 		return m, nil
 	}
 	m.stopWatch()
-	m.watch = msg.w
+	m.watch, m.watchIntent = msg.w, msg.intent
 	m.watchGen++
 	batches := make(chan []core.Event)
 	go batch(msg.w.Next, batches)
@@ -104,7 +107,7 @@ func (m Model) onAgentWatchEnded(msg agentWatchEndedMsg) (term.Model, term.Cmd) 
 		return m, nil
 	}
 
-	return m, m.watchAgent(msg.id)
+	return m, m.watchAgentFor(msg.id, m.watchIntent) // a newer request still opening wins
 }
 
 // nextAgent waits for the watched agent's next batch, and reports when its

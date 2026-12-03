@@ -44,7 +44,11 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		}
 		switch msg.String() {
 		case keyPgUp, keyPgDown, keyShiftUp, "shift+down":
-			return m.scrollKey(msg.String()) // the transcript under the questions, such as the asking agent's
+			if m.st.View == nil || m.st.AskerShown() { // the transcript shown under the questions
+				return m.scrollKey(msg.String())
+			}
+
+			return m, nil
 		case "!", "/", "@":
 			if q.Typing() {
 				return m.typeKey(msg) // text, not shell mode or the menu
@@ -52,6 +56,9 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		}
 		if !q.Typing() {
 			return m, nil // the options take no text, so no key starts an answer by accident
+		}
+		if m.st.Config != nil || m.st.ModelPicker != nil || m.st.Find != nil || m.st.Backtrack != nil || m.st.History.Search != nil {
+			return m.typeKey(msg) // the answer, not a panel the questions cover
 		}
 	}
 	if m.st.Config != nil {

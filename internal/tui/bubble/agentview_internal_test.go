@@ -14,6 +14,7 @@ import (
 	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
+	"github.com/viktordanov/uah/internal/tui/term"
 )
 
 // TestAgentView_EndedWatchDrains keeps reading an ended watch's batches
@@ -65,7 +66,8 @@ func TestAgentView_StaleOpenIsDropped(t *testing.T) {
 
 // TestKeepDraft_KeepsImages: a draft put aside for a subagent's questions
 // comes back with its images, though an answer typed meanwhile dropped
-// them; text left in the composer by questions that ended comes first.
+// them, and as it was: an answer left by questions that ended unanswered
+// is never joined to it, since the draft may be a shell command.
 func TestKeepDraft_KeepsImages(t *testing.T) {
 	img := images.Image{Label: "[Image #1]", Ref: strings.Repeat("a", 64) + ".png", Width: 2, Height: 2}
 	asked := session.QuestionsAsked{ID: "q1", Questions: []engine.Question{{ID: "q", Header: "Pick", Question: "Which?"}}, AgentID: "a1", AgentPath: []string{"Ada"}}
@@ -83,11 +85,30 @@ func TestKeepDraft_KeepsImages(t *testing.T) {
 		m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
 		m.keepDraft(true)
 
-		want := "look at [Image #1]"
-		if left != "" {
-			want = left + "\n" + want
-		}
-		assert.Equal(t, want, m.composer.Value())
+		assert.Equal(t, "look at [Image #1]", m.composer.Value())
 		assert.Equal(t, []images.Image{img}, m.st.Attached, "the images are back")
 	}
+}
+
+// TestQuestionKeys_OverAPanel: while a subagent's question takes an answer
+// of the user's own, letters and pastes go to the answer, not to a panel
+// the question covers; and the scroll keys move only the transcript shown
+// under the question, never an agent view hidden beneath it.
+func TestQuestionKeys_OverAPanel(t *testing.T) {
+	m := New(context.Background(), Deps{})
+	m.st, _ = state.Reduce(m.st, session.QuestionsAsked{ID: "q1", Questions: []engine.Question{{ID: "q", Header: "Pick", Question: "Which?",
+		Options: []engine.QuestionOption{{Label: "A", Description: "a"}}}}, AgentID: "a1", AgentPath: []string{"Ada"}})
+	m.st.ModelPicker = &state.ModelPicker{}
+	next, _ := m.onKey(term.KeyPressMsg{Code: '2', Text: "2"}) // "Type your own answer"
+	m = next.(Model)
+	require.True(t, func() bool { q, _ := m.st.PendingQuestions(); return q.Typing() }())
+	next, _ = m.onKey(term.KeyPressMsg{Code: 'x', Text: "x"})
+	m = next.(Model)
+	next, _ = m.onPaste(term.PasteMsg{Content: "yz"})
+	m = next.(Model)
+	assert.Equal(t, "xyz", m.composer.Value())
+
+	m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "b1", Nickname: "Babbage"})
+	next, _ = m.onKey(term.KeyPressMsg{Code: term.KeyPgUp})
+	assert.Equal(t, 0, next.(Model).st.View.St.Scroll, "Babbage's view is not the one shown")
 }

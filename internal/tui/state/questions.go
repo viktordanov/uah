@@ -163,7 +163,8 @@ func (s *State) onPrompts(ev any) ([]Effect, bool) {
 // subagent's leave a line in the transcript, as an approval does, since
 // its call is not in it. A ctrl+o view of the agent that has not opened
 // yet is called off, so it does not move a user who already answered; one
-// that opened stays, as the user chose it.
+// that opened stays, as the user chose it, and so does a view the user
+// had open before.
 func (s *State) closeQuestions(e session.QuestionsAnswered) []Effect {
 	i := slices.IndexFunc(s.Questions, func(q Questions) bool { return q.ID == e.ID })
 	if i < 0 {
@@ -181,9 +182,8 @@ func (s *State) closeQuestions(e session.QuestionsAnswered) []Effect {
 	if s.View != nil && s.View.ID == q.AgentID {
 		return nil
 	}
-	s.View = nil
 
-	return []Effect{EffCloseAgentView{}}
+	return []Effect{EffCancelAgentView{}}
 }
 
 // noteAnswered records what became of a subagent's questions: "Ada asked:
@@ -213,6 +213,10 @@ func (s *State) askerView(q *Questions, back bool) []Effect {
 	switch {
 	case q.AgentID == "":
 		return nil
+	case s.AskerView == q.ID && (s.View == nil || s.View.ID != q.AgentID): // still opening
+		s.AskerView = ""
+
+		return []Effect{EffCancelAgentView{}}
 	case s.AskerView == q.ID:
 		s.AskerView = ""
 		s.View = nil

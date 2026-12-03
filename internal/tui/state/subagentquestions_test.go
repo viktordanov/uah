@@ -109,7 +109,7 @@ func TestSubagentQuestions_OpenTheAgent(t *testing.T) {
 	assert.False(t, s.AskerShown())
 
 	s, _ = apply(s, state.QuestionAgent{}, state.AgentViewOpened{ID: "subagent-ada", Nickname: "Ada"})
-	s, effects = apply(s, state.QuestionAgent{})
+	_, effects = apply(s, state.QuestionAgent{})
 	assert.Equal(t, []state.Effect{state.EffCloseAgentView{}}, effects, "ctrl+o goes back too")
 
 	own, _ := apply(state.New(t0),
@@ -136,8 +136,21 @@ func TestSubagentQuestions_AnswerInTheView(t *testing.T) {
 	s, effects = apply(childAsked(t), state.QuestionAgent{})
 	require.Equal(t, []state.Effect{state.EffViewAgent{ID: "subagent-ada"}}, effects)
 	s, effects = apply(s, session.QuestionsAnswered{At: t0, ID: "q1", Skipped: true})
-	assert.Equal(t, []state.Effect{state.EffCloseAgentView{}}, effects, "the open still on its way is called off")
+	assert.Equal(t, []state.Effect{state.EffCancelAgentView{}}, effects, "the open still on its way is called off")
 	assert.Nil(t, s.View)
+
+	// A view the user had open before stays, and its watch too.
+	s, _ = apply(childAsked(t), state.AgentViewOpened{ID: "subagent-bab", Nickname: "Babbage"}, state.QuestionAgent{})
+	s, effects = apply(s, session.QuestionsAnswered{At: t0, ID: "q1", Skipped: true})
+	assert.Equal(t, []state.Effect{state.EffCancelAgentView{}}, effects)
+	require.NotNil(t, s.View)
+	assert.Equal(t, "subagent-bab", s.View.ID)
+
+	s, _ = apply(childAsked(t), state.AgentViewOpened{ID: "subagent-bab", Nickname: "Babbage"}, state.QuestionAgent{})
+	s, effects = apply(s, state.QuestionAgent{})
+	assert.Equal(t, []state.Effect{state.EffCancelAgentView{}}, effects, "ctrl+o before the view opens calls it off")
+	require.NotNil(t, s.View)
+	assert.Equal(t, "subagent-bab", s.View.ID)
 }
 
 // TestSubagentQuestions_SkippedInTheAgentsTranscript: the agent's own
@@ -159,8 +172,12 @@ func TestSubagentQuestions_SkippedInTheAgentsTranscript(t *testing.T) {
 // TestSubagentQuestions_Wait: the status line names the asking agent and
 // says esc skips, not that it interrupts.
 func TestSubagentQuestions_Wait(t *testing.T) {
+	w, ok := childAsked(t).AskerWait()
+	require.True(t, ok, "also while the main agent is idle")
+	assert.Equal(t, "esc to skip", w.Hint)
+
 	s, _ := apply(childAsked(t), core.RunStarted{At: t0, RunID: "r1"})
-	w, ok := s.CurrentWait()
+	w, ok = s.CurrentWait()
 	require.True(t, ok)
 	assert.Equal(t, "Waiting for your answer to Ada › Rex", w.What)
 	assert.Equal(t, "esc to skip", w.Hint)

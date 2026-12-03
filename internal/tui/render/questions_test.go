@@ -203,6 +203,8 @@ func TestScreen_SubagentQuestions(t *testing.T) {
 	assert.Contains(t, out, "? Migration · agent Ada › Rex")
 	assert.Contains(t, out, "ctrl+o view · esc skip")
 	assert.NotContains(t, out, "esc interrupt")
+	assert.Contains(t, out, "Waiting for your answer to Ada › Rex", "the status line, while the main agent is idle")
+	assert.Contains(t, out, "esc to skip")
 
 	opened := state.AgentViewOpened{ID: "a1", Nickname: "Ada", Events: []core.Event{
 		session.SessionOpened{At: t0, ID: "a1", Settings: session.Settings{Provider: "openai", Model: "gpt-child", Workspace: "/w"}},

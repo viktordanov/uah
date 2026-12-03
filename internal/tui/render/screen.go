@@ -398,7 +398,11 @@ func (st *Styles) statusLine(s state.State, w int) string {
 		return st.workingLine(s.Now, state.Wait{What: "Opening the session"}, time.Time{}, w)
 	case live:
 		return st.workingLine(s.Now, wait, s.Live.Started, w)
-	case s.Busy:
+	}
+	if wait, ok := s.AskerWait(); ok { // a subagent asks while the main agent is idle
+		return st.workingLine(s.Now, wait, wait.Since, w)
+	}
+	if s.Busy {
 		return st.workingLine(s.Now, state.Wait{What: "Starting"}, time.Time{}, w)
 	}
 

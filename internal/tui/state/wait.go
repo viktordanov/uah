@@ -27,6 +27,17 @@ type Wait struct {
 // Text is the wait in full: "Writing a patch · foo.go · 4.2 kB".
 func (w Wait) Text() string { return joinDetail(w.What, w.Path, w.Detail) }
 
+// AskerWait is a subagent's questions waiting for the user, which may
+// outlive the main agent's run: esc skips them and stops no run.
+func (s State) AskerWait() (Wait, bool) {
+	q, ok := s.PendingQuestions()
+	if !ok || q.AgentID == "" || q.Sent {
+		return Wait{}, false
+	}
+
+	return Wait{What: "Waiting for your answer to " + q.Asker(), Hint: "esc to skip", Since: q.Since}, true
+}
+
 // CurrentWait is what the live run waits on, the most pressing first.
 func (s State) CurrentWait() (Wait, bool) {
 	l := s.Live
@@ -39,8 +50,8 @@ func (s State) CurrentWait() (Wait, bool) {
 		return Wait{What: "Stopping", Hint: "esc again to force", Since: l.Stopping}, true
 	case asked && !a.Answered:
 		return Wait{What: "Waiting for approval · " + s.shownCommand(a.Command), Since: a.Since}, true
-	case questioned && !q.Sent && q.AgentID != "": // esc skips it, and stops no run
-		return Wait{What: "Waiting for your answer to " + q.Asker(), Hint: "esc to skip", Since: q.Since}, true
+	case questioned && !q.Sent && q.AgentID != "":
+		return s.AskerWait()
 	case questioned && !q.Sent:
 		return Wait{What: "Waiting for your answer", Since: q.Since}, true
 	case l.Aside != nil:
