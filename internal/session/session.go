@@ -390,6 +390,17 @@ func (s *Session) Advisor(arg string) (status string, ok bool, err error) {
 	return status, true, err
 }
 
+// AdvisorState is the session's advisor as /advisor's guide and /advisor
+// ask need it (engine.Advisor); ok is false when the engine has none.
+func (s *Session) AdvisorState() (engine.AdvisorState, bool) {
+	a, ok := s.eng.(engine.Advisor)
+	if !ok {
+		return engine.AdvisorState{}, false
+	}
+
+	return a.AdvisorState(s.id, s.current.Load().Provider), true
+}
+
 // Close interrupts a live run, waits for it to end, and closes Events. It
 // then closes the engine when it holds resources between runs, such as MCP
 // servers.

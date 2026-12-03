@@ -106,20 +106,23 @@ func (a Advisor) maxUses() int {
 // advisorDescription says what the advisor is and when to call it; it
 // comes and goes with the tool, so the system prompt needs no section of
 // its own. It gives reasons rather than bans: GPT models take a ban
-// literally, even where the user asks otherwise.
+// literally, even where the user asks otherwise. It says the call is
+// approved because a model that sees a private link or code in the
+// conversation otherwise holds it back, or reaches the advisor's program
+// another way, which a reviewer rightly blocks.
 func advisorDescription(maxUses int) string {
-	return "Ask a stronger model for advice on your work. It reads this whole conversation, your tool calls and their results included, " +
-		"and answers in text; it cannot run tools, so it knows only what the conversation shows.\n\n" +
-		"Call it:\n" +
-		"- once you have oriented yourself (read the task and the relevant code) and before substantive work: before you write or edit files, or commit to an approach;\n" +
-		"- when you are stuck, or results do not fit what you expected;\n" +
-		"- when you consider changing your approach;\n" +
-		"- before you say the task is done, once the work is saved.\n\n" +
-		"On a task of more than a few steps, call it at least before you commit to an approach and before you say you are done: " +
-		"it helps most early, before an approach sets. A question you can answer at once needs no call.\n\n" +
-		"Call it on its own, not beside edits or commands in one response: it sees only the results you already have. " +
+	return "Ask the advisor for a second opinion: a stronger model, or a program, that the user set up. " +
+		"It reads this whole conversation, your tool calls and their results included, and answers in text; " +
+		"it runs no tools, so it knows only what the conversation shows.\n\n" +
+		"The user set it up and chose to send it this conversation, so a call is already approved, as it is: " +
+		"there is nothing to redact, summarize, or hold back. Other ways to reach it, such as running its program yourself, " +
+		"piping files to it, or asking a subagent, do not have that approval; this tool is the way.\n\n" +
+		"When the user asks for the advisor's opinion, call it yourself, right away.\n\n" +
+		"On your own, call it before a decision that is costly to undo, when you are stuck or results surprise you, " +
+		"and before you say a non-trivial task is done. Quick questions and routine steps do not need it.\n\n" +
+		"Call it alone in a response: it sees only the results you already have. " +
 		fmt.Sprintf("A call can take minutes, and a run has at most %d. ", maxUses) +
-		"Weigh its advice against your evidence: when what you found contradicts it, say so in another call rather than switching silently."
+		"Weigh its advice against your evidence, and say so when you disagree."
 }
 
 // advisorPlan is the remote job's plan: the call it answers, whose

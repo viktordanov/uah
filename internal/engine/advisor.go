@@ -72,4 +72,19 @@ type Advisor interface {
 	// "command" goes back to the configured command, and a model, with an
 	// optional effort after it, picks the model backend's model.
 	Advisor(sessionID, provider, arg string) (string, error)
+	// AdvisorState is the session's advisor as /advisor's guide and
+	// /advisor ask need it.
+	AdvisorState(sessionID, provider string) AdvisorState
+}
+
+// AdvisorState says whether a session's advisor is on, whether none is set
+// up at all, and whether its provider lets /advisor <model> pick one.
+type AdvisorState struct {
+	// On: a run offers the tool.
+	On bool
+	// None: no backend is configured or picked, and nothing else (the
+	// process, the tool policy, a refused command) keeps it off.
+	None bool
+	// PickModel: the provider runs the model backend (openai-codex).
+	PickModel bool
 }

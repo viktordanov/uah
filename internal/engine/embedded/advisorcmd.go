@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/viktordanov/uah/internal/engine"
 	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
@@ -113,7 +114,7 @@ func (e *Engine) Advisor(sessionID, provider, arg string) (string, error) {
 	keyword := fields[0] == "off" || fields[0] == "on" || fields[0] == "command"
 	switch {
 	case len(fields) > 2 || len(fields) == 2 && keyword:
-		return "", errors.New("usage: /advisor [off|on|command|<model> [effort]]")
+		return "", errors.New("usage: /advisor [ask [question]|off|on|command|<model> [effort]]")
 	case fields[0] == "off":
 		c.set, c.off = true, true
 		e.advisors.Store(e.treeRoot(sessionID), c)
@@ -142,6 +143,20 @@ func (e *Engine) Advisor(sessionID, provider, arg string) (string, error) {
 	e.advisors.Store(e.treeRoot(sessionID), c)
 
 	return e.advisorStatus(provider, sessionID) + "; a run keeps the tools it started with", nil
+}
+
+// AdvisorState is the session's advisor for /advisor's guide and
+// /advisor ask (engine.Advisor).
+func (e *Engine) AdvisorState(sessionID, provider string) engine.AdvisorState {
+	cfg := e.cfg.Advisor
+	c := e.advisorChoice(sessionID)
+	set := cfg.Model != "" || len(cfg.Command) > 0 || c.model != "" || cfg.Refused != ""
+
+	return engine.AdvisorState{
+		On:        e.advisorOffered(provider, sessionID),
+		None:      !set && !cfg.Off && e.cfg.Tools.Allows(toolAdvisor),
+		PickModel: e.advisorProvider(provider),
+	}
 }
 
 // advisorCanTurnOn says why /advisor on cannot turn on the advisor the

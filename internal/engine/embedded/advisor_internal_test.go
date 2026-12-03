@@ -387,8 +387,11 @@ func TestAdvisorRegistry(t *testing.T) {
 	assert.Equal(t, toolAdvisor, tl.Name)
 	assert.Equal(t, map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, tl.Parameters)
 	for _, want := range []string{
-		"stronger model", "cannot run tools", "before substantive work", "when you are stuck", "changing your approach",
-		"before you say the task is done", "on its own", "at most 3", "say so in another call",
+		"stronger model", "the user set up", "runs no tools", "already approved", "nothing to redact, summarize, or hold back",
+		"running its program yourself", "piping files to it", "asking a subagent",
+		"When the user asks for the advisor's opinion, call it yourself, right away.",
+		"costly to undo", "stuck or results surprise you", "before you say a non-trivial task is done", "routine steps",
+		"alone in a response", "at most 3", "say so when you disagree",
 	} {
 		assert.Contains(t, tl.Description, want)
 	}
@@ -579,4 +582,26 @@ func TestAdvisorModel_TooLarge(t *testing.T) {
 	_, err := m.advise(t.Context(), advisorTranscript{system: strings.Repeat("rule ", 2_000)})
 	require.ErrorIs(t, err, errTooLargeForAdvisor)
 	assert.Empty(t, reqs)
+}
+
+// TestEngine_AdvisorState: /advisor's guide and /advisor ask read whether
+// the advisor is on, whether none is set up, and whether the provider
+// lets /advisor <model> pick one.
+func TestEngine_AdvisorState(t *testing.T) {
+	cmd := advisorEngine(t, "openai", Advisor{Command: []string{"claude", "-p"}})
+	assert.Equal(t, engine.AdvisorState{On: true}, cmd.AdvisorState("s", "openai"))
+	_, err := cmd.Advisor("s", "openai", "off")
+	require.NoError(t, err)
+	assert.Equal(t, engine.AdvisorState{}, cmd.AdvisorState("s", "openai"), "off, but one is set up")
+
+	none := advisorEngine(t, "openai-codex", Advisor{})
+	assert.Equal(t, engine.AdvisorState{None: true, PickModel: true}, none.AdvisorState("s", "openai-codex"))
+	_, err = none.Advisor("s", "openai-codex", "m2")
+	require.NoError(t, err)
+	assert.Equal(t, engine.AdvisorState{On: true, PickModel: true}, none.AdvisorState("s", "openai-codex"), "a picked model sets one up")
+
+	refused := advisorEngine(t, "openai", Advisor{Refused: "its program is where the agent's commands can write"})
+	assert.Equal(t, engine.AdvisorState{}, refused.AdvisorState("s", "openai"), "a refused command is set up, and off")
+	off := advisorEngine(t, "openai-codex", Advisor{Off: true})
+	assert.Equal(t, engine.AdvisorState{PickModel: true}, off.AdvisorState("s", "openai-codex"), "UAH_ADVISOR=off keeps it off")
 }
