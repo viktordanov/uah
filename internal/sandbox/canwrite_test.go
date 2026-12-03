@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/sandbox"
+	"github.com/viktordanov/uah/testing/harnesstest"
 )
 
 func TestPolicy_CanWrite(t *testing.T) {
@@ -101,4 +102,47 @@ func TestPolicy_Changeable(t *testing.T) {
 	assert.True(t, p.Changeable(filepath.Join(ws, "tools", "env")), "the link is the workspace's")
 	assert.False(t, p.Changeable("/usr/bin/env"))
 	assert.True(t, sandbox.Policy{Mode: sandbox.FullAccess}.Changeable("/usr/bin/env"), "with no sandbox, anything")
+}
+
+// TestPolicy_ChangeableProgram: a program outside the sandbox's reach is
+// not changeable, but one reached through a link in the middle of a chain
+// that a command could point elsewhere is, as is one under a directory
+// whose names cannot be listed, which Changeable alone cannot tell.
+func TestPolicy_ChangeableProgram(t *testing.T) {
+	ws, outside := t.TempDir(), harnesstest.OutsideDir(t, "uah-program-")
+	p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws}
+	prog := filepath.Join(outside, "advise")
+	require.NoError(t, os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o700))
+	_, changeable := p.ChangeableProgram(prog)
+	assert.False(t, changeable)
+
+	direct := filepath.Join(outside, "direct")
+	require.NoError(t, os.Symlink(prog, direct))
+	_, changeable = p.ChangeableProgram(direct)
+	assert.False(t, changeable, "a link outside to a program outside")
+
+	middle := filepath.Join(ws, "middle") // the workspace's link, in the middle
+	require.NoError(t, os.Symlink(prog, middle))
+	chain := filepath.Join(outside, "chain")
+	require.NoError(t, os.Symlink(middle, chain))
+	assert.False(t, p.Changeable(chain), "Changeable alone sees the path and its directories")
+	assert.False(t, p.Changeable(sandbox.ResolvePath(chain)), "and the program at the end")
+	at, changeable := p.ChangeableProgram(chain)
+	assert.True(t, changeable, "a command could point the middle link elsewhere")
+	assert.Equal(t, middle, at)
+
+	hidden := filepath.Join(outside, "hidden")
+	require.NoError(t, os.MkdirAll(filepath.Join(hidden, "bin"), 0o700))
+	inner := filepath.Join(hidden, "bin", "advise")
+	require.NoError(t, os.WriteFile(inner, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.Chmod(hidden, 0o100)) // traverse, not list
+	t.Cleanup(func() { _ = os.Chmod(hidden, 0o700) })
+	if _, ok := sandbox.Canonical(inner); ok {
+		t.Skip("this user can list a directory without read permission")
+	}
+	_, changeable = p.ChangeableProgram(inner)
+	assert.True(t, changeable, "a path whose spelling is unknown")
+
+	_, changeable = sandbox.Policy{Mode: sandbox.FullAccess}.ChangeableProgram(prog)
+	assert.True(t, changeable, "with no sandbox, anything")
 }

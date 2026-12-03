@@ -271,7 +271,7 @@ func shellNotice(sh shellenv.Shell) string {
 // program is one the agent could change (sandbox.Policy.Changeable: in the
 // workspace, a writable root, or the temporary directory, as the
 // workspace-write mode has it, also when the session starts in another),
-// checked by the path found in PATH and by its real path, since the
+// checked by the path found in PATH, each link it leads through, and its real path (sandbox.Policy.ChangeableProgram), since the
 // command runs outside the sandbox: a link the agent could change picks
 // the program as surely as the file does. refused is the notice that says
 // so. This warns as the session opens; each call finds the program again
@@ -293,16 +293,13 @@ func checkAdvisorProgram(a embedded.Advisor, p sandbox.Policy) (checked embedded
 			return a, ""
 		}
 	}
-	resolved := sandbox.ResolvePath(program)
 	p.Mode = sandbox.WorkspaceWrite
-	for _, path := range []string{program, resolved} {
-		if p.Changeable(path) {
-			a.Command = nil
-			a.Refused = fmt.Sprintf("its program, %s, is where the agent's commands can write", path)
+	if path, changeable := p.ChangeableProgram(program); changeable {
+		a.Command = nil
+		a.Refused = fmt.Sprintf("its program, %s, is where the agent's commands can write", path)
 
-			return a, fmt.Sprintf("advisor.command: %s is where the agent's commands can write, and the advisor runs outside the sandbox, "+
-				"so the advisor is off; put the program, and any link to it, outside the workspace and the writable roots", path)
-		}
+		return a, fmt.Sprintf("advisor.command: %s is where the agent's commands can write, and the advisor runs outside the sandbox, "+
+			"so the advisor is off; put the program, and any link to it, outside the workspace and the writable roots", path)
 	}
 
 	return a, ""

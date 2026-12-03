@@ -64,6 +64,50 @@ func (p Policy) Changeable(path string) bool {
 	return false
 }
 
+// ChangeableProgram reports whether a sandboxed command could change the
+// program that path runs, or which program it runs, for a program that
+// runs outside the sandbox: path, each symlink its name leads through,
+// and the program at the end, each by Changeable, so a link in the middle
+// of a chain that a command could point elsewhere counts as surely as the
+// file does. A path, or its directory, whose spelling is unknown
+// (Canonical) counts as changeable, since Changeable cannot tell it is
+// not. at is the first path that is.
+func (p Policy) ChangeableProgram(path string) (at string, changeable bool) {
+	path = filepath.Clean(path)
+	for range maxLinks + 1 {
+		if p.Changeable(path) {
+			return path, true
+		}
+		for _, q := range []string{path, filepath.Dir(path)} {
+			if _, ok := Canonical(q); !ok {
+				return path, true
+			}
+		}
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			// The name is no link: what is left are links among its
+			// directories, which ResolvePath follows.
+			resolved := ResolvePath(path)
+			if resolved == path {
+				return "", false
+			}
+			path = resolved
+
+			continue
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path, true
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = filepath.Clean(target)
+	}
+
+	return path, true // a chain too long to follow
+}
+
 // Protects reports whether path is, or is inside, a path the policy keeps
 // read-only: a protected path of one of its writable roots, or one of its
 // ReadOnly paths, also under another name. A writable root there would

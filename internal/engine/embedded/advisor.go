@@ -311,8 +311,11 @@ func (w *wiring) advisorJobs(ctx context.Context, sw *switcher, req core.Request
 	if w.e.cfg.Sandbox != nil { // without one, commands run outside it too
 		j.changeable = func(path string) bool {
 			// As the workspace-write mode has it, with the session's
-			// grants now, also when the session runs in another mode.
-			return w.policy(req, sandbox.WorkspaceWrite).Changeable(path)
+			// grants now, also when the session runs in another mode;
+			// every link on the way, and a path it cannot tell, count.
+			_, changeable := w.policy(req, sandbox.WorkspaceWrite).ChangeableProgram(path)
+
+			return changeable
 		}
 	}
 	w.closers = append(w.closers, closer{close: j.close})
