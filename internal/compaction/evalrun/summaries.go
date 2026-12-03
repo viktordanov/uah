@@ -137,6 +137,18 @@ func (s *Summaries) count(source string) {
 // prompt ("": Codex's), with the provider's own credentials, as a session's
 // compaction does. The returned close releases the client.
 func Live(provider, model string, effort llm.ReasoningEffort, prompt string, getenv func(string) string) (compaction.Summarizer, func() error, error) {
+	return liveCharged(provider, model, effort, prompt, getenv, nil)
+}
+
+// liveCharged is Live with charge called before every request it sends (nil:
+// none): Summarize's retries on an overflowing context are requests too.
+// With charge the client does not retry by itself, so each request the
+// provider sees is one charge.
+func liveCharged(provider, model string, effort llm.ReasoningEffort, prompt string, getenv func(string) string, charge func() error) (compaction.Summarizer, func() error, error) {
+	attempts := 3
+	if charge != nil {
+		attempts = 1
+	}
 	for _, p := range embedded.DefaultProviders() {
 		if p.Name != provider {
 			continue
@@ -145,11 +157,11 @@ func Live(provider, model string, effort llm.ReasoningEffort, prompt string, get
 		if p.APIKeyEnv != "" {
 			key = getenv(p.APIKeyEnv)
 		}
-		client, err := p.NewClient(embedded.ClientConfig{APIKey: key, BaseURL: p.BaseURL, MaxAttempts: 3, Getenv: getenv})
+		client, err := p.NewClient(embedded.ClientConfig{APIKey: key, BaseURL: p.BaseURL, MaxAttempts: attempts, Getenv: getenv})
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to make the %s client: %w", provider, err)
 		}
-		call := compaction.SummaryCall{Adapter: client, Model: model, Effort: effort, Window: compaction.DefaultContextWindow, Prompt: prompt, CacheKey: "uah-compaction-eval"}
+		call := compaction.SummaryCall{Adapter: charged(client, charge), Model: model, Effort: effort, Window: compaction.DefaultContextWindow, Prompt: prompt, CacheKey: "uah-compaction-eval"}
 
 		return func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
 			return compaction.Summarize(ctx, call, view) // Summarize wraps its errors
@@ -157,4 +169,29 @@ func Live(provider, model string, effort llm.ReasoningEffort, prompt string, get
 	}
 
 	return nil, nil, fmt.Errorf("unknown provider %q", provider)
+}
+
+// chargedAdapter calls charge before each request, and sends none when
+// charge fails (the run's calls are spent).
+type chargedAdapter struct {
+	llm.Adapter
+
+	charge func() error
+}
+
+func (a chargedAdapter) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
+	if err := a.charge(); err != nil {
+		return llm.Response{}, err
+	}
+
+	return a.Adapter.Respond(ctx, req, opts) //nolint:wrapcheck // the adapter's own error, which llmcall wraps
+}
+
+// charged is adapter with charge before each request (nil: adapter as is).
+func charged(adapter llm.Adapter, charge func() error) llm.Adapter {
+	if charge == nil {
+		return adapter
+	}
+
+	return chargedAdapter{Adapter: adapter, charge: charge}
 }

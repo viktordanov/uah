@@ -167,16 +167,14 @@ func RunProbes(ctx context.Context, plan Plan, opts ProbeOptions) error {
 	return nil
 }
 
-// ask is the run's direct model call, counted against its budget.
+// ask is the run's direct model call, each request counted against its
+// budget.
 func (r *probeRun) ask(ctx context.Context, instructions, prompt string) (string, Tokens, error) {
-	if err := r.budget.take(); err != nil {
-		return "", Tokens{}, err
-	}
 	client, err := r.directClient()
 	if err != nil {
 		return "", Tokens{}, err
 	}
-	res, err := llmcall.Call(ctx, client, llmcall.Request{
+	res, err := llmcall.Call(ctx, charged(client, r.budget.take), llmcall.Request{
 		Model: r.plan.Model, Effort: llm.ReasoningEffort(r.plan.Effort), Instructions: instructions,
 		Input: []llm.Item{llmcall.Message(llm.RoleUser, prompt)}, CacheKey: probeCacheKey, NoDeadline: true,
 	})
@@ -193,7 +191,8 @@ func (r *probeRun) directClient() (embedded.Client, error) {
 	}
 	for _, p := range embedded.DefaultProviders() {
 		if p.Name == probeProvider {
-			c, err := p.NewClient(embedded.ClientConfig{BaseURL: p.BaseURL, MaxAttempts: 2, Getenv: r.opts.getenv()})
+			// No retries of its own: ask charges each request it sends.
+			c, err := p.NewClient(embedded.ClientConfig{BaseURL: p.BaseURL, MaxAttempts: 1, Getenv: r.opts.getenv()})
 			if err != nil {
 				return nil, fmt.Errorf("failed to make the %s client: %w", probeProvider, err)
 			}
@@ -244,19 +243,14 @@ func (r *probeRun) prepareSession(ctx context.Context, id, scratch, file string)
 		}
 	}()
 	summaries := func(prompt string) (*Summaries, error) {
-		live, closeLive, err := Live(probeProvider, model, effort, prompt, r.opts.getenv())
+		// Each request a summary sends is charged, its retries included.
+		live, closeLive, err := liveCharged(probeProvider, model, effort, prompt, r.opts.getenv(), r.budget.take)
 		if err != nil {
 			return nil, err
 		}
 		closers = append(closers, closeLive)
 
-		return &Summaries{Dir: filepath.Join(r.opts.summaries(), model), Prompt: prompt, Live: func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
-			if err := r.budget.take(); err != nil {
-				return compaction.Summary{}, err
-			}
-
-			return live(ctx, view)
-		}}, nil
+		return &Summaries{Dir: filepath.Join(r.opts.summaries(), model), Prompt: prompt, Live: live}, nil
 	}
 	sums, err := summaries("")
 	if err != nil {
@@ -351,7 +345,7 @@ func (r *probeRun) references(ctx context.Context, cuts []ProbeCut) error {
 			continue
 		}
 		done[c.Case()] = true
-		file := filepath.Join(r.opts.refs(), c.Case()+".json")
+		file := r.refFile(c)
 		saved := Reference{Case: c.Case()}
 		if err := readJSON(file, &saved); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -491,6 +485,11 @@ func errNote(e string) string {
 	return ", failed"
 }
 
+// refFile is the case's shared reference for the plan's settings.
+func (r *probeRun) refFile(c ProbeCut) string {
+	return filepath.Join(r.opts.refs(), r.plan.RefName(c)+".json")
+}
+
 func (r *probeRun) answerFile(j Job) string { return filepath.Join(r.dir, "answers", j.Name()+".json") }
 
 // parallel runs f on each job, at most the plan's concurrency at once; it
@@ -558,7 +557,7 @@ func (r *probeRun) judge(ctx context.Context, cuts []ProbeCut, folder string, on
 			return err
 		}
 		var ref Reference
-		if err := readJSON(filepath.Join(r.opts.refs(), byName[j.Cut].Case()+".json"), &ref); err != nil {
+		if err := readJSON(r.refFile(byName[j.Cut]), &ref); err != nil {
 			return fmt.Errorf("no reference: %w", err)
 		}
 		points, _ := ref.Points(j.Probe)
@@ -600,6 +599,13 @@ func ProbeV3(ctx context.Context, plan Plan, opts ProbeOptions) error {
 		if readJSON(r.judgmentFile("judgments", j), &jd) == nil {
 			judged = append(judged, j)
 		}
+	}
+	if len(judged) == 0 {
+		// judge reads no jobs (nil) as all of them, which would judge every
+		// unjudged answer instead of none.
+		opts.logf("V3: no judged answers to judge again")
+
+		return nil
 	}
 	rng := rand.New(rand.NewPCG(uint64(plan.Seed), 3)) //nolint:gosec // a sample, not a secret
 	rng.Shuffle(len(judged), func(a, b int) { judged[a], judged[b] = judged[b], judged[a] })

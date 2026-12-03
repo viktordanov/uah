@@ -12,12 +12,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/models"
 )
 
@@ -169,6 +171,22 @@ func (a Answer) Valid() bool { return a.Error == "" && a.Requests == 1 && a.Comp
 
 // Run runs one probe on the cut in work, which it fills and leaves.
 func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compaction.Record, probe string) (Answer, error) {
+	// The run starts in its workspace, so every path it gets is absolute:
+	// a relative --lab or --bin names a path in the launching directory.
+	work, err := filepath.Abs(work)
+	if err != nil {
+		return Answer{}, fmt.Errorf("failed to resolve the work directory: %w", err)
+	}
+	config, err := filepath.Abs(e.Config)
+	if err != nil {
+		return Answer{}, fmt.Errorf("failed to resolve the probe configuration: %w", err)
+	}
+	bin := e.Bin
+	if strings.ContainsRune(bin, filepath.Separator) {
+		if bin, err = filepath.Abs(bin); err != nil {
+			return Answer{}, fmt.Errorf("failed to resolve the uah binary: %w", err)
+		}
+	}
 	state, ws := filepath.Join(work, "state"), filepath.Join(work, "workspace")
 	for _, d := range []string{state, ws} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -180,7 +198,10 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 			return Answer{}, err
 		}
 	}
-	args := []string{"exec", "--config", e.Config, "--state-dir", state}
+	// The provider and its endpoint are pinned: the run sends the session's
+	// content, which goes only where preparation and judging send it (or to
+	// V1's fake endpoint), whatever UAH_LLM_PROVIDER or UAH_LLM_BASE_URL say.
+	args := []string{"exec", "--config", config, "--state-dir", state, "--provider", probeProvider}
 	if c.Kind != kindEmpty {
 		if err := WriteProbeSession(lab, state, c, rec); err != nil {
 			return Answer{}, err
@@ -193,8 +214,8 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 	// plan's (or what the session's own effort updates set).
 	args = append(args, "--tools", "", "--sandbox", "read-only", "-C", ws, "-m", model, "-e", e.Effort, "--adaptive-effort", "off",
 		"--json", "--max-attempts", "1", "--log-level", "info")
-	if e.BaseURL != "" {
-		args = append(args, "--base-url", e.BaseURL)
+	if base := cmp.Or(e.BaseURL, providerBaseURL(probeProvider)); base != "" {
+		args = append(args, "--base-url", base)
 	}
 	args = append(args, probe)
 	timeout := e.Timeout
@@ -203,9 +224,9 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, e.Bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = ws
-	cmd.Env = append(os.Environ(), e.Env...)
+	cmd.Env = probeEnv(os.Environ(), e.Env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	start := time.Now()
@@ -224,6 +245,35 @@ func (e Exec) Run(ctx context.Context, lab, work string, c ProbeCut, rec *compac
 	}
 
 	return a, nil
+}
+
+// routingEnv are the variables that send a uah run to another provider or
+// endpoint; a probe run leaves the parent's out.
+var routingEnv = []string{"UAH_LLM_PROVIDER", "UAH_LLM_BASE_URL"}
+
+// probeEnv is a probe run's environment: parent without routingEnv, then
+// extra (V1's fake-endpoint settings, which the run's flags already pin).
+func probeEnv(parent, extra []string) []string {
+	out := make([]string, 0, len(parent)+len(extra))
+	for _, kv := range parent {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(routingEnv, name) {
+			out = append(out, kv)
+		}
+	}
+
+	return append(out, extra...)
+}
+
+// providerBaseURL is a provider's default endpoint ("": no such provider).
+func providerBaseURL(name string) string {
+	for _, p := range embedded.DefaultProviders() {
+		if p.Name == name {
+			return p.BaseURL
+		}
+	}
+
+	return ""
 }
 
 // streamEvent is the part of a `uah exec --json` event a probe reads.

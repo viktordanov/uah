@@ -2,6 +2,8 @@ package evalrun
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -54,14 +56,45 @@ type Reference struct {
 	Instructed bool   `json:"instructed"`
 	Base       int    `json:"base"`
 	Usage      Tokens `json:"usage"`
+	// Inputs are the plan's settings the reference was built with (nil: a
+	// reference saved before they were recorded).
+	Inputs *RefInputs `json:"inputs,omitempty"`
+}
+
+// RefInputs are the plan's settings a reference depends on: P3's tail
+// budget, and the model and effort of its calls.
+type RefInputs struct {
+	TailTokens int64  `json:"tail_tokens"`
+	Model      string `json:"model"`
+	Effort     string `json:"effort"`
+}
+
+// refInputs are the plan's reference settings.
+func (p Plan) refInputs() RefInputs {
+	return RefInputs{TailTokens: p.TailTokens, Model: p.Model, Effort: p.Effort}
+}
+
+// RefName names a case's shared reference file: the case, and a hash of
+// the inputs when they are not the defaults, so plans with other settings
+// in one lab do not share a reference. The defaults keep the case's name
+// alone, the name references had before.
+func (p Plan) RefName(c ProbeCut) string {
+	in := p.refInputs()
+	if in == (RefInputs{TailTokens: defaultTailTokens, Model: defaultProbeModel, Effort: defaultProbeEffort}) {
+		return c.Case()
+	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s", in.TailTokens, in.Model, in.Effort))
+
+	return c.Case() + "-" + hex.EncodeToString(key[:4])
 }
 
 // baseVersion is the version of the parts of a reference built with no
 // model; a saved reference of another version gets them again. Version 2
 // takes the failing commands from the tail and the shell's file changes;
 // version 3 keeps the user's messages and the files Python one-liners
-// write.
-const baseVersion = 3
+// write; version 4 leaves out the sources of a cp, which it does not
+// change.
+const baseVersion = 4
 
 // Rule is one rule the user gave, with the number of the message it is in.
 type Rule struct {
@@ -111,6 +144,13 @@ func BuildReference(ctx context.Context, plan Plan, name string, history []llm.I
 // changed says whether it differs from saved.
 func CompleteReference(ctx context.Context, plan Plan, saved Reference, history []llm.Item, point int, ask asker) (Reference, bool, error) {
 	ref, changed := saved, false
+	in := plan.refInputs()
+	switch {
+	case ref.Inputs == nil:
+		ref.Inputs, changed = &in, true
+	case *ref.Inputs != in:
+		return saved, false, fmt.Errorf("reference %s was built with other settings (tail %d tokens, %s at %s effort) than the plan's", ref.Case, ref.Inputs.TailTokens, ref.Inputs.Model, ref.Inputs.Effort)
+	}
 	if ref.Base != baseVersion {
 		base := baseReference(ref.Case, history, point, plan.TailTokens)
 		ref.Changed, ref.Failing, ref.NextCall, ref.NextUser, ref.UserTexts, ref.Base = base.Changed, base.Failing, base.NextCall, base.NextUser, base.UserTexts, baseVersion
