@@ -131,76 +131,89 @@ func bg(c color.Color) string {
 	return fmt.Sprintf("48;2;%d;%d;%d", r>>8, g>>8, b>>8)
 }
 
-// TestScreen_AgentsLine: while subagents work, the main view's first row
-// is a quiet line, each agent and how long it has run, dim, as many as fit
-// and then how many more, then a blank row, at 80 and 120 columns.
+// TestScreen_AgentsLine: while subagents work, the main view starts with
+// a breadcrumb between blank rows, `main  ›` and each agent and how long
+// it has run, as many as fit and then how many more, at 80 and 120
+// columns; main, the marks, and the times dim, the names not.
 func TestScreen_AgentsLine(t *testing.T) {
 	for _, tc := range []struct {
 		n, w int
 		want string
 	}{
-		{1, 80, "Ada 1m 12s"},
-		{3, 80, "Ada 3m 12s   Rex 2m 12s   Cy 1m 12s"},
-		{9, 80, "Ada 9m 12s   Rex 8m 12s   Cy 7m 12s   Dot 6m 12s   Eve 5m 12s   Fay 4m 12s   +3"},
-		{1, 120, "Ada 1m 12s"},
-		{3, 120, "Ada 3m 12s   Rex 2m 12s   Cy 1m 12s"},
-		{9, 120, "Ada 9m 12s   Rex 8m 12s   Cy 7m 12s   Dot 6m 12s   Eve 5m 12s   Fay 4m 12s   Gus 3m 12s   Hal 2m 12s   Ivy 1m 12s"},
+		{1, 80, "  main  ›  Ada 1m 12s"},
+		{3, 80, "  main  ›  Ada 3m 12s  ·  Rex 2m 12s  ·  Cy 1m 12s"},
+		{9, 80, "  main  ›  Ada 9m 12s  ·  Rex 8m 12s  ·  Cy 7m 12s  ·  Dot 6m 12s  ·  +5"},
+		{1, 120, "  main  ›  Ada 1m 12s"},
+		{3, 120, "  main  ›  Ada 3m 12s  ·  Rex 2m 12s  ·  Cy 1m 12s"},
+		{9, 120, "  main  ›  Ada 9m 12s  ·  Rex 8m 12s  ·  Cy 7m 12s  ·  Dot 6m 12s  ·  Eve 5m 12s  ·  Fay 4m 12s  ·  Gus 3m 12s  ·  +2"},
 	} {
 		raw, lines, _ := frameScreen(running(tc.n), render.Amber, tc.w, 40)
-		assert.Equal(t, tc.want, strings.TrimRight(lines[0], " "), "%d at %d", tc.n, tc.w)
-		assert.Empty(t, strings.TrimSpace(lines[1]), "a blank row before the transcript")
-		assert.LessOrEqual(t, ansi.StringWidth(lines[0]), tc.w)
-		first := strings.Split(raw, "\n")[0]
-		assert.NotContains(t, first, fg(render.Amber.Accent), "dim")
-		assert.NotContains(t, first, "48;2;", "no background")
-		assert.NotContains(t, first, "\x1b[1", "no bold")
+		assert.Empty(t, strings.TrimSpace(lines[0]), "a blank row above")
+		assert.Equal(t, tc.want, strings.TrimRight(lines[1], " "), "%d at %d", tc.n, tc.w)
+		assert.Empty(t, strings.TrimSpace(lines[2]), "and below")
+		assert.LessOrEqual(t, ansi.StringWidth(lines[1]), tc.w)
+		row := strings.Split(raw, "\n")[1]
+		assert.Contains(t, row, fg(render.Amber.Dim)+"mmain  ›  ")
+		assert.Contains(t, row, "mAda"+"\x1b[38;2;", "the name in the terminal's color, its time dim")
+		assert.NotContains(t, row, fg(render.Amber.Accent), "no accent")
+		assert.NotContains(t, row, "48;2;", "no background")
+		golden(t, fmt.Sprintf("agentsline-%d-%d", tc.n, tc.w), trimmed(lines))
 	}
-	golden(t, "agentsline-3", screen(running(3), ""))
 }
 
-// TestScreen_AgentsLineNone: no line while no subagent works, so the main
-// view is as without agents.
+// TestScreen_AgentsLineNone: no breadcrumb and no blank rows while no
+// subagent works, so the main view is as without agents.
 func TestScreen_AgentsLineNone(t *testing.T) {
 	done := apply(base(), engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentCompleted, Started: t0})
-	_, plain, _ := frameScreen(base(), render.Amber, 80, 24)
 	_, lines, _ := frameScreen(done, render.Amber, 80, 24)
-	assert.NotContains(t, lines[0], "Ada", "a finished agent drops off")
-	assert.Equal(t, plain[:6], lines[:6])
+	assert.NotContains(t, strings.Join(lines, "\n"), "main  ›", "a finished agent drops off")
+	golden(t, "agentsline-none", trimmed(lines))
 }
 
 // TestScreen_AgentsLineAsks: an agent whose questions wait reads `Rex asks
-// you` in the accent, with ctrl+o dim at the right end, in both themes;
-// not while an approval takes the keys.
+// you`, ` asks you` in the accent, with ctrl+o dim two columns in from the
+// right end, in both themes; not while an approval takes the keys.
 func TestScreen_AgentsLineAsks(t *testing.T) {
-	for _, theme := range []render.Theme{render.Amber, render.AmberLight} {
+	for _, theme := range []struct {
+		name string
+		t    render.Theme
+	}{{"dark", render.Amber}, {"light", render.AmberLight}} {
 		for _, w := range []int{80, 120} {
 			s := apply(running(3), session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: migration[:1], AgentID: "a2", AgentPath: []string{"Rex"}})
-			raw, lines, _ := frameScreen(s, theme, w, 40)
-			assert.Regexp(t, `^Ada 3m 12s   Rex asks you   Cy 1m 12s +ctrl\+o$`, lines[0])
-			assert.Equal(t, w, ansi.StringWidth(lines[0]), "ctrl+o at the right end")
-			first := strings.Split(raw, "\n")[0]
-			assert.Contains(t, first, fg(theme.Accent)+"mRex asks you", "in the accent")
-			assert.Contains(t, first, fg(theme.Dim)+"mctrl+o")
+			raw, lines, _ := frameScreen(s, theme.t, w, 40)
+			assert.Regexp(t, `^  main  ›  Ada 3m 12s  ·  Rex asks you  ·  Cy 1m 12s +ctrl\+o  $`, lines[1])
+			assert.Equal(t, w, ansi.StringWidth(lines[1]))
+			row := strings.Split(raw, "\n")[1]
+			assert.Contains(t, row, "mRex\x1b[38;2;", "the name in the terminal's color")
+			assert.Contains(t, row, fg(theme.t.Accent)+"m asks you", "asks you in the accent")
+			assert.Contains(t, row, fg(theme.t.Dim)+"mctrl+o")
+			golden(t, fmt.Sprintf("agentsline-asks-%s-%d", theme.name, w), trimmed(lines))
 			s = apply(s, session.ApprovalRequested{At: t0, ID: "p1", Command: "rm -rf build"})
-			_, lines, _ = frameScreen(s, theme, w, 40)
-			assert.NotContains(t, lines[0], "ctrl+o", "the approval takes the keys")
+			_, lines, _ = frameScreen(s, theme.t, w, 40)
+			assert.NotContains(t, lines[1], "ctrl+o", "the approval takes the keys")
 		}
 	}
 }
 
-// TestAt_UnderTheAgentsLine: the line is not text to select: its rows map
-// to nothing, and the transcript's rows under it map to the same lines.
+// TestAt_UnderTheAgentsLine: the breadcrumb and its blank rows are not text
+// to select: they map to nothing, and the transcript's rows under them map
+// to the same lines.
 func TestAt_UnderTheAgentsLine(t *testing.T) {
 	s, msg, _ := selectRun(t)
 	c := render.NewCache(render.Amber)
-	before, _, ok := c.At(5, rowWith(strings.Split(ansi.Strip(rawScreen(s, c)), "\n"), "show me"), false)
+	tall := func(s state.State) []string {
+		out, _ := render.Screen(s, c, render.Frame{Width: 100, Height: 40, Composer: "λ ", ComposerHeight: 1})
+
+		return strings.Split(ansi.Strip(out), "\n")
+	}
+	before, _, ok := c.At(5, rowWith(tall(s), "show me"), false)
 	require.True(t, ok)
 	assert.Equal(t, pos(msg, 2, 5), before)
 
 	s = apply(s, engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentRunning, Started: t0})
-	out := strings.Split(ansi.Strip(rawScreen(s, c)), "\n")
-	require.True(t, strings.HasPrefix(out[0], "Ada 0s"))
-	for y := range 2 {
+	out := tall(s)
+	require.True(t, strings.HasPrefix(out[1], "  main  ›  Ada 0s"), "%q", out[:3])
+	for y := range 3 {
 		_, _, ok = c.At(3, y, false)
 		assert.False(t, ok, "row %d", y)
 	}
@@ -231,3 +244,4 @@ func running(n int) state.State {
 }
 
 var names = []string{"Ada", "Rex", "Cy", "Dot", "Eve", "Fay", "Gus", "Hal", "Ivy"}
+

@@ -1,0 +1,40 @@
+
+  main  ›  Ada 3m 12s  ·  Rex asks you  ·  Cy 1m 12s                                                            ctrl+o
+
+
+
+
+
+
+
+╭────────────────────────────────────────────────╮
+│ λ uah                                          │
+│                                                │
+│ model:     gpt-6-sol high   /model to change   │
+│ directory: /workspace/proj                     │
+╰────────────────────────────────────────────────╯
+
+
+  AGENT Ada  3m 12s
+    └ ⠋ thinking
+
+  AGENT Rex  2m 12s
+    └ ⠋ thinking
+
+  AGENT Cy  1m 12s
+    └ ⠋ thinking
+
+λ Waiting for your answer to Rex (12s • esc to skip)
+╭─ ? Migration · agent Rex ────────────────────────────────────────────────────────────────────────────────────────────╮
+│ The users table can change three ways. Which should the migration take?                                              │
+│                                                                                                                      │
+│ › 1. Expand and contract (Recommended)  Add the new column, backfill it, and drop the old one in a later release.    │
+│   2. Rename in place                    One migration; the table is locked for about a minute.                       │
+│   3. Copy and swap                      Build a new table and swap it in; needs twice the disk for a while.          │
+│   4. Type your own answer                                                                                            │
+╰─ ↑↓ choose · 1-4 pick · n note · enter send · ctrl+o view · esc skip ────────────────────────────────────────────────╯
+
+
+λ
+
+ gpt-6-sol high · workspace mode · /workspace/proj

@@ -136,64 +136,72 @@ func viewKeys(s state.State) []string {
 	return keys
 }
 
-// agentsLine is the main view's quiet top line while subagents work, on
-// the terminal's own background: each agent's nickname and how long it has
-// run, dim (`Ada 1m 12s`), or `Rex asks you` in the accent while its
-// questions wait, three spaces apart; `ctrl+o` dim at the right end while
-// ctrl+o opens the agent that asks. The agents that do not fit are counted
-// as `+3`. A blank line follows it. None while no subagent works.
+// agentsLine is the main view's breadcrumb while subagents work, on the
+// terminal's own background, with a blank row above and below:
+// `  main  ›  Ada 1m 12s  ·  Rex asks you`, indented as the tool lines.
+// main, the marks, and the times are dim, the nicknames in the terminal's
+// own color, and ` asks you` in the accent for an agent whose questions
+// wait. `ctrl+o` is dim two columns in from the right end while ctrl+o
+// opens the agent that asks. The agents that do not fit are counted as
+// `+3`. None, and no blank rows, while no subagent works.
 func (st *Styles) agentsLine(s state.State, w int) []string {
 	entries := agentEntries(s)
 	if len(entries) == 0 || w <= 0 {
 		return nil
 	}
+	const (
+		indent = "  "
+		lead   = "main  ›  "
+		sep    = "  ·  "
+		margin = 2 // after ctrl+o
+	)
 	right := ""
 	if q, ok := s.PendingQuestions(); ok && q.AgentID != "" && len(s.Approvals) == 0 {
 		right = "ctrl+o" // it opens the agent that asks
 	}
-	const sep = "   "
-	room := w
+	room := w - len(indent)
 	if right != "" {
-		room -= len(sep) + len(right)
+		room -= 2 + len(right) + margin
 	}
 	var b strings.Builder
-	used := 0
+	b.WriteString(indent + st.dim.Render(lead))
+	used := len(indent) + ansi.StringWidth(lead)
 	for i, e := range entries {
 		gap := ""
 		if i > 0 {
 			gap = sep
 		}
-		need := ansi.StringWidth(gap + e.text)
+		need := ansi.StringWidth(gap + e.name + e.rest)
 		if left := len(entries) - i - 1; left > 0 {
 			need += len(sep) + len(fmt.Sprint("+", left))
 		}
-		if used+need > room {
+		if used+need > room+len(indent) {
 			more := fmt.Sprint("+", len(entries)-i)
-			b.WriteString(gap + st.dim.Render(more))
+			b.WriteString(st.dim.Render(gap + more))
 			used += ansi.StringWidth(gap + more)
 
 			break
 		}
-		style := st.dim
+		rest := st.dim
 		if e.asks {
-			style = st.tool
+			rest = st.tool
 		}
-		b.WriteString(gap + style.Render(e.text))
-		used += ansi.StringWidth(gap + e.text)
+		b.WriteString(st.dim.Render(gap) + e.name + rest.Render(e.rest))
+		used += ansi.StringWidth(gap + e.name + e.rest)
 	}
 	line := b.String()
 	if right != "" {
-		line += strings.Repeat(" ", max(w-used-len(right), 1)) + st.dim.Render(right)
+		line += strings.Repeat(" ", max(w-used-len(right)-margin, 1)) + st.dim.Render(right) + strings.Repeat(" ", margin)
 	}
 
-	return []string{ansi.Truncate(line, w, "…"), ""}
+	return []string{"", ansi.Truncate(line, w, "…"), ""}
 }
 
-// agentEntry is one agent on the agents line; asks marks one whose
-// questions wait.
+// agentEntry is one agent on the agents line: its nickname, then its
+// time or ` asks you`; asks marks one whose questions wait.
 type agentEntry struct {
-	text string
-	asks bool
+	name, rest string
+	asks       bool
 }
 
 // agentEntries are the agents line's entries, in the order the agents
@@ -210,9 +218,9 @@ func agentEntries(s state.State) []agentEntry {
 	for _, it := range s.Agents() {
 		switch name, ok := asking[it.Text]; {
 		case ok:
-			entries = append(entries, agentEntry{name + " asks you", true})
+			entries = append(entries, agentEntry{name, " asks you", true})
 		case s.AgentLive(it):
-			entries = append(entries, agentEntry{it.Name + " " + elapsed(s.Now.Sub(it.Started)), false})
+			entries = append(entries, agentEntry{it.Name, " " + elapsed(s.Now.Sub(it.Started)), false})
 		}
 	}
 
