@@ -2,6 +2,17 @@
 
 Pushing a uah tag builds the GitHub release archives. Homebrew and AUR each need a separate packaging commit **after the archives are published**. Use the same release version for both. Commands below use Bash.
 
+## 0. Write the release notes
+
+The release workflow creates the GitHub release with generated notes, which are only a compare link. Every release replaces them with a written changelog in the shape of the earlier ones: sections such as "## Fixes", each change a bullet that starts with a **bold** sentence saying what a user sees, then plain sentences on why and how. End with the generated **Full Changelog** compare link.
+
+```bash
+gh release edit "v$version" --repo viktordanov/uah --notes-file notes.md
+gh release view "v$version" --repo viktordanov/uah
+```
+
+Do this as soon as the release exists, before the packages: the Homebrew and AUR pages link to it.
+
 ## 1. Get the checksums from the release
 
 ```bash

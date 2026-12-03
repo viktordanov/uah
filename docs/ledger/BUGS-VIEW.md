@@ -15,6 +15,8 @@ No ledger item is open here. B1 was closed as model behavior (see 164's `b1-live
 
 Small fixes waiting. Fix them directly; remove a line when it is fixed.
 
+- **The compaction lab's smaller review findings** (review round 2 of `feat/compaction-strategy`, 2026-12-03; lab only, no user effect): remote retries not charged to `max_calls`; concurrent identical remote requests not coalesced; the summary cache key lacks the effort; S2 trims with the default reasoning estimate; the replay's still-full stop is not the engine's 95% rule; remote probe sizes price the placeholder; the lab's remote switcher drops effort updates; V1's effort check is loose; scratch paths in the remote cache key; one tool count for the whole replay; the chain report misses strategy summaries' counters.
+
 - **A compaction can stop early during a late tool result** (left open by 163, on `fix/compaction-developer`): a tool result that arrives during a compaction can stop automatic compaction early or cover a skill just mentioned. 1eaf99b2 (a late tool result after a compaction) changed only the evaluation's chain replay (`internal/compaction/evalrun`); whether the engine case is fixed was not checked.
 - **A flaky test:** `TestTUI_CtrlEnterSendsTheQueue` timed out once in CI (1eaf812, 2026-09-29) waiting for the first model request; it passes 30 times alone and 6 times with the package on 2 CPUs locally. Look again if it recurs.
 - **Run records carry no tokens from uagent:** `stream.SummaryFromDTO` reads only a run summary's metadata, not its token stats. uah works around it since v1.8.3 (`session.SummaryTokens` reads `summary.json` itself, item 120); the fix belongs in uagent and needs a release there.
