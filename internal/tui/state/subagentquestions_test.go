@@ -74,6 +74,19 @@ func TestSubagentQuestions_Answered(t *testing.T) {
 	assert.Equal(t, "Ada's question ended unanswered: Migration", lastText(s))
 }
 
+// TestSubagentQuestions_HeaderWithColon: the transcript's line keeps a
+// header that holds ": " whole, apart from the answer.
+func TestSubagentQuestions_HeaderWithColon(t *testing.T) {
+	question := engine.Question{ID: "db", Header: "DB: target", Question: "Which database?", Options: []engine.QuestionOption{{Label: "SQLite"}, {Label: "Postgres"}}}
+	answers := engine.Answers{"db": {Answers: []string{"SQLite"}}}
+	s, _ := apply(state.New(t0),
+		session.SessionOpened{At: t0, ID: "s1", Settings: settings()},
+		session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: []engine.Question{question}, AgentID: "subagent-ada", AgentPath: []string{"Ada"}},
+		session.QuestionsAnswered{At: t0, ID: "q1", Answers: answers},
+	)
+	assert.Equal(t, "Ada asked: DB: target → SQLite", lastText(s))
+}
+
 // TestSubagentQuestions_Queue: approvals show first, then the questions in
 // the order they came, the main agent's and each subagent's.
 func TestSubagentQuestions_Queue(t *testing.T) {

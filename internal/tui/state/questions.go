@@ -207,9 +207,8 @@ func (s *State) noteAnswered(q Questions, e session.QuestionsAnswered) {
 		s.notice(session.LevelInfo, q.Asker()+" asked: "+strings.Join(headers, ", ")+" → skipped")
 	default:
 		parts := make([]string, 0, len(q.Questions))
-		for _, line := range AnswerLines(q.Questions, e.Answers) {
-			header, answer, _ := strings.Cut(line, ": ")
-			parts = append(parts, header+" → "+answer)
+		for _, question := range q.Questions {
+			parts = append(parts, question.Header+" → "+answerText(question, e.Answers))
 		}
 		s.notice(session.LevelInfo, q.Asker()+" asked: "+strings.Join(parts, "; "))
 	}
@@ -435,23 +434,30 @@ func (s *State) onQuestionsAnswered(e engine.QuestionsAnswered) {
 func AnswerLines(questions []engine.Question, answers engine.Answers) []string {
 	out := make([]string, 0, len(questions))
 	for _, q := range questions {
-		var parts []string
-		for _, a := range answers[q.ID].Answers {
-			if note, ok := strings.CutPrefix(a, engine.NotePrefix); ok {
-				a = oneLine(note)
-			}
-			parts = append(parts, a)
-		}
-		if len(parts) == 2 && parts[0] == engine.OtherAnswer {
-			parts = parts[1:] // the user's own words
-		}
-		if len(parts) == 0 {
-			parts = []string{"no answer"}
-		}
-		out = append(out, q.Header+": "+strings.Join(parts, " · "))
+		out = append(out, q.Header+": "+answerText(q, answers))
 	}
 
 	return out
+}
+
+// answerText is one question's answer as the user gave it: the options
+// picked and the notes, or the user's own words.
+func answerText(q engine.Question, answers engine.Answers) string {
+	var parts []string
+	for _, a := range answers[q.ID].Answers {
+		if note, ok := strings.CutPrefix(a, engine.NotePrefix); ok {
+			a = oneLine(note)
+		}
+		parts = append(parts, a)
+	}
+	if len(parts) == 2 && parts[0] == engine.OtherAnswer {
+		parts = parts[1:] // the user's own words
+	}
+	if len(parts) == 0 {
+		return "no answer"
+	}
+
+	return strings.Join(parts, " · ")
 }
 
 // questionParts is a request_user_input call's line: its one question, or
