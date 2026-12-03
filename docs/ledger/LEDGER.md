@@ -19,6 +19,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 164 | Compaction quality after many rounds | in progress | Owner: what next; the 8k ledger ships in v1.19.0 |
+| 166 | Review with instructions, and a session to continue | researching | Agent: research; then owner decisions |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -125,6 +126,15 @@ Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [co
 - 2026-12-02 · Pilot ran (258 calls; `164-compaction-quality/pilot-report.md`, 1eaf95b0): probes tell ceiling from floor; four probe measures need fixing; replays cannot decide B1.
 - 2026-12-03 · B1 closed (`b1-live.md`); full run (`full-report.md`): today's uah best of S1a, S1b, S3, S5. S4 hybrid lost live (54k tokens, failures 41%); S1c, today's uah with a 4k ledger, best: failures 66% against 58%, +0.9k tokens (`s1c-report.md`).
 - 2026-12-03 · E6 (`e6.md`): 12/12 solved either way, cost equal. Default ledger cap now 8,000 (1eaf8461); all 164 branches merged into `feat/compaction-strategy`.
+
+### 166 · Review with instructions, and a session to continue
+
+Folder: `166-review-instructions/` (appears with the first result).
+
+**Intent.** The owner, 2026-12-03: "the ability to add custom instructions when doing a review even against a branch and the ability to maybe continue a session after a one off review from the command". Today `uah review` takes one target: `--uncommitted`, `--base`, `--commit`, or custom instructions alone ("review one target"), so a branch review cannot carry a focus, and a one-off review leaves no way to ask it follow-ups or act on its findings. Study both, with what Codex and Claude Code do.
+
+**Progress.**
+- 2026-12-03 · Added; a research agent studies it.
 
 ## Done
 
