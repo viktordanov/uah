@@ -31,7 +31,7 @@ COMPACTION-VIEW
 │   └── 8k ledger is the default on the branch (1eaf8461)                     [wait] ship?
 │
 └── done
-    └── 163 compaction loop fix: fix/compaction-developer, not on main        [done]
+    └── 163 compaction loop fix: released in v1.18.1                          [done]
 ```
 
 ## 1. Fix what's broken

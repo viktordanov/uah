@@ -157,7 +157,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
-| 2026-12-02 | 163 | Compaction after every command on gpt-6.2-astra | Developer messages stop piling up; a futile auto-compaction stops; not on main (1eaf08ea) |
+| 2026-12-03 | 163 | Compaction after every command on gpt-6.2-astra | Developer messages stop piling up; a futile auto-compaction stops; released in v1.18.1 (1eaf08ea) |
 | 2026-11-27 | 161 | `uah exec - -m x` dropped `-m` | urfave/cli v3.14.0; v1.18.0 (1eaffbff) |
 | 2026-11-27 | 160 | New settings after an update | A one-time notice, `uah config update`; v1.18.0 (1eaf2d6e) |
 | 2026-11-27 | 159 | The advisor tool | A model or a command backend; v1.18.0 (1eaf9acc) |
