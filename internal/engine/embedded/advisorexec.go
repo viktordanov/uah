@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/sandbox"
 )
 
 // The command backend runs [advisor] command, a program and its
@@ -45,8 +46,8 @@ const (
 // advisorCommand is the command backend.
 type advisorCommand struct {
 	argv []string
-	// program is the path argv runs as: argv[0] found in PATH and pinned
-	// when the session opened ("": not found, so nothing runs).
+	// program is the configured program, argv[0]: a name, which each call
+	// looks up in PATH, or an absolute path (resolveProgram).
 	program   string
 	input     string
 	maxTokens int64
@@ -57,26 +58,58 @@ type advisorCommand struct {
 	// tag marks the text transcript's entry lines ("": a random one).
 	tag string
 	// changeable reports whether the session's commands could change the
-	// program now (nil: not checked).
+	// file at a path now, or a link on the way to it (nil: not checked).
 	changeable func(path string) bool
+}
+
+// resolveProgram finds the program this call runs, as it is now: a name
+// in PATH, and the real path it leads to, so a program updated in place
+// of the old (a new version behind the same link) runs. Both the path
+// found and the real path must be out of the session's reach, checked
+// here, in the call that runs it: the command runs outside the sandbox,
+// and a link the agent could change picks the program as surely as the
+// file does. The real path is what runs, so no link is followed after
+// the check.
+func (c advisorCommand) resolveProgram() (string, error) {
+	found := c.program
+	if !filepath.IsAbs(found) {
+		path, err := exec.LookPath(found)
+		if err != nil {
+			return "", notStartedError{fmt.Errorf("the command %s is not in PATH", found)}
+		}
+		if found, err = filepath.Abs(path); err != nil {
+			return "", notStartedError{fmt.Errorf("failed to find the command %s: %w", c.program, err)}
+		}
+	}
+	resolved := sandbox.ResolvePath(found)
+	if c.changeable != nil {
+		for _, path := range []string{found, resolved} {
+			if c.changeable(path) {
+				return "", notStartedError{fmt.Errorf("the command's program, %s, is where the agent's commands can write, so it does not run outside the sandbox", path)}
+			}
+		}
+	}
+
+	return resolved, nil
 }
 
 // advise runs the command once on the transcript. The advice it returns
 // names the command for the advisor log, with no usage: a command's
-// tokens are not known. A program the session's commands could change now
-// (a grant since the session opened), or a transcript that cannot be
-// built, runs nothing, and names none.
+// tokens are not known. A program not found, one the session's commands
+// could change now, or a transcript that cannot be built, runs nothing,
+// and names none.
 func (c advisorCommand) advise(ctx context.Context, t advisorTranscript) (advice, error) {
 	stdin, err := c.stdin(t)
 	if err != nil {
 		return advice{}, err // no command ran: the log leaves it out
 	}
-	// Checked last before it starts: a grant since the session opened, or
-	// while the transcript was built, may have made it changeable.
-	if c.changeable != nil && filepath.IsAbs(c.program) && c.changeable(c.program) {
-		return advice{}, fmt.Errorf("the command %s is now where the agent's commands can write, or leads elsewhere, so it does not run outside the sandbox", c.program)
+	// Found and checked last before it starts: an update since the last
+	// call may have moved it, and a grant may have made it changeable.
+	program, err := c.resolveProgram()
+	if err != nil {
+		return advice{}, err // nothing ran: the log leaves it out
 	}
-	text, err := runAdvisorCommand(ctx, c.program, c.argv, c.dir, stdin)
+	text, err := runAdvisorCommand(ctx, program, c.argv, c.dir, stdin)
 	if _, ok := errors.AsType[notStartedError](err); ok {
 		return advice{}, err // nothing ran: the log leaves it out
 	}
@@ -130,13 +163,11 @@ func (e *commandError) detail() string {
 // runAdvisorCommand runs program with argv, argv[0] as its name, in dir
 // with stdin, until it exits or ctx ends, and returns its stdout,
 // trimmed: the advice. A non-zero exit or no output is a commandError.
-// The program must be an absolute path: a name is not looked up in PATH
-// again.
+// The program must be an absolute path, the one resolveProgram checked:
+// a name is not looked up in PATH here.
 func runAdvisorCommand(ctx context.Context, program string, argv []string, dir string, stdin []byte) (string, error) {
 	if !filepath.IsAbs(program) {
-		// app pins the program to an absolute path when the session opens,
-		// once it found it in PATH and checked the agent cannot change it.
-		return "", notStartedError{fmt.Errorf("the command %s was not in PATH when the session opened", argv[0])}
+		return "", notStartedError{fmt.Errorf("the command %s has no checked path", argv[0])}
 	}
 	cmd := exec.CommandContext(ctx, program, argv[1:]...)
 	cmd.Args[0] = argv[0] // a multicall program dispatches on its name

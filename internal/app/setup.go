@@ -122,7 +122,7 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	}
 	r.Sandbox = absPolicy(r.Sandbox, in.Workspace)
 	var refused string
-	if r.Advisor, refused = pinAdvisorProgram(r.Advisor, r.Sandbox); refused != "" {
+	if r.Advisor, refused = checkAdvisorProgram(r.Advisor, r.Sandbox); refused != "" {
 		opts.Notices = append(opts.Notices, refused)
 	}
 	// The sandbox scripts run outside the sandbox, so they live in the
@@ -267,20 +267,19 @@ func shellNotice(sh shellenv.Shell) string {
 	return ""
 }
 
-// pinAdvisorProgram is the advisor with Program, the path its command's
-// program runs as: found in PATH once, here, so a later PATH lookup cannot
-// pick another, and with its symlinks resolved, so no link on the way can
-// be swapped later. Command[0] stays the name the command sees. A program
-// the agent could change (sandbox.Policy.Changeable: in the workspace, a
-// writable root, or the temporary directory, as the workspace-write mode
-// has it, also when the session starts in another), checked by the path
-// found and by its real path, turns the command backend off, since the
+// checkAdvisorProgram is the advisor, with its command dropped when its
+// program is one the agent could change (sandbox.Policy.Changeable: in the
+// workspace, a writable root, or the temporary directory, as the
+// workspace-write mode has it, also when the session starts in another),
+// checked by the path found in PATH and by its real path, since the
 // command runs outside the sandbox: a link the agent could change picks
 // the program as surely as the file does. refused is the notice that says
-// so. The engine checks the real path again at each call, with the
-// session's grants. A program PATH lacks has no Program, and the engine
-// runs nothing (advisorCommandNotices warns of it).
-func pinAdvisorProgram(a embedded.Advisor, p sandbox.Policy) (pinned embedded.Advisor, refused string) {
+// so. This warns as the session opens; each call finds the program again
+// and checks both paths with the session's grants then, and runs the real
+// path it checked, so an update behind the same link runs
+// (advisorCommand.resolveProgram). A program PATH lacks is left for the
+// call to look up (advisorCommandNotices warns of it).
+func checkAdvisorProgram(a embedded.Advisor, p sandbox.Policy) (checked embedded.Advisor, refused string) {
 	if a.Off || len(a.Command) == 0 {
 		return a, ""
 	}
@@ -305,7 +304,6 @@ func pinAdvisorProgram(a embedded.Advisor, p sandbox.Policy) (pinned embedded.Ad
 				"so the advisor is off; put the program, and any link to it, outside the workspace and the writable roots", path)
 		}
 	}
-	a.Program = resolved
 
 	return a, ""
 }

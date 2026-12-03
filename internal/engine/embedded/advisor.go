@@ -60,13 +60,8 @@ type Advisor struct {
 	Model   string
 	Effort  string
 	Command []string
-	// Program is the path Command's program runs as: app finds it in PATH
-	// when the session opens and resolves its links (pinAdvisorProgram);
-	// "" when PATH lacked it, and no command runs. Command[0] stays the
-	// program's name, as the command sees it.
-	Program string
 	// Refused is why app dropped Command when the session opened
-	// (pinAdvisorProgram): its program, or a link to it, is where the
+	// (checkAdvisorProgram): its program, or a link to it, is where the
 	// agent's commands can write. /advisor says so in place of "set one".
 	Refused        string
 	Input          string
@@ -315,9 +310,9 @@ func (w *wiring) advisorJobs(ctx context.Context, sw *switcher, req core.Request
 	}
 	if w.e.cfg.Sandbox != nil { // without one, commands run outside it too
 		j.changeable = func(path string) bool {
-			// app pinned the program with its links resolved: one that
-			// leads elsewhere now was changed.
-			return sandbox.ResolvePath(path) != path || w.policy(req, sandbox.WorkspaceWrite).Changeable(path)
+			// As the workspace-write mode has it, with the session's
+			// grants now, also when the session runs in another mode.
+			return w.policy(req, sandbox.WorkspaceWrite).Changeable(path)
 		}
 	}
 	w.closers = append(w.closers, closer{close: j.close})
@@ -512,7 +507,7 @@ func (j *advisorJobs) backend(setup advisorSetup, t advisorTranscript) advisorBa
 		cfg := j.e.cfg.Advisor
 
 		return advisorCommand{
-			argv: setup.command, program: cfg.Program, input: cfg.input(), maxTokens: cfg.maxInputTokens(), dir: j.workspace,
+			argv: setup.command, program: setup.command[0], input: cfg.input(), maxTokens: cfg.maxInputTokens(), dir: j.workspace,
 			searches: j.sw.searches.snapshot(), changeable: j.changeable,
 		}
 	}

@@ -474,7 +474,7 @@ The [advisor design](design/advisor.md) has how Claude Code's advisor works and 
    - not in `~`: `claude` is in `~/.local/bin`, which the agent's commands can change there, so uah turns the advisor off, with a warning.
 5. Check it: `/advisor` shows `advisor: the command claude, which reads the transcript as text; ...`. Then ask "call the advisor once and tell me its first sentence". The call shows as `ADVISE advisor`, with the advice under it. A failed call shows why, and ctrl+t shows claude's stderr.
 
-A session runs the program it found when it opened, by its real path, `~/.local/share/claude/versions/<version>`; a session opened after Claude Code updates runs the new version. When an update removes the old version, the old session's calls fail: restart uah.
+Each call finds `claude` in `PATH` again and runs the file its link leads to then, such as `~/.local/share/claude/versions/<version>`, so a session that was open across a Claude Code update runs the new version on its next call.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 

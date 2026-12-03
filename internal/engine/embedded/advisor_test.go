@@ -295,7 +295,7 @@ func TestAdvisor_SeesTheWebSearches(t *testing.T) {
 func (e *env) commandAdvisor(script string, search bool) *embedded.Engine {
 	return embedded.New(embedded.Config{
 		StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, WebSearch: search,
-		Advisor: embedded.Advisor{Command: []string{"/bin/sh", "-c", script}, Program: "/bin/sh"},
+		Advisor: embedded.Advisor{Command: []string{"/bin/sh", "-c", script}},
 	})
 }
 
@@ -393,7 +393,7 @@ func TestAdvisor_CommandAfterRemoteCompaction(t *testing.T) {
 	)
 	eng := embedded.New(embedded.Config{
 		StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, Compaction: compaction.Settings{Remote: true},
-		Advisor: embedded.Advisor{Command: []string{"/bin/sh", "-c", "cat > in.txt; echo advice"}, Program: "/bin/sh"},
+		Advisor: embedded.Advisor{Command: []string{"/bin/sh", "-c", "cat > in.txt; echo advice"}},
 	})
 	s, ev := e.open(t, eng, "")
 	ask(t, s, ev, "first")

@@ -365,7 +365,7 @@ func TestRunAdvisorCommand(t *testing.T) {
 	assert.Equal(t, strings.Repeat("a", advisorMaxAdvice)+"\n\n(The advice was cut at 32000 bytes.)", advice)
 
 	_, err = runAdvisorCommand(t.Context(), "", []string{"no-such-advisor-command"}, dir, nil)
-	require.ErrorContains(t, err, "the command no-such-advisor-command was not in PATH when the session opened")
+	require.ErrorContains(t, err, "the command no-such-advisor-command has no checked path")
 	_, err = runAdvisorCommand(t.Context(), "sh", []string{"sh", "-c", "echo advice"}, dir, nil)
 	require.Error(t, err, "a name is not looked up again")
 	_, err = runAdvisorCommand(t.Context(), filepath.Join(dir, "missing"), []string{filepath.Join(dir, "missing")}, dir, nil)
@@ -480,7 +480,7 @@ func TestAdvisorCommand_Advise(t *testing.T) {
 
 	c.maxTokens, c.changeable = 150000, func(path string) bool { return path == "/bin/sh" }
 	a, err = c.advise(t.Context(), tr)
-	require.ErrorContains(t, err, "the command /bin/sh is now where the agent's commands can write")
+	require.ErrorContains(t, err, "the command's program, /bin/sh, is where the agent's commands can write")
 	assert.Equal(t, advice{}, a)
 	assert.NoFileExists(t, filepath.Join(dir, "ran.txt"), "a program the agent could change since does not run")
 }
@@ -508,7 +508,7 @@ func TestTailBuffer(t *testing.T) {
 func TestAdvisorJobs_CloseStopsTheCommand(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
-	e := New(Config{StateDir: t.TempDir(), Provider: "openai", Advisor: Advisor{Command: []string{"/bin/sh", "-c", "sleep 60 & echo $! > child.pid; sleep 60"}, Program: "/bin/sh"}})
+	e := New(Config{StateDir: t.TempDir(), Provider: "openai", Advisor: Advisor{Command: []string{"/bin/sh", "-c", "sleep 60 & echo $! > child.pid; sleep 60"}}})
 	e.last.recorder("s")(llm.Request{Input: []llm.Item{advisorMessage(llm.RoleSystem, "sys"), advisorMessage(llm.RoleUser, "go")}},
 		llm.Response{Output: []llm.Item{advisorCall("adv", toolAdvisor)}}, "high", remoteItem{})
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &scriptedClient{}, nil })
@@ -550,16 +550,75 @@ func TestAdvisorJobs_Changeable(t *testing.T) {
 	w := &wiring{e: &Engine{cfg: Config{Sandbox: &policy}}, l: harness.Launch{SessionsDir: t.TempDir()}, grants: grants}
 	req := core.Request{Workspace: ws, SessionID: "s"}
 	j := w.advisorJobs(t.Context(), nil, req, "s")
-	program := filepath.Join(sandbox.ResolvePath(granted), "advise") // as app pins it
+	program := filepath.Join(sandbox.ResolvePath(granted), "advise")
 
 	assert.True(t, j.changeable(filepath.Join(ws, "advise")))
 	assert.False(t, j.changeable(program), "outside the workspace and the session's temporary directory")
-	link := filepath.Join(granted, "env")
+	link := filepath.Join(ws, "env")
 	require.NoError(t, os.Symlink(sandbox.ResolvePath("/usr/bin/env"), link))
-	assert.True(t, j.changeable(link), "a pinned program that leads elsewhere now")
+	assert.True(t, j.changeable(link), "a link the session's commands could point elsewhere")
 	require.True(t, grants.Add(sandbox.ResolvePath(granted), sandbox.GrantApproved))
 	assert.True(t, j.changeable(program), "the grant covers it now")
 
 	bare := &wiring{e: &Engine{}, l: harness.Launch{SessionsDir: t.TempDir()}}
 	assert.Nil(t, bare.advisorJobs(t.Context(), nil, req, "s").changeable)
+}
+
+// TestAdvisorCommand_FoundEachCall: each call finds the program again, by
+// its name in PATH and the link there, and runs the real path it checked,
+// so a program updated behind the same link (a new version) runs on the
+// next call; a link pointed where the session's commands can write is
+// refused, and nothing runs.
+func TestAdvisorCommand_FoundEachCall(t *testing.T) {
+	ws, bin, versions := t.TempDir(), t.TempDir(), t.TempDir()
+	write := func(name, advice string) string {
+		path := filepath.Join(versions, name)
+		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\ncat > /dev/null\necho "+advice+"\n"), 0o700))
+
+		return path
+	}
+	link := filepath.Join(bin, "advise")
+	require.NoError(t, os.Symlink(write("1.0", "old"), link))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	reach := []string{ws}
+	c := advisorCommand{argv: []string{"advise"}, program: "advise", maxTokens: 150000, dir: ws, changeable: func(path string) bool {
+		for _, r := range reach { // the path as given: a link in reach is changeable whatever it leads to
+			if strings.HasPrefix(path, r+"/") || strings.HasPrefix(path, sandbox.ResolvePath(r)+"/") {
+				return true
+			}
+		}
+
+		return false
+	}}
+	tr, _ := commandTranscript()
+
+	a, err := c.advise(t.Context(), tr)
+	require.NoError(t, err)
+	assert.Equal(t, "old", a.text)
+
+	require.NoError(t, os.Remove(write("1.0", "old")), "the update removes the old version")
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(write("2.0", "new"), link))
+	a, err = c.advise(t.Context(), tr)
+	require.NoError(t, err, "the session that was open across the update")
+	assert.Equal(t, "new", a.text)
+
+	planted := filepath.Join(ws, "advise")
+	require.NoError(t, os.WriteFile(planted, []byte("#!/bin/sh\necho planted > planted.txt\n"), 0o700))
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(planted, link))
+	a, err = c.advise(t.Context(), tr)
+	require.ErrorContains(t, err, "where the agent's commands can write")
+	assert.Equal(t, advice{}, a, "nothing ran")
+	assert.NoFileExists(t, filepath.Join(ws, "planted.txt"))
+
+	reach = append(reach, bin)
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(filepath.Join(versions, "2.0"), link))
+	_, err = c.advise(t.Context(), tr)
+	require.ErrorContains(t, err, link+", is where the agent's commands can write", "the link itself, in reach")
+
+	require.NoError(t, os.Remove(link))
+	_, err = c.advise(t.Context(), tr)
+	require.ErrorContains(t, err, "the command advise is not in PATH")
 }
