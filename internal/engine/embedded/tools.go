@@ -92,6 +92,7 @@ func (w *wiring) tools(ctx, approvals context.Context, req core.Request, session
 	registry = withQuestions(registry, questionTranslator{offered: w.offersQuestions(req), subagent: isSubagent(req.SessionID), ctx: approvals, ask: w.askUser})
 	registry = withGoals(registry, goalTranslator{offered: w.offersGoals(req), root: !isSubagent(req.SessionID), ctx: approvals, goal: w.goal})
 	offered, refused := w.offersAdvisor(req)
+	w.e.advisorRuns.Store(req.SessionID, offered && !refused)
 	registry = withAdvisor(registry, advisorTranslator{offered: offered, refused: refused}, w.e.cfg.Advisor.maxUses())
 
 	registry = withPreToolUse(approvals, registry, w.e.cfg.Hooks, req, w.l.SessionsDir)

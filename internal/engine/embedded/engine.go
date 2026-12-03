@@ -177,8 +177,10 @@ type Engine struct {
 	models *models.Manager
 	// cacheKeys are the sessions whose prompt cache key is not their ID;
 	// scopes the sessions with a Scope (engine.Scoper); advisors the
-	// session trees whose advisor /advisor changed (advisorcmd.go).
-	cacheKeys, scopes, advisors sync.Map
+	// session trees whose advisor /advisor changed (advisorcmd.go);
+	// advisorRuns whether each session's latest run offers the advisor
+	// (AdvisorState).
+	cacheKeys, scopes, advisors, advisorRuns sync.Map
 	// transports are the model clients' connections, shared by every run.
 	transports transports
 	// sockets are the sessions' Responses WebSockets, by session and base
@@ -204,6 +206,7 @@ func (e *Engine) Forget(sessionID string) {
 	e.cacheKeys.Delete(sessionID)
 	e.scopes.Delete(sessionID)
 	e.advisors.Delete(sessionID)
+	e.advisorRuns.Delete(sessionID)
 	e.last.forget(sessionID)
 	e.forgetSockets(sessionID)
 }

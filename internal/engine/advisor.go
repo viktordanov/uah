@@ -78,7 +78,8 @@ type Advisor interface {
 }
 
 // AdvisorState says whether a session's advisor is on, whether none is set
-// up at all, and whether its provider lets /advisor <model> pick one.
+// up at all, whether its provider lets /advisor <model> pick one, and
+// whether its latest run has the tool.
 type AdvisorState struct {
 	// On: a run offers the tool.
 	On bool
@@ -87,4 +88,7 @@ type AdvisorState struct {
 	None bool
 	// PickModel: the provider runs the model backend (openai-codex).
 	PickModel bool
+	// RunOffers: the session's latest run started with the tool, so a
+	// message to that run while it is live can have it called.
+	RunOffers bool
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -53,33 +54,47 @@ func TestReduce_AdvisorGuide(t *testing.T) {
 	assert.Contains(t, text, "uah-customization skill")
 }
 
-// TestReduce_AdvisorAsk: /advisor ask sends the agent an ordinary message
-// to call the advisor now, with the question as its focus, once the
-// session says the advisor is on; while the agent works it steers, as
-// enter does. It refuses while none is set up or the advisor is off.
+// TestReduce_AdvisorAsk: /advisor ask makes an ordinary message that
+// tells the agent to call the advisor now, with the question as its focus
+// and its images; while the agent works it steers, as enter does. The
+// session checks the advisor is on and sends it (bubble), so only its
+// refusal comes back: none is set up, or what keeps it off.
 func TestReduce_AdvisorAsk(t *testing.T) {
 	s, effects := apply(opened(), state.Submit{Text: "/advisor ask should parse() be split?"})
-	want := state.EffAdvisor{Ask: true, Question: "should parse() be split?"}
-	assert.Equal(t, []state.Effect{want}, effects)
+	require.Len(t, effects, 1)
+	ask, ok := effects[0].(state.EffAdvisor)
+	require.True(t, ok, "%#v", effects[0])
+	assert.True(t, ask.Ask)
+	assert.False(t, ask.Steer, "idle: it starts a run")
+	assert.Contains(t, ask.Text, "Call the advisor now")
+	assert.Contains(t, ask.Text, "should parse() be split?")
+	assert.False(t, strings.HasPrefix(ask.Text, "/"))
+
 	_, effects = apply(opened(), state.Submit{Text: "/advisor ask"})
-	assert.Equal(t, []state.Effect{state.EffAdvisor{Ask: true}}, effects)
-
-	on := engine.AdvisorState{On: true}
-	_, effects = apply(s, state.AdvisorShown{OK: true, State: on, Ask: true, Question: "should parse() be split?"})
 	require.Len(t, effects, 1)
-	sub, ok := effects[0].(state.EffSubmit)
-	require.True(t, ok, "%#v", effects[0])
-	assert.Contains(t, sub.Text, "Call the advisor now")
-	assert.Contains(t, sub.Text, "should parse() be split?")
-	assert.False(t, strings.HasPrefix(sub.Text, "/"))
+	assert.Contains(t, effects[0].(state.EffAdvisor).Text, "on where things stand")
 
-	busy := s
+	_, effects = apply(opened(), state.Submit{Text: "/advisor ask\tIs this safe?"})
+	require.Len(t, effects, 1)
+	assert.True(t, effects[0].(state.EffAdvisor).Ask, "any space after ask")
+	assert.Contains(t, effects[0].(state.EffAdvisor).Text, "on this: Is this safe?")
+	_, effects = apply(opened(), state.Submit{Text: "/advisor askew"})
+	assert.Equal(t, []state.Effect{state.EffAdvisor{Arg: "askew"}}, effects, "a model, not ask")
+
+	img, _ := apply(opened(), state.ImageAttached{Image: stored("a")})
+	labeled := stored("a")
+	labeled.Label = "[Image #1]"
+	img, effects = apply(img, state.Submit{Text: "/advisor ask is [Image #1] right?"})
+	require.Len(t, effects, 1)
+	assert.Equal(t, images.Join("Call the advisor now for a second opinion on this: is [Image #1] right?\nThen go on with its advice in mind.",
+		[]images.Image{labeled}), effects[0].(state.EffAdvisor).Text, "the question's image goes with it")
+	assert.Empty(t, img.Attached)
+
+	busy := opened()
 	busy.Busy = true
-	_, effects = apply(busy, state.AdvisorShown{OK: true, State: on, Ask: true})
+	_, effects = apply(busy, state.Submit{Text: "/advisor ask"})
 	require.Len(t, effects, 1)
-	steer, ok := effects[0].(state.EffSteer)
-	require.True(t, ok, "%#v", effects[0])
-	assert.Contains(t, steer.Text, "Call the advisor now")
+	assert.True(t, effects[0].(state.EffAdvisor).Steer)
 
 	s, effects = apply(s, state.AdvisorShown{OK: true, State: engine.AdvisorState{None: true}, Ask: true})
 	assert.Empty(t, effects)

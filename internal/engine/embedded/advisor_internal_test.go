@@ -21,6 +21,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
@@ -213,7 +214,7 @@ func TestEngine_Advisor(t *testing.T) {
 
 	status, err = e.Advisor("child", "openai-codex", "m2 xhigh")
 	require.NoError(t, err)
-	assert.Contains(t, status, "advisor: m2 at xhigh")
+	assert.Contains(t, status, "advisor: off for subagents", "without [advisor] subagents, the subagent itself has none")
 	setup, _ = e.advisorFor("openai-codex", "root")
 	assert.Equal(t, advisorSetup{model: "m2", effort: "xhigh"}, setup, "a subagent's /advisor is its tree's")
 
@@ -604,4 +605,15 @@ func TestEngine_AdvisorState(t *testing.T) {
 	assert.Equal(t, engine.AdvisorState{}, refused.AdvisorState("s", "openai"), "a refused command is set up, and off")
 	off := advisorEngine(t, "openai-codex", Advisor{Off: true})
 	assert.Equal(t, engine.AdvisorState{PickModel: true}, off.AdvisorState("s", "openai-codex"), "UAH_ADVISOR=off keeps it off")
+
+	cmd.advisorRuns.Store("s", true)
+	assert.True(t, cmd.AdvisorState("s", "openai").RunOffers, "the latest run started with the tool")
+
+	tree := advisorEngine(t, "openai", Advisor{Command: []string{"claude", "-p"}})
+	tree.SetCacheKey("child", "root")
+	assert.False(t, tree.AdvisorState("child", "openai").On, "a subagent gets it only with [advisor] subagents")
+	assert.False(t, tree.AdvisorState(session.SubagentIDPrefix+"x", "openai").On)
+	shared := advisorEngine(t, "openai", Advisor{Command: []string{"claude", "-p"}, Subagents: true})
+	shared.SetCacheKey("child", "root")
+	assert.True(t, shared.AdvisorState("child", "openai").On)
 }

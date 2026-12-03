@@ -152,11 +152,24 @@ func (e *Engine) AdvisorState(sessionID, provider string) engine.AdvisorState {
 	c := e.advisorChoice(sessionID)
 	set := cfg.Model != "" || len(cfg.Command) > 0 || c.model != "" || cfg.Refused != ""
 
+	run, _ := e.advisorRuns.Load(sessionID)
+	offers, _ := run.(bool)
+
 	return engine.AdvisorState{
-		On:        e.advisorOffered(provider, sessionID),
+		On:        e.advisorOffered(provider, sessionID) && !e.advisorWithheld(sessionID),
 		None:      !set && !cfg.Off && e.cfg.Tools.Allows(toolAdvisor),
 		PickModel: e.advisorProvider(provider),
+		RunOffers: offers,
 	}
+}
+
+// advisorWithheld reports whether the session is a subagent, which gets
+// the advisor only with [advisor] subagents (wiring.offersAdvisor; a
+// forked child has the tool, and its calls are refused).
+func (e *Engine) advisorWithheld(sessionID string) bool {
+	child := isSubagent(sessionID) || e.treeRoot(sessionID) != sessionID
+
+	return child && !e.cfg.Advisor.Subagents
 }
 
 // advisorCanTurnOn says why /advisor on cannot turn on the advisor the
@@ -209,6 +222,8 @@ func (e *Engine) advisorStatus(provider, sessionID string) string {
 		return "advisor: off (UAH_ADVISOR=off)"
 	case !e.cfg.Tools.Allows(toolAdvisor):
 		return "advisor: off (the tool policy does not allow it)"
+	case on && e.advisorWithheld(sessionID):
+		return "advisor: off for subagents ([advisor] subagents gives it to them)"
 	case on && len(setup.command) > 0:
 		return fmt.Sprintf("advisor: the command %s, which reads the transcript as %s; %s", setup.command[0], cfg.input(), limits)
 	case on:

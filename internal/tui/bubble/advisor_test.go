@@ -149,3 +149,20 @@ func TestTUI_AdvisorAsk(t *testing.T) {
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("/advisor ask: the advisor is off for this session")
 }
+
+// TestTUI_AdvisorAskBeforeSession: /advisor ask before a session opens
+// waits for it, and the session that opens decides.
+func TestTUI_AdvisorAskBeforeSession(t *testing.T) {
+	d, _, release := advisorDeps(t)
+	d.Advisor = func(string) state.AdvisorShown {
+		return state.AdvisorShown{Status: "advisor: off", OK: true} // the preview says off; the session says on
+	}
+	dr := start(t, d)
+	dr.typeText("/advisor ask")
+	dr.key(term.KeyEnter, 0)
+	dr.pump(50 * time.Millisecond)
+	assert.NotContains(t, dr.view(), "/advisor ask:", "no answer before the session opens")
+
+	close(release)
+	dr.waitFor("λ Call the advisor now for a second opinion on where things stand")
+}

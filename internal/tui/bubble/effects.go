@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/models"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
@@ -214,14 +215,13 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 			if sess == nil {
 				return fail(errNoSession)
 			}
-			arg := e.Arg
 			if e.Ask {
-				arg = "" // ask changes nothing; it reads whether the advisor is on
+				return askAdvisor(ctx, sess, store, e)
 			}
-			status, ok, err := sess.Advisor(arg)
+			status, ok, err := sess.Advisor(e.Arg)
 			st, _ := sess.AdvisorState()
 
-			return state.AdvisorShown{Status: status, State: st, OK: ok, Err: err, Arg: e.Arg, Ask: e.Ask, Question: e.Question, Quiet: e.Quiet}
+			return state.AdvisorShown{Status: status, State: st, OK: ok, Err: err, Arg: e.Arg, Quiet: e.Quiet}
 		})
 	case state.EffContext:
 		return func() term.Msg {
@@ -324,4 +324,27 @@ func runGoal(s *session.Session, e state.EffGoal) error {
 	}
 
 	return err
+}
+
+// askAdvisor is /advisor ask on the session: it sends the message while
+// the advisor is on, checked and sent in one call so a session switched in
+// between cannot get it, and otherwise says why not. The message steers
+// the run under way only when that run has the tool; else it waits for
+// the run's end, when the next run offers the tool.
+func askAdvisor(ctx context.Context, sess *session.Session, store *images.Store, e state.EffAdvisor) term.Msg {
+	st, ok := sess.AdvisorState()
+	if !ok || !st.On {
+		status, ok, err := sess.Advisor("")
+
+		return state.AdvisorShown{Status: status, State: st, OK: ok, Err: err, Ask: true}
+	}
+	when := session.SendAfterRun
+	if e.Steer && st.RunOffers {
+		when = session.SendAfterTool
+	}
+	if _, err := sess.Send(withResources(ctx, sess.MCP(), store, e.Text), when); err != nil {
+		return state.Failed{Err: err}
+	}
+
+	return nil
 }

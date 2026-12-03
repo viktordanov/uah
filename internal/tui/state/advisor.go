@@ -9,38 +9,42 @@ import (
 
 type (
 	// EffAdvisor asks the session to apply /advisor's argument ("" only
-	// shows the advisor). Ask is /advisor ask, which checks the advisor is
-	// on and then tells the agent to call it, with Question as the focus.
+	// shows the advisor). Ask is /advisor ask: the session checks the
+	// advisor is on and then sends Text, the message that tells the agent
+	// to call it, in the same call; Steer sends it to the run under way
+	// after its tool call, as enter does, when that run has the tool.
 	// Quiet is an argument held until the session opened, which /advisor
 	// already answered: only an error shows then.
 	EffAdvisor struct {
-		Arg      string
-		Ask      bool
-		Question string
-		Quiet    bool
+		Arg   string
+		Ask   bool
+		Text  string
+		Steer bool
+		Quiet bool
 	}
 	// AdvisorShown is what the session says the advisor is then; OK is
-	// false when the engine has none. Before the session opens, the
+	// false when the engine has none. Ask is /advisor ask's refusal, as
+	// a sent message needs no answer. Before the session opens, the
 	// configuration answers, and Pending says the argument applies once it
 	// opens.
 	AdvisorShown struct {
-		Status   string
-		State    engine.AdvisorState
-		OK       bool
-		Err      error
-		Arg      string
-		Ask      bool
-		Question string
-		Quiet    bool
-		Pending  bool
+		Status  string
+		State   engine.AdvisorState
+		OK      bool
+		Err     error
+		Arg     string
+		Ask     bool
+		Quiet   bool
+		Pending bool
 	}
 )
 
 func (EffAdvisor) effect() {}
 
-func cmdAdvisor(_ *State, args string) []Effect {
-	if word, rest, _ := strings.Cut(strings.TrimSpace(args), " "); word == "ask" {
-		return []Effect{EffAdvisor{Ask: true, Question: strings.TrimSpace(rest)}}
+func cmdAdvisor(s *State, args string) []Effect {
+	args = strings.TrimSpace(args)
+	if fields := strings.Fields(args); len(fields) > 0 && fields[0] == "ask" {
+		return []Effect{s.askAdvisor(strings.TrimSpace(strings.TrimPrefix(args, "ask")))}
 	}
 
 	return []Effect{EffAdvisor{Arg: args}}
@@ -59,10 +63,8 @@ func (s *State) onAdvisor(ev any) ([]Effect, bool) {
 	case !e.OK:
 		s.notice(session.LevelInfo, "/advisor needs the embedded engine")
 	case e.Quiet:
-	case e.Ask && !e.State.On:
-		s.notice(session.LevelError, "/advisor ask: "+askRefusal(e))
 	case e.Ask:
-		return s.askAdvisor(e.Question), true
+		s.notice(session.LevelError, "/advisor ask: "+askRefusal(e))
 	case strings.TrimSpace(e.Arg) == "" && e.State.None:
 		s.notice(session.LevelInfo, "advisor: none is set up\n"+advisorGuide(e.State))
 	case strings.TrimSpace(e.Arg) == "":
@@ -86,21 +88,18 @@ func askRefusal(e AdvisorShown) string {
 	return "the advisor is " + strings.TrimPrefix(e.Status, "advisor: ") // "off (why)"
 }
 
-// askAdvisor sends the agent an ordinary message that tells it to call
-// the advisor now: it shows in the transcript, and the agent goes on with
-// the advice. While the agent works, it arrives after the tool call under
-// way, as enter sends a message.
-func (s *State) askAdvisor(question string) []Effect {
+// askAdvisor is /advisor ask's effect: an ordinary message that tells the
+// agent to call the advisor now, with the question's images, so it shows
+// in the transcript and the agent goes on with the advice. While the agent
+// works, it steers, as enter sends a message.
+func (s *State) askAdvisor(question string) EffAdvisor {
 	text := "Call the advisor now for a second opinion on where things stand, then go on with its advice in mind."
 	if question != "" {
 		text = "Call the advisor now for a second opinion on this: " + question + "\nThen go on with its advice in mind."
 	}
 	s.Scroll = 0
-	if s.Busy || s.Live != nil {
-		return []Effect{EffSteer{Text: text, When: steerWhen[KeyEnter]}}
-	}
 
-	return []Effect{EffSubmit{Text: text}}
+	return EffAdvisor{Ask: true, Text: s.withImages(text), Steer: s.Busy || s.Live != nil}
 }
 
 // advisorGuide is what /advisor adds to the status: how the advisor is

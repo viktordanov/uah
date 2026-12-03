@@ -427,7 +427,8 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 		case state.EffViewAgent:
 			m.viewIntent++ // the latest request wins (onAgentOpened)
 		}
-		if a, ok := e.(state.EffAdvisor); ok && m.sess == nil && m.deps.Advisor != nil {
+		// /advisor ask is held as it is: the session that opens decides.
+		if a, ok := e.(state.EffAdvisor); ok && !a.Ask && m.sess == nil && m.deps.Advisor != nil {
 			cmds = append(cmds, m.advisorBeforeSession(a))
 
 			continue
@@ -500,15 +501,10 @@ func trimmed(s string) string { return strings.TrimSpace(s) }
 // advisorBeforeSession answers /advisor while no session is open, from
 // the configuration (Deps.Advisor), and holds an argument that changes
 // the advisor until the session opens, where it applies quietly.
-// /advisor ask's message is held as any message is.
 func (m *Model) advisorBeforeSession(e state.EffAdvisor) term.Cmd {
-	arg := e.Arg
-	if e.Ask {
-		arg = ""
-	}
-	shown := m.deps.Advisor(arg)
-	shown.Arg, shown.Ask, shown.Question, shown.Pending = e.Arg, e.Ask, e.Question, true
-	if shown.OK && shown.Err == nil && !e.Ask && strings.TrimSpace(e.Arg) != "" {
+	shown := m.deps.Advisor(e.Arg)
+	shown.Arg, shown.Pending = e.Arg, true
+	if shown.OK && shown.Err == nil && strings.TrimSpace(e.Arg) != "" {
 		m.held = append(m.held, state.EffAdvisor{Arg: e.Arg, Quiet: true})
 	}
 
