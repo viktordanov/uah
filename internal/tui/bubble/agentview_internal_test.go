@@ -92,6 +92,34 @@ func TestKeepDraft_KeepsImages(t *testing.T) {
 	}
 }
 
+// TestKeepDraft_PendingImage: an image pasted just before a subagent's
+// questions came, read and stored after they took the composer, goes to
+// the draft put aside, not to the answer, and comes back with it; so does
+// a failed paste's text.
+func TestKeepDraft_PendingImage(t *testing.T) {
+	img := images.Image{Label: "[Image #1]", Ref: strings.Repeat("a", 64) + ".png", Width: 2, Height: 2}
+	late := images.Image{Ref: strings.Repeat("b", 64) + ".png", Width: 2, Height: 2}
+	asked := session.QuestionsAsked{ID: "q1", Questions: []engine.Question{{ID: "q", Header: "Pick", Question: "Which?"}}, AgentID: "a1", AgentPath: []string{"Ada"}}
+	m := New(context.Background(), Deps{})
+	m.st.Attached = []images.Image{img}
+	m.composer.SetValue("look at [Image #1]")
+	m.st, _ = state.Reduce(m.st, asked)
+	m.keepDraft("")
+
+	next, _ := m.update(state.ImageAttached{Image: late})
+	m = next.(Model)
+	next, _ = m.update(state.ImageFailed{Err: assert.AnError, Text: "notes.txt"})
+	m = next.(Model)
+	assert.Empty(t, m.composer.Value(), "the answer gets neither")
+
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
+	m.keepDraft("q1")
+	m.restoreDraft()
+	assert.Equal(t, "look at [Image #1][Image #2] notes.txt", m.composer.Value())
+	late.Label = "[Image #2]"
+	assert.Equal(t, []images.Image{img, late}, m.st.Attached, "both images are back")
+}
+
 // TestQuestionKeys_OverAPanel: while a subagent's question takes an answer
 // of the user's own, letters and pastes go to the answer, not to a panel
 // the question covers; and the scroll keys move only the transcript shown

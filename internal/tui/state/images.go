@@ -83,11 +83,32 @@ func insert(text string) []Effect {
 	return []Effect{EffInsertText{Text: text}}
 }
 
+// AttachTo adds an image that arrives for a draft put aside, with its
+// images' tags (images.Join): its placeholder, numbered after the draft's
+// images, goes at the end of the text.
+func AttachTo(draft string, img images.Image) string {
+	text, imgs := images.Split(draft)
+	img.Label = images.Label(nextLabel(imgs))
+
+	return images.Join(text+img.Label+" ", append(imgs, img))
+}
+
+// AppendTo adds text at the end of a draft put aside, before its images'
+// tags.
+func AppendTo(draft, text string) string {
+	body, imgs := images.Split(draft)
+
+	return images.Join(body+text, imgs)
+}
+
 // nextImage numbers a new image after the ones in the draft, so a label is
 // never reused while its image is attached.
-func (s *State) nextImage() int {
+func (s *State) nextImage() int { return nextLabel(s.Attached) }
+
+// nextLabel is the number after the highest of the images' labels.
+func nextLabel(imgs []images.Image) int {
 	n := 0
-	for _, img := range s.Attached {
+	for _, img := range imgs {
 		var k int
 		if _, err := fmt.Sscanf(img.Label, "[Image #%d]", &k); err == nil {
 			n = max(n, k)

@@ -113,3 +113,27 @@ func TestImages_MentionAttachesAnImageFile(t *testing.T) {
 	_, effects = apply(s, state.MenuAccept{Draft: "look at @main"})
 	assert.Equal(t, []state.Effect{state.EffSetDraft{Text: "look at main.go "}}, effects)
 }
+
+// TestImages_AttachToAKeptDraft: an image that arrives for a draft put
+// aside gets the label after the draft's own images and its placeholder at
+// the end of the text; a failed paste's text goes before the tags.
+func TestImages_AttachToAKeptDraft(t *testing.T) {
+	first := stored("a")
+	first.Label = "[Image #1]"
+	draft := images.Join("look at [Image #1]", []images.Image{first})
+
+	got := state.AttachTo(draft, stored("b"))
+	text, imgs := images.Split(got)
+	assert.Equal(t, "look at [Image #1][Image #2] ", text)
+	require.Len(t, imgs, 2)
+	assert.Equal(t, first, imgs[0])
+	assert.Equal(t, "[Image #2]", imgs[1].Label)
+	assert.Equal(t, stored("b").Ref, imgs[1].Ref)
+
+	text, imgs = images.Split(state.AttachTo("plain ", stored("c")))
+	assert.Equal(t, "plain [Image #1] ", text, "a draft with no images gets the first label")
+	require.Len(t, imgs, 1)
+	text, imgs = images.Split(state.AppendTo(draft, " /tmp/x.txt"))
+	assert.Equal(t, "look at [Image #1] /tmp/x.txt", text)
+	assert.Equal(t, []images.Image{first}, imgs)
+}
