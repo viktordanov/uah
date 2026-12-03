@@ -27,7 +27,8 @@ COMPACTION-VIEW
 │   ├── full run: 773 calls; today's uah best at rounds 3+                    [done]
 │   ├── S4 hybrid: bigger and worse live                                     [done]
 │   ├── S1c (today's uah + 4k ledger): best, +0.9k tokens                     [done]
-│   └── E6: real tasks, S1c against today's uah                               [run]
+│   ├── E6: real tasks, 12/12 either way, cost equal                          [done]
+│   └── 8k ledger is the default on the branch (1eaf8461)                     [wait] ship?
 │
 └── done
     └── 163 compaction loop fix: fix/compaction-developer, not on main        [done]
@@ -51,7 +52,7 @@ COMPACTION-VIEW
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 164 | Compaction quality after many rounds ([folder](164-compaction-quality/README.md)) | `[wait]` | Owner: the B1 live test and the full run |
+| 164 | Compaction quality after many rounds ([folder](164-compaction-quality/README.md)) | `[wait]` | Owner: ship or not (8k ledger default on the branch) |
 
 Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and decision rules", "Results").
 
