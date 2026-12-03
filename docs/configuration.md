@@ -42,6 +42,7 @@ uah reads its configuration from TOML files and combines it with flags, the envi
    - [8.1 Subagent defaults: `[agents]`](#81-subagent-defaults-agents)
    - [8.2 Agent role files](#82-agent-role-files)
    - [8.3 Code review: `/review` and `uah review`](#83-code-review-review-and-uah-review)
+   - [8.4 Subagent questions: `[questions]`](#84-subagent-questions-questions)
 9. [Goals](#9-goals)
 10. [Compaction](#10-compaction)
 11. [TUI and prompt history](#11-tui-and-prompt-history)
@@ -121,7 +122,7 @@ The exceptions, as the code applies them:
 
 ### 1.3 Merge rules
 
-Each layer, then the project file, merges into the files before it key by key, in one of five ways. Every key may be set in the user file, in a layer, and in a trusted project file, except `[projects]`, which the project file may not set, and `[advisor]` `command`, `input`, and `max_input_tokens`, which a project file sets in vain: they are ignored, with a warning when the session opens. The key tables on this page name the way for each key, in terms of a project file over the user file; a layer merges the same way.
+Each layer, then the project file, merges into the files before it key by key, in one of five ways. Every key may be set in the user file, in a layer, and in a trusted project file, except `[projects]`, which the project file may not set, `[advisor]` `command`, `input`, and `max_input_tokens`, and `[questions]` `subagents`, which a project file sets in vain: they are ignored, with a warning when the session opens. The key tables on this page name the way for each key, in terms of a project file over the user file; a layer merges the same way.
 
 | Merge | Rule |
 | --- | --- |
@@ -206,7 +207,7 @@ These keys bound a run: how often a model request is retried, how it goes out, h
 | Key | Type | Default | Flag, env | Merge | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `web_search` | string | `live` | none | override | The provider's hosted web search tool, as Codex's key: `live` offers it on openai and openai-codex (other providers never get it), `disabled` does not. Codex's `cached` and `indexed` are errors: the runner sends the tool without Codex's access options, which the API treats as live search. The search runs on the provider's servers, so the sandbox's network rule does not apply; it is offered in every permission mode, as in Codex ([web search](design/web-search.md)) |
-| `[tools.experimental_request_user_input]` `enabled` | bool | true | `UAH_REQUEST_USER_INPUT` (`on` or `off`) | override, can unset | The agent's question tool, `request_user_input`, as Codex's key (`experimental_request_user_input` in the `[tools]` table): in the TUI, the main agent stops to ask a few questions with options and waits for the answers ([questions](design/questions.md)). `false` stops offering it, and the default system prompt says to ask in the final message instead, as before the tool. `uah exec` never offers it. Set it in a `config.d` layer or the file `UAH_EXTRA_CONFIG` names to turn it off for one integration, such as a web terminal that cannot show the picker |
+| `[tools.experimental_request_user_input]` `enabled` | bool | true | `UAH_REQUEST_USER_INPUT` (`on` or `off`) | override, can unset | The agent's question tool, `request_user_input`, as Codex's key (`experimental_request_user_input` in the `[tools]` table): in the TUI, the main agent stops to ask a few questions with options and waits for the answers ([questions](design/questions.md)). Subagents ask too only when [`[questions]` `subagents`](#84-subagent-questions-questions) is on. `false` stops offering it, and the default system prompt says to ask in the final message instead, as before the tool. `uah exec` never offers it. Set it in a `config.d` layer or the file `UAH_EXTRA_CONFIG` names to turn it off for one integration, such as a web terminal that cannot show the picker |
 | `[tools.bridge]` `enabled` | bool | true | `UAH_TOOL_BRIDGE` (`on` or `off`) | override, can unset | The tool bridge (`tools.bridge` in `uah config`): inside a session's commands, `uah tool` lists, describes, and calls the session's MCP tools, so a script can call them and filter their results before the model reads them ([scripted tool calls](guide.md#310-scripted-tool-calls)). A call is checked as the model's own call of the tool: the tool policy, PreToolUse hooks, and the tool's `approval_mode`. Only sessions with MCP servers offer it; `false` stops offering it, and Bash's description and the prepared context no longer name it |
 
 - **One integration only:** to turn the question tool off for one integration only, give it a layer of its own: `UAH_EXTRA_CONFIG=~/.uah/web-tty.toml uah` with that file holding `[tools.experimental_request_user_input]` and `enabled = false`, or `UAH_REQUEST_USER_INPUT=off` in its environment. A file in `config.d` turns it off everywhere.
@@ -819,6 +820,26 @@ developer_instructions = "Review the diff you are given. List only real bugs, ea
 | `review_command_timeout` | duration | `10m` | override | How long one of the reviewer's commands may run before it is stopped, as an interrupt stops it; its result says so. `0` is no limit |
 
 - **Limits:** the time and token limits are off until the owner decides; about three times the longest normal review before would be `30m` and `3000000` (it took 10 minutes and 1.6M tokens). The command limit is longer than the longest command of those reviews, 7 minutes ([the review design](design/review.md#limits)).
+
+<sub>[↑ Back to top](#configuration-reference)</sub>
+
+### 8.4 Subagent questions: `[questions]`
+
+`[questions]` says who may stop to ask you a question with options (`request_user_input`) besides the main agent. It is off by default.
+
+| Key | Type | Default | Merge | Meaning |
+| --- | --- | --- | --- | --- |
+| `subagents` | bool | false | override, can unset; the user file and layers only | Subagents can ask you too. Off, a subagent does not get the tool (one started with `fork_context` gets it, so its tools stay its parent's, and its call is refused), and it asks its parent in its final answer instead |
+
+- **How it shows:** a subagent's question goes up through its parent, as its approvals do, to the panel above the composer. The panel names the agent that asks, such as `agent Ada`. Approvals show first, then the questions in the order they came. Nothing changes the view or your draft by itself.
+- **Keys:** the picker's keys are the same as for the main agent's question, but esc skips the question: the subagent gets "the user skipped the question" as the answer and continues, and no run is interrupted. ctrl+o opens the asking agent's transcript with the question still above the composer, and ctrl+o again returns.
+- **Waiting:** there is no time limit. While the subagent waits for you, it does not count as stalled. Interrupting or closing it, or a parent on its path, ends the question.
+- **Where:** only in the TUI. `uah exec` never offers the tool, to any agent. A project's file cannot turn it on: its `[questions] subagents` is ignored with a warning, because a checkout should not decide which agents stop to wait for you.
+
+```toml
+[questions]
+subagents = true
+```
 
 <sub>[↑ Back to top](#configuration-reference)</sub>
 

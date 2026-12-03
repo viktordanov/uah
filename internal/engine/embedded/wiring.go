@@ -46,7 +46,7 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 	start, _ := ctx.Value(startKey{}).(startValue)
 	w := &wiring{
 		e: b.e, l: l, getenv: b.e.cfg.Getenv, emit: start.emit, notify: start.opts.Notify, ask: start.opts.Ask,
-		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, goal: start.opts.Goal, inject: start.opts.Inject,
+		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
 		tier: start.opts.ServiceTier, adaptive: start.opts.AdaptiveEffort, settings: start.opts.Settings,
 		mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants,
 	}
@@ -82,6 +82,9 @@ type wiring struct {
 	askAnytime approval.Ask
 	// askUser asks the user the agent's questions (request_user_input).
 	askUser engine.AskUser
+	// askUserAnytime asks the user also after the run ends: subagents'
+	// questions go to it.
+	askUserAnytime engine.AskUser
 	// goal answers the goal tools with the session's goal.
 	goal engine.GoalTool
 	// inject gives the session's agent a message without a turn of its own.

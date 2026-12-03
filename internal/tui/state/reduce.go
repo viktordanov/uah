@@ -52,6 +52,9 @@ func reduce(s State, ev any) (State, []Effect) {
 	if effects, ok := s.onBacktrack(ev); ok {
 		return s, effects
 	}
+	if effects, ok := s.onPrompts(ev); ok {
+		return s, effects
+	}
 	switch e := ev.(type) {
 	case Tick:
 		s.Now = e.Now
@@ -71,14 +74,6 @@ func reduce(s State, ev any) (State, []Effect) {
 		return s, nil
 	case AgentEvents:
 		return s, nil // a view that closed meanwhile
-	case session.ApprovalRequested:
-		s.requestApproval(e)
-
-		return s, nil
-	case session.ApprovalResolved:
-		s.resolveApproval(e)
-
-		return s, nil
 	case Answer:
 		return s.answer(e)
 	case ContextShown:
@@ -109,14 +104,13 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 			s.resetTranscript()
 			s.View = nil
 		}
+		s.AskerView = ""
 		s.SessionID, s.Resumed, s.Engine, s.Settings = e.ID, e.Resumed, e.Engine, e.Settings
 		s.Queue, s.Live, s.Busy, s.Quitting, s.Approvals, s.Questions, s.Reviewing, s.Goal = nil, nil, false, false, nil, nil, "", nil
 	case session.InstructionsLoaded:
 		s.Files = e.Files
 	case session.QuestionsAsked:
 		s.askQuestions(e)
-	case session.QuestionsAnswered:
-		s.closeQuestions(e)
 	case session.InputQueued:
 		s.Queue = append(s.Queue, Queued{ID: e.Input.ID, Text: e.Input.Text, AfterTool: e.AfterTool})
 		s.Busy = true

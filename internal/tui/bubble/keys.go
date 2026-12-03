@@ -17,6 +17,8 @@ const (
 	keyUp        = "up"
 	keyCtrlP     = "ctrl+p"
 	keyBackspace = "backspace"
+	keyAltLeft   = "alt+left"
+	keyAltB      = "alt+b"
 )
 
 // onKey maps keys to intents. The send keys (state.SendIntent): while the
@@ -126,14 +128,14 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		if draft == "" {
 			return m.dispatch(state.ScrollToBottom{})
 		}
-	case "alt+left", "alt+right", "alt+b", "alt+f":
+	case keyAltLeft, "alt+right", keyAltB, "alt+f":
 		// On an empty composer they switch agents, as in Codex; with a
 		// draft they move by a word, as option+← and option+→ do in a
 		// macOS text field (terminals send alt+← and alt+→, or alt+b and
 		// alt+f), so the cursor goes where the composer says.
 		if draft == "" {
 			delta := 1
-			if k := msg.String(); k == "alt+left" || k == "alt+b" {
+			if k := msg.String(); k == keyAltLeft || k == keyAltB {
 				delta = -1
 			}
 
@@ -191,12 +193,17 @@ func (m Model) typeKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 // questionIntent maps a key while the agent's questions show. On the
 // options: ↑↓ choose, a number picks, n notes the chosen option, enter
 // answers, tab and shift+tab go between the questions, and esc (or ctrl+c)
-// interrupts the run. While the composer holds an answer of the user's own
-// or a note (typing), letters and numbers type, ↑↓ leave the own answer
-// (not a note), enter answers or keeps the note, and esc drops the note or
-// interrupts. nil leaves the key to the composer.
+// interrupts the run, or skips a subagent's questions. While the composer
+// holds an answer of the user's own or a note (typing), letters and
+// numbers type, ↑↓ leave the own answer (not a note), enter answers or
+// keeps the note, and esc drops the note or interrupts (skips). ctrl+o
+// opens the asking subagent's transcript under the questions, or goes
+// back; on the options, alt+← goes back too. nil leaves the key to the
+// composer.
 func questionIntent(key, draft string, typing bool) any {
 	switch key {
+	case "ctrl+o":
+		return state.QuestionAgent{}
 	case keyUp, keyCtrlP:
 		return state.QuestionMove{Delta: -1, Draft: draft}
 	case keyDown, keyCtrlN:
@@ -217,8 +224,11 @@ func questionIntent(key, draft string, typing bool) any {
 	if typing {
 		return nil
 	}
-	if key == "n" {
+	switch key {
+	case "n":
 		return state.QuestionNote{}
+	case keyAltLeft, keyAltB:
+		return state.QuestionAgent{Back: true}
 	}
 	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' {
 		return state.QuestionPick{Number: int(key[0] - '0')}

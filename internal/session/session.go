@@ -78,6 +78,11 @@ type Options struct {
 	// Ask, when set, answers this session's approvals instead of its own
 	// prompts: a subagent asks through its parent.
 	Ask approval.Ask
+	// AskUser, when set, asks the user this session's agent's questions
+	// (request_user_input) instead of its own events: a subagent asks
+	// through its parent. A subagent's session without it offers no
+	// questions, as no one reads its own events.
+	AskUser engine.AskUser
 	// Shell runs the commands the user types (RunShell); nil: none.
 	Shell *usershell.Runner
 	// Stream asks the engine for the model's text as it arrives
@@ -161,10 +166,13 @@ type Session struct {
 	stream bool
 	// approvals are the pending approvals' reply channels by ID.
 	approvals map[string]pending
-	// questions are the pending questions' reply channels by ID.
-	questions map[string]chan engine.Answers
-	// askOverride is Options.Ask.
-	askOverride approval.Ask
+	// questions are the pending questions by ID.
+	questions map[string]openQuestions
+	// askOverride is Options.Ask, askUserOverride Options.AskUser.
+	askOverride     approval.Ask
+	askUserOverride engine.AskUser
+	// subagent is a subagent's session (Options.Parent or SourceSubagent).
+	subagent bool
 	// sessionsDir holds the sidecar the settings are saved in ("": none).
 	sessionsDir string
 	// shell runs the user's commands; shells stops each running one by ID.
@@ -216,7 +224,8 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		ctx: runCtx, stop: stop, done: make(chan struct{}),
 		settings: opts.Settings, state: StateIdle, sent: map[string]bool{}, afterTool: map[string]bool{},
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
-		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]chan engine.Answers{}, askOverride: opts.Ask, policy: opts.Tools,
+		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]openQuestions{}, askOverride: opts.Ask, policy: opts.Tools,
+		askUserOverride: opts.AskUser, subagent: opts.Parent != "" || opts.Source == SourceSubagent,
 		sessionsDir: opts.SessionsDir, shell: opts.Shell, shells: map[string]context.CancelFunc{},
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",

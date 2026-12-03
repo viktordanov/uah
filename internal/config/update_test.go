@@ -67,7 +67,7 @@ func TestAddNewSettings(t *testing.T) {
 	assert.Empty(t, added, "the block is found in a file with a NaN")
 
 	readOnly := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(readOnly, []byte("[advisor]\nmodel = \"m\"\n"), 0o400))
+	require.NoError(t, os.WriteFile(readOnly, []byte("[advisor]\nmodel = \"m\"\n\n[questions]\nsubagents = false\n"), 0o400))
 	added, err = config.AddNewSettings(readOnly, "main", false)
 	require.NoError(t, err, "a file that needs nothing is only read")
 	assert.False(t, slices.ContainsFunc(added, isAdvisor))

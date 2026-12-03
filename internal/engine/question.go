@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -52,16 +53,36 @@ type Answer struct {
 // Answers are the answers by question ID.
 type Answers map[string]Answer
 
-// QuestionRequest is a request_user_input call: its ID and its questions.
+// QuestionRequest is a request_user_input call: its ID and its questions,
+// and, for a subagent's call, the agent that asks.
 type QuestionRequest struct {
 	CallID    string
 	Questions []Question
+	// AgentID is the main agent's subagent that asks, or whose own
+	// subagent asks: the agent the user can open to read the transcript
+	// ("": the main agent asks).
+	AgentID string
+	// AgentPath are the nicknames from that subagent down to the one that
+	// asks, such as Ada, Rex for Ada's subagent Rex.
+	AgentPath []string
 }
 
 // AskUser shows the questions to the user and waits for the answers, with
 // no time limit. It returns ctx's error when ctx ends first, such as when
-// the user interrupts the run.
+// the user interrupts the run, ErrQuestionsSkipped when the user skipped a
+// subagent's questions, and ErrNoUser when no user can answer.
 type AskUser func(ctx context.Context, q QuestionRequest) (Answers, error)
+
+// ErrQuestionsSkipped is a subagent's questions that the user skipped
+// (esc): the subagent gets QuestionSkipped and continues.
+var ErrQuestionsSkipped = errors.New("the user skipped the questions")
+
+// ErrNoUser is questions no user can answer, such as a subagent's in a
+// session that a script drives.
+var ErrNoUser = errors.New("no user can answer in this session")
+
+// QuestionSkipped is the call's result when the user skipped the questions.
+const QuestionSkipped = "the user skipped the question"
 
 // QuestionResult is the tool's result for the model: Codex's
 // RequestUserInputResponse, {"answers":{"<id>":{"answers":[...]}}}.
@@ -76,10 +97,21 @@ func QuestionResult(a Answers) string {
 	return string(out)
 }
 
-// QuestionPlan is the plan of an answered call's job.
+// QuestionPlan is the plan of an answered call's job. Skipped is a
+// subagent's questions the user skipped: the result is QuestionSkipped.
 type QuestionPlan struct {
 	Questions []Question `json:"questions"`
 	Answers   Answers    `json:"answers"`
+	Skipped   bool       `json:"skipped,omitempty"`
+}
+
+// Result is the plan's result for the model.
+func (p QuestionPlan) Result() string {
+	if p.Skipped {
+		return QuestionSkipped
+	}
+
+	return QuestionResult(p.Answers)
 }
 
 // QuestionsAnswered is what the user answered to a request_user_input
@@ -91,6 +123,8 @@ type QuestionsAnswered struct {
 	CallID    string
 	Questions []Question
 	Answers   Answers
+	// Skipped is a subagent's questions the user skipped.
+	Skipped bool
 }
 
 func (e QuestionsAnswered) OccurredAt() time.Time { return e.At }
@@ -127,7 +161,7 @@ func QuestionsFromItem(line []byte) (QuestionsAnswered, bool) {
 		}
 		var p QuestionPlan
 		if json.Unmarshal(op.State.Plan.Data, &p) == nil {
-			return QuestionsAnswered{At: item.RecordedAt, CallID: item.Data.CallID, Questions: p.Questions, Answers: p.Answers}, true
+			return QuestionsAnswered{At: item.RecordedAt, CallID: item.Data.CallID, Questions: p.Questions, Answers: p.Answers, Skipped: p.Skipped}, true
 		}
 	}
 

@@ -81,6 +81,9 @@ func merge(base, over Config) Config {
 	mergeInstructions(&base, over)
 	mergeAgents(&base.Agents, over.Agents)
 	mergeAdvisor(&base.Advisor, over.Advisor)
+	if over.Questions.Subagents != nil {
+		base.Questions.Subagents = over.Questions.Subagents
+	}
 	base.Hooks = mergeMap(base.Hooks, over.Hooks, func(a, b []Hook) []Hook { return slices.Concat(a, b) })
 	base.MCPServers = mergeMap(base.MCPServers, over.MCPServers, func(_, b mcp.ServerConfig) mcp.ServerConfig { return b })
 	set(&base.MCPOAuthCredentialsStore, over.MCPOAuthCredentialsStore)

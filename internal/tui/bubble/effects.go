@@ -95,6 +95,8 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 		return withSession(func(s *session.Session) error { return s.Resolve(e.ID, e.Answer) })
 	case state.EffAnswerQuestions:
 		return withSession(func(s *session.Session) error { return s.AnswerQuestions(e.ID, e.Answers) })
+	case state.EffSkipQuestions:
+		return withSession(func(s *session.Session) error { return s.SkipQuestions(e.ID) })
 	case state.EffSetSettings:
 		return withSession(func(s *session.Session) error { _, err := s.SetSettings(e.Settings); return err })
 	case state.EffWithdraw:

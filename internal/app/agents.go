@@ -58,7 +58,8 @@ func pickAgents(cfg config.Config) (Agents, error) {
 }
 
 // newAgents builds the subagent manager with the user's and, in a trusted
-// workspace, the project's role files. With agents off it offers no tools
+// workspace, the project's role files, and lets children ask the user when
+// [questions] subagents is on. With agents off it offers no tools
 // but still answers a resumed session's past calls. Role file warnings
 // become notices.
 func newAgents(r Resolved, cfg config.Config, workspace string, opts *session.Options, catalog *models.Manager) *agents.Manager {
@@ -89,5 +90,6 @@ func newAgents(r Resolved, cfg config.Config, workspace string, opts *session.Op
 	return agents.New(agents.Config{
 		MaxThreads: r.Agents.MaxThreads, MaxDepth: depth, Model: r.Agents.Model, Effort: r.Agents.Effort,
 		ReviewModel: cfg.ReviewModel, ReviewLimits: r.Agents.ReviewLimits, Roles: roles, Validate: validate, MaxWait: r.MaxWait,
+		Questions: cfg.SubagentQuestions(),
 	})
 }

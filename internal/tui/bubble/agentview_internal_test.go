@@ -44,3 +44,17 @@ func TestAgentView_ClosedWatchStays(t *testing.T) {
 	_, cmd = m.onAgentWatchEnded(agentWatchEndedMsg{gen: 1, id: "a"})
 	assert.Nil(t, cmd, "a closed agent's watch is not reopened again")
 }
+
+// TestAgentView_StaleOpenIsDropped: a watch that opens after a later view
+// request (a close, another open, or answered questions that called off
+// their ctrl+o view) is stopped and never shown.
+func TestAgentView_StaleOpenIsDropped(t *testing.T) {
+	stopped := false
+	w := &session.AgentWatch{ID: "a", Nickname: "Ada", Next: make(chan core.Event), Stop: func() { stopped = true }}
+	m := Model{viewIntent: 2}
+	next, cmd := m.onAgentOpened(agentOpenedMsg{w: w, intent: 1})
+	assert.Nil(t, cmd)
+	assert.True(t, stopped, "the stale watch is stopped")
+	assert.Nil(t, next.(Model).st.View, "the view did not move")
+	assert.Nil(t, next.(Model).watch)
+}

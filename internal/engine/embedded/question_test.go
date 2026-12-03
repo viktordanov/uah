@@ -155,14 +155,17 @@ func TestQuestions_AnswerReturnsToTheModel(t *testing.T) {
 	assert.Equal(t, answers, loaded[0].Answers)
 }
 
-// TestQuestions_InterruptCancels: an interrupt ends the wait, the call
-// fails with Codex's message, and the next run carries it to the model.
+// TestQuestions_InterruptCancels: the main agent's questions cannot be
+// skipped; an interrupt ends the wait, the call fails with Codex's
+// message, and the next run carries it to the model.
 func TestQuestions_InterruptCancels(t *testing.T) {
 	e := newEnv(t, askCall(migrationQuestions), fakellm.Reply{Text: "ok"})
 	s, ev := e.openAsking(t, true)
 	_, err := s.Submit("plan the migration")
 	require.NoError(t, err)
-	ev.until("QuestionsAsked", isA[session.QuestionsAsked])
+	asked := ev.until("QuestionsAsked", isA[session.QuestionsAsked]).(session.QuestionsAsked)
+	assert.Empty(t, asked.AgentID, "the main agent asks")
+	require.Error(t, s.SkipQuestions(asked.ID), "only a subagent's questions can be skipped")
 
 	require.NoError(t, s.Interrupt())
 	answered := ev.until("QuestionsAnswered", isA[session.QuestionsAnswered]).(session.QuestionsAnswered)

@@ -138,6 +138,11 @@ type Model struct {
 	// once it ends.
 	watch    *session.AgentWatch
 	watchGen int
+	// keptDraft is the draft a subagent's questions put aside (keepDraft).
+	keptDraft string
+	// viewIntent counts the view requests (opens and closes): only a watch
+	// that opens for the latest shows, as PR #12's watchIntent does.
+	viewIntent int
 	// prompts appends to the history file in order (nil without one).
 	prompts *history.Recorder
 	// calls keeps the session calls in the order Update made them.
@@ -290,13 +295,13 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 			return m, next(msg.gen, msg.batches) // drain a closed session's last events
 		}
 		cmds := []term.Cmd{next(m.gen, msg.batches)}
+		_, asked := m.st.PendingQuestions()
 		for _, e := range msg.events {
 			var effects []state.Effect
 			m.st, effects = state.Reduce(m.st, e)
-			for _, eff := range effects { // such as reading the usage after a run
-				cmds = append(cmds, m.run(eff))
-			}
+			cmds = append(cmds, m.apply(effects)...) // such as reading the usage after a run
 		}
+		m.keepDraft(asked)
 		// The agent's questions change the composer's hint.
 		m.composer.Placeholder = render.ShellPlaceholder(m.st)
 		// After the events: a batch that starts a run starts the clock.
@@ -375,23 +380,33 @@ func (m Model) dispatch(intent any) (term.Model, term.Cmd) {
 	shell := m.st.Shell
 	m.st, effects = state.Reduce(m.st, intent)
 	m.syncShell(shell)
-	cmds := []term.Cmd{m.afterChange()}
+	cmds := append([]term.Cmd{m.afterChange()}, m.apply(effects)...)
+
+	return m, term.Batch(cmds...)
+}
+
+// apply runs the effects: those on the composer and the agent view here,
+// the rest as commands, held until a session opens when they need one.
+func (m *Model) apply(effects []state.Effect) []term.Cmd {
+	var cmds []term.Cmd
 	for _, e := range effects {
-		if d, ok := e.(state.EffSetDraft); ok {
-			m.composer.SetValue(d.Text)
+		switch e := e.(type) {
+		case state.EffSetDraft:
+			m.composer.SetValue(e.Text)
 			m.composer.CursorEnd()
 
 			continue
-		}
-		if ins, ok := e.(state.EffInsertText); ok {
-			m.composer.InsertString(ins.Text)
+		case state.EffInsertText:
+			m.composer.InsertString(e.Text)
 
 			continue
-		}
-		if _, ok := e.(state.EffCloseAgentView); ok {
+		case state.EffCloseAgentView:
 			m.stopWatch()
+			m.viewIntent++ // a view still opening stays closed
 
 			continue
+		case state.EffViewAgent:
+			m.viewIntent++ // the latest request wins (onAgentOpened)
 		}
 		if m.sess == nil && needsSession(e) {
 			m.held = append(m.held, e) // sent once the session opens
@@ -401,7 +416,27 @@ func (m Model) dispatch(intent any) (term.Model, term.Cmd) {
 		cmds = append(cmds, m.run(e))
 	}
 
-	return m, term.Batch(cmds...)
+	return cmds
+}
+
+// keepDraft keeps what the user was writing when a subagent's questions
+// came, asked is whether questions showed before: the picker takes the
+// composer for its own answers and notes, so the draft waits aside and
+// comes back once no question is left, unless the composer holds text
+// again by then.
+func (m *Model) keepDraft(asked bool) {
+	q, ok := m.st.PendingQuestions()
+	switch {
+	case ok && !asked && q.AgentID != "" && m.composer.Value() != "":
+		m.keptDraft = m.composer.Value()
+		m.composer.Reset()
+	case !ok && m.keptDraft != "":
+		if m.composer.Value() == "" {
+			m.composer.SetValue(m.keptDraft)
+			m.composer.CursorEnd()
+		}
+		m.keptDraft = ""
+	}
 }
 
 // now sets the state's clock to deps.Now. The clock ticks only while

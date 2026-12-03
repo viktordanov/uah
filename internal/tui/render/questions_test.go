@@ -190,3 +190,36 @@ func TestScreen_QuestionsLongText(t *testing.T) {
 	assert.Contains(t, plain, "? Auto gate")
 	assert.Contains(t, plain, "How should the stronger")
 }
+
+// TestScreen_SubagentQuestions: a subagent's questions name the agent in
+// the frame and offer ctrl+o and esc skip. ctrl+o shows the agent's
+// transcript with the questions still above the composer, and an agent
+// view open beneath them otherwise gives way to the session's screen.
+func TestScreen_SubagentQuestions(t *testing.T) {
+	s := apply(base(), engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentRunning, Started: t0})
+	s = apply(s, core.AssistantMessage{At: t0, Text: "the parent's answer", Final: true})
+	s = apply(s, session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: migration[:1], AgentID: "a1", AgentPath: []string{"Ada", "Rex"}})
+	out := ansi.Strip(screenAt(s, "", 140))
+	assert.Contains(t, out, "? Migration · agent Ada › Rex")
+	assert.Contains(t, out, "ctrl+o view · esc skip")
+	assert.NotContains(t, out, "esc interrupt")
+
+	opened := state.AgentViewOpened{ID: "a1", Nickname: "Ada", Events: []core.Event{
+		session.SessionOpened{At: t0, ID: "a1", Settings: session.Settings{Provider: "openai", Model: "gpt-child", Workspace: "/w"}},
+		core.AssistantMessage{At: t0, Text: "the child's notes", Final: true},
+	}}
+	beneath := ansi.Strip(screenAt(apply(s, opened), "", 140))
+	assert.Contains(t, beneath, "the parent's answer", "a view the user opened before stays beneath the session's screen")
+	assert.NotContains(t, beneath, "the child's notes")
+
+	shown := ansi.Strip(screenAt(apply(s, state.QuestionAgent{}, opened), "", 140))
+	lines := strings.Split(shown, "\n")
+	assert.Equal(t, " agent Ada · ctrl+o back to the main agent", strings.TrimRight(lines[0], " "))
+	assert.Contains(t, shown, "the child's notes")
+	assert.NotContains(t, shown, "the parent's answer")
+	assert.Contains(t, shown, "? Migration · agent Ada › Rex", "the questions stay above the composer")
+
+	back := ansi.Strip(screenAt(apply(s, state.QuestionAgent{}, opened, state.QuestionAgent{}), "", 140))
+	assert.Contains(t, back, "the parent's answer")
+	assert.Contains(t, back, "? Migration · agent Ada › Rex")
+}

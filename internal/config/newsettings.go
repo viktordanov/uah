@@ -76,6 +76,16 @@ var NewSettings = []NewSetting{{
 			TOML: claudeAdvisor,
 		},
 	},
+}, {
+	Key:        "questions",
+	Introduced: []string{"questions", "questions.subagents"},
+	Summary: "Subagents can stop to ask you a question with options in the TUI, as the main agent does. " +
+		"The question shows above the composer with the agent's name; esc skips it.",
+	Note: "It is off by default: a subagent asks its parent in its final answer instead. " +
+		"Only your user file or a layer turns it on; a project's file cannot.",
+	Ask:      "How do I let subagents ask me questions?",
+	Anchor:   "84-subagent-questions-questions",
+	Examples: []Example{{Title: "Let subagents ask you", TOML: "[questions]\nsubagents = true\n"}},
 }}
 
 // claudeAdvisor is the claude -p advisor of docs/configuration.md, with the

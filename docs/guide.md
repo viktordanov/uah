@@ -224,11 +224,13 @@ When a decision has a few plausible answers, the agent stops and asks with the `
 | `n` | Add a note to the highlighted option; enter keeps it (✎), esc drops it. The note goes with the answer |
 | enter | Answer and show the next question; on the last, send the answers |
 | tab, shift+tab | Go between the questions |
-| esc | Interrupt the agent instead, keeping what you typed |
+| esc | Interrupt the agent instead, keeping what you typed. For a subagent's question, skip it |
+| ctrl+o | For a subagent's question: read that agent's transcript, with the question still shown; ctrl+o again returns |
 
 - **The last row**, `Type your own answer`, takes your own words in the prompt.
 - **The transcript** shows the call as `ASK`, and your answers under it. Approvals use the same framed panel.
-- **Only the TUI offers the tool.** `uah exec` has no one to answer, so the agent asks in its final answer, and a script replies with `uah exec --last`. Subagents ask their parent.
+- **Only the TUI offers the tool.** `uah exec` has no one to answer, so the agent asks in its final answer, and a script replies with `uah exec --last`.
+- **Subagents** ask their parent in their final answer, unless `[questions] subagents = true` is in your user file ([subagent questions](configuration.md#84-subagent-questions-questions)). Then a subagent's question shows here too, with the agent's name. Esc skips it: the subagent gets "the user skipped the question" and continues, and nothing is interrupted. A draft you were writing waits aside and comes back after the question.
 - **Turn it off**, as for a terminal that cannot show the picker, with `enabled = false` under `[tools.experimental_request_user_input]` (Codex's key) or `UAH_REQUEST_USER_INPUT=off`; the agent then asks in its final message.
 
 See the [questions design](design/questions.md).

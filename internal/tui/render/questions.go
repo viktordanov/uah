@@ -47,6 +47,9 @@ func (st *Styles) questionLines(q *state.Questions, w, h int) []string {
 	if n := len(q.Questions); n > 1 {
 		title += fmt.Sprintf(" · %d of %d", q.Current+1, n)
 	}
+	if asker := q.Asker(); asker != "" {
+		title += " · agent " + asker
+	}
 	inner := max(w-4, panelMin)
 	text := wrapPrefixed(oneLine(question.Question), inner, "", "")
 	lines, help, least := st.questionPanel(q, title, text, len(text), math.MaxInt, w)
@@ -305,9 +308,13 @@ func questionHint(q *state.Questions) string {
 	if len(q.Questions) > 1 {
 		next = " · tab next"
 	}
+	esc := " · esc interrupt"
+	if q.AgentID != "" {
+		esc = " · ctrl+o view · esc skip"
+	}
 	if q.OwnRow() {
-		return "type your answer · " + enter + " · ↑ back" + next + " · esc interrupt"
+		return "type your answer · " + enter + " · ↑ back" + next + esc
 	}
 
-	return fmt.Sprintf("↑↓ choose · 1-%d pick · n note · %s%s · esc interrupt", min(state.Rows(q.Questions[q.Current]), 9), enter, next)
+	return fmt.Sprintf("↑↓ choose · 1-%d pick · n note · %s%s%s", min(state.Rows(q.Questions[q.Current]), 9), enter, next, esc)
 }

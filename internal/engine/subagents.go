@@ -111,6 +111,10 @@ type AgentParent struct {
 	// Ask asks the parent's user, also after the parent's run ends (nil:
 	// no one can, so children are declined).
 	Ask approval.Ask
+	// AskUser asks the parent's user a child's questions
+	// (request_user_input), also after the parent's run ends (nil: no one
+	// can, so children are not offered the tool).
+	AskUser AskUser
 	// Emit adds an event to the parent session's stream, also after the
 	// run ends, such as AgentUpdated.
 	Emit func(core.Event)
