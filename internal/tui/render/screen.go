@@ -65,7 +65,10 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	}
 	pf, agents := f, 0
 	if !f.nested {
-		rows := c.styles.agentsLine(s, f.Width, f.Draft)
+		// The composer, its band row under it, and the footer stay under the
+		// breadcrumb.
+		room := f.Height - len(top) - (strings.Count(f.Composer, "\n") + 1 + 2)
+		rows := fitAgentsLine(c.styles.agentsLine(s, f.Width, f.Draft), room)
 		top, agents = append(top, rows...), len(rows)
 		pf.Height -= agents // the panel's room
 	}
@@ -112,9 +115,26 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 		if keep > 0 {
 			c.top = -height - 1
 		}
+		if composerRow < keep {
+			composerRow = -1 // the composer's first row is cut: no cursor
+		}
 	}
 
 	return strings.Join(lines, "\n"), composerRow
+}
+
+// fitAgentsLine keeps as much of the breadcrumb's rows as fit in room, the
+// rows above the composer: on a screen too low, its blank rows go first,
+// then the breadcrumb, so the composer always shows under it.
+func fitAgentsLine(rows []string, room int) []string {
+	if len(rows) == 3 && room < 3 {
+		rows = rows[1:2]
+	}
+	if len(rows) > room {
+		return nil
+	}
+
+	return rows
 }
 
 // transcript returns exactly height lines ending at the scroll position,

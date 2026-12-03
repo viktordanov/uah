@@ -231,6 +231,42 @@ func TestScreen_AgentsLineAltHint(t *testing.T) {
 	assert.NotContains(t, draw(approval, ""), alt, "the approval takes the keys")
 }
 
+// TestScreen_AgentsLineShort: on a screen too low for the breadcrumb and
+// the composer, the breadcrumb's blank rows go first, then the breadcrumb;
+// the composer shows whenever it fits, and its row is given only while its
+// first line shows.
+func TestScreen_AgentsLineShort(t *testing.T) {
+	const need = 4 // the composer's two lines, its band row under them, and the footer
+	for _, details := range []bool{false, true} {
+		s := running(1)
+		s.Details = details
+		head := 0
+		if details {
+			head = 1
+		}
+		for h := 1; h <= head+need+5; h++ {
+			out, row := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 80, Height: h, Composer: "λ first\n  second", ComposerHeight: 2})
+			lines := strings.Split(ansi.Strip(out), "\n")
+			require.Len(t, lines, h, "details %v at %d rows", details, h)
+			if h >= need {
+				require.GreaterOrEqual(t, row, 0, "details %v at %d rows: the composer shows", details, h)
+			}
+			if row >= 0 {
+				assert.Contains(t, lines[row], "λ first", "details %v at %d rows", details, h)
+			}
+			crumb := rowWith(lines, "main  ›")
+			switch {
+			case h >= head+3+need:
+				assert.Equal(t, head+1, crumb, "details %v at %d rows: the breadcrumb between its blank rows", details, h)
+			case h >= head+1+need:
+				assert.Equal(t, head, crumb, "details %v at %d rows: the blank rows go first", details, h)
+			default:
+				assert.Equal(t, -1, crumb, "details %v at %d rows: then the breadcrumb", details, h)
+			}
+		}
+	}
+}
+
 // TestAt_UnderTheAgentsLine: the breadcrumb and its blank rows are not text
 // to select: they map to nothing, and the transcript's rows under them map
 // to the same lines.
