@@ -257,12 +257,13 @@ func TestSameJSON_IgnoresOnlyTheStatePath(t *testing.T) {
 	assert.False(t, sameJSON(a, json.RawMessage(`{"type":"function_call_output","output":"Viewed /tmp/a/case-1/images/y.png: 1x1"}`)))
 }
 
-// TestPastedImages_FollowTheirPlaceInTheRequest: a session gives the model
-// a pasted image as a ViewImage call named by its message's place in the
-// request, so the history a record covers keeps the image's tag line (the
-// capture's RawImages), and the expected request is rewritten after Apply,
-// as the engine does.
-func TestPastedImages_FollowTheirPlaceInTheRequest(t *testing.T) {
+// TestPastedImages_KeepTheirIDWhenEarlierItemsGo: a session gives the
+// model a pasted image as a ViewImage call whose ID comes from the image
+// and its message, not their place in the request (B6), so a compaction
+// that removes earlier items keeps the ID. The history a record covers
+// keeps the image's tag line (the capture's RawImages), and the expected
+// request is rewritten after Apply, as the engine does.
+func TestPastedImages_KeepTheirIDWhenEarlierItemsGo(t *testing.T) {
 	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 2, Height: 2}
 	system := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}}
 	pasted := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: images.Join("see [Image #1]", []images.Image{img})}}
@@ -279,8 +280,9 @@ func TestPastedImages_FollowTheirPlaceInTheRequest(t *testing.T) {
 	}
 	before := embedded.WithPastedImages(llm.Request{Input: []llm.Item{system, first, pasted}}, "/lab/state").Input
 	after := embedded.WithPastedImages(llm.Request{Input: []llm.Item{system, pasted}}, "/lab/state").Input
-	assert.Equal(t, []string{"uah_image_2_1"}, callIDs(before))
-	assert.Equal(t, []string{"uah_image_1_1"}, callIDs(after), "the same image gets another ID once items before it are gone")
+	require.Len(t, callIDs(before), 1)
+	assert.True(t, strings.HasPrefix(callIDs(before)[0], "uah_image_"))
+	assert.Equal(t, callIDs(before), callIDs(after), "the same image keeps its ID once items before it are gone (B6)")
 }
 
 func TestShellChanged(t *testing.T) {

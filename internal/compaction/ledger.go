@@ -12,11 +12,18 @@ import (
 
 // LedgerMaxTokens caps the state ledger by default (Settings.LedgerTokens
 // sets another cap). Each list keeps its newest entries and says how many
-// it left out.
-const LedgerMaxTokens = 850
+// it left out. It was 850 until item 164 measured that cap dropping the
+// older failures of long sessions: at 4,000 the six measured sessions kept
+// every failing command through six compactions, for about 1k more tokens
+// (docs/ledger/164-compaction-quality, s1c-report.md and e6.md); 8,000
+// leaves room for longer sessions, and a ledger takes only what it needs.
+const LedgerMaxTokens = 8000
 
-// The ledger's share of LedgerMaxTokens, in bytes, per section; a larger
-// cap scales each share.
+// ledgerShareTokens is the cap the section shares below are sized for;
+// another cap scales each share.
+const ledgerShareTokens = 850
+
+// The ledger's share of ledgerShareTokens, in bytes, per section.
 const (
 	ledgerChangedBytes = 1000
 	ledgerFailingBytes = 1100
@@ -38,7 +45,7 @@ func Ledger(covered []llm.Item, focus string) string {
 }
 
 // LedgerWithin is the state ledger capped at about maxTokens: each
-// section's share of LedgerMaxTokens scaled to it (LedgerMaxTokens when
+// section's share of ledgerShareTokens scaled to it (LedgerMaxTokens when
 // maxTokens is not positive).
 func LedgerWithin(covered []llm.Item, focus string, maxTokens int) string {
 	if maxTokens <= 0 {
@@ -48,7 +55,7 @@ func LedgerWithin(covered []llm.Item, focus string, maxTokens int) string {
 	var sections []string
 	add := func(title string, entries []string, budget int) {
 		if len(entries) > 0 {
-			sections = append(sections, title+": "+fit(entries, budget*maxTokens/LedgerMaxTokens))
+			sections = append(sections, title+": "+fit(entries, budget*maxTokens/ledgerShareTokens))
 		}
 	}
 	add("Changed files (apply_patch)", byDirectory(changedEntries(f.Changed)), ledgerChangedBytes)

@@ -139,8 +139,9 @@ func TestLedgerWithin_ScalesEachSection(t *testing.T) {
 		parts = append(parts, bash(fmt.Sprintf("c%d", i), fmt.Sprintf("go test ./pkg%d/...", i), "FAIL\nExit code: 1"))
 	}
 	items := history(parts...)
-	small, large := compaction.Ledger(items, ""), compaction.LedgerWithin(items, "", 4*compaction.LedgerMaxTokens)
+	small, large := compaction.LedgerWithin(items, "", 850), compaction.LedgerWithin(items, "", 4*850)
 	assert.Greater(t, strings.Count(large, "go test"), 3*strings.Count(small, "go test"))
-	assert.LessOrEqual(t, compaction.ApproxTokens(large), 4*compaction.LedgerMaxTokens+30, "the cap and the frame")
-	assert.Equal(t, small, compaction.LedgerWithin(items, "", 0), "0 is the default cap")
+	assert.LessOrEqual(t, compaction.ApproxTokens(large), 4*850+30, "the cap and the frame")
+	assert.Equal(t, compaction.Ledger(items, ""), compaction.LedgerWithin(items, "", 0), "0 is the default cap")
+	assert.Equal(t, compaction.Ledger(items, ""), compaction.LedgerWithin(items, "", compaction.LedgerMaxTokens))
 }
