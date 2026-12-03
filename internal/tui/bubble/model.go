@@ -66,6 +66,11 @@ type Deps struct {
 	// CopyText writes text to the system clipboard with its own tool, next
 	// to OSC 52 (optional; internal/images/clipboard.WriteText).
 	CopyText func(ctx context.Context, text string) error
+	// Advisor answers /advisor before a session opens: it applies the
+	// argument ("" shows the advisor) to the configuration the next
+	// session opens with, and says what the advisor is then (optional;
+	// without it, /advisor waits for the session).
+	Advisor func(arg string) state.AdvisorShown
 	// Config loads the effective configuration for /config: the user file
 	// and each key's value and source for the open session, or "" with
 	// none (optional). SaveConfig writes one key
@@ -335,7 +340,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		m.sess = nil
 
 		return m, term.Quit
-	case state.Failed, state.SessionsLoaded, state.ActivityLoaded, state.FilesLoaded, state.SkillsLoaded, state.MCPListed, state.ContextShown,
+	case state.Failed, state.SessionsLoaded, state.ActivityLoaded, state.FilesLoaded, state.SkillsLoaded, state.MCPListed, state.ContextShown, state.AdvisorShown,
 		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited:
 		return m.dispatch(msg)
 	case state.UsageLoaded, state.CacheLoaded, state.Copied, state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found:
@@ -422,6 +427,11 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 		case state.EffViewAgent:
 			m.viewIntent++ // the latest request wins (onAgentOpened)
 		}
+		if a, ok := e.(state.EffAdvisor); ok && m.sess == nil && m.deps.Advisor != nil {
+			cmds = append(cmds, m.advisorBeforeSession(a))
+
+			continue
+		}
 		if m.sess == nil && needsSession(e) {
 			m.held = append(m.held, e) // sent once the session opens
 
@@ -486,6 +496,24 @@ func (m Model) View() term.View {
 }
 
 func trimmed(s string) string { return strings.TrimSpace(s) }
+
+// advisorBeforeSession answers /advisor while no session is open, from
+// the configuration (Deps.Advisor), and holds an argument that changes
+// the advisor until the session opens, where it applies quietly.
+// /advisor ask's message is held as any message is.
+func (m *Model) advisorBeforeSession(e state.EffAdvisor) term.Cmd {
+	arg := e.Arg
+	if e.Ask {
+		arg = ""
+	}
+	shown := m.deps.Advisor(arg)
+	shown.Arg, shown.Ask, shown.Question, shown.Pending = e.Arg, e.Ask, e.Question, true
+	if shown.OK && shown.Err == nil && !e.Ask && strings.TrimSpace(e.Arg) != "" {
+		m.held = append(m.held, state.EffAdvisor{Arg: e.Arg, Quiet: true})
+	}
+
+	return func() term.Msg { return shown }
+}
 
 // needsSession reports whether an effect talks to the open session.
 func needsSession(e state.Effect) bool {

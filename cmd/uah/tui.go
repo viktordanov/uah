@@ -12,6 +12,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/viktordanov/uah/internal/config"
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/history"
 	"github.com/viktordanov/uah/internal/home"
 	"github.com/viktordanov/uah/internal/images"
@@ -20,6 +21,7 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/store"
 	"github.com/viktordanov/uah/internal/tui/bubble"
+	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/internal/tui/term"
 	"github.com/viktordanov/uah/internal/usage/cachestats"
 )
@@ -107,6 +109,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		},
 		History:    &prompts,
 		Version:    buildVersion(),
+		Advisor:    tuiAdvisor(st.Engine, st.Options.Settings.Provider),
 		Config:     tuiConfig(inputs(cmd)),
 		SaveConfig: tuiSaveConfig(ctx, cmd),
 		Images:     &images.Store{Dir: images.DirIn(st.StateDir)},
@@ -246,4 +249,25 @@ func statusApp(on bool) string {
 	}
 
 	return "uah"
+}
+
+// beforeSession is the session ID /advisor's choices before the first
+// session opens are kept under, on the engine the TUI resolved at start.
+const beforeSession = "uah-tui-before-session"
+
+// tuiAdvisor answers /advisor before a session opens, from the engine
+// resolved at start, which has the configured advisor. Choices made then
+// stay on that engine for the next answers before a session opens; the
+// TUI holds the arguments and applies them to the session once it opens.
+func tuiAdvisor(eng engine.Engine, provider string) func(arg string) state.AdvisorShown {
+	a, ok := eng.(engine.Advisor)
+	if !ok {
+		return func(string) state.AdvisorShown { return state.AdvisorShown{} }
+	}
+
+	return func(arg string) state.AdvisorShown {
+		status, err := a.Advisor(beforeSession, provider, arg)
+
+		return state.AdvisorShown{Status: status, State: a.AdvisorState(beforeSession, provider), OK: true, Err: err}
+	}
 }

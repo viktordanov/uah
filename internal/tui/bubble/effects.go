@@ -214,9 +214,14 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 			if sess == nil {
 				return fail(errNoSession)
 			}
-			status, ok, err := sess.Advisor(e.Arg)
+			arg := e.Arg
+			if e.Ask {
+				arg = "" // ask changes nothing; it reads whether the advisor is on
+			}
+			status, ok, err := sess.Advisor(arg)
+			st, _ := sess.AdvisorState()
 
-			return state.AdvisorShown{Status: status, OK: ok, Err: err}
+			return state.AdvisorShown{Status: status, State: st, OK: ok, Err: err, Arg: e.Arg, Ask: e.Ask, Question: e.Question, Quiet: e.Quiet}
 		})
 	case state.EffContext:
 		return func() term.Msg {
