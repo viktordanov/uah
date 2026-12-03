@@ -17,4 +17,6 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 
 - [s4-report.md](s4-report.md), [s1c-report.md](s1c-report.md): the live runs of S4 (hybrid) and S1c (today's uah with a 4k ledger) on the full run's sessions (2026-12-03).
 
+- [e6.md](e6.md): E6, S1c against today's uah on four agentbench chat tasks with rules given only in the conversation, 24 live runs at a 40,000-token limit (2026-12-03).
+
 Later reports go here.
