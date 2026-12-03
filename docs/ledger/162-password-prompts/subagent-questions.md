@@ -19,15 +19,15 @@ Research for ledger item 162, 2026-12-03. No product code changed. Paths are fro
 
 **A subagent's `request_user_input` is refused in two places.**
 
-- A plain child is not offered the tool (`offersQuestions`, `internal/engine/embedded/questiontool.go:117`). The system prompt tells it to ask its parent in its final answer.
-- A child started with `fork_context` is offered the tool, so that its tools stay its parent's and its first request keeps the parent's prompt cache. A call is refused with Codex's text, "request_user_input can only be used by the root thread" (`questiontool.go:41` and `:151`; `root` is set at `tools.go:92`). This copies Codex, which refuses every thread but the root ([questions](../../design/questions.md#what-codex-does)).
+- A plain child is not offered the tool (`offersQuestions`, `internal/engine/embedded/questiontool.go:117`). It can only ask its parent, in its final answer ([questions](../../design/questions.md#the-design), item 2).
+- A child started with `fork_context` is offered the tool. Thus its tools stay its parent's, and its first request keeps the parent's prompt cache. A call is refused with Codex's text, "request_user_input can only be used by the root thread" (`questiontool.go:41` and `:151`, with `root` set at `tools.go:92`). This copies Codex, which refuses every thread but the root ([questions](../../design/questions.md#what-codex-does)).
 
 **The root agent's question.**
 
 - The translator calls `engine.Options.AskUser` (`questiontool.go:160`). In an interactive session this is `Session.askUser` (`internal/session/questions.go:70`). It emits `QuestionsAsked` and waits for `AnswerQuestions`, with no time limit.
 - The answers return as the call's result, through a remote job that completes at once (`questiontool.go:164`). The session file keeps the questions and the answers.
-- The TUI queues questions in `State.Questions` and shows the first one as a picker (`internal/tui/state/questions.go:81`). Approvals show before questions (`screen.go:331-334`). Esc interrupts the run (`questions.go:162-169`).
-- A question is a run's prompt only. The session cancels it at once when no run is live (`questions.go:99-103`). It also cancels every question when the run ends (`declinePending`, `internal/session/approvals.go:200`).
+- The TUI queues questions in `State.Questions` and shows the first one as a picker (`internal/tui/state/questions.go:81`). Approvals show before questions (`screen.go:331-334`). Esc interrupts the run (`internal/tui/state/questions.go:162-169`).
+- A question is a run's prompt only. The session cancels it at once when no run is live (`internal/session/questions.go:99-103`). It also cancels every question when the run ends (`declinePending`, `internal/session/approvals.go:200`).
 - `uah exec` does not offer the tool: `askUser` is false when the session is not interactive (`internal/app/setup.go:144`). A non-interactive session refuses a call with `questionNoUser` (`questiontool.go:48`).
 
 ## The design
@@ -49,13 +49,13 @@ Ask a child's questions the way the child's approvals are asked: through the par
 **Cases.**
 
 - **Several subagents ask at once.** `State.Questions` is already a queue. The picker shows one set of questions at a time, oldest first. Approvals still go first. No new mechanism is necessary.
-- **The user types, or another view is open.** Nothing moves the user. The panel shows above the composer, and the draft stays. In the agent view, the session's screen shows the panel, as it does for an approval. The agent view takes esc and enter before the picker does (`internal/tui/state/reduce.go:47`). The build must send the picker's keys to the picker while a question shows.
+- **The user types, or another view is open.** Nothing moves the user. The panel shows above the composer, and the draft stays. In the agent view, the session's screen shows the panel, as it does for an approval. The picker's keys already reach the picker while a view is open (`questionIntent`, `internal/tui/bubble/keys.go:198`).
 - **Esc on a child's question.** Esc interrupts the asking child only, not the root run. The interrupt ends the question through `c.asks`, and the call gets Codex's cancelled text. The child stays `interrupted`, and `send_input` or a message in its view starts it again. Today esc interrupts the root run, which stops every child too.
 - **`uah exec`.** The parent's `AskUser` is nil. Then the child is not offered the tool, as its parent is not. A non-interactive session that offers the tool refuses a child's call at once with `questionNoUser`, as it refuses the root's.
 - **Nested subagents.** The chain is the approval chain. A grandchild asks its parent's asker, which asks the root. Interrupting or closing any agent on the path ends the question.
 - **Timeouts.** None, as for the root's question and for approvals. The child's stall clock stops while it asks (`m.asking`), because the user's time is not the child's. A parent that calls `wait_agent` gets `running` when its timeout ends, as for a child that waits for an approval.
 
-**What changes for the model.** A plain child gets one more tool. Its tool list then matches its parent's, which can help the prompt cache. The child's note in the system prompt ("ask your parent in your final answer") must change to the root's text in hunk 4. This is a deliberate difference from Codex, which refuses every thread but the root. Record it in [questions](../../design/questions.md) when it is built.
+**What changes for the model.** A plain child gets one more tool. Its tool list then matches its parent's, which can help the prompt cache. The system prompt does not change: a child's prompt is its parent's, and hunk 4 already says "When the `request_user_input` tool is available" (`internal/instructions/codex.go:43`). This is a deliberate difference from Codex, which refuses every thread but the root. Record it in [questions](../../design/questions.md) when it is built.
 
 ## PR #12
 
