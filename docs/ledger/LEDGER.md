@@ -18,7 +18,6 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 162 | Prompts from below the root agent | ready for review | Owner: release; needs uah-core v0.11.1 pushed for the no-terminal part |
 | 164 | Compaction quality after many rounds | in progress | Owner: what next; the 8k ledger ships in v1.19.0 |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -114,21 +113,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-04 · 133 shipped with every finding fixed and `sandbox.Canonical` as the one spelling point. Left: `uah exec` review rounds on `internal/sandbox` and `internal/patch`; the bubblewrap tests on a Linux machine; `CanWrite` with a large `$TMPDIR` (about 2 ms at 8,700 entries).
 
-### 162 · Prompts from below the root agent
-
-Folder: [162-password-prompts/](162-password-prompts/README.md). Design: [shell-prompts.md](../design/shell-prompts.md).
-
-**Intent.** The owner, 2026-12-01: a command the agent runs can stop at a password prompt (`sudo`, an ssh key passphrase, a git HTTPS login), which nothing answers. Research an unintrusive, shell-native prompt for the user, only if it is safe and keeps what the user types out of the transcript and the model.
-
-2026-12-02, as one item with it ("they feel related"): a subagent's `request_user_input` is refused today, while its approvals reach the user through the parent (`internal/agents/ask.go`); surface subagent questions too. A password answer goes to the asking program alone, never to a session **(from Claude)**. PR #12 (mwotton, a hook switches the TUI to a child's view): "I would not just accept the PR, I would consider the design and reimplement it."
-
-**Progress.**
-- 2026-12-01 · Researched: possible for `sudo` and ssh through the askpass hooks, answered by `uah askpass` over the tool bridge from a masked prompt; safe only if the helper answers a known program, never the agent. git HTTPS last. Four questions to measure before building.
-- 2026-12-02 · Widened to subagent questions and PR #12; no GitHub issue covers either.
-- 2026-12-03 · Owner: go. Phase A on `ledger/162-prompts-below-root`: two agents measure the four questions and fix the review's design flaws, and design subagent questions with PR #12; then the owner approves the design before any build.
-- 2026-12-03 · Researched (design v2, 1eaf79c5; subagent questions, 1eaf8d6b): ssh and git HTTPS dropped as unsafe, sudo narrow only. Owner: build only two parts, commands without a terminal (uah-core `feat/no-terminal`) and subagent questions (`ledger/162-subagent-questions`): off by default, a global setting, Esc skips, no jump but a key to go to the agent.
-- 2026-12-03 · Built. Commands start with no terminal: uah-core 1eafb22, local `main`, not pushed. Subagent questions behind `[questions] subagents`, with Esc to skip and ctrl+o to go to the asking agent, 3 review rounds, merged (1eaf2134).
-
 ### 164 · Compaction quality after many rounds
 
 Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [compaction-strategies.md](../design/compaction-strategies.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
@@ -148,6 +132,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-03 | 162 | Prompts from below the root agent | Commands have no terminal (uah-core v0.11.1); subagent questions and agent views; released in v1.20.0 ([design](../design/subagent-questions.md)) |
 | 2026-12-03 | 165 | One model profile in the harness | `internal/models/profiles.go`, read by the meter and estimate; released in v1.19.0 ([design](../design/model-profile.md)) |
 | 2026-12-03 | 163 | Compaction after every command on gpt-6.2-astra | Developer messages stop piling up; a futile auto-compaction stops; released in v1.18.1 (1eaf08ea) |
 | 2026-11-27 | 161 | `uah exec - -m x` dropped `-m` | urfave/cli v3.14.0; v1.18.0 (1eaffbff) |

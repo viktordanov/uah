@@ -56,7 +56,7 @@ From the Claude Code documentation ([tools reference, "AskUserQuestion tool beha
 
 ### Subagents ask
 
-Ledger item 162 (2026-12-03; the research is in [subagent questions](../ledger/162-password-prompts/subagent-questions.md)). The owner's decisions:
+Ledger item 162 (2026-12-03; the research is in [subagent questions](subagent-questions.md)). The owner's decisions:
 
 1. **Off by default.** `[questions] subagents = true` turns it on. Only the user file or a layer sets it; a project's file is ignored with a warning, because a checkout should not decide which agents stop to wait for the user. The key could not go in `[agents]` or `[tools]`: the new settings notice announces top-level tables only ([new settings](new-settings.md)). Off, nothing changes: a plain child does not get the tool, and a forked child's call gets Codex's root-only text.
 2. **The path is the approvals' path.** `internal/agents` gives a child's session an asker that calls its parent's `AgentParent.AskUser`, the parent run's `Options.AskUserAnytime`. A nested child asks its parent's asker, and so up to the root session. Each level puts its child's nickname in front of `QuestionRequest.AgentPath` and names its own child as `AgentID`, so the root session gets the whole path (`Ada › Rex`) and the agent the user can open. The question stays open after the parent's run ends, as an approval does. Interrupting or closing any agent on the path ends it. There is no time limit, and the child's stall clock stops while it waits.

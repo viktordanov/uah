@@ -1,6 +1,6 @@
 # Password prompts in the agent's commands
 
-Status: version 2, 2026-12-03, not built. Ledger item 162. Version 1 (2026-12-01) was research only. Version 2 measures its four open questions on macOS, fixes three flaws that a review found, and changes the design. The numbers and outputs are in [measurements.md](../ledger/162-password-prompts/measurements.md). Checked: OpenSSH 10.5p1, sudo 1.9.17p2, git 2.54.0, uah v1.19.0, macOS. Linux was checked from source only.
+Status: version 2, 2026-12-03, not built. Ledger item 162. Version 1 (2026-12-01) was research only. Version 2 measures its four open questions on macOS, fixes three flaws that a review found, and changes the design. The numbers and outputs are in [measurements.md](shell-prompts-measurements.md). Checked: OpenSSH 10.5p1, sudo 1.9.17p2, git 2.54.0, uah v1.19.0, macOS. Linux was checked from source only.
 
 A command the agent runs can stop at a prompt: `sudo` for a password, `ssh` or `ssh-add` for a key's passphrase, `git` for an HTTPS login. The owner asked (2026-12-01) whether the user can answer such a prompt without breaking the flow, as shell-native as possible, and without the answer reaching the transcript, the model, the session file, the history, or the logs.
 

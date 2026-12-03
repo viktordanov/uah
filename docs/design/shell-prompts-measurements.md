@@ -1,6 +1,6 @@
 # 162 · Measurements
 
-Measured 2026-12-03 on macOS (Darwin 27.3), uah v1.19.0, OpenSSH 10.5p1, sudo 1.9.17p2, git 2.54.0 (Apple Git-157). They answer the four open questions in [shell-prompts.md](../../design/shell-prompts.md) and test the provenance check of its first design. No real password or passphrase was typed, stored, or printed. The ssh tests used a throwaway ed25519 key with a random passphrase, made in a temporary directory and deleted afterwards. The test programs were a small Go askpass helper, a Python socket server that does the bridge's checks, and a probe that opens `/dev/tty`.
+Measured 2026-12-03 on macOS (Darwin 27.3), uah v1.19.0, OpenSSH 10.5p1, sudo 1.9.17p2, git 2.54.0 (Apple Git-157). They answer the four open questions in [shell-prompts.md](shell-prompts.md) and test the provenance check of its first design. No real password or passphrase was typed, stored, or printed. The ssh tests used a throwaway ed25519 key with a random passphrase, made in a temporary directory and deleted afterwards. The test programs were a small Go askpass helper, a Python socket server that does the bridge's checks, and a probe that opens `/dev/tty`.
 
 ## 1. A command that opens `/dev/tty`
 

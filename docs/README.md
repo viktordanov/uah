@@ -55,6 +55,8 @@ Design:
 37. [Password prompts in the agent's commands](design/shell-prompts.md): research on answering a command's `sudo`, ssh, or git password prompt from the TUI through the programs' askpass hooks and the tool bridge, what Codex and Claude Code do, and the safety conditions; version 2 measures it, starts commands without a terminal, and answers only a plain `sudo` call that uah starts itself; not built
 38. [Compaction strategies](design/compaction-strategies.md): experiments for compaction that still works after many rounds: what the owner's sessions show, how real sessions are used with approval, the research, the chained harness and its probes, hypotheses H1 to H14 with their decision rules and results, and one `compaction.Strategy` in the architecture.
 39. [One model profile](design/model-profile.md): the table in `internal/models` of how each model family counts tokens, whether earlier history may change without losing its reasoning, and whether old reasoning is replayed; what reads it, and what stays outside it (ledger item 165).
+40. [Subagent questions](design/subagent-questions.md): how a subagent's `request_user_input` reaches the user through its parents, as its approvals do, behind `[questions] subagents`; Esc skips; what was taken from PR #12 (ledger item 162).
+41. [Password prompts: measurements](design/shell-prompts-measurements.md): what a command that opens `/dev/tty` did under uah, how the askpass helper's parent can be found, and why ssh and git HTTPS were dropped (ledger item 162).
 
 Reference:
 
@@ -69,7 +71,7 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md): where the compaction bugs, the model profile (165), and compaction quality (164) stand.
-6. Item folders, each with an index of the item's results: [162](ledger/162-password-prompts/README.md), [164](ledger/164-compaction-quality/README.md).
+6. Item folders, each with an index of the item's results: [164](ledger/164-compaction-quality/README.md).
 
 Maintenance:
 

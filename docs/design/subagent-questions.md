@@ -19,8 +19,8 @@ Research for ledger item 162, 2026-12-03. No product code changed. Paths are fro
 
 **A subagent's `request_user_input` is refused in two places.**
 
-- A plain child is not offered the tool (`offersQuestions`, `internal/engine/embedded/questiontool.go:117`). It can only ask its parent, in its final answer ([questions](../../design/questions.md#the-design), item 2).
-- A child started with `fork_context` is offered the tool. Thus its tools stay its parent's, and its first request keeps the parent's prompt cache. A call is refused with Codex's text, "request_user_input can only be used by the root thread" (`questiontool.go:41` and `:151`, with `root` set at `tools.go:92`). This copies Codex, which refuses every thread but the root ([questions](../../design/questions.md#what-codex-does)).
+- A plain child is not offered the tool (`offersQuestions`, `internal/engine/embedded/questiontool.go:117`). It can only ask its parent, in its final answer ([questions](questions.md#the-design), item 2).
+- A child started with `fork_context` is offered the tool. Thus its tools stay its parent's, and its first request keeps the parent's prompt cache. A call is refused with Codex's text, "request_user_input can only be used by the root thread" (`questiontool.go:41` and `:151`, with `root` set at `tools.go:92`). This copies Codex, which refuses every thread but the root ([questions](questions.md#what-codex-does)).
 
 **The root agent's question.**
 
@@ -44,7 +44,7 @@ Ask a child's questions the way the child's approvals are asked: through the par
 
 **Who asks.** `engine.QuestionRequest` and `session.QuestionsAsked` get the asking agent: its ID and its nickname path (`Ada › Rex` for a grandchild). Use a field, not text in the header. The header has a 12-character limit, and the answers must stay as the user gave them. Each level adds its child's nickname to the front of the path. The picker shows the path in its frame: `? Migration · agent Ada`. When the user answers, the main transcript gets one line, as an approval does: `Ada asked: Migration → Rename in place`.
 
-**The session.** A child's question must stay open after the parent's run ends, as approvals do since review finding 1 in [subagents](../../design/subagents.md#validation). Questions get the `anytime` flag that approvals have. `onQuestions` accepts an anytime question when no run is live. `declinePending` cancels only the run's own questions, unless the session closes.
+**The session.** A child's question must stay open after the parent's run ends, as approvals do since review finding 1 in [subagents](subagents.md#validation). Questions get the `anytime` flag that approvals have. `onQuestions` accepts an anytime question when no run is live. `declinePending` cancels only the run's own questions, unless the session closes.
 
 **Cases.**
 
@@ -55,7 +55,7 @@ Ask a child's questions the way the child's approvals are asked: through the par
 - **Nested subagents.** The chain is the approval chain. A grandchild asks its parent's asker, which asks the root. Interrupting or closing any agent on the path ends the question.
 - **Timeouts.** None, as for the root's question and for approvals. The child's stall clock stops while it asks (`m.asking`), because the user's time is not the child's. A parent that calls `wait_agent` gets `running` when its timeout ends, as for a child that waits for an approval.
 
-**What changes for the model.** A plain child gets one more tool. Its tool list then matches its parent's, which can help the prompt cache. The system prompt does not change: a child's prompt is its parent's, and hunk 4 already says "When the `request_user_input` tool is available" (`internal/instructions/codex.go:43`). This is a deliberate difference from Codex, which refuses every thread but the root. Record it in [questions](../../design/questions.md) when it is built.
+**What changes for the model.** A plain child gets one more tool. Its tool list then matches its parent's, which can help the prompt cache. The system prompt does not change: a child's prompt is its parent's, and hunk 4 already says "When the `request_user_input` tool is available" (`internal/instructions/codex.go:43`). This is a deliberate difference from Codex, which refuses every thread but the root. Record it in [questions](questions.md) when it is built.
 
 ## PR #12
 
