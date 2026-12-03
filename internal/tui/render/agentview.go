@@ -143,10 +143,11 @@ func viewKeys(s state.State) []string {
 // own color, and ` asks you` in the accent for an agent whose questions
 // wait. The hints are dim, two columns in from the right end: `ctrl+o`
 // while ctrl+o opens the agent that asks, then `alt+← alt+→ agents`, which
-// open the first and the last agent's view. They give way, the last first,
-// before any agent does; the agents that do not fit are counted as `+3`.
-// None, and no blank rows, while no subagent works.
-func (st *Styles) agentsLine(s state.State, w int) []string {
+// open the first and the last agent's view, while those keys would: no
+// panel takes them, and draft, the composer's text, is empty. They give
+// way, the last first, before any agent does; the agents that do not fit
+// are counted as `+3`. None, and no blank rows, while no subagent works.
+func (st *Styles) agentsLine(s state.State, w int, draft string) []string {
 	entries := agentEntries(s)
 	if len(entries) == 0 || w <= 0 {
 		return nil
@@ -155,8 +156,8 @@ func (st *Styles) agentsLine(s state.State, w int) []string {
 	if q, ok := s.PendingQuestions(); ok && q.AgentID != "" && len(s.Approvals) == 0 {
 		hints = append(hints, "ctrl+o") // it opens the agent that asks
 	}
-	if s.AgentsRunning() {
-		hints = append(hints, "alt+← alt+→ agents") // on an empty composer (SwitchAgent)
+	if s.AgentsRunning() && s.AgentKeysFree(draft) {
+		hints = append(hints, "alt+← alt+→ agents")
 	}
 	// The hints give way before any agent: the last first.
 	for n := len(hints); ; n-- {

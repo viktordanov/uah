@@ -189,11 +189,8 @@ func TestScreen_AgentsLineAsks(t *testing.T) {
 		for _, w := range []int{80, 120} {
 			s := apply(running(3), session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: migration[:1], AgentID: "a2", AgentPath: []string{"Rex"}})
 			raw, lines, _ := frameScreen(s, theme.t, w, 40)
-			hints := `ctrl\+o · alt\+← alt\+→ agents`
-			if w == 80 {
-				hints = `ctrl\+o` // the alt hint goes first
-			}
-			assert.Regexp(t, `^  main  ›  Ada 3m 12s  ·  Rex asks you  ·  Cy 1m 12s +`+hints+`  $`, lines[1])
+			// The questions take alt+← and alt+→, so their hint goes.
+			assert.Regexp(t, `^  main  ›  Ada 3m 12s  ·  Rex asks you  ·  Cy 1m 12s +ctrl\+o  $`, lines[1])
 			assert.Equal(t, w, ansi.StringWidth(lines[1]))
 			row := strings.Split(raw, "\n")[1]
 			assert.Contains(t, row, "mRex\x1b[38;2;", "the name in the terminal's color")
@@ -214,6 +211,24 @@ func TestScreen_AgentsLineNickname(t *testing.T) {
 	_, lines, _ := frameScreen(s, render.Amber, 80, 24)
 	assert.True(t, strings.HasPrefix(lines[1], "  main  ›  Bea "), "%q", lines[1])
 	assert.NotContains(t, lines[1], "Ada")
+}
+
+// TestScreen_AgentsLineAltHint: the alt hint shows only while alt+← and
+// alt+→ would switch agents: not with a draft, where they move by a word,
+// nor while an approval or a question takes the keys.
+func TestScreen_AgentsLineAltHint(t *testing.T) {
+	const alt = "alt+← alt+→ agents"
+	draw := func(s state.State, draft string) string {
+		out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 120, Height: 40, Composer: "λ " + draft, ComposerHeight: 1, Draft: draft})
+
+		return strings.Split(ansi.Strip(out), "\n")[1]
+	}
+	assert.Contains(t, draw(running(1), ""), alt)
+	assert.NotContains(t, draw(running(1), "fix the"), alt, "with a draft they move by a word")
+	asked := apply(running(1), session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: migration[:1]})
+	assert.NotContains(t, draw(asked, ""), alt, "the questions take the keys")
+	approval := apply(running(1), session.ApprovalRequested{At: t0, ID: "p1", Command: "rm -rf build"})
+	assert.NotContains(t, draw(approval, ""), alt, "the approval takes the keys")
 }
 
 // TestAt_UnderTheAgentsLine: the breadcrumb and its blank rows are not text

@@ -230,6 +230,18 @@ func (s *State) switchAgent(delta int) []Effect {
 	return []Effect{EffViewAgent{ID: next}}
 }
 
+// AgentKeysFree reports whether alt+← and alt+→ switch agents now, as the
+// shell routes them (SwitchAgent): no approval, question, ctrl+r search,
+// peek, find, or panel takes the keys, and the composer's draft is empty,
+// so they do not move by a word.
+func (s State) AgentKeysFree(draft string) bool {
+	_, approval := s.PendingApproval()
+	_, questions := s.PendingQuestions()
+
+	return draft == "" && !approval && !questions && s.History.Search == nil && s.Peek == nil && s.Find == nil &&
+		s.Config == nil && s.ModelPicker == nil
+}
+
 // esc in the agent view works as it does for the main agent: twice
 // interrupts the agent while it works. ctrl+o returns to the main agent.
 func (v *AgentView) esc(now time.Time) []Effect {

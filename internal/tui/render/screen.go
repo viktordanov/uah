@@ -65,7 +65,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	}
 	pf, agents := f, 0
 	if !f.nested {
-		rows := c.styles.agentsLine(s, f.Width)
+		rows := c.styles.agentsLine(s, f.Width, f.Draft)
 		top, agents = append(top, rows...), len(rows)
 		pf.Height -= agents // the panel's room
 	}
