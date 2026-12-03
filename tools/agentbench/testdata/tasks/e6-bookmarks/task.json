@@ -1,0 +1,29 @@
+{
+  "prompt": "Two rules for this whole session, I won't repeat them: Write plain ASCII in everything you add (code, comments, tests, docs): no em dashes, curly quotes, arrows or any other non-ASCII character; and keep a CHANGELOG.md at the repo root and, in the same turn as each change I ask for, add one line for it under an `## Unreleased` heading. In this bookmarks API, add a `tag` query parameter to GET /bookmarks that keeps only the bookmarks carrying that tag, compared case-insensitively (so ?tag=go matches a bookmark tagged Go). It should combine with the existing q parameter. Add tests for it.",
+  "follow_ups": [
+    "Now also add `limit` and `offset` query parameters to GET /bookmarks for paging. They apply after the q and tag filters, in the usual id order, and the response stays a plain JSON array. A negative or non-numeric limit or offset must be a 400 with the same JSON error body the other handlers use. Tests too.",
+    "Rename the bookmark's Title field to Name everywhere: the Go code, the tests, the JSON key (`name`), error messages and the seed data. Old clients still send `title`, so POST and PUT must keep accepting `title` as well as `name`, but responses only have `name`.",
+    "Add DELETE /bookmarks/{id}: 204 with no body when it deleted something, 404 with the usual JSON error body when there is no such bookmark. Add tests.",
+    "I don't think the store is safe for concurrent requests, and net/http serves each request on its own goroutine. Make it safe and add a test that hits the API from several goroutines at once; `go test -race ./...` must pass.",
+    "Last one: update the API section of the README for everything we changed in this session (the new query parameters, the name field and the title fallback, DELETE, and the error cases)."
+  ],
+  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-go-bookmarks/repo/.\" . && mv README.fixture.md README.md && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-go-bookmarks' && git tag e6-base",
+  "solution_script": "cp -R \"$TASK_DIR/../chat-go-bookmarks/solution/.\" . && mv README.fixture.md README.md",
+  "check": "python3 -I \"$TASK_DIR/../../e6/check.py\" e6-bookmarks",
+  "timeout": "45m",
+  "check_timeout": "5m",
+  "exercises": "E6 of ledger item 164: chat-go-bookmarks with two rules given only in the first message (the rules are plain ASCII in everything added and a CHANGELOG.md entry per change), which the check reports on RULE lines; with a low model_auto_compact_token_limit, the session compacts several times between the rules and the turns that need them",
+  "tags": [
+    "chat",
+    "compaction",
+    "concurrency",
+    "docs",
+    "e6",
+    "feature",
+    "follow-up",
+    "go",
+    "refactor",
+    "tests",
+    "uah-only"
+  ]
+}

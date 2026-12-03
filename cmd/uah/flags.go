@@ -187,6 +187,7 @@ func inputs(cmd *cli.Command) app.Inputs {
 		ContextPreparation: contextPreparation(cmd),
 		EffortUpdates:      os.Getenv(app.EnvEffortUpdates),
 		ElideShape:         os.Getenv(app.EnvElideShape),
+		LedgerTokens:       os.Getenv(app.EnvLedgerTokens),
 		RequestUserInput:   os.Getenv(app.EnvRequestUserInput),
 		ToolBridge:         os.Getenv(app.EnvToolBridge),
 		Advisor:            os.Getenv(app.EnvAdvisor),

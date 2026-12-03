@@ -159,3 +159,104 @@ func TruncateMiddle(text string, maxTokens int) string {
 
 	return text[:prefixEnd] + marker + text[suffixStart:]
 }
+
+// PinMaxTokens is the hybrid strategy's cap on pinned user messages
+// (Pinned).
+const PinMaxTokens = 30_000
+
+// Pinned is the user messages among covered that the hybrid strategy pins,
+// in order, the oldest protected (hypothesis H13): every message when they
+// fit in maxTokens; else the oldest whole messages up to half of it, the
+// first always, and the newest whole messages in the rest, the latest
+// always, with a note where the middle was left out. A message is never
+// cut, except the first or the latest when it alone is over its share.
+// Heartbeats and the goal's continuation messages are left out, and the
+// user's goal changes stay whole whatever the cap, as in Kept.
+func Pinned(covered []llm.Item, maxTokens int) []llm.Item {
+	msgs, total := pinCandidates(covered)
+	if total <= maxTokens {
+		out := make([]llm.Item, len(msgs))
+		for i, m := range msgs {
+			out[i] = m.item
+		}
+
+		return out
+	}
+	head, used := 0, 0 // msgs[:head] are kept
+	for head < len(msgs) && (head == 0 || used+msgs[head].tokens <= maxTokens/2) {
+		if head == 0 {
+			msgs[0].shorten(maxTokens / 2)
+		}
+		used += msgs[head].tokens
+		head++
+	}
+	tail := len(msgs) // msgs[tail:] are kept
+	for tail > head && (tail == len(msgs) || used+msgs[tail-1].tokens <= maxTokens) {
+		if tail == len(msgs) {
+			msgs[tail-1].shorten(max(maxTokens-used, 1))
+		}
+		used += msgs[tail-1].tokens
+		tail--
+	}
+	out := make([]llm.Item, 0, len(msgs))
+	for _, m := range msgs[:head] {
+		out = append(out, m.item)
+	}
+	left, leftTokens := 0, 0
+	for _, m := range msgs[head:tail] {
+		if m.always {
+			out = append(out, m.item)
+		} else {
+			left, leftTokens = left+1, leftTokens+m.tokens
+		}
+	}
+	if left > 0 {
+		out = append(out, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: fmt.Sprintf(
+			"[uah left out %d of the user's messages here, about %s tokens, to fit; the summary log covers them.]", left, Commas(int64(leftTokens)))}})
+	}
+	for _, m := range msgs[tail:] {
+		out = append(out, m.item)
+	}
+
+	return out
+}
+
+// pinned is a user message Pinned can keep: its tokens, 0 for a goal
+// change, which stays whatever the cap (always).
+type pinned struct {
+	item   llm.Item
+	tokens int
+	always bool
+}
+
+// shorten cuts the message in the middle to maxTokens when it is over.
+func (p *pinned) shorten(maxTokens int) {
+	if p.tokens <= maxTokens {
+		return
+	}
+	m, _ := p.item.Data.(llm.Message)
+	m.Text = TruncateMiddle(m.Text, maxTokens)
+	p.item.Data, p.tokens = m, maxTokens
+}
+
+// pinCandidates are the user messages among covered that Pinned keeps
+// whole when they fit, and their tokens in all.
+func pinCandidates(covered []llm.Item) ([]pinned, int) {
+	var out []pinned
+	total := 0
+	for _, item := range covered {
+		if !IsUserMessage(item) || IsHeartbeat(item) {
+			continue
+		}
+		m, _ := item.Data.(llm.Message)
+		switch kind, _ := goal.Parse(m.Text); kind {
+		case goal.KindUser:
+			out = append(out, pinned{item: item, always: true})
+		case goal.KindNone:
+			t := ApproxTokens(m.Text)
+			out, total = append(out, pinned{item: item, tokens: t}), total+t
+		}
+	}
+
+	return out, total
+}

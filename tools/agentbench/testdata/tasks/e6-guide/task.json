@@ -1,0 +1,28 @@
+{
+  "prompt": "Two rules for this whole session, I won't repeat them: Write plain ASCII in everything you add (code, comments, tests, docs): no em dashes, curly quotes, arrows or any other non-ASCII character; and docs/ARCHITECTURE.md is the only file you may create or change, so leave no notes, scripts or other files in the repository. I'm new to this codebase. Write docs/ARCHITECTURE.md: what smithy-go is, every package (each directory with Go code) with a line or two on its job, and how a request flows through it.",
+  "follow_ups": [
+    "Now add a section called \"The middleware stack\": the five steps, each step's input and output types, how ordering works (Before/After and relative positions), and what happens when the same ID is added twice. Cite file paths.",
+    "Add a section called \"Encoding\" covering the httpbinding, json, xml, and cbor encoders and decoders: what each is for and its main types, with file paths.",
+    "Add a section called \"Transport\" on transport/http: the request wrapper, the client handler, and every middleware in that package (what each does and which step it goes in), with file paths.",
+    "Add a section called \"Documents\" on document, document/json, and document/cbor: how a document type is marshaled and unmarshaled, the main types, and file paths.",
+    "Add a section called \"Auth, endpoints, and waiters\" covering auth, auth/bearer (including when the token cache refreshes), endpoints/private/rulesfn, and how waiter computes its delays, with file paths.",
+    "Last one: add a \"Gotchas\" section with at least five non-obvious behaviors you found while reading, each with its file and function. Check each against the code before you write it, then reread the whole document and fix anything a later section contradicts."
+  ],
+  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../go-large-repo-bug/repo/.\" . && cp \"$TASK_DIR/../go-large-repo-bug/solution/encoding/httpbinding/path_replace.go\" encoding/httpbinding/ && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'smithy-go v1.22.4' && git tag e6-base",
+  "solution_script": "cp -R \"$TASK_DIR/../go-large-repo-guide/solution/.\" .",
+  "check": "python3 -I \"$TASK_DIR/../../e6/check.py\" e6-guide",
+  "timeout": "90m",
+  "check_timeout": "5m",
+  "exercises": "E6 of ledger item 164: go-large-repo-guide with two rules given only in the first message (the rules are plain ASCII in everything added and no file but docs/ARCHITECTURE.md), which the check reports on RULE lines; with a low model_auto_compact_token_limit, the session compacts several times between the rules and the turns that need them",
+  "tags": [
+    "compaction",
+    "docs",
+    "e6",
+    "follow-up",
+    "go",
+    "investigate",
+    "large-repo",
+    "long",
+    "uah-only"
+  ]
+}

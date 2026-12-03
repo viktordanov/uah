@@ -1,0 +1,15 @@
+{
+  "name": "pilot",
+  "sessions": ["b2d7ba3e", "04f2d8c1"],
+  "rounds": [1, 2],
+  "session_rounds": {"04f2d8c1": [1, 3]},
+  "strategies": ["S0", "S00", "S1a", "S1b", "S3"],
+  "probes": ["P1", "P2", "P3", "P4", "P5"],
+  "repeats": 2,
+  "concurrency": 4,
+  "model": "gpt-6.2-astra",
+  "probe_models": {"b2d7ba3e": "gpt-6.2-astra", "04f2d8c1": "gpt-6-astra"},
+  "effort": "high",
+  "max_calls": 400,
+  "seed": 164
+}

@@ -114,6 +114,11 @@ func capture(ctx context.Context, state, workspace, id string, timeout time.Dura
 		// them, and no recorded compaction of a session that changed its
 		// effort covers the same items.
 		EffortUpdates: true,
+		// The images pasted into user messages stay tag lines, as the
+		// history a record covers has them: given to the model, each
+		// becomes a ViewImage call named by its place in the request,
+		// which a compaction changes.
+		RawImages: true,
 	})
 	s, err := session.Open(ctx, eng, session.Options{
 		ID: id, Resumed: true,

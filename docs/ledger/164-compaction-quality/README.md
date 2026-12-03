@@ -6,7 +6,18 @@ The folder of ledger item 164 ([LEDGER.md](../LEDGER.md#164--compaction-quality-
 - [Compaction strategies](../../design/compaction-strategies.md): the design, the harness, the hypotheses, the decision rules, and the results (E0, E1). It stays in `docs/design/` because it outlives the item.
 
 - [test-tree.md](test-tree.md): the test tree for the real-call runs: method, cases, strategies, probes with their references and expectations, validity checks, and the budget. Draft for the owner's review.
+- [pilot-plan.json](pilot-plan.json): the pilot's plan for `uah compaction probe` (the runner is described in [Measuring compaction](../../../internal/compaction/README.md#probes-with-real-calls)).
+- [full-plan.json](full-plan.json): the full run's plan: c28a8447, ddafa339 and 04f2d8c1, each on its own model, at rounds 1, 3 and 6 or the last round reached; strategies S0, S00, S1a, S1b, S3 and S5 (Claude Code's shape).
+- [full-s4-plan.json](full-s4-plan.json): the same cases and models for S4 alone, uah's hybrid ([The hybrid strategy](../../../internal/compaction/README.md#the-hybrid-strategy)), at most 250 calls, in its own run folder (`full-s4`).
+- [full-s1c-plan.json](full-s1c-plan.json): the same cases and models for S1c alone, today's uah (S1a) with the ledger capped at 4,000 tokens instead of 850, at most 250 calls, in its own run folder (`full-s1c`).
+- [s4-offline.md](s4-offline.md): S4 against uah automatic, the Codex summary and S5 in the chained replay on the six sessions, with stub summaries, and V1 for S4's cuts (2026-12-03).
 
-The pilot's results and later reports go here.
+- [pilot-report.md](pilot-report.md): the pilot's numbers (2026-12-02): 13 cuts, 258 calls, then 109 more to rescore P2 to P5; scores per cut and probe, the provider's input changes, and the validity checks.
+
+- [s4-report.md](s4-report.md), [s1c-report.md](s1c-report.md): the live runs of S4 (hybrid) and S1c (today's uah with a 4k ledger) on the full run's sessions (2026-12-03).
+
+- [e6.md](e6.md): E6, S1c against today's uah on four agentbench chat tasks with rules given only in the conversation, 24 live runs at a 40,000-token limit (2026-12-03).
 
 - [b1-live.md](b1-live.md): the live A/B of elision's shape on gpt-6.2-astra (B1, 2026-12-02): `delete` removed no fewer reasoning items than `stub`, so the default stays `stub`; a smoke of response-atomic delete (2026-12-03) dropped the later reasoning too, so no elision shape fixes B1 on gpt-6.2.
+
+Later reports go here.

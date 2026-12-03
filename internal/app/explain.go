@@ -36,6 +36,11 @@ const (
 	// EnvEffortUpdates is on or off: off turns effort updates off, for
 	// tests and A/B runs; it has no configuration key.
 	EnvEffortUpdates = "UAH_EFFORT_UPDATES"
+	// EnvLedgerTokens is a token count: the cap on the state ledger a
+	// summary or a remote compaction sends (compaction.Settings.LedgerTokens),
+	// for the S1c A/B runs; 0 or unset keeps the default, and it has no
+	// configuration key.
+	EnvLedgerTokens = "UAH_LEDGER_TOKENS"
 	// EnvRequestUserInput is on or off: off stops offering the agent's
 	// question tool, as [tools.experimental_request_user_input] enabled.
 	EnvRequestUserInput = "UAH_REQUEST_USER_INPUT"

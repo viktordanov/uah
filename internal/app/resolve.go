@@ -73,6 +73,9 @@ type Inputs struct {
 	// ElideShape is UAH_ELIDE_SHAPE: stub, delete, or auto ("": unset,
 	// stub), a switch for A/B runs of elision's shape.
 	ElideShape string
+	// LedgerTokens is UAH_LEDGER_TOKENS: the state ledger's cap in tokens,
+	// a switch for A/B runs ("" or "0": unset, the default cap).
+	LedgerTokens string
 	// ModelVerbosity is --model-verbosity or its environment variable
 	// ("": unset).
 	ModelVerbosity string
@@ -241,7 +244,7 @@ func Resolve(in Inputs, resumed session.Info, cfg config.Config) (Resolved, erro
 	if err != nil {
 		return Resolved{}, err
 	}
-	compact, promptFile, err := pickCompaction(cfg, in.ElideShape, &s)
+	compact, promptFile, err := pickCompaction(cfg, in.ElideShape, in.LedgerTokens, &s)
 	if err != nil {
 		return Resolved{}, err
 	}

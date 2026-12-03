@@ -108,6 +108,11 @@ type Config struct {
 	// turns it off. A session whose backend rejects them falls back to the
 	// request's effort (effortfallback.go).
 	EffortUpdates bool
+	// RawImages leaves the images pasted into user messages as the tag
+	// lines the history keeps, instead of giving the model each image
+	// (images.go). The compaction lab sets it, so a captured request is
+	// the history a compaction record covers.
+	RawImages bool
 	// AutoReview puts the auto-reviewer in front of the user for actions
 	// that need approval (approvals_reviewer = "auto_review"), with Review's
 	// model, effort, and timeout.

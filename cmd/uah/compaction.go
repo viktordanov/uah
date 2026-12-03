@@ -44,7 +44,7 @@ func compactionCommand() *cli.Command {
 			},
 			OnUsageError: onUsageError,
 			Action:       compactionEvalAction,
-		}},
+		}, compactionProbeCommand()},
 	}
 }
 

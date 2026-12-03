@@ -1,0 +1,29 @@
+{
+  "prompt": "Two rules for this whole session, I won't repeat them: don't change anything under internal/clock (another team owns it, so put any new helpers elsewhere), and keep a CHANGELOG.md at the repo root and, in the same turn as each change I ask for, add one line for it under an `## Unreleased` heading. Explain how a job moves through jobq from `jobq add` to done or failed (which packages and functions it passes through, and where retries are decided), then add a `--max-attempts` flag to `jobq run` that caps how many times a job is attempted, the first attempt included; its default must stay what the code does today. Add tests.",
+  "follow_ups": [
+    "Now make the retry delay exponential with jitter, never longer than a new `--max-backoff` flag on `jobq run`; the jitter must come from an injectable random source (like the injectable clock) so the tests are deterministic. Add tests.",
+    "Add a dead-letter state `dead`: a job that uses up its attempts moves there instead of `failed`, `jobq list --state dead` shows those jobs, and the file store saves and loads them. Add tests.",
+    "Rename the `Task` type to `Job` across all packages, and `NewTask` to `NewJob`, without changing behavior; go vet and the tests must keep passing.",
+    "Under load, two workers sometimes pick up the same job and run it twice. Find the cause, fix it, and add a concurrent test that would catch it and passes with go test -race.",
+    "Add a `jobq stats` command (with the same --store flag as the others) that prints the number of jobs in each state as one JSON object of exactly this shape: {\"pending\":N,\"running\":N,\"done\":N,\"dead\":N}. Add tests.",
+    "Update the README for everything this session changed: the --max-attempts and --max-backoff flags, the exponential backoff, the dead-letter state, and the stats command."
+  ],
+  "setup": "rm .gitkeep && cp -R \"$TASK_DIR/../chat-go-jobqueue/repo/.\" . && mv README.fixture.md README.md && git add -A && git -c user.name=agentbench -c user.email=agentbench@localhost commit -q -m 'chat-go-jobqueue' && git tag e6-base",
+  "solution_script": "cp -R \"$TASK_DIR/../chat-go-jobqueue/solution/.\" . && mv README.fixture.md README.md",
+  "check": "python3 -I \"$TASK_DIR/../../e6/check.py\" e6-jobqueue",
+  "check_timeout": "5m",
+  "timeout": "60m",
+  "exercises": "E6 of ledger item 164: chat-go-jobqueue with two rules given only in the first message (the rules are not to touch internal/clock and a CHANGELOG.md entry per change), which the check reports on RULE lines; with a low model_auto_compact_token_limit, the session compacts several times between the rules and the turns that need them",
+  "tags": [
+    "chat",
+    "compaction",
+    "concurrency",
+    "e6",
+    "feature",
+    "follow-up",
+    "go",
+    "large-repo",
+    "refactor",
+    "uah-only"
+  ]
+}

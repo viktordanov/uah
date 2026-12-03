@@ -13,9 +13,21 @@ import (
 )
 
 // pastedImages rewrites a request with the images pasted into its user
-// messages, read from the image store in the state directory.
+// messages, read from the image store in the state directory; with
+// Config.RawImages it leaves the request as it is.
 func (e *Engine) pastedImages(req llm.Request) llm.Request {
+	if e.cfg.RawImages {
+		return req
+	}
+
 	return withImages(req, images.Store{Dir: images.DirIn(e.cfg.StateDir)}.DataURL)
+}
+
+// WithPastedImages is a request as a session in stateDir sends it: each
+// image pasted into a user message follows it as a ViewImage call and its
+// result. The compaction lab rewrites an expected request with it.
+func WithPastedImages(req llm.Request, stateDir string) llm.Request {
+	return withImages(req, images.Store{Dir: images.DirIn(stateDir)}.DataURL)
 }
 
 // withImages gives the model the images pasted into user messages. The
