@@ -283,6 +283,7 @@ type streamEvent struct {
 	Final   bool   `json:"final"`
 	Message string `json:"message"`
 	Detail  string `json:"detail"`
+	Error   string `json:"error"`
 	Usage   Tokens `json:"usage"`
 }
 
@@ -307,6 +308,13 @@ func parseStream(out []byte) Answer {
 			a.Usage.Reasoning += e.Usage.Reasoning
 		case "compaction_started":
 			a.Compactions++
+		case "compacted":
+			// A saved compaction that does not match the history is reported
+			// with an error and no start, and the run sends the whole history:
+			// the answer is not the strategy's.
+			if e.Error != "" && a.Error == "" {
+				a.Error = "the saved compaction did not apply: " + e.Error
+			}
 		case "assistant_message":
 			last = e.Text
 			if e.Final {

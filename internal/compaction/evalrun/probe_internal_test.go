@@ -153,6 +153,12 @@ not json
 	a = parseStream([]byte(`{"type":"runner_error","message":"status 400"}` + "\n"))
 	assert.Equal(t, "status 400", a.Error)
 	assert.False(t, a.Valid())
+
+	stale := `{"type":"compacted","trigger":"auto","error":"the history does not match"}` + "\n" +
+		`{"type":"model_responded","usage":{"input":200000}}` + "\n" + `{"type":"assistant_message","text":"answer","final":true}` + "\n"
+	a = parseStream([]byte(stale))
+	assert.Contains(t, a.Error, "the saved compaction did not apply")
+	assert.False(t, a.Valid(), "a run that set its record aside answered from the whole history")
 }
 
 func TestParseTransformations_ReadsTheEnginesLogLines(t *testing.T) {

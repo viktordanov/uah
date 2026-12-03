@@ -26,6 +26,11 @@ const (
 // 87% at 2k) for about 1.3k more tokens after a summary than 850.
 const LargerLedgerTokens = 4_000
 
+// BaselineLedgerTokens is S1a's and S1b's ledger cap: production's until
+// item 164 raised the default to 8,000, pinned so the committed plans
+// still compare S1c against it.
+const BaselineLedgerTokens = 850
+
 // probeChains are the chained strategies a probe can name: the chained
 // replay's (S4 and S5 among them), the real remote compaction, and the
 // probes' own. S1b's is
@@ -33,11 +38,11 @@ const LargerLedgerTokens = 4_000
 // (deleteElision).
 func probeChains() []Chained {
 	all := append(ChainStrategies(), RemoteChained(),
-		Chained{Name: ProductionStub, Compactor: chainProduction(stubbing(compaction.DefaultElision), 0)},
+		Chained{Name: ProductionStub, Compactor: chainProduction(stubbing(compaction.DefaultElision), BaselineLedgerTokens)},
 		Chained{Name: ProductionLedger, Compactor: chainProduction(stubbing(compaction.DefaultElision), LargerLedgerTokens)},
 		Chained{Name: CodexLocal, Compactor: chainSummary(false), Prompt: compaction.CodexPrompt})
 	if rules, ok := deleteElision(compaction.DefaultElision); ok {
-		all = append(all, Chained{Name: ProductionDelete, Compactor: chainProduction(rules, 0)})
+		all = append(all, Chained{Name: ProductionDelete, Compactor: chainProduction(rules, BaselineLedgerTokens)})
 	}
 
 	return all
