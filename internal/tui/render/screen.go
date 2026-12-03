@@ -26,6 +26,9 @@ type Frame struct {
 	Draft string
 	// Version is uah's version, for the banner.
 	Version string
+	// nested is an agent view's content, drawn inside its frame: the
+	// agent's own subagents get no top line.
+	nested bool
 }
 
 // Screen draws the whole screen and returns the row where the composer
@@ -60,7 +63,13 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Details {
 		top = append(top, c.styles.headerLine(s, f.Width))
 	}
-	panel := c.styles.panelLines(s, f)
+	pf, agents := f, 0
+	if !f.nested {
+		rows := c.styles.agentsLine(s, f.Width)
+		top, agents = append(top, rows...), len(rows)
+		pf.Height -= agents // the panel's room
+	}
+	panel := c.styles.panelLines(s, pf)
 	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
 	if !s.Details {
 		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
@@ -90,9 +99,19 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	lines = append(lines, bottom...)
 	c.top = len(top)
 	if excess := len(lines) - f.Height; excess > 0 {
-		lines = lines[excess:]
+		// The rows at the top go, but the agents' line: it sums up the
+		// agents whose list at the bottom is too long. The transcript's one
+		// row goes first then, so no screen row maps to it.
+		keep := 0
+		if agents > 0 {
+			keep = min(len(top), f.Height)
+		}
+		lines = append(lines[:keep:keep], lines[keep+excess:]...)
 		composerRow -= excess
 		c.top -= excess
+		if keep > 0 {
+			c.top = -height - 1
+		}
 	}
 
 	return strings.Join(lines, "\n"), composerRow
@@ -511,10 +530,6 @@ func (st *Styles) compactFooter(s state.State, w int) string {
 	if g := s.GoalIndicator(); g != "" {
 		before(g) // Codex's goal indicator: "Pursuing goal (12.5K / 50K)"
 	}
-	agents, asks := agentsNote(s)
-	if agents != "" {
-		before(agents) // first: "2 agents", or "● Rex asks you · ctrl+o"
-	}
 	// The hint wins over the left side, which is cut when the line is
 	// full: from the end, the live →low part only when the model and the
 	// effort alone do not fit, since it shows only while a request is out.
@@ -534,9 +549,6 @@ func (st *Styles) compactFooter(s state.State, w int) string {
 	}
 	if i := strings.Index(text, yoloText); i >= 0 {
 		spans = append(spans, span{from: i, to: i + len(yoloText), style: st.warn})
-	}
-	if i := strings.LastIndex(text, agents); asks && i >= 0 {
-		spans = append(spans, span{from: i, to: i + len(agents), style: st.tool})
 	}
 
 	return paint(text, st.dim, spans...)

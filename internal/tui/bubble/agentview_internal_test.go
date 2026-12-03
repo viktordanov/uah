@@ -360,3 +360,35 @@ func TestAgentView_ReopenAfterACancel(t *testing.T) {
 	assert.NotNil(t, cmd)
 	assert.Same(t, a, next.(Model).watch, "the shown view follows its agent again")
 }
+
+// TestKeepDraft_NextQuestionsStartEmpty: when other questions follow ones
+// that ended unanswered, the answer begun for those is cleared, and the
+// draft kept stays kept; a paste while an approval covers the questions
+// does not reach the answer.
+func TestKeepDraft_NextQuestionsStartEmpty(t *testing.T) {
+	m := New(context.Background(), Deps{})
+	m.composer.SetValue("my draft")
+	m.st, _ = state.Reduce(m.st, subagentAsks("q1", "a1", "Ada"))
+	m.st, _ = state.Reduce(m.st, subagentAsks("q2", "a2", "Rex"))
+	m.keepDraft("")
+	next, _ := m.onKey(term.KeyPressMsg{Code: '2', Text: "2"}) // "Type your own answer"
+	m = next.(Model)
+	next, _ = m.onPaste(term.PasteMsg{Content: "half an answer"})
+	m = next.(Model)
+	require.Equal(t, "half an answer", m.composer.Value())
+
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
+	m.keepDraft("q1")
+	assert.Empty(t, m.composer.Value(), "Rex's questions start empty")
+
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "p1", Command: "ls"})
+	next, _ = m.onPaste(term.PasteMsg{Content: "pasted"})
+	m = next.(Model)
+	assert.Empty(t, m.composer.Value(), "the approval covers the answer")
+
+	m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "p1"})
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q2", Skipped: true})
+	m.keepDraft("q2")
+	m.restoreDraft()
+	assert.Equal(t, "my draft", m.composer.Value())
+}

@@ -70,6 +70,14 @@ func (m *Model) keepDraft(prev string) []term.Cmd {
 		})
 		m.composer.Reset()
 		m.setShell(false)
+	case ok && q.ID != prev && prev != "" && m.asking() != nil:
+		// Other questions follow ones that ended unanswered: the answer
+		// begun for those is not theirs. The draft kept stays kept.
+		m.composer.Reset()
+		var effects []state.Effect
+		m.st, effects = state.Reduce(m.st, state.DraftChanged{})
+
+		return m.apply(effects)
 	case !ok && m.asking() != nil:
 		// The questions own what is left: an answer typed for questions
 		// that ended unanswered is never sent, nor run as a command.
@@ -88,6 +96,9 @@ func (m *Model) keepDraft(prev string) []term.Cmd {
 // questions ended and the composer, empty, talks to the agent of the
 // session it was written for.
 func (m *Model) restoreDraft() []term.Cmd {
+	if len(m.kept) == 0 { // before the composer's text, which costs a copy
+		return nil
+	}
 	if _, asked := m.st.PendingQuestions(); asked || m.composer.Value() != "" {
 		return nil
 	}

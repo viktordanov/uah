@@ -2,7 +2,6 @@ package render
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -46,6 +45,7 @@ func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	inner := f
 	inner.Width = f.Width - 2*inset
 	inner.Height = max(f.Height-1-2*inset, 1) // the band, and the frame's top and bottom edges
+	inner.nested = true
 	st := *v.St
 	st.History = s.History // the composer and its ctrl+r search are the session's
 	st.FileLinks, st.Host = s.FileLinks, s.Host
@@ -136,38 +136,85 @@ func viewKeys(s state.State) []string {
 	return keys
 }
 
-// agentsNote is the compact footer's note on the subagents, first among
-// its items on the right: `2 agents` dim while they run, or, while a
-// subagent's questions wait, `● Rex asks you · ctrl+o` in the accent (`● 2
-// agents ask you · ctrl+o` for several), as ctrl+o opens the one that
-// asks. "" while none runs or asks.
-func agentsNote(s state.State) (text string, asks bool) {
-	var askers []string // each asking agent's path, once
-	name := ""
-	for _, q := range s.Questions {
-		if q.AgentID == "" || q.Sent || slices.Contains(askers, q.Asker()) {
-			continue
-		}
-		askers = append(askers, q.Asker())
-		if n := len(q.AgentPath); n > 0 {
-			name = q.AgentPath[n-1] // the one that asks: Rex in Ada › Rex
-		}
+// agentsLine is the main view's quiet top line while subagents work, on
+// the terminal's own background: each agent's nickname and how long it has
+// run, dim (`Ada 1m 12s`), or `Rex asks you` in the accent while its
+// questions wait, three spaces apart; `ctrl+o` dim at the right end while
+// ctrl+o opens the agent that asks. The agents that do not fit are counted
+// as `+3`. A blank line follows it. None while no subagent works.
+func (st *Styles) agentsLine(s state.State, w int) []string {
+	entries := agentEntries(s)
+	if len(entries) == 0 || w <= 0 {
+		return nil
 	}
-	switch {
-	case len(askers) == 1:
-		return "● " + name + " asks you · ctrl+o", true
-	case len(askers) > 1:
-		return fmt.Sprintf("● %d agents ask you · ctrl+o", len(askers)), true
+	right := ""
+	if q, ok := s.PendingQuestions(); ok && q.AgentID != "" && len(s.Approvals) == 0 {
+		right = "ctrl+o" // it opens the agent that asks
 	}
-	n := 0
-	for _, it := range s.Agents() {
-		if state.Working(it) {
-			n++
+	const sep = "   "
+	room := w
+	if right != "" {
+		room -= len(sep) + len(right)
+	}
+	var b strings.Builder
+	used := 0
+	for i, e := range entries {
+		gap := ""
+		if i > 0 {
+			gap = sep
 		}
+		need := ansi.StringWidth(gap + e.text)
+		if left := len(entries) - i - 1; left > 0 {
+			need += len(sep) + len(fmt.Sprint("+", left))
+		}
+		if used+need > room {
+			more := fmt.Sprint("+", len(entries)-i)
+			b.WriteString(gap + st.dim.Render(more))
+			used += ansi.StringWidth(gap + more)
+
+			break
+		}
+		style := st.dim
+		if e.asks {
+			style = st.tool
+		}
+		b.WriteString(gap + style.Render(e.text))
+		used += ansi.StringWidth(gap + e.text)
 	}
-	if n == 0 {
-		return "", false
+	line := b.String()
+	if right != "" {
+		line += strings.Repeat(" ", max(w-used-len(right), 1)) + st.dim.Render(right)
 	}
 
-	return plural(n, "agent"), false
+	return []string{ansi.Truncate(line, w, "…"), ""}
+}
+
+// agentEntry is one agent on the agents line; asks marks one whose
+// questions wait.
+type agentEntry struct {
+	text string
+	asks bool
+}
+
+// agentEntries are the agents line's entries, in the order the agents
+// started: `Rex asks you` for one whose questions wait (the nickname of the
+// one that asks), else `Ada 1m 12s` for one that works.
+func agentEntries(s state.State) []agentEntry {
+	asking := map[string]string{} // by the main agent's child: the nickname that asks
+	for _, q := range s.Questions {
+		if q.AgentID != "" && !q.Sent && asking[q.AgentID] == "" && len(q.AgentPath) > 0 {
+			asking[q.AgentID] = q.AgentPath[len(q.AgentPath)-1]
+		}
+	}
+	var entries []agentEntry
+	for _, it := range s.Agents() {
+		switch name, ok := asking[it.Text]; {
+		case ok:
+			entries = append(entries, agentEntry{name + " asks you", true})
+		case s.AgentLive(it):
+			entries = append(entries, agentEntry{it.Name + " " + elapsed(s.Now.Sub(it.Started)), false})
+		}
+	}
+
+	return entries
 }

@@ -88,7 +88,7 @@ func (m Model) pasteImage() term.Cmd {
 // the composer as text.
 func (m Model) onPaste(msg term.PasteMsg) (term.Model, term.Cmd) {
 	if q, ok := m.st.PendingQuestions(); ok {
-		if q.Typing() {
+		if _, covered := m.st.PendingApproval(); q.Typing() && !covered { // an approval over it takes the keys
 			m.composer.Paste(msg.Content) // the answer, not a panel the questions cover
 		}
 

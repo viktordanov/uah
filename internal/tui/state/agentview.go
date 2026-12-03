@@ -274,3 +274,9 @@ func (s State) Agents() []Item {
 // Working reports whether a subagent is running or about to: the ones the
 // bottom of the screen shows and alt+arrows visit.
 func Working(it Item) bool { return working(it) }
+
+// AgentLive reports whether a subagent works now: running or about to, and not
+// as a loaded session saved it, since loading does not restart it.
+func (s State) AgentLive(it Item) bool {
+	return working(it) && (it.Agent == nil || !s.staleRun(*it.Agent))
+}
