@@ -189,7 +189,7 @@ func remote(ctx context.Context, req Request, env Env) (Record, error) {
 	rec.Ledger = LedgerWithin(req.Input[1+rec.Floor:1+rec.Covered], "", env.Settings.ledgerTokens())
 	stats := measure(req, rec, StrategyRemote, env.Estimator())
 	// The placeholder stands for the item, about as large as the call's output.
-	stats.After += usage.OutputTokens - int64(ApproxTokens(RemotePlaceholder(rec)))
+	stats.After += RemoteItemExtra(rec, usage.OutputTokens)
 	stats.SummaryTokens, stats.Call = usage.OutputTokens, UsageOf(usage)
 	stats.LedgerTokens, stats.Elided = int64(ApproxTokens(rec.Ledger)), len(rec.Elided)+len(rec.Deleted)
 	rec.Stats = &stats

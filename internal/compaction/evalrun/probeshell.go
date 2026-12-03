@@ -179,7 +179,7 @@ func changedBy(args []string, add func(string)) {
 	}
 	switch prog {
 	case "mv", "cp":
-		for _, p := range moved(rest) {
+		for _, p := range moved(rest, prog == "mv") {
 			add(p)
 		}
 	case "rm", "touch", "tee":
@@ -195,18 +195,21 @@ func changedBy(args []string, add func(string)) {
 	}
 }
 
-// moved are the files mv or cp changes: each source (mv removes it, and
-// listing a copied file's source does no harm), and each file it makes in
-// the destination. The destination is a folder when it ends with a slash,
-// when there are several sources, or when it has no extension and the
-// source has one; then each file keeps its name in it.
-func moved(operands []string) []string {
+// moved are the files mv or cp changes: each file it makes in the
+// destination, and each source when it moves them (mv removes it; cp
+// leaves its source as it was). The destination is a folder when it ends
+// with a slash, when there are several sources, or when it has no
+// extension and the source has one; then each file keeps its name in it.
+func moved(operands []string, move bool) []string {
 	if len(operands) < 2 {
 		return nil
 	}
 	srcs, dst := operands[:len(operands)-1], operands[len(operands)-1]
 	folder := strings.HasSuffix(dst, "/") || len(srcs) > 1 || path.Ext(dst) == "" && path.Ext(srcs[0]) != ""
-	out := slices.Clone(srcs)
+	var out []string
+	if move {
+		out = slices.Clone(srcs)
+	}
 	for _, src := range srcs {
 		if folder {
 			out = append(out, path.Join(dst, path.Base(src)))

@@ -98,7 +98,7 @@ func Prepare(ctx context.Context, plan Plan, id string, opts PrepareOptions) (Pr
 			chained = append(chained, c)
 		}
 	}
-	chains, err := ReplayHistory(ctx, id, history, est, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: slices.Max(plan.roundsFor(id)), Remote: opts.Remote, Prompted: opts.Prompted})
+	chains, err := ReplayHistory(ctx, id, history, est, ChainOptions{Summaries: opts.Summaries, Strategies: chained, Window: opts.Window, MaxRounds: slices.Max(plan.roundsFor(id)), Remote: opts.Remote, Prompted: opts.Prompted, Concurrency: plan.Concurrency})
 	if err != nil {
 		return Prepared{}, err
 	}

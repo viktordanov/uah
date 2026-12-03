@@ -192,7 +192,7 @@ func (r *probeRun) collect(cuts []ProbeCut) (cells map[string]*cell, calls, perC
 			continue
 		}
 		var ref Reference
-		refOK := readJSON(filepath.Join(r.opts.refs(), byName[j.Cut].Case()+".json"), &ref) == nil
+		refOK := readJSON(r.refFile(byName[j.Cut]), &ref) == nil
 		if j.Probe == ProbeFiles {
 			if refOK {
 				f := ScoreFiles(a.Text, ref.Changed)

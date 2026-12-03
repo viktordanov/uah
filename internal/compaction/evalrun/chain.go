@@ -1,6 +1,7 @@
 package evalrun
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -47,6 +48,9 @@ type ChainOptions struct {
 	// Prompted gives the summaries for a strategy with its own prompt
 	// (Chained.Prompt); nil, or a nil result, uses Summaries.
 	Prompted func(prompt string) *Summaries
+	// Concurrency is how many strategies replay a session at once (0: all
+	// of them), which bounds the live calls they make at once.
+	Concurrency int
 }
 
 // ChainRounds is how many rounds a chained replay measures by default.
@@ -247,14 +251,22 @@ func withoutCapture(history []llm.Item) []llm.Item {
 }
 
 // replaySession runs every strategy on one session's history, in
-// parallel: they share nothing but the summaries, which lock.
+// parallel, at most opts.Concurrency at once: they share nothing but the
+// summaries, which lock.
 func replaySession(ctx context.Context, id string, history []llm.Item, opts ChainOptions, env Env) ([]Chain, error) {
 	r := newReplay(history, env.Estimate)
 	runs := make([]Chain, len(opts.Strategies))
 	errs := make([]error, len(opts.Strategies))
+	n := opts.Concurrency
+	if n <= 0 {
+		n = max(1, len(opts.Strategies))
+	}
+	sem := make(chan struct{}, n)
 	var wg sync.WaitGroup
 	for i, s := range opts.Strategies {
 		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			env := env
 			if s.Prompt != "" && opts.Prompted != nil {
 				if sums := opts.Prompted(s.Prompt); sums != nil {
@@ -346,17 +358,18 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, opts ChainOptions)
 	c := Chain{Strategy: s.Name, Requests: len(r.points), RawTokens: r.cum[len(r.history)]}
 	var rec *compaction.Record
 	base, mark := r.est.Tools, 0 // the request's estimate at history[:mark]
+	var item int64               // the tokens of rec's remote item, while rec carries one
 	stuckAt := -1
 	for _, p := range r.points {
 		if err := ctx.Err(); err != nil {
 			return c, err
 		}
-		est, err := r.estimate(p, rec, &base, &mark)
+		est, err := r.estimate(p, rec, item, &base, &mark)
 		if err != nil {
 			return c, err
 		}
 		if verify {
-			if err := r.verify(p, rec, est); err != nil {
+			if err := r.verify(p, rec, item, est); err != nil {
 				return c, err
 			}
 		}
@@ -381,7 +394,8 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, opts ChainOptions)
 		if err != nil {
 			return c, fmt.Errorf("failed to apply the new record: %w", err)
 		}
-		round := Round{K: len(c.Rounds) + 1, At: r.cum[p], Before: est, Floor: r.est.Request(view), Interval: -1, Summary: call > 0, CallInput: call, Point: p, Record: &next}
+		item = remoteItemTokens(rec, next, item)
+		round := Round{K: len(c.Rounds) + 1, At: r.cum[p], Before: est, Floor: r.request(view, &next, item), Interval: -1, Summary: call > 0, CallInput: call, Point: p, Record: &next}
 		if round.K <= rounds {
 			if err := r.measure(&round, rec, view, env); err != nil {
 				return c, err
@@ -406,7 +420,7 @@ func (r *replay) run(ctx context.Context, s Chained, env Env, opts ChainOptions)
 // estimate is the request's estimate at the point p: the view's at mark
 // (base) and the raw items since, or the view's again when a late tool
 // result there detaches from a covered call, which moves base and mark.
-func (r *replay) estimate(p int, rec *compaction.Record, base *int64, mark *int) (int64, error) {
+func (r *replay) estimate(p int, rec *compaction.Record, item int64, base *int64, mark *int) (int64, error) {
 	if rec == nil || !r.detaches(*mark, p, rec.Covered) {
 		return *base + r.cum[p] - r.cum[*mark], nil
 	}
@@ -414,9 +428,39 @@ func (r *replay) estimate(p int, rec *compaction.Record, base *int64, mark *int)
 	if err != nil {
 		return 0, fmt.Errorf("failed to apply the latest record: %w", err)
 	}
-	*base, *mark = r.est.Request(view), p
+	*base, *mark = r.request(view, rec, item), p
 
 	return *base, nil
+}
+
+// request is the estimate of a request that rec rewrote into view. A
+// remote compaction's placeholder is priced as the item the provider gets
+// in its place, item tokens (compaction.RemoteItemExtra, as the remote
+// record's Stats.After).
+func (r *replay) request(view []llm.Item, rec *compaction.Record, item int64) int64 {
+	n := r.est.Request(view)
+	if rec != nil && len(rec.Remote) > 0 {
+		n += compaction.RemoteItemExtra(*rec, item)
+	}
+
+	return n
+}
+
+// remoteItemTokens are the tokens of next's remote item: the remote call's
+// output when next brought a new item, the latest's (item) when next
+// carries that one on (an elision pass on top of a remote compaction,
+// whose stats are the pass's), and none without an item.
+func remoteItemTokens(latest *compaction.Record, next compaction.Record, item int64) int64 {
+	switch {
+	case len(next.Remote) == 0:
+		return 0
+	case latest != nil && bytes.Equal(latest.Remote, next.Remote):
+		return item
+	case next.Stats != nil:
+		return next.Stats.SummaryTokens
+	}
+
+	return 0
 }
 
 // measure adds a measured round's facts and cache miss: the request at its
@@ -453,7 +497,7 @@ func (r *replay) detaches(from, to, covered int) bool {
 
 // verify checks the running estimate est at the request point p against
 // the request the record rewrites.
-func (r *replay) verify(p int, rec *compaction.Record, est int64) error {
+func (r *replay) verify(p int, rec *compaction.Record, item, est int64) error {
 	view := r.history[:p]
 	if rec != nil {
 		var err error
@@ -461,7 +505,7 @@ func (r *replay) verify(p int, rec *compaction.Record, est int64) error {
 			return err
 		}
 	}
-	if got := r.est.Request(view); got != est {
+	if got := r.request(view, rec, item); got != est {
 		return fmt.Errorf("the running estimate at item %d is %d, the request's %d", p, est, got)
 	}
 

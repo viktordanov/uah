@@ -3,9 +3,13 @@ package evalrun
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -290,7 +294,8 @@ func TestShellChanged(t *testing.T) {
 		`echo hi > notes.txt`:                                  {"notes.txt"},
 		`go test ./... 2>&1 | tee out.log`:                     {"out.log"},
 		`rtk proxy sh -c 'mv "a b.txt" docs/ && rm -f old.md'`: {"a b.txt", "docs/a b.txt", "old.md"},
-		`cp src.go dst.go; touch new.go`:                       {"src.go", "dst.go", "new.go"},
+		`cp src.go dst.go; touch new.go`:                       {"dst.go", "new.go"},
+		`cp -r a.go b.go lib/`:                                 {"lib/a.go", "lib/b.go"},
 		`sed -i '' 's/x/y/' main.go`:                           {"main.go"},
 		`git mv a.go b.go`:                                     {"a.go", "b.go"},
 		`cat x > /dev/null; echo $HOME > $OUT; ls *.go`:        nil,
@@ -389,4 +394,209 @@ func TestClaudeCodeStyle_KeepsEveryUserMessage(t *testing.T) {
 		assert.Contains(t, r.Record.Summary, standingNote)
 		assert.Equal(t, compaction.Coverable(history[:r.Point]), r.Record.Covered, "everything but the pending turn")
 	}
+}
+
+// fakeUAH is a stand-in uah binary: it answers a probe only when its
+// configuration and state exist from its own directory, its provider and
+// endpoint are pinned, and no routing variable reached it.
+const fakeUAH = `#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config) cfg=$2; shift;;
+    --state-dir) st=$2; shift;;
+    --provider) prov=$2; shift;;
+    --base-url) base=$2; shift;;
+  esac
+  shift
+done
+fail() { printf '{"type":"error","message":"%s"}\n' "$1"; exit 1; }
+[ -f "$cfg" ] || fail "no config"
+[ -d "$st" ] || fail "no state"
+[ "$prov" = openai-codex ] || fail "provider $prov"
+[ "$base" = "$WANT_BASE" ] || fail "base url $base"
+[ -z "$UAH_LLM_PROVIDER$UAH_LLM_BASE_URL" ] || fail "routing env inherited"
+printf '{"type":"model_responded","usage":{}}\n{"type":"assistant_message","text":"ok","final":true}\n'
+`
+
+// TestExecRun_PinsTheRunFromRelativePaths: relative --bin and --lab paths
+// still work after the run moves into its workspace, and the run goes to
+// openai-codex (or V1's endpoint) whatever UAH_LLM_PROVIDER and
+// UAH_LLM_BASE_URL say.
+func TestExecRun_PinsTheRunFromRelativePaths(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("fakeuah", []byte(fakeUAH), 0o700))
+	require.NoError(t, os.MkdirAll("lab", 0o700))
+	require.NoError(t, WriteProbeConfig(filepath.Join("lab", "config.toml")))
+	t.Setenv("UAH_LLM_PROVIDER", "openai")
+	t.Setenv("UAH_LLM_BASE_URL", "http://elsewhere.invalid")
+	ex := Exec{Bin: "./fakeuah", Config: filepath.Join("lab", "config.toml"), Model: "m", Effort: "low"}
+	c := ProbeCut{Kind: kindEmpty}
+
+	t.Setenv("WANT_BASE", providerBaseURL(probeProvider))
+	a, err := ex.Run(t.Context(), "lab", filepath.Join("lab", "work-live"), c, nil, "probe")
+	require.NoError(t, err)
+	assert.Empty(t, a.Error)
+	assert.True(t, a.Valid())
+
+	ex.BaseURL = "http://127.0.0.1:1/fake"
+	t.Setenv("WANT_BASE", ex.BaseURL)
+	a, err = ex.Run(t.Context(), "lab", filepath.Join("lab", "work-v1"), c, nil, "probe")
+	require.NoError(t, err)
+	assert.Empty(t, a.Error, "V1 keeps its explicit fake endpoint")
+}
+
+// overflowAdapter answers every request with a context overflow.
+type overflowAdapter struct{ calls int }
+
+func (a *overflowAdapter) Respond(context.Context, llm.Request, llm.RequestOptions) (llm.Response, error) {
+	a.calls++
+
+	return llm.Response{}, errors.New("context_length_exceeded")
+}
+
+// TestCharged_ChargesEachSummaryRequest: Summarize retries an overflowing
+// context with less of it, and each retry is a request the budget pays
+// for; the one over the budget is not sent.
+func TestCharged_ChargesEachSummaryRequest(t *testing.T) {
+	b := &budget{path: filepath.Join(t.TempDir(), "calls.count"), max: 2}
+	inner := &overflowAdapter{}
+	var view []llm.Item
+	for i := range 20 {
+		view = append(view, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: fmt.Sprintf("message %d %s", i, strings.Repeat("x", 1000))}})
+	}
+	call := compaction.SummaryCall{Adapter: charged(inner, b.take), Model: "m", Window: 1_000_000}
+	_, err := compaction.Summarize(t.Context(), call, view)
+	require.ErrorIs(t, err, errBudget)
+	assert.Equal(t, 2, inner.calls, "a request per charge, none past the budget")
+	assert.Equal(t, 2, b.used())
+}
+
+// TestProbeV3_NothingJudgedJudgesNothing: with answers but no first
+// judgments, V3 has no sample, and judges none of the answers (a nil
+// sample is not every job).
+func TestProbeV3_NothingJudgedJudgesNothing(t *testing.T) {
+	lab := t.TempDir()
+	require.NoError(t, os.CopyFS(filepath.Join(lab, "sessions"), os.DirFS(fixtureSessions)))
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	// No calls: a judgment would fail on the budget instead of the network.
+	plan := Plan{Name: "v3", Sessions: []string{ids[0][:8]}, Rounds: []int{1}, Strategies: []string{"S3"}, Probes: []string{ProbeGoal}, Repeats: 1, Concurrency: 1}
+	dir := ProbeDir(lab, plan)
+	cut := ProbeCut{Name: cutName(ids[0], "S3", 1), Session: ids[0], Strategy: "S3", Kind: kindChained, Round: 1}
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "answers"), 0o700))
+	require.NoError(t, writeJSON(filepath.Join(dir, fmt.Sprintf("cuts-%.8s.json", ids[0])), []ProbeCut{cut}))
+	job := plan.Jobs([]ProbeCut{cut})[0]
+	require.NoError(t, writeJSON(filepath.Join(dir, "answers", job.Name()+".json"), Answer{Job: job, Text: "an answer", Requests: 1}))
+
+	require.NoError(t, ProbeV3(t.Context(), plan, ProbeOptions{Lab: lab}))
+	entries, _ := os.ReadDir(filepath.Join(dir, "judgments-v3"))
+	assert.Empty(t, entries)
+}
+
+// TestRefName_KeysTheReferenceByItsInputs: plans whose references would
+// differ (tail budget, model, effort) do not share a reference file, the
+// defaults keep the case's name, and a reference built with other settings
+// is not reused.
+func TestRefName_KeysTheReferenceByItsInputs(t *testing.T) {
+	c := ProbeCut{Session: "a5ad5bba-0726", Seq: 42}
+	plan := Plan{}
+	plan.fill()
+	assert.Equal(t, c.Case(), plan.RefName(c), "the defaults keep the name references had")
+	names := map[string]bool{plan.RefName(c): true}
+	for _, change := range []func(*Plan){
+		func(p *Plan) { p.TailTokens = 20_000 },
+		func(p *Plan) { p.Model = "gpt-6-luna" },
+		func(p *Plan) { p.Effort = "low" },
+	} {
+		other := plan
+		change(&other)
+		assert.False(t, names[other.RefName(c)], "settings %+v share a reference", other.refInputs())
+		names[other.RefName(c)] = true
+	}
+
+	other := plan
+	other.TailTokens = 20_000
+	saved := Reference{Case: c.Case(), Inputs: &RefInputs{TailTokens: plan.TailTokens, Model: plan.Model, Effort: plan.Effort}}
+	_, _, err := CompleteReference(t.Context(), other, saved, nil, 0, nil)
+	assert.ErrorContains(t, err, "other settings")
+}
+
+// bigRemote is a remote compaction whose item is far larger than its
+// placeholder: the call's output is out tokens.
+type bigRemote struct{ out int64 }
+
+func (b bigRemote) CompactRemote(context.Context, []llm.Item) (jsontext.Value, llm.Usage, error) {
+	return jsontext.Value(`{"type":"compaction","encrypted_content":"x"}`), llm.Usage{OutputTokens: b.out}, nil
+}
+
+// TestReplayHistory_PricesTheRemoteItem: after a remote compaction the
+// replay's floor, and the running estimate after it (Verify), count the
+// provider's item, not the short placeholder the view holds, as the
+// record's own stats do.
+func TestReplayHistory_PricesTheRemoteItem(t *testing.T) {
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	history, est, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
+	require.NoError(t, err)
+	const item = 3_000
+	chains, err := ReplayHistory(context.Background(), ids[0], history, est, ChainOptions{
+		Strategies: []Chained{RemoteChained()}, Window: remoteWindow, Verify: true,
+		Remote: func([]llm.Item, *compaction.Record) compaction.RemoteCompactor { return bigRemote{out: item} },
+	})
+	require.NoError(t, err)
+	require.Len(t, chains, 1)
+	require.NotEmpty(t, chains[0].Rounds)
+	r := chains[0].Rounds[0]
+	view, err := compaction.Apply(history[:r.Point], *r.Record)
+	require.NoError(t, err)
+	assert.Equal(t, est.Request(view)+compaction.RemoteItemExtra(*r.Record, item), r.Floor)
+	assert.Greater(t, r.Floor, est.Request(view)+item/2, "the item counts")
+}
+
+// TestReplayHistory_HoldsTheConcurrency: with a concurrency of one, the
+// strategies replay one at a time, so no two summary calls overlap.
+func TestReplayHistory_HoldsTheConcurrency(t *testing.T) {
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	history, est, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
+	require.NoError(t, err)
+	var mu sync.Mutex
+	open, most, calls := 0, 0, 0
+	sums := &Summaries{Live: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		mu.Lock()
+		open, calls = open+1, calls+1
+		most = max(most, open)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		open--
+		mu.Unlock()
+
+		return compaction.Summary{Text: "summary"}, nil
+	}}
+	_, err = ReplayHistory(context.Background(), ids[0], history, est, ChainOptions{
+		Strategies: OnlyChained(ChainStrategies(), []string{"summary + ledger", "codex (summary)"}), Window: 8_000, MaxRounds: 2, Summaries: sums, Concurrency: 1,
+	})
+	require.NoError(t, err)
+	assert.Greater(t, calls, 1)
+	assert.Equal(t, 1, most)
+}
+
+// TestRemoteItemTokens_CarriedThroughAnElisionPass: an elision pass on
+// top of a remote compaction keeps the item, with stats of its own (no
+// call output), so the replay keeps pricing the item at the remote call's
+// output; a new item takes its own call's, and a record without one none.
+func TestRemoteItemTokens_CarriedThroughAnElisionPass(t *testing.T) {
+	remote := compaction.Record{Remote: jsontext.Value(`{"encrypted_content":"a"}`), Stats: &compaction.Stats{Strategy: compaction.StrategyRemote, SummaryTokens: 3_000}}
+	item := remoteItemTokens(nil, remote, 0)
+	assert.Equal(t, int64(3_000), item)
+
+	elided := remote
+	elided.Stats = &compaction.Stats{Strategy: compaction.StrategyElide}
+	item = remoteItemTokens(&remote, elided, item)
+	assert.Equal(t, int64(3_000), item, "the pass keeps the item and its weight")
+
+	again := compaction.Record{Remote: jsontext.Value(`{"encrypted_content":"b"}`), Stats: &compaction.Stats{Strategy: compaction.StrategyRemote, SummaryTokens: 500}}
+	assert.Equal(t, int64(500), remoteItemTokens(&elided, again, item))
+	assert.Zero(t, remoteItemTokens(&again, compaction.Record{Summary: "s"}, 500))
 }
