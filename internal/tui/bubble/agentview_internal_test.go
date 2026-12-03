@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -189,4 +190,54 @@ func TestKeepDraft_BackWhereItWasWritten(t *testing.T) {
 	m = next.(Model)
 	assert.Nil(t, m.st.View)
 	assert.Equal(t, "a withdrawn message", m.composer.Value(), "back with the main agent")
+}
+
+// TestAgentView_ComposerInsideTheFrame: while the agent view shows framed,
+// the composer is two cells narrower and the cursor one cell to the right,
+// on the composer's row inside the frame; an approval that covers the view,
+// or leaving it, gives the composer the whole width back.
+func TestAgentView_ComposerInsideTheFrame(t *testing.T) {
+	var m term.Model = New(context.Background(), Deps{})
+	m, _ = m.Update(term.WindowSizeMsg{Width: 100, Height: 30})
+	full := composerWidth(m)
+	cursor := func() (int, string) {
+		v := m.View()
+		require.NotNil(t, v.Cursor)
+		lines := strings.Split(ansi.Strip(v.Content), "\n")
+		require.Less(t, v.Cursor.Y, len(lines))
+
+		return v.Cursor.X, lines[v.Cursor.Y]
+	}
+	x0, _ := cursor()
+
+	next := make(chan core.Event)
+	close(next)
+	m, _ = m.Update(agentOpenedMsg{w: &session.AgentWatch{ID: "a1", Nickname: "Ada", Next: next, Stop: func() {}}})
+	require.True(t, m.(Model).st.ViewShown())
+	assert.Equal(t, full-2, composerWidth(m), "inside the frame")
+	x, line := cursor()
+	assert.Equal(t, x0+1, x)
+	assert.True(t, strings.HasPrefix(line, "│λ"), "the cursor's row is the composer's, inside the frame: %q", line)
+
+	m, _ = m.Update(eventsMsg{events: []core.Event{session.ApprovalRequested{ID: "p1", Command: "ls"}}})
+	require.False(t, m.(Model).st.ViewShown(), "the approval shows the session's screen")
+	assert.Equal(t, full, composerWidth(m))
+	_, line = cursor()
+	assert.True(t, strings.HasPrefix(line, "λ"), "no frame: %q", line)
+
+	m, _ = m.Update(eventsMsg{events: []core.Event{session.ApprovalResolved{ID: "p1"}}})
+	require.True(t, m.(Model).st.ViewShown())
+	assert.Equal(t, full-2, composerWidth(m), "framed again")
+
+	m, _ = m.Update(term.KeyPressMsg{Code: term.KeyLeft, Mod: term.ModAlt}) // back to the main agent
+	require.Nil(t, m.(Model).st.View)
+	assert.Equal(t, full, composerWidth(m), "back on the main view")
+	x, _ = cursor()
+	assert.Equal(t, x0, x)
+}
+
+func composerWidth(m term.Model) int {
+	c := m.(Model).composer
+
+	return c.Width()
 }

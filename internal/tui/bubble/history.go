@@ -82,5 +82,5 @@ func (m Model) searchCursor(c *term.Cursor, composerRow int) {
 		return
 	}
 	c.Y = composerRow + m.composer.Height() + 1
-	c.X = render.SearchCursorX(m.st.History.Search, m.w)
+	c.X = m.inset + render.SearchCursorX(m.st.History.Search, m.w-2*m.inset)
 }

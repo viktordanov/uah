@@ -1,32 +1,130 @@
 package render
 
 import (
+	"strings"
+
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
+// The agent view's frame: a 1-cell accent border on all four sides of the
+// screen, and under its top edge the band, `AGENT VIEW · Ada` on the
+// accent, with the keys that leave the view at its right end. The content
+// inside is drawn at the inner size, so nothing it draws runs into the
+// frame. Narrower than frameMinWidth (or lower than frameMinHeight), only
+// the band shows, on the screen's first row.
+const (
+	frameMinWidth  = 40
+	frameMinHeight = 8
+	// bandGap is the least space between the band's path and its keys.
+	bandGap = 2
+)
+
+// FrameInset is how many cells the agent view's frame takes on each side
+// of a w×h screen: 1 while the agent view shows framed, else 0. The shell
+// narrows the composer and moves its cursor by it.
+func FrameInset(s state.State, w, h int) int {
+	if s.ViewShown() && w >= frameMinWidth && h >= frameMinHeight {
+		return 1
+	}
+
+	return 0
+}
+
 // agentScreen draws a subagent's transcript, as the session's own is
-// drawn, under one header line. The agent's items have a cache of their
-// own, since their keys are the agent's.
+// drawn, inside the frame and under the band. The agent's items have a
+// cache of their own, since their keys are the agent's.
 func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	v := s.View
 	if c.view == nil || c.viewID != v.ID || c.viewGen != v.Gen {
 		c.view, c.viewID, c.viewGen = &Cache{styles: c.styles, entries: map[string]cacheEntry{}, maxScroll: -1}, v.ID, v.Gen
 	}
-	f.Height = max(f.Height-1, 1)
+	inset := FrameInset(s, f.Width, f.Height)
+	inner := f
+	inner.Width = f.Width - 2*inset
+	inner.Height = max(f.Height-1-2*inset, 1) // the band, and the frame's top and bottom edges
+	inner.nested = true
 	st := *v.St
 	st.History = s.History // the composer and its ctrl+r search are the session's
 	st.FileLinks, st.Host = s.FileLinks, s.Host
-	keys := " · alt+← alt+→ switch agents · esc esc interrupts"
 	if s.AskerShown() { // the agent's question, over its transcript (ctrl+o)
 		st.Questions = s.Questions
-		keys = " · ctrl+o back to the main agent"
 	}
-	out, row := screen(st, c.view, f)
+	out, row := screen(st, c.view, inner)
+	top := 1 + inset // the band, under the frame's top edge
 	c.maxScroll, c.bottom, c.scrolled = c.view.maxScroll, c.view.bottom, c.view.scrolled
-	c.pill, c.top = c.view.pill, c.view.top+1 // under the header line; the agent view takes no selection
-	header := " " + c.styles.accent.Render("agent "+v.Nickname) + c.styles.dim.Render(keys)
+	c.pill, c.top = c.view.pill, c.view.top+top // the agent view takes no selection
+	if c.pill.row >= 0 {
+		c.pill.from, c.pill.to = c.pill.from+inset, c.pill.to+inset
+	}
+	if row >= 0 {
+		row += top
+	}
+	band := c.styles.viewBand([]string{v.Nickname}, viewKeys(s), inner.Width)
+	if inset == 0 {
+		return band + "\n" + out, row
+	}
 
-	return ansi.Truncate(header, f.Width, "") + "\n" + out, row + 1
+	return strings.Join(c.styles.frame(band, strings.Split(out, "\n"), f.Width, inner.Height), "\n"), row
+}
+
+// frame draws the border around the band and the content's lines, each cut
+// and padded to the inner width w-2, the content to exactly h rows.
+func (st *Styles) frame(band string, lines []string, w, h int) []string {
+	iw := w - 2
+	side := st.tool.Render("│")
+	out := make([]string, 0, h+3)
+	out = append(out, st.tool.Render("╭"+strings.Repeat("─", iw)+"╮"), side+band+side)
+	for i := range h {
+		var l string
+		if i < len(lines) {
+			l = ansi.Truncate(lines[i], iw, "")
+		}
+		// A reset before the right edge, so no style of the line reaches it.
+		out = append(out, side+l+"\x1b[m"+strings.Repeat(" ", iw-ansi.StringWidth(l))+side)
+	}
+
+	return append(out, st.tool.Render("╰"+strings.Repeat("─", iw)+"╯"))
+}
+
+// viewBand is the agent view's band, w cells wide on the accent: `AGENT
+// VIEW · Ada › Rex`, the nicknames from the main agent's child down to the
+// viewed agent, and the keys at the right end. Too narrow, the keys go
+// first, then the path keeps its last name, then the words are cut.
+func (st *Styles) viewBand(path []string, keys string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	label := func(names []string) string { return " AGENT VIEW · " + strings.Join(names, " › ") }
+	left := label(path)
+	if keys == "" || ansi.StringWidth(left)+bandGap+ansi.StringWidth(keys)+1 > w {
+		keys = ""
+		if len(path) > 1 && ansi.StringWidth(left)+1 > w {
+			left = label(path[len(path)-1:])
+		}
+		left = ansi.Truncate(left, w, "…")
+	} else {
+		keys += " "
+	}
+	gap := strings.Repeat(" ", max(w-ansi.StringWidth(left)-ansi.StringWidth(keys), 0))
+
+	return st.header.Bold(true).Render(left + gap + keys)
+}
+
+// viewKeys are the keys that leave the agent view, as they work in it now:
+// ctrl+o back from the asking agent's view (alt+← on the options goes back
+// to the main agent too); in a view opened with /agents or alt+arrows,
+// alt+← and alt+→ step through the agents, and esc esc interrupts the
+// agent while it works.
+func viewKeys(s state.State) string {
+	if s.AskerShown() {
+		return "ctrl+o back to main"
+	}
+	keys := "alt+← alt+→ switch agents"
+	if st := s.View.St; st.Live != nil || st.Busy {
+		keys += " · esc esc interrupts"
+	}
+
+	return keys
 }

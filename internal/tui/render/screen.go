@@ -26,6 +26,9 @@ type Frame struct {
 	Draft string
 	// Version is uah's version, for the banner.
 	Version string
+	// nested is an agent view's content, drawn inside its frame: the
+	// agent's own subagents get no strip.
+	nested bool
 }
 
 // Screen draws the whole screen and returns the row where the composer
@@ -60,7 +63,13 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Details {
 		top = append(top, c.styles.headerLine(s, f.Width))
 	}
-	panel := c.styles.panelLines(s, f)
+	pf, strip := f, 0
+	if !f.nested {
+		rows := c.styles.agentStrip(s, f.Width)
+		top, strip = append(top, rows...), len(rows)
+		pf.Height -= strip // the panel's room
+	}
+	panel := c.styles.panelLines(s, pf)
 	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
 	if !s.Details {
 		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
@@ -90,9 +99,19 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	lines = append(lines, bottom...)
 	c.top = len(top)
 	if excess := len(lines) - f.Height; excess > 0 {
-		lines = lines[excess:]
+		// The rows at the top go, but the strip's: it sums up the agents
+		// whose list at the bottom is too long. The transcript's one row
+		// goes first then, so no screen row maps to it.
+		keep := 0
+		if strip > 0 {
+			keep = min(len(top), f.Height)
+		}
+		lines = append(lines[:keep:keep], lines[keep+excess:]...)
 		composerRow -= excess
 		c.top -= excess
+		if keep > 0 {
+			c.top = -height - 1
+		}
 	}
 
 	return strings.Join(lines, "\n"), composerRow

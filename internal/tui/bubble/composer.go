@@ -25,7 +25,16 @@ func composerRows(h int) int { return max(minComposerRows, h/2) }
 // height limit, which SetWidth applies at once.
 func (m *Model) resizeComposer() {
 	m.composer.SetMaxHeight(composerRows(m.h))
-	m.composer.SetWidth(m.w)
+	m.inset = render.FrameInset(m.st, m.w, m.h)
+	m.composer.SetWidth(m.w - 2*m.inset)
+}
+
+// fitComposer narrows the composer to the agent view's frame while it
+// shows, and widens it back after, once the state changed.
+func (m *Model) fitComposer() {
+	if render.FrameInset(m.st, m.w, m.h) != m.inset {
+		m.resizeComposer()
+	}
 }
 
 // newComposer makes the composer: its key map is textarea's, with

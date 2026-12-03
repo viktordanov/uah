@@ -127,6 +127,9 @@ type Model struct {
 	theme    render.Theme
 	composer composer.Composer
 	w, h     int
+	// inset is the cells the agent view's frame takes on each side, which
+	// the composer's width leaves out (fitComposer).
+	inset int
 
 	sess     *session.Session
 	gen      int // increases with each session; stale events are dropped
@@ -256,6 +259,7 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 		if edits && nm.composer.Value() != draft { // a key, a paste, a recalled prompt, the editor
 			nm.st, _ = state.Reduce(nm.st, state.TakeIn{})
 		}
+		nm.fitComposer()
 		next = nm.anchor()
 	}
 
@@ -478,6 +482,7 @@ func (m Model) View() term.View {
 	v.WindowTitle = m.st.WindowTitle()
 	v.Status = programStatus(m.st.ProgramStatus())
 	if c := m.composerCursor(); c != nil && composerRow >= 0 && m.st.Peek == nil {
+		c.X += m.inset // inside the agent view's frame
 		c.Y += composerRow
 		v.Cursor = c
 		m.searchCursor(c, composerRow)

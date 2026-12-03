@@ -1,0 +1,20 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ AGENT VIEW · Ada              alt+← alt+→ switch agents · esc esc interrupts │
+││ directory: /w                                     │                         │
+│╰───────────────────────────────────────────────────╯                         │
+│                                                                              │
+│                                                                              │
+│λ Review internal/tui/render for width bugs.                                  │
+│                                                                              │
+│                                                                              │
+│  RAN    3.0s    go test ./internal/tui/render                                │
+│                                                                              │
+│• wrap() counted bytes, not cells. Fixed; the tests pass.                     │
+│                                                                              │
+│λ Working (0s • esc to interrupt)                                             │
+│                                                                              │
+│                                                                              │
+│λ                                                                             │
+│                                                                              │
+│ gpt-6-luna medium · /w                          enter after tool · tab later │
+╰──────────────────────────────────────────────────────────────────────────────╯

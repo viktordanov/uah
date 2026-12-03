@@ -26,8 +26,8 @@ func TestScreen_Agents(t *testing.T) {
 	golden(t, "agents-details", screen(apply(s, state.ToggleDetails{}), ""))
 }
 
-// TestScreen_AgentView draws the viewed agent's transcript under one header
-// line, instead of the session's.
+// TestScreen_AgentView draws the viewed agent's transcript inside the
+// frame, under the band, instead of the session's.
 func TestScreen_AgentView(t *testing.T) {
 	s := apply(base(), engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentRunning, Started: t0})
 	s = apply(s, core.AssistantMessage{At: t0, Text: "the parent's answer", Final: true})
@@ -37,7 +37,8 @@ func TestScreen_AgentView(t *testing.T) {
 	}})
 	out := ansi.Strip(screen(s, ""))
 	lines := strings.Split(out, "\n")
-	assert.Equal(t, " agent Ada · alt+← alt+→ switch agents · esc esc interrupts", strings.TrimRight(lines[0], " "))
+	assert.Equal(t, "╭"+strings.Repeat("─", 98)+"╮", lines[0])
+	assert.Regexp(t, `^│ AGENT VIEW · Ada +alt\+← alt\+→ switch agents │$`, lines[1], "no esc esc while the agent is idle")
 	assert.Contains(t, out, "the child's answer")
 	assert.NotContains(t, out, "the parent's answer")
 	assert.Contains(t, out, "gpt-child", "the footer is the agent's")

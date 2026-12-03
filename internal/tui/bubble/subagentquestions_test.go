@@ -111,11 +111,12 @@ func TestTUI_ASubagentAsks(t *testing.T) {
 	assert.Contains(t, d.view(), "ctrl+o view · esc skip")
 
 	d.key('o', term.ModCtrl)
-	d.waitFor("agent Ada · ctrl+o back to the main agent")
+	d.waitFor("AGENT VIEW · Ada")
+	assert.Contains(t, d.view(), "ctrl+o back to main")
 	assert.Regexp(t, `Waiting for your answer to Ada \(\d+s • esc to skip\)`, d.view(), "the status line says esc skips")
 	assert.Contains(t, d.view(), "Which way should the migration take?", "the question stays")
 	d.until("the child's transcript", func() bool { return strings.Contains(d.view(), "step 59") })
-	assert.NotContains(t, d.view(), "step 2\n")
+	assert.NotRegexp(t, `step 2\s`, d.view())
 	for range 6 {
 		d.send(term.KeyPressMsg{Code: term.KeyPgUp})
 	}
@@ -123,7 +124,7 @@ func TestTUI_ASubagentAsks(t *testing.T) {
 	assert.Contains(t, d.view(), "Which way should the migration take?")
 
 	d.key('o', term.ModCtrl)
-	d.until("the main view", func() bool { return !strings.Contains(d.view(), "ctrl+o back to the main agent") })
+	d.until("the main view", func() bool { return !strings.Contains(d.view(), "ctrl+o back to main") })
 	assert.Contains(t, d.view(), "Which way should the migration take?")
 
 	d.key(term.KeyEscape, 0)

@@ -216,7 +216,7 @@ func TestScreen_SubagentQuestions(t *testing.T) {
 
 	shown := ansi.Strip(screenAt(apply(s, state.QuestionAgent{}, opened), "", 140))
 	lines := strings.Split(shown, "\n")
-	assert.Equal(t, " agent Ada · ctrl+o back to the main agent", strings.TrimRight(lines[0], " "))
+	assert.Regexp(t, `^│ AGENT VIEW · Ada +ctrl\+o back to main │$`, lines[1])
 	assert.Contains(t, shown, "the child's notes")
 	assert.NotContains(t, shown, "the parent's answer")
 	assert.Contains(t, shown, "? Migration · agent Ada › Rex", "the questions stay above the composer")
