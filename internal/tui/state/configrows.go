@@ -39,6 +39,7 @@ const (
 	keyWebSearch    = "web_search"
 	keyAdaptive     = "adaptive_effort"
 	keyAgentLimit   = "agents.max_concurrent_threads_per_session"
+	keySubagentAsk  = "questions.subagents"
 )
 
 // rowKind is how a /config row changes.
@@ -81,6 +82,7 @@ var configKeys = []struct {
 	{keyAdaptive, "Adaptive effort", rowChoice, adaptiveHelp},
 	{keyMode, "Permission mode", rowChoice, ""},
 	{keyAgentLimit, "Open subagents", rowNumber, agentLimitHelp},
+	{keySubagentAsk, "Subagent questions", rowToggle, subagentAskHelp},
 	{keyWebSearch, "Web search", rowChoice, ""},
 	{keyDetails, "Details view", rowToggle, ""},
 	{keyMouse, "Mouse", rowToggle, ""},
@@ -108,6 +110,9 @@ const fileLinksHelp = "File links: a click on a file path peeks at it in an over
 
 // agentLimitHelp says what the subagent limit does.
 const agentLimitHelp = "Open subagents: how many subagents a session keeps open at once; a spawn past it fails until one is closed. Empty or 0 is the default, 6"
+
+// subagentAskHelp says what subagent questions do.
+const subagentAskHelp = "Subagent questions: a subagent may stop to ask you a question, shown above the composer with its name; esc skips it, ctrl+o opens its view. Off by default; a project's config cannot turn it on"
 
 // sessionModel is the compaction model's choice for "the session's model".
 const sessionModel = "session model"

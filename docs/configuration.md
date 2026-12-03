@@ -829,7 +829,7 @@ developer_instructions = "Review the diff you are given. List only real bugs, ea
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `subagents` | bool | false | override, can unset; the user file and layers only | Subagents can ask you too. Off, a subagent does not get the tool (one started with `fork_context` gets it, so its tools stay its parent's, and its call is refused), and it asks its parent in its final answer instead |
+| `subagents` | bool | false | override, can unset; the user file and layers only | Subagents can ask you too. Off, a subagent does not get the tool (one started with `fork_context` gets it, so its tools stay its parent's, and its call is refused), and it asks its parent in its final answer instead. `/config` switches it as "Subagent questions", in the user file, for sessions opened from then on |
 
 - **How it shows:** a subagent's question goes up through its parent, as its approvals do, to the panel above the composer. The panel names the agent that asks, such as `agent Ada`. Approvals show first, then the questions in the order they came. Nothing changes the view or your draft by itself.
 - **Keys:** the picker's keys are the same as for the main agent's question, but esc skips the question: the subagent gets "the user skipped the question" as the answer and continues, and no run is interrupted. ctrl+o opens the asking agent's transcript with the question still above the composer, pgup and pgdown scroll it, and ctrl+o again returns.

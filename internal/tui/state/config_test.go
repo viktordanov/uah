@@ -29,6 +29,7 @@ func configValues() map[string]state.ConfigValue {
 		"tui.mouse":                      {Value: "false", Source: "user file"},
 		"tui.file_links":                 {Value: "peek", Source: "default"},
 		"agents.max_concurrent_threads_per_session": {Value: "6", Source: "default"},
+		"questions.subagents":                       {Value: "false", Source: "default"},
 	}
 }
 
@@ -57,7 +58,7 @@ func TestConfig_OpensAndShowsValuesWithSources(t *testing.T) {
 
 	s, _ = apply(s, state.ConfigLoaded{Path: "/cfg.toml", Values: configValues()})
 	rows := s.ConfigRows()
-	require.Len(t, rows, 13)
+	require.Len(t, rows, 14)
 	got := map[string][2]string{}
 	for _, r := range rows {
 		got[r.Label] = [2]string{r.Value, r.Source}
@@ -71,6 +72,7 @@ func TestConfig_OpensAndShowsValuesWithSources(t *testing.T) {
 	assert.Equal(t, [2]string{"off", "default"}, got["Adaptive effort"], "off is shown as is")
 	assert.Equal(t, [2]string{"peek", "default"}, got["File links"])
 	assert.Equal(t, [2]string{"6", "default"}, got["Open subagents"])
+	assert.Equal(t, [2]string{"off", "default"}, got["Subagent questions"])
 
 	s, _ = apply(s, state.ConfigEsc{})
 	assert.Nil(t, s.Config, "esc closes")
@@ -324,4 +326,12 @@ func TestConfig_AgentLimit(t *testing.T) {
 
 	_, effects = apply(s, state.ConfigSaved{Key: "agents.max_concurrent_threads_per_session"})
 	assert.Contains(t, effects, state.Effect(state.EffAgentLimit{}), "removed: the default")
+}
+
+// TestConfig_SubagentQuestionsToggle: the row switches questions.subagents
+// on and saves it to the user file, for sessions opened from then on.
+func TestConfig_SubagentQuestionsToggle(t *testing.T) {
+	s := openConfig(t, opened(), "Subagent questions")
+	_, effects := apply(s, state.ConfigChange{Delta: 1})
+	assert.Contains(t, effects, state.Effect(state.EffSaveConfig{Key: "questions.subagents", Value: true}))
 }
