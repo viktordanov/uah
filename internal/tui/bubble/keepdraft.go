@@ -1,6 +1,8 @@
 package bubble
 
 import (
+	"slices"
+
 	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/internal/tui/term"
@@ -9,18 +11,20 @@ import (
 // keptDraft is what the user was writing when a subagent's questions came:
 // the picker takes the composer for its answers and notes, so the draft
 // waits aside until no question is left and the user is back where it was
-// written.
+// written. Model.kept holds one for each time questions took the
+// composer: a draft started in an agent view while the main one still
+// waits is kept too.
 type keptDraft struct {
-	// on says the questions took the composer, also from an empty draft.
-	on bool
 	// text is the draft with its images' tags, since an answer typed
 	// meanwhile drops the images its text does not name.
 	text string
 	// shell is a shell command's draft: shell mode waits aside with it, so
 	// the answer is never shown as a command.
 	shell bool
-	// view is the agent view it was written in ("": the main agent's).
-	view string
+	// session and view are where it was written: the session, and the
+	// agent view ("": the main agent's), so it never comes back in another
+	// session.
+	session, view string
 	// ended says the questions closed, and their answer left the composer.
 	ended bool
 }
@@ -35,19 +39,41 @@ func (m *Model) shownAgent() string {
 	return ""
 }
 
-// keepDraft puts the draft aside when a subagent's questions come; asked
-// is whether questions showed before.
-func (m *Model) keepDraft(asked bool) []term.Cmd {
+// asking is the draft kept for the questions that show now, if any.
+func (m *Model) asking() *keptDraft {
+	if n := len(m.kept); n > 0 && !m.kept[n-1].ended {
+		return &m.kept[n-1]
+	}
+
+	return nil
+}
+
+// pendingID is the ID of the questions that show, or "".
+func (m *Model) pendingID() string {
+	if q, ok := m.st.PendingQuestions(); ok {
+		return q.ID
+	}
+
+	return ""
+}
+
+// keepDraft puts the draft aside when a subagent's questions take the
+// composer: they come, or follow other questions that left the user's text
+// there (esc on the main agent's). prev is the ID of the questions that
+// showed before ("": none).
+func (m *Model) keepDraft(prev string) []term.Cmd {
 	q, ok := m.st.PendingQuestions()
 	switch {
-	case ok && !asked && q.AgentID != "" && !m.kept.on:
-		m.kept = keptDraft{on: true, text: images.Join(m.composer.Value(), m.st.Attached), shell: m.st.Shell, view: m.shownAgent()}
+	case ok && q.ID != prev && q.AgentID != "" && m.asking() == nil:
+		m.kept = append(m.kept, keptDraft{
+			text: images.Join(m.composer.Value(), m.st.Attached), shell: m.st.Shell, session: m.st.SessionID, view: m.shownAgent(),
+		})
 		m.composer.Reset()
 		m.setShell(false)
-	case !ok && m.kept.on && !m.kept.ended:
+	case !ok && m.asking() != nil:
 		// The questions own what is left: an answer typed for questions
 		// that ended unanswered is never sent, nor run as a command.
-		m.kept.ended = true
+		m.asking().ended = true
 		m.composer.Reset()
 		var effects []state.Effect
 		m.st, effects = state.Reduce(m.st, state.DraftChanged{})
@@ -58,19 +84,26 @@ func (m *Model) keepDraft(asked bool) []term.Cmd {
 	return nil
 }
 
-// restoreDraft gives the draft back as it was, once the questions ended
-// and the composer, empty, talks to the agent it was written for.
+// restoreDraft gives a draft back as it was, the latest first, once the
+// questions ended and the composer, empty, talks to the agent of the
+// session it was written for.
 func (m *Model) restoreDraft() []term.Cmd {
-	if _, asked := m.st.PendingQuestions(); asked || !m.kept.ended || m.shownAgent() != m.kept.view || m.composer.Value() != "" {
+	if _, asked := m.st.PendingQuestions(); asked || m.composer.Value() != "" {
 		return nil
 	}
-	kept := m.kept
-	m.kept = keptDraft{}
-	m.setShell(kept.shell)
-	var effects []state.Effect
-	m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept.text})
+	for i, kept := range slices.Backward(m.kept) {
+		if !kept.ended || kept.session != m.st.SessionID || kept.view != m.shownAgent() {
+			continue
+		}
+		m.kept = slices.Delete(m.kept, i, i+1)
+		m.setShell(kept.shell)
+		var effects []state.Effect
+		m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept.text})
 
-	return m.apply(effects)
+		return m.apply(effects)
+	}
+
+	return nil
 }
 
 // setShell turns shell mode on or off, with the composer's mark.

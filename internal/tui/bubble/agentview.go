@@ -16,6 +16,9 @@ type (
 	agentOpenedMsg struct {
 		w      *session.AgentWatch
 		intent int
+		// reopen is a watch opened again for the view shown, after its
+		// events ended (onAgentWatchEnded).
+		reopen bool
 	}
 	agentEventsMsg struct {
 		gen     int
@@ -46,10 +49,11 @@ func (m Model) onAgentMsg(msg term.Msg) (term.Model, term.Cmd) {
 
 // watchAgent starts following an agent of the session, for the latest
 // view request.
-func (m Model) watchAgent(id string) term.Cmd { return m.watchAgentFor(id, m.viewIntent) }
+func (m Model) watchAgent(id string) term.Cmd { return m.watchAgentFor(id, m.viewIntent, false) }
 
-// watchAgentFor starts following an agent for the view request intent.
-func (m Model) watchAgentFor(id string, intent int) term.Cmd {
+// watchAgentFor starts following an agent for the view request intent, or
+// again for the view shown (reopen).
+func (m Model) watchAgentFor(id string, intent int, reopen bool) term.Cmd {
 	sess := m.sess
 
 	return func() term.Msg {
@@ -61,22 +65,29 @@ func (m Model) watchAgentFor(id string, intent int) term.Cmd {
 			return state.Failed{Err: err}
 		}
 
-		return agentOpenedMsg{w: w, intent: intent}
+		return agentOpenedMsg{w: w, intent: intent, reopen: reopen}
 	}
 }
 
 // onAgentOpened shows the agent's transcript and follows its events, in
 // batches as the session's are. A watch that opened after a later view
 // request (a switch, a close, or answered questions that called off their
-// ctrl+o view) is stopped unseen, so a slow open never moves the user.
+// ctrl+o view) is stopped unseen, so a slow open never moves the user. A
+// watch opened again for the view still shown is kept, though a view
+// still opening was called off meanwhile, since the shown view's events
+// ended and nothing else would bring them back.
 func (m Model) onAgentOpened(msg agentOpenedMsg) (term.Model, term.Cmd) {
-	if msg.intent != m.viewIntent {
+	shown := msg.reopen && m.st.View != nil && m.st.View.ID == msg.w.ID
+	if msg.intent != m.viewIntent && !shown {
 		msg.w.Stop()
 
 		return m, nil
 	}
 	m.stopWatch()
-	m.watch, m.watchIntent = msg.w, msg.intent
+	m.watch = msg.w
+	if msg.intent == m.viewIntent {
+		m.watchIntent = msg.intent
+	}
 	m.watchGen++
 	batches := make(chan []core.Event)
 	go batch(msg.w.Next, batches)
@@ -107,7 +118,7 @@ func (m Model) onAgentWatchEnded(msg agentWatchEndedMsg) (term.Model, term.Cmd) 
 		return m, nil
 	}
 
-	return m, m.watchAgentFor(msg.id, m.watchIntent) // a newer request still opening wins
+	return m, m.watchAgentFor(msg.id, m.watchIntent, true) // a newer request still opening wins
 }
 
 // nextAgent waits for the watched agent's next batch, and reports when its

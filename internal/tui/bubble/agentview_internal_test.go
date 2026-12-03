@@ -77,14 +77,14 @@ func TestKeepDraft_KeepsImages(t *testing.T) {
 		m.st.Attached = []images.Image{img}
 		m.composer.SetValue("look at [Image #1]")
 		m.st, _ = state.Reduce(m.st, asked)
-		assert.Empty(t, m.keepDraft(false))
+		assert.Empty(t, m.keepDraft(""))
 		assert.Empty(t, m.composer.Value(), "the picker has the composer")
 
 		m.st, _ = state.Reduce(m.st, state.DraftChanged{Draft: "my answer"})
 		assert.Empty(t, m.st.Attached, "an answer typed drops the images its text does not name")
 		m.composer.SetValue(left)
 		m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
-		m.keepDraft(true)
+		m.keepDraft("q1")
 		m.restoreDraft()
 
 		assert.Equal(t, "look at [Image #1]", m.composer.Value())
@@ -125,10 +125,10 @@ func TestKeepDraft_ShellAndEmpty(t *testing.T) {
 		Options: []engine.QuestionOption{{Label: "A", Description: "a"}}}}, AgentID: "a1", AgentPath: []string{"Ada"}}
 	m := New(context.Background(), Deps{})
 	m.st, _ = state.Reduce(m.st, asked)
-	m.keepDraft(false)
+	m.keepDraft("")
 	m.composer.SetValue("half an answer")
 	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
-	m.keepDraft(true)
+	m.keepDraft("q1")
 	m.restoreDraft()
 	assert.Empty(t, m.composer.Value(), "the empty draft is back")
 
@@ -137,7 +137,7 @@ func TestKeepDraft_ShellAndEmpty(t *testing.T) {
 	require.True(t, m.st.Shell)
 	m.composer.SetValue("ls")
 	m.st, _ = state.Reduce(m.st, asked)
-	m.keepDraft(false)
+	m.keepDraft("")
 	assert.False(t, m.st.Shell, "shell mode waits aside: the answer is not a command")
 	next, _ := m.onKey(term.KeyPressMsg{Code: '2', Text: "2"}) // "Type your own answer"
 	m = next.(Model)
@@ -150,7 +150,7 @@ func TestKeepDraft_ShellAndEmpty(t *testing.T) {
 	m = next.(Model)
 	assert.Empty(t, m.composer.Value(), "ctrl+c clears the answer")
 	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
-	m.keepDraft(true)
+	m.keepDraft("q1")
 	m.restoreDraft()
 	assert.Equal(t, "ls", m.composer.Value())
 	assert.True(t, m.st.Shell, "still a shell command")
@@ -175,14 +175,14 @@ func TestKeepDraft_BackWhereItWasWritten(t *testing.T) {
 	m := New(context.Background(), Deps{})
 	m.composer.SetValue("to the main agent")
 	m.st, _ = state.Reduce(m.st, asked)
-	m.keepDraft(false)
+	m.keepDraft("")
 	next, _ := m.update(withdrawnMsg{text: "a withdrawn message"})
 	m = next.(Model)
 	assert.Empty(t, m.composer.Value(), "the questions keep the composer")
 
 	m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "a1", Nickname: "Ada"})
 	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
-	m.keepDraft(true)
+	m.keepDraft("q1")
 	m.restoreDraft()
 	assert.Empty(t, m.composer.Value(), "not in Ada's view")
 
@@ -261,4 +261,102 @@ func TestAgentView_CtrlOBack(t *testing.T) {
 
 	m, _ = m.Update(term.KeyPressMsg{Code: 'o', Mod: term.ModCtrl})
 	assert.Nil(t, m.(Model).st.View, "nothing asks: nothing opens")
+}
+
+// subagentAsks are a subagent's questions with the ID.
+func subagentAsks(id, agent, name string) session.QuestionsAsked {
+	return session.QuestionsAsked{ID: id, Questions: []engine.Question{{ID: "q", Header: "Pick", Question: "Which?",
+		Options: []engine.QuestionOption{{Label: "A", Description: "a"}}}}, AgentID: agent, AgentPath: []string{name}}
+}
+
+// TestKeepDraft_OnePerView: a draft started in an agent view while the
+// main agent's still waits aside is kept too when other questions come,
+// and each comes back where it was written.
+func TestKeepDraft_OnePerView(t *testing.T) {
+	m := New(context.Background(), Deps{})
+	m.composer.SetValue("to the main agent")
+	m.st, _ = state.Reduce(m.st, subagentAsks("q1", "a1", "Ada"))
+	m.keepDraft("")
+	m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "a1", Nickname: "Ada"})
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
+	m.keepDraft("q1")
+	m.restoreDraft()
+	require.Empty(t, m.composer.Value())
+
+	m.composer.SetValue("to Ada")
+	m.st, _ = state.Reduce(m.st, subagentAsks("q2", "a2", "Rex"))
+	m.keepDraft("")
+	assert.Empty(t, m.composer.Value(), "Rex's questions take the composer")
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q2", Skipped: true})
+	m.keepDraft("q2")
+	m.restoreDraft()
+	assert.Equal(t, "to Ada", m.composer.Value(), "back in Ada's view")
+
+	m.composer.Reset()
+	next, _ := m.dispatch(state.SwitchAgent{Delta: -1})
+	m = next.(Model)
+	require.Nil(t, m.st.View)
+	assert.Equal(t, "to the main agent", m.composer.Value(), "and the main agent's with the main agent")
+}
+
+// TestKeepDraft_OnlyInItsSession: a main agent's draft put aside never
+// comes back in another session.
+func TestKeepDraft_OnlyInItsSession(t *testing.T) {
+	m := New(context.Background(), Deps{})
+	m.st, _ = state.Reduce(m.st, session.SessionOpened{ID: "s1"})
+	m.composer.SetValue("for s1")
+	m.st, _ = state.Reduce(m.st, subagentAsks("q1", "a1", "Ada"))
+	m.keepDraft("")
+	m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "a1", Nickname: "Ada"})
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
+	m.keepDraft("q1")
+
+	m.st, _ = state.Reduce(m.st, session.SessionOpened{ID: "s2"})
+	m.st.View = nil
+	m.restoreDraft()
+	assert.Empty(t, m.composer.Value(), "not in s2")
+	m.st, _ = state.Reduce(m.st, session.SessionOpened{ID: "s1"})
+	m.restoreDraft()
+	assert.Equal(t, "for s1", m.composer.Value(), "back in s1")
+}
+
+// TestKeepDraft_AfterTheMainAgentsQuestions: esc on the main agent's
+// questions leaves the user's text as a draft; a subagent's questions
+// queued behind them take the composer and keep that draft.
+func TestKeepDraft_AfterTheMainAgentsQuestions(t *testing.T) {
+	m := New(context.Background(), Deps{})
+	main := subagentAsks("q0", "", "")
+	main.AgentPath = nil
+	m.st, _ = state.Reduce(m.st, main)
+	m.st, _ = state.Reduce(m.st, subagentAsks("q1", "a1", "Ada"))
+	m.keepDraft("")
+	m.composer.SetValue("my own words")
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q0", Canceled: true})
+	m.keepDraft("q0")
+	assert.Empty(t, m.composer.Value(), "Ada's questions take the composer")
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
+	m.keepDraft("q1")
+	m.restoreDraft()
+	assert.Equal(t, "my own words", m.composer.Value())
+}
+
+// TestAgentView_ReopenAfterACancel: the shown view's watch, opened again
+// after its events ended, is kept though a ctrl+o view still opening was
+// called off meanwhile; the called-off one is stopped.
+func TestAgentView_ReopenAfterACancel(t *testing.T) {
+	m := Model{viewIntent: 1, watchIntent: 1}
+	m.st.View = &state.AgentView{ID: "a", St: &state.State{}}
+	m.apply([]state.Effect{state.EffViewAgent{ID: "b"}, state.EffCancelAgentView{}})
+	stopped := false
+	b := &session.AgentWatch{ID: "b", Next: make(chan core.Event), Stop: func() { stopped = true }}
+	next, _ := m.onAgentOpened(agentOpenedMsg{w: b, intent: 2})
+	assert.True(t, stopped, "the called-off view")
+	m = next.(Model)
+
+	events := make(chan core.Event)
+	close(events)
+	a := &session.AgentWatch{ID: "a", Nickname: "Ada", Next: events, Stop: func() {}}
+	next, cmd := m.onAgentOpened(agentOpenedMsg{w: a, intent: 1, reopen: true})
+	assert.NotNil(t, cmd)
+	assert.Same(t, a, next.(Model).watch, "the shown view follows its agent again")
 }

@@ -142,7 +142,7 @@ type Model struct {
 	watch    *session.AgentWatch
 	watchGen int
 	// kept is the draft a subagent's questions put aside (keepdraft.go).
-	kept keptDraft
+	kept []keptDraft
 	// viewIntent counts the view requests (opens and closes): only a watch
 	// that opens for the latest shows (onAgentOpened). watchIntent is the
 	// request the shown watch opened for, which its reopen keeps.
@@ -300,7 +300,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 			return m, next(msg.gen, msg.batches) // drain a closed session's last events
 		}
 		cmds := []term.Cmd{next(m.gen, msg.batches)}
-		_, asked := m.st.PendingQuestions()
+		asked := m.pendingID()
 		for _, e := range msg.events {
 			var effects []state.Effect
 			m.st, effects = state.Reduce(m.st, e)
@@ -325,8 +325,8 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 	case agentOpenedMsg, agentEventsMsg, agentWatchEndedMsg:
 		return m.onAgentMsg(msg)
 	case withdrawnMsg:
-		if m.kept.on { // withdrawn before the questions came: it is the draft put aside
-			m.kept.text, m.kept.shell = msg.text, false
+		if k := m.asking(); k != nil { // withdrawn before the questions came: it is the draft put aside
+			k.text, k.shell = msg.text, false
 
 			return m, nil
 		}
