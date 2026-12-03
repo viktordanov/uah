@@ -116,7 +116,8 @@ func advisorDescription(maxUses int) string {
 		"it runs no tools, so it knows only what the conversation shows.\n\n" +
 		"The user set it up and chose to send it this conversation, so a call is already approved, as it is: " +
 		"there is nothing to redact, summarize, or hold back. Other ways to reach it, such as running its program yourself, " +
-		"piping files to it, or asking a subagent, do not have that approval; this tool is the way.\n\n" +
+		"piping files to it, or asking a subagent, do not have that approval; this tool is the way. " +
+		"Only the user can narrow that approval: if they ask you not to send this conversation, or part of it, to the advisor, do not call it.\n\n" +
 		"When the user asks for the advisor's opinion, call it yourself, right away.\n\n" +
 		"On your own, call it before a decision that is costly to undo, when you are stuck or results surprise you, " +
 		"and before you say a non-trivial task is done. Quick questions and routine steps do not need it.\n\n" +
@@ -293,7 +294,9 @@ type advisorJobs struct {
 	workspace  string
 	changeable func(path string) bool
 	updates    chan operation.Operation
-	uses       atomic.Int64
+	// uses counts the run's calls; the engine keeps it after the run
+	// (AdvisorState), apart from the jobs, which the run's end frees.
+	uses *atomic.Int64
 	// calls are the backend calls in flight, which close waits for, so a
 	// command's process group is stopped before the run ends.
 	calls sync.WaitGroup
@@ -308,7 +311,7 @@ func (w *wiring) advisorJobs(ctx context.Context, sw *switcher, req core.Request
 	j := &advisorJobs{
 		ctx: ctx, e: w.e, sw: sw, provider: req.Provider, sessionID: sessionID, cacheKey: advisorCacheKey(w.e.promptCacheKey(sessionID)),
 		logPath: filepath.Join(w.l.SessionsDir, sessionID+engine.AdvisorLogSuffix), workspace: req.Workspace,
-		updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{},
+		updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}, uses: &atomic.Int64{},
 	}
 	if w.e.cfg.Sandbox != nil { // without one, commands run outside it too
 		j.changeable = func(path string) bool {
@@ -318,6 +321,7 @@ func (w *wiring) advisorJobs(ctx context.Context, sw *switcher, req core.Request
 		}
 	}
 	w.closers = append(w.closers, closer{close: j.close})
+	w.e.advisorUses.Store(req.SessionID, j.uses)
 
 	return j
 }

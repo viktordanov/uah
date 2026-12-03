@@ -10,6 +10,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -92,9 +93,16 @@ func TestReduce_AdvisorAsk(t *testing.T) {
 
 	busy := opened()
 	busy.Busy = true
-	_, effects = apply(busy, state.Submit{Text: "/advisor ask"})
+	for key, when := range map[string]session.When{state.KeyEnter: session.SendAfterTool, state.KeyCtrlEnter: session.SendNow} {
+		after, effects := apply(busy, busy.SendIntent(key, "/advisor ask"))
+		require.Len(t, effects, 1, key)
+		assert.Equal(t, state.EffAdvisor{Ask: true, Text: effects[0].(state.EffAdvisor).Text, Steer: true, When: when}, effects[0], "steers as %s sends", key)
+		_, effects = apply(after, state.Submit{Text: "/advisor ask"})
+		assert.False(t, effects[0].(state.EffAdvisor).Steer, "the key's timing does not outlast its command")
+	}
+	_, effects = apply(busy, busy.SendIntent(state.KeyTab, "/advisor ask"))
 	require.Len(t, effects, 1)
-	assert.True(t, effects[0].(state.EffAdvisor).Steer)
+	assert.False(t, effects[0].(state.EffAdvisor).Steer, "tab: after the run")
 
 	s, effects = apply(s, state.AdvisorShown{OK: true, State: engine.AdvisorState{None: true}, Ask: true})
 	assert.Empty(t, effects)

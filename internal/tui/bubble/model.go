@@ -142,6 +142,9 @@ type Model struct {
 	prompted bool
 	// held are effects that need a session, made before the first one opened.
 	held []state.Effect
+	// opened says a session opened: from then on, /advisor with no session
+	// waits for the next one, whose settings Deps.Advisor does not know.
+	opened bool
 	// watch follows the agent the view shows; watchGen drops its events
 	// once it ends.
 	watch    *session.AgentWatch
@@ -355,7 +358,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 	m.gen++
 	m.stopWatch()
-	m.sess = msg.sess
+	m.sess, m.opened = msg.sess, true
 	m.st.Priority = msg.sess.Priority()
 	m.st.Yolo = msg.sess.Yolo()
 	var cmds []term.Cmd
@@ -427,8 +430,7 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 		case state.EffViewAgent:
 			m.viewIntent++ // the latest request wins (onAgentOpened)
 		}
-		// /advisor ask is held as it is: the session that opens decides.
-		if a, ok := e.(state.EffAdvisor); ok && !a.Ask && m.sess == nil && m.deps.Advisor != nil {
+		if a, ok := e.(state.EffAdvisor); ok && m.previewsAdvisor(a) {
 			cmds = append(cmds, m.advisorBeforeSession(a))
 
 			continue
@@ -497,6 +499,14 @@ func (m Model) View() term.View {
 }
 
 func trimmed(s string) string { return strings.TrimSpace(s) }
+
+// previewsAdvisor reports whether Deps.Advisor answers /advisor now: no
+// session opened yet, and the first is the one the TUI resolved at start,
+// not one the picker chooses. /advisor ask is held as it is, for the
+// session that opens to decide.
+func (m *Model) previewsAdvisor(e state.EffAdvisor) bool {
+	return m.sess == nil && !m.opened && !m.deps.Picker && m.deps.Advisor != nil && !e.Ask
+}
 
 // advisorBeforeSession answers /advisor while no session is open, from
 // the configuration (Deps.Advisor), and holds an argument that changes

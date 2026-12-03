@@ -329,8 +329,8 @@ func runGoal(s *session.Session, e state.EffGoal) error {
 // askAdvisor is /advisor ask on the session: it sends the message while
 // the advisor is on, checked and sent in one call so a session switched in
 // between cannot get it, and otherwise says why not. The message steers
-// the run under way only when that run has the tool; else it waits for
-// the run's end, when the next run offers the tool.
+// the run under way only when that run has the tool and calls left; else
+// it waits for the run's end, when the next run offers the tool.
 func askAdvisor(ctx context.Context, sess *session.Session, store *images.Store, e state.EffAdvisor) term.Msg {
 	st, ok := sess.AdvisorState()
 	if !ok || !st.On {
@@ -340,7 +340,7 @@ func askAdvisor(ctx context.Context, sess *session.Session, store *images.Store,
 	}
 	when := session.SendAfterRun
 	if e.Steer && st.RunOffers {
-		when = session.SendAfterTool
+		when = e.When
 	}
 	if _, err := sess.Send(withResources(ctx, sess.MCP(), store, e.Text), when); err != nil {
 		return state.Failed{Err: err}

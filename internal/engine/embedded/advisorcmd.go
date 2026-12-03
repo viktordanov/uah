@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/viktordanov/uah/internal/engine"
 	uahsession "github.com/viktordanov/uah/internal/session"
@@ -154,6 +155,11 @@ func (e *Engine) AdvisorState(sessionID, provider string) engine.AdvisorState {
 
 	run, _ := e.advisorRuns.Load(sessionID)
 	offers, _ := run.(bool)
+	if v, ok := e.advisorUses.Load(sessionID); ok {
+		if uses, _ := v.(*atomic.Int64); uses != nil && uses.Load() >= int64(cfg.maxUses()) {
+			offers = false // the run used its calls; the next run has them again
+		}
+	}
 
 	return engine.AdvisorState{
 		On:        e.advisorOffered(provider, sessionID) && !e.advisorWithheld(sessionID),

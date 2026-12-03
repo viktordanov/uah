@@ -88,7 +88,8 @@ type AdvisorState struct {
 	None bool
 	// PickModel: the provider runs the model backend (openai-codex).
 	PickModel bool
-	// RunOffers: the session's latest run started with the tool, so a
-	// message to that run while it is live can have it called.
+	// RunOffers: the session's latest run started with the tool and has
+	// calls left, so a message to that run while it is live can have it
+	// called.
 	RunOffers bool
 }

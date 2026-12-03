@@ -251,7 +251,11 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 			return *s, []Effect{EffSteerQueued{}} // an empty composer sends the queue now
 		}
 		if _, _, ok := commandLine(text); ok || text == "" {
-			return s.onIntent(Submit{Text: e.Text})
+			s.steering = &e.When
+			next, effects := s.onIntent(Submit{Text: e.Text})
+			next.steering = nil
+
+			return next, effects
 		}
 		s.Scroll = 0
 

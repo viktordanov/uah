@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -389,7 +390,7 @@ func TestAdvisorRegistry(t *testing.T) {
 	assert.Equal(t, map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, tl.Parameters)
 	for _, want := range []string{
 		"stronger model", "the user set up", "runs no tools", "already approved", "nothing to redact, summarize, or hold back",
-		"running its program yourself", "piping files to it", "asking a subagent",
+		"running its program yourself", "piping files to it", "asking a subagent", "Only the user can narrow that approval",
 		"When the user asks for the advisor's opinion, call it yourself, right away.",
 		"costly to undo", "stuck or results surprise you", "before you say a non-trivial task is done", "routine steps",
 		"alone in a response", "at most 3", "say so when you disagree",
@@ -482,7 +483,7 @@ func TestAdvisorJobs_Advise(t *testing.T) {
 		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
 		require.NoError(t, err)
 
-		return &advisorJobs{ctx: t.Context(), e: e, sw: sw, provider: "openai-codex", sessionID: "s", logPath: logPath}
+		return &advisorJobs{ctx: t.Context(), e: e, sw: sw, provider: "openai-codex", sessionID: "s", logPath: logPath, uses: &atomic.Int64{}}
 	}
 	failing := jobs(&scriptedClient{replies: []func() (llm.Response, error){
 		func() (llm.Response, error) { return llm.Response{}, errors.New("boom\nmore") },
@@ -528,7 +529,7 @@ func TestAdvisorJobs_Restored(t *testing.T) {
 		operation.StatusAwaiting:  operation.StatusCompleted,
 		operation.StatusCanceling: operation.StatusCanceled,
 	} {
-		jobs := &advisorJobs{ctx: t.Context(), updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}}
+		jobs := &advisorJobs{ctx: t.Context(), updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}, uses: &atomic.Int64{}}
 		op := operation.Operation{ID: "op-1", Type: spec.Type, Version: spec.Version, MaxOutputLength: spec.MaxOutputLength, State: spec.State, Status: status}
 		require.NoError(t, jobs.AddRemoteJob(op))
 		select {
@@ -608,6 +609,12 @@ func TestEngine_AdvisorState(t *testing.T) {
 
 	cmd.advisorRuns.Store("s", true)
 	assert.True(t, cmd.AdvisorState("s", "openai").RunOffers, "the latest run started with the tool")
+	var uses atomic.Int64
+	cmd.advisorUses.Store("s", &uses)
+	uses.Store(4)
+	assert.True(t, cmd.AdvisorState("s", "openai").RunOffers, "a call left")
+	uses.Store(5)
+	assert.False(t, cmd.AdvisorState("s", "openai").RunOffers, "its calls used")
 
 	tree := advisorEngine(t, "openai", Advisor{Command: []string{"claude", "-p"}})
 	tree.SetCacheKey("child", "root")

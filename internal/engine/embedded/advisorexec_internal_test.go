@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -512,7 +513,7 @@ func TestAdvisorJobs_CloseStopsTheCommand(t *testing.T) {
 		llm.Response{Output: []llm.Item{advisorCall("adv", toolAdvisor)}}, "high", remoteItem{})
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &scriptedClient{}, nil })
 	require.NoError(t, err)
-	jobs := &advisorJobs{ctx: t.Context(), e: e, sw: sw, provider: "openai", sessionID: "s", workspace: dir, logPath: filepath.Join(dir, "log"), cancels: map[operation.ID]context.CancelFunc{}}
+	jobs := &advisorJobs{ctx: t.Context(), e: e, sw: sw, provider: "openai", sessionID: "s", workspace: dir, logPath: filepath.Join(dir, "log"), cancels: map[operation.ID]context.CancelFunc{}, uses: &atomic.Int64{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	jobs.cancels["op"] = cancel
 	done := make(chan string, 1)

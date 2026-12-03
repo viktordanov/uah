@@ -12,7 +12,8 @@ type (
 	// shows the advisor). Ask is /advisor ask: the session checks the
 	// advisor is on and then sends Text, the message that tells the agent
 	// to call it, in the same call; Steer sends it to the run under way
-	// after its tool call, as enter does, when that run has the tool.
+	// at When, as the steer key that sent the command does, when that run
+	// has the tool and calls left; else it waits for the run's end.
 	// Quiet is an argument held until the session opened, which /advisor
 	// already answered: only an error shows then.
 	EffAdvisor struct {
@@ -20,6 +21,7 @@ type (
 		Ask   bool
 		Text  string
 		Steer bool
+		When  session.When
 		Quiet bool
 	}
 	// AdvisorShown is what the session says the advisor is then; OK is
@@ -90,8 +92,9 @@ func askRefusal(e AdvisorShown) string {
 
 // askAdvisor is /advisor ask's effect: an ordinary message that tells the
 // agent to call the advisor now, with the question's images, so it shows
-// in the transcript and the agent goes on with the advice. While the agent
-// works, it steers, as enter sends a message.
+// in the transcript and the agent goes on with the advice. Sent with a
+// steer key, it steers as that key sends a message; with tab, or while
+// idle, it goes after the run, or starts one.
 func (s *State) askAdvisor(question string) EffAdvisor {
 	text := "Call the advisor now for a second opinion on where things stand, then go on with its advice in mind."
 	if question != "" {
@@ -99,7 +102,12 @@ func (s *State) askAdvisor(question string) EffAdvisor {
 	}
 	s.Scroll = 0
 
-	return EffAdvisor{Ask: true, Text: s.withImages(text), Steer: s.Busy || s.Live != nil}
+	e := EffAdvisor{Ask: true, Text: s.withImages(text)}
+	if s.steering != nil && (s.Busy || s.Live != nil) {
+		e.Steer, e.When = true, *s.steering
+	}
+
+	return e
 }
 
 // advisorGuide is what /advisor adds to the status: how the advisor is

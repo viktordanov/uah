@@ -68,6 +68,11 @@ type Picker struct {
 
 // State is everything the TUI shows.
 type State struct {
+	// steering is set while a command sent with a steer key runs, with
+	// that key's timing (Steer.When), so /advisor ask's message goes as
+	// the key sends a message.
+	steering *session.When
+
 	Mode      Mode
 	SessionID string
 	Resumed   bool
