@@ -33,32 +33,32 @@ Most programs that ask for secrets take a helper program, an *askpass*, which th
 | `ssh`, `ssh-add`, `ssh-keygen` | `SSH_ASKPASS` with `SSH_ASKPASS_REQUIRE=force` | The tool itself. Prompt `Enter passphrase for …`. `SSH_ASKPASS_PROMPT` is empty for passphrases (it is only `confirm` or `none`) |
 | `git` over HTTPS | `GIT_ASKPASS` | `git-remote-http`. Prompt `Username for 'http://…':` |
 
-Neither Codex nor Claude Code answers a command's password prompt for the user (version 1: Codex sets `GIT_TERMINAL_PROMPT=0` on its own git commands; Claude Code lists `SUDO_ASKPASS` among variables that make a program run another program).
+Neither Codex nor Claude Code answers a command's password prompt for the user (version 1). Codex sets `GIT_TERMINAL_PROMPT=0` on the git commands it runs itself (`codex-rs/worktree/src/git.rs`), and a code search of openai/codex at rust-v0.172.0 finds no `SSH_ASKPASS`. Claude Code's binary lists `SUDO_ASKPASS` among variables that make a program run another program.
 
 ## Why version 1 was not safe
 
-Version 1 put `uah askpass` in every command's environment. The helper asked the TUI over the session's tool bridge, and the bridge trusted a request whose sender was the helper and whose parent was sudo or an ssh tool. The review found three flaws, and the measurements confirm them:
+Version 1 put `uah askpass` in every command's environment. The helper checked its own parent (sudo or an ssh tool) and asked the TUI over the session's tool bridge. The review found three flaws, and the measurements confirm them:
 
 1. **One executable.** sudo and OpenSSH run the variable as a single path, so `uah askpass` cannot be the value. Fixed below with a symlink `uah-askpass` to the uah binary, which selects askpass mode by `argv[0]`.
-2. **Who sent the request.** Every command has the socket and `UAH_TOOL_TOKEN`. Looking up the sender's PID, executable, and parent after the request does not prove who reads the answer. A test asker connected, forked a child to read, sent a large request, and exec'd the trusted helper. In 2 of 3 runs, the server saw the helper with `/usr/bin/ssh-keygen` as parent, answered, and the child got the throwaway passphrase. Also, macOS does not show another process's environment to the bridge (measured), so the bridge cannot check which askpass the program was told to run. Fixed below for sudo only: uah starts sudo itself, so no attacker program can come between sudo and the helper.
+2. **Who sent the request.** Every command has the socket and `UAH_TOOL_TOKEN`, so a check in the helper proves nothing. The review proposed checking at the bridge instead. That is not sound either: looking up the sender's PID, executable, and parent after the request does not prove who reads the answer. A test asker connected, forked a child to read, sent a large request, and exec'd the trusted helper. In 2 of 3 runs, the server saw the helper with `/usr/bin/ssh-keygen` as parent, answered, and the child got the throwaway passphrase. Also, macOS does not show another process's environment to the bridge (measured), so the bridge cannot check which askpass the program was told to run. Fixed below for sudo only: uah starts sudo itself, so no attacker program can come between sudo and the helper.
 3. **ssh remote passwords**, and more: what ssh does with an unlocked key is decided by the command. Not fixable at the bridge, so ssh is left out (see below).
 
 ## Step 0: no terminal for commands
 
-Start every command in a new session (`Setsid`, which is also a new process group, so stopping the group still works) instead of `Setpgid` only, in uah-core's `harness/primitives/process.go`. This is what bubblewrap's `--new-session` already does on Linux.
+Start every command in a new session (`Setsid`, which is also a new process group, so stopping the group still works) instead of `Setpgid` only, in uah-core's `harness/primitives/process.go`. This is a change to uah-core, outside uah. It is what bubblewrap's `--new-session` already does on Linux. Measured with uah-core's start emulated in a terminal, in a new session: the probe's `open /dev/tty` failed with ENXIO in 0.01 s, and `sudo -k true` failed in 0.03 s.
 
 - Then `/dev/tty` fails at once (ENXIO) for every command, sandboxed or not.
-- sudo fails at once with "a terminal is required to read the password".
+- sudo fails at once with "a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper".
 - ssh uses its askpass or fails.
 - Nothing draws over the TUI, and nothing stops until esc esc.
 
-The model reads the error and can ask the user to run the command. This step is small and safe, and it helps every program that reads the terminal (`passwd`, `mysql -p`, a terminal pinentry). It is worth doing even if nothing else is built.
+The model reads the error and can ask the user to run the command. This step is small, and it helps every program that reads the terminal (`passwd`, `mysql -p`, a terminal pinentry). It is worth doing even if nothing else is built.
 
 ## Step 1: sudo, when uah starts it
 
 The rule: only a command that uah itself starts may ask, with an environment that uah built.
 
-1. **Which commands.** The command must already be approved to run outside the sandbox, as today. It must also be **one plain `sudo` call**: `rules.Words` parses it as one simple command of literal words, its first word is `sudo`, and its options are only `-u user`, `-g group`, `-H`, `-i`, `-s`, and `--`. Anything else, such as `-S`, `-A`, `-p`, `-E`, `-e`, `-l`, `-v`, `-k`, a variable assignment, a pipe, a redirect, or `cd x && sudo …`, runs as today. After Step 0, sudo then fails fast.
+1. **Which commands.** The command must already be approved to run outside the sandbox, as today. It must also be **one plain `sudo` call**: `rules.Words` parses it as one simple command of literal words, its first word is `sudo`, and its options are only `-u user`, `-g group`, `-H`, `-i`, `-s`, and `--`. Anything else, such as `-S`, `-A`, `-p`, `-E`, `-e`, `-l`, `-v`, `-k`, a variable assignment, a pipe, a redirect, or `cd x && sudo …`, runs as today. After Step 0, sudo then fails fast. The check first takes off the pass-through wrappers that `cmdparse.Strip` knows (`rtk`, `rtk proxy`). The owner's instructions make the model write `rtk proxy …`, as the measured TUI run shows, so without this step Step 1 would never apply to the owner's commands.
 2. **How uah starts it.** uah runs `/usr/bin/sudo -A -k <options> -- <words>` by argv, with no shell. uah-core's process start already takes a path and arguments. The environment is the session's command environment without `LD_*`, `DYLD_*`, `BASH_ENV`, and `ENV`, plus two variables: `SUDO_ASKPASS=<opsDir>/bin/uah-askpass` and `UAH_ASKPASS_TOKEN`, a random one-time token. uah records sudo's PID and start time.
 3. **`-k`.** sudo neither reads nor writes its credential cache (sudo(8)). A correct password therefore leaves no ticket that a later command could use without a password.
 4. **The helper.** `uah-askpass` is a symlink to the uah binary in `<opsDir>/bin`, next to the `uah` link that the bridge already makes there (`bridgeBin`), outside every writable root. When `argv[0]` is `uah-askpass`, uah connects to the session's socket and sends the token. It prints the answer to stdout and exits 0, or exits 1 on a refusal. It does not use its prompt argument. On Linux it first makes itself non-dumpable. A separate binary would work too, but it adds an artifact to brew and the AUR and gives no extra safety.
@@ -78,7 +78,7 @@ This is sound because the command never chooses sudo's askpass, its environment,
 - **The field.** A masked field, new code in the overlay's state, because the TUI has its own composer and does not use bubbles `textinput`. Typed characters and a paste go into the field and show as dots. enter sends. esc refuses: the helper exits 1, and sudo says "no password was provided". After a wrong password, sudo runs the helper again, and the prompt says "try 2 of 3".
 - **The secret's path.** The key handler puts the secret in the field's buffer. A new `Session.AnswerSecret(id, []byte)` takes it to the waiting bridge request, then the helper's stdout takes it to sudo. The secret is never in an event, in `approval.Answer`, the transcript, the session file, the draft, the prompt history, or a log. uah clears the buffer after use. In Go, this clearing is best effort.
 - **Who answers.** Only the person at the TUI. A `PermissionRequest` hook, the auto-reviewer of auto mode, and saved rules never answer it. The measurements show that the auto-reviewer approves escalations by itself, so the password prompt can be the first time the person sees the command, and it must show the whole command. In `uah exec`, or a session with no person, the bridge refuses at once and sudo fails. A subagent's prompt reaches the person through its parent, as its approvals do (`internal/agents/ask.go`).
-- **Waiting.** As an approval waits: uah sets no timeout. The TUI shows the session's screen, and the program status reports `blocked`, so a terminal tab can show it while the person is elsewhere. The prompt ends when the person answers or refuses, or when the command is interrupted or the session closes. Whether sudo's own password timeout applies to an askpass is still to check.
+- **Waiting.** As an approval waits: uah sets no timeout. The TUI shows the session's screen, and the program status reports `blocked`, so a terminal tab can show it while the person works in another tab. One TUI holds one session: ctrl+s closes the current session before it opens another (`switchTo`), and closing declines what waits, so the prompt is refused and sudo fails. The prompt ends when the person answers or refuses, or when the command is interrupted or the session closes. Whether sudo's own password timeout applies to an askpass is still to check.
 
 ## ssh and git: left out
 
@@ -102,7 +102,7 @@ The ssh tools are usually started by git, not by uah, so uah cannot start them i
 | --- | --- | --- |
 | The model or a prompt injection, through a command in the sandbox | The user's password, from a fake dialog | sudo cannot run in the sandbox (measured). The bridge answers only a helper whose parent is a sudo that uah started. The dialog uses uah's own words |
 | A command that sets `SUDO_ASKPASS` itself, or runs `uah-askpass` | The password on its own stdout | uah puts the askpass and the token only in the environment of the sudo that uah starts. Without the token, the bridge refuses |
-| A command that races the bridge: it connects, forks, and execs the helper (this won 2 of 3 times against version 1) | The answer, through a forked copy of the socket | The sender's parent must be the sudo that uah started, by PID and start time. No command runs between that sudo and its helper |
+| A command that races the bridge: it connects, forks, and execs the helper (this won 2 of 3 times against a bridge-side check of the sender and its parent) | The answer, through a forked copy of the socket | The sender's parent must be the sudo that uah started, by PID and start time. No command runs between that sudo and its helper |
 | A background process from an earlier approved command (same user, no sandbox) | The token, from `/proc/<pid>/environ` on Linux | The token is not enough: the parent check still fails. The helper is non-dumpable on Linux. macOS hides the environment (measured) |
 | The approved command itself, once it runs as root | Anything | Nothing can stop it. Root is beyond any check, so the approval is the boundary, and the prompt comes only after it |
 | A later command that uses sudo's cached ticket | Root for 5 minutes without a prompt | `-k`: no ticket is read or written |
@@ -123,3 +123,4 @@ Recommend **not** building Step 1 in any of these cases:
 - **Plain `sudo …` commands are rare in the owner's sessions.** They were not counted here. Step 0 is then enough.
 - **The person rarely reads the escalated commands**, for example because auto mode approves them. The password prompt then gives root to a command that nobody read, unless the prompt shows the command in full and the person reads it there.
 - **On Linux, a check fails:** `SO_PEERCRED`, or reading the helper's `/proc/<pid>/exe`. Measure both before building.
+- **The model's commands reach uah in forms that the plain-`sudo` check does not take apart.** Wrappers other than `rtk` would hide sudo the same way. Count how the owner's sessions write sudo before building.
