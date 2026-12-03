@@ -44,11 +44,7 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		}
 		switch msg.String() {
 		case keyPgUp, keyPgDown, keyShiftUp, "shift+down":
-			if m.st.View == nil || m.st.AskerShown() { // the transcript shown under the questions
-				return m.scrollKey(msg.String())
-			}
-
-			return m, nil
+			return m.scrollKey(msg.String()) // the transcript shown under the questions
 		case "!", "/", "@":
 			if q.Typing() {
 				return m.typeKey(msg) // text, not shell mode or the menu
@@ -57,8 +53,10 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		if !q.Typing() {
 			return m, nil // the options take no text, so no key starts an answer by accident
 		}
-		if m.st.Config != nil || m.st.ModelPicker != nil || m.st.Find != nil || m.st.Backtrack != nil || m.st.History.Search != nil {
-			return m.typeKey(msg) // the answer, not a panel the questions cover
+		if msg.String() != keyCtrlC { // ctrl+c with text clears it, as for a message
+			// The answer: never a panel the questions cover, nor a key that
+			// changes the composer's mode (backspace leaves shell mode).
+			return m.typeKey(msg)
 		}
 	}
 	if m.st.Config != nil {
@@ -364,7 +362,7 @@ func (m Model) scroll(lines int) (term.Model, term.Cmd) {
 	if lines > 0 {
 		m.View() // refresh the limit: frames can lag behind a burst of wheel events
 		scrolled := m.st.Scroll
-		if m.st.View != nil {
+		if m.st.ViewShown() {
 			scrolled = m.st.View.St.Scroll
 		}
 		if limit := m.cache.MaxScroll(); limit >= 0 {

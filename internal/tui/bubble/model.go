@@ -138,8 +138,10 @@ type Model struct {
 	// once it ends.
 	watch    *session.AgentWatch
 	watchGen int
-	// keptDraft is the draft a subagent's questions put aside (keepDraft).
+	// keptDraft is the draft a subagent's questions put aside, empty too
+	// while kept says the questions have the composer (keepDraft).
 	keptDraft string
+	kept      bool
 	// viewIntent counts the view requests (opens and closes): only a watch
 	// that opens for the latest shows (onAgentOpened). watchIntent is the
 	// request the shown watch opened for, which its reopen keeps.
@@ -407,7 +409,10 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 
 			continue
 		case state.EffCancelAgentView:
-			m.viewIntent++ // the view still opening stays closed; the one shown stays
+			// The view still opening stays closed; the one shown stays, and
+			// its watch may still reopen.
+			m.viewIntent++
+			m.watchIntent = m.viewIntent
 
 			continue
 		case state.EffViewAgent:
@@ -432,16 +437,16 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 func (m *Model) keepDraft(asked bool) []term.Cmd {
 	q, ok := m.st.PendingQuestions()
 	switch {
-	case ok && !asked && q.AgentID != "" && m.composer.Value() != "":
+	case ok && !asked && q.AgentID != "":
 		// With its images: an answer typed meanwhile drops those its text
 		// does not name.
-		m.keptDraft = images.Join(m.composer.Value(), m.st.Attached)
+		m.keptDraft, m.kept = images.Join(m.composer.Value(), m.st.Attached), true
 		m.composer.Reset()
-	case !ok && m.keptDraft != "":
-		// As it was, never joined to an answer typed for questions that
-		// ended unanswered: the draft may be a shell command.
+	case !ok && m.kept:
+		// As it was, empty too, never joined to an answer typed for
+		// questions that ended unanswered: the draft may be a shell command.
 		kept := m.keptDraft
-		m.keptDraft = ""
+		m.keptDraft, m.kept = "", false
 		var effects []state.Effect
 		m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept})
 

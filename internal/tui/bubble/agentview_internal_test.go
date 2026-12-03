@@ -111,4 +111,47 @@ func TestQuestionKeys_OverAPanel(t *testing.T) {
 	m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "b1", Nickname: "Babbage"})
 	next, _ = m.onKey(term.KeyPressMsg{Code: term.KeyPgUp})
 	assert.Equal(t, 0, next.(Model).st.View.St.Scroll, "Babbage's view is not the one shown")
+	assert.Positive(t, next.(Model).st.Scroll, "the session's transcript, shown under the question, scrolls")
 }
+
+// TestKeepDraft_ShellAndEmpty: the questions own the composer even when it
+// was empty, so an answer left by questions that ended unanswered never
+// stays to be sent; and keys typed into the answer never change the
+// composer's mode, so a shell command put aside comes back as one.
+func TestKeepDraft_ShellAndEmpty(t *testing.T) {
+	asked := session.QuestionsAsked{ID: "q1", Questions: []engine.Question{{ID: "q", Header: "Pick", Question: "Which?",
+		Options: []engine.QuestionOption{{Label: "A", Description: "a"}}}}, AgentID: "a1", AgentPath: []string{"Ada"}}
+	m := New(context.Background(), Deps{})
+	m.st, _ = state.Reduce(m.st, asked)
+	m.keepDraft(false)
+	m.composer.SetValue("half an answer")
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
+	m.keepDraft(true)
+	assert.Empty(t, m.composer.Value(), "the empty draft is back")
+
+	m = New(context.Background(), Deps{})
+	m.st, _ = state.Reduce(m.st, state.EnterShell{})
+	require.True(t, m.st.Shell)
+	m.composer.SetValue("ls")
+	m.st, _ = state.Reduce(m.st, asked)
+	m.keepDraft(false)
+	next, _ := m.onKey(term.KeyPressMsg{Code: '2', Text: "2"}) // "Type your own answer"
+	m = next.(Model)
+	next, _ = m.onKey(term.KeyPressMsg{Code: term.KeyBackspace})
+	m = next.(Model)
+	assert.True(t, m.st.Shell, "backspace on the empty answer stays in the answer")
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
+	m.keepDraft(true)
+	assert.Equal(t, "ls", m.composer.Value())
+	assert.True(t, m.st.Shell, "still a shell command")
+}
+
+// TestAgentView_CancelKeepsTheShownWatch: calling off a view still opening
+// leaves the shown watch able to reopen.
+func TestAgentView_CancelKeepsTheShownWatch(t *testing.T) {
+	m := Model{viewIntent: 1, watchIntent: 1}
+	m.apply([]state.Effect{state.EffViewAgent{ID: "b"}, state.EffCancelAgentView{}})
+	assert.Equal(t, 3, m.viewIntent, "the open for b is stale")
+	assert.Equal(t, m.viewIntent, m.watchIntent, "the shown watch's reopen is current")
+}
+

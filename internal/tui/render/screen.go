@@ -53,7 +53,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	// An approval or a question is the session's: it shows there, but for
 	// a subagent's question whose agent the user opened (ctrl+o), which
 	// shows over that agent's transcript.
-	if s.View != nil && len(s.Approvals) == 0 && (len(s.Questions) == 0 || s.AskerShown()) {
+	if s.ViewShown() {
 		return agentScreen(s, c, f)
 	}
 	var top []string

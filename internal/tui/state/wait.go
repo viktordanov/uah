@@ -31,7 +31,7 @@ func (w Wait) Text() string { return joinDetail(w.What, w.Path, w.Detail) }
 // outlive the main agent's run: esc skips them and stops no run.
 func (s State) AskerWait() (Wait, bool) {
 	q, ok := s.PendingQuestions()
-	if !ok || q.AgentID == "" || q.Sent {
+	if !ok || q.AgentID == "" || q.Sent || len(s.Approvals) > 0 { // an approval shows first, and esc declines it
 		return Wait{}, false
 	}
 

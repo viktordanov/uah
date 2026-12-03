@@ -100,6 +100,13 @@ func (EffSkipQuestions) effect()   {}
 // Rex" for Ada's subagent Rex ("": the main agent).
 func (q *Questions) Asker() string { return strings.Join(q.AgentPath, " › ") }
 
+// ViewShown reports whether the screen shows the agent view: it is open,
+// and no approval or question covers it, but a subagent's questions whose
+// agent the user opened (ctrl+o), which show over it.
+func (s State) ViewShown() bool {
+	return s.View != nil && len(s.Approvals) == 0 && (len(s.Questions) == 0 || s.AskerShown())
+}
+
 // AskerShown reports whether the agent view shows the asking subagent's
 // transcript under its questions (ctrl+o).
 func (s State) AskerShown() bool {

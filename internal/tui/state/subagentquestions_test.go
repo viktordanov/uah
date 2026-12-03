@@ -175,6 +175,9 @@ func TestSubagentQuestions_Wait(t *testing.T) {
 	w, ok := childAsked(t).AskerWait()
 	require.True(t, ok, "also while the main agent is idle")
 	assert.Equal(t, "esc to skip", w.Hint)
+	approving, _ := apply(childAsked(t), session.ApprovalRequested{At: t0, ID: "a1", Command: "git push"})
+	_, ok = approving.AskerWait()
+	assert.False(t, ok, "an approval shows first, where esc declines")
 
 	s, _ := apply(childAsked(t), core.RunStarted{At: t0, RunID: "r1"})
 	w, ok = s.CurrentWait()

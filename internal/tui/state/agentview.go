@@ -173,7 +173,12 @@ func (s *State) onAgentView(ev any) ([]Effect, bool) {
 
 			return []Effect{EffAgentSend{ID: v.ID, Text: s.withImages(text), When: when}}, true
 		}
-	case ScrollBy, ScrollToBottom, Anchored, ToggleDetails:
+	case ScrollBy, ScrollToBottom, Anchored:
+		if !s.ViewShown() { // the session's screen, which a prompt shows over the view
+			return nil, false
+		}
+		*v.St, _ = Reduce(*v.St, ev)
+	case ToggleDetails:
 		*v.St, _ = Reduce(*v.St, ev)
 	default:
 		return nil, false
