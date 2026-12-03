@@ -19,7 +19,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 164 | Compaction quality after many rounds | in progress | Owner: what next; the 8k ledger ships in v1.19.0 |
-| 166 | Review with instructions, and a session to continue | researching | Agent: research; then owner decisions |
+| 166 | Review with instructions, and a session to continue | researched | Owner: decisions in `166-review-instructions/research.md` |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -129,12 +129,13 @@ Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [co
 
 ### 166 · Review with instructions, and a session to continue
 
-Folder: `166-review-instructions/` (appears with the first result).
+Folder: [166-review-instructions/](166-review-instructions/research.md).
 
 **Intent.** The owner, 2026-12-03: "the ability to add custom instructions when doing a review even against a branch and the ability to maybe continue a session after a one off review from the command". Today `uah review` takes one target: `--uncommitted`, `--base`, `--commit`, or custom instructions alone ("review one target"), so a branch review cannot carry a focus, and a one-off review leaves no way to ask it follow-ups or act on its findings. Study both, with what Codex and Claude Code do.
 
 **Progress.**
 - 2026-12-03 · Added; a research agent studies it.
+- 2026-12-03 · Researched (1eaf709a, 1eaff818), size M: instructions with any target (Codex refuses that too, openai/codex#22145); a one-off review loses its findings, so save them and print the session to continue.
 
 ## Done
 
