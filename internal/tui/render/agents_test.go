@@ -38,7 +38,7 @@ func TestScreen_AgentView(t *testing.T) {
 	out := ansi.Strip(screen(s, ""))
 	lines := strings.Split(out, "\n")
 	assert.Equal(t, "╭"+strings.Repeat("─", 98)+"╮", lines[0])
-	assert.Regexp(t, `^│ AGENT VIEW · Ada +alt\+← alt\+→ switch agents │$`, lines[1], "no esc esc while the agent is idle")
+	assert.Regexp(t, `^│ AGENT VIEW · Ada +ctrl\+o back to main · alt\+← alt\+→ switch agents │$`, lines[1], "no esc esc while the agent is idle")
 	assert.Contains(t, out, "the child's answer")
 	assert.NotContains(t, out, "the parent's answer")
 	assert.Contains(t, out, "gpt-child", "the footer is the agent's")

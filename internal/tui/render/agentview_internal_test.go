@@ -12,19 +12,21 @@ import (
 // Narrower, the keys go first, then the path keeps its last name, then the
 // words are cut; the band always fills the width.
 func TestViewBand(t *testing.T) {
-	const up = "ctrl+o back to main · alt+← up to Ada"
+	back := []string{"ctrl+o back to main"}
+	up := []string{"ctrl+o back to main", "alt+← up to Ada"}
 	for _, tc := range []struct {
 		path []string
-		keys string
+		keys []string
 		w    int
 		want string
 	}{
-		{[]string{"Ada"}, "ctrl+o back to main", 80, " AGENT VIEW · Ada                                           ctrl+o back to main "},
+		{[]string{"Ada"}, back, 80, " AGENT VIEW · Ada                                           ctrl+o back to main "},
 		{[]string{"Ada", "Rex"}, up, 80, " AGENT VIEW · Ada › Rex                   ctrl+o back to main · alt+← up to Ada "},
-		{[]string{"Ada", "Rex"}, up, 60, " AGENT VIEW · Ada › Rex                                     "},
+		{[]string{"Ada", "Rex"}, up, 60, " AGENT VIEW · Ada › Rex                 ctrl+o back to main "},
+		{[]string{"Ada", "Rex"}, up, 40, " AGENT VIEW · Ada › Rex                 "},
 		{[]string{"Ada", "Rex"}, up, 23, " AGENT VIEW · Rex      "},
-		{[]string{"Ada"}, "ctrl+o back to main", 12, " AGENT VIEW…"},
-		{[]string{"Ada"}, "", 30, " AGENT VIEW · Ada             "},
+		{[]string{"Ada"}, back, 12, " AGENT VIEW…"},
+		{[]string{"Ada"}, nil, 30, " AGENT VIEW · Ada             "},
 	} {
 		got := amber.viewBand(tc.path, tc.keys, tc.w)
 		assert.Equal(t, tc.want, ansi.Strip(got), "%v at %d", tc.path, tc.w)

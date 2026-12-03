@@ -159,6 +159,12 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 			return m.dispatch(state.LeaveShell{}) // shell mode ends; nothing to delete
 		}
 		m.eatPlaceholder()
+	case "ctrl+o":
+		// In any agent view, back to the main agent; on the main view a
+		// subagent's questions take it (questionIntent).
+		if m.st.ViewShown() {
+			return m.dispatch(state.CloseAgentView{})
+		}
 	case "shift+tab":
 		return m.dispatch(state.CycleMode{})
 	case "alt+,":

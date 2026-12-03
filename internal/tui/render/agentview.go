@@ -1,6 +1,8 @@
 package render
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -44,7 +46,6 @@ func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	inner := f
 	inner.Width = f.Width - 2*inset
 	inner.Height = max(f.Height-1-2*inset, 1) // the band, and the frame's top and bottom edges
-	inner.nested = true
 	st := *v.St
 	st.History = s.History // the composer and its ctrl+r search are the session's
 	st.FileLinks, st.Host = s.FileLinks, s.Host
@@ -90,41 +91,83 @@ func (st *Styles) frame(band string, lines []string, w, h int) []string {
 
 // viewBand is the agent view's band, w cells wide on the accent: `AGENT
 // VIEW · Ada › Rex`, the nicknames from the main agent's child down to the
-// viewed agent, and the keys at the right end. Too narrow, the keys go
-// first, then the path keeps its last name, then the words are cut.
-func (st *Styles) viewBand(path []string, keys string, w int) string {
+// viewed agent, and the keys at the right end, the most needed first. Too
+// narrow, the keys go from the last, then the path keeps its last name,
+// then the words are cut.
+func (st *Styles) viewBand(path, keys []string, w int) string {
 	if w <= 0 {
 		return ""
 	}
 	label := func(names []string) string { return " AGENT VIEW · " + strings.Join(names, " › ") }
 	left := label(path)
-	if keys == "" || ansi.StringWidth(left)+bandGap+ansi.StringWidth(keys)+1 > w {
-		keys = ""
+	right := ""
+	for n := len(keys); n > 0; n-- {
+		if r := strings.Join(keys[:n], " · ") + " "; ansi.StringWidth(left)+bandGap+ansi.StringWidth(r) <= w {
+			right = r
+
+			break
+		}
+	}
+	if right == "" {
 		if len(path) > 1 && ansi.StringWidth(left)+1 > w {
 			left = label(path[len(path)-1:])
 		}
 		left = ansi.Truncate(left, w, "…")
-	} else {
-		keys += " "
 	}
-	gap := strings.Repeat(" ", max(w-ansi.StringWidth(left)-ansi.StringWidth(keys), 0))
+	gap := strings.Repeat(" ", max(w-ansi.StringWidth(left)-ansi.StringWidth(right), 0))
 
-	return st.header.Bold(true).Render(left + gap + keys)
+	return st.header.Bold(true).Render(left + gap + right)
 }
 
 // viewKeys are the keys that leave the agent view, as they work in it now:
-// ctrl+o back from the asking agent's view (alt+← on the options goes back
-// to the main agent too); in a view opened with /agents or alt+arrows,
-// alt+← and alt+→ step through the agents, and esc esc interrupts the
-// agent while it works.
-func viewKeys(s state.State) string {
+// ctrl+o back to the main agent in any view; in a view opened with /agents
+// or alt+arrows, alt+← and alt+→ also step through the agents, and esc esc
+// interrupts the agent while it works.
+func viewKeys(s state.State) []string {
+	keys := []string{"ctrl+o back to main"}
 	if s.AskerShown() {
-		return "ctrl+o back to main"
+		return keys
 	}
-	keys := "alt+← alt+→ switch agents"
+	keys = append(keys, "alt+← alt+→ switch agents")
 	if st := s.View.St; st.Live != nil || st.Busy {
-		keys += " · esc esc interrupts"
+		keys = append(keys, "esc esc interrupts")
 	}
 
 	return keys
+}
+
+// agentsNote is the compact footer's note on the subagents, first among
+// its items on the right: `2 agents` dim while they run, or, while a
+// subagent's questions wait, `● Rex asks you · ctrl+o` in the accent (`● 2
+// agents ask you · ctrl+o` for several), as ctrl+o opens the one that
+// asks. "" while none runs or asks.
+func agentsNote(s state.State) (text string, asks bool) {
+	var askers []string // each asking agent's path, once
+	name := ""
+	for _, q := range s.Questions {
+		if q.AgentID == "" || q.Sent || slices.Contains(askers, q.Asker()) {
+			continue
+		}
+		askers = append(askers, q.Asker())
+		if n := len(q.AgentPath); n > 0 {
+			name = q.AgentPath[n-1] // the one that asks: Rex in Ada › Rex
+		}
+	}
+	switch {
+	case len(askers) == 1:
+		return "● " + name + " asks you · ctrl+o", true
+	case len(askers) > 1:
+		return fmt.Sprintf("● %d agents ask you · ctrl+o", len(askers)), true
+	}
+	n := 0
+	for _, it := range s.Agents() {
+		if state.Working(it) {
+			n++
+		}
+	}
+	if n == 0 {
+		return "", false
+	}
+
+	return plural(n, "agent"), false
 }

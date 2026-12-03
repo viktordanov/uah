@@ -75,7 +75,7 @@ func TestScreen_AgentViewFrame(t *testing.T) {
 		})
 	}
 	_, lines, _ := frameScreen(s, render.Amber, 120, 20)
-	assert.Regexp(t, `^│ AGENT VIEW · Ada +alt\+← alt\+→ switch agents · esc esc interrupts │$`, lines[1], "esc esc while the agent works")
+	assert.Regexp(t, `^│ AGENT VIEW · Ada +ctrl\+o back to main · alt\+← alt\+→ switch agents · esc esc interrupts │$`, lines[1], "esc esc while the agent works")
 	assert.True(t, strings.HasPrefix(lines[19], "╰"))
 	_, lines, _ = frameScreen(s, render.Amber, 36, 20)
 	assert.Equal(t, " AGENT VIEW · Ada", strings.TrimRight(lines[0], " "), "the keys go first")
@@ -131,6 +131,63 @@ func bg(c color.Color) string {
 	return fmt.Sprintf("48;2;%d;%d;%d", r>>8, g>>8, b>>8)
 }
 
+// footerAt is the screen's last row, w columns wide, raw and without styles.
+func footerAt(s state.State, t render.Theme, w int) (raw, plain string) {
+	raw, lines, _ := frameScreen(s, t, w, 30)
+	rows := strings.Split(raw, "\n")
+
+	return rows[len(rows)-1], lines[len(lines)-1]
+}
+
+// TestFooter_Agents: while subagents run, the compact footer's items on
+// the right start with how many, dim, at 80 and 120 columns; the top of
+// the screen is as without them.
+func TestFooter_Agents(t *testing.T) {
+	for _, w := range []int{80, 120} {
+		for _, tc := range []struct {
+			n    int
+			want string
+		}{{1, "1 agent · ctrl+t details · / commands"}, {3, "3 agents · ctrl+t details · / commands"}} {
+			raw, plain := footerAt(running(tc.n), render.Amber, w)
+			assert.True(t, strings.HasSuffix(strings.TrimRight(plain, " "), tc.want), "%d at %d: %q", tc.n, w, plain)
+			assert.Equal(t, w, ansi.StringWidth(plain))
+			assert.NotContains(t, raw, fg(render.Amber.Accent), "dim")
+		}
+		_, lines, _ := frameScreen(running(3), render.Amber, w, 30)
+		_, without, _ := frameScreen(base(), render.Amber, w, 30)
+		assert.Equal(t, without[0], lines[0], "the top as before")
+	}
+	_, plain := footerAt(base(), render.Amber, 80)
+	assert.NotContains(t, plain, "agent", "none while no subagent runs")
+	done := apply(base(), engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentCompleted, Started: t0})
+	_, plain = footerAt(done, render.Amber, 80)
+	assert.NotContains(t, plain, "agent")
+}
+
+// TestFooter_AgentAsks: a subagent's questions turn the note into `● Rex
+// asks you · ctrl+o` in the accent, or how many ask, in both themes; a
+// narrow footer cuts its left side first.
+func TestFooter_AgentAsks(t *testing.T) {
+	ask := func(s state.State, id, agent string, path ...string) state.State {
+		return apply(s, session.QuestionsAsked{At: t0, ID: id, CallID: "c" + id, Questions: migration[:1], AgentID: agent, AgentPath: path})
+	}
+	for _, theme := range []render.Theme{render.Amber, render.AmberLight} {
+		for _, w := range []int{80, 120} {
+			s := ask(running(3), "q1", "a1", "Ada", "Rex")
+			raw, plain := footerAt(s, theme, w)
+			assert.Contains(t, plain, "● Rex asks you · ctrl+o", "at %d", w)
+			assert.Contains(t, raw, fg(theme.Accent)+"m● Rex asks you · ctrl+o", "in the accent")
+			assert.Equal(t, w, ansi.StringWidth(plain))
+
+			_, plain = footerAt(ask(s, "q2", "a2", "Cy"), theme, w)
+			assert.Contains(t, plain, "● 2 agents ask you · ctrl+o")
+		}
+	}
+	_, plain := footerAt(ask(running(3), "q1", "a1", "Ada", "Rex"), render.Amber, 40)
+	assert.True(t, strings.HasSuffix(strings.TrimRight(plain, " "), "● Rex asks you · ctrl+o"), "%q", plain)
+	assert.Equal(t, 40, ansi.StringWidth(plain))
+}
+
 // running are n working subagents, started a minute and more apart.
 func running(n int) state.State {
 	s := base()
@@ -143,93 +200,3 @@ func running(n int) state.State {
 }
 
 var names = []string{"Ada", "Rex", "Cy", "Dot", "Eve", "Fay", "Gus", "Hal", "Ivy"}
-
-// TestScreen_AgentStrip: while subagents work, the main view's first row
-// is the strip: the count, each agent and its state, as many as fit in 80
-// columns and then how many more.
-func TestScreen_AgentStrip(t *testing.T) {
-	for _, tc := range []struct {
-		n    int
-		want string
-	}{
-		{1, "▍ 1 agent  Ada running 1m 12s"},
-		{3, "▍ 3 agents  Ada running 3m 12s  Rex running 2m 12s  Cy running 1m 12s"},
-		{9, "▍ 9 agents  Ada running 9m 12s  Rex running 8m 12s  Cy running 7m 12s  +6 more"},
-	} {
-		t.Run(fmt.Sprint(tc.n), func(t *testing.T) {
-			_, lines, _ := frameScreen(running(tc.n), render.Amber, 80, 24)
-			assert.Equal(t, tc.want, strings.TrimRight(lines[0], " "))
-			assert.Equal(t, 80, ansi.StringWidth(lines[0]), "on the band across the width")
-		})
-	}
-	golden(t, "agentstrip-3", screen(running(3), ""))
-}
-
-// TestScreen_AgentStripNone: no strip while no subagent works, so the main
-// view is drawn as without agents.
-func TestScreen_AgentStripNone(t *testing.T) {
-	done := apply(base(), engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentCompleted, Started: t0})
-	for _, s := range []state.State{base(), done} {
-		_, lines, _ := frameScreen(s, render.Amber, 80, 24)
-		assert.NotContains(t, strings.Join(lines, "\n"), "▍")
-		assert.NotContains(t, strings.Join(lines, "\n"), "agents")
-	}
-}
-
-// TestScreen_AgentStripAsks: an agent whose questions wait shows first,
-// `asks you` in the accent, and ctrl+o opens it from the right end; not
-// while an approval covers the questions.
-func TestScreen_AgentStripAsks(t *testing.T) {
-	for _, theme := range []render.Theme{render.Amber, render.AmberLight} {
-		s := apply(running(9), session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: migration[:1], AgentID: "a5", AgentPath: []string{"Eve", "Rex"}})
-		raw, lines, _ := frameScreen(s, theme, 80, 30)
-		assert.Regexp(t, `^▍ 9 agents  Eve asks you  Ada running 9m 12s  .*\+\d more +ctrl\+o open $`, lines[0])
-		assert.Equal(t, 80, ansi.StringWidth(lines[0]))
-		top := strings.Split(raw, "\n")[0]
-		assert.Contains(t, top, fg(theme.Accent)+"masks you", "asks you in the accent")
-		assert.Contains(t, top, bg(theme.Band), "on the band")
-	}
-	s := apply(running(1), session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: migration[:1], AgentID: "a1", AgentPath: []string{"Ada"}})
-	_, lines, _ := frameScreen(s, render.Amber, 80, 30)
-	assert.Regexp(t, `^▍ 1 agent  Ada asks you +ctrl\+o open $`, lines[0])
-	s = apply(s, session.ApprovalRequested{At: t0, ID: "p1", Command: "rm -rf build"})
-	_, lines, _ = frameScreen(s, render.Amber, 80, 30)
-	assert.NotContains(t, lines[0], "ctrl+o", "the approval takes the keys")
-}
-
-// TestAt_UnderTheStrip: the strip is not text to select: its row maps to
-// nothing, and the transcript's rows under it map to the same lines as
-// without it.
-func TestAt_UnderTheStrip(t *testing.T) {
-	s, msg, _ := selectRun(t)
-	c := render.NewCache(render.Amber)
-	plain := strings.Split(ansi.Strip(rawScreen(s, c)), "\n")
-	row := rowWith(plain, "show me")
-	before, _, ok := c.At(5, row, false)
-	require.True(t, ok)
-	assert.Equal(t, pos(msg, 2, 5), before)
-
-	s = apply(s, engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentRunning, Started: t0})
-	out := strings.Split(ansi.Strip(rawScreen(s, c)), "\n")
-	require.True(t, strings.HasPrefix(out[0], "▍ 1 agent"))
-	_, _, ok = c.At(3, 0, false)
-	assert.False(t, ok, "the strip")
-	got, text, ok := c.At(5, rowWith(out, "show me"), false)
-	require.True(t, ok)
-	assert.Equal(t, before, got)
-	assert.NotContains(t, text, "agent")
-	got, _, ok = c.At(0, 0, true)
-	require.True(t, ok, "a drag onto the strip clamps to the transcript")
-	assert.NotEqual(t, "", got.Key)
-	assert.Negative(t, c.Edge(0), "and scrolls up from it")
-}
-
-func rowWith(lines []string, text string) int {
-	for i, l := range lines {
-		if strings.Contains(l, text) {
-			return i
-		}
-	}
-
-	return -1
-}

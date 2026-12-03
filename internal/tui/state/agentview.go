@@ -37,7 +37,7 @@ type (
 		ID     string
 		Events []core.Event
 	}
-	// CloseAgentView returns to the session's own transcript.
+	// CloseAgentView returns to the session's own transcript (ctrl+o).
 	CloseAgentView struct{}
 	// SwitchAgent moves to the next (+1) or previous (-1) of the main
 	// agent and its subagents, in the order they started, as Codex's
@@ -166,7 +166,7 @@ func (s *State) onAgentView(ev any) ([]Effect, bool) {
 		case command && (name == cmdAgentsName || name == "quit" || name == "exit"):
 			return nil, false
 		case command:
-			v.St.notice(session.LevelWarning, fmt.Sprintf("/%s is for the main agent; alt+← returns to it", name))
+			v.St.notice(session.LevelWarning, fmt.Sprintf("/%s is for the main agent; ctrl+o returns to it", name))
 		default:
 			v.St.Scroll = 0
 			v.St.follow()
@@ -231,7 +231,7 @@ func (s *State) switchAgent(delta int) []Effect {
 }
 
 // esc in the agent view works as it does for the main agent: twice
-// interrupts the agent while it works. alt+← returns to the main agent.
+// interrupts the agent while it works. ctrl+o returns to the main agent.
 func (v *AgentView) esc(now time.Time) []Effect {
 	st := v.St
 	if st.Live == nil && !st.Busy {

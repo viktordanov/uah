@@ -241,3 +241,24 @@ func composerWidth(m term.Model) int {
 
 	return c.Width()
 }
+
+// TestAgentView_CtrlOBack: ctrl+o in a view opened with /agents (no
+// question) returns to the main view, and the band says so; on the main
+// view with nothing asking it does nothing.
+func TestAgentView_CtrlOBack(t *testing.T) {
+	var m term.Model = New(context.Background(), Deps{})
+	m, _ = m.Update(term.WindowSizeMsg{Width: 100, Height: 30})
+	next := make(chan core.Event)
+	close(next)
+	m, _ = m.Update(agentOpenedMsg{w: &session.AgentWatch{ID: "a1", Nickname: "Ada", Next: next, Stop: func() {}}})
+	require.True(t, m.(Model).st.ViewShown())
+	assert.Contains(t, ansi.Strip(m.View().Content), "ctrl+o back to main · alt+← alt+→ switch agents")
+
+	m, _ = m.Update(term.KeyPressMsg{Code: 'o', Mod: term.ModCtrl})
+	assert.Nil(t, m.(Model).st.View, "back on the main view")
+	assert.NotContains(t, ansi.Strip(m.View().Content), "AGENT VIEW")
+	assert.Equal(t, 100-2, composerWidth(m), "the composer has the whole width again")
+
+	m, _ = m.Update(term.KeyPressMsg{Code: 'o', Mod: term.ModCtrl})
+	assert.Nil(t, m.(Model).st.View, "nothing asks: nothing opens")
+}
