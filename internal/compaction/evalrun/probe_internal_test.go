@@ -3,11 +3,13 @@ package evalrun
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -517,4 +519,65 @@ func TestRefName_KeysTheReferenceByItsInputs(t *testing.T) {
 	saved := Reference{Case: c.Case(), Inputs: &RefInputs{TailTokens: plan.TailTokens, Model: plan.Model, Effort: plan.Effort}}
 	_, _, err := CompleteReference(t.Context(), other, saved, nil, 0, nil)
 	assert.ErrorContains(t, err, "other settings")
+}
+
+// bigRemote is a remote compaction whose item is far larger than its
+// placeholder: the call's output is out tokens.
+type bigRemote struct{ out int64 }
+
+func (b bigRemote) CompactRemote(context.Context, []llm.Item) (jsontext.Value, llm.Usage, error) {
+	return jsontext.Value(`{"type":"compaction","encrypted_content":"x"}`), llm.Usage{OutputTokens: b.out}, nil
+}
+
+// TestReplayHistory_PricesTheRemoteItem: after a remote compaction the
+// replay's floor, and the running estimate after it (Verify), count the
+// provider's item, not the short placeholder the view holds, as the
+// record's own stats do.
+func TestReplayHistory_PricesTheRemoteItem(t *testing.T) {
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	history, est, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
+	require.NoError(t, err)
+	const item = 3_000
+	chains, err := ReplayHistory(context.Background(), ids[0], history, est, ChainOptions{
+		Strategies: []Chained{RemoteChained()}, Window: remoteWindow, Verify: true,
+		Remote: func([]llm.Item, *compaction.Record) compaction.RemoteCompactor { return bigRemote{out: item} },
+	})
+	require.NoError(t, err)
+	require.Len(t, chains, 1)
+	require.NotEmpty(t, chains[0].Rounds)
+	r := chains[0].Rounds[0]
+	view, err := compaction.Apply(history[:r.Point], *r.Record)
+	require.NoError(t, err)
+	assert.Equal(t, est.Request(view)+compaction.RemoteItemExtra(*r.Record, item), r.Floor)
+	assert.Greater(t, r.Floor, est.Request(view)+item/2, "the item counts")
+}
+
+// TestReplayHistory_HoldsTheConcurrency: with a concurrency of one, the
+// strategies replay one at a time, so no two summary calls overlap.
+func TestReplayHistory_HoldsTheConcurrency(t *testing.T) {
+	_, ids, err := Sessions(fixtureSessions)
+	require.NoError(t, err)
+	history, est, err := CaptureHistory(context.Background(), t.TempDir(), fixtureSessions, ids[0])
+	require.NoError(t, err)
+	var mu sync.Mutex
+	open, most, calls := 0, 0, 0
+	sums := &Summaries{Live: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		mu.Lock()
+		open, calls = open+1, calls+1
+		most = max(most, open)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		open--
+		mu.Unlock()
+
+		return compaction.Summary{Text: "summary"}, nil
+	}}
+	_, err = ReplayHistory(context.Background(), ids[0], history, est, ChainOptions{
+		Strategies: OnlyChained(ChainStrategies(), []string{"summary + ledger", "codex (summary)"}), Window: 8_000, MaxRounds: 2, Summaries: sums, Concurrency: 1,
+	})
+	require.NoError(t, err)
+	assert.Greater(t, calls, 1)
+	assert.Equal(t, 1, most)
 }

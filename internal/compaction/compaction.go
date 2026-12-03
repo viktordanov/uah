@@ -298,6 +298,14 @@ func RemotePlaceholder(r Record) string {
 	return "[" + RemoteMarker(r) + "] " + remotePlaceholderText
 }
 
+// RemoteItemExtra is how many more tokens a remote compaction's item
+// weighs in a request than RemotePlaceholder, which the request's estimate
+// prices instead: the item is about as large as the call's output
+// (itemTokens).
+func RemoteItemExtra(r Record, itemTokens int64) int64 {
+	return itemTokens - int64(ApproxTokens(RemotePlaceholder(r)))
+}
+
 // SummaryText is what the summary message carries after the prefix: the
 // summary, then the ledger.
 func (r Record) SummaryText() string {
