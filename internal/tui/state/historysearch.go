@@ -59,6 +59,16 @@ type (
 	SearchCancel struct{}
 )
 
+// SearchShown reports whether the ctrl+r search has the keys, the footer,
+// and the cursor: it is open, and no approval or question takes the input
+// over it. The search waits under them, and shows again once they close.
+func (s State) SearchShown() bool {
+	_, approval := s.PendingApproval()
+	_, questions := s.PendingQuestions()
+
+	return s.History.Search != nil && !approval && !questions
+}
+
 // onSearch handles the search intents; ok is false for any other event.
 func (s *State) onSearch(ev any) (effects []Effect, ok bool) {
 	switch ev.(type) {

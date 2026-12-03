@@ -76,9 +76,10 @@ func (m Model) runHistory(e state.Effect) (term.Cmd, bool) {
 }
 
 // searchCursor puts the terminal's cursor after the search's query in the
-// footer, below the composer's band row, as Codex does.
+// footer, below the composer's band row, as Codex does; not while a
+// question or an approval takes the input over the search.
 func (m Model) searchCursor(c *term.Cursor, composerRow int) {
-	if m.st.History.Search == nil {
+	if !m.st.SearchShown() {
 		return
 	}
 	c.Y = composerRow + m.composer.Height() + 1

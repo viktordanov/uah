@@ -463,7 +463,7 @@ func compactHint(s state.State) string {
 }
 
 func (st *Styles) footerLine(s state.State, w int) string {
-	if s.History.Search != nil {
+	if s.SearchShown() {
 		return st.searchLine(s.History.Search, w)
 	}
 	if !s.Details {
