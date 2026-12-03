@@ -141,31 +141,48 @@ func viewKeys(s state.State) []string {
 // `  main  ›  Ada 1m 12s  ·  Rex asks you`, indented as the tool lines.
 // main, the marks, and the times are dim, the nicknames in the terminal's
 // own color, and ` asks you` in the accent for an agent whose questions
-// wait. `ctrl+o` is dim two columns in from the right end while ctrl+o
-// opens the agent that asks. The agents that do not fit are counted as
-// `+3`. None, and no blank rows, while no subagent works.
+// wait. The hints are dim, two columns in from the right end: `ctrl+o`
+// while ctrl+o opens the agent that asks, then `alt+← alt+→ agents`, which
+// open the first and the last agent's view. They give way, the last first,
+// before any agent does; the agents that do not fit are counted as `+3`.
+// None, and no blank rows, while no subagent works.
 func (st *Styles) agentsLine(s state.State, w int) []string {
 	entries := agentEntries(s)
 	if len(entries) == 0 || w <= 0 {
 		return nil
 	}
+	var hints []string
+	if q, ok := s.PendingQuestions(); ok && q.AgentID != "" && len(s.Approvals) == 0 {
+		hints = append(hints, "ctrl+o") // it opens the agent that asks
+	}
+	if s.AgentsRunning() {
+		hints = append(hints, "alt+← alt+→ agents") // on an empty composer (SwitchAgent)
+	}
+	// The hints give way before any agent: the last first.
+	for n := len(hints); ; n-- {
+		if line, all := st.crumbs(entries, strings.Join(hints[:n], " · "), w); all || n == 0 {
+			return []string{"", ansi.Truncate(line, w, "…"), ""}
+		}
+	}
+}
+
+// crumbs lays out the agents line w cells wide with right at its right end,
+// two columns in; all says every agent fit, none counted as `+N`.
+func (st *Styles) crumbs(entries []agentEntry, right string, w int) (line string, all bool) {
 	const (
 		indent = "  "
 		lead   = "main  ›  "
 		sep    = "  ·  "
-		margin = 2 // after ctrl+o
+		margin = 2 // after the hints
 	)
-	right := ""
-	if q, ok := s.PendingQuestions(); ok && q.AgentID != "" && len(s.Approvals) == 0 {
-		right = "ctrl+o" // it opens the agent that asks
-	}
-	room := w - len(indent)
+	room := w
 	if right != "" {
-		room -= 2 + len(right) + margin
+		room -= 2 + ansi.StringWidth(right) + margin
 	}
 	var b strings.Builder
 	b.WriteString(indent + st.dim.Render(lead))
 	used := len(indent) + ansi.StringWidth(lead)
+	all = true
 	for i, e := range entries {
 		gap := ""
 		if i > 0 {
@@ -175,10 +192,11 @@ func (st *Styles) agentsLine(s state.State, w int) []string {
 		if left := len(entries) - i - 1; left > 0 {
 			need += len(sep) + len(fmt.Sprint("+", left))
 		}
-		if used+need > room+len(indent) {
+		if used+need > room {
 			more := fmt.Sprint("+", len(entries)-i)
 			b.WriteString(st.dim.Render(gap + more))
 			used += ansi.StringWidth(gap + more)
+			all = false
 
 			break
 		}
@@ -189,12 +207,12 @@ func (st *Styles) agentsLine(s state.State, w int) []string {
 		b.WriteString(st.dim.Render(gap) + e.name + rest.Render(e.rest))
 		used += ansi.StringWidth(gap + e.name + e.rest)
 	}
-	line := b.String()
+	line = b.String()
 	if right != "" {
-		line += strings.Repeat(" ", max(w-used-len(right)-margin, 1)) + st.dim.Render(right) + strings.Repeat(" ", margin)
+		line += strings.Repeat(" ", max(w-used-ansi.StringWidth(right)-margin, 1)) + st.dim.Render(right) + strings.Repeat(" ", margin)
 	}
 
-	return []string{"", ansi.Truncate(line, w, "…"), ""}
+	return line, all
 }
 
 // agentEntry is one agent on the agents line: its nickname, then its

@@ -3,6 +3,7 @@ package render_test
 import (
 	"fmt"
 	"image/color"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -136,20 +137,27 @@ func bg(c color.Color) string {
 // it has run, as many as fit and then how many more, at 80 and 120
 // columns; main, the marks, and the times dim, the names not.
 func TestScreen_AgentsLine(t *testing.T) {
+	const alt = "alt+← alt+→ agents"
 	for _, tc := range []struct {
-		n, w int
-		want string
+		n, w        int
+		want, hints string
 	}{
-		{1, 80, "  main  ›  Ada 1m 12s"},
-		{3, 80, "  main  ›  Ada 3m 12s  ·  Rex 2m 12s  ·  Cy 1m 12s"},
-		{9, 80, "  main  ›  Ada 9m 12s  ·  Rex 8m 12s  ·  Cy 7m 12s  ·  Dot 6m 12s  ·  +5"},
-		{1, 120, "  main  ›  Ada 1m 12s"},
-		{3, 120, "  main  ›  Ada 3m 12s  ·  Rex 2m 12s  ·  Cy 1m 12s"},
-		{9, 120, "  main  ›  Ada 9m 12s  ·  Rex 8m 12s  ·  Cy 7m 12s  ·  Dot 6m 12s  ·  Eve 5m 12s  ·  Fay 4m 12s  ·  Gus 3m 12s  ·  +2"},
+		{1, 80, "  main  ›  Ada 1m 12s", alt},
+		{3, 80, "  main  ›  Ada 3m 12s  ·  Rex 2m 12s  ·  Cy 1m 12s", alt},
+		{9, 80, "  main  ›  Ada 9m 12s  ·  Rex 8m 12s  ·  Cy 7m 12s  ·  Dot 6m 12s  ·  +5", ""},
+		{1, 120, "  main  ›  Ada 1m 12s", alt},
+		{3, 120, "  main  ›  Ada 3m 12s  ·  Rex 2m 12s  ·  Cy 1m 12s", alt},
+		{9, 120, "  main  ›  Ada 9m 12s  ·  Rex 8m 12s  ·  Cy 7m 12s  ·  Dot 6m 12s  ·  Eve 5m 12s  ·  Fay 4m 12s  ·  Gus 3m 12s  ·  +2", ""},
 	} {
 		raw, lines, _ := frameScreen(running(tc.n), render.Amber, tc.w, 40)
+		got := strings.TrimRight(lines[1], " ")
+		if tc.hints == "" {
+			assert.Equal(t, tc.want, got, "%d at %d: the hint gives way before an agent", tc.n, tc.w)
+		} else {
+			assert.Regexp(t, "^"+regexp.QuoteMeta(tc.want)+" +"+regexp.QuoteMeta(tc.hints)+"$", got, "%d at %d", tc.n, tc.w)
+			assert.Equal(t, tc.w, ansi.StringWidth(lines[1]), "two columns in from the right end")
+		}
 		assert.Empty(t, strings.TrimSpace(lines[0]), "a blank row above")
-		assert.Equal(t, tc.want, strings.TrimRight(lines[1], " "), "%d at %d", tc.n, tc.w)
 		assert.Empty(t, strings.TrimSpace(lines[2]), "and below")
 		assert.LessOrEqual(t, ansi.StringWidth(lines[1]), tc.w)
 		row := strings.Split(raw, "\n")[1]
@@ -181,7 +189,11 @@ func TestScreen_AgentsLineAsks(t *testing.T) {
 		for _, w := range []int{80, 120} {
 			s := apply(running(3), session.QuestionsAsked{At: t0, ID: "q1", CallID: "c1", Questions: migration[:1], AgentID: "a2", AgentPath: []string{"Rex"}})
 			raw, lines, _ := frameScreen(s, theme.t, w, 40)
-			assert.Regexp(t, `^  main  ›  Ada 3m 12s  ·  Rex asks you  ·  Cy 1m 12s +ctrl\+o  $`, lines[1])
+			hints := `ctrl\+o · alt\+← alt\+→ agents`
+			if w == 80 {
+				hints = `ctrl\+o` // the alt hint goes first
+			}
+			assert.Regexp(t, `^  main  ›  Ada 3m 12s  ·  Rex asks you  ·  Cy 1m 12s +`+hints+`  $`, lines[1])
 			assert.Equal(t, w, ansi.StringWidth(lines[1]))
 			row := strings.Split(raw, "\n")[1]
 			assert.Contains(t, row, "mRex\x1b[38;2;", "the name in the terminal's color")
