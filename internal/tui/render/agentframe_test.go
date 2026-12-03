@@ -267,6 +267,30 @@ func TestScreen_AgentsLineShort(t *testing.T) {
 	}
 }
 
+// TestScreen_AgentsLineUnderAnApproval: the breadcrumb gives way before an
+// approval's panel does, so at any height where the command shows with no
+// agent working, it shows with one too, keys and all.
+func TestScreen_AgentsLineUnderAnApproval(t *testing.T) {
+	approval := session.ApprovalRequested{At: t0, ID: "p1", Command: "rm -rf build", Justification: "clean the build"}
+	alone, working := apply(base(), approval), apply(running(1), approval)
+	for h := 1; h <= 30; h++ {
+		draw := func(s state.State) string {
+			out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 80, Height: h, Composer: "λ ", ComposerHeight: 1})
+
+			return ansi.Strip(out)
+		}
+		before, after := draw(alone), draw(working)
+		for _, text := range []string{"rm -rf build", "clean the build"} {
+			if strings.Contains(before, text) {
+				assert.Contains(t, after, text, "at %d rows", h)
+			}
+		}
+		if strings.Contains(after, "main  ›") {
+			assert.Contains(t, after, "rm -rf build", "at %d rows: the breadcrumb only over the whole panel", h)
+		}
+	}
+}
+
 // TestAt_UnderTheAgentsLine: the breadcrumb and its blank rows are not text
 // to select: they map to nothing, and the transcript's rows under them map
 // to the same lines.

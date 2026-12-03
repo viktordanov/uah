@@ -63,16 +63,8 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Details {
 		top = append(top, c.styles.headerLine(s, f.Width))
 	}
-	pf, agents := f, 0
-	if !f.nested {
-		// The composer, its band row under it, and the footer stay under the
-		// breadcrumb.
-		room := f.Height - len(top) - (strings.Count(f.Composer, "\n") + 1 + 2)
-		rows := fitAgentsLine(c.styles.agentsLine(s, f.Width, f.Draft), room)
-		top, agents = append(top, rows...), len(rows)
-		pf.Height -= agents // the panel's room
-	}
-	panel := c.styles.panelLines(s, pf)
+	rows, panel := c.agentsAndPanel(s, f, len(top))
+	top, agents := append(top, rows...), len(rows)
 	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
 	if !s.Details {
 		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
@@ -123,9 +115,35 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	return strings.Join(lines, "\n"), composerRow
 }
 
+// agentsAndPanel lays out the breadcrumb's rows, under the above rows of
+// the top, and the panel, in the room the breadcrumb leaves. The composer,
+// its band row under it, and the footer stay under the breadcrumb, and so
+// does an approval's or the questions' panel with the blank and the band
+// rows over the composer: on a screen too low for them, the breadcrumb
+// gives way (fitAgentsLine). An agent view's content has no breadcrumb.
+func (c *Cache) agentsAndPanel(s state.State, f Frame, above int) (rows, panel []string) {
+	if !f.nested {
+		rows = c.styles.agentsLine(s, f.Width, f.Draft)
+	}
+	for {
+		pf := f
+		pf.Height -= len(rows) // the panel's room
+		panel = c.styles.panelLines(s, pf)
+		keep := strings.Count(f.Composer, "\n") + 1 + 2
+		if panelShown(s) {
+			keep += len(panel) + 2
+		}
+		fit := fitAgentsLine(rows, f.Height-above-keep)
+		if len(fit) == len(rows) {
+			return rows, panel
+		}
+		rows = fit
+	}
+}
+
 // fitAgentsLine keeps as much of the breadcrumb's rows as fit in room, the
-// rows above the composer: on a screen too low, its blank rows go first,
-// then the breadcrumb, so the composer always shows under it.
+// rows over what must show: on a screen too low, its blank rows go first,
+// then the breadcrumb.
 func fitAgentsLine(rows []string, room int) []string {
 	if len(rows) == 3 && room < 3 {
 		rows = rows[1:2]
