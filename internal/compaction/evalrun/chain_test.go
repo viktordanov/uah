@@ -68,12 +68,14 @@ func TestRunChain_Fixtures(t *testing.T) {
 	}
 
 	codex, ledger, auto := chains["codex (summary)"], chains["summary + ledger"], chains["uah automatic (stub)"]
-	for i := range min(len(ledger.Rounds), len(codex.Rounds)) {
+	for i, r := range ledger.Rounds {
 		for _, k := range []eval.Kind{eval.KindChanged, eval.KindFailing, eval.KindRead, eval.KindSkills} {
-			assert.Equal(t, 1.0, ledger.Rounds[i].Facts.Recall[k].Share(), "round %d: the ledger keeps every %s", i+1, k)
+			assert.Equal(t, 1.0, r.Facts.Recall[k].Share(), "round %d: the ledger keeps every %s", i+1, k)
 		}
-		assert.Greater(t, ledger.Rounds[i].Floor, codex.Rounds[i].Floor, "round %d: the ledger costs tokens", i+1)
-		assert.Positive(t, ledger.Rounds[i].CacheMiss, "round %d: a new summary breaks the cache after it", i+1)
+		assert.Positive(t, r.CacheMiss, "round %d: a new summary breaks the cache after it", i+1)
+		if i < len(codex.Rounds) { // the rounds both strategies ran
+			assert.Greater(t, r.Floor, codex.Rounds[i].Floor, "round %d: the ledger costs tokens", i+1)
+		}
 	}
 	assert.Less(t, codex.Rounds[0].Facts.Recall[eval.KindChanged].Share(), 1.0, "the stub summary alone keeps no facts")
 	assert.Positive(t, auto.Rounds[0].Facts.UserKept.Total)
