@@ -162,6 +162,7 @@ func clipStart(text string, n int) string {
 	if len(text) <= n {
 		return text
 	}
+	n = max(n, len("…"))
 	cut := len(text) - n + len("…")
 	for cut < len(text) && !utf8.RuneStart(text[cut]) {
 		cut++
@@ -170,11 +171,14 @@ func clipStart(text string, n int) string {
 	return "…" + text[cut:]
 }
 
-// clip shortens text to at most n bytes on a rune boundary, with "…".
+// clip shortens text to at most n bytes on a rune boundary, with "…". A
+// budget under the marker's three bytes (a tiny UAH_LEDGER_TOKENS) leaves
+// the marker alone.
 func clip(text string, n int) string {
 	if len(text) <= n {
 		return text
 	}
+	n = max(n, len("…"))
 	cut := n - len("…")
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--

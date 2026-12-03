@@ -145,3 +145,21 @@ func TestLedgerWithin_ScalesEachSection(t *testing.T) {
 	assert.Equal(t, compaction.Ledger(items, ""), compaction.LedgerWithin(items, "", 0), "0 is the default cap")
 	assert.Equal(t, compaction.Ledger(items, ""), compaction.LedgerWithin(items, "", compaction.LedgerMaxTokens))
 }
+
+// TestLedgerWithin_TinyCap: at the smallest positive cap each section's
+// budget is under the "…" marker (0 or 1 byte), and the ledger still
+// renders every nonempty section instead of slicing out of range.
+func TestLedgerWithin_TinyCap(t *testing.T) {
+	items := history(
+		applyPatch("p1", updatePatch, "Success."),
+		bash("f1", "go test ./...", "Stderr:\npanic: boom\nExit code: 1"),
+		bash("r1", "cat docs/readme.md", "x"),
+		[]llm.Item{toolCall("s1", "SkillUse", map[string]any{"name": "go-testing-patterns"}), result("s1", "body")},
+	)
+	var got string
+	require.NotPanics(t, func() { got = compaction.LedgerWithin(items, "keep the failing test names", 1) })
+	for _, section := range []string{"Changed files", "Failing commands", "Files read", "Skills loaded", "Compaction focus"} {
+		assert.Contains(t, got, section)
+	}
+	assert.Contains(t, got, "…")
+}
