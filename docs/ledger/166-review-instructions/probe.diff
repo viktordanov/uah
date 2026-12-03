@@ -1,0 +1,92 @@
+--- /dev/null
++++ b/cmd/uah/r166_probe_test.go
+@@ -0,0 +1,89 @@
++package main_test
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/viktordanov/uah/testing/fakellm"
++)
++
++// TestR166Probe: what a one-off `uah review` leaves behind, and whether a
++// later `uah exec -s` can continue the parent or the reviewer.
++func TestR166Probe(t *testing.T) {
++	llm := fakellm.New(t)
++	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer})
++	e, env := modelEnv(t, llm)
++	branchRepo(t, e.Workspace)
++	parent := "11111111-2222-4333-8444-555555555555"
++
++	res := uahWith(t, env, "", "review", "-C", e.Workspace, "--session-id", parent, "--base", "main")
++	t.Logf("review: code=%d\nstderr:\n%s", res.code, res.stderr)
++	require.Equal(t, 0, res.code)
++
++	var files []string
++	_ = filepath.Walk(e.StateDir, func(p string, info os.FileInfo, err error) error {
++		if err == nil && !info.IsDir() {
++			rel, _ := filepath.Rel(e.StateDir, p)
++			files = append(files, rel)
++		}
++		return nil
++	})
++	t.Logf("state dir after review:\n%s", strings.Join(files, "\n"))
++
++	list := uahWith(t, env, "", "sessions", "--json", "--all")
++	t.Logf("sessions --json --all: code=%d\n%s\n%s", list.code, list.stdout, list.stderr)
++
++	n := len(llm.Requests())
++	cont := uahWith(t, env, "", "exec", "-C", e.Workspace, "-s", parent, "fix the findings")
++	t.Logf("exec -s parent: code=%d\nstdout=%s\nstderr=%s", cont.code, cont.stdout, cont.stderr)
++	if len(llm.Requests()) > n {
++		req := lastRequest(t, llm)
++		for i, u := range req.UserTexts {
++			t.Logf("parent resume user[%d]: %.200q", i, u)
++		}
++	}
++
++	for _, f := range files {
++		if strings.HasPrefix(f, "sessions/subagent-") && strings.HasSuffix(f, ".uah.json") {
++			id := strings.TrimSuffix(strings.TrimPrefix(f, "sessions/"), ".uah.json")
++			n := len(llm.Requests())
++			r := uahWith(t, env, "", "exec", "-C", e.Workspace, "-s", id, "why is the P1 a bug?")
++			t.Logf("exec -s reviewer: code=%d\nstdout=%s\nstderr=%s", r.code, r.stdout, r.stderr)
++			if len(llm.Requests()) > n {
++				req := lastRequest(t, llm)
++				for i, u := range req.UserTexts {
++					t.Logf("reviewer resume user[%d]: %.160q", i, u)
++				}
++				t.Logf("reviewer resume: rubric=%v uahHost=%v tools=%v", strings.Contains(req.System, "acting as a reviewer"), strings.Contains(req.System, "You are uah, a coding agent"), req.ToolNames)
++			}
++		}
++	}
++	last := uahWith(t, env, "", "exec", "-C", e.Workspace, "--last", "fix them, via --last")
++	t.Logf("exec --last: code=%d stderr=%s", last.code, last.stderr)
++	// The reviewer: find its ID among the session folders.
++	for _, f := range files {
++		if strings.Contains(f, "review") || strings.HasSuffix(f, ".json") {
++			t.Logf("candidate: %s", f)
++		}
++	}
++}
++
++// TestR166Last: --last straight after a review, while the parent has no run.
++func TestR166Last(t *testing.T) {
++	llm := fakellm.New(t)
++	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer})
++	e, env := modelEnv(t, llm)
++	branchRepo(t, e.Workspace)
++	res := uahWith(t, env, "", "review", "-C", e.Workspace, "--base", "main")
++	require.Equal(t, 0, res.code, res.stderr)
++	last := uahWith(t, env, "", "exec", "-C", e.Workspace, "--last", "fix them")
++	t.Logf("fresh exec --last: code=%d stderr=%s", last.code, last.stderr)
++	req := lastRequest(t, llm)
++	t.Logf("fresh --last user texts: %q", req.UserTexts)
++	rl := uahWith(t, env, "", "resume", "-C", e.Workspace, "--last", "x")
++	t.Logf("resume --last: code=%d stderr=%s", rl.code, rl.stderr)
++}

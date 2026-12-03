@@ -1,0 +1,115 @@
+    r166_probe_test.go:24: review: code=0
+        stderr:
+        [   0.0s] uah review · changes against 'main' · gpt-6-sol, effort high
+        [   0.1s] review: 1 finding (1 P1) · ✗ patch is incorrect · confidence 70% · 0.1s · gpt-6-sol, effort high · 100 in (0 cached) · 10 out tokens
+    r166_probe_test.go:35: state dir after review:
+        .ignore
+        runs/20261203-230057-dfbb1f23/events.jsonl
+        runs/20261203-230057-dfbb1f23/request.json
+        runs/20261203-230057-dfbb1f23/stderr.log
+        runs/20261203-230057-dfbb1f23/summary.json
+        sandbox/sh-3ded47ec09239b18
+        sandbox/sh-7bac4fdb05119ff6
+        sandbox/sh-da81727b08736c9d
+        sessions/11111111-2222-4333-8444-555555555555.uah.json
+        sessions/subagent-dfbb1f23-3710-4dbc-a1cd-97894a39b840.lock
+        sessions/subagent-dfbb1f23-3710-4dbc-a1cd-97894a39b840.session.jsonl
+        sessions/subagent-dfbb1f23-3710-4dbc-a1cd-97894a39b840.uah.json
+    r166_probe_test.go:38: sessions --json --all: code=0
+        [
+          {
+            "ID": "subagent-dfbb1f23-3710-4dbc-a1cd-97894a39b840",
+            "FirstPrompt": "Review the code changes against the base branch 'main'. The merge base commit for this comparison is ce86b7997f863a6423ccb495a45f8b0cf32c8992. Run `git diff ce86b7997f863a6423ccb495a45f8b0cf32c8992` to inspect the changes relative to main. Provide prioritized, actionable findings.",
+            "Provider": "openai-codex",
+            "Model": "gpt-6-sol",
+            "Effort": "high",
+            "Workspace": "<tmp>/TestR166Probe/workspace",
+            "Runs": 1,
+            "Started": "2026-12-03T23:00:57.757977+02:00",
+            "LastActivity": "2026-12-03T23:00:57.833977+02:00",
+            "Status": "ok",
+            "Tokens": {
+              "InputTokens": 100,
+              "CachedInputTokens": 0,
+              "CacheWriteInputTokens": 0,
+              "OutputTokens": 10,
+              "ReasoningTokens": 0
+            },
+            "Source": "subagent",
+            "Parent": "11111111-2222-4333-8444-555555555555",
+            "Fast": false,
+            "ServiceTier": "",
+            "Mode": "read-only",
+            "AdaptiveEffort": "off",
+            "Saved": true,
+            "Tools": null,
+            "LastSequence": 6
+          },
+          {
+            "ID": "11111111-2222-4333-8444-555555555555",
+            "FirstPrompt": "",
+            "Provider": "openai-codex",
+            "Model": "gpt-6-sol",
+            "Effort": "high",
+            "Workspace": "<tmp>/TestR166Probe/workspace",
+            "Runs": 0,
+            "Started": "2026-12-03T21:00:57.709579Z",
+            "LastActivity": "2026-12-03T21:00:57.709579Z",
+            "Status": "",
+            "Tokens": {
+              "InputTokens": 0,
+              "CachedInputTokens": 0,
+              "CacheWriteInputTokens": 0,
+              "OutputTokens": 0,
+              "ReasoningTokens": 0
+            },
+            "Source": "run",
+            "Parent": "",
+            "Fast": false,
+            "ServiceTier": "",
+            "Mode": "workspace",
+            "AdaptiveEffort": "off",
+            "Saved": true,
+            "Tools": null,
+            "LastSequence": 0
+          }
+        ]
+        
+    r166_probe_test.go:42: exec -s parent: code=0
+        stdout=done
+        
+        stderr=uah · session 11111111 (resumed) · openai-codex/gpt-6-sol · effort high · embedded engine · sandbox workspace-write · <tmp>/TestR166Probe/workspace
+        [   0.0s] › fix the findings
+        [   0.0s] run 20261203-230057-11111111
+        [   0.1s] turn 1  200 in · 10 out  0.0s
+        [   0.1s]   ✓ answer (4 chars)
+        [   0.1s] run ok · 0.1s · 1 turns · 210 tokens
+        [   0.1s] · idle
+    r166_probe_test.go:46: parent resume user[0]: "fix the findings"
+    r166_probe_test.go:55: exec -s reviewer: code=0
+        stdout=done
+        
+        stderr=uah · session subagent-dfbb1f23 (resumed) · openai-codex/gpt-6-sol · effort high · embedded engine · sandbox read-only · <tmp>/TestR166Probe/workspace
+        [   0.0s] › why is the P1 a bug?
+        [   0.0s] run 20261203-230057-dfbb1f23-2
+        [   0.0s] turn 1  300 in · 10 out  0.0s
+        [   0.0s]   ✓ answer (4 chars)
+        [   0.0s] run ok · 0.0s · 1 turns · 310 tokens
+        [   0.0s] · idle
+    r166_probe_test.go:59: reviewer resume user[0]: "Review the code changes against the base branch 'main'. The merge base commit for this comparison is ce86b7997f863a6423ccb495a45f8b0cf32c8992. Run `git diff ce8"
+    r166_probe_test.go:59: reviewer resume user[1]: "why is the P1 a bug?"
+    r166_probe_test.go:61: reviewer resume: rubric=false uahHost=true tools=[Bash ViewImage SkillUse wait_shell kill_shell apply_patch ]
+    r166_probe_test.go:66: exec --last: code=0 stderr=uah · session 11111111 (resumed) · openai-codex/gpt-6-sol · effort high · embedded engine · sandbox workspace-write · <tmp>/TestR166Probe/workspace
+        [   0.0s] › fix them, via --last
+        [   0.0s] run 20261203-230058-11111111
+        [   0.0s] turn 1  400 in · 10 out  0.0s
+        [   0.0s]   ✓ answer (4 chars)
+        [   0.0s] run ok · 0.0s · 1 turns · 410 tokens
+        [   0.0s] · idle
+    r166_probe_test.go:70: candidate: runs/20261203-230057-dfbb1f23/request.json
+    r166_probe_test.go:70: candidate: runs/20261203-230057-dfbb1f23/summary.json
+    r166_probe_test.go:70: candidate: sessions/11111111-2222-4333-8444-555555555555.uah.json
+    r166_probe_test.go:70: candidate: sessions/subagent-dfbb1f23-3710-4dbc-a1cd-97894a39b840.uah.json
+    r166_probe_test.go:84: fresh exec --last: code=2 stderr=uah: no session to resume in <tmp>/TestR166Last/workspace (try --all)
+    r166_probe_test.go:86: fresh --last user texts: ["Review the code changes against the base branch 'main'. The merge base commit for this comparison is 7137871eded2bfa50d0b2bdc2da4c5ccd13b9518. Run `git diff 7137871eded2bfa50d0b2bdc2da4c5ccd13b9518` to inspect the changes relative to main. Provide prioritized, actionable findings."]
+    r166_probe_test.go:88: resume --last: code=2 stderr=uah: no session to resume in <tmp>/TestR166Last/workspace (try --all)
