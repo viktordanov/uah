@@ -15,7 +15,7 @@ COMPACTION-VIEW
 │   ├── B5  bundled model list now has the gpt-6.2 models (1eaf309a)          [done]
 │   └── B6  pasted-image calls keep their IDs across compaction (1eaf2020)    [done]
 │
-├── 2. One place for model differences ─ 165 · ledger/165-model-profile
+├── 2. One place for model differences ─ 165 · released in v1.19.0
 │   ├── 165 profile table + readers                                           [done]
 │   └── compaction's model facts read from it (1eaf8589)                      [done]
 │
@@ -46,7 +46,7 @@ COMPACTION-VIEW
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 165 | One model profile in the harness ([folder](165-model-profile/README.md)) | `[done]` | Nothing: on `feat/compaction-strategy` (1eafa29a corrected gpt-6.2) |
+| 165 | One model profile in the harness ([design](../design/model-profile.md)) | `[done]` | Closed: released in v1.19.0 |
 
 ## 3. Prove which compaction is best
 

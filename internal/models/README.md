@@ -65,7 +65,7 @@ Models count tokens differently, and they accept different changes to the histor
 
 `ProfileFor(model)` finds the row with the catalog's matcher, but ignores case: the exact family, then the longest family that starts the ID, then the same after one simple namespace. A model that no row matches gets the default row: Codex's estimate, edits in place, and all reasoning counted, which is what uah did before the table. The `gpt-` row catches OpenAI models that no other row names, such as gpt-6.3, gpt-6.10, or gpt-7, and treats them as gpt-6.2, the newest measured model. The `gpt-4`, `gpt-daybreak`, and `gpt-oss` rows keep older, unknown, and open-weight GPT models out of it. Only gpt-6.2 is measured (E1); the other rows come from the research report.
 
-Today, `compaction.EstimateTokens` reads the default row's `BytesPerToken`, `/context` (`internal/contextusage`) reads the row of the request's model, and `compaction.DefaultContextWindow` is `DefaultWindow`. Nothing reads `ReasoningBytesPerToken`, `EditsInPlace`, or `ReplaysReasoning` yet: the fixes for B1 and B3 on the Bugs list ([BUGS-VIEW.md](../../docs/ledger/BUGS-VIEW.md)) use them. The design is in [165-model-profile](../../docs/ledger/165-model-profile/design.md).
+Today, `compaction.EstimateTokens` reads the default row's `BytesPerToken`, `/context` (`internal/contextusage`) reads the row of the request's model, and `compaction.DefaultContextWindow` is `DefaultWindow`. Nothing reads `ReasoningBytesPerToken`, `EditsInPlace`, or `ReplaysReasoning` yet: the fixes for B1 and B3 on the Bugs list ([BUGS-VIEW.md](../../docs/ledger/BUGS-VIEW.md)) use them. The design is in [One model profile](../../docs/design/model-profile.md).
 
 ### Change a row or add a model
 

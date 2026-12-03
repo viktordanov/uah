@@ -1,6 +1,6 @@
-# 165 · Design: one model profile
+# One model profile: design
 
-Built 2026-12-02 on `ledger/165-model-profile`. The how-to is in [internal/models/README.md, Model profiles](../../../internal/models/README.md#model-profiles).
+Status: built 2026-12-02 for ledger item 165, released in v1.19.0. The how-to is in [internal/models/README.md, Model profiles](../../internal/models/README.md#model-profiles).
 
 ## What is built
 

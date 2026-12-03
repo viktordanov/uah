@@ -19,8 +19,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 162 | Prompts from below the root agent | researched | Owner: go or not; measure four questions; research subagent questions and PR #12 |
-| 164 | Compaction quality after many rounds | ready for review | Owner: ship or not; the 8k ledger is the default on the branch |
-| 165 | One model profile in the harness | done on `feat/compaction-strategy` | Nothing; closes when it reaches main |
+| 164 | Compaction quality after many rounds | in progress | Owner: what next; the 8k ledger ships in v1.19.0 |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -140,23 +139,13 @@ Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [co
 - 2026-12-03 · B1 closed (`b1-live.md`); full run (`full-report.md`): today's uah best of S1a, S1b, S3, S5. S4 hybrid lost live (54k tokens, failures 41%); S1c, today's uah with a 4k ledger, best: failures 66% against 58%, +0.9k tokens (`s1c-report.md`).
 - 2026-12-03 · E6 (`e6.md`): 12/12 solved either way, cost equal. Default ledger cap now 8,000 (1eaf8461); all 164 branches merged into `feat/compaction-strategy`.
 
-### 165 · One model profile in the harness
-
-Folder: [165-model-profile/](165-model-profile/README.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
-
-**Intent.** The owner, 2026-12-02: "different models count tokens differently. That feels like something we should be able to centrally handle on a harness model interface"; "we need a better mechanism for this. Like a central place so that updates, if it's necessary to do them over time, ... more central and easy to follow." **(from Claude)** One profile per model in `internal/models` (the window, token counting with reasoning, whether in-place edits are safe, whether old reasoning is replayed), read by the estimator, elision and the compaction strategies.
-
-**Progress.**
-- 2026-12-02 · Added. B1 and B3 are the cases a profile would have caught.
-- 2026-12-02 · An agent builds it on `ledger/165-model-profile` (`~/Projects/Code/uah-worktrees/ledger-165-model-profile`), beside the B1 to B3 fixes.
-- 2026-12-02 · Built and merged (1eaf8589): `internal/models/profiles.go`, read by the meter and the reasoning estimate; gpt-6.2 row corrected after B1 (1eafa29a).
-
 ## Done
 
 Newest first. The hash is the commit that recorded the item done, usually the change itself or the merge that brought it to `main`; the old ledger's full row is in `git show 1eaf20aa:docs/ledger.md`.
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-03 | 165 | One model profile in the harness | `internal/models/profiles.go`, read by the meter and estimate; released in v1.19.0 ([design](../design/model-profile.md)) |
 | 2026-12-03 | 163 | Compaction after every command on gpt-6.2-astra | Developer messages stop piling up; a futile auto-compaction stops; released in v1.18.1 (1eaf08ea) |
 | 2026-11-27 | 161 | `uah exec - -m x` dropped `-m` | urfave/cli v3.14.0; v1.18.0 (1eaffbff) |
 | 2026-11-27 | 160 | New settings after an update | A one-time notice, `uah config update`; v1.18.0 (1eaf2d6e) |
