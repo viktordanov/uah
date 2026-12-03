@@ -84,6 +84,7 @@ func TestKeepDraft_KeepsImages(t *testing.T) {
 		m.composer.SetValue(left)
 		m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
 		m.keepDraft(true)
+		m.restoreDraft()
 
 		assert.Equal(t, "look at [Image #1]", m.composer.Value())
 		assert.Equal(t, []images.Image{img}, m.st.Attached, "the images are back")
@@ -127,6 +128,7 @@ func TestKeepDraft_ShellAndEmpty(t *testing.T) {
 	m.composer.SetValue("half an answer")
 	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Canceled: true})
 	m.keepDraft(true)
+	m.restoreDraft()
 	assert.Empty(t, m.composer.Value(), "the empty draft is back")
 
 	m = New(context.Background(), Deps{})
@@ -135,13 +137,20 @@ func TestKeepDraft_ShellAndEmpty(t *testing.T) {
 	m.composer.SetValue("ls")
 	m.st, _ = state.Reduce(m.st, asked)
 	m.keepDraft(false)
+	assert.False(t, m.st.Shell, "shell mode waits aside: the answer is not a command")
 	next, _ := m.onKey(term.KeyPressMsg{Code: '2', Text: "2"}) // "Type your own answer"
 	m = next.(Model)
 	next, _ = m.onKey(term.KeyPressMsg{Code: term.KeyBackspace})
 	m = next.(Model)
-	assert.True(t, m.st.Shell, "backspace on the empty answer stays in the answer")
+	next, _ = m.onKey(term.KeyPressMsg{Code: 'x', Text: "x"})
+	m = next.(Model)
+	assert.Equal(t, "x", m.composer.Value(), "backspace on the empty answer stays in the answer")
+	next, _ = m.onKey(term.KeyPressMsg{Code: 'c', Mod: term.ModCtrl})
+	m = next.(Model)
+	assert.Empty(t, m.composer.Value(), "ctrl+c clears the answer")
 	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
 	m.keepDraft(true)
+	m.restoreDraft()
 	assert.Equal(t, "ls", m.composer.Value())
 	assert.True(t, m.st.Shell, "still a shell command")
 }
@@ -155,3 +164,29 @@ func TestAgentView_CancelKeepsTheShownWatch(t *testing.T) {
 	assert.Equal(t, m.viewIntent, m.watchIntent, "the shown watch's reopen is current")
 }
 
+// TestKeepDraft_BackWhereItWasWritten: questions answered in the asking
+// agent's view (ctrl+o) leave the view open, and the main agent's draft
+// waits until the composer talks to the main agent again; a message
+// withdrawn just before the questions came becomes the draft put aside.
+func TestKeepDraft_BackWhereItWasWritten(t *testing.T) {
+	asked := session.QuestionsAsked{ID: "q1", Questions: []engine.Question{{ID: "q", Header: "Pick", Question: "Which?",
+		Options: []engine.QuestionOption{{Label: "A", Description: "a"}}}}, AgentID: "a1", AgentPath: []string{"Ada"}}
+	m := New(context.Background(), Deps{})
+	m.composer.SetValue("to the main agent")
+	m.st, _ = state.Reduce(m.st, asked)
+	m.keepDraft(false)
+	next, _ := m.update(withdrawnMsg{text: "a withdrawn message"})
+	m = next.(Model)
+	assert.Empty(t, m.composer.Value(), "the questions keep the composer")
+
+	m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "a1", Nickname: "Ada"})
+	m.st, _ = state.Reduce(m.st, session.QuestionsAnswered{ID: "q1", Skipped: true})
+	m.keepDraft(true)
+	m.restoreDraft()
+	assert.Empty(t, m.composer.Value(), "not in Ada's view")
+
+	next, _ = m.dispatch(state.SwitchAgent{Delta: -1})
+	m = next.(Model)
+	assert.Nil(t, m.st.View)
+	assert.Equal(t, "a withdrawn message", m.composer.Value(), "back with the main agent")
+}

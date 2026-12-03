@@ -53,11 +53,14 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		if !q.Typing() {
 			return m, nil // the options take no text, so no key starts an answer by accident
 		}
-		if msg.String() != keyCtrlC { // ctrl+c with text clears it, as for a message
-			// The answer: never a panel the questions cover, nor a key that
-			// changes the composer's mode (backspace leaves shell mode).
-			return m.typeKey(msg)
+		if msg.String() == keyCtrlC { // with text: clears the answer, never a panel the questions cover
+			m.composer.Reset()
+
+			return m.dispatch(state.DraftChanged{})
 		}
+		// The answer: never a panel the questions cover, nor a key that
+		// changes the composer's mode (backspace leaves shell mode).
+		return m.typeKey(msg)
 	}
 	if m.st.Config != nil {
 		return m.onConfigKey(msg)

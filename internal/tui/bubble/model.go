@@ -138,10 +138,8 @@ type Model struct {
 	// once it ends.
 	watch    *session.AgentWatch
 	watchGen int
-	// keptDraft is the draft a subagent's questions put aside, empty too
-	// while kept says the questions have the composer (keepDraft).
-	keptDraft string
-	kept      bool
+	// kept is the draft a subagent's questions put aside (keepdraft.go).
+	kept keptDraft
 	// viewIntent counts the view requests (opens and closes): only a watch
 	// that opens for the latest shows (onAgentOpened). watchIntent is the
 	// request the shown watch opened for, which its reopen keeps.
@@ -305,6 +303,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 			cmds = append(cmds, m.apply(effects)...) // such as reading the usage after a run
 		}
 		cmds = append(cmds, m.keepDraft(asked)...)
+		cmds = append(cmds, m.restoreDraft()...)
 		// The agent's questions change the composer's hint.
 		m.composer.Placeholder = render.ShellPlaceholder(m.st)
 		// After the events: a batch that starts a run starts the clock.
@@ -322,6 +321,12 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 	case agentOpenedMsg, agentEventsMsg, agentWatchEndedMsg:
 		return m.onAgentMsg(msg)
 	case withdrawnMsg:
+		if m.kept.on { // withdrawn before the questions came: it is the draft put aside
+			m.kept.text, m.kept.shell = msg.text, false
+
+			return m, nil
+		}
+
 		return m.dispatch(state.DraftRestored{Text: msg.text})
 	case tickMsg:
 		m = m.now()
@@ -384,6 +389,7 @@ func (m Model) dispatch(intent any) (term.Model, term.Cmd) {
 	m.st, effects = state.Reduce(m.st, intent)
 	m.syncShell(shell)
 	cmds := append([]term.Cmd{m.afterChange()}, m.apply(effects)...)
+	cmds = append(cmds, m.restoreDraft()...) // such as back in the view it was written in
 
 	return m, term.Batch(cmds...)
 }
@@ -427,33 +433,6 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 	}
 
 	return cmds
-}
-
-// keepDraft keeps what the user was writing when a subagent's questions
-// came, asked is whether questions showed before: the picker takes the
-// composer for its own answers and notes, so the draft waits aside, with
-// its images, and comes back once no question is left, in place of an
-// answer left in the composer by questions that ended unanswered.
-func (m *Model) keepDraft(asked bool) []term.Cmd {
-	q, ok := m.st.PendingQuestions()
-	switch {
-	case ok && !asked && q.AgentID != "":
-		// With its images: an answer typed meanwhile drops those its text
-		// does not name.
-		m.keptDraft, m.kept = images.Join(m.composer.Value(), m.st.Attached), true
-		m.composer.Reset()
-	case !ok && m.kept:
-		// As it was, empty too, never joined to an answer typed for
-		// questions that ended unanswered: the draft may be a shell command.
-		kept := m.keptDraft
-		m.keptDraft, m.kept = "", false
-		var effects []state.Effect
-		m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept})
-
-		return m.apply(effects)
-	}
-
-	return nil
 }
 
 // now sets the state's clock to deps.Now. The clock ticks only while
