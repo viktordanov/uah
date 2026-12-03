@@ -581,3 +581,22 @@ func TestReplayHistory_HoldsTheConcurrency(t *testing.T) {
 	assert.Greater(t, calls, 1)
 	assert.Equal(t, 1, most)
 }
+
+// TestRemoteItemTokens_CarriedThroughAnElisionPass: an elision pass on
+// top of a remote compaction keeps the item, with stats of its own (no
+// call output), so the replay keeps pricing the item at the remote call's
+// output; a new item takes its own call's, and a record without one none.
+func TestRemoteItemTokens_CarriedThroughAnElisionPass(t *testing.T) {
+	remote := compaction.Record{Remote: jsontext.Value(`{"encrypted_content":"a"}`), Stats: &compaction.Stats{Strategy: compaction.StrategyRemote, SummaryTokens: 3_000}}
+	item := remoteItemTokens(nil, remote, 0)
+	assert.Equal(t, int64(3_000), item)
+
+	elided := remote
+	elided.Stats = &compaction.Stats{Strategy: compaction.StrategyElide}
+	item = remoteItemTokens(&remote, elided, item)
+	assert.Equal(t, int64(3_000), item, "the pass keeps the item and its weight")
+
+	again := compaction.Record{Remote: jsontext.Value(`{"encrypted_content":"b"}`), Stats: &compaction.Stats{Strategy: compaction.StrategyRemote, SummaryTokens: 500}}
+	assert.Equal(t, int64(500), remoteItemTokens(&elided, again, item))
+	assert.Zero(t, remoteItemTokens(&again, compaction.Record{Summary: "s"}, 500))
+}

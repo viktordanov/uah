@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,7 +96,29 @@ type probeRun struct {
 	client embedded.Client
 }
 
+// absolute is opts with the lab and a binary given as a path made
+// absolute: the probe runs start in their own workspace, and their
+// configuration, state, and V1's CODEX_HOME are paths in the lab.
+func (o ProbeOptions) absolute() (ProbeOptions, error) {
+	lab, err := filepath.Abs(o.Lab)
+	if err != nil {
+		return o, fmt.Errorf("failed to resolve the lab: %w", err)
+	}
+	o.Lab = lab
+	if strings.ContainsRune(o.Bin, filepath.Separator) {
+		if o.Bin, err = filepath.Abs(o.Bin); err != nil {
+			return o, fmt.Errorf("failed to resolve the uah binary: %w", err)
+		}
+	}
+
+	return o, nil
+}
+
 func newProbeRun(plan Plan, opts ProbeOptions) (*probeRun, error) {
+	opts, err := opts.absolute()
+	if err != nil {
+		return nil, err
+	}
 	dir := ProbeDir(opts.Lab, plan)
 	for _, d := range []string{dir, filepath.Join(dir, "records"), filepath.Join(dir, "answers"), filepath.Join(dir, "judgments"), filepath.Join(dir, "work"), opts.refs(), opts.summaries(), opts.remotes()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -616,6 +639,10 @@ func ProbeV3(ctx context.Context, plan Plan, opts ProbeOptions) error {
 // ProbeV1 runs V1 on the plan, offline, and saves the results in the run's
 // folder.
 func ProbeV1(ctx context.Context, plan Plan, opts ProbeOptions) ([]V1Result, error) {
+	opts, err := opts.absolute()
+	if err != nil {
+		return nil, err
+	}
 	r, err := newProbeRun(plan, opts)
 	if err != nil {
 		return nil, err
