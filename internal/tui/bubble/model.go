@@ -324,14 +324,8 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		return m.onOpened(msg)
 	case agentOpenedMsg, agentEventsMsg, agentWatchEndedMsg:
 		return m.onAgentMsg(msg)
-	case withdrawnMsg:
-		if k := m.asking(); k != nil { // withdrawn before the questions came: it is the draft put aside
-			k.text, k.shell = msg.text, false
-
-			return m, nil
-		}
-
-		return m.dispatch(state.DraftRestored{Text: msg.text})
+	case withdrawnMsg, state.ImageAttached, state.ImageFailed:
+		return m.onDraftResult(msg)
 	case tickMsg:
 		m = m.now()
 		m.ticking = false
@@ -343,20 +337,6 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		return m, term.Quit
 	case state.Failed, state.SessionsLoaded, state.ActivityLoaded, state.FilesLoaded, state.SkillsLoaded, state.MCPListed, state.ContextShown,
 		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited:
-		return m.dispatch(msg)
-	case state.ImageAttached:
-		if k := m.asking(); k != nil { // asked for before the questions came: it is the draft's put aside
-			k.text = state.AttachTo(k.text, msg.Image)
-
-			return m, nil
-		}
-
-		return m.dispatch(msg)
-	case state.ImageFailed:
-		if k := m.asking(); k != nil && msg.Text != "" { // the paste's text, too
-			k.text, msg.Text = state.AppendTo(k.text, msg.Text), ""
-		}
-
 		return m.dispatch(msg)
 	case state.UsageLoaded, state.CacheLoaded, state.Copied, state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found:
 		return m.dispatch(msg)

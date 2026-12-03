@@ -117,6 +117,39 @@ func (m *Model) restoreDraft() []term.Cmd {
 	return nil
 }
 
+// onDraftResult takes what arrives for the composer's draft after it was
+// asked for: a message withdrawn from the queue, an image read and stored,
+// or one that failed. While a subagent's questions own the composer none
+// is asked for, so one that arrives then was asked for before they came:
+// it goes to the draft put aside, never to the answer.
+func (m Model) onDraftResult(msg term.Msg) (term.Model, term.Cmd) {
+	k := m.asking()
+	switch msg := msg.(type) {
+	case withdrawnMsg:
+		if k != nil {
+			k.text, k.shell = msg.text, false
+
+			return m, nil
+		}
+
+		return m.dispatch(state.DraftRestored{Text: msg.text})
+	case state.ImageAttached:
+		if k != nil {
+			k.text = state.AttachTo(k.text, msg.Image)
+
+			return m, nil
+		}
+	case state.ImageFailed:
+		if k != nil && msg.Text != "" {
+			k.text, msg.Text = state.AppendTo(k.text, msg.Text), ""
+
+			return m.dispatch(msg) // the notice
+		}
+	}
+
+	return m.dispatch(msg)
+}
+
 // setShell turns shell mode on or off, with the composer's mark.
 func (m *Model) setShell(on bool) {
 	was := m.st.Shell
