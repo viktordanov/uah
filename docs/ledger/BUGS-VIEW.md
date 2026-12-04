@@ -15,8 +15,6 @@ No ledger item is open here. B1 was closed as model behavior (see 164's `b1-live
 
 Small fixes waiting. Fix them directly; remove a line when it is fixed.
 
-- **Resuming a reviewer's session gives it uah's own prompt and `apply_patch`** (found by 166's research, 2026-12-03): a reviewer resumed with `-s` is no longer read-only. Refuse it, or resume it as a reviewer.
-
 - **The new-setting notice names a setting the user already set** (seen 2026-12-03 with `[questions] subagents = true` in the config): it should skip keys the user file sets.
 - **A question that appears while the user types takes the next Enter or digit as its answer** (main and subagent questions alike); it could wait until the composer is empty.
 - **A ctrl+g editor result can land in a question's answer** (review P2, 2026-12-03), and **a parked draft loses its cursor and undo** (P3).
