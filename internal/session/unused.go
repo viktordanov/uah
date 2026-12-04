@@ -162,8 +162,9 @@ func Used(stateDir, id string) (bool, error) {
 	if err != nil || has {
 		return has, err
 	}
-	if sc, _, err := ReadSidecar(sessionsDir, id); err == nil && len(sc.Held) > 0 {
-		return true, nil
+	sc, _, err := ReadSidecar(sessionsDir, id)
+	if err != nil || len(sc.Held) > 0 {
+		return err == nil, err // an unreadable sidecar may hold a review's findings
 	}
 	records, err := harness.New(harness.Config{StateDir: stateDir}).Runs()
 	if err != nil {
