@@ -155,7 +155,7 @@ func TestReviewCommandFailedNamesNoReviewer(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(res.stdout), &doc), res.stdout)
 	assert.Equal(t, "failed", doc.Status)
-	assert.NotEmpty(t, doc.SessionID)
+	assert.Empty(t, doc.SessionID, "no findings wait in it")
 	assert.Empty(t, doc.ReviewerSessionID, "the reviewer never opened")
 	assert.NotContains(t, res.stderr, "continue:")
 	assert.Empty(t, llm.Requests())

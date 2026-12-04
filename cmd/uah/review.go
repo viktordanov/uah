@@ -196,10 +196,10 @@ type reviewOutput struct {
 	progress       *printer
 	json           bool
 	target         codereview.Target
-	// sessionID is the review's session and reviewerID the reviewer's,
-	// "" when none was kept (--ephemeral, or a reviewer never opened);
-	// held says the session keeps the review for the main agent, and
-	// stateDir is the --state-dir to name when continuing it.
+	// sessionID is the session that keeps the review for the main agent
+	// (held), "" when it keeps none (--ephemeral, a failed review, or a
+	// failed save); reviewerID is the reviewer's, "" when it never
+	// opened; stateDir is the --state-dir to name when continuing.
 	sessionID, reviewerID string
 	held                  bool
 	stateDir              string
@@ -333,8 +333,8 @@ type reviewJSON struct {
 	DurationMS   int64            `json:"duration_ms"`
 	Usage        stream.TokensDTO `json:"usage"`
 	// SessionID is the session the findings wait in (uah exec -s
-	// continues it), and ReviewerSessionID the reviewer's own; both are
-	// left out with --ephemeral.
+	// continues it), left out when none keeps them, and ReviewerSessionID
+	// the reviewer's own, once it opened.
 	SessionID         string `json:"session_id,omitempty"`
 	ReviewerSessionID string `json:"reviewer_session_id,omitempty"`
 }
@@ -369,9 +369,10 @@ func (o *reviewOutput) document() reviewJSON {
 // session, if it opened. A review that answered but whose hand-over
 // could not be saved says so, rather than offering to continue.
 func (o *reviewOutput) kept(sessionsDir, id, stateDir string) {
-	o.sessionID, o.stateDir = id, stateDir
 	sc, _, err := session.ReadSidecar(sessionsDir, id)
-	o.held = err == nil && len(sc.Held) > 0
+	if o.held = err == nil && len(sc.Held) > 0; o.held {
+		o.sessionID, o.stateDir = id, stateDir
+	}
 	if r := o.started.ReviewerID; r != "" {
 		if _, found, _ := session.ReadSidecar(sessionsDir, r); found {
 			o.reviewerID = r
