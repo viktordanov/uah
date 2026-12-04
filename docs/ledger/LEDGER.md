@@ -18,7 +18,6 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 164 | Compaction quality after many rounds | in progress | Owner: what next; the 8k ledger ships in v1.19.0 |
 | 166 | Review with instructions, and a session to continue | researched | Owner: decisions in `166-review-instructions/research.md` |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -114,19 +113,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-04 · 133 shipped with every finding fixed and `sandbox.Canonical` as the one spelling point. Left: `uah exec` review rounds on `internal/sandbox` and `internal/patch`; the bubblewrap tests on a Linux machine; `CanWrite` with a large `$TMPDIR` (about 2 ms at 8,700 entries).
 
-### 164 · Compaction quality after many rounds
-
-Folder: [164-compaction-quality/](164-compaction-quality/README.md). Design: [compaction-strategies.md](../design/compaction-strategies.md). View: [COMPACTION-VIEW.md](COMPACTION-VIEW.md).
-
-**Intent.** The owner, 2026-12-02, after 163: compaction that still works after many rounds, measured on the owner's real sessions (approved) with chained compaction on gpt-6.2-astra; one `compaction.Strategy` that can change in isolation; "beat Codex's compaction". Agreed 2026-12-02: a test tree of cases, strategies with real summaries, and probes (P1 goal, P2 constraints, P3 state, P4 files, P5 next step), each asked twice and graded by a blind judge; a pilot of about 60 calls first; then the hybrid strategies.
-
-**Progress.**
-- 2026-12-02 · Six sessions copied, research report (H1 to H14), `compaction.Strategy` and the chained replay (1eaf20aa); E0 (1eaf41a5) and E1 found B1 to B3; the owner agreed the view's three groups; branch `ledger/164-compaction-quality`.
-- 2026-12-02 · Owner approved the test tree and the pilot, to run with B1 to B3 merged; no shipping until the owner says.
-- 2026-12-02 · Pilot ran (258 calls; `164-compaction-quality/pilot-report.md`, 1eaf95b0): probes tell ceiling from floor; four probe measures need fixing; replays cannot decide B1.
-- 2026-12-03 · B1 closed (`b1-live.md`); full run (`full-report.md`): today's uah best of S1a, S1b, S3, S5. S4 hybrid lost live (54k tokens, failures 41%); S1c, today's uah with a 4k ledger, best: failures 66% against 58%, +0.9k tokens (`s1c-report.md`).
-- 2026-12-03 · E6 (`e6.md`): 12/12 solved either way, cost equal. Default ledger cap now 8,000 (1eaf8461); all 164 branches merged into `feat/compaction-strategy`.
-
 ### 166 · Review with instructions, and a session to continue
 
 Folder: [166-review-instructions/](166-review-instructions/research.md).
@@ -143,6 +129,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-04 | 164 | Compaction quality after many rounds | Today's compaction plus an 8,000-token ledger, best on real sessions; released in v1.19.0 ([results](../design/compaction-quality/README.md), [design](../design/compaction-strategies.md)) |
 | 2026-12-03 | 162 | Prompts from below the root agent | Commands have no terminal (uah-core v0.11.1); subagent questions and agent views; released in v1.20.0 ([design](../design/subagent-questions.md)) |
 | 2026-12-03 | 165 | One model profile in the harness | `internal/models/profiles.go`, read by the meter and estimate; released in v1.19.0 ([design](../design/model-profile.md)) |
 | 2026-12-03 | 163 | Compaction after every command on gpt-6.2-astra | Developer messages stop piling up; a futile auto-compaction stops; released in v1.18.1 (1eaf08ea) |

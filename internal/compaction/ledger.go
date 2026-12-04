@@ -15,7 +15,7 @@ import (
 // it left out. It was 850 until item 164 measured that cap dropping the
 // older failures of long sessions: at 4,000 the six measured sessions kept
 // every failing command through six compactions, for about 1k more tokens
-// (docs/ledger/164-compaction-quality, s1c-report.md and e6.md); 8,000
+// (docs/design/compaction-quality, s1c-report.md and e6.md); 8,000
 // leaves room for longer sessions, and a ledger takes only what it needs.
 const LedgerMaxTokens = 8000
 

@@ -79,7 +79,7 @@ The last calls are as large as in uah automatic's summary. Of the parts that S4 
 
 ## V1
 
-`uah compaction probe --v1 docs/ledger/164-compaction-quality/full-s4-plan.json`, with the uah built from the branch:
+`uah compaction probe --v1 docs/design/compaction-quality/full-s4-plan.json`, with the uah built from the branch:
 
 - 7 of 9 probe runs sent the expected request. Each of the 7 sent 1 request, with 0 compactions.
 - The other 2 cuts are skipped because of the plan: ddafa339 and 04f2d8c1 reach 3 rounds with S4, and round 3 is already probed.

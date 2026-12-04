@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// The probes of ledger item 164 (docs/ledger/164-compaction-quality/
+// The probes of ledger item 164 (docs/design/compaction-quality/
 // test-tree.md): each is sent, word for word, as the user's next message
 // to a session cut right after a compaction, with no tools.
 const (

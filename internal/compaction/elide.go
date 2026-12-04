@@ -38,7 +38,7 @@ const (
 	// go together, or the response stays as it was. On gpt-6.2-astra a
 	// deletion makes the server remove every later reasoning item, as a
 	// stub does, whether it takes part of a response or whole responses
-	// (B1's live test, docs/ledger/164-compaction-quality/b1-live.md).
+	// (B1's live test, docs/design/compaction-quality/b1-live.md).
 	ShapeDelete ElideShape = "delete"
 	// ShapeAuto picks the shape for the model. It is ShapeStub on every
 	// model: where EditsInPlaceSafe holds, a stub keeps the reasoning, and

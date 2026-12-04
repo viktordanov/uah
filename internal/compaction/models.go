@@ -12,7 +12,7 @@ import "github.com/viktordanov/uah/internal/models"
 // request. On gpt-6.2-astra it does not: an output stubbed in place
 // (experiment E1, docs/design/compaction-strategies.md) and a deletion of
 // whole model responses (B1's live test,
-// docs/ledger/164-compaction-quality/b1-live.md) both make the server
+// docs/design/compaction-quality/b1-live.md) both make the server
 // remove every later reasoning item (input_transformations, reason
 // prefix_mismatch), so no elision shape keeps them there. gpt-6.2 and
 // later are taken to behave so; only gpt-6.2-astra was checked.

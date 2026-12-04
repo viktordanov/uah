@@ -14,7 +14,7 @@ import (
 )
 
 // compactionProbeCommand is the hidden `uah compaction probe`: ledger item
-// 164's real-call quality run (docs/ledger/164-compaction-quality/
+// 164's real-call quality run (docs/design/compaction-quality/
 // test-tree.md), on the lab's session copies only.
 func compactionProbeCommand() *cli.Command {
 	return &cli.Command{

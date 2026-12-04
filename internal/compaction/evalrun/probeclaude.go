@@ -14,7 +14,7 @@ import (
 )
 
 // ClaudeCodeStyle is S5: a compaction shaped as Claude Code's is, after
-// docs/ledger/164-compaction-quality/research.md (the Claude Code row and
+// docs/design/compaction-quality/research.md (the Claude Code row and
 // strategy 3). At each compaction it covers everything but the pending
 // turn, with no elision, and the request after it has:
 //

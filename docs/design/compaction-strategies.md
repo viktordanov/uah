@@ -155,6 +155,8 @@ A judge from the same model family grades its own family, a known bias. E6 is th
 
 ## Results
 
+The real-call runs that decided the default, the 8,000-token ledger, are in [compaction-quality/](compaction-quality/README.md): the pilot, the full run, S1c, S4 and E6.
+
 ### E1: provider checks (2026-12-02, gpt-6.2-astra, 12 requests, `tools/compactprobe`)
 
 A small history, three tool calls each followed by two reasoning items (effort high), sent four ways:

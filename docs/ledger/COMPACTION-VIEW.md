@@ -1,6 +1,6 @@
 # View of the ledger: compaction
 
-Started 2026-12-02, last updated 2026-12-02. A view, not a second ledger: intent and progress stay in `LEDGER.md`, the bugs' text in `BUGS-VIEW.md`.
+Started 2026-12-02, last updated 2026-12-04. A view, not a second ledger: intent and progress stay in `LEDGER.md`, the bugs' text in `BUGS-VIEW.md`.
 
 Marks: `[done]` finished · `[run]` an agent is working now · `[wait]` waits for the owner · `[next]` can start · `[later]` depends on something unfinished.
 
@@ -19,7 +19,7 @@ COMPACTION-VIEW
 │   ├── 165 profile table + readers                                           [done]
 │   └── compaction's model facts read from it (1eaf8589)                      [done]
 │
-├── 3. Prove which compaction is best ── 164 · ledger/164-compaction-quality
+├── 3. Prove which compaction is best ── 164 · closed 2026-12-04, released in v1.19.0
 │   ├── harness: Strategy seam, chained replay, E0, E1                        [done]
 │   ├── test tree: prompts, ground truth, expectations (approved)             [done]
 │   ├── probe runner, references, judge (V1: 13 of 13 cuts)                   [done]
@@ -28,7 +28,7 @@ COMPACTION-VIEW
 │   ├── S4 hybrid: bigger and worse live                                     [done]
 │   ├── S1c (today's uah + 4k ledger): best, +0.9k tokens                     [done]
 │   ├── E6: real tasks, 12/12 either way, cost equal                          [done]
-│   └── 8k ledger is the default on the branch (1eaf8461)                     [wait] ship?
+│   └── 8k ledger is the default, released in v1.19.0 (1eaf8461)              [done]
 │
 └── done
     └── 163 compaction loop fix: released in v1.18.1                          [done]
@@ -38,7 +38,7 @@ COMPACTION-VIEW
 
 | # | Bug | Mark | Waits for |
 |---|---|---|---|
-| B1 | Elision drops gpt-6.2's later reasoning | `[done]` | Closed as model behavior: 9/9 tasks passed either way (`164-compaction-quality/b1-live.md`) |
+| B1 | Elision drops gpt-6.2's later reasoning | `[done]` | Closed as model behavior: 9/9 tasks passed either way (`../design/compaction-quality/b1-live.md`) |
 | B2 to B4 | `input_transformations`, reasoning and tool estimates | `[done]` | Nothing: on `feat/compaction-strategy` |
 | B5, B6 | Bundled model list; stable pasted-image IDs | `[done]` | Nothing: on `feat/compaction-strategy` |
 
@@ -52,7 +52,7 @@ COMPACTION-VIEW
 
 | # | Item | Mark | Waits for |
 |---|---|---|---|
-| 164 | Compaction quality after many rounds ([folder](164-compaction-quality/README.md)) | `[wait]` | Owner: ship or not (8k ledger default on the branch) |
+| 164 | Compaction quality after many rounds ([results](../design/compaction-quality/README.md)) | `[done]` | Closed 2026-12-04; the 8k ledger shipped in v1.19.0 |
 
 Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and decision rules", "Results").
 

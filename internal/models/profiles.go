@@ -15,7 +15,7 @@ package models
 //     4 bytes a token, encrypted reasoning at 3/4 of its length less 650).
 //   - E1: docs/design/compaction-strategies.md#results (gpt-6.2-astra,
 //     measured 2026-12-02 with tools/compactprobe).
-//   - Q4: docs/ledger/164-compaction-quality/research.md, "Q4: Model
+//   - Q4: docs/design/compaction-quality/research.md, "Q4: Model
 //     generation decides whether reasoning items cost anything", from
 //     OpenAI's reasoning guide
 //     (https://developers.openai.com/api/docs/guides/reasoning); not
@@ -25,7 +25,7 @@ package models
 //     usage's per-item attribution on the owner's six sessions is 32 bytes
 //     of encrypted content for each reasoning token. The estimate uses it
 //     only when the response's reported reasoning tokens are missing.
-//   - B1: B1's live test, docs/ledger/164-compaction-quality/b1-live.md
+//   - B1: B1's live test, docs/design/compaction-quality/b1-live.md
 //     (gpt-6.2-astra, 2026-12-03): deleting whole model responses also
 //     makes the server drop every later reasoning item.
 //
