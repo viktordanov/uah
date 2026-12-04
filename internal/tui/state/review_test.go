@@ -101,6 +101,7 @@ func TestReview_Targets(t *testing.T) {
 		"/review commit bbbbbbb check it against plan.md": {Kind: codereview.Commit, SHA: "bbbbbbb2222222", Title: "Fix the login", Instructions: "check it against plan.md"},
 		"/review commit 1234abc\nonly the parser":         {Kind: codereview.Commit, SHA: "1234abc", Instructions: "only the parser"},
 		"/review uncommitted only the Go files":           {Kind: codereview.Uncommitted, Instructions: "only the Go files"},
+		"/review branch release\u00a0candidate the API":   {Kind: codereview.BaseBranch, Branch: "release\u00a0candidate", Instructions: "the API"},
 		"/review uncommittedness of the change, please":   {Kind: codereview.Custom, Instructions: "uncommittedness of the change, please"},
 	}
 	for text, want := range cases {

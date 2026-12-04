@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -101,16 +100,20 @@ func cmdReview(s *State, args string) []Effect {
 }
 
 // cutWord splits text at its first space, tab, or line break: the first
-// word, and the rest without the space around it.
+// word, and the rest without the space around it. Only ASCII spaces
+// split, which a git ref cannot have; a branch may have a no-break space.
 func cutWord(text string) (word, rest string) {
-	text = strings.TrimSpace(text)
-	i := strings.IndexFunc(text, unicode.IsSpace)
+	text = strings.Trim(text, wordSpace)
+	i := strings.IndexAny(text, wordSpace)
 	if i < 0 {
 		return text, ""
 	}
 
-	return text[:i], strings.TrimSpace(text[i:])
+	return text[:i], strings.Trim(text[i:], wordSpace)
 }
+
+// wordSpace separates /review's target from its instructions.
+const wordSpace = " \t\r\n"
 
 // commitTarget is the commit a SHA or its prefix names, with its subject
 // when the menu listed it.
