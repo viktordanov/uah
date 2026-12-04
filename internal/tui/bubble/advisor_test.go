@@ -165,4 +165,5 @@ func TestTUI_AdvisorAskBeforeSession(t *testing.T) {
 
 	close(release)
 	dr.waitFor("λ Call the advisor now for a second opinion on where things stand")
+	dr.waitIdle() // the run writes its record until it ends; TempDir cleanup must come after
 }
