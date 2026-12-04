@@ -43,11 +43,12 @@ func savedOf(s Settings) Saved {
 
 // ApplySidecar adds what the sidecar records to the summary: the source,
 // the parent, the last item (LastSequence, and LastActivity when later),
+// whether it holds messages for the next run,
 // and the saved settings, which replace the provider, model,
 // and effort of the newest run. A session without saved settings (from
 // before uah kept them) keeps its newest run's.
 func (in *Info) ApplySidecar(sc Sidecar) {
-	in.Source, in.Parent, in.LastSequence, in.Tools = sc.Source, sc.Parent, sc.LastSequence, sc.Tools
+	in.Source, in.Parent, in.LastSequence, in.Tools, in.Held = sc.Source, sc.Parent, sc.LastSequence, sc.Tools, len(sc.Held) > 0
 	if sc.LastActivity.After(in.LastActivity) {
 		in.LastActivity = sc.LastActivity
 	}

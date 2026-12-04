@@ -83,6 +83,7 @@ func (s *Session) loop() { //nolint:gocyclo // a dispatch switch over a closed s
 	if s.hooks.jobs != nil {
 		defer close(s.hooks.jobs)
 	}
+	defer s.saveHeld()  // and held
 	defer s.saveQueue() // what a close left queued
 	for msg := range s.in {
 		switch m := msg.(type) {
@@ -138,6 +139,7 @@ func (s *Session) loop() { //nolint:gocyclo // a dispatch switch over a closed s
 			s.dropQuestions(m.id)
 		}
 		s.saveQueue()
+		s.saveHeld()
 	}
 }
 

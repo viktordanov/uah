@@ -1,0 +1,112 @@
+package session_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/session"
+)
+
+// heldOnDisk waits until the sidecar keeps want as the held messages.
+func heldOnDisk(t *testing.T, dir, id string, want ...string) {
+	t.Helper()
+	assert.Eventually(t, func() bool {
+		sc, _, err := session.ReadSidecar(dir, id)
+		return err == nil && slices.Equal(want, sc.Held)
+	}, 5*time.Second, 5*time.Millisecond, "the sidecar keeps %q held", want)
+}
+
+// TestSession_KeepsHeldMessagesAcrossRestarts pins that a message held for
+// the next run (here a `!` command's record) is in the sidecar, survives a
+// close, and goes first with the next message after a resume without
+// starting a run of its own; once a run has taken it, the sidecar drops it
+// (ledger item 166). A session that only holds messages counts as used.
+func TestSession_KeepsHeldMessagesAcrossRestarts(t *testing.T) {
+	stateDir := t.TempDir()
+	dir := filepath.Join(stateDir, "sessions")
+	eng := newFakeEngine(fakeCaps{})
+	opts := session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceRun, Shell: shellRunner(t)}
+	s, err := session.Open(context.Background(), eng, opts)
+	require.NoError(t, err)
+	h := &harness{t: t, eng: eng, s: s}
+	res, err := s.RunShell(t.Context(), "echo kept")
+	require.NoError(t, err)
+	h.until(isType[session.ShellFinished])
+	heldOnDisk(t, dir, s.ID(), res.Text())
+	require.NoError(t, s.Close())
+	heldOnDisk(t, dir, s.ID(), res.Text())
+	used, err := session.Used(stateDir, s.ID())
+	require.NoError(t, err)
+	assert.True(t, used, "the held record is history: --session-id cannot take the ID again")
+	infos, err := session.WithHistory(stateDir, nil)
+	require.NoError(t, err)
+	require.Len(t, infos, 1, "--last finds it, though it never ran")
+	assert.True(t, infos[0].Held)
+
+	opts.ID, opts.Resumed = s.ID(), true
+	resumed, err := session.Open(context.Background(), eng, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	h = &harness{t: t, eng: eng, s: resumed}
+	select {
+	case <-eng.started:
+		t.Fatal("a held message is not sent by itself")
+	case <-time.After(50 * time.Millisecond):
+	}
+	_, err = resumed.Submit("why?")
+	require.NoError(t, err)
+	run := h.nextRun()
+	require.Len(t, run.req.Messages, 2)
+	assert.Equal(t, res.Text(), run.req.Messages[0].Text)
+	assert.Equal(t, "why?", run.req.Messages[1].Text)
+	run.sink(core.UserMessage{At: time.Now(), ID: run.req.Messages[0].ID, Text: res.Text()})
+	heldOnDisk(t, dir, resumed.ID())
+}
+
+// TestSession_RestoredReviewSaysSo shows a notice when the held messages
+// a session resumes with include a review's hand-over.
+func TestSession_RestoredReviewSaysSo(t *testing.T) {
+	dir := t.TempDir()
+	eng := newFakeEngine(fakeCaps{})
+	opts := session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceRun}
+	s, err := session.Open(context.Background(), eng, opts)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+	writeHeld(t, dir, s.ID(), "<user_action>\n  <context>User initiated a review task.</context>\n  <action>review</action>\n</user_action>")
+
+	opts.ID, opts.Resumed = s.ID(), true
+	resumed, err := session.Open(context.Background(), eng, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	h := &harness{t: t, eng: eng, s: resumed}
+	n := h.until(func(e core.Event) bool {
+		n, ok := e.(session.Notice)
+		return ok && n.Level == session.LevelInfo
+	}).(session.Notice)
+	assert.Equal(t, "the review's findings go to the agent with the next message", n.Message)
+}
+
+// writeHeld sets the sidecar's held messages, as an earlier process left
+// them.
+func writeHeld(t *testing.T, dir, id string, held ...string) {
+	t.Helper()
+	path := filepath.Join(dir, id+".uah.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var sc map[string]any
+	require.NoError(t, json.Unmarshal(data, &sc))
+	sc["held"] = held
+	data, err = json.Marshal(sc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+}

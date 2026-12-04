@@ -339,7 +339,7 @@ The [web search design](design/web-search.md) compares it with Codex.
 1. Type `/review ` and pick a target in the menu: `uncommitted`, `branch` (then a base branch), or `commit` (then one of the last 100 commits). Or type instructions: `/review check the error handling`. Instructions can also follow a target, and the reviewer then follows them for that target: `/review branch main focus on the auth changes`, `/review commit 1a2b3c4 check it against plan.md`, `/review uncommitted only the Go files`.
 2. While it works, the `REVIEW` line shows the reviewer's model and effort, its steps, the tokens so far, and the time, with its latest commands under it, and `waiting on: …` for a command that has run a minute or more; ctrl+t shows every step. Esc esc stops it.
 3. When it is done, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
-4. Send your next message: it takes the findings to the agent, so "fix the P1" works.
+4. Send your next message: it takes the findings to the agent, so "fix the P1" works. If you quit first, the findings wait in the session: resume it and send a message.
 
 - **What the reviewer can do:** run commands in the read-only sandbox, without network, and view images, nothing else; it never asks for approval. The review ends at its first answer, and any command it left running stops.
 - **The agent** sees the reviewer as one of its agents, marked as started by you, and leaves it alone unless you ask it to act on it.

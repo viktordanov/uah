@@ -136,13 +136,14 @@ func WithUnused(stateDir string, infos []Info) ([]Info, error) {
 // WithHistory adds the sessions with history but no run to infos, most
 // recently active first: the ones the resume picker and --last offer,
 // which leave out a session that never ran, as there is nothing in it to
-// go back to.
+// go back to. A session that holds messages for its next run, such as
+// `uah review`'s with the findings, has history.
 func WithHistory(stateDir string, infos []Info) ([]Info, error) {
 	unused, err := Unused(stateDir, infos)
 	if err != nil {
 		return infos, err
 	}
-	unused = slices.DeleteFunc(unused, func(in Info) bool { return in.LastSequence == 0 })
+	unused = slices.DeleteFunc(unused, func(in Info) bool { return in.LastSequence == 0 && !in.Held })
 	if len(unused) == 0 {
 		return infos, nil
 	}
@@ -152,13 +153,17 @@ func WithHistory(stateDir string, infos []Info) ([]Info, error) {
 	return infos, nil
 }
 
-// Used reports whether the session has history: a run, or an item in its
-// session file. A session without either never ran, so starting it under
-// its ID loses nothing.
+// Used reports whether the session has history: a run, an item in its
+// session file, or messages held for its next run. A session without any
+// never ran, so starting it under its ID loses nothing.
 func Used(stateDir, id string) (bool, error) {
-	has, err := hasItems(filepath.Join(stateDir, "sessions"), id)
+	sessionsDir := filepath.Join(stateDir, "sessions")
+	has, err := hasItems(sessionsDir, id)
 	if err != nil || has {
 		return has, err
+	}
+	if sc, _, err := ReadSidecar(sessionsDir, id); err == nil && len(sc.Held) > 0 {
+		return true, nil
 	}
 	records, err := harness.New(harness.Config{StateDir: stateDir}).Runs()
 	if err != nil {
