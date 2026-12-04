@@ -32,15 +32,18 @@ func (s *Session) saveHeld() {
 		return
 	}
 	grew := len(texts) > len(s.savedHeld)
-	s.savedHeld = texts
-	s.warnIf(updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
+	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
 		sc.Held = texts
 		if grew {
 			sc.LastActivity = time.Now().UTC()
 		}
 
 		return true
-	}))
+	})
+	if err == nil {
+		s.savedHeld = texts // else the next message, or the close, tries again
+	}
+	s.warnIf(err)
 }
 
 // restoreHeld holds again the messages the session kept when it closed.
