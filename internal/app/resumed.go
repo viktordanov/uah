@@ -75,7 +75,7 @@ func reviewerResumeError(id, parent, stateDir string) error {
 		return errors.New(msg)
 	}
 
-	return fmt.Errorf("%s. Its findings went to session %s; continue there: uah exec%s -s %s \"fix the findings\"", msg, parent, stateDir, parent)
+	return fmt.Errorf("%s. Session %s ran the review, and gets its findings when it answered; continue there: uah exec%s -s %s", msg, parent, stateDir, parent)
 }
 
 // stateDirFlag is " --state-dir <dir>" when stateDir is not the one a

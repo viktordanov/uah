@@ -33,8 +33,8 @@ func TestSetup_RefusesAReviewer(t *testing.T) {
 	_, err = app.Setup(context.Background(), in, io.Discard)
 	require.Error(t, err)
 	assert.Equal(t, "session "+opts.ID+" is a /review's reviewer, which cannot be resumed: it would no longer be read-only. "+
-		"Its findings went to session 11111111-2222-4333-8444-555555555555; continue there: uah exec --state-dir '"+in.StateDir+
-		`' -s 11111111-2222-4333-8444-555555555555 "fix the findings"`, err.Error(), "the state directory, not the default")
+		"Session 11111111-2222-4333-8444-555555555555 ran the review, and gets its findings when it answered; continue there: uah exec --state-dir '"+in.StateDir+
+		"' -s 11111111-2222-4333-8444-555555555555", err.Error(), "the state directory, not the default")
 	assert.Empty(t, llm.Requests())
 
 	report, err := app.Inspect(context.Background(), in)
