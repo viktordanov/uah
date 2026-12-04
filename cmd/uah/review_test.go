@@ -136,6 +136,31 @@ func TestReviewCommandInstructions(t *testing.T) {
 	assert.True(t, strings.HasSuffix(lastRequest(t, llm).UserTexts[0], "Additional review instructions from the user:\nskip the docs\nand the tests"))
 }
 
+// TestReviewCommandFailedNamesNoReviewer: a review that fails before its
+// reviewer opens (no repository for --base) names no reviewer session and
+// offers nothing to continue.
+func TestReviewCommandFailedNamesNoReviewer(t *testing.T) {
+	t.Parallel()
+	llm := fakellm.New(t)
+	e, env := modelEnv(t, llm)
+	env = append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(e.Workspace))
+
+	res := uahWith(t, env, "", "review", "-C", e.Workspace, "--json", "--base", "main")
+
+	assert.Equal(t, 1, res.code, res.stderr)
+	var doc struct {
+		Status            string
+		SessionID         string `json:"session_id"`
+		ReviewerSessionID string `json:"reviewer_session_id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(res.stdout), &doc), res.stdout)
+	assert.Equal(t, "failed", doc.Status)
+	assert.NotEmpty(t, doc.SessionID)
+	assert.Empty(t, doc.ReviewerSessionID, "the reviewer never opened")
+	assert.NotContains(t, res.stderr, "continue:")
+	assert.Empty(t, llm.Requests())
+}
+
 // TestReviewCommandUsage refuses what Codex refuses: no target, two
 // targets, --title without --commit, and empty instructions; and a session
 // to resume. Instructions with a target are not refused (ledger item 166).
@@ -212,7 +237,15 @@ func TestReviewCommandContinues(t *testing.T) {
 	require.Len(t, req.UserTexts, 2, "--last finds the review's session, which never ran")
 	assert.Contains(t, req.UserTexts[0], "User initiated a review task")
 
-	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer})
+	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer}, fakellm.Reply{Text: reviewAnswer})
+	other := t.TempDir()
+	res = uahWith(t, env, "", "review", "-C", e.Workspace, "--state-dir", other, "--base", "main")
+	require.Equal(t, 0, res.code, res.stderr)
+	m = regexp.MustCompile(`continue: uah exec --state-dir (\S+) -s (\S+) "fix the findings"\n$`).FindStringSubmatch(res.stderr)
+	require.NotNil(t, m, "another state directory is named: %s", res.stderr)
+	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "--state-dir", m[1], "-s", m[2], "fix the findings")
+	require.Equal(t, 0, res.code, res.stderr)
+
 	res = uahWith(t, env, "", "review", "-C", e.Workspace, "--ephemeral", "--json", "--base", "main")
 	require.Equal(t, 0, res.code, res.stderr)
 	assert.NotContains(t, res.stderr, "continue:", "an ephemeral review keeps no session")

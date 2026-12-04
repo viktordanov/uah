@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -17,6 +19,7 @@ import (
 	"github.com/viktordanov/uah/internal/app"
 	"github.com/viktordanov/uah/internal/cmdparse"
 	"github.com/viktordanov/uah/internal/codereview"
+	"github.com/viktordanov/uah/internal/home"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -95,8 +98,7 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 	home, _ := os.UserHomeDir()
 	out := reviewOutput{
 		stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool(flagJSON), target: target,
-		sessionID: keptSession(s.ID(), cmd.Bool(flagEphemeral)),
-		env:       cmdparse.Env{Workspace: st.Options.Settings.Workspace, Home: home},
+		env: cmdparse.Env{Workspace: st.Options.Settings.Workspace, Home: home},
 	}
 	if !cmd.Bool("quiet") {
 		out.progress = newPrinter(os.Stderr, false)
@@ -111,6 +113,9 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 	_ = s.Close()
 	if err != nil {
 		return exitError(err)
+	}
+	if !cmd.Bool(flagEphemeral) {
+		out.kept(st.Options.SessionsDir, s.ID(), stateDirArg(cmd))
 	}
 
 	return out.finish(cmd.String(flagLastMessage))
@@ -191,9 +196,13 @@ type reviewOutput struct {
 	progress       *printer
 	json           bool
 	target         codereview.Target
-	// sessionID is the session that keeps the review for the main agent,
-	// "" with --ephemeral.
-	sessionID string
+	// sessionID is the review's session and reviewerID the reviewer's,
+	// "" when none was kept (--ephemeral, or a reviewer never opened);
+	// held says the session keeps the review for the main agent, and
+	// stateDir is the --state-dir to name when continuing it.
+	sessionID, reviewerID string
+	held                  bool
+	stateDir              string
 	// env is where the reviewer's commands run, for their paths.
 	env cmdparse.Env
 	// calls are the reviewer's running calls, by ID.
@@ -238,9 +247,9 @@ func (o *reviewOutput) finish(lastMessage string) error {
 	f := o.finished
 	if o.progress != nil {
 		o.progress.say("review: " + o.summary())
-		if o.sessionID != "" && f.Err == "" {
+		if o.held {
 			// The findings (or the interrupted form) wait in the session.
-			o.progress.say(fmt.Sprintf("session %s · continue: uah exec -s %s \"fix the findings\"", o.sessionID, o.sessionID))
+			o.progress.say(fmt.Sprintf("session %s · continue: uah exec%s -s %s \"fix the findings\"", o.sessionID, o.stateDir, o.sessionID))
 		}
 	}
 	text := ""
@@ -350,20 +359,42 @@ func (o *reviewOutput) document() reviewJSON {
 	if doc.Findings == nil {
 		doc.Findings = []codereview.Finding{}
 	}
-	if o.sessionID != "" {
-		doc.ReviewerSessionID = o.started.ReviewerID
-	}
+	doc.ReviewerSessionID = o.reviewerID
 
 	return doc
 }
 
-// keptSession is the session ID a review keeps, "" when it keeps none.
-func keptSession(id string, ephemeral bool) string {
-	if ephemeral {
+// kept records what the review left in sessionsDir: the session (id),
+// whether it holds the review for the main agent, and the reviewer's
+// session, if it opened. A review that answered but whose hand-over
+// could not be saved says so, rather than offering to continue.
+func (o *reviewOutput) kept(sessionsDir, id, stateDir string) {
+	o.sessionID, o.stateDir = id, stateDir
+	sc, _, err := session.ReadSidecar(sessionsDir, id)
+	o.held = err == nil && len(sc.Held) > 0
+	if r := o.started.ReviewerID; r != "" {
+		if _, found, _ := session.ReadSidecar(sessionsDir, r); found {
+			o.reviewerID = r
+		}
+	}
+	if !o.held && o.finished.Err == "" && o.started.ID != "" {
+		fmt.Fprintf(o.stderr, "uah: the review could not be kept in session %s for the agent\n", id)
+	}
+}
+
+// stateDirArg is " --state-dir <dir>" when the command's state directory
+// is not the one a plain uah exec in the same environment would use, for
+// the command that continues the review, and "" otherwise.
+func stateDirArg(cmd *cli.Command) string {
+	dir := cmd.String("state-dir")
+	if dir == cmp.Or(os.Getenv(home.EnvStateDir), home.Dir()) {
 		return ""
 	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 
-	return id
+	return " --state-dir " + shellQuote(dir)
 }
 
 // stdoutTTY reports whether w is a terminal.
