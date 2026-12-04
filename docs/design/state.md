@@ -6,6 +6,8 @@ Update, 2026-09-29: the sidecar also keeps what finds a session and tells that i
 
 Update, 2026-09-30: the sidecar also keeps the session's unsent messages, `queued`, so quitting while messages wait loses none; resuming queues them again (ledger item 80; see [sessions](../../internal/session/README.md#messages-queue-steer-interrupt)).
 
+Update, 2026-12-04: the sidecar also keeps the messages held for the next run, `held` (a `/review`'s findings, a `!` command's record, a goal note), so a session closed before its next message, such as `uah review`'s, loses none; resuming holds them again, and a session with `held` counts as used for `--last` and `--session-id` (ledger item 166; see [sessions](../../internal/session/README.md#messages-queue-steer-interrupt)).
+
 Update, 2026-10-01: the embedded engine writes the session file itself, in the runner's format, and syncs it in groups, not after each record (ledger item 88; see [syncing the session file](#syncing-the-session-file)).
 
 Status: built, 2026-09-24. The sidecar (with `source`) and the index (`internal/store`, `<state>/uah.db`) are implemented. As built, the index has no `sessions` table: sessions are folded from the `runs` rows at query time, the same way the file scan folds them, and a test checks the two agree. Listing falls back to the file scan when the index cannot be opened. `/status` draws a 12-week activity heatmap from it, and `uah sessions --search` uses its full-text table.

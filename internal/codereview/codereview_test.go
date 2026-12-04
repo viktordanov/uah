@@ -40,6 +40,20 @@ func TestPrompt_Targets(t *testing.T) {
 			hint:   "commit 0123456",
 		},
 		{
+			name:   "uncommitted with instructions",
+			target: codereview.Target{Kind: codereview.Uncommitted, Instructions: " only the Go files \n"},
+			prompt: "Review the current code changes (staged, unstaged, and untracked files) and provide prioritized findings.\n\n" +
+				"Additional review instructions from the user:\nonly the Go files",
+			hint: "current changes: only the Go files",
+		},
+		{
+			name:   "commit with instructions over several lines",
+			target: codereview.Target{Kind: codereview.Commit, SHA: "0123456789abcdef", Instructions: "check it against plan-3.md\nand the tests"},
+			prompt: "Review the code changes introduced by commit 0123456789abcdef. Provide prioritized, actionable findings.\n\n" +
+				"Additional review instructions from the user:\ncheck it against plan-3.md\nand the tests",
+			hint: "commit 0123456: check it against plan-3.md…",
+		},
+		{
 			name:   "custom",
 			target: codereview.Target{Kind: codereview.Custom, Instructions: "  check the error handling \n"},
 			prompt: "check the error handling",
@@ -61,6 +75,12 @@ func TestPrompt_Targets(t *testing.T) {
 	_, err = codereview.Prompt(ctx, t.TempDir(), codereview.Target{Kind: codereview.BaseBranch, Branch: "main"})
 	require.Error(t, err, "a base branch needs a repository")
 	assert.Equal(t, "changes against 'main'", codereview.Target{Kind: codereview.BaseBranch, Branch: "main"}.Hint())
+
+	long := codereview.Target{Kind: codereview.BaseBranch, Branch: "main", Instructions: strings.Repeat("focus on the sandbox ", 5)}
+	assert.Equal(t, "changes against 'main': focus on the sandbox focus on the sandbox focus on the sand…", long.Hint(), "the first 59 characters, trimmed, and an ellipsis")
+	assert.Equal(t, "changes against 'main'", long.TargetHint())
+	unsafe := codereview.Target{Kind: codereview.Uncommitted, Instructions: "\x1b[2Jfocus\rhidden"}
+	assert.Equal(t, "current changes: focus…", unsafe.Hint(), "escape sequences and carriage returns never reach the terminal")
 }
 
 // TestPrompt_BaseBranch names the merge base, or asks the reviewer to find

@@ -166,6 +166,12 @@ func ExitMessage(o Output, interrupted bool) string {
 	return strings.Replace(exitSuccess, "{{results}}", results, 1)
 }
 
+// IsInterrupted reports whether a user message is ExitMessage's for an
+// interrupted review, which carries no findings.
+func IsInterrupted(text string) bool {
+	return strings.TrimSpace(text) == strings.TrimSpace(exitInterrupted)
+}
+
 // IsExitMessage reports whether a user message is ExitMessage's, so the
 // transcript shows it as a note instead of a message the user wrote.
 func IsExitMessage(text string) bool {

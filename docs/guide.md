@@ -336,10 +336,10 @@ The [web search design](design/web-search.md) compares it with Codex.
 
 `/review` runs a read-only reviewer on your changes and lists its findings:
 
-1. Type `/review ` and pick a target in the menu: `uncommitted`, `branch` (then a base branch), or `commit` (then one of the last 100 commits). Or type instructions: `/review check the error handling`.
+1. Type `/review ` and pick a target in the menu: `uncommitted`, `branch` (then a base branch), or `commit` (then one of the last 100 commits). Or type instructions: `/review check the error handling`. Instructions can also follow a target, and the reviewer then follows them for that target: `/review branch main focus on the auth changes`, `/review commit 1a2b3c4 check it against plan.md`, `/review uncommitted only the Go files`.
 2. While it works, the `REVIEW` line shows the reviewer's model and effort, its steps, the tokens so far, and the time, with its latest commands under it, and `waiting on: …` for a command that has run a minute or more; ctrl+t shows every step. Esc esc stops it.
 3. When it is done, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
-4. Send your next message: it takes the findings to the agent, so "fix the P1" works.
+4. Send your next message: it takes the findings to the agent, so "fix the P1" works. If you quit first, the findings wait in the session: resume it and send a message.
 
 - **What the reviewer can do:** run commands in the read-only sandbox, without network, and view images, nothing else; it never asks for approval. The review ends at its first answer, and any command it left running stops.
 - **The agent** sees the reviewer as one of its agents, marked as started by you, and leaves it alone unless you ask it to act on it.
@@ -352,9 +352,19 @@ uah review --base main                    # the changes against main
 uah review --uncommitted                  # staged, unstaged, and untracked changes
 uah review --commit 1a2b3c4               # one commit (--title adds its title to the hint)
 uah review "check the error handling"     # custom instructions; - reads them from stdin
+uah review --base main "focus on the auth changes"   # a target with your instructions
+uah review --uncommitted - < acceptance.md           # the same, the instructions from stdin
 uah review --base main --json             # one JSON line: findings, verdict, model, effort, tokens
 uah review --base main -o REVIEW.md       # also write the review to a file, in Codex's text
 ```
+
+The findings stay in a session for the agent. The last line on stderr names it, and `--json` has it as `session_id` (with the reviewer's own as `reviewer_session_id`):
+
+```
+session 3f2a91c0-… · continue: uah exec -s 3f2a91c0-… "fix the findings"
+```
+
+`uah exec -s <id> "fix the findings"`, or `uah exec --last "fix the findings"` in the same directory, continues that session: the findings go to the agent with your message. The reviewer's own session cannot be resumed, since it would no longer be read-only; `--ephemeral` keeps no session to continue.
 
 The [review design](design/review.md) has Codex's behavior and the decisions.
 

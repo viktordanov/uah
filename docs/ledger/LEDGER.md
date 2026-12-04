@@ -18,7 +18,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 166 | Review with instructions, and a session to continue | researched | Owner: decisions in `166-review-instructions/research.md` |
+| 166 | Review with instructions, and a session to continue | built | Ships with the next release; `uah review -s` (D4) later |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -122,6 +122,7 @@ Folder: [166-review-instructions/](166-review-instructions/research.md).
 **Progress.**
 - 2026-12-03 · Added; a research agent studies it.
 - 2026-12-03 · Researched (1eaf709a, 1eaff818), size M: instructions with any target (Codex refuses that too, openai/codex#22145); a one-off review loses its findings, so save them and print the session to continue.
+- 2026-12-04 · Owner approved D1 positional text, D2 user message, D5 no reviewer follow-ups, D4 later. Built on `ledger/166-review-instructions` and merged into `feat/compaction-strategy`: instructions with any target in `uah review` and `/review`, held messages kept in the sidecar, a continue hint and `session_id` in `--json`, and resuming a reviewer refused. Concurrent opens and a crash while a run starts are Open in [review.md](../design/review.md).
 
 ## Done
 

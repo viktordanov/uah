@@ -69,8 +69,12 @@ func (s *Session) noteLast(other func(*Sidecar) bool) {
 		if ws := s.settings.Workspace; ws != "" && sc.Workspace != ws {
 			sc.Workspace, changed = ws, true
 		}
-		if found && (sc.LastSequence != last.Sequence || !sc.LastActivity.Equal(last.RecordedAt)) {
-			sc.LastSequence, sc.LastActivity, changed = last.Sequence, last.RecordedAt, true
+		activity := last.RecordedAt
+		if len(sc.Held) > 0 && sc.LastActivity.After(activity) {
+			activity = sc.LastActivity // the held messages came later (saveHeld)
+		}
+		if found && (sc.LastSequence != last.Sequence || !sc.LastActivity.Equal(activity)) {
+			sc.LastSequence, sc.LastActivity, changed = last.Sequence, activity, true
 		}
 
 		return changed

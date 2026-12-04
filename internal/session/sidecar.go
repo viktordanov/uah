@@ -74,6 +74,9 @@ type Sidecar struct {
 	LastSequence uint64 `json:"last_sequence,omitempty"`
 	// Queued are the unsent messages, queued again on resume (saveQueue).
 	Queued []string `json:"queued,omitempty"`
+	// Held are the messages held for the next run, such as a /review's
+	// hand-over, held again on resume (saveHeld).
+	Held []string `json:"held,omitempty"`
 	// Goal is the session's goal (/goal), restored on resume.
 	Goal *goal.Goal `json:"goal,omitempty"`
 	// Tools is the tool policy the session last ran under, when it had

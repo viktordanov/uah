@@ -54,6 +54,9 @@ type Info struct {
 	// LastSequence is the sidecar's last_sequence: the Sequence of the
 	// session file's last item when the last turn ended (0: unknown).
 	LastSequence uint64
+	// Held reports whether the sidecar keeps messages for the next run,
+	// such as a /review's findings: history, though the session never ran.
+	Held bool
 }
 
 // LoadedRun is one run of a session with its decoded runner events.

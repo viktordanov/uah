@@ -27,12 +27,13 @@ type (
 func (EffLoadReviewTargets) effect() {}
 
 // reviewPresets are Codex's review presets, as menu entries. The custom
-// entry only explains: instructions are typed after /review.
+// entry only explains: instructions are typed after /review, or after a
+// target as extra instructions.
 var reviewPresets = []Suggestion{
-	{Label: "branch", Help: "review against a base branch (PR style)", Draft: "/review branch "},
-	{Label: "uncommitted", Help: "review uncommitted changes", Draft: "/review uncommitted"},
-	{Label: "commit", Help: "review a commit", Draft: "/review commit "},
-	{Label: "<instructions>", Help: "custom review instructions: type them after /review", Draft: "/review "},
+	{Label: "branch", Help: "review against a base branch (PR style); instructions may follow the branch", Draft: "/review branch "},
+	{Label: "uncommitted", Help: "review uncommitted changes; instructions may follow", Draft: "/review uncommitted"},
+	{Label: "commit", Help: "review a commit; instructions may follow the commit", Draft: "/review commit "},
+	{Label: "<instructions>", Help: "custom review instructions: type them after /review, or after a target", Draft: "/review "},
 }
 
 // reviewSuggestions completes /review's argument.

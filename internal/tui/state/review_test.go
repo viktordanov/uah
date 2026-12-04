@@ -76,6 +76,10 @@ func TestReview_Menu(t *testing.T) {
 	assert.Equal(t, "/review commit aaaaaaa1111111", commits[0].Draft)
 	assert.Equal(t, []string{"Fix the login"}, labels(s.Suggestions("/review commit login")))
 	assert.Equal(t, []string{"Fix the login"}, labels(s.Suggestions("/review commit bbb")))
+	assert.Equal(t, []string{"Fix the login"}, labels(s.Suggestions("/review commit fix the")), "subjects with spaces still search")
+	assert.Empty(t, s.Suggestions("/review branch main focus on X"), "a complete target with instructions has no menu, so enter sends it")
+	assert.Empty(t, s.Suggestions("/review commit bbbbbbb2222222 check it"))
+	assert.Empty(t, s.Suggestions("/review uncommitted only the Go files"))
 
 	t.Run("accepting a preset opens its list", func(t *testing.T) {
 		_, effects := apply(s, state.MenuEnter{Draft: "/review "})
@@ -91,6 +95,14 @@ func TestReview_Targets(t *testing.T) {
 		"/review commit bbbbbbb":          {Kind: codereview.Commit, SHA: "bbbbbbb2222222", Title: "Fix the login"},
 		"/review commit 1234abc":          {Kind: codereview.Commit, SHA: "1234abc"},
 		"/review look at the error paths": {Kind: codereview.Custom, Instructions: "look at the error paths"},
+		// The first word after a target's name is the target, the rest its
+		// instructions (ledger item 166).
+		"/review branch main focus on the sandbox":        {Kind: codereview.BaseBranch, Branch: "main", Instructions: "focus on the sandbox"},
+		"/review commit bbbbbbb check it against plan.md": {Kind: codereview.Commit, SHA: "bbbbbbb2222222", Title: "Fix the login", Instructions: "check it against plan.md"},
+		"/review commit 1234abc\nonly the parser":         {Kind: codereview.Commit, SHA: "1234abc", Instructions: "only the parser"},
+		"/review uncommitted only the Go files":           {Kind: codereview.Uncommitted, Instructions: "only the Go files"},
+		"/review branch release\u00a0candidate the API":   {Kind: codereview.BaseBranch, Branch: "release\u00a0candidate", Instructions: "the API"},
+		"/review uncommittedness of the change, please":   {Kind: codereview.Custom, Instructions: "uncommittedness of the change, please"},
 	}
 	for text, want := range cases {
 		got, effects := apply(s, state.Submit{Text: text})

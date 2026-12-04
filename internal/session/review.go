@@ -61,14 +61,16 @@ type Reviewer interface {
 	Review(ctx context.Context, req ReviewRequest) (ReviewAnswer, error)
 }
 
-// ReviewStarted means a /review began: Hint says what it looks at, and
-// Model and Effort what the reviewer runs on.
+// ReviewStarted means a /review began: Hint says what it looks at,
+// Model and Effort what the reviewer runs on, and ReviewerID is the
+// reviewer's session.
 type ReviewStarted struct {
-	At     time.Time
-	ID     string
-	Hint   string
-	Model  string
-	Effort string
+	At         time.Time
+	ID         string
+	Hint       string
+	Model      string
+	Effort     string
+	ReviewerID string
 }
 
 // ReviewActivity is one of the reviewer's tool events (core.ToolCalled,
@@ -185,7 +187,7 @@ func (s *Session) onReview(c cmdReview) (reviewStart, error) {
 	id := uuid.NewString()
 	s.reviewStop, s.reviewerID = c.cancel, NewSubagentID()
 	settings := c.reviewer.ReviewSettings(s.settings)
-	s.emit(ReviewStarted{At: time.Now(), ID: id, Hint: c.hint, Model: settings.Model, Effort: settings.Effort})
+	s.emit(ReviewStarted{At: time.Now(), ID: id, Hint: c.hint, Model: settings.Model, Effort: settings.Effort, ReviewerID: s.reviewerID})
 
 	return reviewStart{id: id, reviewer: s.reviewerID, settings: settings}, nil
 }

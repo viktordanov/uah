@@ -47,7 +47,10 @@ const (
 
 // Target is what to review: the uncommitted changes, the changes against a
 // base branch, one commit (with its subject, when known), or custom
-// instructions.
+// instructions. Instructions also go with the other three, as the user's
+// extra instructions after Codex's prompt for the target (ledger item
+// 166): Codex refuses a target with instructions (openai/codex#22145),
+// uah accepts it.
 type Target struct {
 	Kind         Kind
 	Branch       string
@@ -69,11 +72,35 @@ var ErrEmpty = errors.New("Review prompt cannot be empty") //nolint:staticcheck 
 
 // Prompt is the reviewer's first message for the target, in the work tree
 // of dir. A base branch's prompt names the merge base, which it finds with
-// git; without one it tells the reviewer to find it, as Codex does.
+// git; without one it tells the reviewer to find it, as Codex does. The
+// instructions of a target other than custom follow Codex's prompt in the
+// same message, under instructionsHeading; the rubric gives the user's
+// instructions precedence over its own.
 func Prompt(ctx context.Context, dir string, t Target) (string, error) {
+	text := strings.TrimSpace(t.Instructions)
+	if t.Kind == Custom || t.Kind == "" {
+		if text == "" {
+			return "", ErrEmpty
+		}
+
+		return text, nil
+	}
+	prompt, err := targetPrompt(ctx, dir, t)
+	if err != nil || text == "" {
+		return prompt, err
+	}
+
+	return prompt + "\n\n" + instructionsHeading + "\n" + text, nil
+}
+
+// instructionsHeading introduces the user's instructions after a target's
+// prompt.
+const instructionsHeading = "Additional review instructions from the user:"
+
+// targetPrompt is Codex's prompt for an uncommitted, base branch, or
+// commit target.
+func targetPrompt(ctx context.Context, dir string, t Target) (string, error) {
 	switch t.Kind {
-	case Uncommitted:
-		return uncommittedPrompt, nil
 	case BaseBranch:
 		base, err := gitdiff.MergeBase(ctx, dir, t.Branch)
 		if err != nil {
@@ -90,20 +117,43 @@ func Prompt(ctx context.Context, dir string, t Target) (string, error) {
 		}
 
 		return fmt.Sprintf(commitPrompt, t.SHA), nil
-	case Custom:
-	}
-	text := strings.TrimSpace(t.Instructions)
-	if text == "" {
-		return "", ErrEmpty
+	case Uncommitted, Custom:
 	}
 
-	return text, nil
+	return uncommittedPrompt, nil
 }
 
 // Hint is what the TUI says is being reviewed, Codex's user_facing_hint:
 // "current changes", "changes against 'main'", "commit 1a2b3c4: Fix it",
-// or the custom instructions.
+// or the custom instructions. A target with instructions adds their first
+// line, cut: "changes against 'main': focus on the auth changes".
 func (t Target) Hint() string {
+	text := strings.TrimSpace(t.Instructions)
+	if t.Kind == Custom || t.Kind == "" {
+		return text
+	}
+	hint := t.TargetHint()
+	if text == "" {
+		return hint
+	}
+	line, _, more := strings.Cut(Clean(text), "\n") // shown on a terminal
+	line = strings.TrimSpace(line)
+	if r := []rune(line); len(r) > hintInstructions {
+		line, more = strings.TrimSpace(string(r[:hintInstructions-1])), true
+	}
+	if more {
+		line += "…"
+	}
+
+	return hint + ": " + line
+}
+
+// hintInstructions is how much of the instructions' first line Hint shows.
+const hintInstructions = 60
+
+// TargetHint is Hint without the instructions of a target other than
+// custom: what is reviewed, not how.
+func (t Target) TargetHint() string {
 	switch t.Kind {
 	case Uncommitted:
 		return "current changes"

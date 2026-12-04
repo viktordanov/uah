@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,6 +99,25 @@ func TestSidecarLookup(t *testing.T) {
 		assert.Equal(t, in.Workspace, sc.Workspace)
 		assert.True(t, strings.HasPrefix(prompt, sc.FirstPrompt) && len([]rune(sc.FirstPrompt)) == session.FirstPromptMax, sc.FirstPrompt)
 		assert.Equal(t, last.Sequence, sc.LastSequence)
+	})
+
+	t.Run("a resume keeps the later time of held messages", func(t *testing.T) {
+		later := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+		data, err := json.Marshal(map[string]any{"source": "run", "created": "2026-01-01T00:00:00Z", "held": []string{"a review"}, "last_activity": later})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(sessions, s.ID()+".uah.json"), data, 0o600))
+		resume := in
+		resume.SessionRef = s.ID()
+
+		res, err := app.Setup(context.Background(), resume, io.Discard)
+		require.NoError(t, err)
+		r, err := session.Open(context.Background(), res.Engine, res.Options)
+		require.NoError(t, err)
+		require.NoError(t, r.Close())
+
+		sc := readSidecar(t, sessions, s.ID())
+		assert.True(t, later.Equal(sc.LastActivity), "--last still finds the findings: %v", sc.LastActivity)
+		assert.Equal(t, []string{"a review"}, sc.Held)
 	})
 }
 
