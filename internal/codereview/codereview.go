@@ -136,7 +136,7 @@ func (t Target) Hint() string {
 	if text == "" {
 		return hint
 	}
-	line, _, more := strings.Cut(text, "\n")
+	line, _, more := strings.Cut(Clean(text), "\n") // shown on a terminal
 	line = strings.TrimSpace(line)
 	if r := []rune(line); len(r) > hintInstructions {
 		line, more = strings.TrimSpace(string(r[:hintInstructions-1])), true

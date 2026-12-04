@@ -79,6 +79,8 @@ func TestPrompt_Targets(t *testing.T) {
 	long := codereview.Target{Kind: codereview.BaseBranch, Branch: "main", Instructions: strings.Repeat("focus on the sandbox ", 5)}
 	assert.Equal(t, "changes against 'main': focus on the sandbox focus on the sandbox focus on the sand…", long.Hint(), "the first 59 characters, trimmed, and an ellipsis")
 	assert.Equal(t, "changes against 'main'", long.TargetHint())
+	unsafe := codereview.Target{Kind: codereview.Uncommitted, Instructions: "\x1b[2Jfocus\rhidden"}
+	assert.Equal(t, "current changes: focus…", unsafe.Hint(), "escape sequences and carriage returns never reach the terminal")
 }
 
 // TestPrompt_BaseBranch names the merge base, or asks the reviewer to find
