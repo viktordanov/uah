@@ -58,7 +58,7 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	var resumed session.Info
 	opts := session.Options{}
 	if in.SessionRef != "" {
-		info, err := findResumed(ctx, stateDir, in.SessionRef)
+		info, err := findResumed(ctx, stateDir, in.SessionRef, true)
 		if err != nil {
 			return Result{}, err
 		}

@@ -40,10 +40,11 @@ func FindSession(ctx context.Context, stateDir, ref string) (session.Info, error
 }
 
 // findResumed finds the session to resume, with the tool policy it ran
-// under. A /review's reviewer is refused: it would resume with uah's own
-// prompt and write tools, no longer a read-only reviewer, and its
-// findings went to the session that ran the review.
-func findResumed(ctx context.Context, stateDir, ref string) (session.Info, error) {
+// under. To open it (Setup, not Inspect), a /review's reviewer is
+// refused: it would resume with uah's own prompt and write tools, no
+// longer a read-only reviewer, and its findings went to the session that
+// ran the review.
+func findResumed(ctx context.Context, stateDir, ref string, opening bool) (session.Info, error) {
 	info, err := FindSession(ctx, stateDir, ref)
 	if err != nil {
 		return session.Info{}, err
@@ -54,7 +55,7 @@ func findResumed(ctx context.Context, stateDir, ref string) (session.Info, error
 		// must not: it would drop the policy and widen the session's tools.
 		return session.Info{}, fmt.Errorf("cannot resume session %s: its sidecar, which keeps its tool policy, is unreadable: %w", info.ID, err)
 	}
-	if sc.Review {
+	if sc.Review && opening {
 		return session.Info{}, usage(reviewerResumeError(info.ID, sc.Parent))
 	}
 	info.Tools = sc.Tools // a session without a sidecar ran under none
