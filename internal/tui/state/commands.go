@@ -42,7 +42,7 @@ func Commands() []Command {
 		{Name: "goal", Args: "[objective|edit|pause|resume|clear|status]", Help: "set or view the goal of a long task: the agent keeps working, turn after turn, until it marks the goal complete or a budget stops it", WhileBusy: true, Bare: true, run: cmdGoal},
 		{Name: "compact", Args: "[focus]", Help: "summarize the context to free it; your messages stay as written, and words after it steer the summary (embedded engine)", WhileBusy: true, run: cmdCompact},
 		{Name: "diff", Help: "the workspace's git changes, staged, unstaged, and untracked; not sent to the agent", WhileBusy: true, run: cmdDiff},
-		{Name: cmdReviewName, Args: "[target]", Help: "a read-only reviewer looks at your changes (uncommitted, branch <name>, commit <sha>, or instructions) and lists findings", run: cmdReview},
+		{Name: cmdReviewName, Args: "[target]", Help: "a read-only reviewer looks at your changes (uncommitted, branch <name>, or commit <sha>, each with optional instructions, or instructions alone) and lists findings", run: cmdReview},
 		{Name: "context", Help: "what fills the context window: prompt, instructions, skills, tools, messages", WhileBusy: true, run: cmdContext},
 		{Name: "config", Help: "settings: auto-compact, compaction model, model, effort, fast mode, adaptive effort, permission mode, web search, details, mouse; saved to the user file", WhileBusy: true, run: cmdConfig},
 		{Name: "status", Help: "session, settings, totals, prompt cache, and your plan's usage", WhileBusy: true, run: cmdStatus},

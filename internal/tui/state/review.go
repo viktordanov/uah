@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -67,33 +68,48 @@ const cmdReviewName = "review"
 func cmdDiff(s *State, _ string) []Effect { return []Effect{EffDiff{Dir: s.Settings.Workspace}} }
 
 // cmdReview runs a review of the target its arguments name: uncommitted,
-// branch <name>, commit <sha>, or anything else as custom instructions,
-// as Codex's /review <text> does. Without a complete target it puts the
-// draft back for the menu to finish.
+// branch <name>, commit <sha>, each with the rest as the user's extra
+// instructions (branch names and SHAs have no spaces, so the first word
+// is the target), or anything else as custom instructions, as Codex's
+// /review <text> does. Without a complete target it puts the draft back
+// for the menu to finish.
 func cmdReview(s *State, args string) []Effect {
 	if s.Reviewing != "" {
 		s.notice(session.LevelWarning, "a review is already running; esc esc stops it")
 
 		return nil
 	}
-	word, rest, _ := strings.Cut(args, " ")
-	rest = strings.TrimSpace(rest)
+	word, rest := cutWord(args)
+	ref, text := cutWord(rest)
 	var t codereview.Target
 	switch {
-	case args == "", (word == string(codereview.BaseBranch) || word == string(codereview.Commit)) && rest == "":
+	case args == "", (word == string(codereview.BaseBranch) || word == string(codereview.Commit)) && ref == "":
 		return s.setDraft(strings.TrimSpace("/review "+word) + " ")
-	case args == string(codereview.Uncommitted):
-		t = codereview.Target{Kind: codereview.Uncommitted}
+	case word == string(codereview.Uncommitted):
+		t = codereview.Target{Kind: codereview.Uncommitted, Instructions: rest}
 	case word == string(codereview.BaseBranch):
-		t = codereview.Target{Kind: codereview.BaseBranch, Branch: rest}
+		t = codereview.Target{Kind: codereview.BaseBranch, Branch: ref, Instructions: text}
 	case word == string(codereview.Commit):
-		t = s.commitTarget(rest)
+		t = s.commitTarget(ref)
+		t.Instructions = text
 	default:
 		t = codereview.Target{Kind: codereview.Custom, Instructions: args}
 	}
 	s.Menu.Review = nil // the branches and commits are read again next time
 
 	return []Effect{EffReview{Target: t}}
+}
+
+// cutWord splits text at its first space, tab, or line break: the first
+// word, and the rest without the space around it.
+func cutWord(text string) (word, rest string) {
+	text = strings.TrimSpace(text)
+	i := strings.IndexFunc(text, unicode.IsSpace)
+	if i < 0 {
+		return text, ""
+	}
+
+	return text[:i], strings.TrimSpace(text[i:])
 }
 
 // commitTarget is the commit a SHA or its prefix names, with its subject

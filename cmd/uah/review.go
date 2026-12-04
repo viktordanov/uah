@@ -48,11 +48,20 @@ func reviewCommand() *cli.Command {
 		ArgsUsage: "[instructions | -]",
 		Description: "Runs /review without the terminal UI: a read-only reviewer with Codex's rubric looks at\n" +
 			"the uncommitted changes (--uncommitted), the changes against a base branch (--base), one\n" +
-			"commit (--commit), or what custom instructions say (- reads them from stdin). It prints\n" +
-			"progress on stderr and the review on stdout: the findings counted by priority, the verdict,\n" +
-			"and the confidence, the explanation, then each finding by priority and confidence with its\n" +
-			"place; -o writes Codex's text, and --json one JSON line. It exits 0 when the reviewer\n" +
-			"answered, whatever it found.",
+			"commit (--commit), or what custom instructions say (- reads them from stdin). Instructions\n" +
+			"after a target go to the reviewer as your extra instructions for that review:\n" +
+			"\n" +
+			"   uah review --base main \"focus on the auth changes\"\n" +
+			"   uah review --uncommitted - < acceptance.md\n" +
+			"\n" +
+			"It prints progress on stderr and the review on stdout: the findings counted by priority, the\n" +
+			"verdict, and the confidence, the explanation, then each finding by priority and confidence\n" +
+			"with its place; -o writes Codex's text, and --json one JSON line. It exits 0 when the\n" +
+			"reviewer answered, whatever it found.\n" +
+			"\n" +
+			"The review stays in a session for the main agent, which gets the findings with your next\n" +
+			"message: the last line on stderr names it, and uah exec -s <id> \"fix the findings\" (or\n" +
+			"uah exec --last) continues it.",
 		Flags:        flags,
 		OnUsageError: onUsageError,
 		Action:       reviewAction,
@@ -84,7 +93,10 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 		return cli.Exit(err.Error(), exitUsage)
 	}
 	home, _ := os.UserHomeDir()
-	out := reviewOutput{stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool(flagJSON), env: cmdparse.Env{Workspace: st.Options.Settings.Workspace, Home: home}}
+	out := reviewOutput{
+		stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool(flagJSON), target: target,
+		env: cmdparse.Env{Workspace: st.Options.Settings.Workspace, Home: home},
+	}
 	if !cmd.Bool("quiet") {
 		out.progress = newPrinter(os.Stderr, false)
 	}
@@ -103,9 +115,12 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 	return out.finish(cmd.String(flagLastMessage))
 }
 
-// reviewTarget is what the flags and arguments ask to review, refused as
-// Codex refuses it: one target at most, --title only with --commit, and
-// no empty instructions.
+// reviewTarget is what the flags and arguments ask to review: at most one
+// of --uncommitted, --base, and --commit, with the text (or stdin, for -)
+// as the user's extra instructions, or the text alone as custom
+// instructions. Codex refuses a target with instructions; uah takes them
+// (ledger item 166). --title goes only with --commit, and instructions
+// are never empty.
 func reviewTarget(cmd *cli.Command, stdin io.Reader) (codereview.Target, error) {
 	text := strings.TrimSpace(strings.Join(cmd.Args().Slice(), " "))
 	if text == "-" {
@@ -128,19 +143,21 @@ func reviewTarget(cmd *cli.Command, stdin io.Reader) (codereview.Target, error) 
 	if c := cmd.String(flagCommit); c != "" {
 		targets = append(targets, codereview.Target{Kind: codereview.Commit, SHA: c, Title: cmd.String(flagTitle)})
 	}
-	if text != "" {
-		targets = append(targets, codereview.Target{Kind: codereview.Custom, Instructions: text})
-	}
 	switch {
 	case cmd.String(flagTitle) != "" && cmd.String(flagCommit) == "":
 		return codereview.Target{}, cli.Exit("--title needs --commit", exitUsage)
 	case len(targets) > 1:
-		return codereview.Target{}, cli.Exit("review one target: --uncommitted, --base, --commit, or custom review instructions", exitUsage)
-	case len(targets) == 0:
+		return codereview.Target{}, cli.Exit("review one target: --uncommitted, --base, or --commit", exitUsage)
+	case len(targets) == 1:
+		t := targets[0]
+		t.Instructions = text
+
+		return t, nil
+	case text == "":
 		return codereview.Target{}, cli.Exit("Specify --uncommitted, --base, --commit, or provide custom review instructions", exitUsage)
 	}
 
-	return targets[0], nil
+	return codereview.Target{Kind: codereview.Custom, Instructions: text}, nil
 }
 
 // awaitSessionReview runs the review in s and hands its events to out
@@ -172,6 +189,7 @@ type reviewOutput struct {
 	stdout, stderr io.Writer
 	progress       *printer
 	json           bool
+	target         codereview.Target
 	// env is where the reviewer's commands run, for their paths.
 	env cmdparse.Env
 	// calls are the reviewer's running calls, by ID.
@@ -286,20 +304,23 @@ func (o *reviewOutput) summary() string {
 type reviewJSON struct {
 	codereview.Output
 
-	Target     string           `json:"target"`
-	Status     string           `json:"status"` // ok, interrupted, or failed
-	Error      string           `json:"error,omitempty"`
-	Limit      string           `json:"limit,omitempty"` // time or token: the limit that stopped it
-	Model      string           `json:"model"`
-	Effort     string           `json:"effort"`
-	DurationMS int64            `json:"duration_ms"`
-	Usage      stream.TokensDTO `json:"usage"`
+	Target string `json:"target"`
+	// Instructions are the user's: the custom instructions, or those
+	// that went with the target.
+	Instructions string           `json:"instructions,omitempty"`
+	Status       string           `json:"status"` // ok, interrupted, or failed
+	Error        string           `json:"error,omitempty"`
+	Limit        string           `json:"limit,omitempty"` // time or token: the limit that stopped it
+	Model        string           `json:"model"`
+	Effort       string           `json:"effort"`
+	DurationMS   int64            `json:"duration_ms"`
+	Usage        stream.TokensDTO `json:"usage"`
 }
 
 func (o *reviewOutput) document() reviewJSON {
 	f, t := o.finished, o.finished.Tokens
 	doc := reviewJSON{
-		Target: o.started.Hint, Status: "ok", Error: f.Err, Limit: string(f.Limit), Model: o.started.Model, Effort: o.started.Effort,
+		Target: o.target.TargetHint(), Instructions: strings.TrimSpace(o.target.Instructions), Status: "ok", Error: f.Err, Limit: string(f.Limit), Model: o.started.Model, Effort: o.started.Effort,
 		DurationMS: f.At.Sub(o.started.At).Milliseconds(), Output: f.Output,
 		Usage: stream.TokensDTO{
 			Input: t.InputTokens, CachedInput: t.CachedInputTokens, CacheWriteInput: t.CacheWriteInputTokens,

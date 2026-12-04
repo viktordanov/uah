@@ -101,19 +101,54 @@ func TestReviewCommand(t *testing.T) {
 	assert.Equal(t, "patch is incorrect", doc.Verdict)
 }
 
+// TestReviewCommandInstructions sends the text after a target to the
+// reviewer as the user's extra instructions, after Codex's prompt for the
+// target, in the same message (ledger item 166; Codex refuses this), and
+// reads them from stdin with -.
+func TestReviewCommandInstructions(t *testing.T) {
+	t.Parallel()
+	llm := fakellm.New(t)
+	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer}, fakellm.Reply{Text: reviewAnswer})
+	e, env := modelEnv(t, llm)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	base := branchRepo(t, e.Workspace)
+
+	res := uahWith(t, env, "", "review", "-C", e.Workspace, "--json", "--base", "main", "focus on", "the parser")
+
+	require.Equal(t, 0, res.code, res.stderr)
+	assert.Contains(t, res.stderr, "uah review · changes against 'main': focus on the parser · ")
+	req := lastRequest(t, llm)
+	require.NotEmpty(t, req.UserTexts)
+	assert.Equal(t, "Review the code changes against the base branch 'main'. The merge base commit for this comparison is "+base+
+		". Run `git diff "+base+"` to inspect the changes relative to main. Provide prioritized, actionable findings.\n\n"+
+		"Additional review instructions from the user:\nfocus on the parser", req.UserTexts[0])
+	var doc struct{ Target, Instructions string }
+	require.NoError(t, json.Unmarshal([]byte(res.stdout), &doc), res.stdout)
+	assert.Equal(t, "changes against 'main'", doc.Target)
+	assert.Equal(t, "focus on the parser", doc.Instructions)
+
+	res = uahWith(t, env, "skip the docs\nand the tests\n", "review", "-C", e.Workspace, "-q", "--base", "main", "-")
+
+	require.Equal(t, 0, res.code, res.stderr)
+	assert.True(t, strings.HasSuffix(lastRequest(t, llm).UserTexts[0], "Additional review instructions from the user:\nskip the docs\nand the tests"))
+}
+
 // TestReviewCommandUsage refuses what Codex refuses: no target, two
 // targets, --title without --commit, and empty instructions; and a session
-// to resume.
+// to resume. Instructions with a target are not refused (ledger item 166).
 func TestReviewCommandUsage(t *testing.T) {
 	t.Parallel()
 	_, env := fakeEnv(t)
 	for name, args := range map[string][]string{
-		"no target":        {"review"},
-		"two targets":      {"review", "--uncommitted", "--base", "main"},
-		"instructions too": {"review", "--commit", "abc", "look at errors"},
-		"title alone":      {"review", "--title", "Fix it", "--uncommitted"},
-		"empty stdin":      {"review", "-"},
-		"a session":        {"review", "-s", "abc", "--uncommitted"},
+		"no target":                 {"review"},
+		"two targets":               {"review", "--uncommitted", "--base", "main"},
+		"two targets, instructions": {"review", "--commit", "abc", "--uncommitted", "look at errors"},
+		"title alone":               {"review", "--title", "Fix it", "--uncommitted"},
+		"empty stdin":               {"review", "-"},
+		"empty stdin with a target": {"review", "--base", "main", "-"},
+		"a session":                 {"review", "-s", "abc", "--uncommitted"},
 	} {
 		res := uahWith(t, env, "", args...)
 		assert.Equal(t, 2, res.code, name)
