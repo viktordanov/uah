@@ -1,12 +1,16 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/viktordanov/uah/internal/home"
+	"github.com/viktordanov/uah/internal/sandbox"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/store"
 )
@@ -56,7 +60,7 @@ func findResumed(ctx context.Context, stateDir, ref string, opening bool) (sessi
 		return session.Info{}, fmt.Errorf("cannot resume session %s: its sidecar, which keeps its tool policy, is unreadable: %w", info.ID, err)
 	}
 	if sc.Review && opening {
-		return session.Info{}, usage(reviewerResumeError(info.ID, sc.Parent))
+		return session.Info{}, usage(reviewerResumeError(info.ID, sc.Parent, stateDirFlag(stateDir)))
 	}
 	info.Tools = sc.Tools // a session without a sidecar ran under none
 
@@ -65,11 +69,22 @@ func findResumed(ctx context.Context, stateDir, ref string, opening bool) (sessi
 
 // reviewerResumeError refuses to resume a /review's reviewer, and names
 // the session to continue instead.
-func reviewerResumeError(id, parent string) error {
+func reviewerResumeError(id, parent, stateDir string) error {
 	msg := fmt.Sprintf("session %s is a /review's reviewer, which cannot be resumed: it would no longer be read-only", id)
 	if parent == "" {
 		return errors.New(msg)
 	}
 
-	return fmt.Errorf("%s. Its findings went to session %s; continue there: uah exec -s %s \"fix the findings\"", msg, parent, parent)
+	return fmt.Errorf("%s. Its findings went to session %s; continue there: uah exec%s -s %s \"fix the findings\"", msg, parent, stateDir, parent)
+}
+
+// stateDirFlag is " --state-dir <dir>" when stateDir is not the one a
+// plain uah command in this environment uses, for a command to copy.
+func stateDirFlag(stateDir string) string {
+	def, err := filepath.Abs(cmp.Or(os.Getenv(home.EnvStateDir), home.Dir()))
+	if err != nil || def == stateDir {
+		return ""
+	}
+
+	return " --state-dir " + sandbox.Quote(stateDir)
 }
