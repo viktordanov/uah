@@ -95,7 +95,8 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 	home, _ := os.UserHomeDir()
 	out := reviewOutput{
 		stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool(flagJSON), target: target,
-		env: cmdparse.Env{Workspace: st.Options.Settings.Workspace, Home: home},
+		sessionID: keptSession(s.ID(), cmd.Bool(flagEphemeral)),
+		env:       cmdparse.Env{Workspace: st.Options.Settings.Workspace, Home: home},
 	}
 	if !cmd.Bool("quiet") {
 		out.progress = newPrinter(os.Stderr, false)
@@ -190,6 +191,9 @@ type reviewOutput struct {
 	progress       *printer
 	json           bool
 	target         codereview.Target
+	// sessionID is the session that keeps the review for the main agent,
+	// "" with --ephemeral.
+	sessionID string
 	// env is where the reviewer's commands run, for their paths.
 	env cmdparse.Env
 	// calls are the reviewer's running calls, by ID.
@@ -234,6 +238,10 @@ func (o *reviewOutput) finish(lastMessage string) error {
 	f := o.finished
 	if o.progress != nil {
 		o.progress.say("review: " + o.summary())
+		if o.sessionID != "" && f.Err == "" {
+			// The findings (or the interrupted form) wait in the session.
+			o.progress.say(fmt.Sprintf("session %s · continue: uah exec -s %s \"fix the findings\"", o.sessionID, o.sessionID))
+		}
 	}
 	text := ""
 	if f.Err == "" && !f.Interrupted {
@@ -315,6 +323,11 @@ type reviewJSON struct {
 	Effort       string           `json:"effort"`
 	DurationMS   int64            `json:"duration_ms"`
 	Usage        stream.TokensDTO `json:"usage"`
+	// SessionID is the session the findings wait in (uah exec -s
+	// continues it), and ReviewerSessionID the reviewer's own; both are
+	// left out with --ephemeral.
+	SessionID         string `json:"session_id,omitempty"`
+	ReviewerSessionID string `json:"reviewer_session_id,omitempty"`
 }
 
 func (o *reviewOutput) document() reviewJSON {
@@ -322,6 +335,7 @@ func (o *reviewOutput) document() reviewJSON {
 	doc := reviewJSON{
 		Target: o.target.TargetHint(), Instructions: strings.TrimSpace(o.target.Instructions), Status: "ok", Error: f.Err, Limit: string(f.Limit), Model: o.started.Model, Effort: o.started.Effort,
 		DurationMS: f.At.Sub(o.started.At).Milliseconds(), Output: f.Output,
+		SessionID: o.sessionID,
 		Usage: stream.TokensDTO{
 			Input: t.InputTokens, CachedInput: t.CachedInputTokens, CacheWriteInput: t.CacheWriteInputTokens,
 			Output: t.OutputTokens, Reasoning: t.ReasoningTokens,
@@ -336,8 +350,20 @@ func (o *reviewOutput) document() reviewJSON {
 	if doc.Findings == nil {
 		doc.Findings = []codereview.Finding{}
 	}
+	if o.sessionID != "" {
+		doc.ReviewerSessionID = o.started.ReviewerID
+	}
 
 	return doc
+}
+
+// keptSession is the session ID a review keeps, "" when it keeps none.
+func keptSession(id string, ephemeral bool) string {
+	if ephemeral {
+		return ""
+	}
+
+	return id
 }
 
 // stdoutTTY reports whether w is a terminal.

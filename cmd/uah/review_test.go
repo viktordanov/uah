@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -154,4 +155,66 @@ func TestReviewCommandUsage(t *testing.T) {
 		assert.Equal(t, 2, res.code, name)
 		assert.Equal(t, 1, strings.Count(res.stderr, "\n"), name+": "+res.stderr)
 	}
+}
+
+// TestReviewCommandContinues hands a one-off review to a session that
+// continues (ledger item 166): stderr names the session that keeps the
+// findings and how to continue it, --json carries both session IDs, and
+// uah exec -s <id> or --last sends the findings with the next message.
+// The reviewer's own session is refused, since it would resume with
+// write tools.
+func TestReviewCommandContinues(t *testing.T) {
+	t.Parallel()
+	llm := fakellm.New(t)
+	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer}, fakellm.Reply{Text: reviewAnswer})
+	llm.Route("fix the findings", fakellm.Reply{Text: "fixed"}, fakellm.Reply{Text: "fixed again"})
+	e, env := modelEnv(t, llm)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	branchRepo(t, e.Workspace)
+
+	res := uahWith(t, env, "", "review", "-C", e.Workspace, "--base", "main", "focus on A")
+
+	require.Equal(t, 0, res.code, res.stderr)
+	m := regexp.MustCompile(`session (\S+) · continue: uah exec -s (\S+) "fix the findings"\n$`).FindStringSubmatch(res.stderr)
+	require.NotNil(t, m, res.stderr)
+	assert.Equal(t, m[1], m[2])
+	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "-s", m[1], "fix the findings")
+	require.Equal(t, 0, res.code, res.stderr)
+	req := lastRequest(t, llm)
+	require.Len(t, req.UserTexts, 2, "the review, then the message")
+	assert.Contains(t, req.UserTexts[0], "User initiated a review task")
+	assert.Contains(t, req.UserTexts[0], "Check the error")
+	assert.Equal(t, "fix the findings", req.UserTexts[1])
+
+	res = uahWith(t, env, "", "review", "-C", e.Workspace, "--json", "-q", "--base", "main")
+
+	require.Equal(t, 0, res.code, res.stderr)
+	var doc struct {
+		SessionID         string `json:"session_id"`
+		ReviewerSessionID string `json:"reviewer_session_id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(res.stdout), &doc), res.stdout)
+	require.NotEmpty(t, doc.SessionID)
+	assert.NotEqual(t, m[1], doc.SessionID)
+	assert.True(t, strings.HasPrefix(doc.ReviewerSessionID, "subagent-"), doc.ReviewerSessionID)
+	n := len(llm.Requests())
+	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "-s", doc.ReviewerSessionID, "why is the P1 a bug?")
+	assert.Equal(t, 2, res.code, res.stderr)
+	assert.Contains(t, res.stderr, "is a /review's reviewer, which cannot be resumed")
+	assert.Contains(t, res.stderr, `uah exec -s `+doc.SessionID+` "fix the findings"`)
+	assert.Len(t, llm.Requests(), n, "no model call")
+
+	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "--last", "fix the findings")
+	require.Equal(t, 0, res.code, res.stderr)
+	req = lastRequest(t, llm)
+	require.Len(t, req.UserTexts, 2, "--last finds the review's session, which never ran")
+	assert.Contains(t, req.UserTexts[0], "User initiated a review task")
+
+	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer})
+	res = uahWith(t, env, "", "review", "-C", e.Workspace, "--ephemeral", "--json", "--base", "main")
+	require.Equal(t, 0, res.code, res.stderr)
+	assert.NotContains(t, res.stderr, "continue:", "an ephemeral review keeps no session")
+	assert.NotContains(t, res.stdout, "session_id")
 }
