@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -50,19 +51,28 @@ func (s *Session) saveHeld() {
 // They wait for the next message, as held messages do, and start no run;
 // a review's hand-over says so in a notice (heldRoom).
 func (s *Session) restoreHeld(sc Sidecar) {
-	review := false
+	note := ""
 	for _, text := range sc.Held {
 		s.held = append(s.held, core.UserInput{ID: uuid.NewString(), Text: text})
-		review = review || codereview.IsExitMessage(text)
+		switch {
+		case codereview.IsInterrupted(text):
+			note = cmp.Or(note, reviewInterruptedNote)
+		case codereview.IsExitMessage(text):
+			note = reviewHeldNote
+		}
 	}
 	s.savedHeld = sc.Held
-	if review {
-		s.emit(Notice{At: time.Now(), Level: LevelInfo, Message: reviewHeldNote})
+	if note != "" {
+		s.emit(Notice{At: time.Now(), Level: LevelInfo, Message: note})
 	}
 }
 
-// reviewHeldNote says, on resume, that a review's findings wait.
-const reviewHeldNote = "the review's findings go to the agent with the next message"
+// reviewHeldNote and reviewInterruptedNote say, on resume, that a
+// review's findings wait, or that it was interrupted.
+const (
+	reviewHeldNote        = "the review's findings go to the agent with the next message"
+	reviewInterruptedNote = "the agent learns with the next message that the review was interrupted"
+)
 
 // heldRoom is the room restoreHeld needs in Events beyond eventBuffer.
 func heldRoom(sc Sidecar) int {

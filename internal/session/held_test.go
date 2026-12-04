@@ -14,6 +14,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/codereview"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -94,6 +95,17 @@ func TestSession_RestoredReviewSaysSo(t *testing.T) {
 		return ok && n.Level == session.LevelInfo
 	}).(session.Notice)
 	assert.Equal(t, "the review's findings go to the agent with the next message", n.Message)
+
+	writeHeld(t, dir, s.ID(), codereview.ExitMessage(codereview.Output{}, true))
+	interrupted, err := session.Open(context.Background(), eng, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = interrupted.Close() })
+	h = &harness{t: t, eng: eng, s: interrupted}
+	n = h.until(func(e core.Event) bool {
+		n, ok := e.(session.Notice)
+		return ok && n.Level == session.LevelInfo
+	}).(session.Notice)
+	assert.Equal(t, "the agent learns with the next message that the review was interrupted", n.Message)
 }
 
 // writeHeld sets the sidecar's held messages, as an earlier process left
