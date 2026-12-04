@@ -110,3 +110,33 @@ func writeHeld(t *testing.T, dir, id string, held ...string) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
+
+// TestWithHistory_HeldMessagesAreTheLatestActivity: a session with history
+// but no run (a converted one) whose sidecar holds later messages sorts by
+// their time, so --last finds it; without them, by its last item's.
+func TestWithHistory_HeldMessagesAreTheLatestActivity(t *testing.T) {
+	stateDir := t.TempDir()
+	dir := filepath.Join(stateDir, "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	data, err := os.ReadFile(filepath.Join("..", "sessionfile", "testdata", "recorded.session.jsonl"))
+	require.NoError(t, err)
+	later := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	for _, id := range []string{"held", "plain"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".session.jsonl"), data, 0o600))
+		sc := map[string]any{"source": "tui", "created": "2026-01-01T00:00:00Z", "last_activity": later}
+		if id == "held" {
+			sc["held"] = []string{"a review"}
+		}
+		raw, err := json.Marshal(sc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".uah.json"), raw, 0o600))
+	}
+
+	infos, err := session.WithHistory(stateDir, nil)
+
+	require.NoError(t, err)
+	require.Len(t, infos, 2)
+	assert.Equal(t, "held", infos[0].ID, "the latest")
+	assert.True(t, later.Equal(infos[0].LastActivity))
+	assert.True(t, infos[1].LastActivity.Before(later), "the last item's time")
+}

@@ -91,7 +91,10 @@ func unused(sessionsDir, id string) (Info, bool) {
 		in.Started = h.CreatedAt
 	}
 	in.FirstPrompt = cmp.Or(in.FirstPrompt, cutPrompt(first))
-	in.LastActivity, in.LastSequence = last.RecordedAt, last.Sequence
+	in.LastSequence = last.Sequence
+	if !in.Held || last.RecordedAt.After(in.LastActivity) {
+		in.LastActivity = last.RecordedAt // held messages kept since are later (saveHeld)
+	}
 
 	return in, true
 }
