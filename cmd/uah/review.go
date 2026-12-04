@@ -250,7 +250,7 @@ func (o *reviewOutput) finish(lastMessage string) error {
 		switch {
 		case o.held && f.Interrupted:
 			// The agent gets only that the review was interrupted.
-			o.progress.say(fmt.Sprintf("session %s · continue: uah exec%s -s %s", o.sessionID, o.stateDir, o.sessionID))
+			o.progress.say(fmt.Sprintf("session %s · continue: uah resume%s %s", o.sessionID, o.stateDir, o.sessionID))
 		case o.held:
 			// The findings wait in the session.
 			o.progress.say(fmt.Sprintf("session %s · continue: uah exec%s -s %s \"fix the findings\"", o.sessionID, o.stateDir, o.sessionID))

@@ -229,7 +229,7 @@ func TestReviewCommandContinues(t *testing.T) {
 	assert.Equal(t, 2, res.code, res.stderr)
 	assert.Contains(t, res.stderr, "is a /review's reviewer, which cannot be resumed")
 	assert.Contains(t, res.stderr, "Session "+doc.SessionID+" ran the review")
-	assert.Contains(t, res.stderr, "continue there: uah exec -s "+doc.SessionID)
+	assert.Contains(t, res.stderr, "continue there: uah resume "+doc.SessionID)
 	assert.Len(t, llm.Requests(), n, "no model call")
 
 	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "--last", "fix the findings")
