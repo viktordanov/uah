@@ -200,7 +200,7 @@ func (s *State) applyModel(id, effort string) []Effect {
 
 		return nil
 	}
-	if !slices.Contains(session.Efforts, effort) {
+	if !slices.Contains(session.SessionEfforts, effort) {
 		s.notice(session.LevelError, fmt.Sprintf("uah does not run effort %s (%s)", effort, strings.Join(levels, ", ")))
 
 		return nil
@@ -257,14 +257,17 @@ func (s State) PickerEfforts() []EffortRow {
 }
 
 // modelLevels are a model's levels that uah runs, its default, and the
-// descriptions from the loaded list; without an entry, every level uah
-// knows. A level uah does not run is left out, such as gpt-6.3-astra's
-// persistent: Codex's persistent mode, which uah does not have. An entry
-// that lists only such levels gives none.
+// descriptions from the loaded list; without an entry, every ranked level
+// uah knows. A level uah does not run is left out, and so is persistent on
+// a model whose entry lacks the mode's messages (models.Model.PersistentMode).
+// An entry that lists only such levels gives none.
 func (s State) modelLevels(id string) (levels []string, def string, help map[string]string) {
 	if c, ok := s.catalog(); ok {
 		if m, ok := c.Metadata(id); ok && len(m.ReasoningLevels) > 0 {
-			levels = slices.DeleteFunc(slices.Clone(m.ReasoningLevels), func(l string) bool { return !slices.Contains(session.Efforts, l) })
+			_, persistent := m.PersistentMode()
+			levels = slices.DeleteFunc(slices.Clone(m.ReasoningLevels), func(l string) bool {
+				return !slices.Contains(session.SessionEfforts, l) || l == session.EffortPersistent && !persistent
+			})
 
 			return levels, m.DefaultEffort, m.ReasoningHelp
 		}

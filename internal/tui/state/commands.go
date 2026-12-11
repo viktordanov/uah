@@ -28,7 +28,7 @@ type Command struct {
 func Commands() []Command {
 	return []Command{
 		{Name: "model", Args: "[id] [effort]", Help: "choose the model, then its effort; /model <id> <effort> sets both at once", WhileBusy: true, Bare: true, run: cmdModel},
-		{Name: "effort", Args: "<level>", Help: "set the thinking level: " + strings.Join(session.Efforts, ", "), WhileBusy: true, run: cmdEffort},
+		{Name: "effort", Args: "<level>", Help: "set the thinking level: " + strings.Join(session.SessionEfforts, ", "), WhileBusy: true, run: cmdEffort},
 		{Name: "speed", Args: "[tier]", Help: "show or set processing speed", WhileBusy: true, run: cmdSpeed},
 		{Name: "fast", Help: "priority processing (needs the embedded engine)", WhileBusy: true, run: cmdFast},
 		{Name: "adaptive", Args: "[off|1-step|2-steps]", Help: "adaptive effort: think one or two effort levels less on follow-up turns after tool results; alone, the next value", WhileBusy: true, run: cmdAdaptive},
@@ -122,8 +122,8 @@ func (s *State) command(text string) (State, []Effect) {
 }
 
 func cmdEffort(s *State, args string) []Effect {
-	if !slices.Contains(session.Efforts, args) {
-		s.notice(session.LevelInfo, fmt.Sprintf("effort: %s (set it with /effort %s)", s.Settings.Effort, strings.Join(session.Efforts, "|")))
+	if !slices.Contains(session.SessionEfforts, args) {
+		s.notice(session.LevelInfo, fmt.Sprintf("effort: %s (set it with /effort %s)", s.Settings.Effort, strings.Join(s.effortChoices(), "|")))
 
 		return nil
 	}

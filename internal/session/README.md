@@ -13,9 +13,10 @@ A session owns its settings, a message queue, at most one live run, pending appr
 4. [Approvals](#approvals)
 5. [Hooks](#hooks)
 6. [Goals](#goals)
-7. [Files and history](#files-and-history)
-8. [Events](#events)
-9. [Tests](#tests)
+7. [Persistent mode](#persistent-mode)
+8. [Files and history](#files-and-history)
+9. [Events](#events)
+10. [Tests](#tests)
 <!-- /memoria:section -->
 
 <!-- memoria:section id="loop" files="session.go loop.go runs.go mcp.go" -->
@@ -154,6 +155,18 @@ Each change the user makes is held as Codex's `user_goal` record and goes to the
 **The tools.** Each run gets `engine.Options.Goal` (`goalTool`), which the engine calls for `get_goal`, `create_goal`, and `update_goal`; the call reaches the loop as `cmdGoalTool` and gets Codex's result or refusal (`onGoalTool`). A goal the model creates makes the live run a goal run, with the default budget unless the call names one; `update_goal` sets `complete` from any status and `blocked` or `paused` only from `active`, so a budget limit stays.
 
 Events: `GoalUpdated` (the goal, the `Change`: set, edited, status, usage, or restored, and `By`: user, model, or uah), `GoalContinued` (a run the session started for the goal), and `GoalCleared`.
+<!-- /memoria:section -->
+
+<!-- memoria:section id="persistent" files="persistent.go runs.go dispatch.go rewind.go sidecar.go" -->
+## Persistent mode
+
+At effort `persistent` (`EffortPersistent`, in `SessionEfforts` but not in the ranked `Efforts`), a root session on a model whose catalog entry has Codex's persistent mode tells the model so with Codex's developer messages (`persistent.go`; the [persistent package](../persistent/README.md) holds the texts and the [design record](../../docs/design/persistent-mode.md) the decisions). `Options.Persistent` gives the session each model's mode and fallback effort; `internal/app` builds it from the catalog.
+
+- **Each run** starts with the messages it needs, before the user's message: the instructions when the mode turns on (with Codex's replacement notice when the history may hold others), the removal notice when it turns off, and while it is on the run's time budget, whose deadline is 24 hours after the run starts. A run that outlasts the refresh interval (12 hours) gets the renewal, with a new deadline, from a timer. With the mode off, a budget still in force gets Codex's notice that it no longer applies.
+- **A change during a run** (`SetSettings` with the effort or model, applied live) sends the run the same messages at once.
+- **What the history holds** comes from the developer messages the runner recorded, not from what was sent: a message a run never recorded goes again with the next run if it is still needed. It is kept in the sidecar's `persistent` field for a resume. A rewind may cut the messages, so after one the next run says them again in full.
+- **Where the mode cannot run** the session runs the model's fallback effort (its catalog default, else high) and says so in a `Notice`: on a subagent's session, and on a model whose entry does not have the mode, when the session opens and on `SetSettings`. A subagent forked from a parent in persistent mode (`Options.InheritsPersistent`) turns the copied instructions off with its first run.
+- **A compaction** keeps the mode's messages ([compaction](../compaction/README.md)).
 <!-- /memoria:section -->
 
 <!-- memoria:section id="files" files="sidecar.go lookup.go unused.go remove.go inuse.go tempdir.go history.go agentwatch.go patches.go cachestats.go" -->

@@ -10,6 +10,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/goal"
+	"github.com/viktordanov/uah/internal/persistent"
 )
 
 // UserMessageMaxTokens caps the user messages a compaction keeps, as Codex
@@ -74,19 +75,23 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 // Developer is the developer messages among covered that a compaction
 // keeps whole: the harness's own context, as Codex keeps its initial
 // context. That is the session's first prepared context (internal/contextprep)
-// and a fork's last note on its $TMPDIR (ForkNotePrefix), one of each.
-// Every other developer message, such as a subagent's or a background
+// and a fork's last note on its $TMPDIR (ForkNotePrefix), one of each,
+// and persistent mode's messages as a fresh context renders them
+// (persistent.Kept): its instructions while it is on, and the last
+// budget with the last deadline. Every other developer message, such as a subagent's or a background
 // shell's end, a skill a $mention loaded, a review's note, or the goal's
 // steering, is left to the summary with the rest of the covered history:
 // kept whole, they piled up over a long run until a compaction freed
 // nothing and the session compacted after every command.
 func Developer(covered []llm.Item) []llm.Item {
 	prepared, fork := -1, -1
+	var texts []string
 	for i, item := range covered {
 		m, ok := item.Data.(llm.Message)
 		if !ok || item.Type != llm.ItemMessage || m.Role != llm.RoleDeveloper {
 			continue
 		}
+		texts = append(texts, m.Text)
 		switch {
 		case prepared < 0 && contextprep.IsPrepared(m.Text):
 			prepared = i
@@ -99,6 +104,9 @@ func Developer(covered []llm.Item) []llm.Item {
 		if i >= 0 {
 			out = append(out, covered[i])
 		}
+	}
+	for _, text := range persistent.Kept(texts) {
+		out = append(out, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}})
 	}
 
 	return out

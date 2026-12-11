@@ -39,7 +39,7 @@ func modeText(s state.State) string {
 func effortLabel(s state.State) (full, short string, accent bool) {
 	e := s.Settings.Effort
 	steps := session.AdaptiveSteps(s.Settings.AdaptiveEffort)
-	if steps == 0 {
+	if steps == 0 || e == session.EffortPersistent { // persistent has no rank: adaptive effort leaves it
 		return e, e, false
 	}
 	if s.Live != nil && s.Live.Progress.Effort != "" {

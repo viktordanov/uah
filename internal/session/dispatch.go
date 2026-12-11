@@ -138,6 +138,10 @@ func (s *Session) sendAfterTool() {
 // onSettings applies new settings to the live run when it can, and otherwise
 // from the next run.
 func (s *Session) onSettings(next Settings) Applied {
+	next, note := s.settlePersistent(next, s.persistent.modes)
+	if note != "" {
+		s.emit(Notice{At: time.Now(), Level: LevelWarning, Message: note})
+	}
 	prev := s.settings
 	s.settings = next
 	s.current.Store(&next) // before the live run hears of it: a child it spawns from now on starts with next
@@ -148,6 +152,7 @@ func (s *Session) onSettings(next Settings) Applied {
 			next.AdaptiveEffort != prev.AdaptiveEffort || next.Mode != prev.Mode
 		if s.setLive(prev, next) && onlyLiveFields && changed {
 			applied = AppliedLive
+			s.persistentLive(time.Now())
 		}
 	}
 	s.emit(SettingsChanged{At: time.Now(), Settings: next, Applied: applied})

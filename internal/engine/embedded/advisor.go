@@ -515,7 +515,7 @@ func (j *advisorJobs) backend(setup advisorSetup, t advisorTranscript) advisorBa
 		}
 	}
 	effort := setup.effort
-	if effort == "" {
+	if effort == "" && t.effort != effortPersistent { // the mode is not the advisor's: its model's default
 		effort = t.effort
 	}
 	window := compaction.ContextWindow(setup.model, 0, j.e.models.Window)

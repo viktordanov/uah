@@ -196,10 +196,10 @@ func TestFork_InheritsTheParentsSettings(t *testing.T) {
 	assert.Equal(t, []string{"gpt-default"}, checked, "only the plain child's default is checked")
 }
 
-// TestAgents_SpawnRefusesAnEffortUahDoesNotRun: a model may list an effort
-// that uah does not run, such as gpt-6.3-astra's persistent. A spawn_agent
-// call with it gets an error back, and no child sends a request.
-func TestAgents_SpawnRefusesAnEffortUahDoesNotRun(t *testing.T) {
+// TestAgents_SpawnRefusesPersistent: persistent mode is the root
+// session's only. A spawn_agent call with effort persistent gets an error
+// back, and no child sends a request.
+func TestAgents_SpawnRefusesPersistent(t *testing.T) {
 	e := newEnv(t, agents.Config{MaxThreads: 2},
 		fakellm.Reply{Calls: []fakellm.Call{call("spawn_agent", `{"message":"CHILD-LONG work","reasoning_effort":"persistent"}`)}},
 		fakellm.Reply{Text: "done"},
@@ -210,7 +210,7 @@ func TestAgents_SpawnRefusesAnEffortUahDoesNotRun(t *testing.T) {
 	require.NoError(t, err)
 	ev.finished()
 
-	assert.Contains(t, lastOutputs(e), `invalid effort "persistent"`)
+	assert.Contains(t, lastOutputs(e), `invalid effort "persistent": subagents do not run persistent mode`)
 	for _, r := range e.llm.Requests() {
 		assert.False(t, slices.ContainsFunc(r.UserTexts, func(u string) bool { return strings.HasPrefix(u, "CHILD-LONG") }), "no child ran")
 	}

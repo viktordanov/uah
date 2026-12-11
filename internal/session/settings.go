@@ -12,8 +12,18 @@ import (
 	"github.com/viktordanov/uah/internal/approval"
 )
 
-// Efforts are the thinking levels the runner accepts.
+// Efforts are the thinking levels the runner accepts, in rank order.
 var Efforts = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+
+// EffortPersistent is Codex's persistent mode: an effort without a rank
+// among Efforts. Only a root session runs it, on a model whose catalog
+// entry lists it; a subagent, the advisor, and compaction never do
+// (docs/design/persistent-mode.md).
+const EffortPersistent = "persistent"
+
+// SessionEfforts are the efforts a session's settings take: Efforts, then
+// persistent.
+var SessionEfforts = append(slices.Clone(Efforts), EffortPersistent)
 
 // Adaptive effort's values: how many effort levels below the session's a
 // follow-up request after tool results goes. On, a new main session also
@@ -101,8 +111,8 @@ func (s Settings) Validate() error {
 	if !slices.Contains(Providers, s.Provider) {
 		return fmt.Errorf("invalid provider %q (want %s)", s.Provider, strings.Join(Providers, ", "))
 	}
-	if s.Effort != "" && !slices.Contains(Efforts, s.Effort) {
-		return fmt.Errorf("invalid effort %q (want %s)", s.Effort, strings.Join(Efforts, ", "))
+	if s.Effort != "" && !slices.Contains(SessionEfforts, s.Effort) {
+		return fmt.Errorf("invalid effort %q (want %s)", s.Effort, strings.Join(SessionEfforts, ", "))
 	}
 	if err := validateModel(s.Model); err != nil {
 		return err

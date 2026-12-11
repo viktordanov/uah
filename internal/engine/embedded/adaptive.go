@@ -78,10 +78,10 @@ func (s *switcher) effortUpdate(req llm.Request) llm.ReasoningEffort {
 
 // updatingLocked reports whether a request to model, or to the live model
 // when one is set, uses effort updates: they are on, the backend has not
-// rejected them, the model takes them, and the effort is not ultra. It
-// holds s.mu.
+// rejected them, the model takes them, and the effort is not ultra or
+// persistent, which uah-core's updates cannot carry. It holds s.mu.
 func (s *switcher) updatingLocked(model string) bool {
-	return s.updates != nil && !s.rejected && s.base != "" && !s.variant.ultra && s.updates(cmp.Or(s.model, model))
+	return s.updates != nil && !s.rejected && s.base != "" && !s.variant.ultra && !s.variant.persistent && s.updates(cmp.Or(s.model, model))
 }
 
 func isUpdate(it llm.Item) bool { return it.Type == llm.ItemConfigurationUpdate }

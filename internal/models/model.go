@@ -56,6 +56,42 @@ type Model struct {
 	// its place in the history on, so the request keeps its effort and its
 	// prompt cache.
 	EffortUpdates bool `json:"supports_reasoning_effort_updates,omitempty"`
+	// Persistent is the model's persistent mode, from Codex's
+	// model_messages (nil: none).
+	Persistent *Persistent `json:"persistent,omitempty"`
+}
+
+// EffortPersistent is Codex's persistent effort: a mode, not a level.
+const EffortPersistent = "persistent"
+
+// Persistent is Codex's model_messages for persistent mode: the
+// instructions (persistent_instructions) and the time budget of each root
+// turn (persistent_turn_budget).
+type Persistent struct {
+	Instructions string            `json:"instructions,omitempty"`
+	Budget       *PersistentBudget `json:"budget,omitempty"`
+}
+
+// PersistentBudget is Codex's PersistentTurnBudget
+// (protocol/src/openai_models.rs): the instructions for
+// <developer_instructions>, the deadline's sentence with "{{ deadline }}",
+// the budget, and how often the deadline renews (0: never).
+type PersistentBudget struct {
+	Instructions     string `json:"instructions"`
+	DeadlineTemplate string `json:"deadline_template"`
+	BudgetSeconds    int    `json:"budget_seconds"`
+	RefreshSeconds   int    `json:"refresh_interval_seconds,omitempty"`
+}
+
+// PersistentMode is the model's persistent mode when its entry lists the
+// effort and has the instructions; false otherwise, and the effort then
+// falls back to the model's default, as Codex's does.
+func (m Model) PersistentMode() (Persistent, bool) {
+	if m.Persistent == nil || strings.TrimSpace(m.Persistent.Instructions) == "" || !slices.Contains(m.ReasoningLevels, EffortPersistent) {
+		return Persistent{}, false
+	}
+
+	return *m.Persistent, true
 }
 
 // SupportsPriority reports whether the model accepts service_tier

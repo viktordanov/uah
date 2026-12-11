@@ -1,12 +1,16 @@
 package state_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uagent/core"
+
 	"github.com/viktordanov/uah/internal/models"
+	"github.com/viktordanov/uah/internal/persistent"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -204,9 +208,10 @@ func TestModelPicker_EnterOnTheMenuOpensIt(t *testing.T) {
 	assert.Equal(t, state.EffSetDraft{Text: "/review "}, effects[0], "other commands still wait for their argument")
 }
 
-// TestModelPicker_LeavesOutEffortsUahDoesNotRun: gpt-6.3-astra lists
-// persistent, Codex's persistent mode, which uah does not have. The picker
-// does not offer it, and /model with it says so instead of failing later.
+// TestModelPicker_LeavesOutEffortsUahDoesNotRun: an entry may list
+// persistent without the mode's messages, which uah needs to run it. The
+// picker does not offer it, and /model with it says so instead of failing
+// later.
 func TestModelPicker_LeavesOutEffortsUahDoesNotRun(t *testing.T) {
 	catalog := models.Catalog{Provider: "openai-codex", Origin: models.OriginLive, Models: []models.Model{{
 		ID: "gpt-6.3-astra", DefaultEffort: "medium",
@@ -230,7 +235,43 @@ func TestModelPicker_LeavesOutEffortsUahDoesNotRun(t *testing.T) {
 
 	s, effects = apply(loaded(), state.Submit{Text: "/model gpt-6.3-astra persistent"})
 	assert.Empty(t, effects)
-	assert.Equal(t, "uah does not run effort persistent (low, medium, high, xhigh, max, ultra)", s.Items[len(s.Items)-1].Text)
+	assert.Equal(t, "gpt-6.3-astra does not accept effort persistent (low, medium, high, xhigh, max, ultra)", s.Items[len(s.Items)-1].Text)
+}
+
+// TestModelPicker_Persistent: on a model whose entry has the mode, the
+// picker offers persistent as a row like the others, with the catalog's
+// description; /effort, /model, and /config take it, and alt+. steps from
+// it among the ranked levels.
+func TestModelPicker_Persistent(t *testing.T) {
+	astra := models.Model{
+		ID: "gpt-6.3-astra", DefaultEffort: "medium",
+		ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+		ReasoningHelp:   map[string]string{"persistent": "Keep working on long-running tasks"},
+		Persistent:      &models.Persistent{Instructions: "KEEP GOING"},
+	}
+	catalog := models.Catalog{Provider: "openai-codex", Origin: models.OriginLive, Models: []models.Model{astra, {ID: "gpt-6-sol", ReasoningLevels: session.Efforts}}}
+	loaded := func() state.State {
+		s, _ := apply(opened(), state.ModelsLoaded{Catalog: catalog})
+
+		return s
+	}
+
+	s, _ := apply(loaded(), state.Submit{Text: "/model gpt-6.3-astra"})
+	rows := s.PickerEfforts()
+	assert.Equal(t, append(slices.Clone(session.Efforts), "persistent"), levels(rows))
+	assert.Equal(t, "Keep working on long-running tasks", rows[len(rows)-1].Help)
+	_, effects := apply(s, state.ModelPickMove{Delta: -2}, state.ModelPickEnter{})
+	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "persistent")}}, effects)
+
+	_, effects = apply(loaded(), state.Submit{Text: "/model gpt-6.3-astra persistent"})
+	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "persistent")}}, effects)
+
+	on, _ := apply(loaded(), session.SettingsChanged{At: t0, Settings: withModelEffort("gpt-6.3-astra", "high")})
+	_, effects = apply(on, state.Submit{Text: "/effort persistent"})
+	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "persistent")}}, effects)
+
+	_, effects = apply(loaded(), state.Submit{Text: "/effort persistent"})
+	assert.Empty(t, effects, "gpt-6-sol has no persistent mode")
 }
 
 // TestModelPicker_ModelWithNoEffortUahRuns: an entry that lists only efforts
@@ -267,4 +308,16 @@ func TestModelPicker_ModelWithNoEffortUahRuns(t *testing.T) {
 
 	_, effects = apply(loaded(), state.StepEffort{Delta: 1})
 	assert.Empty(t, effects, "alt+. has no level to go to")
+}
+
+// TestReduce_PersistentNotes: the mode's messages show as short notices,
+// not as context uah sent.
+func TestReduce_PersistentNotes(t *testing.T) {
+	s, _ := apply(opened(),
+		core.DeveloperMessage{At: t0, ID: "d1", Text: persistent.ModeMessage("KEEP GOING", false)},
+		core.DeveloperMessage{At: t0, ID: "d2", Text: persistent.RemovalMessage()},
+	)
+	n := len(s.Items)
+	assert.Equal(t, "persistent mode on: uah sent the model its instructions (0.0 KB)", s.Items[n-2].Text)
+	assert.Equal(t, "persistent mode off", s.Items[n-1].Text)
 }

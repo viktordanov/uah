@@ -86,11 +86,15 @@ type switcher struct {
 }
 
 // variant is what a client is built for: priority processing, and effort
-// ultra, which the runner cannot carry (llm.ReasoningEffort stops at max),
-// so the ultra client sends the reasoning field itself.
+// ultra or persistent, which the runner cannot carry (llm.ReasoningEffort
+// stops at max), so their clients send the reasoning field themselves.
+// Persistent is Codex's persistent mode: the request's effort is
+// "disabled", and only the session's own turn requests, a remote
+// compaction among them, go at it (directKind).
 type variant struct {
-	ultra bool
-	tier  string
+	ultra      bool
+	persistent bool
+	tier       string
 }
 
 func newSwitcher(model string, v variant, maxAttempts int, build func(variant) (Client, error)) (*switcher, error) {
@@ -112,15 +116,25 @@ func (s *switcher) Respond(ctx context.Context, req llm.Request, opts llm.Reques
 }
 
 // respond sends req; updates reports whether it carried effort updates.
+// effortName is the effort the variant sends: ultra or persistent, which
+// only the client's extension carries, else the runner's.
+func (v variant) effortName(e llm.ReasoningEffort) string {
+	switch {
+	case v.ultra:
+		return effortUltra
+	case v.persistent:
+		return effortPersistent
+	}
+
+	return string(e)
+}
+
 func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (resp llm.Response, updates bool, err error) {
 	_, compacting := ctx.Value(remoteCallKey{}).(*remoteCall)
 	_, retry := ctx.Value(noUpdatesKey{}).(bool)
 	s.mu.Lock()
 	v, model := s.variant, s.model
-	effort := string(req.Model.ReasoningEffort) // the session's, before updates or adaptive effort lower it
-	if v.ultra {
-		effort = effortUltra
-	}
+	effort := v.effortName(req.Model.ReasoningEffort) // the session's, before updates or adaptive effort lower it
 	line := effortLine{}
 	if !retry && s.updatingLocked(req.Model.ID) {
 		// The history's updates set the effort; the request keeps the base,
@@ -135,14 +149,12 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 		}
 	} else {
 		req = req.WithoutConfigurationUpdates()
-		if s.adaptive.steps > 0 && !compacting {
+		// Persistent has no rank, so adaptive effort leaves it.
+		if s.adaptive.steps > 0 && !compacting && !v.persistent {
 			c := s.adaptive.route(req.Input, req.Model.ReasoningEffort, v.ultra)
 			req.Model.ReasoningEffort, v.ultra, line.reason = c.effort, c.ultra, c.reason
 		}
-		line.effort = string(req.Model.ReasoningEffort)
-		if v.ultra {
-			line.effort = effortUltra
-		}
+		line.effort = v.effortName(req.Model.ReasoningEffort)
 	}
 	client, err := s.clientLocked(v)
 	s.mu.Unlock()
@@ -153,8 +165,8 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 		req.Model.ID = model
 	}
 	req.Model.Verbosity = s.verbosityFor(req.Model)
-	if v.ultra {
-		req.Model.ReasoningEffort = "" // the client's extension sends ultra
+	if v.ultra || v.persistent {
+		req.Model.ReasoningEffort = "" // the client's extension sends the effort
 	}
 	if s.tools != nil {
 		req.Tools = s.tools(req.Tools)
@@ -219,10 +231,11 @@ func (s *switcher) setTier(tier string) error {
 	return s.use(v)
 }
 
-// setUltra switches effort ultra on or off.
-func (s *switcher) setUltra(ultra bool) error {
+// setEffortMode switches effort ultra and persistent on or off for the
+// session's effort.
+func (s *switcher) setEffortMode(effort string) error {
 	v := s.current()
-	v.ultra = ultra
+	v.ultra, v.persistent = effort == effortUltra, effort == effortPersistent
 
 	return s.use(v)
 }
@@ -299,8 +312,11 @@ func (s *switcher) directKind(kind string) llm.Adapter {
 		// At ultra the runner's effort is max: a call that kept it goes at
 		// ultra, one that picked its own effort does not, unless it picked
 		// ultra (compact_effort). The advisor's effort is always its own.
+		// No direct call goes at persistent: the mode is the session's turns'
+		// (the runner's high stands in for it).
 		kept := v.ultra && req.Model.ReasoningEffort == llm.ReasoningEffortMax && kind != kindAdvisor
 		v.ultra = req.Model.ReasoningEffort == effortUltra || kept
+		v.persistent = false
 		client, err := s.clientLocked(v)
 		s.mu.Unlock()
 		if err != nil {

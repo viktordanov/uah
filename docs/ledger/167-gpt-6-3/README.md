@@ -5,7 +5,7 @@ The folder of ledger item 167 ([LEDGER.md](../LEDGER.md#167--gpt-63-astra-and-co
 1. [What is built](#what-is-built)
 2. [Checked against Codex](#checked-against-codex)
 3. [Real calls](#real-calls)
-4. [Open: persistent effort](#open-persistent-effort)
+4. [Persistent mode](#persistent-mode)
 5. [The default model](#the-default-model)
 6. [Open: audio input](#open-audio-input)
 7. [The base prompt](#the-base-prompt)
@@ -17,7 +17,7 @@ The Codex references are `rust-v0.169.0` (d32063f96c), `rust-v0.177.1` (68bee04c
 
 - **The login lists gpt-6.3-astra.** uah asks the ChatGPT backend for its models as `client_version=0.177.1` (`models.CodexClientVersion`). The backend hides a model whose `minimal_client_version` is above the client's: gpt-6.3-astra has 0.177.0, and with 0.169.0 the list had 8 visible models without it.
 - **The bundled catalog is the backend's list of 2026-12-12.** gpt-6.3-astra leads it (priority 1). The backend also hides gpt-5.6-sol and gpt-5.6-terra now, and calls gpt-6.2-astra "Previous generation".
-- **The `/model` picker leaves out `persistent`.** The picker offers only the levels that uah runs (`session.Efforts`). `/model gpt-6.3-astra persistent` says "uah does not run effort persistent". Before, the picker offered the row, and the settings check refused it. A model whose entry lists only levels that uah does not run gets a notice from the picker, `/model`, and `/effort`, and alt+, and alt+. do nothing.
+- **Persistent mode is built** (below): `persistent` is a row of the `/model` picker on a model whose entry has the mode's texts, and `/model gpt-6.3-astra persistent`, `/effort persistent`, `--effort persistent`, `/config`, and the configuration file take it there. A model whose entry lists only levels that uah does not run gets a notice from the picker, `/model`, and `/effort`, and alt+, and alt+. do nothing.
 - **A `gpt-6.3` profile row** (`internal/models/profiles.go`) with gpt-6.2's values. E1 was repeated on gpt-6.3-astra (below). Before, gpt-6.3 matched the `gpt-` row, with the same values but no measurement.
 
 ## Checked against Codex
@@ -72,7 +72,7 @@ All calls were on 2026-12-12, on the owner's login, in a scratch workspace, with
 
 The reasoning results are those of gpt-6.2: a stub in place loses the later reasoning, and whole pairs deleted keep it. One number differs: without reasoning items, the request had no cached tokens here, against 2,304 on gpt-6.2. Old reasoning counts as input: 825 tokens for the 823 that the turn reported. The encrypted size of a reasoning item is about 2,600 bytes plus 9 bytes a token on three items (7,204 bytes for 518 tokens, 5,388 for 307, 3,128 for 60). This is too few items to replace B3's 32 bytes a token from six sessions, so the row keeps 32. The value is used only for an item whose response did not report its reasoning tokens.
 
-## Open: persistent effort
+## Persistent mode
 
 **What Codex does.** `persistent` is a mode, not a level of effort:
 
@@ -84,9 +84,21 @@ The reasoning results are those of gpt-6.2: a stub in place loses the later reas
 - The `reasoning` object of the request has only `effort`, `summary`, and `context` (`codex-api/src/common.rs:284-294`). The deadline is message text, not a request field. Codex's source has no `reasoning.experimental.persistent.deadline`, which a third-party post names.
 - Codex's TUI shows it as a normal row of the effort menu, "Persistent" with the catalog's description: the menu lists every level the catalog gives (`tui/src/chatwidget/model_popups.rs:556-565`, the label at line 758), and only max and ultra go under "More reasoning…" (lines 741-745).
 
-**What uah does now.** uah reads `persistent` from the catalog and shows it in `uah models`. It never offers or sends it: the picker leaves it out, and `--effort`, `/effort`, `/config`, the configuration file, and the advisor accept only `session.Efforts`. A `spawn_agent` call with it gets an error back (`TestAgents_SpawnRefusesAnEffortUahDoesNotRun`). Adaptive effort never sees it. If it got through, the runner would send `high` (`reasoningEffort` in `internal/engine/embedded/agent.go`).
+**Decided: build it as Codex does** (owner, 2026-12-12). Built: see the [design record](../../design/persistent-mode.md), which has Codex's behavior at `main` d5532b08a1 and rust-v0.177.1 with file and line references, the design, the changes to the catalog's text for uah's tools, and what is left open.
 
-**Open.** Full support needs the effort `disabled` on the wire for the root agent, the two developer messages with their replacement and removal notices, a turn deadline that is renewed, and a run that can work for 24 hours: today a turn ends when the model stops calling tools. It also needs a decision about the tools that the template names. This is not small, so nothing is built. Default taken: not built. To build it, the owner decides whether uah wants a 24-hour mode, and the design follows Codex's `world_state` sections.
+- The request sends effort `disabled`; the session sends Codex's developer messages: the instructions when the mode turns on (with the replacement notice when other instructions may be in force), the removal notice when it turns off, and each run's budget, with a deadline 24 hours after the run starts, renewed after 12 hours. A change of effort or model during a run sends them into the run.
+- Only a root session runs it. A subagent runs its model's default effort, a `spawn_agent` call with `persistent` gets an error (`TestAgents_SpawnRefusesPersistent`), a fork of a persistent parent turns the copied instructions off, and the advisor runs at its model's default. A model whose entry lacks the mode runs at its default effort, with a notice.
+- Adaptive effort and effort updates leave it alone, as at ultra. A compaction keeps the instructions and the last budget; a resume knows what the history holds (the sidecar); a rewind sends them again in full.
+- The catalog's text names Codex tools (`update_up_next`, `sleep`, `send_message_to_user_async`, `clock.curr_time`); `persistent.Adapt` replaces or removes them, each change listed in the design record.
+
+**Real calls** (2026-12-12, the owner's login, a scratch workspace, `--ask never`, without `--yolo`, through a recording proxy):
+
+| Call | Result |
+| --- | --- |
+| `uah exec -m gpt-6.3-astra --effort persistent`, a three-file task with a check | DONE, 4 requests, 16.7 s. Each request had `reasoning: {"effort": "disabled", "summary": "auto"}`, the `<persistent_mode>` instructions, and the budget with "The task deadline is 2026-12-12 23:36:12 UTC." (24 hours after the start) |
+| The same session resumed, `model_auto_compact_token_limit = 19000`, one more step | DONE2. The resumed run sent only its own budget (deadline 23:36:41); the instructions were not sent again. A remote compaction ran in the middle of the run, and the two requests after it carried the instructions and the new budget once each, at `disabled` |
+
+**Open** (in the design record): Codex's current-time reminder and `sleep` tool, which its mode turns on; a `configuration_update` with `disabled` on a model that takes effort updates; local compaction's summary at `disabled`.
 
 ## The default model
 

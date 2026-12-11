@@ -237,6 +237,18 @@ func (m *Manager) EffortUpdates(provider, model string) bool {
 	return ok && md.EffortUpdates
 }
 
+// Persistent is the provider's model's persistent mode (Model.PersistentMode),
+// from the provider's last list, else the bundled one; false when the entry
+// does not list the effort or lacks the instructions.
+func (m *Manager) Persistent(provider, model string) (Persistent, bool) {
+	md, ok := Describing(m.Cached(provider), model).Metadata(model)
+	if !ok {
+		return Persistent{}, false
+	}
+
+	return md.PersistentMode()
+}
+
 // Describing is the catalog whose entry describes the model: c when it has
 // the model, else the bundled catalog of c's provider. A list cached by an
 // older uah, or for an older client version, can lack a model that the

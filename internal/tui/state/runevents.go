@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/persistent"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -62,6 +63,9 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 		note, ok := s.agentNote(e.Text) // a notification sent into the live run
 		if !ok {
 			note, ok = shellNote(e.Text)
+		}
+		if !ok {
+			note, ok = persistentNote(e.Text)
 		}
 		if !ok {
 			note = preparedNote(e.Text)
@@ -118,6 +122,26 @@ func (s *State) turnKey(turn int) string { return fmt.Sprintf("turn:%s:%d", s.li
 
 // preparedNote stands for a developer message, uah's rather than the
 // user's: the prepared context a new session starts with, or another.
+// persistentNote names a persistent-mode message (internal/persistent).
+func persistentNote(text string) (string, bool) {
+	kind, body := persistent.Parse(text)
+	switch kind {
+	case persistent.KindMode:
+		return fmt.Sprintf("persistent mode on: uah sent the model its instructions (%.1f KB)", float64(len(body))/1024), true
+	case persistent.KindRemoved:
+		return "persistent mode off", true
+	case persistent.KindBudget:
+		return "persistent mode: uah sent the run's time budget and deadline", true
+	case persistent.KindRenewal:
+		return "persistent mode: uah renewed the run's deadline", true
+	case persistent.KindBudgetOff:
+		return "persistent mode: the deadline no longer applies", true
+	case persistent.KindNone:
+	}
+
+	return "", false
+}
+
 func preparedNote(text string) string {
 	if !contextprep.IsPrepared(text) {
 		return fmt.Sprintf("uah sent the model context (%.1f KB)", float64(len(text))/1024)

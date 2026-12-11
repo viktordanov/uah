@@ -84,6 +84,9 @@ func modelNotices(c models.Catalog, r Resolved) []string {
 // effort, such as ultra on gpt-6-luna; the provider decides, so the session
 // still opens.
 func effortNotice(c models.Catalog, s session.Settings) string {
+	if s.Effort == session.EffortPersistent {
+		return "" // the session runs the model's default in its place, and says so
+	}
 	m, ok := c.Metadata(s.Model)
 	if !ok || len(m.ReasoningLevels) == 0 || slices.Contains(m.ReasoningLevels, s.Effort) {
 		return ""

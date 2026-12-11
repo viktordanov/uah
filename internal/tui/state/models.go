@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/viktordanov/uah/internal/models"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 type (
@@ -98,11 +99,30 @@ func (s State) checkModel(id string) error {
 }
 
 // efforts are the levels the current model accepts: the loaded list's, else
-// every level uah knows.
+// every ranked level uah knows.
 func (s State) efforts() []string {
 	levels, _, _ := s.modelLevels(s.Settings.Model)
 
 	return levels
+}
+
+// effortChoices are the efforts /effort offers: the ranked levels, and
+// persistent when the current model has the mode.
+func (s State) effortChoices() []string {
+	return withPersistent(session.Efforts, slices.Contains(s.efforts(), session.EffortPersistent))
+}
+
+func withPersistent(levels []string, persistent bool) []string {
+	if !persistent {
+		return levels
+	}
+
+	return append(slices.Clone(levels), session.EffortPersistent)
+}
+
+// ranked drops persistent, which has no rank among the levels.
+func ranked(levels []string) []string {
+	return slices.DeleteFunc(slices.Clone(levels), func(l string) bool { return l == session.EffortPersistent })
 }
 
 // checkEffort rejects a level the model's catalog entry does not list, such
@@ -119,10 +139,10 @@ func (s State) checkEffort(level string) error {
 	return nil
 }
 
-// stepEffort moves the effort by delta among the model's levels (alt+, and
-// alt+.).
+// stepEffort moves the effort by delta among the model's ranked levels
+// (alt+, and alt+.); from persistent it steps from high.
 func (s *State) stepEffort(delta int) (State, []Effect) {
-	levels := s.efforts()
+	levels := ranked(s.efforts())
 	if len(levels) == 0 {
 		return *s, nil
 	}

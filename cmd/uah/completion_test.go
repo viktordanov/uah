@@ -20,7 +20,7 @@ func TestCompletionScripts(t *testing.T) {
 func TestCompletionValues(t *testing.T) {
 	t.Parallel()
 	for args, want := range map[string][]string{
-		"--effort":           {"low", "medium", "high", "xhigh", "max", "ultra"},
+		"--effort":           {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
 		"run --sandbox":      {"read-only", "workspace-write"},
 		"run --ask":          {"on-request", "never"},
 		"--provider":         {"openai", "openai-codex", "openrouter", "fireworks", "ollama"},

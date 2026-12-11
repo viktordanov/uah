@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -169,7 +170,7 @@ func (s State) next(row ConfigRow, delta int) (value any, ok bool) {
 	}
 	switch row.Key {
 	case keyEffort:
-		return cycle(session.Efforts, current, delta), true
+		return cycle(s.configEfforts(), current, delta), true
 	case keyMode:
 		return cycle(cycledModes, current, delta), true
 	case keyWebSearch:
@@ -270,4 +271,12 @@ func valueText(value any) string {
 	}
 
 	return fmt.Sprint(value)
+}
+
+// configEfforts are the efforts /config cycles through: the ranked levels,
+// and persistent when the configured model has the mode.
+func (s State) configEfforts() []string {
+	levels, _, _ := s.modelLevels(cmp.Or(s.Config.Values[keyModel].Value, s.Settings.Model))
+
+	return withPersistent(session.Efforts, slices.Contains(levels, session.EffortPersistent))
 }

@@ -104,6 +104,13 @@ type Options struct {
 	// shares its parent's. Nil, the session makes its own, keeps them in
 	// its sidecar, and gets back on resume the ones that still hold.
 	Grants *sandbox.Grants
+	// Persistent gives the models' persistent mode (persistent.go); nil,
+	// no model has one, and effort persistent runs at high.
+	Persistent PersistentModes
+	// InheritsPersistent marks a fork of a parent in persistent mode: the
+	// history it copied may hold the mode's messages, which its first run
+	// turns off.
+	InheritsPersistent bool
 }
 
 // Session is safe to use from any goroutine. All state lives on one internal
@@ -198,6 +205,8 @@ type Session struct {
 	// ownGrants, its own and kept in its sidecar, not a parent's.
 	grants    *sandbox.Grants
 	ownGrants bool
+	// persistent is the session's persistent mode (persistent.go).
+	persistent persistentState
 }
 
 // Open starts a session. Its first event is SessionOpened.
@@ -222,7 +231,7 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 	runCtx, stop := context.WithCancel(ctx)
 	s := &Session{
 		id: id, eng: eng, priority: eng.Priority(), yolo: opts.Yolo,
-		in: make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+len(opts.Infos)),
+		in: make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)),
 		ctx: runCtx, stop: stop, done: make(chan struct{}),
 		settings: opts.Settings, state: StateIdle, sent: map[string]bool{}, afterTool: map[string]bool{},
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
@@ -232,8 +241,14 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",
 	}
+	settled, persistentNote := s.settlePersistent(opts.Settings, opts.Persistent)
+	opts.Settings, s.settings = settled, settled
+	s.openPersistent(opts.Persistent, sc, opts.InheritsPersistent)
 	s.current.Store(&opts.Settings)
 	s.out <- SessionOpened{At: time.Now(), ID: id, Resumed: opts.Resumed, Engine: eng.Name(), Settings: opts.Settings}
+	if persistentNote != "" {
+		opts.Notices = append(opts.Notices, persistentNote)
+	}
 	if opts.Instructions != nil {
 		loaded := *opts.Instructions
 		loaded.At = time.Now()

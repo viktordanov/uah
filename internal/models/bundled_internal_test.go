@@ -71,23 +71,30 @@ type bundledTier struct {
 }
 
 type bundledModel struct {
-	Slug               string         `json:"slug"`
-	DisplayName        string         `json:"display_name,omitempty"`
-	Description        string         `json:"description,omitempty"`
-	Visibility         string         `json:"visibility"`
-	Priority           int            `json:"priority,omitempty"`
-	ContextWindow      int64          `json:"context_window,omitempty"`
-	MaxContextWindow   int64          `json:"max_context_window,omitempty"`
-	DefaultReasoning   string         `json:"default_reasoning_level,omitempty"`
-	SupportedLevels    []bundledLevel `json:"supported_reasoning_levels,omitempty"`
-	ServiceTiers       []bundledTier  `json:"service_tiers,omitempty"`
-	DefaultServiceTier string         `json:"default_service_tier,omitempty"`
-	AvailableInPlans   []string       `json:"available_in_plans,omitempty"`
-	MinClientVersion   string         `json:"minimal_client_version,omitempty"`
-	ApplyPatchToolType string         `json:"apply_patch_tool_type,omitempty"`
-	SupportVerbosity   bool           `json:"support_verbosity,omitempty"`
-	DefaultVerbosity   string         `json:"default_verbosity,omitempty"`
-	EffortUpdates      bool           `json:"supports_reasoning_effort_updates,omitempty"`
+	Slug               string           `json:"slug"`
+	DisplayName        string           `json:"display_name,omitempty"`
+	Description        string           `json:"description,omitempty"`
+	Visibility         string           `json:"visibility"`
+	Priority           int              `json:"priority,omitempty"`
+	ContextWindow      int64            `json:"context_window,omitempty"`
+	MaxContextWindow   int64            `json:"max_context_window,omitempty"`
+	DefaultReasoning   string           `json:"default_reasoning_level,omitempty"`
+	SupportedLevels    []bundledLevel   `json:"supported_reasoning_levels,omitempty"`
+	ServiceTiers       []bundledTier    `json:"service_tiers,omitempty"`
+	DefaultServiceTier string           `json:"default_service_tier,omitempty"`
+	AvailableInPlans   []string         `json:"available_in_plans,omitempty"`
+	MinClientVersion   string           `json:"minimal_client_version,omitempty"`
+	ApplyPatchToolType string           `json:"apply_patch_tool_type,omitempty"`
+	SupportVerbosity   bool             `json:"support_verbosity,omitempty"`
+	DefaultVerbosity   string           `json:"default_verbosity,omitempty"`
+	EffortUpdates      bool             `json:"supports_reasoning_effort_updates,omitempty"`
+	ModelMessages      *bundledMessages `json:"model_messages,omitempty"`
+}
+
+// bundledMessages are the model_messages fields codexModel reads.
+type bundledMessages struct {
+	PersistentInstructions string            `json:"persistent_instructions,omitempty"`
+	PersistentTurnBudget   *PersistentBudget `json:"persistent_turn_budget,omitempty"`
 }
 
 // codexShape is codexModel.model in reverse.
@@ -107,6 +114,9 @@ func codexShape(m Model) bundledModel {
 	}
 	for _, t := range m.ServiceTiers {
 		b.ServiceTiers = append(b.ServiceTiers, bundledTier{ID: t})
+	}
+	if p := m.Persistent; p != nil {
+		b.ModelMessages = &bundledMessages{PersistentInstructions: p.Instructions, PersistentTurnBudget: p.Budget}
 	}
 
 	return b

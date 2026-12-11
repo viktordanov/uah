@@ -144,7 +144,7 @@ func (s State) argSuggestions(name, arg string) []Suggestion {
 	case "speed":
 		values = s.speeds()
 	case "effort":
-		values = session.Efforts
+		values = s.effortChoices()
 	case "adaptive":
 		return s.adaptiveSuggestions(arg)
 	case "goal":

@@ -359,7 +359,7 @@ func newAgent(ctx context.Context, cancel context.CancelFunc, sw *switcher, rest
 		return nil, fmt.Errorf("failed to open the inbox: %w", err)
 	}
 	a := &agent{ctx: ctx, cancel: cancel, inputs: inputs, llm: sw, done: make(chan struct{})}
-	if err := sw.setUltra(effort == effortUltra); err != nil {
+	if err := sw.setEffortMode(effort); err != nil {
 		return nil, err
 	}
 	if !recorded {

@@ -56,7 +56,11 @@ func (e *fakeEngine) Start(ctx context.Context, req core.Request, opts engine.Op
 	sink(core.RunStarted{At: time.Now(), RunID: fmt.Sprintf("run-%d", len(e.started)), SessionID: req.SessionID})
 	if !e.noEcho {
 		for _, m := range req.Messages {
-			sink(core.UserMessage{At: time.Now(), ID: m.ID, Text: m.Text})
+			if m.Role == core.RoleDeveloper {
+				sink(core.DeveloperMessage{At: time.Now(), ID: m.ID, Text: m.Text})
+			} else {
+				sink(core.UserMessage{At: time.Now(), ID: m.ID, Text: m.Text})
+			}
 		}
 	}
 	go r.wait()

@@ -13,6 +13,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/persistent"
 )
 
 func msg(role llm.Role, text string) llm.Item {
@@ -120,6 +121,37 @@ func TestApply_LeavesOtherDeveloperMessagesToTheSummary(t *testing.T) {
 	again, err := compaction.Apply(history, loaded)
 	require.NoError(t, err)
 	assert.Equal(t, texts(got), texts(again))
+}
+
+// TestApply_KeepsPersistentMode: a compaction keeps persistent mode's
+// messages as Codex's fresh context renders them, the instructions
+// without their replacement notice and the last budget with the renewed
+// deadline, so the request after it still runs in the mode; once the mode
+// is off, it keeps neither.
+func TestApply_KeepsPersistentMode(t *testing.T) {
+	b := persistent.Budget{Instructions: "Keep going.", DeadlineTemplate: "The task deadline is {{ deadline }}."}
+	start, renewed := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 13, 21, 0, 0, 0, time.UTC)
+	history := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleDeveloper, persistent.ModeMessage("old", false)),
+		msg(llm.RoleDeveloper, b.Message(start)), msg(llm.RoleUser, "first"),
+		msg(llm.RoleDeveloper, persistent.ModeMessage("new", true)), msg(llm.RoleDeveloper, b.Renewal(renewed)),
+		call("a"), result("a", "out a"), msg(llm.RoleAssistant, "done"),
+	}
+	rec, err := compaction.NewRecord(history, "the summary", compaction.TriggerAuto, "m", time.Now())
+	require.NoError(t, err)
+	got, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"system: sys", "developer: " + persistent.ModeMessage("new", false), "developer: " + b.Message(renewed),
+		"user: first", "user: " + compaction.SummaryPrefix + "\nthe summary",
+	}, texts(got))
+
+	history = append(history[:len(history)-1], msg(llm.RoleDeveloper, persistent.RemovalMessage()), msg(llm.RoleDeveloper, persistent.BudgetOffNotice), msg(llm.RoleAssistant, "done"))
+	rec, err = compaction.NewRecord(history, "the summary", compaction.TriggerAuto, "m", time.Now())
+	require.NoError(t, err)
+	got, err = compaction.Apply(history, rec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"system: sys", "user: first", "user: " + compaction.SummaryPrefix + "\nthe summary"}, texts(got))
 }
 
 func effortUpdate(effort llm.ReasoningEffort) llm.Item {

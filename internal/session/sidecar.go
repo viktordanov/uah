@@ -86,6 +86,9 @@ type Sidecar struct {
 	// Grants are the directories the session made writable, each checked
 	// again when the session resumes (sandbox.Grants.Valid).
 	Grants []sandbox.Grant `json:"grants,omitempty"`
+	// Persistent is what the history holds of persistent mode (nil: none
+	// yet), restored on resume.
+	Persistent *SavedPersistent `json:"persistent,omitempty"`
 }
 
 // RemoveSidecar deletes a session's sidecar, for a session that never ran.

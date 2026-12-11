@@ -63,7 +63,7 @@ func completionValues(ctx context.Context, cmd *cli.Command, prev string) []stri
 	case "provider":
 		return session.Providers
 	case "effort", "e":
-		return session.Efforts
+		return session.SessionEfforts
 	case "sandbox":
 		return sandboxModes()
 	case "ask":

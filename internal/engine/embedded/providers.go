@@ -24,9 +24,11 @@ type ClientConfig struct {
 	MaxAttempts int
 	// ServiceTier is the processing tier sent independently of reasoning effort.
 	ServiceTier string
-	// Ultra sends reasoning effort ultra (see variant).
-	Ultra  bool
-	Getenv func(string) string
+	// Ultra sends reasoning effort ultra, and Persistent effort disabled,
+	// Codex's persistent mode (see variant).
+	Ultra      bool
+	Persistent bool
+	Getenv     func(string) string
 	// transports are the engine's; nil gives the client its own.
 	transports *transports
 	// turnState is the run's, which its clients share (turnstate.go); nil

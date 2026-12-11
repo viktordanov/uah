@@ -35,8 +35,8 @@ func sessionFlags() []cli.Flag {
 			DefaultText: app.DefaultCodexModel + " on openai-codex and openai when your login lists it, else " + app.PreviousCodexModel + ", else " + app.FallbackCodexModel + " (openai: gpt-6-astra); or the resumed session's", Sources: cli.EnvVars(app.EnvModel),
 		},
 		&cli.StringFlag{
-			Name: "effort", Aliases: []string{"e"}, Usage: "thinking level: " + strings.Join(session.Efforts, ", "),
-			DefaultText: app.DefaultEffort + ", or the resumed session's", Validator: oneOf("effort", session.Efforts),
+			Name: "effort", Aliases: []string{"e"}, Usage: "thinking level: " + strings.Join(session.SessionEfforts, ", ") + " (persistent: Codex's persistent mode, on a model that lists it)",
+			DefaultText: app.DefaultEffort + ", or the resumed session's", Validator: oneOf("effort", session.SessionEfforts),
 		},
 		&cli.StringFlag{
 			Name: flagWorkspace, Aliases: []string{"C"}, Usage: "agent workspace and Bash working directory",

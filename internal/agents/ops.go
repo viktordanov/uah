@@ -20,6 +20,9 @@ import (
 var (
 	errDepth    = errors.New("Agent depth limit reached. Solve the task yourself.")                                                              //nolint:staticcheck // Codex's message, word for word
 	errForkType = errors.New("Full-history forked agents inherit the parent agent type; omit agent_type, or spawn without a full-history fork.") //nolint:staticcheck // as above
+	// errPersistentChild refuses persistent mode, which only the root
+	// session runs (docs/design/persistent-mode.md).
+	errPersistentChild = errors.New(`invalid effort "persistent": subagents do not run persistent mode; omit reasoning_effort or pick a level`)
 )
 
 // spawn starts a child with its first message and returns at once. With
@@ -110,6 +113,9 @@ func hasNote(dir, id string) bool {
 // and system prompt already carry them.
 func (m *Manager) spawnRole(parentID string, a spawnArgs) (Role, record, error) {
 	rec := record{Model: a.Model, Effort: a.Effort, Fork: a.ForkContext}
+	if a.Effort == session.EffortPersistent {
+		return Role{}, rec, errPersistentChild
+	}
 	if !a.ForkContext {
 		role, err := m.role(a.AgentType)
 		rec.Role = role.Name

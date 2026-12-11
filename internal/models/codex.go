@@ -54,6 +54,10 @@ type codexModel struct {
 	SupportVerbosity   bool     `json:"support_verbosity"`
 	DefaultVerbosity   string   `json:"default_verbosity"`
 	EffortUpdates      bool     `json:"supports_reasoning_effort_updates"`
+	ModelMessages      *struct {
+		PersistentInstructions string            `json:"persistent_instructions"`
+		PersistentTurnBudget   *PersistentBudget `json:"persistent_turn_budget"`
+	} `json:"model_messages"`
 }
 
 func (c codexModel) model() Model {
@@ -80,6 +84,11 @@ func (c codexModel) model() Model {
 	}
 	for _, t := range c.ServiceTiers {
 		m.ServiceTiers = append(m.ServiceTiers, t.ID)
+	}
+	// Only a model that lists the effort keeps the mode's messages: the
+	// backend sends instructions for others too.
+	if mm := c.ModelMessages; mm != nil && slices.Contains(m.ReasoningLevels, EffortPersistent) && (mm.PersistentInstructions != "" || mm.PersistentTurnBudget != nil) {
+		m.Persistent = &Persistent{Instructions: mm.PersistentInstructions, Budget: mm.PersistentTurnBudget}
 	}
 	// Codex's deprecated additional_speed_tiers ["fast"] means priority.
 	if len(m.ServiceTiers) == 0 && len(c.AdditionalSpeedTiers) > 0 {

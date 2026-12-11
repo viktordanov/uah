@@ -26,6 +26,7 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	if s.reviewStop != nil { // the note is not the user's: it is never queued again
 		inputs = append([]core.UserInput{{ID: uuid.NewString(), Text: reviewRunningNote(s.reviewerID), Role: core.RoleDeveloper}}, inputs...)
 	}
+	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
 	opts := engine.Options{
 		ServiceTier: s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus, Clear: s.clearPending,
@@ -63,6 +64,7 @@ func (s *Session) onStarted(m evStarted) bool {
 	held := s.startHeld
 	s.startHeld = nil
 	if m.err != nil {
+		s.endPersistentRun()
 		// The injected messages wait for the next run again; the rest failed.
 		s.held = slices.Concat(held, s.held)
 		ids := make([]string, 0, len(m.inputs))
@@ -130,6 +132,7 @@ func (s *Session) onRunEvent(e core.Event) {
 	}
 	if m, ok := e.(core.DeveloperMessage); ok { // the runner recorded it (Inject)
 		s.injected = slices.DeleteFunc(s.injected, func(in core.UserInput) bool { return in.ID == m.ID })
+		s.notePersistent(m.Text)
 	}
 	s.onGoalRunEvent(e)
 	s.sendGoalSteer() // one held while the run started
@@ -143,6 +146,7 @@ func (s *Session) onRunEvent(e core.Event) {
 // onEnded handles the end of a run and reports whether the session closed.
 func (s *Session) onEnded(m evEnded) bool {
 	s.run = nil
+	s.endPersistentRun()
 	// The run never read them: the next one takes them up, as held
 	// messages go out, as the user's, since a run of developer messages
 	// alone asks the model for no response.

@@ -77,8 +77,9 @@ func codexHTTPClient(ts *transports, login *codexauth.Login, baseURL string, tur
 }
 
 // newClient builds a Responses client over hc with the attempt limit, for
-// priority processing service_tier "priority", and for effort ultra the
-// reasoning field as the runner's encoder writes it for the other efforts.
+// priority processing service_tier "priority", and for effort ultra and
+// persistent the reasoning field as the runner's encoder writes it for the
+// other efforts.
 func newClient(hc *http.Client, c ClientConfig, config responsesapi.Config) (remoteAdapter, error) {
 	remote := primitives.NewRemoteClientWithHTTPClient(hc)
 	config.MaxAttempts = &c.MaxAttempts
@@ -92,8 +93,13 @@ func newClient(hc *http.Client, c ClientConfig, config responsesapi.Config) (rem
 	case tierPriority:
 		config.Extensions["service_tier"] = jsontext.Value(`"priority"`)
 	}
-	if c.Ultra {
+	switch {
+	case c.Ultra:
 		config.Extensions["reasoning"] = jsontext.Value(`{"effort":"ultra","summary":"auto"}`)
+	case c.Persistent:
+		// Codex keeps "persistent" in its settings and sends "disabled"
+		// (resolve_reasoning_effort, protocol/src/openai_models/reasoning_effort.rs).
+		config.Extensions["reasoning"] = jsontext.Value(`{"effort":"disabled","summary":"auto"}`)
 	}
 	adapter, err := responsesapi.NewAdapter(remote, config)
 	if err != nil {

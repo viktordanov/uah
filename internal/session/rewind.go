@@ -53,6 +53,7 @@ func (s *Session) onRewind(id string) error {
 		again = append(again, core.UserInput{ID: uuid.NewString(), Text: text})
 	}
 	s.held = append(again, s.held...)
+	s.rewoundPersistent()
 	s.emit(ev)
 
 	return nil

@@ -42,7 +42,7 @@ func (w *wiring) client(req core.Request, opts engine.Options) (string, *switche
 	if err != nil {
 		return "", nil, err
 	}
-	start := variant{tier: opts.ServiceTier, ultra: req.Effort == effortUltra}
+	start := variant{tier: opts.ServiceTier, ultra: req.Effort == effortUltra, persistent: req.Effort == effortPersistent}
 	turnState := new(atomic.Pointer[string])
 	var socket *responsesapi.WebSocketTransport
 	if p.Name == codexauth.Provider && w.e.cfg.ResponsesWebSocket {
@@ -52,7 +52,7 @@ func (w *wiring) client(req core.Request, opts engine.Options) (string, *switche
 		if v.tier != "" && !p.Priority {
 			return nil, errNoPriority
 		}
-		c, err := p.NewClient(ClientConfig{APIKey: apiKey, BaseURL: baseURL, MaxAttempts: maxAttempts, ServiceTier: v.tier, Ultra: v.ultra, Getenv: w.getenv, transports: &w.e.transports, turnState: turnState, socket: socket})
+		c, err := p.NewClient(ClientConfig{APIKey: apiKey, BaseURL: baseURL, MaxAttempts: maxAttempts, ServiceTier: v.tier, Ultra: v.ultra, Persistent: v.persistent, Getenv: w.getenv, transports: &w.e.transports, turnState: turnState, socket: socket})
 		if err != nil {
 			return nil, fmt.Errorf("failed to create the %s client: %w", p.Name, err)
 		}

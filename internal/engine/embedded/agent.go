@@ -115,7 +115,7 @@ func controlInput(msg inbox.ControlMessage) (inbox.Input, error) {
 }
 
 func (a *agent) SetEffort(effort string) error {
-	if err := a.llm.setUltra(effort == effortUltra); err != nil {
+	if err := a.llm.setEffortMode(effort); err != nil {
 		return err
 	}
 
@@ -187,8 +187,13 @@ func (a *agent) submit(in inbox.Input) error {
 // runner runs at max and the switcher sends ultra.
 const effortUltra = "ultra"
 
-// reasoningEffort maps a thinking level as the runner does: unknown levels
-// are high, and ultra is max for the runner.
+// effortPersistent is Codex's persistent mode, which has no rank among the
+// levels: the runner holds high in its place and the switcher sends
+// "disabled" (variant).
+const effortPersistent = "persistent"
+
+// reasoningEffort maps a thinking level as the runner does: unknown levels,
+// persistent among them, are high, and ultra is max for the runner.
 func reasoningEffort(level string) llm.ReasoningEffort {
 	switch level {
 	case "low":
