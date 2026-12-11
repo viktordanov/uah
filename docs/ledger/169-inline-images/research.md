@@ -102,7 +102,10 @@ Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79,
   - **Round 3** found 2, both fixed:
     - a cached message could name a forgotten ID after a session was loaded again;
     - text with U+10EEEE was taken for an image row.
-  - **Round 4** (for the round 3 fixes): see below.
+  - **Round 4** (the one more round for the round 3 fixes) found 3:
+    - fixed: an image that could not be sent stayed out after it was pasted again;
+    - fixed: the pty test kept inherited `STY`, `ZELLIJ` and iTerm2 variables, which turn images off;
+    - skipped: a failed write of an image still reports it shown. A write to the terminal fails only when the terminal is gone, and then the next frame's write fails too and the program ends, so there is nothing to fall back to.
 
 ## Decisions for the owner
 
@@ -138,7 +141,8 @@ All are Open, with the default taken.
   - versions raised on `ImageShown`, and not again for the same cells;
   - one image asked for at a time;
   - refits and cell changes, and a refit while an image is sent;
-  - images forgotten and deleted when their messages leave (going back, another session, `/clear`), also one being sent.
+  - images forgotten and deleted when their messages leave (going back, another session, `/clear`), also one being sent;
+  - an image that could not be sent, asked for again when a new message attaches it.
 - **render** (`graphics_test.go`):
   - the exact escape sequences and the band layout;
   - nothing without graphics or before the image is shown;

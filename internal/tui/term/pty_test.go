@@ -295,7 +295,8 @@ func childEnviron() []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "TERM", "TERM_PROGRAM", "COLORTERM", "NO_COLOR", "SSH_TTY", "TMUX", "GORACE", childEnv, dirEnv:
+		case "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "NO_COLOR", "SSH_TTY", "TMUX", "STY", "ZELLIJ",
+			"LC_TERMINAL", "LC_TERMINAL_VERSION", "KITTY_WINDOW_ID", "GORACE", childEnv, dirEnv:
 			continue
 		}
 		env = append(env, kv)

@@ -136,7 +136,7 @@ func (s *State) onGraphics(ev any) bool {
 			}
 			g.CellWidth, g.CellHeight = e.CellWidth, e.CellHeight
 			for i := range s.Items {
-				s.noteImages(&s.Items[i])
+				s.noteImages(&s.Items[i], false)
 			}
 		} else if changed {
 			g.CellWidth, g.CellHeight = e.CellWidth, e.CellHeight
@@ -232,15 +232,23 @@ func (s *State) forgetImages() {
 }
 
 // noteImages gives each image of a message of yours an ID and queues it to
-// be sent, once the terminal draws images.
-func (s *State) noteImages(it *Item) {
+// be sent, once the terminal draws images. retry asks again for an image
+// that could not be sent, as for a new message that attaches it: pasting
+// it again puts its file back in the store under the same reference.
+func (s *State) noteImages(it *Item, retry bool) {
 	g := &s.Graphics
 	if !g.On || it.Kind != KindUser || !strings.Contains(it.Raw, "<uah-image ") {
 		return
 	}
 	_, imgs := images.Split(it.Raw)
 	for _, img := range imgs {
-		if _, ok := g.images[img.Ref]; ok {
+		if known, ok := g.images[img.Ref]; ok {
+			if retry && known.Failed {
+				known.Failed = false
+				g.images[img.Ref] = known
+				g.enqueue(img.Ref)
+			}
+
 			continue
 		}
 		if g.images == nil {

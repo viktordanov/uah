@@ -170,6 +170,19 @@ func TestImagesLeaveWithTheirMessages(t *testing.T) {
 	assert.Equal(t, []uint32{12}, drops(effects), "c, sent after it left")
 }
 
+// An image that could not be sent is asked for again when a new message
+// attaches it (pasted again, its file is back in the store), not when a
+// message that has it changes.
+func TestFailedImageAskedAgainWhenAttachedAgain(t *testing.T) {
+	s, effects := apply(opened(), state.GraphicsReported{Base: 10}, messageWith("m1", ref('a')))
+	require.Len(t, shows(effects), 1)
+	s, _ = apply(s, state.ImageNotShown{Ref: ref('a'), ID: 10, Err: assert.AnError})
+	s, effects = apply(s, messageWith("m1", ref('a')))
+	assert.Empty(t, shows(effects), "the same message again")
+	_, effects = apply(s, messageWith("m2", ref('a')))
+	assert.Equal(t, []state.ImageToShow{{Ref: ref('a'), ID: 10, Width: 100, Height: 50}}, shows(effects))
+}
+
 // /clear empties the transcript, and its images leave too.
 func TestImagesLeaveOnClear(t *testing.T) {
 	s, effects := apply(opened(), state.GraphicsReported{Base: 10}, messageWith("m1", ref('a')))

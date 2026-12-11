@@ -377,14 +377,14 @@ func (s *State) put(it Item) {
 		it.Version = s.Items[i].Version + 1
 		s.Items[i] = it
 		s.noteLinks(&s.Items[i])
-		s.noteImages(&s.Items[i])
+		s.noteImages(&s.Items[i], false)
 
 		return
 	}
 	s.index[it.Key] = len(s.Items)
 	s.Items = append(s.Items, it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
-	s.noteImages(&s.Items[len(s.Items)-1])
+	s.noteImages(&s.Items[len(s.Items)-1], true)
 }
 
 // update changes the item with key in place and reports whether it exists.
@@ -396,7 +396,7 @@ func (s *State) update(key string, fn func(*Item)) bool {
 	fn(&s.Items[i])
 	s.Items[i].Version++
 	s.noteLinks(&s.Items[i])
-	s.noteImages(&s.Items[i])
+	s.noteImages(&s.Items[i], false)
 
 	return true
 }
