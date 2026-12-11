@@ -232,3 +232,39 @@ func TestModelPicker_LeavesOutEffortsUahDoesNotRun(t *testing.T) {
 	assert.Empty(t, effects)
 	assert.Equal(t, "uah does not run effort persistent (low, medium, high, xhigh, max, ultra)", s.Items[len(s.Items)-1].Text)
 }
+
+// TestModelPicker_ModelWithNoEffortUahRuns: an entry that lists only efforts
+// uah does not run does not fall back to every level uah knows. The picker,
+// /model, /effort, and alt+. refuse it or do nothing, and no row is empty.
+func TestModelPicker_ModelWithNoEffortUahRuns(t *testing.T) {
+	only := []string{"persistent"}
+	catalog := models.Catalog{Provider: "openai-codex", Origin: models.OriginLive, Models: []models.Model{
+		{ID: "gpt-6-sol", ReasoningLevels: only, DefaultEffort: "persistent"},
+		{ID: "gpt-long", ReasoningLevels: only, DefaultEffort: "persistent"},
+	}}
+	loaded := func() state.State {
+		s, _ := apply(opened(), state.ModelsLoaded{Catalog: catalog})
+
+		return s
+	}
+	const notice = "gpt-long lists no effort that uah runs (uah runs low, medium, high, xhigh, max, ultra)"
+
+	s, effects := apply(loaded(), state.Submit{Text: "/model"}, state.ModelPickMove{Delta: 1}, state.ModelPickEnter{})
+	assert.Empty(t, effects)
+	assert.Nil(t, s.ModelPicker, "the picker closes instead of showing no rows")
+	assert.Equal(t, notice, s.Items[len(s.Items)-1].Text)
+
+	for _, text := range []string{"/model gpt-long", "/model gpt-long high"} {
+		s, effects = apply(loaded(), state.Submit{Text: text})
+		assert.Empty(t, effects, text)
+		assert.Nil(t, s.ModelPicker, text)
+		assert.Equal(t, notice, s.Items[len(s.Items)-1].Text, text)
+	}
+
+	s, effects = apply(loaded(), state.Submit{Text: "/effort low"})
+	assert.Empty(t, effects)
+	assert.Contains(t, s.Items[len(s.Items)-1].Text, "gpt-6-sol lists no effort that uah runs")
+
+	_, effects = apply(loaded(), state.StepEffort{Delta: 1})
+	assert.Empty(t, effects, "alt+. has no level to go to")
+}

@@ -125,6 +125,12 @@ func (s *State) pickModel(id string) []Effect {
 	p := s.ModelPicker
 	p.Model = id
 	rows := s.PickerEfforts()
+	if len(rows) == 0 {
+		s.ModelPicker = nil
+		s.notice(session.LevelError, noRunnableEffort(id))
+
+		return nil
+	}
 	if len(rows) == 1 {
 		return s.applyModel(id, rows[0].Level)
 	}
@@ -189,6 +195,11 @@ func (s State) pickerRows() int {
 func (s *State) applyModel(id, effort string) []Effect {
 	s.ModelPicker = nil
 	levels, _, _ := s.modelLevels(id)
+	if len(levels) == 0 {
+		s.notice(session.LevelError, noRunnableEffort(id))
+
+		return nil
+	}
 	if !slices.Contains(session.Efforts, effort) {
 		s.notice(session.LevelError, fmt.Sprintf("uah does not run effort %s (%s)", effort, strings.Join(levels, ", ")))
 
@@ -248,14 +259,14 @@ func (s State) PickerEfforts() []EffortRow {
 // modelLevels are a model's levels that uah runs, its default, and the
 // descriptions from the loaded list; without an entry, every level uah
 // knows. A level uah does not run is left out, such as gpt-6.3-astra's
-// persistent: Codex's persistent mode, which uah does not have.
+// persistent: Codex's persistent mode, which uah does not have. An entry
+// that lists only such levels gives none.
 func (s State) modelLevels(id string) (levels []string, def string, help map[string]string) {
 	if c, ok := s.catalog(); ok {
 		if m, ok := c.Metadata(id); ok && len(m.ReasoningLevels) > 0 {
 			levels = slices.DeleteFunc(slices.Clone(m.ReasoningLevels), func(l string) bool { return !slices.Contains(session.Efforts, l) })
-			if len(levels) > 0 {
-				return levels, m.DefaultEffort, m.ReasoningHelp
-			}
+
+			return levels, m.DefaultEffort, m.ReasoningHelp
 		}
 	}
 
@@ -270,4 +281,10 @@ func (s *State) constrainSpeed(next *session.Settings) {
 			s.notice(session.LevelInfo, "Switched to standard speed: ultrafast is not offered for "+next.Model)
 		}
 	}
+}
+
+// noRunnableEffort is the notice for a model whose catalog entry lists
+// only efforts that uah does not run.
+func noRunnableEffort(id string) string {
+	return fmt.Sprintf("%s lists no effort that uah runs (uah runs %s)", id, strings.Join(session.Efforts, ", "))
 }

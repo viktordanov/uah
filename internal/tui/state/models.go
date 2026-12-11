@@ -1,6 +1,7 @@
 package state
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -107,7 +108,11 @@ func (s State) efforts() []string {
 // checkEffort rejects a level the model's catalog entry does not list, such
 // as ultra on gpt-6-luna.
 func (s State) checkEffort(level string) error {
-	if levels := s.efforts(); !slices.Contains(levels, level) {
+	levels := s.efforts()
+	if len(levels) == 0 {
+		return errors.New(noRunnableEffort(s.Settings.Model))
+	}
+	if !slices.Contains(levels, level) {
 		return fmt.Errorf("%s does not accept effort %s (%s)", s.Settings.Model, level, strings.Join(levels, ", "))
 	}
 
@@ -118,6 +123,9 @@ func (s State) checkEffort(level string) error {
 // alt+.).
 func (s *State) stepEffort(delta int) (State, []Effect) {
 	levels := s.efforts()
+	if len(levels) == 0 {
+		return *s, nil
+	}
 	i := slices.Index(levels, s.Settings.Effort)
 	if i < 0 {
 		i = max(slices.Index(levels, "high"), 0)
