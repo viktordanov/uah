@@ -5,7 +5,7 @@
 uah asks the provider which models the login can use, as Codex does: the list comes from the provider at runtime, is cached for five minutes with its ETag, and falls back to Codex's bundled catalog only when the provider cannot be asked. A new model therefore needs no uah release. When the provider's list is at hand, a model it lacks is refused with the nearest names: by `/model`, by `spawn_agent`, and as a warning in `uah doctor`; `-m` at start and the configuration's `model` are not checked: the model goes to the provider as written.
 <!-- /memoria:export -->
 
-This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The facts about Codex were checked against Codex `rust-v0.156.1`, the bundled catalog against the ChatGPT backend's list of 2026-11-26 and, for the models that list lacks, `rust-v0.159.1`, and the facts about the runner against unreal-agent v0.1.1.
+This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The facts about Codex were checked against Codex `rust-v0.156.1`, the bundled catalog against the ChatGPT backend's list of 2026-12-12 and, for the models that list lacks, `rust-v0.159.1`, and the facts about the runner against unreal-agent v0.1.1.
 
 1. [Models and catalogs](#models-and-catalogs)
 2. [Model profiles](#model-profiles)
@@ -23,7 +23,7 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 | `bundled` | `bundled.json`, from the ChatGPT backend's list and Codex's `models-manager/models.json` | no |
 | `none` | No list is known for the provider | no |
 
-`bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it. It holds the backend's list of 2026-11-26, in the backend's order, and after it the models of Codex's `models.json` at `rust-v0.159.1` that the list lacks (gpt-daybreak-blue-latest, gpt-daybreak-red-latest, gpt-5.5). A model the file lacks is unknown to a session without a cached list: it gets no effort updates, no verbosity, and the default window (B5 was gpt-6.2-astra).
+`bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it. It holds the backend's list of 2026-12-12, in the backend's order, and after it the models of Codex's `models.json` at `rust-v0.159.1` that the list lacks (gpt-daybreak-blue-latest, gpt-daybreak-red-latest, gpt-5.5). A model the file lacks is unknown to a session without a cached list: it gets no effort updates, no verbosity, and the default window (B5 was gpt-6.2-astra).
 
 ### Refresh the bundled catalog
 
@@ -83,7 +83,7 @@ A `Source` lists one provider's models for one login. `NewSource` builds it from
 
 | Provider | Request | Notes |
 | --- | --- | --- |
-| openai-codex | `GET {base}/models?client_version=0.169.0` | The ChatGPT backend, as Codex asks it for a ChatGPT login. It sends the engine's headers: `Authorization: Bearer`, `ChatGPT-Account-ID`, `originator` and `User-Agent` set to `uah-core`. The credentials come from `internal/engine/codexauth`, as for the engine: its transport sets them on each request and renews them once after a 401. The base URL must be the backend or a loopback address. |
+| openai-codex | `GET {base}/models?client_version=0.177.1` | The ChatGPT backend, as Codex asks it for a ChatGPT login. It sends the engine's headers: `Authorization: Bearer`, `ChatGPT-Account-ID`, `originator` and `User-Agent` set to `uah-core`. The credentials come from `internal/engine/codexauth`, as for the engine: its transport sets them on each request and renews them once after a 401. The base URL must be the backend or a loopback address. |
 | openai | `GET {base}/models` (`/v1/models`) | Bearer key. The list has no metadata, so the bundled catalog fills it for known IDs, as Codex merges a list over its bundled models. |
 | openrouter | `GET {base}/models` (`/api/v1/models`) | Reads `context_length`. The key is optional because the list is public. |
 | fireworks | `GET {base}/models` (`/inference/v1/models`) | Bearer key. Reads `context_length` when the list has it. |
@@ -91,7 +91,7 @@ A `Source` lists one provider's models for one login. `NewSource` builds it from
 
 The Codex catalog is also the authority for `/speed ultrafast`: the exact model must advertise the tier for this login. For a workspace or unknown plan, uah reads the authenticated `/wham/config/bundle` requirements before offering it; a failed policy check removes Ultrafast but leaves the other speeds available. The cache identity includes the reported plan and client version.
 
-`client_version` is pinned independently of the bundled catalog, because the backend can gate new models on it; Codex sends its own version (`client_version_to_whole`). The bundled catalog comes from the backend's list of 2026-11-26 (see [Refresh the bundled catalog](#refresh-the-bundled-catalog)). No request follows a redirect, so credentials go only to the configured host. The ETag comes from the response header.
+`client_version` is pinned independently of the bundled catalog, because the backend can gate new models on it; Codex sends its own version (`client_version_to_whole`). The bundled catalog comes from the backend's list of 2026-12-12 (see [Refresh the bundled catalog](#refresh-the-bundled-catalog)). No request follows a redirect, so credentials go only to the configured host. The ETag comes from the response header.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="cache" files="cache.go manager.go" -->
@@ -114,7 +114,7 @@ Shell completion calls `Cached`. It reads the provider's file without reading cr
 Only a list from the provider (`live` or `cached`, not empty) can refuse a model. With the bundled list or no list, any model passes as before, so a model newer than uah still works.
 
 - `Catalog.Check` gives the `/model` wording: "gpt-luna-6 is not available on openai-codex; did you mean gpt-6-luna?"
-- `Manager.Validate(ctx, provider, model)` is for `spawn_agent`. It uses `OnlineIfUncached` and gives Codex's wording plus the near misses: "Unknown model \`gpt-luna-6\` for spawn_agent. Available models: gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra. Did you mean \`gpt-6-luna\`?"
+- `Manager.Validate(ctx, provider, model)` is for `spawn_agent`. It uses `OnlineIfUncached` and gives Codex's wording plus the near misses: "Unknown model \`gpt-luna-6\` for spawn_agent. Available models: gpt-6.3-astra, gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol. Did you mean \`gpt-6-luna\`?"
 
 Both return an `*UnavailableError` that matches `ErrUnavailable`, with the suggestions and the first five visible models as fields.
 <!-- /memoria:section -->

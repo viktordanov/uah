@@ -207,7 +207,7 @@ func TestValidate(t *testing.T) {
 
 	many := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{Models: models.Bundled(models.ProviderCodex).Models})
 	require.EqualError(t, many.Validate(ctx, models.ProviderCodex, "gpt-luna-6"),
-		"Unknown model `gpt-luna-6` for spawn_agent. Available models: gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra. Did you mean `gpt-6-luna`?",
+		"Unknown model `gpt-luna-6` for spawn_agent. Available models: gpt-6.3-astra, gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol. Did you mean `gpt-6-luna`?",
 		"Codex's message and its five listed models, as agents.CodexModels gives today")
 
 	down := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{Err: errors.New("offline")})
@@ -272,7 +272,7 @@ func TestEffortUpdates(t *testing.T) {
 // directory), each model of the ChatGPT backend's current list resolves
 // from the bundled catalog with its own entry, so a session on it gets its
 // effort updates, verbosity, and window (B5). The list is the backend's of
-// 2026-11-26; refresh bundled.json and this list together.
+// 2026-12-12; refresh bundled.json and this list together.
 func TestBundled_KnowsTheCurrentModels(t *testing.T) {
 	m := models.New(models.Options{Dir: t.TempDir()})
 	current := []struct {
@@ -280,6 +280,7 @@ func TestBundled_KnowsTheCurrentModels(t *testing.T) {
 		window  int64
 		updates bool
 	}{
+		{id: "gpt-6.3-astra", window: 272_000, updates: true},
 		{id: "gpt-6.2-sol", window: 500_000, updates: true},
 		{id: "gpt-6.2-astra", window: 272_000, updates: true},
 		{id: "gpt-6.1-terra", window: 500_000, updates: true},
@@ -309,7 +310,7 @@ func TestBundled_KnowsTheCurrentModels(t *testing.T) {
 			assert.Equal(t, tt.window, window)
 		})
 	}
-	assert.Equal(t, "gpt-6.2-sol", bundled.IDs()[0], "the backend's order: its first model leads the menus")
+	assert.Equal(t, "gpt-6.3-astra", bundled.IDs()[0], "the backend's order: its first model leads the menus")
 }
 
 func TestApplyPatch(t *testing.T) {

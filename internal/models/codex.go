@@ -9,7 +9,7 @@ import (
 )
 
 // bundledJSON is the offline fallback: the fields uah uses from the ChatGPT
-// backend's model list of 2026-11-26, in Codex's shape so the backend's
+// backend's model list of 2026-12-12, in Codex's shape so the backend's
 // response and this file share one parser. The models that list lacks
 // (gpt-daybreak-*, gpt-5.5) are from Codex's
 // codex-rs/models-manager/models.json at rust-v0.159.1. TestRefreshBundled
@@ -22,7 +22,7 @@ var bundledJSON []byte
 // models endpoint. Keep it current independently of the bundled catalog:
 // the backend can gate new models on this version. Codex sends its own
 // version (client_version_to_whole in models-manager/src/lib.rs).
-const CodexClientVersion = "0.169.0"
+const CodexClientVersion = "0.177.1"
 
 // codexModels is Codex's ModelsResponse (codex-rs/protocol/src/openai_models.rs).
 type codexModels struct {
