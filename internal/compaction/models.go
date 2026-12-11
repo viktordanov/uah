@@ -15,7 +15,8 @@ import "github.com/viktordanov/uah/internal/models"
 // docs/design/compaction-quality/b1-live.md) both make the server
 // remove every later reasoning item (input_transformations, reason
 // prefix_mismatch), so no elision shape keeps them there. gpt-6.2 and
-// later are taken to behave so; only gpt-6.2-astra was checked.
+// later are taken to behave so; gpt-6.2-astra was checked, and
+// gpt-6.3-astra with E1 (ledger item 167).
 func EditsInPlaceSafe(model string) bool {
 	return models.ProfileFor(model).EditsInPlace
 }

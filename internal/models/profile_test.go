@@ -16,6 +16,7 @@ func TestProfileFor_MatchesTheFamily(t *testing.T) {
 		"gpt-6.2-astra":            "gpt-6.2",
 		"gpt-6.2-astra-2026-11-01": "gpt-6.2", // a dated ID
 		"openai/gpt-6.2-astra":     "gpt-6.2", // one simple namespace
+		"gpt-6.3-astra":            "gpt-6.3",
 		"gpt-6.1-sol":              "gpt-6.1-",
 		"gpt-6-astra":              "gpt-6-",
 		"gpt-6-sol":                "gpt-6-",
@@ -26,7 +27,7 @@ func TestProfileFor_MatchesTheFamily(t *testing.T) {
 		"gpt-5.1-codex-max":        "gpt-5",
 		"gpt-5":                    "gpt-5",
 		// Newer OpenAI models are treated as the newest measured one.
-		"gpt-6.3-astra":            "gpt-",
+		"gpt-6.4-astra":            "gpt-",
 		"gpt-6.10-sol":             "gpt-",
 		"gpt-7-sol":                "gpt-",
 		"GPT-6.2-Astra":            "gpt-6.2", // case is ignored

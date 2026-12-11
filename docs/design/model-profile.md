@@ -11,22 +11,21 @@ Status: built 2026-12-02 for ledger item 165, released in v1.19.0. The how-to is
 
 The rows:
 
-| Family | Edits in place | Earlier reasoning counted | Source |
-| --- | --- | --- | --- |
 | Family | Edits in place | Earlier reasoning counted | Reasoning bytes a token | Source |
 | --- | --- | --- | --- | --- |
 | `""` (default) | yes | yes | 0 (Codex's) | What uah did before |
-| `gpt-` (gpt-6.3, gpt-6.10, gpt-7) | no | yes | 32 | Q4: "GPT-6.2 and later"; B3 |
+| `gpt-` (gpt-6.4, gpt-6.10, gpt-7) | no | yes | 32 | Q4: "GPT-6.2 and later"; B3 |
 | `gpt-4` (gpt-4o, gpt-4.1) | yes | yes | 0 | The default's values, kept out of `gpt-` |
 | `gpt-5` (5 to 5.5) | yes (assumed) | no | 0 | Q4: `current_turn` |
 | `gpt-5.6` | yes (assumed) | yes | 0 | Q4: `all_turns` |
 | `gpt-6-` | yes (assumed) | yes (assumed) | 0 | Assumed as GPT-5.6 and GPT-6.1; Q4 does not name GPT-6 |
 | `gpt-6.1-` | yes (assumed) | yes | 0 | Q4 |
 | `gpt-6.2` | no | yes | 32 | E1, measured; B3 (median per-item attribution, owner's sessions) |
+| `gpt-6.3` | no | yes | 32 | E1 repeated on gpt-6.3-astra ([item 167](../ledger/167-gpt-6-3/README.md)); 32 is B3's, too few items to measure |
 | `gpt-daybreak` | yes | yes | 0 | Generation not known; the default's values, as fix/compaction-bugs had them |
 | `gpt-oss` (open weights) | yes | yes | 0 | The default's values, kept out of `gpt-` |
 
-`BytesPerToken` is 4 on every row: Codex's estimate. The estimate of a reasoning item uses the reasoning tokens its response reported first (`compaction.Estimator`, from the B3 fix); `ReasoningBytesPerToken` is only the fallback for an item without them, and 0 there keeps Codex's formula. Only E1 is measured by uah. "Assumed" edits in place come from Q4's "GPT-6.2 and later"; E1 tested gpt-6.2 alone.
+`BytesPerToken` is 4 on every row: Codex's estimate. The estimate of a reasoning item uses the reasoning tokens its response reported first (`compaction.Estimator`, from the B3 fix); `ReasoningBytesPerToken` is only the fallback for an item without them, and 0 there keeps Codex's formula. Only E1 is measured by uah. "Assumed" edits in place come from Q4's "GPT-6.2 and later"; E1 tested gpt-6.2, and item 167 repeated it on gpt-6.3.
 
 ## What reads it
 

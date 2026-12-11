@@ -28,21 +28,23 @@ package models
 //   - B1: B1's live test, docs/design/compaction-quality/b1-live.md
 //     (gpt-6.2-astra, 2026-12-03): deleting whole model responses also
 //     makes the server drop every later reasoning item.
+//   - E1 on gpt-6.3: ledger item 167, docs/ledger/167-gpt-6-3/README.md
+//     (gpt-6.3-astra, 2026-12-12, 11 requests with tools/compactprobe).
 //
-// EditsInPlace is measured only on gpt-6.2 (E1, B1). On the rows before
-// it, true is assumed from Q4's "GPT-6.2 and later".
+// EditsInPlace is measured only on gpt-6.2 (E1, B1) and gpt-6.3 (E1). On
+// the rows before them, true is assumed from Q4's "GPT-6.2 and later".
 //
 // BytesPerToken is Codex's 4 on every row. ReasoningBytesPerToken is 0
-// (Codex's estimate from the length) except on gpt-6.2 and on "gpt-", the
-// later models.
+// (Codex's estimate from the length) except on gpt-6.2, gpt-6.3, and
+// "gpt-", the later models.
 var profiles = []Profile{
 	// The default, for models that no row names (other providers, too):
 	// Codex's estimate and what uah did before the table (edits in place,
 	// all reasoning counted). Source: Codex.
 	{Family: "", BytesPerToken: 4, EditsInPlace: true, ReplaysReasoning: true},
 
-	// OpenAI models that no row below names, such as gpt-6.3, gpt-6.10, or
-	// gpt-7: as gpt-6.2, the newest measured. Source: Q4 ("GPT-6.2 and
+	// OpenAI models that no row below names, such as gpt-6.4, gpt-6.10, or
+	// gpt-7: as gpt-6.2 and gpt-6.3, the newest measured. Source: Q4 ("GPT-6.2 and
 	// later"); ReasoningBytesPerToken from B3 (six sessions, used only when
 	// a response's reported reasoning tokens are missing).
 	{Family: "gpt-", BytesPerToken: 4, ReasoningBytesPerToken: 32, EditsInPlace: false, ReplaysReasoning: true},
@@ -82,6 +84,16 @@ var profiles = []Profile{
 	// sessions, used only when a response's reported reasoning tokens are
 	// missing).
 	{Family: "gpt-6.2", BytesPerToken: 4, ReasoningBytesPerToken: 32, EditsInPlace: false, ReplaysReasoning: true},
+
+	// GPT-6.3 (gpt-6.3-astra): as gpt-6.2. E1 repeated: an output stubbed
+	// in place made the server drop both later reasoning items
+	// (prefix_mismatch), and deleting whole call and output pairs kept
+	// them. Old reasoning counts as input, 825 tokens for the 823 it took
+	// to make. B1's deletion of whole model responses was not repeated.
+	// ReasoningBytesPerToken is gpt-6.2's (B3), not measured here: three
+	// items gave 14, 18, and 52 bytes a token (about 2,600 bytes plus 9 a
+	// token), too few to replace six sessions. Source: E1 on gpt-6.3.
+	{Family: "gpt-6.3", BytesPerToken: 4, ReasoningBytesPerToken: 32, EditsInPlace: false, ReplaysReasoning: true},
 
 	// gpt-daybreak-*: the generation is not known, so the default's values,
 	// as fix/compaction-bugs had them. Not measured. Source: Codex (as the
