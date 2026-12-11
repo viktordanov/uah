@@ -17,12 +17,12 @@ The Codex references are `rust-v0.169.0` (d32063f96c), `rust-v0.177.1` (68bee04c
 
 - **The login lists gpt-6.3-astra.** uah asks the ChatGPT backend for its models as `client_version=0.177.1` (`models.CodexClientVersion`). The backend hides a model whose `minimal_client_version` is above the client's: gpt-6.3-astra has 0.177.0, and with 0.169.0 the list had 8 visible models without it.
 - **The bundled catalog is the backend's list of 2026-12-12.** gpt-6.3-astra leads it (priority 1). The backend also hides gpt-5.6-sol and gpt-5.6-terra now, and calls gpt-6.2-astra "Previous generation".
-- **The `/model` picker leaves out `persistent`.** The picker offers only the levels that uah runs (`session.Efforts`). `/model gpt-6.3-astra persistent` says "uah does not run effort persistent". Before, the picker offered the row, and the settings check refused it.
+- **The `/model` picker leaves out `persistent`.** The picker offers only the levels that uah runs (`session.Efforts`). `/model gpt-6.3-astra persistent` says "uah does not run effort persistent". Before, the picker offered the row, and the settings check refused it. A model whose entry lists only levels that uah does not run gets a notice from the picker, `/model`, and `/effort`, and alt+, and alt+. do nothing.
 - **A `gpt-6.3` profile row** (`internal/models/profiles.go`) with gpt-6.2's values. E1 was repeated on gpt-6.3-astra (below). Before, gpt-6.3 matched the `gpt-` row, with the same values but no measurement.
 
 ## Checked against Codex
 
-**The `/models` request.** From 0.169.0 to 0.177.1, `models-manager/src` and `codex-api/src/endpoint` add four `orbit_*` originators and dispatch telemetry. Codex still sends its own version (`client_version_to_whole`). Nothing else changed that uah sends.
+**The `/models` request.** From 0.169.0 to 0.177.1, `models-manager/src` and `codex-api/src/endpoint` add four `orbit_*` originators and dispatch telemetry. `models-manager/src/manager.rs` changes how the cache and the ETag are kept, not the request: a search of its diff for the client version, the query, the headers, and the URL finds only cache changes. Codex still sends its own version (`client_version_to_whole`). The refresh with 0.177.1 succeeded (below).
 
 **The Responses request.** From 0.169.0 to 0.177.1:
 
@@ -44,7 +44,7 @@ Each is optional. The real calls below ran with none of them.
 | `model_messages.persistent_instructions` | null | 5,472 characters |
 | `model_messages.persistent_turn_budget` | none | 24 hours, renewed every 12 hours |
 
-The other fields are equal: the 272,000-token window (872,000 maximum), `tool_mode` `code_mode_only`, `use_responses_lite`, the WebSocket preference, `supports_reasoning_effort_updates`, verbosity `low`, and `multi_agent_reasoning_effort` `xhigh`. The live list gives gpt-6.3-astra the default effort `medium`; Codex's `main` file says `low`. uah uses the live list.
+Also changed: `model_messages.confirmation_policies` (`browser_use`, `computer_use`) grew from 11,949 to 16,976 characters, and two fields are new and null (`multi_agent_tools_in_code_mode`, `code_mode_all_tools_schema`). uah reads none of these. The other fields are equal: the 272,000-token window (872,000 maximum), `tool_mode` `code_mode_only`, `use_responses_lite`, the WebSocket preference, `supports_reasoning_effort_updates`, verbosity `low`, and `multi_agent_reasoning_effort` `xhigh`. The live list gives gpt-6.3-astra the default effort `medium`; Codex's `main` file says `low`. uah uses the live list.
 
 ## Real calls
 
@@ -70,7 +70,7 @@ All calls were on 2026-12-12, on the owner's login, in a scratch workspace, with
 | Reasoning items deleted | 3,071 | 0 | none sent |
 | A call without its output | refused | | `No tool output found for function call` |
 
-The results are those of gpt-6.2. Old reasoning counts as input: 825 tokens for the 823 that the turn reported. The encrypted size of a reasoning item is about 2,600 bytes plus 9 bytes a token on three items (7,204 bytes for 518 tokens, 5,388 for 307, 3,128 for 60). This is too few items to replace B3's 32 bytes a token from six sessions, so the row keeps 32. The value is used only for an item whose response did not report its reasoning tokens.
+The reasoning results are those of gpt-6.2: a stub in place loses the later reasoning, and whole pairs deleted keep it. One number differs: without reasoning items, the request had no cached tokens here, against 2,304 on gpt-6.2. Old reasoning counts as input: 825 tokens for the 823 that the turn reported. The encrypted size of a reasoning item is about 2,600 bytes plus 9 bytes a token on three items (7,204 bytes for 518 tokens, 5,388 for 307, 3,128 for 60). This is too few items to replace B3's 32 bytes a token from six sessions, so the row keeps 32. The value is used only for an item whose response did not report its reasoning tokens.
 
 ## Open: persistent effort
 
@@ -82,7 +82,7 @@ The results are those of gpt-6.2. Old reasoning counts as input: 825 tokens for 
 - Subagents do not get it: `core/src/session/step_context.rs:84-90`.
 - It has no rank among the levels (`core/src/session/model_catalog_settings.rs:82`). On a model without it, Codex falls back to the model's default (line 52).
 - The `reasoning` object of the request has only `effort`, `summary`, and `context` (`codex-api/src/common.rs:284-294`). The deadline is message text, not a request field. Codex's source has no `reasoning.experimental.persistent.deadline`, which a third-party post names.
-- Codex's TUI shows `persistent` in the effort menu as the catalog lists it.
+- Codex's TUI shows it as a normal row of the effort menu, "Persistent" with the catalog's description: the menu lists every level the catalog gives (`tui/src/chatwidget/model_popups.rs:556-565`, the label at line 758), and only max and ultra go under "More reasoning…" (lines 741-745).
 
 **What uah does now.** uah reads `persistent` from the catalog and shows it in `uah models`. It never offers or sends it: the picker leaves it out, and `--effort`, `/effort`, `/config`, the configuration file, and the advisor accept only `session.Efforts`. A `spawn_agent` call with it gets an error back (`TestAgents_SpawnRefusesAnEffortUahDoesNotRun`). Adaptive effort never sees it. If it got through, the runner would send `high` (`reasoningEffort` in `internal/engine/embedded/agent.go`).
 
