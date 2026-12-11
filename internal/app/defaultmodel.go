@@ -13,26 +13,41 @@ import (
 )
 
 // DefaultCodexModel is the default model on openai-codex and openai: Codex
-// rust-v0.159.1 ranks gpt-6.1-sol first in its catalog. OpenAI rolls a new
-// model out by account, so a login whose list lacks it gets the provider's
-// fallback model.
-const DefaultCodexModel = "gpt-6.1-sol"
+// rust-v0.177.1 ranks gpt-6.3-astra first in its catalog, and the owner
+// pinned it (ledger item 167). OpenAI rolls a new model out by account, so
+// a login whose list lacks it gets the first model of codexFallbacks that
+// the list has.
+const DefaultCodexModel = "gpt-6.3-astra"
 
-// FallbackCodexModel is openai-codex's model before gpt-6.1-sol.
+// PreviousCodexModel is the default before gpt-6.3-astra, for a login
+// whose list lacks it: Codex rust-v0.159.1 ranked gpt-6.1-sol first.
+const PreviousCodexModel = "gpt-6.1-sol"
+
+// FallbackCodexModel is openai-codex's model before gpt-6.1-sol, for a
+// login whose list has neither, and without a list.
 const FallbackCodexModel = "gpt-6-sol"
 
+// codexFallbacks are the defaults in order: the first that the provider's
+// list has is the default.
+var codexFallbacks = []string{DefaultCodexModel, PreviousCodexModel}
+
 // fallbackModels are the providers with a default model and the model each
-// gets while its list lacks DefaultCodexModel: gpt-6-sol on openai-codex,
-// and on openai the runner's default, gpt-6-astra, which led Codex's
-// catalog at rust-v0.156.1.
+// gets while its list has none of codexFallbacks: gpt-6-sol on
+// openai-codex, and on openai the runner's default, gpt-6-astra, which led
+// Codex's catalog at rust-v0.156.1.
 var fallbackModels = map[string]string{CodexProvider: FallbackCodexModel, models.ProviderOpenAI: "gpt-6-astra"}
 
-// DefaultModel is the provider's default model for its list:
-// DefaultCodexModel when the list came from the provider and has it, else
-// the provider's fallback. The bundled list cannot say what a login has.
+// DefaultModel is the provider's default model for its list: the first of
+// codexFallbacks that the list has, when the list came from the provider,
+// else the provider's fallback. The bundled list cannot say what a login
+// has.
 func DefaultModel(provider string, c models.Catalog) string {
-	if _, ok, _ := c.Lookup(DefaultCodexModel); ok && c.Authoritative() {
-		return DefaultCodexModel
+	if c.Authoritative() {
+		for _, id := range codexFallbacks {
+			if _, ok, _ := c.Lookup(id); ok {
+				return id
+			}
+		}
 	}
 
 	return fallbackModels[provider]

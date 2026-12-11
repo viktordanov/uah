@@ -74,7 +74,8 @@ func errText(err error) string {
 }
 
 // printCatalog marks the model a session with the same flags would use
-// (on openai-codex without -m, gpt-6.1-sol when listed, else gpt-6-sol).
+// (on openai-codex without -m, the first of gpt-6.3-astra and gpt-6.1-sol
+// that the list has, else gpt-6-sol).
 func printCatalog(w io.Writer, c models.Catalog, model string) {
 	w = colorOut(w)
 	fmt.Fprintf(w, "%d models from %s (%s list)\n", len(c.Models), c.Provider, c.Origin)

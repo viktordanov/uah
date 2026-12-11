@@ -6,7 +6,7 @@ The folder of ledger item 167 ([LEDGER.md](../LEDGER.md#167--gpt-63-astra-and-co
 2. [Checked against Codex](#checked-against-codex)
 3. [Real calls](#real-calls)
 4. [Open: persistent effort](#open-persistent-effort)
-5. [Open: the default model](#open-the-default-model)
+5. [The default model](#the-default-model)
 6. [Open: audio input](#open-audio-input)
 7. [The base prompt](#the-base-prompt)
 8. [Other differences found](#other-differences-found)
@@ -88,9 +88,9 @@ The reasoning results are those of gpt-6.2: a stub in place loses the later reas
 
 **Open.** Full support needs the effort `disabled` on the wire for the root agent, the two developer messages with their replacement and removal notices, a turn deadline that is renewed, and a run that can work for 24 hours: today a turn ends when the model stops calling tools. It also needs a decision about the tools that the template names. This is not small, so nothing is built. Default taken: not built. To build it, the owner decides whether uah wants a 24-hour mode, and the design follows Codex's `world_state` sections.
 
-## Open: the default model
+## The default model
 
-uah's default on openai-codex is gpt-6.1-sol when the login lists it, else gpt-6-sol (`app.DefaultCodexModel`, from Codex `rust-v0.159.1`). Codex's default is the first model of the login's list that the picker shows (`mark_default_by_picker_visibility`, `protocol/src/openai_models.rs:1245`): gpt-6.2-sol for clients from 0.166.0 to 0.176, and gpt-6.3-astra with 0.177.1 on this login. uah has not followed Codex since gpt-6.2.
+uah's default on openai-codex was gpt-6.1-sol when the login listed it, else gpt-6-sol (`app.DefaultCodexModel`, from Codex `rust-v0.159.1`). Codex's default is the first model of the login's list that the picker shows (`mark_default_by_picker_visibility`, `protocol/src/openai_models.rs:1245`): gpt-6.2-sol for clients from 0.166.0 to 0.176, and gpt-6.3-astra with 0.177.1 on this login.
 
 | Option | What changes | Against it |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ uah's default on openai-codex is gpt-6.1-sol when the login lists it, else gpt-6
 | B. Pin gpt-6.3-astra, with gpt-6.1-sol as the fallback | One constant and the `--help` text | The next model needs a uah release again |
 | C. Do as Codex: the first visible model of the login's list, with the pinned default when only the bundled list is known | `app.DefaultModel` | The default changes when OpenAI reorders the list, with no uah release |
 
-Default taken: A, unchanged. The window matters: gpt-6.1-sol and gpt-6.2-sol have 500,000 tokens, gpt-6.3-astra 272,000. The API page names 1.05M for gpt-6.3, but the login's catalog does not.
+**Decided: B** (the owner, 2026-12-12). `app.DefaultCodexModel` is gpt-6.3-astra. A login whose list lacks it gets gpt-6.1-sol (`app.PreviousCodexModel`) when the list has that, else gpt-6-sol (`app.FallbackCodexModel`); without a list from the provider, gpt-6-sol, as before. On openai the last fallback stays gpt-6-astra. The window is smaller: gpt-6.3-astra has 272,000 tokens, gpt-6.1-sol and gpt-6.2-sol 500,000. The API page names 1.05M for gpt-6.3, but the login's catalog does not.
 
 ## Open: audio input
 

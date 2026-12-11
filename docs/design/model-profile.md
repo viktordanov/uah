@@ -45,7 +45,7 @@ Behavior does not change: every value a reader uses is the value it used before.
 
 A search for model IDs in the code (2026-12-02) found no branch on a model ID about tokens, windows, or edits. So nothing moved into the table except constants. The other checks stay where they are:
 
-- Default models: `app.DefaultCodexModel`, `app.FallbackCodexModel`, `fallbackModels` (`internal/app/defaultmodel.go`), the openai provider's `DefaultModel` (`internal/engine/embedded/providers.go`), `review.CodexModel`.
+- Default models: `app.DefaultCodexModel`, `app.PreviousCodexModel`, `app.FallbackCodexModel`, `codexFallbacks`, `fallbackModels` (`internal/app/defaultmodel.go`), the openai provider's `DefaultModel` (`internal/engine/embedded/providers.go`), `review.CodexModel`.
 - `agents.claudeModels` (`internal/agents/markdown.go`): Claude Code's model aliases in an agent file, ignored.
 - `session.validateModel`: the syntax of a model name.
 - `Manager.ApplyPatch` and `Manager.EffortUpdates`: by provider and catalog entry, not by ID.
