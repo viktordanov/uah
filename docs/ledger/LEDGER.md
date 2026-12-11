@@ -18,6 +18,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
+| 167 | GPT-6.3 Astra and Codex 0.177 | building | Agent: build; then owner tries it |
 | 166 | Review with instructions, and a session to continue | built | Ships with the next release; `uah review -s` (D4) later |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -112,6 +113,15 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-10-04 · 133 shipped with every finding fixed and `sandbox.Canonical` as the one spelling point. Left: `uah exec` review rounds on `internal/sandbox` and `internal/patch`; the bubblewrap tests on a Linux machine; `CanWrite` with a large `$TMPDIR` (about 2 ms at 8,700 entries).
+
+### 167 · GPT-6.3 Astra and Codex 0.177
+
+**Intent.** The owner, 2026-12-12: "codex and 6.3 models got released today find about them and lets add and implement them". OpenAI released GPT-6.3 Astra and Codex 0.177 on 2026-12-11.
+
+**Found 2026-12-12.** uah's login list lacks `gpt-6.3-astra`: Codex's catalog (`models-manager/models.json` on main) gives it `minimal_client_version` 0.177.0, and uah sends `CodexClientVersion` 0.169.0. Against `gpt-6.2-astra` the entry adds audio input, priority 1 (Codex's first model), a new effort `persistent`, and a shorter base prompt. The API page lists a 1.05M window; the catalog says 272k, max 872k.
+
+**Progress.**
+- 2026-12-12 · Added; a build agent on `ledger/167-gpt-6-3`.
 
 ### 166 · Review with instructions, and a session to continue
 
