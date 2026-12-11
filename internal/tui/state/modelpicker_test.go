@@ -203,3 +203,32 @@ func TestModelPicker_EnterOnTheMenuOpensIt(t *testing.T) {
 	_, effects = apply(loaded(), state.MenuEnter{Draft: "/rev"})
 	assert.Equal(t, state.EffSetDraft{Text: "/review "}, effects[0], "other commands still wait for their argument")
 }
+
+// TestModelPicker_LeavesOutEffortsUahDoesNotRun: gpt-6.3-astra lists
+// persistent, Codex's persistent mode, which uah does not have. The picker
+// does not offer it, and /model with it says so instead of failing later.
+func TestModelPicker_LeavesOutEffortsUahDoesNotRun(t *testing.T) {
+	catalog := models.Catalog{Provider: "openai-codex", Origin: models.OriginLive, Models: []models.Model{{
+		ID: "gpt-6.3-astra", DefaultEffort: "medium",
+		ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+		ReasoningHelp:   map[string]string{"persistent": "Keep working on long-running tasks"},
+	}}}
+	loaded := func() state.State {
+		s, _ := apply(opened(), state.ModelsLoaded{Catalog: catalog})
+
+		return s
+	}
+
+	s, effects := apply(loaded(), state.Submit{Text: "/model gpt-6.3-astra"})
+	assert.Empty(t, effects)
+	assert.Equal(t, session.Efforts, levels(s.PickerEfforts()), "every level but persistent")
+	assert.Equal(t, "medium", s.PickerEfforts()[s.ModelPicker.Index].Level, "the default is preselected")
+
+	s, effects = apply(s, state.ModelPickMove{Delta: -2}, state.ModelPickEnter{})
+	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "ultra")}}, effects, "the last row is ultra")
+	assert.Nil(t, s.ModelPicker)
+
+	s, effects = apply(loaded(), state.Submit{Text: "/model gpt-6.3-astra persistent"})
+	assert.Empty(t, effects)
+	assert.Equal(t, "uah does not run effort persistent (low, medium, high, xhigh, max, ultra)", s.Items[len(s.Items)-1].Text)
+}

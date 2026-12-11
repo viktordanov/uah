@@ -189,6 +189,11 @@ func (s State) pickerRows() int {
 func (s *State) applyModel(id, effort string) []Effect {
 	s.ModelPicker = nil
 	levels, _, _ := s.modelLevels(id)
+	if !slices.Contains(session.Efforts, effort) {
+		s.notice(session.LevelError, fmt.Sprintf("uah does not run effort %s (%s)", effort, strings.Join(levels, ", ")))
+
+		return nil
+	}
 	if !slices.Contains(levels, effort) {
 		s.notice(session.LevelError, fmt.Sprintf("%s does not accept effort %s (%s)", id, effort, strings.Join(levels, ", ")))
 
@@ -240,12 +245,17 @@ func (s State) PickerEfforts() []EffortRow {
 	return rows
 }
 
-// modelLevels are a model's levels, default, and descriptions from the
-// loaded list; without an entry, every level uah knows.
+// modelLevels are a model's levels that uah runs, its default, and the
+// descriptions from the loaded list; without an entry, every level uah
+// knows. A level uah does not run is left out, such as gpt-6.3-astra's
+// persistent: Codex's persistent mode, which uah does not have.
 func (s State) modelLevels(id string) (levels []string, def string, help map[string]string) {
 	if c, ok := s.catalog(); ok {
 		if m, ok := c.Metadata(id); ok && len(m.ReasoningLevels) > 0 {
-			return m.ReasoningLevels, m.DefaultEffort, m.ReasoningHelp
+			levels = slices.DeleteFunc(slices.Clone(m.ReasoningLevels), func(l string) bool { return !slices.Contains(session.Efforts, l) })
+			if len(levels) > 0 {
+				return levels, m.DefaultEffort, m.ReasoningHelp
+			}
 		}
 	}
 
