@@ -78,10 +78,12 @@ func (m Model) showImage(e state.EffShowImage) term.Cmd {
 	img, store := e.Image, m.deps.Images
 	cols, rows, pw, ph := images.Cells(img.Width, img.Height, e.CellWidth, e.CellHeight, m.w-imageMargin)
 	shown, ok := m.st.Graphics.Image(img.Ref)
-	if cols == 0 || ok && shown.ID == img.ID && shown.Cols == cols && shown.Rows == rows {
-		answer := state.ImageShown{Ref: img.Ref, ID: img.ID, Cols: shown.Cols, Rows: shown.Rows}
-		if !ok {
-			answer.Cols, answer.Rows = 0, 0
+	same := ok && shown.ID == img.ID && shown.Cols == cols && shown.Rows == rows &&
+		shown.CellWidth == e.CellWidth && shown.CellHeight == e.CellHeight // the preview is padded to whole cells
+	if cols == 0 || same {
+		answer := state.ImageShown{Ref: img.Ref, ID: img.ID}
+		if ok {
+			answer.Cols, answer.Rows, answer.CellWidth, answer.CellHeight = shown.Cols, shown.Rows, shown.CellWidth, shown.CellHeight
 		}
 
 		return func() term.Msg { return imageSentMsg{result: answer} }
@@ -96,7 +98,9 @@ func (m Model) showImage(e state.EffShowImage) term.Cmd {
 			return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, ID: img.ID, Err: err}}
 		}
 
-		return term.PutImage(img.ID, seq, imageSentMsg{result: state.ImageShown{Ref: img.Ref, ID: img.ID, Cols: cols, Rows: rows}})
+		shown := state.ImageShown{Ref: img.Ref, ID: img.ID, Cols: cols, Rows: rows, CellWidth: e.CellWidth, CellHeight: e.CellHeight}
+
+		return term.PutImage(img.ID, seq, imageSentMsg{result: shown})
 	}
 }
 

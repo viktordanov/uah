@@ -71,7 +71,9 @@ func apart(it *state.Item, lines []string) bool {
 func (c *Cache) ownLines(s *state.State, i, w int) []string {
 	it := &s.Items[i]
 	if s.Backtrack != nil && it.Key == s.Backtrack.Key {
-		return c.styles.bandLines("▶ ", it.Text, c.styles.selected.Render("  ↵ edit from here"), w)
+		marked := c.styles.bandLines("▶ ", it.Text, c.styles.selected.Render("  ↵ edit from here"), w)
+
+		return append(marked, c.styles.imageLines(it.Raw, w)...)
 	}
 
 	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details})

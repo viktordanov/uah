@@ -101,6 +101,11 @@ func TestTUI_ImageInTheTranscript(t *testing.T) {
 	dr.send(term.WindowSizeMsg{Width: 40, Height: 20})
 	dr.pump(50e6)
 	assert.Len(t, dr.images, 2, "a height change places nothing again")
+
+	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: 19})
+	dr.until("sent for the new cell", func() bool { return len(dr.images) == 3 })
+	_, cols, rows = placement(t, dr.images[2])
+	assert.Equal(t, [2]int{36, 12}, [2]int{cols, rows}, "the same cells, padded for the new cell's pixels")
 }
 
 // TestTUI_NewSessionDropsImages: the images of a transcript that leaves

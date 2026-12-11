@@ -170,6 +170,14 @@ func TestImagesLeaveWithTheirMessages(t *testing.T) {
 	assert.Equal(t, []uint32{12}, drops(effects), "c, sent after it left")
 }
 
+// /clear empties the transcript, and its images leave too.
+func TestImagesLeaveOnClear(t *testing.T) {
+	s, effects := apply(opened(), state.GraphicsReported{Base: 10}, messageWith("m1", ref('a')))
+	s, _ = answer(s, effects)
+	_, effects = apply(s, state.Submit{Text: "/clear"})
+	assert.Equal(t, []uint32{10}, drops(effects))
+}
+
 // IDs stay within the 24 bits of a colour and are never 0.
 func TestImageIDsFitAColour(t *testing.T) {
 	s, asked := answer(apply(opened(), state.GraphicsReported{Base: 1<<24 - 1}, messageWith("u1", ref('a'), ref('b'))))

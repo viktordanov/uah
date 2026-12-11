@@ -92,6 +92,16 @@ func TestImageShowsUnderYourMessage(t *testing.T) {
 	assert.Empty(t, strings.TrimSpace(ansi.Strip(lines[at+2])), "and one after it")
 }
 
+// The message selected to go back to keeps its image.
+func TestImageOnTheMessageToGoBackTo(t *testing.T) {
+	s, _ := withImage(t, true)
+	s = apply(s, state.ImageShown{Ref: imgRef, ID: imgID, Cols: 3, Rows: 2})
+	s.Backtrack = &state.Backtrack{Key: s.Items[0].Key}
+	lines := imageScreen(s, 100)
+	assert.Contains(t, ansi.Strip(strings.Join(lines, "\n")), "edit from here")
+	assert.Len(t, imageRows(lines), 2)
+}
+
 // A terminal that draws no images keeps today's text placeholder only.
 func TestNoImageWithoutGraphics(t *testing.T) {
 	s, effects := withImage(t, false)

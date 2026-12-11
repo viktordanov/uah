@@ -45,6 +45,9 @@ type ShownImage struct {
 	ID uint32
 	// Cols and Rows are the cells it is placed in, 0 until it is shown.
 	Cols, Rows int
+	// CellWidth and CellHeight are the cell's pixels it was sent for: its
+	// preview fills cols×rows such cells.
+	CellWidth, CellHeight int
 	// Width and Height are its pixels, from the message's tag.
 	Width, Height int
 	// Failed says it could not be sent; the message shows no image.
@@ -75,11 +78,13 @@ type GraphicsReported struct {
 // width changed: the shell sends again those whose cells change.
 type ImagesRefit struct{}
 
-// ImageShown says the terminal has the image, placed in cols×rows cells.
+// ImageShown says the terminal has the image, placed in cols×rows cells of
+// CellWidth×CellHeight pixels.
 type ImageShown struct {
-	Ref        string
-	ID         uint32
-	Cols, Rows int
+	Ref                   string
+	ID                    uint32
+	Cols, Rows            int
+	CellWidth, CellHeight int
 }
 
 // ImageNotShown says an image could not be sent: the store has no such file,
@@ -144,10 +149,13 @@ func (s *State) onGraphics(ev any) bool {
 		switch {
 		case !ok || img.ID != e.ID:
 			g.dropped = append(g.dropped, e.ID) // its messages left while it was sent
-		case img.Cols != e.Cols || img.Rows != e.Rows || img.Failed:
-			img.Cols, img.Rows, img.Failed = e.Cols, e.Rows, false
+		default:
+			redraw := img.Cols != e.Cols || img.Rows != e.Rows || img.Failed
+			img.Cols, img.Rows, img.CellWidth, img.CellHeight, img.Failed = e.Cols, e.Rows, e.CellWidth, e.CellHeight, false
 			g.images[e.Ref] = img
-			s.redrawImage(e.Ref)
+			if redraw {
+				s.redrawImage(e.Ref)
+			}
 		}
 	case ImageNotShown:
 		g.sending = false
