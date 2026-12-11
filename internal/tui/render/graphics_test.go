@@ -13,6 +13,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -100,6 +101,39 @@ func TestImageOnTheMessageToGoBackTo(t *testing.T) {
 	lines := imageScreen(s, 100)
 	assert.Contains(t, ansi.Strip(strings.Join(lines, "\n")), "edit from here")
 	assert.Len(t, imageRows(lines), 2)
+}
+
+// A message drawn again after its image was forgotten and given a new ID
+// (another session, then back) names the new ID, also from a cache that
+// drew it with the old one.
+func TestImageRowsAfterANewID(t *testing.T) {
+	s, _ := withImage(t, true)
+	s = apply(s, state.ImageShown{Ref: imgRef, ID: imgID, Cols: 3, Rows: 1})
+	c := render.NewCache(render.Amber)
+	f := render.Frame{Width: 100, Height: 24, Composer: "λ ", ComposerHeight: 1}
+	before, _ := render.Screen(s, c, f)
+	require.Contains(t, before, "\x1b[38;2;18;52;86m")
+
+	raw := images.Join("look at [Image #1]", []images.Image{{Label: "[Image #1]", Ref: imgRef, Width: 300, Height: 200}})
+	s = apply(s, session.SessionOpened{At: t0, ID: "sess-2", Engine: "embedded", Settings: s.Settings},
+		core.UserMessage{ID: "u1", Text: raw}, state.ImageShown{Ref: imgRef, ID: imgID + 1, Cols: 3, Rows: 1})
+	after, _ := render.Screen(s, c, f)
+	assert.Contains(t, after, "\x1b[38;2;18;52;87m", "the new ID")
+	assert.NotContains(t, after, "\x1b[38;2;18;52;86m")
+}
+
+// Text that holds U+10EEEE is not an image row: a copy keeps it.
+func TestPlaceholderInTextIsText(t *testing.T) {
+	s := apply(base(), core.UserMessage{ID: "u1", Text: "odd " + string(kitty.Placeholder) + " rune"})
+	c := render.NewCache(render.Amber)
+	f := render.Frame{Width: 100, Height: 24, Composer: "λ ", ComposerHeight: 1}
+	_, _ = render.Screen(s, c, f)
+	s = apply(s,
+		state.MousePress{At: state.TextPos{Key: "msg:u1", Line: 0}, When: t0},
+		state.MouseDrag{At: state.TextPos{Key: "msg:u1", Line: 3, Col: 50}},
+	)
+	text, _ := render.SelectedText(s, c, f)
+	assert.Equal(t, "odd "+string(kitty.Placeholder)+" rune", text)
 }
 
 // A terminal that draws no images keeps today's text placeholder only.

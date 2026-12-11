@@ -42,14 +42,18 @@ Inside tmux, the virtual placement writes U+10EEEE cells. Only the first cell of
 
 **Settings.** Pets have a protocol choice (`auto`, `kitty`, `sixel`; `pets/image_protocol.rs:30-58`). Transcript images have no setting and no feature flag (searched `features/src/lib.rs` and the config for `transcript_images`, `inline_images`, `show_images`).
 
-## What uah had
+## Current state
+
+Before this item, at 1eaf9e79:
 
 - `bubble` and `render` draw the transcript as lines, and `term/screen.go` writes only the rows that changed. It erases each row before writing it, and moves rows with DECSTBM scroll regions (`term/screen.go:115-187`, `:364-430`).
 - uah left Bubble Tea after 1.8.4 for its own terminal layer (`internal/tui/README.md`, "The terminal layer"), so the lead's note about Bubble Tea v2's cell renderer applies to `term.Screen` instead.
 - A message keeps its image tags in `Item.Raw` (`state/reduce.go:132`, `state/runevents.go:54`), and its text shows `[Image #N]`.
 - `charmbracelet/x/ansi` v0.11.8, already a dependency, has the kitty encoder (`ansi/kitty`: options, chunking, `Placeholder`, `Diacritic`) and an iTerm2 package.
 
-## Design taken
+## What must be done
+
+Done on the branch (see Branch, checks, and reviews below), with this design:
 
 1. **Kitty Unicode placeholders, in every supported terminal.** An image is sent once (`a=T,f=100,U=1,C=1,c,r,q=2`, chunked, through `kitty.EncodeGraphics`) as a virtual placement. Each image row in the transcript is then `U+10EEEE` plus a row and a column diacritic per cell, in the foreground colour `38;2;R;G;B`, which carries the image's 24-bit ID.
    - **Every cell carries both diacritics.** A cut by the window edge, the pill, a toast or the peek overlay then never leaves a cell that relies on the cell before it.
@@ -73,11 +77,32 @@ Inside tmux, the virtual placement writes U+10EEEE cells. Only the first cell of
 7. **Lifecycle.**
    - **Who does what.** `state` gives each image in a message an ID and asks for it (`EffShowImage`); `noteImages` runs from `put` and `update`, like `noteLinks`. `bubble` reads, scales and encodes the image off the update loop and returns `term.PutImage`. `term` writes the bytes between frames, then hands the model `state.ImageShown`, so a frame never draws cells before the image is there.
    - **One image at a time.** `state` asks for the next image only after the answer for the one before. A send for an older width therefore never lands after one for a newer width. A refit while an image is sent queues that image again behind the rest.
-   - **Images that leave.** A new or switched session, and going back before a message, forget the images no message has now. `term.DropImages` deletes them from the terminal and from the set it sends again after an editor. An image whose message left while it was sent is deleted when its answer comes.
+   - **Images that leave.** A new or switched session, `/clear`, and going back before a message, forget the images no message has now. `term.DropImages` deletes them from the terminal and from the set it sends again after an editor. An image whose message left while it was sent is deleted when its answer comes.
    - **ctrl+g and the other editors.** The image went with the alt screen, so `term` sends every image again after it takes the terminal back.
    - **Leaving.** `term` deletes every image it sent (`a=d,d=I`) on every exit path, as part of the restore sequence.
-   - **A width change** asks for every image again, and the shell sends again only those whose cells change.
-8. **Passes that restyle lines.** Going back's fade, the selection, the search's matches and the copy leave image rows alone: their colour is the image's ID, and their cells are not text.
+   - **A width change** asks for every image again. The shell sends again only those whose cells, or the cell's pixels, change: the preview is padded to whole cells.
+8. **Passes that restyle lines.** Going back's fade, the selection, the search's matches and the copy leave image rows alone: their colour is the image's ID, and their cells are not text. An image row is told by its start (the indent, the ID's colour, a cell of the first column), so text that holds U+10EEEE is still text.
+9. **The render cache.** A message's cached lines name image IDs. When images are forgotten (`Graphics.Gen`), every cached message is drawn again, so one drawn before with an ID that is gone shows the new one.
+
+### Branch, checks, and reviews
+
+Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79, in the worktree `~/Projects/Code/uah-worktrees/ledger-169-inline-images`. Not merged or pushed.
+
+- **Checks** at the last fix: `go test -race ./...` passes except `TestWrapSeatbeltNetwork`, which fails on the base too. `golangci-lint run ./...` and `GOOS=linux golangci-lint run ./...` report 0 issues, and `memoria check` is OK. One full `-race` run, with a Codex review running at the same time, timed out `TestLoopSetsMouseAndTitleAndRestoresThem` (a 5-second wait). It passed 30 of 30 alone under `-race`, and in the next full run.
+- **Reviews:** `codex review --base feat/compaction-strategy` with gpt-6.3-astra at medium.
+  - **Round 1** found 4, all fixed:
+    - a send for an older width could land last, so images now go one at a time;
+    - forgotten images stayed in memory and were sent again after an editor, so `forgetImages` and `DropImages` were added;
+    - a copy that started on an image row lost the text after it;
+    - a font size change that kept the grid was missed.
+  - **Round 2** found 3, all fixed:
+    - `/clear` kept its images;
+    - a new cell size with the same cells was not sent again;
+    - the message selected to go back to lost its image.
+  - **Round 3** found 2, both fixed:
+    - a cached message could name a forgotten ID after a session was loaded again;
+    - text with U+10EEEE was taken for an image row.
+  - **Round 4** (for the round 3 fixes): see below.
 
 ## Decisions for the owner
 
@@ -113,19 +138,22 @@ All are Open, with the default taken.
   - versions raised on `ImageShown`, and not again for the same cells;
   - one image asked for at a time;
   - refits and cell changes, and a refit while an image is sent;
-  - images forgotten and deleted when their messages leave (going back, another session), also one being sent.
+  - images forgotten and deleted when their messages leave (going back, another session, `/clear`), also one being sent.
 - **render** (`graphics_test.go`):
   - the exact escape sequences and the band layout;
   - nothing without graphics or before the image is shown;
   - a cut to the window;
   - search and selection leaving image rows;
   - a copy that leaves them out, and a copy that starts on an image row;
+  - the image kept on the message selected to go back to;
+  - a cached message drawn again with an image's new ID;
+  - text with U+10EEEE copied as text;
   - a chip, `ansi.Cut` and `TruncateLeft` that keep whole cells.
 - **bubble** (`graphics_test.go`), through the real embedded engine and fakellm, with a fake terminal that reports graphics or not:
   - ctrl+v, then send;
   - one chunked, quiet transmission sized 48×15 for 1280×800 at 10×20 cells;
   - placeholder rows in the view;
-  - a narrower window placing the image again at 36×12;
+  - a narrower window placing the image again at 36×12, and a new cell size with the same cells sending it again;
   - none without graphics;
   - a resumed session's image sent from its history;
   - `/new` deleting the old session's image.

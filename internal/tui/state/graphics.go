@@ -25,6 +25,9 @@ type Graphics struct {
 	On bool
 	// CellWidth and CellHeight are a cell's size in pixels, 0 when unknown.
 	CellWidth, CellHeight int
+	// Gen changes when images are forgotten: a message drawn before may
+	// name an ID that is gone, or given to another image.
+	Gen uint64
 	// images are the images given an ID, by their reference in the store.
 	images map[string]ShownImage
 	// base is the first ID; next counts the IDs given.
@@ -220,6 +223,9 @@ func (s *State) forgetImages() {
 			delete(g.images, ref)
 			g.dropped = append(g.dropped, img.ID)
 		}
+	}
+	if len(g.dropped) > 0 {
+		g.Gen++
 	}
 	g.queued = slices.DeleteFunc(g.queued, func(ref string) bool { return !kept[ref] })
 	slices.Sort(g.dropped)

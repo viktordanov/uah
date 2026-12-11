@@ -1,6 +1,7 @@
 package render
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -74,11 +75,17 @@ func placeholderRow(id uint32, r, cols int) string {
 	return b.String()
 }
 
-// isImageRow reports whether a drawn line shows part of an image. The
-// passes that restyle lines (fading, the selection, a search's matches)
-// leave such a line as it is, since its colour is the image's ID, and a
-// copy leaves it out.
-func isImageRow(line string) bool { return strings.ContainsRune(line, kitty.Placeholder) }
+// isImageRow reports whether a drawn line is an image's row (imageLines):
+// the indent, the ID's colour, and a placeholder cell of the image's first
+// column, so text that holds U+10EEEE is not one. The passes that restyle
+// lines (fading, the selection, a search's matches) leave such a line as
+// it is, since its colour is the image's ID, and a copy leaves it out.
+func isImageRow(line string) bool {
+	return strings.ContainsRune(line, kitty.Placeholder) && imageRowRE.MatchString(line)
+}
+
+// imageRowRE is the start of an image's row.
+var imageRowRE = regexp.MustCompile(imageIndent + `\x1b\[38;2;\d+;\d+;\d+m\x{10EEEE}\p{Mn}` + string(kitty.Diacritic(0)))
 
 // imageRowOrAfter reports whether line l shows part of an image, or is the
 // blank band row an image ends with.
