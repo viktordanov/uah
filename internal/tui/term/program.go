@@ -52,6 +52,9 @@ type Options struct {
 	// endOnEOF makes a headless program end when its input ends, as one
 	// on a terminal does; for tests.
 	endOnEOF bool
+	// graphics makes a headless terminal draw images with this cell size;
+	// for tests.
+	graphics *GraphicsMsg
 }
 
 // Program runs a model on a terminal: one goroutine owns the model, takes
@@ -98,6 +101,11 @@ type Program struct {
 	// makes the next frame send the modes again after one did.
 	writeFails int
 	resend     bool
+	// graphics is what the terminal draws beyond text, when it shows
+	// images (graphicsOK); images are the images sent (graphics.go).
+	graphics   GraphicsMsg
+	graphicsOK bool
+	images     sentImages
 }
 
 // NewProgram returns a program that runs model.
@@ -164,6 +172,7 @@ func (p *Program) Run(ctx context.Context) (final Model, err error) {
 		return p.model, err
 	}
 	w, h := t.size()
+	p.graphics, p.graphicsOK = t.graphics()
 	p.screen = NewScreen(w, h)
 	p.screen.keepBlanks = p.opts.KeepBlanks
 	if err := t.startInput(ctx); err != nil {
@@ -190,6 +199,9 @@ func (p *Program) Run(ctx context.Context) (final Model, err error) {
 // then draws or arms the timer.
 func (p *Program) loop(w, h int) error {
 	p.update(WindowSizeMsg{Width: w, Height: h})
+	if p.graphicsOK {
+		p.update(p.graphics)
+	}
 	p.exec(p.model.Init())
 	var (
 		frame <-chan time.Time
@@ -293,6 +305,8 @@ func (p *Program) handle(msg Msg) {
 		p.term.onModeReport(msg, p.screen)
 	case setClipboardMsg:
 		_ = p.term.write(oscClipboard(string(msg)))
+	case ImageMsg:
+		p.putImage(msg)
 	case execMsg:
 		p.runExec(msg)
 	case inputEndMsg:
@@ -356,6 +370,7 @@ func (p *Program) resize() {
 	}
 	p.screen.Resize(w, h)
 	p.update(WindowSizeMsg{Width: w, Height: h})
+	p.regraph()
 }
 
 // runExec runs a program with the terminal released: the input stops, the
@@ -396,6 +411,8 @@ func (p *Program) runExec(msg execMsg) {
 
 		return
 	}
+	// The images went with the alt screen when it was released.
+	_ = p.term.write(p.images.replay())
 	// The terminal may have been resized while it was released, so its
 	// size is read again; the SIGWINCH still queued then finds no change.
 	p.resize()
@@ -476,6 +493,7 @@ func (p *Program) restore() string {
 	if p.cursorColor != "" {
 		b.WriteString(cursorColor(""))
 	}
+	b.WriteString(p.images.deletes())
 
 	return b.String()
 }
