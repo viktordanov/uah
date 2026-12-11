@@ -212,6 +212,6 @@ func TestAgents_SpawnRefusesAnEffortUahDoesNotRun(t *testing.T) {
 
 	assert.Contains(t, lastOutputs(e), `invalid effort "persistent"`)
 	for _, r := range e.llm.Requests() {
-		assert.NotContains(t, r.UserTexts, "CHILD-LONG work", "no child ran")
+		assert.False(t, slices.ContainsFunc(r.UserTexts, func(u string) bool { return strings.HasPrefix(u, "CHILD-LONG") }), "no child ran")
 	}
 }
