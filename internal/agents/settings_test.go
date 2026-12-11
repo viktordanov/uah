@@ -195,3 +195,23 @@ func TestFork_InheritsTheParentsSettings(t *testing.T) {
 	assert.Equal(t, "low", fresh.Effort)
 	assert.Equal(t, []string{"gpt-default"}, checked, "only the plain child's default is checked")
 }
+
+// TestAgents_SpawnRefusesAnEffortUahDoesNotRun: a model may list an effort
+// that uah does not run, such as gpt-6.3-astra's persistent. A spawn_agent
+// call with it gets an error back, and no child sends a request.
+func TestAgents_SpawnRefusesAnEffortUahDoesNotRun(t *testing.T) {
+	e := newEnv(t, agents.Config{MaxThreads: 2},
+		fakellm.Reply{Calls: []fakellm.Call{call("spawn_agent", `{"message":"CHILD-LONG work","reasoning_effort":"persistent"}`)}},
+		fakellm.Reply{Text: "done"},
+	)
+	s, ev := e.open(t, false)
+
+	_, err := s.Submit("delegate")
+	require.NoError(t, err)
+	ev.finished()
+
+	assert.Contains(t, lastOutputs(e), `invalid effort "persistent"`)
+	for _, r := range e.llm.Requests() {
+		assert.NotContains(t, r.UserTexts, "CHILD-LONG work", "no child ran")
+	}
+}
