@@ -110,7 +110,7 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	}
 	opts.Settings, opts.Yolo, opts.Goals, opts.Tools = r.Settings, in.Yolo, r.Goals, r.Tools
 	cached := catalog.Cached(r.Settings.Provider)
-	opts.Notices = append(opts.Notices, modelNotices(cached, r)...)
+	opts.Notices = append(opts.Notices, modelNotices(models.Describing(cached, r.Settings.Model), r)...)
 	opts.Notices = append(opts.Notices, advisorNotices(cached, r)...)
 	// The session's own files go to runDir; the model cache stays shared.
 	runDir := cmp.Or(in.RunStateDir, stateDir)

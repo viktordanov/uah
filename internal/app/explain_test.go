@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/config"
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/models"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -294,4 +295,19 @@ func TestExplainInvalid(t *testing.T) {
 
 	var usageErr *app.UsageError
 	require.ErrorAs(t, err, &usageErr)
+}
+
+// TestExplain_VerbosityFromTheBundledEntry: uah config gives the
+// model_verbosity that requests send. When the cached list lacks the model,
+// the bundled entry decides, as for the requests.
+func TestExplain_VerbosityFromTheBundledEntry(t *testing.T) {
+	t.Parallel()
+	stale := func(string) models.Catalog {
+		return models.Catalog{Provider: models.ProviderCodex, Origin: models.OriginCached, Models: []models.Model{{ID: "gpt-6.2-astra"}}}
+	}
+	_, e := explain(t, app.Inputs{Model: "gpt-6.3-astra", ModelVerbosity: "high", MaxDisk: "5G"}, app.Origins{Catalog: stale})
+	assert.Equal(t, "high", e["model_verbosity"].Value)
+
+	_, e = explain(t, app.Inputs{Model: "gpt-6.2-astra", ModelVerbosity: "high", MaxDisk: "5G"}, app.Origins{Catalog: stale})
+	assert.Empty(t, e["model_verbosity"].Value, "the cached entry, without verbosity, answers for a model it has")
 }

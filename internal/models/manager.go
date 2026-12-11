@@ -209,7 +209,7 @@ func (m *Manager) Window(model string) (int64, bool) {
 // else the bundled one; on openai and openai-codex, whose catalogs are
 // Codex's, a model no entry describes gets it too.
 func (m *Manager) ApplyPatch(provider, model string) bool {
-	if md, ok := m.describing(provider, model).Metadata(model); ok && md.ApplyPatchTool != "" {
+	if md, ok := Describing(m.Cached(provider), model).Metadata(model); ok && md.ApplyPatchTool != "" {
 		return true
 	}
 
@@ -220,7 +220,7 @@ func (m *Manager) ApplyPatch(provider, model string) bool {
 // override is ignored (Catalog.Verbosity), from the provider's last list,
 // else the bundled one.
 func (m *Manager) Verbosity(provider, model, override string) (string, bool) {
-	return m.describing(provider, model).Verbosity(model, override)
+	return Describing(m.Cached(provider), model).Verbosity(model, override)
 }
 
 // EffortUpdates reports whether the provider's model takes configuration
@@ -232,22 +232,23 @@ func (m *Manager) EffortUpdates(provider, model string) bool {
 	if provider != ProviderOpenAI && provider != ProviderCodex {
 		return false
 	}
-	md, ok := m.describing(provider, model).Metadata(model)
+	md, ok := Describing(m.Cached(provider), model).Metadata(model)
 
 	return ok && md.EffortUpdates
 }
 
-// describing is the provider's last list when it has the model, else the
-// bundled one. A list cached by an older uah, or for an older client
-// version, can lack a model that the bundled list has, such as
-// gpt-6.3-astra in a list asked for as client 0.169.0.
-func (m *Manager) describing(provider, model string) Catalog {
-	c := m.Cached(provider)
+// Describing is the catalog whose entry describes the model: c when it has
+// the model, else the bundled catalog of c's provider. A list cached by an
+// older uah, or for an older client version, can lack a model that the
+// bundled list has, such as gpt-6.3-astra in a list asked for as client
+// 0.169.0. The capabilities (effort updates, verbosity, apply_patch) and
+// the warnings about them read the model's entry through it.
+func Describing(c Catalog, model string) Catalog {
 	if _, ok := c.Metadata(model); ok {
 		return c
 	}
 
-	return Bundled(provider)
+	return Bundled(c.Provider)
 }
 
 // ErrUnavailable matches an UnavailableError.

@@ -293,7 +293,7 @@ func modelVerbosity(o Origins, r Resolved) string {
 	if o.Catalog != nil {
 		c = o.Catalog(r.Settings.Provider)
 	}
-	v, _ := c.Verbosity(r.Settings.Model, r.Verbosity)
+	v, _ := models.Describing(c, r.Settings.Model).Verbosity(r.Settings.Model, r.Verbosity)
 
 	return v
 }

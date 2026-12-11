@@ -122,3 +122,23 @@ func TestDefaultModelFromCatalog(t *testing.T) {
 	r.SettleModel(live)
 	assert.Equal(t, "gpt-6-luna", r.Settings.Model, "a named model stays")
 }
+
+// TestVerbosity_ACachedListWithoutTheModel: a list cached before the model
+// came (here one with gpt-6.2-astra alone) does not make the bundled
+// gpt-6.3-astra look unable to take model_verbosity. The session opens
+// without the warning, as its requests send the setting.
+func TestVerbosity_ACachedListWithoutTheModel(t *testing.T) {
+	_, in := setupEnv(t)
+	in.BaseURL = modelsServer(t, "gpt-6.2-astra")
+	_, err := app.Setup(context.Background(), in, io.Discard) // caches the list
+	require.NoError(t, err)
+	cached := models.New(models.Options{Dir: models.CacheDir(in.StateDir)}).Cached(models.ProviderCodex)
+	require.Equal(t, models.OriginCached, cached.Origin)
+	_, has := cached.Metadata("gpt-6.3-astra")
+	require.False(t, has)
+
+	in.Model, in.ModelVerbosity = "gpt-6.3-astra", "high"
+	res, err := app.Setup(context.Background(), in, io.Discard)
+	require.NoError(t, err)
+	assert.Empty(t, res.Options.Notices)
+}
