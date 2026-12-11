@@ -97,7 +97,7 @@ func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []strin
 		case state.InputQueued, state.InputDelivered:
 		}
 
-		return st.userLines(it.Text, suffix, w)
+		return append(st.userLines(it.Text, suffix, w), st.imageLines(it.Raw, w)...)
 	case state.KindRun:
 		return []string{st.dim.Render(runRule(it, w, now))}
 	case state.KindTurn:

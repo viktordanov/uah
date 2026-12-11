@@ -67,6 +67,9 @@ type driver struct {
 	m    term.Model
 	msgs chan term.Msg
 	quit bool
+	// images are the images sent to the terminal, as term.Program would
+	// write them (term.ImageMsg).
+	images []term.ImageMsg
 }
 
 func start(t *testing.T, d bubble.Deps) *driver {
@@ -126,6 +129,13 @@ func (d *driver) send(msg term.Msg) {
 		return
 	case term.QuitMsg:
 		d.quit = true
+
+		return
+	case term.ImageMsg:
+		d.images = append(d.images, msg)
+		if msg.Then != nil {
+			d.send(msg.Then)
+		}
 
 		return
 	}

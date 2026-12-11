@@ -15,6 +15,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/contextusage"
 	"github.com/viktordanov/uah/internal/tui/render/markdown"
+	"github.com/viktordanov/uah/internal/tui/state"
 )
 
 // Theme is every color the TUI draws with. Text is left to the terminal,
@@ -130,6 +131,9 @@ type Styles struct {
 	// changes, which the cache's lines carry (links.go).
 	links   linkConf
 	linkGen int
+	// graphics are the images the terminal shows, set each frame
+	// (graphics.go).
+	graphics state.Graphics
 }
 
 // NewStyles builds a theme's styles.

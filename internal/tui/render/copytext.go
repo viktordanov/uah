@@ -148,8 +148,8 @@ func (cp *copier) add(key string, gutter int, lines []string, spaced bool) {
 			continue // the blank line above an item that stands apart, after one the copy has
 		}
 		from, to, ok := cp.s.SelectedCols(key, l)
-		if !ok {
-			continue
+		if !ok || imageRowOrAfter(lines, l) {
+			continue // an image has no text, nor has the band row after it
 		}
 		plain := ansi.Strip(line)
 		if wraps == nil || wraps[l].piece < 0 {

@@ -296,6 +296,7 @@ Images go to the model with your message, as `[Image #N]` placeholders in the pr
 - **Remove one** by deleting its placeholder: one backspace at its end removes it all.
 - **On Linux**, uah reads the clipboard with `wl-paste` (Wayland) or `xclip` (X11); install one of them.
 - **Images larger than 2000 pixels** on a side are scaled down.
+- **In the transcript**, your message shows its images under its text in kitty, Ghostty, and iTerm2 3.6 or later. Elsewhere, and inside tmux, it shows `[Image #N]`.
 
 See the [images design](design/images.md).
 

@@ -47,6 +47,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 		return "", 0
 	}
 	c.styles.setLinks(s)
+	c.styles.setGraphics(s)
 	if len(s.Items) == 0 && len(c.entries) > 0 {
 		c.entries = map[string]cacheEntry{} // /clear, /new, or a reload: the old lines go
 	}

@@ -50,6 +50,9 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 	if cmd, ok := m.runLinks(e); ok {
 		return cmd
 	}
+	if cmd, ok := m.runGraphics(e); ok {
+		return cmd
+	}
 	if e, ok := e.(state.EffFindInTranscript); ok {
 		return m.findInTranscript(e)
 	}

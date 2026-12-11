@@ -281,7 +281,7 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 // costs a copy for each comparison.
 func mayEditDraft(msg term.Msg) bool {
 	switch msg.(type) {
-	case eventsMsg, tickMsg, agentEventsMsg, term.MouseMotionMsg, term.MouseWheelMsg, edgeMsg, term.WindowSizeMsg:
+	case eventsMsg, tickMsg, agentEventsMsg, term.MouseMotionMsg, term.MouseWheelMsg, edgeMsg, term.WindowSizeMsg, term.GraphicsMsg, imageSentMsg:
 		return false
 	}
 
@@ -291,10 +291,9 @@ func mayEditDraft(msg term.Msg) bool {
 func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 	switch msg := msg.(type) {
 	case term.WindowSizeMsg:
-		m.w, m.h = msg.Width, msg.Height
-		m.resizeComposer()
-
-		return m, nil
+		return m.onSize(msg)
+	case term.GraphicsMsg, imageSentMsg:
+		return m.onGraphics(msg)
 	case term.BackgroundColorMsg, term.KeyboardEnhancementsMsg:
 		return m.onTerminalReport(msg)
 	case term.MouseWheelMsg, term.MouseClickMsg, term.MouseMotionMsg, term.MouseReleaseMsg, edgeMsg:
@@ -366,7 +365,8 @@ func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 		var effects []state.Effect
 		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history})
 		for _, e := range effects {
-			if _, ok := e.(state.EffResolveLinks); ok { // the loaded messages' file links
+			switch e.(type) {
+			case state.EffResolveLinks, state.EffShowImages: // the loaded messages' file links and images
 				cmds = append(cmds, m.run(e))
 			}
 		}

@@ -121,7 +121,7 @@ func backtrackScroll(s state.State, c *Cache, w, height int) (scroll int, ok boo
 // entering or leaving the selection renders nothing again.
 func (st *Styles) fade(window []string, start, from, n int) {
 	for j, l := range window {
-		if k := start + j; l != "" && (k < from || k >= from+n) {
+		if k := start + j; l != "" && (k < from || k >= from+n) && !isImageRow(l) {
 			window[j] = st.faded(l)
 		}
 	}

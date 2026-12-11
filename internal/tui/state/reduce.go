@@ -30,6 +30,9 @@ func Reduce(s State, ev any) (State, []Effect) {
 	if len(s.unlinked) > 0 {
 		effects = append(effects, s.resolveLinks()...)
 	}
+	if len(s.Graphics.queued) > 0 {
+		effects = append(effects, s.showImages()...)
+	}
 
 	return s, append(effects, recorded...)
 }
@@ -37,6 +40,9 @@ func Reduce(s State, ev any) (State, []Effect) {
 func reduce(s State, ev any) (State, []Effect) {
 	if s.index == nil {
 		s.index = map[string]int{}
+	}
+	if s.onGraphics(ev) {
+		return s, nil
 	}
 	if effects, ok := s.onFirst(ev); ok {
 		return s, effects
@@ -371,12 +377,14 @@ func (s *State) put(it Item) {
 		it.Version = s.Items[i].Version + 1
 		s.Items[i] = it
 		s.noteLinks(&s.Items[i])
+		s.noteImages(&s.Items[i])
 
 		return
 	}
 	s.index[it.Key] = len(s.Items)
 	s.Items = append(s.Items, it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
+	s.noteImages(&s.Items[len(s.Items)-1])
 }
 
 // update changes the item with key in place and reports whether it exists.
@@ -388,6 +396,7 @@ func (s *State) update(key string, fn func(*Item)) bool {
 	fn(&s.Items[i])
 	s.Items[i].Version++
 	s.noteLinks(&s.Items[i])
+	s.noteImages(&s.Items[i])
 
 	return true
 }
