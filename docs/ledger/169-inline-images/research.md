@@ -65,11 +65,15 @@ Inside tmux, the virtual placement writes U+10EEEE cells. Only the first cell of
    - The Metal renderer has `kittyImageRuns` at v3.6.0, v3.6.4 and v3.6.9 (`sources/Metal/iTermMetalDriver.m`). `KittyImageRenderer.swift:105-140` at v3.6.9 draws "unicode placeholder runs".
    - The December 2026 nightlies fix details: diacritics read by position (8f2c8bbe), and stacking and missing placements (85c707f0). Neither applies to cells with explicit row and column diacritics and a 24-bit ID.
    - Codex's own iTerm2 path never uses placeholders (it uses cursor placements with files), so this needs the owner's look.
-4. **The cell's size** comes from `TIOCGWINSZ`, as in Codex. When there is no report, the default is 8×16. Each side is capped at 1,024 pixels and the cell at 65,536 pixels. The size is read again after every resize, and a change places the images again.
+   - **Codex says iTerm2 does not retain image data** (`terminal_capabilities/images.rs:9-12`: "Some implementations discard pixel data when the placement is removed"). uah never removes a placement it still shows: it sends an image again in place of the old placement, and deletes it only when no message has it. At v3.6.9 iTerm2 keeps transmitted images in a 320 MB LRU (`KittyImageController.swift:246`). Its `clear()` (`:311-318`) drops every image, and the code that calls it was not checked. If iTerm2 calls it on the alt screen switch or on ED 2, images vanish after a resize there. See Decision 9.
+   - **Direct, chunked transmission.** uah sends `t=d` with `m=1` chunks. iTerm2 parses both (`KittyImageCommand.swift:43`, `KittyImageController.swift:397-484`). Codex sends iTerm2 a temporary file (`t=f`) instead; no reason is given beside retention.
+4. **The cell's size** comes from `TIOCGWINSZ`, as in Codex. When there is no report, the default is 8×16. Each side is capped at 1,024 pixels and the cell at 65,536 pixels. The size is read again on every SIGWINCH, including one that keeps the grid (a font size change), and a change places the images again.
 5. **Size.** Codex's inline budget (`images.Cells`), at most the window's width less 4 cells. The preview is scaled with CatmullRom and padded to whole cells (`images.Store.Preview`).
 6. **Where.** Under your message's text, inside its band, one band row before and after each image. The text keeps `[Image #N]`.
 7. **Lifecycle.**
-   - **Who does what.** `state` gives each image in a message an ID and asks for it (`EffShowImages`); `noteImages` runs from `put` and `update`, like `noteLinks`. `bubble` reads, scales and encodes each image off the update loop, one at a time, and returns `term.PutImage`. `term` writes the bytes between frames, then hands the model `state.ImageShown`, so a frame never draws cells before the image is there.
+   - **Who does what.** `state` gives each image in a message an ID and asks for it (`EffShowImage`); `noteImages` runs from `put` and `update`, like `noteLinks`. `bubble` reads, scales and encodes the image off the update loop and returns `term.PutImage`. `term` writes the bytes between frames, then hands the model `state.ImageShown`, so a frame never draws cells before the image is there.
+   - **One image at a time.** `state` asks for the next image only after the answer for the one before. A send for an older width therefore never lands after one for a newer width. A refit while an image is sent queues that image again behind the rest.
+   - **Images that leave.** A new or switched session, and going back before a message, forget the images no message has now. `term.DropImages` deletes them from the terminal and from the set it sends again after an editor. An image whose message left while it was sent is deleted when its answer comes.
    - **ctrl+g and the other editors.** The image went with the alt screen, so `term` sends every image again after it takes the terminal back.
    - **Leaving.** `term` deletes every image it sent (`a=d,d=I`) on every exit path, as part of the restore sequence.
    - **A width change** asks for every image again, and the shell sends again only those whose cells change.
@@ -87,6 +91,8 @@ All are Open, with the default taken.
 6. **A setting to turn images off.** Codex has none for transcript images. Default: none, so rule 8 does not apply.
 7. **Detection.** Default: the environment only, as Codex does. A kitty graphics query (`a=q`) would also find terminals behind ssh without `TERM_PROGRAM`, at the cost of an answer to wait for.
 8. **Faded views.** Going back and searching fade the text but leave images in full colour. Fading them needs the image sent again with lowered alpha. Default: left as they are.
+9. **iTerm2.** Default: on from 3.6, with placeholders and direct transmission, as kitty and Ghostty get. Not checked by eye: whether iTerm2 keeps the image after an editor, a resize, or a clear. If it does not, the fallback is Codex's path (a temporary file, placed at the cursor each frame), or text only in iTerm2.
+10. **Cell size without a pixel report.** Some terminals leave the ioctl's pixel fields at 0 (behind some ssh setups). Default: 8×16, as Codex. A `CSI 16 t` query would give the real size, at the cost of an answer to wait for.
 
 ## Verification
 
@@ -97,20 +103,23 @@ All are Open, with the default taken.
   - nothing written to a terminal without images;
   - deletes on leave, before the alt screen goes;
   - deletes before ctrl+g's editor and the last sequence of each image sent again after it, before the redraw;
+  - dropped images deleted once, and not sent again after an editor;
+  - in a real pty (`TestPtyCellSize`), the cell's size from the ioctl, and again after a pixel change that keeps the grid;
   - uah's frames with an image, streamed and scrolled through `Screen` into the x/vt emulator, every cell checked in all optimization variants, and the placeholder cells checked after each frame.
 - **images** (`preview_test.go`): the sizes, the padding, and the refusal of references outside the store.
 - **state** (`graphics_test.go`):
   - IDs given once per image, from a random base, within 24 bits and never 0;
   - history noted before the report;
-  - versions raised on `ImageShown`;
-  - stale IDs ignored;
-  - refits and cell changes.
+  - versions raised on `ImageShown`, and not again for the same cells;
+  - one image asked for at a time;
+  - refits and cell changes, and a refit while an image is sent;
+  - images forgotten and deleted when their messages leave (going back, another session), also one being sent.
 - **render** (`graphics_test.go`):
   - the exact escape sequences and the band layout;
   - nothing without graphics or before the image is shown;
   - a cut to the window;
   - search and selection leaving image rows;
-  - a copy that leaves them out;
+  - a copy that leaves them out, and a copy that starts on an image row;
   - a chip, `ansi.Cut` and `TruncateLeft` that keep whole cells.
 - **bubble** (`graphics_test.go`), through the real embedded engine and fakellm, with a fake terminal that reports graphics or not:
   - ctrl+v, then send;
@@ -118,15 +127,17 @@ All are Open, with the default taken.
   - placeholder rows in the view;
   - a narrower window placing the image again at 36×12;
   - none without graphics;
-  - a resumed session's image sent from its history.
-- **Manual.** The pixels cannot be seen in a test. Build the branch (`go build -o uah-169 ./cmd/uah`), then in kitty, Ghostty, and iTerm2 3.6 or later, and once inside tmux:
-  1. Run `./uah-169`, copy a screenshot, press ctrl+v, type a question, and press enter.
+  - a resumed session's image sent from its history;
+  - `/new` deleting the old session's image.
+- **Manual.** The pixels cannot be seen in a test. Build the branch (`go build -o uah-169 ./cmd/uah` in the worktree), then in kitty, Ghostty, and iTerm2 3.6 or later, and once inside tmux, with your own home (a reply needs the login):
+  1. Run `./uah-169` in a scratch folder, copy a screenshot, press ctrl+v, type a question, and press enter.
   2. Check the image shows under the message.
   3. Scroll it half off the top with the wheel; the visible half shows.
   4. Resize the window narrower; the image shrinks.
   5. Press ctrl+g, quit the editor, and check the image is back.
-  6. Quit, and check `uah-169 resume --last` shows the image again.
-  7. Inside tmux the message shows only `[Image #1]`.
+  6. Change the font size (cmd+plus); the image is placed again for the new cell.
+  7. Quit, and check `./uah-169 resume --last` shows the image again.
+  8. Inside tmux the message shows only `[Image #1]`.
 
 ## Size and risk
 
