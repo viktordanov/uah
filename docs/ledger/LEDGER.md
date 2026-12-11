@@ -18,7 +18,9 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 167 | GPT-6.3 Astra and Codex 0.177 | built | Owner: default model, persistent mode ([Open](167-gpt-6-3/README.md)) |
+| 169 | Show images in the transcript | building | Agent: build on `ledger/169-inline-images` |
+| 168 | Audio input | open | Not started |
+| 167 | GPT-6.3 Astra and Codex 0.177 | building | Agent: persistent mode and the new default on `ledger/167-persistent` |
 | 166 | Review with instructions, and a session to continue | built | Ships with the next release; `uah review -s` (D4) later |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -114,6 +116,20 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-04 · 133 shipped with every finding fixed and `sandbox.Canonical` as the one spelling point. Left: `uah exec` review rounds on `internal/sandbox` and `internal/patch`; the bubblewrap tests on a Linux machine; `CanWrite` with a large `$TMPDIR` (about 2 ms at 8,700 entries).
 
+### 169 · Show images in the transcript
+
+**Intent.** The owner, 2026-12-12: show a pasted image in the transcript, as Codex now does (0.176: "view images in the transcript pager", #66122, #66189). The owner saw it work in Kitty, Ghostty and iTerm2, and not in tmux, which is expected. Probably the Kitty graphics protocol, with iTerm2's inline images; find out what Codex does.
+
+**Progress.**
+- 2026-12-12 · Added; a build agent on `ledger/169-inline-images`.
+
+### 168 · Audio input
+
+**Intent.** The owner, 2026-12-12: "Audio input is interesting. Let's add it to the ledger." gpt-6.3-astra's catalog entry lists `audio` among its input modalities (167). Not started: what Codex does with it, and what uah would take as input (a file, the microphone).
+
+**Progress.**
+- 2026-12-12 · Added.
+
 ### 167 · GPT-6.3 Astra and Codex 0.177
 
 **Intent.** The owner, 2026-12-12: "codex and 6.3 models got released today find about them and lets add and implement them". OpenAI released GPT-6.3 Astra and Codex 0.177 on 2026-12-11.
@@ -123,6 +139,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Added; a build agent on `ledger/167-gpt-6-3`.
 - 2026-12-12 · Built and merged into `feat/compaction-strategy` (1eaff8b2..1eafa2de): uah asks as Codex 0.177.1, so the login lists gpt-6.3-astra; the bundled list is the live one with 6.3 first; a `gpt-6.3` profile row from E1; `persistent` is read but never offered or sent. Real calls correct: tools, remote compaction mid-turn, an image. Open for the owner: the default model (A kept), persistent mode, audio.
+- 2026-12-12 · Owner: make gpt-6.3-astra the default (B), and build persistent mode before the release; no work on ultra; audio becomes 168. Reviews with the Codex CLI on gpt-6.3-astra, effort medium.
 
 ### 166 · Review with instructions, and a session to continue
 
