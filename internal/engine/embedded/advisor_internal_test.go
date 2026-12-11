@@ -576,6 +576,49 @@ func TestDirectKind_AdvisorEffort(t *testing.T) {
 	assert.Len(t, built[variant{ultra: true}].reqs, 2, "another direct call keeps the session's ultra")
 }
 
+// TestSwitcher_Persistent: at persistent a turn request goes on the
+// persistent client with no effort of its own (the client sends
+// "disabled"), adaptive effort leaves it, and every direct call, the
+// advisor's included, goes on a plain client at the effort it carries.
+func TestSwitcher_Persistent(t *testing.T) {
+	built := map[variant]*scriptedClient{}
+	sw, err := newSwitcher("m", variant{persistent: true}, 1, func(v variant) (Client, error) {
+		c := &scriptedClient{}
+		built[v] = c
+
+		return c, nil
+	})
+	require.NoError(t, err)
+	sw.adaptive = adaptiveRouter{steps: 2}
+	toolResults := []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "go"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "c"}},
+		{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "c"}},
+	}
+	_, err = sw.Respond(t.Context(), llm.Request{Model: llm.Model{ID: "m", ReasoningEffort: llm.ReasoningEffortHigh}, Input: toolResults}, llm.RequestOptions{})
+	require.NoError(t, err)
+	c := built[variant{persistent: true}]
+	require.NotNil(t, c)
+	assert.Empty(t, c.reqs[0].Model.ReasoningEffort, "the persistent client sends it")
+
+	for _, kind := range []string{kindAdvisor, kindDirect} {
+		_, err = sw.directKind(kind).Respond(t.Context(), llm.Request{Model: llm.Model{ID: "m", ReasoningEffort: llm.ReasoningEffortMedium}}, llm.RequestOptions{})
+		require.NoError(t, err)
+	}
+	plain := built[variant{}]
+	require.NotNil(t, plain)
+	require.Len(t, plain.reqs, 2)
+	for _, r := range plain.reqs {
+		assert.Equal(t, llm.ReasoningEffortMedium, r.Model.ReasoningEffort)
+	}
+
+	require.NoError(t, sw.setEffortMode("high"))
+	_, err = sw.Respond(t.Context(), llm.Request{Model: llm.Model{ID: "m", ReasoningEffort: llm.ReasoningEffortHigh}}, llm.RequestOptions{})
+	require.NoError(t, err)
+	assert.Len(t, plain.reqs, 3, "off persistent, the plain client")
+	assert.Equal(t, llm.ReasoningEffortHigh, plain.reqs[2].Model.ReasoningEffort)
+}
+
 // TestAdvisorModel_TooLarge: instructions that alone take the window send
 // nothing.
 func TestAdvisorModel_TooLarge(t *testing.T) {

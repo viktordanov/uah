@@ -240,8 +240,8 @@ func TestModelPicker_LeavesOutEffortsUahDoesNotRun(t *testing.T) {
 
 // TestModelPicker_Persistent: on a model whose entry has the mode, the
 // picker offers persistent as a row like the others, with the catalog's
-// description; /effort, /model, and /config take it, and alt+. steps from
-// it among the ranked levels.
+// description, and /effort and /model take it; without the list, /effort
+// leaves it to the session.
 func TestModelPicker_Persistent(t *testing.T) {
 	astra := models.Model{
 		ID: "gpt-6.3-astra", DefaultEffort: "medium",
@@ -272,6 +272,9 @@ func TestModelPicker_Persistent(t *testing.T) {
 
 	_, effects = apply(loaded(), state.Submit{Text: "/effort persistent"})
 	assert.Empty(t, effects, "gpt-6-sol has no persistent mode")
+
+	_, effects = apply(opened(), state.Submit{Text: "/effort persistent"})
+	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6-sol", "persistent")}}, effects, "without the list, the session decides")
 }
 
 // TestModelPicker_ModelWithNoEffortUahRuns: an entry that lists only efforts
@@ -320,4 +323,33 @@ func TestReduce_PersistentNotes(t *testing.T) {
 	n := len(s.Items)
 	assert.Equal(t, "persistent mode on: uah sent the model its instructions (0.0 KB)", s.Items[n-2].Text)
 	assert.Equal(t, "persistent mode off", s.Items[n-1].Text)
+}
+
+// TestConfig_PersistentOnAModelWithTheMode: /config cycles the effort to
+// persistent after ultra when the configured model has the mode, and alt+.
+// steps from persistent among the ranked levels.
+func TestConfig_PersistentOnAModelWithTheMode(t *testing.T) {
+	astra := models.Model{
+		ID: "gpt-6.3-astra", DefaultEffort: "medium", ReasoningLevels: append(slices.Clone(session.Efforts), "persistent"),
+		Persistent: &models.Persistent{Instructions: "KEEP GOING"},
+	}
+	catalog := models.Catalog{Provider: "openai-codex", Origin: models.OriginLive, Models: []models.Model{astra}}
+	values := map[string]state.ConfigValue{
+		"model":  {Value: "gpt-6.3-astra", Source: "user file"},
+		"effort": {Value: "ultra", Source: "user file"},
+	}
+	s, _ := apply(opened(), session.SettingsChanged{At: t0, Settings: withModelEffort("gpt-6.3-astra", "ultra")})
+	s, _ = apply(s, state.Submit{Text: "/config"}, state.ConfigLoaded{Path: "/cfg.toml", Values: values}, state.ModelsLoaded{Catalog: catalog})
+	for _, row := range s.ConfigRows() {
+		if row.Label == "Effort" {
+			break
+		}
+		s, _ = apply(s, state.ConfigMove{Delta: 1})
+	}
+	_, effects := apply(s, state.ConfigChange{Delta: 1})
+	assert.Contains(t, effects, state.Effect(state.EffSaveConfig{Key: "effort", Value: "persistent"}))
+
+	on, _ := apply(opened(), state.ModelsLoaded{Catalog: catalog}, session.SettingsChanged{At: t0, Settings: withModelEffort("gpt-6.3-astra", "persistent")})
+	_, effects = apply(on, state.StepEffort{Delta: 1})
+	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "xhigh")}}, effects, "from high, one up")
 }

@@ -204,3 +204,104 @@ func TestPersistent_ModelWithoutTheMode(t *testing.T) {
 	assert.Equal(t, "low", reqs[0].Effort)
 	assert.Empty(t, kinds(reqs[0]))
 }
+
+// TestPersistent_LiveChange: turning the effort to high during a run
+// sends the run Codex's notices, and its next request goes at high.
+func TestPersistent_LiveChange(t *testing.T) {
+	hold := make(chan struct{})
+	g := openPersistent(t, session.EffortPersistent,
+		fakellm.Reply{Commands: []string{"echo one"}, Hold: hold}, fakellm.Reply{Text: "done"},
+	)
+	var s session.Settings
+	for e := range g.s.Events() {
+		if o, ok := e.(session.SessionOpened); ok {
+			s = o.Settings
+
+			break
+		}
+	}
+	_, err := g.s.Submit("work")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(g.llm.Requests()) == 1 }, 10*time.Second, 5*time.Millisecond, "the first request is out")
+	s.Effort = "high"
+	applied, err := g.s.SetSettings(s)
+	require.NoError(t, err)
+	assert.Equal(t, session.AppliedLive, applied)
+	close(hold)
+	g.idle()
+
+	reqs := g.llm.Requests()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "disabled", reqs[0].Effort)
+	assert.Equal(t, "high", reqs[1].Effort)
+	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget, persistent.KindRemoved, persistent.KindBudgetOff}, kinds(reqs[1]))
+}
+
+// TestPersistent_Clear: /clear keeps the mode's messages, as it keeps the
+// prepared context, so the run after it still runs in the mode.
+func TestPersistent_Clear(t *testing.T) {
+	g := openPersistent(t, session.EffortPersistent, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"})
+	g.say("first")
+	require.NoError(t, g.s.Clear())
+	g.say("second")
+
+	reqs := g.llm.Requests()
+	require.Len(t, reqs, 2)
+	after := reqs[1]
+	assert.Equal(t, "disabled", after.Effort)
+	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kinds(after))
+	assert.Equal(t, []string{"second"}, after.UserTexts, "cleared")
+}
+
+// TestPersistent_Children: a child of a root in persistent mode runs at its
+// model's default with no message of the mode; a fork, whose copied
+// history holds the root's messages, turns them off.
+func TestPersistent_Children(t *testing.T) {
+	for _, fork := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "fork"}[fork], func(t *testing.T) {
+			args := `{"message":"CHILD-P check the build"}`
+			if fork {
+				args = `{"message":"CHILD-P check the build","fork_context":true}`
+			}
+			_, in := setupEnv(t)
+			t.Setenv("OPENAI_API_KEY", "test-key")
+			llm := fakellm.New(t,
+				fakellm.Reply{Calls: []fakellm.Call{{Name: "spawn_agent", Args: args}}},
+				fakellm.Reply{From: func(req fakellm.Request) fakellm.Reply {
+					id := strings.Split(strings.Split(req.ToolOutputs[0], `"agent_id":"`)[1], `"`)[0]
+
+					return fakellm.Reply{Calls: []fakellm.Call{{Name: "wait_agent", Args: `{"targets":["` + id + `"]}`}}}
+				}},
+				fakellm.Reply{Text: "done"},
+			)
+			llm.Route("CHILD-P", fakellm.Reply{Text: "the build is fine"})
+			in.Provider, in.Model, in.Effort, in.BaseURL, in.Interactive = "openai", "gpt-6.3-astra", session.EffortPersistent, llm.URL, true
+			g := &goalRun{t: t, in: in, llm: llm}
+			g.open("")
+			g.say("delegate")
+
+			var child *fakellm.Request
+			for _, r := range llm.Requests() {
+				if slices.ContainsFunc(r.UserTexts, func(u string) bool { return strings.HasPrefix(u, "CHILD-P") }) {
+					child = &r
+
+					break
+				}
+			}
+			require.NotNil(t, child)
+			if !fork {
+				assert.Equal(t, "medium", child.Effort, "gpt-6.3-astra's default")
+				assert.Empty(t, kinds(*child))
+
+				return
+			}
+			// A fork keeps the parent's base effort on the request, so it shares
+			// the parent's cache, and sets its own with an effort update.
+			assert.NotEqual(t, "disabled", child.Effort)
+			assert.Equal(t, []string{"medium"}, child.EffortUpdates, "gpt-6.3-astra's default")
+			got := kinds(*child)
+			require.GreaterOrEqual(t, len(got), 2)
+			assert.Equal(t, []persistent.Kind{persistent.KindRemoved, persistent.KindBudgetOff}, got[len(got)-2:], "the copied messages turned off")
+		})
+	}
+}

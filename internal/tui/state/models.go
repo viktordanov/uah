@@ -128,6 +128,9 @@ func ranked(levels []string) []string {
 // checkEffort rejects a level the model's catalog entry does not list, such
 // as ultra on gpt-6-luna.
 func (s State) checkEffort(level string) error {
+	if level == session.EffortPersistent && !s.described(s.Settings.Model) {
+		return nil // without the list the session decides, and says when the model lacks the mode
+	}
 	levels := s.efforts()
 	if len(levels) == 0 {
 		return errors.New(noRunnableEffort(s.Settings.Model))
@@ -137,6 +140,17 @@ func (s State) checkEffort(level string) error {
 	}
 
 	return nil
+}
+
+// described reports whether the loaded list gives the model's levels.
+func (s State) described(id string) bool {
+	c, ok := s.catalog()
+	if !ok {
+		return false
+	}
+	m, ok := c.Metadata(id)
+
+	return ok && len(m.ReasoningLevels) > 0
 }
 
 // stepEffort moves the effort by delta among the model's ranked levels

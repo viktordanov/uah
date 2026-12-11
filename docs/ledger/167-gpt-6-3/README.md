@@ -11,7 +11,7 @@ The folder of ledger item 167 ([LEDGER.md](../LEDGER.md#167--gpt-63-astra-and-co
 7. [The base prompt](#the-base-prompt)
 8. [Other differences found](#other-differences-found)
 
-The Codex references are `rust-v0.169.0` (d32063f96c), `rust-v0.177.1` (68bee04c62, the latest release on 2026-12-12), and `main` at b464174278 (2026-12-11). File and line references are to `main` unless a tag is named.
+The Codex references are `rust-v0.169.0` (d32063f96c), `rust-v0.177.1` (68bee04c62, the latest release on 2026-12-12), and `main` at b464174278 (2026-12-11). File and line references are to `main` unless a tag is named. The [persistent mode](#persistent-mode) build was checked again at `main` d5532b08a1 (2026-12-11); its design record cites that commit.
 
 ## What is built
 

@@ -115,7 +115,6 @@ func (s *switcher) Respond(ctx context.Context, req llm.Request, opts llm.Reques
 	return resp, err // the coordinator wraps model errors
 }
 
-// respond sends req; updates reports whether it carried effort updates.
 // effortName is the effort the variant sends: ultra or persistent, which
 // only the client's extension carries, else the runner's.
 func (v variant) effortName(e llm.ReasoningEffort) string {
@@ -129,6 +128,7 @@ func (v variant) effortName(e llm.ReasoningEffort) string {
 	return string(e)
 }
 
+// respond sends req; updates reports whether it carried effort updates.
 func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (resp llm.Response, updates bool, err error) {
 	_, compacting := ctx.Value(remoteCallKey{}).(*remoteCall)
 	_, retry := ctx.Value(noUpdatesKey{}).(bool)
