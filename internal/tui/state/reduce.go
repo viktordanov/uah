@@ -30,7 +30,7 @@ func Reduce(s State, ev any) (State, []Effect) {
 	if len(s.unlinked) > 0 {
 		effects = append(effects, s.resolveLinks()...)
 	}
-	if len(s.Graphics.queued) > 0 {
+	if g := s.Graphics; len(g.dropped) > 0 || len(g.queued) > 0 && !g.sending {
 		effects = append(effects, s.showImages()...)
 	}
 
@@ -418,4 +418,5 @@ func (s *State) resetTranscript() {
 	s.Items, s.index, s.agentIDs, s.Totals, s.Scroll, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, 0, nil, 0
 	s.shells = nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
+	s.forgetImages()
 }

@@ -46,6 +46,16 @@ func PutImage(id uint32, seq string, then Msg) Msg {
 	return ImageMsg{ID: id, Seq: seq, Then: then}
 }
 
+// dropImagesMsg asks the loop to delete images from the terminal
+// (DropImages).
+type dropImagesMsg struct{ ids []uint32 }
+
+// DropImages is the message that deletes the images with these IDs from
+// the terminal, and forgets them, so they are not sent again after Exec.
+func DropImages(ids ...uint32) Msg {
+	return dropImagesMsg{ids: ids}
+}
+
 // sentImages are the images the program sent: the last sequence of each,
 // by ID.
 type sentImages map[uint32]string
@@ -73,11 +83,30 @@ func (s sentImages) replay() string {
 	return b.String()
 }
 
-// deletes deletes every image sent, its placements and its data (d=I),
-// quietly (q=2).
+// deletes deletes every image sent (deleteImages).
 func (s sentImages) deletes() string {
+	return deleteImages(s.ids())
+}
+
+// drop forgets the images with these IDs that were sent, and is the
+// sequence that deletes them.
+func (s sentImages) drop(ids []uint32) string {
+	var sent []uint32
+	for _, id := range ids {
+		if _, ok := s[id]; ok {
+			sent = append(sent, id)
+			delete(s, id)
+		}
+	}
+
+	return deleteImages(sent)
+}
+
+// deleteImages deletes images, their placements and their data (d=I),
+// quietly (q=2).
+func deleteImages(ids []uint32) string {
 	var b strings.Builder
-	for _, id := range s.ids() {
+	for _, id := range ids {
 		b.WriteString("\x1b_Ga=d,d=I,i=")
 		b.WriteString(strconv.FormatUint(uint64(id), 10))
 		b.WriteString(",q=2\x1b\\")
@@ -193,8 +222,15 @@ func (p *Program) putImage(msg ImageMsg) {
 	}
 }
 
-// regraph reads the cell's size again after a resize (a font size change
-// is one) and tells the model when it changed.
+// dropImages deletes images the transcript no longer has.
+func (p *Program) dropImages(msg dropImagesMsg) {
+	if seq := p.images.drop(msg.ids); seq != "" {
+		_ = p.term.write(seq)
+	}
+}
+
+// regraph reads the cell's size again after a resize, or a change of the
+// font's size that keeps the grid, and tells the model when it changed.
 func (p *Program) regraph() {
 	if !p.graphicsOK {
 		return

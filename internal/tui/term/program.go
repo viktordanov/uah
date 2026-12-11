@@ -307,6 +307,8 @@ func (p *Program) handle(msg Msg) {
 		_ = p.term.write(oscClipboard(string(msg)))
 	case ImageMsg:
 		p.putImage(msg)
+	case dropImagesMsg:
+		p.dropImages(msg)
 	case execMsg:
 		p.runExec(msg)
 	case inputEndMsg:
@@ -365,12 +367,11 @@ func (p *Program) exec(cmd Cmd) {
 
 func (p *Program) resize() {
 	w, h, ok := p.term.newSize()
-	if !ok {
-		return
+	if ok {
+		p.screen.Resize(w, h)
+		p.update(WindowSizeMsg{Width: w, Height: h})
 	}
-	p.screen.Resize(w, h)
-	p.update(WindowSizeMsg{Width: w, Height: h})
-	p.regraph()
+	p.regraph() // a new font size may keep the grid and change the cell
 }
 
 // runExec runs a program with the terminal released: the input stops, the

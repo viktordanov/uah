@@ -1,6 +1,8 @@
 package state
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/viktordanov/uah/internal/images"
@@ -10,9 +12,14 @@ import (
 // messages it shows. It is off until the shell reports a terminal that
 // draws kitty's Unicode placeholders (GraphicsReported); then each image
 // in a message gets an ID, the shell sends it to the terminal
-// (EffShowImages), and once it is there (ImageShown) the message draws it
+// (EffShowImage), and once it is there (ImageShown) the message draws it
 // under its text, cols×rows cells. Elsewhere, and until then, the message
 // shows only its [Image #N] placeholders, as before.
+//
+// One image is sent at a time: the next is asked for when the one before
+// it is shown or not, so a send for an older width never lands after one
+// for the new width. Every effect that asks for an image must be run,
+// or the images after it wait.
 type Graphics struct {
 	// On says the terminal draws images.
 	On bool
@@ -22,8 +29,13 @@ type Graphics struct {
 	images map[string]ShownImage
 	// base is the first ID; next counts the IDs given.
 	base, next uint32
-	// queued are the images to send after the event (showImages).
+	// queued are the images to send, in order, each once.
 	queued []string
+	// sending says an image was asked for and its answer has not come.
+	sending bool
+	// dropped are the IDs of images no message has now, for the terminal
+	// to delete (EffDropImages).
+	dropped []uint32
 }
 
 // ShownImage is an image the terminal shows, or is about to.
@@ -78,14 +90,21 @@ type ImageNotShown struct {
 	Err error
 }
 
-// EffShowImages asks the shell to send images to the terminal, each placed
-// in the cells its pixels take at the cell size given.
-type EffShowImages struct {
-	Images                []ImageToShow
+// EffShowImage asks the shell to send an image to the terminal, placed in
+// the cells its pixels take at the cell size given, and to answer with
+// ImageShown or ImageNotShown.
+type EffShowImage struct {
+	Image                 ImageToShow
 	CellWidth, CellHeight int
 }
 
-func (EffShowImages) effect() {}
+func (EffShowImage) effect() {}
+
+// EffDropImages asks the shell to delete images from the terminal: the
+// transcript no longer has them.
+type EffDropImages struct{ IDs []uint32 }
+
+func (EffDropImages) effect() {}
 
 // ImageToShow is one image to send: its reference in the store, its ID,
 // and its pixels.
@@ -120,12 +139,18 @@ func (s *State) onGraphics(ev any) bool {
 			g.requeue()
 		}
 	case ImageShown:
-		if img, ok := g.images[e.Ref]; ok && img.ID == e.ID {
+		g.sending = false
+		img, ok := g.images[e.Ref]
+		switch {
+		case !ok || img.ID != e.ID:
+			g.dropped = append(g.dropped, e.ID) // its messages left while it was sent
+		case img.Cols != e.Cols || img.Rows != e.Rows || img.Failed:
 			img.Cols, img.Rows, img.Failed = e.Cols, e.Rows, false
 			g.images[e.Ref] = img
 			s.redrawImage(e.Ref)
 		}
 	case ImageNotShown:
+		g.sending = false
 		if img, ok := g.images[e.Ref]; ok && img.ID == e.ID {
 			img.Failed = true
 			g.images[e.Ref] = img
@@ -143,13 +168,53 @@ func (s *State) onGraphics(ev any) bool {
 	return true
 }
 
-// requeue asks for every image that was given an ID again.
+// requeue asks for every image that was given an ID again, in the order
+// of their IDs.
 func (g *Graphics) requeue() {
+	refs := make([]string, 0, len(g.images))
 	for ref, img := range g.images {
 		if !img.Failed {
-			g.queued = append(g.queued, ref)
+			refs = append(refs, ref)
 		}
 	}
+	slices.SortFunc(refs, func(a, b string) int { return cmp.Compare(g.images[a].ID-g.base, g.images[b].ID-g.base) })
+	for _, ref := range refs {
+		g.enqueue(ref)
+	}
+}
+
+// enqueue queues an image to be sent, unless it is queued already.
+func (g *Graphics) enqueue(ref string) {
+	if !slices.Contains(g.queued, ref) {
+		g.queued = append(g.queued, ref)
+	}
+}
+
+// forgetImages forgets the images no message of yours has now, as after
+// the transcript was cleared, switched, or cut by going back, and has the
+// terminal delete them.
+func (s *State) forgetImages() {
+	g := &s.Graphics
+	if len(g.images) == 0 {
+		return
+	}
+	kept := map[string]bool{}
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == KindUser && strings.Contains(it.Raw, "<uah-image ") {
+			_, imgs := images.Split(it.Raw)
+			for _, img := range imgs {
+				kept[img.Ref] = true
+			}
+		}
+	}
+	for ref, img := range g.images {
+		if !kept[ref] {
+			delete(g.images, ref)
+			g.dropped = append(g.dropped, img.ID)
+		}
+	}
+	g.queued = slices.DeleteFunc(g.queued, func(ref string) bool { return !kept[ref] })
+	slices.Sort(g.dropped)
 }
 
 // noteImages gives each image of a message of yours an ID and queues it to
@@ -170,30 +235,32 @@ func (s *State) noteImages(it *Item) {
 		id := (g.base-1+g.next)%maxImageID + 1
 		g.next++
 		g.images[img.Ref] = ShownImage{ID: id, Width: img.Width, Height: img.Height}
-		g.queued = append(g.queued, img.Ref)
+		g.enqueue(img.Ref)
 	}
 }
 
-// showImages asks for the queued images, in the order they were queued.
+// showImages asks the terminal to delete the images dropped, and for the
+// first queued image when none is being sent.
 func (s *State) showImages() []Effect {
 	g := &s.Graphics
-	refs := g.queued
-	g.queued = nil
-	var out []ImageToShow
-	seen := map[string]bool{}
-	for _, ref := range refs {
-		img, ok := g.images[ref]
-		if !ok || seen[ref] {
-			continue
-		}
-		seen[ref] = true
-		out = append(out, ImageToShow{Ref: ref, ID: img.ID, Width: img.Width, Height: img.Height})
+	var out []Effect
+	if len(g.dropped) > 0 {
+		out = append(out, EffDropImages{IDs: g.dropped})
+		g.dropped = nil
 	}
-	if len(out) == 0 {
-		return nil
+	for !g.sending && len(g.queued) > 0 {
+		ref := g.queued[0]
+		g.queued = g.queued[1:]
+		if img, ok := g.images[ref]; ok {
+			g.sending = true
+			out = append(out, EffShowImage{
+				Image:     ImageToShow{Ref: ref, ID: img.ID, Width: img.Width, Height: img.Height},
+				CellWidth: g.CellWidth, CellHeight: g.CellHeight,
+			})
+		}
 	}
 
-	return []Effect{EffShowImages{Images: out, CellWidth: g.CellWidth, CellHeight: g.CellHeight}}
+	return out
 }
 
 // redrawImage raises the version of each message of yours with the image,

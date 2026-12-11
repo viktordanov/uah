@@ -366,7 +366,7 @@ func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history})
 		for _, e := range effects {
 			switch e.(type) {
-			case state.EffResolveLinks, state.EffShowImages: // the loaded messages' file links and images
+			case state.EffResolveLinks, state.EffShowImage, state.EffDropImages: // the loaded messages' file links and images
 				cmds = append(cmds, m.run(e))
 			}
 		}

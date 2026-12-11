@@ -117,6 +117,31 @@ func TestLoopSendsImagesAgainAfterExec(t *testing.T) {
 	require.NoError(t, h.stop())
 }
 
+// Images the model drops are deleted at once, and neither sent again
+// after Exec nor deleted again on leave; an ID never sent is not deleted.
+func TestLoopDropsImages(t *testing.T) {
+	h := startHarnessWith(t, counter{}, withGraphics)
+	h.waitFor("the first frame", func() bool { return h.log.viewCount() == 1 })
+	h.p.Send(PutImage(7, testSeq, nil))
+	h.p.Send(PutImage(9, strings.ReplaceAll(testSeq, "i=7", "i=9"), nil))
+	h.p.Send(DropImages(7, 8))
+	h.p.Send(countMsg{})
+	h.waitFor("the drop", func() bool { return contains(h.log.all(), "update term.countMsg") })
+	out := h.out.String()
+	assert.Contains(t, out, "\x1b_Ga=d,d=I,i=7,q=2\x1b\\")
+	assert.NotContains(t, out, "i=8", "never sent")
+
+	h.settle()
+	h.p.Send(cmdMsg{cmd: Exec(&fakeEditor{}, func(err error) Msg { return editedMsg{err} })})
+	h.waitFor("the callback", func() bool { return contains(h.log.all(), "update term.editedMsg") })
+	require.NoError(t, h.stop())
+	out = h.out.String()
+	after := out[strings.Index(out, "editor ran"):]
+	assert.NotContains(t, after, testSeq, "7 is not sent again")
+	assert.Contains(t, after, strings.ReplaceAll(testSeq, "i=7", "i=9"))
+	assert.Equal(t, 1, strings.Count(out, "\x1b_Ga=d,d=I,i=7,"), "deleted once")
+}
+
 func TestVersionAtLeast(t *testing.T) {
 	for v, want := range map[string]bool{
 		"3.6": true, "3.6.0": true, "3.6.9": true, "3.7beta2": true, "3.10.1": true, "4": true,

@@ -71,8 +71,8 @@ func imageRows(lines []string) []string {
 // row and column, on the band after the indent.
 func TestImageShowsUnderYourMessage(t *testing.T) {
 	s, effects := withImage(t, true)
-	require.Equal(t, []state.Effect{state.EffShowImages{
-		Images:    []state.ImageToShow{{Ref: imgRef, ID: imgID, Width: 300, Height: 200}},
+	require.Equal(t, []state.Effect{state.EffShowImage{
+		Image:     state.ImageToShow{Ref: imgRef, ID: imgID, Width: 300, Height: 200},
 		CellWidth: 10, CellHeight: 20,
 	}}, effects)
 	assert.Empty(t, imageRows(imageScreen(s, 100)), "not before the terminal has it")
@@ -151,6 +151,27 @@ func TestCopyLeavesTheImageOut(t *testing.T) {
 	}
 	text, _ := render.SelectedText(s, c, f)
 	assert.Equal(t, "look at [Image #1]", text)
+}
+
+// A copy that starts on an image row has the text of the items after it.
+func TestCopyFromAnImageRow(t *testing.T) {
+	s, _ := withImage(t, true)
+	s = apply(s, state.ImageShown{Ref: imgRef, ID: imgID, Cols: 3, Rows: 2},
+		core.UserMessage{ID: "u2", Text: "and this"})
+	c := render.NewCache(render.Amber)
+	f := render.Frame{Width: 100, Height: 24, Composer: "λ ", ComposerHeight: 1}
+	lines := imageScreen(s, 100)
+	row := indexOf(lines, imageRows(lines)[0])
+	_, _ = render.Screen(s, c, f)
+	at, _, ok := c.At(4, row, false)
+	require.True(t, ok)
+	require.Equal(t, "msg:u1", at.Key)
+	s = apply(s,
+		state.MousePress{At: at, When: t0},
+		state.MouseDrag{At: state.TextPos{Key: "msg:u2", Line: 2, Col: 50}},
+	)
+	text, _ := render.SelectedText(s, c, f)
+	assert.Contains(t, text, "and this")
 }
 
 // A chip drawn over an image row (the new-output pill, a toast) cuts it at

@@ -167,6 +167,7 @@ func (s *State) onRewound(e engine.Rewound) {
 		delete(s.index, it.Key)
 	}
 	s.Items = s.Items[:i]
+	s.forgetImages()
 	s.streaming = nil // a rewind needs an idle session, so none is left; none may outlive its item
 	s.agentIDs = slices.DeleteFunc(s.agentIDs, func(id string) bool {
 		_, kept := s.index["agent:"+id]

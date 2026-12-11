@@ -103,6 +103,22 @@ func TestTUI_ImageInTheTranscript(t *testing.T) {
 	assert.Len(t, dr.images, 2, "a height change places nothing again")
 }
 
+// TestTUI_NewSessionDropsImages: the images of a transcript that leaves
+// are deleted from the terminal.
+func TestTUI_NewSessionDropsImages(t *testing.T) {
+	dr := start(t, bigImageDeps(t))
+	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: cellH})
+	sendImage(dr)
+	dr.until("the image is sent", func() bool { return len(dr.images) == 1 })
+	id, _, _ := placement(t, dr.images[0])
+	dr.waitIdle()
+	dr.typeText("/new")
+	dr.key(term.KeyEnter, 0)
+	dr.until("the image is deleted", func() bool { return len(dr.drops) == 1 })
+	assert.Equal(t, term.DropImages(id), dr.drops[0])
+	assert.Zero(t, rowsOf(dr.m.View().Content, id))
+}
+
 // TestTUI_NoImageWithoutGraphics: a terminal that does not draw images
 // gets none, and your message shows its text placeholder only.
 func TestTUI_NoImageWithoutGraphics(t *testing.T) {

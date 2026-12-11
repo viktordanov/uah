@@ -26,11 +26,15 @@ func SelectedText(s state.State, c *Cache, f Frame) (string, int) {
 	}
 	cp := copier{s: s, st: c.styles}
 	add := cp.add
-	if start.Key == state.BannerKey {
+	// started says the copy reached its first item, which may give no text
+	// (a selection that starts on an image).
+	started := start.Key == state.BannerKey
+	if started {
 		add(state.BannerKey, 0, c.styles.banner(s, f.Version, f.Width), false)
 	}
 	for i, it := range s.Items {
-		if it.Key == start.Key || len(cp.out) > 0 {
+		started = started || it.Key == start.Key
+		if started {
 			lines := c.transcriptLines(&s, i, f.Width)
 			add(it.Key, gutter(it), lines, len(lines) > len(c.ownLines(&s, i, f.Width)))
 		}

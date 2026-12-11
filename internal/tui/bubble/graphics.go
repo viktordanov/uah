@@ -14,10 +14,12 @@ import (
 
 // Images in the transcript: term reports a terminal that draws kitty's
 // Unicode placeholders (term.GraphicsMsg), the reducer gives each image of
-// your messages an ID and asks for it (state.EffShowImages), and the shell
+// your messages an ID and asks for it (state.EffShowImage), and the shell
 // reads it from the store, scales it to its preview, and sends it to the
-// terminal as a virtual placement (term.PutImage), one image at a time and
-// off the update loop. The renderer then draws its placeholder cells.
+// terminal as a virtual placement (term.PutImage), off the update loop.
+// The answer (ImageShown or ImageNotShown) lets the reducer ask for the
+// next, one image at a time. The renderer then draws its placeholder
+// cells. Images the transcript dropped are deleted (term.DropImages).
 
 // imageMargin is the cells of a row an image leaves free: the band's
 // indent before it and as many after it.
@@ -26,12 +28,9 @@ const imageMargin = 4
 // errNoStore is an image to show without an image store.
 var errNoStore = errors.New("no image store")
 
-// imageSentMsg is one image sent to the terminal, or not; the images after
-// it follow.
-type imageSentMsg struct {
-	result any // state.ImageShown or state.ImageNotShown
-	rest   state.EffShowImages
-}
+// imageSentMsg is the answer for an image asked for: state.ImageShown or
+// state.ImageNotShown.
+type imageSentMsg struct{ result any }
 
 // onSize takes the window's new size; a new width may give an image other
 // cells.
@@ -46,71 +45,59 @@ func (m Model) onSize(msg term.WindowSizeMsg) (term.Model, term.Cmd) {
 	return m, nil
 }
 
-// onGraphics takes the terminal's report that it draws images, and each
-// image sent.
+// onGraphics takes the terminal's report that it draws images, and the
+// answer for each image asked for.
 func (m Model) onGraphics(msg term.Msg) (term.Model, term.Cmd) {
 	switch msg := msg.(type) {
 	case term.GraphicsMsg:
 		return m.dispatch(state.GraphicsReported{CellWidth: msg.CellWidth, CellHeight: msg.CellHeight, Base: rand.Uint32()}) //nolint:gosec // an ID, not a secret
 	case imageSentMsg:
-		return m.onImageSent(msg)
+		return m.dispatch(msg.result)
 	}
 
 	return m, nil
 }
 
-// onImageSent records one image sent and sends the next.
-func (m Model) onImageSent(msg imageSentMsg) (term.Model, term.Cmd) {
-	next, cmd := m.dispatch(msg.result)
-	nm, ok := next.(Model)
-	if !ok {
-		return next, cmd
-	}
-
-	return nm, term.Batch(cmd, nm.showNext(msg.rest))
-}
-
 // runGraphics runs the images' effects; ok is false for any other.
 func (m Model) runGraphics(e state.Effect) (term.Cmd, bool) {
-	show, ok := e.(state.EffShowImages)
-	if !ok {
-		return nil, false
+	switch e := e.(type) {
+	case state.EffShowImage:
+		return m.showImage(e), true
+	case state.EffDropImages:
+		ids := e.IDs
+
+		return func() term.Msg { return term.DropImages(ids...) }, true
 	}
 
-	return m.showNext(show), true
+	return nil, false
 }
 
-// showNext sends the first of the images whose cells the terminal does not
-// show yet, as the window is now wide; the rest follow when it is sent.
-func (m Model) showNext(e state.EffShowImages) term.Cmd {
-	store := m.deps.Images
-	for len(e.Images) > 0 {
-		img := e.Images[0]
-		e.Images = e.Images[1:]
-		cols, rows, pw, ph := images.Cells(img.Width, img.Height, e.CellWidth, e.CellHeight, m.w-imageMargin)
-		if cols == 0 {
-			continue
+// showImage sends an image in the cells it takes as the window is now
+// wide, unless the terminal shows it in those cells already.
+func (m Model) showImage(e state.EffShowImage) term.Cmd {
+	img, store := e.Image, m.deps.Images
+	cols, rows, pw, ph := images.Cells(img.Width, img.Height, e.CellWidth, e.CellHeight, m.w-imageMargin)
+	shown, ok := m.st.Graphics.Image(img.Ref)
+	if cols == 0 || ok && shown.ID == img.ID && shown.Cols == cols && shown.Rows == rows {
+		answer := state.ImageShown{Ref: img.Ref, ID: img.ID, Cols: shown.Cols, Rows: shown.Rows}
+		if !ok {
+			answer.Cols, answer.Rows = 0, 0
 		}
-		if shown, ok := m.st.Graphics.Image(img.Ref); ok && shown.ID == img.ID && shown.Cols == cols && shown.Rows == rows {
-			continue
-		}
-		rest := e
 
-		return func() term.Msg {
-			if store == nil {
-				return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, ID: img.ID, Err: errNoStore}, rest: rest}
-			}
-			seq, err := placeImage(*store, img, cols, rows, pw, ph, e.CellWidth, e.CellHeight)
-			if err != nil {
-				return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, ID: img.ID, Err: err}, rest: rest}
-			}
-			shown := state.ImageShown{Ref: img.Ref, ID: img.ID, Cols: cols, Rows: rows}
-
-			return term.PutImage(img.ID, seq, imageSentMsg{result: shown, rest: rest})
-		}
+		return func() term.Msg { return imageSentMsg{result: answer} }
 	}
 
-	return nil
+	return func() term.Msg {
+		if store == nil {
+			return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, ID: img.ID, Err: errNoStore}}
+		}
+		seq, err := placeImage(*store, img, cols, rows, pw, ph, e.CellWidth, e.CellHeight)
+		if err != nil {
+			return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, ID: img.ID, Err: err}}
+		}
+
+		return term.PutImage(img.ID, seq, imageSentMsg{result: state.ImageShown{Ref: img.Ref, ID: img.ID, Cols: cols, Rows: rows}})
+	}
 }
 
 // placeImage is the sequence that sends an image's preview to the terminal

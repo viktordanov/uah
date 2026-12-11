@@ -70,6 +70,8 @@ type driver struct {
 	// images are the images sent to the terminal, as term.Program would
 	// write them (term.ImageMsg).
 	images []term.ImageMsg
+	// drops are the messages that delete images (term.DropImages).
+	drops []term.Msg
 }
 
 func start(t *testing.T, d bubble.Deps) *driver {
@@ -136,6 +138,11 @@ func (d *driver) send(msg term.Msg) {
 		if msg.Then != nil {
 			d.send(msg.Then)
 		}
+
+		return
+	}
+	if fmt.Sprintf("%T", msg) == fmt.Sprintf("%T", term.DropImages()) {
+		d.drops = append(d.drops, msg)
 
 		return
 	}
