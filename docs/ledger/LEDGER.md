@@ -18,7 +18,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 167 | GPT-6.3 Astra and Codex 0.177 | building | Agent: build; then owner tries it |
+| 167 | GPT-6.3 Astra and Codex 0.177 | built | Owner: default model, persistent mode ([Open](167-gpt-6-3/README.md)) |
 | 166 | Review with instructions, and a session to continue | built | Ships with the next release; `uah review -s` (D4) later |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -122,6 +122,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Added; a build agent on `ledger/167-gpt-6-3`.
+- 2026-12-12 · Built and merged into `feat/compaction-strategy` (1eaff8b2..1eafa2de): uah asks as Codex 0.177.1, so the login lists gpt-6.3-astra; the bundled list is the live one with 6.3 first; a `gpt-6.3` profile row from E1; `persistent` is read but never offered or sent. Real calls correct: tools, remote compaction mid-turn, an image. Open for the owner: the default model (A kept), persistent mode, audio.
 
 ### 166 · Review with instructions, and a session to continue
 
