@@ -268,6 +268,29 @@ func TestEffortUpdates(t *testing.T) {
 	assert.False(t, m.EffortUpdates("openrouter", "gpt-6.1-sol"), "only OpenAI's providers, as in Codex")
 }
 
+// TestCapabilities_ACachedListWithoutTheModel: a list cached before the
+// model came, such as one asked for as client 0.169.0 without
+// gpt-6.3-astra, answers for the models it has; for a model it lacks, the
+// bundled entry answers, as it does for the window.
+func TestCapabilities_ACachedListWithoutTheModel(t *testing.T) {
+	ctx := context.Background()
+	old := []models.Model{{ID: "gpt-6.2-astra", ContextWindow: 272_000}} // no updates, no verbosity
+	m := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{Models: old})
+	require.Equal(t, models.OriginLive, m.Catalog(ctx, models.ProviderCodex, models.Online).Origin)
+	require.Equal(t, models.OriginCached, m.Cached(models.ProviderCodex).Origin)
+
+	assert.True(t, m.EffortUpdates(models.ProviderCodex, "gpt-6.3-astra"), "from the bundled entry")
+	verbosity, ignored := m.Verbosity(models.ProviderCodex, "gpt-6.3-astra", "high")
+	assert.Equal(t, "high", verbosity, "the override applies, as the bundled entry supports verbosity")
+	assert.False(t, ignored)
+	assert.True(t, m.ApplyPatch(models.ProviderCodex, "gpt-6.3-astra"))
+
+	assert.False(t, m.EffortUpdates(models.ProviderCodex, "gpt-6.2-astra"), "the cached entry answers for a model it has")
+	verbosity, ignored = m.Verbosity(models.ProviderCodex, "gpt-6.2-astra", "high")
+	assert.Empty(t, verbosity)
+	assert.True(t, ignored)
+}
+
 // TestBundled_KnowsTheCurrentModels: with no cached list (a fresh state
 // directory), each model of the ChatGPT backend's current list resolves
 // from the bundled catalog with its own entry, so a session on it gets its
