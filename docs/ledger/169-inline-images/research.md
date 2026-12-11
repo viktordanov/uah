@@ -1,0 +1,154 @@
+# 169 · Show images in the transcript: research
+
+Researched at 1eaf9e79 (`feat/compaction-strategy`) on 2026-12-12. Codex at rust-v0.177.3 (commit 58a34cde); its image files did not change from rust-v0.176.0 (131c5624), where #66189 shipped. Paths below are under `codex-rs/tui/src/`. iTerm2 at v3.6.9 (c30dfc51, 2026-03-10) and its nightlies to 2026-12-11.
+
+## Summary
+
+Codex draws images with the kitty graphics protocol, or with sixel where kitty's protocol is missing. It finds the terminal from its environment and gets the cell's size from the window size ioctl. Each frame, it places the visible part of each image as a cropped image at the cursor, and deletes and redraws an image when that part changes. uah's line renderer scrolls rows with scroll regions and erases rows before it writes them, so it builds on the part of the protocol that Codex uses only inside tmux: virtual placements drawn with Unicode placeholder cells. The image is sent once. Its cells are text that the renderer moves, clips and erases like any other text. Kitty, Ghostty and iTerm2 3.6 and later draw these cells. Every other terminal, and tmux, keeps today's `[Image #N]` text.
+
+## What Codex does
+
+**Protocols.** There are three: `ImageProtocol::{Kitty, KittyLocalFile, Sixel}` (`terminal_capabilities/images.rs:24-29`).
+
+- Kitty sends PNG bytes directly in 4096-byte chunks: `a=T,t=d,f=100,c=…,r=…,q=2,i=…,m=…,C=1` (`pets/image_protocol.rs:114-142`).
+- KittyLocalFile sends a temporary PNG file's path (`t=f`, `:144-159`). Codex uses it for iTerm2.
+- Sixel goes through Codex's own encoder (`pets/sixel.rs`).
+
+There is no halfblock fallback and no iTerm2 OSC 1337.
+
+**Detection.** Codex reads only the environment and never queries the terminal (`terminal_capabilities/images.rs:82-171`):
+
+1. tmux turns it off (`:83`), unless Codex runs fullscreen with `allow-passthrough`. Zellij turns it off too (`:87`).
+2. `KITTY_WINDOW_ID` and WezTerm's variables select Kitty (`:116-121`).
+3. iTerm2 3.6 or later selects KittyLocalFile, and older iTerm2 gets "upgrade required" (`:21`, `:161-167`).
+4. kitty, ghostty or wezterm in `TERM` or `TERM_PROGRAM` selects Kitty (`:186-196`).
+5. Windows Terminal, foot, mlterm, or `sixel` in `TERM` selects Sixel (`:198-203`).
+
+**Size.**
+
+- **The cell's size** comes from the window size ioctl (`crossterm::terminal::window_size`), as pixels divided by cells. Codex rejects a cell over 65,536 pixels (`tui/image_cells.rs:6-21`), and assumes 8×16 when there is no report (`transcript_image.rs:123-124`).
+- **An inline image** is at most 768 pixels wide when its ratio is 2:1 or more, 480 for any other landscape image, and 400 for the rest. It is at most 400 pixels high, or 6 rows in fullscreen tmux. It is never wider than the columns available (`transcript_image.rs:148-161`).
+- **The cells.** The pixels are padded with transparency to whole cells, because kitty stretches an image to the cells it is placed in (`:282-295`). The cells are columns = ⌈w/cell⌉ and rows = ⌈h/cell⌉.
+
+**Where images show.** In the transcript view (`transcript_view.rs:536-575`) and, since #66189, in the pager. A message's image labels are swapped for previews in the drawn rows, and the text is kept for copy and find (`transcript_view/text_images.rs:1`, `PreviewKind::Inline` at `:61`). This covers your pasted images, local Markdown images in replies (#64254), and tool and generated images. Codex asks only for the images in view (`request_visible_images`, `transcript_view.rs:536`), and loads them in the background (#65079).
+
+**Redraws.** After each frame, Codex compares the image placements with the frame before (`custom_terminal.rs:405-540`):
+
+- An image that left is deleted with `a=d,d=I` (`:462-471`, `pets/image_protocol.rs:60-62`).
+- An image with the same pixels that only moved gets `a=d,d=i` and a new `a=p` (`:96-102`, `custom_terminal.rs:517`).
+- Any other image is cropped to its visible rows and sent again at the cursor (`transcript_image.rs:210-277`).
+
+Inside tmux, the virtual placement writes U+10EEEE cells. Only the first cell of a row gets a row diacritic, and the cells after it inherit (`pets/image_protocol.rs:79-91`). iTerm2 "does not retain image data" (`terminal_capabilities/images.rs:10-12`), which is why Codex sends iTerm2 a file and resends every frame.
+
+**Settings.** Pets have a protocol choice (`auto`, `kitty`, `sixel`; `pets/image_protocol.rs:30-58`). Transcript images have no setting and no feature flag (searched `features/src/lib.rs` and the config for `transcript_images`, `inline_images`, `show_images`).
+
+## What uah had
+
+- `bubble` and `render` draw the transcript as lines, and `term/screen.go` writes only the rows that changed. It erases each row before writing it, and moves rows with DECSTBM scroll regions (`term/screen.go:115-187`, `:364-430`).
+- uah left Bubble Tea after 1.8.4 for its own terminal layer (`internal/tui/README.md`, "The terminal layer"), so the lead's note about Bubble Tea v2's cell renderer applies to `term.Screen` instead.
+- A message keeps its image tags in `Item.Raw` (`state/reduce.go:132`, `state/runevents.go:54`), and its text shows `[Image #N]`.
+- `charmbracelet/x/ansi` v0.11.8, already a dependency, has the kitty encoder (`ansi/kitty`: options, chunking, `Placeholder`, `Diacritic`) and an iTerm2 package.
+
+## Design taken
+
+1. **Kitty Unicode placeholders, in every supported terminal.** An image is sent once (`a=T,f=100,U=1,C=1,c,r,q=2`, chunked, through `kitty.EncodeGraphics`) as a virtual placement. Each image row in the transcript is then `U+10EEEE` plus a row and a column diacritic per cell, in the foreground colour `38;2;R;G;B`, which carries the image's 24-bit ID.
+   - **Every cell carries both diacritics.** A cut by the window edge, the pill, a toast or the peek overlay then never leaves a cell that relies on the cell before it.
+   - **The rows are ordinary lines.** The screen's scroll, span and erase logic needs no change. A partly visible image shows its visible cells, and nothing is redrawn on a scroll.
+   - **Clearing the screen keeps the placements.** The renderer's full redraw after a resize clears the screen with ED 2, and kitty's clear filters skip virtual placements (`kitty/graphics.c:2978-2993` at kitty 68a45646; ED at `kitty/screen.c:5751-5759`). Ghostty's clear deletes only visible, non-virtual placements (`src/terminal/kitty/graphics_storage.zig:1370-1390`, `:1611-1628` at ghostty 90c60853). Positional deletes in iTerm2 skip them too (`KittyImageController.swift:108-111` at v3.6.9).
+2. **Which terminals.** The environment decides, as in Codex (`term/graphics.go`, `placeholdersFor`):
+   - kitty (`TERM` with kitty, or `KITTY_WINDOW_ID`);
+   - Ghostty (`TERM` xterm-ghostty, or `TERM_PROGRAM` ghostty);
+   - iTerm2 3.6 or later (`TERM_PROGRAM_VERSION`, or `LC_TERMINAL` and `LC_TERMINAL_VERSION` over ssh).
+
+   The true colour profile is required, because a downsampled colour, or no colour with `NO_COLOR`, names another image. Images are off inside tmux, screen and zellij. A `TERM_PROGRAM` that names another terminal wins over inherited kitty variables.
+3. **iTerm2 draws placeholders from 3.6.0.**
+   - The Metal renderer has `kittyImageRuns` at v3.6.0, v3.6.4 and v3.6.9 (`sources/Metal/iTermMetalDriver.m`). `KittyImageRenderer.swift:105-140` at v3.6.9 draws "unicode placeholder runs".
+   - The December 2026 nightlies fix details: diacritics read by position (8f2c8bbe), and stacking and missing placements (85c707f0). Neither applies to cells with explicit row and column diacritics and a 24-bit ID.
+   - Codex's own iTerm2 path never uses placeholders (it uses cursor placements with files), so this needs the owner's look.
+4. **The cell's size** comes from `TIOCGWINSZ`, as in Codex. When there is no report, the default is 8×16. Each side is capped at 1,024 pixels and the cell at 65,536 pixels. The size is read again after every resize, and a change places the images again.
+5. **Size.** Codex's inline budget (`images.Cells`), at most the window's width less 4 cells. The preview is scaled with CatmullRom and padded to whole cells (`images.Store.Preview`).
+6. **Where.** Under your message's text, inside its band, one band row before and after each image. The text keeps `[Image #N]`.
+7. **Lifecycle.**
+   - **Who does what.** `state` gives each image in a message an ID and asks for it (`EffShowImages`); `noteImages` runs from `put` and `update`, like `noteLinks`. `bubble` reads, scales and encodes each image off the update loop, one at a time, and returns `term.PutImage`. `term` writes the bytes between frames, then hands the model `state.ImageShown`, so a frame never draws cells before the image is there.
+   - **ctrl+g and the other editors.** The image went with the alt screen, so `term` sends every image again after it takes the terminal back.
+   - **Leaving.** `term` deletes every image it sent (`a=d,d=I`) on every exit path, as part of the restore sequence.
+   - **A width change** asks for every image again, and the shell sends again only those whose cells change.
+8. **Passes that restyle lines.** Going back's fade, the selection, the search's matches and the copy leave image rows alone: their colour is the image's ID, and their cells are not text.
+
+## Decisions for the owner
+
+All are Open, with the default taken.
+
+1. **Where the image goes.** Codex swaps a label for its preview inside the text. Default: under the message text, which leaves the text and its wrapping unchanged.
+2. **Which images.** Default: your messages only. Images in tool results (`view_image`), MCP results and Markdown replies, which Codex also shows, are not shown.
+3. **Terminals without placeholders.** WezTerm, foot, Windows Terminal and Konsole would need Codex's per-frame crop and redraw, or sixel. Default: text only. WezTerm lacks placeholders as far as checked; not verified.
+4. **tmux.** Placeholders are text, so tmux moves them with the pane. The transmission still needs `allow-passthrough on` and DCS wrapping, as in Codex's fullscreen tmux mode. Default: off, as the owner expects.
+5. **When images are sent.** Default: every image in the transcript as soon as it appears, including a resumed session's images. Codex sends only the images in view. A session with many large images sends them all once at start.
+6. **A setting to turn images off.** Codex has none for transcript images. Default: none, so rule 8 does not apply.
+7. **Detection.** Default: the environment only, as Codex does. A kitty graphics query (`a=q`) would also find terminals behind ssh without `TERM_PROGRAM`, at the cost of an answer to wait for.
+8. **Faded views.** Going back and searching fade the text but leave images in full colour. Fading them needs the image sent again with lowered alpha. Default: left as they are.
+
+## Verification
+
+- **term** (`graphics_test.go`, `screen_graphics_vt_test.go`):
+  - the detection table;
+  - `GraphicsMsg` after the first size;
+  - an image written between frames before its message;
+  - nothing written to a terminal without images;
+  - deletes on leave, before the alt screen goes;
+  - deletes before ctrl+g's editor and the last sequence of each image sent again after it, before the redraw;
+  - uah's frames with an image, streamed and scrolled through `Screen` into the x/vt emulator, every cell checked in all optimization variants, and the placeholder cells checked after each frame.
+- **images** (`preview_test.go`): the sizes, the padding, and the refusal of references outside the store.
+- **state** (`graphics_test.go`):
+  - IDs given once per image, from a random base, within 24 bits and never 0;
+  - history noted before the report;
+  - versions raised on `ImageShown`;
+  - stale IDs ignored;
+  - refits and cell changes.
+- **render** (`graphics_test.go`):
+  - the exact escape sequences and the band layout;
+  - nothing without graphics or before the image is shown;
+  - a cut to the window;
+  - search and selection leaving image rows;
+  - a copy that leaves them out;
+  - a chip, `ansi.Cut` and `TruncateLeft` that keep whole cells.
+- **bubble** (`graphics_test.go`), through the real embedded engine and fakellm, with a fake terminal that reports graphics or not:
+  - ctrl+v, then send;
+  - one chunked, quiet transmission sized 48×15 for 1280×800 at 10×20 cells;
+  - placeholder rows in the view;
+  - a narrower window placing the image again at 36×12;
+  - none without graphics;
+  - a resumed session's image sent from its history.
+- **Manual.** The pixels cannot be seen in a test. Build the branch (`go build -o uah-169 ./cmd/uah`), then in kitty, Ghostty, and iTerm2 3.6 or later, and once inside tmux:
+  1. Run `./uah-169`, copy a screenshot, press ctrl+v, type a question, and press enter.
+  2. Check the image shows under the message.
+  3. Scroll it half off the top with the wheel; the visible half shows.
+  4. Resize the window narrower; the image shrinks.
+  5. Press ctrl+g, quit the editor, and check the image is back.
+  6. Quit, and check `uah-169 resume --last` shows the image again.
+  7. Inside tmux the message shows only `[Image #1]`.
+
+## Size and risk
+
+M. Risks:
+
+- terminals that report kitty or Ghostty but draw placeholders differently;
+- iTerm2 placeholder bugs in 3.6.x releases;
+- a burst of transmissions when a session with many images resumes.
+
+## Sources
+
+- Codex at rust-v0.177.3:
+  - `terminal_capabilities/images.rs`;
+  - `pets/image_protocol.rs`;
+  - `transcript_image.rs`;
+  - `tui/image_cells.rs`;
+  - `custom_terminal.rs`;
+  - `transcript_view.rs`;
+  - `transcript_view/text_images.rs`, `image_requests.rs`;
+  - `features/src/lib.rs`;
+  - PRs #66122 (01bc072f, pasting several copied images) and #66189 (7d6f0470, pager placements);
+  - the history of `transcript_image.rs` (#61919, #63801, #64254, #65079, #66037, #66189, #66293).
+- iTerm2: `sources/KittyImageCommand.swift`, `KittyImageController.swift` and `KittyImageRenderer.swift` at v3.6.9; `sources/Metal/iTermMetalDriver.m` at v3.6.0, v3.6.4 and v3.6.9; commits 8f2c8bbe and 85c707f0.
+- Ghostty at 90c60853: `src/terminal/kitty/graphics_storage.zig`, `src/terminal/Terminal.zig` (`eraseDisplay`).
+- kitty at 68a45646: `kitty/graphics.c` (the clear filters) and `kitty/screen.c` (ED, the alt screen); kitty's graphics protocol, Unicode placeholders section; `charmbracelet/x/ansi` v0.11.8 `kitty/`.
