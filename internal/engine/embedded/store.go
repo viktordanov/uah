@@ -44,7 +44,7 @@ type runStore struct {
 // messages go through the inbox, so the model is asked once its result is
 // in. The run's output goes to runs/<id>/events.jsonl only: the runner's
 // copy in logs/<time>.jsonl was byte for byte the same, and nothing read it.
-func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput, clear bool) (runStore, error) {
+func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput, clearing bool) (runStore, error) {
 	store, err := localfile.New(w.l.SessionsDir)
 	if err != nil {
 		return runStore{}, fmt.Errorf("failed to open the session store: %w", err)
@@ -69,8 +69,8 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		}
 		w.prepared = replayPrepared(log.items, cuts)
 		w.prepared.source = w.ruleSource(req)
-		messages = w.prepare(ctx, req, messages, clear)
-		if note := w.forkNote(req); note != "" && !clear {
+		messages = w.prepare(ctx, req, messages, clearing)
+		if note := w.forkNote(req); note != "" && !clearing {
 			messages = append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
 		}
 	}

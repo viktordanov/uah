@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -11,10 +12,67 @@ import (
 	"github.com/viktordanov/uah/internal/config"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/hooks"
+	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/sandbox"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/shellenv"
 )
+
+type instructionSet struct {
+	loaded *session.InstructionsLoaded
+	text   string
+	scope  instructions.Scope
+}
+
+// sessionInstructions fixes the outer boundary at session open. New task
+// paths may contribute rules under it, never beyond it.
+func sessionInstructions(workspace string, cfg config.Config, enabled bool) (instructionSet, error) {
+	if !enabled {
+		return instructionSet{}, nil
+	}
+	fallbacks, markers, limit := cfg.InstructionOptions()
+	dirs, err := instructions.ProjectDirs(workspace, markers)
+	if err != nil {
+		return instructionSet{}, fmt.Errorf("failed to find instruction root: %w", err)
+	}
+	scope := instructions.Scope{Root: dirs[0], FallbackFilenames: fallbacks, MaxBytes: limit}
+	loaded, text, err := loadInstructions(workspace, cfg)
+
+	return instructionSet{loaded: loaded, text: text, scope: scope}, err
+}
+
+// loadInstructions discovers and assembles instruction files, returning the
+// event to report and the assembled files ("" when there are none).
+func loadInstructions(workspace string, cfg config.Config) (*session.InstructionsLoaded, string, error) {
+	fallbacks, markers, maxBytes := cfg.InstructionOptions()
+	codexHome := os.Getenv("CODEX_HOME")
+	if codexHome == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			codexHome = filepath.Join(home, ".codex")
+		}
+	}
+	userFiles := []string{filepath.Join(config.Dir(), "AGENTS.md")}
+	if codexHome != "" {
+		userFiles = append(userFiles, filepath.Join(codexHome, "AGENTS.md"))
+	}
+	files, err := instructions.Discover(workspace, userFiles, instructions.Options{FallbackFilenames: fallbacks, RootMarkers: markers})
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to find instructions: %w", err)
+	}
+	if len(files) == 0 {
+		return nil, "", nil
+	}
+	text, used, truncated, err := instructions.Assemble(files, maxBytes)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to read instructions: %w", err)
+	}
+	paths := make([]string, 0, len(used))
+	for _, f := range used {
+		paths = append(paths, f.Path)
+	}
+
+	return &session.InstructionsLoaded{Files: paths, Bytes: len(text), Truncated: truncated}, text, nil
+}
 
 // ContextSettings are context preparation's module settings: the user's
 // prompts folder next to the configuration file, the ids [context] modules

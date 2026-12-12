@@ -131,7 +131,7 @@ func (c *patchRuleCheck) verify(targets patch.Targets) error {
 		return fmt.Errorf("apply_patch could not recheck the instructions: %w", err)
 	}
 	if c.Digest != rules.digest() {
-		return errors.New("apply_patch stopped. No files written. Instructions changed since the patch was checked. Review the current rules before submitting a new patch.")
+		return errors.New("apply_patch stopped. No files written. Instructions changed since the patch was checked. Review the current rules before submitting a new patch")
 	}
 
 	return nil

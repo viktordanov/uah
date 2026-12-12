@@ -29,7 +29,7 @@ Later files are more specific. Empty files are skipped. `ProjectDirs` is exporte
 
 With context preparation and instruction loading enabled, `TaskPaths` extracts explicit paths such as `api/main.go`, `@api/main.go:12` and quoted paths with spaces. `Scope.ForPaths` checks just the ancestor directories below the workspace, including an explicitly named directory and existing parents of a new file. The same selection order applies as at startup. A rule applies to its directory and descendants. Paths outside the workspace, traversal, protected directories and symlink targets cannot select external instructions.
 
-The embedded engine refreshes project rules between the original project root and the workspace separately. `os.OpenRoot` confines these reads and changing `@` references to the original project root. Nested task and patch rules have the narrower workspace boundary. Each lookup shares the configured text budget up to 32 KiB. A truncated rule identifies the file that still needs reading. The model sees only changed rules, including a notice when a previously active file disappears.
+The embedded engine refreshes project rules between the original project root and the workspace separately. `os.OpenRoot` confines these reads and changing `@` references to the original project root. Nested task and patch rules have the narrower workspace boundary. Each message selects up to 32 distinct paths. A lookup checks up to 128 directories and shares the configured text budget up to 32 KiB. A truncated rule identifies the file that still needs reading. The model sees only changed rules, including a notice when a previously active file disappears.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="includes" files="include.go instructions.go" -->

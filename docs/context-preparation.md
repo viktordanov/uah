@@ -82,7 +82,7 @@ Go: when the build cache cannot be written in the sandbox, ...
 - **Prompt cache.** Updates follow the existing messages. They leave the system prompt and earlier messages in place.
 - **Turning it off.** Set `context_preparation = false`, pass `--no-context-preparation`, or set `UAH_CONTEXT_PREPARATION=off`. This also turns off the path checks below.
 
-When a task names `api/main.go`, uah checks `api` for a more specific instruction file before sending the task. It checks just the named paths and their ancestors in the workspace. An `AGENTS.override.md` takes precedence over `AGENTS.md`, followed by any configured fallback names. Closer directories take precedence. User instructions outside the project come from the host prompt loaded at startup.
+When a task names `api/main.go`, uah checks `api` for a more specific instruction file before sending the task. It checks up to 32 distinct path mentions per message and their ancestors in the workspace. Each lookup checks at most 128 directories and shares the configured text limit up to 32 KiB. A truncated instruction names the file to read. An `AGENTS.override.md` takes precedence over `AGENTS.md`, followed by any configured fallback names. Closer directories take precedence. User instructions outside the project come from the host prompt loaded at startup.
 
 `apply_patch` checks both ends of a move and every other target. If the model has yet to see an applicable rule, the call returns that rule without writing anything. A new call is required. A rule change while approval is pending also stops the write. Normal approvals and sandbox limits still apply. Shell commands do not go through this patch check.
 
@@ -422,7 +422,7 @@ A module's `check` is the only part of a module that runs, and it runs with thes
 - **No shell:** `argv[0]` must be a name that uah finds on `PATH`, or an absolute path; a relative path with a `/` is an error. The other words are passed as they are, so `;`, `|`, and `$(...)` are plain characters.
 - **Sandbox:** it runs in a sandbox: read-only, with no network, in the workspace. Where the system has no sandbox, checks do not run, and a module with a check does not apply.
 - **Environment and time:** its environment is only `PATH` and `HOME`. It has no stdin, its output is discarded, and it is killed after 2 seconds.
-- **When it runs:** it runs only when every earlier condition matched, and at most once per session for the same command.
+- **When it runs:** it runs only when every earlier condition matched, and at most once per preparation pass for the same command. A clear or a change to the sandbox can trigger another pass.
 
 <sub>[↑ Back to top](#context-preparation)</sub>
 

@@ -21,7 +21,7 @@ func TaskPaths(text string) []string {
 	// should neither allocate a slice of every word nor fill the limit
 	// with repeated mentions of the same path.
 	seen := make(map[string]bool)
-	for len(text) > 0 {
+	for text != "" {
 		at := pathWord.FindStringIndex(text)
 		if at == nil {
 			break
@@ -66,5 +66,6 @@ func allowedPath(p string) bool {
 			return false
 		}
 	}
+
 	return true
 }

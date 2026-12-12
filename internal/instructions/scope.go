@@ -125,7 +125,7 @@ func (s Scope) rule(root *os.Root, dir string, limit int) (Rule, error) {
 		if len(data) == 0 {
 			continue
 		}
-		if len(data) <= limit && len(strings.TrimSpace(string(data))) == 0 {
+		if len(data) <= limit && strings.TrimSpace(string(data)) == "" {
 			break
 		}
 		x := newIncluder(nil)
