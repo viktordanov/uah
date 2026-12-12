@@ -1,6 +1,7 @@
 package compaction
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"regexp"
 	"slices"
@@ -114,6 +115,44 @@ func mentionedSkill(m llm.Message) string {
 	}
 
 	return name
+}
+
+type skillLoad struct {
+	at         int
+	name, call string
+}
+
+// Interleave verified loads with developer mentions before deduplicating.
+// Standalone ExtractFacts can lack receipt positions. Use an unambiguous
+// result then, preserving the supplied order for unmatched outcomes.
+func orderedSkills(items []llm.Item, loads []skillLoad) []string {
+	if slices.ContainsFunc(loads, func(s skillLoad) bool { return s.at == 0 }) {
+		where := map[string]int{}
+		for i, item := range items {
+			if result, ok := item.Data.(llm.ToolResult); ok {
+				if where[result.CallID] == 0 {
+					where[result.CallID] = i + 1
+				} else {
+					where[result.CallID] = -1
+				}
+			}
+		}
+		for i, load := range loads {
+			if load.at == 0 {
+				loads[i].at = where[load.call]
+				if loads[i].at <= 0 {
+					loads[i].at = len(items) + 1
+				}
+			}
+		}
+	}
+	slices.SortStableFunc(loads, func(a, b skillLoad) int { return cmp.Compare(a.at, b.at) })
+	var skills []string
+	for _, load := range loads {
+		skills = appendNew(skills, load.name)
+	}
+
+	return skills
 }
 
 type factReader struct {

@@ -1,6 +1,7 @@
 package compaction_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"math"
@@ -199,4 +200,39 @@ func TestLedgerWithin_ShortFailureFitsSmallLimit(t *testing.T) {
 	assert.Contains(t, got, "go test")
 	assert.Contains(t, got, "exit 2")
 	assert.LessOrEqual(t, compaction.ApproxTokens(got), 128)
+}
+
+func TestLedger_SkillsFollowTranscriptOrder(t *testing.T) {
+	t.Parallel()
+	mention := func(name string) llm.Item {
+		return msg(llm.RoleDeveloper, "<skill>\n<name>"+name+"</name>\nbody\n</skill>")
+	}
+	load := func(id string) llm.Item {
+		return toolCall(id, "SkillUse", map[string]any{"name": "requested"})
+	}
+	older := compaction.Outcome{CallID: "c", JobID: "old", Skill: "old-skill"}
+	newer := compaction.Outcome{CallID: "c", JobID: "new", Skill: "new-skill"}
+	items := []llm.Item{load("c"), result("c", "skill"), mention("mention-1"), msg(llm.RoleUser, "first")}
+	assert.Equal(t, []string{"old-skill", "mention-1"}, compaction.ExtractFacts(items, older, older).Skills)
+	assert.Equal(t, []string{"old-skill", "mention-1"}, compaction.ExtractFacts(append([]llm.Item{mention("mention-1")}, items...), older).Skills)
+
+	initial := []llm.Item{msg(llm.RoleSystem, "sys"), mention("cleared"), msg(llm.RoleAssistant, "old answer")}
+	clearRec, err := compaction.NewClear(initial, time.Now())
+	require.NoError(t, err)
+	input := append(initial, items...)
+	input = append(input, load("c"), result("c", "skill"), mention("mention-2"), msg(llm.RoleUser, "second"), msg(llm.RoleAssistant, "done"))
+	req := compaction.Request{Input: input, Latest: &clearRec, Trigger: compaction.TriggerManual, Start: time.Now(),
+		Receipts: []compaction.Receipt{{Outcome: older, Call: 3, Result: 4}, {Outcome: newer, Call: 7, Result: 8}}}
+	env := compaction.Env{Window: 100000, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		return compaction.Summary{Text: "summary"}, nil
+	}}
+	rec, err := compaction.Automatic{}.Compact(t.Context(), req, env)
+	require.NoError(t, err)
+	assert.Contains(t, rec.Ledger, "old-skill; mention-1; new-skill; mention-2")
+	assert.NotContains(t, rec.Ledger, "cleared")
+	env.Settings.LedgerTokens = 72
+	rec, err = compaction.Automatic{}.Compact(t.Context(), req, env)
+	require.NoError(t, err)
+	assert.Contains(t, rec.Ledger, "(3 earlier not listed) mention-2")
+	assert.NotContains(t, rec.Ledger, "new-skill")
 }

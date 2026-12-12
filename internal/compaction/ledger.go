@@ -49,6 +49,10 @@ func Ledger(covered []llm.Item, focus string) string {
 // section's share of ledgerShareTokens scaled to it (LedgerMaxTokens when
 // maxTokens is not positive).
 func LedgerWithin(covered []llm.Item, focus string, maxTokens int, outcomes ...Outcome) string {
+	return liveLedger(ExtractFacts(covered, outcomes...), focus, maxTokens)
+}
+
+func liveLedger(f Facts, focus string, maxTokens int) string {
 	if maxTokens <= 0 {
 		maxTokens = LedgerMaxTokens
 	}
@@ -56,7 +60,7 @@ func LedgerWithin(covered []llm.Item, focus string, maxTokens int, outcomes ...O
 	// consuming a small budget before any entries are considered.
 	reserve := min(128, maxTokens/4)
 
-	return ledgerFor(ExtractFacts(covered, outcomes...), focus, maxTokens-reserve, "Failing commands (unresolved jobs)")
+	return ledgerFor(f, focus, maxTokens-reserve, "Failing commands (unresolved jobs)")
 }
 
 // HistoricalLedger keeps the original untyped scoring fixture available

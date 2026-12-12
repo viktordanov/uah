@@ -55,20 +55,14 @@ type Receipt struct {
 // ExtractFacts folds covered outcomes in session order. A transcript
 // without terminal operations establishes mentions, never exit status.
 func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
+	return extractFacts(items, outcomes, nil)
+}
+
+// skillAt maps job IDs to one-based positions in the covered slice.
+// Only a receipt can distinguish calls that reused an ID.
+func extractFacts(items []llm.Item, outcomes []Outcome, skillAt map[string]int) Facts {
 	var f Facts
-	for _, item := range items {
-		switch d := item.Data.(type) {
-		case llm.ToolCall:
-			switch d.Name {
-			case toolBash:
-				f.Mentioned = appendNew(f.Mentioned, PathsIn(Argument(d.Arguments, "command"))...)
-			case toolViewImage:
-				f.Mentioned = appendNew(f.Mentioned, Argument(d.Arguments, "path"))
-			}
-		case llm.Message:
-			f.Skills = appendNew(f.Skills, mentionedSkill(d))
-		}
-	}
+	loads := f.mentions(items)
 	seen := map[string]bool{}
 	commands := foldCommands(outcomes)
 	agents := map[string]string{}
@@ -98,7 +92,9 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 				readPaths[alias] = true
 			}
 		}
-		f.Skills = appendNew(f.Skills, o.Skill)
+		if o.Skill != "" {
+			loads = append(loads, skillLoad{at: skillAt[o.JobID], name: o.Skill, call: o.CallID})
+		}
 		if o.AgentID != "" {
 			agents[o.AgentID] = o.AgentID + " (" + o.Nickname + ")"
 			f.Agents = appendNew(f.Agents, agents[o.AgentID])
@@ -107,12 +103,35 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 			f.Agents = slices.DeleteFunc(f.Agents, func(s string) bool { return s == agents[o.Closed] })
 		}
 	}
+	f.Skills = orderedSkills(items, loads)
 	f.displayEdits(roots, uncertain)
 	f.Mentioned = slices.DeleteFunc(f.Mentioned, func(p string) bool {
 		return readPaths[p] || slices.ContainsFunc(f.Changed, func(c FileChange) bool { return c.Path == p })
 	})
 
 	return f
+}
+
+// Collect path mentions and skill bodies supplied in developer inputs.
+func (f *Facts) mentions(items []llm.Item) []skillLoad {
+	var loads []skillLoad
+	for i, item := range items {
+		switch d := item.Data.(type) {
+		case llm.ToolCall:
+			switch d.Name {
+			case toolBash:
+				f.Mentioned = appendNew(f.Mentioned, PathsIn(Argument(d.Arguments, "command"))...)
+			case toolViewImage:
+				f.Mentioned = appendNew(f.Mentioned, Argument(d.Arguments, "path"))
+			}
+		case llm.Message:
+			if name := mentionedSkill(d); name != "" {
+				loads = append(loads, skillLoad{at: i + 1, name: name})
+			}
+		}
+	}
+
+	return loads
 }
 
 // Reports from different runs can arrive in either order. Count
@@ -364,11 +383,15 @@ func (r Request) ledger(rec Record, tokens int) string {
 		return HistoricalLedger(items, rec.Focus, tokens)
 	}
 	var outcomes []Outcome
+	skillAt := map[string]int{}
 	for _, v := range r.Receipts {
 		if v.Call > rec.Floor && v.Result > rec.Floor && v.Call <= rec.Covered && v.Result <= rec.Covered {
 			outcomes = append(outcomes, v.Outcome)
+			if v.Skill != "" && skillAt[v.JobID] == 0 {
+				skillAt[v.JobID] = v.Result - rec.Floor
+			}
 		}
 	}
 
-	return LedgerWithin(items, rec.Focus, tokens, outcomes...)
+	return liveLedger(extractFacts(items, outcomes, skillAt), rec.Focus, tokens)
 }
