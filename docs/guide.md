@@ -341,14 +341,14 @@ The [web search design](design/web-search.md) compares it with Codex.
 
 1. Type `/review ` and pick a target in the menu: `uncommitted`, `branch` (then a base branch), or `commit` (then one of the last 100 commits). Or type instructions: `/review check the error handling`. Instructions can also follow a target, and the reviewer then follows them for that target: `/review branch main focus on the auth changes`, `/review commit 1a2b3c4 check it against plan.md`, `/review uncommitted only the Go files`.
 2. While it works, the `REVIEW` line shows the reviewer's model and effort, its steps, the tokens so far, and the time, with its latest commands under it, and `waiting on: …` for a command that has run a minute or more; ctrl+t shows every step. Esc esc stops it.
-3. When it is done, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
+3. An incomplete or unverified review carries a warning. When the answer passes the checks, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
 4. Send your next message: it takes the findings to the agent, so "fix the P1" works. If you quit first, the findings wait in the session: resume it and send a message.
 
 - **What the reviewer can do:** run commands in the read-only sandbox, without network, and view images, nothing else; it never asks for approval. The review ends at its first answer, and any command it left running stops.
 - **The agent** sees the reviewer as one of its agents, marked as started by you, and leaves it alone unless you ask it to act on it.
 - **Settings:** `review_model` picks the reviewer's model (default: the session's). One of the reviewer's commands may run 10 minutes (`review_command_timeout`). `review_time_limit` and `review_token_limit`, off by default, bound the whole review: the reviewer then answers with what it has, and the review says "stopped at the time limit".
 
-`uah review` runs the same review without the TUI. It prints the reviewer's steps on stderr and the review on stdout as the TUI shows it, in color on a terminal, and exits 0 when the reviewer answers, whatever it finds:
+`uah review` runs the same review without the TUI. It prints the reviewer's steps on stderr and the review on stdout as the TUI shows it, in color on a terminal, and by default exits 0 when the reviewer answers, whatever it finds.
 
 ```sh
 uah review --base main                    # the changes against main
@@ -357,9 +357,14 @@ uah review --commit 1a2b3c4               # one commit (--title adds its title t
 uah review "check the error handling"     # custom instructions; - reads them from stdin
 uah review --base main "focus on the auth changes"   # a target with your instructions
 uah review --uncommitted - < acceptance.md           # the same, the instructions from stdin
-uah review --base main --json             # one JSON line: findings, verdict, model, effort, tokens
+uah review --base main --json             # one JSON line with the answer, validity and verdict
+uah review --base main --strict --json    # exit 3 for incomplete or unverified reviews
 uah review --base main -o REVIEW.md       # also write the review to a file, in Codex's text
 ```
+
+For CI, check three things in `--json`. A `status` of `ok` means the reviewer answered. A `validity` of `valid` means the required fields were present and each finding cited a changed line in the selected Git scope. Check `overall_correctness` separately. A valid review that finds a bug still exits 0.
+
+A missing, unexpected or miscapitalized field, malformed answer, bad location or review limit gives `incomplete`. Custom instructions without a Git target, a partial change map, unresolved index entries in a working tree review or a scope that changed during review give `unverified`. An uncommitted review can cite a staged change even if the working tree undoes it. A failed or interrupted run gives `unavailable`. Inspect `validity_reason` and `raw_response` for details. The review keeps the findings and any warning, including in the `-o` file.
 
 The findings stay in a session for the agent. The last line on stderr names it, and `--json` has it as `session_id` (with the reviewer's own as `reviewer_session_id`):
 

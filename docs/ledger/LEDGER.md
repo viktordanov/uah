@@ -20,7 +20,6 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
 | 170 | Keep prepared context current | in progress | Agent: merge notification identity and verify prompt freshness |
-| 172 | Distinguish incomplete reviews | in progress | Agent: review the updated branch and replay ten answers |
 | 173 | Keep verified tool outcomes | in progress | Agent: keep retried and omitted outcomes until durable delivery |
 | 178 | Page scrollback | in progress | Agent: recheck indexed paging and review the integrated code |
 | 179 | Reclaim managed caches | in progress | Agent: repeat the isolated replay and full checks |
@@ -141,19 +140,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · `1eaf1bc9` retires previous rules on instruction opt-out and prompt replacement. Four reopens kept the cached prefix and dropped superseded rules at compaction.
 - 2026-12-12 · Resume at `1eaf65ea`. Check injected and pasted paths across clear, compaction, rewind and resume with 173.
 
-### 172 · Distinguish incomplete reviews
-
-Folder: [172-review-validity](172-review-validity/README.md)
-
-**Intent.** Separate answer delivery from review validity. Preserve the reply, check locations against the selected change and offer a strict exit status while keeping session continuation.
-
-**Progress.**
-- 2026-12-12 · Started `ledger/172-review-validity` from 1eaf8eb1. The compiled baseline accepted all three invalid answers.
-- 2026-12-12 · `1eaf9fc1` catches ambiguous verdicts, a shallow history boundary and changes to staged files or modes. The four strict probes exited 3, 3, 3 and 0.
-- 2026-12-12 · `1eaf2ead` verifies the actual Git root even with trailing whitespace, and distinguishes missing commits from an unborn branch.
-- 2026-12-12 · Stopped on `1eaf02ed`. Automatic approval review rejected the next review under the round limit. The branch and worktree remain for the owner.
-- 2026-12-12 · The owner authorized another review of `ledger/172-review-validity` and the expanded compiled replay.
-
 ### 173 · Keep verified tool outcomes
 
 **Intent.** Carry typed command outcomes and applied edits through compaction. Preserve late results, distinguish mentions from reads and clear only a matching successful rerun within the 8,000-token ceiling.
@@ -193,6 +179,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 172 | Distinguish incomplete reviews | Flag incomplete and unverified reviews, preserve replies and offer strict exits (local merge acf0c8b3, `ledger/172-review-validity`) |
 | 2026-12-12 | 180 | Compare upstream contracts | Replayed two sets of eight pinned files offline. Flagged prompt, schema and service tier conflicts. Six wire checks passed. No upstream change adopted. (local merge 3fada2d1, `ledger/180-upstream-review`) |
 | 2026-12-12 | 181 | Prepare packages offline | Verified dry-run notes and both package recipes twice on v1.21.0. Missing or swapped archives fail before publication. No release workflow changes. (local merge fa669986, `ledger/181-package-preview`) |
 | 2026-12-12 | 171 | Bound optional MCP startup | Optional servers share 250 ms, scoped requests await named tools (local merge b4a0fc27, `ledger/171-mcp-readiness`) |
