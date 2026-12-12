@@ -165,6 +165,11 @@ func TestPackagePreview_ResolvesDirectoryBeforeJoining(t *testing.T) {
 	require.NoError(t, prepare(t.Context(), o, testRelease()))
 	assert.FileExists(t, filepath.Join(other, "preview/notes.md"))
 	assert.NoDirExists(t, filepath.Clean(o.output))
+	// The CLI must detect that the actual destination already exists
+	// before it tries to read any tag from this empty repository.
+	args := []string{"-version", "1.21.0", "-repo", other, "-assets", o.assets, "-formula", o.formula, "-pkgbuild", o.pkgbuild, "-out", o.output}
+	require.ErrorContains(t, run(t.Context(), args, io.Discard, io.Discard), "already exists")
+	assert.NoDirExists(t, filepath.Clean(o.output))
 }
 
 func TestPackagePreview_RejectsMissingSwappedOrUntrustedInputs(t *testing.T) {
@@ -235,6 +240,8 @@ func TestPackagePreview_ChecksRecipesAndPreservesPkgrelForSameVersion(t *testing
 	for _, mod := range [][2]string{
 		{"pkgname=uah-bin", "pkgname=uah-bin\npkgver=1.9.9"},
 		{"pkgrel=7", "pkgrel=0"},
+		{"'!strip' '!debug'", "'!strip' '!debug' '!check'"},
+		{"options=('!strip' '!debug')", "# removed options"},
 		{"pkgver=1.9.9", "pkgver=1.9.9\ntrue"},
 		{"'Test package'", `"$(command)"`},
 		{"source_x86_64", "source_aarch64"},

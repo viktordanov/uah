@@ -105,6 +105,7 @@ func (r recipe) check() error {
 		"arch":     "arch=('x86_64' 'aarch64')",
 		"url":      "url='" + repoURL + "'",
 		"license":  "license=('Apache-2.0')",
+		"options":  "options=('!strip' '!debug')",
 		"_archive": `_archive="uah-${pkgver}-${CARCH}-unknown-linux-gnu"`,
 		"build":    buildChecks,
 		"check":    versionChecks,
@@ -143,7 +144,7 @@ func (r recipe) checkFields(required map[string]string) error {
 			if field.text != `provides=("uah=${pkgver}")` || field.start < r["pkgver"].start {
 				return errors.New("expected provides to use the declared pkgver")
 			}
-		case "depends", "optdepends", "conflicts", "options":
+		case "depends", "optdepends", "conflicts":
 			if !literalList.MatchString(field.text) {
 				return fmt.Errorf("expected a literal list for %s", name)
 			}

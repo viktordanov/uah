@@ -45,7 +45,11 @@ func run(ctx context.Context, args []string, out, diag io.Writer) error {
 	if fs.NArg() != 0 || !stable("v"+o.version) || o.assets == "" || o.formula == "" || o.pkgbuild == "" || o.output == "" || o.repo == "" {
 		return errors.New("expected -version MAJOR.MINOR.PATCH -assets DIR -formula FILE -pkgbuild FILE -out NEW_DIR [-repo DIR]")
 	}
-	o.output = filepath.Clean(o.output)
+	dest, err := resolvedOutput(o.output)
+	if err != nil {
+		return err
+	}
+	o.output = dest
 	if err := newDestination(o.output); err != nil {
 		return err
 	}

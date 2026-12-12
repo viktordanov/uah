@@ -48,5 +48,5 @@ The tool reads each archive in memory with limits of 64 MiB compressed and 128 M
 
 Use the maintained tap and AUR templates for the target version or an earlier one. The tool refuses changes to the expected download paths, platform branches or installation checks. If the templates change, review those checks before updating the tool.
 
-Shell completions are generated at package time. The preview checks the recipe text for completion generation, version checks and the Arch installation paths. It never runs a downloaded binary or evaluates either template. Runtime version, audit, completion and installation checks remain with the maintainer.
+Shell completions are generated at package time. The preview checks the recipe text for completion generation, version checks and the Arch installation paths. The Arch template must keep `options=('!strip' '!debug')` so it cannot silently disable `check()`. The command resolves the output parent before interpreting `..` across a symlink. It never runs a downloaded binary or evaluates either template. Runtime version, audit, completion and installation checks remain with the maintainer.
 <!-- /memoria:section -->
