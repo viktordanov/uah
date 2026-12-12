@@ -30,6 +30,8 @@ type DiskReport struct {
 // SessionDisk uses recorded activity, falling back to modification times
 // for a session without timestamps (for instance, orphaned tool output).
 type SessionDisk struct {
+	diskActivity
+
 	ID           string    `json:"id"`
 	Parent       string    `json:"parent,omitempty"`
 	LastActivity time.Time `json:"last_activity"`
@@ -37,7 +39,6 @@ type SessionDisk struct {
 	Bytes        DiskBytes `json:"bytes"`
 
 	modified time.Time
-	recorded time.Time
 	sidecar  time.Time
 	created  time.Time
 }
@@ -134,7 +135,7 @@ func (d *diskScan) report(now time.Time) DiskReport {
 		if stamp := cmp.Or(row.recorded, row.sidecar); stamp.After(row.LastActivity) {
 			row.LastActivity = stamp
 		}
-		row.LastActivity = cmp.Or(row.LastActivity, row.created, row.modified).UTC()
+		row.LastActivity = cmp.Or(row.LastActivity, row.header, row.created, row.modified).UTC()
 		row.AgeSeconds = max(0, int64(now.Sub(row.LastActivity)/time.Second))
 		row.Bytes.sum()
 		out.Sessions = append(out.Sessions, *row)

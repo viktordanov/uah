@@ -23,7 +23,7 @@ func (d *diskScan) transcript(ctx context.Context, row *SessionDisk, e diskFile)
 		return d.openError(err)
 	}
 	defer f.Close()
-	row.recorded, err = d.lastRecordedAt(ctx, f, e.Size())
+	row.diskActivity, err = d.lastRecordedAt(ctx, f, e.Size())
 	if err != nil || len(d.images) == 0 {
 		return err
 	}
@@ -31,10 +31,17 @@ func (d *diskScan) transcript(ctx context.Context, row *SessionDisk, e diskFile)
 	return d.transcriptImages(ctx, row, io.LimitReader(f, e.Size()))
 }
 
+// Only a committed item may take precedence over sidecar activity.
+// A header without an item supplies a creation date as a last resort.
+type diskActivity struct {
+	recorded time.Time
+	header   time.Time
+}
+
 // As in sessionfile.Last, walk backwards past any unterminated write
 // and operation records. end includes the committing newline. The first
 // block finds line boundaries, the second streams a line that spans blocks.
-func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (time.Time, error) {
+func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (diskActivity, error) {
 	const block = 64 << 10
 	if d.tail == nil {
 		d.tail = make([]byte, 2*block)
@@ -42,7 +49,7 @@ func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (
 	var end int64
 	for size > 0 {
 		if err := ctx.Err(); err != nil {
-			return time.Time{}, err
+			return diskActivity{}, err
 		}
 		n := min(size, block)
 		size -= n
@@ -51,7 +58,7 @@ func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (
 			// A resume can truncate a partial line. Drop the stale suffix.
 			end = 0
 		} else if err != nil {
-			return time.Time{}, err
+			return diskActivity{}, err
 		}
 		data := d.tail[:used]
 		for {
@@ -62,7 +69,7 @@ func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (
 			start := size + int64(i+1)
 			if end > start {
 				stamp, err := diskLineTime(ctx, f, start, end, data[i+1:], d.tail[block:])
-				if err != nil || !stamp.IsZero() {
+				if err != nil || stamp != (diskActivity{}) {
 					return stamp, err
 				}
 			}
@@ -74,12 +81,15 @@ func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (
 		}
 	}
 
-	return time.Time{}, nil
+	return diskActivity{}, nil
 }
 
 type diskActivityRecord struct {
 	Type diskText
-	Data struct{ Item struct{ RecordedAt diskText } }
+	Data struct {
+		Item    struct{ RecordedAt diskText }
+		Session struct{ CreatedAt diskText }
+	}
 }
 
 // Only a string belongs in these fields. Read one token so an unexpected
@@ -99,27 +109,29 @@ func (s *diskText) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func diskLineTime(ctx context.Context, f *os.File, start, end int64, line, buf []byte) (time.Time, error) {
+func diskLineTime(ctx context.Context, f *os.File, start, end int64, line, buf []byte) (diskActivity, error) {
 	var record diskActivityRecord
 	if end-start == int64(len(line))+1 {
 		if json.Unmarshal(line, &record) != nil {
-			return time.Time{}, nil
+			return diskActivity{}, nil
 		}
 	} else {
 		src := io.NewSectionReader(f, start, end-start)
 		var err error
 		record, err = readDiskActivity(ctx, src, buf)
 		if err != nil {
-			return time.Time{}, err
+			return diskActivity{}, err
 		}
 	}
-	if record.Type == diskItemType {
-		if t, err := time.Parse(time.RFC3339Nano, string(record.Data.Item.RecordedAt)); err == nil {
-			return t, nil
-		}
+	var stamp diskActivity
+	switch {
+	case record.Type == diskItemType:
+		stamp.recorded, _ = time.Parse(time.RFC3339Nano, string(record.Data.Item.RecordedAt))
+	case start == 0 && record.Type == "session":
+		stamp.header, _ = time.Parse(time.RFC3339Nano, string(record.Data.Session.CreatedAt))
 	}
 
-	return time.Time{}, nil
+	return stamp, nil
 }
 
 func readDiskActivity(ctx context.Context, src *io.SectionReader, buf []byte) (diskActivityRecord, error) {

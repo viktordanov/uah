@@ -197,3 +197,31 @@ func TestDiskUsageStreamedReadRace(t *testing.T) {
 	_, err = readDiskActivity(t.Context(), section(), make([]byte, 997))
 	assert.ErrorIs(t, err, os.ErrClosed)
 }
+
+func TestDiskUsageHeaderOnly(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "sessions")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	write := func(name, text string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
+	}
+	const header = `{"type":"session","data":{"Version":2,"Session":{"ID":"copy","CreatedAt":"2018-03-04T00:00:00Z"}}}` + "\n"
+	write("copy"+sessionFileSuffix, header)
+	write("large"+sessionFileSuffix, strings.Replace(header, `"copy"`, `"large","body":"`+strings.Repeat("x", 128<<10)+`"`, 1)+`{"type":"item"`)
+	write("later"+sessionFileSuffix, strings.Replace(header, "copy", "later", 1))
+	write("later"+sidecarSuffix, `{"last_activity":"2022-10-15T00:00:00Z"}`)
+	write("converted"+sessionFileSuffix, strings.Replace(header, "copy", "converted", 1))
+	write("converted"+sidecarSuffix, `{"created":"2025-02-02T00:00:00Z"}`)
+	got, err := DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, got.Sessions, 4)
+	for _, row := range got.Sessions {
+		want := "2018-03-04"
+		if row.ID == "later" {
+			want = "2022-10-15"
+		}
+		assert.Equal(t, want, row.LastActivity.Format(time.DateOnly), row.ID)
+	}
+}
