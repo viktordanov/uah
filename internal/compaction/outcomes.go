@@ -54,18 +54,39 @@ type Receipt struct {
 // ExtractFacts folds covered outcomes in session order. A transcript
 // without terminal operations establishes mentions, never exit status.
 func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
-	return extractFacts(items, outcomes, nil)
+	// Without receipts only an unambiguous call ID can prove which
+	// image mention the result confirmed.
+	var at map[string]receiptPosition
+	if slices.ContainsFunc(outcomes, func(o Outcome) bool { return o.ReadAs != "" }) {
+		calls := map[string]int{}
+		for i, item := range items {
+			if call, ok := item.Data.(llm.ToolCall); ok {
+				if calls[call.CallID] == 0 {
+					calls[call.CallID] = i + 1
+				} else {
+					calls[call.CallID] = -1
+				}
+			}
+		}
+		at = map[string]receiptPosition{}
+		for _, o := range outcomes {
+			at[o.JobID] = receiptPosition{call: calls[o.CallID]}
+		}
+	}
+
+	return extractFacts(items, outcomes, at)
 }
 
-// skillAt maps job IDs to one-based positions in the covered slice.
-// Only a receipt can distinguish calls that reused an ID.
-func extractFacts(items []llm.Item, outcomes []Outcome, skillAt map[string]int) Facts {
+// One-based positions within the covered slice, after the last clear.
+type receiptPosition struct{ call, result int }
+
+func extractFacts(items []llm.Item, outcomes []Outcome, at map[string]receiptPosition) Facts {
 	var f Facts
-	loads := f.mentions(items)
+	var loads []skillLoad
 	seen := map[string]bool{}
 	commands := foldCommands(outcomes)
 	agents := map[string]string{}
-	readPaths := map[string]bool{}
+	reads := map[int]string{}
 	uncertain := map[string]bool{}
 	for _, o := range outcomes {
 		if o.CallID == "" || o.JobID == "" || seen[o.JobID] {
@@ -86,13 +107,14 @@ func extractFacts(items []llm.Item, outcomes []Outcome, skillAt map[string]int) 
 		}
 		if path := strings.TrimSpace(o.Read); path != "" {
 			f.Read = appendNew(f.Read, path)
-			readPaths[path] = true
-			if alias := strings.TrimSpace(o.ReadAs); alias != "" {
-				readPaths[alias] = true
+			if i := at[o.JobID].call; i > 0 && i <= len(items) {
+				if call, ok := items[i-1].Data.(llm.ToolCall); ok && call.CallID == o.CallID {
+					reads[i] = o.ReadAs
+				}
 			}
 		}
 		if o.Skill != "" {
-			loads = append(loads, skillLoad{at: skillAt[o.JobID], name: o.Skill, call: o.CallID})
+			loads = append(loads, skillLoad{at: at[o.JobID].result, name: o.Skill, call: o.CallID})
 		}
 		if o.AgentID != "" {
 			agents[o.AgentID] = o.AgentID + " (" + o.Nickname + ")"
@@ -102,17 +124,17 @@ func extractFacts(items []llm.Item, outcomes []Outcome, skillAt map[string]int) 
 			f.Agents = slices.DeleteFunc(f.Agents, func(s string) bool { return s == agents[o.Closed] })
 		}
 	}
-	f.Skills = orderedSkills(items, loads)
+	f.Skills = orderedSkills(items, append(f.mentions(items, reads), loads...))
 	f.markUncertain(uncertain)
 	f.Mentioned = slices.DeleteFunc(f.Mentioned, func(p string) bool {
-		return readPaths[p] || slices.ContainsFunc(f.Changed, func(c FileChange) bool { return c.Path == p })
+		return slices.ContainsFunc(f.Changed, func(c FileChange) bool { return c.Path == p })
 	})
 
 	return f
 }
 
 // Collect path mentions and skill bodies supplied in developer inputs.
-func (f *Facts) mentions(items []llm.Item) []skillLoad {
+func (f *Facts) mentions(items []llm.Item, reads map[int]string) []skillLoad {
 	var loads []skillLoad
 	for i, item := range items {
 		switch d := item.Data.(type) {
@@ -121,7 +143,9 @@ func (f *Facts) mentions(items []llm.Item) []skillLoad {
 			case toolBash:
 				f.Mentioned = appendNew(f.Mentioned, PathsIn(Argument(d.Arguments, "command"))...)
 			case toolViewImage:
-				f.Mentioned = appendNew(f.Mentioned, Argument(d.Arguments, "path"))
+				if path := Argument(d.Arguments, "path"); path != reads[i+1] {
+					f.Mentioned = appendNew(f.Mentioned, path)
+				}
 			}
 		case llm.Message:
 			if name := mentionedSkill(d); name != "" {
@@ -370,15 +394,23 @@ func (r Request) ledger(rec Record, tokens int) string {
 		return HistoricalLedger(items, rec.Focus, tokens)
 	}
 	var outcomes []Outcome
-	skillAt := map[string]int{}
+	// Waits and notifications may deliver a job more than once.
+	// An earlier receipt below the floor still owns the job ID.
+	at := map[string]receiptPosition{}
 	for _, v := range r.Receipts {
+		if v.JobID != "" && v.CallID != "" && v.Call > 0 && v.Result > 0 && v.Result <= rec.Floor {
+			at[v.JobID] = receiptPosition{}
+		}
+	}
+	for _, v := range r.Receipts {
+		if _, seen := at[v.JobID]; seen || v.JobID == "" || v.CallID == "" {
+			continue
+		}
 		if v.Call > rec.Floor && v.Result > rec.Floor && v.Call <= rec.Covered && v.Result <= rec.Covered {
 			outcomes = append(outcomes, v.Outcome)
-			if v.Skill != "" && skillAt[v.JobID] == 0 {
-				skillAt[v.JobID] = v.Result - rec.Floor
-			}
+			at[v.JobID] = receiptPosition{v.Call - rec.Floor, v.Result - rec.Floor}
 		}
 	}
 
-	return liveLedger(extractFacts(items, outcomes, skillAt), rec.Focus, tokens)
+	return liveLedger(extractFacts(items, outcomes, at), rec.Focus, tokens)
 }

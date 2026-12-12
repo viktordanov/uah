@@ -236,3 +236,79 @@ func TestLedger_SkillsFollowTranscriptOrder(t *testing.T) {
 	assert.Contains(t, rec.Ledger, "(3 earlier not listed) mention-2")
 	assert.NotContains(t, rec.Ledger, "new-skill")
 }
+
+func TestLedger_ReceiptScope(t *testing.T) {
+	t.Parallel()
+	fail := compaction.Outcome{JobID: "build", CallID: "c", Exit: new(1), Directory: "/old", Command: "make"}
+	edit := compaction.Outcome{JobID: "edit", CallID: "p", Directory: "/old", Edits: []compaction.FileChange{{Path: "gone.go", Added: 4}}}
+	wait := func(id string) llm.Item {
+		return toolCall(id, "wait_agent", map[string]any{"targets": []string{"child"}})
+	}
+	for _, delivered := range []bool{false, true} {
+		initial := []llm.Item{msg(llm.RoleSystem, "sys"), wait("first"), result("first", "child"), msg(llm.RoleAssistant, "old")}
+		clearRec, err := compaction.NewClear(initial, time.Now())
+		require.NoError(t, err)
+		input := append(initial, wait("retry"), result("retry", "child"), msg(llm.RoleAssistant, "done"))
+		req := compaction.Request{Input: input, Latest: &clearRec, Trigger: compaction.TriggerManual, Start: time.Now()}
+		for _, o := range []compaction.Outcome{fail, edit} {
+			o.FromChild = true
+			if delivered {
+				req.Receipts = append(req.Receipts, compaction.Receipt{Outcome: o, Call: 1, Result: 2})
+			}
+			req.Receipts = append(req.Receipts, compaction.Receipt{Outcome: o, Call: 4, Result: 5})
+		}
+		req.Receipts = append(req.Receipts, compaction.Receipt{
+			Outcome: compaction.Outcome{CallID: "p", JobID: "fresh", FromChild: true, Edits: []compaction.FileChange{{Path: "fresh.go", Added: 1}}},
+			Call:    4, Result: 5,
+		})
+		ledger := receiptLedger(t, req)
+		assert.Contains(t, ledger, "fresh.go")
+		if delivered {
+			assert.NotContains(t, ledger, "gone.go")
+			assert.NotContains(t, ledger, "make")
+		} else {
+			assert.Contains(t, ledger, "gone.go")
+			assert.Contains(t, ledger, "make")
+		}
+	}
+}
+
+func TestLedger_ImageAliasByCall(t *testing.T) {
+	t.Parallel()
+	image := func() llm.Item {
+		return toolCall("i", "ViewImage", map[string]any{"path": "assets/logo.png"})
+	}
+	read := compaction.Outcome{CallID: "i", JobID: "read", Read: "/work/assets/logo.png", ReadAs: "assets/logo.png"}
+	for _, earlier := range []bool{false, true} {
+		initial := []llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleAssistant, "old")}
+		clearRec, err := compaction.NewClear(initial, time.Now())
+		require.NoError(t, err)
+		input := initial
+		if earlier {
+			input = append(input, image(), result("i", "failed"))
+		}
+		i := len(input)
+		input = append(input, image(), result("i", "verified"), msg(llm.RoleAssistant, "done"))
+		ledger := receiptLedger(t, compaction.Request{Input: input, Latest: &clearRec, Trigger: compaction.TriggerManual, Start: time.Now(),
+			Receipts: []compaction.Receipt{{Outcome: read, Call: i, Result: i + 1}}})
+		assert.Contains(t, ledger, "Files read: /work/assets/logo.png")
+		if earlier {
+			assert.Contains(t, ledger, "Files mentioned: assets/logo.png")
+		} else {
+			assert.NotContains(t, ledger, "Files mentioned")
+		}
+	}
+	items := append(bash("b", "cat assets/logo.png", ""), image())
+	assert.Equal(t, []string{"assets/logo.png"}, compaction.ExtractFacts(items, read).Mentioned)
+	assert.Equal(t, []string{"assets/logo.png"}, compaction.ExtractFacts([]llm.Item{image(), image()}, read).Mentioned)
+}
+
+func receiptLedger(t *testing.T, req compaction.Request) string {
+	t.Helper()
+	env := compaction.Env{Window: 100000, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		return compaction.Summary{Text: "summary"}, nil
+	}}
+	rec, err := compaction.Automatic{}.Compact(t.Context(), req, env)
+	require.NoError(t, err)
+	return rec.Ledger
+}
