@@ -214,6 +214,20 @@ func TestLoopReportsAFailedImageWrite(t *testing.T) {
 	assert.Contains(t, out.String(), "\x1b_Ga=d,d=I,i=9,q=2\x1b\\")
 }
 
+// PutImage without a failure message still hands the model Then when the
+// write fails, and does not keep the image.
+func TestLoopKeepsNoImageThatFailedToWrite(t *testing.T) {
+	out := &failing{}
+	h := startHarnessWith(t, counter{}, func(o *Options) { withGraphics(o); o.Out = out })
+	h.waitFor("the first frame", func() bool { return h.log.viewCount() == 1 })
+	out.fail.Store(true)
+	h.p.Send(PutImage(7, testSeq, countMsg{}))
+	h.waitFor("then", func() bool { return contains(h.log.all(), "update term.countMsg") })
+	out.fail.Store(false)
+	require.NoError(t, h.stop())
+	assert.NotContains(t, out.String(), "i=7,q=2", "not kept, so not deleted")
+}
+
 func TestVersionAtLeast(t *testing.T) {
 	for v, want := range map[string]bool{
 		"3.6": true, "3.6.0": true, "3.6.9": true, "3.7beta2": true, "3.10.1": true, "4": true,

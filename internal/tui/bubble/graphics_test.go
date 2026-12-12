@@ -168,6 +168,40 @@ func TestTUI_PastedImageThumbnail(t *testing.T) {
 	assert.Zero(t, rowsOf(dr.m.View().Content, id))
 }
 
+// TestTUI_ThumbnailLeavesWithItsLabel: deleting the image's label from
+// the draft deletes its thumbnail, before any send.
+func TestTUI_ThumbnailLeavesWithItsLabel(t *testing.T) {
+	dr := start(t, bigImageDeps(t))
+	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: cellH})
+	dr.until("the session is open", func() bool { return dr.m.(bubble.Model).Exit().SessionID != "" })
+	dr.key('v', term.ModCtrl)
+	dr.waitFor("λ [Image #1]")
+	dr.until("the tile is sent", func() bool { return len(dr.images) == 1 })
+	id, _, _ := placement(t, dr.images[0])
+	dr.until("the tile shows", func() bool { return rowsOf(dr.m.View().Content, id) == 3 })
+
+	dr.key(term.KeyBackspace, 0) // the space after it
+	dr.key(term.KeyBackspace, 0) // the whole placeholder
+	dr.until("the tile is deleted", func() bool { return dropped(dr, id) })
+	assert.Zero(t, rowsOf(dr.m.View().Content, id))
+	assert.NotContains(t, dr.view(), "[Image #1]")
+}
+
+// TestTUI_ThumbnailThatFailsToWrite: a tile the terminal could not take
+// is not drawn, and its label shows in its place.
+func TestTUI_ThumbnailThatFailsToWrite(t *testing.T) {
+	dr := start(t, bigImageDeps(t))
+	dr.failImages = true
+	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: cellH})
+	dr.until("the session is open", func() bool { return dr.m.(bubble.Model).Exit().SessionID != "" })
+	dr.key('v', term.ModCtrl)
+	dr.waitFor("λ [Image #1]")
+	dr.until("the tile is sent", func() bool { return len(dr.images) == 1 })
+	id, _, _ := placement(t, dr.images[0])
+	dr.pump(50e6)
+	assert.Zero(t, rowsOf(dr.m.View().Content, id))
+}
+
 // TestTUI_NoImageWithoutGraphics: a terminal that does not draw images
 // gets none, and your message shows its text placeholder only.
 func TestTUI_NoImageWithoutGraphics(t *testing.T) {

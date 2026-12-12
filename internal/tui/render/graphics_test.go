@@ -12,6 +12,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
@@ -253,4 +254,22 @@ func indexOf(lines []string, s string) int {
 	}
 
 	return -1
+}
+
+// An agent's view shows its own message's image as text, even when the
+// session's message shows the same image.
+func TestAgentViewLeavesTheSessionsImages(t *testing.T) {
+	s, _ := withImage(t, true)
+	s = apply(s, state.ImageShown{Ref: imgRef, ID: imgID, Cols: 3, Rows: 2})
+	require.Len(t, imageRows(imageScreen(s, 60)), 2, "the session's message shows it")
+
+	raw := images.Join("same one [Image #1]", []images.Image{{Label: "[Image #1]", Ref: imgRef, Width: 300, Height: 200}})
+	s = apply(s, engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentRunning, Started: t0})
+	s = apply(s, state.AgentViewOpened{ID: "a1", Nickname: "Ada", Events: []core.Event{
+		session.SessionOpened{At: t0, ID: "a1", Settings: session.Settings{Provider: "openai", Model: "gpt-6-luna", Workspace: "/w"}},
+		core.UserMessage{At: t0, ID: "m1", Text: raw},
+	}})
+	out := strings.Join(imageScreen(s, 60), "\n")
+	assert.Contains(t, ansi.Strip(out), "same one [Image #1]")
+	assert.NotContains(t, out, string(kitty.Placeholder))
 }

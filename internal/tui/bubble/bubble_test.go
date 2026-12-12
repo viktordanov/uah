@@ -2,6 +2,7 @@ package bubble_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,6 +71,8 @@ type driver struct {
 	// images are the images sent to the terminal, as term.Program would
 	// write them (term.ImageMsg).
 	images []term.ImageMsg
+	// failImages makes each image's write fail, as term.Program reports it.
+	failImages bool
 	// drops are the messages that delete images (term.DropImages).
 	drops []term.Msg
 }
@@ -135,7 +138,10 @@ func (d *driver) send(msg term.Msg) {
 		return
 	case term.ImageMsg:
 		d.images = append(d.images, msg)
-		if msg.Then != nil {
+		switch {
+		case d.failImages && msg.Failed != nil:
+			d.send(msg.Failed(errors.New("broken pipe")))
+		case msg.Then != nil: // without Failed, Then comes even after a failure
 			d.send(msg.Then)
 		}
 

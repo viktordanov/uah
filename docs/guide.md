@@ -296,7 +296,7 @@ Images go to the model with your message, as `[Image #N]` placeholders in the pr
 - **Remove one** by deleting its placeholder: one backspace at its end removes it all.
 - **On Linux**, uah reads the clipboard with `wl-paste` (Wayland) or `xclip` (X11); install one of them.
 - **Images larger than 2000 pixels** on a side are scaled down.
-- **In kitty, Ghostty, and iTerm2 3.6 or later**, the images you paste show above the prompt as small tiles, and your sent message shows its images under its text. Elsewhere, and inside tmux, only `[Image #N]` shows.
+- **In kitty, Ghostty, and iTerm2 3.6 or later**, the images you paste show above the prompt as small tiles (not while an approval or a question waits), and your sent message shows its images under its text. Elsewhere, and inside tmux, only `[Image #N]` shows.
 
 See the [images design](design/images.md).
 
