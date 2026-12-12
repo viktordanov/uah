@@ -255,7 +255,7 @@ func (s Scope) textLimit() int {
 
 func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	limit := s.textLimit()
-	reader := &scopedReader{root: root, left: maxRuleScan}
+	reader := &scopedReader{root: root, aliases: s.Aliases, left: maxRuleScan}
 	perFile := limit
 	var rules []Rule
 	var failures []error
@@ -372,8 +372,7 @@ func instructionDirectory(root *os.Root, dir string) (bool, error) {
 // just as Assemble does. No project reference reopens a selected file.
 func (s Scope) projectRules(root *os.Root, dirs []string, workspace string) ([]Rule, error) {
 	x := newIncluder(nil)
-	x.aliases = s.Aliases
-	x.scoped = &scopedReader{root: root, left: maxRuleScan, workspace: workspace}
+	x.scoped = &scopedReader{root: root, aliases: s.Aliases, left: maxRuleScan, workspace: workspace}
 	x.displayRoot = s.DisplayRoot
 	if s.Initial != nil {
 		x.initial = s.Initial
@@ -415,7 +414,6 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 		return f.Rule, nil
 	}
 	x := newIncluder(nil)
-	x.aliases = s.Aliases
 	x.scoped = reader
 	f.own(x, s.Root)
 

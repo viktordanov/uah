@@ -23,6 +23,7 @@ var errRuleScan = errors.New("instruction files exceed the 8 MiB verification li
 
 type scopedReader struct {
 	root      *os.Root
+	aliases   []RootAlias
 	workspace string // trusted relative path, only during a project refresh
 	left      int64
 	version   hash.Hash
@@ -175,7 +176,7 @@ func (r *scopedReader) linkedRule(dir *os.Root, rel string, limit int) ([]byte, 
 			return nil, errRuleLink
 		}
 		base = "."
-		target, err = filepath.Rel(r.root.Name(), target)
+		target, err = filepath.Rel(r.root.Name(), r.absoluteTarget(target))
 		if err != nil || !filepath.IsLocal(target) {
 			return nil, errRuleLink
 		}

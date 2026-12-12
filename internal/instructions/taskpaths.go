@@ -53,7 +53,7 @@ func taskWord(word string) string {
 	if quoted {
 		word = word[1:last]
 	} else {
-		word = strings.TrimLeft(word, ",;:{}<>\"'`!?")
+		word = strings.TrimLeft(word, ",;:{}<>\"'`!")
 		// Do not turn a final traversal component into its parent.
 		clean := strings.TrimRight(word, ".,;:{}<>\"'`!?")
 		if strings.HasSuffix(clean, "/") && strings.HasPrefix(word[len(clean):], "..") {

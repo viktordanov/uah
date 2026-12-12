@@ -31,7 +31,6 @@ type includer struct {
 	scoped      *scopedReader
 	initial     *initialIncludes
 	displayRoot string
-	aliases     []RootAlias
 	// own are the instruction files themselves, which are never included.
 	own map[string]bool
 	// seen are the files already expanded.
@@ -248,7 +247,7 @@ func (x *includer) resolve(dir, ref string) (string, error) {
 	if !filepath.IsAbs(ref) {
 		target = filepath.Join(dir, ref)
 	} else {
-		target = x.absoluteTarget(ref)
+		target = x.scoped.absoluteTarget(ref)
 	}
 	rel, err := filepath.Rel(root, target)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
@@ -264,8 +263,8 @@ func (x *includer) resolve(dir, ref string) (string, error) {
 // Translate only a known setup prefix, most specific first. Never
 // stat the alias or resolve links supplied by an instruction file.
 // The translated target is still checked below the current scope.
-func (x *includer) absoluteTarget(ref string) string {
-	for _, alias := range x.aliases {
+func (r *scopedReader) absoluteTarget(ref string) string {
+	for _, alias := range r.aliases {
 		if rel, err := filepath.Rel(alias.Path, ref); err == nil && filepath.IsLocal(rel) {
 			return filepath.Join(alias.Root, rel)
 		}

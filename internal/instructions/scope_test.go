@@ -384,10 +384,42 @@ func TestTaskPathsEmphasis(t *testing.T) {
 	for _, path := range []string{"**api/main.go**", "*api/main.go*", "***api/main.go***.", "[**api/main.go**]", "**[api/main.go]**", "__api/main.go__", "_api/main.go_", "**@api/main.go:12**"} {
 		assert.Equal(t, []string{"api/main.go"}, instructions.TaskPaths("Please edit "+path), path)
 	}
-	for _, path := range []string{"api/*.go", "**/api/main.go", "**/api/**", "*/api/*", "*api/*.go*", "**api/../other.go**", "**api/..**", "**api/.git/..**", "**.agents/private**", "api/**", "api/file*"} {
+	for _, path := range []string{"?pi/main.go", ",?pi/main.go", "@?pi/main.go", "api/*.go", "**/api/main.go", "**/api/**", "*/api/*", "*api/*.go*", "**api/../other.go**", "**api/..**", "**api/.git/..**", "**.agents/private**", "api/**", "api/file*"} {
 		assert.Empty(t, instructions.TaskPaths("Ignore "+path), path)
 	}
 	assert.Equal(t, []string{"_api/__init__.py", "__api/foo__", "src/_test.go"}, instructions.TaskPaths("_api/__init__.py "+"`__api/foo__`"+" src/_test.go"))
+}
+
+func TestScopedRuleLinkSetupAlias(t *testing.T) {
+	t.Parallel()
+	root, other := t.TempDir(), t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.Symlink(root, alias))
+	scopedFile(t, root, "api/policy.md", "trusted")
+	scopedFile(t, other, "api/policy.md", "wrong")
+	file := filepath.Join(root, "api/AGENTS.md")
+	require.NoError(t, os.Symlink(filepath.Join(alias, "api/policy.md"), file))
+	scope := instructions.Scope{Root: root, Aliases: []instructions.RootAlias{{Path: alias, Root: root}}}
+	scope = scope.Bind(filepath.Join(root, "api"))
+	path := []string{filepath.Join(root, "api/main.go")}
+	initial, err := scope.ForWorkspace(filepath.Join(root, "api"))
+	require.NoError(t, err)
+	require.Len(t, initial, 2)
+	assert.Equal(t, "trusted", initial[1].Text)
+
+	require.NoError(t, os.Remove(alias))
+	require.NoError(t, os.Symlink(other, alias))
+	rules, err := scope.ForPatch(path)
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	assert.Equal(t, "trusted", rules[0].Text)
+	assert.Equal(t, initial[1].Version, rules[0].Version)
+
+	// A lookalike outside the setup prefix must still fail closed.
+	require.NoError(t, os.Remove(file))
+	require.NoError(t, os.Symlink(filepath.Join(alias+"2", "api/policy.md"), file))
+	_, err = scope.ForPatch(path)
+	require.Error(t, err)
 }
 
 func TestScopedRuleOwnLinkTarget(t *testing.T) {
@@ -529,7 +561,7 @@ func TestTaskPathsQuotedPunctuation(t *testing.T) {
 	root := t.TempDir()
 	scope := instructions.Scope{Root: root}
 	scopedFile(t, root, "api/generated/AGENTS.md", "wrong rule")
-	for _, name := range []string{"api/generated!", "api/generated.", "api/generated:", "api/generated?", "api/generated;", "api/generated}", "api/generated'", "api/generated:12", "api/[linked]", "[outer/path]", "!odd/file", "api/with space!"} {
+	for _, name := range []string{"?pi/main.go", "api/generated!", "api/generated.", "api/generated:", "api/generated?", "api/generated;", "api/generated}", "api/generated'", "api/generated:12", "api/[linked]", "[outer/path]", "!odd/file", "api/with space!"} {
 		for _, quote := range []string{"\x60", "\"", "'"} {
 			if strings.Contains(name, quote) {
 				continue
