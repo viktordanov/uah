@@ -29,6 +29,10 @@ func Validate(ctx context.Context, tasks []Task, work string, parallel int) ([]V
 	if err != nil {
 		return nil, err
 	}
+	return validateTasks(ctx, tasks, env, parallel)
+}
+
+func validateTasks(ctx context.Context, tasks []Task, env *runEnv, parallel int) ([]Validation, error) {
 	out := make([]Validation, len(tasks))
 	sem := make(chan struct{}, max(1, parallel))
 	var wg sync.WaitGroup

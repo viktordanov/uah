@@ -19,19 +19,18 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 170 | Keep prepared context current | in progress | Agent: check scope, resets, forks and permission changes |
-| 171 | Bound optional MCP startup | open | Agent: measure immediate submits and reconnects |
-| 172 | Distinguish incomplete reviews | open | Agent: test invalid answers and changed paths |
-| 173 | Keep verified tool outcomes | open | Agent: replay background jobs, retries and compaction boundaries |
-| 174 | Highlight streaming code once | in progress | Agent: compare draw cost and final screens |
-| 175 | Account for session disk use | in progress | Agent: check byte totals and read-only behavior |
-| 176 | Generate model catalog updates | open | Agent: replay the Astra update offline twice |
-| 177 | Pin Memoria consistently | open | Agent: verify the local and workflow versions |
+| 170 | Keep prepared context current | in progress | Agent: check changes to nested rules and patch targets |
+| 171 | Bound optional MCP startup | in progress | Agent: check the final snapshot and reconnect behavior |
+| 172 | Distinguish incomplete reviews | in progress | Agent: exercise strict output and changed-line checks |
+| 173 | Keep verified tool outcomes | in progress | Agent: check job identities and late tool results |
+| 174 | Highlight streaming code once | in progress | Agent: run final gates |
+| 175 | Account for session disk use | in progress | Agent: verify startup, migration and accounting |
+| 176 | Generate model catalog updates | in progress | Agent: replay the two-source update and check the fallback chain |
+| 177 | Pin Memoria consistently | in progress | Agent: finish packet review and run checks |
 | 178 | Page scrollback | open | Agent: measure cold jumps, resize and retained memory |
 | 179 | Reclaim managed caches | open | Agent: check leases, races, interrupted cleanup and resume |
 | 180 | Compare upstream contracts | open | Agent: test unchanged, renamed and conflicting inputs |
 | 181 | Prepare packages offline | open | Agent: verify twice and reject missing or swapped archives |
-| 182 | Remove accidental test dependencies | open | Agent: repeat on two CPUs and measure cold and warm runs |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -139,6 +138,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Started `ledger/170-prepared-context` from 1eafa35e.
+- 2026-12-12 · `1eafc14d` gives new children the permission mode applied to the parent run. The transition checks now pass.
 
 ### 171 · Bound optional MCP startup
 
@@ -146,6 +146,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/171-mcp-readiness` from 1eaf8eb1. Three immediate submits with a delayed server reached first text in a median 331 ms.
 
 ### 172 · Distinguish incomplete reviews
 
@@ -153,6 +154,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/172-review-validity` from 1eaf8eb1. The compiled baseline accepted all three invalid answers.
 
 ### 173 · Keep verified tool outcomes
 
@@ -160,6 +162,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/173-tool-facts` from 1eaf8eb1. The scripted compaction kept one of two failures and invented an exit status.
 
 ### 174 · Highlight streaming code once
 
@@ -167,6 +170,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Started `ledger/174-stream-highlighting` from 1eafa35e.
+- 2026-12-12 · The 30 fps replay kept the final screen and reduced median time in draws from 2,012 to 147 ms.
 
 ### 175 · Account for session disk use
 
@@ -174,6 +178,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Started `ledger/175-session-disk` from 1eafa35e.
+- 2026-12-12 · Five JSON scans and a text scan found 105.3 MiB of legacy caches and left 2,069 fixture paths unchanged.
 
 ### 176 · Generate model catalog updates
 
@@ -181,6 +186,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/176-model-generator` from 1eaf8eb1. The signed-off tag resolves to 68bee04c62 and has 14 models. The bundle has 16.
 
 ### 177 · Pin Memoria consistently
 
@@ -188,6 +194,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/177-memoria-pin` from 1eaf8eb1. 1eaf14c7 pins the local check and CI to 0.9.2.
 
 ### 178 · Page scrollback
 
@@ -217,19 +224,13 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Approved for the local run.
 
-### 182 · Remove accidental test dependencies
-
-**Intent.** Make tests independent of path length, HOME and proxy settings. Replace unnecessary waits, keep real OS coverage and measure costs before changing CI caching.
-
-**Progress.**
-- 2026-12-12 · Approved for the local run.
-
 ## Done
 
 Newest first. The hash is the commit that recorded the item done, usually the change itself or the merge that brought it to `main`; the old ledger's full row is in `git show 1eaf20aa:docs/ledger.md`.
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 182 | Remove accidental test dependencies | Path, proxy, timer and network checks isolated. All 57 fixtures in the dry run. Test results stay uncached (local merge 2a3ce8c0, `ledger/182-test-dependencies`) |
 | 2026-12-12 | 169 | Show images in the transcript | Thumbnails of pasted images above the prompt and previews under your messages, in kitty, Ghostty and iTerm2 3.6+; released in v1.21.0 ([record](../design/inline-images.md)) |
 | 2026-12-12 | 167 | GPT-6.3 Astra and Codex 0.177 | gpt-6.3-astra listed and the default, persistent mode; released in v1.21.0 ([record](../design/gpt-6-3.md), [design](../design/persistent-mode.md)) |
 | 2026-12-12 | 166 | Review with instructions, and a session to continue | Instructions with any review target, findings kept for the session that continues; released in v1.21.0 ([design](../design/review.md)) |
