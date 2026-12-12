@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/models"
 )
 
 func TestUpstreamCatalogDecisions(t *testing.T) {
@@ -51,7 +53,7 @@ func TestUpstreamCatalogShape(t *testing.T) {
 		{"removed model", `{"slug":"other","context_window":10}`, "removed_model"},
 		{"removed field", `{"slug":"sol"}`, "missing_selector"},
 		{"wrong type", `{"slug":"sol","context_window":{"value":"hidden"}}`, "invalid_selector"},
-		{"unsafe integer", `{"slug":"sol","context_window":9007199254740993}`, "invalid_selector"},
+		{"integer overflow", `{"slug":"sol","context_window":9223372036854775808}`, "invalid_selector"},
 		{"extra field", `{"slug":"sol","context_window":20,"extra":"hidden"}`, "unknown_field"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,4 +130,92 @@ func TestUpstreamNewModelInvalidField(t *testing.T) {
 	e := f.review(t, 1).Queue[0]
 	require.Contains(t, e.Issues, issue{Code: "invalid_selector", Detail: "Unexpected value in nova.context_window"})
 	require.NotContains(t, string(encode(t, e)), "hidden")
+}
+
+func TestUpstreamIndependentModelAdditions(t *testing.T) {
+	for _, test := range []struct {
+		name, local, decision string
+		code                  int
+	}{
+		{"same", "400000", "already local", 0},
+		{"conflict", "272000", "retain local value pending review", 1},
+		{"explicit null", "null", "retain local value pending review", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.m.Assets = f.m.Assets[3:]
+			f.next[modelFile] = []byte(`{"models":[{"slug":"sol","context_window":10},{"slug":"nova","context_window":400000}]}`)
+			write(t, filepath.Join(f.root, "internal/bundled.json"), []byte(`{"models":[{"slug":"nova","context_window":`+test.local+`}]}`))
+			e := f.review(t, test.code).Queue[0]
+			require.Equal(t, []change{
+				{Field: "nova", Base: "absent", Candidate: "added", Local: "bundled", Decision: "review separately with the model generator"},
+				{Field: "nova.context_window", Base: missing, Candidate: "400000", Local: test.local, Decision: test.decision},
+			}, e.Changes)
+			if test.code == 1 {
+				require.Equal(t, []issue{{Code: "conflict", Detail: "nova.context_window changed independently"}}, e.Issues)
+			} else {
+				require.Empty(t, e.Issues)
+			}
+		})
+	}
+}
+
+func TestUpstreamServiceTiersCompareBundledFields(t *testing.T) {
+	f := newFixture(t)
+	f.m.Assets = f.m.Assets[3:]
+	f.m.Assets[0].Fields = []string{tiersField}
+	f.base[modelFile] = []byte(`{"models":[{"slug":"sol","service_tiers":[{"id":"priority","name":"Fast","description":"old"}]}]}`)
+	f.next[modelFile] = []byte(`{"models":[{"slug":"sol","service_tiers":[{"id":"priority","name":"Fast","description":"private text"}]},{"slug":"nova","service_tiers":[{"id":"priority","name":"Fast","description":"private text"}]}]}`)
+	write(t, filepath.Join(f.root, "internal/bundled.json"), []byte(`{"models":[{"slug":"nova","service_tiers":[{"id":"priority"}]}]}`))
+	e := f.review(t, 0).Queue[0]
+	require.Len(t, e.Changes, 2)
+	require.Equal(t, "nova", e.Changes[0].Field)
+	require.Equal(t, change{Field: "nova.service_tiers", Base: missing, Candidate: `[{"id":"priority"}]`, Local: `[{"id":"priority"}]`, Decision: "already local"}, e.Changes[1])
+	require.NotContains(t, string(encode(t, e)), "private text")
+}
+
+func TestUpstreamIntegerTokensMatchCatalogDecoder(t *testing.T) {
+	for _, field := range []string{"context_window", "max_context_window", "priority"} {
+		t.Run(field, func(t *testing.T) {
+			model := func(token string) []byte {
+				return []byte(`{"models":[{"slug":"sol","` + field + `":` + token + `}]}`)
+			}
+			a := asset{Fields: []string{field}}
+			for _, token := range []string{"10.0", "1e1", "10.0000000000000001", "1e400", `"10"`, "2147483648", "9223372036854775808", "-9223372036854775809", "9007199254740993", "9223372036854775807", "-9223372036854775808", "-0", "0", "10"} {
+				t.Run(token, func(t *testing.T) {
+					candidate := model(token)
+					_, err := models.ParseCodex(candidate)
+					var e entry
+					require.NoError(t, a.catalog(&e, model("10"), candidate, model("10")))
+					if err != nil {
+						require.Equal(t, []issue{{Code: "invalid_selector", Detail: "Unexpected value in sol." + field}}, e.Issues)
+						return
+					}
+					require.Empty(t, e.Issues)
+					if token == "10" {
+						require.Empty(t, e.Changes)
+						return
+					}
+					require.Len(t, e.Changes, 1)
+					if token == "-0" {
+						token = "0"
+					}
+					require.Equal(t, token, e.Changes[0].Candidate)
+				})
+			}
+		})
+	}
+}
+
+func TestUpstreamIndependentModelOmissions(t *testing.T) {
+	a := asset{Fields: []string{"context_window", "support_verbosity"}}
+	base := []byte(`{"models":[{"slug":"sol","context_window":10,"support_verbosity":true}]}`)
+	candidate := []byte(`{"models":[{"slug":"sol","context_window":10,"support_verbosity":true},{"slug":"nova","context_window":20}]}`)
+	local := []byte(`{"models":[{"slug":"nova","support_verbosity":false}]}`)
+	var e entry
+	require.NoError(t, a.catalog(&e, base, candidate, local))
+	require.Empty(t, e.Issues)
+	require.Len(t, e.Changes, 3)
+	require.Equal(t, change{Field: "nova.context_window", Base: missing, Candidate: "20", Local: missing, Decision: "preserve local omission"}, e.Changes[1])
+	require.Equal(t, change{Field: "nova.support_verbosity", Base: missing, Candidate: missing, Local: "false", Decision: "retain local value"}, e.Changes[2])
 }

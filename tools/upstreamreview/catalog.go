@@ -2,11 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,7 +26,7 @@ func checkFields(fields []string) error {
 		switch field {
 		case "context_window", "max_context_window", "default_reasoning_level", effortField,
 			"minimal_client_version", "supports_reasoning_effort_updates", tiersField, "support_verbosity",
-			"default_verbosity", "apply_patch_tool_type", "visibility", "display_name", "priority", plansField:
+			"default_verbosity", "apply_patch_tool_type", "visibility", "display_name", priorityField, plansField:
 			seen[field] = true
 		default:
 			return fmt.Errorf("unapproved catalog selector %q", field)
@@ -52,10 +52,20 @@ func fieldName(name string) string {
 	return name
 }
 
+// Preserve JSON numbers until we know the destination field. Decoding
+// them as float64 would lose precision and turn 1e1 or 10.0 into 10.
+func rawNumbers(dec *jsontext.Decoder, dst *any) error {
+	if dec.PeekKind() == '0' {
+		*dst = jsontext.Value(nil)
+	}
+
+	return errors.ErrUnsupported // use the strict decoder with this concrete type
+}
+
 func parseCatalog(b []byte) (catalog, error) {
 	c := catalog{models: map[string]object{}, fields: map[string]bool{}}
 	var root object
-	if err := jsonv2.Unmarshal(b, &root); err != nil {
+	if err := jsonv2.Unmarshal(b, &root, jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(rawNumbers))); err != nil {
 		return c, fmt.Errorf("decode catalog: %w", err)
 	}
 	for k := range root {
@@ -142,18 +152,15 @@ func (a asset) catalog(e *entry, base, candidate, local []byte) error {
 		a.compareModel(e, slug, before.models[slug], after.models[slug], here.models[slug])
 	}
 	for _, slug := range slices.Sorted(maps.Keys(after.models)) {
-		if before.models[slug] == nil {
-			for _, k := range a.Fields {
-				if value(after.models[slug], k) == invalid || value(here.models[slug], k) == invalid {
-					e.block("invalid_selector", "Unexpected value in "+slug+"."+k)
-				}
-			}
-			state := "absent"
-			if here.models[slug] != nil {
-				state = "bundled"
-			}
-			e.changed(change{Field: slug, Base: "absent", Candidate: "added", Local: state, Decision: "review separately with the model generator"})
+		if before.models[slug] != nil {
+			continue
 		}
+		state := "absent"
+		if here.models[slug] != nil {
+			state = "bundled"
+		}
+		e.changed(change{Field: slug, Base: "absent", Candidate: "added", Local: state, Decision: "review separately with the model generator"})
+		a.compareModel(e, slug, nil, after.models[slug], here.models[slug])
 	}
 	var extra []string
 	for slug := range here.models {
@@ -171,11 +178,12 @@ func (a asset) catalog(e *entry, base, candidate, local []byte) error {
 }
 
 const (
-	effortField = "supported_reasoning_levels"
-	plansField  = "available_in_plans"
-	tiersField  = "service_tiers"
-	missing     = "<missing>"
-	invalid     = "<invalid>"
+	effortField   = "supported_reasoning_levels"
+	plansField    = "available_in_plans"
+	priorityField = "priority"
+	tiersField    = "service_tiers"
+	missing       = "<missing>"
+	invalid       = "<invalid>"
 )
 
 // Only expose the selected metadata. New nested keys are reported by name
@@ -202,7 +210,7 @@ func projectList(field string, value any) ([]any, bool) {
 		}
 		allowed := []string{"effort", "description"}
 		if field == tiersField {
-			allowed = []string{"id", "name", "description"}
+			allowed = []string{"id"} // the only field in the bundled service tier
 		}
 		projected := object{}
 		for _, k := range allowed {
@@ -229,10 +237,19 @@ func project(key string, v any) (any, bool) {
 	switch key {
 	case effortField, tiersField, plansField:
 		return projectList(key, v)
-	case "context_window", "max_context_window", "priority":
-		n, ok := v.(float64)
+	case "context_window", "max_context_window", priorityField:
+		raw, ok := v.(jsontext.Value)
+		if !ok {
+			return nil, false
+		}
+		// Match codexModel's int64 windows and native int priority.
+		bits := 64
+		if key == priorityField {
+			bits = strconv.IntSize
+		}
+		n, err := strconv.ParseInt(string(raw), 10, bits)
 
-		return n, ok && n == math.Trunc(n) && math.Abs(n) < 1<<53
+		return n, err == nil
 	case "supports_reasoning_effort_updates", "support_verbosity":
 		b, ok := v.(bool)
 
@@ -276,24 +293,34 @@ func (a asset) compareModel(e *entry, slug string, base, candidate, local object
 
 			continue
 		}
-		if old == now {
+		// A new upstream-only row needs validation and one addition
+		// notice. An independently bundled row needs a field comparison.
+		if base == nil && local == nil {
 			continue
 		}
-		c := change{Field: slug + "." + k, Base: old, Candidate: now, Local: here}
-		switch {
-		case now == missing:
-			e.block("missing_selector", c.Field)
-			c.Decision = "retain local value"
-		case now == here:
-			c.Decision = "already local"
-		case local == nil || here == missing:
-			c.Decision = "preserve local omission"
-		case here == old:
-			c.Decision = "review upstream change"
-		default:
-			e.block("conflict", c.Field+" changed independently")
-			c.Decision = "retain local value pending review"
+		if old == now && (base != nil || here == missing) {
+			continue
 		}
-		e.changed(c)
+		e.compareField(change{Field: slug + "." + k, Base: old, Candidate: now, Local: here})
 	}
+}
+
+func (e *entry) compareField(c change) {
+	switch {
+	case c.Candidate == missing:
+		if c.Base != missing {
+			e.block("missing_selector", c.Field)
+		}
+		c.Decision = "retain local value"
+	case c.Candidate == c.Local:
+		c.Decision = "already local"
+	case c.Local == missing:
+		c.Decision = "preserve local omission"
+	case c.Local == c.Base:
+		c.Decision = "review upstream change"
+	default:
+		e.block("conflict", c.Field+" changed independently")
+		c.Decision = "retain local value pending review"
+	}
+	e.changed(c)
 }

@@ -17,6 +17,10 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 //go:embed manifest.json
@@ -269,11 +273,45 @@ func checkLicense(root *os.Root, base, candidate snapshot) error {
 	if err != nil {
 		return err
 	}
-	for _, part := range []string{sourceURL, "Copyright 2025 OpenAI", "Apache License, Version 2.0"} {
-		if !bytes.Contains(notices, []byte(part)) {
+	credit := codexCredit(notices)
+	for _, part := range []string{"<" + sourceURL + ">", "Copyright 2025 OpenAI", "Licensed under the Apache License, Version 2.0"} {
+		if !strings.Contains(credit, part) {
 			return fmt.Errorf("missing Codex attribution %q", part)
 		}
 	}
 
 	return nil
+}
+
+// Only attribution in the OpenAI Codex section counts. Other projects,
+// fenced examples and Markdown comments can repeat the same text.
+func codexCredit(data []byte) string {
+	doc := goldmark.DefaultParser().Parse(text.NewReader(data))
+	var credit strings.Builder
+	active, found := false, false
+	for node := doc.FirstChild(); node != nil; node = node.NextSibling() {
+		if h, ok := node.(*ast.Heading); ok && h.Level <= 2 {
+			active = h.Level == 2 && string(bytes.TrimSpace(h.Lines().Value(data))) == "OpenAI Codex"
+			if active && found {
+				return "" // ambiguous attribution
+			}
+			found = found || active
+		}
+		if !active || node.Kind() != ast.KindParagraph {
+			continue
+		}
+		for child := node.FirstChild(); child != nil; child = child.NextSibling() {
+			switch v := child.(type) {
+			case *ast.Text:
+				credit.Write(v.Segment.Value(data))
+			case *ast.AutoLink:
+				fmt.Fprintf(&credit, "<%s>", v.URL(data))
+			case *ast.Link:
+				fmt.Fprintf(&credit, "<%s>", v.Destination)
+			}
+			credit.WriteByte(' ')
+		}
+	}
+
+	return strings.Join(strings.Fields(credit.String()), " ")
 }

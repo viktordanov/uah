@@ -97,3 +97,36 @@ func TestUpstreamRejectsLinksAndTraversal(t *testing.T) {
 		require.Error(t, err, path)
 	}
 }
+
+func TestUpstreamChecksCodexNoticeSection(t *testing.T) {
+	for _, part := range []string{"Licensed under the Apache License, Version 2.0", sourceURL, "Copyright 2025 OpenAI", "## OpenAI Codex"} {
+		t.Run(part, func(t *testing.T) {
+			f := newFixture(t)
+			path := filepath.Join(f.root, "THIRD_PARTY_NOTICES.md")
+			original := string(read(t, path))
+			modified := strings.Replace(original, part, "", 1)
+			require.NotEqual(t, original, modified)
+			require.Contains(t, modified, "Apache License, Version 2.0", "the other notices still specify their licenses")
+			if part != "Licensed under the Apache License, Version 2.0" {
+				modified += "\n## Other project\n\n" + part + "\n"
+			}
+			write(t, path, []byte(modified))
+			f.pin(t)
+			require.Contains(t, f.invoke(t, 2), "missing Codex attribution")
+		})
+	}
+}
+
+func TestUpstreamAttributionMustBeVisible(t *testing.T) {
+	const notice = "Licensed under the Apache License, Version 2.0"
+	for _, body := range []string{
+		"## OpenAI Codex\n\n<!-- " + notice + " -->",
+		"## OpenAI Codex\n\n~~~\n" + notice + "\n~~~",
+		"~~~\n## OpenAI Codex\n~~~\n\n" + notice,
+		"## OpenAI Codex\n\n## OpenAI Codex\n\n" + notice,
+		"## OpenAI Codex\n\n# Other\n\n" + notice,
+	} {
+		require.NotContains(t, codexCredit([]byte(body)), notice, body)
+	}
+	require.Contains(t, codexCredit([]byte("## OpenAI Codex\n\n[Codex]("+sourceURL+")\n")), "<"+sourceURL+">")
+}
