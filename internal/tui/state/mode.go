@@ -46,10 +46,10 @@ func (s *State) settingsChanged(e session.SettingsChanged) {
 	changed := session.ChangedFields(prev, e.Settings)
 	var shown []string
 	when := func(fields ...string) string {
-		shown = fields
 		if c := slices.DeleteFunc(slices.Clone(fields), func(f string) bool { return !slices.Contains(changed, f) }); len(c) > 0 {
 			fields = c // what this change changed decides, not what it left
 		}
+		shown = fields // the fields this "when" is about; any other that waits is named after
 		// A live run took each field that is not waiting.
 		live := e.Applied == session.AppliedLive || len(e.Waiting) > 0
 		if live && !slices.ContainsFunc(fields, func(f string) bool { return slices.Contains(e.Waiting, f) }) {

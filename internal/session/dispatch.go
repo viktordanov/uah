@@ -181,7 +181,11 @@ func (s *Session) setLive(prev, next, run Settings) Settings {
 	set := func(changed, has bool, apply func() error) bool {
 		return changed && (has || apply() == nil)
 	}
-	if set(next.Model != prev.Model, next.Model == run.Model, func() error { return s.run.SetModel(next.Model) }) {
+	// The model goes when the run has, or this change brings, the effort
+	// chosen with it: a run left at persistent must not take a model
+	// without the mode.
+	withEffort := next.Effort == run.Effort || next.Effort != prev.Effort
+	if withEffort && set(next.Model != prev.Model, next.Model == run.Model, func() error { return s.run.SetModel(next.Model) }) {
 		took.Model = next.Model
 	}
 	if took.Model == next.Model && set(next.Effort != prev.Effort, next.Effort == run.Effort, func() error { return s.run.SetEffort(next.Effort) }) {

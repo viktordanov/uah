@@ -74,4 +74,11 @@ func TestReduce_SettingsNoticeNamesWhatWaits(t *testing.T) {
 	assert.Contains(t, text, "auto mode", "a mode the run took")
 	assert.Contains(t, text, "Applies now.")
 	assert.Contains(t, text, "waits for the next run: model")
+
+	fast := mixed
+	fast.ServiceTier = "priority"
+	s, _ = apply(s, session.SettingsChanged{Settings: fast, Applied: session.AppliedLive, Waiting: []string{"model"}})
+	text = s.Items[len(s.Items)-1].Text
+	assert.Contains(t, text, "applies now", "the fast mode went live")
+	assert.Contains(t, text, "waits for the next run: model", "the model of the same notice did not")
 }

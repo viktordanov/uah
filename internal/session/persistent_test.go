@@ -397,6 +397,25 @@ func TestSubagentEffort(t *testing.T) {
 	assert.Equal(t, "high", session.SubagentEffort(session.EffortPersistent, "gpt-6.3-astra", nil))
 }
 
+// TestPersistent_ModelWithoutTheEffortWaits: a run left at persistent,
+// its new effort waiting, does not take a model without the mode: both
+// wait, and the run keeps its messages.
+func TestPersistent_ModelWithoutTheEffortWaits(t *testing.T) {
+	s := settings()
+	s.Model, s.Effort = "gpt-6.3-astra", session.EffortPersistent
+	h := openModes(t, fakeCaps{LiveInput: true, LiveEffort: true, LiveModel: true}, session.Options{Settings: s})
+	s.Effort = "high"
+	run := h.whileStarting(func() { h.set(s) })
+	s.Model = "gpt-6-sol"
+	applied, waiting := h.set(s)
+	assert.Equal(t, session.AppliedNextRun, applied)
+	assert.Equal(t, []string{"model", "effort"}, waiting)
+	assert.Empty(t, run.model)
+	assert.Empty(t, run.effort)
+	assert.Empty(t, kindsOf(run.sent), "the run is still at persistent, with its messages")
+	h.finishRun(run)
+}
+
 // TestSettings_DeferredModeStaysDeferred: a mode chosen while the run was
 // starting waits for the next run; a later effort change applies live
 // without it, and says the mode still waits.
