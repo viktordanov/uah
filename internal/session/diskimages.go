@@ -76,7 +76,8 @@ func (d *diskScan) transcriptImages(ctx context.Context, row *SessionDisk, src i
 }
 
 func (d *diskScan) inputImages(row *SessionDisk, line []byte) {
-	if !bytes.Contains(line, []byte("uah-image ")) {
+	// An importer may use a Unicode escape for any ASCII byte of the tag.
+	if !bytes.Contains(line, []byte("uah-image ")) && !bytes.Contains(line, []byte(`\u00`)) {
 		return
 	}
 	var record struct {

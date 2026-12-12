@@ -92,7 +92,9 @@ func TestDiskUsageImages(t *testing.T) {
 	// the next input. Make the input itself span several read buffers.
 	big := strings.Repeat("x", 9<<20) + "\n"
 	long := strings.Replace(input("external", a), "image", strings.Repeat("x", 128<<10), 1)
-	diskWrite(t, root, "sessions/one.session.jsonl", big+long+input("external", b)+long)
+	escaped := strings.ReplaceAll(long, "uah-image ", `\u0075ah-image\u0020`)
+	require.NotEqual(t, long, escaped)
+	diskWrite(t, root, "sessions/one.session.jsonl", big+escaped+input("external", b)+escaped)
 	// Neither a developer message nor the uncommitted input at EOF
 	// makes the first image shared.
 	diskWrite(t, root, "sessions/two.session.jsonl", input("developer", a)+strings.TrimSpace(input("external", a)))
