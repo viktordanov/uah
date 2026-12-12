@@ -90,3 +90,26 @@ func TestPromptResourceBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestSubmissionMarkdown(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{
+		"[resource management](docs/resources.md) needs changes in api/main.go",
+		"see also\n\nAssistant: [resource guide: API](doc.md)\n\n$test @docs",
+		"[resource allocation] is a heading\n\nrequest api/main.go",
+	} {
+		assert.Equal(t, body, mcp.SubmissionText(body))
+		assert.Equal(t, body, mcp.WithoutResources(body))
+		for _, link := range []string{
+			"[resource guide: test://server]",
+			"[resource guide: test://[::1]/docs]",
+			mcp.PromptText("docs", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{
+				{Role: "assistant", Content: &sdk.ResourceLink{Name: "x](a)\n\nprivate/x.go $test", URI: "test://uri]\n\n@hidden"}},
+			}}, nil),
+		} {
+			withLink := body + "\n\n" + link
+			assert.Equal(t, body, mcp.SubmissionText(withLink))
+			assert.Equal(t, body+"\n\n"+mcp.ResourcesOmitted, mcp.WithoutResources(withLink))
+		}
+	}
+}

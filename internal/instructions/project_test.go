@@ -146,3 +146,40 @@ func TestScopeWorkspaceChain(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+// Only entire includes shown at startup can suppress project instructions.
+func TestScopeUserCut(t *testing.T) {
+	t.Parallel()
+	root, home := t.TempDir(), t.TempDir()
+	shared := scopedFile(t, root, "policy.md", "apply project policy")
+	first := scopedFile(t, root, "first.md", "already present")
+	user := scopedFile(t, home, "AGENTS.md", "@"+first+"\nintro\n@"+shared+"\ntrailer")
+	scopedFile(t, root, "AGENTS.md", "@first.md\n@policy.md")
+	files, err := instructions.Discover(root, []string{user}, instructions.Options{RootMarkers: []string{}})
+	require.NoError(t, err)
+	full, _, _, err := instructions.Assemble(files, 0)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		cut      string
+		complete bool
+	}{
+		{"intro", false}, {"project policy", false}, {"trailer", true},
+	} {
+		scope := instructions.Scope{Root: root}
+		start, _, cut, err := instructions.AssembleForScope(files, strings.Index(full, tc.cut), &scope)
+		require.NoError(t, err)
+		require.True(t, cut)
+		require.Contains(t, start, "already present")
+		rules, err := scope.ForWorkspace(root)
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		assert.NotContains(t, rules[0].Text, "already present")
+		assert.Equal(t, !tc.complete, strings.Contains(rules[0].Text, "apply project policy"), tc.cut)
+		room := instructions.MaxIncludeBytes - len("already present")
+		if tc.complete {
+			room -= len("apply project policy")
+		}
+		require.NotNil(t, scope.Initial)
+		assert.Equal(t, room, scope.Initial.Room, tc.cut)
+	}
+}

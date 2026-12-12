@@ -116,17 +116,28 @@ func beforeResources(body string) (string, bool) {
 	if !strings.Contains(body, "resource ") {
 		return body, false
 	}
-	end := len(body)
-	for _, marker := range []string{"<resource server=", "[resource ", "Assistant: <resource server=", "Assistant: [resource "} {
-		if strings.HasPrefix(body, marker) {
-			return "", true
+	for rest := body; ; {
+		part, more, ok := strings.Cut(rest, "\n\n")
+		part = strings.TrimPrefix(part, "Assistant: ")
+		if strings.HasPrefix(part, "<resource server=") || legacyResourceLink(part) {
+			return body[:max(0, len(body)-len(rest)-2)], true
 		}
-		if i := strings.Index(body[:end], "\n\n"+marker); i >= 0 {
-			end = i
+		if !ok {
+			return body, false
 		}
+		rest = more
 	}
+}
 
-	return body[:end], end != len(body)
+// Older prompts wrote an entire paragraph as [resource name: URI].
+// A Markdown link or an ordinary bracketed label may also start this way.
+func legacyResourceLink(part string) bool {
+	name, ok := strings.CutPrefix(part, "[resource ")
+	if !ok || !strings.HasSuffix(name, "]") {
+		return false
+	}
+	// URI hosts can be IPv6 literals in square brackets.
+	return strings.Contains(name, ": ") && !strings.Contains(name, "](") && !strings.Contains(name, "][")
 }
 
 // SubmissionText keeps the user's words, including resource mentions,
@@ -179,7 +190,9 @@ func PromptText(server string, r *sdk.GetPromptResult, attach Attach) string {
 		case *sdk.AudioContent:
 			text = blobText(Blob{MIMEType: c.MIMEType, Data: c.Data}, nil)
 		case *sdk.ResourceLink:
-			text = fmt.Sprintf("[resource %s: %s]", c.Name, c.URI)
+			// Quote both fields so even newlines or a fake link in a name
+			// cannot obscure the resource boundary.
+			text = fmt.Sprintf("<resource server=%q uri=%q name=%q></resource>", server, c.URI, c.Name)
 		case *sdk.EmbeddedResource:
 			if c.Resource == nil {
 				continue

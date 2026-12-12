@@ -38,7 +38,7 @@ type includer struct {
 	// First selected or expanded path to each physical file. Startup
 	// uses ordinary paths. Scoped reads use a verified open descriptor.
 	files map[string]string
-	spans []includeSpan // positions within one scoped expansion
+	spans []includeSpan // positions within one expansion
 	// room is what is left of MaxIncludeBytes.
 	room int
 }
@@ -58,7 +58,7 @@ func includeKey(path string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (x *includer) initialIncludes(root, workspace, path string) *initialIncludes {
+func (x *includer) initialIncludes(root, workspace, path string, visible int) *initialIncludes {
 	root = canonical(root)
 	relWorkspace, err := filepath.Rel(root, canonical(workspace))
 	if err != nil || !filepath.IsLocal(relWorkspace) {
@@ -74,8 +74,14 @@ func (x *includer) initialIncludes(root, workspace, path string) *initialInclude
 		return includeKey(name)
 	}
 	state := &initialIncludes{Owner: localKey(canonical(path)), Room: x.room, Seen: map[string]bool{}}
-	for key := range x.seen {
-		if sum := localKey(key); sum != "" {
+	// The startup cap may have cut through or before an include. Refund
+	// its own cost separately from nested includes that reached the model.
+	for _, span := range x.spans {
+		if span.end > visible {
+			state.Room += span.cost
+			continue
+		}
+		if sum := localKey(span.key); sum != "" {
 			state.Seen[sum] = true
 		}
 	}
@@ -144,8 +150,8 @@ func (x *includer) expand(text, path string, depth int) (string, []string, error
 // Use real expansion boundaries. A file can contain text that looks
 // just like an include header or footer.
 type includeSpan struct {
-	name       string
-	start, end int
+	name, key        string
+	start, end, cost int
 }
 
 // At a display cut, prefer the innermost open include. If the cut
@@ -313,18 +319,14 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 	x.room -= len(body)
 	header := fmt.Sprintf("<include path=%q>\n", shown)
 	mark := len(x.spans)
-	if x.scoped != nil {
-		x.spans = append(x.spans, includeSpan{name: shown, start: at})
-	}
+	x.spans = append(x.spans, includeSpan{name: shown, key: key, start: at, cost: len(body)})
 	body, nested, err := x.expandAt(body, target, depth, at+len(header))
 	if err != nil {
 		return "", nil, err
 	}
 
 	expanded := header + body + "\n</include>"
-	if x.scoped != nil {
-		x.spans[mark].end = at + len(expanded)
-	}
+	x.spans[mark].end = at + len(expanded)
 
 	return expanded, append([]string{target}, nested...), nil
 }

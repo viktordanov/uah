@@ -183,7 +183,10 @@ func AssembleForScope(files []File, maxBytes int, scope *Scope) (text string, us
 			return "", nil, false, fmt.Errorf("expand instructions from %q: %w", f.Path, err)
 		}
 		if scope != nil && f.userWorkspace != "" {
-			scope.Initial = x.initialIncludes(scope.Root, f.userWorkspace, f.Path)
+			// Discover places the optional user block first. A complete
+			// expansion ends in ASCII, so UTF-8 clipping cannot split its footer.
+			visible := maxBytes - len("## "+f.Path+"\n\n")
+			scope.Initial = x.initialIncludes(scope.Root, f.userWorkspace, f.Path, visible)
 		}
 		if body == "" {
 			continue // Codex skips blank files
