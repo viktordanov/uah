@@ -35,7 +35,7 @@ Contents:
 
 ## Features
 
-- **[Context preparation](#context-preparation):** every new session starts with one developer message of facts about its shell, sandbox, git state, and loaded instruction files, built from Markdown modules you can extend.
+- **[Context preparation](#context-preparation):** Markdown modules supply the session’s shell, sandbox, Git and instruction facts. uah appends corrections as the work changes.
 - **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [check disk usage](docs/guide.md#54-list-search-and-delete-sessions) (`uah sessions du`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
 - **[Subagents](docs/guide.md#33-subagents-and-agent-files):** Codex's multi-agent tools (`spawn_agent`, `send_input`, `wait_agent`), run in parallel in the background, with roles from Markdown or TOML agent files, per-subagent model and effort, and `fork_context`.
 - **[Goals](docs/guide.md#32-goals):** `/goal <objective>` continues the agent until it marks the goal complete with `update_goal`, up to 16 goal turns in one run, within a token budget, a cap on continuations, and no-progress guards.
@@ -303,7 +303,7 @@ Each part of uah is documented next to its code:
 | [Engine](internal/engine/README.md) | uah-core run in process, and what varies by provider and model |
 | [Patches](internal/patch/README.md) | `apply_patch`, its format, and its diffs |
 | [Instructions](internal/instructions/README.md) | AGENTS.md discovery, the system prompt, and skills |
-| [Context preparation](internal/contextprep/README.md) | The message every new session starts with |
+| [Context preparation](internal/contextprep/README.md) | Opening facts and later corrections |
 | [Sandbox](internal/sandbox/README.md) | Seatbelt and bubblewrap profiles |
 | [Approvals](internal/approval/README.md), [rules](internal/rules/README.md), [auto-review](internal/review/README.md) | Who decides that a command runs, and in what order |
 | [Hooks](internal/hooks/README.md) | Every hook event and its payload |
