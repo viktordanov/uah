@@ -172,7 +172,10 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 			start = len(c.dirs)
 		}
 		if start == 0 {
-			runs = withPriorBefore(br, c.stateDir, c.id, runs, c.before, c.priorBytes)
+			runs = withPriorBefore(ctx, br, c.stateDir, c.id, runs, c.before, c.priorBytes)
+			if err := ctx.Err(); err != nil {
+				return HistoryPage{}, err
+			}
 		}
 		if len(runs) == 0 {
 			if start == 0 {
@@ -193,7 +196,10 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 		page := HistoryPage{Runs: runs}
 		if start > 0 {
 			c.until = first
-			c.before = priorBoundary(runs, c.before)
+			c.before = priorBoundary(ctx, runs, c.before)
+			if err := ctx.Err(); err != nil {
+				return HistoryPage{}, err
+			}
 			if c.prefix != nil {
 				c.prefix = c.prefix[:start]
 				page.OlderStats = c.prefix[start-1]

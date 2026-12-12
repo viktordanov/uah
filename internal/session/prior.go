@@ -30,15 +30,18 @@ import (
 // uah writes subagents. Neither has a copy up to a fork item, the
 // runner's own fork. The history is an addition: a session file that does
 // not read leaves the runs as they are.
-func withPrior(br *bufio.Reader, stateDir, id string, runs []LoadedRun) []LoadedRun {
-	return withPriorBefore(br, stateDir, id, runs, 0, -1)
+func withPrior(ctx context.Context, br *bufio.Reader, stateDir, id string, runs []LoadedRun) []LoadedRun {
+	return withPriorBefore(ctx, br, stateDir, id, runs, 0, -1)
 }
 
 // priorBoundary carries the first item's sequence across page boundaries.
 // A whole page can consist of runs which failed before writing an item.
-func priorBoundary(runs []LoadedRun, later uint64) uint64 {
+func priorBoundary(ctx context.Context, runs []LoadedRun, later uint64) uint64 {
 	for _, r := range runs {
-		if first, ok := firstSequence(r.Record.Dir, 0); ok && first != 0 {
+		if ctx.Err() != nil {
+			return later
+		}
+		if first, ok := firstSequence(ctx, r.Record.Dir, 0); ok && first != 0 {
 			return first
 		}
 	}
@@ -61,7 +64,7 @@ func (c *HistoryCursor) deferredBoundary(ctx context.Context) (uint64, bool) {
 		if data == nil {
 			continue
 		}
-		first, ok := firstSequence(dir, diskRecordLimit)
+		first, ok := firstSequence(ctx, dir, diskRecordLimit)
 		if !ok || first != 0 {
 			return first, ok
 		}
@@ -95,7 +98,7 @@ func (c *HistoryCursor) probePrior(ctx context.Context, recent []LoadedRun) (boo
 	meter := !hasContext(recent)
 	reset := c.lastReset()
 	probe := contextProbe{after: reset}
-	err = sessionfile.VisitPrefix(io.LimitReader(f, c.priorBytes), priorLimit(before), func(it sessionfile.Item) error {
+	err = sessionfile.VisitPrefix(replayReader{ctx, io.LimitReader(f, c.priorBytes)}, priorLimit(before), func(it sessionfile.Item) error {
 		if it.Kind == sessionfile.KindFork {
 			found, invalid = false, false
 			probe = contextProbe{after: reset}
@@ -128,12 +131,12 @@ func priorLimit(before uint64) int {
 
 // A negative size reads the current file during eager replay. A paged
 // replay must not include bytes written since the cursor was opened.
-func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, later uint64, size int64) []LoadedRun {
-	if size == 0 || subagent(stateDir, id) {
+func withPriorBefore(ctx context.Context, br *bufio.Reader, stateDir, id string, runs []LoadedRun, later uint64, size int64) []LoadedRun {
+	if size == 0 || ctx.Err() != nil || subagent(stateDir, id) {
 		return runs
 	}
-	before := priorBoundary(runs, later)
-	if before == 1 {
+	before := priorBoundary(ctx, runs, later)
+	if before == 1 || ctx.Err() != nil {
 		return runs
 	}
 	f, err := os.Open(filepath.Join(stateDir, "sessions", id+sessionFileSuffix))
@@ -145,12 +148,15 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 	if size >= 0 {
 		src = io.LimitReader(f, size)
 	}
-	h, page, err := sessionfile.ReadFrom(src, sessionfile.BeforeFirst, priorLimit(before))
+	h, page, err := sessionfile.ReadFrom(replayReader{ctx, src}, sessionfile.BeforeFirst, priorLimit(before))
 	if err != nil {
 		return runs // no file, or one this version does not read: the runs are the transcript, as before
 	}
 	items := page.Items
 	for i, it := range slices.Backward(items) {
+		if ctx.Err() != nil {
+			return runs
+		}
 		if it.Kind == sessionfile.KindFork {
 			items = items[i+1:] // what came before is the parent's
 
@@ -162,6 +168,9 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 	}
 	var buf bytes.Buffer
 	for _, it := range items {
+		if ctx.Err() != nil {
+			return runs
+		}
 		data, err := eventData(it)
 		if err != nil {
 			return runs
@@ -172,8 +181,8 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 		}
 		buf.Write(append(line, '\n'))
 	}
-	br.Reset(&buf)
-	events, err := decodeEvents(br)
+	br.Reset(replayReader{ctx, &buf})
+	events, err := decodeEvents(ctx, br)
 	if err != nil {
 		return runs
 	}
@@ -229,7 +238,7 @@ func (r LoadedRun) IsPrior() bool { return r.Record.Dir == "" && r.Record.Result
 // firstSequence returns zero for an empty run and false for an
 // inconclusive boundary. Only deferred runs use a bounded probe. The
 // actual page keeps the full reader's handling of an unterminated item.
-func firstSequence(runDir string, limit int64) (uint64, bool) {
+func firstSequence(ctx context.Context, runDir string, limit int64) (uint64, bool) {
 	path := filepath.Join(runDir, harness.EventsFile)
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		return 0, false
@@ -243,11 +252,11 @@ func firstSequence(runDir string, limit int64) (uint64, bool) {
 	if limit > 0 {
 		src = io.LimitReader(f, limit+1)
 	}
-	line, err := bufio.NewReader(src).ReadBytes('\n')
+	line, err := bufio.NewReader(replayReader{ctx, src}).ReadBytes('\n')
 	if errors.Is(err, io.EOF) && len(line) == 0 {
 		return 0, true
 	}
-	if limit > 0 && (err != nil || int64(len(line)) > limit) {
+	if ctx.Err() != nil || limit > 0 && (err != nil || int64(len(line)) > limit) {
 		return 0, false
 	}
 	var it struct{ Sequence uint64 }

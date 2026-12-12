@@ -222,14 +222,17 @@ func LoadRuns(stateDir, id string, dirs []string) ([]LoadedRun, error) {
 	return LoadRunsContext(context.Background(), stateDir, id, dirs)
 }
 
-// LoadRunsContext is LoadRuns with cancellation between runs.
+// LoadRunsContext checks for cancellation between runs and replayed records.
 func LoadRunsContext(ctx context.Context, stateDir, id string, dirs []string) ([]LoadedRun, error) {
 	br := bufio.NewReaderSize(nil, 1<<20) // one buffer for every run's events file
 	runs, err := readRuns(ctx, br, id, dirs, nil)
 	if err != nil {
 		return nil, err
 	}
-	runs = withPrior(br, stateDir, id, runs)
+	runs = withPrior(ctx, br, stateDir, id, runs)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	runs, err = withCompactions(stateDir, id, runs)
 	if err != nil {
 		return nil, err
@@ -256,7 +259,7 @@ func readRuns(ctx context.Context, br *bufio.Reader, id string, dirs []string, n
 		} else if !ok || r.Result.Request.SessionID != id {
 			continue
 		}
-		events, err := loadEvents(br, r.Dir)
+		events, err := loadEvents(ctx, br, r.Dir)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load run %s: %w", r.Result.Request.RunID, err)
 		}

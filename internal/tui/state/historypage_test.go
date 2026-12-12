@@ -93,9 +93,15 @@ func TestHistoryPageErrorDoesNotClaimCompleteResults(t *testing.T) {
 	assert.Empty(t, effects)
 	assert.Nil(t, s.Find)
 	assert.Equal(t, 1, s.OlderRuns)
-	assert.Contains(t, s.Status, "retry")
-	s, _ = apply(s, state.HistoryPrepended{Runs: all.Runs[:1]})
 	assert.Empty(t, s.Status)
+	require.NotNil(t, s.Toast)
+	assert.Contains(t, s.Toast.Text, "retry")
+	for _, intent := range []any{state.ScrollToBottom{}, state.Submit{Text: "continue"}, state.Submit{Text: "/clear"}} {
+		next, _ := apply(s, intent)
+		assert.Nil(t, next.Toast, "%T", intent)
+	}
+	s, _ = apply(s, state.HistoryPrepended{Runs: all.Runs[:1]})
+	assert.Nil(t, s.Toast)
 	assert.Zero(t, s.OlderRuns)
 }
 
@@ -274,6 +280,7 @@ func TestHistoryPageErrorPreservesLoadedRewind(t *testing.T) {
 	s, _ = apply(s, state.HistoryPrepended{Err: errors.New("background read failed")})
 	require.NotNil(t, s.Backtrack)
 	assert.Equal(t, before, s.Status)
+	assert.Nil(t, s.Toast)
 	_, effects := apply(s, state.BacktrackSelect{})
 	assert.Contains(t, effects, state.EffRewind{ID: "m1"})
 }
@@ -308,4 +315,20 @@ func TestHistoryPageSearchEscFindsDeferredRewind(t *testing.T) {
 			assert.Contains(t, effects, state.EffRewind{ID: "m0"})
 		})
 	}
+}
+
+func TestHistoryPageErrorClearsPendingRewindStatus(t *testing.T) {
+	h := savedRuns(2)
+	h.Runs[1].Events = nil
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs[1:], OlderRuns: 1}, state.Submit{Text: "/rewind"})
+	require.NotNil(t, s.Backtrack)
+	require.NotEmpty(t, s.Status)
+	s, _ = apply(s, state.HistoryPrepended{Err: errors.New("page unavailable")})
+	assert.Nil(t, s.Backtrack)
+	assert.Empty(t, s.Status)
+	require.NotNil(t, s.Toast)
+	s.ShowToast("copied", s.Now)
+	s, _ = apply(s, state.HistoryPrepended{Runs: h.Runs[:1]}, state.ScrollToBottom{})
+	require.NotNil(t, s.Toast)
+	assert.Equal(t, "copied", s.Toast.Text)
 }

@@ -465,3 +465,24 @@ func TestPageDragLeavesUpperEdge(t *testing.T) {
 		})
 	}
 }
+
+func TestPageFailureStopsTicking(t *testing.T) {
+	m, older := pageWindow(t, 20)
+	now := m.st.Now.Add(time.Minute)
+	m.deps.Now = func() time.Time { return now }
+	older.err = fmt.Errorf("offline")
+	pageUpdate(m, older)
+	require.True(t, m.ticking)
+	assert.True(t, m.pages.retry)
+	now = now.Add(time.Second)
+	pageUpdate(m, tickMsg(now))
+	require.NotNil(t, m.st.Toast, "a slow read should still show the retry hint")
+	assert.Contains(t, m.st.Toast.Text, "retry")
+	now = now.Add(time.Minute)
+	pageUpdate(m, tickMsg(now))
+	assert.Empty(t, m.st.Status)
+	assert.Nil(t, m.st.Toast)
+	assert.False(t, m.ticking)
+	assert.Nil(t, m.afterChange())
+	assert.Contains(t, m.View().Content, "offline")
+}

@@ -115,6 +115,7 @@ func (s *State) stopEdgeScroll() {
 // window or a drag still pins the transcript. A late read can add history
 // but cannot scroll away from a newly sent message.
 func (s *State) toBottom() {
+	s.dismissHistoryFailure()
 	s.clearPendingScroll()
 	s.Scroll, s.NewBelow = 0, false
 	s.Anchor, s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, TextPos{}, 0, 0

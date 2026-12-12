@@ -119,7 +119,7 @@ func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
 			m.pages.reset(m.pages.older)
 			m.pages.retry = true
 
-			return m.dispatch(state.HistoryPrepended{Err: msg.err})
+			return m.now().dispatch(state.HistoryPrepended{Err: msg.err})
 		}
 		m.pages.reset(msg.page.Older)
 

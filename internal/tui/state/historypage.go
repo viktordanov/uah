@@ -74,6 +74,12 @@ func (s *State) withDeferred(remaining int, stats session.RunStats) {
 
 const historyFailure = "Could not read older messages. Scroll up or search to retry."
 
+func (s *State) dismissHistoryFailure() {
+	if s.Toast != nil && s.Toast.Text == historyFailure {
+		s.Toast = nil
+	}
+}
+
 // Build the prefix separately. A queued input, active run, context meter,
 // text selection or pinned last row can change while the page is read.
 // Keys generated for older answers and notices start after the live tail.
@@ -86,15 +92,16 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		// Avoid claiming a complete search or letting enter apply the
 		// loaded edge instead of the earlier requested rewind target.
 		if s.Backtrack == nil || s.Backtrack.Earlier > 0 {
-			s.Find, s.Backtrack, s.Status = nil, nil, historyFailure
+			if s.Find != nil || s.Backtrack != nil {
+				s.Find, s.Backtrack, s.Status = nil, nil, ""
+			}
+			s.ShowToast(historyFailure, s.Now)
 		}
 		s.notice(session.LevelError, "Older messages unavailable. "+e.Err.Error())
 
 		return *s, nil
 	}
-	if s.Status == historyFailure {
-		s.Status = ""
-	}
+	s.dismissHistoryFailure()
 	older := New(s.Now)
 	older.Home = s.Home
 	older.nextNoticeN = s.nextNoticeN

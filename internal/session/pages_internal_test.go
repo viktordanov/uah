@@ -17,6 +17,7 @@ import (
 	"github.com/viktordanov/uagent/stream"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/sessionfile"
 )
 
 // The earliest page can hold only an empty failed run. The first actual
@@ -300,15 +301,70 @@ func TestFirstSequenceProbeAndReplay(t *testing.T) {
 	path := filepath.Join(dir, harness.EventsFile)
 	const line = `{"Sequence":3}`
 	require.NoError(t, os.WriteFile(path, []byte(line+"\n"), 0o600))
-	_, ok := firstSequence(dir, int64(len(line)))
+	_, ok := firstSequence(t.Context(), dir, int64(len(line)))
 	assert.False(t, ok, "the probe needs the whole committed line")
-	seq, ok := firstSequence(dir, int64(len(line)+1))
+	seq, ok := firstSequence(t.Context(), dir, int64(len(line)+1))
 	require.True(t, ok)
 	assert.EqualValues(t, 3, seq)
 	require.NoError(t, os.WriteFile(path, []byte(line), 0o600))
-	_, ok = firstSequence(dir, diskRecordLimit)
+	_, ok = firstSequence(t.Context(), dir, diskRecordLimit)
 	assert.False(t, ok, "a partially written line cannot establish a startup boundary")
-	seq, ok = firstSequence(dir, 0)
+	seq, ok = firstSequence(t.Context(), dir, 0)
 	require.True(t, ok, "ordinary replay keeps its legacy behavior")
 	assert.EqualValues(t, 3, seq)
+}
+
+// Trigger cancellation at successive points in a synchronous replay,
+// without relying on elapsed time or a race with a worker goroutine.
+type cancelReplay struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining int
+}
+
+func (c *cancelReplay) Err() error {
+	c.remaining--
+	if c.remaining == 0 {
+		c.cancel()
+	}
+
+	return c.Context.Err()
+}
+
+func TestRecentRunsCancelImport(t *testing.T) {
+	root := t.TempDir()
+	const count = 48
+	sessionFile(t, root, "import", make([]string, count)...)
+	path := filepath.Join(root, "sessions", "import"+sessionFileSuffix)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	// Multiple buffer fills, then separate conversion and decode passes.
+	data = bytes.ReplaceAll(data, []byte("message "), bytes.Repeat([]byte("m"), 8192))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	cursor := HistoryCursor{stateDir: root, id: "import", priorBytes: int64(len(data))}
+	for _, checks := range []int{3, count / 2, count + count/2, 2*count + count/2} {
+		ctx, cancel := context.WithCancel(t.Context())
+		trigger := &cancelReplay{ctx, cancel, checks}
+		page, err := cursor.Previous(trigger, 0)
+		cancel()
+		assert.ErrorIs(t, err, context.Canceled, "check %d", checks)
+		assert.Zero(t, len(page.Runs), "check %d", checks)
+		assert.GreaterOrEqual(t, trigger.remaining, -1, "stop at cancellation, allowing the caller to surface ctx.Err()")
+	}
+	page, err := cursor.Previous(t.Context(), 0)
+	require.NoError(t, err)
+	require.Len(t, page.Runs, 1)
+	assert.Len(t, messages(page.Runs[0]), count)
+}
+
+func TestRecentRunsCancelImportMidRecord(t *testing.T) {
+	// Even an unterminated record spanning many read buffers must yield
+	// to cancellation before the item decoder has anything to visit.
+	src := bytes.NewReader(bytes.Repeat([]byte("x"), 1<<20))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	trigger := &cancelReplay{ctx, cancel, 2}
+	_, _, err := sessionfile.ReadFrom(replayReader{trigger, src}, sessionfile.BeforeFirst, 0)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Positive(t, src.Len(), "the unread suffix must stay on disk")
 }
