@@ -304,6 +304,8 @@ func (m *Manager) send(parentID, id, message string, interrupt bool) (string, er
 	closed := ok && (c.closed || c.ending)
 	if ok && interrupt {
 		c.cancelAsks()
+		// The watchdog has already requested this interruption.
+		interrupt = c.stopping == nil
 	}
 	if ok {
 		c.stopStreak = 0
@@ -367,6 +369,7 @@ func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeo
 		m.mu.Lock()
 		for _, c := range watched {
 			c.waiters--
+			m.releaseStallWait(c)
 		}
 		m.mu.Unlock()
 	}()
@@ -433,6 +436,7 @@ func (m *Manager) closeTree(c *child) {
 	tree := m.subtree(c)
 	for _, k := range tree {
 		k.closed = true
+		k.releaseStall()
 		k.cancelAsks()
 	}
 	m.mu.Unlock()

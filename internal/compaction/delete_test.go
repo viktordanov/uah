@@ -273,3 +273,23 @@ func TestLog_ReadsADeletePass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &rec, got)
 }
+
+func TestApply_RestoresWholeDeletedResponsesWhenAnotherCallReusesAnID(t *testing.T) {
+	t.Parallel()
+	ids := []string{"c1", "c3a", "c3b", "c5"}
+	rec := compaction.Record{Deleted: ids}
+	original := responses()
+	items := append(original, reasoning("r5"), call("c5"), call("c3a"), result("c5", "five"), result("c3a", "late"))
+	got, err := compaction.Apply(items, rec)
+	require.NoError(t, err)
+	assert.Equal(t, compaction.Delete(items, []string{"c1"}), got, "keep both affected responses with their reasoning")
+	assert.Equal(t, []string{"c1", "c3a", "c3b", "c5"}, rec.Deleted, "the saved record must remain intact")
+	again, err := compaction.Apply(original, rec)
+	require.NoError(t, err)
+	assert.Equal(t, compaction.Delete(original, ids), again, "rewinding can make the record unambiguous again")
+
+	// Stubs affect only individual results. Do not disturb unique ones.
+	stubs, err := compaction.Apply(items, compaction.Record{Elided: ids})
+	require.NoError(t, err)
+	assert.Equal(t, compaction.Elide(items, []string{"c1", "c3b", "c5"}), stubs)
+}

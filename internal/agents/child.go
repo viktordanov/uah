@@ -49,9 +49,10 @@ type child struct {
 	// waiters counts the parent's wait_agent calls pending on this child;
 	// their result tells the parent, so no notification is sent.
 	waiters int
-	// held takes back the parent's held notification; waited is the gen a wait returned (unhold).
-	held   func()
-	waited int
+	// A wait can withdraw a held notification only for the generation
+	// it actually returned. An earlier notification still carries its facts.
+	held            func()
+	heldGen, waited int
 	// told is the gen whose notification went into the parent's live run,
 	// so a wait that returns that status need not repeat its answer; noting
 	// is the gen whose notification is on its way, until hold decides.
@@ -88,12 +89,11 @@ type child struct {
 	// until it ends, by its timeout at the latest (max_wait, the
 	// advisor's timeout).
 	waits map[string]bool
-	// unstalled is closed once a stall's interrupt is in: the next message
-	// waits for it (a session that cannot take the interrupt cannot take
-	// the message either), so the interrupt cannot stop the message's run,
-	// and is steered, since the session leaves a message queued behind an
-	// interrupted run; it is cleared then.
-	unstalled chan struct{}
+	// stopping keeps new work behind the interrupted generation's handoff.
+	stopping *stallStop
+	// runGen owns ChildOutcomes between RunStarted and RunFinished.
+	// Messages queued while a run works can already have advanced gen.
+	runGen int
 	// quiet fires when the child sent no event for cfg.StallAfter, counted
 	// from active: its last event, or its last approval opened or answered.
 	quiet  *time.Timer
@@ -173,18 +173,13 @@ func (m *Manager) nickname(parentID string, role Role, preferred string) string 
 // (session.Session.Send), and marks it running. It returns the message's ID.
 func (m *Manager) submit(c *child, message string, when session.When) (string, error) {
 	m.mu.Lock()
-	if ch := c.unstalled; ch != nil {
-		m.mu.Unlock()
-		<-ch
-		m.mu.Lock()
-		if c.unstalled == ch { // the first message after the stall replaces its run; the next queue as usual
-			c.unstalled, when = nil, session.SendNow
-		}
-	}
-	if c.closed { // closed since the caller looked, or while the message waited for the stall's interrupt
+	if err := m.awaitStall(c); err != nil {
 		m.mu.Unlock()
 
-		return "", fmt.Errorf("agent with id %s is closed", c.id)
+		return "", err
+	}
+	if c.stalled != "" {
+		when = session.SendNow
 	}
 	c.gen++
 	c.sending++
@@ -223,6 +218,11 @@ func (m *Manager) submit(c *child, message string, when session.When) (string, e
 // ended meanwhile, and its final status stays.
 func (m *Manager) steerQueued(c *child) error {
 	m.mu.Lock()
+	if err := m.awaitStall(c); err != nil {
+		m.mu.Unlock()
+
+		return err
+	}
 	c.sending++
 	s, gen := c.s, c.gen
 	m.mu.Unlock()
@@ -280,7 +280,7 @@ func (m *Manager) watch(c *child) {
 		m.mu.Lock()
 		c.active = time.Now()
 		if facts, ok := e.(engine.ChildOutcomes); ok {
-			if !c.review {
+			if !c.review && !c.closed && c.runGen > c.notified {
 				c.outcomes = boundFacts(append(c.outcomes, facts.Outcomes...), factsBudget)
 			}
 			m.mu.Unlock()
@@ -289,17 +289,19 @@ func (m *Manager) watch(c *child) {
 		c.trackWaits(e)
 		changed, check := m.observe(c, e)
 		c.record(e)
+		if changed {
+			m.notifyLocked(c)
+		}
 		m.mu.Unlock()
 		if check != nil {
 			go m.checkStop(c, *check)
-		}
-		if changed {
-			m.notify(c)
 		}
 		m.forward(c, e)
 	}
 	m.mu.Lock()
 	c.closed = true
+	c.releaseStall()
+	c.outcomes = nil
 	c.status = Status{State: engine.AgentShutdown}
 	c.endViews()
 	c.log = nil // a closed child is not viewed; its runs stay on disk
@@ -360,6 +362,7 @@ func (m *Manager) observe(c *child, e core.Event) (bool, *stopCheck) {
 	case core.RunnerError:
 		c.cause = e.Message
 	case core.RunFinished:
+		c.runGen = 0
 		r := e.Result
 		c.last, c.failed = &r, ""
 		if r.Status == core.StatusOK && strings.TrimSpace(r.Answer) != "" {
@@ -370,31 +373,49 @@ func (m *Manager) observe(c *child, e core.Event) (bool, *stopCheck) {
 			c.failed = e.Message
 		}
 	case core.RunStarted:
-		return c.woken(), nil
+		if stop := c.stopping; stop != nil && !stop.idle {
+			// A stalled startup can report RunStarted after the deadline.
+			c.runGen = stop.gen
+
+			return false, nil
+		}
+		changed := c.woken()
+		c.runGen = c.gen
+
+		return changed, nil
 	case session.Idle:
-		if c.sending > 0 || len(c.pending) > 0 || c.closed {
-			return false, nil
-		}
-		if c.review { // its review ends it (endReviewer), not a run's end
-			c.last, c.failed, c.cause, c.answers = nil, "", "", nil
-			clear(c.early)
-
-			return false, nil
-		}
-		status := c.final()
-		c.last, c.failed, c.cause, c.answers = nil, "", "", nil
-		clear(c.early)
-		if status.State == engine.AgentCompleted && !c.review && m.tmpl.Hooks.Has(hooks.SubagentStop, "") {
-			c.stopCheck = c.gen
-
-			return false, &stopCheck{gen: c.gen, status: status}
-		}
-		c.status, c.stopStreak = status, 0
-
-		return true, nil
+		return m.idle(c)
 	}
 
 	return false, nil
+}
+
+// idle receives the ordered end of the last run, including any tool facts.
+func (m *Manager) idle(c *child) (bool, *stopCheck) {
+	if c.sending > 0 || len(c.pending) > 0 || c.closed {
+		return false, nil
+	}
+	if stop := c.stopping; stop != nil {
+		stop.idle = true
+	}
+	status := c.final()
+	c.last, c.failed, c.cause, c.answers = nil, "", "", nil
+	clear(c.early)
+	if c.review || c.status.Final() && c.notified == c.gen {
+		// The review owns its own status. A stall past its deadline
+		// has already published, so never overwrite that frozen status.
+		c.releaseStall()
+
+		return false, nil
+	}
+	if status.State == engine.AgentCompleted && m.tmpl.Hooks.Has(hooks.SubagentStop, "") {
+		c.stopCheck = c.gen
+
+		return false, &stopCheck{gen: c.gen, status: status}
+	}
+	c.status, c.stopStreak = status, 0
+
+	return true, nil
 }
 
 // final is the status an idle child reports. It holds m.mu.
@@ -425,6 +446,11 @@ func (c *child) final() Status {
 func (m *Manager) notify(c *child) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.notifyLocked(c)
+}
+
+// Freeze the status and its outcomes before a new message can advance gen.
+func (m *Manager) notifyLocked(c *child) {
 	close(m.changed)
 	m.changed = make(chan struct{})
 	current := m.children[c.id] == c // not a closed child a resume replaced
@@ -439,16 +465,23 @@ func (m *Manager) notify(c *child) {
 	note := m.completionNote(c, current)
 	// The notification goes before the update: once the parent's session
 	// shows the child ended, a message sent after that carries the note.
-	if note != "" && parent.Inject != nil {
-		gen := c.gen
-		c.noting = gen // a wait that finds the status now waits for hold
-		m.outboxOf(c.parent).push(func() {
-			withdraw, live := parent.Inject(note)
-			m.hold(c, gen, withdraw, live)
-		})
+	if note != "" {
+		m.sendNote(c, note)
 	}
 	if parent.Emit != nil && current {
 		m.outboxOf(c.parent).push(func() { parent.Emit(update) })
+	}
+	c.releaseStall()
+}
+
+func (m *Manager) sendNote(c *child, note string) {
+	if inject := m.parents[c.parent].Inject; inject != nil {
+		gen := c.gen
+		c.noting = gen // a wait that finds the status now waits for hold
+		m.outboxOf(c.parent).push(func() {
+			withdraw, live := inject(note)
+			m.hold(c, gen, withdraw, live)
+		})
 	}
 }
 
@@ -476,6 +509,10 @@ func (m *Manager) completionNote(c *child, current bool) string {
 	c.notified = c.gen
 	c.status.outcomes, c.outcomes = c.outcomes, nil
 	if c.waiters > 0 || c.waited >= c.gen {
+		if stop := c.stopping; stop != nil {
+			stop.waiting = c.waited < c.gen
+		}
+
 		return "" // a pending wait_agent returns this status, or one already did
 	}
 	note, err := engine.SubagentNotification(c.id, c.status, c.status.outcomes...)
@@ -491,12 +528,12 @@ func (m *Manager) completionNote(c *child, current bool) string {
 // run is not held.
 func (m *Manager) hold(c *child, gen int, withdraw func(), live bool) {
 	m.mu.Lock()
-	returned := c.waited >= gen
+	returned := c.waited == gen
 	switch {
 	case live:
 		c.told, withdraw = gen, nil
-	case !returned:
-		c.held = withdraw
+	case !returned && c.gen == gen:
+		c.held, c.heldGen = withdraw, gen
 	}
 	if c.noting == gen {
 		c.noting = 0
@@ -511,7 +548,10 @@ func (m *Manager) hold(c *child, gen int, withdraw func(), live bool) {
 
 // unhold takes the held notification's withdraw, as a wait returns the status. It holds m.mu.
 func (c *child) unhold() func() {
-	w := c.held
+	var w func()
+	if c.heldGen == c.gen {
+		w = c.held
+	}
 	c.waited, c.held = c.gen, nil
 
 	return w
@@ -530,72 +570,5 @@ func (m *Manager) forward(c *child, e core.Event) {
 	if emit := m.parents[c.parent].Emit; emit != nil {
 		activity := engine.AgentActivity{At: e.OccurredAt(), ID: c.id, Event: e}
 		m.outboxOf(c.parent).push(func() { emit(activity) })
-	}
-}
-
-// stall stops a child that runs and sent no event for cfg.StallAfter, with
-// no approval open: its work ends as an error, so its parent's waits and
-// the parent's status stop waiting for it, and it is interrupted, which
-// waits on its loop in a goroutine of its own, since a stalled loop may
-// never answer. A child that is not running, waits on an approval, a
-// wait_shell, or an advisor call, or runs its SubagentStop hooks (which time out on their own, and whose
-// result would race the stall) is checked again later, as is one whose clock an event or an approval
-// restarted while the timer fired.
-func (m *Manager) stall(c *child) {
-	m.mu.Lock()
-	if c.closed {
-		m.mu.Unlock()
-
-		return
-	}
-	if delay := c.stallDelay(time.Since(c.active), m.cfg.StallAfter); delay > 0 {
-		c.quiet.Reset(delay)
-		m.mu.Unlock()
-
-		return
-	}
-	c.stalled = "stopped: no activity for " + minutes(m.cfg.StallAfter)
-	c.status = Status{State: engine.AgentErrored, Message: c.stalled}
-	s := c.s
-	unstalled := make(chan struct{})
-	c.unstalled = unstalled
-	m.mu.Unlock()
-	m.notify(c)
-	go func() {
-		_ = s.Interrupt()
-		close(unstalled)
-	}()
-}
-
-// stallDelay returns the time until the next check, or zero to stop
-// the child. The caller holds its manager's lock.
-func (c *child) stallDelay(quiet, after time.Duration) time.Duration {
-	if quiet < after {
-		return after - quiet
-	}
-	if c.status.State != engine.AgentRunning || c.review || c.asking > 0 || len(c.waits) > 0 || c.stopCheck != 0 || c.s == nil {
-		return after
-	}
-
-	return 0
-}
-
-// minutes is "20 minutes" for a whole number of them, else d as Go
-// writes it.
-func minutes(d time.Duration) string {
-	if d%time.Minute != 0 {
-		return d.String()
-	}
-
-	return fmt.Sprintf("%d minutes", d/time.Minute)
-}
-
-// run marks the child running with new work: no stall's error, and its
-// stall clock restarted, since a session that stalled may send no event to
-// restart it. It holds m.mu.
-func (c *child) run(stallAfter time.Duration) {
-	c.status, c.stalled, c.active = Status{State: engine.AgentRunning}, "", time.Now()
-	if c.quiet != nil {
-		c.quiet.Reset(stallAfter)
 	}
 }

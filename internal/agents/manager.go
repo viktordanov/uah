@@ -457,6 +457,7 @@ func (m *Manager) Close() error {
 	for _, c := range m.children {
 		if !c.closed {
 			c.closed = true
+			c.releaseStall()
 			c.cancelAsks()
 			open = append(open, c)
 		}

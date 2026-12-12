@@ -35,7 +35,21 @@ func (r Record) uniqueElisions(input []llm.Item) Record {
 	if repeated := repeatedCalls(input); len(repeated) != 0 {
 		ambiguous := func(id string) bool { return repeated[id] }
 		r.Elided = slices.DeleteFunc(slices.Clone(r.Elided), ambiguous)
-		r.Deleted = slices.DeleteFunc(slices.Clone(r.Deleted), ambiguous)
+		if slices.ContainsFunc(r.Deleted, ambiguous) {
+			// A stub hides one result. A deletion hides a whole response
+			// and its reasoning. Restore every sibling of a reused ID
+			// in each affected response, leaving the saved record intact.
+			restore := map[string]bool{}
+			deleted := set(r.Deleted)
+			for _, calls := range responseCalls(input) {
+				if slices.ContainsFunc(calls, func(c llm.ToolCall) bool { return deleted[c.CallID] && ambiguous(c.CallID) }) {
+					for _, call := range calls {
+						restore[call.CallID] = true
+					}
+				}
+			}
+			r.Deleted = slices.DeleteFunc(slices.Clone(r.Deleted), func(id string) bool { return restore[id] })
+		}
 	}
 
 	return r
