@@ -116,7 +116,7 @@ func (w *wiring) offersBridge(scope *scope, disallowed []string) bool {
 		!sandbox.ProcIsolated() || w.e.cfg.Env.Getenv(w.getenv, "PATH")("PATH") == "" {
 		return false
 	}
-	_, want := w.selectMCP(scope, disallowed, core.Request{})
+	_, want := w.selectMCP(scope, core.Request{DisallowedTools: disallowed}, nil)
 
 	return len(want) > 0
 }

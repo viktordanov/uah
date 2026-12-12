@@ -121,21 +121,26 @@ func TestEmbedded_MCPWaitsForNamedTool(t *testing.T) {
 // cannot expose the server by naming it or by calling through Bash.
 func TestEmbedded_MCPFiltersBeforeRequiredStartup(t *testing.T) {
 	t.Parallel()
+	long := strings.Repeat("x", mcp.MaxNameLength)
+	shortened := toolpolicy.Policy{Allow: []string{"Bash", "mcp__broken__" + long}}
 	for _, tc := range []struct {
-		name   string
-		scope  engine.Scope
-		policy toolpolicy.Policy
+		name    string
+		enabled []string
+		scope   engine.Scope
+		policy  toolpolicy.Policy
 	}{
 		{name: "review", scope: engine.Scope{Tools: []string{"Bash", "ViewImage"}, NeverAsk: true, CommandTimeout: time.Minute}},
 		{name: "closed", scope: engine.Scope{NoTools: true}},
 		{name: "role", scope: engine.Scope{Tools: []string{"Bash"}}},
 		{name: "denied", policy: toolpolicy.Policy{Deny: []string{"mcp__broken__*"}}},
 		{name: "allowlist", policy: toolpolicy.Policy{Allow: []string{"Bash", "ViewImage"}}},
+		{name: "shortened", policy: shortened},
+		{name: "shortened configured", policy: shortened, enabled: []string{long}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, fakellm.Reply{Text: "done"})
 			m, err := mcp.NewManager(map[string]mcp.ServerConfig{
-				"broken": {Command: "/nonexistent/mcp-server", Required: true},
+				"broken": {Command: "/nonexistent/mcp-server", Required: true, EnabledTools: tc.enabled},
 			}, mcp.Options{Workspace: e.Workspace})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = m.Close() })
@@ -150,6 +155,9 @@ func TestEmbedded_MCPFiltersBeforeRequiredStartup(t *testing.T) {
 			assert.NotContains(t, reqs[0].Tools, mcp.ReadResourceTool)
 			assert.Empty(t, embedded.BridgeToken(eng, s.ID()))
 			assert.Zero(t, countKind[session.Notice](ev.all))
+			if strings.HasPrefix(tc.name, "shortened") {
+				assert.Equal(t, 1, strings.Count(e.stderrLogs(t), "its exposed name is shortened"))
+			}
 			if tc.name == "review" {
 				eng.SetScope(s.ID(), engine.Scope{})
 				_, err = s.Submit("again")
@@ -160,5 +168,32 @@ func TestEmbedded_MCPFiltersBeforeRequiredStartup(t *testing.T) {
 				assert.Len(t, e.llm.Requests(), 1)
 			}
 		})
+	}
+}
+
+// The bridge preflight and catalog both select servers. Only the catalog
+// should report the ambiguous name, once per excluded server.
+func TestEmbedded_MCPReportsExcludedServersOnce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, fakellm.Reply{Text: "done"})
+	required := mcp.ServerConfig{Command: "/nonexistent/mcp-server", Required: true}
+	m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+		"a-b": required, "a.b": required, "other-1": required, "other.1": required,
+	}, mcp.Options{Workspace: e.Workspace})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = m.Close() })
+	eng := bridgeEngine(t, e, func(c *embedded.Config) {
+		c.MCP = m
+		c.Tools = toolpolicy.Policy{Allow: []string{"Bash", "mcp__a_b__*"}}
+	})
+	s, ev := e.open(t, eng, "")
+	_, err = s.Submit("Use mcp__a_b__read")
+	require.NoError(t, err)
+	require.Equal(t, "done", ev.finished().Answer)
+	assert.Empty(t, embedded.BridgeToken(eng, s.ID()))
+	logs := e.stderrLogs(t)
+	assert.Equal(t, 2, strings.Count(logs, "mcp> tool policy: left out "))
+	for _, server := range []string{"a-b", "a.b"} {
+		assert.Contains(t, logs, `mcp__a_b__* (server "`+server+`"): its server's name is ambiguous`)
 	}
 }

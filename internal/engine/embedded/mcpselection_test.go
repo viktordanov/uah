@@ -92,16 +92,25 @@ func TestEmbedded_MCPPendingServerCannotPassRoleApproval(t *testing.T) {
 }
 
 func TestEmbedded_MCPWaitsForShortenedTool(t *testing.T) {
+	raw := strings.Repeat("look_up_", 7)
+	name := mcp.Qualify([]mcp.Tool{{Server: "documents", Tool: raw}})[0].Name
+	require.Len(t, name, mcp.MaxNameLength)
+	testWaitsForExposedTool(t, raw, name, mcp.ServerConfig{EnabledTools: []string{raw}})
+}
+
+func TestEmbedded_MCPWaitsForSanitizedTool(t *testing.T) {
+	testWaitsForExposedTool(t, "read-file", "mcp__documents__read_file", mcp.ServerConfig{DisabledTools: []string{"read_file"}})
+}
+
+func testWaitsForExposedTool(t *testing.T, raw, name string, cfg mcp.ServerConfig) {
+	t.Helper()
 	for _, role := range []bool{false, true} {
 		t.Run(map[bool]string{false: "prompt", true: "role"}[role], func(t *testing.T) {
-			raw := strings.Repeat("look_up_", 7)
-			name := mcp.Qualify([]mcp.Tool{{Server: "documents", Tool: raw}})[0].Name
-			require.Len(t, name, mcp.MaxNameLength)
 			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call(name, "{}")}}, fakellm.Reply{Text: "done"})
-			url := namedServer(t, raw, "short tool called", func() { time.Sleep(430 * time.Millisecond) })
-			m, err := mcp.NewManager(map[string]mcp.ServerConfig{
-				"documents": {URL: url, EnabledTools: []string{raw}, DefaultToolsApprovalMode: mcp.ApprovalApprove},
-			}, mcp.Options{})
+			server := cfg
+			server.URL = namedServer(t, raw, "tool called", func() { time.Sleep(430 * time.Millisecond) })
+			server.DefaultToolsApprovalMode = mcp.ApprovalApprove
+			m, err := mcp.NewManager(map[string]mcp.ServerConfig{"documents": server}, mcp.Options{})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = m.Close() })
 			eng := e.withMCP(m, nil)
@@ -117,7 +126,7 @@ func TestEmbedded_MCPWaitsForShortenedTool(t *testing.T) {
 			requests := e.llm.Requests()
 			require.Len(t, requests, 2)
 			require.Contains(t, requests[0].Tools, name)
-			require.Contains(t, requests[1].ToolOutputs[0], "short tool called")
+			require.Contains(t, requests[1].ToolOutputs[0], "tool called")
 			require.Zero(t, countKind[session.Notice](ev.all))
 		})
 	}

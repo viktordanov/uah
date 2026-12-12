@@ -77,6 +77,11 @@ func (m mcpPolicy) allowsServer(server string) bool {
 	return !m.shared[mcp.Sanitize(server)] && m.policy.AllowsServer(server)
 }
 
+const (
+	ambiguousMCPServer = "its server's name is ambiguous: another server has the same exposed name, or it has \"__\""
+	shortenedMCPTool   = "its exposed name is shortened"
+)
+
 // tools are the MCP tools the policy allows, each with a name of its own.
 func (m mcpPolicy) tools(tools []mcp.Tool) []mcp.Tool {
 	if !m.policy.Restricted() {
@@ -91,11 +96,11 @@ func (m mcpPolicy) tools(tools []mcp.Tool) []mcp.Tool {
 		var why string
 		switch {
 		case m.shared[mcp.Sanitize(t.Server)]:
-			why = "its server's name is ambiguous: another server has the same exposed name, or it has \"__\""
+			why = ambiguousMCPServer
 		case byName[exposed(t)] > 1:
 			why = "another tool has the same exposed name"
 		case t.Name != exposed(t):
-			why = "its exposed name is shortened"
+			why = shortenedMCPTool
 		case !m.policy.AllowsMCP(t.Server, t.Tool):
 			continue
 		default:
@@ -103,12 +108,16 @@ func (m mcpPolicy) tools(tools []mcp.Tool) []mcp.Tool {
 
 			continue
 		}
-		if m.warn != nil && m.policy.AllowsMCP(t.Server, t.Tool) {
-			m.warn(fmt.Sprintf("tool policy: left out %s (server %q, tool %q): %s", t.Name, t.Server, t.Tool, why))
-		}
+		m.leftOut(t, why)
 	}
 
 	return out
+}
+
+func (m mcpPolicy) leftOut(t mcp.Tool, why string) {
+	if m.warn != nil && m.policy.AllowsMCP(t.Server, t.Tool) {
+		m.warn(fmt.Sprintf("tool policy: left out %s (server %q, tool %q): %s", t.Name, t.Server, t.Tool, why))
+	}
 }
 
 // exposed is the name the model sees for a tool when nothing collides.

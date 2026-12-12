@@ -23,21 +23,23 @@ type mcpSelection struct {
 	mcpPolicy
 
 	filter     mcp.ServerConfig // only enabled_tools and disabled_tools
-	configured []mcp.Tool       // qualified names of the enabled candidates
+	configured []mcp.Tool       // nil when only discovery can supply the raw names
 	scope      *scope
 	disallowed []string
 	resources  bool
 }
 
-func (w *wiring) selectMCP(scope *scope, disallowed []string, req core.Request) (mcpPolicy, map[string]bool) {
+// The bridge preflight selects silently. Only the run's catalog reports exclusions.
+func (w *wiring) selectMCP(scope *scope, req core.Request, warn func(string)) (mcpPolicy, map[string]bool) {
 	var names []string
 	if w.e.cfg.MCP != nil && !scope.closed() {
 		names = w.e.cfg.MCP.Names()
 	}
-	mp := newMCPPolicy(w.e.cfg.Tools, names, nil)
+	mp := newMCPPolicy(w.e.cfg.Tools, names, warn)
 	if len(names) == 0 {
 		return mp, nil
 	}
+	disallowed := req.DisallowedTools
 	s := mcpSelection{
 		mcpPolicy: mp, scope: scope, disallowed: disallowed,
 		resources: len(bridgeResources(true, scope.disallowResources(slices.Clip(disallowed)))) != 0,
@@ -46,8 +48,9 @@ func (w *wiring) selectMCP(scope *scope, disallowed []string, req core.Request) 
 	words := requestWords(req)
 	for _, name := range names {
 		s.filter.EnabledTools, s.filter.DisabledTools = w.e.cfg.MCP.ToolFilters(name)
-		s.configured = s.candidates(name)
-		if visible, named := s.server(name); visible {
+		whole := s.policy.AllowsServer(name)
+		s.configured = s.candidates(name, whole)
+		if visible, named := s.server(name, whole); visible {
 			want[name] = named || s.requested(name, words)
 		}
 	}
@@ -55,60 +58,84 @@ func (w *wiring) selectMCP(scope *scope, disallowed []string, req core.Request) 
 	return mp, want
 }
 
-// candidates uses the same sanitizing, shortening and collision rules
-// as discovery. These names select a connection, never authorize a call.
-func (s mcpSelection) candidates(server string) []mcp.Tool {
-	var tools []mcp.Tool
-	for _, raw := range s.filter.EnabledTools {
+// An enabled_tools list or a policy naming individual tools gives us
+// raw identities. An unrestricted server without such a list is open.
+func (s mcpSelection) candidates(server string, whole bool) []mcp.Tool {
+	names := s.filter.EnabledTools
+	if names == nil && whole {
+		return nil
+	}
+	if names == nil {
+		prefix := mcp.Prefix + mcp.Sanitize(server) + "__"
+		for _, entry := range s.policy.Allow {
+			if raw, ok := strings.CutPrefix(entry, prefix); ok && raw != "*" {
+				names = append(names, raw)
+			}
+		}
+	}
+	tools := make([]mcp.Tool, 0, len(names))
+	for _, raw := range names {
 		if !slices.Contains(s.filter.DisabledTools, raw) {
 			tools = append(tools, mcp.Tool{Server: server, Tool: raw})
 		}
 	}
+	if !s.policy.Restricted() {
+		return mcp.Qualify(tools)
+	}
+	// A second configured spelling might never be offered. Only
+	// discovery knows if two names actually collide.
+	for i, t := range tools {
+		tools[i] = mcpCandidate(server, t.Tool)
+	}
 
-	return mcp.Qualify(tools)
+	return tools
 }
 
 // server reports whether any tool or resource can be offered, and
 // whether a role or an explicit allowlist selected this server by name.
-func (s mcpSelection) server(server string) (visible, named bool) {
+func (s mcpSelection) server(server string, whole bool) (visible, named bool) {
 	scoped := s.scope != nil && s.scope.Tools != nil
-	if (s.policy.Restricted() || scoped) && s.shared[mcp.Sanitize(server)] {
+	hasTool := s.hasTool(server, scoped)
+	resources := whole && s.resources
+	if !hasTool && !resources {
+		s.reportShortened()
+
 		return false, false
 	}
-	whole := s.policy.AllowsServer(server)
-	if s.hasTool(server, whole, scoped) {
-		return true, scoped || s.policy.Allow != nil
+	if (s.policy.Restricted() || scoped) && s.shared[mcp.Sanitize(server)] {
+		if s.warn != nil && s.policy.Restricted() {
+			s.warn(fmt.Sprintf("tool policy: left out %s%s__* (server %q): %s", mcp.Prefix, mcp.Sanitize(server), server, ambiguousMCPServer))
+		}
+
+		return false, false
 	}
 
-	return whole && s.resources, whole && s.policy.Allow != nil
+	return true, hasTool && scoped || s.policy.Allow != nil
 }
 
-// hasTool checks configured raw tool names first. Without a configured
-// list, a server pattern or a permitted individual name can match.
-func (s mcpSelection) hasTool(server string, whole, scoped bool) bool {
-	if s.filter.EnabledTools != nil {
+// If the server can start, discovery reports its own exclusions instead.
+func (s mcpSelection) reportShortened() {
+	if s.warn == nil || !s.policy.Restricted() {
+		return
+	}
+	for _, t := range s.configured {
+		if t.Name != exposed(t) && s.inScope(t) {
+			s.leftOut(t, shortenedMCPTool)
+		}
+	}
+}
+
+func (s mcpSelection) hasTool(server string, scoped bool) bool {
+	if s.configured != nil {
 		return slices.ContainsFunc(s.configured, s.allows)
 	}
 	prefix := mcp.Prefix + mcp.Sanitize(server) + "__"
-	if whole && (!scoped || toolpolicy.Match(s.scope.Tools, prefix+"*", server)) {
-		return true
-	}
-	// The policy names raw tools. The role and the request disallow
-	// list use their exposed names.
-	entries := s.policy.Allow
-	if whole && scoped {
-		entries = s.scope.Tools
-	}
-	for _, entry := range entries {
-		if whole && mcp.ShortenedServer(entry, server) && !slices.Contains(s.disallowed, entry) {
-			return true
-		}
-		if raw, ok := strings.CutPrefix(entry, prefix); ok && raw != "*" && s.allows(mcpCandidate(server, raw)) {
-			return true
-		}
+	if s.policy.Restricted() && len(prefix) >= mcp.MaxNameLength {
+		return false // even the shortest tool would be hashed
 	}
 
-	return false
+	return !scoped || toolpolicy.Match(s.scope.Tools, prefix+"*", server) ||
+		slices.ContainsFunc(s.scope.Tools, func(name string) bool { return s.requestedTool(server, prefix, name) })
 }
 
 func mcpCandidate(server, raw string) mcp.Tool {
@@ -116,7 +143,11 @@ func mcpCandidate(server, raw string) mcp.Tool {
 }
 
 func (s mcpSelection) allows(t mcp.Tool) bool {
-	return s.filter.Allows(t.Tool) && s.policy.AllowsMCP(t.Server, t.Tool) && !slices.Contains(s.disallowed, t.Name) &&
+	return (!s.policy.Restricted() || t.Name == exposed(t)) && s.policy.AllowsMCP(t.Server, t.Tool) && s.inScope(t)
+}
+
+func (s mcpSelection) inScope(t mcp.Tool) bool {
+	return !slices.Contains(s.disallowed, t.Name) &&
 		(s.scope == nil || s.scope.Tools == nil || toolpolicy.Match(s.scope.Tools, t.Name, t.Server))
 }
 
@@ -163,15 +194,23 @@ func (s mcpSelection) requested(server string, words []string) bool {
 	return false
 }
 
+// A role or prompt can name the exposed read_file even when the raw
+// read_file is disabled. A server may offer read-file or read.file.
+// With no list of raw names, leave that distinction to discovery.
 func (s mcpSelection) requestedTool(server, prefix, word string) bool {
-	if slices.ContainsFunc(s.configured, func(t mcp.Tool) bool { return word == t.Name && s.allows(t) }) {
-		return true
+	if s.configured != nil {
+		return slices.ContainsFunc(s.configured, func(t mcp.Tool) bool {
+			return (word == t.Name || word == prefix+t.Tool) && s.allows(t)
+		})
 	}
 	if raw, ok := strings.CutPrefix(word, prefix); ok {
-		return s.allows(mcpCandidate(server, raw))
+		t := mcpCandidate(server, raw)
+		alias := word == t.Name && strings.Contains(raw, "_")
+
+		return (alias || s.filter.Allows(raw)) && s.allows(t)
 	}
 
-	return s.filter.EnabledTools == nil && mcp.ShortenedServer(word, server) && !slices.Contains(s.disallowed, word)
+	return !s.policy.Restricted() && mcp.ShortenedServer(word, server) && !slices.Contains(s.disallowed, word)
 }
 
 func namesServer(words []string, i int) bool {
@@ -184,8 +223,8 @@ func namesServer(words []string, i int) bool {
 // mcpCatalog takes one snapshot for the model and the bridge. A notice
 // goes to the same event stream as the rest of the session's status.
 func (w *wiring) mcpCatalog(ctx context.Context, scope *scope, req core.Request) (mcp.Catalog, mcpPolicy, error) {
-	mp, want := w.selectMCP(scope, req.DisallowedTools, req)
-	mp.warn = func(msg string) { _, _ = fmt.Fprintf(w.l.Stderr, "mcp> %s\n", msg) }
+	warn := func(msg string) { _, _ = fmt.Fprintf(w.l.Stderr, "mcp> %s\n", msg) }
+	mp, want := w.selectMCP(scope, req, warn)
 	if len(want) == 0 {
 		return mcp.Catalog{}, mp, nil
 	}

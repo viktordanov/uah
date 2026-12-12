@@ -188,19 +188,56 @@ func TestMCPSelection(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	w := wiring{e: &Engine{cfg: Config{MCP: m, Tools: toolpolicy.Policy{Deny: []string{"mcp__my_docs__other"}}}}}
 	for _, text := range []string{"@my-docs:docs://test", "Use my-docs", "MCP server my-docs", "mcp__my_docs", "mcp__my_docs__read_file()"} {
-		_, want := w.selectMCP(nil, nil, core.Request{Prompt: text})
+		_, want := w.selectMCP(nil, core.Request{Prompt: text}, nil)
 		assert.Equal(t, map[string]bool{"my-docs": true}, want, text)
 	}
-	for _, text := range []string{"mcp__my_docs__other", "mcp__my_docs__disabled", "mcp__my_docs_more__read_file",
-		"see this\n\n<resource server=foo>mcp__my_docs__read_file"} {
-		_, want := w.selectMCP(nil, nil, core.Request{Messages: []core.UserInput{
+	for _, text := range []string{
+		"mcp__my_docs__other", "mcp__my_docs__disabled", "mcp__my_docs_more__read_file",
+		"see this\n\n<resource server=foo>mcp__my_docs__read_file",
+	} {
+		_, want := w.selectMCP(nil, core.Request{Messages: []core.UserInput{
 			{Text: "use my-docs", Role: core.RoleDeveloper}, {Text: text},
-		}})
+		}}, nil)
 		assert.Equal(t, map[string]bool{"my-docs": false}, want, text)
 	}
 	role := newScope(engine.Scope{Tools: []string{"mcp__my_docs__read_file"}})
-	_, want := w.selectMCP(role, nil, core.Request{})
+	_, want := w.selectMCP(role, core.Request{}, nil)
 	assert.Equal(t, map[string]bool{"my-docs": true}, want)
-	_, want = w.selectMCP(role, []string{"mcp__my_docs__read_file"}, core.Request{})
+	_, want = w.selectMCP(role, core.Request{DisallowedTools: []string{"mcp__my_docs__read_file"}}, nil)
 	assert.Empty(t, want, "the only tool this role can see was excluded")
+}
+
+func TestMCPSelectionRawNames(t *testing.T) {
+	const exposed = "mcp__docs__read_file"
+	for _, tc := range []struct {
+		name              string
+		enabled, disabled []string
+		policy            toolpolicy.Policy
+		want              bool
+	}{
+		{name: "unknown alias", disabled: []string{"read_file"}, want: true},
+		{name: "possible alias explicitly enabled", enabled: []string{"read-file"}, disabled: []string{"read_file"}, want: true},
+		{name: "only disabled spelling enabled", enabled: []string{"read_file"}, disabled: []string{"read_file"}},
+		{name: "policy names disabled raw spelling", disabled: []string{"read_file"}, policy: toolpolicy.Policy{Allow: []string{exposed}}},
+		{name: "deny sanitized name", policy: toolpolicy.Policy{Deny: []string{exposed}}},
+		{name: "distinct allowed raw spelling", disabled: []string{"read_file"}, policy: toolpolicy.Policy{Allow: []string{"mcp__docs__read-file"}}, want: true},
+		{name: "second configured spelling might be the only one offered", enabled: []string{"read-file", "read.file"}, policy: toolpolicy.Policy{Allow: []string{"mcp__docs__read.file"}}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+				"docs": {Command: "/unused", EnabledTools: tc.enabled, DisabledTools: tc.disabled},
+			}, mcp.Options{})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = m.Close() })
+			w := wiring{e: &Engine{cfg: Config{MCP: m, Tools: tc.policy}}}
+			role := newScope(engine.Scope{Tools: []string{exposed}})
+			_, want := w.selectMCP(role, core.Request{}, nil)
+			assert.Equal(t, tc.want, want["docs"])
+			if !tc.want {
+				assert.Empty(t, want, "no resource tool is in scope")
+			}
+			_, want = w.selectMCP(role, core.Request{DisallowedTools: []string{exposed}}, nil)
+			assert.Empty(t, want, "a disallowed exposed name cannot start the server")
+		})
+	}
 }
