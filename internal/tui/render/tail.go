@@ -100,7 +100,7 @@ func (v *viewport) countTail(start, end int) tailSum {
 
 func (sum *tailSum) include(it *state.Item, h int) {
 	sum.rows += h
-	sum.versions += it.Version
+	sum.versions += it.ActivityVersion()
 	if h > 0 && it.MergedInto == "" {
 		// Refining the row count does not add content.
 		sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
@@ -118,7 +118,7 @@ func (sum *tailSum) include(it *state.Item, h int) {
 			// A review changes only on progress or completion. Its
 			// version keeps growing as steps change in place, reach
 			// the cap or give way to a shorter verdict.
-			sum.output += it.Version
+			sum.output += it.ActivityVersion()
 		}
 	}
 }

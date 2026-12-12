@@ -66,8 +66,8 @@ func (s State) Pinned() bool {
 }
 
 // anchored takes the window the shell drew. More lines below the same
-// anchor are new output only if the underlying items changed. Without
-// estimates, the exact row count alone still suffices.
+// anchor are new output only if the underlying items changed. A redraw
+// or a better estimate can change the distance without new activity.
 func (s *State) anchored(e Anchored) {
 	if !s.Pinned() {
 		return

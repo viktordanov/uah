@@ -44,6 +44,14 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if f.Width <= 0 || f.Height <= 0 {
 		return "", 0
 	}
+	// Only the visible frame needs mouse coordinates and styled rows.
+	c.rows, c.window = nil, nil
+	if c.view != nil {
+		c.view.rows, c.view.window = nil, nil
+		if s.View == nil {
+			c.view, c.viewID, c.viewGen = nil, "", 0
+		}
+	}
 	c.styles.setLinks(s)
 	c.styles.setGraphics(s)
 	c.prepareLayout(&s, f.Width)

@@ -155,7 +155,7 @@ func (v *viewport) below(p rowPoint) int {
 	}
 	v.c.anchorTail = state.TailVersion{Items: len(v.s.Items) - p.item, Versions: tail.versions, Output: tail.output}
 	if p.item >= 0 {
-		v.c.anchorTail.Versions += v.s.Items[p.item].Version
+		v.c.anchorTail.Versions += v.s.Items[p.item].ActivityVersion()
 	}
 
 	return rows + tail.rows

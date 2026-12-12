@@ -348,7 +348,7 @@ func (s *State) expireConfirmations() {
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
 	if i, ok := s.index.at(it.Key); ok {
-		it.Version = s.Items[i].Version
+		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
 		s.Items[i] = it
 		s.edited(i)
 		s.noteLinks(&s.Items[i])

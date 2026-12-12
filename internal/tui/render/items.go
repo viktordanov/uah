@@ -30,7 +30,8 @@ type Cache struct {
 	// frame did not reach the first item (the limit is not known yet).
 	maxScroll int
 	pastTop   int
-	// view caches the items of the agent view, viewID's.
+	// The session and its agent view share one layout budget.
+	parent  *Cache
 	view    *Cache
 	viewID  string
 	viewGen int
@@ -85,7 +86,10 @@ type view struct {
 // lines returns an item's lines, from the cache when the item is not live.
 func (c *Cache) lines(it *state.Item, width int, now time.Time, v view) []string {
 	if it.Live() {
-		return c.styles.itemLines(*it, width, now, v)
+		lines := c.styles.itemLines(*it, width, now, v)
+		c.makeRoom(0)
+
+		return lines
 	}
 	if e, ok := c.entries[it.Key]; ok && e.version == it.Version && e.width == width && e.reasoning == v.reasoning && e.details == v.details && e.links == c.styles.linkGen && e.images == c.styles.graphics.Gen {
 		c.order.MoveToFront(e.elem)

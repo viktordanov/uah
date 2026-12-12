@@ -99,6 +99,16 @@ type ItemCursor struct {
 	revision int
 }
 
+// ActivityVersion counts transcript edits without late presentation
+// changes, such as a file link resolving or an image becoming visible.
+func (it *Item) ActivityVersion() int { return it.Version - it.redraws }
+
+// redrawn invalidates the item's styling without reporting new output.
+func (s *State) redrawn(i int) {
+	s.Items[i].redraws++
+	s.edited(i)
+}
+
 // edited advances both the per-item version and the change journal.
 // Call it after direct changes to an existing row, as update does.
 func (s *State) edited(i int) {

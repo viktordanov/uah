@@ -39,7 +39,7 @@ func FrameInset(s state.State, w, h int) int {
 func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	v := s.View
 	if c.view == nil || c.viewID != v.ID || c.viewGen != v.Gen {
-		c.view, c.viewID, c.viewGen = &Cache{styles: c.styles, entries: map[string]cacheEntry{}, maxScroll: -1}, v.ID, v.Gen
+		c.view, c.viewID, c.viewGen = &Cache{parent: c, styles: c.styles, entries: map[string]cacheEntry{}, maxScroll: -1}, v.ID, v.Gen
 	}
 	inset := FrameInset(s, f.Width, f.Height)
 	inner := f

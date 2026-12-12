@@ -19,16 +19,41 @@ func (c *Cache) keep(key string, e cacheEntry) {
 	for _, line := range e.lines {
 		e.cost += len(line)
 	}
-	if e.cost > maxLayoutBytes {
+	if !c.makeRoom(e.cost) {
 		return
-	}
-	for c.layoutBytes+e.cost > maxLayoutBytes {
-		victim, _ := c.order.Back().Value.(string)
-		c.forget(victim, c.entries[victim])
 	}
 	e.elem = c.order.PushFront(key)
 	c.entries[key] = e
 	c.layoutBytes += e.cost
+}
+
+// makeRoom charges the shared Markdown cache after a draw, even when
+// the item itself is live or too large to keep. Evict hidden layouts
+// first, preserving the visible transcript's most recently used lines.
+func (c *Cache) makeRoom(cost int) bool {
+	room := maxLayoutBytes - c.styles.markdown.CachedBytes()
+	fits := cost <= room
+	if fits {
+		room -= cost
+	}
+	other := c.view
+	if c.parent != nil {
+		other = c.parent
+	}
+	if other != nil {
+		other.trim(max(0, room-c.layoutBytes))
+		room -= other.layoutBytes
+	}
+	c.trim(room)
+
+	return fits
+}
+
+func (c *Cache) trim(limit int) {
+	for c.layoutBytes > limit {
+		victim, _ := c.order.Back().Value.(string)
+		c.forget(victim, c.entries[victim])
+	}
 }
 
 func (c *Cache) forget(key string, e cacheEntry) {
@@ -90,16 +115,26 @@ func (c *Cache) canMeasure(s *state.State, it *state.Item, width int) bool {
 	return c.heights != nil && c.layout == c.layoutFor(s, width) && !it.Live() && (s.Backtrack == nil || s.Backtrack.Key != it.Key)
 }
 
+// Resolving an assistant's file links adds zero-width escape sequences.
+// Other presentation changes (notably image rows) can change the height.
+func heightVersion(it *state.Item) int {
+	if it.Kind == state.KindAssistant {
+		return it.ActivityVersion()
+	}
+
+	return it.Version
+}
+
 func (c *Cache) measured(s *state.State, i, width int) (itemHeight, bool) {
 	it := &s.Items[i]
 	h := c.heights[it.Key]
 
-	return h, h.measured && h.version == it.Version && c.canMeasure(s, it, width)
+	return h, h.measured && h.version == heightVersion(it) && c.canMeasure(s, it, width)
 }
 
 func (c *Cache) measure(s *state.State, i, width int, lines []string) itemHeight {
 	it := &s.Items[i]
-	h := itemHeight{version: it.Version, rows: len(lines), measured: true}
+	h := itemHeight{version: heightVersion(it), rows: len(lines), measured: true}
 	if h.rows > 0 {
 		h.firstBlank, h.lastBlank, h.apart = lines[0] == "", lines[h.rows-1] == "", apart(it, lines)
 	}
@@ -140,13 +175,13 @@ func (v *viewport) exactHeight(i int) int {
 // jumps. A pinned row, selection and local scroll steps use actual lines.
 func (v *viewport) height(i int) int {
 	it := &v.s.Items[i]
-	if h, ok := v.c.heights[it.Key]; ok && h.version == it.Version && !it.Live() {
+	if h, ok := v.c.heights[it.Key]; ok && h.version == heightVersion(it) && !it.Live() {
 		return h.total()
 	}
 	n := v.estimate(it)
 	// Avoid rescanning long unseen messages on each streaming frame.
 	if len(it.Text) >= 1024 && !it.Live() {
-		v.c.heights[it.Key] = itemHeight{version: it.Version, rows: n}
+		v.c.heights[it.Key] = itemHeight{version: heightVersion(it), rows: n}
 	}
 
 	return n

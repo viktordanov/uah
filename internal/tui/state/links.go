@@ -279,7 +279,7 @@ func (s *State) linksResolved(e LinksResolved) {
 			continue
 		}
 		s.Items[i].Links = m.Links
-		s.edited(i)
+		s.redrawn(i)
 	}
 }
 

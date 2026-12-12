@@ -193,7 +193,7 @@ One registry holds each command's name, aliases, arguments, whether it is availa
 
 These come straight from the benchmark and are requirements, not tuning:
 
-1. Start from the pinned item or the requested end. Keep row heights separately from styled lines. Each transcript has an 8 MiB budget for styled layouts including an allowance for metadata. Evict the least recently used layouts first and redraw them only when needed. Remember exact heights separately from estimates, including the edge information needed to recalculate blank lines when neighboring items change.
+1. Start from the pinned item or the requested end. Keep row heights separately from styled lines. The transcript and agent view share an 8 MiB budget for styled layouts, including Markdown documents, code previews, highlights and an allowance for metadata. Evict hidden layouts first, then the least recently used visible ones. Row heights and decoded history are tracked separately. Resolving links and displaying a decoded image can change a drawing without adding new activity. Remember exact heights separately from estimates, including the edge information needed to recalculate blank lines when neighboring items change.
 2. Agent events are batched per 16 ms window before reaching the program.
 3. Timers and spinners tick at 10 Hz only while a run is live; nothing ticks when idle.
 4. Tool-output tails are read on a 100 ms tick with a byte cap, and only for visible running tools.

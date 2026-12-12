@@ -74,6 +74,7 @@ type Item struct {
 	Kind    Kind
 	Key     string
 	Version int
+	redraws int // presentation-only increments of Version
 
 	// KindUser, KindAssistant, KindReasoning, KindNotice
 	Text string
