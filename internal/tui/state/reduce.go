@@ -196,12 +196,7 @@ func (s *State) finishRun(r core.Result) {
 		}
 	}
 	s.Totals.Runs++
-	s.Totals.Turns += r.Stats.Turns
-	s.Totals.ToolCalls += r.Stats.ToolCalls
-	s.Totals.MaxParallel = max(s.Totals.MaxParallel, r.Stats.MaxParallelTools)
-	s.Totals.Tokens = s.Totals.Tokens.Add(r.Stats.Tokens)
-	s.Totals.Overlap += r.Stats.ToolModelOverlap
-	s.Totals.ToolBusy += r.Stats.ToolBusyTime
+	s.Totals.Add(r.Stats)
 	s.Live = nil
 	s.endRun(r)
 }
@@ -271,6 +266,8 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		s.scrollBy(e.Lines)
 	case ScrollToBottom:
 		s.toBottom()
+	case ContinueScroll:
+		s.continueScroll()
 	case Anchored:
 		s.anchored(e)
 	case StepEffort:

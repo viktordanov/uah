@@ -120,3 +120,32 @@ func TestPendingPageKeepsAnchorAndSelectionAcrossReflow(t *testing.T) {
 	assert.Equal(t, "message", text)
 	assert.Equal(t, -1, c.MaxScroll(), "the newly loaded page is now above the pinned row")
 }
+
+func TestPinnedTailReusesMeasuredHeightsAfterEviction(t *testing.T) {
+	var s state.State
+	s.Items = []state.Item{
+		{Key: "pinned", Kind: state.KindNotice, Text: "pinned text"},
+		{Key: "answer", Kind: state.KindAssistant, Text: strings.Repeat("a **formatted** word ", 100)},
+		{Key: "last", Kind: state.KindUser, Text: "follow up"},
+	}
+	c := NewCache(Amber)
+	c.prepareLayout(&s, 100)
+	view := func() *viewport { return &viewport{s: &s, c: c, w: 100, h: 1, drawn: make(map[int][]string)} }
+	// A cached estimate for a long answer cannot serve as its exact height.
+	_ = view().height(1)
+	p := rowPoint{item: 0}
+	rows := view().below(p)
+	require.Contains(t, c.entries, "answer")
+	c.forget("answer", c.entries["answer"])
+	assert.Equal(t, rows, view().below(p))
+	assert.NotContains(t, c.entries, "answer", "counting an evicted tail must not redraw it")
+	// New text and changes to adjacent spacing still require exact rows.
+	s.Items[0].Kind = state.KindUser
+	s.Items[0].Version++
+	p.line = len(view().lines(0)) - 1
+	assert.Equal(t, rows+1, view().below(p))
+	s.Items[1].Version++
+	s.Items[1].Text = "short"
+	assert.Less(t, view().below(p), rows)
+	require.Contains(t, c.entries, "answer")
+}

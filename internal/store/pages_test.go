@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/viktordanov/uagent/stream"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/store"
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
@@ -41,7 +43,7 @@ func TestRecentReadsRunEventsOnlyWhenRequested(t *testing.T) {
 	require.NoError(t, err, "a missing older events file must not block opening")
 	require.Equal(t, all[2:], latest.Runs)
 	require.Equal(t, 2, latest.Older.Len())
-	assert.Equal(t, all[0].Record.Result.Stats.Tokens.Add(all[1].Record.Result.Stats.Tokens), latest.OlderTokens)
+	assert.Equal(t, all[0].Record.Result.Stats.Tokens.Add(all[1].Record.Result.Stats.Tokens), latest.OlderStats.Tokens)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	_, err = latest.Older.Previous(cancelled, 1)
@@ -97,6 +99,8 @@ func TestRecentCountsOnlyRunsStillDeferredAfterUnreadablePages(t *testing.T) {
 			}
 			n := int64(id[0] - 'a' + 1)
 			summary.Stats.Tokens = stream.TokensDTO{Input: 10 * n, Output: n}
+			summary.Stats.ToolCalls, summary.Stats.MaxParallelTools = int(n), int(n)
+			summary.Stats.ToolBusyMS = n * 10
 			data, err := json.Marshal(summary)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
@@ -116,7 +120,7 @@ func TestRecentCountsOnlyRunsStillDeferredAfterUnreadablePages(t *testing.T) {
 	assert.Equal(t, "c", page.Runs[0].Record.Result.Request.RunID)
 	assert.Equal(t, "d", page.Runs[1].Record.Result.Request.RunID)
 	require.Equal(t, 2, page.Older.Len())
-	assert.Equal(t, core.Tokens{InputTokens: 10, OutputTokens: 1}, page.OlderTokens)
+	assert.Equal(t, session.RunStats{Tokens: core.Tokens{InputTokens: 10, OutputTokens: 1}, ToolCalls: 1, MaxParallel: 1, ToolBusy: 10 * time.Millisecond}, page.OlderStats)
 
 	first, err := page.Older.Previous(ctx, 2)
 	require.NoError(t, err)
@@ -128,6 +132,80 @@ func TestRecentCountsOnlyRunsStillDeferredAfterUnreadablePages(t *testing.T) {
 	full, err := store.Recent(ctx, state, loaded, 4)
 	require.NoError(t, err)
 	assert.Nil(t, full.Older)
-	assert.Zero(t, full.OlderTokens)
+	assert.Zero(t, full.OlderStats)
 	assert.Equal(t, append(first.Runs, page.Runs...), full.Runs)
+}
+
+func TestRecentSummaryStatsRebuildAndFileFallback(t *testing.T) {
+	for _, path := range []string{"version 2", "unavailable index"} {
+		t.Run(path, func(t *testing.T) {
+			root := t.TempDir()
+			ctx := t.Context()
+			files := map[string][]byte{}
+			for i, id := range []string{"first", "last"} {
+				dir := filepath.Join(root, "runs", id)
+				require.NoError(t, os.MkdirAll(dir, 0o700))
+				dto := stream.SummaryDTO{
+					RunID: id, SessionID: loaded, StartedAt: time.Unix(int64(i), 0), Status: string(core.StatusOK),
+					Stats: stream.StatsDTO{
+						Turns: 4, ToolCalls: 6, MaxParallelTools: 3, ToolModelOverlapMS: 87, ToolBusyMS: 240,
+						Tokens: stream.TokensDTO{Input: 17, Output: 5},
+					},
+				}
+				data, err := json.Marshal(dto)
+				require.NoError(t, err)
+				files[filepath.Join(dir, harness.SummaryFile)] = data
+				files[filepath.Join(dir, harness.EventsFile)] = []byte{}
+			}
+			for name, data := range files {
+				require.NoError(t, os.WriteFile(name, data, 0o600))
+			}
+			index := filepath.Join(root, "uah.db")
+			if path == "version 2" {
+				db, err := sql.Open("sqlite", index)
+				require.NoError(t, err)
+				_, err = db.ExecContext(ctx, "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES('schema','2'); CREATE TABLE runs(run_id TEXT PRIMARY KEY, tokens TEXT NOT NULL)")
+				require.NoError(t, err)
+				require.NoError(t, db.Close())
+			} else {
+				require.NoError(t, os.Mkdir(index, 0o700))
+			}
+			stats := session.RunStats{Turns: 4, ToolCalls: 6, MaxParallel: 3, Overlap: 87 * time.Millisecond, ToolBusy: 240 * time.Millisecond, Tokens: core.Tokens{InputTokens: 17, OutputTokens: 5}}
+			page, err := store.Recent(ctx, root, loaded, 1)
+			require.NoError(t, err)
+			if path == "version 2" {
+				require.Equal(t, 1, page.Older.Len())
+				assert.Equal(t, stats, page.OlderStats)
+				db, err := sql.Open("sqlite", index)
+				require.NoError(t, err)
+				defer db.Close()
+				var version string
+				require.NoError(t, db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='schema'").Scan(&version))
+				assert.Equal(t, "3", version)
+				// The witness would disappear if opening the same index rebuilt it again.
+				_, err = db.ExecContext(ctx, "INSERT INTO meta VALUES('witness','survived')")
+				require.NoError(t, err)
+				again, err := store.Recent(ctx, root, loaded, 1)
+				require.NoError(t, err)
+				assert.Equal(t, stats, again.OlderStats)
+				var witness string
+				require.NoError(t, db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='witness'").Scan(&witness))
+				assert.Equal(t, "survived", witness)
+			} else {
+				require.Nil(t, page.Older)
+				require.Len(t, page.Runs, 2)
+				assert.Zero(t, page.OlderStats)
+			}
+			for _, run := range page.Runs {
+				var got session.RunStats
+				got.Add(run.Record.Result.Stats)
+				assert.Equal(t, stats, got)
+			}
+			for name, data := range files {
+				got, err := os.ReadFile(name)
+				require.NoError(t, err)
+				assert.Equal(t, data, got)
+			}
+		})
+	}
 }

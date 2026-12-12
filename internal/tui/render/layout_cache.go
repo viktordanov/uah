@@ -44,12 +44,30 @@ type layoutKey struct {
 	details, reasoning bool
 }
 
-type itemHeight struct{ version, rows int }
+// An estimate never supplies an exact row count. Measured items retain
+// their own height and the edge information needed to recompute the gap
+// when a neighbor changes or an earlier page is inserted.
+type itemHeight struct {
+	version, rows                               int
+	measured, firstBlank, lastBlank, apart, gap bool
+}
+
+func (h itemHeight) total() int {
+	if h.gap {
+		return h.rows + 1
+	}
+
+	return h.rows
+}
+
+func (c *Cache) layoutFor(s *state.State, width int) layoutKey {
+	return layoutKey{s.SessionID, width, c.styles.linkGen, c.styles.graphics.Gen, s.Details, s.ShowReasoning}
+}
 
 // Row counts are independent of the styled-line LRU. A width or mode
 // change makes them estimates again until the corresponding item is seen.
 func (c *Cache) prepareLayout(s *state.State, width int) {
-	key := layoutKey{s.SessionID, width, c.styles.linkGen, c.styles.graphics.Gen, s.Details, s.ShowReasoning}
+	key := c.layoutFor(s, width)
 	cut := len(s.Items) < c.itemCount
 	c.itemCount = len(s.Items)
 	if c.layout == key && !cut {
@@ -64,18 +82,57 @@ func (c *Cache) prepareLayout(s *state.State, width int) {
 	c.heights = map[string]itemHeight{}
 }
 
+func (c *Cache) canMeasure(s *state.State, it *state.Item, width int) bool {
+	return c.heights != nil && c.layout == c.layoutFor(s, width) && !it.Live() && (s.Backtrack == nil || s.Backtrack.Key != it.Key)
+}
+
+func (c *Cache) measured(s *state.State, i, width int) (itemHeight, bool) {
+	it := &s.Items[i]
+	h := c.heights[it.Key]
+
+	return h, h.measured && h.version == it.Version && c.canMeasure(s, it, width)
+}
+
+func (c *Cache) measure(s *state.State, i, width int, lines []string) itemHeight {
+	it := &s.Items[i]
+	h := itemHeight{version: it.Version, rows: len(lines), measured: true}
+	if h.rows > 0 {
+		h.firstBlank, h.lastBlank, h.apart = lines[0] == "", lines[h.rows-1] == "", apart(it, lines)
+	}
+	if c.canMeasure(s, it, width) {
+		c.heights[it.Key] = h
+	}
+
+	return h
+}
+
+// exactHeight formats only unknown or live items. Spacing can change
+// independently of the measured item's own version.
+func (v *viewport) exactHeight(i int) int {
+	h, ok := v.c.measured(v.s, i, v.w)
+	if !ok {
+		return len(v.lines(i))
+	}
+	if gap := v.c.spaced(v.s, i, v.w, h); gap != h.gap {
+		h.gap = gap
+		v.c.heights[v.s.Items[i].Key] = h
+	}
+
+	return h.total()
+}
+
 // height counts rows without formatting off-screen Markdown or diffs.
 // The estimate is used only for the reported distance and large absolute
 // jumps. A pinned row, selection and local scroll steps use actual lines.
 func (v *viewport) height(i int) int {
 	it := &v.s.Items[i]
 	if h, ok := v.c.heights[it.Key]; ok && h.version == it.Version && !it.Live() {
-		return h.rows
+		return h.total()
 	}
 	n := v.estimate(it)
 	// Avoid rescanning long unseen messages on each streaming frame.
 	if len(it.Text) >= 1024 && !it.Live() {
-		v.c.heights[it.Key] = itemHeight{it.Version, n}
+		v.c.heights[it.Key] = itemHeight{version: it.Version, rows: n}
 	}
 
 	return n

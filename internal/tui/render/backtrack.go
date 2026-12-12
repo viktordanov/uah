@@ -29,20 +29,32 @@ func withBlank(lines []string, blank bool) []string {
 func (c *Cache) spacedLines(s *state.State, i, w int) (lines []string, blank bool) {
 	lines = c.ownLines(s, i, w)
 
-	return lines, len(lines) > 0 && lines[0] != "" && c.spaced(s, i, w, lines)
+	h := c.measure(s, i, w, lines)
+	h.gap = c.spaced(s, i, w, h)
+	if h.gap && c.canMeasure(s, &s.Items[i], w) {
+		c.heights[s.Items[i].Key] = h
+	}
+
+	return lines, h.gap
 }
 
-// spaced reports whether item i, drawn as lines, needs a blank line above
+// spaced reports whether item i needs a blank line above
 // it: it or the nearest item above that draws anything stands apart, and
 // no blank line is there yet. The first item drawn gets none.
-func (c *Cache) spaced(s *state.State, i, w int, lines []string) bool {
+func (c *Cache) spaced(s *state.State, i, w int, h itemHeight) bool {
+	if h.rows == 0 || h.firstBlank {
+		return false
+	}
 	for j := i - 1; j >= 0; j-- {
-		above := c.ownLines(s, j, w)
-		if len(above) == 0 {
+		above, ok := c.measured(s, j, w)
+		if !ok {
+			above = c.measure(s, j, w, c.ownLines(s, j, w))
+		}
+		if above.rows == 0 {
 			continue
 		}
 
-		return above[len(above)-1] != "" && (apart(&s.Items[i], lines) || apart(&s.Items[j], above))
+		return !above.lastBlank && (h.apart || above.apart)
 	}
 
 	return false

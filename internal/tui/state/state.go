@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/viktordanov/uagent/core"
-
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
@@ -47,13 +45,9 @@ type Live struct {
 
 // Totals add up the session's finished runs.
 type Totals struct {
-	Runs        int
-	Turns       int
-	ToolCalls   int
-	MaxParallel int
-	Tokens      core.Tokens
-	Overlap     time.Duration
-	ToolBusy    time.Duration
+	session.RunStats
+
+	Runs int
 }
 
 // Picker is the session list. Like Codex, it shows the sessions of the
@@ -136,7 +130,7 @@ type State struct {
 	anchorLayout layout
 	// OlderRuns counts retained run references outside the loaded transcript.
 	OlderRuns int
-	// PendingScroll is the part of an upward step waiting for older rows.
+	// PendingScroll counts outstanding rows across page reads and frames.
 	PendingScroll int
 	moveFrom      TextPos // last pinned row while a relative scroll awaits a frame
 	moveLines     int
@@ -285,10 +279,10 @@ type (
 	Tick struct{ Now time.Time }
 	// HistoryLoaded fills the transcript of a resumed session before it opens.
 	HistoryLoaded struct {
-		SessionID   string
-		Runs        []session.LoadedRun
-		OlderRuns   int
-		OlderTokens core.Tokens
+		SessionID  string
+		Runs       []session.LoadedRun
+		OlderRuns  int
+		OlderStats session.RunStats
 	}
 	// SessionsLoaded fills the picker. Local holds the current directory's
 	// sessions; All shows every session from the start.

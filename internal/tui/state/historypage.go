@@ -23,7 +23,7 @@ func (s *State) loadHistory(h HistoryLoaded) {
 	s.SessionID = h.SessionID
 	s.OlderRuns = h.OlderRuns
 	s.Totals.Runs = h.OlderRuns
-	s.Totals.Tokens = h.OlderTokens
+	s.Totals.RunStats = h.OlderStats
 	for _, run := range h.Runs {
 		res := run.Record.Result
 		s.loadedWorkspace = res.Request.Workspace
@@ -59,9 +59,8 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	if s.OlderRuns == 0 {
 		return *s, nil
 	}
-	pending := s.PendingScroll
-	s.PendingScroll = 0
 	if e.Err != nil {
+		s.PendingScroll = 0
 		// Avoid claiming a complete search or letting enter apply the
 		// loaded edge instead of the earlier requested rewind target.
 		s.Find, s.Backtrack, s.Status = nil, nil, historyFailure
@@ -77,20 +76,12 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	older.loadHistory(HistoryLoaded{SessionID: s.SessionID, Runs: e.Runs})
 	s.nextNoticeN = older.nextNoticeN
 	s.prependItems(&older)
-	// The index already contributed all token totals and run counts.
+	// The index already contributed all session stats and run counts.
 	// Adjust the latter for converted history or a missing summary.
 	s.Totals.Runs += older.Totals.Runs - (s.OlderRuns - e.Remaining)
-	s.Totals.Turns += older.Totals.Turns
-	s.Totals.ToolCalls += older.Totals.ToolCalls
-	s.Totals.MaxParallel = max(s.Totals.MaxParallel, older.Totals.MaxParallel)
-	s.Totals.Overlap += older.Totals.Overlap
-	s.Totals.ToolBusy += older.Totals.ToolBusy
 	s.OlderRuns = e.Remaining
-	if pending > 0 && s.Backtrack == nil && s.Find == nil && !s.ViewShown() {
-		// Move from the pinned row before follow can drop it. The next
-		// frame may still need part of this step from another page.
-		s.scrollBy(pending)
-	}
+	// Move from the pinned row before follow can drop it.
+	s.continueScroll()
 	if b := s.Backtrack; b != nil && b.Earlier > 0 {
 		if b.Key == "" {
 			s.startBacktrack()

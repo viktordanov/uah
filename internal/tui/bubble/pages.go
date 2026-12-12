@@ -15,6 +15,7 @@ const HistoryPageSize = 32
 type historyPages struct {
 	older  *session.HistoryCursor
 	active *pageRequest
+	step   *scrollStepMsg
 	retry  bool // an explicit user action can retry a failed page
 }
 
@@ -30,6 +31,8 @@ type pageRequest struct {
 	search bool
 }
 
+type scrollStepMsg struct{ gen int }
+
 type olderMsg struct {
 	gen     int
 	request *pageRequest
@@ -41,10 +44,10 @@ type olderMsg struct {
 // search must see the whole transcript; rewind only needs another page
 // when the requested message predates the ones already offered.
 func (m *Model) requestHistory() term.Cmd {
-	if m.pages.older == nil {
+	if m.pages.older == nil && m.pages.step == nil && m.st.PendingScroll == 0 {
 		return nil
 	}
-	if m.st.OlderRuns == 0 || m.st.Quitting {
+	if m.st.Quitting || (m.st.OlderRuns == 0 && m.st.PendingScroll == 0) {
 		m.pages.reset(nil)
 
 		return nil
@@ -54,9 +57,14 @@ func (m *Model) requestHistory() term.Cmd {
 		req.cancel() // cancelled search, don't keep reading the entire session
 		m.pages.active = nil
 	}
-	if m.pages.active != nil || m.st.Mode != state.ModeChat || m.st.ViewShown() {
+	if m.pages.active != nil || m.pages.step != nil || m.st.Mode != state.ModeChat || m.st.ViewShown() {
 		return nil
 	}
+
+	return m.nextHistoryStep(search)
+}
+
+func (m *Model) nextHistoryStep(search bool) term.Cmd {
 	count := HistoryPageSize
 	switch {
 	case search:
@@ -65,7 +73,21 @@ func (m *Model) requestHistory() term.Cmd {
 	case m.st.Backtrack != nil || m.st.Find != nil:
 		return nil
 	case m.st.PendingScroll > 0:
+		// A burst of input can span several frames in one page. Finish
+		// walking the loaded rows before requesting another disk read.
+		if m.st.OlderRuns == 0 || m.cache.MaxScroll() < 0 {
+			if m.w <= 0 || m.h <= 0 {
+				return nil
+			}
+			step := &scrollStepMsg{gen: m.gen}
+			m.pages.step = step
+
+			return func() term.Msg { return step }
+		}
 	case m.pages.retry || m.st.Scroll == 0 || m.cache.MaxScroll() < 0:
+		return nil
+	}
+	if m.pages.older == nil {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -81,20 +103,36 @@ func (m *Model) requestHistory() term.Cmd {
 	}
 }
 
-func (m Model) onOlder(msg olderMsg) (term.Model, term.Cmd) {
-	if m.gen != msg.gen || m.pages.active != msg.request || m.st.OlderRuns == 0 {
-		return m, nil // switched session, /clear or an already applied result
-	}
-	if msg.err != nil {
-		m.pages.reset(m.pages.older)
-		m.pages.retry = true
+func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
+	switch msg := msg.(type) {
+	case *scrollStepMsg:
+		if m.pages.step == msg && m.gen == msg.gen {
+			m.pages.step = nil
 
-		return m.dispatch(state.HistoryPrepended{Err: msg.err})
+			return m.moveHistory(state.ContinueScroll{})
+		}
+	case olderMsg:
+		if m.gen != msg.gen || m.pages.active != msg.request || m.st.OlderRuns == 0 {
+			return m, nil // switched session, /clear or an already applied result
+		}
+		if msg.err != nil {
+			m.pages.reset(m.pages.older)
+			m.pages.retry = true
+
+			return m.dispatch(state.HistoryPrepended{Err: msg.err})
+		}
+		m.pages.reset(msg.page.Older)
+
+		return m.moveHistory(state.HistoryPrepended{Runs: msg.page.Runs, Remaining: msg.page.Older.Len()})
 	}
+
+	return m, nil
+}
+
+func (m Model) moveHistory(intent any) (term.Model, term.Cmd) {
 	drag := m.st.PendingScroll > 0 && m.st.Selection != nil && m.st.Selection.Dragging &&
 		m.st.Backtrack == nil && m.st.Find == nil && !m.st.ViewShown()
-	m.pages.reset(msg.page.Older)
-	next, cmd := m.dispatch(state.HistoryPrepended{Runs: msg.page.Runs, Remaining: msg.page.Older.Len()})
+	next, cmd := m.dispatch(intent)
 	if nm, ok := next.(Model); ok && drag {
 		// A held drag may have stopped its edge timer at the previous
 		// page. Resume it with the same pointer and the new rows.

@@ -183,7 +183,7 @@ type (
 		sess    *session.Session
 		history []session.LoadedRun
 		older   *session.HistoryCursor
-		tokens  core.Tokens
+		stats   session.RunStats
 	}
 	withdrawnMsg struct{ text string }
 	quitMsg      struct{}
@@ -290,7 +290,7 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 // costs a copy for each comparison.
 func mayEditDraft(msg term.Msg) bool {
 	switch msg.(type) {
-	case eventsMsg, tickMsg, agentEventsMsg, term.MouseMotionMsg, term.MouseWheelMsg, edgeMsg, term.WindowSizeMsg, term.GraphicsMsg, imageSentMsg:
+	case eventsMsg, tickMsg, *scrollStepMsg, agentEventsMsg, term.MouseMotionMsg, term.MouseWheelMsg, edgeMsg, term.WindowSizeMsg, term.GraphicsMsg, imageSentMsg:
 		return false
 	}
 
@@ -338,8 +338,8 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		return m, nil
 	case openedMsg:
 		return m.onOpened(msg)
-	case olderMsg:
-		return m.onOlder(msg)
+	case olderMsg, *scrollStepMsg:
+		return m.onHistory(msg)
 	case agentOpenedMsg, agentEventsMsg, agentWatchEndedMsg:
 		return m.onAgentMsg(msg)
 	case withdrawnMsg, state.ImageAttached, state.ImageFailed:
@@ -374,7 +374,7 @@ func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 	var cmds []term.Cmd
 	if len(msg.history) > 0 {
 		var effects []state.Effect
-		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history, OlderRuns: msg.older.Len(), OlderTokens: msg.tokens})
+		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history, OlderRuns: msg.older.Len(), OlderStats: msg.stats})
 		for _, e := range effects {
 			switch e.(type) {
 			case state.EffResolveLinks, state.EffShowImage, state.EffDropImages: // the loaded messages' file links and images

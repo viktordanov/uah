@@ -13,13 +13,31 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 )
 
+// RunStats collects the counters displayed for a session, from either
+// completed live runs or summaries of the runs saved before resume.
+type RunStats struct {
+	Turns, ToolCalls, MaxParallel int
+	Tokens                        core.Tokens
+	Overlap, ToolBusy             time.Duration
+}
+
+// Add includes one finished run. Parallelism is a peak across runs.
+func (s *RunStats) Add(r core.Stats) {
+	s.Turns += r.Turns
+	s.ToolCalls += r.ToolCalls
+	s.MaxParallel = max(s.MaxParallel, r.MaxParallelTools)
+	s.Tokens = s.Tokens.Add(r.Tokens)
+	s.Overlap += r.ToolModelOverlap
+	s.ToolBusy += r.ToolBusyTime
+}
+
 // HistoryPage contains an ordered suffix of a resumed transcript. Older is
-// nil at its beginning. OlderTokens counts the indexed tokens outside the
-// first page so exiting before scrolling still reports the session total.
+// nil at its beginning. At open, OlderStats counts the indexed statistics
+// outside the first page so total usage is independent of scrolling.
 type HistoryPage struct {
-	Runs        []LoadedRun
-	Older       *HistoryCursor
-	OlderTokens core.Tokens
+	Runs       []LoadedRun
+	Older      *HistoryCursor
+	OlderStats RunStats
 }
 
 // HistoryCursor snapshots run order and compactions at open. It holds no

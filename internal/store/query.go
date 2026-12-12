@@ -217,7 +217,7 @@ func Recent(ctx context.Context, stateDir, id string, count int) (session.Histor
 	ix, err := Open(ctx, stateDir)
 	if err == nil {
 		defer ix.Close()
-		dirs, tokens, err := ix.historyDirs(ctx, id)
+		dirs, stats, err := ix.historyDirs(ctx, id)
 		if err == nil {
 			page, err := session.RecentRuns(ctx, stateDir, id, dirs, count)
 			if err != nil {
@@ -225,13 +225,12 @@ func Recent(ctx context.Context, stateDir, id string, count int) (session.Histor
 			}
 			// Previous skips wholly unreadable pages. Only the prefix
 			// still held by the cursor belongs in the deferred total.
-			for _, raw := range tokens[:page.Older.Len()] {
+			for _, row := range stats[:page.Older.Len()] {
 				if err := ctx.Err(); err != nil {
 					return session.HistoryPage{}, err
 				}
-				var t core.Tokens
-				if raw != "" && json.Unmarshal([]byte(raw), &t) == nil {
-					page.OlderTokens = page.OlderTokens.Add(t)
+				if row.tokens != "" {
+					page.OlderStats.Add(row.decode())
 				}
 			}
 
@@ -246,27 +245,42 @@ func Recent(ctx context.Context, stateDir, id string, count int) (session.Histor
 	return session.HistoryPage{Runs: runs}, err
 }
 
+type historyStats struct {
+	tokens                 string
+	turns, calls, parallel int
+	overlap, busy          time.Duration
+}
+
+func (r historyStats) decode() core.Stats {
+	stats := core.Stats{Turns: r.turns, ToolCalls: r.calls, MaxParallelTools: r.parallel, ToolModelOverlap: r.overlap, ToolBusyTime: r.busy}
+	_ = json.Unmarshal([]byte(r.tokens), &stats.Tokens)
+
+	return stats
+}
+
 // historyDirs snapshots directories and their encoded totals in the same
 // order as runDirs. Keep a slot for running rows, which have no final total.
 // The event reader determines the page boundary before any token decoding.
-func (ix *Index) historyDirs(ctx context.Context, id string) ([]string, []string, error) {
-	rows, err := ix.db.QueryContext(ctx, `SELECT run_id, CASE WHEN status = ? THEN '' ELSE tokens END
-		FROM runs WHERE session_id = ? ORDER BY started_ns, run_id`, string(core.StatusRunning), id)
+func (ix *Index) historyDirs(ctx context.Context, id string) ([]string, []historyStats, error) {
+	rows, err := ix.db.QueryContext(ctx, `SELECT run_id, CASE WHEN status = ? THEN '' ELSE tokens END,
+		turns, tool_calls, max_parallel, overlap_ns, tool_busy_ns FROM runs WHERE session_id = ? ORDER BY started_ns, run_id`, string(core.StatusRunning), id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read the index: %w", err)
 	}
 	defer rows.Close()
-	var dirs, tokens []string
+	var dirs []string
+	var stats []historyStats
 	for rows.Next() {
-		var runID, raw string
-		if err := rows.Scan(&runID, &raw); err != nil {
+		var runID string
+		var r historyStats
+		if err := rows.Scan(&runID, &r.tokens, &r.turns, &r.calls, &r.parallel, &r.overlap, &r.busy); err != nil {
 			return nil, nil, fmt.Errorf("failed to read the index: %w", err)
 		}
 		dirs = append(dirs, filepath.Join(ix.stateDir, "runs", runID))
-		tokens = append(tokens, raw)
+		stats = append(stats, r)
 	}
 
-	return dirs, tokens, rows.Err()
+	return dirs, stats, rows.Err()
 }
 
 // Forget deletes the index rows of the sessions, after their run records

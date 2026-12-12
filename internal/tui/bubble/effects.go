@@ -290,7 +290,7 @@ func (m Model) open(id string) term.Cmd {
 				return state.Failed{Err: fmt.Errorf("failed to open session: %w", err)}
 			}
 
-			return openedMsg{sess: s, history: page.Runs, older: page.Older, tokens: page.OlderTokens}
+			return openedMsg{sess: s, history: page.Runs, older: page.Older, stats: page.OlderStats}
 		}
 		s, history, err := m.deps.Open(m.ctx, id)
 		if err != nil {

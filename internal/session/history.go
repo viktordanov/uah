@@ -129,7 +129,7 @@ func runTokens(dir string) core.Tokens {
 }
 
 // loadRecord reads a run's summary.json as harness.Runs does, with the
-// tokens it leaves out.
+// statistics it leaves out.
 func loadRecord(dir string) (harness.RunRecord, bool) {
 	b, err := os.ReadFile(filepath.Join(dir, harness.SummaryFile))
 	if err != nil {
@@ -140,9 +140,21 @@ func loadRecord(dir string) (harness.RunRecord, bool) {
 		return harness.RunRecord{}, false
 	}
 	res := stream.SummaryFromDTO(d)
-	res.Stats.Tokens = SummaryTokens(d)
+	res.Stats = SummaryStats(d)
 
 	return harness.RunRecord{Dir: dir, Result: res, Complete: res.Status != core.StatusRunning}, true
+}
+
+// SummaryStats restores the fields used for session totals from the
+// saved summary, including for runs whose events are still deferred.
+func SummaryStats(d stream.SummaryDTO) core.Stats {
+	s := d.Stats
+
+	return core.Stats{
+		Turns: s.Turns, ToolCalls: s.ToolCalls, MaxParallelTools: s.MaxParallelTools,
+		ToolModelOverlap: time.Duration(s.ToolModelOverlapMS) * time.Millisecond,
+		ToolBusyTime:     time.Duration(s.ToolBusyMS) * time.Millisecond, Tokens: SummaryTokens(d),
+	}
 }
 
 // SummaryTokens are the tokens of a run summary. The harness's run records

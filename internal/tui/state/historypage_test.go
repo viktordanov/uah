@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -17,7 +18,7 @@ func TestHistoryPageKeepsLiveRowsSelectionImagesAndTotals(t *testing.T) {
 	all := savedRuns(3)
 	all.Runs[0].Events[0] = messageWith("m0", ref('a'))
 	all.Runs[0].Record.Result.Stats.Tokens.InputTokens = 71
-	tail := state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[1:], OlderRuns: 1, OlderTokens: all.Runs[0].Record.Result.Stats.Tokens}
+	tail := state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[1:], OlderRuns: 1, OlderStats: session.RunStats{Tokens: all.Runs[0].Record.Result.Stats.Tokens}}
 	anchor := at("msg:m1", 2, 0)
 	s, _ := apply(opened(), state.GraphicsReported{Base: 91}, tail,
 		state.ScrollBy{Lines: 3}, state.Anchored{At: anchor, Scroll: 3, Width: 100},

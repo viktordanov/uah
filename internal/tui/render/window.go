@@ -32,10 +32,6 @@ func (v *viewport) lines(i int) []string {
 	lines := v.head
 	if i >= 0 {
 		lines = v.c.transcriptLines(v.s, i, v.w)
-		it := &v.s.Items[i]
-		if !it.Live() && (v.s.Backtrack == nil || v.s.Backtrack.Key != it.Key) {
-			v.c.heights[it.Key] = itemHeight{it.Version, len(lines)}
-		}
 	} else if n := len(lines); n > 0 && lines[n-1] == "" {
 		// One blank line between the banner and the first item.
 		if p := v.seek(0, 1); p.item >= 0 && v.lines(p.item)[0] == "" {
@@ -145,7 +141,7 @@ func (v *viewport) below(p rowPoint) int {
 	rows := len(v.lines(p.item)) - 1 - p.line
 	for i := p.item + 1; i < len(v.s.Items); i++ {
 		if len(v.s.Items)-p.item-1 <= exactTailItems {
-			rows += len(v.lines(i))
+			rows += v.exactHeight(i)
 		} else {
 			rows += v.height(i)
 		}

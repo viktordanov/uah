@@ -15,13 +15,13 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 
 1. `Open` creates `uah.db` in WAL mode, so several uah processes can share it, and drops and recreates the tables when the schema version changed.
 2. `Reconcile` lists `runs/` and compares each `summary.json`'s modification time and size with the indexed values. It reads only runs that are new or changed and deletes rows for runs that are gone. A summary that does not parse yet is read again next time.
-3. Each run is one `runs` row (settings, status, timing, tokens, and the prompt). The tokens come from the summary's stats (`session.SummaryTokens`), which uagent's `stream.SummaryFromDTO` leaves out; schema version 1 recorded them as 0, so version 2 rebuilds such an index. The prompt and the answer also go into the `messages` FTS5 table.
+3. Each `runs` row records settings, status, timing, usage and the prompt. `session.SummaryStats` restores the fields omitted by `stream.SummaryFromDTO`. Schema version 2 added tokens. Version 3 adds turns, tool calls, peak parallelism, tool busy time and overlap with the model. The first open after the upgrade rebuilds older indexes from the run files once. It leaves the original files unchanged. The prompt and the answer also go into the `messages` FTS5 table.
 4. Queries fold the rows into one `session.Info` per session, the same way `session.Sessions` folds the files, and add what the sidecar records (`ApplySidecar`): the source, the parent, the saved settings, and the last item's `last_sequence` and `last_activity`.
 
 | Function | Used by |
 | --- | --- |
 | `List` | `uah sessions`, `uah resume`, the TUI picker, `--last`, shell completion. Falls back to the file scan |
-| `Recent` | Resuming the TUI. A single query snapshots run order and the token totals for older runs. Only the newest 32 runs need event decoding at open. The cursor holds no database connection. A saved rewind or unavailable index uses full replay |
+| `Recent` | Resuming the TUI. A single query snapshots run order and usage. Only completed runs still deferred after the first page contribute to `OlderStats`. Only the newest 32 runs need event decoding at open. The cursor holds no database connection. A saved rewind or unavailable index uses full replay |
 | `Load` | An agent view, `uah sessions show`, and the TUI's prompt cache stats. Reads the session's own summaries and events in start order. Falls back to the file scan |
 | `SearchIn` | `uah sessions --search`. Each word is quoted, so user text is never FTS syntax |
 | `ActivityIn` | `/status`'s 12-week heatmap |
@@ -30,5 +30,5 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 
 `CopyIndex` copies an index into another state directory for the one-time move to `~/.uah` (`internal/home/migrate`). SQLite writes a consistent snapshot with `VACUUM INTO`, so another uah may hold it open; the old directory is only read (opened immutable when no WAL exists, so no `-wal` or `-shm` file appears next to it). The copy's `dir` column is repointed at the new `runs/`.
 
-No code writes to the index except `Reconcile` and `Forget`, which only deletes, so runs written by `uagent` or by another uah process appear on the next open. `TestIndexMatchesTheFiles` requires the index and the file scan to return the same sessions, and `TestLoadMatchesTheScan` the same runs of one session; `BenchmarkLoadSession` compares the two on 2,000 runs.
+No code writes to the index except `Reconcile` and `Forget`, which only deletes, so runs written by `uagent` or by another uah process appear on the next open. `TestIndexMatchesTheFiles` requires the index and the file scan to return the same sessions, and `TestLoadMatchesTheScan` the same runs of one session; `BenchmarkLoadSession` compares the two on 2,000 runs. `TestRecentSummaryStatsRebuildAndFileFallback` checks the one-time rebuild, read-only source files and the full replay fallback.
 <!-- /memoria:section -->

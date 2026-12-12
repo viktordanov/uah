@@ -1,0 +1,113 @@
+package bubble
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uagent/stream"
+
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/store"
+	"github.com/viktordanov/uah/internal/tui/state"
+	"github.com/viktordanov/uah/internal/tui/term"
+	"github.com/viktordanov/uah/testing/harnesstest"
+)
+
+// Exercise the index, actual open command, reducer and two deferred pages.
+// The oldest run has the peak parallelism. A running row has no final stats.
+func TestPagedResumeKeepsAllSummaryStatistics(t *testing.T) {
+	const id = "3f2a1b2c-0000-4000-8000-000000000178"
+	root := t.TempDir()
+	const complete = 2 * HistoryPageSize
+	for i := range complete + 1 {
+		run := fmt.Sprintf("run-%03d", i)
+		dir := filepath.Join(root, "runs", run)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		dto := stream.SummaryDTO{
+			RunID: run, SessionID: id, StartedAt: time.Unix(int64(i), 0), Status: string(core.StatusOK),
+			Stats: stream.StatsDTO{
+				Turns: 2, ToolCalls: 3, MaxParallelTools: 2, ToolBusyMS: 100, ToolModelOverlapMS: 25,
+				Tokens: stream.TokensDTO{Input: 11, Output: 3},
+			},
+		}
+		switch i {
+		case 0:
+			dto.Stats.MaxParallelTools = 9
+		case 1:
+			dto.Status, dto.Stats.MaxParallelTools = string(core.StatusRunning), 999
+		}
+		data, err := json.Marshal(dto)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+		if i != 0 {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, harness.EventsFile), nil, 0o600))
+		}
+	}
+	settings := session.Settings{Provider: "openai-codex", Model: "gpt-6-sol", Effort: "high", Workspace: root}
+	sess, err := session.Open(t.Context(), harnesstest.RunnerEngine(harness.Config{StateDir: root}), session.Options{ID: id, Resumed: true, Settings: settings})
+	require.NoError(t, err)
+	var batches <-chan []core.Event
+	defer func() {
+		_ = sess.Close()
+		if batches != nil {
+			for range batches {
+			}
+		}
+	}()
+	m := New(t.Context(), Deps{OpenPaged: func(ctx context.Context, id string) (*session.Session, session.HistoryPage, error) {
+		page, err := store.Recent(ctx, root, id, HistoryPageSize)
+
+		return sess, page, err
+	}})
+	msg := m.open(id)()
+	require.IsType(t, openedMsg{}, msg, "opening must not read the oldest missing events file")
+	next, cmd := m.Update(msg)
+	m = next.(Model)
+	opened := cmd().(eventsMsg)
+	batches = opened.batches
+	pageUpdate(&m, opened)
+	pageUpdate(&m, term.WindowSizeMsg{Width: 180, Height: 36})
+	m.st.Details = true
+	m.st, _ = state.Reduce(m.st, state.Submit{Text: "/status"})
+	assert.Contains(t, m.View().Content, fmt.Sprintf("%d runs · %d turns · %d tool calls (max 9 parallel)", complete+1, 2*complete, 3*complete))
+	require.Equal(t, HistoryPageSize+1, m.st.OlderRuns)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "runs", "run-000", harness.EventsFile), nil, 0o600))
+
+	for _, remaining := range []int{HistoryPageSize + 1, 1, 0} {
+		require.Equal(t, remaining, m.st.OlderRuns)
+		assert.Contains(t, m.View().Content, fmt.Sprintf("%d tools (∥9) · overlap 25%%", 3*complete))
+		got := m.st.Totals
+		assert.Equal(t, complete+1, got.Runs)
+		assert.Equal(t, 2*complete, got.Turns)
+		assert.Equal(t, 3*complete, got.ToolCalls)
+		assert.Equal(t, 9, got.MaxParallel)
+		assert.Equal(t, 100*complete*time.Millisecond, got.ToolBusy)
+		assert.Equal(t, 25*complete*time.Millisecond, got.Overlap)
+		assert.Equal(t, core.Tokens{InputTokens: 11 * complete, OutputTokens: 3 * complete}, got.Tokens)
+		if remaining == 0 {
+			break
+		}
+		page, err := m.pages.older.Previous(t.Context(), HistoryPageSize)
+		require.NoError(t, err)
+		_, cancel := context.WithCancel(t.Context())
+		m.pages.active = &pageRequest{cancel: cancel}
+		pageUpdate(&m, olderMsg{gen: m.gen, request: m.pages.active, page: page})
+	}
+	// A new completed run still increments each cumulative counter once.
+	m.st, _ = state.Reduce(m.st, core.RunStarted{RunID: "new"})
+	m.st, _ = state.Reduce(m.st, core.RunFinished{Result: core.Result{
+		Request: core.Request{RunID: "new"}, Status: core.StatusOK, Stats: core.Stats{Turns: 3, ToolCalls: 5, MaxParallelTools: 3},
+	}})
+	assert.Equal(t, 2*complete+3, m.st.Totals.Turns)
+	assert.Equal(t, 3*complete+5, m.st.Totals.ToolCalls)
+	assert.Equal(t, 9, m.st.Totals.MaxParallel)
+}

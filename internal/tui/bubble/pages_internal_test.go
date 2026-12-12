@@ -148,3 +148,88 @@ func TestPageBoundaryWithOneTranscriptRow(t *testing.T) {
 	assert.Zero(t, m.st.PendingScroll)
 	assert.Contains(t, m.st.Anchor.Key, "older")
 }
+
+func TestPageBoundaryKeepsRepeatedInput(t *testing.T) {
+	for _, presses := range []int{3, 14} {
+		t.Run(fmt.Sprint(presses), func(t *testing.T) {
+			// Compare with identical key presses after the read has finished.
+			move := func(delay bool) state.TextPos {
+				m, older := pageWindow(t, 20)
+				older.page.Runs = []session.LoadedRun{pagedRun("older", 100)}
+				m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+				m.View()
+				limit := m.cache.MaxScroll()
+				require.Positive(t, limit)
+				m.st, _ = state.Reduce(m.st, state.ScrollToBottom{})
+				m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: limit})
+				*m = m.anchor()
+				if !delay {
+					pageUpdate(m, older)
+				}
+				for range presses {
+					pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+				}
+				if delay {
+					assert.Equal(t, presses*20, m.st.PendingScroll)
+					next, cmd := m.Update(older)
+					*m = next.(Model)
+					for i := 0; cmd != nil; i++ {
+						require.Less(t, i, presses)
+						next, cmd = m.Update(cmd())
+						*m = next.(Model)
+					}
+				}
+				assert.Zero(t, m.st.PendingScroll)
+				return m.st.Anchor
+			}
+			assert.Equal(t, move(false), move(true), "disk latency changed the requested row")
+		})
+	}
+}
+
+func TestPageBoundaryKeepsInputAcrossSmallPages(t *testing.T) {
+	m, older := pageWindow(t, 20)
+	older.page.Runs = []session.LoadedRun{pagedRun("oldest", 100)}
+	m.st.OlderRuns = 2
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+	m.View()
+	limit := m.cache.MaxScroll()
+	m.st, _ = state.Reduce(m.st, state.ScrollToBottom{})
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: limit})
+	*m = m.anchor()
+	for range 3 {
+		pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+	}
+	pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+	require.Equal(t, 63, m.st.PendingScroll)
+	// Eight newly available rows are shorter than a single page key.
+	m.st, _ = state.Reduce(m.st, state.HistoryPrepended{Runs: []session.LoadedRun{pagedRun("middle", 2)}, Remaining: 1})
+	*m = m.anchor()
+	walked := m.st.Scroll - limit
+	require.Positive(t, walked)
+	require.Less(t, walked, 20)
+	assert.Equal(t, 63-walked, m.st.PendingScroll)
+	next, cmd := m.Update(older)
+	*m = next.(Model)
+	require.NotNil(t, cmd)
+	require.Positive(t, m.st.PendingScroll)
+	pageUpdate(m, cmd())
+	assert.Zero(t, m.st.PendingScroll)
+	assert.Equal(t, limit+63, m.st.Scroll)
+}
+
+func TestPageStepCanceledBeforeNextFrame(t *testing.T) {
+	m, older := pageWindow(t, 1)
+	older.page.Runs = []session.LoadedRun{pagedRun("older", 100)}
+	for range 3 {
+		pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+	}
+	next, cmd := m.Update(older)
+	*m = next.(Model)
+	require.NotNil(t, cmd)
+	require.Positive(t, m.st.PendingScroll)
+	pageUpdate(m, term.KeyPressMsg{Code: term.KeyEnd})
+	pageUpdate(m, cmd())
+	assert.False(t, m.st.Pinned())
+	assert.Empty(t, m.st.Anchor)
+}

@@ -21,10 +21,27 @@ type Anchored struct {
 	PastTop, Height int
 }
 
+// ContinueScroll consumes queued movement after a page arrives. Limit
+// each step to a terminal height so even a one-row viewport walks exact
+// lines and the shell can accept new input between steps.
+type ContinueScroll struct{}
+
+func (s *State) continueScroll() {
+	if s.Backtrack != nil || s.Find != nil || s.ViewShown() || s.Mode != ModeChat {
+		s.PendingScroll = 0
+
+		return
+	}
+	if step := min(s.PendingScroll, max(1, s.anchorLayout.height)); step > 0 {
+		s.PendingScroll -= step
+		s.scrollBy(step)
+	}
+}
+
 // layout is what a window's lines depend on besides the items: a resize,
 // ctrl+t, or /reasoning draws the same items in more or fewer lines.
 type layout struct {
-	width              int
+	width, height      int
 	details, reasoning bool
 }
 
@@ -40,14 +57,19 @@ func (s *State) anchored(e Anchored) {
 	if !s.Pinned() {
 		return
 	}
-	l := layout{width: e.Width, details: s.Details, reasoning: s.ShowReasoning}
+	l := layout{width: e.Width, height: e.Height, details: s.Details, reasoning: s.ShowReasoning}
 	if s.Anchor.Key != "" && e.At == s.Anchor && l == s.anchorLayout && e.Scroll > s.Scroll {
 		s.NewBelow = true
 	}
-	if s.OlderRuns > 0 && s.moveLines > 0 && e.PastTop > 0 {
+	if s.moveLines > 0 && e.PastTop > 0 {
 		// A short transcript can also leave empty rows above its first
-		// item. Never turn those into extra user-requested movement.
-		s.PendingScroll = min(e.Height, s.PendingScroll+min(s.moveLines, e.PastTop))
+		// item. Carry only the requested movement, including earlier
+		// steps queued while this page was being read.
+		if s.OlderRuns > 0 {
+			s.PendingScroll += min(s.moveLines, e.PastTop)
+		} else {
+			s.PendingScroll = 0
+		}
 	}
 	s.Anchor, s.Scroll, s.anchorLayout = e.At, e.Scroll, l
 	s.moveFrom, s.moveLines = TextPos{}, 0
