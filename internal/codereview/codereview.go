@@ -70,57 +70,83 @@ const (
 // ErrEmpty is Codex's refusal of custom instructions with no text.
 var ErrEmpty = errors.New("Review prompt cannot be empty") //nolint:staticcheck // Codex's message, word for word
 
-// Prompt is the reviewer's first message for the target, in the work tree
-// of dir. A base branch's prompt names the merge base, which it finds with
-// git; without one it tells the reviewer to find it, as Codex does. The
-// instructions of a target other than custom follow Codex's prompt in the
-// same message, under instructionsHeading; the rubric gives the user's
-// instructions precedence over its own.
-func Prompt(ctx context.Context, dir string, t Target) (string, error) {
+// Scope ties the reviewer's instructions to the exact Git revisions and
+// lines used to check its answer. A custom review has no Git scope.
+type Scope struct {
+	Prompt  string
+	changes *gitdiff.ReviewMap
+	problem string
+}
+
+// Prepare builds one reviewer message. The user's extra instructions
+// stay last, after the path map, so their scope takes precedence.
+func Prepare(ctx context.Context, dir string, t Target) (Scope, error) {
 	text := strings.TrimSpace(t.Instructions)
 	if t.Kind == Custom || t.Kind == "" {
 		if text == "" {
-			return "", ErrEmpty
+			return Scope{}, ErrEmpty
 		}
-
-		return text, nil
+		return Scope{Prompt: text, problem: "custom instructions have no fixed Git scope"}, nil
 	}
-	prompt, err := targetPrompt(ctx, dir, t)
-	if err != nil || text == "" {
-		return prompt, err
-	}
-
-	return prompt + "\n\n" + instructionsHeading + "\n" + text, nil
-}
-
-// instructionsHeading introduces the user's instructions after a target's
-// prompt.
-const instructionsHeading = "Additional review instructions from the user:"
-
-// targetPrompt is Codex's prompt for an uncommitted, base branch, or
-// commit target.
-func targetPrompt(ctx context.Context, dir string, t Target) (string, error) {
+	var target gitdiff.ReviewTarget
 	switch t.Kind {
 	case BaseBranch:
-		base, err := gitdiff.MergeBase(ctx, dir, t.Branch)
-		if err != nil {
-			return "", fmt.Errorf("failed to find the merge base: %w", err)
-		}
-		if base == "" {
-			return fmt.Sprintf(baseBranchPromptBackup, t.Branch), nil
-		}
-
-		return fmt.Sprintf(baseBranchPrompt, t.Branch, base), nil
+		target.Branch = t.Branch
 	case Commit:
+		target.Commit = t.SHA
+	case Uncommitted, Custom:
+	}
+	changes, err := gitdiff.CaptureReview(ctx, dir, target)
+	if err != nil && t.Kind == BaseBranch {
+		return Scope{}, fmt.Errorf("failed to find the merge base: %w", err)
+	}
+	s := Scope{changes: changes}
+	if changes == nil {
+		s.problem = "could not resolve the Git scope"
+	} else {
+		s.problem = changes.Problem
+	}
+	s.Prompt = targetPrompt(t, changes)
+	if changes != nil {
+		if desc := changes.Description(); desc != "" {
+			s.Prompt += "\n\n" + desc
+		}
+	}
+	if text != "" {
+		s.Prompt += "\n\n" + instructionsHeading + "\n" + text
+	}
+
+	return s, nil
+}
+
+// Prompt is the reviewer's first message for a target.
+func Prompt(ctx context.Context, dir string, t Target) (string, error) {
+	scope, err := Prepare(ctx, dir, t)
+	return scope.Prompt, err
+}
+
+const instructionsHeading = "Additional review instructions from the user:"
+
+func targetPrompt(t Target, changes *gitdiff.ReviewMap) string {
+	switch t.Kind {
+	case BaseBranch:
+		if changes == nil || changes.Base == "" {
+			return fmt.Sprintf(baseBranchPromptBackup, t.Branch)
+		}
+		return fmt.Sprintf(baseBranchPrompt, t.Branch, changes.Base)
+	case Commit:
+		if changes != nil && changes.Commit != "" {
+			t.SHA = changes.Commit
+		}
 		if t.Title != "" {
-			return fmt.Sprintf(commitPromptWithTitle, t.SHA, t.Title), nil
+			return fmt.Sprintf(commitPromptWithTitle, t.SHA, t.Title)
 		}
 
-		return fmt.Sprintf(commitPrompt, t.SHA), nil
+		return fmt.Sprintf(commitPrompt, t.SHA)
 	case Uncommitted, Custom:
 	}
 
-	return uncommittedPrompt, nil
+	return uncommittedPrompt
 }
 
 // Hint is what the TUI says is being reviewed, Codex's user_facing_hint:

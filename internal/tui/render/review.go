@@ -94,7 +94,10 @@ func (st *Styles) reviewLines(it state.Item, w int, now time.Time, details bool)
 		out = append(out, st.verdictLines([]string{st.warn.Render("■ interrupted")}, stats, w)...)
 	default:
 		o := r.Output
-		head := []string{st.bold.Render(o.Counts())}
+		head := []string{st.bold.Render(o.Headline())}
+		if o.Warning() != "" {
+			head = append(head, st.warn.Render(o.ValidityReason))
+		}
 		switch v, correct := o.Verdict(); {
 		case correct > 0:
 			head = append(head, st.ok.Render(v))

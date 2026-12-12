@@ -14,7 +14,6 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/viktordanov/uagent/core"
-	"github.com/viktordanov/uagent/stream"
 
 	"github.com/viktordanov/uah/internal/app"
 	"github.com/viktordanov/uah/internal/cmdparse"
@@ -24,11 +23,13 @@ import (
 )
 
 const (
-	commandReview   = "review"
-	flagUncommitted = "uncommitted"
-	flagBase        = "base"
-	flagCommit      = "commit"
-	flagTitle       = "title"
+	commandReview     = "review"
+	flagUncommitted   = "uncommitted"
+	flagBase          = "base"
+	flagCommit        = "commit"
+	flagTitle         = "title"
+	flagStrict        = "strict"
+	exitInvalidReview = 3
 )
 
 // reviewCommand is `uah review`: /review without the TUI, as `codex review`
@@ -39,7 +40,8 @@ func reviewCommand() *cli.Command {
 		&cli.StringFlag{Name: flagBase, Usage: "review the changes against this base branch"},
 		&cli.StringFlag{Name: flagCommit, Usage: "review the changes a commit introduced"},
 		&cli.StringFlag{Name: flagTitle, Usage: "with --commit: the commit's title, for the review's hint"},
-		&cli.BoolFlag{Name: flagJSON, Usage: "print the review as JSON: the findings, the verdict, and the model, effort, and tokens"},
+		&cli.BoolFlag{Name: flagJSON, Usage: "print JSON with the findings, verdict, validity, raw reply, model, effort, and tokens"},
+		&cli.BoolFlag{Name: flagStrict, Usage: "exit 3 for an incomplete or unverified review, regardless of verdict"},
 		&cli.BoolFlag{Name: "quiet", Aliases: []string{"q"}, Usage: "no progress on stderr"},
 		&cli.BoolFlag{Name: flagEphemeral, Usage: "keep no session: nothing in sessions/, runs/, or the index"},
 		&cli.StringFlag{Name: flagLastMessage, Aliases: []string{"o"}, Usage: "write the review's text to this file", TakesFile: true},
@@ -60,7 +62,9 @@ func reviewCommand() *cli.Command {
 			"It prints progress on stderr and the review on stdout: the findings counted by priority, the\n" +
 			"verdict, and the confidence, the explanation, then each finding by priority and confidence\n" +
 			"with its place; -o writes Codex's text, and --json one JSON line. It exits 0 when the\n" +
-			"reviewer answered, whatever it found.\n" +
+			"reviewer answered, whatever it found. With --strict, an incomplete or unverified review\n" +
+			"exits 3. Custom reviews have no fixed Git scope and are unverified. A valid review may\n" +
+			"still find bugs. Check overall_correctness for the verdict.\n" +
 			"\n" +
 			"The review stays in a session for the main agent, which gets the findings with your next\n" +
 			"message: the last line on stderr names it, and uah exec -s <id> \"fix the findings\" (or\n" +
@@ -97,7 +101,7 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 	}
 	home, _ := os.UserHomeDir()
 	out := reviewOutput{
-		stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool(flagJSON), target: target,
+		stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool(flagJSON), strict: cmd.Bool(flagStrict), target: target,
 		env: cmdparse.Env{Workspace: st.Options.Settings.Workspace, Home: home},
 	}
 	if !cmd.Bool("quiet") {
@@ -194,7 +198,7 @@ func awaitSessionReview(ctx context.Context, s *session.Session, target coderevi
 type reviewOutput struct {
 	stdout, stderr io.Writer
 	progress       *printer
-	json           bool
+	json, strict   bool
 	target         codereview.Target
 	// sessionID is the session that keeps the review for the main agent
 	// (held), "" when it keeps none (--ephemeral, a failed review, or a
@@ -242,7 +246,8 @@ func (o *reviewOutput) handle(e core.Event) bool {
 
 // finish prints the review (as text or JSON), writes its text to the -o
 // file, and says how it ended in the exit code: 0 when the reviewer
-// answered, 130 when it was interrupted, 1 when it failed.
+// answered (3 in strict mode for an incomplete or unverified review),
+// 130 when it was interrupted, 1 when it failed.
 func (o *reviewOutput) finish(lastMessage string) error {
 	f := o.finished
 	if o.progress != nil {
@@ -281,6 +286,8 @@ func (o *reviewOutput) finish(lastMessage string) error {
 		return cli.Exit("", exitInterrupt)
 	case f.Err != "":
 		return cli.Exit("the review failed: "+f.Err, exitFailed)
+	case o.strict && f.Output.Validity != codereview.Valid:
+		return cli.Exit("", exitInvalidReview)
 	}
 
 	return nil
@@ -298,7 +305,10 @@ func (o *reviewOutput) summary() string {
 	case f.Err != "":
 		parts = append(parts, "failed")
 	default:
-		parts = append(parts, f.Output.Counts())
+		parts = append(parts, f.Output.Headline())
+		if reason := f.Output.ValidityReason; reason != "" {
+			parts = append(parts, reason)
+		}
 		if v, _ := f.Output.Verdict(); v != "" {
 			parts = append(parts, v)
 		}
@@ -316,56 +326,6 @@ func (o *reviewOutput) summary() string {
 		reviewerLabel(o.started.Model, o.started.Effort),
 		fmt.Sprintf("%s in (%s cached) · %s out tokens", commas(t.InputTokens), commas(t.CachedInputTokens), commas(t.OutputTokens)),
 	), " · ")
-}
-
-// reviewJSON is `uah review --json`: Codex's review output (the findings,
-// the verdict, its explanation, and the confidence), with how the review
-// ended and what it ran on and used, its tokens in `usage` as uah exec
-// --json reports a model response's.
-type reviewJSON struct {
-	codereview.Output
-
-	Target string `json:"target"`
-	// Instructions are the user's: the custom instructions, or those
-	// that went with the target.
-	Instructions string           `json:"instructions,omitempty"`
-	Status       string           `json:"status"` // ok, interrupted, or failed
-	Error        string           `json:"error,omitempty"`
-	Limit        string           `json:"limit,omitempty"` // time or token: the limit that stopped it
-	Model        string           `json:"model"`
-	Effort       string           `json:"effort"`
-	DurationMS   int64            `json:"duration_ms"`
-	Usage        stream.TokensDTO `json:"usage"`
-	// SessionID is the session the findings wait in (uah exec -s
-	// continues it), left out when none keeps them, and ReviewerSessionID
-	// the reviewer's own, once it opened.
-	SessionID         string `json:"session_id,omitempty"`
-	ReviewerSessionID string `json:"reviewer_session_id,omitempty"`
-}
-
-func (o *reviewOutput) document() reviewJSON {
-	f, t := o.finished, o.finished.Tokens
-	doc := reviewJSON{
-		Target: o.target.TargetHint(), Instructions: strings.TrimSpace(o.target.Instructions), Status: "ok", Error: f.Err, Limit: string(f.Limit), Model: o.started.Model, Effort: o.started.Effort,
-		DurationMS: f.At.Sub(o.started.At).Milliseconds(), Output: f.Output,
-		SessionID: o.sessionID,
-		Usage: stream.TokensDTO{
-			Input: t.InputTokens, CachedInput: t.CachedInputTokens, CacheWriteInput: t.CacheWriteInputTokens,
-			Output: t.OutputTokens, Reasoning: t.ReasoningTokens,
-		},
-	}
-	switch {
-	case f.Interrupted:
-		doc.Status = "interrupted"
-	case f.Err != "":
-		doc.Status = "failed"
-	}
-	if doc.Findings == nil {
-		doc.Findings = []codereview.Finding{}
-	}
-	doc.ReviewerSessionID = o.reviewerID
-
-	return doc
 }
 
 // kept records what the review left in sessionsDir: the session (id),

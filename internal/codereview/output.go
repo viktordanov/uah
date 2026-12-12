@@ -10,6 +10,11 @@ import (
 // findings, a verdict ("patch is correct" or "patch is incorrect"), its
 // explanation, and the reviewer's confidence.
 type Output struct {
+	// These are set by Scope.Assess, never supplied by the reviewer.
+	Validity       Validity `json:"-"`
+	ValidityReason string   `json:"-"`
+	RawResponse    string   `json:"-"`
+
 	Findings               []Finding `json:"findings"`
 	OverallCorrectness     string    `json:"overall_correctness"`
 	OverallExplanation     string    `json:"overall_explanation"`
@@ -118,6 +123,9 @@ func (f Finding) Location() string {
 // or FallbackMessage when both are empty.
 func (o Output) Text() string {
 	var sections []string
+	if warning := o.Warning(); warning != "" {
+		sections = append(sections, warning)
+	}
 	if e := strings.TrimSpace(o.OverallExplanation); e != "" {
 		sections = append(sections, e)
 	}
@@ -161,6 +169,10 @@ func ExitMessage(o Output, interrupted bool) string {
 	results := strings.TrimSpace(o.OverallExplanation)
 	if len(o.Findings) > 0 {
 		results += "\n" + findingsBlock(o.Findings)
+	}
+
+	if warning := o.Warning(); warning != "" {
+		results = warning + "\n\n" + results
 	}
 
 	return strings.Replace(exitSuccess, "{{results}}", results, 1)
