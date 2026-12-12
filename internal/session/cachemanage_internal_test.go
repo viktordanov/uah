@@ -142,7 +142,7 @@ func TestPruneCachesFinalSwap(t *testing.T) {
 	cacheWrite(t, f.payload, "abc")
 	assert.True(t, item.unchanged(file), "the old handle still looks valid")
 	assert.False(t, item.namedAt(bucket, item.key), "the name no longer matches")
-	require.Error(t, item.unlink(dir))
+	require.Error(t, item.unlink(t.Context(), dir, tree.buffer, func() bool { return true }))
 	assert.FileExists(t, f.payload)
 }
 

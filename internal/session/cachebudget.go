@@ -62,11 +62,11 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if budget != nil && remaining > budget.limit {
+	if budget != nil {
 		if err := budget.checkRetained(ctx, sessions, idx); err != nil {
 			return err
 		}
-		out.OverBudget = remaining - budget.limit
+		out.OverBudget = max(remaining-budget.limit, 0)
 	}
 
 	return nil
@@ -97,8 +97,8 @@ func (b *cacheBudget) checkComplete() error {
 	return nil
 }
 
-// A candidate alone can justify eviction. An exact overage also needs
-// the sizes of every retained managed cache, even one empty at discovery.
+// Growth in a retained cache can put a pass back over budget, even if
+// the cache was empty at discovery. Check before reporting any result.
 func (b *cacheBudget) checkRetained(ctx context.Context, sessions *os.File, idx cacheIndex) error {
 	for i := range b.caches {
 		c := &b.caches[i]

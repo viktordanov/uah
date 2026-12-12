@@ -184,9 +184,9 @@ type Session struct {
 	// its ID, as when the user resumes a child directly).
 	subagent bool
 	// sessionsDir holds the sidecar the settings are saved in ("": none).
-	sessionsDir  string
-	cacheLease   GoCacheLease
-	releaseCache func()
+	sessionsDir string
+	cacheLease  GoCacheLease
+	shutdown    func() error
 	// shell runs the user's commands; shells stops each running one by ID.
 	shell  *usershell.Runner
 	shells map[string]context.CancelFunc
@@ -251,10 +251,17 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
 		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]openQuestions{}, askOverride: opts.Ask, policy: opts.Tools,
 		askUserOverride: opts.AskUser, subagent: opts.Parent != "" || opts.Source == SourceSubagent || strings.HasPrefix(id, SubagentIDPrefix),
-		sessionsDir: opts.SessionsDir, cacheLease: use.managed(id), releaseCache: sync.OnceFunc(use.close), shell: opts.Shell, shells: map[string]context.CancelFunc{},
+		sessionsDir: opts.SessionsDir, cacheLease: use.managed(id), shell: opts.Shell, shells: map[string]context.CancelFunc{},
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",
 	}
+	// Every caller must wait for the same engine shutdown. Forget can
+	// remove a group from the map before it finishes stopping its shells.
+	s.shutdown = sync.OnceValue(func() error {
+		defer use.close()
+
+		return s.closeResources()
+	})
 	settled, persistentNote := s.settlePersistent(opts.Settings, opts.Persistent)
 	opts.Settings, s.settings = settled, settled
 	s.openPersistent(opts.Persistent, sc, opts.InheritsPersistent)
@@ -434,11 +441,12 @@ func (s *Session) AdvisorState() (engine.AdvisorState, bool) {
 
 // Close interrupts a live run, waits for it to end, and closes Events. It
 // then closes the engine when it holds resources between runs, such as MCP
-// servers.
+// servers. Concurrent and later calls wait for the same result.
 func (s *Session) Close() error {
-	if s.releaseCache != nil {
-		defer s.releaseCache()
-	}
+	return s.shutdown()
+}
+
+func (s *Session) closeResources() error {
 	err := s.close()
 	if f, ok := s.eng.(engine.Forgetter); ok {
 		f.Forget(s.id)

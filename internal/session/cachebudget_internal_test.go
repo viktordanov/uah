@@ -372,3 +372,37 @@ func TestPruneCachesRetainedOverage(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCachesRetainedGrowthAfterFinalUnlink(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		budget int64
+		empty  bool
+	}{
+		{"at limit", 3, false},
+		{"below limit", 5, false},
+		{"previously empty", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cold := cacheSession(t, t.TempDir(), "cold", "", 4*time.Hour)
+			pinned := cacheSession(t, cold.state, "pinned", "", time.Hour)
+			cacheWrite(t, filepath.Join(pinned.dir, cachePin), "")
+			if tc.empty {
+				require.NoError(t, os.Remove(pinned.payload))
+			}
+			var added string
+			ctx := afterCacheUnlink{Context: t.Context(), first: cold.payload}
+			ctx.change = sync.OnceFunc(func() { added = cacheData(t, pinned.dir, "added") })
+			report, err := PruneCaches(ctx, cold.state, CachePolicy{Budget: &tc.budget, Delete: true})
+			assert.ErrorContains(t, err, "cannot determine cache budget")
+			assert.Equal(t, int64(3), report.Selected)
+			assert.Equal(t, int64(3), report.Removed)
+			assert.Zero(t, report.OverBudget)
+			assert.NoFileExists(t, cold.payload)
+			assert.FileExists(t, added)
+			fresh := cold.prune(t, CachePolicy{Budget: &tc.budget})
+			assert.Equal(t, report.Managed-3+5-tc.budget, fresh.OverBudget)
+		})
+	}
+}

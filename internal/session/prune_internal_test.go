@@ -292,7 +292,7 @@ func TestPruneCachesInterrupted(t *testing.T) {
 	require.Len(t, tree.targets, 2)
 	// Interrupt between individual unlinks. A new invocation must still
 	// recognize ownership and finish the other entry.
-	require.NoError(t, tree.targets[0].unlink(dir))
+	require.NoError(t, tree.targets[0].unlink(t.Context(), dir, tree.buffer, func() bool { return true }))
 	tree.targets = tree.targets[1:]
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
