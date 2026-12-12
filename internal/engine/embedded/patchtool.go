@@ -132,7 +132,7 @@ func (t patchTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	if reason := t.gate.forbidden(hunks, paths, targets); reason != "" {
 		return refuse(tool.ErrorStatus(reason, 0))
 	}
-	checked, reason := t.gate.rules.check(call.CallID, targets)
+	checked, reason := t.gate.rules.check(targets)
 	if reason != "" {
 		return refuse(tool.ErrorStatus(reason, 0))
 	}
@@ -158,13 +158,13 @@ func (t patchTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	}
 }
 
-func (patchTranslator) TranslateResult(callID string, status tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
+func (t patchTranslator) TranslateResult(callID string, status tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
 	result := llm.ToolResult{CallID: callID}
 	text := func(s string) {
 		result.Output = append(result.Output, llm.ToolResultOutput{Kind: llm.ToolResultText, Value: s})
 	}
 	if status.Error != "" {
-		text(status.Error)
+		text(t.gate.rules.notice(callID, status.Error))
 
 		return result, nil
 	}

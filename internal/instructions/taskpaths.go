@@ -36,7 +36,8 @@ func TaskPaths(text string) []string {
 			continue
 		}
 		p = locationSuffix.ReplaceAllString(p, "")
-		if p == "" || seen[p] || !allowedPath(p) {
+		p = eligiblePrefix(p)
+		if p == "" || seen[p] {
 			continue
 		}
 		seen[p] = true
@@ -59,15 +60,28 @@ var (
 // allowedPath rejects traversal and protected directories before any
 // filesystem lookup. The Root used by Scope also confines symlinks.
 func allowedPath(p string) bool {
+	return p != "" && eligiblePrefix(p) == p
+}
+
+// A protected child still inherits the ordinary rules of its parents.
+// Reject traversal anywhere, even in a suffix we will never inspect.
+func eligiblePrefix(p string) string {
 	if len(p) > 4096 || strings.ContainsFunc(p, unicode.IsControl) {
-		return false
+		return ""
 	}
+	prefix := p
+	offset := 0
 	for name := range strings.SplitSeq(filepath.ToSlash(p), "/") {
 		switch strings.ToLower(name) {
-		case "..", ".git", ".uah", ".codex", ".agents", ".claude", ".ssh", ".aws":
-			return false
+		case "..":
+			return ""
+		case ".git", ".uah", ".codex", ".agents", ".claude", ".ssh", ".aws":
+			if offset < len(prefix) {
+				prefix = p[:max(0, offset-1)]
+			}
 		}
+		offset += len(name) + 1
 	}
 
-	return true
+	return prefix
 }

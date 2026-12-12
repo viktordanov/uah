@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -24,15 +25,13 @@ type patchRules struct {
 	source   ruleSource
 	baseline string
 	input    func() []llm.Item
-	// pending maps the call ID of a refused patch to the exact response
-	// and the rule versions it contained. Parallel calls made from the
-	// same input cannot acknowledge one another's warnings.
+	// Notices are rebuilt by the patch result translator on replay.
+	// Only the matching call and response in the model request count.
 	pending sync.Map
 }
 
 type ruleNotice struct {
-	response string
-	versions map[string]string
+	callID, response string
 }
 
 func (w *wiring) patchRules(sessionID string) *patchRules {
@@ -58,6 +57,7 @@ func (w *wiring) patchRules(sessionID string) *patchRules {
 // cannot establish that an instruction was supplied.
 func (g *patchRules) visible() map[string]string {
 	seen := map[string]string{contextprep.InstructionsTopic: g.baseline}
+	calls := make(map[string]bool)
 	for _, item := range g.input() {
 		switch m := item.Data.(type) {
 		case llm.Message:
@@ -66,15 +66,18 @@ func (g *patchRules) visible() map[string]string {
 					seen[topic] = g.prepared.shown(topic, m.Text)
 				}
 			}
+		case llm.ToolCall:
+			calls[m.CallID] = m.Name == patch.ToolName
 		case llm.ToolResult:
-			if len(m.Output) != 1 {
+			match := calls[m.CallID]
+			delete(calls, m.CallID)
+			if !match || len(m.Output) != 1 || !strings.HasPrefix(m.Output[0].Value, reviewRules) {
 				continue
 			}
-			if value, ok := g.pending.Load(m.CallID); ok {
-				notice, _ := value.(ruleNotice)
-				if notice.response == fingerprint(m.Output[0].Value) {
-					maps.Copy(seen, notice.versions)
-				}
+			key := ruleNotice{m.CallID, fingerprint(m.Output[0].Value)}
+			if value, ok := g.pending.Load(key); ok {
+				versions, _ := value.(map[string]string)
+				maps.Copy(seen, versions)
 			}
 		}
 	}
@@ -86,7 +89,7 @@ const reviewRules = "apply_patch paused. No files written. Review these current 
 
 // check runs before asking for write permission. It binds a successful
 // check to the plan for one last comparison just before writing.
-func (g *patchRules) check(callID string, targets patch.Targets) (*patchRuleCheck, string) {
+func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {
 	if g == nil {
 		return nil, ""
 	}
@@ -95,7 +98,7 @@ func (g *patchRules) check(callID string, targets patch.Targets) (*patchRuleChec
 		return nil, "apply_patch could not check the instructions: " + err.Error()
 	}
 	seen := g.visible()
-	changed := make(map[string]string)
+	changed := false
 	// A notice counts only if it can reach the model in full. Send
 	// whole updates in order and leave the rest for the next call.
 	var response strings.Builder
@@ -109,23 +112,65 @@ func (g *patchRules) check(callID string, targets patch.Targets) (*patchRuleChec
 		if coversRule(seen[topic], version) {
 			continue
 		}
-		if response.Len()+2+len(rule.text) > operation.DefaultMaxOutputLength {
-			if len(changed) == 0 {
+		header := fmt.Sprintf("\n\n%d %s\n", len(rule.text), version)
+		if response.Len()+len(header)+len(rule.text) > operation.DefaultMaxOutputLength {
+			if !changed {
 				return nil, "apply_patch stopped. No files written. The instruction notice exceeds the tool output limit. Shorten the project instructions before retrying."
 			}
 			break
 		}
-		response.WriteString("\n\n")
+		response.WriteString(header)
 		response.WriteString(rule.text)
-		changed[topic] = version
+		changed = true
 	}
-	if len(changed) > 0 {
-		g.pending.Store(callID, ruleNotice{fingerprint(response.String()), changed})
-
+	if changed {
 		return nil, response.String()
 	}
 
 	return &patchRuleCheck{Source: g.source, Digest: current.digest()}, ""
+}
+
+// notice restores the exact versions from a stored patch refusal, on
+// the original run and on replay. The model sees only the notice text.
+// Byte lengths keep a rule containing update tags from injecting another
+// topic. An incomplete frame never acknowledges any of its contents.
+func (g *patchRules) notice(callID, status string) string {
+	body, ok := strings.CutPrefix(status, reviewRules+"\n\n")
+	if !ok {
+		return status
+	}
+	var text strings.Builder
+	text.WriteString(reviewRules)
+	versions := make(map[string]string)
+	for {
+		header, rest, found := strings.Cut(body, "\n")
+		length, version, _ := strings.Cut(header, " ")
+		n, err := strconv.Atoi(length)
+		if !found || err != nil || n < 1 || n > len(rest) {
+			return status
+		}
+		update := rest[:n]
+		topic := contextprep.Topic(update)
+		sum := fingerprint(update)
+		if topic == "" || (version != sum && !strings.HasSuffix(version, "."+sum)) {
+			return status
+		}
+		text.WriteString("\n\n")
+		text.WriteString(update)
+		versions[topic] = version
+		if len(rest) == n {
+			break
+		}
+		body, ok = strings.CutPrefix(rest[n:], "\n\n")
+		if !ok {
+			return status
+		}
+	}
+	if g != nil {
+		g.pending.Store(ruleNotice{callID, fingerprint(text.String())}, versions)
+	}
+
+	return text.String()
 }
 
 // patchRuleCheck travels with the job. A rule change during approval or

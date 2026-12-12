@@ -187,3 +187,31 @@ func TestScopeDoesNotExpandPartialNestedDirective(t *testing.T) {
 	assert.True(t, rules[0].Truncated)
 	assert.NotContains(t, rules[0].Text, "wrong file")
 }
+
+func TestScopedIncludeNamesLongTarget(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "@policy.md")
+	policy := scopedFile(t, root, "api/policy.md", strings.Repeat("x", instructions.MaxIncludeBytes+17))
+	scope := instructions.Scope{Root: root}
+	rules, err := scope.ForPaths([]string{"api/main.go"}, false)
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	assert.True(t, rules[0].Truncated)
+	assert.True(t, strings.Contains(rules[0].Text, "read "+policy+" for the rest"))
+}
+
+func TestScopedProtectedPathKeepsAncestors(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "eligible")
+	scopedFile(t, root, "api/.claude/AGENTS.md", "protected")
+	scope := instructions.Scope{Root: root}
+	for _, paths := range [][]string{{"api/.claude/settings.json"}, instructions.TaskPaths("read api/.claude/settings.json")} {
+		rules, err := scope.ForPaths(paths, false)
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		assert.Equal(t, "eligible", rules[0].Text)
+	}
+	assert.Empty(t, instructions.TaskPaths("inspect api/../other/file and api/.claude/../a"))
+}

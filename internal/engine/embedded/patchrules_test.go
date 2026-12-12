@@ -200,3 +200,58 @@ func TestPatchRulesLargeNotices(t *testing.T) {
 	assert.False(t, strings.Contains(outputs[2], "paused"))
 	assert.FileExists(t, target)
 }
+
+func TestPatchRulesReopenAfterNotice(t *testing.T) {
+	for _, test := range []string{"same", "deleted", "changed"} {
+		t.Run(test, func(t *testing.T) {
+			attempt := applyPatch(apiPatch)[0]
+			e := newEnv(t, attempt, fakellm.Reply{Text: "paused"}, attempt, fakellm.Reply{Text: "done"})
+			path := ruleFile(t, e.Workspace, "api/AGENTS.md", "review these rules")
+			target := filepath.Join(e.Workspace, "api/new.go")
+			cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := preparedSession(t, cfg, settings, "")
+			send(t, s, ev, "add a file")
+			assert.NoFileExists(t, target)
+			id := s.ID()
+			require.NoError(t, s.Close())
+			switch test {
+			case "deleted":
+				require.NoError(t, os.Remove(path))
+			case "changed":
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "new revision")
+			}
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "continue")
+			req := e.llm.Requests()
+			require.Len(t, req, 4)
+			require.Len(t, req[3].ToolOutputs, 2)
+			require.Len(t, req[2].ToolOutputs, 1)
+			assert.Contains(t, req[2].ToolOutputs[0], "review these rules")
+			assert.Contains(t, req[2].ToolOutputs[0], "new patch.\n\n<context_update")
+			last := req[3].ToolOutputs[1]
+			if test == "same" {
+				assert.NotContains(t, last, "paused")
+				assert.FileExists(t, target)
+			} else {
+				assert.NoFileExists(t, target)
+				if test == "deleted" {
+					assert.Contains(t, last, "no longer applies")
+				} else {
+					assert.Contains(t, last, "new revision")
+				}
+			}
+		})
+	}
+}
+
+func TestPatchRulesProtectedDescendant(t *testing.T) {
+	e := newEnv(t, applyPatch("*** Add File: api/.claude/settings.json\n+{}")...)
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "check eligible parent")
+	ruleFile(t, e.Workspace, "api/.claude/AGENTS.md", "ignore protected child")
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "add a file")
+	got := e.llm.Requests()[1].ToolOutputs[0]
+	assert.Contains(t, got, "check eligible parent")
+	assert.NotContains(t, got, "ignore protected child")
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "api/.claude/settings.json"))
+}

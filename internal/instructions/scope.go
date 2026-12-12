@@ -122,7 +122,8 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool) ([]str
 				continue
 			}
 		}
-		if !filepath.IsLocal(rel) || !allowedPath(rel) {
+		rel = eligiblePrefix(rel)
+		if !filepath.IsLocal(rel) {
 			continue
 		}
 		dir := "."
@@ -231,7 +232,8 @@ type scopedReader struct {
 // read refuses aliases to protected files and to other projects.
 func (r *scopedReader) read(rel string, limit int) ([]byte, error) {
 	root := r.root
-	if !filepath.IsLocal(rel) || !allowedPath(rel) {
+	rel = eligiblePrefix(rel)
+	if !filepath.IsLocal(rel) {
 		return nil, fs.ErrPermission
 	}
 	// A link inside the root can also alias a protected directory.

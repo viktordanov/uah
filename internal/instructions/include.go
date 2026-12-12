@@ -93,21 +93,26 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 	case depth > MaxIncludeDepth:
 		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, target), nil
 	}
+	if x.room <= 0 {
+		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, target), nil
+	}
 	data, err := x.read(target)
 	if err != nil {
 		return fmt.Sprintf("@%s (uah could not include %s: %s)", ref, target, reason(err)), nil
 	}
 	body := string(data)
-	if x.scoped != nil {
+	truncated := x.scoped != nil && len(data) > x.room
+	if truncated {
 		body = instructionPrefix(body, x.room)
 	}
 	body = strings.TrimSpace(body)
-	if x.room <= 0 {
-		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, target), nil
-	}
 	x.seen[key] = true
 	if len(body) > x.room {
-		body = cutAt(body, x.room) + fmt.Sprintf("\n(cut: the included files passed %d bytes; read %s for the rest)", MaxIncludeBytes, target)
+		body = cutAt(body, x.room)
+		truncated = true
+	}
+	if truncated {
+		body += fmt.Sprintf("\n(cut: the included files passed %d bytes; read %s for the rest)", MaxIncludeBytes, target)
 	}
 	x.room -= len(body)
 	body, nested := x.expand(body, target, depth)
@@ -120,7 +125,7 @@ func (x *includer) read(target string) ([]byte, error) {
 		return os.ReadFile(target)
 	}
 	rel, err := filepath.Rel(x.scoped.root.Name(), target)
-	if err != nil || x.room <= 0 {
+	if err != nil {
 		return nil, fs.ErrPermission
 	}
 
