@@ -49,6 +49,31 @@ func TestHistoryPageKeepsLiveRowsSelectionImagesAndTotals(t *testing.T) {
 	}
 }
 
+func TestHistoryPageDoesNotRetryFailedImages(t *testing.T) {
+	all := savedRuns(4)
+	for i, run := range all.Runs {
+		run.Events[0] = messageWith(fmt.Sprintf("m%d", i), ref('a'))
+	}
+	all.Runs[0].Events[0] = messageWith("m0", ref('a'), ref('b'))
+	tail := state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[3:], OlderRuns: 3}
+	s, effects := apply(opened(), tail, state.GraphicsReported{Base: 41})
+	require.Len(t, shows(effects), 1)
+	first := shows(effects)[0]
+	require.Equal(t, ref('a'), first.Ref)
+	s, _ = apply(s, state.ImageNotShown{Ref: first.Ref, ID: first.ID, Err: assert.AnError})
+
+	for i := 2; i > 0; i-- {
+		s, effects = apply(s, state.HistoryPrepended{Runs: all.Runs[i : i+1], Remaining: i})
+		require.Empty(t, shows(effects), "another historical reference cannot restore a file")
+	}
+	s, effects = apply(s, state.HistoryPrepended{Runs: all.Runs[:1]})
+	s, requested := answer(s, effects)
+	require.Equal(t, []string{ref('b')}, refsOf(requested), "still discover unseen images")
+
+	_, effects = apply(s, messageWith("fresh", ref('a')))
+	require.Equal(t, []state.ImageToShow{first}, shows(effects), "pasting again can restore the file")
+}
+
 func TestHistoryPageDefersSearchAndNavigatesEarlierTargets(t *testing.T) {
 	all := savedRuns(3)
 	tail := state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[2:], OlderRuns: 2}
