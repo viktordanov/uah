@@ -50,7 +50,9 @@ func TaskPaths(text string) []string {
 }
 
 var (
-	pathWord       = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|[^\\s`\"'<>\\[\\](),;]+")
+	// The unquoted alternative consumes an apostrophe inside a word.
+	// Only a quote at a word boundary can delimit a path with spaces.
+	pathWord       = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|[^\\s`\"<>\\[\\](),;]+")
 	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
 )
 

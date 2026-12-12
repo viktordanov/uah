@@ -24,8 +24,8 @@ const (
 // expanded once, so a loop ends; a file that cannot be read, nests too
 // deep, or does not fit is noted in place of its text.
 type includer struct {
-	// root confines @ references discovered in changing and nested project files.
-	root *os.Root
+	// scoped confines changing and nested project references and tracks their versions.
+	scoped *scopedReader
 	// own are the instruction files themselves, which are never included.
 	own map[string]bool
 	// seen are the files already expanded.
@@ -66,7 +66,7 @@ func (x *includer) expand(text, path string, depth int) (string, []string) {
 		if !ok || fence != "" {
 			continue
 		}
-		if x.root != nil && strings.HasPrefix(ref, "~/") {
+		if x.scoped != nil && strings.HasPrefix(ref, "~/") {
 			lines[i] = "@" + ref + " (outside the instruction root)"
 
 			continue
@@ -82,7 +82,7 @@ func (x *includer) expand(text, path string, depth int) (string, []string) {
 // include is the text that replaces the @ line ref, which names target.
 func (x *includer) include(ref, target string, depth int) (string, []string) {
 	key := target
-	if x.root == nil {
+	if x.scoped == nil {
 		key = canonical(target)
 	}
 	switch {
@@ -112,15 +112,15 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 }
 
 func (x *includer) read(target string) ([]byte, error) {
-	if x.root == nil {
+	if x.scoped == nil {
 		return os.ReadFile(target)
 	}
-	rel, err := filepath.Rel(x.root.Name(), target)
+	rel, err := filepath.Rel(x.scoped.root.Name(), target)
 	if err != nil || x.room <= 0 {
 		return nil, fs.ErrPermission
 	}
 
-	return readScoped(x.root, rel, min(x.room, MaxIncludeBytes))
+	return x.scoped.read(rel, min(x.room, MaxIncludeBytes))
 }
 
 // includeRef is the path of an @ line: a line that is "@" and a path with

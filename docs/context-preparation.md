@@ -78,13 +78,13 @@ Go: when the build cache cannot be written in the sandbox, ...
 
 - **Starting a session.** The main agent and each new subagent get an opening snapshot. Resumed sessions and forks reuse the snapshot in their history.
 - **Changes.** On each submit, including the first after a resume or fork, uah checks the working directory, Git worktree, branch or detached revision, applied permissions and project instructions. Only changed facts get `<context_update>` messages. A fork also gets its own `$TMPDIR` when its history names the parent’s. Persistent mode renews its deadline separately.
-- **History.** A clear starts a fresh snapshot with the next task. A rewind restores the facts in the remaining history. Compaction keeps the latest corrections. The Git status and file listing describe the opening checkout and can go out of date.
+- **History.** A clear rebuilds the snapshot during a live run or before the next task when idle. A rewind restores the facts in the remaining history. Compaction keeps the latest corrections. The Git status and file listing describe the opening checkout and can go out of date.
 - **Prompt cache.** Updates follow the existing messages. They leave the system prompt and earlier messages in place.
 - **Turning it off.** Set `context_preparation = false`, pass `--no-context-preparation`, or set `UAH_CONTEXT_PREPARATION=off`. This also turns off the path checks below.
 
 When a task names `api/main.go`, uah checks `api` for a more specific instruction file before sending the task. It checks up to 32 distinct path mentions per message and their ancestors in the workspace. Each lookup checks at most 128 directories and shares the configured text limit up to 32 KiB. A truncated instruction names the file to read. An `AGENTS.override.md` takes precedence over `AGENTS.md`, followed by any configured fallback names. Closer directories take precedence. User instructions outside the project come from the host prompt loaded at startup.
 
-`apply_patch` checks both ends of a move and every other target. If the model has yet to see an applicable rule, the call returns that rule without writing anything. A new call is required. A rule change while approval is pending also stops the write. Normal approvals and sandbox limits still apply. Shell commands do not go through this patch check.
+`apply_patch` checks both ends of a move and every other target. If the model has yet to see an applicable rule, the call returns that rule without writing anything. A new call is required. A rule change while approval is pending also stops the write, even beyond the displayed text. uah verifies up to 8 MiB of source files per lookup and stops the patch if the files exceed that limit. Normal approvals and sandbox limits still apply. Shell commands do not go through this patch check.
 
 `--no-instructions` and `[instructions] enabled = false` disable instruction discovery. A replacement system prompt such as the reviewer's also keeps project rules out.
 

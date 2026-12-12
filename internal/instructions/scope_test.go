@@ -94,3 +94,44 @@ func TestScopedRulesShareOneBudget(t *testing.T) {
 	assert.True(t, rules[1].Truncated)
 	assert.True(t, utf8.ValidString(rules[1].Text))
 }
+
+func TestTaskPathsInProse(t *testing.T) {
+	t.Parallel()
+	got := instructions.TaskPaths("Don't edit api/main.go until you've read 'docs/first steps.md'.")
+	assert.Equal(t, []string{"api/main.go", "docs/first steps.md"}, got)
+}
+
+func TestScopeVersionsIncludeHiddenTail(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scope := instructions.Scope{Root: root, MaxBytes: 6}
+	scopedFile(t, root, "api/AGENTS.md", "parent")
+	path := scopedFile(t, root, "api/db/AGENTS.md", "hidden A")
+	read := func() instructions.Rule {
+		rules, err := scope.ForPaths([]string{"api/db/a.go"}, false)
+		require.NoError(t, err)
+		return rules[len(rules)-1]
+	}
+	a := read()
+	require.NoError(t, os.WriteFile(path, []byte("hidden B"), 0o600))
+	b := read()
+	require.Empty(t, a.Text)
+	assert.Equal(t, a.Text, b.Text)
+	assert.NotEmpty(t, b.Version)
+	assert.NotEqual(t, a.Version, b.Version)
+	assert.Equal(t, b, read())
+
+	scope.MaxBytes = 512
+	scopedFile(t, root, "api/db/AGENTS.md", "@guide.md")
+	large := strings.Repeat("x", instructions.MaxIncludeBytes)
+	included := scopedFile(t, root, "api/db/guide.md", large+"a")
+	a = read()
+	require.NoError(t, os.WriteFile(included, []byte(large+"b"), 0o600))
+	b = read()
+	assert.Equal(t, a.Text, b.Text)
+	assert.NotEqual(t, a.Version, b.Version)
+
+	require.NoError(t, os.Truncate(included, (8<<20)+1))
+	_, err := scope.ForPaths([]string{"api/db/a.go"}, false)
+	require.ErrorContains(t, err, "verification limit")
+}

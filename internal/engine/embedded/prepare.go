@@ -63,6 +63,15 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	return append(corrections, messages...)
 }
 
+// clearInput rebuilds the baseline when a clear does not reopen the store.
+func (w *wiring) clearInput(ctx context.Context, req core.Request) func() []core.UserInput {
+	if w.prepared == nil {
+		return nil
+	}
+
+	return func() []core.UserInput { return w.prepare(ctx, req, nil, true) }
+}
+
 // liveInput handles a user steering the current run. Developer notices
 // never trigger Git probes, discovery or fresh context messages.
 func (w *wiring) liveInput(ctx context.Context, req core.Request) func(core.UserInput) []core.UserInput {

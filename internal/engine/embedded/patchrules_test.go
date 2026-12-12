@@ -121,3 +121,20 @@ func TestPatchRulesDoNotReadOutsideWorkspace(t *testing.T) {
 	assert.Contains(t, strings.Join(req[1].ToolOutputs, "\n"), "approval")
 	assert.NoFileExists(t, filepath.Join(outside, "new.go"))
 }
+
+func TestPatchRulesChangedAfterLimit(t *testing.T) {
+	e := newEnv(t, applyPatch(apiPatch)...)
+	path := ruleFile(t, e.Workspace, "api/AGENTS.md", "prefix old")
+	cfg := preparedConfig(e)
+	cfg.InstructionScope.MaxBytes = 6
+	embedded.BeforePatchWrite(t, func() {
+		assert.NoError(t, os.WriteFile(path, []byte("prefix new"), 0o600))
+	})
+	s, ev := preparedSession(t, cfg, e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "create api/new.go")
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "api/new.go"))
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "Truncated")
+	assert.Contains(t, strings.Join(req[1].ToolOutputs, "\n"), "Instructions changed")
+}

@@ -1,14 +1,18 @@
 package instructions
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -25,6 +29,8 @@ type Scope struct {
 type Rule struct {
 	Directory, File, Text string
 	Truncated             bool
+	// Version tracks the full inputs when the model sees only a prefix.
+	Version string
 }
 
 // ForPaths looks only along the ancestors of the given paths. A task
@@ -48,9 +54,10 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 	if limit <= 0 || limit > DefaultMaxBytes {
 		limit = DefaultMaxBytes
 	}
+	reader := &scopedReader{root: root, left: maxRuleScan, version: sha256.New()}
 	var rules []Rule
 	for _, dir := range dirs {
-		rule, err := s.rule(root, dir, limit)
+		rule, err := s.rule(reader, dir, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -108,14 +115,16 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool) ([]str
 	return dirs, nil
 }
 
-func (s Scope) rule(root *os.Root, dir string, limit int) (Rule, error) {
+func (s Scope) rule(reader *scopedReader, dir string, limit int) (Rule, error) {
+	reader.version.Reset()
+	reader.truncated = false
 	rule := Rule{Directory: filepath.Join(s.Root, dir)}
 	for _, name := range append([]string{"AGENTS.override.md", "AGENTS.md"}, s.FallbackFilenames...) {
 		if name == "" || name == "." || !allowedPath(name) || strings.ContainsAny(name, `/\`) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		data, err := readScoped(root, path, limit)
+		data, err := reader.read(path, limit)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -129,7 +138,7 @@ func (s Scope) rule(root *os.Root, dir string, limit int) (Rule, error) {
 			break
 		}
 		x := newIncluder(nil)
-		x.root = root
+		x.scoped = reader
 		rule.File = filepath.Join(s.Root, path)
 		x.own[rule.File] = true
 		if len(data) > limit {
@@ -137,9 +146,16 @@ func (s Scope) rule(root *os.Root, dir string, limit int) (Rule, error) {
 			data = []byte(cutAt(string(data), limit))
 		}
 		rule.Text, _ = x.expand(strings.TrimSpace(string(data)), rule.File, 0)
+		if reader.left < 0 {
+			return Rule{}, errRuleScan
+		}
 		if len(rule.Text) > limit {
 			rule.Truncated = true
 			rule.Text = cutAt(rule.Text, limit)
+		}
+		if reader.truncated || rule.Truncated {
+			rule.Truncated = true
+			rule.Version = hex.EncodeToString(reader.version.Sum(nil)[:12])
 		}
 
 		break
@@ -148,9 +164,23 @@ func (s Scope) rule(root *os.Root, dir string, limit int) (Rule, error) {
 	return rule, nil
 }
 
-// readScoped reads one bounded regular file. A directory cannot use a
-// symlink or an @ include to import rules from outside the root.
-func readScoped(root *os.Root, rel string, limit int) ([]byte, error) {
+// Only the configured prefix enters the prompt. Hash the whole file,
+// including its hidden tail, before approval and just before a write.
+// Bound all files together so large or growing inputs fail closed.
+const maxRuleScan = 8 << 20
+
+var errRuleScan = errors.New("instruction files exceed the 8 MiB verification limit")
+
+type scopedReader struct {
+	root      *os.Root
+	left      int64
+	version   hash.Hash
+	truncated bool
+}
+
+// read refuses aliases to protected files and to other projects.
+func (r *scopedReader) read(rel string, limit int) ([]byte, error) {
+	root := r.root
 	if !filepath.IsLocal(rel) || !allowedPath(rel) {
 		return nil, fs.ErrPermission
 	}
@@ -171,16 +201,45 @@ func readScoped(root *os.Root, rel string, limit int) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fs.ErrNotExist
 	}
-	f, err := root.Open(rel)
+	if info.Size() > r.left {
+		r.left = -1
+
+		return nil, errRuleScan
+	}
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 
-	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		return nil, fs.ErrInvalid
+	}
+
+	return r.content(f, limit)
+}
+
+func (r *scopedReader) content(f *os.File, limit int) ([]byte, error) {
+	sum := sha256.New()
+	stream := io.TeeReader(io.LimitReader(f, r.left+1), sum)
+	data, err := io.ReadAll(io.LimitReader(stream, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
+	var tail int64
+	if len(data) > limit {
+		r.truncated = true
+		tail, err = io.Copy(io.Discard, stream)
+		if err != nil {
+			return nil, err
+		}
+	}
+	r.left -= int64(len(data)) + tail
+	if r.left < 0 {
+		return nil, errRuleScan
+	}
+	_, _ = r.version.Write(sum.Sum(nil))
 	// A bounded read can finish partway through the last rune. Reject
 	// other invalid text, including binary @ references, before expansion.
 	end := len(data)

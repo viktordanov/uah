@@ -33,6 +33,8 @@ type agent struct {
 	// mentioned is a message with the skills it mentions before it
 	// (withMentions).
 	mentioned func(core.UserInput) []core.UserInput
+	// fresh supplies the new baseline for a clear during this run.
+	fresh func() []core.UserInput
 
 	interrupted atomic.Bool
 	stopOnce    sync.Once
@@ -155,6 +157,16 @@ func (a *agent) Clear() error {
 	case <-a.done:
 		return errStopped
 	default:
+	}
+	// Send through the same inbox as a steer so the new developer
+	// messages are durable on resume. They request no answer. If this
+	// run ends before the clear starts, the session retries at open.
+	if a.fresh != nil {
+		for _, message := range a.fresh() {
+			if err := a.Send(message); err != nil {
+				return err
+			}
+		}
 	}
 	a.compactor.requestCompaction(compaction.TriggerClear, "")
 

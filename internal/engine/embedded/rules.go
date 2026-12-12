@@ -102,7 +102,7 @@ func (s ruleSource) nested(paths []string) ([]instructions.Rule, error) {
 func ruleText(rule instructions.Rule) string {
 	body := fmt.Sprintf("## %s\n\n%s", rule.File, rule.Text)
 	if rule.Truncated {
-		body += "\n(Truncated at the instruction limit. Read the rest of the file before editing.)"
+		body += "\n(Truncated at the instruction limit. Read the rest of the file before editing. Version " + rule.Version + ".)"
 	}
 
 	return body
@@ -157,22 +157,34 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) (string, 
 // pathRules refreshes rules already loaded and adds those of explicit
 // task paths. A deleted file supersedes its earlier text once.
 func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInput {
-	paths := taskPaths(messages)
+	// Check current targets first. Neither a full history nor a read
+	// error in an unrelated old directory may mask their instructions.
+	current, err := s.source.nested(taskPaths(messages))
+	if err != nil {
+		return ruleError(out, err)
+	}
 	previous := make(map[string]bool)
 	for topic := range s.known {
 		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok {
-			paths = append(paths, dir)
 			previous[dir] = true
 		}
 	}
-	rules, err := s.source.nested(paths)
-	if err != nil {
-		text := "Could not check task instructions: " + err.Error()
-		return append(out, core.UserInput{ID: uuid.NewString(), Text: text, Role: core.RoleDeveloper})
-	}
-	for _, rule := range rules {
+	for _, rule := range current {
 		delete(previous, rule.Directory)
 		out = s.directoryChange(out, rule)
+	}
+	if len(previous) == 0 {
+		return out
+	}
+	history, err := s.source.nested(slices.Sorted(maps.Keys(previous)))
+	if err != nil {
+		return ruleError(out, err)
+	}
+	for _, rule := range history {
+		if previous[rule.Directory] {
+			delete(previous, rule.Directory)
+			out = s.directoryChange(out, rule)
+		}
 	}
 	// A whole directory may have gone away since the last submit.
 	for _, dir := range slices.Sorted(maps.Keys(previous)) {
@@ -180,6 +192,12 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	}
 
 	return out
+}
+
+func ruleError(out []core.UserInput, err error) []core.UserInput {
+	text := "Could not check task instructions: " + err.Error()
+
+	return append(out, core.UserInput{ID: uuid.NewString(), Text: text, Role: core.RoleDeveloper})
 }
 
 func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.Rule) []core.UserInput {
