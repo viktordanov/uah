@@ -2,6 +2,12 @@
 
 Pushing a uah tag builds the GitHub release archives. Homebrew and AUR each need a separate packaging commit **after the archives are published**. Use the same release version for both. Commands below use Bash.
 
+## Optional offline preview
+
+With an existing local tag, the eight files from step 1 and copies of both package templates, [preview the package changes](../tools/packagepreview/README.md) in a new scratch directory. The tool checks all four archives, drafts the notes, prepares the formula diff and writes a proposed `PKGBUILD`. It fills all six checksum fields from the verified archives. Running the preview twice in separate directories should give identical results.
+
+Edit the draft notes and review both recipes before using them. The preview leaves the tap, AUR checkout and release untouched. The maintainer still runs the audits, builds, installation checks, signing and publication steps below.
+
 ## 0. Write the release notes
 
 The release workflow creates the GitHub release with generated notes, which are only a compare link. Every release replaces them with a written changelog in the shape of the earlier ones: sections such as "## Fixes", each change a bullet that starts with a **bold** sentence saying what a user sees, then plain sentences on why and how. End with the generated **Full Changelog** compare link.

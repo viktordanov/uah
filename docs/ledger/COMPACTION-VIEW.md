@@ -61,7 +61,7 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 | # | Item | Mark | Next |
 |---|---|---|---|
 | 173 | Verified tool outcomes | `[run]` | `ledger/173-tool-facts` carries typed results over the summary boundary |
-| P3 | Checkpoint resume | `[run]` | `ledger/P3-checkpoint-resume` verifies recovery and reconstruction on local library branches |
+| P3 | [Checkpoint resume](P3-checkpoint-resume/README.md) | `[wait]` | Needs library releases and verification of child clear and tool history on `ledger/P3-checkpoint-resume` |
 
 ## Order (from Claude)
 
