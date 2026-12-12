@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -163,7 +164,10 @@ func (h *toolHistory) shellLaunch(start toolStart, plan shellPlan, handle shellH
 		return
 	}
 	start.Directory, start.Command = plan.Directory, plan.Command
-	h.launches[shellKey{handle.ID, shellRef(handle.Log, plan.Command)}] = start
+	key := shellKey{handle.ID, shellRef(handle.Log, plan.Command)}
+	starts := h.launches[key]
+	i, _ := slices.BinarySearchFunc(starts, start.Started, byLaunch)
+	h.launches[key] = slices.Insert(starts, i, start)
 }
 
 func (p shellPlan) resultIDs() map[string]bool {

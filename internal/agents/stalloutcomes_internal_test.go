@@ -82,8 +82,7 @@ func TestStallCanceledWait(t *testing.T) {
 		require.Empty(t, notes)
 		require.NotNil(t, c.stopping)
 		m.mu.Lock()
-		c.waiters--
-		m.releaseStallWait(c)
+		m.leaveWait(c)
 		m.mu.Unlock()
 		synctest.Wait()
 		require.Nil(t, c.stopping)

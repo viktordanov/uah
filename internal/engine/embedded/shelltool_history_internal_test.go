@@ -239,3 +239,42 @@ func TestShellHandleRejectsCorruptLinks(t *testing.T) {
 	start.Command, start.CallID = "build", "other"
 	require.Empty(t, replayShellResults(savedShellResult(t, start, handle), poll))
 }
+
+func TestShellHandleReusedLaunch(t *testing.T) {
+	h := newToolHistory()
+	handle := shellHandle{ID: "shell-1", Log: "/log"}
+	start := func(seq uint64, job string) {
+		plan := shellPlan{Op: shellOpStart, CallID: job, Shell: "/bin/sh", Directory: "/" + job, Command: "build"}
+		h.shellResult(anchored(marker{id: job, n: 1}, compaction.Outcome{
+			Started: seq, Sequence: seq + 2, CallID: job, JobID: job,
+		}), savedShellResult(t, plan, handle))
+	}
+	end := func(seq uint64, code int) {
+		h.shellEnd(anchored(marker{}, compaction.Outcome{Sequence: seq}), engine.ShellEnd{
+			ID: "shell-1", Log: "/log", State: engine.ShellExited, Command: "build", ExitCode: &code,
+		})
+	}
+	end(1, 5) // no prior launch
+	start(2, "old")
+	end(5, 23)
+	end(8, 24) // after the new call but before its launch job completed
+	start(7, "new")
+	end(10, 24) // wait and notification for the new launch
+	_, ok := h.resolved(h.events[0])
+	require.False(t, ok)
+	facts := h.handoff()
+	require.Len(t, facts, 2)
+	require.Equal(t, "old", facts[0].JobID)
+	require.Equal(t, new(23), facts[0].Exit)
+	require.Equal(t, "/old", facts[0].Directory)
+	require.Equal(t, "new", facts[1].JobID)
+	require.Equal(t, new(24), facts[1].Exit)
+	require.Equal(t, uint64(8), facts[1].Sequence)
+
+	// A corrupt journal can claim two matching starts in the same response.
+	// Reject both ambiguous starts without invalidating the earlier exit.
+	start(7, "duplicate")
+	facts = h.handoff()
+	require.Len(t, facts, 1)
+	require.Equal(t, "old", facts[0].JobID)
+}

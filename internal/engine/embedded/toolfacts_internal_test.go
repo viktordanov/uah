@@ -60,7 +60,7 @@ func TestToolFacts_MatchTerminalJobAndReusedCallID(t *testing.T) {
 func TestToolFacts_OnlyInjectedNotificationsCountOnce(t *testing.T) {
 	h := newToolHistory()
 	launch := anchored(marker{id: "start", n: 1}, compaction.Outcome{CallID: "start", JobID: "launch", Directory: "/work", Command: "build", Started: 1})
-	h.launches[shellKey{"shell-1", shellRef("/log", launch.Command)}] = launch
+	h.launches[shellKey{"shell-1", shellRef("/log", launch.Command)}] = []toolStart{launch}
 	end := engine.ShellEnd{ID: "shell-1", Log: "/log", Command: "build", State: engine.ShellExited, ExitCode: new(3)}
 	text, err := engine.ShellNotification(end)
 	require.NoError(t, err)

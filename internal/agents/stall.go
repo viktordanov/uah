@@ -13,10 +13,10 @@ import (
 const stallGrace = 6 * time.Second
 
 type stallStop struct {
-	gen                                 int
-	ready                               chan struct{}
-	timer                               *time.Timer
-	interrupted, idle, waiting, expired bool
+	gen                        int
+	ready                      chan struct{}
+	timer                      *time.Timer
+	interrupted, idle, expired bool
 }
 
 // stall asks the session to stop. The ordinary Idle event publishes the
@@ -72,7 +72,7 @@ func (c *child) releaseStall() {
 	if stop == nil {
 		return
 	}
-	if !c.closed && (!stop.interrupted || !stop.idle || stop.waiting) {
+	if !c.closed && (!stop.interrupted || !stop.idle || c.deferredNote) {
 		return
 	}
 	c.stopping = nil
@@ -99,22 +99,6 @@ func (m *Manager) awaitStall(c *child) error {
 	}
 
 	return nil
-}
-
-// A wait canceled as shutdown finishes did not actually take the facts.
-// Restore the notification when the last such waiter leaves.
-func (m *Manager) releaseStallWait(c *child) {
-	stop := c.stopping
-	if stop == nil || !stop.waiting || c.waiters != 0 {
-		return
-	}
-	stop.waiting = false
-	if !c.closed && c.gen == stop.gen && c.waited < stop.gen && m.children[c.id] == c {
-		if note, err := engine.SubagentNotification(c.id, c.status, c.status.outcomes...); err == nil {
-			m.sendNote(c, note)
-		}
-	}
-	c.releaseStall()
 }
 
 // stallDelay returns the time until the next check, or zero to stop

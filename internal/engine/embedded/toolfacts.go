@@ -29,7 +29,7 @@ type toolHistory struct {
 	calls    map[turnCall]toolStart
 	counts   map[string]int
 	overlap  map[marker]bool
-	launches map[shellKey]toolStart
+	launches map[shellKey][]toolStart
 	notes    map[string]int
 	events   []toolEvent
 	seeded   int
@@ -39,7 +39,7 @@ type toolHistory struct {
 func newToolHistory() *toolHistory {
 	return &toolHistory{
 		calls: map[turnCall]toolStart{}, counts: map[string]int{}, overlap: map[marker]bool{},
-		launches: map[shellKey]toolStart{}, notes: map[string]int{},
+		launches: map[shellKey][]toolStart{}, notes: map[string]int{},
 	}
 }
 
@@ -68,6 +68,10 @@ func anchored(at marker, outcome compaction.Outcome) toolStart {
 }
 
 type shellKey struct{ id, ref string }
+
+func byLaunch(start toolStart, seq uint64) int {
+	return cmp.Compare(start.Started, seq)
+}
 
 type toolEvent struct {
 	toolStart
@@ -267,10 +271,14 @@ func (h *toolHistory) resolved(event toolEvent) (toolStart, bool) {
 	if end == nil {
 		return event.toolStart, true
 	}
-	start, ok := h.launches[shellKey{end.ID, end.Ref}]
-	if !ok || start.Started >= event.Sequence {
+	// A restart can reuse the number, path and command. Select the most
+	// recent preceding call, even if its completion followed this exit.
+	starts := h.launches[shellKey{end.ID, end.Ref}]
+	i, _ := slices.BinarySearchFunc(starts, event.Sequence, byLaunch)
+	if i == 0 || i > 1 && starts[i-2].Started == starts[i-1].Started {
 		return toolStart{}, false
 	}
+	start := starts[i-1]
 	start.Exit, start.Sequence = end.ExitCode, event.Sequence
 	if *start.Exit != 0 {
 		start.Tail = end.Tail

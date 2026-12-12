@@ -368,8 +368,7 @@ func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeo
 	defer func() {
 		m.mu.Lock()
 		for _, c := range watched {
-			c.waiters--
-			m.releaseStallWait(c)
+			m.leaveWait(c)
 		}
 		m.mu.Unlock()
 	}()

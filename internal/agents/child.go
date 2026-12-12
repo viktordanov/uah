@@ -40,12 +40,17 @@ type child struct {
 	// early the ones it queued before their submit returned, so an Idle from
 	// before a message does not end the child's work.
 	gen, sending int
+	// deferredIdle is an Idle observed while sends settle. A later
+	// input or run invalidates it before the last sender can apply it.
+	deferredIdle bool
 	// stopSent is an interrupt that came while a message was being sent:
 	// the session had no run to stop yet, so settle stops the run the
 	// message starts once the last send returns.
 	stopSent bool
-	// notified is the gen the parent was last told about (completionNote).
-	notified int
+	// notified is the gen whose status and outcomes were frozen.
+	// deferredNote lets a pending wait take that generation first.
+	notified     int
+	deferredNote bool
 	// waiters counts the parent's wait_agent calls pending on this child;
 	// their result tells the parent, so no notification is sent.
 	waiters int
@@ -181,7 +186,7 @@ func (m *Manager) submit(c *child, message string, when session.When) (string, e
 	if c.stalled != "" {
 		when = session.SendNow
 	}
-	c.gen++
+	m.advance(c)
 	c.sending++
 	if c.status.Final() {
 		c.started = time.Now()
@@ -224,7 +229,7 @@ func (m *Manager) steerQueued(c *child) error {
 		return err
 	}
 	c.sending++
-	s, gen := c.s, c.gen
+	s, gen, wasFinal := c.s, c.gen, c.status.Final()
 	m.mu.Unlock()
 	n, err := s.SteerQueued()
 	m.settle(c)
@@ -232,9 +237,9 @@ func (m *Manager) steerQueued(c *child) error {
 		m.afterSteer()
 	}
 	m.mu.Lock()
-	resumed := n > 0 && c.status.Final() && c.gen == gen
+	resumed := n > 0 && wasFinal && c.status.Final() && c.gen == gen
 	if resumed {
-		c.gen++
+		m.advance(c)
 		c.started = time.Now()
 		c.run(m.cfg.StallAfter)
 	}
@@ -250,17 +255,31 @@ func (m *Manager) steerQueued(c *child) error {
 }
 
 // settle ends one send. When it was the last and an interrupt came during
-// the sends, it stops the run they started: the session was idle when the
-// interrupt came, and interrupting an idle session does nothing.
+// the sends, it stops the run they started unless it already ended.
+// The session may have been idle when the interrupt came.
 func (m *Manager) settle(c *child) {
 	m.mu.Lock()
 	c.sending--
 	stop := c.sending == 0 && c.stopSent && !c.closed
+	var check *stopCheck
 	if c.sending == 0 {
 		c.stopSent = false
+		if c.deferredIdle && len(c.pending) == 0 {
+			// A fast session may already have emitted its only Idle.
+			// Don't send a late interrupt into the next generation.
+			stop = false
+			var changed bool
+			changed, check = m.idle(c)
+			if changed {
+				m.notifyLocked(c)
+			}
+		}
 	}
 	s := c.s
 	m.mu.Unlock()
+	if check != nil {
+		go m.checkStop(c, *check)
+	}
 	if stop {
 		go func() { _ = s.Interrupt() }() // never wait on a child's loop from the caller's
 	}
@@ -313,11 +332,11 @@ func (m *Manager) watch(c *child) {
 // its own while it was done: a background shell's or its own subagent's
 // end woke it. It is the child's work again, so a wait waits for it and
 // its end is told. It holds m.mu.
-func (c *child) woken() bool {
+func (m *Manager) woken(c *child) bool {
 	if c.stopCheck != 0 && c.stopCheck == c.gen && !c.closed {
 		// Woken while its SubagentStop hooks ran: a new generation, so the
 		// check, which still holds the old one, cannot end the new work.
-		c.gen++
+		m.advance(c)
 		c.stopCheck = 0
 
 		return false
@@ -325,7 +344,7 @@ func (c *child) woken() bool {
 	if !c.status.Final() || c.closed || c.review || c.status.State == engine.AgentShutdown {
 		return false
 	}
-	c.gen++
+	m.advance(c)
 	c.started = time.Now()
 	c.status, c.stalled = Status{State: engine.AgentRunning}, "" // on an event, which restarted the stall clock
 
@@ -351,7 +370,10 @@ func (c *child) trackWaits(e core.Event) {
 // changed, or the stop check to run before it does. It holds m.mu.
 func (m *Manager) observe(c *child, e core.Event) (bool, *stopCheck) {
 	switch e := e.(type) {
+	case session.InputSent:
+		c.deferredIdle = false
 	case session.InputQueued:
+		c.deferredIdle = false
 		if c.pending[e.Input.ID] {
 			delete(c.pending, e.Input.ID)
 		} else {
@@ -373,13 +395,14 @@ func (m *Manager) observe(c *child, e core.Event) (bool, *stopCheck) {
 			c.failed = e.Message
 		}
 	case core.RunStarted:
+		c.deferredIdle = false
 		if stop := c.stopping; stop != nil && !stop.idle {
 			// A stalled startup can report RunStarted after the deadline.
 			c.runGen = stop.gen
 
 			return false, nil
 		}
-		changed := c.woken()
+		changed := m.woken(c)
 		c.runGen = c.gen
 
 		return changed, nil
@@ -392,7 +415,11 @@ func (m *Manager) observe(c *child, e core.Event) (bool, *stopCheck) {
 
 // idle receives the ordered end of the last run, including any tool facts.
 func (m *Manager) idle(c *child) (bool, *stopCheck) {
-	if c.sending > 0 || len(c.pending) > 0 || c.closed {
+	if len(c.pending) > 0 || c.closed {
+		return false, nil
+	}
+	c.deferredIdle = c.sending > 0
+	if c.deferredIdle {
 		return false, nil
 	}
 	if stop := c.stopping; stop != nil {
@@ -438,137 +465,4 @@ func (c *child) final() Status {
 	}
 
 	return Status{State: engine.AgentCompleted}
-}
-
-// notify wakes the waiters and tells the parent. Updates reach the parent
-// in the order their states were taken, through its outbox, so a busy
-// parent never holds up the child.
-func (m *Manager) notify(c *child) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.notifyLocked(c)
-}
-
-// Freeze the status and its outcomes before a new message can advance gen.
-func (m *Manager) notifyLocked(c *child) {
-	close(m.changed)
-	m.changed = make(chan struct{})
-	current := m.children[c.id] == c // not a closed child a resume replaced
-	parent := m.parents[c.parent]
-	update := engine.AgentUpdated{
-		At: time.Now(), ID: c.id, Nickname: c.nickname, Role: c.role, State: c.status.State, Started: c.started,
-		CallID: c.callID, Task: c.task, Model: c.model, Effort: c.effort, Forked: c.forked, Review: c.review,
-	}
-	if c.status.State == engine.AgentErrored {
-		update.Message = c.status.Message
-	}
-	note := m.completionNote(c, current)
-	// The notification goes before the update: once the parent's session
-	// shows the child ended, a message sent after that carries the note.
-	if note != "" {
-		m.sendNote(c, note)
-	}
-	if parent.Emit != nil && current {
-		m.outboxOf(c.parent).push(func() { parent.Emit(update) })
-	}
-	c.releaseStall()
-}
-
-func (m *Manager) sendNote(c *child, note string) {
-	if inject := m.parents[c.parent].Inject; inject != nil {
-		gen := c.gen
-		c.noting = gen // a wait that finds the status now waits for hold
-		m.outboxOf(c.parent).push(func() {
-			withdraw, live := inject(note)
-			m.hold(c, gen, withdraw, live)
-		})
-	}
-}
-
-// outboxOf is a parent's outbox. It holds m.mu.
-func (m *Manager) outboxOf(parentID string) *outbox {
-	o, ok := m.outboxes[parentID]
-	if !ok {
-		o = &outbox{}
-		m.outboxes[parentID] = o
-	}
-
-	return o
-}
-
-// completionNote is Codex's <subagent_notification> for a child that just
-// reached a final status, once per message it was sent; "" otherwise. A
-// child the parent closed itself, or one a pending wait_agent returns or a
-// wait already returned (between the status and this note), is not
-// reported, since the parent learns it anyway.
-// It holds m.mu.
-func (m *Manager) completionNote(c *child, current bool) string {
-	if !current || c.review || !c.status.Final() || c.status.State == engine.AgentShutdown || c.notified == c.gen {
-		return ""
-	}
-	c.notified = c.gen
-	c.status.outcomes, c.outcomes = c.outcomes, nil
-	if c.waiters > 0 || c.waited >= c.gen {
-		if stop := c.stopping; stop != nil {
-			stop.waiting = c.waited < c.gen
-		}
-
-		return "" // a pending wait_agent returns this status, or one already did
-	}
-	note, err := engine.SubagentNotification(c.id, c.status, c.status.outcomes...)
-	if err != nil {
-		return ""
-	}
-
-	return note
-}
-
-// hold keeps the withdraw of gen's notification, or uses it if a wait
-// returned that status; a notification that went into the parent's live
-// run is not held.
-func (m *Manager) hold(c *child, gen int, withdraw func(), live bool) {
-	m.mu.Lock()
-	returned := c.waited == gen
-	switch {
-	case live:
-		c.told, withdraw = gen, nil
-	case !returned && c.gen == gen:
-		c.held, c.heldGen = withdraw, gen
-	}
-	if c.noting == gen {
-		c.noting = 0
-		close(m.changed) // wake the waits that held back for the decision
-		m.changed = make(chan struct{})
-	}
-	m.mu.Unlock()
-	if returned && withdraw != nil {
-		withdraw()
-	}
-}
-
-// unhold takes the held notification's withdraw, as a wait returns the status. It holds m.mu.
-func (c *child) unhold() func() {
-	var w func()
-	if c.heldGen == c.gen {
-		w = c.held
-	}
-	c.waited, c.held = c.gen, nil
-
-	return w
-}
-
-// forward passes a child's tool events to the parent, for its detailed
-// view, through the parent's outbox.
-func (m *Manager) forward(c *child, e core.Event) {
-	switch e.(type) {
-	case core.ToolCalled, core.ToolStarted, core.ToolFinished:
-	default:
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if emit := m.parents[c.parent].Emit; emit != nil {
-		activity := engine.AgentActivity{At: e.OccurredAt(), ID: c.id, Event: e}
-		m.outboxOf(c.parent).push(func() { emit(activity) })
-	}
 }
