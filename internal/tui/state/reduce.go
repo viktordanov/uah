@@ -385,11 +385,17 @@ func (s *State) notice(level, text string) {
 
 func (s *State) nextKey(prefix string) string {
 	s.nextNoticeN++
+	if s.replayPage != 0 {
+		return fmt.Sprintf("%s:page%d:%d", prefix, s.replayPage, s.nextNoticeN)
+	}
 
 	return fmt.Sprintf("%s:%d", prefix, s.nextNoticeN)
 }
 
 func (s *State) resetTranscript() {
+	if s.Find != nil {
+		s.Find, s.Status = nil, ""
+	}
 	s.resetItems()
 	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
 	s.toBottom()

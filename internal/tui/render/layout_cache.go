@@ -172,6 +172,10 @@ func (v *viewport) estimate(it *state.Item) int {
 		if !v.s.Details && it.Level == state.LevelDebug {
 			return 0
 		}
+	case state.KindTool:
+		if !v.s.Details && it.MergedInto != "" {
+			return 0
+		}
 	case state.KindAgent:
 		if !v.s.Details && it.Detail == engine.AgentRunning {
 			return 0

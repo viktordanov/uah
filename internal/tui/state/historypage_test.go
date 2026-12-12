@@ -332,3 +332,31 @@ func TestHistoryPageErrorClearsPendingRewindStatus(t *testing.T) {
 	require.NotNil(t, s.Toast)
 	assert.Equal(t, "copied", s.Toast.Text)
 }
+
+func TestHistoryPageSearchYieldsDuringDocumentCollection(t *testing.T) {
+	s := opened()
+	for i := range 2500 {
+		s, _ = apply(s, core.UserMessage{ID: fmt.Sprint(i), Text: "needle"})
+	}
+	s, effects := apply(s, state.FindOpen{Query: "needle"})
+	require.Len(t, effects, 1)
+	_, copied := effects[0].(state.EffFindInTranscript)
+	require.False(t, copied, "yield before copying the whole transcript")
+	stale := effects[0]
+	switched, dropped := apply(s, state.HistoryLoaded{SessionID: "another"}, stale)
+	require.Nil(t, switched.Find)
+	require.Empty(t, dropped)
+	s, effects = apply(s, state.FindType{Text: "x"})
+	s, ignored := apply(s, stale)
+	require.Empty(t, ignored)
+	for range 32 {
+		require.Len(t, effects, 1)
+		if search, ok := effects[0].(state.EffFindInTranscript); ok {
+			assert.Equal(t, "needlex", search.Query)
+			assert.Len(t, search.Docs, 2500)
+			return
+		}
+		s, effects = apply(s, effects[0])
+	}
+	t.Fatal("document collection did not finish")
+}

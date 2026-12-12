@@ -53,6 +53,11 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 	if cmd, ok := m.runGraphics(e); ok {
 		return cmd
 	}
+	if step, ok := e.(state.ContinueFind); ok {
+		m.findGen.Store(0) // abandon previous matches while collecting a new snapshot
+
+		return func() term.Msg { return step }
+	}
 	if e, ok := e.(state.EffFindInTranscript); ok {
 		return m.findInTranscript(e)
 	}

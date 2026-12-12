@@ -337,3 +337,84 @@ func TestPagedImportedContextMeter(t *testing.T) {
 		})
 	}
 }
+
+func TestPageSearchCanStopBetweenReads(t *testing.T) {
+	root := t.TempDir()
+	const id = "search"
+	var dirs []string
+	for i := range 2*HistoryPageSize + 2 {
+		dir := filepath.Join(root, fmt.Sprintf("run-%d", i))
+		dirs = append(dirs, dir)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		dto := stream.SummaryDTO{RunID: fmt.Sprint(i), SessionID: id, StartedAt: time.Unix(int64(i), 0), Status: string(core.StatusOK)}
+		data, err := json.Marshal(dto)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+		row := fmt.Sprintf(`{"Sequence":%d,"RecordedAt":"2026-10-17T10:00:00Z","Kind":"input","Data":{"ID":"m%d","Kind":"external","Payload":"needle %d"}}`+"\n", i+1, i, i)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.EventsFile), []byte(row), 0o600))
+	}
+	page, err := session.RecentRuns(t.Context(), root, id, dirs, 1)
+	require.NoError(t, err)
+	m := New(t.Context(), Deps{})
+	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: id, Runs: page.Runs, OlderRuns: page.Older.Len()})
+	m.pages.reset(page.Older)
+	m.ticking = true
+	open := func() term.Cmd {
+		m.st, _ = state.Reduce(m.st, state.FindOpen{Query: "needle"})
+		return m.requestHistory()
+	}
+	first := open()().(olderMsg)
+	require.NoError(t, first.err)
+	require.Nil(t, first.page.Runs, "the worker must deliver prepared items, not pending event replay")
+	require.Equal(t, HistoryPageSize+1, first.page.Older.Len())
+	next, read := m.Update(first)
+	m = next.(Model)
+	require.True(t, m.st.Find.Searching)
+	require.NotNil(t, read)
+	require.Equal(t, HistoryPageSize+1, m.st.OlderRuns)
+	m.st, _ = state.Reduce(m.st, state.FindCancel{})
+	require.Nil(t, m.requestHistory())
+	require.Nil(t, m.pages.active)
+	again := open()
+	late := read().(olderMsg)
+	require.ErrorIs(t, late.err, context.Canceled)
+	pageUpdate(&m, late)
+	require.Equal(t, HistoryPageSize+1, m.st.OlderRuns)
+	require.True(t, m.st.Find.Searching)
+	for _, remaining := range []int{1, 0} {
+		next, again = m.Update(again())
+		m = next.(Model)
+		require.Equal(t, remaining, m.st.OlderRuns)
+		require.NotNil(t, again)
+	}
+	pageUpdate(&m, again())
+	require.False(t, m.st.Find.Searching)
+	require.Len(t, m.st.Find.Keys, len(dirs))
+	assert.Equal(t, "msg:m0", m.st.Find.Keys[0])
+}
+
+func TestPageSearchWorkerKeepsLiveAndOlderKeysDistinct(t *testing.T) {
+	m, _ := pageWindow(t, 1)
+	m.st.OlderRuns = 2
+	for remaining := 1; remaining >= 0; remaining-- {
+		run := pagedRun(fmt.Sprint(remaining), 1)
+		run.Events = append(run.Events, core.AssistantMessage{Text: fmt.Sprint("prior", remaining), Final: true})
+		event := state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{run}, OlderRuns: remaining}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := state.PrepareHistory(ctx, m.st.Now, "", event)
+		require.ErrorIs(t, err, context.Canceled)
+		prepared, err := state.PrepareHistory(t.Context(), m.st.Now, "", event)
+		require.NoError(t, err)
+		m.st, _ = state.Reduce(m.st, core.AssistantMessage{Text: fmt.Sprint("live", remaining), Final: true})
+		m.st, _ = state.Reduce(m.st, prepared)
+	}
+	var texts []string
+	for i, it := range m.st.Items {
+		require.Equal(t, i, m.st.Order(it.Key))
+		if it.Kind == state.KindAssistant {
+			texts = append(texts, it.Text)
+		}
+	}
+	assert.Equal(t, []string{"prior0", "prior1", "live1", "live0"}, texts)
+}

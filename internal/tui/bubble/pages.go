@@ -9,7 +9,7 @@ import (
 )
 
 // HistoryPageSize is a run count. Even very short runs usually fill
-// several screens per page. Search asks for all remaining runs at once.
+// several screens per page. Search yields between pages too.
 const HistoryPageSize = 32
 
 type historyPages struct {
@@ -34,10 +34,11 @@ type pageRequest struct {
 type scrollStepMsg struct{ gen int }
 
 type olderMsg struct {
-	gen     int
-	request *pageRequest
-	page    session.HistoryPage
-	err     error
+	gen      int
+	request  *pageRequest
+	page     session.HistoryPage
+	prepared state.HistoryPrepended
+	err      error
 }
 
 // requestHistory runs off the update loop, at most once per cursor. A
@@ -65,10 +66,8 @@ func (m *Model) requestHistory() term.Cmd {
 }
 
 func (m *Model) nextHistoryStep(search bool) term.Cmd {
-	count := HistoryPageSize
 	switch {
 	case search:
-		count = 0
 	case m.st.Backtrack != nil && m.st.Backtrack.Earlier > 0:
 	case m.st.Backtrack != nil || m.st.Find != nil:
 		return nil
@@ -94,12 +93,18 @@ func (m *Model) nextHistoryStep(search bool) term.Cmd {
 	req := &pageRequest{cancel: cancel, search: search}
 	m.pages.active = req
 	gen, from := m.gen, m.pages.older
+	now, home, id := m.st.Now, m.st.Home, m.st.SessionID
 
 	return func() term.Msg {
 		defer cancel()
-		page, err := from.Previous(ctx, count)
+		page, err := from.Previous(ctx, HistoryPageSize)
+		msg := olderMsg{gen: gen, request: req, page: page, err: err}
+		if err == nil {
+			msg.prepared, msg.err = state.PrepareHistory(ctx, now, home, state.HistoryLoaded{SessionID: id, Runs: page.Runs, OlderRuns: page.Older.Len()})
+			msg.page.Runs = nil
+		}
 
-		return olderMsg{gen: gen, request: req, page: page, err: err}
+		return msg
 	}
 }
 
@@ -123,9 +128,10 @@ func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
 		}
 		m.pages.reset(msg.page.Older)
 
-		return m.moveHistory(state.HistoryPrepended{
-			Runs: msg.page.Runs, Remaining: msg.page.Older.Len(), OlderStats: msg.page.OlderStats,
-		})
+		e := msg.prepared
+		e.Runs, e.Remaining, e.OlderStats = msg.page.Runs, msg.page.Older.Len(), msg.page.OlderStats
+
+		return m.moveHistory(e)
 	}
 
 	return m, nil

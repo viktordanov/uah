@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"time"
 
 	"github.com/viktordanov/uagent/core"
@@ -16,18 +17,44 @@ type HistoryPrepended struct {
 	Remaining  int
 	OlderStats session.RunStats // indexed totals for the remaining directories
 	Err        error
+	prepared   *State
+}
+
+// PrepareHistory replays a deferred page on the reader's goroutine. Each
+// successful read strictly reduces the cursor length, so generated keys
+// cannot collide with another page or with notices arriving in the live tail.
+func PrepareHistory(ctx context.Context, now time.Time, home string, h HistoryLoaded) (HistoryPrepended, error) {
+	older := New(now)
+	older.Home = home
+	older.replayPage = h.OlderRuns + 1
+	older.replayHistory(ctx, HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs})
+	if err := ctx.Err(); err != nil {
+		return HistoryPrepended{}, err
+	}
+
+	return HistoryPrepended{prepared: &older, Remaining: h.OlderRuns, OlderStats: h.OlderStats}, nil
 }
 
 // loadHistory rebuilds the transcript from saved runs.
 func (s *State) loadHistory(h HistoryLoaded) {
+	s.replayHistory(context.Background(), h)
+}
+
+func (s *State) replayHistory(ctx context.Context, h HistoryLoaded) {
 	s.resetTranscript()
 	s.SessionID = h.SessionID
 	for _, run := range h.Runs {
+		if ctx.Err() != nil {
+			return
+		}
 		res := run.Record.Result
 		s.loadedWorkspace = res.Request.Workspace
 		s.onRunEvent(core.RunStarted{At: res.StartedAt, RunID: res.Request.RunID, SessionID: res.Request.SessionID})
 		var rewinds []core.Event // after the run, as they happened
 		for _, e := range run.Events {
+			if ctx.Err() != nil {
+				return
+			}
 			if _, ok := e.(engine.Rewound); ok {
 				rewinds = append(rewinds, e)
 			} else if !s.onEngineEvent(e) {
@@ -82,7 +109,7 @@ func (s *State) dismissHistoryFailure() {
 
 // Build the prefix separately. A queued input, active run, context meter,
 // text selection or pinned last row can change while the page is read.
-// Keys generated for older answers and notices start after the live tail.
+// Synchronous replay can continue the live key sequence directly.
 func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	if s.OlderRuns == 0 {
 		return *s, nil
@@ -102,12 +129,16 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		return *s, nil
 	}
 	s.dismissHistoryFailure()
-	older := New(s.Now)
-	older.Home = s.Home
-	older.nextNoticeN = s.nextNoticeN
-	older.loadHistory(HistoryLoaded{SessionID: s.SessionID, Runs: e.Runs})
-	s.nextNoticeN = older.nextNoticeN
-	s.prependItems(&older, e.Remaining > 0)
+	older := e.prepared
+	if older == nil {
+		replay := New(s.Now)
+		replay.Home = s.Home
+		replay.nextNoticeN = s.nextNoticeN
+		replay.loadHistory(HistoryLoaded{SessionID: s.SessionID, Runs: e.Runs})
+		s.nextNoticeN = replay.nextNoticeN
+		older = &replay
+	}
+	s.prependItems(older, e.Remaining > 0)
 	if !s.contextSet && older.contextSet {
 		s.setContextUsed(older.ContextUsed)
 	}

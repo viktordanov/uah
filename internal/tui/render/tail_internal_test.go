@@ -146,6 +146,14 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 	check("middle edit after prepend")
 	s, effects := state.Reduce(s, state.FindOpen{Query: "prefix-"})
 	require.Len(t, effects, 1)
+	for {
+		step, ok := effects[0].(state.ContinueFind)
+		if !ok {
+			break
+		}
+		s, effects = state.Reduce(s, step)
+		require.Len(t, effects, 1)
+	}
 	search := effects[0].(state.EffFindInTranscript)
 	s, _ = state.Reduce(s, state.Found{Gen: search.Gen, Keys: state.FindIn(search.Docs, search.Query, nil)})
 	check("search in prepended items")
@@ -324,4 +332,27 @@ func TestPinnedToolFailureDetail(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPinnedMergedSkillsHaveNoCompactHeight(t *testing.T) {
+	s := longTranscript(250)
+	c := NewCache(Amber)
+	s = scrolledTo(s, c, "top")
+	s, _ = state.Reduce(s, core.ToolCalled{CallID: "head", Name: "SkillUse", Arguments: `{"name":"first"}`})
+	frame(s, c)
+	before := c.scrolled
+	for i := range 90 {
+		s, _ = state.Reduce(s, core.ToolCalled{CallID: fmt.Sprint(i), Name: "SkillUse", Arguments: `{"name":"extra"}`})
+	}
+	frame(s, c)
+	require.Equal(t, "call:head", s.Items[len(s.Items)-1].MergedInto)
+	assert.Equal(t, before, c.scrolled)
+	v := viewport{s: &s, c: c, w: 100}
+	assert.Zero(t, v.estimate(&s.Items[len(s.Items)-1]))
+	s.Details = true
+	assert.Positive(t, v.estimate(&s.Items[len(s.Items)-1]))
+	s.Details = false
+	s, _ = state.Reduce(s, core.ToolFinished{CallID: "50", OK: false, Detail: "failed"})
+	frame(s, c)
+	assert.Greater(t, c.scrolled, before)
 }

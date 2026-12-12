@@ -81,6 +81,15 @@ type (
 
 func (EffFindInTranscript) effect() {}
 
+// ContinueFind returns ownership of a partial snapshot to the reducer on
+// the next update. No worker holds a reference to mutable transcript rows.
+type ContinueFind struct {
+	gen, next, end int
+	docs           []SearchDoc
+}
+
+func (ContinueFind) effect() {}
+
 // SearchDoc is an item's text, as a search sees it.
 type SearchDoc struct {
 	Key, Text string
@@ -96,6 +105,13 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 		return s.find(), true
 	}
 	f := s.Find
+	if step, ok := ev.(ContinueFind); ok {
+		if f == nil || !f.Searching || step.gen != s.findGen {
+			return nil, true
+		}
+
+		return s.findDocs(step), true
+	}
 	if f == nil {
 		if _, ok := ev.(Found); ok {
 			return nil, true // a search that was closed
@@ -165,14 +181,27 @@ func (s *State) find() []Effect {
 	if f.Query == "" || s.OlderRuns > 0 { // wait for the full transcript before claiming a match count
 		return nil
 	}
-	var docs []SearchDoc
-	for _, it := range s.Items {
+
+	return s.findDocs(ContinueFind{gen: s.findGen, end: len(s.Items)})
+}
+
+// Bound the work on a keypress or page delivery, even for an import
+// comprising one very large run. A live append cannot prolong the scan.
+func (s *State) findDocs(step ContinueFind) []Effect {
+	const batch = 512
+	step.end = min(step.end, len(s.Items))
+	stop := min(step.end, step.next+batch)
+	for ; step.next < stop; step.next++ {
+		it := &s.Items[step.next]
 		if (it.Kind == KindUser || it.Kind == KindAssistant) && it.Text != "" {
-			docs = append(docs, SearchDoc{Key: it.Key, Text: it.Text})
+			step.docs = append(step.docs, SearchDoc{Key: it.Key, Text: it.Text})
 		}
 	}
+	if step.next < step.end {
+		return []Effect{step}
+	}
 
-	return []Effect{EffFindInTranscript{Gen: s.findGen, Query: f.Query, Docs: docs}}
+	return []Effect{EffFindInTranscript{Gen: step.gen, Query: s.Find.Query, Docs: step.docs}}
 }
 
 // leaveFind closes the search and goes back to choosing a message to

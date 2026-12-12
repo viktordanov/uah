@@ -275,6 +275,9 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 		if edits && nm.composer.Value() != draft { // a key, a paste, a recalled prompt, the editor
 			nm.st, _ = state.Reduce(nm.st, state.TakeIn{})
 		}
+		if m.st.Find != nil && (nm.st.Find == nil || !nm.st.Find.Searching) {
+			nm.findGen.Store(0)
+		}
 		nm.fitComposer()
 		nm = nm.anchor()
 		if page := nm.requestHistory(); page != nil {
@@ -358,7 +361,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		return m, term.Quit
 	case state.Failed, state.SessionsLoaded, state.ActivityLoaded, state.FilesLoaded, state.SkillsLoaded, state.MCPListed, state.ContextShown, state.AdvisorShown,
 		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited, state.UsageLoaded, state.CacheLoaded, state.Copied,
-		state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found:
+		state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found, state.ContinueFind:
 		return m.dispatch(msg)
 	case state.LinksResolved, state.PeekLoaded, state.FileOpened, state.LinkTimer:
 		return m.now().dispatch(msg) // a toast starts now, not at the last tick
