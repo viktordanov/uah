@@ -216,3 +216,26 @@ func TestToolFacts_MultiJobResolutionInNotification(t *testing.T) {
 	require.Len(t, h.events, 4)
 	assert.Equal(t, []compaction.Outcome{unrelated}, h.handoff())
 }
+
+func TestToolFacts_SeparateChildWaitsCannotDateEdits(t *testing.T) {
+	t.Parallel()
+	create := compaction.Outcome{CallID: "c", JobID: "create", Edits: []compaction.FileChange{{Path: "same", Created: true, Added: 1}}}
+	remove := compaction.Outcome{CallID: "r", JobID: "delete", Edits: []compaction.FileChange{{Path: "same", Deleted: true, Removed: 1}}}
+	for _, first := range []bool{false, true} {
+		h := newToolHistory()
+		wait := func(seq uint64, id string, o compaction.Outcome) {
+			h.childResults(toolStart{Outcome: compaction.Outcome{Sequence: seq}}, map[string][]compaction.Outcome{id: {o}})
+		}
+		if first {
+			wait(4, "b", create)
+		}
+		wait(5, "a", remove)
+		wait(6, "b", create)
+		wait(7, "a", remove) // repeated notification
+		edits := compaction.ExtractFacts(nil, h.handoff()...).Changed
+		require.Equal(t, []compaction.FileChange{{Path: "same", Added: 1, Removed: 1}}, edits)
+		// The child's own evidence still records its actual operation.
+		assert.True(t, create.Edits[0].Created)
+		assert.True(t, remove.Edits[0].Deleted)
+	}
+}

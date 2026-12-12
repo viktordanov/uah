@@ -25,7 +25,9 @@ func boundFacts(facts []compaction.Outcome, budget int) []compaction.Outcome {
 	for _, fact := range slices.Backward(facts) {
 		b, err := json.Marshal(fact)
 		if err != nil || len(b)+1 > budget {
-			continue
+			// Keep a chronological suffix. Skipping a large delete and
+			// forwarding an older create would misrepresent this child.
+			break
 		}
 		kept = append(kept, fact)
 		budget -= len(b) + 1

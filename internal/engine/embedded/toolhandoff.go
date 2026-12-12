@@ -105,6 +105,7 @@ func (h *toolHistory) childResults(at toolStart, facts map[string][]compaction.O
 			// unchanged through every fork and handoff: a child can
 			// resolve a job it inherited from the parent itself.
 			o.Started, o.Sequence = at.Sequence, at.Sequence
+			o.FromChild = true
 			h.events = append(h.events, toolEvent{toolStart: anchored(at.at, o)})
 		}
 	}

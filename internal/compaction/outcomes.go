@@ -25,12 +25,14 @@ type Outcome struct {
 	Exit      *int         `json:"exit,omitempty"`
 	Tail      string       `json:"tail,omitempty"`
 	Edits     []FileChange `json:"edits,omitempty"`
-	Read      string       `json:"-"`
-	ReadAs    string       `json:"-"` // spelling in the confirmed ViewImage call
-	Skill     string       `json:"-"`
-	AgentID   string       `json:"-"`
-	Nickname  string       `json:"-"`
-	Closed    string       `json:"-"`
+	// Parent receipt order cannot establish the order of child edits.
+	FromChild bool   `json:"-"`
+	Read      string `json:"-"`
+	ReadAs    string `json:"-"` // spelling in the confirmed ViewImage call
+	Skill     string `json:"-"`
+	AgentID   string `json:"-"`
+	Nickname  string `json:"-"`
+	Closed    string `json:"-"`
 }
 
 // FailureTail bounds the diagnostic before the journal keeps it. The
@@ -69,6 +71,7 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 	commands := foldCommands(outcomes)
 	agents := map[string]string{}
 	readPaths := map[string]bool{}
+	childEdits := map[string]bool{}
 	for _, o := range outcomes {
 		if o.CallID == "" || o.JobID == "" || seen[o.JobID] {
 			continue
@@ -79,6 +82,9 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 		}
 		for _, edit := range o.Edits {
 			f.edit(edit)
+			if o.FromChild {
+				childEdits[edit.Path] = true
+			}
 		}
 		if path := strings.TrimSpace(o.Read); path != "" {
 			f.Read = appendNew(f.Read, path)
@@ -94,6 +100,13 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 		}
 		if o.Closed != "" {
 			f.Agents = slices.DeleteFunc(f.Agents, func(s string) bool { return s == agents[o.Closed] })
+		}
+	}
+	// Reports from different runs can arrive in either order. Count
+	// observed changes, but never infer final state from a child wait.
+	for i, change := range f.Changed {
+		if childEdits[change.Path] {
+			f.Changed[i].Created, f.Changed[i].Deleted = false, false
 		}
 	}
 	f.Mentioned = slices.DeleteFunc(f.Mentioned, func(p string) bool {

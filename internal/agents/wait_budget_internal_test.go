@@ -113,3 +113,15 @@ func TestWaitRetriesWholeEditHistory(t *testing.T) {
 	changes := compaction.ExtractFacts(nil, out...).Changed
 	require.Equal(t, []compaction.FileChange{{Path: path, Deleted: true, Added: 4, Removed: 4}}, changes)
 }
+
+func TestWaitDropsOlderEditsAtOversizedPatch(t *testing.T) {
+	t.Parallel()
+	create := compaction.Outcome{CallID: "c", JobID: "create", Edits: []compaction.FileChange{{Path: "same", Created: true, Added: 1}}}
+	remove := compaction.Outcome{CallID: "r", JobID: "delete", Edits: []compaction.FileChange{
+		{Path: "same", Deleted: true, Removed: 1},
+		{Path: strings.Repeat("x", factsBudget), Created: true},
+	}}
+	failure := compaction.Outcome{CallID: "f", JobID: "failure", Exit: new(5), Command: "test"}
+	assert.Empty(t, boundFacts([]compaction.Outcome{create, remove}, factsBudget))
+	assert.Equal(t, []compaction.Outcome{failure}, boundFacts([]compaction.Outcome{create, remove, failure}, factsBudget))
+}
