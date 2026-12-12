@@ -24,6 +24,9 @@ type Anchored struct {
 	// PastTop counts rows the frame could not walk before the first
 	// loaded row. Only the part requested by a scroll can carry over.
 	PastTop, Height int
+	// LeftTopEdge stops a drag's deferred upward steps as soon as the
+	// held pointer leaves the top, even before another tick or release.
+	LeftTopEdge bool
 }
 
 // ContinueScroll consumes queued movement after a page arrives. Limit
@@ -89,6 +92,9 @@ func (s *State) anchored(e Anchored) {
 		} else {
 			s.clearPendingScroll()
 		}
+	}
+	if e.LeftTopEdge {
+		s.stopEdgeScroll()
 	}
 	s.Anchor, s.Scroll, s.anchorLayout = e.At, e.Scroll, l
 	s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, 0, 0

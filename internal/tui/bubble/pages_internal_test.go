@@ -411,3 +411,57 @@ func TestPageReleaseAfterShortPage(t *testing.T) {
 		})
 	}
 }
+
+// The pointer can leave the edge while the old page is still loading.
+// This is still a drag. No release or reverse timer tick has occurred.
+func TestPageDragLeavesUpperEdge(t *testing.T) {
+	for _, mode := range []string{"inside", "opposite edge", "keyboard", "wheel", "held", "return to edge"} {
+		t.Run(mode, func(t *testing.T) {
+			m, older := pageWindow(t, 20)
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+			m.View()
+			limit := m.cache.MaxScroll()
+			m.st, _ = state.Reduce(m.st, state.ScrollToBottom{})
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: limit})
+			*m = m.anchor()
+			want := 0
+			if mode == "keyboard" {
+				pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+				want = m.h / 2
+			}
+			pageUpdate(m, term.MouseClickMsg{X: 4, Y: 16, Button: term.MouseLeft})
+			pageUpdate(m, term.MouseMotionMsg{X: 4, Y: -2, Button: term.MouseLeft})
+			pageUpdate(m, edgeMsg{})
+			require.Equal(t, 3+want, m.st.PendingScroll)
+			y := 8
+			switch mode {
+			case "held":
+				y = 0
+				want = 3
+			case "wheel":
+				pageUpdate(m, term.MouseWheelMsg{X: 4, Y: 0, Button: term.MouseWheelUp})
+				want = wheelLines
+			case "opposite edge":
+				y = m.h
+			}
+			pageUpdate(m, term.MouseMotionMsg{X: 4, Y: y, Button: term.MouseLeft})
+			if mode == "return to edge" {
+				// No new tick has requested another step yet.
+				y = 0
+				pageUpdate(m, term.MouseMotionMsg{X: 4, Y: y, Button: term.MouseLeft})
+			}
+			require.True(t, m.st.Selection.Dragging)
+			assert.Equal(t, want, m.st.PendingScroll)
+			head, anchor := m.st.Selection.Head, m.st.Selection.Anchor
+			pageUpdate(m, older)
+			assert.Equal(t, limit+want, m.st.Scroll)
+			assert.Equal(t, anchor, m.st.Selection.Anchor)
+			if want == 0 {
+				assert.Equal(t, head, m.st.Selection.Head)
+			}
+			at, _, ok := m.cache.At(4, y, true)
+			require.True(t, ok)
+			assert.Equal(t, at, m.st.Selection.Head)
+		})
+	}
+}

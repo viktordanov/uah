@@ -104,6 +104,9 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 				if it.Kind == state.KindReview {
 					want.Output += it.Version
 				}
+				if it.Kind == state.KindTool && it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
+					want.Output += len(it.Detail)
+				}
 			}
 		}
 		require.Equal(t, rows, c.scrolled, phase)
@@ -268,4 +271,57 @@ func TestPinnedReviewActivity(t *testing.T) {
 		Findings:           []codereview.Finding{{Title: "one", Body: "first issue"}, {Title: "two", Body: "second issue"}},
 		OverallExplanation: "two findings",
 	}})
+}
+
+// Detail alone can add a visible failure row. Trigger the pill without
+// formatting that distant tool or treating a successful status as output.
+func TestPinnedToolFailureDetail(t *testing.T) {
+	for _, tc := range []struct {
+		name, cmd, detail string
+		ok, want          bool
+	}{
+		{"detail only", "make all", "unable to load the generated manifest", false, true},
+		{"success", "make all", "completed", true, false},
+		{"generic failure", "make all", "failed", false, false},
+		{"no matches", "rg missing", "exit 1", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := longTranscript(240)
+			s, _ = state.Reduce(s, core.RunStarted{RunID: "active", At: s.Now})
+			s, _ = state.Reduce(s, core.ToolCalled{CallID: "test", Name: "Bash", Label: tc.cmd, At: s.Now})
+			s, _ = state.Reduce(s, core.ToolStarted{CallID: "test", OpID: "op", At: s.Now})
+			for i := range 90 {
+				s, _ = state.Reduce(s, core.UserMessage{At: s.Now, ID: fmt.Sprintf("extra-%d", i), Text: "another message"})
+			}
+			c := NewCache(Amber)
+			s = scrolledTo(s, c, "top")
+			report := func() {
+				frame(s, c)
+				s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+			}
+			report()
+			pin, before := s.Anchor, c.anchorTail.Output
+			require.False(t, s.NewBelow)
+			s, _ = state.Reduce(s, core.ToolFinished{CallID: "test", OpID: "op", OK: tc.ok, Detail: tc.detail, At: s.Now})
+			report()
+			assert.Equal(t, pin, s.Anchor)
+			assert.Equal(t, tc.want, s.NewBelow)
+			assert.Equal(t, tc.want, c.anchorTail.Output > before)
+			assert.NotContains(t, c.entries, "call:test")
+			it := s.Items[s.Order("call:test")]
+			require.Empty(t, it.ErrorLine)
+			assert.Equal(t, tc.want, len(c.styles.toolNotes(it)) > 0)
+			s.NewBelow = false
+			report()
+			assert.False(t, s.NewBelow)
+			if tc.want {
+				// A shorter stderr line can arrive after the fallback
+				// detail. It is still fresh output on this pinned row.
+				s, _ = state.Reduce(s, engine.ToolOutput{CallID: "test", Output: "no file"})
+				report()
+				assert.Equal(t, pin, s.Anchor)
+				assert.True(t, s.NewBelow)
+			}
+		})
+	}
 }

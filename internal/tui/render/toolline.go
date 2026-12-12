@@ -146,6 +146,9 @@ func noMatches(it state.Item) bool {
 // statusCode is an HTTP status at the start of an error.
 var statusCode = regexp.MustCompile(`^[1-5][0-9][0-9]\b`)
 
+// A bare failure status supplies no extra reason for a note or alert.
+const genericToolFailure = "failed"
+
 // failTail is what a failed call shows at its line's end: its exit code,
 // an MCP error's status, or a short reason.
 func failTail(it state.Item) string {
@@ -154,7 +157,7 @@ func failTail(it state.Item) string {
 		return it.Detail
 	case statusCode.MatchString(it.ErrorLine):
 		return statusCode.FindString(it.ErrorLine)
-	case it.Detail != "failed" && it.Detail != "completed" && ansi.StringWidth(it.Detail) <= 12:
+	case it.Detail != genericToolFailure && it.Detail != "completed" && ansi.StringWidth(it.Detail) <= 12:
 		return oneLine(it.Detail)
 	}
 
@@ -177,7 +180,7 @@ func (st *Styles) toolNotes(it state.Item) []toolNote {
 	var out []toolNote
 	if it.Tool == state.ToolFailed && !noMatches(it) {
 		why := it.ErrorLine
-		if why == "" && failTail(it) == "" && it.Detail != "failed" {
+		if why == "" && failTail(it) == "" && it.Detail != genericToolFailure {
 			why = it.Detail // a reason too long for the line's end
 		}
 		if why != "" {

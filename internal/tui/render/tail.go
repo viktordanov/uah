@@ -102,6 +102,12 @@ func (v *viewport) countTail(start, end int) tailSum {
 			switch it.Kind {
 			case state.KindShell:
 				sum.output += max(it.ShellBytes, len(it.Detail))
+			case state.KindTool:
+				// A failed call can supply its reason in Detail alone.
+				// Keep its contribution if a separate ErrorLine follows.
+				if it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
+					sum.output += len(it.Detail)
+				}
 			case state.KindReview:
 				// A review changes only on progress or completion. Its
 				// version keeps growing as steps change in place, reach

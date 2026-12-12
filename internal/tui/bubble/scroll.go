@@ -18,7 +18,11 @@ func (m Model) anchor() Model {
 	m.View()
 	// Reported even when unchanged, since the report also records the
 	// layout it was drawn in (a resize may change no line below).
-	m.st, _ = state.Reduce(m.st, m.cache.AnchorReport(m.w, m.h))
+	report := m.cache.AnchorReport(m.w, m.h)
+	// Use this frame's edge: a held pointer can move back inside, or
+	// the transcript can grow above it, before the next page arrives.
+	report.LeftTopEdge = m.pointer.dragged && m.cache.Edge(m.pointer.y) >= 0
+	m.st, _ = state.Reduce(m.st, report)
 
 	return m
 }
