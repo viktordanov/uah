@@ -18,7 +18,7 @@ import (
 // An image then takes cells of text: the model sends it once with
 // PutImage as a virtual placement, and draws U+10EEEE placeholder cells
 // whose foreground colour is the image's ID wherever it should show (see
-// docs/ledger/169-inline-images/research.md). The line renderer moves,
+// docs/design/inline-images.md). The line renderer moves,
 // clips, and erases those cells as any other text, so no image needs
 // redrawing on a scroll, and none is left behind.
 type GraphicsMsg struct {

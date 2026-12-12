@@ -85,7 +85,7 @@ On 2026-12-12, the owner's login, a scratch workspace, `--ask never`, without `-
 | --- | --- |
 | `uah exec -m gpt-6.3-astra --effort persistent "Reply with exactly: OK"` (wire only, before the messages) | OK; the request had `reasoning: {"effort": "disabled", "summary": "auto"}`, and the backend answered 200 |
 
-The calls with the messages are recorded in the [167 README](../ledger/167-gpt-6-3/README.md#persistent-mode).
+The calls with the messages are recorded in the [167 record](gpt-6-3.md#persistent-mode).
 
 ## Open
 

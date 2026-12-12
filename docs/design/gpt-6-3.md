@@ -1,6 +1,6 @@
-# 167 · GPT-6.3 Astra and Codex 0.177
+# GPT-6.3 Astra and Codex 0.177
 
-The folder of ledger item 167 ([LEDGER.md](../LEDGER.md#167--gpt-63-astra-and-codex-0177)): what was built for gpt-6.3-astra, what was checked against Codex, the real calls, and the decisions that are Open for the owner.
+The record of ledger item 167, closed 2026-12-12 and released in v1.21.0 ([LEDGER.md](../ledger/LEDGER.md#done)): what was built for gpt-6.3-astra, what was checked against Codex, the real calls, and the decisions that are Open for the owner.
 
 1. [What is built](#what-is-built)
 2. [Checked against Codex](#checked-against-codex)
@@ -60,7 +60,7 @@ All calls were on 2026-12-12, on the owner's login, in a scratch workspace, with
 | A remainder puzzle without tools, effort high | this branch | Correct (346), 60 reasoning tokens reported |
 | E1 with `tools/compactprobe -model gpt-6.3-astra` | this branch | 11 requests; see below |
 
-**E1 on gpt-6.3-astra** (as [E1 on gpt-6.2](../../design/compaction-strategies.md#e1-provider-checks-2026-12-02-gpt-62-astra-12-requests-toolscompactprobe)):
+**E1 on gpt-6.3-astra** (as [E1 on gpt-6.2](compaction-strategies.md#e1-provider-checks-2026-12-02-gpt-62-astra-12-requests-toolscompactprobe)):
 
 | Request | Input | Cached | Reasoning items counted |
 | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ The reasoning results are those of gpt-6.2: a stub in place loses the later reas
 - The `reasoning` object of the request has only `effort`, `summary`, and `context` (`codex-api/src/common.rs:284-294`). The deadline is message text, not a request field. Codex's source has no `reasoning.experimental.persistent.deadline`, which a third-party post names.
 - Codex's TUI shows it as a normal row of the effort menu, "Persistent" with the catalog's description: the menu lists every level the catalog gives (`tui/src/chatwidget/model_popups.rs:556-565`, the label at line 758), and only max and ultra go under "More reasoning…" (lines 741-745).
 
-**Decided: build it as Codex does** (owner, 2026-12-12). Built: see the [design record](../../design/persistent-mode.md), which has Codex's behavior at `main` d5532b08a1 and rust-v0.177.1 with file and line references, the design, the changes to the catalog's text for uah's tools, and what is left open.
+**Decided: build it as Codex does** (owner, 2026-12-12). Built: see the [design record](persistent-mode.md), which has Codex's behavior at `main` d5532b08a1 and rust-v0.177.1 with file and line references, the design, the changes to the catalog's text for uah's tools, and what is left open.
 
 - The request sends effort `disabled`; the session sends Codex's developer messages: the instructions when the mode turns on (with the replacement notice when other instructions may be in force), the removal notice when it turns off, and each run's budget, with a deadline 24 hours after the run starts, renewed after 12 hours. A change of effort or model during a run sends them into the run.
 - Only a root session runs it. A subagent runs its model's default effort, a `spawn_agent` call with `persistent` gets an error (`TestAgents_SpawnRefusesPersistent`), a fork of a persistent parent turns the copied instructions off, and the advisor runs at its model's default. A model whose entry lacks the mode runs at its default effort, with a notice.

@@ -18,10 +18,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 169 | Show images in the transcript | built | Owner: try it in iTerm2; decisions in [research.md](169-inline-images/research.md) |
 | 168 | Audio input | open | Not started |
-| 167 | GPT-6.3 Astra and Codex 0.177 | built | Ships with the next release; Open in [persistent-mode.md](../design/persistent-mode.md) |
-| 166 | Review with instructions, and a session to continue | built | Ships with the next release; `uah review -s` (D4) later |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -116,14 +113,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-04 · 133 shipped with every finding fixed and `sandbox.Canonical` as the one spelling point. Left: `uah exec` review rounds on `internal/sandbox` and `internal/patch`; the bubblewrap tests on a Linux machine; `CanWrite` with a large `$TMPDIR` (about 2 ms at 8,700 entries).
 
-### 169 · Show images in the transcript
-
-**Intent.** The owner, 2026-12-12: show a pasted image in the transcript, as Codex now does (0.176: "view images in the transcript pager", #66122, #66189). The owner saw it work in Kitty, Ghostty and iTerm2, and not in tmux, which is expected. Probably the Kitty graphics protocol, with iTerm2's inline images; find out what Codex does.
-
-**Progress.**
-- 2026-12-12 · Added; a build agent on `ledger/169-inline-images`.
-- 2026-12-12 · Built and merged into `feat/compaction-strategy` (1eafd601..1eaf5bf4): kitty placeholder cells drawn by uah's own renderer; thumbnails of pasted images above the prompt, as Codex's strip; previews under your sent messages, which Codex does not have (Decision 2, default keep). kitty, Ghostty and iTerm2 3.6+; text elsewhere. Codex reviews on gpt-6.3-astra at medium, 8 rounds and a clean final one. iTerm2 not checked by eye.
-
 ### 168 · Audio input
 
 **Intent.** The owner, 2026-12-12: "Audio input is interesting. Let's add it to the ledger." gpt-6.3-astra's catalog entry lists `audio` among its input modalities (167). Not started: what Codex does with it, and what uah would take as input (a file, the microphone).
@@ -131,35 +120,15 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Added.
 
-### 167 · GPT-6.3 Astra and Codex 0.177
-
-**Intent.** The owner, 2026-12-12: "codex and 6.3 models got released today find about them and lets add and implement them". OpenAI released GPT-6.3 Astra and Codex 0.177 on 2026-12-11.
-
-**Found 2026-12-12.** uah's login list lacks `gpt-6.3-astra`: Codex's catalog (`models-manager/models.json` on main) gives it `minimal_client_version` 0.177.0, and uah sends `CodexClientVersion` 0.169.0. Against `gpt-6.2-astra` the entry adds audio input, priority 1 (Codex's first model), a new effort `persistent`, and a shorter base prompt. The API page lists a 1.05M window; the catalog says 272k, max 872k.
-
-**Progress.**
-- 2026-12-12 · Added; a build agent on `ledger/167-gpt-6-3`.
-- 2026-12-12 · Built and merged into `feat/compaction-strategy` (1eaff8b2..1eafa2de): uah asks as Codex 0.177.1, so the login lists gpt-6.3-astra; the bundled list is the live one with 6.3 first; a `gpt-6.3` profile row from E1; `persistent` is read but never offered or sent. Real calls correct: tools, remote compaction mid-turn, an image. Open for the owner: the default model (A kept), persistent mode, audio.
-- 2026-12-12 · Owner: make gpt-6.3-astra the default (B), and build persistent mode before the release; no work on ultra; audio becomes 168. Reviews with the Codex CLI on gpt-6.3-astra, effort medium.
-- 2026-12-12 · Built and merged (1eaf05b4..1eaffe6b): gpt-6.3-astra is the openai-codex default; Codex's persistent mode at effort `persistent` (effort `disabled` on the wire, the mode's instructions adapted to uah's tools, a 24-hour deadline renewed every 12 hours), kept through compaction, resume and rewind; subagents, the reviewer and the advisor run at the model's default. A settings change made while a run starts waits for the next run, and the notice says what waits. Real calls through a recording proxy correct. Codex reviews: 5 rounds and 3 by the lead, the last clean.
-
-### 166 · Review with instructions, and a session to continue
-
-Folder: [166-review-instructions/](166-review-instructions/research.md).
-
-**Intent.** The owner, 2026-12-03: "the ability to add custom instructions when doing a review even against a branch and the ability to maybe continue a session after a one off review from the command". Today `uah review` takes one target: `--uncommitted`, `--base`, `--commit`, or custom instructions alone ("review one target"), so a branch review cannot carry a focus, and a one-off review leaves no way to ask it follow-ups or act on its findings. Study both, with what Codex and Claude Code do.
-
-**Progress.**
-- 2026-12-03 · Added; a research agent studies it.
-- 2026-12-03 · Researched (1eaf709a, 1eaff818), size M: instructions with any target (Codex refuses that too, openai/codex#22145); a one-off review loses its findings, so save them and print the session to continue.
-- 2026-12-04 · Owner approved D1 positional text, D2 user message, D5 no reviewer follow-ups, D4 later. Built on `ledger/166-review-instructions` and merged into `feat/compaction-strategy`: instructions with any target in `uah review` and `/review`, held messages kept in the sidecar, a continue hint and `session_id` in `--json`, and resuming a reviewer refused. Concurrent opens and a crash while a run starts are Open in [review.md](../design/review.md).
-
 ## Done
 
 Newest first. The hash is the commit that recorded the item done, usually the change itself or the merge that brought it to `main`; the old ledger's full row is in `git show 1eaf20aa:docs/ledger.md`.
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 169 | Show images in the transcript | Thumbnails of pasted images above the prompt and previews under your messages, in kitty, Ghostty and iTerm2 3.6+; released in v1.21.0 ([record](../design/inline-images.md)) |
+| 2026-12-12 | 167 | GPT-6.3 Astra and Codex 0.177 | gpt-6.3-astra listed and the default, persistent mode; released in v1.21.0 ([record](../design/gpt-6-3.md), [design](../design/persistent-mode.md)) |
+| 2026-12-12 | 166 | Review with instructions, and a session to continue | Instructions with any review target, findings kept for the session that continues; released in v1.21.0 ([design](../design/review.md)) |
 | 2026-12-04 | 164 | Compaction quality after many rounds | Today's compaction plus an 8,000-token ledger, best on real sessions; released in v1.19.0 ([results](../design/compaction-quality/README.md), [design](../design/compaction-strategies.md)) |
 | 2026-12-03 | 162 | Prompts from below the root agent | Commands have no terminal (uah-core v0.11.1); subagent questions and agent views; released in v1.20.0 ([design](../design/subagent-questions.md)) |
 | 2026-12-03 | 165 | One model profile in the harness | `internal/models/profiles.go`, read by the meter and estimate; released in v1.19.0 ([design](../design/model-profile.md)) |

@@ -1,4 +1,6 @@
-# 169 · Show images in the transcript: research
+# Images in the transcript
+
+The research and decisions of ledger item 169, closed 2026-12-12 and released in v1.21.0 ([LEDGER.md](../ledger/LEDGER.md#done)).
 
 Researched at 1eaf9e79 (`feat/compaction-strategy`) on 2026-12-12. Codex at rust-v0.177.3 (commit 58a34cde); its image files did not change from rust-v0.176.0 (131c5624), where #66189 shipped. The composer's thumbnails and the places images show were read at rust-v0.177.1 (68bee04c) by a helper agent, and checked here at `transcript_view/layout.rs:508-540` and `transcript_image/composer.rs`. Paths below are under `codex-rs/tui/src/`. iTerm2 at v3.6.9 (c30dfc51, 2026-03-10) and its nightlies to 2026-12-11.
 
@@ -106,7 +108,7 @@ Done on the branch (see Branch, checks, and reviews below), with this design:
 
 ### Branch, checks, and reviews
 
-Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79, in the worktree `~/Projects/Code/uah-worktrees/ledger-169-inline-images`. Not merged or pushed.
+Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79; merged and released in v1.21.0.
 
 - **Checks** at the last fix: `go test -race ./...` passes except `TestWrapSeatbeltNetwork`, which fails on the base too. `golangci-lint run ./...` and `GOOS=linux golangci-lint run ./...` report 0 issues, and `memoria check` is OK. One full `-race` run, with a Codex review running at the same time, timed out `TestLoopSetsMouseAndTitleAndRestoresThem` (a 5-second wait). It passed 30 of 30 alone under `-race`, and in the next full run.
 - **Reviews:** `codex review --base feat/compaction-strategy` with gpt-6.3-astra at medium.

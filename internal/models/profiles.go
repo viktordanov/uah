@@ -28,7 +28,7 @@ package models
 //   - B1: B1's live test, docs/design/compaction-quality/b1-live.md
 //     (gpt-6.2-astra, 2026-12-03): deleting whole model responses also
 //     makes the server drop every later reasoning item.
-//   - E1 on gpt-6.3: ledger item 167, docs/ledger/167-gpt-6-3/README.md
+//   - E1 on gpt-6.3: ledger item 167, docs/design/gpt-6-3.md
 //     (gpt-6.3-astra, 2026-12-12, 11 requests with tools/compactprobe).
 //
 // EditsInPlace is measured only on gpt-6.2 (E1, B1) and gpt-6.3 (E1). On

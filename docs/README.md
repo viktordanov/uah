@@ -1,4 +1,4 @@
-<!-- memoria:section id="overview" files="guide.md design/harness.md design/tui.md design/implementation.md design/state.md design/sandbox-research.md design/sandbox.md design/subagents.md design/compaction.md design/mcp.md design/usage.md design/images.md configuration.md ledger/LEDGER.md ledger/AGENT-RULES.md ledger/RESEARCH.md ledger/BUGS-VIEW.md ledger/COMPACTION-VIEW.md documentation/architecture.md documentation/memoria.md context-preparation.md design/shell-mode.md design/streaming.md design/markdown.md design/rewind.md design/selection.md design/codex-auth.md design/hosting.md design/editor.md design/system-prompt.md design/web-search.md design/review.md design/prompt-history.md design/tool-calls.md design/keys.md design/questions.md design/goal.md design/file-links.md design/background-shells.md design/tool-bridge.md design/persistent-mode.md" -->
+<!-- memoria:section id="overview" files="guide.md design/harness.md design/tui.md design/implementation.md design/state.md design/sandbox-research.md design/sandbox.md design/subagents.md design/compaction.md design/mcp.md design/usage.md design/images.md configuration.md ledger/LEDGER.md ledger/AGENT-RULES.md ledger/RESEARCH.md ledger/BUGS-VIEW.md ledger/COMPACTION-VIEW.md documentation/architecture.md documentation/memoria.md context-preparation.md design/shell-mode.md design/streaming.md design/markdown.md design/rewind.md design/selection.md design/codex-auth.md design/hosting.md design/editor.md design/system-prompt.md design/web-search.md design/review.md design/prompt-history.md design/tool-calls.md design/keys.md design/questions.md design/goal.md design/file-links.md design/background-shells.md design/tool-bridge.md design/persistent-mode.md design/gpt-6-3.md design/inline-images.md" -->
 # Documentation
 
 <!-- memoria:export id="summary" -->
@@ -58,6 +58,8 @@ Design:
 40. [Subagent questions](design/subagent-questions.md): how a subagent's `request_user_input` reaches the user through its parents, as its approvals do, behind `[questions] subagents`; Esc skips; what was taken from PR #12 (ledger item 162).
 41. [Password prompts: measurements](design/shell-prompts-measurements.md): what a command that opens `/dev/tty` did under uah, how the askpass helper's parent can be found, and why ssh and git HTTPS were dropped (ledger item 162).
 42. [Persistent mode](design/persistent-mode.md): Codex's effort `persistent` (the `disabled` effort on the wire, the developer messages that turn it on and off, the turn's 24-hour budget and its renewal, compaction, children), and how uah sends the same messages from the session, adapted to its tools.
+43. [GPT-6.3 Astra and Codex 0.177](design/gpt-6-3.md): what uah changed for gpt-6.3-astra, what was checked against Codex 0.177, the real calls, and the default-model options.
+44. [Images in the transcript](design/inline-images.md): how Codex draws images, and uah's kitty placeholder cells, thumbnails above the prompt, previews under your messages, and the Open decisions.
 
 Reference:
 
@@ -72,7 +74,6 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md): the compaction bugs, the model profile (165), and compaction quality (164), all done.
-6. Item folders, each with an index of the item's results: [166](ledger/166-review-instructions/README.md), [167](ledger/167-gpt-6-3/README.md), [169](ledger/169-inline-images/README.md).
 
 Maintenance:
 
