@@ -132,7 +132,7 @@ func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
 }
 
 func (m Model) moveHistory(intent any) (term.Model, term.Cmd) {
-	drag := m.st.PendingScroll > 0 && m.st.Selection != nil && m.st.Selection.Dragging &&
+	drag := m.pointer.dragged && m.st.PendingScroll > 0 && m.st.Selection != nil && m.st.Selection.Dragging &&
 		m.st.Backtrack == nil && m.st.Find == nil && !m.st.ViewShown()
 	next, cmd := m.dispatch(intent)
 	if nm, ok := next.(Model); ok && drag {

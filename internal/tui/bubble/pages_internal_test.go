@@ -271,3 +271,38 @@ func TestPageDownWalksFromAnchorPastTailEstimate(t *testing.T) {
 	assert.False(t, m.st.Pinned())
 	assert.Zero(t, m.st.Scroll)
 }
+
+// A press while a disk read is in flight is still a click. A previous
+// drag's pointer, or its pending edge tick, cannot extend that click.
+func TestPageArrivalDuringPress(t *testing.T) {
+	for _, previous := range []bool{false, true} {
+		t.Run(fmt.Sprintf("previous=%t", previous), func(t *testing.T) {
+			m, older := pageWindow(t, 20)
+			m.View()
+			if previous {
+				pageUpdate(m, term.MouseClickMsg{X: 4, Y: 16, Button: term.MouseLeft})
+				pageUpdate(m, term.MouseMotionMsg{X: 3, Y: 0, Button: term.MouseLeft})
+				require.True(t, m.edgeTicking)
+				pageUpdate(m, term.MouseReleaseMsg{X: 3, Y: 0, Button: term.MouseLeft})
+			}
+			for i := 0; i < 6 && m.st.PendingScroll == 0; i++ {
+				pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+			}
+			require.Positive(t, m.st.PendingScroll)
+			m.View()
+			pageUpdate(m, term.MouseClickMsg{X: 4, Y: 15, Button: term.MouseLeft})
+			require.NotNil(t, m.st.Selection)
+			anchor := m.st.Selection.Anchor
+			require.Equal(t, anchor, m.st.Selection.Head)
+			pageUpdate(m, older)
+			if previous {
+				pageUpdate(m, edgeMsg{})
+			}
+			require.NotNil(t, m.st.Selection)
+			assert.Equal(t, anchor, m.st.Selection.Head)
+			assert.False(t, m.edgeTicking)
+			pageUpdate(m, term.MouseReleaseMsg{X: 4, Y: 15, Button: term.MouseLeft})
+			require.Nil(t, m.st.Selection)
+		})
+	}
+}

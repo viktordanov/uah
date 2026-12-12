@@ -1,5 +1,7 @@
 package render
 
+import "github.com/viktordanov/uah/internal/tui/state"
+
 // Interior blocks have stable offsets across prepends. The two edges
 // stay cheap to count directly as the anchor moves or the tail grows.
 const tailBlockSize = 64
@@ -97,6 +99,9 @@ func (v *viewport) countTail(start, end int) tailSum {
 		if h > 0 && it.MergedInto == "" {
 			// Learning a more precise row count does not add content.
 			sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
+			if it.Kind == state.KindShell {
+				sum.output += max(it.ShellBytes, len(it.Detail))
+			}
 		}
 	}
 

@@ -167,7 +167,10 @@ type Model struct {
 	findGen *atomic.Int64
 	// pointer is where the mouse is while a drag selects text, and
 	// edgeTicking says the drag's edge scroll waits for its tick (mouse.go).
-	pointer     struct{ x, y int }
+	pointer struct {
+		x, y    int
+		dragged bool // motion or wheel movement since this press
+	}
 	edgeTicking bool
 }
 

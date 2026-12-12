@@ -96,6 +96,9 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 			want.Versions += it.Version
 			if h > 0 && it.MergedInto == "" {
 				want.Output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
+				if it.Kind == state.KindShell {
+					want.Output += max(it.ShellBytes, len(it.Detail))
+				}
 			}
 		}
 		require.Equal(t, rows, c.scrolled, phase)
@@ -176,4 +179,34 @@ func TestPinnedTailReplacement(t *testing.T) {
 	require.NotContains(t, c.heights, "msg:m150", "a stale estimate survived the replacement")
 	require.Equal(t, fresh.anchorTail, c.anchorTail)
 	assert.Equal(t, fresh.scrolled, c.scrolled, "a replaced row must not inherit its old height")
+}
+
+// ShellOutput appends to Detail. Once the bounded display fills up,
+// another output chunk can change the visible rows without growing it.
+func TestPinnedShellActivity(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
+			s := longTranscript(240)
+			s, _ = state.Reduce(s, session.ShellStarted{ID: "stream", Command: "build", At: s.Now})
+			if full {
+				s, _ = state.Reduce(s, session.ShellOutput{ID: "stream", Text: strings.Repeat("x", 16<<10), At: s.Now})
+			}
+			for i := range 90 {
+				s, _ = state.Reduce(s, core.UserMessage{ID: fmt.Sprintf("later-%d", i), Text: "another message"})
+			}
+			c := NewCache(Amber)
+			s = scrolledTo(s, c, "top")
+			report := func() {
+				frame(s, c)
+				s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+			}
+			report()
+			require.False(t, s.NewBelow)
+			before := s.Anchor
+			s, _ = state.Reduce(s, session.ShellOutput{ID: "stream", Text: "first\nsecond\n", At: s.Now})
+			report()
+			require.Equal(t, before, s.Anchor)
+			require.True(t, s.NewBelow)
+		})
+	}
 }

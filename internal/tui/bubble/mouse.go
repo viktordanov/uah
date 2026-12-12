@@ -68,6 +68,9 @@ func (m Model) onMouse(msg term.Msg) (term.Model, term.Cmd) {
 
 			return m.dispatch(state.ClearSelection{})
 		}
+		// A delayed page or a previous drag's edge tick must not turn
+		// a fresh click into a selection.
+		m.pointer.x, m.pointer.y, m.pointer.dragged = msg.X, msg.Y, false
 		press := state.MousePress{At: at, Text: text, When: m.deps.Now()}
 		if l, ok := m.cache.LinkAt(msg.X, msg.Y); ok {
 			press.Link = &l // a click opens it (state/links.go)
@@ -94,7 +97,7 @@ func (m Model) drag(x, y int) (term.Model, term.Cmd) {
 	if sel := m.st.Selection; sel == nil || !sel.Dragging {
 		return m, nil
 	}
-	m.pointer.x, m.pointer.y = x, y
+	m.pointer.x, m.pointer.y, m.pointer.dragged = x, y, true
 	var cmds []term.Cmd
 	if m.cache.Edge(y) != 0 && !m.edgeTicking {
 		m.edgeTicking = true
@@ -131,7 +134,7 @@ func edgeTick() term.Cmd {
 func (m Model) edgeScroll() (term.Model, term.Cmd) {
 	m.edgeTicking = false
 	edge := m.cache.Edge(m.pointer.y)
-	if sel := m.st.Selection; sel == nil || !sel.Dragging || edge == 0 || m.st.Mode != state.ModeChat || m.st.View != nil {
+	if sel := m.st.Selection; !m.pointer.dragged || sel == nil || !sel.Dragging || edge == 0 || m.st.Mode != state.ModeChat || m.st.View != nil {
 		return m, nil
 	}
 	lines := -max(min(edge, edgeMaxLines), -edgeMaxLines) // up is positive

@@ -62,6 +62,7 @@ func (s *State) onShell(ev any) (effects []Effect, ok bool) {
 		s.put(Item{Kind: KindShell, Key: "msg:" + e.ID, Text: e.Command, Tool: ToolRunning, Started: e.At})
 	case session.ShellOutput:
 		s.update("msg:"+e.ID, func(it *Item) {
+			it.ShellBytes += len(e.Text)
 			it.Detail += e.Text
 			if over := len(it.Detail) - shellOutputKeep; over > 0 {
 				it.Detail = strings.ToValidUTF8(it.Detail[over:], "")
@@ -100,7 +101,7 @@ func (s *State) finishShell(e session.ShellFinished) {
 		Started: e.At.Add(-r.Duration), Duration: r.Duration, Input: InputQueued, Label: r.Refused,
 	}
 	if old, ok := s.Item(it.Key); ok {
-		it.Started = old.Started
+		it.Started, it.ShellBytes = old.Started, old.ShellBytes
 	}
 	switch {
 	case r.Refused != "":

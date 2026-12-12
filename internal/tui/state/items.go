@@ -137,7 +137,8 @@ type Item struct {
 	Context *contextusage.Usage
 
 	// KindShell
-	Exit int
+	Exit       int
+	ShellBytes int // output received, including text that rolled out of Detail
 
 	// KindAgent
 	Sub []Item
