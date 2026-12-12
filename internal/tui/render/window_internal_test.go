@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -142,4 +143,23 @@ func TestHeightRefinementIsNotNewActivity(t *testing.T) {
 	c.heights[it.Key] = itemHeight{rows: 150, version: it.Version, measured: true}
 	report()
 	assert.True(t, s.NewBelow)
+}
+
+func TestDistantPatchWithUnchangedEstimate(t *testing.T) {
+	c := NewCache(Amber)
+	s := longTranscript(100)
+	i := len(s.Items) - 1
+	s.Items[i] = state.Item{Kind: state.KindTool, Key: s.Items[i].Key, Name: "apply_patch", Tool: state.ToolRunning}
+	s = scrolledTo(s, c, "top")
+	report := func() {
+		frame(s, c)
+		s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+	}
+	report()
+	require.False(t, s.NewBelow)
+	it := &s.Items[i]
+	it.Diff = []patch.FileDiff{{Op: "add", Path: "a", Added: 2, Hunks: []patch.DiffHunk{{Lines: []patch.DiffLine{{Kind: "+", New: 1, Text: "hello"}, {Kind: "+", New: 2, Text: "world"}}}}}}
+	it.Version++
+	report()
+	require.True(t, s.NewBelow)
 }

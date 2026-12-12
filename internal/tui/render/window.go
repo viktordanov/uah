@@ -152,8 +152,16 @@ func (v *viewport) below(p rowPoint) int {
 		if len(v.s.Items)-p.item-1 <= exactTailItems {
 			rows += v.exactHeight(i)
 		} else {
-			rows += v.height(i)
-			v.c.anchorTail.Versions += v.s.Items[i].Version
+			h := v.height(i)
+			rows += h
+			it := &v.s.Items[i]
+			v.c.anchorTail.Versions += it.Version
+			if h > 0 && it.MergedInto == "" {
+				// Count content without laying out hidden Markdown or diffs.
+				// Learning a more precise row count does not add content.
+				v.c.anchorTail.Output += len(it.Text) + len(it.Diff) + len(it.Result) +
+					len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
+			}
 		}
 	}
 

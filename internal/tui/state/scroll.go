@@ -11,7 +11,7 @@ package state
 
 // TailVersion identifies changes to the items at and below an anchor
 // independently of the row estimates stored by the renderer.
-type TailVersion struct{ Items, Versions int }
+type TailVersion struct{ Items, Versions, Output int }
 
 // Anchored reports the window the last frame drew while pinned: At is the
 // transcript line on its bottom row, Scroll the estimated rows below it, and Width
@@ -67,8 +67,11 @@ func (s *State) anchored(e Anchored) {
 	}
 	l := layout{width: e.Width, height: e.Height, details: s.Details, reasoning: s.ShowReasoning}
 	changed := e.Tail.Items == 0 || e.Tail != s.anchorTail
+	// New text and patch results can arrive without changing the
+	// estimated height, or while another row shrinks.
+	grew := e.Scroll > s.Scroll || (s.anchorTail.Items > 0 && e.Tail.Output > s.anchorTail.Output)
 	s.anchorTail = e.Tail
-	if changed && s.Anchor.Key != "" && e.At == s.Anchor && l == s.anchorLayout && e.Scroll > s.Scroll {
+	if changed && s.Anchor.Key != "" && e.At == s.Anchor && l == s.anchorLayout && grew {
 		s.NewBelow = true
 	}
 	if s.moveLines > 0 && e.PastTop > 0 {
