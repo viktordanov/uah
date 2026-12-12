@@ -1,0 +1,130 @@
+[
+  {
+    "id": "gpt-6.3-astra",
+    "from": "provider",
+    "window": 272000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-6.2-sol",
+    "from": "provider",
+    "window": 500000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-6.2-astra",
+    "from": "provider",
+    "window": 272000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-reserve",
+    "from": "provider",
+    "window": 272000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-6.1-terra",
+    "from": "provider",
+    "window": 500000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-6.1-sol",
+    "from": "provider",
+    "window": 500000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-6-astra",
+    "from": "provider",
+    "window": 272000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-6-sol",
+    "from": "provider",
+    "window": 272000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-6-luna",
+    "from": "provider",
+    "window": 272000,
+    "updates": true,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-5.6-sol",
+    "from": "provider",
+    "window": 272000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-5.6-terra",
+    "from": "provider",
+    "window": 272000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-5.6-luna",
+    "from": "provider",
+    "window": 272000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "codex-auto-review",
+    "from": "provider",
+    "window": 272000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-daybreak-blue-latest",
+    "from": "stable",
+    "window": 272000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "low"
+  },
+  {
+    "id": "gpt-daybreak-red-latest",
+    "from": "stable",
+    "window": 372000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "high"
+  },
+  {
+    "id": "gpt-5.5",
+    "from": "stable",
+    "window": 272000,
+    "updates": false,
+    "patch": "freeform",
+    "verbosity": "low"
+  }
+]

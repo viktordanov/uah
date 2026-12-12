@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,12 +95,12 @@ func (c *fakeClock) advance(d time.Duration) {
 // counter is a model that shows how many messages of type countMsg it got,
 // and logs every message and view.
 type counter struct {
-	n     int
-	mouse bool
+	n      int
+	mouse  bool
 	title  string
 	status []Status
 	log    *events
-	init  Cmd
+	init   Cmd
 }
 
 type countMsg struct{}
@@ -422,9 +423,14 @@ func TestLoopRunsCommands(t *testing.T) {
 func TestLoopSetsMouseAndTitleAndRestoresThem(t *testing.T) {
 	h := startHarness(t, counter{})
 	h.waitFor("the first frame", func() bool { return h.log.viewCount() == 1 })
-	h.clock.advance(time.Second)
+	// If the loop draws after the mouse update, the title needs a
+	// second tick. Keep the clock still until both updates have arrived.
 	h.p.Send(mouseMsg("on"))
 	h.p.Send(titleMsg("uah · busy"))
+	h.waitFor("both updates and the frame timer", func() bool {
+		return slices.Contains(h.log.all(), "update term.titleMsg") && h.clock.pending() == 1
+	})
+	h.clock.advance(time.Second / FrameRate)
 	h.waitFor("the modes", func() bool { return strings.Contains(h.out.String(), "uah · busy") })
 	out := h.out.String()
 	assert.Contains(t, out, mouseOn)

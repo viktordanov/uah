@@ -41,3 +41,9 @@ func (m Model) ToastText() string {
 
 // ProgramStatus is programStatus, which makes the records' IDs valid.
 var ProgramStatus = programStatus
+
+// ApprovalCommand returns the entire command even when the panel clips it.
+func (m Model) ApprovalCommand() string {
+	a, _ := m.st.PendingApproval()
+	return a.Command
+}

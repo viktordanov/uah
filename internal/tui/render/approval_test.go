@@ -46,3 +46,23 @@ func TestScreen_ApprovalNarrow(t *testing.T) {
 	}
 	golden(t, "approval-narrow", screenAt(s, "", 40))
 }
+
+// Approval clipping depends on the panel width, independently of the test host.
+func TestScreen_ApprovalLongPath(t *testing.T) {
+	cmd := "touch /" + strings.Repeat("long-path/", 15) + "result.txt"
+	s := apply(base(), session.ApprovalRequested{At: t0, ID: "long", Command: cmd, Escalation: true})
+	for _, width := range []int{40, 100, 220} {
+		frame, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: width, Height: 30, Composer: "λ ", ComposerHeight: 1})
+		plain := ansi.Strip(frame)
+		assert.Contains(t, plain, "$ touch /long-path/")
+		if width > len(cmd)+10 {
+			assert.Contains(t, plain, "$ "+cmd)
+		} else {
+			assert.Contains(t, plain, "…")
+			assert.NotContains(t, plain, "$ "+cmd)
+		}
+		for row := range strings.SplitSeq(frame, "\n") {
+			assert.LessOrEqual(t, ansi.StringWidth(row), width)
+		}
+	}
+}
