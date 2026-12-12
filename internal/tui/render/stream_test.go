@@ -1,13 +1,17 @@
 package render_test
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/tui/render"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -36,4 +40,44 @@ func TestStreamedAnswer(t *testing.T) {
 
 	early := apply(base(), core.RunStarted{At: t0, RunID: "r1"}, engine.TextDelta{At: t0, ItemID: "msg", Text: "The fix", Final: true}, state.Tick{Now: t0})
 	assert.Contains(t, screen(early, ""), "Writing", "text that streams before the runner's turn event")
+}
+
+// A selection survives the transition from preview rows to syntax colors.
+// The final message may end at EOF without a closing fence.
+func TestStreamedCodeSelection(t *testing.T) {
+	for _, details := range []bool{false, true} {
+		s := apply(base(), core.RunStarted{At: t0, RunID: "r1"}, core.TurnStarted{At: t0, Turn: 1})
+		if details {
+			s = apply(s, state.ToggleDetails{})
+		}
+		c, f := render.NewCache(render.Amber), render.Frame{Width: 40, Height: 40}
+		code := "var text = `line one\n" + strings.Repeat("x", 36) + "界  line two`"
+		src := "Result.\n\n~~~go\n" + code
+		for _, chunk := range []string{src[:23], src[23:38], src[38:]} {
+			s = apply(s, engine.TextDelta{At: t0, ItemID: "message", Text: chunk, Final: true})
+			render.Screen(s, c, f)
+		}
+		var start state.TextPos
+		for y := range f.Height {
+			at, line, ok := c.At(0, y, false)
+			if ok && strings.Contains(line, "var text") {
+				start = at
+				break
+			}
+		}
+		require.NotEmpty(t, start.Key)
+		s = selecting(s, start, pos(start.Key, 99, 99))
+		before, lines := render.SelectedText(s, c, f)
+		assert.Equal(t, code, before)
+		assert.Equal(t, 2, lines)
+		live, _ := render.Screen(s, c, f)
+		assert.Contains(t, ansi.Strip(live), "↪")
+		s = apply(s, core.AssistantMessage{At: t0, Turn: 1, Text: src, Final: true})
+		finished, _ := render.Screen(s, c, f)
+		fresh, _ := render.Screen(s, render.NewCache(render.Amber), f)
+		assert.Equal(t, fresh, finished, "the preview gives way to the canonical final frame")
+		after, lines := render.SelectedText(s, c, f)
+		assert.Equal(t, before, after)
+		assert.Equal(t, 2, lines)
+	}
 }

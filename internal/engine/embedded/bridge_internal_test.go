@@ -106,6 +106,10 @@ func TestBridge_ApprovesAToolOncePerCommand(t *testing.T) {
 	assert.False(t, call("cmd-3").OK)
 	assert.False(t, call("cmd-3").OK)
 	assert.EqualValues(t, 4, asks.Load(), "a refusal is not kept: the next call asks again")
+	other := echo
+	other.Server = "other"
+	assert.NotEmpty(t, br.approve(context.WithValue(t.Context(), commandKey{}, "cmd-1"), s, other, "{}"),
+		"the same exposed name in a later catalog must not reuse another server's approval")
 }
 
 // TestBridge_KeepsNoHooksAllowance: a PreToolUse hook's allowance is for

@@ -98,7 +98,7 @@ func TestInteractiveSession_MCPFailuresAtOpen(t *testing.T) {
 	assert.Equal(t, map[string]mcp.State{"needed": mcp.StateFailed, "optional": mcp.StateFailed, "test": mcp.StateReady}, states)
 	require.Len(t, notices, 2)
 	assert.Equal(t, session.LevelError, notices[0].Level)
-	assert.Contains(t, notices[0].Message, "the required MCP server needed did not start, so messages fail")
+	assert.Contains(t, notices[0].Message, "the required MCP server needed did not start. Only runs that can use it will fail")
 	assert.Equal(t, session.LevelWarning, notices[1].Level)
 	assert.Contains(t, notices[1].Message, "MCP server optional did not start")
 }
