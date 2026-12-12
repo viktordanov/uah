@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
@@ -61,6 +62,8 @@ type asset struct {
 	Selector     string   `json:"selector"`
 	UpstreamName string   `json:"upstream_name"`
 	LocalName    string   `json:"local_name"`
+	LocalSymbol  string   `json:"local_symbol"`
+	Registration string   `json:"registration"`
 	WireTest     string   `json:"wire_test"`
 	Watch        []string `json:"watch"`
 	Keep         []string `json:"keep"`
@@ -136,6 +139,10 @@ func (a asset) validate() error {
 			return errors.New("missing local digest")
 		}
 	case "tool":
+		file, name, ok := strings.Cut(a.LocalSymbol, "#")
+		if !ok || !token.IsIdentifier(name) || !internalGo(a.Registration) || (a.LocalSymbol != coreBash && !internalGo(file)) {
+			return errors.New("tool needs a local constant and its registration file")
+		}
 		if !identifier.MatchString(a.UpstreamName) || !identifier.MatchString(a.LocalName) || !strings.Contains(a.Selector, `"`+a.UpstreamName+`"`) || a.WireTest == "" {
 			return errors.New("tool needs a declaration, upstream and local names and a wire test")
 		}
@@ -146,6 +153,10 @@ func (a asset) validate() error {
 	}
 
 	return nil
+}
+
+func internalGo(file string) bool {
+	return strings.HasPrefix(file, "internal/") && strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") && fs.ValidPath(file)
 }
 
 // readFile confines every lookup to its declared tree, even if a path is

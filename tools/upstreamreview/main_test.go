@@ -69,6 +69,8 @@ func TestUpstreamManifest(t *testing.T) {
 			a.guards(&e, data, "local")
 			require.Empty(t, e.Issues)
 			switch a.Kind {
+			case "tool":
+				require.NoError(t, a.localTool(root))
 			case "rubric", "grammar":
 				require.Equal(t, pins[a.Path].Base, digest(data))
 			case "catalog":
@@ -112,12 +114,21 @@ func newFixture(t *testing.T) *fixture {
 	write(t, filepath.Join(f.root, "internal/reference.md"), []byte(basePrompt))
 	write(t, filepath.Join(f.root, "internal/local.md"), []byte(localPrompt))
 	write(t, filepath.Join(f.root, "internal/rubric.md"), rubric)
-	write(t, filepath.Join(f.root, "internal/tools.go"), []byte(`const Tool = "Bash"`))
+	write(t, filepath.Join(f.root, "internal/tools.go"), []byte(`package tools
+const Tool = "Bash"`))
+	write(t, filepath.Join(f.root, "internal/registration.go"), []byte(`package wire
+import (
+ tools "github.com/viktordanov/uah/internal"
+ "github.com/viktordanov/uah-core/harness/llm"
+)
+type registry struct{}
+func (registry) StaticDefinitions() llm.Tool { return llm.Tool{Name: tools.Tool} }
+`))
 	write(t, filepath.Join(f.root, "internal/bundled.json"), []byte(`{"models":[{"slug":"sol","context_window":10}]}`))
 	f.m.Assets = []asset{
 		{ID: "prompt", Kind: "prompt", Path: modelFile, Selector: "sol", Reference: "internal/reference.md", Local: "internal/local.md", LocalSHA: digest([]byte(localPrompt)), Keep: []string{"You are uah."}, Omit: []string{"# Plugins"}, Adaptation: "Keep uah identity"},
 		{ID: "rubric", Kind: "rubric", Path: rubricFile, Local: "internal/rubric.md", LocalSHA: digest(rubric), Adaptation: "Verbatim"},
-		{ID: "shell", Kind: "tool", Path: shellFile, Selector: shellDecl, UpstreamName: "exec_command", LocalName: "Bash", Local: "internal/tools.go", Adaptation: "Keep Bash", WireTest: "internal/engine/embedded/embedded_test.go#TestEmbedded_RunsToolsAndAnswers"},
+		{ID: "shell", Kind: "tool", Path: shellFile, Selector: shellDecl, UpstreamName: "exec_command", LocalName: "Bash", LocalSymbol: "internal/tools.go#Tool", Registration: "internal/registration.go", Local: "internal/tools.go", Adaptation: "Keep Bash", WireTest: "internal/engine/embedded/embedded_test.go#TestEmbedded_RunsToolsAndAnswers"},
 		{ID: "metadata", Kind: "catalog", Path: modelFile, Local: "internal/bundled.json", Fields: []string{"context_window"}, Adaptation: "Retain overrides"},
 	}
 	refs := fmt.Sprintf("%s\trefs/tags/%s^{}\n%s\trefs/tags/%s^{}\n", f.m.Base.Commit, f.m.Base.Tag, f.m.Candidate.Commit, f.m.Candidate.Tag)

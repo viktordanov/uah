@@ -125,7 +125,9 @@
         "include_environment_id",
         "FREEFORM"
       ],
-      "wire_test": "internal/engine/embedded/patch_tool_test.go#TestPatch_IsCodexsCustomTool"
+      "wire_test": "internal/engine/embedded/patch_tool_test.go#TestPatch_IsCodexsCustomTool",
+      "local_symbol": "internal/patch/tool.go#ToolName",
+      "registration": "internal/engine/embedded/patchtool.go"
     },
     {
       "id": "shell-tool",
@@ -147,7 +149,9 @@
         "strict: false",
         "ExecCommandHandlerOptions"
       ],
-      "wire_test": "internal/engine/embedded/embedded_test.go#TestEmbedded_RunsToolsAndAnswers"
+      "wire_test": "internal/engine/embedded/embedded_test.go#TestEmbedded_RunsToolsAndAnswers",
+      "local_symbol": "github.com/viktordanov/uah-core/harness/tool#BashName",
+      "registration": "internal/engine/embedded/tools.go"
     },
     {
       "id": "question-tool",
@@ -171,7 +175,9 @@
         "\"send_message_to_user_async\"",
         "strict: false"
       ],
-      "wire_test": "internal/engine/embedded/question_test.go#TestQuestions_Offered"
+      "wire_test": "internal/engine/embedded/question_test.go#TestQuestions_Offered",
+      "local_symbol": "internal/engine/question.go#QuestionToolName",
+      "registration": "internal/engine/embedded/questiontool.go"
     },
     {
       "id": "model-metadata",

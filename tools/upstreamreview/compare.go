@@ -31,7 +31,10 @@ func (a asset) compare(ctx context.Context, root *os.Root, base, candidate []byt
 	case "catalog":
 		err = a.catalog(&e, base, candidate, local)
 	case "tool":
-		err = a.tool(ctx, &e, base, candidate, local, details)
+		if problem := a.localTool(root); problem != nil {
+			e.block("adaptation", problem.Error())
+		}
+		err = a.tool(ctx, &e, base, candidate, details)
 	case "prompt":
 		err = a.prompt(ctx, root, &e, base, candidate, local, details)
 	default:
@@ -87,24 +90,6 @@ func (a asset) watch(e *entry, base, candidate []byte) {
 	}
 }
 
-// Compare complete declarations, ignoring indentation. A mention of the
-// old name in a comment must not mask a renamed or removed selector.
-func (a asset) declarations(data []byte) map[string]int {
-	before, after, _ := strings.Cut(a.Selector, "\""+a.UpstreamName+"\"")
-	names := map[string]int{}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		tail, ok := strings.CutPrefix(strings.TrimSpace(line), before+"\"")
-		if !ok {
-			continue
-		}
-		if name, ok := strings.CutSuffix(tail, "\""+after); ok && identifier.MatchString(name) {
-			names[name]++
-		}
-	}
-
-	return names
-}
-
 func (a asset) checkTool(e *entry, base, candidate []byte) {
 	before, after := a.declarations(base), a.declarations(candidate)
 	if before[a.UpstreamName] != 1 {
@@ -132,11 +117,8 @@ func (a asset) checkTool(e *entry, base, candidate []byte) {
 	e.block("missing_selector", "Expected one candidate declaration for "+a.UpstreamName)
 }
 
-func (a asset) tool(ctx context.Context, e *entry, base, candidate, local []byte, details bool) error {
+func (a asset) tool(ctx context.Context, e *entry, base, candidate []byte, details bool) error {
 	a.checkTool(e, base, candidate)
-	if !bytes.Contains(local, []byte(a.LocalName)) {
-		e.block("adaptation", "Missing local tool "+a.LocalName)
-	}
 	e.Reapply = "Keep " + a.LocalName
 	if a.LocalName != a.UpstreamName {
 		e.Reapply += " for " + a.UpstreamName
@@ -177,8 +159,6 @@ func (a asset) prompt(ctx context.Context, root *os.Root, e *entry, base, candid
 	}
 	if !bytes.Equal(ref, old) {
 		e.block("reference_drift", "Verbatim reference differs from selected base prompt")
-
-		return nil
 	}
 
 	return a.text(ctx, e, old, current, local, details)
@@ -197,7 +177,14 @@ func (a asset) text(ctx context.Context, e *entry, base, candidate, local []byte
 	e.changed(change{Field: "text", Base: digest(base)[:12], Candidate: digest(candidate)[:12], Decision: "inspect wording"})
 	a.watch(e, base, candidate)
 	if e.Status == blocked {
-		return nil // never suggest an unverified adaptation
+		// The upstream wording is still useful when we cannot trust
+		// the local adaptation enough to preview a merge.
+		if details {
+			diff, err := upstreamDiff(ctx, base, candidate)
+			e.UpstreamDiff = diff
+			return err
+		}
+		return nil
 	}
 	preview, err := mergeText(ctx, base, candidate, local, details)
 	if err != nil {
