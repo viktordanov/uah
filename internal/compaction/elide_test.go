@@ -120,3 +120,14 @@ func TestElideToFit_ReportsWhenStubsAreNotEnough(t *testing.T) {
 	assert.Empty(t, ids)
 	assert.Equal(t, messages, out)
 }
+
+func TestElisionCannotHideReusedCallIDs(t *testing.T) {
+	t.Parallel()
+	items := history(bash("a", "echo first", "first"), bash("other", "echo independent", "independent"), bash("a", "exit 1", "failed later"))
+	for _, rec := range []compaction.Record{{Elided: []string{"a", "other"}}, {Deleted: []string{"a", "other"}}} {
+		got, err := compaction.Apply(items, rec)
+		require.NoError(t, err)
+		assert.Contains(t, got, items[len(items)-1])
+		assert.NotContains(t, got, items[len(items)-3], "unique ID still obeys its elision")
+	}
+}

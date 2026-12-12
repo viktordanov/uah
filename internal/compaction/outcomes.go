@@ -261,6 +261,9 @@ func Handoff(outcomes []Outcome, seeded int) []Outcome {
 // the later wait that reports its exit are distinct calls.
 func (r Request) keepResults(skip []string) []string {
 	skip = append(skip, r.Outstanding...)
+	for id := range repeatedCalls(r.Input) {
+		skip = append(skip, id)
+	}
 	history := newCommandHistory()
 	for _, v := range r.Receipts {
 		resolution := history.add(v.Outcome)

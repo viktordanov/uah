@@ -228,6 +228,7 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 // becomes a user-role note, so no output lacks its call. A record that
 // covers nothing only elides and deletes.
 func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
+	rec = rec.uniqueElisions(input)
 	if rec.Covered <= 0 || len(input) == 0 {
 		return Delete(Elide(input, rec.Elided), rec.Deleted), nil
 	}

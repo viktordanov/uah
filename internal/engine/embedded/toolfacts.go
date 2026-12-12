@@ -28,6 +28,7 @@ type toolHistory struct {
 	mu       sync.Mutex
 	calls    map[turnCall]toolStart
 	counts   map[string]int
+	overlap  map[marker]bool
 	launches map[shellKey]toolStart
 	notes    map[string]int
 	events   []toolEvent
@@ -37,7 +38,7 @@ type toolHistory struct {
 
 func newToolHistory() *toolHistory {
 	return &toolHistory{
-		calls: map[turnCall]toolStart{}, counts: map[string]int{},
+		calls: map[turnCall]toolStart{}, counts: map[string]int{}, overlap: map[marker]bool{},
 		launches: map[shellKey]toolStart{}, notes: map[string]int{},
 	}
 }
@@ -66,12 +67,12 @@ func anchored(at marker, outcome compaction.Outcome) toolStart {
 	return toolStart{Outcome: outcome, at: at}
 }
 
-type shellKey struct{ id, log string }
+type shellKey struct{ id, ref string }
 
 type toolEvent struct {
 	toolStart
 
-	end *engine.ShellEnd
+	end *shellExit
 }
 
 func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
@@ -89,6 +90,7 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 			}
 			h.counts[call.CallID]++
 			at := marker{id: call.CallID, n: h.counts[call.CallID]}
+			h.checkOverlap(at)
 			start := anchored(at, compaction.Outcome{CallID: call.CallID, Started: seq})
 			switch call.Name {
 			case tool.SkillUseName:
@@ -102,6 +104,21 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 		h.status(d, seq)
 	case inbox.Input:
 		h.notification(d, seq)
+	}
+}
+
+// The coordinator keys calls by turn and ID. Results on the wire
+// have only an ID. If calls with that ID overlap, neither result can
+// establish which side of a summary boundary its job completed on.
+// A later, non-overlapping use still has a distinct occurrence.
+func (h *toolHistory) checkOverlap(at marker) {
+	if at.n < 2 {
+		return
+	}
+	for k, pending := range h.calls {
+		if k.id == at.id {
+			h.overlap[pending.at], h.overlap[at] = true, true
+		}
 	}
 }
 
@@ -201,29 +218,10 @@ func (h *toolHistory) remote(start toolStart, op operation.Operation) {
 		}
 		h.events = append(h.events, toolEvent{toolStart: start})
 	case shellPlanType:
-		var plan shellPlan
-		var handle shellHandle
-		if json.Unmarshal(st.Plan.Data, &plan) != nil || json.Unmarshal(st.Handle, &handle) != nil {
-			return
-		}
-		if plan.Op == shellOpStart && plan.CallID == start.CallID && handle.ID != "" && handle.Log != "" {
-			start.Directory, start.Command = plan.Directory, plan.Command
-			h.launches[shellKey{handle.ID, handle.Log}] = start
-		}
-		for _, end := range handle.Ends {
-			h.shellEnd(start, end)
-		}
+		h.shellResult(start, st)
 	case agentPlanType:
 		h.agentResult(start, st)
 	}
-}
-
-func (h *toolHistory) shellEnd(start toolStart, end engine.ShellEnd) {
-	if end.State != engine.ShellExited || end.ExitCode == nil {
-		return
-	}
-	end.Tail = compaction.FailureTail(end.Tail)
-	h.events = append(h.events, toolEvent{toolStart: start, end: &end})
 }
 
 func (h *toolHistory) notification(in inbox.Input, seq uint64) {
@@ -269,8 +267,8 @@ func (h *toolHistory) resolved(event toolEvent) (toolStart, bool) {
 	if end == nil {
 		return event.toolStart, true
 	}
-	start, ok := h.launches[shellKey{end.ID, end.Log}]
-	if !ok || start.Command != end.Command || start.Started >= event.Sequence {
+	start, ok := h.launches[shellKey{end.ID, end.Ref}]
+	if !ok || start.Started >= event.Sequence {
 		return toolStart{}, false
 	}
 	start.Exit, start.Sequence = end.ExitCode, event.Sequence
@@ -362,7 +360,7 @@ func (h *toolHistory) receipts(input []llm.Item, b toolBoundary) []compaction.Re
 	for _, event := range h.events[:b.events] {
 		start, ok := h.resolved(event)
 		launch, end := pos[start.at], pos[event.at]
-		if !ok || launch.result == 0 || end.result == 0 {
+		if !ok || h.overlap[start.at] || h.overlap[event.at] || launch.result == 0 || end.result == 0 {
 			continue
 		}
 		out = append(out, compaction.Receipt{Call: min(launch.call, end.call), Result: max(launch.result, end.result), Outcome: start.Outcome})

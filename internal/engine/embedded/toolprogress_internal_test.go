@@ -98,3 +98,37 @@ func TestToolProgressPreservesLateResult(t *testing.T) {
 		assert.Contains(t, after, factResult("slow", progressPayload), shape)
 	}
 }
+
+func TestOverlappingCallIDsNeverAnchorToProgress(t *testing.T) {
+	t.Parallel()
+	h := newToolHistory()
+	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "same", Name: "Bash"}}
+	var seq sessionstore.Sequence
+	record := func(data any) {
+		seq++
+		h.record("s", sessionstore.Item{Sequence: seq, Data: data})
+	}
+	start := func(id session.TurnID) {
+		record(sessionstore.ModelResponse{TurnID: id, Response: llm.Response{Output: []llm.Item{call}}})
+	}
+	finish := func(id session.TurnID) {
+		status := shellStatus(t, id, "same", "failed")
+		status.Operations[0].ID = operation.ID(id)
+		status.Status.WaitingFor[0] = operation.ID(id)
+		record(status)
+	}
+	start("slow")
+	start("other")
+	finish("other")
+	input := []llm.Item{{}, call, factResult("same", progressPayload), call, factResult("same", "other")}
+	finish("slow")
+	input = append(input, factResult("same", "late"))
+	assert.Empty(t, h.receipts(input, h.atTurn()), "neither overlapping result has a turn ID on the wire")
+	start("again")
+	finish("again")
+	input = append(input, call, factResult("same", "again"))
+	got := h.receipts(input, h.atTurn())
+	require.Len(t, got, 1)
+	assert.Equal(t, "again", got[0].JobID)
+	assert.Equal(t, 7, got[0].Result)
+}
