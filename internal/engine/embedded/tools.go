@@ -237,18 +237,17 @@ func (w *wiring) withAgents(registry tool.Registry, req core.Request) tool.Regis
 	return withAgents(registry, offered, a.ToolNames(), req.DisallowedTools)
 }
 
-// parentSettings are the settings the run's children start with: the
-// session's as they are when a child starts, or, for a run without them,
-// the run's model, effort, service tier, and adaptive effort as it started
-// and its permission mode now.
+// parentSettings supplies the session's latest model settings, but only
+// the permission mode the running parent actually took. A change during
+// startup, or one for a different workspace, waits for the next run.
 func (w *wiring) parentSettings(req core.Request) func() engine.LiveSettings {
-	if w.settings != nil {
-		return w.settings
-	}
 	start := engine.LiveSettings{Model: req.Model, Effort: req.Effort, ServiceTier: w.tier, AdaptiveEffort: w.adaptive}
 
 	return func() engine.LiveSettings {
 		s := start
+		if w.settings != nil {
+			s = w.settings()
+		}
 		s.Mode = w.mode.get()
 
 		return s

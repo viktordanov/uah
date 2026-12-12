@@ -142,7 +142,7 @@ type Options struct {
 	Continue func(ctx context.Context) *core.UserInput
 	// Settings are the session's settings now, with the changes made while
 	// the run is live, all from one change (nil: the run's, as it started).
-	// The subagents a run spawns start with them.
+	// Subagents inherit these model settings and the run's applied mode.
 	Settings func() LiveSettings
 	// Grants are the directories the session made writable: writable
 	// roots for patches and sandboxed commands, from the next command
