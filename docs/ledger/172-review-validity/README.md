@@ -4,7 +4,7 @@
 ## Verification
 
 <!-- memoria:export id="summary" -->
-The review-validity branch is stopped for an owner decision.
+The review-validity branch checks the answer and each cited location. The owner authorized another review and a larger replay.
 <!-- /memoria:export -->
 
 [Ledger item](../LEDGER.md#172--distinguish-incomplete-reviews)

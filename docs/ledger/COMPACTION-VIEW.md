@@ -60,8 +60,8 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 
 | # | Item | Mark | Next |
 |---|---|---|---|
-| 173 | Verified tool outcomes | `[wait]` | `ledger/173-tool-facts` needs retry and oversized wait delivery fixes |
-| P3 | [Checkpoint resume](P3-checkpoint-resume/README.md) | `[wait]` | Fork checks passed locally. Integration checks and owner library releases remain |
+| 173 | Verified tool outcomes | `[run]` | `ledger/173-tool-facts` checks startup retries and oversized waits |
+| P3 | [Checkpoint resume](P3-checkpoint-resume/README.md) | `[run]` | `ledger/P3-checkpoint-resume` compares full and checkpoint replay after integration |
 
 ## Order (from Claude)
 
