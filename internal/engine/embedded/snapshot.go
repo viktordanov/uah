@@ -72,6 +72,28 @@ type preparedState struct {
 	draft     *steerChanges // on a worker until it starts a replacement baseline
 }
 
+// Keep the directory identity distinct from the checkout digest.
+// Changing Git branches keeps earlier mentions in the same workspace.
+func (s *preparedState) workspaceKey(path string) string {
+	if s.source != nil {
+		return fingerprint(s.source.Workspace)
+	}
+
+	return fingerprint(canonicalPath(path))
+}
+
+func (s *preparedState) changedWorkspace(root string) bool {
+	if !s.opened || s.recent.Omitted() {
+		return false
+	}
+	previous, _, tagged := strings.Cut(s.known[contextprep.WorkspaceTopic], ".")
+	if tagged {
+		return previous != root
+	}
+	// Older digests cannot establish where a relative mention was made.
+	return len(s.paths) != 0 || len(s.delivered) != 0 || s.lastProject.text != ""
+}
+
 // replayPrepared uses the run's existing store read. No session sidecar or
 // second read is needed. A pre-fingerprint session gets one conservative
 // correction for each applicable topic.

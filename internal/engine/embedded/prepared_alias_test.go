@@ -38,6 +38,15 @@ func TestPreparedAbsoluteIncludes(t *testing.T) {
 	require.NoError(t, err)
 	var restored ruleSource
 	require.NoError(t, json.Unmarshal(data, &restored))
+	// Retarget both original aliases after approval. Verification
+	// must still use the directories selected by setup.
+	outside := t.TempDir()
+	write(outside, "policy.md", "unexpected replacement")
+	for _, name := range []string{alias, projectAlias} {
+		require.NoError(t, os.Remove(name))
+		require.NoError(t, os.Symlink(outside, name))
+	}
+
 	for _, src := range []*ruleSource{source, &restored} {
 		text, err := src.workspaceText()
 		require.NoError(t, err)

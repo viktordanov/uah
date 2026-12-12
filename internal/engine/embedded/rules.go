@@ -267,6 +267,12 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 
 var omittedRulesVersion = fingerprint("omitted")
 
+// Without preparation there will be no new baseline or project update.
+// A resume elsewhere must still retire rules from the original directory.
+func (cfg *Config) retirePrior(req core.Request, prior *preparedState) bool {
+	return prior.opened && (cfg.InstructionsOff || !cfg.hostPrompt(req.SystemPrompt) || prior.changedWorkspace(prior.workspaceKey(req.Workspace)))
+}
+
 // An opt-out on a resumed session supersedes prior rules even if the
 // caller also disabled new context preparation. A failed project check
 // can leave the old omission digest in place while nested rules resume.

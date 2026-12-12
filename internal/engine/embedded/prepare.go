@@ -27,7 +27,8 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	checkout := contextprep.CurrentCheckout(ctx, req.Workspace)
-	workspace := fingerprint(fmt.Sprintf("%q", checkout))
+	root := s.workspaceKey(req.Workspace)
+	workspace := root + "." + fingerprint(fmt.Sprintf("%q", checkout))
 	state, policy := w.permissions(req)
 	f := w.facts(req, policy) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
 	if s.draft != nil && ctx.Err() != nil {
@@ -35,8 +36,13 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 	}
 	f.Checkout = &checkout
 	permissions := permissionFingerprint(state.mode, policy, f)
-	project := s.project(req, f)
 	var corrections []core.UserInput
+	if !reset && s.draft == nil && s.changedWorkspace(root) {
+		// Retire old topics before any new workspace fingerprint can
+		// become durable. The same boundary stops relative path replay.
+		corrections = s.withdrawRules(corrections)
+	}
+	project := s.project(req, f)
 	var clearBase *preparedState
 	var deferred *deferredScopes
 	if !s.opened || reset {
