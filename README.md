@@ -36,13 +36,13 @@ Contents:
 ## Features
 
 - **[Context preparation](#context-preparation):** every new session starts with one developer message of facts about its shell, sandbox, git state, and loaded instruction files, built from Markdown modules you can extend.
-- **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
+- **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [check disk usage](docs/guide.md#54-list-search-and-delete-sessions) (`uah sessions du`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
 - **[Subagents](docs/guide.md#33-subagents-and-agent-files):** Codex's multi-agent tools (`spawn_agent`, `send_input`, `wait_agent`), run in parallel in the background, with roles from Markdown or TOML agent files, per-subagent model and effort, and `fork_context`.
 - **[Goals](docs/guide.md#32-goals):** `/goal <objective>` continues the agent until it marks the goal complete with `update_goal`, up to 16 goal turns in one run, within a token budget, a cap on continuations, and no-progress guards.
 - **[Persistent mode](docs/guide.md#21-model-and-effort):** `-e persistent` or `/effort persistent` on gpt-6.3-astra runs Codex's persistent mode: Codex's instructions to keep working until the task is done and a 24-hour deadline for each run, renewed every 12 hours, kept through compaction and resume.
 - **[Advisor](docs/guide.md#311-the-advisor):** an `advisor` tool the agent is prompted to call before a decision that is costly to undo, when it is stuck, and before it says a task is done, or at once when you ask (`/advisor ask`): a stronger model on the openai-codex subscription, or any command, such as [`claude -p`](docs/guide.md#claude-code-as-the-advisor) for a Claude model on your Claude subscription. Off until `[advisor]` sets one, or `/advisor <model>` picks one for a session on openai-codex.
 - **[Instructions and skills](docs/guide.md#11-agentsmd-and-skills):** AGENTS.md from the project root down, with `@path` imports; skills from `.agents/skills`, `~/.uah/skills`, and `$CODEX_HOME/skills`, loaded by the model or by naming one as `$name`.
-- **Tools:** Bash, with [background shells](docs/guide.md#39-background-shells) that tell the agent when they exit and [scripted MCP calls](docs/guide.md#310-scripted-tool-calls) (`uah tool`), `apply_patch` with diffs in the transcript, `view_image`, [questions with options](docs/guide.md#31-the-agents-questions) (`request_user_input`), the provider's hosted [web search](docs/guide.md#36-web-search), and [MCP servers](docs/guide.md#12-mcp-servers) over stdio and streamable HTTP with OAuth, resources, and prompts.
+- **Tools:** Bash, with [background shells](docs/guide.md#39-background-shells) that tell the agent when they exit and [scripted MCP calls](docs/guide.md#310-scripted-tool-calls) (`uah tool`), `apply_patch` with diffs in the transcript, `view_image`, [questions with options](docs/guide.md#31-the-agents-questions) (`request_user_input`), the provider's hosted [web search](docs/guide.md#36-web-search), and [MCP servers](docs/guide.md#12-mcp-servers) over stdio and streamable HTTP with OAuth, resources, and prompts. Optional servers share a 250 ms wait unless explicitly requested.
 - **[Sandbox and approvals](docs/guide.md#41-permission-modes):** Seatbelt on macOS and bubblewrap on Linux; read-only, workspace, auto, and yolo modes on shift+tab; [command rules](docs/guide.md#42-command-rules) as Starlark `prefix_rule` entries; an auto-reviewer that decides escalations in auto mode.
 - **[Compaction](docs/guide.md#38-compaction-and-context):** the provider's own on OpenAI providers, else a summary with a state ledger of changed files, failing commands, and loaded skills, after old tool outputs are elided first; `/context` shows what fills the window.
 - **[Hooks](docs/guide.md#13-hooks):** Claude Code's contract (JSON on stdin, exit 2 blocks) for ten events, from `SessionStart` to `PermissionRequest`; project hooks run only after `uah hooks trust`.
@@ -56,7 +56,7 @@ Contents:
 
 ---
 
-<!-- memoria:section id="usage" files="cmd/uah/main.go cmd/uah/models.go cmd/uah/run.go cmd/uah/review.go cmd/uah/reviewtext.go cmd/uah/resume.go cmd/uah/sessions.go cmd/uah/sessionsrm.go internal/app/sessionid.go cmd/uah/tui.go cmd/uah/tuiconfig.go cmd/uah/print.go cmd/uah/completion.go cmd/uah/doctor.go internal/app/doctor.go internal/app/doctorchecks.go cmd/uah/flags.go cmd/uah/prompts.go internal/images/images.go internal/images/store.go internal/images/paths.go internal/images/clipboard/clipboard.go internal/images/clipboard/macos.go internal/images/clipboard/linux.go internal/images/clipboard/write.go internal/app/usershell.go internal/usershell/usershell.go internal/usershell/record.go internal/usershell/capture.go cmd/uah/usage.go internal/app/planusage.go cmd/uah/exit.go internal/codereview/codereview.go internal/codereview/output.go internal/codereview/display.go internal/gitdiff/diff.go internal/gitdiff/refs.go internal/history/history.go internal/history/recorder.go" -->
+<!-- memoria:section id="usage" files="cmd/uah/main.go cmd/uah/models.go cmd/uah/run.go cmd/uah/review.go cmd/uah/reviewtext.go cmd/uah/resume.go cmd/uah/sessions.go cmd/uah/sessionsdu.go cmd/uah/sessionsrm.go internal/app/sessionid.go cmd/uah/tui.go cmd/uah/tuiconfig.go cmd/uah/print.go cmd/uah/completion.go cmd/uah/doctor.go internal/app/doctor.go internal/app/doctorchecks.go cmd/uah/flags.go cmd/uah/prompts.go internal/images/images.go internal/images/store.go internal/images/paths.go internal/images/clipboard/clipboard.go internal/images/clipboard/macos.go internal/images/clipboard/linux.go internal/images/clipboard/write.go internal/app/usershell.go internal/usershell/usershell.go internal/usershell/record.go internal/usershell/capture.go cmd/uah/usage.go internal/app/planusage.go cmd/uah/exit.go internal/codereview/codereview.go internal/codereview/output.go internal/codereview/display.go internal/gitdiff/diff.go internal/gitdiff/refs.go internal/history/history.go internal/history/recorder.go" -->
 ## Where to start
 
 - **Trying uah for the first time:** [Get started](#get-started), then the [keys](#keys).
@@ -190,7 +190,7 @@ The [context preparation guide](docs/context-preparation.md) explains the module
 
 ---
 
-<!-- memoria:section id="configuration" files="internal/config/config.go internal/config/layers.go internal/config/merge.go cmd/uah/flags.go cmd/uah/config.go cmd/uah/configupdate.go internal/config/keys.go internal/config/newsettings.go internal/config/update.go internal/app/resolve.go internal/app/setup.go internal/app/explain.go internal/app/explain_files.go internal/app/compaction.go internal/app/configedit.go internal/app/websearch.go internal/config/edit.go internal/config/legacy.go internal/home/home.go internal/home/migrate/migrate.go .uah/config.toml internal/toolpolicy/toolpolicy.go" -->
+<!-- memoria:section id="configuration" files="internal/config/config.go internal/config/layers.go internal/config/merge.go cmd/uah/flags.go cmd/uah/config.go cmd/uah/configupdate.go internal/config/keys.go internal/config/newsettings.go internal/config/update.go internal/app/resolve.go internal/app/setup.go internal/app/catalog_defaults.go internal/app/defaultmodel.go internal/app/explain.go internal/app/explain_files.go internal/app/compaction.go internal/app/configedit.go internal/app/websearch.go internal/config/edit.go internal/config/legacy.go internal/home/home.go internal/home/migrate/migrate.go .uah/config.toml internal/toolpolicy/toolpolicy.go" -->
 ## Configuration
 
 Everything uah reads and writes lives in `~/.uah`, as Codex keeps `~/.codex`: the configuration, `AGENTS.md`, agents, prompts, skills, hook trust, MCP credentials, sessions, run records, the session index, pasted images, the model cache, and logs. `UAH_HOME` names another home; `--config` (`UAH_CONFIG`) and `--state-dir` (`UAH_STATE_DIR`) move just the user file or the state.
@@ -203,6 +203,8 @@ The TOML files, each merged over the ones before it:
 | `~/.uah/config.d/*.toml`, in lexical order | Every workspace | Always; for configuration another program owns, such as a terminal host's hooks |
 | The file `UAH_EXTRA_CONFIG` names | Every workspace | When the variable is set, as for one session's MCP servers and permissions |
 | `<workspace>/.uah/config.toml` | One workspace | The user file or a layer marks the workspace `trusted` under `[projects]`; its hooks also need `uah hooks trust` |
+
+When no model is set for OpenAI or OpenAI Codex, uah checks the [default and fallbacks](internal/models/README.md#refresh-the-bundled-catalog) against the login’s model list. Without a list it uses the provider’s fallback.
 
 A flag wins over the environment, which wins over a resumed session's settings (its provider, model, effort, fast mode, adaptive effort, and permission mode), then the project file, `UAH_EXTRA_CONFIG`, `config.d`, the user file, and the defaults. The tool policy is the exception: every file, the resumed session, and the flags can only narrow it ([tool policy](docs/configuration.md#4-tool-policy)). Unknown keys are errors, so a typo fails loudly.
 
@@ -253,7 +255,7 @@ This repository's own [.uah/config.toml](.uah/config.toml) is a working project 
 
 ---
 
-<!-- memoria:section id="development" files=".github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
+<!-- memoria:section id="development" files="scripts/memoria-pin .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
 ## Development
 
 Tests need no model or tokens: the engine runs against `testing/fakellm`, a scripted Responses API, and session and TUI tests also run on uagent's fake runner through `harnesstest.RunnerEngine`, a test-only engine. One test drives the real `uah-core-runner` and the embedded engine with the same script and requires the same events; `go test -short` skips it. Tests never read your `~/.uah` or `~/.codex`: each package that could runs through `harnesstest.IsolatedMain`, which gives it a temporary `UAH_HOME`, `HOME`, and `CODEX_HOME`. Tests that need real repositories make them with `harnesstest.Git`, which reads no user or system git configuration.
@@ -263,6 +265,7 @@ go run ./cmd/uah --version   # build and run
 go test -race ./...          # unit and end-to-end tests
 go test -race -short ./...   # the same without the slow ones (backoff waits, built runners, the bench dry run)
 golangci-lint run ./...      # lint (golangci-lint v2.15.0)
+scripts/memoria-pin check    # check docs with the CI version of Memoria (Python 3)
 ```
 
 The title image is [docs/assets/title.html](docs/assets/title.html), drawn in the TUI's colors and captured with headless Chrome: `chrome --headless=new --force-device-scale-factor=2 --default-background-color=00000000 --window-size=1130,1400 --screenshot=uah.png title.html`, then `magick uah.png -trim +repage uah.png`.

@@ -43,7 +43,7 @@ func (s *Session) onMCPStarted(servers []mcp.ServerStatus) {
 		}
 		n := Notice{At: time.Now(), Level: LevelWarning, Message: fmt.Sprintf("MCP server %s did not start: %s", sv.Name, sv.Error)}
 		if sv.Required {
-			n.Level, n.Message = LevelError, fmt.Sprintf("the required MCP server %s did not start, so messages fail: %s", sv.Name, sv.Error)
+			n.Level, n.Message = LevelError, fmt.Sprintf("the required MCP server %s did not start. Only runs that can use it will fail: %s", sv.Name, sv.Error)
 		}
 		s.emit(n)
 	}

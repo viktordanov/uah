@@ -34,12 +34,17 @@ func Mentions(text string, servers []string) []Mention {
 		if !ok {
 			continue
 		}
-		server, uri, ok := strings.Cut(rest, ":")
-		uri = strings.TrimRight(uri, mentionTrim)
-		if !ok || uri == "" || !slices.Contains(servers, server) {
+		// A colon can also be part of a configured server name.
+		// Prefer the longest matching name before the URI.
+		var m Mention
+		for _, server := range servers {
+			if uri, found := strings.CutPrefix(rest, server+":"); found && len(server) > len(m.Server) {
+				m = Mention{Server: server, URI: strings.TrimRight(uri, mentionTrim)}
+			}
+		}
+		if m.URI == "" {
 			continue
 		}
-		m := Mention{Server: server, URI: uri}
 		if !slices.Contains(out, m) {
 			out = append(out, m)
 		}
@@ -106,6 +111,15 @@ func blobText(b Blob, attach Attach) string {
 // resourcesStart starts the resource blocks a message gets after its
 // text when it names resources (the TUI's withResources).
 const resourcesStart = "\n\n<resource server="
+
+// SubmissionText keeps the user's words, including resource mentions,
+// without appended resource contents, generated notices or image tags.
+func SubmissionText(text string) string {
+	body, _ := images.Split(text)
+	words, _, _ := strings.Cut(body, resourcesStart)
+
+	return words
+}
 
 // ResourcesOmitted stands for a message's resource blocks in
 // WithoutResources.

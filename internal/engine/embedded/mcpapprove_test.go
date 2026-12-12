@@ -56,7 +56,7 @@ func TestEmbedded_MCPAlwaysAllow(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(data), "# mine\n"), "the file keeps its comments")
 	assert.Contains(t, string(data), "[mcp_servers.test.tools.echo]\napproval_mode = \"approve\"\n")
-	mode, ok := m.ToolApproval("mcp__test__echo")
+	mode, ok := m.ToolApproval(mcp.Tool{Server: "test", Tool: "echo"})
 	assert.True(t, ok)
 	assert.Equal(t, mcp.ApprovalApprove, mode)
 }

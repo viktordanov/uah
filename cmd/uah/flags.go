@@ -23,7 +23,9 @@ import (
 )
 
 // sessionFlags are shared by the TUI and `uah exec`.
-func sessionFlags() []cli.Flag {
+func sessionFlags() []cli.Flag { return sessionFlagsAt(stateDirFlag()) }
+
+func sessionFlagsAt(stateDir cli.Flag) []cli.Flag {
 	return []cli.Flag{
 		&cli.StringFlag{
 			Name: "provider", Usage: "LLM provider: " + strings.Join(session.Providers, ", "),
@@ -32,7 +34,7 @@ func sessionFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name: "model", Aliases: []string{"m"}, Usage: "model ID",
-			DefaultText: app.DefaultCodexModel + " on openai-codex and openai when your login lists it, else " + app.PreviousCodexModel + ", else " + app.FallbackCodexModel + " (openai: gpt-6-astra); or the resumed session's", Sources: cli.EnvVars(app.EnvModel),
+			DefaultText: app.DefaultCodexModel + " on openai-codex and openai when your login lists it, else " + app.PreviousCodexModel + ", else " + app.FallbackCodexModel + " (openai: " + app.OpenAIFallbackModel + "); or the resumed session's", Sources: cli.EnvVars(app.EnvModel),
 		},
 		&cli.StringFlag{
 			Name: "effort", Aliases: []string{"e"}, Usage: "thinking level: " + strings.Join(session.SessionEfforts, ", ") + " (persistent: Codex's persistent mode, on a model that lists it)",
@@ -44,10 +46,7 @@ func sessionFlags() []cli.Flag {
 		},
 		&cli.StringFlag{Name: "session", Aliases: []string{"s"}, Usage: "resume a session by ID or unique ID prefix"},
 		&cli.StringFlag{Name: flagSessionID, Usage: "start a new session with this ID, a UUID; an ID that exists is an error"},
-		&cli.StringFlag{
-			Name: "state-dir", Usage: "sessions, logs, and run records; must be outside the workspace",
-			Value: home.Dir(), Sources: cli.EnvVars(home.EnvStateDir), TakesFile: true,
-		},
+		stateDir,
 		&cli.StringFlag{Name: "service-tier", Usage: "processing speed: standard, priority, or ultrafast"},
 		&cli.BoolFlag{Name: "fast", Usage: "priority processing (service_tier priority; openai and openai-codex)"},
 		&cli.StringFlag{
