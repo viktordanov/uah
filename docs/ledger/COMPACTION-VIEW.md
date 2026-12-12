@@ -1,6 +1,6 @@
 # View of the ledger: compaction
 
-Started 2026-12-02, last updated 2026-12-04. A view, not a second ledger: intent and progress stay in `LEDGER.md`, the bugs' text in `BUGS-VIEW.md`.
+Started 2026-12-02, last updated 2026-12-12. [Ledger](LEDGER.md) holds intent and progress. [Bugs](BUGS-VIEW.md) holds the bug reports.
 
 Marks: `[done]` finished · `[run]` an agent is working now · `[wait]` waits for the owner · `[next]` can start · `[later]` depends on something unfinished.
 
@@ -55,6 +55,13 @@ COMPACTION-VIEW
 | 164 | Compaction quality after many rounds ([results](../design/compaction-quality/README.md)) | `[done]` | Closed 2026-12-04; the 8k ledger shipped in v1.19.0 |
 
 Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and decision rules", "Results").
+
+## New work after 164
+
+| # | Item | Mark | Next |
+|---|---|---|---|
+| 173 | Verified tool outcomes | `[run]` | `ledger/173-tool-facts` carries typed results over the summary boundary |
+| P3 | Checkpoint resume | `[run]` | `ledger/P3-checkpoint-resume` verifies recovery and reconstruction on local library branches |
 
 ## Order (from Claude)
 

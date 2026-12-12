@@ -28,7 +28,7 @@ func approvalDeps(t *testing.T) (bubble.Deps, string) {
 	}
 	outside := harnesstest.OutsideDir(t, "uah-tui-approval-")
 	target := filepath.Join(outside, "x.txt")
-	llm := fakellm.New(t, fakellm.Reply{Escalated: []string{"touch " + target}}, fakellm.Reply{Text: "done"})
+	llm := fakellm.New(t, fakellm.Reply{Escalated: []string{"touch " + sandbox.Quote(target)}}, fakellm.Reply{Text: "done"})
 	getenv := func(key string) string {
 		switch key {
 		case "OPENAI_API_KEY":
@@ -63,13 +63,16 @@ func TestTUI_ApproveAnEscalation(t *testing.T) {
 
 	d.waitFor("Run outside the sandbox?")
 	assert.Contains(t, d.view(), "Reason: it needs the network")
-	assert.Contains(t, d.view(), "$ touch "+target)
+	assert.Contains(t, d.view(), "$ touch ")
+	assert.Equal(t, "touch "+sandbox.Quote(target), d.m.(bubble.Model).ApprovalCommand())
 	d.typeText("x") // other keys wait
 	assert.Contains(t, d.view(), "Run outside the sandbox?")
 	d.typeText("y")
 
-	d.waitFor("✔ approved: touch " + target)
+	d.waitFor("✔ approved: touch ")
 	d.waitFor("done")
+	d.waitIdle()
+	assert.Empty(t, d.m.(bubble.Model).ApprovalCommand())
 	assert.NotContains(t, d.view(), "Run outside the sandbox?")
 	assert.FileExists(t, target)
 
@@ -85,9 +88,15 @@ func TestTUI_DeclineAnEscalation(t *testing.T) {
 	d.key(term.KeyEnter, 0)
 
 	d.waitFor("Run outside the sandbox?")
+	assert.Equal(t, "touch "+sandbox.Quote(target), d.m.(bubble.Model).ApprovalCommand())
 	d.key(term.KeyEscape, 0)
 
-	d.waitFor("✗ declined: touch " + target)
+	d.waitFor("✗ declined: touch ")
 	d.waitFor("done")
+	d.waitIdle()
+	assert.Empty(t, d.m.(bubble.Model).ApprovalCommand())
 	assert.NoFileExists(t, target)
+	d.typeText("/quit")
+	d.key(term.KeyEnter, 0)
+	d.waitQuit()
 }

@@ -11,7 +11,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | open | Not started |
-| P3 | Keep resume flat in long sessions | open | Not started |
+| P3 | Keep resume flat in long sessions | in progress | Agent: verify request equivalence, recovery and allocation |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
@@ -19,6 +19,16 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
+| 170 | Keep prepared context current | in progress | Agent: check changes to nested rules and patch targets |
+| 171 | Bound optional MCP startup | in progress | Agent: check the final snapshot and reconnect behavior |
+| 172 | Distinguish incomplete reviews | in progress | Agent: review strict mode and scope checks |
+| 173 | Keep verified tool outcomes | in progress | Agent: check job identities and late tool results |
+| 175 | Account for session disk use | in progress | Agent: verify startup, migration and accounting |
+| 176 | Generate model catalog updates | in progress | Agent: replay the two-source update and check the fallback chain |
+| 178 | Page scrollback | in progress | Agent: measure paged history and anchored resize |
+| 179 | Reclaim managed caches | open | Agent: check leases, races, interrupted cleanup and resume |
+| 180 | Compare upstream contracts | open | Agent: test unchanged, renamed and conflicting inputs |
+| 181 | Prepare packages offline | open | Agent: verify twice and reject missing or swapped archives |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -35,7 +45,6 @@ Status: `open` · `researching` · `researched` · `in progress` · `ready for r
 
 Ideas and owner decisions that are not items. The owner promotes one to an item.
 
-- Derive Codex's `client_version` for model discovery instead of pinning it (owner, 2026-11-17): 0.159.1 did not list `gpt-6.2-astra`; v1.17.1 advertises 0.169.0.
 - A small model picks each turn's effort instead of adaptive effort's fixed rule (owner, 2026-10-02); compare with agentbench, latency and cost included.
 - Stop reading `~/.codex/AGENTS.md` and `~/.codex/skills` by default; `uah import codex` copies them once, `codex_home = true` keeps sharing (owner, 2026-09-25).
 - Rewrite the repository history as agreed on 2026-09-29 (generic names in design records, tags moved, old history backed up).
@@ -66,6 +75,8 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
+- 2026-12-12 · Approved local uah-core and uagent work. Keep the log authoritative and the replacements off the integration branch until the owner releases the libraries.
+- 2026-12-12 · Started `ledger/P3-checkpoint-resume` at 1eaf6681 with same-named local branches for uah-core v0.11.1 and uagent v0.9.2. The UAH worktree alone uses replacements.
 
 ### P4 · Measure the cost per command
 
@@ -120,12 +131,93 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Added.
 
+### 170 · Keep prepared context current
+
+**Intent.** Refresh changed worktree, branch, permissions and instruction facts on submit, resume and fork. Respect opt-outs and path scope, keep the prefix stable and give children the mode applied to their run.
+
+**Progress.**
+- 2026-12-12 · Started `ledger/170-prepared-context` from 1eafa35e.
+- 2026-12-12 · `1eafc14d` gives new children the permission mode applied to the parent run. The transition checks now pass.
+
+### 171 · Bound optional MCP startup
+
+**Intent.** Give optional servers one shared 250 ms budget per run. Wait for required and explicitly named servers, skip irrelevant roles and show pending tools on the next run when ready.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/171-mcp-readiness` from 1eaf8eb1. Three immediate submits with a delayed server reached first text in a median 331 ms.
+
+### 172 · Distinguish incomplete reviews
+
+**Intent.** Separate answer delivery from review validity. Preserve the reply, check locations against the selected change and offer a strict exit status while keeping session continuation.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/172-review-validity` from 1eaf8eb1. The compiled baseline accepted all three invalid answers.
+- 2026-12-12 · Three invalid scripted reviews now carry warnings. The valid control still passes. All four raw responses survive.
+
+### 173 · Keep verified tool outcomes
+
+**Intent.** Carry typed command outcomes and applied edits through compaction. Preserve late results, distinguish mentions from reads and clear only a matching successful rerun within the 8,000-token ceiling.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/173-tool-facts` from 1eaf8eb1. The scripted compaction kept one of two failures and invented an exit status.
+
+### 175 · Account for session disk use
+
+**Intent.** Add a read-only `uah sessions du` that separates history, logs, images, managed caches and unknown scratch. Keep scans off the startup path and scratch outside `max_disk`.
+
+**Progress.**
+- 2026-12-12 · Started `ledger/175-session-disk` from 1eafa35e.
+- 2026-12-12 · Five JSON scans and a text scan found 105.3 MiB of legacy caches and left 2,069 fixture paths unchanged.
+
+### 176 · Generate model catalog updates
+
+**Intent.** Combine a pinned stable Codex catalog with approved provider metadata. Show provenance and schema changes, preserve existing models and treat a derived client version as a compatibility proposal.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/176-model-generator` from 1eaf8eb1. The signed-off tag resolves to 68bee04c62 and has 14 models. The bundle has 16.
+
+### 178 · Page scrollback
+
+**Intent.** Paint around the visible anchor with bounded layout memory. Fetch older events on demand and preserve search, selection, images, resize and rewind.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/178-scrollback-paging` from 1eaf6681 and took 3f284c27 for the renderer. The cold 8,000-exchange baseline took 385 ms to reach the top.
+
+### 179 · Reclaim managed caches
+
+**Intent.** Preview by default. Require explicit deletion, proof of ownership and inactivity, and preserve sessions, other scratch and shared caches. Exercise removal only on synthetic data.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 180 · Compare upstream contracts
+
+**Intent.** Compare stable Codex changes to the pinned sources and local adaptations. Flag conflicts and changes to selectors, contracts, catalogs and licensing for review.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 181 · Prepare packages offline
+
+**Intent.** Draft release notes, a Homebrew formula diff and Arch package inputs from verified archives. Keep the title image and publication steps unchanged. Dry run only.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
 ## Done
 
 Newest first. The hash is the commit that recorded the item done, usually the change itself or the merge that brought it to `main`; the old ledger's full row is in `git show 1eaf20aa:docs/ledger.md`.
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 177 | Pin Memoria consistently | The local wrapper and managed action both use 0.9.2. A mismatched executable stops before review or check (local merge faee39c9, `ledger/177-memoria-pin`) |
+| 2026-12-12 | 174 | Highlight streaming code once | Reuse completed rows and defer syntax colors to fence closure or the final message. Same final screen, 2,012 to 147 ms of drawing at 30 fps (local merge 3f284c27, `ledger/174-stream-highlighting`) |
+| 2026-12-12 | 182 | Remove accidental test dependencies | Path, proxy, timer and network checks isolated. All 57 fixtures in the dry run. Test results stay uncached (local merge 2a3ce8c0, `ledger/182-test-dependencies`) |
 | 2026-12-12 | 169 | Show images in the transcript | Thumbnails of pasted images above the prompt and previews under your messages, in kitty, Ghostty and iTerm2 3.6+; released in v1.21.0 ([record](../design/inline-images.md)) |
 | 2026-12-12 | 167 | GPT-6.3 Astra and Codex 0.177 | gpt-6.3-astra listed and the default, persistent mode; released in v1.21.0 ([record](../design/gpt-6-3.md), [design](../design/persistent-mode.md)) |
 | 2026-12-12 | 166 | Review with instructions, and a session to continue | Instructions with any review target, findings kept for the session that continues; released in v1.21.0 ([design](../design/review.md)) |

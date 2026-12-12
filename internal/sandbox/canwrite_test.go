@@ -15,9 +15,9 @@ import (
 func TestPolicy_CanWrite(t *testing.T) {
 	ws := t.TempDir()
 	extra := t.TempDir()
-	home, err := os.UserHomeDir()
-	require.NoError(t, err)
-	outside := filepath.Join(home, "uah-canwrite-never-created", "x.txt")
+	// HOME can itself be under the writable temporary directory. This
+	// target is never created and lies outside all temporary roots.
+	outside := filepath.Join("/usr", "uah-canwrite-never-created", "x.txt")
 	link := filepath.Join(ws, "out")
 	require.NoError(t, os.Symlink(filepath.Dir(outside), link))
 
