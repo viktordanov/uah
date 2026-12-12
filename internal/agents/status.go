@@ -80,7 +80,10 @@ func (c *child) reported() Status {
 	if c.notified != c.gen {
 		s.outcomes = slices.Clone(c.outcomes)
 	}
-	if c.told == c.gen || c.waited == c.gen {
+	// unhold records that a wait consumed the status, not that every
+	// fact fit in its response. A retry can recover a partial result.
+	// The parent ledger deduplicates receipts by job ID.
+	if c.told == c.gen {
 		s.outcomes = nil
 	}
 	if !c.review && c.told > 0 && c.told == c.gen && s.State == engine.AgentCompleted && s.Message != "" {
@@ -88,6 +91,46 @@ func (c *child) reported() Status {
 	}
 
 	return s
+}
+
+// shareFacts visits the newest record of each child first, in stable
+// ID order, then each preceding record. A short or empty status leaves
+// room for another child's facts. Keep records intact and restore their
+// order before handing them to the parent.
+func (res *waitResult) shareFacts(statuses map[string]Status) {
+	var ids []string
+	for id, status := range statuses {
+		if len(status.outcomes) > 0 {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	slices.Sort(ids)
+	res.Facts = make(map[string][]compaction.Outcome)
+	budget := factsBudget
+	for depth := 1; len(ids) > 0; depth++ {
+		active := ids[:0]
+		for _, id := range ids {
+			all := statuses[id].outcomes
+			if len(all) > depth {
+				active = append(active, id)
+			}
+			fact := all[len(all)-depth]
+			b, err := json.Marshal(fact)
+			if err != nil || len(b)+1 > budget {
+				res.Note = "Some tool facts did not fit. Request fewer agent IDs to see their facts."
+				continue
+			}
+			res.Facts[id] = append(res.Facts[id], fact)
+			budget -= len(b) + 1
+		}
+		ids = active
+	}
+	for _, facts := range res.Facts {
+		slices.Reverse(facts)
+	}
 }
 
 // fit accounts for escaping, keys, status wrappers and the complete

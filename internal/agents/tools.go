@@ -219,14 +219,7 @@ func (m *Manager) WaitTimeout(tool string, args json.RawMessage) (time.Duration,
 // are fine.
 func newWaitResult(statuses map[string]Status, timedOut bool) waitResult {
 	res := waitResult{TimedOut: timedOut}
-	for id, status := range statuses {
-		if facts := boundFacts(status.outcomes, factsBudget/len(statuses)); len(facts) > 0 {
-			if res.Facts == nil {
-				res.Facts = map[string][]compaction.Outcome{}
-			}
-			res.Facts[id] = facts
-		}
-	}
+	res.shareFacts(statuses)
 	if timedOut {
 		res.Note = waitNote
 	}
