@@ -86,7 +86,8 @@ func readRelease(ctx context.Context, dir, tag string) (release, error) {
 func releaseSubjects(ctx context.Context, dir, revisions string) ([]byte, error) {
 	return git(ctx, dir, "log", "--no-merges", "--no-notes", "--reverse", "--format=%s", revisions,
 		"--", ":(top)cmd/", ":(top)internal/", ":(top)go.mod", ":(top)go.sum",
-		":(top,exclude,glob)**/*_test.go", ":(top,exclude,glob)**/testdata/**", ":(top,exclude,glob)**/README.md")
+		":(top,exclude,glob)**/*_test.go", ":(top,exclude,glob)**/testdata/**", ":(top,exclude,glob)**/README.md",
+		":(top,exclude)internal/models/modelstest/", ":(top,exclude)internal/models/cmd/")
 }
 
 func previousTag(tag string, ancestors []string) string {
