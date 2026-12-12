@@ -208,3 +208,43 @@ func TestWaitOmittedFactsAcrossGenerations(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitFitsNoAnswer(t *testing.T) {
+	for _, state := range []string{engine.AgentCompleted, engine.AgentErrored} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := New(Config{})
+				c := newChild("child", "owner", "", "Ada")
+				defer c.cancel()
+				c.s = &session.Session{}
+				c.gen = 1
+				c.status = Status{State: state, Message: strings.Repeat("x", 100)}
+				m.children[c.id] = c
+				withdrawn := 0
+				m.parents[c.parent] = engine.AgentParent{Inject: func(string) (func(), bool) { return func() { withdrawn++ }, false }}
+				m.notify(c)
+				synctest.Wait()
+				// Leave room for precisely the metadata and a genuinely empty answer.
+				base := newWaitResult(map[string]Status{c.id: {State: state}, "": {State: engine.AgentNotFound}}, false)
+				data, err := json.Marshal(base)
+				require.NoError(t, err)
+				pad := strings.Repeat("p", operation.DefaultMaxOutputLength-utf8.RuneCount(data))
+				empty := newWaitResult(map[string]Status{c.id: {State: state}, pad: {State: engine.AgentNotFound}}, false)
+				require.Equal(t, state, empty.Status[c.id].State)
+				require.Empty(t, empty.Note)
+				got, err := m.wait(t.Context(), c.parent, []string{c.id, pad}, time.Minute)
+				require.NoError(t, err)
+				synctest.Wait()
+				require.Contains(t, got.Note, "fewer")
+				require.Empty(t, got.Status)
+				require.Zero(t, withdrawn)
+				require.Zero(t, c.waited)
+				got, err = m.wait(t.Context(), c.parent, []string{c.id}, time.Minute)
+				require.NoError(t, err)
+				require.Equal(t, c.status.Message, got.Status[c.id].Message)
+				synctest.Wait()
+				require.Equal(t, 1, withdrawn)
+			})
+		})
+	}
+}

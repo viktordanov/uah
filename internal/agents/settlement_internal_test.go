@@ -203,3 +203,68 @@ func TestCompletionCompetingWaiters(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedAutomaticWake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := New(Config{})
+		c := newChild("child", "owner", "", "Ada")
+		defer c.cancel()
+		c.s = &session.Session{}
+		c.gen, c.notified = 1, 1
+		c.status = Status{State: engine.AgentCompleted, Message: "original", outcomes: []compaction.Outcome{{CallID: "old"}}}
+		m.children[c.id] = c
+		var notes []string
+		m.parents[c.parent] = engine.AgentParent{Inject: func(text string) (func(), bool) { notes = append(notes, text); return nil, true }}
+		// A notification-only start fails no user input and emits no RunStarted.
+		for _, e := range []core.Event{session.InputSent{IDs: []string{session.InjectedIDPrefix + "a"}}, session.Notice{Level: session.LevelError, StartFailed: true, Message: "automatic wake refused"}, session.Idle{}, session.Idle{}} {
+			m.mu.Lock()
+			if changed, _ := m.observe(c, e); changed {
+				m.notifyLocked(c)
+			}
+			m.mu.Unlock()
+		}
+		synctest.Wait()
+		require.Equal(t, 2, c.gen)
+		require.Equal(t, engine.AgentErrored, c.status.State)
+		require.Contains(t, c.status.Message, "automatic wake refused")
+		require.Empty(t, c.status.outcomes)
+		require.Len(t, notes, 1)
+		require.Contains(t, notes[0], "automatic wake refused")
+	})
+}
+
+func TestFailedStartPreservesPublishedStall(t *testing.T) {
+	m := New(Config{})
+	c := newChild("child", "owner", "", "Ada")
+	defer c.cancel()
+	c.stalled = "frozen"
+	c.status = Status{State: engine.AgentErrored, Message: c.stalled}
+	c.gen, c.notified = 1, 1
+	c.stopping = &stallStop{gen: 1, expired: true, timer: time.NewTimer(time.Minute)}
+	m.observe(c, session.InputSent{IDs: []string{session.InjectedIDPrefix + "a"}})
+	m.observe(c, session.Notice{Level: session.LevelError, Message: "late", StartFailed: true})
+	changed, _ := m.observe(c, session.Idle{})
+	require.False(t, changed)
+	require.Equal(t, 1, c.gen)
+	require.Equal(t, "frozen", c.status.Message)
+	require.Nil(t, c.stopping)
+}
+
+func TestFailedStartBeforeIdle(t *testing.T) {
+	m := New(Config{})
+	c := newChild("child", "owner", "", "Ada")
+	defer c.cancel()
+	c.gen = 1
+	c.status = Status{State: engine.AgentRunning}
+	var end core.RunFinished
+	end.Result.Status, end.Result.Answer = core.StatusOK, "previous"
+	m.observe(c, end)
+	// A queued run starts before the session has emitted its first Idle.
+	m.observe(c, session.InputSent{IDs: []string{"next"}})
+	m.observe(c, session.Notice{Level: session.LevelError, StartFailed: true, Message: "failed follow-up"})
+	changed, _ := m.observe(c, session.Idle{})
+	require.True(t, changed)
+	require.Equal(t, 1, c.gen)
+	require.Equal(t, engine.AgentErrored, c.status.State)
+	require.Contains(t, c.status.Message, "failed follow-up")
+}

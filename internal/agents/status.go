@@ -129,33 +129,27 @@ func (res *waitResult) shareFacts(statuses map[string]Status) {
 // facts. Keep the facts intact and shorten the messages when needed.
 // The runner counts characters in the encoded result, including escapes.
 func (res waitResult) fit(statuses map[string]Status) waitResult {
-	for budget := resultBudget; ; budget /= 2 {
-		res.Status = bound(statuses, budget)
+	// Never turn a nonempty answer into a null completion. Accepting
+	// that status would withdraw the notification with the real answer.
+	for limit := resultBudget / max(1, len(statuses)); limit > 0; limit /= 2 {
+		res.Status = bound(statuses, limit)
 		data, err := json.Marshal(res)
 		if err == nil && utf8.RuneCount(data) <= operation.DefaultMaxOutputLength {
 			return res
 		}
-		if budget == 0 {
-			// Even the caller's target IDs alone can exceed the cap.
-			return waitResult{Status: map[string]Status{}, Note: "The wait result is too large. Request fewer or shorter agent IDs."}
-		}
 	}
+
+	return waitResult{Status: map[string]Status{}, Note: "The wait result is too large. Request fewer or shorter agent IDs."}
 }
 
-// bound shares the budget among final messages, keeping the head
-// and the tail of a long one, as the runner bounds tool output.
-func bound(statuses map[string]Status, budget int) map[string]Status {
+// bound retains the head and tail of each long message within its share.
+func bound(statuses map[string]Status, limit int) map[string]Status {
 	if len(statuses) == 0 {
 		return statuses
 	}
-	limit := budget / len(statuses)
 	out := make(map[string]Status, len(statuses))
 	for id, s := range statuses {
-		if limit == 0 {
-			s.Message = ""
-		} else {
-			s.Message, _ = operation.BoundOutput(s.Message, limit)
-		}
+		s.Message, _ = operation.BoundOutput(s.Message, limit)
 		out[id] = s
 	}
 

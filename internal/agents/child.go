@@ -395,6 +395,13 @@ func (m *Manager) observe(c *child, e core.Event) (bool, *stopCheck) {
 	case session.Notice:
 		if e.Level == session.LevelError {
 			c.failed = e.Message
+			if e.StartFailed && (c.stopping == nil || c.stopping.idle) {
+				// An automatic wake can fail before RunStarted. Give its
+				// error a generation, unless the old stall is still draining.
+				// A chained start can also fail before the prior run's Idle.
+				c.last = nil
+				m.woken(c)
+			}
 		}
 	case core.RunStarted:
 		c.deferredIdle = false
