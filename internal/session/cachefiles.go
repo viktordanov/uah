@@ -21,7 +21,7 @@ import (
 )
 
 // Cache ownership authorizes only Go's action indexes and content-addressed
-// build outputs. Keep the marker, README, trim file and directory structure.
+// build outputs. Keep the marker, Go metadata and directory structure.
 // A pin, link, different filesystem or unknown layout protects the whole cache.
 const (
 	cachePin    = ".pin"
@@ -114,7 +114,7 @@ func (t *cacheTree) visit(ctx context.Context, dir *os.File, bucket, executableK
 		}
 		if bucket == "" {
 			switch name {
-			case cacheIDFile, "README", "trim.txt":
+			case cacheIDFile, "README", "trim.txt", "testexpire.txt":
 			case cachePin:
 				t.reason = "pinned"
 			default:
@@ -169,6 +169,11 @@ func (t *cacheTree) subdir(ctx context.Context, parent *os.File, info fs.FileInf
 	case bucket == "" && lowerHex(name, 2):
 		bucket = name
 	case executableKey == "" && bucket != "" && goEntry(bucket, name) && strings.HasSuffix(name, "-d"):
+		// On a cache hit Go marks the directory containing the executable.
+		// The file inside can retain its original build time.
+		if info.ModTime().After(t.newest) {
+			t.newest = info.ModTime()
+		}
 		executableKey = name
 	default:
 		t.reason = unsafeCache

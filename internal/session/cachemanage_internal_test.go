@@ -110,11 +110,13 @@ func TestPruneCachesGoActionAndExecutable(t *testing.T) {
 	require.NoError(t, os.Chmod(program, 0o700))
 	cacheWrite(t, filepath.Join(f.dir, "README"), "keep")
 	cacheWrite(t, filepath.Join(f.dir, "trim.txt"), "keep")
+	cacheWrite(t, filepath.Join(f.dir, "testexpire.txt"), "keep")
 	assert.Equal(t, int64(3+175+7), f.deleteAll(t).Removed)
 	assert.NoFileExists(t, action)
 	assert.NoFileExists(t, program)
 	assert.FileExists(t, filepath.Join(f.dir, "README"))
 	assert.FileExists(t, filepath.Join(f.dir, "trim.txt"))
+	assert.FileExists(t, filepath.Join(f.dir, "testexpire.txt"))
 }
 
 func TestPruneCachesFinalSwap(t *testing.T) {
@@ -267,4 +269,21 @@ func TestCacheLeaseRequiresOriginalOpenFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPruneCachesExecutableHit(t *testing.T) {
+	t.Parallel()
+	f := cacheSession(t, t.TempDir(), "one", "", 48*time.Hour)
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("binary")))
+	dir := filepath.Join(f.dir, digest[:2], digest+"-d")
+	program := filepath.Join(dir, "hello")
+	cacheWrite(t, program, "binary")
+	require.NoError(t, os.Chmod(program, 0o700))
+	old := time.Now().Add(-48 * time.Hour)
+	require.NoError(t, os.Chtimes(program, old, old))
+	policy := CachePolicy{OlderThan: 24 * time.Hour, Delete: true}
+	require.Zero(t, f.prune(t, policy).Removed)
+	require.FileExists(t, program)
+	require.NoError(t, os.Chtimes(dir, old, old))
+	require.Equal(t, int64(9), f.prune(t, policy).Removed)
 }
