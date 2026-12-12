@@ -8,13 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
 
 // ReviewTarget selects a commit against its first parent, a branch's
-// merge base against the work tree, or (both empty) HEAD against the work
-// tree. Both work tree comparisons include untracked files.
+// merge base against the work tree, or (both empty) the staged and
+// unstaged changes. Both work tree comparisons include untracked files.
 type ReviewTarget struct {
 	Branch string
 	Commit string
@@ -33,12 +34,12 @@ type ReviewMap struct {
 	digest      [sha256.Size]byte
 	paths       map[string][]reviewRange
 	description strings.Builder
-	files       int
 }
 
 const (
 	maxReviewMap  = 16 << 10
 	maxReviewData = 8 << 20
+	mapLimit      = "the Git changes exceeded the review map limits"
 )
 
 // CaptureReview collects a review once, before the reviewer starts.
@@ -93,28 +94,48 @@ func (m *ReviewMap) resolve(ctx context.Context) (string, error) {
 	return head, err
 }
 
+// Share the limits across all views. Identical file patches are common:
+// a staged-only edit is also part of the diff against HEAD. Discard these
+// counters and fingerprints after building the map.
+type reviewCapture struct {
+	*ReviewMap
+
+	seen      map[[sha256.Size]byte]bool
+	lines     map[string]int
+	remaining int
+}
+
 func (m *ReviewMap) collect(ctx context.Context, head string) error {
 	sum := sha256.New()
 	fmt.Fprintf(sum, "%s\x00%s\x00%s\x00%s\x00", m.root, m.Base, m.Commit, head)
-	patchText, err := reviewDiff(ctx, m.root, m.Base, m.Commit)
+	var staged bool
+	if m.Commit == "" {
+		var err error
+		staged, err = m.index(ctx, sum)
+		if err != nil || m.Problem != "" {
+			return err
+		}
+	}
+	args, err := reviewDiffArgs(ctx, m.root)
 	if err != nil {
 		return err
 	}
-	_, _ = io.WriteString(sum, patchText)
-	if !m.tracked(ctx, patchText) {
-		return nil
+	scan := reviewCapture{
+		ReviewMap: m, seen: make(map[[sha256.Size]byte]bool),
+		lines: make(map[string]int), remaining: maxReviewData,
 	}
-	if m.Commit == "" {
-		// Staging a different change and then restoring the working copy
-		// leaves the net diff identical. A reviewer can inspect the index
-		// separately, so a change there must invalidate the scope too.
-		index, err := reviewGit(ctx, m.root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames",
-			"--no-ext-diff", "--no-textconv", "--no-relative", "-O"+os.DevNull, "-z", m.Base, "--")
+	for _, view := range m.views(staged) {
+		text, err := reviewGit(ctx, m.root, slices.Concat(args, view.revisions, []string{"--"})...)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(sum, "\x00index\x00%x", sha256.Sum256([]byte(index)))
-		if err := m.untracked(ctx, sum); err != nil {
+		fmt.Fprintf(sum, "\x00%s\x00%x", view.name, sha256.Sum256([]byte(text)))
+		if !scan.tracked(ctx, text, view.name) {
+			return nil
+		}
+	}
+	if m.Commit == "" {
+		if err := scan.untracked(ctx, sum); err != nil {
 			return err
 		}
 	}
@@ -123,10 +144,53 @@ func (m *ReviewMap) collect(ctx context.Context, head string) error {
 	return nil
 }
 
+// An unresolved index can have a clean-looking work tree, even when
+// compared to HEAD. Check the index directly before trusting any diff.
+func (m *ReviewMap) index(ctx context.Context, sum hash.Hash) (bool, error) {
+	unmerged, err := reviewGit(ctx, m.root, "ls-files", "--unmerged", "-z", "--")
+	if err != nil {
+		return false, err
+	}
+	if unmerged != "" {
+		m.Problem = "the Git index contains unresolved merge conflicts"
+
+		return false, nil
+	}
+	raw, err := reviewGit(ctx, m.root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames",
+		"--no-color", "--no-ext-diff", "--no-textconv", "--no-relative",
+		"--submodule=short", "--ignore-submodules=dirty", "-O"+os.DevNull, "-z", m.Base, "--")
+	if err != nil {
+		return false, err
+	}
+	fmt.Fprintf(sum, "\x00index\x00%x", sha256.Sum256([]byte(raw)))
+
+	return raw != "", nil
+}
+
+type reviewView struct {
+	name      string
+	revisions []string
+}
+
+// Keep the net line numbers, including shifts caused by unstaged edits.
+// The uncommitted target also covers both sides of the index separately:
+// one change can undo another, leaving no net change at all.
+func (m *ReviewMap) views(staged bool) []reviewView {
+	if m.Commit != "" {
+		return []reviewView{{revisions: []string{m.Base, m.Commit}}}
+	}
+	views := []reviewView{{revisions: []string{m.Base}}}
+	if staged && m.target.Branch == "" {
+		views = append(views, reviewView{name: "staged", revisions: []string{"--cached", m.Base}}, reviewView{name: "unstaged"})
+	}
+
+	return views
+}
+
 // Process one file at a time through the same parser as /diff. Its
 // context lines let a citation include nearby lines, but a citation
 // still has to overlap an actual addition or deletion.
-func (m *ReviewMap) tracked(ctx context.Context, text string) bool {
+func (m *reviewCapture) tracked(ctx context.Context, text, view string) bool {
 	if strings.Contains(text, "\ndiff --cc ") || strings.Contains(text, "\ndiff --combined ") {
 		m.Problem = "unsupported or conflicted Git diff"
 
@@ -141,12 +205,7 @@ func (m *ReviewMap) tracked(ctx context.Context, text string) bool {
 		if i := strings.Index(text, "\ndiff --git "); i >= 0 {
 			end = i + 1
 		}
-		files := parse(text[:end])
-		if len(files) != 1 || files[0].Omitted != 0 {
-			m.Problem = "the Git changes exceeded the review map limits"
-			return false
-		}
-		if !m.addFile(files[0]) {
+		if !m.trackedFile(text[:end], view) {
 			return false
 		}
 		text = text[end:]
@@ -155,7 +214,29 @@ func (m *ReviewMap) tracked(ctx context.Context, text string) bool {
 	return true
 }
 
-func (m *ReviewMap) untracked(ctx context.Context, sum hash.Hash) error {
+func (m *reviewCapture) trackedFile(text, view string) bool {
+	key := sha256.Sum256([]byte(text))
+	if m.seen[key] {
+		return true
+	}
+	m.seen[key] = true
+	m.remaining -= len(text)
+	if m.remaining < 0 {
+		m.Problem = mapLimit
+
+		return false
+	}
+	files := parse(text)
+	if len(files) != 1 || files[0].Omitted != 0 {
+		m.Problem = mapLimit
+
+		return false
+	}
+
+	return m.addFile(files[0], view)
+}
+
+func (m *reviewCapture) untracked(ctx context.Context, sum hash.Hash) error {
 	list, err := reviewGit(ctx, m.root, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil || list == "" {
 		return err
@@ -177,13 +258,13 @@ func (m *ReviewMap) untracked(ctx context.Context, sum hash.Hash) error {
 		if err != nil {
 			return err
 		}
-		if f.Note == NoteLarge {
+		if f.Note == NoteLarge || int64(len(data)) > remaining {
 			m.Problem = "untracked files exceeded the review map limits"
 			return nil
 		}
 		remaining -= int64(len(data))
 		fmt.Fprintf(sum, "\x00%s\x00%s\x00%x", path, f.Note, sha256.Sum256(data))
-		if !m.addFile(f) {
+		if !m.addFile(f, "") {
 			return nil
 		}
 	}

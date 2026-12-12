@@ -363,7 +363,7 @@ uah review --base main -o REVIEW.md       # also write the review to a file, in 
 
 For CI, check three things in `--json`. A `status` of `ok` means the reviewer answered. A `validity` of `valid` means the required fields were present and each finding cited a changed line in the selected Git scope. Check `overall_correctness` separately. A valid review that finds a bug still exits 0.
 
-A missing, unexpected or miscapitalized field, malformed answer, bad location or review limit gives `incomplete`. Custom instructions without a Git target, a partial change map or a scope that changed during review give `unverified`. A failed or interrupted run gives `unavailable`. Inspect `validity_reason` and `raw_response` for details. The review keeps the findings and any warning, including in the `-o` file.
+A missing, unexpected or miscapitalized field, malformed answer, bad location or review limit gives `incomplete`. Custom instructions without a Git target, a partial change map, unresolved index entries in a working tree review or a scope that changed during review give `unverified`. An uncommitted review can cite a staged change even if the working tree undoes it. A failed or interrupted run gives `unavailable`. Inspect `validity_reason` and `raw_response` for details. The review keeps the findings and any warning, including in the `-o` file.
 
 The findings stay in a session for the agent. The last line on stderr names it, and `--json` has it as `session_id` (with the reviewer's own as `reviewer_session_id`):
 

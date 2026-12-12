@@ -60,12 +60,13 @@ func reviewCommitBase(ctx context.Context, root, commit string) (string, error) 
 	return emptyTree(ctx, root)
 }
 
-func reviewDiff(ctx context.Context, root, base, commit string) (string, error) {
+// Use the same filter overrides and presentation for every review view.
+func reviewDiffArgs(ctx context.Context, root string) ([]string, error) {
 	// A work-tree diff can invoke a clean or process filter even with
 	// --no-ext-diff and --no-textconv. Disable every configured driver.
 	keys, err := reviewGit(ctx, root, "config", "--name-only", "--null", "--list")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var args []string
 	for key := range strings.SplitSeq(keys, "\x00") {
@@ -84,10 +85,7 @@ func reviewDiff(ctx context.Context, root, base, commit string) (string, error) 
 	args = append(args, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative",
 		"--src-prefix=a/", "--dst-prefix=b/", "--full-index", "--submodule=short", "--ignore-submodules=dirty",
 		"--unified=10", "--inter-hunk-context=0", "--diff-algorithm=myers", "--indent-heuristic",
-		"--find-renames", "-l"+strconv.Itoa(maxUntracked), "-O"+os.DevNull, base)
-	if commit != "" {
-		args = append(args, commit)
-	}
+		"--find-renames", "-l"+strconv.Itoa(maxUntracked), "-O"+os.DevNull)
 
-	return reviewGit(ctx, root, append(args, "--")...)
+	return args, nil
 }

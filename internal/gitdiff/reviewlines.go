@@ -59,16 +59,28 @@ func reviewRanges(h patch.DiffHunk, kind string) []reviewRange {
 	return ranges
 }
 
-func (m *ReviewMap) addFile(f File) bool {
+func (m *reviewCapture) addFile(f File, view string) bool {
+	path := cmp.Or(f.MovePath, f.Path)
+	n, known := m.lines[path]
+	if !known && len(m.lines) >= maxUntracked {
+		m.Problem = mapLimit
+
+		return false
+	}
 	var added, removed []reviewRange
 	if f.Untracked && f.Added > 0 {
 		added = []reviewRange{{1, f.Added, 1, f.Added}}
 	}
 	for _, h := range f.Hunks {
+		n += len(h.Lines)
+		if n > maxLines {
+			m.Problem = mapLimit
+
+			return false
+		}
 		removed = append(removed, reviewRanges(h, "-")...)
 		added = append(added, reviewRanges(h, "+")...)
 	}
-	path := cmp.Or(f.MovePath, f.Path)
 	var row strings.Builder
 	fmt.Fprintf(&row, "%q", path)
 	if f.MovePath != "" {
@@ -83,15 +95,18 @@ func (m *ReviewMap) addFile(f File) bool {
 	for _, r := range removed {
 		fmt.Fprintf(&row, " -%s", r)
 	}
+	if view != "" {
+		fmt.Fprintf(&row, " (%s)", view)
+	}
 	if f.Note != "" {
 		fmt.Fprintf(&row, " (%q)", f.Note)
 	}
 	row.WriteByte('\n')
-	if m.files >= maxUntracked || m.description.Len()+row.Len() > maxReviewMap {
-		m.Problem = "the Git changes exceeded the review map limits"
+	if m.description.Len()+row.Len() > maxReviewMap {
+		m.Problem = mapLimit
 		return false
 	}
-	m.files++
+	m.lines[strings.Clone(path)] = n
 	m.description.WriteString(row.String())
 	m.record(path, added)
 	m.record(f.Path, removed)
@@ -119,7 +134,7 @@ func (m *ReviewMap) record(rel string, ranges []reviewRange) {
 // because they may themselves contain line breaks or instructions.
 func (m *ReviewMap) Description() string {
 	const partial = "Partial map. Some paths or lines are missing."
-	if m.files == 0 {
+	if m.description.Len() == 0 {
 		if m.Problem != "" && m.Base != "" {
 			return partial
 		}
