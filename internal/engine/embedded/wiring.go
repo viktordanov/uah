@@ -114,6 +114,8 @@ type wiring struct {
 	// shellSession is the session's background shells, which the run's
 	// starts go to (shells.attach).
 	shellSession *sessionShells
+	// mcpRun bounds tool calls, including jobs restored from the session.
+	mcpRun mcpRun
 	// bridge is the session's tool bridge when the run offers it
 	// (bridge.go): its socket and bin directory go into every policy.
 	bridge  *bridge
@@ -194,7 +196,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	approvals, stopApprovals := context.WithCancel(runCtx)
 	w.closers = append(w.closers, closer{close: func() error { stopApprovals(); return nil }})
 
-	registry, err := w.tools(runCtx, approvals, req, s.id)
+	registry, err := w.tools(ctx, runCtx, approvals, req, s.id)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +210,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
-	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP), newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id)), newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
+	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id)), newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
 	first := compaction.Trigger("")
 	switch {
 	case opts.Clear:

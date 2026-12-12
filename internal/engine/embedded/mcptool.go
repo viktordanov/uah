@@ -71,7 +71,7 @@ type mcpGate struct {
 	changes *approval.Changes
 	// approved, when set, reports the tools the session's scope approved
 	// in advance: they run as with approval_mode approve.
-	approved func(name string) bool
+	approved map[[2]string]bool // raw server and tool, fixed for the run
 	// yolo, when set, reports yolo mode, where every tool runs unasked.
 	yolo func() bool
 	// servers, when set, reports the servers the resource tools may reach
@@ -79,16 +79,14 @@ type mcpGate struct {
 	servers func(server string) bool
 }
 
-// withMCP adds the tools the request does not disallow, and with
-// resources, the resource tools it does not disallow.
-func withMCP(r tool.Registry, tools []mcp.Tool, resources bool, disallowed []string, gate mcpGate) tool.Registry {
-	tools = slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool { return slices.Contains(disallowed, t.Name) })
+// withMCP adds this run's tools and resource requests.
+func withMCP(r tool.Registry, run mcpRun, gate mcpGate) tool.Registry {
 	var defs []tool.Definition
-	if resources {
-		defs = slices.DeleteFunc(resourceTools(), func(d tool.Definition) bool { return slices.Contains(disallowed, d.Tool.Name) })
+	if len(run.resources) > 0 {
+		defs = slices.DeleteFunc(resourceTools(), func(d tool.Definition) bool { return !slices.Contains(run.resources, d.Tool.Name) })
 	}
 
-	return mcpRegistry{Registry: r, tools: tools, resources: defs, gate: gate}
+	return mcpRegistry{Registry: r, tools: run.tools, resources: defs, gate: gate}
 }
 
 func (r mcpRegistry) StaticDefinitions() []tool.Definition {
@@ -160,11 +158,11 @@ func (t mcpTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 // decides, as a sandbox escalation does, at most until ctx ends.
 func (g mcpGate) check(ctx context.Context, t mcp.Tool, args string) string {
 	if g.m != nil {
-		if mode, ok := g.m.ToolApproval(t.Name); ok {
+		if mode, ok := g.m.ToolApproval(t); ok {
 			t.Approval = mode // "don't ask again" applies at once
 		}
 	}
-	if g.approved != nil && g.approved(t.Name) {
+	if g.approved[[2]string{t.Server, t.Tool}] {
 		t.Approval = mcp.ApprovalApprove
 	}
 	if !t.NeedsApproval() || g.yolo != nil && g.yolo() || hookAllowed(ctx) {
@@ -181,12 +179,12 @@ func (g mcpGate) check(ctx context.Context, t mcp.Tool, args string) string {
 	if g.m != nil {
 		p.MCPTool = t.Name
 	}
-	answer, settled := approval.AskUnless(ctx, g.ask, p, g.changes, func() bool { return g.alwaysAllowed(t.Name) })
+	answer, settled := approval.AskUnless(ctx, g.ask, p, g.changes, func() bool { return g.alwaysAllowed(t) })
 	if settled {
 		return ""
 	}
 	if answer == approval.ApproveTool && g.m != nil {
-		if err := g.m.AlwaysAllow(t.Name); err != nil && g.warn != nil {
+		if err := g.m.AlwaysAllow(t); err != nil && g.warn != nil {
 			g.warn(err.Error())
 		}
 		g.changes.Notify()
@@ -202,11 +200,11 @@ func (g mcpGate) check(ctx context.Context, t mcp.Tool, args string) string {
 }
 
 // alwaysAllowed reports whether "don't ask again" has allowed the tool.
-func (g mcpGate) alwaysAllowed(name string) bool {
+func (g mcpGate) alwaysAllowed(t mcp.Tool) bool {
 	if g.m == nil {
 		return false
 	}
-	mode, ok := g.m.ToolApproval(name)
+	mode, ok := g.m.ToolApproval(t)
 
 	return ok && mode == mcp.ApprovalApprove
 }

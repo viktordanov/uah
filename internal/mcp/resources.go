@@ -90,9 +90,10 @@ type ResourceRef struct {
 
 // ListResources lists one server's resources a page at a time, or with
 // server empty every ready server's, all pages, leaving out a server that
-// fails (logged), as Codex does.
-func (m *Manager) ListResources(ctx context.Context, server, cursor string) (ResourceList, error) {
-	entries, next, err := listPage(ctx, m, server, cursor, "resources/list", listAllResources,
+// fails (logged), as Codex does. When set, within limits the aggregate
+// list to the servers that were ready at the start of the run.
+func (m *Manager) ListResources(ctx context.Context, server, cursor string, within ...string) (ResourceList, error) {
+	entries, next, err := listPage(ctx, m, within, server, cursor, "resources/list", listAllResources,
 		func(ctx context.Context, cs *sdk.ClientSession, cursor string) ([]*sdk.Resource, string, error) {
 			r, err := cs.ListResources(ctx, &sdk.ListResourcesParams{Cursor: cursor})
 			if err != nil {
@@ -109,8 +110,8 @@ func (m *Manager) ListResources(ctx context.Context, server, cursor string) (Res
 }
 
 // ListResourceTemplates is ListResources for resource templates.
-func (m *Manager) ListResourceTemplates(ctx context.Context, server, cursor string) (TemplateList, error) {
-	entries, next, err := listPage(ctx, m, server, cursor, "resources/templates/list", listAllTemplates,
+func (m *Manager) ListResourceTemplates(ctx context.Context, server, cursor string, within ...string) (TemplateList, error) {
+	entries, next, err := listPage(ctx, m, within, server, cursor, "resources/templates/list", listAllTemplates,
 		func(ctx context.Context, cs *sdk.ClientSession, cursor string) ([]*sdk.ResourceTemplate, string, error) {
 			r, err := cs.ListResourceTemplates(ctx, &sdk.ListResourceTemplatesParams{Cursor: cursor})
 			if err != nil {
@@ -129,7 +130,7 @@ func (m *Manager) ListResourceTemplates(ctx context.Context, server, cursor stri
 // listPage lists one server's page from cursor, or with server empty
 // every server's whole list: each entry with its server, and the next
 // cursor.
-func listPage[T any](ctx context.Context, m *Manager, server, cursor, method string,
+func listPage[T any](ctx context.Context, m *Manager, within []string, server, cursor, method string,
 	every func(context.Context, *sdk.ClientSession) ([]T, error),
 	page func(context.Context, *sdk.ClientSession, string) ([]T, string, error),
 ) ([]map[string]any, string, error) {
@@ -138,7 +139,7 @@ func listPage[T any](ctx context.Context, m *Manager, server, cursor, method str
 		if cursor != "" {
 			return nil, "", ErrCursorWithoutServer
 		}
-		byServer := everyServer(ctx, m, method, every)
+		byServer := everyServer(ctx, m, within, method, every)
 		for _, name := range sortedKeys(byServer) {
 			for _, v := range byServer[name] {
 				entries = append(entries, withServer(name, v))
@@ -170,6 +171,9 @@ func listPage[T any](ctx context.Context, m *Manager, server, cursor, method str
 // URI beside them, as Codex's read_mcp_resource returns them, and the
 // server's whole result.
 func (m *Manager) ReadResource(ctx context.Context, server, uri string) (map[string]any, *sdk.ReadResourceResult, error) {
+	// A user can submit @server:uri before interactive startup even begins.
+	// Only start the named server, then await its connection in request.
+	m.start(map[string]bool{server: true})
 	var r *sdk.ReadResourceResult
 	err := m.request(ctx, server, func(ctx context.Context, cs *sdk.ClientSession) (err error) {
 		r, err = cs.ReadResource(ctx, &sdk.ReadResourceParams{URI: uri})
@@ -194,7 +198,7 @@ func (m *Manager) ReadResource(ctx context.Context, server, uri string) (map[str
 // server and URI order.
 func (m *Manager) Resources(ctx context.Context) []ResourceRef {
 	var out []ResourceRef
-	byServer := everyServer(ctx, m, "resources/list", listAllResources)
+	byServer := everyServer(ctx, m, nil, "resources/list", listAllResources)
 	for _, name := range sortedKeys(byServer) {
 		for _, r := range byServer[name] {
 			out = append(out, ResourceRef{Server: name, URI: r.URI, Name: cmp.Or(r.Title, r.Name), Description: r.Description})
@@ -218,12 +222,12 @@ func listAllTemplates(ctx context.Context, cs *sdk.ClientSession) ([]*sdk.Resour
 // everyServer runs list on every ready server that offers resources, at
 // once, each within its tool timeout. A server that fails is logged and
 // left out, so one broken server does not hide the others.
-func everyServer[T any](ctx context.Context, m *Manager, method string, list func(context.Context, *sdk.ClientSession) ([]T, error)) map[string][]T {
+func everyServer[T any](ctx context.Context, m *Manager, within []string, method string, list func(context.Context, *sdk.ClientSession) ([]T, error)) map[string][]T {
 	m.mu.Lock()
 	sessions := map[string]*sdk.ClientSession{}
 	timeouts := map[string]time.Duration{}
 	for name, s := range m.servers {
-		if s.state == StateReady && s.caps != nil && s.caps.Resources != nil {
+		if (within == nil || slices.Contains(within, name)) && s.state == StateReady && s.caps != nil && s.caps.Resources != nil {
 			sessions[name], timeouts[name] = s.session, s.cfg.ToolTimeout()
 		}
 	}

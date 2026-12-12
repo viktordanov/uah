@@ -16,6 +16,8 @@ func TestMentions(t *testing.T) {
 	t.Parallel()
 	got := mcp.Mentions("see @docs:test://a/b, and @docs:test://a/b again; @nope:x://y @docs: @src/main.go (@git:repo://log)", []string{"docs", "git"})
 	assert.Equal(t, []mcp.Mention{{Server: "docs", URI: "test://a/b"}}, got, "once each; unknown servers, empty URIs, files, and (@ are not mentions")
+	got = mcp.Mentions("@team:docs:test://hello @team/docs:test://world", []string{"team:docs", "team", "team/docs"})
+	assert.Equal(t, []mcp.Mention{{Server: "team:docs", URI: "test://hello"}, {Server: "team/docs", URI: "test://world"}}, got)
 	got = mcp.Mentions("@git:repo://log.", []string{"git"})
 	assert.Equal(t, []mcp.Mention{{Server: "git", URI: "repo://log"}}, got)
 }
@@ -28,6 +30,8 @@ func TestWithoutResources(t *testing.T) {
 
 	assert.Equal(t, images.Join("read @docs:test://a [Image #1]\n\n"+mcp.ResourcesOmitted, []images.Image{img}), mcp.WithoutResources(text))
 	assert.Equal(t, "no resources", mcp.WithoutResources("no resources"))
+	assert.Equal(t, "read @docs:test://a [Image #1]", mcp.SubmissionText(text))
+	assert.Equal(t, mcp.ResourcesOmitted, mcp.SubmissionText(mcp.ResourcesOmitted), "preserve a manually typed phrase")
 }
 
 func TestSplitArgs(t *testing.T) {
