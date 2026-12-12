@@ -18,6 +18,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/compaction"
 )
 
 // runStore is the session a run records to.
@@ -65,6 +67,9 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		}
 	}
 	cut, err := withCuts(log, w.l.SessionsDir, string(id))
+	if prefix != nil && (err != nil || cut != log) {
+		return runStore{}, compaction.ErrMismatch
+	}
 	if err != nil {
 		return runStore{}, err
 	}

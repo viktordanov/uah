@@ -241,10 +241,11 @@ func boundedFork(ctx context.Context, store *localfile.Store, dir, parentID, cal
 			return forkHistory{}, false
 		} // ambiguous reused ID
 	}
-	rec, bad, err := compaction.OpenLog(dir, parentID).Last()
-	if err != nil || bad != 0 || rec == nil || summaryKey(dir, parentID) != p.key {
+	records, _, err := summaryRecords(dir, parentID, p.key)
+	if err != nil {
 		return forkHistory{}, false
 	}
+	rec := &records[len(records)-1]
 	items, err := store.CheckpointItems(ctx, p.Checkpoint, p.Fork.Items)
 	if err != nil {
 		return forkHistory{}, false

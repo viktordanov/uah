@@ -291,11 +291,7 @@ func initialCompaction(opts engine.Options) compaction.Trigger {
 // compaction lives until the run ends.
 func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first compaction.Trigger, focus string) (*compactor, error) {
 	log := compaction.OpenLog(w.l.SessionsDir, string(s.id))
-	records, corrupt, err := log.Records()
-	if err != nil {
-		return nil, err
-	}
-	cuts, err := compaction.OpenRewinds(w.l.SessionsDir, string(s.id)).Records()
+	records, corrupt, cuts, err := s.compactionState(log, w.l.SessionsDir)
 	if err != nil {
 		return nil, err
 	}

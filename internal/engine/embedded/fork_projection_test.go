@@ -2,6 +2,7 @@ package embedded_test
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +42,17 @@ func TestCheckpointBoundsTheFork(t *testing.T) {
 			dir := filepath.Join(e.StateDir, "sessions")
 			path := func(id string) string { return filepath.Join(dir, id+".session.jsonl") }
 			read := func(p string) []byte { t.Helper(); b, err := os.ReadFile(p); require.NoError(t, err); return b }
+			// Publication cannot use a pre-existing directory as a sidecar.
+			blocked := compaction.OpenLog(dir, "blocked").Path()
+			require.NoError(t, os.Mkdir(blocked, 0o700))
+			require.ErrorIs(t, eng.Fork(t.Context(), parent, "blocked", call), fs.ErrExist)
+			require.DirExists(t, blocked)
+			require.NoFileExists(t, path("blocked"))
 			require.NoError(t, eng.Fork(t.Context(), parent, "small", call))
+			before, side := read(path("small")), read(compaction.OpenLog(dir, "small").Path())
+			require.ErrorIs(t, eng.Fork(t.Context(), parent, "small", call), fs.ErrExist)
+			require.Equal(t, before, read(path("small")))
+			require.Equal(t, side, read(compaction.OpenLog(dir, "small").Path()))
 			require.NoError(t, os.Remove(filepath.Join(dir, parent+".checkpoint.json")))
 			require.NoError(t, eng.Fork(t.Context(), parent, "whole", call))
 			small, whole := read(path("small")), read(path("whole"))

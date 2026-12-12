@@ -94,3 +94,45 @@ func TestCheckpointRecompactionPreservesOriginalBoundaries(t *testing.T) {
 	ask(t, s, ev, "fifth")
 	require.Equal(t, []string{"first", "second", summaryText("TWO"), "third", "fourth", "fifth"}, e.llm.Requests()[6].UserTexts)
 }
+
+func TestCheckpointChangedAfterStoreOpen(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "before"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "after"})
+	eng := e.compacting(0)
+	s, ev := e.open(t, eng, "")
+	ask(t, s, ev, "first")
+	require.NoError(t, s.Compact())
+	ask(t, s, ev, "second")
+	id := s.ID()
+	require.NoError(t, s.Close())
+	dir := filepath.Join(e.StateDir, "sessions")
+	log := compaction.OpenLog(dir, id)
+	saved, err := os.ReadFile(log.Path())
+	require.NoError(t, err)
+	for _, change := range []string{"remove", "empty", "torn", "corrupt", "replace", "rewind"} {
+		t.Run(change, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(log.Path(), saved, 0o600))
+			err := embedded.RecheckCheckpoint(t, eng, id, func() {
+				switch change {
+				case "remove":
+					require.NoError(t, os.Remove(log.Path()))
+				case "empty":
+					require.NoError(t, os.Truncate(log.Path(), 0))
+				case "torn":
+					require.NoError(t, os.Truncate(log.Path(), int64(len(saved)-1)))
+				case "corrupt":
+					require.NoError(t, os.WriteFile(log.Path(), append([]byte("unreadable\n"), saved...), 0o600))
+				case "replace":
+					latest, _, err := log.Last()
+					require.NoError(t, err)
+					require.NotNil(t, latest)
+					latest.Summary = "other summary"
+					require.NoError(t, os.Remove(log.Path()))
+					require.NoError(t, log.Append(*latest))
+				case "rewind":
+					require.NoError(t, compaction.OpenRewinds(dir, id).Append(compaction.Rewind{From: 1, To: 1, MessageID: "rewound"}))
+				}
+			})
+			require.ErrorIs(t, err, compaction.ErrMismatch)
+		})
+	}
+}

@@ -51,18 +51,50 @@ type restoredPrefix struct {
 	active []sessionstore.Item
 }
 
-func summaryKey(dir, id string) string {
-	// A rewind, even a torn one, always takes the ordinary recovery path.
-	if _, err := os.Stat(filepath.Join(dir, id+".rewind.jsonl")); !errors.Is(err, fs.ErrNotExist) {
-		return ""
-	}
-	data, err := os.ReadFile(compaction.OpenLog(dir, id).Path())
-	if err != nil || len(data) == 0 || data[len(data)-1] != '\n' {
-		return ""
+// Keep the host's checkpoint input under the same 8 MiB cap as
+// localfile. Ordinary replay still accepts longer compaction histories.
+const maxSummaryBytes = 8 << 20
+
+func noRewind(dir, id string) bool {
+	// Even a torn rewind or a dangling link takes the ordinary path.
+	_, err := os.Lstat(filepath.Join(dir, id+".rewind.jsonl"))
+
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+func summarySnapshot(dir, id string) (compaction.LogSnapshot, string) {
+	data, err := compaction.OpenLog(dir, id).Snapshot(maxSummaryBytes)
+	if err != nil || !noRewind(dir, id) {
+		return nil, ""
 	}
 	sum := sha256.Sum256(data)
 
-	return resumeVersion + hex.EncodeToString(sum[:])
+	return data, resumeVersion + hex.EncodeToString(sum[:])
+}
+
+func summaryKey(dir, id string) string {
+	_, key := summarySnapshot(dir, id)
+
+	return key
+}
+
+// Check the bytes we actually decode. A later load of the same path
+// could describe a different summary or a newly rewound session.
+func summaryRecords(dir, id, expected string) ([]compaction.Record, string, error) {
+	snapshot, key := summarySnapshot(dir, id)
+	if key == "" || expected != "" && key != expected {
+		return nil, "", compaction.ErrMismatch
+	}
+	records, bad, err := snapshot.Records()
+	if err != nil || bad != 0 || len(records) == 0 || !noRewind(dir, id) {
+		return nil, "", compaction.ErrMismatch
+	}
+	last := &records[len(records)-1]
+	if last.Covered <= 0 || last.Hash == "" || last.Shape == "" {
+		return nil, "", compaction.ErrMismatch
+	}
+
+	return records, key, nil
 }
 
 // PrepareCheckpoint runs under the harness session lock. Both the
@@ -133,17 +165,11 @@ func (s replaySource) reconstruct(ctx context.Context, items []sessionstore.Item
 
 func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 	dir, id := filepath.Dir(s.log.path), string(s.log.id)
-	key := summaryKey(dir, id)
-	if key == "" {
-		return nil
-	}
-	rec, bad, err := compaction.OpenLog(dir, id).Last()
+	records, key, err := summaryRecords(dir, id, "")
 	if err != nil {
-		return err
-	}
-	if bad != 0 || rec == nil || rec.Covered <= 0 || rec.Shape == "" {
 		return nil
 	}
+	rec := &records[len(records)-1]
 
 	return s.log.SaveCheckpoint(ctx, s.log.id, cursor, key, func(items []sessionstore.Item) (jsontext.Value, error) {
 		recovery, err := s.reconstruct(ctx, items)

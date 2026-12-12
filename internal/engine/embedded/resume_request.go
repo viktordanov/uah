@@ -34,6 +34,27 @@ func (s runStore) recovery() *coordinator.Recovery {
 	return &seed
 }
 
+// A projected history cannot be paired with a different compaction
+// record. After opening the store, fail the run rather than mixing a
+// stale prefix with full replay. A new open can recover from the log.
+func (s runStore) compactionState(log compaction.Log, dir string) ([]compaction.Record, int, compaction.Cuts, error) {
+	if s.prefix != nil {
+		if s.prefix.key == "" {
+			return nil, 0, nil, compaction.ErrMismatch
+		}
+		records, _, err := summaryRecords(dir, string(s.id), s.prefix.key)
+
+		return records, 0, nil, err
+	}
+	records, corrupt, err := log.Records()
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	cuts, err := compaction.OpenRewinds(dir, string(s.id)).Records()
+
+	return records, corrupt, cuts, err
+}
+
 func (s runStore) anchor() *resumeAnchor {
 	if s.prefix == nil {
 		return nil
@@ -68,7 +89,6 @@ func (l *logStore) openHistory(ctx context.Context) (logHead, []sessionstore.Ite
 		if !p.Current(l.path) {
 			return logHead{}, nil, fmt.Errorf("session %q changed before open", l.id)
 		}
-		l.prefix = nil
 		items := make([]sessionstore.Item, 0, len(p.Metadata)+len(p.Tail))
 		items = append(items, p.Metadata...)
 
@@ -106,6 +126,9 @@ func (c *compactor) savePrefix(ctx context.Context, cursor localfile.Cursor) {
 // An ordinary resumed request only needs to apply the saved tail rules.
 // An effort update kept for routing is not transmitted a second time.
 func (c *compactor) projectLocked(input []llm.Item) ([]llm.Item, int, error) {
+	if c.record == nil {
+		return nil, 0, compaction.ErrMismatch
+	}
 	rec := *c.record
 	if a := c.anchor; a != nil && a.raw == nil {
 		if len(input) < 1+a.prefix {
@@ -132,6 +155,11 @@ func (c *compactor) expandLocked(input []llm.Item) []llm.Item {
 func (c *compactor) historyForSummary(ctx context.Context, input []llm.Item) ([]llm.Item, error) {
 	c.mu.Lock()
 	a := c.anchor
+	if a != nil && (c.record == nil || c.record.Covered <= 0 || a.prefix < 0 || len(input) <= a.prefix || c.source.log == nil) {
+		c.mu.Unlock()
+
+		return nil, compaction.ErrMismatch
+	}
 	if a == nil || a.raw != nil {
 		out := c.expandLocked(input)
 		c.mu.Unlock()

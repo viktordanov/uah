@@ -18,6 +18,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -196,7 +197,11 @@ func NewRecord(input []llm.Item, summary string, trigger Trigger, model string, 
 // NewRecordCovering covers the first covered items after input's system
 // message with the summary (see CoverableKeeping).
 func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Trigger, model string, at time.Time) (Record, error) {
-	items := input[min(1, len(input)) : 1+covered]
+	start := min(1, len(input))
+	if covered < 0 || covered > len(input)-start {
+		return Record{}, ErrMismatch
+	}
+	items := input[start : start+covered]
 	hash, err := Hash(items)
 	if err != nil {
 		return Record{}, err
@@ -209,6 +214,12 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 	return Record{Covered: covered, Shape: shape, Hash: hash, Summary: summary, Trigger: trigger, Model: model, At: at}, nil
 }
 
+// A covered range starts after the system item. Its end must fit in
+// an int even before a particular history is available to check it.
+func (r Record) validRange() bool {
+	return r.Covered >= 0 && r.Covered < math.MaxInt && r.Floor >= 0 && r.Floor <= r.Covered
+}
+
 // Apply rewrites input, whose first item is the system message, with the
 // record: the system message, the covered developer messages (Developer),
 // the covered user messages that Kept keeps (up to the record's cap), or
@@ -218,10 +229,13 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 // becomes a user-role note, so no output lacks its call. A record that
 // covers nothing only elides and deletes.
 func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
-	if rec.Covered <= 0 || len(input) == 0 {
+	if !rec.validRange() {
+		return nil, fmt.Errorf("%w: invalid coverage %d or floor %d", ErrMismatch, rec.Covered, rec.Floor)
+	}
+	if rec.Covered == 0 {
 		return Delete(Elide(input, rec.Elided), rec.Deleted), nil
 	}
-	if len(input) < 1+rec.Covered {
+	if rec.Covered >= len(input) {
 		return nil, fmt.Errorf("%w: it covers %d items, the history has %d", ErrMismatch, rec.Covered, len(input)-1)
 	}
 	covered, tail := input[1:1+rec.Covered], input[1+rec.Covered:]
@@ -229,7 +243,7 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 		return nil, err
 	}
 	developer := Developer(covered)
-	kept := rec.kept(covered[min(rec.Floor, len(covered)):])
+	kept := rec.kept(covered[rec.Floor:])
 	out := make([]llm.Item, 0, 2+len(developer)+len(kept)+len(tail))
 	out = append(out, input[0])
 	out = append(out, developer...)
