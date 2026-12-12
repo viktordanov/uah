@@ -13,9 +13,10 @@ import (
 // frame is where a block is drawn: its width, whether it sits in a
 // quote, whose text is dim and italic, and how deep in lists it is.
 type frame struct {
-	w      int
-	quoted bool
-	depth  int
+	w       int
+	quoted  bool
+	depth   int
+	preview *codePreview
 }
 
 // base is the style a frame's text starts with.
@@ -37,7 +38,15 @@ func (r *Renderer) block(src []byte, n ast.Node, f frame) []string {
 	case *ast.ThematicBreak:
 		return []string{r.st.Dim.Render(strings.Repeat("─", min(f.w, 40)))}
 	case *ast.FencedCodeBlock:
-		return r.codeBlock(string(n.Language(src)), lines(src, n), f.w)
+		lang, code := string(n.Language(src)), lines(src, n)
+		// Goldmark includes every code line up to EOF in an open
+		// fence. A closing fence lies past the last code segment.
+		segs := n.Lines()
+		if f.preview != nil && segs.Len() > 0 && segs.At(segs.Len()-1).Stop == len(src) {
+			return r.previewCode(f.preview, lang, code, f.w)
+		}
+
+		return r.codeBlock(lang, code, f.w)
 	case *ast.CodeBlock:
 		return r.codeBlock("", lines(src, n), f.w)
 	case *ast.Blockquote:
@@ -101,7 +110,9 @@ func (r *Renderer) list(src []byte, l *ast.List, f frame) []string {
 		width = len(strconv.Itoa(l.Start+l.ChildCount()-1)) + 1
 	}
 	hang := strings.Repeat(" ", width+1)
-	inner := frame{w: f.w - len(hang), quoted: f.quoted, depth: f.depth + 1}
+	inner := f
+	inner.w -= len(hang)
+	inner.depth++
 	var out []string
 	i := 0
 	for item := l.FirstChild(); item != nil; item = item.NextSibling() {

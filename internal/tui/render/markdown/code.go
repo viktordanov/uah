@@ -31,21 +31,50 @@ const WrapParam = "uah-wrap"
 // after the first starts with WrapMark in place of the padding; Codex cuts
 // such a line off instead.
 // A diff's + and - lines sit on the edit tool's tints instead of the band.
-// While a fence is still open its last line is usually incomplete: the
-// complete lines are highlighted as one piece, which stays cached until the
-// next newline, and the partial line on its own.
 func (r *Renderer) codeBlock(lang, code string, w int) []string {
-	var hl []string
-	if i := strings.LastIndexByte(code, '\n'); i >= 0 && i < len(code)-1 {
-		hl = append(slices.Clip(r.highlight(lang, code[:i])), r.highlight(lang, code[i+1:])...)
-	} else {
-		hl = r.highlight(lang, strings.TrimSuffix(code, "\n"))
+	code = strings.TrimSuffix(code, "\n")
+	hl := r.highlight(lang, code)
+
+	return r.codeRows(make([]string, 0, len(hl)), lang, code, w, hl)
+}
+
+// codePreview keeps the wrapped, tinted rows of complete lines only.
+// Chroma has no resumable lexer. The growing prefix stays out of the
+// cache of finished blocks, and the partial line is redrawn on each delta.
+type codePreview struct {
+	lang, complete string
+	width          int
+	rows           []string
+	used           bool // this update still ends in an open fence
+}
+
+func (r *Renderer) previewCode(p *codePreview, lang, code string, w int) []string {
+	if p.lang != lang || p.width != w || !strings.HasPrefix(code, p.complete) {
+		*p = codePreview{lang: lang, width: w}
 	}
+	p.used = true
+	end := strings.LastIndexByte(code, '\n') + 1
+	if end > len(p.complete) {
+		more := code[len(p.complete) : end-1]
+		plain := r.plainCode(strings.Split(untab(more), "\n"))
+		p.rows = r.codeRows(p.rows, lang, more, w, plain)
+		p.complete = code[:end]
+	}
+	if end == len(code) && len(p.rows) > 0 {
+		return p.rows
+	}
+	tail := code[end:]
+
+	return r.codeRows(slices.Clip(p.rows), lang, tail, w, []string{r.st.Code.Render(untab(tail))})
+}
+
+// codeRows lays out both previews and highlighted blocks, preserving the
+// same wrap tags and diff backgrounds for selection throughout the stream.
+func (r *Renderer) codeRows(out []string, lang, code string, w int, hl []string) []string {
 	var src []string
 	if isDiff(lang) {
-		src = strings.Split(strings.TrimSuffix(code, "\n"), "\n")
+		src = strings.Split(code, "\n")
 	}
-	out := make([]string, 0, len(hl))
 	for i, l := range hl {
 		band := r.st.Band
 		if i < len(src) {
@@ -60,7 +89,7 @@ func (r *Renderer) codeBlock(lang, code string, w int) []string {
 			if len(pieces) > 1 {
 				line = WrapTag(j, ansi.StringWidth(piece)) + line
 			}
-			if i == 0 && j == 0 {
+			if len(out) == 0 {
 				line = r.labeled(line, lang, w)
 			}
 			out = append(out, band(line, w))
