@@ -71,11 +71,13 @@ func (p *HistoryPage) contextHint(ctx context.Context) (index int, used int64) {
 	return 0, c.priorContext
 }
 
-func (c *HistoryCursor) lastReset() time.Time {
-	var reset time.Time
-	for _, rec := range c.records {
-		if rec.At.After(reset) {
-			reset = rec.At
+// Zero is a valid timestamp for both a saved reset and its events.
+func (c *HistoryCursor) lastReset() *time.Time {
+	var reset *time.Time
+	for i := range c.records {
+		at := &c.records[i].At
+		if reset == nil || at.After(*reset) {
+			reset = at
 		}
 	}
 
@@ -128,21 +130,21 @@ func (c *HistoryCursor) probeSummary(dir string) (s stream.SummaryDTO, data []by
 	return s, data, true
 }
 
-func (c *HistoryCursor) contextAt(ctx context.Context, buf []byte, i int, reset time.Time) (used int64, stop bool) {
+func (c *HistoryCursor) contextAt(ctx context.Context, buf []byte, i int, reset *time.Time) (used int64, stop bool) {
 	dir := c.dirs[i]
 	s, data, ok := c.probeSummary(dir)
 	if !ok || data == nil {
 		return 0, !ok
 	}
-	if (i > 0 || c.prior) && s.StartedAt.After(reset) {
-		reset = time.Time{} // place assigns this reset to an earlier run
+	if reset != nil && (i > 0 || c.prior) && s.StartedAt.After(*reset) {
+		reset = nil // place assigns this reset to an earlier run
 	}
 	if !mayHaveUsage(s, data) {
-		return 0, !reset.IsZero()
+		return 0, reset != nil
 	}
 	n, ok := runContext(ctx, buf, dir, reset)
 
-	return n, !ok || n > 0 || !reset.IsZero()
+	return n, !ok || n > 0 || reset != nil
 }
 
 // A running or legacy summary may have no counters at all. Only explicit
@@ -169,7 +171,7 @@ func mayHaveUsage(s stream.SummaryDTO, data []byte) bool {
 // Decode one bounded record at a time. Usage is independent of the
 // decoder's turn and tool maps, so keep neither across records. A missing
 // file or oversized line leaves the actual page read retryable.
-func runContext(ctx context.Context, buf []byte, dir string, after time.Time) (int64, bool) {
+func runContext(ctx context.Context, buf []byte, dir string, after *time.Time) (int64, bool) {
 	path := filepath.Join(dir, harness.EventsFile)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -197,22 +199,22 @@ func runContext(ctx context.Context, buf []byte, dir string, after time.Time) (i
 // Like place, insert a saved reset before the first later event. Keep
 // only the last usable response after it, including in converted history.
 type contextProbe struct {
-	after time.Time
+	after *time.Time
 	used  int64
 }
 
 func (p *contextProbe) observe(line []byte) {
 	// Past the reset, skip unrelated tool and input records. An
 	// escaped ASCII byte in the kind still needs the ordinary decoder.
-	if p.after.IsZero() && !bytes.Contains(line, []byte(`"model_response"`)) && !bytes.Contains(line, []byte(`\u00`)) {
+	if p.after == nil && !bytes.Contains(line, []byte(`"model_response"`)) && !bytes.Contains(line, []byte(`\u00`)) {
 		return
 	}
 	for _, event := range harness.NewDecoder().Decode(line) {
-		if !p.after.IsZero() {
-			if !event.OccurredAt().After(p.after) {
+		if p.after != nil {
+			if !event.OccurredAt().After(*p.after) {
 				continue
 			}
-			p.after = time.Time{}
+			p.after = nil
 		}
 		if response, ok := event.(core.ModelResponded); ok {
 			if n := ResponseContext(response); n > 0 {

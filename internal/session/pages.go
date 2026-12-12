@@ -65,7 +65,7 @@ type HistoryCursor struct {
 	prefix       []RunStats // cumulative indexed totals through each directory
 	records      []compaction.Record
 	next         *harness.RunRecord // one summary reserved for an earlier compaction
-	until        time.Time          // start of the first newer run, exclusive
+	until        *time.Time         // earliest start already visited, exclusive (zero is valid)
 	before       uint64             // boundary for converted history
 	prior        bool               // an imported run is still deferred
 	priorContext int64              // usage after the last imported fork and reset
@@ -165,8 +165,10 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 			return HistoryPage{}, err
 		}
 		c.dirs, c.next = c.dirs[:start], nil
+		var first time.Time
 		if start > 0 && len(runs) > 0 {
-			if err := c.reserveEarlier(ctx, runs[0].Record.Result.StartedAt); err != nil {
+			first = earliestStart(runs)
+			if err := c.reserveEarlier(ctx, first); err != nil {
 				return HistoryPage{}, err
 			}
 			start = len(c.dirs)
@@ -186,16 +188,17 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 		}
 		// The newest run starting at or before a compaction owns it.
 		// Earlier records land on the oldest row only on the final page.
-		first := runs[0].Record.Result.StartedAt
 		for _, r := range c.records {
-			if start > 0 && r.At.Before(first) || !c.until.IsZero() && !r.At.Before(c.until) {
+			if start > 0 && r.At.Before(first) || !c.beforeNewer(r.At) {
 				continue
 			}
 			place(runs, engine.Compacted{At: r.At, Trigger: r.Trigger, Summary: r.Summary, Stats: r.Stats})
 		}
 		page := HistoryPage{Runs: runs}
 		if start > 0 {
-			c.until = first
+			if c.beforeNewer(first) {
+				c.until = &first
+			}
 			c.before = priorBoundary(ctx, runs, c.before)
 			if err := ctx.Err(); err != nil {
 				return HistoryPage{}, err
@@ -212,13 +215,31 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 	}
 }
 
+// A summary rewritten after indexing can lose its start. Match place
+// even when the start times on a nonempty page are no longer sorted.
+func earliestStart(runs []LoadedRun) time.Time {
+	first := runs[0].Record.Result.StartedAt
+	for i := 1; i < len(runs); i++ {
+		if at := runs[i].Record.Result.StartedAt; at.Before(first) {
+			first = at
+		}
+	}
+
+	return first
+}
+
+// A compaction at the boundary belongs to the newer page.
+func (c *HistoryCursor) beforeNewer(at time.Time) bool {
+	return c.until == nil || at.Before(*c.until)
+}
+
 // An earlier compaction needs a run to carry it. Before promising a
 // previous page, skip unusable summaries and retain the first readable
 // one for that page. Its events stay deferred. If none remain, this is
 // the oldest page, so imported history and place handle it as in Load.
 func (c *HistoryCursor) reserveEarlier(ctx context.Context, first time.Time) error {
 	for _, r := range c.records {
-		if !r.At.Before(first) || !c.until.IsZero() && !r.At.Before(c.until) {
+		if !r.At.Before(first) || !c.beforeNewer(r.At) {
 			continue
 		}
 		for len(c.dirs) > 0 {

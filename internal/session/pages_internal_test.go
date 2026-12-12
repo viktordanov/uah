@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uagent/harness"
 	"github.com/viktordanov/uagent/stream"
 
@@ -232,18 +233,18 @@ func TestHistoryContextProbeBounds(t *testing.T) {
 	line := []byte(`{"Kind":"model_\u0072esponse","Data":{"Response":{"Usage":{"InputTokens":51}}}}` + "\n")
 	require.NoError(t, os.WriteFile(path, line, 0o600))
 	buf := make([]byte, 64<<10)
-	got, ok := runContext(t.Context(), buf, dir, time.Time{})
+	got, ok := runContext(t.Context(), buf, dir, nil)
 	require.True(t, ok)
 	require.EqualValues(t, 51, got)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, ok = runContext(ctx, buf, dir, time.Time{})
+	_, ok = runContext(ctx, buf, dir, nil)
 	require.False(t, ok)
 
 	// A sparse oversized record after the success invalidates a hint.
 	// A partial probe cannot certify that this was the latest response.
 	require.NoError(t, os.Truncate(path, int64(len(line))+diskRecordLimit+1))
-	got, ok = runContext(t.Context(), buf, dir, time.Time{})
+	got, ok = runContext(t.Context(), buf, dir, nil)
 	assert.False(t, ok)
 	assert.Zero(t, got)
 }
@@ -367,4 +368,83 @@ func TestRecentRunsCancelImportMidRecord(t *testing.T) {
 	_, _, err := sessionfile.ReadFrom(replayReader{trigger, src}, sessionfile.BeforeFirst, 0)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Positive(t, src.Len(), "the unread suffix must stay on disk")
+}
+
+func TestRecentRunsZeroStart(t *testing.T) {
+	root := t.TempDir()
+	const id = "zero"
+	sessionFile(t, root, id)
+	later := time.Unix(100, 0).UTC()
+	var dirs []string
+	for i, start := range []time.Time{{}, {}, {}, {}, later, later} {
+		dir := runFrom(t, 1).Record.Dir
+		dirs = append(dirs, dir)
+		data, err := json.Marshal(stream.SummaryDTO{RunID: fmt.Sprint(i), SessionID: id, StartedAt: start})
+		require.NoError(t, err)
+		switch i {
+		case 1:
+			data = []byte("{")
+		case 3:
+			data = []byte(`{"run_id":"3","session_id":"zero"}`)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+	}
+	log := compaction.OpenLog(filepath.Join(root, "sessions"), id)
+	for i, at := range []time.Time{{}, later.Add(-time.Second), later, later.Add(time.Second)} {
+		require.NoError(t, log.Append(compaction.Record{At: at, Covered: i + 1, Hash: "snapshot", Trigger: compaction.TriggerClear, Summary: fmt.Sprint(i)}))
+	}
+	check := func(t *testing.T) {
+		t.Helper()
+		full, err := LoadRuns(root, id, dirs)
+		require.NoError(t, err)
+		require.Len(t, full, 5)
+		for _, size := range []int{1, 2, 3} {
+			last, err := RecentRuns(t.Context(), root, id, dirs, size)
+			require.NoError(t, err)
+			for _, step := range []int{size, 0} {
+				got := last.Runs
+				for cursor := last.Older; cursor != nil; {
+					page, err := cursor.Previous(t.Context(), step)
+					require.NoError(t, err)
+					got = append(page.Runs, got...)
+					cursor = page.Older
+				}
+				require.Equal(t, full, got, "page size %d then %d", size, step)
+			}
+		}
+	}
+	t.Run("tied", check)
+	t.Run("summary lost start after indexing", func(t *testing.T) {
+		path := filepath.Join(dirs[5], harness.SummaryFile)
+		require.NoError(t, os.WriteFile(path, []byte(`{"run_id":"5","session_id":"zero"}`), 0o600))
+		check(t)
+	})
+}
+
+func TestRecentRunsZeroReset(t *testing.T) {
+	root := t.TempDir()
+	const id = "zero"
+	sessionFile(t, root, id)
+	var dirs []string
+	for i, start := range []time.Time{{}, time.Unix(10, 0)} {
+		dir := t.TempDir()
+		dirs = append(dirs, dir)
+		data, err := json.Marshal(stream.SummaryDTO{RunID: fmt.Sprint(i), SessionID: id, StartedAt: start})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.EventsFile), nil, 0o600))
+	}
+	line := []byte(`{"Kind":"model_response","Data":{"Response":{"Usage":{"InputTokens":51}}}}` + "\n")
+	require.NoError(t, os.WriteFile(filepath.Join(dirs[0], harness.EventsFile), line, 0o600))
+	hint := func() int64 {
+		t.Helper()
+		page, err := RecentRuns(t.Context(), root, id, dirs, 1)
+		require.NoError(t, err)
+		require.NoError(t, page.IndexStats(t.Context(), func(int) core.Stats { return core.Stats{} }))
+		return page.OlderStats.ContextHint
+	}
+	require.EqualValues(t, 51, hint())
+	log := compaction.OpenLog(filepath.Join(root, "sessions"), id)
+	require.NoError(t, log.Append(compaction.Record{Covered: 1, Hash: "snapshot", Trigger: compaction.TriggerClear}))
+	require.Zero(t, hint(), "a reset follows events with the same timestamp")
 }

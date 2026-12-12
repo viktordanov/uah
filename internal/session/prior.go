@@ -105,7 +105,7 @@ func (c *HistoryCursor) probePrior(ctx context.Context, recent []LoadedRun) (boo
 		} else if !invalid {
 			data, err := eventData(it)
 			found, invalid = true, err != nil
-			if !invalid && meter && (it.Kind == sessionfile.KindModelResponse || !probe.after.IsZero()) {
+			if !invalid && meter && (it.Kind == sessionfile.KindModelResponse || probe.after != nil) {
 				line, err := priorLine(it, data)
 				invalid = err != nil
 				probe.observe(line)
