@@ -139,6 +139,28 @@ func TestScopedRetainedParentsAndBudgets(t *testing.T) {
 	assert.Len(t, rules, 256, "a partial check keeps its successful results")
 }
 
+func TestScopedMissingDeliveredLimit(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scope := instructions.Scope{Root: root}
+	paths := []string{"../outside/file", ".git/missing-x/file", "never/file"}
+	for i := range 129 {
+		paths = append(paths, fmt.Sprintf("missing-%03d/file", i))
+	}
+	rules, err := scope.RefreshDelivered(paths, nil, func(path string) bool {
+		assert.True(t, strings.HasPrefix(path, root+string(filepath.Separator)))
+		assert.NotContains(t, path, ".git")
+		assert.NotContains(t, path, "outside")
+		return strings.HasPrefix(filepath.Base(path), "missing-")
+	})
+	require.ErrorContains(t, err, "too many directories")
+	require.Len(t, rules, 128)
+	for _, rule := range rules {
+		assert.Empty(t, rule.File)
+		assert.Equal(t, root, filepath.Dir(rule.Directory))
+	}
+}
+
 func TestScopedRulesRejectProtectedIncludeSuffix(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

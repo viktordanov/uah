@@ -50,6 +50,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 		s.paths = nil
 		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
 		s.delivered = nil
+		s.patchDirectories = nil
 		s.known = map[string]string{
 			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: version,
 		}

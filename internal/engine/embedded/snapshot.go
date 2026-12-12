@@ -54,6 +54,9 @@ type preparedState struct {
 	// Retain the last trusted project correction separately from the
 	// active scope cache. A clear can need it if a refresh fails.
 	lastProject ruleUpdate
+	// Only the latest complete refusal for each active directory.
+	// An unreadable refresh may need to promote it before compaction.
+	patchDirectories map[string]ruleUpdate
 	// A compacted prefix can omit an older rule while an uncompacted
 	// request still includes it. Keep only a directory hash, until a
 	// removal or a fresh baseline cancels that earlier instruction.
@@ -77,7 +80,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		}
 		if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
 			for _, rule := range patchNotices(items[first:i], status, cuts) {
-				state.recordUpdate(rule.text, rule.version, i)
+				state.recordPatch(rule, i)
 			}
 			continue
 		}
@@ -98,6 +101,9 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 			first = i + 1
 		} else if tagged {
 			state.recordUpdate(text, storedVersion(item), i)
+			if text == contextprep.WithdrawRules() {
+				first = i + 1 // a late result cannot restore a withdrawn call
+			}
 		}
 	}
 	for topic, i := range updates.Indices() {
@@ -117,6 +123,7 @@ func (s *preparedState) replayBaseline(id string, tagged bool) {
 	s.opened = true
 	clear(s.known)
 	clear(s.delivered)
+	clear(s.patchDirectories)
 	fields := strings.Split(id, ":")
 	valid := tagged && len(fields) == 4
 	s.recent = contextprep.NewRecent(valid && fields[3] == omittedRulesVersion)
@@ -132,11 +139,27 @@ func (s *preparedState) replayBaseline(id string, tagged bool) {
 	}
 }
 
+// recordPatch holds the rule text only until a durable correction or
+// eviction. Clone its frame so one small scope cannot pin a large result.
+func (s *preparedState) recordPatch(rule ruleUpdate, index int) {
+	rule.text, rule.version = strings.Clone(rule.text), strings.Clone(rule.version)
+	s.recordUpdate(rule.text, rule.version, index)
+	topic := contextprep.Topic(rule.text)
+	s.known[topic] = refreshAfterPatch
+	if strings.HasPrefix(topic, contextprep.DirectoryPrefix) {
+		if s.patchDirectories == nil {
+			s.patchDirectories = make(map[string]ruleUpdate)
+		}
+		s.patchDirectories[topic] = rule
+	}
+}
+
 // recordUpdate is shared by replay and live inputs. Keep the expensive
 // source versions and active refresh work bounded by Recent. A digest
 // alone can tell whether a later absence needs an explicit correction.
 func (s *preparedState) recordUpdate(text, version string, index int) {
 	topic := contextprep.Topic(text)
+	delete(s.patchDirectories, topic)
 	if text == contextprep.WithdrawRules() {
 		clear(s.delivered)
 		s.paths = nil
@@ -162,6 +185,7 @@ func (s *preparedState) recordUpdate(text, version string, index int) {
 	}
 	for _, topic := range s.recent.Add(text, index) {
 		delete(s.known, topic)
+		delete(s.patchDirectories, topic)
 		s.paths = nil
 	}
 }
@@ -190,7 +214,7 @@ func storedVersion(item sessionstore.Item) string {
 // Only consider a complete refusal from apply_patch on the same turn.
 // A pasted copy or another tool's identical error has no effect.
 func patchNotices(before []sessionstore.Item, status sessionstore.ToolCallStatus, cuts compaction.Cuts) ruleUpdates {
-	if status.Status.ErrorTruncated || !strings.HasPrefix(status.Status.Error, reviewRules) {
+	if status.CallID == "" || status.TurnID == "" || !patchRefusal(status.Status, status.Operations) {
 		return nil
 	}
 	for _, previous := range slices.Backward(before) {

@@ -181,6 +181,60 @@ func TestPatchRulesRetainedScopeParent(t *testing.T) {
 	}
 }
 
+// Even after both scopes leave Recent, their original messages are
+// visible before compaction. Check the old spelling without following a link.
+func TestPreparedContextMissingAfterEviction(t *testing.T) {
+	for _, change := range []string{"renamed", "regular file", "external link", "broken link"} {
+		t.Run(change, func(t *testing.T) {
+			e := newEnv(t)
+			cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := preparedSession(t, cfg, settings, "")
+			for _, dir := range []string{"a", "a/db", "b", "c"} {
+				ruleFile(t, e.Workspace, dir+"/AGENTS.md", dir+" policy "+strings.Repeat("x", 31000))
+				send(t, s, ev, "read "+dir+"/main.go")
+			}
+			id := s.ID()
+			require.NoError(t, s.Close())
+			old := filepath.Join(e.Workspace, "a")
+			require.NoError(t, os.Rename(old, old+"-renamed"))
+			linked := strings.Contains(change, "link")
+			if linked {
+				target := t.TempDir()
+				if change == "external link" {
+					ruleFile(t, target, "db/AGENTS.md", "MUST NOT READ")
+				} else {
+					target = filepath.Join(target, "absent")
+				}
+				require.NoError(t, os.Symlink(target, old))
+			} else if change == "regular file" {
+				require.NoError(t, os.WriteFile(old, []byte("no directory"), 0o600))
+			}
+
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "compare a/db/new.go and a/db/other.go and untouched/empty.go")
+			const removed = "earlier instruction file in this directory no longer applies"
+			if linked {
+				req := e.llm.Requests()
+				require.Len(t, req, 5)
+				text := strings.Join(req[4].DeveloperTexts, "\n")
+				assert.NotContains(t, text, "MUST NOT READ")
+				assert.NotContains(t, text, removed)
+				assert.True(t, strings.Contains(text, "cannot verify instruction link"), "unknown does not mean absent")
+				require.NoError(t, os.Remove(old))
+				send(t, s, ev, "continue after removing the link")
+			}
+			send(t, s, ev, "check a/db/new.go again")
+			req := e.llm.Requests()
+			for _, r := range req[len(req)-2:] {
+				text := strings.Join(r.DeveloperTexts, "\n")
+				assert.Equal(t, 2, strings.Count(text, removed), "revoke each missing ancestor once")
+				assert.False(t, strings.Contains(text, "untouched"))
+				assert.False(t, strings.Contains(text, "MUST NOT READ"))
+			}
+		})
+	}
+}
+
 func TestPreparedContextDeletedAfterEviction(t *testing.T) {
 	e := newEnv(t, fakellm.Reply{Text: "a"}, fakellm.Reply{Text: "b"}, fakellm.Reply{Text: "c"}, fakellm.Reply{Text: "removed"}, fakellm.Reply{Text: "still absent"}, fakellm.Reply{Text: "cleared"})
 	cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)

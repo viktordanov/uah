@@ -11,6 +11,19 @@ import (
 	"github.com/viktordanov/uah/internal/contextprep"
 )
 
+func TestProjectBody(t *testing.T) {
+	t.Parallel()
+	body := "first\n" + contextprep.Update(contextprep.DirectoryPrefix+"docs", "quoted") + "\nlast"
+	text := contextprep.Update(contextprep.InstructionsTopic, body)
+	got, ok := contextprep.ProjectBody(text)
+	require.True(t, ok)
+	assert.Equal(t, body, got)
+	for _, invalid := range []string{contextprep.WithdrawRules(), text[:len(text)-1], contextprep.Update(contextprep.WorkspaceTopic, body)} {
+		_, ok = contextprep.ProjectBody(invalid)
+		assert.False(t, ok)
+	}
+}
+
 func TestRecentCorrections(t *testing.T) {
 	t.Parallel()
 	var recent contextprep.Recent

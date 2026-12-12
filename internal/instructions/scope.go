@@ -45,7 +45,7 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	dirs, err := s.ancestors(root, paths, includeRoot, nil)
+	dirs, err := s.ancestors(root, paths, includeRoot, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +111,13 @@ var errTooManyDirs = errors.New("too many directories to check for instructions;
 // leaves the affected directory out of the result, never marking it
 // deleted. Callers should apply successful rules and report the error.
 func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
+	return s.RefreshDelivered(paths, known, nil)
+}
+
+// RefreshDelivered also checks missing ancestors whose old rules may
+// still be visible after eviction. The predicate matches directory names
+// without filesystem access. Each match counts toward the path limit.
+func (s Scope) RefreshDelivered(paths, known []string, delivered func(string) bool) ([]Rule, error) {
 	if len(paths) == 0 && len(known) == 0 {
 		return nil, nil
 	}
@@ -129,7 +136,7 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 			retained[dir] = true
 		}
 	}
-	dirs, walkErr := s.ancestors(root, slices.Concat(known, paths), false, retained)
+	dirs, walkErr := s.ancestors(root, slices.Concat(known, paths), false, retained, delivered)
 	for dir := range retained {
 		dirs = append(dirs, dir)
 	}
@@ -171,7 +178,7 @@ func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	return rules, errors.Join(failures...)
 }
 
-func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool, retained map[string]bool) ([]string, error) {
+func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool, retained map[string]bool, delivered func(string) bool) ([]string, error) {
 	seen := map[string]bool{}
 	var dirs []string
 	if includeRoot {
@@ -187,7 +194,7 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool, retain
 			}
 			path = rel
 		}
-		err := addAncestors(root, eligiblePrefix(path), seen, retained, &dirs)
+		err := addAncestors(root, eligiblePrefix(path), seen, retained, &dirs, delivered)
 		switch {
 		case err == nil:
 		case retained == nil:
@@ -203,27 +210,42 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool, retain
 	return dirs, errors.Join(failures...)
 }
 
-func addAncestors(root *os.Root, rel string, seen, retained map[string]bool, dirs *[]string) error {
+// A false entry in seen is a previously delivered scope whose path is
+// now missing or blocked by a non-directory. Never look below it, even
+// on another mention. The pinned reader will distinguish an absence
+// from an unverifiable link before producing a removal.
+func addAncestors(root *os.Root, rel string, seen, retained map[string]bool, dirs *[]string, delivered func(string) bool) error {
 	if !filepath.IsLocal(rel) {
 		return nil
 	}
-	dir := "."
+	dir, stopped := ".", false
+	depth := 0
 	for part := range strings.SplitSeq(filepath.Clean(rel), string(filepath.Separator)) {
 		dir = filepath.Join(dir, part)
-		if dir == "." || seen[dir] {
+		depth++
+		if exists, checked := seen[dir]; checked {
+			stopped = stopped || !exists
 			continue
 		}
-		info, err := root.Lstat(dir)
-		if errors.Is(err, fs.ErrNotExist) {
-			break
+		if dir == "." {
+			continue
 		}
-		if err != nil {
-			return fmt.Errorf("check instruction directory %q: %w", dir, err)
+		if !stopped {
+			exists, err := instructionDirectory(root, dir)
+			if err != nil {
+				return err
+			}
+			stopped = !exists
 		}
-		if !info.IsDir() {
-			break // regular file or symlink
+		if stopped {
+			if delivered == nil || depth > maxDirectories {
+				break
+			}
+			if !delivered(filepath.Join(root.Name(), dir)) {
+				continue
+			}
 		}
-		seen[dir] = true
+		seen[dir] = !stopped
 		if retained[dir] {
 			continue
 		}
@@ -234,6 +256,18 @@ func addAncestors(root *os.Root, rel string, seen, retained map[string]bool, dir
 	}
 
 	return nil
+}
+
+func instructionDirectory(root *os.Root, dir string) (bool, error) {
+	info, err := root.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check instruction directory %q: %w", dir, err)
+	}
+
+	return info.IsDir(), nil
 }
 
 // Project files own their sections even when an earlier rule names a

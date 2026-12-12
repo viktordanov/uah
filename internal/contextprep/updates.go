@@ -57,6 +57,17 @@ func Topic(text string) string {
 	return ""
 }
 
+// ProjectBody recovers the complete body of a project correction,
+// including any update-like text quoted in the file itself.
+func ProjectBody(text string) (string, bool) {
+	if Topic(text) != InstructionsTopic || text == withdrawal {
+		return "", false
+	}
+	_, body, _ := strings.Cut(text, ">\n")
+
+	return strings.CutSuffix(body, "\n"+updateClose)
+}
+
 // IsTaskUpdate identifies scope updates that accompany a task. Project
 // and permission corrections belong to the session, even on a rewind.
 func IsTaskUpdate(text string) bool {

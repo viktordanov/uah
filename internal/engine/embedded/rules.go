@@ -178,10 +178,6 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 	if s.source == nil {
 		return projectRules{version: omittedRulesVersion, inPrompt: true}
 	}
-	project, err := s.source.workspaceText()
-	if err != nil {
-		return projectRules{err: err}
-	}
 	_, host, _ := strings.Cut(req.SystemPrompt, instructions.ProjectHeader)
 	if i := strings.LastIndex(host, "\n<environment_context>"); i >= 0 {
 		host = host[:i]
@@ -195,12 +191,26 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 			break
 		}
 	}
+	version := func(text string) string { return fingerprint(text + "\x00" + strings.TrimSpace(user)) }
+	project, err := s.source.workspaceText()
+	if err != nil {
+		// A patch fingerprints its rendered update. Bind the last
+		// trusted body to this prompt before making it durable, so
+		// restoring the same file needs only a recovery notice.
+		if s.known[contextprep.InstructionsTopic] == refreshAfterPatch {
+			if body, ok := contextprep.ProjectBody(s.lastProject.text); ok {
+				s.lastProject.version = version(body)
+			}
+		}
+
+		return projectRules{err: err}
+	}
 	inPrompt := (project == noFiles && loaded == "") || strings.TrimPrefix(project, currentFiles) == loaded
 	if s.baseline == "" && inPrompt {
 		s.baseline = fingerprint(contextprep.Update(contextprep.InstructionsTopic, project))
 	}
 
-	return projectRules{text: project, version: fingerprint(project + "\x00" + strings.TrimSpace(user)), inPrompt: inPrompt}
+	return projectRules{text: project, version: version(project), inPrompt: inPrompt}
 }
 
 var omittedRulesVersion = fingerprint("omitted")
@@ -222,9 +232,11 @@ func (s *preparedState) withdrawRules(out []core.UserInput) []core.UserInput {
 func (s *preparedState) projectChange(out []core.UserInput, project projectRules) []core.UserInput {
 	topic := contextprep.ProjectCheckTopic
 	if project.err != nil {
-		// A reset dropped the prior correction, or the last run ended
-		// after writing its baseline but before writing that correction.
-		if last := s.lastProject; last.text != "" && s.known[contextprep.InstructionsTopic] == "" {
+		// A reset or interruption may have left only the baseline.
+		// A patch refusal may have delivered the last readable rules
+		// in a tool result that the next summary can discard.
+		known := s.known[contextprep.InstructionsTopic]
+		if last := s.lastProject; last.text != "" && (known == "" || known == refreshAfterPatch) {
 			out = s.change(out, contextprep.InstructionsTopic, last.version, last.text)
 		}
 		text := contextprep.Update(topic, "Could not refresh the workspace instructions. Keep the last known rules. "+project.err.Error())
@@ -285,7 +297,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	paths := s.source.localPaths(taskPaths(messages))
 	scope := s.source.Project
 	scope.Root = s.source.Workspace
-	current, currentErr := scope.Refresh(paths, nil)
+	current, currentErr := scope.RefreshDelivered(paths, nil, s.deliveredRule)
 	active := make(map[string]bool)
 	for _, rule := range current {
 		active[rule.Directory] = true
@@ -297,7 +309,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 			previous[dir] = true
 		}
 	}
-	history, historyErr := scope.Refresh(s.source.localPaths(s.paths), slices.Sorted(maps.Keys(previous)))
+	history, historyErr := scope.RefreshDelivered(s.source.localPaths(s.paths), slices.Sorted(maps.Keys(previous)), s.deliveredRule)
 	for _, rule := range history {
 		if previous[rule.Directory] && s.known[contextprep.DirectoryPrefix+rule.Directory] == "" {
 			continue // an earlier change evicted it
@@ -307,6 +319,9 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 		}
 	}
 
+	if currentErr != nil || historyErr != nil {
+		out = s.restorePatchDirectories(out)
+	}
 	s.paths = slices.Concat(paths, s.paths)
 	s.paths = s.paths[:min(len(s.paths), 128)]
 	topic := contextprep.InstructionCheckTopic
@@ -316,6 +331,21 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	text := contextprep.InstructionCheck(currentErr, historyErr)
 
 	return s.change(out, topic, fingerprint(text), text)
+}
+
+// A successful lookup, including a confirmed absence, already replaced
+// its notice through directoryChange. Carry only the unresolved notices.
+func (s *preparedState) restorePatchDirectories(out []core.UserInput) []core.UserInput {
+	for _, topic := range slices.Sorted(maps.Keys(s.patchDirectories)) {
+		if s.known[topic] != refreshAfterPatch {
+			continue
+		}
+		rule := s.patchDirectories[topic]
+		s.recordUpdate(rule.text, rule.version, 0)
+		out = s.change(out, topic, rule.version, rule.text)
+	}
+
+	return out
 }
 
 func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.Rule) []core.UserInput {

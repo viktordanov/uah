@@ -10,11 +10,97 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/patch"
 )
+
+// Only an intact pre-write refusal from the matching apply_patch call
+// can become developer guidance if the workspace later goes unreadable.
+func TestPatchRulesMatchedNotices(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("current"), 0o600))
+	g := patchRules{source: ruleSource{Project: instructions.Scope{Root: root}, Workspace: root}, prepared: &preparedState{known: map[string]string{}}, input: func() []llm.Item { return nil }}
+	_, notice := g.check(patch.Targets{"new.go": filepath.Join(root, "new.go")})
+	require.Contains(t, notice, reviewRules)
+	assert.Empty(t, g.prepared.lastProject.text, "a prefetched decision alone is not a receipt")
+	for _, kind := range []string{"matched", "pasted", "wrong call", "wrong turn", "other tool", "truncated", "partial", "waiting", "job", "rewound", "withdrawn"} {
+		t.Run(kind, func(t *testing.T) {
+			call := llm.ToolCall{Name: patch.ToolName, CallID: "p"}
+			status := sessionstore.ToolCallStatus{TurnID: "t", CallID: "p", Status: tool.ErrorStatus(notice, 0)}
+			var cuts compaction.Cuts
+			switch kind {
+			case "wrong call":
+				status.CallID = "q"
+			case "wrong turn":
+				status.TurnID = "other"
+			case "other tool":
+				call.Name = "Bash"
+			case "truncated":
+				status.Status.ErrorTruncated = true
+			case "partial":
+				status.Status.Error = notice[:len(notice)-2]
+			case "waiting":
+				status.Status.WaitingFor = []operation.ID{"job"}
+			case "job":
+				status.Operations = []operation.Operation{{ID: "job", Status: operation.StatusFailed}}
+			case "rewound":
+				cuts = compaction.Cuts{{From: 1, To: 1}}
+			}
+			reply := sessionstore.ModelResponse{TurnID: "t", Response: llm.Response{Output: []llm.Item{{Type: llm.ItemToolCall, Data: call}}}}
+			items := []sessionstore.Item{{Sequence: 1, Kind: sessionstore.ItemModelResponse, Data: reply}, {Sequence: 2, Kind: sessionstore.ItemToolCallStatus, Data: status}}
+			if kind == "pasted" {
+				items[1] = input(t, "user", notice)
+			}
+			if kind == "withdrawn" {
+				in, err := messageInput(contextMessage(contextprep.WithdrawRules(), omittedRulesVersion))
+				require.NoError(t, err)
+				items[1].Sequence = 3
+				items = []sessionstore.Item{items[0], {Sequence: 2, Kind: sessionstore.ItemInput, Data: in}, items[1]}
+			}
+			s := replayPrepared(items, cuts)
+			got := s.projectChange(nil, projectRules{err: os.ErrPermission})
+			if kind == "matched" {
+				require.Len(t, got, 2)
+				assert.Contains(t, got[0].Text, "current")
+				assert.NotContains(t, got[0].Text, reviewRules)
+				assert.Empty(t, s.projectChange(nil, projectRules{err: os.ErrPermission}))
+			} else {
+				require.Len(t, got, 1)
+				assert.Empty(t, s.lastProject.text)
+			}
+		})
+	}
+}
+
+func TestPatchRulesBoundedPendingNotices(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := &preparedState{opened: true, known: map[string]string{}}
+	g := patchRules{source: ruleSource{Project: instructions.Scope{Root: root}, Workspace: root}, prepared: s, input: func() []llm.Item { return nil }}
+	for _, dir := range []string{"a", "b", "c"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "AGENTS.md"), []byte(strings.Repeat(dir, 24000)), 0o600))
+		_, notice := g.check(patch.Targets{dir + "/file": filepath.Join(root, dir, "file")})
+		require.Contains(t, notice, reviewRules)
+		g.refusal(notice)(nil)
+	}
+	require.Len(t, s.patchDirectories, 2)
+	assert.NotContains(t, s.patchDirectories, contextprep.DirectoryPrefix+filepath.Join(root, "a"))
+	for topic := range s.patchDirectories {
+		assert.Contains(t, s.recent.Indices(), topic)
+	}
+	require.Len(t, s.withdrawRules(nil), 1)
+	assert.Empty(t, s.lastProject.text)
+	assert.Empty(t, s.patchDirectories)
+	assert.Empty(t, s.restorePatchDirectories(nil))
+}
 
 // A live steer reuses preparedState after compaction. Exercise both
 // ways a previous instruction can be pushed out of that state.
@@ -29,8 +115,8 @@ func TestPreparedContextLiveEviction(t *testing.T) {
 				return s.pathRules(nil, []core.UserInput{{Text: "read " + name + "/main.go"}})
 			}
 			for _, dir := range []string{"a", "b", "c"} {
-				require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0700))
-				require.NoError(t, os.WriteFile(filepath.Join(root, dir, "AGENTS.md"), []byte(strings.Repeat(dir, 24000)), 0600))
+				require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(root, dir, "AGENTS.md"), []byte(strings.Repeat(dir, 24000)), 0o600))
 			}
 			task("a")
 			task("b")
@@ -38,6 +124,7 @@ func TestPreparedContextLiveEviction(t *testing.T) {
 				g := patchRules{prepared: &s, source: source, input: func() []llm.Item { return nil }}
 				_, note := g.check(patch.Targets{"c/main.go": filepath.Join(root, "c/main.go")})
 				require.Contains(t, note, reviewRules)
+				g.refusal(note)(nil)
 			} else {
 				task("c")
 			}

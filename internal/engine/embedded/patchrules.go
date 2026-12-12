@@ -13,6 +13,7 @@ import (
 
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/patch"
@@ -130,19 +131,34 @@ func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {
 		changed = true
 	}
 	if changed {
-		// A live steer can be submitted without reopening the log.
-		_, updates := decodeNotice(response.String())
-		g.prepared.mu.Lock()
-		for _, update := range updates {
-			g.prepared.remember(update.text)
-			g.prepared.known[contextprep.Topic(update.text)] = refreshAfterPatch
-		}
-		g.prepared.mu.Unlock()
-
 		return nil, response.String()
 	}
 
 	return &patchRuleCheck{Source: g.source, Digest: current.digest()}, ""
+}
+
+func patchRefusal(status tool.CallStatus, ops []operation.Operation) bool {
+	return !status.ErrorTruncated && len(status.WaitingFor) == 0 && len(ops) == 0 && strings.HasPrefix(status.Error, reviewRules+"\n\n")
+}
+
+// A prefetch can be discarded. Only record a refusal when the
+// coordinator takes this call's decision, as replay does for its status.
+func (g *patchRules) refusal(reason string) submit {
+	status := tool.ErrorStatus(reason, 0)
+	if !patchRefusal(status, nil) {
+		return refuse(status)
+	}
+	_, updates := decodeNotice(status.Error)
+
+	return func(tool.Context) tool.CallStatus {
+		g.prepared.mu.Lock()
+		defer g.prepared.mu.Unlock()
+		for _, update := range updates {
+			g.prepared.recordPatch(update, 0)
+		}
+
+		return status
+	}
 }
 
 // notice restores the exact versions from a stored patch refusal, on
@@ -180,7 +196,11 @@ func decodeNotice(status string) (string, ruleUpdates) {
 		update := rest[:n]
 		topic := contextprep.Topic(update)
 		sum := fingerprint(update)
-		if topic == "" || (version != sum && !strings.HasSuffix(version, "."+sum)) {
+		if topic == contextprep.InstructionsTopic {
+			if version != sum || update == contextprep.WithdrawRules() {
+				return status, nil
+			}
+		} else if !strings.HasPrefix(topic, contextprep.DirectoryPrefix) || (version != sum && !strings.HasSuffix(version, "."+sum)) {
 			return status, nil
 		}
 		text.WriteString("\n\n")
