@@ -139,6 +139,13 @@ func rangeStart(r string) int {
 // lines, or the rename lines, correct it when they follow.
 func gitPaths(line string) string {
 	rest := strings.TrimPrefix(line, "diff --git ")
+	// Binary, empty and mode-only changes can have no other path
+	// header. Git repeats the same name on both sides, so the separator
+	// is in the middle even if the name itself contains " b/".
+	mid := len(rest) / 2
+	if mid > 2 && strings.HasPrefix(rest, "a/") && strings.HasPrefix(rest[mid:], " b/") && rest[2:mid] == rest[mid+3:] {
+		return rest[2:mid]
+	}
 	if i := strings.LastIndex(rest, ` "b/`); strings.HasSuffix(rest, `"`) && i >= 0 {
 		return diffPath(rest[i+1:])
 	}

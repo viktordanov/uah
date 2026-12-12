@@ -180,3 +180,43 @@ func TestReviewMapUntrackedLinkSharesByteLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, m.Problem, "untracked files exceeded")
 }
+
+// Git omits the --- and +++ headers for binary and mode-only changes.
+// A literal " b/" in the path is indistinguishable from a separator
+// unless the two path spellings are compared.
+func TestReviewMapHeaderOnlyPaths(t *testing.T) {
+	r := newRepo(t)
+	r.git("config", "core.filemode", "true")
+	paths := []string{"dir b/x", "mode b/x", "directory b/a b/x", "quote\" b/x", "é b/x"}
+	for _, name := range paths {
+		r.write(name, "old\x00")
+	}
+	r.commit("base")
+	for _, name := range paths {
+		if name == "mode b/x" {
+			r.git("update-index", "--chmod=+x", "--", name)
+			continue
+		}
+		r.write(name, "new\x00")
+	}
+	m := snapshot(t, r.dir, gitdiff.ReviewTarget{})
+	desc := m.Description()
+	for _, name := range paths {
+		assert.Contains(t, desc, fmt.Sprintf("%q", name))
+		assert.False(t, m.Overlaps(filepath.Join(r.dir, name), 1, 1))
+	}
+	assert.NotContains(t, desc, `"x"`)
+	assert.True(t, m.Unchanged(t.Context()))
+}
+
+func TestReviewMapHeaderOnlyLimit(t *testing.T) {
+	r := repoWithEmptyBase(t)
+	for i := range 201 {
+		r.write(fmt.Sprintf("%d b/x", i), "\x00")
+	}
+	r.git("add", "--all")
+	m, err := gitdiff.CaptureReview(t.Context(), r.dir, gitdiff.ReviewTarget{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, m.Problem)
+	assert.False(t, m.Unchanged(t.Context()))
+}
