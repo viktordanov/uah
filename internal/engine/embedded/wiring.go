@@ -98,12 +98,13 @@ type wiring struct {
 	settings func() engine.LiveSettings
 	// mode is the run's permission mode, which Run.SetMode changes.
 	mode *modeCell
+	// prepared holds the effective developer messages at the last submit.
+	prepared *preparedState
 	// grants are the session's grants (engine.Options.Grants), whose
 	// directories each command's and patch's policy adds (policy).
 	grants *sandbox.Grants
-	// bashTools, when set, keeps Bash's definition in each model request
-	// in step with the mode.
-	bashTools func([]llm.Tool) []llm.Tool
+	// bash, when set, is the definition before the mode-specific notes.
+	bash *llm.Tool
 	// opAllowed, under a tool policy, reports whether an operation the
 	// coordinator adds may run (policyOperations).
 	opAllowed func(operation.Operation) bool
@@ -161,7 +162,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if req.SessionID == "" {
 		req.SessionID = uuid.NewString() // as openStore would, so the prepared context knows it
 	}
-	messages = w.prepared(ctx, req, w.withMentions(req, messages))
+	messages = w.withMentions(req, messages)
 	model, sw, err := w.client(req, opts)
 	if err != nil {
 		return nil, err
@@ -176,7 +177,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	} else if sc != nil && len(sc.Approve) > 0 {
 		w.ask = sc.ask(w.ask, w.mode.get) // before the auto-reviewer, as a rule would be
 	}
-	s, err := w.openStore(ctx, req, messages)
+	s, err := w.openStore(ctx, req, messages, opts.Clear)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +200,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	prefetch := newPrefetcher(approvals, registry, s.id, w.e.transcript(req.SessionID).note)
 	registry = prefetch.wrap(registry)
-	sw.tools = w.bashTools
+	sw.permissions = w.permissionRequest(req)
 	sw.images = w.e.pastedImages
 	sw.stream, sw.text, sw.diag, sw.logger = w.emit, opts.Stream, w.l.Stderr, w.e.cfg.Logger
 	sw.adaptive.steps = session.AdaptiveSteps(opts.AdaptiveEffort)
@@ -220,12 +221,12 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	w.closers = append(w.closers, closer{close: comp.stop})
-	a, err := newAgent(runCtx, cancel, sw, s.restored, req.Effort, messages, s.early != nil)
+	a, err := newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
 		return nil, err
 	}
 	a.compactor, a.mode, a.stopApprovals = comp, w.mode, stopApprovals
-	a.mentioned = func(in core.UserInput) []core.UserInput { return w.withMentions(req, []core.UserInput{in}) }
+	a.mentioned = w.liveInput(runCtx, req)
 
 	builder := newContextBuilder(registry, model, req)
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {

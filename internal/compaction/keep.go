@@ -2,6 +2,7 @@ package compaction
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -74,8 +75,8 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 
 // Developer is the developer messages among covered that a compaction
 // keeps whole: the harness's own context, as Codex keeps its initial
-// context. That is the session's first prepared context (internal/contextprep)
-// and a fork's last note on its $TMPDIR (ForkNotePrefix), one of each,
+// context. That is the prepared context since the last clear, the latest
+// corrections to it, and a fork's last note on its $TMPDIR (ForkNotePrefix),
 // and persistent mode's messages as a fresh context renders them
 // (persistent.Kept): its instructions while it is on, and the last
 // budget with the last deadline. Every other developer message, such as a subagent's or a background
@@ -85,6 +86,7 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 // nothing and the session compacted after every command.
 func Developer(covered []llm.Item) []llm.Item {
 	prepared, fork := -1, -1
+	var updates contextprep.Recent
 	var texts []string
 	for i, item := range covered {
 		m, ok := item.Data.(llm.Message)
@@ -93,14 +95,18 @@ func Developer(covered []llm.Item) []llm.Item {
 		}
 		texts = append(texts, m.Text)
 		switch {
-		case prepared < 0 && contextprep.IsPrepared(m.Text):
-			prepared = i
+		case contextprep.IsPrepared(m.Text):
+			prepared, fork, updates = i, -1, contextprep.Recent{}
 		case strings.HasPrefix(m.Text, ForkNotePrefix):
 			fork = i
+		default:
+			updates.Add(m.Text, i)
 		}
 	}
 	var out []llm.Item
-	for _, i := range []int{prepared, fork} {
+	indices := append(slices.Collect(maps.Values(updates.Indices())), prepared, fork)
+	slices.Sort(indices)
+	for _, i := range indices {
 		if i >= 0 {
 			out = append(out, covered[i])
 		}

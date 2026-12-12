@@ -24,6 +24,8 @@ const (
 // expanded once, so a loop ends; a file that cannot be read, nests too
 // deep, or does not fit is noted in place of its text.
 type includer struct {
+	// root confines @ references discovered in changing and nested project files.
+	root *os.Root
 	// own are the instruction files themselves, which are never included.
 	own map[string]bool
 	// seen are the files already expanded.
@@ -64,6 +66,11 @@ func (x *includer) expand(text, path string, depth int) (string, []string) {
 		if !ok || fence != "" {
 			continue
 		}
+		if x.root != nil && strings.HasPrefix(ref, "~/") {
+			lines[i] = "@" + ref + " (outside the instruction root)"
+
+			continue
+		}
 		var files []string
 		lines[i], files = x.include(ref, resolveInclude(filepath.Dir(path), ref), depth+1)
 		included = append(included, files...)
@@ -74,7 +81,10 @@ func (x *includer) expand(text, path string, depth int) (string, []string) {
 
 // include is the text that replaces the @ line ref, which names target.
 func (x *includer) include(ref, target string, depth int) (string, []string) {
-	key := canonical(target)
+	key := target
+	if x.root == nil {
+		key = canonical(target)
+	}
 	switch {
 	case x.own[key]:
 		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, target), nil
@@ -83,7 +93,7 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 	case depth > MaxIncludeDepth:
 		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, target), nil
 	}
-	data, err := os.ReadFile(target)
+	data, err := x.read(target)
 	if err != nil {
 		return fmt.Sprintf("@%s (uah could not include %s: %s)", ref, target, reason(err)), nil
 	}
@@ -99,6 +109,18 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 	body, nested := x.expand(body, target, depth)
 
 	return fmt.Sprintf("<include path=%q>\n%s\n</include>", target, body), append([]string{target}, nested...)
+}
+
+func (x *includer) read(target string) ([]byte, error) {
+	if x.root == nil {
+		return os.ReadFile(target)
+	}
+	rel, err := filepath.Rel(x.root.Name(), target)
+	if err != nil || x.room <= 0 {
+		return nil, fs.ErrPermission
+	}
+
+	return readScoped(x.root, rel, min(x.room, MaxIncludeBytes))
 }
 
 // includeRef is the path of an @ line: a line that is "@" and a path with

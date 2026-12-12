@@ -39,9 +39,9 @@ type switcher struct {
 	seen func(llm.Request, llm.Response, string, remoteItem)
 	// cacheKey, when set, replaces the session's ID as the prompt cache key.
 	cacheKey string
-	// tools, when set, rewrites each request's tools, such as Bash for the
-	// run's current permission mode.
-	tools func([]llm.Tool) []llm.Tool
+	// permissions, when set, keeps Bash and the prepared context in
+	// step with the run's current permission mode.
+	permissions func(context.Context, llm.Request) llm.Request
 	// images, when set, gives the model the images pasted into user
 	// messages (images.go).
 	images func(llm.Request) llm.Request
@@ -168,8 +168,8 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 	if v.ultra || v.persistent {
 		req.Model.ReasoningEffort = "" // the client's extension sends the effort
 	}
-	if s.tools != nil {
-		req.Tools = s.tools(req.Tools)
+	if s.permissions != nil {
+		req = s.permissions(ctx, req)
 	}
 	if s.images != nil {
 		req = s.images(req)

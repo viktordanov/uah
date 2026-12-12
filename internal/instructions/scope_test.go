@@ -1,0 +1,96 @@
+package instructions_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/instructions"
+)
+
+func TestTaskPaths(t *testing.T) {
+	t.Parallel()
+	text := "Read @api/main.go:12:3, `pkg/with spaces/new.go`, [link](docs/intro.md#L2-L7) and ./src/a.c. " +
+		"Ignore https://example.com/api/main.go ../outside/api.go .git/objects/x .uah/sessions/t " +
+		".codex/notes .agents/skills/x $TMPDIR/a ~/other/a ./src/*"
+	assert.Equal(t, []string{"api/main.go", "pkg/with spaces/new.go", "docs/intro.md", "./src/a.c"}, instructions.TaskPaths(text))
+}
+
+func TestTaskPathsRepeatedMentions(t *testing.T) {
+	t.Parallel()
+	text := strings.Repeat("api/main.go:123 ", 50) + "also check docs/guide.md"
+	assert.Equal(t, []string{"api/main.go", "docs/guide.md"}, instructions.TaskPaths(text))
+	assert.Empty(t, instructions.TaskPaths(strings.Repeat("word ", 1<<16)))
+}
+
+func scopedFile(t *testing.T, root, rel, text string) string {
+	t.Helper()
+	full := filepath.Join(root, rel)
+	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o700))
+	require.NoError(t, os.WriteFile(full, []byte(text), 0o600))
+
+	return full
+}
+
+func TestScopedRulesSpecificity(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "AGENTS.md", "top")
+	scopedFile(t, root, "api/AGENTS.md", "ignored")
+	override := scopedFile(t, root, "api/AGENTS.override.md", "override\n@local.md")
+	scopedFile(t, root, "api/local.md", "in scope")
+	fallback := scopedFile(t, root, "api/db/CLAUDE.md", "fallback")
+	scopedFile(t, root, "api/unused/AGENTS.md", "unrelated")
+	scope := instructions.Scope{Root: root, FallbackFilenames: []string{"../AGENTS.md", "CLAUDE.md"}}
+	rules, err := scope.ForPaths([]string{"api/db/new/not-created.go", filepath.Join(root, "api/db"), "api/other.go"}, false)
+	require.NoError(t, err)
+	require.Len(t, rules, 2)
+	assert.Equal(t, override, rules[0].File)
+	assert.Contains(t, rules[0].Text, "override")
+	assert.Contains(t, rules[0].Text, "in scope")
+	assert.Equal(t, fallback, rules[1].File)
+	assert.Equal(t, "fallback", rules[1].Text)
+	all, err := scope.ForPaths([]string{filepath.Join(root, "api/db")}, true)
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+	assert.Equal(t, "top", all[0].Text)
+}
+
+func TestScopedRulesConfined(t *testing.T) {
+	t.Parallel()
+	root, other := t.TempDir(), t.TempDir()
+	outside := scopedFile(t, other, "AGENTS.md", "EXTERNAL")
+	scopedFile(t, root, ".git/AGENTS.md", "PROTECTED")
+	scopedFile(t, root, ".codex/token", "PROTECTED")
+	scopedFile(t, root, "api/AGENTS.md", "local rules\n@"+outside+"\n@../escape/AGENTS.md\n@../alias/token\n@../.codex/token")
+	require.NoError(t, os.Symlink(other, filepath.Join(root, "escape")))
+	require.NoError(t, os.Symlink(".codex", filepath.Join(root, "alias")))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "docs"), 0o700))
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "docs/AGENTS.md")))
+	scope := instructions.Scope{Root: root}
+	rules, err := scope.ForPaths([]string{outside, "../unsafe/file", "escape/file.go", ".git/a", "docs/new.md", "api/one.go"}, false)
+	require.NoError(t, err)
+	require.Len(t, rules, 2)
+	assert.Contains(t, rules[0].Text, "local rules")
+	assert.NotContains(t, rules[0].Text, "EXTERNAL")
+	assert.NotContains(t, rules[0].Text, "PROTECTED")
+	assert.Empty(t, rules[1].File)
+}
+
+func TestScopedRulesShareOneBudget(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "alpha")
+	scopedFile(t, root, "api/db/AGENTS.md", strings.Repeat("β", 100))
+	rules, err := (instructions.Scope{Root: root, MaxBytes: 10}).ForPaths([]string{"api/db/new.go"}, false)
+	require.NoError(t, err)
+	require.Len(t, rules, 2)
+	assert.LessOrEqual(t, len(rules[0].Text)+len(rules[1].Text), 10)
+	assert.True(t, rules[1].Truncated)
+	assert.True(t, utf8.ValidString(rules[1].Text))
+}

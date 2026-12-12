@@ -1,7 +1,6 @@
 package contextprep
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os/exec"
@@ -27,7 +26,12 @@ func (Workspace) Name() string { return keyWorkspace }
 
 // Prepare gathers the block with read-only git commands.
 func (Workspace) Prepare(ctx context.Context, f Facts) string {
-	st := gitState(ctx, f.Workspace)
+	checkout := f.Checkout
+	if checkout == nil {
+		current := CurrentCheckout(ctx, f.Workspace)
+		checkout = &current
+	}
+	st := gitState(ctx, f.Workspace, checkout.Branch)
 	if st == "" {
 		return ""
 	}
@@ -39,11 +43,57 @@ func (Workspace) Prepare(ctx context.Context, f Facts) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// Checkout identifies a workspace and its Git checkout. An attached
+// branch stays the same as commits are made, while a detached checkout
+// identifies the revision. The Git directory distinguishes worktrees.
+type Checkout struct {
+	Workspace, Root, GitDir, Branch string
+}
+
+// CurrentCheckout reads the small part of Git state that can invalidate
+// the prepared context without repeating the status or file listing.
+func CurrentCheckout(ctx context.Context, workspace string) Checkout {
+	c := Checkout{Workspace: workspace}
+	if workspace == "" {
+		return c
+	}
+	// One command on an ordinary branch. On an unborn branch rev-parse
+	// still prints both paths before failing to resolve HEAD.
+	out, err := git(ctx, workspace, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--symbolic-full-name", "HEAD")
+	parts := strings.SplitN(strings.TrimSuffix(out, "\n"), "\n", 3)
+	if len(parts) != 3 {
+		return c
+	}
+	c.Root, c.GitDir = parts[0], parts[1]
+	switch {
+	case err != nil:
+		branch, _ := git(ctx, workspace, "branch", "--show-current")
+		c.Branch = strings.TrimSpace(branch)
+	case parts[2] == "HEAD":
+		rev, _ := git(ctx, workspace, "rev-parse", "--short", "HEAD")
+		c.Branch = strings.TrimSpace("(detached) " + strings.TrimSpace(rev))
+	default:
+		c.Branch = strings.TrimPrefix(parts[2], "refs/heads/")
+	}
+
+	return c
+}
+
+// Correction describes the current checkout without repeating the opening
+// status and listing.
+func (c Checkout) Correction() string {
+	text := fmt.Sprintf("Working directory: %q\n", c.Workspace)
+	if c.Branch == "" {
+		return text + "Git checkout unavailable. Disregard the earlier Git snapshot."
+	}
+
+	return text + fmt.Sprintf("Git worktree: %q\nGit branch: %s\nDisregard the earlier status and file listing.", c.Root, c.Branch)
+}
+
 // gitState is the branch and the short status, or "" outside a git
 // repository.
-func gitState(ctx context.Context, workspace string) string {
-	branch, err := git(ctx, workspace, "branch", "--show-current")
-	if err != nil {
+func gitState(ctx context.Context, workspace, branch string) string {
+	if branch == "" {
 		return ""
 	}
 	status, err := git(ctx, workspace, "status", "--short")
@@ -58,7 +108,7 @@ func gitState(ctx context.Context, workspace string) string {
 		lines = append(lines[:statusLines], fmt.Sprintf("(%d more)", len(lines)-statusLines))
 	}
 
-	return "Git branch: " + cmp.Or(strings.TrimSpace(branch), "(detached)") + "\ngit status --short:\n" + strings.Join(lines, "\n")
+	return "Git branch: " + branch + "\ngit status --short:\n" + strings.Join(lines, "\n")
 }
 
 // listing summarizes the files git tracks: each top directory with its
@@ -109,7 +159,7 @@ func git(ctx context.Context, workspace string, args ...string) (string, error) 
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workspace, "--no-optional-locks"}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("failed to run git %s: %w", args[0], err)
+		return string(out), fmt.Errorf("failed to run git %s: %w", args[0], err)
 	}
 
 	return string(out), nil

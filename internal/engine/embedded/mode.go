@@ -1,12 +1,17 @@
 package embedded
 
 import (
+	"context"
+	"slices"
 	"sync"
+
+	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/sandbox"
 )
@@ -78,22 +83,55 @@ func (r sandboxRegistry) StaticDefinitions() []tool.Definition {
 	return defs
 }
 
-// bashTools returns the rewrite the switcher applies to each model
-// request: Bash as the current mode describes it, from base, the runner's
-// definition.
-func bashTools(base llm.Tool, policy func() sandbox.Policy) func([]llm.Tool) []llm.Tool {
-	return func(tools []llm.Tool) []llm.Tool {
-		for i, t := range tools {
-			if t.Name == tool.BashName {
-				out := append([]llm.Tool(nil), tools...)
-				out[i] = bashFor(base, policy())
-
-				return out
+// permissionRequest takes one mode snapshot for the Bash definition and
+// the prepared context on a live request. A settings change does not
+// cancel the response in flight, inject a user turn or wake the model.
+// Until the next submit records the change, put it after the last user
+// input, in the same position throughout a sequence of tool results.
+func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.Request) llm.Request {
+	return func(ctx context.Context, model llm.Request) llm.Request {
+		mode := w.mode.get()
+		if w.bash != nil {
+			model.Tools = bashTools(model.Tools, *w.bash, w.policy(req, mode.Sandbox()))
+		}
+		if w.prepared == nil || !w.prepared.modeChanged(mode) {
+			return model
+		}
+		f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
+		text := w.permissionUpdate(ctx, req, mode, f)
+		note := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}}
+		at := len(model.Input)
+		for i, item := range slices.Backward(model.Input) {
+			if compaction.IsUserMessage(item) && !compaction.IsHeartbeat(item) {
+				at = i + 1
+				break
 			}
 		}
+		model.Input = slices.Insert(slices.Clip(model.Input), at, note)
 
-		return tools
+		return model
 	}
+}
+
+func (s *preparedState) modeChanged(mode approval.Mode) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return mode != s.mode
+}
+
+// bashTools keeps the offered definition in step with the active policy.
+func bashTools(tools []llm.Tool, base llm.Tool, policy sandbox.Policy) []llm.Tool {
+	for i, t := range tools {
+		if t.Name == tool.BashName {
+			out := slices.Clone(tools)
+			out[i] = bashFor(base, policy)
+
+			return out
+		}
+	}
+
+	return tools
 }
 
 // bashFor is Bash as the policy describes it: with the escalation

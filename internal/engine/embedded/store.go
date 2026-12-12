@@ -18,6 +18,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/compaction"
 )
 
 // runStore is the session a run records to.
@@ -28,6 +30,7 @@ type runStore struct {
 	store    sessionstore.Store
 	id       session.ID
 	restored sessionstore.ResumeState
+	messages []core.UserInput
 	// early are the items openStore recorded, for the run's observer.
 	early []sessionstore.Item
 }
@@ -41,7 +44,7 @@ type runStore struct {
 // messages go through the inbox, so the model is asked once its result is
 // in. The run's output goes to runs/<id>/events.jsonl only: the runner's
 // copy in logs/<time>.jsonl was byte for byte the same, and nothing read it.
-func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput) (runStore, error) {
+func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput, clear bool) (runStore, error) {
 	store, err := localfile.New(w.l.SessionsDir)
 	if err != nil {
 		return runStore{}, fmt.Errorf("failed to open the session store: %w", err)
@@ -52,6 +55,25 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	}
 	log := newLogStore(store, filepath.Join(w.l.SessionsDir, string(id)+".session.jsonl"), id)
 	w.closers = append(w.closers, closer{close: log.Close, saves: true}) // after the checkpoints' flush
+	cut, err := withCuts(log, w.l.SessionsDir, string(id))
+	if err != nil {
+		return runStore{}, err
+	}
+	if w.e.cfg.ContextPreparation {
+		if err := log.open(ctx, id); err != nil {
+			return runStore{}, err
+		}
+		var cuts compaction.Cuts
+		if c, ok := cut.(*cutStore); ok {
+			cuts = c.cuts
+		}
+		w.prepared = replayPrepared(log.items, cuts)
+		w.prepared.source = w.ruleSource(req)
+		messages = w.prepare(ctx, req, messages, clear)
+		if note := w.forkNote(req); note != "" && !clear {
+			messages = append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
+		}
+	}
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
 		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) { early = append(early, it) })
@@ -61,15 +83,10 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 			return runStore{}, err
 		}
 	}
-	cut, err := withCuts(log, w.l.SessionsDir, string(id))
-	if err != nil {
-		return runStore{}, err
-	}
-
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the

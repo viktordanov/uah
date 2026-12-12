@@ -1,0 +1,193 @@
+package embedded
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/instructions"
+	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/sandbox"
+)
+
+// ruleSource fixes the outer boundary at setup. A task or patch can
+// select directories under the workspace, never a new project root.
+type ruleSource struct {
+	Project   instructions.Scope
+	Workspace string
+}
+
+func (w *wiring) ruleSource(req core.Request) *ruleSource {
+	cfg := &w.e.cfg
+	if !cfg.ContextPreparation || cfg.InstructionsOff || req.Workspace == "" || !cfg.hostPrompt(req.SystemPrompt) {
+		return nil
+	}
+	workspace := sandbox.ResolvePath(req.Workspace)
+	project := cfg.InstructionScope
+	if project.Root != "" {
+		project.Root = sandbox.ResolvePath(project.Root)
+		rel, err := filepath.Rel(project.Root, workspace)
+		if err != nil || !filepath.IsLocal(rel) {
+			project.Root = workspace
+		}
+	} else {
+		project.Root = workspace
+	}
+
+	return &ruleSource{Project: project, Workspace: workspace}
+}
+
+// A role can append to the host prompt. Replacement prompts, including
+// /review, intentionally omit the workspace's instructions even when no
+// AGENTS.md existed at setup.
+func (cfg *Config) hostPrompt(prompt string) bool {
+	if cfg.HostPrompt != "" {
+		return prompt == cfg.HostPrompt || strings.HasPrefix(prompt, cfg.HostPrompt+"\n\n")
+	}
+
+	return prompt == "" || prompt == instructions.DefaultPrompt || (len(cfg.InstructionFiles) > 0 && instructions.HasProject(prompt))
+}
+
+// workspaceText describes only the project side of the host prompt. User
+// instructions from outside the project stay in the system prompt. No
+// changing @ reference can bring a file from outside the trusted root.
+func (s ruleSource) workspaceText() (string, error) {
+	rules, err := s.Project.ForPaths([]string{s.Workspace}, true)
+	if err != nil {
+		return "", err
+	}
+	var sections []string
+	for _, rule := range rules {
+		if rule.File != "" {
+			sections = append(sections, ruleText(rule))
+		}
+	}
+	if len(sections) == 0 {
+		return noFiles, nil
+	}
+
+	return currentFiles + strings.Join(sections, "\n\n"), nil
+}
+
+// taskPaths leaves out developer notes, skill bodies, images and MCP
+// resources. Only the user's explicit paths select nested directories.
+func taskPaths(messages []core.UserInput) []string {
+	var paths []string
+	for _, m := range messages {
+		if m.Role == core.RoleDeveloper {
+			continue
+		}
+		text, _ := images.Split(m.Text)
+		paths = append(paths, instructions.TaskPaths(mcp.WithoutResources(text))...)
+	}
+
+	return paths
+}
+
+// nested reads the same files at submit time and at the patch gate.
+func (s ruleSource) nested(paths []string) ([]instructions.Rule, error) {
+	scope := s.Project
+	scope.Root = s.Workspace
+
+	return scope.ForPaths(paths, false)
+}
+
+func ruleText(rule instructions.Rule) string {
+	body := fmt.Sprintf("## %s\n\n%s", rule.File, rule.Text)
+	if rule.Truncated {
+		body += "\n(Truncated at the instruction limit. Read the rest of the file before editing.)"
+	}
+
+	return body
+}
+
+func directoryUpdate(rule instructions.Rule) string {
+	body := "The earlier instruction file in this directory no longer applies. Ancestor rules still apply."
+	if rule.File != "" {
+		body = "Apply these rules only in this directory and its descendants. The nearest file takes precedence.\n" + ruleText(rule)
+	}
+
+	return contextprep.Update(contextprep.DirectoryPrefix+rule.Directory, body)
+}
+
+const (
+	currentFiles = "Current project instructions at the workspace, in order. These replace the earlier project files. Subdirectories can have their own rules.\n"
+	noFiles      = "No project instruction files currently apply at the workspace. Subdirectories can have their own rules."
+)
+
+// project combines the current trusted files with the user portion of
+// the host prompt, which only setup loads. A reopened session may have a
+// different user file even when its project files are identical.
+func (s *preparedState) project(req core.Request, f contextprep.Facts) (string, string, bool) {
+	if s.source == nil {
+		return "", fingerprint("omitted"), true
+	}
+	project, err := s.source.workspaceText()
+	if err != nil {
+		project = "Could not refresh the workspace instructions: " + err.Error()
+	}
+	_, host, _ := strings.Cut(req.SystemPrompt, instructions.ProjectHeader)
+	if i := strings.LastIndex(host, "\n<environment_context>"); i >= 0 {
+		host = host[:i]
+	}
+	user, loaded := host, ""
+	for _, file := range f.InstructionFiles {
+		if rel, err := filepath.Rel(s.source.Project.Root, sandbox.ResolvePath(file)); err == nil && filepath.IsLocal(rel) {
+			if index := strings.Index(host, "## "+file+"\n"); index >= 0 {
+				user, loaded = host[:index], strings.TrimSpace(host[index:])
+			}
+			break
+		}
+	}
+	inPrompt := (project == noFiles && loaded == "") || strings.TrimPrefix(project, currentFiles) == loaded
+	if s.baseline == "" && inPrompt {
+		s.baseline = fingerprint(contextprep.Update(contextprep.InstructionsTopic, project))
+	}
+
+	return project, fingerprint(project + "\x00" + strings.TrimSpace(user)), inPrompt
+}
+
+// pathRules refreshes rules already loaded and adds those of explicit
+// task paths. A deleted file supersedes its earlier text once.
+func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInput {
+	paths := taskPaths(messages)
+	previous := make(map[string]bool)
+	for topic := range s.known {
+		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok {
+			paths = append(paths, dir)
+			previous[dir] = true
+		}
+	}
+	rules, err := s.source.nested(paths)
+	if err != nil {
+		text := "Could not check task instructions: " + err.Error()
+		return append(out, core.UserInput{ID: uuid.NewString(), Text: text, Role: core.RoleDeveloper})
+	}
+	for _, rule := range rules {
+		delete(previous, rule.Directory)
+		out = s.directoryChange(out, rule)
+	}
+	// A whole directory may have gone away since the last submit.
+	for _, dir := range slices.Sorted(maps.Keys(previous)) {
+		out = s.directoryChange(out, instructions.Rule{Directory: dir})
+	}
+
+	return out
+}
+
+func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.Rule) []core.UserInput {
+	topic := contextprep.DirectoryPrefix + rule.Directory
+	if rule.File == "" && s.known[topic] == "" {
+		return out
+	}
+	text := directoryUpdate(rule)
+
+	return s.change(out, topic, fingerprint(text), text)
+}

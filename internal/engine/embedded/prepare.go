@@ -1,20 +1,17 @@
 package embedded
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/google/uuid"
 
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/operation"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/instructions"
@@ -23,37 +20,94 @@ import (
 	"github.com/viktordanov/uah/internal/shellenv"
 )
 
-// Context preparation: a new session, a subagent's included, starts with
-// a developer message before its first user message, the prepared context
-// (internal/contextprep) that the adapters gather from the session's
-// facts. The system prompt stays the same, byte for byte, and the message
-// is recorded with the session, so the prompt cache holds. Resumed and
-// forked sessions get none: theirs is in their history. A fork's is its
-// parent's, which names the parent's $TMPDIR, so its first run gets a
-// developer message that names its own (forkNote), after the copied
-// history, so the request keeps the parent's prefix.
-
-// prepared adds the prepared context, as a developer message, before the
-// messages of a new session, when context preparation is on, or a fork's
-// correction before the messages of its first run. req has the session's
-// ID.
-func (w *wiring) prepared(ctx context.Context, req core.Request, messages []core.UserInput) []core.UserInput {
-	if note := w.forkNote(req); note != "" {
-		return append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
+// prepare leaves the system prompt and recorded prefix byte-for-byte
+// unchanged. A new session or /clear gets a baseline. At a submit,
+// including a resumed or forked session's, only changed facts follow.
+func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.UserInput, reset bool) []core.UserInput {
+	s := w.prepared
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	checkout := contextprep.CurrentCheckout(ctx, req.Workspace)
+	workspace := fingerprint(fmt.Sprintf("%q", checkout))
+	mode := w.mode.get()
+	s.mode = mode
+	f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
+	f.Checkout = &checkout
+	permissions := w.permissionFingerprint(req, mode, f)
+	project, files, inPrompt := s.project(req, f)
+	var corrections []core.UserInput
+	if !s.opened || reset {
+		text := contextprep.Prepare(ctx, f, w.modules(req).Adapters()...)
+		if text != "" {
+			corrections = append(corrections, contextMessage(text, workspace, permissions, files))
+		}
+		s.opened = true
+		s.known = map[string]string{
+			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: files,
+		}
+		// The system prompt stays fixed within an engine. If a project
+		// file has changed since setup, a clear still needs its correction.
+		if !inPrompt {
+			delete(s.known, contextprep.InstructionsTopic)
+		}
 	}
-	if !w.e.cfg.ContextPreparation {
+	corrections = s.change(corrections, contextprep.WorkspaceTopic, workspace, contextprep.Update(contextprep.WorkspaceTopic, checkout.Correction()))
+	if permissions != s.known[contextprep.SandboxTopic] {
+		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, mode, f))
+	}
+	if s.source != nil {
+		corrections = s.change(corrections, contextprep.InstructionsTopic, files, contextprep.Update(contextprep.InstructionsTopic, project))
+		corrections = s.pathRules(corrections, messages)
+	}
+
+	return append(corrections, messages...)
+}
+
+// liveInput handles a user steering the current run. Developer notices
+// never trigger Git probes, discovery or fresh context messages.
+func (w *wiring) liveInput(ctx context.Context, req core.Request) func(core.UserInput) []core.UserInput {
+	return func(in core.UserInput) []core.UserInput {
+		messages := w.withMentions(req, []core.UserInput{in})
+		if w.prepared != nil && in.Role != core.RoleDeveloper {
+			messages = w.prepare(ctx, req, messages, false)
+		}
+
 		return messages
 	}
-	_, err := os.Stat(filepath.Join(w.l.SessionsDir, req.SessionID+".session.jsonl"))
-	if !errors.Is(err, fs.ErrNotExist) {
-		return messages // resumed or forked
-	}
-	text := contextprep.Prepare(ctx, w.facts(req), w.modules(req).Adapters()...) //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
-	if text == "" {
-		return messages
+}
+
+// The fork's session-local $TMPDIR gets its own note. Persistent budgets
+// and deadlines have their own messages too. Neither invalidates the
+// sandbox fingerprint.
+func (w *wiring) permissionFingerprint(req core.Request, mode approval.Mode, f contextprep.Facts) string {
+	var roots, readOnly []string
+	if w.e.cfg.Sandbox != nil {
+		policy := w.policy(req, mode.Sandbox())
+		readOnly = policy.ReadOnly
+		if mode.Sandbox() == sandbox.WorkspaceWrite {
+			roots = policy.WritableRoots
+		}
 	}
 
-	return append([]core.UserInput{{ID: uuid.NewString(), Text: text, Role: core.RoleDeveloper}}, messages...)
+	return fingerprint(fmt.Sprintf("%q/%q/%t/%q/%q", mode, f.Sandbox.Mode, f.Sandbox.Network, roots, readOnly))
+}
+
+func (w *wiring) permissionUpdate(ctx context.Context, req core.Request, mode approval.Mode, f contextprep.Facts) string {
+	text := fmt.Sprintf("Current permission mode: %s. This replaces the earlier sandbox guidance.", cmp.Or(mode, approval.ModeWorkspace))
+	if f.Sandbox.Mode != "" {
+		notes := contextprep.SandboxNotes{Modules: w.modules(req)}
+		text += "\n" + notes.Correction(ctx, f)
+		text += fmt.Sprintf("\nSandbox network access: %t.", f.Sandbox.Network)
+		if p := w.policy(req, mode.Sandbox()); p.Mode == sandbox.WorkspaceWrite && len(p.WritableRoots) > 0 {
+			text += fmt.Sprintf("\nAdditional writable roots: %q.", p.WritableRoots)
+		}
+	} else if w.e.cfg.Sandbox != nil && mode.Sandbox() != sandbox.FullAccess {
+		text += "\nNo sandbox is available here. Commands require approval."
+	} else {
+		text += "\nCommands have no active sandbox."
+	}
+
+	return contextprep.Update(contextprep.SandboxTopic, text)
 }
 
 // forkNote is what a fork's first run is told of its own $TMPDIR, when
@@ -72,7 +126,7 @@ func (w *wiring) forkNote(req core.Request) string {
 // doneForkNote removes a fork's note once the store has recorded the run's
 // messages with it.
 func (w *wiring) doneForkNote(req core.Request, s runStore) {
-	if len(s.early) > 0 {
+	if w.prepared != nil && len(s.early) > 0 {
 		_ = os.Remove(forkTempPath(w.l.SessionsDir, req.SessionID))
 	}
 }
@@ -84,7 +138,7 @@ const forkTempNote = compaction.ForkNotePrefix + ", with a session of your own: 
 // the instruction files in its system prompt, or the ones its system
 // prompt leaves out, the shell its commands run in, and the sandbox of its
 // permission mode when it starts, with the session's private $TMPDIR.
-func (w *wiring) facts(req core.Request) contextprep.Facts {
+func (w *wiring) facts(req core.Request, mode sandbox.Mode) contextprep.Facts {
 	f := contextprep.Facts{
 		Workspace: req.Workspace, GOOS: runtime.GOOS,
 		MaxOutputLength: operation.DefaultMaxOutputLength,
@@ -92,15 +146,16 @@ func (w *wiring) facts(req core.Request) contextprep.Facts {
 		InstructionsOff: w.e.cfg.InstructionsOff,
 		ToolBridge:      w.offersBridge(w.e.scope(req.SessionID), policyDisallow(w.e.cfg.Tools, w.e.scope(req.SessionID).disallow(req.DisallowedTools))),
 	}.WithEnvironment(w.getenv, w.commandEnv())
-	if instructions.HasProject(req.SystemPrompt) {
-		f.InstructionFiles = w.e.cfg.InstructionFiles
-	} else {
-		f.OmittedInstructionFiles = w.e.cfg.InstructionFiles // a system prompt that replaces uah's: /review's
+	if !f.InstructionsOff {
+		if w.e.cfg.hostPrompt(req.SystemPrompt) && instructions.HasProject(req.SystemPrompt) {
+			f.InstructionFiles = w.e.cfg.InstructionFiles
+		} else {
+			f.OmittedInstructionFiles = w.e.cfg.InstructionFiles // a replacement prompt such as /review's
+		}
 	}
 	if w.e.cfg.Sandbox == nil {
 		return f
 	}
-	mode := w.mode.get().Sandbox()
 	p := w.policy(req, mode)
 	if mode == sandbox.FullAccess {
 		return f

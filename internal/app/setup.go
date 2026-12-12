@@ -95,7 +95,14 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 		return Result{}, err
 	}
 	var text string
+	var scope instructions.Scope
 	if r.Instructions {
+		fallbacks, markers, limit := cfg.InstructionOptions()
+		dirs, err := instructions.ProjectDirs(in.Workspace, markers)
+		if err != nil {
+			return Result{}, fmt.Errorf("failed to find instruction root: %w", err)
+		}
+		scope = instructions.Scope{Root: dirs[0], FallbackFilenames: fallbacks, MaxBytes: limit}
 		if opts.Instructions, text, err = loadInstructions(in.Workspace, cfg); err != nil {
 			return Result{}, err
 		}
@@ -140,7 +147,7 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 		return Result{}, err
 	}
 	subagents := newAgents(r, cfg, in.Workspace, &opts, catalog)
-	eng := newEngine(r, runDir, sandboxDir, logger, parts{servers: servers, approver: approver, subagents: subagents, models: catalog, context: ContextSettings(in.ConfigPath, cfg), askUser: in.Interactive && r.RequestUserInput}, &opts)
+	eng := newEngine(r, runDir, sandboxDir, logger, parts{servers: servers, approver: approver, subagents: subagents, models: catalog, context: ContextSettings(in.ConfigPath, cfg), scope: scope, askUser: in.Interactive && r.RequestUserInput}, &opts)
 	subagents.Bind(eng, opts) // children open exactly as this session does
 	opts.Shell = userShell(r, cfg, sandboxDir, approver)
 
@@ -180,6 +187,7 @@ type parts struct {
 	subagents *agents.Manager
 	models    *models.Manager
 	context   contextprep.Settings
+	scope     instructions.Scope
 	// askUser offers request_user_input (Inputs.Interactive).
 	askUser bool
 }
@@ -192,6 +200,7 @@ func newEngine(r Resolved, stateDir, sandboxDir string, logger *slog.Logger, p p
 		Sandbox: &r.Sandbox, SandboxDir: sandboxDir, Env: r.Env, MCP: p.servers, Approver: p.approver, Models: p.models,
 		ContextPreparation: r.ContextPreparation, ContextModules: p.context, EffortUpdates: r.EffortUpdates,
 		AutoReview: r.ApprovalsReviewer == review.ReviewerAuto, Review: r.Review, WebSearch: r.WebSearch == WebSearchLive, Verbosity: r.Verbosity,
+		InstructionScope: p.scope, HostPrompt: r.Settings.SystemPrompt,
 		InstructionFiles: instructionFiles(opts.Instructions), InstructionsOff: !r.Instructions, MaxWait: r.MaxWait,
 		Compaction: r.Compaction, ContextWindow: r.Settings.ContextWindow, StreamIdleTimeout: r.StreamIdle, ResponsesWebSocket: r.WebSocket,
 		BeforeCompact: preCompactHook(opts.Hooks, r.Settings), Subagents: p.subagents, AskUser: p.askUser,

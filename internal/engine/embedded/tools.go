@@ -208,7 +208,7 @@ func (w *wiring) withSandbox(registry tool.Registry, req core.Request) tool.Regi
 	policy := func() sandbox.Policy { return w.policy(req, w.mode.get().Sandbox()) }
 	for _, d := range registry.StaticDefinitions() {
 		if d.Tool.Name == tool.BashName {
-			w.bashTools = bashTools(d.Tool, policy)
+			w.bash = &d.Tool
 		}
 	}
 

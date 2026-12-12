@@ -1,0 +1,95 @@
+package contextprep
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// The topics of the developer messages that correct a prepared context.
+// Each correction stands on its own, so a compaction needs only the latest
+// per topic. Path-specific instructions have one topic per directory.
+const (
+	WorkspaceTopic    = "workspace"
+	SandboxTopic      = "permissions"
+	InstructionsTopic = "workspace instructions"
+	DirectoryPrefix   = "instructions under "
+	updateOpen        = "<context_update topic="
+	updateClose       = "</context_update>"
+)
+
+// Update supersedes earlier facts on this topic, leaving the cached prefix
+// and the other topics alone.
+func Update(topic, body string) string {
+	return fmt.Sprintf("%s%q>\n%s\n%s", updateOpen, topic, body, updateClose)
+}
+
+// Topic recognizes one of uah's updates in a developer message.
+func Topic(text string) string {
+	if !strings.HasPrefix(text, updateOpen) || !strings.HasSuffix(text, "\n"+updateClose) {
+		return ""
+	}
+	quoted, _, ok := strings.Cut(text[len(updateOpen):], ">\n")
+	if !ok {
+		return ""
+	}
+	topic, err := strconv.Unquote(quoted)
+	if err != nil {
+		return ""
+	}
+	switch topic {
+	case WorkspaceTopic, SandboxTopic, InstructionsTopic:
+		return topic
+	}
+	if strings.HasPrefix(topic, DirectoryPrefix) {
+		return topic
+	}
+
+	return ""
+}
+
+// Recent tracks the latest update on each topic, bounding the path-specific
+// rules kept through compaction. A dropped scope is checked again on use.
+// Replay and compaction walk the same messages in the same order.
+type Recent struct {
+	indices map[string]int
+	paths   []pathUpdate
+	bytes   int
+}
+
+type pathUpdate struct {
+	topic string
+	size  int
+}
+
+// Add records a recognized update.
+func (r *Recent) Add(text string, index int) {
+	topic := Topic(text)
+	if topic == "" {
+		return
+	}
+	if r.indices == nil {
+		r.indices = make(map[string]int)
+	}
+	r.indices[topic] = index
+	if !strings.HasPrefix(topic, DirectoryPrefix) {
+		return
+	}
+	for i, old := range r.paths {
+		if old.topic == topic {
+			r.bytes -= old.size
+			r.paths = append(r.paths[:i], r.paths[i+1:]...)
+			break
+		}
+	}
+	r.paths = append(r.paths, pathUpdate{topic, len(text)})
+	r.bytes += len(text)
+	for len(r.paths) > 1 && (r.bytes > 4*MaxBytes || len(r.paths) > 128) {
+		delete(r.indices, r.paths[0].topic)
+		r.bytes -= r.paths[0].size
+		r.paths = r.paths[1:]
+	}
+}
+
+// Indices returns the index of the last retained update by topic.
+func (r *Recent) Indices() map[string]int { return r.indices }

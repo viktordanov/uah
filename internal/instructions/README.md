@@ -16,7 +16,7 @@ The keys are in the [configuration reference](../../docs/configuration.md#5-inst
 5. [Tests](#tests)
 <!-- /memoria:section -->
 
-<!-- memoria:section id="discovery" files="instructions.go" -->
+<!-- memoria:section id="discovery" files="instructions.go scope.go taskpaths.go" -->
 ## Discovery
 
 `Discover(workspace, userFiles, options)` lists the files in the order they apply:
@@ -26,6 +26,10 @@ The keys are in the [configuration reference](../../docs/configuration.md#5-inst
 3. One file per directory from the project root down to the workspace: `AGENTS.override.md`, else `AGENTS.md`, else the first of `project_doc_fallback_filenames` that exists (none by default; `["CLAUDE.md"]` reads Claude Code's files). A fallback name with a path separator is ignored, as in Codex.
 
 Later files are more specific. Empty files are skipped. `ProjectDirs` is exported because skill discovery walks the same directories.
+
+With context preparation and instruction loading enabled, `TaskPaths` extracts explicit paths such as `api/main.go`, `@api/main.go:12` and quoted paths with spaces. `Scope.ForPaths` checks just the ancestor directories below the workspace, including an explicitly named directory and existing parents of a new file. The same selection order applies as at startup. A rule applies to its directory and descendants. Paths outside the workspace, traversal, protected directories and symlink targets cannot select external instructions.
+
+The embedded engine refreshes project rules between the original project root and the workspace separately. `os.OpenRoot` confines these reads and changing `@` references to the original project root. Nested task and patch rules have the narrower workspace boundary. Each lookup shares the configured text budget up to 32 KiB. A truncated rule identifies the file that still needs reading. The model sees only changed rules, including a notice when a previously active file disappears.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="includes" files="include.go instructions.go" -->
@@ -73,4 +77,4 @@ A name found in a more specific folder wins.
 
 ## Tests
 
-`instructions_test.go` pins discovery (override, fallback, root markers, the user file), assembly with the size cap, `include_test.go` the includes (in place, relative and `~/` paths, nesting, a missing file, a loop, a repeat, an instruction file, a fenced line, the depth limit, and the cap), the host prompt with and without a base and an environment, and the embedded Codex prompt. `default_prompt_test.go` applies `default_prompt.diff` to `CodexPrompt` and requires `DefaultPrompt` exactly, so the prompt cannot drift from the documented hunks. `environment_test.go` pins the block against Codex's render test and the time zone rules. `internal/app/setup_test.go` pins the default prompt and the environment from Setup, `internal/app/agents_parity_test.go` the default prompt in the model request and a subagent's, and `internal/app/systemprompt_test.go` `model_instructions_file` from Setup to the model request, a subagent's request, and `/context`. `internal/engine/embedded/skills_test.go` pins the skill folders.
+`instructions_test.go` pins discovery (override, fallback, root markers, the user file), assembly with the size cap, `include_test.go` the includes (in place, relative and `~/` paths, nesting, a missing file, a loop, a repeat, an instruction file, a fenced line, the depth limit, and the cap), the host prompt with and without a base and an environment, and the embedded Codex prompt. `default_prompt_test.go` applies `default_prompt.diff` to `CodexPrompt` and requires `DefaultPrompt` exactly, so the prompt cannot drift from the documented hunks. `environment_test.go` pins the block against Codex's render test and the time zone rules. `internal/app/setup_test.go` pins the default prompt and the environment from Setup, `internal/app/agents_parity_test.go` the default prompt in the model request and a subagent's, and `internal/app/systemprompt_test.go` `model_instructions_file` from Setup to the model request, a subagent's request, and `/context`. `internal/engine/embedded/skills_test.go` pins the skill folders. `scope_test.go` covers explicit paths, specificity, shared limits and confinement of files and includes.

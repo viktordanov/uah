@@ -27,6 +27,7 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/engine/codexauth"
 	"github.com/viktordanov/uah/internal/hooks"
+	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/models"
 	"github.com/viktordanov/uah/internal/review"
@@ -91,6 +92,11 @@ type Config struct {
 	// InstructionFiles are the instruction files in the host prompt, in
 	// order, so /context can list them.
 	InstructionFiles []string
+	// InstructionScope fixes the trusted project root and configured
+	// fallback names at setup. HostPrompt distinguishes the original
+	// prompt (including a child's role suffix) from a replacement.
+	InstructionScope instructions.Scope
+	HostPrompt       string
 	// InstructionsOff is true when loading instruction files is turned off
 	// (--no-instructions, or instructions.enabled = false), so context
 	// preparation does not take the empty InstructionFiles for a workspace

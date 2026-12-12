@@ -14,6 +14,8 @@ import (
 type Facts struct {
 	// Workspace is the session's working directory.
 	Workspace string
+	// Checkout, when supplied, is the same checkout used for change detection.
+	Checkout *Checkout
 	// InstructionFiles are the instruction files (AGENTS.md) the system
 	// prompt holds, in order.
 	InstructionFiles []string

@@ -1,0 +1,52 @@
+package contextprep_test
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/contextprep"
+)
+
+func TestRecentCorrections(t *testing.T) {
+	t.Parallel()
+	var recent contextprep.Recent
+	recent.Add("unrelated", 0)
+	recent.Add(contextprep.Update(contextprep.WorkspaceTopic, "first checkout"), 1)
+	recent.Add(contextprep.Update(contextprep.WorkspaceTopic, "second checkout"), 2)
+	recent.Add(contextprep.Update(contextprep.SandboxTopic, "read only"), 3)
+	recent.Add(contextprep.Update("unrecognized", "never retained"), 4)
+	for i, dir := range []string{"a", "b", "a", "c"} {
+		recent.Add(contextprep.Update(contextprep.DirectoryPrefix+dir, strings.Repeat("x", 28000)), 5+i)
+	}
+	assert.Equal(t, map[string]int{
+		contextprep.WorkspaceTopic: 2, contextprep.SandboxTopic: 3,
+		contextprep.DirectoryPrefix + "a": 7, contextprep.DirectoryPrefix + "c": 8,
+	}, recent.Indices())
+}
+
+func TestCheckoutDistinguishesDetachedCommits(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	workspace := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", workspace, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	run("init", "-q", "-b", "main")
+	unborn := contextprep.CurrentCheckout(t.Context(), workspace)
+	assert.Equal(t, "main", unborn.Branch)
+	run("commit", "-q", "--allow-empty", "-m", "first")
+	assert.Equal(t, unborn, contextprep.CurrentCheckout(t.Context(), workspace), "an ordinary commit on the same branch adds nothing")
+	run("checkout", "-q", "--detach", "HEAD")
+	detached := contextprep.CurrentCheckout(t.Context(), workspace)
+	assert.Contains(t, detached.Branch, "(detached)")
+	run("commit", "-q", "--allow-empty", "-m", "second")
+	assert.NotEqual(t, detached.Branch, contextprep.CurrentCheckout(t.Context(), workspace).Branch)
+}

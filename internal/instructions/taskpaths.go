@@ -1,0 +1,70 @@
+package instructions
+
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+	"unicode"
+)
+
+// TaskPaths extracts explicit path mentions only. No directory search or
+// shell interpretation: an unquoted word must include a slash or start
+// with @. Quoted paths can have spaces. A source location's line and
+// column suffix does not belong to the path.
+func TaskPaths(text string) []string {
+	const maxPaths = 32
+	var paths []string
+	if !strings.ContainsAny(text, "/@") {
+		return nil
+	}
+	// Stop scanning after the first distinct targets. A long pasted log
+	// should neither allocate a slice of every word nor fill the limit
+	// with repeated mentions of the same path.
+	seen := make(map[string]bool)
+	for len(text) > 0 {
+		at := pathWord.FindStringIndex(text)
+		if at == nil {
+			break
+		}
+		word := text[at[0]:at[1]]
+		text = text[at[1]:]
+		word = strings.TrimLeft(word, ",;:()[]{}<>\"'`!?")
+		word = strings.TrimRight(word, ".,;:()[]{}<>\"'`!?")
+		p, mention := strings.CutPrefix(word, "@")
+		if p == "" || (!mention && !strings.ContainsRune(p, '/')) ||
+			strings.Contains(p, "://") || strings.ContainsAny(p, "$~*?\\") {
+			continue
+		}
+		p = locationSuffix.ReplaceAllString(p, "")
+		if p == "" || seen[p] || !allowedPath(p) {
+			continue
+		}
+		seen[p] = true
+		paths = append(paths, p)
+		if len(paths) == maxPaths {
+			break
+		}
+	}
+
+	return paths
+}
+
+var (
+	pathWord       = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|[^\\s`\"'<>\\[\\](),;]+")
+	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
+)
+
+// allowedPath rejects traversal and protected directories before any
+// filesystem lookup. The Root used by Scope also confines symlinks.
+func allowedPath(p string) bool {
+	if len(p) > 4096 || strings.ContainsFunc(p, unicode.IsControl) {
+		return false
+	}
+	for name := range strings.SplitSeq(filepath.ToSlash(p), "/") {
+		switch strings.ToLower(name) {
+		case "..", ".git", ".uah", ".codex", ".agents", ".claude", ".ssh", ".aws":
+			return false
+		}
+	}
+	return true
+}

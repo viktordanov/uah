@@ -64,8 +64,8 @@ type (
 	// SandboxNotes is the "sandbox" block: what sandboxed commands may
 	// write, the session's $TMPDIR, and what the sandbox blocks.
 	SandboxNotes struct{ Modules *Modules }
-	// AgentFiles is the "agent files" block: the instruction files, said
-	// to be all of them, or the ones the system prompt leaves out.
+	// AgentFiles is the "agent files" block: the workspace instructions
+	// the system prompt holds or deliberately leaves out.
 	AgentFiles struct{ Modules *Modules }
 	// Harness is the "harness" block: how to use uah's tools well.
 	Harness struct{ Modules *Modules }
@@ -91,6 +91,23 @@ func (a Environment) Prepare(ctx context.Context, f Facts) string {
 // Prepare implements Adapter.
 func (a SandboxNotes) Prepare(ctx context.Context, f Facts) string {
 	return orBuiltin(a.Modules).block(ctx, a.Name(), f)
+}
+
+// Correction renders just the sandbox rules that can change with the
+// applied permission mode or network access. A user's replacements and
+// disabled modules apply here just as they do at session start.
+func (a SandboxNotes) Correction(ctx context.Context, f Facts) string {
+	ms := orBuiltin(a.Modules)
+	var lines []string
+	for _, name := range []string{"sandbox/read-only", "sandbox/workspace-write", "sandbox/bash-heredoc", "sandbox/local-sockets"} {
+		if m := ms.builtin[name]; m != nil {
+			if text := ms.Evaluate(ctx, m, f).Text; text != "" {
+				lines = append(lines, text)
+			}
+		}
+	}
+
+	return cut(strings.Join(lines, "\n"), MaxAdapterBytes)
 }
 
 // Prepare implements Adapter.

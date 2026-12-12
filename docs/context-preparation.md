@@ -1,6 +1,6 @@
 # Context preparation
 
-Every new uah session starts with a short message of facts that the model would otherwise discover by trial and error: which shell runs its commands and which constructs break in it, what the sandbox lets it write, where its private `$TMPDIR` is, the git state, which instruction files are already loaded, and how to size command output. uah writes this message once, when the session starts, from Markdown modules that you can read, replace, and add to.
+Every new uah session starts with a short message about the shell, operating system, sandbox, private `$TMPDIR`, Git checkout, loaded instructions and Bash output. You can read, replace and extend the Markdown modules that supply its guidance. When the checkout, permissions or project instructions change, uah sends a correction with the next task.
 
 This page is the user guide: what the message holds, how modules work and where they come from, and the commands, recipes, and fixes for changing them. The [implementation reference](../internal/contextprep/README.md) describes the code, and the [configuration reference](configuration.md#57-context-modules) lists the keys.
 
@@ -76,11 +76,17 @@ Go: when the build cache cannot be written in the sandbox, ...
 </context_preparation>
 ```
 
-- **Which sessions:** every new session, including a subagent's session. A resumed or forked session gets no new message, because its history already has one.
-- **Forks:** a fork's copied message is its parent's and names the parent's `$TMPDIR`, so the fork's first run adds one sentence of its own, after the copied history: its own `$TMPDIR`, and that the parent's is not its own.
-- **Decided once:** the message is decided once, at session start. A module you add or change reaches the next new session, not the running one.
-- **Prompt cache:** the system prompt does not change and the message stays in the session's history, so the prompt cache holds.
-- **Turning it off:** set `context_preparation = false`, pass `--no-context-preparation`, or set `UAH_CONTEXT_PREPARATION=off`.
+- **Starting a session.** The main agent and each new subagent get an opening snapshot. Resumed sessions and forks reuse the snapshot in their history.
+- **Changes.** On each submit, including the first after a resume or fork, uah checks the working directory, Git worktree, branch or detached revision, applied permissions and project instructions. Only changed facts get `<context_update>` messages. A fork also gets its own `$TMPDIR` when its history names the parent’s. Persistent mode renews its deadline separately.
+- **History.** A clear starts a fresh snapshot with the next task. A rewind restores the facts in the remaining history. Compaction keeps the latest corrections. The Git status and file listing describe the opening checkout and can go out of date.
+- **Prompt cache.** Updates follow the existing messages. They leave the system prompt and earlier messages in place.
+- **Turning it off.** Set `context_preparation = false`, pass `--no-context-preparation`, or set `UAH_CONTEXT_PREPARATION=off`. This also turns off the path checks below.
+
+When a task names `api/main.go`, uah checks `api` for a more specific instruction file before sending the task. It checks just the named paths and their ancestors in the workspace. An `AGENTS.override.md` takes precedence over `AGENTS.md`, followed by any configured fallback names. Closer directories take precedence. User instructions outside the project come from the host prompt loaded at startup.
+
+`apply_patch` checks both ends of a move and every other target. If the model has yet to see an applicable rule, the call returns that rule without writing anything. A new call is required. A rule change while approval is pending also stops the write. Normal approvals and sandbox limits still apply. Shell commands do not go through this patch check.
+
+`--no-instructions` and `[instructions] enabled = false` disable instruction discovery. A replacement system prompt such as the reviewer's also keeps project rules out.
 
 <sub>[↑ Back to top](#context-preparation)</sub>
 
@@ -93,7 +99,7 @@ The blocks come in this order:
 | `environment` | The shell and the OS, and the constructs that break in a shell that is not POSIX, zsh's gotchas, macOS's bash 3.2, and BSD flags. When uah was started without the user's environment, also which shell uah picked as `$SHELL` was unset, that the locale is not UTF-8, and which of the user's tool directories `PATH` lacks | Modules `environment/*`, `os/*` |
 | `sandbox` | What sandboxed commands may write, the session's private `$TMPDIR`, and what macOS's sandbox blocks | Modules `sandbox/*` |
 | `workspace` | The git branch, `git status --short`, and the tracked files by top directory | Code (git's output), not modules |
-| `agent files` | The instruction files in the system prompt, said to be all of them; or, for a session whose system prompt replaces uah's without them (`/review`'s reviewer), the files it leaves out; or, with `--no-instructions` or `instructions.enabled = false`, that loading them is off (not that there are none) | Modules `agent-files`, `agent-files-omitted`, `agent-files-off`, `agent-files-none` |
+| `agent files` | Which workspace instructions the host prompt includes, omits or disables. Subdirectories can have additional rules | Modules `agent-files*` |
 | `harness` | How to size the Bash tool's `max_output_length`, and, where commands can call the session's MCP tools, how to script them with `uah tool` | Modules `harness/output`, `harness/tool-bridge` |
 | One block per extra module | Each library, user, or project module that applies, titled with its id | The module |
 
@@ -188,8 +194,8 @@ uah evaluates a module in this order and stops at the first step that fails:
 6. Each placeholder in the text has a value in this session.
 7. The `check` exits 0.
 
-- **Cost:** the cheap steps come first, so a check runs only for a module that would otherwise apply, and at most once per session for the same command.
-- **Timing:** all of it happens once, when the session starts.
+- **Cost.** Cheap checks run first. Within a preparation pass, modules that use the same command share its result.
+- **Timing.** The full set runs at startup and when rebuilding after a clear. A permission change can reevaluate the affected sandbox modules.
 
 <sub>[↑ Back to top](#context-preparation)</sub>
 
@@ -456,7 +462,7 @@ Each reason in the WHY column of `uah context` names the failed condition and po
 
 Problems that `uah context` does not name, and how to fix each:
 
-- **A change does not show in the running session:** modules are read when a session starts. Start a new session; a resumed session keeps its first message.
+- **A module change does not show in the running session.** Start a new session to see the full set of modules. Resuming keeps the original snapshot and supplies corrections.
 - **A uah update's new text does not show:** an override pins that module. Run `uah prompts status`, and `uah prompts prune` for identical copies; delete an edited override if you no longer need it.
 - **A block ends with `(cut: ...)`:** the block is over 4 KiB or the message is over 16 KiB. Shorten the module, or split it with narrower `when` and `files` conditions.
 - **Comparing sessions:** to compare sessions with and without the message, use `--no-context-preparation`.

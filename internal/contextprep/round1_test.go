@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,7 +41,8 @@ func (b fixedBlock) Prepare(context.Context, contextprep.Facts) string { return 
 
 // TestDefaultsMatchRound1: with the built-in modules alone, each block, and
 // the whole prepared message, is byte for byte what round 1's code wrote,
-// for each shell, OS, and sandbox mode recorded.
+// for each shell, OS, and sandbox mode recorded, apart from the two
+// superseded statements about nested rules. Keep the fixture historical.
 func TestDefaultsMatchRound1(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile("testdata/round1.json")
@@ -55,6 +57,10 @@ func TestDefaultsMatchRound1(t *testing.T) {
 	}
 	byName := map[string][]round1Case{}
 	for _, c := range cases {
+		if c.Name == "agent files" {
+			c.Text = strings.ReplaceAll(c.Text, "These are all of the session's instruction files: there is no need to search for more AGENTS.md or CLAUDE.md files.", "Subdirectories can have more specific rules. Before editing, check the instructions for each target whose rules are not already supplied.")
+			c.Text = strings.ReplaceAll(c.Text, "No instruction files (AGENTS.md) were loaded for this session, so there are none to search for.", "No instruction files (AGENTS.md) were loaded for the workspace. Subdirectories can have more specific rules. Before editing, check the instructions for each target whose rules are not already supplied.")
+		}
 		assert.Equal(t, c.Text, blocks[c.Name].Prepare(t.Context(), c.facts()), "%s: %+v", c.Name, c)
 		byName[c.Name] = append(byName[c.Name], c)
 	}
