@@ -1,8 +1,10 @@
 package embedded
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -110,4 +112,85 @@ func TestPreparedContextAnswerBeforeClearAcceptance(t *testing.T) {
 	for _, in := range prepare(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"}, "").commit() {
 		require.NotContains(t, in.Text, "original rule")
 	}
+}
+
+// After a live clear, two steers may check the same pending input while
+// the canceled worker winds down. Only an accepted worker owns its result.
+func TestPreparedWithdrawDeferredPaths(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"alias", "case"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			alias := filepath.Join(t.TempDir(), "project")
+			require.NoError(t, os.Symlink(root, alias))
+			require.NoError(t, os.Mkdir(filepath.Join(root, "docs"), 0o700))
+			require.NoError(t, os.Mkdir(filepath.Join(root, "api"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "api", "AGENTS.md"), []byte("deferred instructions"), 0o600))
+			original := filepath.Join(alias, "api", "one.go")
+			if name == "case" {
+				if _, err := os.Stat(filepath.Join(root, "API")); os.IsNotExist(err) {
+					t.Skip("case-sensitive filesystem")
+				}
+				original = "API/one.go"
+			}
+			req := core.Request{Workspace: alias}
+			w := wiring{e: New(Config{ContextPreparation: true})}
+			s := &preparedState{opened: true, known: map[string]string{}, source: w.ruleSource(req)}
+			s.pending.add("first", []string{original})
+			s.pending.claim()
+			_, _, held := s.pending.paths(nil)
+			require.NotNil(t, held)
+			s.acceptClear(s.liveDraft(), permissionState{}, nil, held)
+			input := []core.UserInput{{ID: "next", Text: "read docs/two.go"}}
+			withdrawn, active := s.liveDraft(), s.liveDraft()
+			worker := make(chan *deferredSteer, 1)
+			go func() { worker <- withdrawn.afterClear(nil, input) }()
+			next := active.afterClear(nil, input)
+			require.NotNil(t, <-worker)
+			require.NotNil(t, next)
+			assert.Empty(t, s.paths)
+			assert.Equal(t, []string{original}, held.paths)
+			got := s.acceptSteer(permissionState{}, nil, input, next)
+			require.Contains(t, fmt.Sprint(got), "deferred instructions")
+			want := []string{"docs/two.go", "api/one.go"}
+			assert.Equal(t, want, s.paths)
+			pending, _, _ := s.pending.paths(nil)
+			assert.Equal(t, want, pending, "a second clear must use the accepted spellings")
+			assert.Equal(t, []string{original}, held.paths, "late workers still read the old snapshot")
+		})
+	}
+}
+
+// The retained prefix can end partway through an older task. A later
+// clear must see the right spelling for each input, even at that edge.
+func TestPreparedDeferredPathWindow(t *testing.T) {
+	t.Parallel()
+	var pending pendingScopes
+	older := []string{"old/a", "old/b", "old/c"}
+	newer := make([]string, 127)
+	for i := range newer {
+		newer[i] = fmt.Sprintf("path/%d", i)
+	}
+	pending.add("older", older)
+	pending.add("newer", newer)
+	for _, id := range []inbox.ID{"older", "newer"} {
+		pending.observe(sessionstore.Item{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, ID: id}})
+	}
+	pending.claim()
+	_, _, held := pending.paths(nil)
+	require.NotNil(t, held)
+	require.Len(t, held.paths, 128)
+	pending.deferred = held
+	refreshed := slices.Clone(held.paths)
+	refreshed[0], refreshed[127] = "Path/0", "Old/a"
+	retry := &deferredSteer{task: held, retained: refreshed}
+	require.True(t, pending.acceptDeferred(retry))
+	assert.Equal(t, "Path/0", newer[0])
+	assert.Equal(t, []string{"Old/a", "old/b", "old/c"}, older)
+	assert.Equal(t, "old/a", held.paths[127])
+	// A completed response retires the snapshot.
+	pending.observe(sessionstore.Item{Kind: sessionstore.ItemModelResponse})
+	refreshed[127] = "stale"
+	assert.False(t, pending.acceptDeferred(retry))
+	assert.Equal(t, "Old/a", older[0])
 }

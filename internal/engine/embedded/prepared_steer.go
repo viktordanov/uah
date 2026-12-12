@@ -72,8 +72,8 @@ func (s *preparedState) acceptClear(next *preparedState, state permissionState, 
 func (s *preparedState) acceptSteer(state permissionState, paths []string, messages []core.UserInput, retry *deferredSteer) []core.UserInput {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if retry != nil && s.pending.waiting() == retry.task {
-		s.rememberPaths(retry.task.paths)
+	if retry != nil && s.pending.acceptDeferred(retry) {
+		s.rememberPaths(retry.retained)
 		paths, messages = retry.paths, retry.messages
 	}
 	for _, in := range messages {
@@ -198,8 +198,30 @@ func (p *pendingScopes) paths(prior map[string]ruleUpdate) ([]string, string, *d
 
 type deferredSteer struct {
 	task     *deferredScopes
-	paths    []string
+	retained []string // refreshed spellings of the unanswered tasks
+	paths    []string // new steer
 	messages []core.UserInput
+}
+
+// The worker refreshed a private copy. Publish only if the same tasks
+// still await an answer. Mirror paths' newest-first order and 128-path
+// cap so a second clear remembers the accepted spellings too.
+func (p *pendingScopes) acceptDeferred(retry *deferredSteer) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deferred != retry.task {
+		return false
+	}
+	remaining := retry.retained
+	for _, task := range slices.Backward(p.tasks) {
+		if len(remaining) == 0 {
+			break
+		}
+		n := copy(task.paths, remaining)
+		remaining = remaining[n:]
+	}
+
+	return true
 }
 
 // Only the first steer after clearing an in-flight response needs two
@@ -215,9 +237,11 @@ func (s *preparedState) afterClear(corrections, messages []core.UserInput) *defe
 	}
 	alternate := s.cloneDraft()
 	alternate.draft.base = s.draft.base
-	alternate.paths = task.paths
+	// RefreshKnownTasks can rewrite spellings. A withdrawn worker may
+	// still be reading the same deferred snapshot as its replacement.
+	alternate.paths = slices.Clone(task.paths)
 	alternate.carryPendingDirectories(task.prior)
 	out := alternate.withTaskRules(slices.Clone(corrections), messages)
 
-	return &deferredSteer{task: task, paths: alternate.draft.paths, messages: out}
+	return &deferredSteer{task: task, retained: alternate.paths, paths: alternate.draft.paths, messages: out}
 }
