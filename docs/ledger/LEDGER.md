@@ -19,13 +19,12 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 170 | Keep prepared context current | in progress | Agent: recheck prepared context and child permissions on the integrated branch |
-| 171 | Bound optional MCP startup | in progress | Agent: measure latency, availability and reconnect behavior on the integrated branch |
+| 170 | Keep prepared context current | in progress | Agent: run final review and integrated checks |
+| 171 | Bound optional MCP startup | in progress | Agent: check integrated startup timing and tool calls |
 | 172 | Distinguish incomplete reviews | in progress | Agent: check the command, TUI and held review results |
-| 173 | Keep verified tool outcomes | in progress | Agent: verify typed evidence and the ledger limit on the combined branch |
-| 176 | Generate model catalog updates | in progress | Agent: review the generated files and run full checks |
+| 173 | Keep verified tool outcomes | in progress | Agent: verify summaries with the new context records |
 | 178 | Page scrollback | in progress | Agent: check paging alongside integrated session changes |
-| 179 | Reclaim managed caches | in progress | Agent: check leases and recovery on disposable fixtures |
+| 179 | Reclaim managed caches | in progress | Agent: finish lease and interrupted removal checks |
 | 180 | Compare upstream contracts | in progress | Agent: check conflicting, renamed and missing upstream inputs |
 | 181 | Prepare packages offline | in progress | Agent: check the runbook and repeat the dry run |
 
@@ -139,6 +138,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Started `ledger/170-prepared-context` from 1eafa35e.
 - 2026-12-12 · `1eafc14d` gives new children the permission mode applied to the parent run. The transition checks now pass.
 - 2026-12-12 · `1eaf1cc6` keeps task rules with the task on rewind and clears the previous baseline when preparation is off. Interrupted writes cannot certify unseen instructions.
+- 2026-12-12 · `1eafb145` handles visible project links, missing patch directories and ancestors first learned through a patch. The seven-submit fixture kept the previous request prefix across all five ordinary transitions.
 
 ### 171 · Bound optional MCP startup
 
@@ -148,6 +148,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/171-mcp-readiness` from 1eaf8eb1. Three immediate submits with a delayed server reached first text in a median 331 ms.
 - 2026-12-12 · `1eafd3b7` detects collisions with pending names and rechecks the login during discovery. Seventeen targeted tests passed.
+- 2026-12-12 · `1eaf5de2` matches exposed names to possible raw aliases and warns once for exclusions. Open, default taken. Keep a fixed 250 ms budget shared by the optional servers.
 
 ### 172 · Distinguish incomplete reviews
 
@@ -167,15 +168,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/173-tool-facts` from 1eaf8eb1. The scripted compaction kept one of two failures and invented an exit status.
 - 2026-12-12 · `1eaf827c` keeps verified resolutions during elision and limits child summaries. Both real failures survived 3 manual and 10 automatic compactions. Rewind and resume keep trusted notifications distinct from pasted text.
-
-### 176 · Generate model catalog updates
-
-**Intent.** Combine a pinned stable Codex catalog with approved provider metadata. Show provenance and schema changes, preserve existing models and treat a derived client version as a compatibility proposal.
-
-**Progress.**
-- 2026-12-12 · Approved for the local run.
-- 2026-12-12 · Started `ledger/176-model-generator` from 1eaf8eb1. The signed-off tag resolves to 68bee04c62 and has 14 models. The bundle has 16.
-- 2026-12-12 · `1eaf2c12` exports metadata before bundled fallback. The offline replay retains all 16 models, reproduces 167 and needs no change to the client or E1 profiles.
+- 2026-12-12 · `1eaf5f60` records a successful close even when the previous answer was clipped. A completed skill load keeps its registered name and an image read counts once.
 
 ### 178 · Page scrollback
 
@@ -193,6 +186,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/179-cache-reclaim` from 1e3a24cc after the read-only disk command passed all local checks. Legacy cache names alone never establish ownership.
+- 2026-12-12 · The first disposable run freed 73,603,694 bytes and resumed all three sessions. Open, default taken. Start with a 14-day preview when no age or budget is given. Require explicit deletion and skip legacy caches.
 
 ### 180 · Compare upstream contracts
 
@@ -216,6 +210,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 176 | Generate model catalog updates | The pinned tag and approved export reproduce 167 with no model lost. A second run rewrites nothing. The client version remains a proposal ([refresh](../../internal/models/README.md#refresh-the-bundled-catalog)) (local merge 292e221a, `ledger/176-model-generator`) |
 | 2026-12-12 | 175 | Account for session disk use | `uah sessions du` measures each session by category without opening the index. It identified 105.3 MiB in legacy caches and left 2,069 fixture paths unchanged. The median scan took 42 ms. (local merge 1e3a24cc, `ledger/175-session-disk`) |
 | 2026-12-12 | 177 | Pin Memoria consistently | The local wrapper and managed action both use 0.9.2. A mismatched executable stops before review or check (local merge faee39c9, `ledger/177-memoria-pin`) |
 | 2026-12-12 | 174 | Highlight streaming code once | Reuse completed rows and defer syntax colors to fence closure or the final message. Same final screen, 2,012 to 147 ms of drawing at 30 fps (local merge 3f284c27, `ledger/174-stream-highlighting`) |
