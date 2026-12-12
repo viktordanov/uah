@@ -36,7 +36,7 @@ func sessionInstructions(workspace string, cfg config.Config, enabled bool) (ins
 		return instructionSet{}, fmt.Errorf("failed to find instruction root: %w", err)
 	}
 	scope := instructions.Scope{Root: dirs[0], FallbackFilenames: fallbacks, MaxBytes: limit}
-	loaded, text, err := loadInstructions(workspace, cfg)
+	loaded, text, err := loadScopedInstructions(workspace, cfg, &scope)
 
 	return instructionSet{loaded: loaded, text: text, scope: scope}, err
 }
@@ -44,6 +44,10 @@ func sessionInstructions(workspace string, cfg config.Config, enabled bool) (ins
 // loadInstructions discovers and assembles instruction files, returning the
 // event to report and the assembled files ("" when there are none).
 func loadInstructions(workspace string, cfg config.Config) (*session.InstructionsLoaded, string, error) {
+	return loadScopedInstructions(workspace, cfg, nil)
+}
+
+func loadScopedInstructions(workspace string, cfg config.Config, scope *instructions.Scope) (*session.InstructionsLoaded, string, error) {
 	fallbacks, markers, maxBytes := cfg.InstructionOptions()
 	codexHome := os.Getenv("CODEX_HOME")
 	if codexHome == "" {
@@ -62,7 +66,7 @@ func loadInstructions(workspace string, cfg config.Config) (*session.Instruction
 	if len(files) == 0 {
 		return nil, "", nil
 	}
-	text, used, truncated, err := instructions.Assemble(files, maxBytes)
+	text, used, truncated, err := instructions.AssembleForScope(files, maxBytes, scope)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to read instructions: %w", err)
 	}

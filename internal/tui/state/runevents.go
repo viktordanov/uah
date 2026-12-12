@@ -55,6 +55,9 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			s.put(Item{Kind: KindUser, Key: "msg:" + e.ID, Text: images.Display(e.Text), Raw: e.Text, Input: InputDelivered})
 		}
 	case core.DeveloperMessage:
+		if e.Text == contextprep.Empty {
+			return
+		}
 		if it, ok := goalItem(e.ID, e.Text); ok {
 			s.put(it)
 

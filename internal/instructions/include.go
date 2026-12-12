@@ -1,6 +1,8 @@
 package instructions
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,13 +27,52 @@ const (
 // deep, or does not fit is noted in place of its text.
 type includer struct {
 	// scoped confines changing and nested project references and tracks their versions.
-	scoped *scopedReader
+	scoped  *scopedReader
+	initial *initialIncludes
 	// own are the instruction files themselves, which are never included.
 	own map[string]bool
 	// seen are the files already expanded.
 	seen map[string]bool
 	// room is what is left of MaxIncludeBytes.
 	room int
+}
+
+// Patch checks carry the scope in the job. Keep only the remaining
+// budget and path hashes, never the user's files or their names.
+type initialIncludes struct {
+	Owner string
+	Seen  map[string]bool
+	Room  int
+}
+
+func includeKey(path string) string {
+	digest := sha256.Sum256([]byte(path))
+
+	return hex.EncodeToString(digest[:])
+}
+
+func (x *includer) initialIncludes(root, path string) *initialIncludes {
+	root = canonical(root)
+	// A project cannot query whether the user loaded an external path.
+	localKey := func(name string) string {
+		rel, err := filepath.Rel(root, name)
+		if err != nil || !filepath.IsLocal(rel) || !allowedPath(rel) {
+			return ""
+		}
+
+		return includeKey(name)
+	}
+	state := &initialIncludes{Owner: localKey(canonical(path)), Room: x.room, Seen: map[string]bool{}}
+	for key := range x.seen {
+		if sum := localKey(key); sum != "" {
+			state.Seen[sum] = true
+		}
+	}
+	if state.Owner == "" && len(state.Seen) == 0 && state.Room == MaxIncludeBytes {
+		return nil
+	}
+
+	return state
 }
 
 func newIncluder(files []File) *includer {
@@ -100,10 +141,16 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 	if x.scoped == nil {
 		key = canonical(target)
 	}
+	own, seen := x.own[key], x.seen[key]
+	if x.initial != nil {
+		sum := includeKey(key)
+		own = own || x.initial.Owner == sum
+		seen = seen || x.initial.Seen[sum]
+	}
 	switch {
-	case x.own[key]:
+	case own:
 		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, target), nil
-	case x.seen[key]:
+	case seen:
 		return fmt.Sprintf("@%s (%s is included above)", ref, target), nil
 	case depth > MaxIncludeDepth:
 		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, target), nil

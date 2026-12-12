@@ -106,6 +106,9 @@ func developerAfter(covered []llm.Item, floor int) []llm.Item {
 		switch {
 		case contextprep.IsPrepared(m.Text):
 			prepared, fork, updates = i, -1, contextprep.Recent{}
+			if m.Text == contextprep.Empty {
+				prepared = -1
+			}
 		case strings.HasPrefix(m.Text, ForkNotePrefix):
 			fork = i
 		default:

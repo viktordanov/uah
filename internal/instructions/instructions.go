@@ -37,6 +37,7 @@ type File struct {
 	// Includes are the files Assemble expanded into this one from its @
 	// lines, in order.
 	Includes []string
+	user     bool // the optional first file from Discover
 }
 
 // Options are Codex's AGENTS.md settings (codex-rs/core/src/agents_md.rs).
@@ -62,6 +63,7 @@ func Discover(workspace string, userFiles []string, opts Options) ([]File, error
 		if f, ok, err := stat(p); err != nil {
 			return nil, err
 		} else if ok {
+			f.user = true
 			files = append(files, f)
 
 			break
@@ -154,6 +156,15 @@ func stat(path string) (File, bool, error) {
 // pass maxBytes; a first file larger than the cap is cut. used lists the
 // files included, each with the files expanded into it.
 func Assemble(files []File, maxBytes int) (text string, used []File, truncated bool, err error) {
+	return AssembleForScope(files, maxBytes, nil)
+}
+
+// AssembleForScope also remembers the user's share of the include budget
+// for project refreshes. Only startup reads the user's instruction files.
+func AssembleForScope(files []File, maxBytes int, scope *Scope) (text string, used []File, truncated bool, err error) {
+	if scope != nil {
+		scope.Initial = nil
+	}
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
@@ -164,11 +175,14 @@ func Assemble(files []File, maxBytes int) (text string, used []File, truncated b
 		if err != nil {
 			return "", nil, false, fmt.Errorf("failed to read %s: %w", f.Path, err)
 		}
-		if strings.TrimSpace(string(data)) == "" {
-			continue // Codex skips blank files
-		}
 		var body string
 		body, f.Includes = x.expand(strings.TrimSpace(string(data)), f.Path, 0)
+		if scope != nil && f.user {
+			scope.Initial = x.initialIncludes(scope.Root, f.Path)
+		}
+		if body == "" {
+			continue // Codex skips blank files
+		}
 		block := fmt.Sprintf("## %s\n\n%s\n", f.Path, body)
 		if b.Len()+len(block) > maxBytes {
 			truncated = true

@@ -24,6 +24,7 @@ type scopedReader struct {
 	root      *os.Root
 	left      int64
 	version   hash.Hash
+	linked    string // verified in-root target of a selected rule
 	truncated bool
 	exceeded  bool // an oversized file or include was rejected before reading
 }
@@ -34,6 +35,9 @@ var errRuleLink = errors.New("cannot verify instruction link inside the trusted 
 // may refer to a plain file by one safe link. An @ include must name
 // an ordinary file directly.
 func (r *scopedReader) read(rel string, limit int, rule bool) ([]byte, error) {
+	if rule {
+		r.linked = ""
+	}
 	if !filepath.IsLocal(rel) || !allowedPath(rel) {
 		return nil, fs.ErrPermission
 	}
@@ -149,6 +153,7 @@ func (r *scopedReader) linkedRule(dir *os.Root, rel string, limit int) ([]byte, 
 	if !filepath.IsLocal(path) || !allowedPath(path) || !visibleRuleTarget(path) {
 		return nil, errRuleLink
 	}
+	r.linked = path
 	data, err := r.read(path, limit, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, errRuleLink

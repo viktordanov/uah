@@ -45,9 +45,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 			version = project.version
 		}
 		text := contextprep.Prepare(ctx, f, w.modules(req).Adapters()...)
-		if text != "" {
-			corrections = append(corrections, contextMessage(text, workspace, permissions, version))
-		}
+		corrections = append(corrections, contextMessage(cmp.Or(text, contextprep.Empty), workspace, permissions, version))
 		s.opened = true
 		s.paths = nil
 		s.recent = contextprep.Recent{}

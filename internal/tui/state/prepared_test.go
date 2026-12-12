@@ -9,6 +9,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -25,6 +26,8 @@ func TestPrepared_IsANote(t *testing.T) {
 		require.Equal(t, []state.Kind{state.KindNotice}, kinds(s))
 		assert.Equal(t, "uah prepared the session's context (2.0 KB)", s.Items[0].Text)
 	}
-	s, _ := apply(opened(), core.DeveloperMessage{At: t0, ID: "d1", Text: "other context"})
+	s, _ := apply(opened(), core.DeveloperMessage{At: t0, ID: "empty", Text: contextprep.Empty})
+	assert.Empty(t, s.Items)
+	s, _ = apply(opened(), core.DeveloperMessage{At: t0, ID: "d1", Text: "other context"})
 	assert.Equal(t, "uah sent the model context (0.0 KB)", s.Items[0].Text)
 }

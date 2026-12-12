@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ type Scope struct {
 	Root              string
 	FallbackFilenames []string
 	MaxBytes          int
+	Initial           *initialIncludes `json:",omitempty"`
 }
 
 // Rule applies only to Directory and its descendants. An empty File
@@ -46,6 +48,9 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 	dirs, err := s.ancestors(root, paths, includeRoot, nil)
 	if err != nil {
 		return nil, err
+	}
+	if includeRoot {
+		return s.projectRules(root, dirs)
 	}
 
 	rules, err := s.rules(root, dirs)
@@ -135,12 +140,17 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 	return rules, errors.Join(walkErr, readErr)
 }
 
-func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
-	limit := s.MaxBytes
-	if limit <= 0 || limit > DefaultMaxBytes {
-		limit = DefaultMaxBytes
+func (s Scope) textLimit() int {
+	if s.MaxBytes <= 0 || s.MaxBytes > DefaultMaxBytes {
+		return DefaultMaxBytes
 	}
-	reader := &scopedReader{root: root, left: maxRuleScan, version: sha256.New()}
+
+	return s.MaxBytes
+}
+
+func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
+	limit := s.textLimit()
+	reader := &scopedReader{root: root, left: maxRuleScan}
 	perFile := limit
 	var rules []Rule
 	var failures []error
@@ -226,11 +236,73 @@ func addAncestors(root *os.Root, rel string, seen, retained map[string]bool, dir
 	return nil
 }
 
+// Project files own their sections even when an earlier rule names a
+// later one. Select them all first, then expand with one include budget,
+// just as Assemble does. No project reference reopens a selected file.
+func (s Scope) projectRules(root *os.Root, dirs []string) ([]Rule, error) {
+	x := newIncluder(nil)
+	x.scoped = &scopedReader{root: root, left: maxRuleScan}
+	if s.Initial != nil {
+		x.initial = s.Initial
+		x.room = min(max(s.Initial.Room, 0), MaxIncludeBytes)
+	}
+	limit := s.textLimit()
+	files := make([]selectedRule, 0, len(dirs))
+	for _, dir := range dirs {
+		f, err := s.selectRule(x.scoped, dir, limit)
+		if err != nil {
+			return nil, err
+		}
+		if f.File != "" {
+			x.own[f.File] = true
+			if f.linked != "" {
+				x.own[filepath.Join(s.Root, f.linked)] = true
+			}
+		}
+		files = append(files, f)
+	}
+	rules := make([]Rule, 0, len(files))
+	for _, f := range files {
+		rule, err := f.expand(x, limit)
+		if err != nil {
+			return nil, err
+		}
+		limit -= len(rule.Text)
+		rules = append(rules, rule)
+	}
+
+	return rules, nil
+}
+
+// A nested rule can be selected on its own by a later task or patch.
+// Its includes and version must not depend on other selected paths.
 func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule, error) {
-	reader.version.Reset()
-	reader.truncated = false
-	reader.exceeded = false
-	rule := Rule{Directory: filepath.Join(s.Root, dir)}
+	f, err := s.selectRule(reader, dir, perFile)
+	if err != nil {
+		return Rule{}, err
+	}
+	if f.File == "" {
+		return f.Rule, nil
+	}
+	x := newIncluder(nil)
+	x.scoped = reader
+	x.own[f.File] = true
+
+	return f.expand(x, limit)
+}
+
+type selectedRule struct {
+	Rule
+
+	source hash.Hash
+	linked string
+}
+
+func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (selectedRule, error) {
+	reader.version = sha256.New()
+	reader.truncated, reader.exceeded = false, false
+	var f selectedRule
+	f.Directory = filepath.Join(s.Root, dir)
 	for _, name := range append([]string{"AGENTS.override.md", "AGENTS.md"}, s.FallbackFilenames...) {
 		if name == "" || name == "." || !allowedPath(name) || strings.ContainsAny(name, `/\`) {
 			continue
@@ -241,36 +313,39 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 			continue
 		}
 		if err != nil {
-			return Rule{}, fmt.Errorf("read instructions from %q: %w", path, err)
+			return selectedRule{}, fmt.Errorf("read instructions from %q: %w", path, err)
 		}
 		if len(data) == 0 {
 			continue
 		}
-		if len(data) <= perFile && strings.TrimSpace(string(data)) == "" {
-			break
-		}
-		x := newIncluder(nil)
-		x.scoped = reader
-		rule.File = filepath.Join(s.Root, path)
-		x.own[rule.File] = true
-		// Expand within one fixed per-file ceiling. Other files can
-		// reduce the displayed prefix but never change the source identity.
-		body := instructionPrefix(string(data), perFile)
-		rule.Text, _ = x.expand(strings.TrimSpace(body), rule.File, 0)
-		if reader.left < 0 || reader.exceeded {
-			return Rule{}, fmt.Errorf("read instructions from %q: %w", path, errRuleScan)
-		}
-		fmt.Fprintf(reader.version, "%s\x00%s", rule.File, rule.Text)
-		rule.Version = hex.EncodeToString(reader.version.Sum(nil)[:12])
-		rule.Truncated = reader.truncated || len(rule.Text) > limit
-		if len(rule.Text) > limit {
-			rule.Text = cutAt(rule.Text, limit)
-		}
+		f.File = filepath.Join(s.Root, path)
+		f.Text = strings.TrimSpace(instructionPrefix(string(data), perFile))
+		f.Truncated, f.source, f.linked = reader.truncated, reader.version, reader.linked
 
 		break
 	}
 
-	return rule, nil
+	return f, nil
+}
+
+func (f selectedRule) expand(x *includer, limit int) (Rule, error) {
+	if f.Text == "" && !f.Truncated {
+		return Rule{Directory: f.Directory}, nil
+	}
+	reader := x.scoped
+	reader.version, reader.truncated, reader.exceeded = f.source, f.Truncated, false
+	f.Text, _ = x.expand(f.Text, f.File, 0)
+	if reader.left < 0 || reader.exceeded {
+		return Rule{}, fmt.Errorf("read instructions from %q: %w", f.File, errRuleScan)
+	}
+	fmt.Fprintf(reader.version, "%s\x00%s", f.File, f.Text)
+	f.Version = hex.EncodeToString(reader.version.Sum(nil)[:12])
+	f.Truncated = reader.truncated || len(f.Text) > limit
+	if len(f.Text) > limit {
+		f.Text = cutAt(f.Text, limit)
+	}
+
+	return f.Rule, nil
 }
 
 // instructionPrefix drops an incomplete final @ line. Its shortened
