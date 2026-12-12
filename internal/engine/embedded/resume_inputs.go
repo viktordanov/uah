@@ -1,68 +1,18 @@
 package embedded
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 
-	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 	"github.com/viktordanov/uah-core/harness/tool"
 )
-
-// Reapply the same bounded input lookback after a tail arrives. An
-// oversized input still consumes a position. It consumes no byte budget,
-// so even an older input can become eligible on a later resume.
-const (
-	recentInputLimit = 128
-	recentInputBytes = 1 << 20
-)
-
-type recentInput struct {
-	Sequence sessionstore.Sequence
-	Bytes    int
-}
-
-func recentPositions(items []sessionstore.Item) []recentInput {
-	var positions []recentInput
-	for _, it := range slices.Backward(items) {
-		in, ok := it.Data.(inbox.Input)
-		if !ok || in.Kind != inbox.InputExternal {
-			continue
-		}
-		positions = append(positions, recentInput{Sequence: it.Sequence, Bytes: len(in.Payload)})
-		if len(positions) == recentInputLimit {
-			break
-		}
-	}
-
-	return positions
-}
-
-func (p *restoredPrefix) recentSelection() []sessionstore.Sequence {
-	count, budget := recentInputLimit, recentInputBytes
-	for _, in := range recentPositions(p.Tail) {
-		count--
-		if in.Bytes <= budget {
-			budget -= in.Bytes
-		}
-	}
-	var selected []sessionstore.Sequence
-	for _, in := range p.Recent[:min(count, len(p.Recent))] {
-		if in.Bytes <= budget {
-			selected = append(selected, in.Sequence)
-			budget -= in.Bytes
-		}
-	}
-
-	return selected
-}
 
 // Active tool outputs may change with the current renderer or sandbox.
 // Keep positions for the short suffix of original records and reconstruct
@@ -111,32 +61,24 @@ func (s replaySource) indexActive(ctx context.Context, d *resumeData, items []se
 	return nil
 }
 
-// readInputs runs before any append. A missed range or a changed file
-// sends the caller back to the full store while it can still do so.
-func (p *restoredPrefix) readInputs(ctx context.Context, store *localfile.Store, prepared bool) error {
-	var selected []sessionstore.Sequence
-	if prepared {
-		selected = p.recentSelection()
-	}
-	recent := len(selected)
-	if p.Active.Start != 0 {
-		if p.Active.Start > p.Cursor.Sequence || p.Cursor.Sequence != sessionstore.Sequence(len(p.Index.Offsets)) {
-			return errors.New("invalid active item range")
-		}
-		for seq := p.Active.Start; seq <= p.Cursor.Sequence; seq++ {
-			selected = append(selected, seq)
-		}
-	}
-	if len(selected) == 0 {
+// Reread only active tool records before appending. Missing or changed
+// records send the caller back to the full store while it can still do so.
+func (p *restoredPrefix) readActive(ctx context.Context, store *localfile.Store) error {
+	if p.Active.Start == 0 {
 		return nil
+	}
+	if p.Active.Start > p.Cursor.Sequence || p.Cursor.Sequence != sessionstore.Sequence(len(p.Index.Offsets)) {
+		return errors.New("invalid active item range")
+	}
+	selected := make([]sessionstore.Sequence, 0, p.Cursor.Sequence-p.Active.Start+1)
+	for seq := p.Active.Start; seq <= p.Cursor.Sequence; seq++ {
+		selected = append(selected, seq)
 	}
 	items, err := store.CheckpointItems(ctx, p.Checkpoint, selected)
 	if err != nil {
-		return fmt.Errorf("read checkpoint inputs: %w", err)
+		return fmt.Errorf("read active checkpoint inputs: %w", err)
 	}
-	p.Metadata = append(p.Metadata, items[:recent]...)
-	slices.SortFunc(p.Metadata, func(a, b sessionstore.Item) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	p.active = items[recent:]
+	p.active = items
 
 	return nil
 }

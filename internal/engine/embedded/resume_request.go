@@ -106,7 +106,7 @@ func (w *wiring) resumeSession(ctx context.Context, store *localfile.Store, requ
 	p, _ := w.l.Checkpoint.(*restoredPrefix)
 	w.l.Checkpoint = nil
 	dir := w.l.SessionsDir
-	if p != nil && p.Resume.Snapshot.Session.ID == session.ID(requested) && p.Current(filepath.Join(dir, requested+".session.jsonl")) && p.key == summaryKey(dir, requested) && p.readInputs(ctx, store, w.e.cfg.ContextPreparation) == nil {
+	if p != nil && p.Resume.Snapshot.Session.ID == session.ID(requested) && p.Current(filepath.Join(dir, requested+".session.jsonl")) && p.key == summaryKey(dir, requested) && p.readActive(ctx, store) == nil {
 		return session.ID(requested), p.Resume, p, nil
 	}
 	id, state, err := openSession(ctx, store, requested)

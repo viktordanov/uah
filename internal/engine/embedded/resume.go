@@ -40,7 +40,6 @@ type resumeData struct {
 	Metadata []sessionstore.Item
 	Reasoned compaction.Reasoned
 	Fork     *forkProjection
-	Recent   []recentInput
 	Active   activeRecords
 }
 
@@ -214,7 +213,6 @@ func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items 
 	data.Prefix = len(input)
 	input = append(input, recovery.Input[rec.Covered:]...)
 	data.Recovery.Input = input
-	data.Recent = recentPositions(items)
 	data.keepMetadata(items)
 
 	return data, nil
