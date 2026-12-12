@@ -2,13 +2,14 @@ package session
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 const (
@@ -122,35 +123,55 @@ func ownedCache(sessions *os.File, id, scratch string, dir *os.File, identity di
 }
 
 func (r cacheRecord) matches(dir *os.File, scratch string, identity diskIdentity) bool {
-	marker, err := openDiskChild(dir, cacheIDFile, false)
-	if err != nil {
+	entry, ok := r.directory(scratch, identity)
+	if !ok {
 		return false
 	}
-	defer marker.Close()
-	info, err := marker.Stat()
-	if err != nil || !privateCacheFile(info) || diskID(info).device != identity.device {
-		return false
-	}
-	b, err := io.ReadAll(io.LimitReader(marker, 38))
-	if err != nil {
-		return false
-	}
-	id := strings.TrimSuffix(string(b), "\n")
-	parsed, err := uuid.Parse(id)
-	if err != nil || parsed == uuid.Nil || parsed.String() != id {
-		return false
-	}
+	marked, err := entry.marked(dir)
 
-	want := cacheDirectory{Scratch: scratch, ID: id, Device: identity.device, Inode: identity.inode}
-	found := false
+	return err == nil && marked
+}
+
+// Always match the registration before opening the marker. In particular,
+// a replacement directory's unreadable files say nothing about this cache.
+func (r cacheRecord) directory(scratch string, identity diskIdentity) (cacheDirectory, bool) {
 	for _, entry := range r.Caches {
-		if entry.Scratch == scratch || entry.ID == id {
-			if found || entry != want {
-				return false
-			}
-			found = true
+		if entry.Scratch == scratch && entry.Device == identity.device && entry.Inode == identity.inode {
+			return entry, true
 		}
 	}
 
-	return found
+	return cacheDirectory{}, false
+}
+
+// Missing or unsafe markers are not evidence of ownership. A read failure
+// is different: the directory may still hold registered payloads.
+func (entry cacheDirectory) marked(dir *os.File) (bool, error) {
+	marker, err := openDiskChild(dir, cacheIDFile, false)
+	if absentCachePath(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer marker.Close()
+	info, err := marker.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !privateCacheFile(info) || diskID(info).device != entry.Device {
+		return false, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(marker, 38))
+	if err != nil {
+		return false, err
+	}
+
+	// readCacheRecord validates the canonical, unique UUID.
+	return strings.TrimSuffix(string(b), "\n") == entry.ID, nil
+}
+
+func absentCachePath(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) ||
+		errors.Is(err, syscall.ELOOP) || errors.Is(err, errDiskReplacement)
 }

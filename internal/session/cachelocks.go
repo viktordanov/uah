@@ -13,6 +13,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// A destructive pass must hold the store lock from discovery through
+// the last unlink. Otherwise a second pass could count a busy family's
+// old bytes and evict another cache to satisfy the same budget.
+// Locking the already open directory creates no lock file. Close releases it.
+func lockCacheDeletion(sessions *os.File) error {
+	err := unix.Flock(int(sessions.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return errors.New("another cache deletion is in progress, retry when it finishes")
+	}
+
+	return err
+}
+
 // Cache ownership must be unique across the store. A child can outlive
 // the turn that started it, so lock a whole related family together.
 type cacheIndex struct {
@@ -20,6 +33,7 @@ type cacheIndex struct {
 	children map[string][]string
 	ids      map[string]int
 	dirs     map[diskIdentity]int
+	root     diskIdentity
 	stamp    time.Time
 }
 
@@ -32,7 +46,7 @@ func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 	if err != nil {
 		return idx, err
 	}
-	idx.stamp = info.ModTime()
+	idx.root, idx.stamp = diskID(info), info.ModTime()
 	names, err := sessions.Readdirnames(-1)
 	if err != nil {
 		return idx, err
@@ -133,7 +147,7 @@ func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 // identify those same files in the original, unchanged owner index.
 func (idx cacheIndex) locksCurrent(sessions *os.File, files []*os.File) bool {
 	info, err := sessions.Stat()
-	if err != nil || !info.ModTime().Equal(idx.stamp) {
+	if err != nil || diskID(info) != idx.root || !info.ModTime().Equal(idx.stamp) {
 		return false
 	}
 	for _, held := range files {
@@ -190,4 +204,33 @@ func (idx cacheIndex) lockFamily(sessions *os.File, id string) (cacheLocks, stri
 	}
 
 	return locks, ""
+}
+
+func (idx cacheIndex) owner(sessions, dir *os.File, id, scratch string) (cacheDirectory, bool) {
+	info, err := dir.Stat()
+	if err != nil || !privateCacheFile(info) {
+		return cacheDirectory{}, false
+	}
+	owner, marked, err := idx.registered(sessions, dir, id, scratch, diskID(info))
+
+	return owner, err == nil && marked
+}
+
+// Matching registration allows read-only accounting. Deletion also requires
+// a private root, checked again by owner on each pass through the path.
+func (idx cacheIndex) registered(sessions, dir *os.File, id, scratch string, identity diskIdentity) (cacheDirectory, bool, error) {
+	record, err := readCacheRecord(sessions, id)
+	if absentCachePath(err) || errors.Is(err, fs.ErrInvalid) {
+		return cacheDirectory{}, false, nil
+	}
+	if err != nil {
+		return cacheDirectory{}, false, err
+	}
+	entry, ok := record.directory(scratch, identity)
+	if !ok || idx.dirs[identity] != 1 || idx.ids[entry.ID] != 1 {
+		return cacheDirectory{}, false, nil
+	}
+	marked, err := entry.marked(dir)
+
+	return entry, marked, err
 }

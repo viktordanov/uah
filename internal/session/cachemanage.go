@@ -199,11 +199,17 @@ func readCacheRecord(sessions *os.File, id string) (cacheRecord, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !privateCacheFile(info) || info.Size() > 4096 {
+	if err != nil {
+		return record, err
+	}
+	if !privateCacheFile(info) || info.Size() > 4096 {
 		return record, fs.ErrInvalid
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 4097))
-	if err != nil || len(b) > 4096 || json.Unmarshal(b, &record, json.RejectUnknownMembers(true)) != nil ||
+	if err != nil {
+		return record, err
+	}
+	if len(b) > 4096 || json.Unmarshal(b, &record, json.RejectUnknownMembers(true)) != nil ||
 		!record.valid(id) {
 		return record, fs.ErrInvalid
 	}
