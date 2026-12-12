@@ -75,6 +75,19 @@ func TestMCPPolicy_Identity(t *testing.T) {
 			"the sanitized name is not the tool's own")
 	})
 
+	t.Run("a configured competitor not in the ready catalog", func(t *testing.T) {
+		servers := []string{"a", "a__b"}
+		got := policyRun(t, allowAll, servers, [][2]string{{"a", "b__c"}, {"a", "plain"}})
+		assert.Equal(t, []string{"a/plain"}, got.offered)
+		assert.False(t, got.r.allows("mcp__a__b__c"))
+		require.Len(t, got.warned, 1)
+		assert.Contains(t, got.warned[0], ambiguousMCPServer)
+		// A role must not acquire this ambiguous tool indirectly
+		// through permission to read raw server resources.
+		role := newScope(engine.Scope{Tools: []string{"mcp__a__*", mcp.ReadResourceTool}})
+		mp := newMCPPolicy(toolpolicy.Policy{}, servers, nil)
+		assert.Empty(t, role.mcpTools([]mcp.Tool{mcpCandidate("a", "b__c")}, mp))
+	})
 	t.Run("a shortened name", func(t *testing.T) {
 		long := "a_tool_name_long_enough_to_need_a_hash_suffix_in_the_exposed_name"
 		got := policyRun(t, allowAll, []string{"long"}, [][2]string{{"long", long}})

@@ -98,7 +98,7 @@ func (s mcpSelection) server(server string, whole bool) (visible, named bool) {
 	hasTool := s.hasTool(server, scoped)
 	resources := whole && s.resources
 	if !hasTool && !resources {
-		s.reportShortened()
+		s.reportExcluded()
 
 		return false, false
 	}
@@ -133,12 +133,18 @@ func (s mcpSelection) approvalNames(server string) bool {
 }
 
 // If the server can start, discovery reports its own exclusions instead.
-func (s mcpSelection) reportShortened() {
+func (s mcpSelection) reportExcluded() {
 	if s.warn == nil || !s.policy.Restricted() {
 		return
 	}
 	for _, t := range s.configured {
-		if t.Name != exposed(t) && s.inScope(t) {
+		if !s.inScope(t) {
+			continue
+		}
+		switch {
+		case !s.uniqueServer(t):
+			s.leftOut(t, ambiguousMCPServer)
+		case t.Name != exposed(t):
 			s.leftOut(t, shortenedMCPTool)
 		}
 	}
@@ -162,6 +168,10 @@ func mcpCandidate(server, raw string) mcp.Tool {
 }
 
 func (s mcpSelection) allows(t mcp.Tool) bool {
+	if (s.policy.Restricted() || s.scope != nil && s.scope.Tools != nil) && !s.uniqueServer(t) {
+		return false
+	}
+
 	return (!s.policy.Restricted() || t.Name == exposed(t)) && s.policy.AllowsMCP(t.Server, t.Tool) && s.inScope(t)
 }
 
@@ -195,17 +205,32 @@ func requestWords(req core.Request, servers []string) []string {
 }
 
 func requestWord(word string, servers []string) string {
+	word = trimRequestWord(word, servers)
 	if strings.HasPrefix(word, "@") {
 		if mentions := mcp.Mentions(word, servers); len(mentions) != 0 {
 			return "@" + mentions[0].Server
 		}
 	}
-	// A terminal period or colon can be part of a configured name.
-	for strings.HasSuffix(word, ".") || strings.HasSuffix(word, ":") {
-		if slices.Contains(servers, strings.TrimPrefix(word, "@")) {
+
+	return word
+}
+
+// Strip sentence punctuation and paired Markdown emphasis, without
+// changing underscores or punctuation that belong to a configured name.
+func trimRequestWord(word string, servers []string) string {
+	for word != "" {
+		if slices.Contains(servers, word) || strings.HasPrefix(word, "@") && slices.Contains(servers, word[1:]) {
+			return word
+		}
+		if strings.HasSuffix(word, ".") || strings.HasSuffix(word, ":") {
+			word = word[:len(word)-1]
+
+			continue
+		}
+		if len(word) < 3 || !strings.ContainsAny(word[:1], "*_~") || word[0] != word[len(word)-1] {
 			break
 		}
-		word = word[:len(word)-1]
+		word = word[1 : len(word)-1]
 	}
 
 	return word

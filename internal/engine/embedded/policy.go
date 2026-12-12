@@ -95,7 +95,7 @@ func (m mcpPolicy) tools(tools []mcp.Tool) []mcp.Tool {
 	for _, t := range tools {
 		var why string
 		switch {
-		case m.shared[mcp.Sanitize(t.Server)]:
+		case !m.uniqueServer(t):
 			why = ambiguousMCPServer
 		case byName[exposed(t)] > 1:
 			why = "another tool has the same exposed name"

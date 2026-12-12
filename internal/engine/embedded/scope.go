@@ -131,7 +131,7 @@ func (s *scope) mcpTools(tools []mcp.Tool, policy mcpPolicy) []mcp.Tool {
 	}
 
 	return slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool {
-		return policy.shared[mcp.Sanitize(t.Server)] || !toolpolicy.Match(s.Tools, t.Name, t.Server)
+		return !policy.uniqueServer(t) || !toolpolicy.Match(s.Tools, t.Name, t.Server)
 	})
 }
 

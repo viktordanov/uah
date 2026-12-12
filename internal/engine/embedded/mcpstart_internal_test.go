@@ -9,9 +9,17 @@ import (
 )
 
 func TestMCPExplicitServerName(t *testing.T) {
-	servers := []string{"team", "team/docs", "team:docs", "team+docs", "internal@", "dots."}
+	servers := []string{"team", "team/docs", "team:docs", "team+docs", "internal@", "dots.", "_team_"}
 	for _, tc := range []struct{ prompt, want string }{
 		{"use team/docs", "team/docs"},
+		{"use **team/docs**.", "team/docs"},
+		{"use _team_", "_team_"},
+		{"use ***team***", "team"},
+		{"Call **mcp__team__echo**", "team"},
+		{"Call __mcp__team__echo__.", "team"},
+		{"Call _mcp__team__echo_", "team"},
+		{"Call [mcp__team__echo](url)", "team"},
+		{"use **@team/docs:source://foo**", "team/docs"},
 		{"Use `team/docs` please", "team/docs"},
 		{"use team/docs.", "team/docs"},
 		{"please use team:docs", "team:docs"},
