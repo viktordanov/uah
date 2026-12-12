@@ -55,6 +55,23 @@ func (r Record) uniqueElisions(input []llm.Item) Record {
 	return r
 }
 
+// ApplyCurrent returns the same model view as Apply, plus the active
+// record. Only a restored output changes the pointer. The engine can
+// then discard a usage measurement that predates the restoration while
+// leaving the saved record intact for a rewind.
+func ApplyCurrent(input []llm.Item, saved *Record) ([]llm.Item, *Record, error) {
+	if saved == nil {
+		return input, nil, nil
+	}
+	current := saved.uniqueElisions(input)
+	if len(current.Elided) != len(saved.Elided) || len(current.Deleted) != len(saved.Deleted) {
+		saved = &current
+	}
+	view, err := current.apply(input)
+
+	return view, saved, err
+}
+
 func set(values []string) map[string]bool {
 	m := make(map[string]bool, len(values))
 	for _, v := range values {

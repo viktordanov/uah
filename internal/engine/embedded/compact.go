@@ -258,8 +258,13 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 	c.settleLocked(input)
 	covered, view, last := 0, input, c.used
 	if c.record != nil && !c.stale {
-		if out, err := compaction.Apply(input, *c.record); err == nil {
-			covered, view = c.record.Covered, out
+		if out, current, err := compaction.ApplyCurrent(input, c.record); err == nil {
+			if current != c.record {
+				// Restored outputs precede the last response. Its token
+				// total no longer covers the input, even on a retry.
+				c.record, c.used, last = current, 0, 0
+			}
+			covered, view = current.Covered, out
 		} else {
 			c.stale = true
 		}
