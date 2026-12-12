@@ -234,7 +234,7 @@ File paths in the transcript are links, as `[tui] file_links` says (`peek` by de
 
 MCP prompts (`state/mcp.go`) join the commands: "/" starting a draft loads them through `EffLoadMCPPrompts` (`bubble/mcp.go`, from `Session.MCP`), the menu lists them after the built-in commands with their arguments and description, and `/help` lists them last. A command that is not built in but names a prompt becomes `EffRunPrompt`: the shell gets the prompt (`mcp.Manager.GetPrompt`), turns its messages into one message (`mcp.PromptText`, images attached), and submits it as typed text is submitted.
 
-`/model`, `/effort`, `/fast`, and `/adaptive` apply from the next model request, or from the next run when the run just stopped; the session's `SettingsChanged` event says which. `/fast` needs a provider with priority processing (`Session.Priority`, kept in `State.Priority`); on another it says so.
+`/model`, `/effort`, `/fast`, and `/adaptive` apply from the next model request, or from the next run when the run just stopped; the session's `SettingsChanged` event says which, and the notice names each field the live run did not take (`Waiting`) as waiting for the next run. `/fast` needs a provider with priority processing (`Session.Priority`, kept in `State.Priority`); on another it says so.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="config" files="state/config.go state/configrows.go render/config.go bubble/keys.go bubble/effects.go" -->

@@ -136,7 +136,10 @@ func (s *Session) sendAfterTool() {
 }
 
 // onSettings applies new settings to the live run when it can, and otherwise
-// from the next run.
+// from the next run. Only the fields that changed in this request go to the
+// run: one the run did not take, or one that came while it was starting,
+// waits for the next run, and a later change never brings it, so the run
+// never gains a mode the user was told waits.
 func (s *Session) onSettings(next Settings) Applied {
 	next, note := s.settlePersistent(next, s.persistent.modes)
 	if note != "" {
@@ -146,58 +149,55 @@ func (s *Session) onSettings(next Settings) Applied {
 	s.settings = next
 	s.current.Store(&next) // before the live run hears of it: a child it spawns from now on starts with next
 	applied := AppliedNextRun
+	var waiting []string
 	if s.state == StateRunning && s.run != nil {
-		onlyLiveFields := next.Provider == prev.Provider && next.Workspace == prev.Workspace && next.BaseURL == prev.BaseURL
-		run := s.runLive // what the run took, which a change it did not take leaves
-		changed := next.Effort != run.Effort || next.Model != run.Model || next.ServiceTier != run.ServiceTier ||
-			next.AdaptiveEffort != run.AdaptiveEffort || next.Mode != run.Mode
-		all, took := s.setLive(run, next)
+		run := s.runLive
+		took := s.setLive(prev, next, run)
 		s.runLive = took
-		if all && onlyLiveFields && changed {
+		waiting = ChangedFields(took, next)
+		changed := ChangedFields(prev, next)
+		if len(changed) > 0 && !slices.ContainsFunc(changed, func(f string) bool { return slices.Contains(waiting, f) }) {
 			applied = AppliedLive
 		}
-		s.persistentLive(time.Now(), took.Effort != run.Effort, took.Model != run.Model) // the messages follow what the run now sends, whatever else changed
+		s.persistentLive(time.Now(), took.Effort != run.Effort, took.Model != run.Model) // the messages follow what the run now sends
 	}
-	s.emit(SettingsChanged{At: time.Now(), Settings: next, Applied: applied})
+	s.emit(SettingsChanged{At: time.Now(), Settings: next, Applied: applied, Waiting: waiting})
 	s.saveSettings(next)
 
 	return applied
 }
 
-// setLive passes the fields that differ from what the run took to the
-// live run, each even when one before it failed, and reports whether it
-// took them all, and what it now has.
-func (s *Session) setLive(run, next Settings) (all bool, took Settings) {
-	all, took = true, run
-	set := func(changed bool, apply func() error) bool {
-		if !changed {
-			return false
-		}
-		if apply() != nil {
-			all = false
-
-			return false
-		}
-
-		return true
+// setLive passes the live run each field that changed from prev to next
+// and that the run does not have yet, each even when one before it failed,
+// and returns what the run now has. Nothing goes while the run has another
+// provider, workspace, or base URL than next: those wait for the next run,
+// and a model or mode chosen for them would not fit it. An effort goes only
+// with the model it was chosen for.
+func (s *Session) setLive(prev, next, run Settings) Settings {
+	if run.Provider != next.Provider || run.Workspace != next.Workspace || run.BaseURL != next.BaseURL {
+		return run
 	}
-	if set(next.Effort != run.Effort, func() error { return s.run.SetEffort(next.Effort) }) {
-		took.Effort = next.Effort
+	took := run
+	set := func(changed, has bool, apply func() error) bool {
+		return changed && (has || apply() == nil)
 	}
-	if set(next.Model != run.Model, func() error { return s.run.SetModel(next.Model) }) {
+	if set(next.Model != prev.Model, next.Model == run.Model, func() error { return s.run.SetModel(next.Model) }) {
 		took.Model = next.Model
 	}
-	if set(next.ServiceTier != run.ServiceTier, func() error { return s.run.SetServiceTier(next.ServiceTier) }) {
+	if took.Model == next.Model && set(next.Effort != prev.Effort, next.Effort == run.Effort, func() error { return s.run.SetEffort(next.Effort) }) {
+		took.Effort = next.Effort
+	}
+	if set(next.ServiceTier != prev.ServiceTier, next.ServiceTier == run.ServiceTier, func() error { return s.run.SetServiceTier(next.ServiceTier) }) {
 		took.ServiceTier = next.ServiceTier
 	}
-	if set(next.AdaptiveEffort != run.AdaptiveEffort, func() error { return s.run.SetAdaptiveEffort(next.AdaptiveEffort) }) {
+	if set(next.AdaptiveEffort != prev.AdaptiveEffort, next.AdaptiveEffort == run.AdaptiveEffort, func() error { return s.run.SetAdaptiveEffort(next.AdaptiveEffort) }) {
 		took.AdaptiveEffort = next.AdaptiveEffort
 	}
-	if set(next.Mode != run.Mode, func() error { return s.run.SetMode(next.Mode) }) {
+	if set(next.Mode != prev.Mode, next.Mode == run.Mode, func() error { return s.run.SetMode(next.Mode) }) {
 		took = took.WithMode(next.Mode)
 	}
 
-	return all, took
+	return took
 }
 
 // interruptLive stops the live run, or the run that is starting.

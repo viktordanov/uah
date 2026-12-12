@@ -74,6 +74,7 @@ The rest of the text, including the automations and the rules for the user's att
 - **The budget's clock is the run's.** Codex anchors the deadline at the turn's start; uah at the run's start. A budget sent into a live run takes the run's start, also when the run started at another effort, as Codex's next request in the turn would; after the refresh interval, it starts at the switch, as a renewal would.
 - **The renewal is a timer, not a check on each request.** The session has no hook before each request. A timer at the refresh interval sends the renewal into the live run, which the next request carries, as Codex's first request after the interval does.
 - **Subagents get nothing.** The owner decided it ("Subagents don't get it"). Codex sends a child the instructions without a budget.
+- **A change the run does not take waits for the next run.** A change made while the run starts, or one the run refuses, reaches the next run, never the live one through a later change, and the notice says what waits. Effort persistent waits too while the run still sends another model, which would go at `disabled` without the mode.
 - **No forced continuation.** Codex has none. uah has no wall-clock limit on a run (`TestSetup_NoWallClockLimit`), no turn limit, and compacts in the middle of a run, so a run keeps working while the model calls tools, as in Codex.
 
 ## Real calls
@@ -93,3 +94,4 @@ The calls with the messages are recorded in the [167 README](../ledger/167-gpt-6
 - **Local compaction's summary** runs at `compact_effort` or high, not at `disabled`. A remote compaction goes at `disabled`.
 - **A Codex child at effort persistent** gets the instructions; a uah child gets nothing, by the owner's decision.
 - **The switch and its messages are not one step.** A live switch changes the client at once, and the messages go through the run's inbox to the next turn request. A request already being built, or the effort-update fallback's retry of one, can go at `disabled` once before the instructions arrive (or at the old effort with them). The next request carries both. Making them one step needs the engine to own the messages; it was not worth it for one request (Codex review round 3, P1).
+- **A child spawned by the live run gets the settings of the last change**, also a field that waits for the parent's next run, such as a mode chosen while the run was starting (`liveSettings` reads `current`, as before 167). The parent's run keeps what it took (Codex review of the startup changes).

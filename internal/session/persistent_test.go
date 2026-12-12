@@ -307,81 +307,87 @@ func TestPersistent_LiveModelSwitch(t *testing.T) {
 	h.finishRun(run)
 }
 
-// TestPersistent_ChangeWhileStarting: a change made while the run was
-// starting does not reach the run at once, so no message goes for it; the
-// next live change brings it to the run with its messages.
+// whileStarting submits work with the engine's Start held, runs during
+// while the run starts, then lets it start and returns it once it is live:
+// a steer sent while it started is delivered then.
+func (h *harness) whileStarting(during func()) *fakeRun {
+	h.t.Helper()
+	h.eng.gate = make(chan struct{})
+	_, err := h.s.Submit("work")
+	require.NoError(h.t, err)
+	during()
+	steer, err := h.s.SteerNow("go on")
+	require.NoError(h.t, err)
+	close(h.eng.gate)
+	run := h.nextRun()
+	h.until(func(e core.Event) bool {
+		d, ok := e.(session.InputDelivered)
+
+		return ok && d.ID == steer.ID
+	})
+
+	return run
+}
+
+// set sends settings and returns when they apply and the event's waiting
+// fields.
+func (h *harness) set(s session.Settings) (session.Applied, []string) {
+	h.t.Helper()
+	applied, err := h.s.SetSettings(s)
+	require.NoError(h.t, err)
+	e := h.until(isType[session.SettingsChanged]).(session.SettingsChanged)
+	require.Equal(h.t, s.Effort, e.Settings.Effort, "the event of this change")
+	require.Equal(h.t, applied, e.Applied)
+
+	return applied, e.Waiting
+}
+
+// TestPersistent_ChangeWhileStarting: effort persistent chosen while the run
+// was starting waits for the next run, also when it is sent again once the
+// run is live, so the run sends no message for it; the next run starts with
+// them all.
 func TestPersistent_ChangeWhileStarting(t *testing.T) {
 	s := settings()
 	s.Model, s.Effort = "gpt-6.3-astra", "high"
-	eng := newFakeEngine(fakeCaps{LiveInput: true, LiveEffort: true, LiveAdaptive: true})
-	eng.gate = make(chan struct{})
-	sess, err := session.Open(context.Background(), eng, session.Options{Settings: s, Persistent: fakeModes{refresh: time.Hour}})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sess.Close() })
-	h := &harness{t: t, eng: eng, s: sess}
-	_, err = sess.Submit("work")
-	require.NoError(t, err)
+	h := openModes(t, fakeCaps{LiveInput: true, LiveEffort: true}, session.Options{Settings: s, Persistent: fakeModes{refresh: time.Hour}})
 	s.Effort = session.EffortPersistent
-	applied, err := sess.SetSettings(s)
-	require.NoError(t, err)
-	assert.Equal(t, session.AppliedNextRun, applied, "the run is still starting")
-	close(eng.gate)
-	run := h.nextRun()
-	assert.Empty(t, kindsOf(run.req.Messages))
+	run := h.whileStarting(func() {
+		applied, _ := h.set(s)
+		assert.Equal(t, session.AppliedNextRun, applied, "the run is still starting")
+	})
+	applied, waiting := h.set(s)
+	assert.Equal(t, session.AppliedNextRun, applied, "sent again, it still waits")
+	assert.Equal(t, []string{"effort"}, waiting)
+	assert.Empty(t, run.effort, "the run never took it")
 	assert.Empty(t, kindsOf(run.sent))
-	adaptive := []string{"1-step", "off"}
-	i := 0
-	require.Eventually(t, func() bool { // until the run is live
-		i++
-		s.AdaptiveEffort = adaptive[i%2]
-		applied, err := sess.SetSettings(s)
-		require.NoError(t, err)
-
-		return applied == session.AppliedLive
-	}, 5*time.Second, 5*time.Millisecond)
-	assert.Equal(t, session.EffortPersistent, run.effort, "the run takes the effort now")
-	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(run.sent), "with its messages")
 	h.finishRun(run)
 
 	next := h.runWith("more")
-	assert.Equal(t, []persistent.Kind{persistent.KindBudget}, kindsOf(next.req.Messages))
+	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(next.req.Messages))
 	h.finishRun(next)
 }
 
-// TestPersistent_ModelChangedWhileStarting: a model chosen while the run
-// was starting goes to the run with the next live change, so turning
-// persistent on then sends the instructions for the model the run now
-// sends.
+// TestPersistent_ModelChangedWhileStarting: with a model chosen while the
+// run was starting still waiting, effort persistent waits too, since the
+// run's model has no such mode; the next run takes both with the messages.
 func TestPersistent_ModelChangedWhileStarting(t *testing.T) {
 	s := settings() // gpt-6-sol, no mode
-	eng := newFakeEngine(fakeCaps{LiveInput: true, LiveEffort: true, LiveModel: true})
-	eng.gate = make(chan struct{})
-	sess, err := session.Open(context.Background(), eng, session.Options{Settings: s, Persistent: fakeModes{refresh: time.Hour}})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sess.Close() })
-	h := &harness{t: t, eng: eng, s: sess}
-	_, err = sess.Submit("work")
-	require.NoError(t, err)
+	h := openModes(t, fakeCaps{LiveInput: true, LiveEffort: true, LiveModel: true}, session.Options{Settings: s, Persistent: fakeModes{refresh: time.Hour}})
 	s.Model = "gpt-6.3-astra"
-	_, err = sess.SetSettings(s)
-	require.NoError(t, err)
-	close(eng.gate)
-	run := h.nextRun()
-
-	// The model chosen while starting, sent again, is next-run while the run
-	// starts and a live change once it is live: without the fix it never was.
-	require.Eventually(t, func() bool {
-		applied, err := sess.SetSettings(s)
-		require.NoError(t, err)
-
-		return applied == session.AppliedLive
-	}, 5*time.Second, 5*time.Millisecond, "the run takes the model once live")
+	run := h.whileStarting(func() { h.set(s) })
 	s.Effort = session.EffortPersistent
-	applied, err := sess.SetSettings(s)
-	require.NoError(t, err)
-	assert.Equal(t, session.AppliedLive, applied)
-	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(run.sent))
+	applied, waiting := h.set(s)
+	assert.Equal(t, session.AppliedNextRun, applied)
+	assert.Equal(t, []string{"model", "effort"}, waiting)
+	assert.Empty(t, run.model, "the waiting model stays out of the run")
+	assert.Empty(t, run.effort, "and the effort chosen for it")
+	assert.Empty(t, kindsOf(run.sent))
 	h.finishRun(run)
+
+	next := h.runWith("more")
+	assert.Equal(t, "gpt-6.3-astra", next.req.Model)
+	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(next.req.Messages))
+	h.finishRun(next)
 }
 
 func TestSubagentEffort(t *testing.T) {
@@ -391,32 +397,61 @@ func TestSubagentEffort(t *testing.T) {
 	assert.Equal(t, "high", session.SubagentEffort(session.EffortPersistent, "gpt-6.3-astra", nil))
 }
 
-// TestSettings_ChangesWhileStartingAllReachTheRun: every field changed
-// while the run was starting goes to it when the change is sent again
-// once it is live, so a live report means the run has them all.
-func TestSettings_ChangesWhileStartingAllReachTheRun(t *testing.T) {
+// TestSettings_DeferredModeStaysDeferred: a mode chosen while the run was
+// starting waits for the next run; a later effort change applies live
+// without it, and says the mode still waits.
+func TestSettings_DeferredModeStaysDeferred(t *testing.T) {
+	s := settings().WithMode(approval.ModeReadOnly)
+	h := openModes(t, fakeCaps{LiveInput: true, LiveEffort: true, LiveMode: true}, session.Options{Settings: s})
+	s = s.WithMode(approval.ModeWorkspace)
+	run := h.whileStarting(func() {
+		applied, _ := h.set(s)
+		assert.Equal(t, session.AppliedNextRun, applied)
+	})
+	s.Effort = "low"
+	applied, waiting := h.set(s)
+	assert.Equal(t, session.AppliedLive, applied, "the effort, all this change changed, went live")
+	assert.Equal(t, []string{"mode"}, waiting, "the mode still waits")
+	assert.Equal(t, "low", run.effort)
+	assert.Empty(t, run.mode, "no write access mid-run")
+	assert.Equal(t, approval.ModeReadOnly, run.opts.Mode)
+	h.finishRun(run)
+
+	next := h.runWith("more")
+	assert.Equal(t, approval.ModeWorkspace, next.opts.Mode, "the next run has it")
+	h.finishRun(next)
+}
+
+// TestSettings_WorkspaceAndModeWait: a workspace and mode chosen while the
+// run was starting wait, sent again or with another mode: the run keeps its
+// workspace, so no mode goes to it.
+func TestSettings_WorkspaceAndModeWait(t *testing.T) {
 	s := settings()
-	eng := newFakeEngine(fakeCaps{LiveModel: true, LiveMode: true})
-	eng.gate = make(chan struct{})
-	sess, err := session.Open(context.Background(), eng, session.Options{Settings: s})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sess.Close() })
-	h := &harness{t: t, eng: eng, s: sess}
-	_, err = sess.Submit("work")
-	require.NoError(t, err)
+	h := openModes(t, fakeCaps{LiveInput: true, LiveMode: true}, session.Options{Settings: s})
+	s.Workspace = "/other"
+	s = s.WithMode(approval.ModeReadOnly)
+	run := h.whileStarting(func() { h.set(s) })
+	applied, waiting := h.set(s)
+	assert.Equal(t, session.AppliedNextRun, applied, "sent again")
+	assert.Equal(t, []string{"mode", "workspace"}, waiting)
+	s = s.WithMode(approval.ModeAuto)
+	applied, _ = h.set(s)
+	assert.Equal(t, session.AppliedNextRun, applied, "another mode, for the other workspace")
+	assert.Empty(t, run.mode)
+	h.finishRun(run)
+}
+
+// TestSettings_MixedChange: of a change the run takes in part, the event
+// names what waits, and the part it took is live.
+func TestSettings_MixedChange(t *testing.T) {
+	h := openModes(t, fakeCaps{LiveInput: true, LiveMode: true}, session.Options{Settings: settings()})
+	s := settings()
+	run := h.whileStarting(func() {})
 	s.Model = "gpt-6.3-astra"
 	s = s.WithMode(approval.ModeReadOnly)
-	_, err = sess.SetSettings(s)
-	require.NoError(t, err)
-	close(eng.gate)
-	run := h.nextRun()
-
-	require.Eventually(t, func() bool {
-		applied, err := sess.SetSettings(s)
-		require.NoError(t, err)
-
-		return applied == session.AppliedLive
-	}, 5*time.Second, 5*time.Millisecond)
+	applied, waiting := h.set(s)
+	assert.Equal(t, session.AppliedNextRun, applied)
+	assert.Equal(t, []string{"model"}, waiting, "the run took the mode, not the model")
+	assert.Equal(t, approval.ModeReadOnly, run.mode)
 	h.finishRun(run)
-	assert.Equal(t, approval.ModeReadOnly, run.mode, "the mode reached the run with the model")
 }

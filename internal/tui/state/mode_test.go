@@ -50,3 +50,28 @@ func TestReduce_ModeChangeNotice(t *testing.T) {
 	last := s.Items[len(s.Items)-1]
 	assert.Contains(t, last.Text, "auto mode: commands write the workspace; the auto-reviewer approves or declines the rest without asking you. Applies now.")
 }
+
+// TestReduce_SettingsNoticeNamesWhatWaits: the notice says what applies now
+// and what waits for the next run, field by field.
+func TestReduce_SettingsNoticeNamesWhatWaits(t *testing.T) {
+	base := settings().WithMode(approval.ModeReadOnly)
+	s, _ := apply(opened(), session.SettingsChanged{Settings: base})
+	waiting := base.WithMode(approval.ModeWorkspace)
+	s, _ = apply(s, session.SettingsChanged{Settings: waiting, Applied: session.AppliedNextRun})
+	assert.Contains(t, s.Items[len(s.Items)-1].Text, "Applies from the next run.", "a mode chosen while the run starts")
+
+	effort := waiting
+	effort.Effort = "low"
+	s, _ = apply(s, session.SettingsChanged{Settings: effort, Applied: session.AppliedLive, Waiting: []string{"mode"}})
+	text := s.Items[len(s.Items)-1].Text
+	assert.Contains(t, text, "effort low, applies now", "the effort went live")
+	assert.Contains(t, text, "waits for the next run: mode", "the mode did not")
+
+	mixed := effort.WithMode(approval.ModeAuto)
+	mixed.Model = "gpt-6.3-astra"
+	s, _ = apply(s, session.SettingsChanged{Settings: mixed, Applied: session.AppliedNextRun, Waiting: []string{"model"}})
+	text = s.Items[len(s.Items)-1].Text
+	assert.Contains(t, text, "auto mode", "a mode the run took")
+	assert.Contains(t, text, "Applies now.")
+	assert.Contains(t, text, "waits for the next run: model")
+}

@@ -83,6 +83,8 @@ type fakeRun struct {
 	sent   []core.UserInput
 	effort string
 	mode   approval.Mode
+	// model is the model the run took live.
+	model string
 	// adaptive is the adaptive effort the run took live.
 	adaptive string
 	// unread accepts live messages without ever reading them, like a run
@@ -124,10 +126,11 @@ func (r *fakeRun) SetEffort(e string) error {
 	return nil
 }
 
-func (r *fakeRun) SetModel(string) error {
+func (r *fakeRun) SetModel(m string) error {
 	if !r.caps.LiveModel {
 		return errNotLive
 	}
+	r.model = m
 
 	return nil
 }

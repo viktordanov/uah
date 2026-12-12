@@ -68,7 +68,11 @@ func (p *printer) print(event core.Event) { //nolint:gocyclo // a dispatch switc
 		if e.Applied == session.AppliedLive {
 			when = "now"
 		}
-		p.say(fmt.Sprintf("settings: %s/%s · effort %s, applies %s", e.Settings.Provider, modelLabel(e.Settings.Model), e.Settings.Effort, when))
+		waits := ""
+		if len(e.Waiting) > 0 {
+			waits = " · waits for the next run: " + strings.Join(e.Waiting, ", ")
+		}
+		p.say(fmt.Sprintf("settings: %s/%s · effort %s, applies %s%s", e.Settings.Provider, modelLabel(e.Settings.Model), e.Settings.Effort, when, waits))
 	case session.Notice:
 		p.say(e.Level + ": " + e.Message)
 	case session.Idle:

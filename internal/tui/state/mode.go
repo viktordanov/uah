@@ -2,6 +2,8 @@ package state
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/session"
@@ -36,30 +38,44 @@ func modeHelp(m approval.Mode) string {
 }
 
 // settingsChanged shows what changed: the permission mode or adaptive
-// effort when it did, else the model, effort, and fast mode.
+// effort when it did, else the model, effort, and fast mode, with when it
+// applies, and then what else waits for the next run.
 func (s *State) settingsChanged(e session.SettingsChanged) {
 	prev := s.Settings
 	s.Settings = e.Settings
-	when := "from the next run"
-	if e.Applied == session.AppliedLive {
-		when = "now"
-	}
-	if e.Settings.Mode != prev.Mode {
-		s.notice(session.LevelInfo, fmt.Sprintf("%s mode: %s. Applies %s.", e.Settings.Mode.Label(), modeHelp(e.Settings.Mode), when))
-
-		return
-	}
-	if e.Settings.AdaptiveEffort != prev.AdaptiveEffort {
-		s.notice(session.LevelInfo, fmt.Sprintf("adaptive effort: %s, applies %s", AdaptiveLabel(e.Settings), when))
-
-		return
-	}
-	fast := ""
-	if e.Settings.ServiceTier != "" {
-		fast = " · fast"
-		if e.Settings.ServiceTier == "ultrafast" {
-			fast = " · ultrafast"
+	changed := session.ChangedFields(prev, e.Settings)
+	var shown []string
+	when := func(fields ...string) string {
+		shown = fields
+		if c := slices.DeleteFunc(slices.Clone(fields), func(f string) bool { return !slices.Contains(changed, f) }); len(c) > 0 {
+			fields = c // what this change changed decides, not what it left
 		}
+		// A live run took each field that is not waiting.
+		live := e.Applied == session.AppliedLive || len(e.Waiting) > 0
+		if live && !slices.ContainsFunc(fields, func(f string) bool { return slices.Contains(e.Waiting, f) }) {
+			return "now"
+		}
+
+		return "from the next run"
 	}
-	s.notice(session.LevelInfo, fmt.Sprintf("%s/%s · effort %s%s, applies %s", e.Settings.Provider, e.Settings.Model, e.Settings.Effort, fast, when))
+	var text string
+	switch {
+	case e.Settings.Mode != prev.Mode:
+		text = fmt.Sprintf("%s mode: %s. Applies %s.", e.Settings.Mode.Label(), modeHelp(e.Settings.Mode), when("mode"))
+	case e.Settings.AdaptiveEffort != prev.AdaptiveEffort:
+		text = fmt.Sprintf("adaptive effort: %s, applies %s", AdaptiveLabel(e.Settings), when("adaptive effort"))
+	default:
+		fast := ""
+		if e.Settings.ServiceTier != "" {
+			fast = " · fast"
+			if e.Settings.ServiceTier == "ultrafast" {
+				fast = " · ultrafast"
+			}
+		}
+		text = fmt.Sprintf("%s/%s · effort %s%s, applies %s", e.Settings.Provider, e.Settings.Model, e.Settings.Effort, fast, when("provider", "model", "effort", "service tier"))
+	}
+	if rest := slices.DeleteFunc(slices.Clone(e.Waiting), func(f string) bool { return slices.Contains(shown, f) }); len(rest) > 0 {
+		text += " · waits for the next run: " + strings.Join(rest, ", ")
+	}
+	s.notice(session.LevelInfo, text)
 }

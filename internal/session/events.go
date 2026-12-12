@@ -67,11 +67,16 @@ const (
 	AppliedNextRun Applied = "next_run"
 )
 
-// SettingsChanged reports new settings and when they apply.
+// SettingsChanged reports new settings and when they apply. Applied is
+// AppliedLive only when the live run took every field the change changed.
 type SettingsChanged struct {
 	At       time.Time
 	Settings Settings
 	Applied  Applied
+	// Waiting, while a run is live, names the fields (ChangedFields) the run
+	// does not have, which apply from the next run: ones this change could
+	// not give it, and ones that waited before. Nil with no live run.
+	Waiting []string
 }
 
 // Idle means no run is live and nothing is queued for one.

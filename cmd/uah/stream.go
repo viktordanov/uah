@@ -130,7 +130,8 @@ func sessionEventDTO(event core.Event) (any, bool) {
 
 			Settings settingsDTO `json:"settings"`
 			Applied  string      `json:"applied"`
-		}{header("settings_changed", e.At), toSettingsDTO(e.Settings), string(e.Applied)}, true
+			Waiting  []string    `json:"waiting,omitempty"`
+		}{header("settings_changed", e.At), toSettingsDTO(e.Settings), string(e.Applied), e.Waiting}, true
 	case session.Idle:
 		return header("idle", e.At), true
 	case session.Notice:

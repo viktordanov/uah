@@ -152,6 +152,33 @@ func (s Settings) WithMode(m approval.Mode) Settings {
 	return s
 }
 
+// ChangedFields names the fields a user changes that differ between a and
+// b, in a fixed order: provider, model, effort, service tier, adaptive
+// effort, mode, workspace, base URL. SettingsChanged.Waiting uses these
+// names.
+func ChangedFields(a, b Settings) []string {
+	var out []string
+	for _, f := range []struct {
+		name string
+		diff bool
+	}{
+		{"provider", a.Provider != b.Provider},
+		{"model", a.Model != b.Model},
+		{"effort", a.Effort != b.Effort},
+		{"service tier", a.ServiceTier != b.ServiceTier},
+		{"adaptive effort", a.AdaptiveEffort != b.AdaptiveEffort},
+		{"mode", a.Mode != b.Mode},
+		{"workspace", a.Workspace != b.Workspace},
+		{"base URL", a.BaseURL != b.BaseURL},
+	} {
+		if f.diff {
+			out = append(out, f.name)
+		}
+	}
+
+	return out
+}
+
 // validateModel checks syntax only; the provider decides which models exist.
 func validateModel(model string) error {
 	if strings.HasPrefix(model, "-") {
