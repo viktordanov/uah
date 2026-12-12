@@ -142,6 +142,28 @@ func TestLoopDropsImages(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(out, "\x1b_Ga=d,d=I,i=7,"), "deleted once")
 }
 
+type imageFailedMsg struct{}
+
+// An image whose write fails is not kept, and the model hears of it, so
+// it can be sent again; the next one goes out as usual.
+func TestLoopReportsAFailedImageWrite(t *testing.T) {
+	out := &failing{}
+	h := startHarnessWith(t, counter{}, func(o *Options) { withGraphics(o); o.Out = out })
+	h.waitFor("the first frame", func() bool { return h.log.viewCount() == 1 })
+	failed := func(error) Msg { return imageFailedMsg{} }
+	out.fail.Store(true)
+	h.p.Send(PutImageOr(7, testSeq, countMsg{}, failed))
+	h.waitFor("the failure", func() bool { return contains(h.log.all(), "update term.imageFailedMsg") })
+	assert.False(t, contains(h.log.all(), "update term.countMsg"))
+
+	out.fail.Store(false)
+	h.p.Send(PutImageOr(9, strings.ReplaceAll(testSeq, "i=7", "i=9"), countMsg{}, failed))
+	h.waitFor("the next image", func() bool { return contains(h.log.all(), "update term.countMsg") })
+	require.NoError(t, h.stop())
+	assert.NotContains(t, out.String(), "i=7,q=2", "7 was not kept, so it is not deleted")
+	assert.Contains(t, out.String(), "\x1b_Ga=d,d=I,i=9,q=2\x1b\\")
+}
+
 func TestVersionAtLeast(t *testing.T) {
 	for v, want := range map[string]bool{
 		"3.6": true, "3.6.0": true, "3.6.9": true, "3.7beta2": true, "3.10.1": true, "4": true,

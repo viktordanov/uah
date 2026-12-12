@@ -122,6 +122,9 @@ Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79,
   - **Round 3** found 2, both fixed:
     - a cached message could name a forgotten ID after a session was loaded again;
     - text with U+10EEEE was taken for an image row.
+  - **Round 7** (the last of the lead's 2 more) found 2:
+    - fixed: a failed image write was taken as shown. Rounds 4 and 5 skipped this, on the belief that a failed write ends the program. That was wrong: a failed frame is drawn again, and the program ends only when writes keep failing (`TestFrameWriteErrors`). `term.PutImageOr` now hands the model `ImageNotShown`, and the image is not kept;
+    - left Open (Decision 11): an image sent from an agent's view (ctrl+o) shows no preview there, since that view reduces the agent's events into a state of its own and drops their effects.
   - **Round 6** found 2, both fixed:
     - the strip could push an approval's details off a short screen, so it now hides while an approval or the questions show (as Codex drops its strip when the rows are short). This replaces round 5's change to the panel's room;
     - a thumbnail that failed was not asked for again when the image was pasted again.
@@ -149,6 +152,7 @@ All are Open, with the default taken.
 8. **Faded views.** Going back and searching fade the text but leave images in full colour. Fading them needs the image sent again with lowered alpha. Default: left as they are.
 9. **iTerm2.** Default: on from 3.6, with placeholders and direct transmission, as kitty and Ghostty get. Not checked by eye: whether iTerm2 keeps the image after an editor, a resize, or a clear. If it does not, the fallback is Codex's path (a temporary file, placed at the cursor each frame), or text only in iTerm2.
 10. **Cell size without a pixel report.** Some terminals leave the ioctl's pixel fields at 0 (behind some ssh setups). Default: 8×16, as Codex. A `CSI 16 t` query would give the real size, at the cost of an answer to wait for.
+11. **Images in an agent's view.** The thumbnails show there, since the composer is the session's. An agent's transcript shows `[Image #N]` only: its view reduces the agent's events into its own state and drops their effects. Default: text, as before this item. Showing them needs that view's effects run, or its images noted in the session's state.
 
 ## Verification
 

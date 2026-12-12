@@ -117,7 +117,7 @@ func (m Model) showImage(e state.EffShowImage) term.Cmd {
 		}
 		shown := state.ImageShown{Ref: img.Ref, Thumb: img.Thumb, ID: img.ID, Cols: cols, Rows: rows, CellWidth: e.CellWidth, CellHeight: e.CellHeight}
 
-		return term.PutImage(img.ID, seq, imageSentMsg{result: shown})
+		return term.PutImageOr(img.ID, seq, imageSentMsg{result: shown}, notShown)
 	}
 }
 

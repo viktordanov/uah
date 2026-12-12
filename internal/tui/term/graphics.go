@@ -34,16 +34,24 @@ type GraphicsMsg struct {
 // Exec, and deletes every image it sent when it leaves the terminal, on
 // every path (a quit, a signal, a panic), so none outlives the program. A
 // terminal that draws no images gets nothing, and the model still gets
-// Then.
+// Then. When the write fails, the model gets Failed in place of Then (if
+// set), and the image is not kept.
 type ImageMsg struct {
-	ID   uint32
-	Seq  string
-	Then Msg
+	ID     uint32
+	Seq    string
+	Then   Msg
+	Failed func(error) Msg
 }
 
 // PutImage is the message that sends an image (ImageMsg).
 func PutImage(id uint32, seq string, then Msg) Msg {
 	return ImageMsg{ID: id, Seq: seq, Then: then}
+}
+
+// PutImageOr is PutImage that hands the model failed's message when the
+// write fails.
+func PutImageOr(id uint32, seq string, then Msg, failed func(error) Msg) Msg {
+	return ImageMsg{ID: id, Seq: seq, Then: then, Failed: failed}
 }
 
 // dropImagesMsg asks the loop to delete images from the terminal
@@ -211,11 +219,15 @@ func (t *terminal) graphics() (GraphicsMsg, bool) {
 // hands the model its message. A terminal without images gets nothing.
 func (p *Program) putImage(msg ImageMsg) {
 	if p.graphicsOK && msg.Seq != "" {
+		if err := p.term.write(msg.Seq); err != nil && msg.Failed != nil {
+			p.handle(msg.Failed(err))
+
+			return
+		}
 		if p.images == nil {
 			p.images = sentImages{}
 		}
 		p.images[msg.ID] = msg.Seq
-		_ = p.term.write(msg.Seq) // a failed write leaves the cells empty, as no image would
 	}
 	if msg.Then != nil {
 		p.handle(msg.Then)
