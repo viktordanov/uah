@@ -70,6 +70,8 @@ func TestSession_KeepsHeldMessagesAcrossRestarts(t *testing.T) {
 	run := h.nextRun()
 	require.Len(t, run.req.Messages, 2)
 	assert.Equal(t, res.Text(), run.req.Messages[0].Text)
+	assert.True(t, session.IsReportID(run.req.Messages[0].ID))
+	assert.False(t, session.IsReportID(run.req.Messages[1].ID))
 	assert.Equal(t, "why?", run.req.Messages[1].Text)
 	run.sink(core.UserMessage{At: time.Now(), ID: run.req.Messages[0].ID, Text: res.Text()})
 	heldOnDisk(t, dir, resumed.ID())

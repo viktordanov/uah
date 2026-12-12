@@ -7,6 +7,8 @@ import (
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // Each run already records an effort setting before any startup or live
@@ -32,7 +34,7 @@ func (w *wiring) openingSettings(effort string) (inbox.Input, error) {
 }
 
 // Remember the last 128 eligible input positions during the existing
-// replay pass. Disabled tasks never enter this window or cost a decode.
+// replay pass. Disabled tasks and reports do not occupy a slot or cost a decode.
 // Untagged older sessions retain their previous discovery behavior.
 type discoveryTasks struct {
 	disabled bool
@@ -50,7 +52,7 @@ func (d *discoveryTasks) observe(i int, in inbox.Input) {
 			d.disabled = false
 		}
 	case inbox.InputExternal:
-		if !d.disabled {
+		if !d.disabled && !session.IsReportID(string(in.ID)) {
 			d.indices[d.count%len(d.indices)] = i
 			d.count++
 		}

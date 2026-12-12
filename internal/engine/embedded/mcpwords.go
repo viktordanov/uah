@@ -21,7 +21,7 @@ func requestWords(req core.Request, servers []string) [][]string {
 	}
 	var groups [][]string
 	for _, msg := range req.Messages {
-		if msg.Role != core.RoleDeveloper && !strings.HasPrefix(msg.ID, session.InjectedIDPrefix) {
+		if msg.Role != core.RoleDeveloper && !session.IsReportID(msg.ID) {
 			groups = append(groups, submissionWords(msg.Text, servers))
 		}
 	}

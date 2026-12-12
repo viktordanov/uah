@@ -81,10 +81,21 @@ func (s *Session) restoreHeld(sc Sidecar) {
 	}
 }
 
+// Shell records and review handoffs can contain arbitrary output. They
+// do not carry the typed tool evidence of an injected notification.
+const reportIDPrefix = "uah-report-"
+
+// IsReportID distinguishes a notification or captured output from a
+// task, even when both were delivered with the same role and text.
+func IsReportID(id string) bool { return heldPrefix(id) != "" }
+
 // heldPrefix identifies origins that survive a rewind or reopen.
 func heldPrefix(id string) string {
 	if strings.HasPrefix(id, InjectedIDPrefix) {
 		return InjectedIDPrefix
+	}
+	if strings.HasPrefix(id, reportIDPrefix) {
+		return reportIDPrefix
 	}
 
 	return ""

@@ -14,6 +14,7 @@ import (
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/sandbox"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // ruleSource fixes the outer boundary at setup. A task or patch can
@@ -123,9 +124,9 @@ func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 }
 
 // taskPaths leaves out developer notes, skill bodies, images and MCP
-// resources. Only the user's explicit paths select nested directories.
+// resources, notifications and captured output. Only the user's explicit paths select nested directories.
 func taskPaths(m core.UserInput) []string {
-	if m.Role == core.RoleDeveloper {
+	if m.Role == core.RoleDeveloper || session.IsReportID(m.ID) {
 		return nil
 	}
 	text, _ := images.Split(m.Text)

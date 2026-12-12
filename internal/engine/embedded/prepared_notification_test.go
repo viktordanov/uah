@@ -1,0 +1,119 @@
+package embedded_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/usershell"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// A tool or child may report arbitrary paths. An identical user message
+// must still select the directory, even after reloading the session log.
+func TestPreparedContextNotificationPaths(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "continued"}, fakellm.Reply{Text: "explicit"})
+	cfg := preparedConfig(e)
+	settings := e.settings()
+	ruleFile(t, e.Workspace, "private/AGENTS.md", "notification directory marker")
+	s, ev := preparedSession(t, cfg, settings, "")
+	_, live := s.Inject("failure at private/x.go")
+	require.True(t, live)
+	ev.finished()
+	ev.idle()
+	id := s.ID()
+	require.NoError(t, s.Close())
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "continue")
+	send(t, s, ev, "failure at private/x.go")
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	for _, r := range req[:2] {
+		assert.NotContains(t, strings.Join(r.DeveloperTexts, "\n"), "notification directory marker")
+	}
+	assert.Contains(t, strings.Join(req[2].DeveloperTexts, "\n"), "notification directory marker")
+}
+
+// An interrupted session holds notifications for the next task. Restore
+// the sidecar, rewind the task, compact, then reopen after rules appear.
+func TestPreparedContextHeldNotificationPaths(t *testing.T) {
+	gate := make(chan struct{})
+	defer close(gate)
+	e := newEnv(t, fakellm.Reply{Text: "stopped", Gate: gate}, fakellm.Reply{Text: "both"}, fakellm.Reply{Text: "rewound"},
+		fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "after compaction"}, fakellm.Reply{Text: "after reopen"}, fakellm.Reply{Text: "explicit"})
+	cfg := preparedConfig(e)
+	open := func(id string) (*session.Session, *events) {
+		s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+			ID: id, Resumed: id != "", Settings: e.settings(), SessionsDir: filepath.Join(e.StateDir, "sessions"),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+
+		return s, &events{t: t, s: s}
+	}
+	s, ev := open("")
+	id := s.ID()
+	_, err := s.Submit("wait")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	require.NoError(t, s.Interrupt())
+	require.Equal(t, core.StatusInterrupted, ev.finished().Status)
+	ev.idle()
+	const note = "failure at private/x.go"
+	_, live := s.Inject(note)
+	require.False(t, live)
+	require.NoError(t, s.Close())
+	s, ev = open(id)
+	task := send(t, s, ev, "continue")
+	require.NoError(t, s.Rewind(task))
+	send(t, s, ev, "edited")
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	for _, r := range req[1:] {
+		assert.Contains(t, r.UserTexts, note)
+	}
+	require.NoError(t, s.Compact())
+	send(t, s, ev, "continue after compaction")
+	require.NoError(t, s.Close())
+	ruleFile(t, e.Workspace, "private/AGENTS.md", "late notification marker")
+	s, ev = open(id)
+	send(t, s, ev, "continue after reopen")
+	send(t, s, ev, note)
+	req = e.llm.Requests()
+	require.Len(t, req, 7)
+	assert.NotContains(t, strings.Join(req[5].DeveloperTexts, "\n"), "late notification marker")
+	assert.Contains(t, strings.Join(req[6].DeveloperTexts, "\n"), "late notification marker")
+}
+
+func TestPreparedContextShellNotificationPaths(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "explicit"})
+	cfg := preparedConfig(e)
+	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "triage", "Review issues")
+	ruleFile(t, e.Workspace, "private/AGENTS.md", "shell directory marker")
+	s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+		Settings: e.settings(), SessionsDir: filepath.Join(e.StateDir, "sessions"),
+		Shell: &usershell.Runner{Dir: e.Workspace, Policy: *cfg.Sandbox, Shell: "/bin/sh"},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	res, err := s.RunShell(t.Context(), "echo 'private/x.go $triage'")
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode)
+	ev := &events{t: t, s: s}
+	send(t, s, ev, "continue")
+	send(t, s, ev, "private/x.go $triage")
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	require.Contains(t, req[0].UserTexts, res.Text())
+	for _, marker := range []string{"shell directory marker", "<name>triage</name>"} {
+		assert.NotContains(t, strings.Join(req[0].DeveloperTexts, "\n"), marker)
+		assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), marker)
+	}
+}

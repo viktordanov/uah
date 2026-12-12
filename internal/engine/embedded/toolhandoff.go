@@ -19,7 +19,7 @@ import (
 )
 
 // The inbox deduplicates external IDs, but openStore writes early inputs
-// directly. Reuse an injected wake that a failed startup already saved.
+// directly. Reuse a report that a failed startup already saved.
 // The original item gives the observer the same ID and puts that receipt
 // on the new side of seedBefore. User text never identifies a retry.
 func retryWakes(ctx context.Context, store sessionstore.Store, id session.ID, saved []inbox.ID, messages []core.UserInput) ([]sessionstore.Item, []core.UserInput, error) {
@@ -46,11 +46,11 @@ func retryWakes(ctx context.Context, store sessionstore.Store, id session.ID, sa
 func requestedWakes(messages []core.UserInput) map[inbox.ID]string {
 	wanted := map[inbox.ID]string{}
 	for _, m := range messages {
-		if !strings.HasPrefix(m.ID, uahsession.InjectedIDPrefix) {
+		if !uahsession.IsReportID(m.ID) {
 			continue
 		}
 		id := inbox.ID(m.ID)
-		if _, repeat := wanted[id]; repeat || m.Role == core.RoleDeveloper || !isToolNote(m.Text) {
+		if _, repeat := wanted[id]; repeat || m.Role == core.RoleDeveloper {
 			wanted[id] = "" // never suppress an ambiguous current input
 			continue
 		}

@@ -25,7 +25,7 @@ import (
 // A notification can start a run with the user role, but its captured
 // commands and diagnostics are not requests to load instructions.
 func mayNameSkill(m core.UserInput) bool {
-	return m.Role != core.RoleDeveloper && !strings.HasPrefix(m.ID, session.InjectedIDPrefix) && strings.Contains(m.Text, "$")
+	return m.Role != core.RoleDeveloper && !session.IsReportID(m.ID) && strings.Contains(m.Text, "$")
 }
 
 // withMentions puts the skills the messages mention before each message
