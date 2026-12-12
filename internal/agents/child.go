@@ -75,6 +75,9 @@ type child struct {
 	// outcomes are new commands and edits awaiting the parent's next
 	// notification or wait result. They survive a stop hook's continuation.
 	outcomes []compaction.Outcome
+	// drain is set by close_agent before interrupting the run. The
+	// watcher supplies the last batch after the event stream closes.
+	drain chan []compaction.Outcome
 	// asks ends the child's open approvals when it is interrupted or
 	// closed; cancel ends it and a new one follows.
 	asks   context.Context
@@ -300,7 +303,7 @@ func (m *Manager) watch(c *child) {
 		m.mu.Lock()
 		c.active = time.Now()
 		if facts, ok := e.(engine.ChildOutcomes); ok {
-			if !c.review && !c.closed && c.runGen > c.notified {
+			if !c.review && (!c.closed || c.drain != nil) && c.runGen > c.notified {
 				c.outcomes = boundFacts(append(c.outcomes, facts.Outcomes...), factsBudget)
 			}
 			m.mu.Unlock()
@@ -322,6 +325,10 @@ func (m *Manager) watch(c *child) {
 	m.flushNote(c)
 	c.closed = true
 	c.releaseStall()
+	if c.drain != nil {
+		c.drain <- c.outcomes
+		c.drain = nil
+	}
 	c.outcomes = nil
 	c.status = Status{State: engine.AgentShutdown}
 	c.endViews()

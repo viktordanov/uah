@@ -171,3 +171,50 @@ func TestWaitWakeDuringFit(t *testing.T) {
 		})
 	}
 }
+
+func TestCloseDelivery(t *testing.T) {
+	for _, path := range []string{"accepted", "rejected", "canceled"} {
+		t.Run(path, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := New(Config{})
+				var notes []string
+				m.parents["owner"] = engine.AgentParent{Inject: func(text string) (func(), bool) {
+					notes = append(notes, text)
+					return nil, true
+				}}
+				facts := map[string][]compaction.Outcome{
+					"child":      {{JobID: "x", CallID: "c", Command: "compile", Exit: new(5)}},
+					"grandchild": {{JobID: "y", CallID: "d", Edits: []compaction.FileChange{{Path: "written.go", Added: 2}}}},
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if path == "canceled" {
+					cancel()
+				}
+				var settle func(bool)
+				call := engine.AgentCall{ParentID: "owner", OnDelivery: func(f func(bool)) { settle = f }}
+				m.watchCloseDelivery(ctx, call, closeResult{Facts: facts})
+				if path != "canceled" {
+					require.NotNil(t, settle)
+					settle(path == "accepted")
+				} else {
+					require.Nil(t, settle)
+				}
+				synctest.Wait()
+				if path == "accepted" {
+					require.Empty(t, notes)
+					return
+				}
+				require.Len(t, notes, len(facts))
+				for _, note := range notes {
+					id, state, ok := engine.ParseSubagentNotification(note)
+					require.True(t, ok)
+					require.Equal(t, engine.AgentShutdown, state)
+					require.Contains(t, facts, id)
+					require.Equal(t, facts[id], engine.NotificationFacts(note)[id])
+					delete(facts, id)
+				}
+			})
+		})
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/session"
@@ -449,34 +450,54 @@ func (m *Manager) fitWait(ctx context.Context, statuses map[string]Status, deliv
 
 // closeAgent closes a child and its descendants and returns its status
 // before it closed.
-func (m *Manager) closeAgent(parentID, id string) (Status, error) {
+func (m *Manager) closeAgent(parentID, id string) (closeResult, error) {
 	m.mu.Lock()
 	c, ok := m.find(parentID, id)
-	var prev Status
+	var result closeResult
 	if ok {
-		prev = c.status
+		result.PreviousStatus = c.status
 	}
 	m.mu.Unlock()
 	if !ok {
-		return Status{State: engine.AgentNotFound}, m.notFound(parentID, id)
+		return closeResult{}, m.notFound(parentID, id)
 	}
 	if c.review {
 		m.stopReviewer(c) // the review ends as interrupted and closes it
-
-		return prev, nil
+		return result, nil
 	}
-	m.closeTree(c)
+	drains := make(map[string]chan []compaction.Outcome)
+	m.stopTree(c, drains)
+	// Session.Close ends the stream. Its watcher may still be folding
+	// the last buffered events. Never wait for it under the manager lock.
+	for id, done := range drains {
+		if facts := <-done; len(facts) != 0 {
+			if result.Facts == nil {
+				result.Facts = make(map[string][]compaction.Outcome)
+			}
+			result.Facts[id] = facts
+		}
+	}
 
-	return prev, nil
+	return result, nil
 }
 
-// closeTree closes a child and its open descendants, which stop counting
-// toward the limit at once; their watchers mark them shut down.
-func (m *Manager) closeTree(c *child) {
+func (m *Manager) closeTree(c *child) { m.stopTree(c, nil) }
+
+// stopTree shuts down the child and its open descendants. Only an
+// explicit close asks for their unreported terminal operations.
+func (m *Manager) stopTree(c *child, drains map[string]chan []compaction.Outcome) {
 	m.mu.Lock()
+	if c.closed || m.children[c.id] != c {
+		m.mu.Unlock()
+		return
+	}
 	tree := m.subtree(c)
 	for _, k := range tree {
 		m.flushNote(k)
+		if drains != nil && k.s != nil && !k.review {
+			k.drain = make(chan []compaction.Outcome, 1)
+			drains[k.id] = k.drain
+		}
 		k.closed = true
 		k.releaseStall()
 		k.cancelAsks()

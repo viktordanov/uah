@@ -289,3 +289,24 @@ func TestToolFacts_ViewImageAlias(t *testing.T) {
 		}
 	}
 }
+
+func TestToolFacts_TruncatedSuccessfulResume(t *testing.T) {
+	t.Parallel()
+	h := newToolHistory()
+	start := toolStart{Outcome: compaction.Outcome{CallID: "resume", JobID: "child-resume"}}
+	st := operation.RemoteJobState{
+		Plan:           operation.RemoteJobPlan{Type: agentPlanType, Version: agentPlanVersion, Data: []byte(`{"tool":"resume_agent","arguments":{"id":" child "},"call_id":"resume"}`)},
+		TerminalResult: `{"status":"large`, ResultTruncated: true,
+	}
+	h.agentResult(toolStart{Outcome: compaction.Outcome{CallID: "wrong"}}, st)
+	require.Empty(t, h.events)
+	h.agentResult(start, st)
+	require.Len(t, h.events, 1)
+	resume := h.events[0].Outcome
+	require.Equal(t, []string{"child"}, compaction.ExtractFacts(nil, resume).Agents)
+	spawn := compaction.Outcome{CallID: "spawn", JobID: "child-start", AgentID: "child", Nickname: "scribe"}
+	closeJob := compaction.Outcome{CallID: "close", JobID: "child-close", Closed: "child"}
+	got := compaction.ExtractFacts(nil, spawn, closeJob, resume, resume)
+	require.Equal(t, []string{"child (scribe)"}, got.Agents)
+	require.Empty(t, compaction.ExtractFacts(nil, resume, closeJob).Agents)
+}

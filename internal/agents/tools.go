@@ -152,7 +152,8 @@ type (
 		Target string `json:"target"`
 	}
 	closeResult struct {
-		PreviousStatus Status `json:"previous_status"`
+		PreviousStatus Status                          `json:"previous_status"`
+		Facts          map[string][]compaction.Outcome `json:"tool_facts,omitempty"`
 	}
 	resumeArgs struct {
 		ID string `json:"id"`
@@ -241,15 +242,18 @@ func newWaitResult(statuses map[string]Status, timedOut bool) waitResult {
 	return res.fit(statuses)
 }
 
-func runClose(_ context.Context, m *Manager, call engine.AgentCall) (any, error) {
+func runClose(ctx context.Context, m *Manager, call engine.AgentCall) (any, error) {
 	parentID := call.ParentID
 	a, err := decode[closeArgs](call.Args)
 	if err != nil {
 		return nil, err
 	}
-	prev, err := m.closeAgent(parentID, a.Target)
+	result, err := m.closeAgent(parentID, a.Target)
+	if len(result.Facts) != 0 {
+		m.watchCloseDelivery(ctx, call, result)
+	}
 
-	return closeResult{PreviousStatus: prev}, err
+	return result, err
 }
 
 func runResume(ctx context.Context, m *Manager, call engine.AgentCall) (any, error) {

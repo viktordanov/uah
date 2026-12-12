@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -275,5 +276,31 @@ func (m *Manager) restoreDelivery(d *waitDelivery) {
 	}
 	if note, err := engine.SubagentNotification(c.id, *d.deferred, d.deferred.outcomes...); err == nil {
 		m.outboxOf(c.parent).push(func() { inject(note) })
+	}
+}
+
+// A canceled or truncated close cannot be retried against the original
+// generation. Deliver its unreported work through the parent's outbox.
+func (m *Manager) watchCloseDelivery(ctx context.Context, call engine.AgentCall, result closeResult) {
+	finish := func(accepted bool) {
+		if accepted {
+			return
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		inject := m.parents[call.ParentID].Inject
+		if inject == nil {
+			return
+		}
+		for id, facts := range result.Facts {
+			if note, err := engine.SubagentNotification(id, Status{State: engine.AgentShutdown}, facts...); err == nil {
+				m.outboxOf(call.ParentID).push(func() { inject(note) })
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		finish(false)
+	} else if call.OnDelivery != nil {
+		call.OnDelivery(finish)
 	}
 }

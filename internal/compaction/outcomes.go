@@ -117,8 +117,15 @@ func extractFacts(items []llm.Item, outcomes []Outcome, at map[string]receiptPos
 			loads = append(loads, skillLoad{at: at[o.JobID].result, name: o.Skill, call: o.CallID})
 		}
 		if o.AgentID != "" {
-			agents[o.AgentID] = o.AgentID + " (" + o.Nickname + ")"
-			f.Agents = appendNew(f.Agents, agents[o.AgentID])
+			label := agents[o.AgentID]
+			if label == "" {
+				label = o.AgentID
+				if o.Nickname != "" {
+					label += " (" + o.Nickname + ")"
+				}
+				agents[o.AgentID] = label
+			}
+			f.Agents = appendNew(f.Agents, label)
 		}
 		if o.Closed != "" {
 			f.Agents = slices.DeleteFunc(f.Agents, func(s string) bool { return s == agents[o.Closed] })

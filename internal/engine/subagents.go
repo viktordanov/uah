@@ -44,7 +44,7 @@ type AgentCall struct {
 	CallID string
 	Tool   string
 	Args   json.RawMessage
-	// OnDelivery registers a wait's settlement callback. The job handler
+	// OnDelivery registers a wait or close callback. The job handler
 	// reports true only for a complete result recorded by the coordinator.
 	// Without it the caller accepts the result when Call returns it.
 	OnDelivery func(func(bool)) `json:"-"`

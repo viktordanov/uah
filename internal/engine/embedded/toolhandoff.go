@@ -147,14 +147,24 @@ func (h *toolHistory) agentResult(start toolStart, st operation.RemoteJobState) 
 	if json.Unmarshal(st.Plan.Data, &plan) != nil || (plan.CallID != "" && plan.CallID != start.CallID) {
 		return
 	}
-	// The close already succeeded. Its result describes the previous
-	// status, which may contain a truncated final answer.
-	if plan.Tool == "close_agent" {
+	// The operation succeeded. A long status may be truncated, but
+	// the plan still identifies the agent that was closed or reopened.
+	switch plan.Tool {
+	case "close_agent":
 		var args struct {
 			Target string `json:"target"`
 		}
-		if json.Unmarshal(plan.Arguments, &args) == nil && args.Target != "" {
-			start.Closed = args.Target
+		if json.Unmarshal(plan.Arguments, &args) != nil || args.Target == "" {
+			return
+		}
+		start.Closed = args.Target
+		h.events = append(h.events, toolEvent{toolStart: start})
+	case "resume_agent":
+		var args struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(plan.Arguments, &args) == nil && strings.TrimSpace(args.ID) != "" {
+			start.AgentID = strings.TrimSpace(args.ID)
 			h.events = append(h.events, toolEvent{toolStart: start})
 		}
 
@@ -174,7 +184,7 @@ func (h *toolHistory) agentResult(start toolStart, st operation.RemoteJobState) 
 	switch plan.Tool {
 	case "spawn_agent":
 		start.AgentID, start.Nickname = result.AgentID, result.Nickname
-	case "wait_agent", "wait":
+	case "wait_agent", "wait", "close_agent":
 		h.childResults(start, result.Facts)
 
 		return
