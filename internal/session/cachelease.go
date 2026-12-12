@@ -1,0 +1,145 @@
+package session
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// A run's .lock covers only the run. The shared cache lease stays open
+// between turns and through shutdown of background shells. A prune holds
+// both locks exclusively. A separate inode keeps an ownership-record
+// update from changing which lock a second process sees.
+const cacheLeaseSuffix = ".cache-use"
+
+var errCacheBusy = errors.New("session cache cleanup in progress")
+
+type cacheUse []cacheLease
+
+type cacheLease struct {
+	file  *os.File
+	touch bool
+}
+
+// Ordinary sessions also work without writable state. Missing or unsafe
+// leases never authorize cache creation or reclamation.
+func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
+	if sessionsDir == "" || !diskSessionID(id) {
+		return nil, nil
+	}
+	dir, writable := leaseDirectory(sessionsDir)
+	if dir == nil {
+		return nil, nil
+	}
+	defer dir.Close()
+	var use cacheUse
+	for _, sid := range []string{parent, id} {
+		if !diskSessionID(sid) {
+			continue
+		}
+		file, err := sharedLease(dir, sid, writable)
+		if errors.Is(err, errCacheBusy) {
+			use.close()
+			return nil, err
+		}
+		if err == nil {
+			if writable {
+				touchLease(file)
+			}
+			use = append(use, cacheLease{file: file, touch: writable})
+		}
+	}
+
+	return use, nil
+}
+
+// A session may resume through a symlink to the state or sessions
+// directory. Protect an existing lease from a prune using the real path,
+// but never create or touch anything through the alias.
+func leaseDirectory(sessionsDir string) (*os.File, bool) {
+	dir, err := openCacheSessions(sessionsDir)
+	if errors.Is(err, fs.ErrNotExist) && os.MkdirAll(sessionsDir, 0o700) == nil {
+		dir, err = openCacheSessions(sessionsDir)
+	}
+	if err == nil {
+		return dir, true
+	}
+	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+		dir, _ = os.OpenFile(sessionsDir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	}
+
+	return dir, false
+}
+
+func (use cacheUse) close() {
+	for _, lease := range use {
+		if lease.touch {
+			touchLease(lease.file)
+		}
+		_ = lease.file.Close()
+	}
+}
+
+func touchLease(file *os.File) {
+	now := unix.NsecToTimeval(time.Now().UnixNano())
+	_ = unix.Futimes(int(file.Fd()), []unix.Timeval{now, now})
+	runtime.KeepAlive(file)
+}
+
+func sharedLease(sessions *os.File, id string, create bool) (*os.File, error) {
+	name := id + cacheLeaseSuffix
+	file, err := openDiskChild(sessions, name, false)
+	if create && errors.Is(err, fs.ErrNotExist) {
+		file, err = createCacheFile(sessions, name)
+		if errors.Is(err, fs.ErrExist) {
+			file, err = openDiskChild(sessions, name, false)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || info.Size() != 0 || !privateCacheFile(info) {
+		_ = file.Close()
+		return nil, fs.ErrInvalid
+	}
+	if err := unix.Flock(int(file.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		_ = file.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, errCacheBusy
+		}
+
+		return nil, err
+	}
+
+	return file, nil
+}
+
+func openCacheSessions(sessionsDir string) (*os.File, error) {
+	root, err := os.OpenFile(filepath.Dir(sessionsDir), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+
+	return openDiskChild(root, filepath.Base(sessionsDir), true)
+}
+
+func createCacheFile(parent *os.File, name string) (*os.File, error) {
+	if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) {
+		return nil, fs.ErrInvalid
+	}
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_RDWR, 0o600)
+	runtime.KeepAlive(parent)
+	if err != nil {
+		return nil, fmt.Errorf("create %s: %w", name, err)
+	}
+
+	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
+}

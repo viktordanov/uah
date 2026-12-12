@@ -40,6 +40,7 @@ func (w *wiring) reviewCommands(req core.Request) review.Runner {
 		Mode: sandbox.ReadOnly, Workspace: req.Workspace,
 		TempDir: uahsession.ReviewTempDir(w.l.SessionsDir, req.SessionID),
 	}
+	p.SetEnv = map[string]string{uahsession.GoCacheEnv: uahsession.GoCachePath(p.TempDir)}
 	shell, err := sandbox.Shell(w.e.cfg.SandboxDir, p, w.e.cfg.Env, reviewShell)
 	if err != nil {
 		if !errors.Is(err, sandbox.ErrUnavailable) {
@@ -51,6 +52,10 @@ func (w *wiring) reviewCommands(req core.Request) review.Runner {
 	workspace := req.Workspace
 
 	return func(ctx context.Context, command, workdir string) (string, int, error) {
+		if err := uahsession.PrepareGoCache(w.l.SessionsDir, req.SessionID, uahsession.ReviewTempDirName, command); err != nil {
+			return "", -1, err
+		}
+
 		return runReviewCommand(ctx, shell, command, resolveDir(workspace, workdir))
 	}
 }

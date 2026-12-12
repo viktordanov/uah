@@ -950,6 +950,7 @@ The variables uah reads, with the flag and key each one matches; a variable with
 | `CODEX_HOME` | none | none | Codex's directory (`~/.codex`) for `AGENTS.md` and skills |
 | `BROWSER` | none | none | The program `uah mcp login` opens the authorization URL with, instead of the system's opener |
 
+- **Inside Bash commands.** uah supplies `UAH_GO_CACHE` after applying the shell environment policy. To opt in to a [disposable Go build cache](guide.md#54-list-search-and-delete-sessions), write `GOCACHE="$UAH_GO_CACHE"` directly in the command. Each session and its auto-reviewer have separate paths. The cache budget applies only when you run `uah sessions prune --caches` with `--budget`.
 - **Removed variables:** `UAGENT_CONFIG` and `UAGENT_STATE_DIR` are no longer read. When either is set, uah prints a line naming its replacement, and `uah doctor` warns.
 
 <sub>[↑ Back to top](#configuration-reference)</sub>

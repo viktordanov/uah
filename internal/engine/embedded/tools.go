@@ -3,6 +3,7 @@ package embedded
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -318,6 +319,10 @@ func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
 	p := *w.e.cfg.Sandbox
 	p.Mode, p.Workspace = mode, req.Workspace
 	p.TempDir = uahsession.TempDir(w.l.SessionsDir, req.SessionID)
+	env := map[string]string{}
+	maps.Copy(env, p.SetEnv)
+	env[uahsession.GoCacheEnv] = uahsession.GoCachePath(p.TempDir)
+	p.SetEnv = env
 	if dir := w.e.cfg.SandboxDir; dir != "" {
 		// The sandbox scripts run outside the sandbox (sandbox.Shell).
 		p.ReadOnly = append(slices.Clip(p.ReadOnly), dir)
@@ -334,7 +339,7 @@ func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
 	if w.bridge != nil { // `uah tool` reaches the session's socket in every mode
 		p.Sockets = append(slices.Clip(p.Sockets), w.bridge.sockets...)
 		p.BinDir = w.bridge.bin
-		p.SetEnv = map[string]string{toolbridge.TokenVar: w.bridge.token}
+		p.SetEnv[toolbridge.TokenVar] = w.bridge.token
 	}
 
 	return p

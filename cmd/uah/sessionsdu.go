@@ -32,9 +32,15 @@ func sessionsDUCommand(stateDir, jsonFlag cli.Flag) *cli.Command {
 	}
 }
 
-func sessionsDU(ctx context.Context, cmd *cli.Command) error {
+// Disk commands work across all sessions. Never silently ignore a filter.
+func allSessionPaths(cmd *cli.Command) bool {
 	filtered := cmd.IsSet(flagWorkspace) || cmd.Root().IsSet(flagWorkspace) || cmd.IsSet(flagSince) || cmd.IsSet("search")
-	if cmd.Args().Present() || cmd.String("state-dir") == "" || filtered || cmd.IsSet("session") || cmd.IsSet(flagSessionID) {
+
+	return !cmd.Args().Present() && cmd.String("state-dir") != "" && !filtered && !cmd.IsSet("session") && !cmd.IsSet(flagSessionID)
+}
+
+func sessionsDU(ctx context.Context, cmd *cli.Command) error {
+	if !allSessionPaths(cmd) {
 		return cli.Exit("usage: uah sessions du [--state-dir dir] [--bytes] [--json] (all sessions)", exitUsage)
 	}
 	stateDir, err := filepath.Abs(cmd.String("state-dir"))
@@ -52,14 +58,18 @@ func sessionsDU(ctx context.Context, cmd *cli.Command) error {
 	return printDiskUsage(report, cmd.Bool("bytes"))
 }
 
-func printDiskUsage(report session.DiskReport, exact bool) error {
-	size := func(n int64) string {
+func diskSize(exact bool) func(int64) string {
+	return func(n int64) string {
 		if exact || n == 0 {
 			return strconv.FormatInt(n, 10)
 		}
 
 		return humanize.IBytes(uint64(n))
 	}
+}
+
+func printDiskUsage(report session.DiskReport, exact bool) error {
+	size := diskSize(exact)
 	var t table
 	t.header("SESSION", "PARENT", "ACTIVE", "TOTAL", "HISTORY", "RUNS", "TOOLS", "IMAGES", "MANAGED", "LEGACY", "SCRATCH", "OTHER")
 	t.alignRight(3, 4, 5, 6, 7, 8, 9, 10, 11)

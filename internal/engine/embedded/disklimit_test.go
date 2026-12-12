@@ -42,8 +42,10 @@ func TestEmbedded_DiskLimit(t *testing.T) {
 			if tc.scratch {
 				sessions := filepath.Join(e.StateDir, "sessions")
 				for _, dir := range []string{session.TempDir(sessions, s.ID()), session.ReviewTempDir(sessions, s.ID())} {
-					require.NoError(t, os.MkdirAll(filepath.Join(dir, "go-build"), 0o700))
-					require.NoError(t, os.WriteFile(filepath.Join(dir, "go-build", "cache-d"), make([]byte, 2*limit), 0o600))
+					for _, path := range []string{filepath.Join(dir, "go-build"), session.GoCachePath(dir)} {
+						require.NoError(t, os.MkdirAll(path, 0o700))
+						require.NoError(t, os.WriteFile(filepath.Join(path, "cache-d"), make([]byte, 2*limit), 0o600))
+					}
 				}
 			}
 

@@ -370,7 +370,7 @@ func TestEmbedded_AutoReviewSeesResourceTools(t *testing.T) {
 func TestEmbedded_AutoReviewCommandsAreReadOnly(t *testing.T) {
 	allow := fakellm.Reply{Text: `{"outcome":"allow"}`}
 	e := newApprovalEnv(t, approvalOpts{interactive: true, autoReview: true}, func(outside string) []fakellm.Reply {
-		probe := `touch probe.txt; echo tmp > "$TMPDIR/scratch" && cat "$TMPDIR/scratch"; pwd`
+		probe := `touch probe.txt; echo tmp > "$TMPDIR/scratch" && cat "$TMPDIR/scratch"; test -f "$UAH_GO_CACHE/.uah-cache-id" && echo "$UAH_GO_CACHE"; pwd`
 		return []fakellm.Reply{
 			{Escalated: []string{"touch " + filepath.Join(outside, "x.txt")}},
 			{Calls: []fakellm.Call{{Name: "exec_command", Args: fmt.Sprintf(`{"cmd":%q}`, probe)}}},
@@ -391,6 +391,7 @@ func TestEmbedded_AutoReviewCommandsAreReadOnly(t *testing.T) {
 	out := strings.Join(reqs[2].ToolOutputs, "\n")
 	assert.Contains(t, out, "Process exited with code 0")
 	assert.Contains(t, out, "\ntmp\n", "the reviewer writes its own temporary directory")
+	assert.Contains(t, out, "/review-tmp/uah-cache/go-build")
 	assert.Contains(t, out, ws)
 	second := reqs[4]
 	assert.Equal(t, reqs[2].Input, second.Input[:len(reqs[2].Input)], "the second review continues the first")

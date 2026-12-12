@@ -19,6 +19,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/sandbox"
+	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
 // Escalation arguments, as Codex's shell tool names them.
@@ -51,6 +52,7 @@ type sandboxedBash struct {
 	// mode with them, for the paths an escalated command names.
 	grants *sandbox.Grants
 	policy func(sandbox.Mode) sandbox.Policy
+	cache  func(string) error
 	// ctx bounds the approval of a call decided in Translate: the run's,
 	// ended early by an interrupt (prefetch.go decides most calls).
 	ctx  context.Context
@@ -142,7 +144,10 @@ func (w *wiring) sandboxedBash(req core.Request, opsDir, realShell string) (tool
 	b := sandboxedBash{
 		Translator: newBash(plain), plainShell: plain, mode: w.mode, approver: w.e.cfg.Approver, ask: w.ask, grants: w.grants,
 		policy: func(m sandbox.Mode) sandbox.Policy { return w.policy(req, m) },
-		ctx:    context.Background(), cwd: req.Workspace, warn: w.l.Stderr,
+		cache: func(command string) error {
+			return uahsession.PrepareGoCache(w.l.SessionsDir, req.SessionID, uahsession.TempDirName, command)
+		},
+		ctx: context.Background(), cwd: req.Workspace, warn: w.l.Stderr,
 	}
 	build := func(mode sandbox.Mode) (sandboxShell, error) {
 		shell, err := sandbox.Shell(w.e.cfg.SandboxDir, w.policy(req, mode), w.e.cfg.Env, realShell)
@@ -242,17 +247,17 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 	}
 	switch d.Run {
 	case approval.Unsandboxed:
-		return func(tc tool.Context) tool.CallStatus {
+		return b.withCache(args.Command, func(tc tool.Context) tool.CallStatus {
 			if background {
 				return startShell(tc, call, b.plainShell, b.cwd)
 			}
 
 			return b.Translator.Translate(tc, call)
-		}
+		})
 	case approval.Sandboxed:
 		// The shell for the grants when the command starts, not when it
 		// was decided: one dropped meanwhile must not reach it.
-		return func(tc tool.Context) tool.CallStatus {
+		return b.withCache(args.Command, func(tc tool.Context) tool.CallStatus {
 			box, err := b.box(mode)
 			if err != nil {
 				return tool.ErrorStatus(err.Error(), 0)
@@ -262,11 +267,25 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 			}
 
 			return box.Translate(tc, call)
-		}
+		})
 	case approval.Deny:
 	}
 
 	return refuse(tool.CallStatus{Error: d.Reason})
+}
+
+// Prepare a requested cache only when an approved command actually
+// starts. Prefetch and denied requests leave scratch untouched.
+func (b sandboxedBash) withCache(command string, run submit) submit {
+	return func(tc tool.Context) tool.CallStatus {
+		if b.cache != nil {
+			if err := b.cache(command); err != nil {
+				return tool.ErrorStatus(err.Error(), 0)
+			}
+		}
+
+		return run(tc)
+	}
 }
 
 // killOwn runs a kill of the session's own commands outside the sandbox

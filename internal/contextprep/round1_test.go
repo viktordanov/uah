@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,7 +41,8 @@ func (b fixedBlock) Prepare(context.Context, contextprep.Facts) string { return 
 
 // TestDefaultsMatchRound1: with the built-in modules alone, each block, and
 // the whole prepared message, is byte for byte what round 1's code wrote,
-// for each shell, OS, and sandbox mode recorded.
+// for each shell, OS, and sandbox mode recorded, apart from the new
+// opt-in Go cache advice.
 func TestDefaultsMatchRound1(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile("testdata/round1.json")
@@ -55,6 +57,11 @@ func TestDefaultsMatchRound1(t *testing.T) {
 	}
 	byName := map[string][]round1Case{}
 	for _, c := range cases {
+		if c.Name == "sandbox" {
+			// Keep the historical record intact and apply only this wording change.
+			c.Text = strings.Replace(c.Text, "put temporary files there, and point a tool cache that cannot be written elsewhere at it, such as GOCACHE=$TMPDIR/go-build.",
+				`use it for temporary files. To opt in to a disposable Go build cache, write GOCACHE="$UAH_GO_CACHE" directly in the Bash command.`, 1)
+		}
 		assert.Equal(t, c.Text, blocks[c.Name].Prepare(t.Context(), c.facts()), "%s: %+v", c.Name, c)
 		byName[c.Name] = append(byName[c.Name], c)
 	}

@@ -116,11 +116,9 @@ func (d *diskScan) goCache(ctx context.Context, sessions *os.File, row *SessionD
 }
 
 func ownedCache(sessions *os.File, id, scratch string, dir *os.File, identity diskIdentity) bool {
-	var record cacheRecord
+	record, err := readCacheRecord(sessions, id)
 
-	return readDiskJSON(sessions, id+cacheRecordSuffix, &record) &&
-		record.Version == 1 && record.SessionID == id &&
-		record.matches(dir, scratch, identity)
+	return err == nil && record.matches(dir, scratch, identity)
 }
 
 func (r cacheRecord) matches(dir *os.File, scratch string, identity diskIdentity) bool {
@@ -129,6 +127,10 @@ func (r cacheRecord) matches(dir *os.File, scratch string, identity diskIdentity
 		return false
 	}
 	defer marker.Close()
+	info, err := marker.Stat()
+	if err != nil || !privateCacheFile(info) || diskID(info).device != identity.device {
+		return false
+	}
 	b, err := io.ReadAll(io.LimitReader(marker, 38))
 	if err != nil {
 		return false
