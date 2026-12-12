@@ -44,6 +44,10 @@ type AgentCall struct {
 	CallID string
 	Tool   string
 	Args   json.RawMessage
+	// OnDelivery registers a wait's settlement callback. The job handler
+	// reports true only for a complete result recorded by the coordinator.
+	// Without it the caller accepts the result when Call returns it.
+	OnDelivery func(func(bool)) `json:"-"`
 }
 
 // Forker is an engine whose sessions can start from a copy of another

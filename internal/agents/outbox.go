@@ -143,6 +143,7 @@ func (m *Manager) leaveWait(c *child) {
 // present can no longer return the displaced answer. Deliver it now.
 func (m *Manager) advance(c *child) {
 	m.flushNote(c)
+	c.delivery = nil // an in-flight receipt owns its frozen generation
 	c.gen++
 }
 
@@ -193,5 +194,86 @@ func (m *Manager) forward(c *child, e core.Event) {
 	if emit := m.parents[c.parent].Emit; emit != nil {
 		activity := engine.AgentActivity{At: e.OccurredAt(), ID: c.id, Event: e}
 		m.outboxOf(c.parent).push(func() { emit(activity) })
+	}
+}
+
+// Complete waits share a reservation on one generation. A different
+// child, another generation, or an omitted batch cannot consume it.
+// A wait may still be encoding its result when the child is closed.
+type waitDelivery struct {
+	child        *child
+	gen, pending int
+	accepted     bool
+	withdraw     func()
+	deferred     *Status
+}
+
+func (c *child) reserveDelivery() *waitDelivery {
+	if c.waited == c.gen || c.told == c.gen || c.closed || c.review {
+		return nil
+	}
+	if c.delivery == nil {
+		d := &waitDelivery{child: c, gen: c.gen}
+		if c.heldGen == c.gen {
+			d.withdraw = c.held
+		}
+		if c.deferredNote {
+			frozen := c.status
+			d.deferred = &frozen
+			c.deferredNote = false
+		}
+		c.delivery = d
+	}
+	c.delivery.pending++
+
+	return c.delivery
+}
+
+// Commit at most once. Only the last rejected wait restores a deferred
+// note. A held notification remains in the session until acceptance.
+func (m *Manager) finishWait(pending []*waitDelivery, accepted bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range pending {
+		c := d.child
+		d.pending--
+		if accepted && !d.accepted {
+			d.accepted = true
+			if c.gen == d.gen {
+				c.unhold()
+			}
+			if d.withdraw != nil {
+				m.outboxOf(c.parent).push(d.withdraw)
+			}
+		}
+		if d.pending != 0 {
+			continue
+		}
+		if c.delivery == d {
+			c.delivery = nil
+		}
+		if !d.accepted && d.deferred != nil {
+			m.restoreDelivery(d)
+		}
+	}
+}
+
+// A closed or advanced child has already lost its status. Deliver the
+// frozen note directly without touching a newer generation's hold.
+func (m *Manager) restoreDelivery(d *waitDelivery) {
+	c := d.child
+	if !c.closed && c.gen == d.gen && m.children[c.id] == c {
+		c.deferredNote = true
+		if c.waiters == 0 {
+			m.flushNote(c)
+		}
+		return
+	}
+	inject := m.parents[c.parent].Inject
+	if inject == nil {
+		return
+	}
+	if note, err := engine.SubagentNotification(c.id, *d.deferred, d.deferred.outcomes...); err == nil {
+		m.outboxOf(c.parent).push(func() { inject(note) })
 	}
 }

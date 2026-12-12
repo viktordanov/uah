@@ -209,7 +209,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
-	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id)), newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
+	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
+	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
 	first := compaction.Trigger("")
 	switch {
 	case opts.Clear:
@@ -236,6 +237,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
 	observerID := s.store.AddObserver(obs.observe)
 	historyID := s.store.AddObserver(comp.history.record)
+	deliveryID := s.store.AddObserver(agentCalls.observe)
 	prefetchID := s.store.AddObserver(prefetch.observe) // after obs, which writes the response first
 	coord := coordinator.New(coordinator.Dependencies{
 		ToolHeartbeatInterval: toolHeartbeatInterval,
@@ -253,6 +255,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	})
 	w.launch(runCtx, a, coord, obs, func() {
 		s.store.RemoveObserver(prefetchID)
+		s.store.RemoveObserver(deliveryID)
+		agentCalls.releaseWaits()
 		s.store.RemoveObserver(historyID)
 		s.store.RemoveObserver(observerID)
 	})
@@ -323,6 +327,8 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	}
 
 	history.seedBefore(s.early)
+	// Prior sessions may have used another workspace.
+	history.workspace = w.l.Request.Workspace
 
 	return &compactor{
 		history: history,

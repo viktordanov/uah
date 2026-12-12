@@ -143,6 +143,7 @@ func TestToolFacts_ConfirmedCallMetadata(t *testing.T) {
 	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		h := newToolHistory()
+		h.workspace = "/project"
 		calls := []llm.Item{
 			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "s", Name: tool.SkillUseName, Arguments: `{"name":"review"}`}},
 			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "i", Name: tool.ViewImageName, Arguments: `{"path":"assets/logo.png"}`}},
@@ -255,5 +256,36 @@ func TestToolFacts_MissingSkillIdentity(t *testing.T) {
 		h := newToolHistory()
 		h.completed(toolStart{}, operation.Operation{ID: "op", Status: operation.StatusCompleted, Type: operation.TypeSkillUse, Version: operation.VersionSkillUse, State: opState})
 		assert.Empty(t, h.events)
+	}
+}
+
+func TestToolFacts_ViewImageAlias(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		workspace, request, actual string
+		alias                      bool
+	}{
+		{"/work", "a.png", "/work/b.png", false},
+		{"/work", "a.png", "/other/a.png", false},
+		{"", "a.png", "/work/a.png", false},
+		{"/work", "a.png", "/work/a.png", true},
+		{"/work", "symlink/../a.png", "/work/a.png", false},
+		{"/work", "symlink/../a.png", "/work/symlink/../a.png", true},
+		{"/work", "/other/a.png", "/other/a.png", true},
+	} {
+		h := newToolHistory()
+		h.workspace = tc.workspace
+		call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "i", Name: tool.ViewImageName, Arguments: `{"path":"` + tc.request + `"}`}}
+		h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "t", Response: llm.Response{Output: []llm.Item{call}}}})
+		op := operation.Operation{ID: "image", Type: operation.TypeViewImage, Version: operation.VersionViewImage, Status: operation.StatusCompleted, State: []byte(`{"Path":"` + tc.actual + `","Config":{"MaxSize":1,"MaxWidth":1,"MaxHeight":1},"Result":{}}`)}
+		h.status(sessionstore.ToolCallStatus{TurnID: "t", CallID: "i", Status: tool.CallStatus{WaitingFor: []operation.ID{op.ID}}, Operations: []operation.Operation{op}}, 2)
+		require.Len(t, h.events, 1)
+		facts := compaction.ExtractFacts([]llm.Item{call}, h.events[0].Outcome)
+		require.Equal(t, []string{tc.actual}, facts.Read)
+		if tc.alias {
+			require.Empty(t, facts.Mentioned)
+		} else {
+			require.Equal(t, []string{tc.request}, facts.Mentioned)
+		}
 	}
 }

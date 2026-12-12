@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -26,15 +27,16 @@ import (
 // builder. It holds small terminal facts, never whole tool payloads. The
 // startup pass in lastUsage seeds it, then the store observer adds to it.
 type toolHistory struct {
-	mu       sync.Mutex
-	calls    map[turnCall]toolStart
-	counts   map[string]int
-	overlap  map[marker]bool
-	launches map[shellKey][]toolStart
-	notes    map[string]int
-	events   []toolEvent
-	seeded   int
-	built    toolBoundary
+	mu        sync.Mutex
+	workspace string
+	calls     map[turnCall]toolStart
+	counts    map[string]int
+	overlap   map[marker]bool
+	launches  map[shellKey][]toolStart
+	notes     map[string]int
+	events    []toolEvent
+	seeded    int
+	built     toolBoundary
 }
 
 func newToolHistory() *toolHistory {
@@ -186,7 +188,7 @@ func (h *toolHistory) completed(start toolStart, op operation.Operation) {
 		if err != nil || st.Result == nil || st.Result.Error != "" {
 			return
 		}
-		start.Read, start.ReadAs = st.Path, start.imagePath
+		start.Read, start.ReadAs = st.Path, h.imageAlias(start.imagePath, st.Path)
 	case operation.TypeSkillUse:
 		st, err := operation.DecodeSkillUse(op)
 		if err != nil || st.TerminalError != "" || st.Path == "" {
@@ -204,6 +206,20 @@ func (h *toolHistory) completed(start toolStart, op operation.Operation) {
 		return
 	}
 	h.events = append(h.events, toolEvent{toolStart: start})
+}
+
+// Match the ViewImage translator literally. Cleaning ".." would change
+// filesystem resolution across symlinks. A hook can replace the request.
+func (h *toolHistory) imageAlias(requested, actual string) string {
+	path := requested
+	if requested != "" && h.workspace != "" && !filepath.IsAbs(requested) {
+		path = h.workspace + string(filepath.Separator) + requested
+	}
+	if path != actual {
+		return ""
+	}
+
+	return requested
 }
 
 func (h *toolHistory) remote(start toolStart, op operation.Operation) {

@@ -348,10 +348,10 @@ func (m *Manager) send(parentID, id, message string, interrupt bool) (string, er
 	return m.submit(c, message, when)
 }
 
-// wait returns when any of the children reaches a final status, with every
+// prepareWait returns when any of the children reaches a final status, with every
 // final one's status, or when the timeout passes. An unknown child is
 // final as not_found.
-func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (waitResult, error) {
+func (m *Manager) prepareWait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (waitResult, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	// The same children are counted down as up, even if resume_agent
@@ -393,7 +393,7 @@ func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeo
 	}
 }
 
-// Fit the result before consuming any notification. Holding the manager
+// Fit the result before reserving any notification. Holding the manager
 // lock keeps a follow-up from changing the generation between these steps.
 // Even a result too large to return a single status ends the wait.
 func (m *Manager) finalStatuses(ctx context.Context, parentID string, ids []string) (waitResult, bool) {
@@ -428,8 +428,8 @@ func (m *Manager) finalStatuses(ctx context.Context, parentID string, ids []stri
 			continue
 		}
 		if c, ok := m.find(parentID, id); ok {
-			if w := c.unhold(); w != nil {
-				m.outboxOf(parentID).push(w) // it waits on the parent's session
+			if delivery := c.reserveDelivery(); delivery != nil {
+				result.pending = append(result.pending, delivery)
 			}
 		}
 	}
@@ -466,6 +466,7 @@ func (m *Manager) closeTree(c *child) {
 	m.mu.Lock()
 	tree := m.subtree(c)
 	for _, k := range tree {
+		m.flushNote(k)
 		k.closed = true
 		k.releaseStall()
 		k.cancelAsks()

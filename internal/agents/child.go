@@ -51,6 +51,7 @@ type child struct {
 	// deferredNote lets a pending wait take that generation first.
 	notified     int
 	deferredNote bool
+	delivery     *waitDelivery
 	// waiters counts pending wait_agent calls. The last waiter releases
 	// any notification whose batch did not fit in a wait result.
 	waiters int
@@ -318,6 +319,7 @@ func (m *Manager) watch(c *child) {
 		m.forward(c, e)
 	}
 	m.mu.Lock()
+	m.flushNote(c)
 	c.closed = true
 	c.releaseStall()
 	c.outcomes = nil

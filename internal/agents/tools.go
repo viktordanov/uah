@@ -91,6 +91,20 @@ func (m *Manager) Call(ctx context.Context, call engine.AgentCall) (string, erro
 			return "", err
 		}
 		data, err := json.Marshal(out)
+		if wait, ok := out.(waitResult); ok && len(wait.pending) != 0 {
+			switch {
+			case err != nil || ctx.Err() != nil:
+				m.finishWait(wait.pending, false)
+				if err == nil {
+					return "", fmt.Errorf("the wait stopped: %w", ctx.Err())
+				}
+			case call.OnDelivery != nil:
+				pending := wait.pending
+				call.OnDelivery(func(ok bool) { m.finishWait(pending, ok) })
+			default:
+				m.finishWait(wait.pending, true)
+			}
+		}
 		if err != nil {
 			return "", fmt.Errorf("failed to encode the result: %w", err)
 		}
@@ -132,6 +146,7 @@ type (
 		Facts    map[string][]compaction.Outcome `json:"tool_facts,omitempty"`
 		TimedOut bool                            `json:"timed_out"`
 		Note     string                          `json:"note,omitempty"`
+		pending  []*waitDelivery
 	}
 	closeArgs struct {
 		Target string `json:"target"`
@@ -184,7 +199,7 @@ func runWait(ctx context.Context, m *Manager, call engine.AgentCall) (any, error
 		return nil, err
 	}
 
-	return m.wait(ctx, parentID, a.Targets, timeout)
+	return m.prepareWait(ctx, parentID, a.Targets, timeout)
 }
 
 // waitTimeout is how long a wait_agent call with these arguments waits:
