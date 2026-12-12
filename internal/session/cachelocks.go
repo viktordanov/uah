@@ -31,6 +31,8 @@ func lockCachePrune(sessions *os.File) error {
 type cacheIndex struct {
 	parents  map[string]string
 	children map[string][]string
+	records  map[string]cacheRecordStamp
+	entries  map[string][]cacheDirectory
 	ids      map[string]int
 	dirs     map[diskIdentity]int
 	root     diskIdentity
@@ -40,6 +42,7 @@ type cacheIndex struct {
 func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 	idx := cacheIndex{
 		parents: make(map[string]string), children: make(map[string][]string),
+		records: make(map[string]cacheRecordStamp), entries: make(map[string][]cacheDirectory),
 		ids: make(map[string]int), dirs: make(map[diskIdentity]int),
 	}
 	info, err := sessions.Stat()
@@ -68,7 +71,13 @@ func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 		if !ok || !diskSessionID(id) {
 			continue
 		}
+		stamp, err := recordStamp(sessions, name)
+		if err != nil {
+			return idx, err
+		}
+		idx.records[name] = stamp
 		if record, err := readCacheRecord(sessions, id); err == nil {
+			idx.entries[id] = record.Caches
 			for _, entry := range record.Caches {
 				idx.ids[entry.ID]++
 				idx.dirs[diskIdentity{entry.Device, entry.Inode}]++

@@ -109,6 +109,15 @@ func (b *cacheBudget) checkTotals(ctx context.Context, sessions *os.File, idx ca
 		}
 	}
 
+	if !idx.inventoryCurrent(ctx, sessions, b.caches) {
+		b.changed = true
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		return fmt.Errorf("cannot determine cache budget: %s, rerun to measure again", cacheChanged)
+	}
+
 	return ctx.Err()
 }
 
@@ -172,18 +181,27 @@ func (b *cacheBudget) remeasure(ctx context.Context, sessions *os.File, idx cach
 
 // Read-only verification has the same scope as discovery, including
 // protected directories. Only recheck can grant permission to delete.
-func (c *CacheItem) sameBytes(ctx context.Context, sessions *os.File, idx cacheIndex) bool {
+func openMeasuredCache(sessions *os.File, id, scratch string) (*os.File, error) {
 	dir, err := openDiskChild(sessions, "operations", true)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	for _, name := range []string{c.Session, c.owner.Scratch, cacheRoot, goCacheName} {
+	for _, name := range []string{id, scratch, cacheRoot, goCacheName} {
 		next, err := openDiskChild(dir, name, true)
 		_ = dir.Close()
 		if err != nil {
-			return false
+			return nil, err
 		}
 		dir = next
+	}
+
+	return dir, nil
+}
+
+func (c *CacheItem) sameBytes(ctx context.Context, sessions *os.File, idx cacheIndex) bool {
+	dir, err := openMeasuredCache(sessions, c.Session, c.owner.Scratch)
+	if err != nil {
+		return false
 	}
 	defer dir.Close()
 	info, err := dir.Stat()
