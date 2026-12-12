@@ -18,11 +18,16 @@ import (
 // A fork is self contained even when the parent goes away. Compare the
 // input bytes to the old complete-copy path at exactly the same call.
 func TestCheckpointBoundsTheFork(t *testing.T) {
-	for _, keep := range []int{0, 1} {
+	for _, keep := range []int{0, 1, -1} {
 		t.Run(fmt.Sprintf("keep=%d", keep), func(t *testing.T) {
+			command := "echo recent"
+			withFacts := keep < 0
+			if withFacts {
+				keep, command = 0, "exit 7"
+			}
 			e := newEnv(t,
 				fakellm.Reply{Text: strings.Repeat("covered output ", 10000)},
-				fakellm.Reply{Commands: []string{"echo recent"}}, fakellm.Reply{Text: "before summary"},
+				fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "before summary"},
 				fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Commands: []string{"echo once >> parent-only"}}, fakellm.Reply{Text: "after fork point"},
 			)
 			cfg := embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, Compaction: compaction.Settings{KeepCalls: keep}, EffortUpdates: true}
@@ -57,8 +62,13 @@ func TestCheckpointBoundsTheFork(t *testing.T) {
 			require.NoError(t, eng.Fork(t.Context(), parent, "whole", call))
 			small, whole := read(path("small")), read(path("whole"))
 			t.Logf("bounded %d bytes, complete copy %d bytes", len(small), len(whole))
-			require.Less(t, len(small), len(whole)/4)
-			require.NotContains(t, string(small), "covered output")
+			if withFacts {
+				require.Contains(t, string(side), "exit 7")
+				require.Contains(t, string(small), "covered output")
+			} else {
+				require.Less(t, len(small), len(whole)/4)
+				require.NotContains(t, string(small), "covered output")
+			}
 			require.NoError(t, os.Rename(path(parent), path(parent)+".away"))
 			for _, id := range []string{"small", "whole"} {
 				child, ev := e.open(t, embedded.New(cfg), id)
@@ -68,7 +78,9 @@ func TestCheckpointBoundsTheFork(t *testing.T) {
 			requests = e.llm.Requests()
 			require.Len(t, requests, 8)
 			require.Equal(t, requests[7].Input, requests[6].Input)
-			require.Equal(t, []string{"first", "second", summaryText("SUMMARY"), "third", "child work"}, requests[6].UserTexts)
+			if !withFacts {
+				require.Equal(t, []string{"first", "second", summaryText("SUMMARY"), "third", "child work"}, requests[6].UserTexts)
+			}
 			require.Len(t, requests[6].CallIDs, keep)
 			require.Equal(t, "once\n", string(read(filepath.Join(e.Workspace, "parent-only"))))
 		})

@@ -37,7 +37,9 @@ func (f forkProjection) rebase(rec compaction.Record) compaction.Record {
 // old hash. A clear has its own floor. Keep the ordinary path for both,
 // for work still open at the boundary, and on any ambiguity.
 func (s replaySource) makeForkProjection(ctx context.Context, d resumeData, rec compaction.Record, items []sessionstore.Item) *forkProjection {
-	if len(rec.Remote) > 0 || rec.Floor != 0 || len(d.Recovery.Calls) > 0 || d.Visible == 0 {
+	// A later compaction regenerates the ledger from raw tool calls.
+	// Keep the full log for any summary whose facts would be lost.
+	if rec.Ledger != "" || len(rec.Remote) > 0 || rec.Floor != 0 || len(d.Recovery.Calls) > 0 || d.Visible == 0 {
 		return nil
 	}
 	visible := d.Recovery.Input[:d.Visible]
@@ -252,7 +254,7 @@ func boundedFork(ctx context.Context, store *localfile.Store, dir, parentID, cal
 	}
 	items = append(items, p.Tail...)
 	cut, at, err := forkPoint(items, callID)
-	if err != nil || rec.At.After(at) || !selfContained(items[:cut]) || callsWithoutStatus(items[:cut]) {
+	if err != nil || rec.At.After(at) || rec.Ledger != "" || !selfContained(items[:cut]) || callsWithoutStatus(items[:cut]) {
 		return forkHistory{}, false
 	}
 	summary := p.Fork.rebase(*rec)

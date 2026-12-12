@@ -51,10 +51,19 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 // model sees, with no summary and no model call. The session file keeps
 // them.
 func clearAll(req Request) (Record, error) {
-	if Coverable(req.Input) == 0 {
+	covered := Coverable(req.Input)
+	// A projected child may inherit only user messages and settings.
+	// Its validated summary still distinguishes these from pending input.
+	if old := req.Latest; old != nil && old.validRange() && old.Floor < old.Covered &&
+		old.Covered > covered && old.Covered < len(req.Input) &&
+		old.matches(req.Input[1:1+old.Covered]) == nil {
+		covered = old.Covered
+	}
+	if covered == 0 {
 		return Record{}, ErrNothingToCompact
 	}
-	rec, err := NewClear(req.Input, time.Now().UTC())
+	rec, err := NewRecordCovering(req.Input, covered, "", TriggerClear, "", time.Now().UTC())
+	rec.Floor = covered
 	if err != nil {
 		return Record{}, err
 	}

@@ -34,3 +34,19 @@ func TestClear_ALaterCompactionKeepsOnlyMessagesAfterIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"system: sys", "user: after", "user: " + compaction.SummaryPrefix + "\ns"}, texts(got))
 }
+
+func TestClear_ProjectedHistory(t *testing.T) {
+	history := []llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "covered"), msg(llm.RoleUser, "pending")}
+	old, err := compaction.NewRecordCovering(history, 1, "summary", compaction.TriggerManual, "m", time.Now())
+	require.NoError(t, err)
+	req := compaction.Request{Input: history, Latest: &old, Trigger: compaction.TriggerClear}
+	rec, err := (compaction.Automatic{}).Compact(t.Context(), req, compaction.Env{})
+	require.NoError(t, err)
+	require.Equal(t, 1, rec.Floor)
+	got, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	require.Equal(t, []string{"system: sys", "user: pending"}, texts(got))
+	old.Hash, old.Shape = "wrong", "wrong"
+	_, err = (compaction.Automatic{}).Compact(t.Context(), req, compaction.Env{})
+	require.ErrorIs(t, err, compaction.ErrNothingToCompact)
+}
