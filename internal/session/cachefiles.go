@@ -278,7 +278,10 @@ func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, 
 		return err
 	}
 	defer f.Close()
-	if !p.unchanged(f) {
+	// The budget and ownership checks can outlast the hash. Bind the
+	// digest to this exact file version, including its change time.
+	before, err := fileStamp(f)
+	if err != nil || !p.unchanged(f) {
 		return errCachePayloadChanged
 	}
 	if err := p.verify(ctx, f, buffer); err != nil {
@@ -302,7 +305,13 @@ func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, 
 	if p.executable != "" {
 		parent = p.executableStamp
 	}
-	if !p.unchanged(f) || !parent.intact(dir) || !p.namedAt(dir, name) {
+	if !parent.intact(dir) {
+		return errCachePayloadChanged
+	}
+	// Check the directory entry without following links. This compares
+	// device and inode as well as permissions, size, mtime and ctime.
+	now, err := recordStamp(dir, name)
+	if err != nil || now != before || now.links != 1 {
 		return errCachePayloadChanged
 	}
 	// The OS has no atomic compare-and-unlink. Keep the final name

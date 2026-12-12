@@ -236,6 +236,7 @@ func TestCacheLeaseRequiresOriginalOpenFile(t *testing.T) {
 			f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
 			path := filepath.Join(f.sessions, f.id+cacheLeaseSuffix)
 			if name == "only parent" {
+				cacheWrite(t, sidecarPath(f.sessions, "parent"), "{}")
 				cacheWrite(t, path, "broken")
 			}
 			use, err := beginCacheUse(f.sessions, f.id, "parent")

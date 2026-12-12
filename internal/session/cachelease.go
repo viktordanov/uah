@@ -44,13 +44,14 @@ func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
 		if !diskSessionID(sid) {
 			continue
 		}
-		lease, err := sharedLease(dir, sid, writable)
+		create := writable && (sid == id || cacheParentPresent(dir, sid))
+		lease, err := sharedLease(dir, sid, create)
 		if errors.Is(err, errCacheBusy) {
 			use.close()
 			return nil, err
 		}
 		if err == nil {
-			if writable {
+			if lease.touch {
 				touchLease(lease.file)
 			}
 			use = append(use, lease)
@@ -58,6 +59,20 @@ func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
 	}
 
 	return use, nil
+}
+
+// An imported child can name a parent that was never stored here. Hold
+// an existing parent lease even in that case, but don't create a session
+// row from the child's reference alone. Old transcripts may lack sidecars.
+func cacheParentPresent(dir *os.File, id string) bool {
+	for _, suffix := range []string{sidecarSuffix, sessionFileSuffix} {
+		stamp, err := recordStamp(dir, id+suffix)
+		if err == nil && stamp.mode&unix.S_IFMT == unix.S_IFREG && stamp.links == 1 {
+			return true
+		}
+	}
+
+	return false
 }
 
 // A session may resume through a symlink to the state or sessions
