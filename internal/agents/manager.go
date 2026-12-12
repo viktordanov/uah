@@ -341,8 +341,9 @@ func (m *Manager) childOptions(p engine.AgentParent, c *child, role Role, rec re
 	}
 	// A child never runs persistent mode: its session runs the model's
 	// default in its place. A fork's copied history may hold the parent's
-	// messages, which its first run turns off.
-	opts.InheritsPersistent = rec.Fork && live.Effort == session.EffortPersistent
+	// messages, which its first run turns off; the parent's history says so,
+	// not its effort, which may have changed since.
+	opts.InheritsPersistent = rec.Fork && live.PersistentHistory
 	s.SystemPrompt = first(s.SystemPrompt, instructions.DefaultPrompt)
 	if role.DeveloperInstructions != "" {
 		s.SystemPrompt += "\n\n" + strings.TrimSpace(role.DeveloperInstructions)

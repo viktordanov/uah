@@ -238,10 +238,16 @@ func (m *Manager) EffortUpdates(provider, model string) bool {
 }
 
 // Persistent is the provider's model's persistent mode (Model.PersistentMode),
-// from the provider's last list, else the bundled one; false when the entry
-// does not list the effort or lacks the instructions.
+// from the session's list, which Catalog checked against the login and
+// base URL, else the bundled one; false when the entry does not list the
+// effort or lacks the instructions. Unlike the other capabilities it never
+// reads another login's cache: its texts become developer messages.
 func (m *Manager) Persistent(provider, model string) (Persistent, bool) {
-	md, ok := Describing(m.Cached(provider), model).Metadata(model)
+	c := Bundled(provider)
+	if a := m.active.Load(); a != nil && provider == m.opts.Provider {
+		c = *a
+	}
+	md, ok := Describing(c, model).Metadata(model)
 	if !ok {
 		return Persistent{}, false
 	}

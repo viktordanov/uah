@@ -26,6 +26,7 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	if s.reviewStop != nil { // the note is not the user's: it is never queued again
 		inputs = append([]core.UserInput{{ID: uuid.NewString(), Text: reviewRunningNote(s.reviewerID), Role: core.RoleDeveloper}}, inputs...)
 	}
+	s.settleRun()
 	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
 	opts := engine.Options{
@@ -45,7 +46,7 @@ func (s *Session) startRun(inputs []core.UserInput) {
 func (s *Session) liveSettings() engine.LiveSettings {
 	c := s.current.Load()
 
-	return engine.LiveSettings{Model: c.Model, Effort: c.Effort, ServiceTier: c.ServiceTier, AdaptiveEffort: c.AdaptiveEffort, Mode: c.Mode}
+	return engine.LiveSettings{Model: c.Model, Effort: c.Effort, ServiceTier: c.ServiceTier, AdaptiveEffort: c.AdaptiveEffort, Mode: c.Mode, PersistentHistory: s.persistentHistory.Load()}
 }
 
 // markSent records messages that went to the runner until it echoes them.

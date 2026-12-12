@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -209,4 +210,61 @@ func TestPersistent_Rewind(t *testing.T) {
 	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(next.req.Messages))
 	assert.True(t, strings.HasPrefix(next.req.Messages[0].Text, "<persistent_mode>\n"+persistent.ReplacementNotice), next.req.Messages[0].Text)
 	h.finishRun(next)
+}
+
+// switchableModes is fakeModes whose model can lose the mode, as after a
+// refresh of its list.
+type switchableModes struct {
+	fakeModes
+
+	off *atomic.Bool
+}
+
+func (m switchableModes) Mode(model string) (persistent.Mode, bool) {
+	if m.off.Load() {
+		return persistent.Mode{}, false
+	}
+
+	return m.fakeModes.Mode(model)
+}
+
+// TestPersistent_ModeGoneBeforeARun: when the model loses the mode between
+// runs, the next run goes at the fallback effort, says so, and turns the
+// messages off; it never goes at persistent without them.
+func TestPersistent_ModeGoneBeforeARun(t *testing.T) {
+	off := &atomic.Bool{}
+	h := openModes(t, fakeCaps{}, session.Options{Persistent: switchableModes{fakeModes: fakeModes{refresh: time.Hour}, off: off}})
+	h.finishRun(h.runWith("work"))
+	off.Store(true)
+	next := h.runWith("more")
+	assert.Equal(t, "low", next.req.Effort)
+	assert.Equal(t, []persistent.Kind{persistent.KindRemoved, persistent.KindBudgetOff}, kindsOf(next.req.Messages))
+	h.finishRun(next)
+}
+
+// TestPersistent_LiveBudgetFromTheRunsStart: turning the mode on during a
+// run gives a budget from the run's start, as Codex's turn, not from the
+// switch; and the history flag that a fork reads stays set after the mode
+// turns off.
+func TestPersistent_LiveBudgetFromTheRunsStart(t *testing.T) {
+	s := settings()
+	s.Model, s.Effort = "gpt-6.3-astra", "high"
+	h := openModes(t, fakeCaps{LiveInput: true, LiveEffort: true}, session.Options{Settings: s})
+	before := time.Now()
+	run := h.runWith("work")
+	assert.False(t, run.opts.Settings().PersistentHistory)
+	time.Sleep(1100 * time.Millisecond)
+	s.Effort = session.EffortPersistent
+	_, err := h.s.SetSettings(s)
+	require.NoError(t, err)
+	require.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(run.sent))
+	budget := run.sent[1].Text
+	early, late := persistent.FormatDeadline(before.Add(24*time.Hour)), persistent.FormatDeadline(before.Add(24*time.Hour+time.Second))
+	assert.True(t, strings.HasSuffix(budget, early+".") || strings.HasSuffix(budget, late+"."), budget)
+
+	s.Effort = "high"
+	_, err = h.s.SetSettings(s)
+	require.NoError(t, err)
+	assert.True(t, run.opts.Settings().PersistentHistory, "the history still holds the instructions")
+	h.finishRun(run)
 }

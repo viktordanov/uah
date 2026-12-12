@@ -156,6 +156,9 @@ type Options struct {
 type LiveSettings struct {
 	Model, Effort, ServiceTier, AdaptiveEffort string
 	Mode                                       approval.Mode
+	// PersistentHistory says the session's history may hold persistent
+	// mode's messages, which a fork copies and turns off.
+	PersistentHistory bool
 }
 
 // GoalTool runs one goal tool call against the session's goal.

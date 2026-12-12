@@ -77,8 +77,9 @@ type persistentState struct {
 	timer           *time.Timer
 }
 
-// openPersistent restores what the sidecar keeps; a fork of a parent in
-// persistent mode starts unknown (Options.InheritsPersistent).
+// openPersistent restores what the sidecar keeps; a fork of a parent whose
+// history may hold the mode's messages starts unknown
+// (Options.InheritsPersistent).
 func (s *Session) openPersistent(modes PersistentModes, sc Sidecar, inherits bool) {
 	s.persistent.modes = modes
 	if sc.Persistent != nil {
@@ -87,6 +88,7 @@ func (s *Session) openPersistent(modes PersistentModes, sc Sidecar, inherits boo
 		s.persistent.recorded = SavedPersistent{Mode: modeUnknown, Budget: true, Seen: true}
 	}
 	s.persistent.sent = s.persistent.recorded
+	s.syncPersistentHistory()
 }
 
 // settlePersistent is next with effort persistent replaced by the model's
@@ -119,6 +121,15 @@ func persistentMode(modes PersistentModes, model string) (persistent.Mode, bool)
 	}
 
 	return modes.Mode(model)
+}
+
+// settleRun runs the model's fallback in place of effort persistent when
+// the model no longer has the mode, such as after a refresh of its list,
+// so the request never goes at "disabled" without the instructions.
+func (s *Session) settleRun() {
+	if _, note := s.settlePersistent(s.settings, s.persistent.modes); note != "" {
+		s.onSettings(s.settings) // settles them again, with the notice
+	}
 }
 
 // wantPersistent is the mode the session runs in now: false off it.
@@ -154,11 +165,12 @@ func (p *persistentState) modeMessages(mode persistent.Mode, on bool) []string {
 func (s *Session) persistentStart(now time.Time) []core.UserInput {
 	p := &s.persistent
 	p.run++
+	p.start = now // the budget's anchor, also when the mode turns on during the run
 	mode, on := s.wantPersistent()
 	texts := p.modeMessages(mode, on)
 	switch {
 	case on && mode.Budget != nil:
-		p.start, p.deadline = now, now.Add(mode.Budget.Duration)
+		p.deadline = now.Add(mode.Budget.Duration)
 		p.sent.Budget = true
 		texts = append(texts, mode.Budget.Message(p.deadline))
 		s.renewAfter(mode.Budget.Refresh)
@@ -166,6 +178,8 @@ func (s *Session) persistentStart(now time.Time) []core.UserInput {
 		p.sent.Budget = false
 		texts = append(texts, persistent.BudgetOffNotice)
 	}
+
+	s.syncPersistentHistory()
 
 	return developerInputs(texts)
 }
@@ -191,6 +205,7 @@ func (s *Session) persistentLive(now time.Time) {
 		texts = append(texts, persistent.BudgetOffNotice)
 	}
 	s.sendPersistent(texts)
+	s.syncPersistentHistory()
 }
 
 // runStart is when the live run's budget starts: the run's start, as
@@ -245,6 +260,15 @@ func (s *Session) endPersistentRun() {
 	p.stopTimer()
 	p.start, p.deadline = time.Time{}, time.Time{}
 	p.sent = p.recorded
+	s.syncPersistentHistory()
+}
+
+// syncPersistentHistory publishes whether the history may hold the mode's
+// messages, for a fork (liveSettings): once it had some, a fork's copy may
+// end before the notice that turned them off.
+func (s *Session) syncPersistentHistory() {
+	p := &s.persistent
+	s.persistentHistory.Store(p.recorded.Seen || p.sent.Mode != "" || p.sent.Budget)
 }
 
 func (p *persistentState) stopTimer() {
@@ -271,6 +295,7 @@ func (s *Session) notePersistent(text string) {
 		return
 	}
 	p.recorded.Seen = true
+	s.syncPersistentHistory()
 	if p.recorded != before {
 		s.savePersistent()
 	}
@@ -285,6 +310,7 @@ func (s *Session) rewoundPersistent() {
 	}
 	p.recorded.Mode, p.recorded.Budget = modeUnknown, true
 	p.sent = p.recorded
+	s.syncPersistentHistory()
 	s.savePersistent()
 }
 

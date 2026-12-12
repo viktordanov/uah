@@ -345,3 +345,36 @@ func TestApplyPatch(t *testing.T) {
 	assert.True(t, m.ApplyPatch(models.ProviderOpenAI, "gpt-unlisted"), "OpenAI's providers get it without an entry")
 	assert.False(t, m.ApplyPatch("ollama", "llama3"))
 }
+
+// TestPersistent_FromTheSessionsList: the persistent mode's texts come from
+// the list Catalog loaded for the session's login, never from a list
+// another login cached; before one is loaded, from the bundled entry.
+func TestPersistent_FromTheSessionsList(t *testing.T) {
+	dir := t.TempDir()
+	astra := func(text string) models.Model {
+		return models.Model{ID: "gpt-6.3-astra", ContextWindow: 272_000, ReasoningLevels: []string{"high", "persistent"}, Persistent: &models.Persistent{Instructions: text}}
+	}
+	manager := func(id string, m models.Model) *models.Manager {
+		return models.New(models.Options{Dir: dir, Provider: models.ProviderCodex, NewSource: func(string, string, func(string) string) (models.Source, error) {
+			return modelstest.Source{ID: id, Models: []models.Model{m}}, nil
+		}})
+	}
+	other := manager("login-a", astra("OTHER LOGIN"))
+	other.Catalog(context.Background(), models.ProviderCodex, models.Online)
+
+	m := manager("login-b", astra("THIS LOGIN"))
+	p, ok := m.Persistent(models.ProviderCodex, "gpt-6.3-astra")
+	require.True(t, ok)
+	assert.NotEqual(t, "OTHER LOGIN", p.Instructions, "not another login's cache")
+	assert.Contains(t, p.Instructions, "persistent mode", "the bundled entry")
+
+	m.Catalog(context.Background(), models.ProviderCodex, models.Offline)
+	p, ok = m.Persistent(models.ProviderCodex, "gpt-6.3-astra")
+	require.True(t, ok)
+	assert.NotEqual(t, "OTHER LOGIN", p.Instructions, "an offline load rejects the other login's cache")
+
+	m.Catalog(context.Background(), models.ProviderCodex, models.Online)
+	p, ok = m.Persistent(models.ProviderCodex, "gpt-6.3-astra")
+	require.True(t, ok)
+	assert.Equal(t, "THIS LOGIN", p.Instructions)
+}

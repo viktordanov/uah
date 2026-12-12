@@ -107,9 +107,9 @@ type Options struct {
 	// Persistent gives the models' persistent mode (persistent.go); nil,
 	// no model has one, and effort persistent runs at high.
 	Persistent PersistentModes
-	// InheritsPersistent marks a fork of a parent in persistent mode: the
-	// history it copied may hold the mode's messages, which its first run
-	// turns off.
+	// InheritsPersistent marks a fork of a parent whose history may hold
+	// persistent mode's messages (engine.LiveSettings.PersistentHistory):
+	// the copy may hold them, and its first run turns them off.
 	InheritsPersistent bool
 }
 
@@ -205,8 +205,11 @@ type Session struct {
 	// ownGrants, its own and kept in its sidecar, not a parent's.
 	grants    *sandbox.Grants
 	ownGrants bool
-	// persistent is the session's persistent mode (persistent.go).
-	persistent persistentState
+	// persistent is the session's persistent mode (persistent.go), and
+	// persistentHistory, for any goroutine, whether the history may hold
+	// its messages (persistentState.held).
+	persistent        persistentState
+	persistentHistory atomic.Bool
 }
 
 // Open starts a session. Its first event is SessionOpened.
