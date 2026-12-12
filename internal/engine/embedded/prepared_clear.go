@@ -108,10 +108,11 @@ func resetBaseline(clearing bool, recovery *liveClear) bool {
 
 // A crash can strand unanswered tasks on either side of the marker.
 // Restore the original cut and let normal preparation refresh the
-// surviving baseline. A response consumes the pending tasks.
-func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) *liveClear {
+// surviving baseline. A response consumes the pending tasks. Keep the
+// final boundary as well, in case another clear precedes that response.
+func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) (*liveClear, clearBoundary) {
 	if id == "" {
-		return nil
+		return nil, clearBoundary{}
 	}
 	var before clearBoundary
 	var pending *liveClear
@@ -136,11 +137,11 @@ func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) *l
 		}
 		before.advance(item)
 	}
-	if before.unanswered == 0 {
-		return nil
+	if before.unanswered == 0 || pending == nil {
+		return nil, clearBoundary{}
 	}
 
-	return pending
+	return pending, before
 }
 
 func pendingClear(items []sessionstore.Item, cuts compaction.Cuts, records []compaction.Record) string {

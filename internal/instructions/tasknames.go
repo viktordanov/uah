@@ -23,8 +23,15 @@ type taskNames map[string]string
 // prefix. Pending tasks need these identities if a live clear has to
 // carry an earlier rule while the directory is no longer readable.
 func (s Scope) RefreshTasks(paths []string, delivered func(string) bool) ([]Rule, error) {
+	return s.RefreshKnownTasks(paths, nil, delivered)
+}
+
+// RefreshKnownTasks includes retained directories in the same bounded
+// walk. Return proved task spellings even if a rule file was unreadable.
+// The caller owns paths. The retained directory list stays unchanged.
+func (s Scope) RefreshKnownTasks(paths, known []string, delivered func(string) bool) ([]Rule, error) {
 	names := taskNames{}
-	rules, err := s.refresh(paths, nil, delivered, names)
+	rules, err := s.refresh(paths, known, delivered, names)
 	if len(names) != 0 {
 		for i, path := range paths {
 			paths[i] = names.spell(s.Root, path)

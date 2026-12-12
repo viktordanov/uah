@@ -2,12 +2,16 @@ package embedded
 
 import (
 	"encoding/json/v2"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
+	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -94,8 +98,16 @@ func (d *discoveryTasks) baseline(items []sessionstore.Item, id string, next int
 // A directory need not have contained instructions when first mentioned.
 // Recheck earlier enabled tasks across a pause, still respecting clears,
 // withdrawals, evictions and the byte limit.
-func (d *discoveryTasks) recentPaths(items []sessionstore.Item, first int) []string {
+func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Item, first int, held recoveredScopes) {
+	if held.prior == nil {
+		first = max(first, d.provisional)
+	}
 	var paths []string
+	var pending []pendingScope
+	if held.pending {
+		// Pending slices share the spelling updates from the first refresh.
+		paths = make([]string, 0, 128)
+	}
 	remaining := 1 << 20
 	for n := d.count - 1; n >= max(0, d.count-len(d.indices)) && len(paths) < 128; n-- {
 		i := d.indices[n%len(d.indices)]
@@ -108,10 +120,105 @@ func (d *discoveryTasks) recentPaths(items []sessionstore.Item, first int) []str
 		}
 		remaining -= len(in.Payload)
 		var text string
-		if json.Unmarshal(in.Payload, &text) == nil {
-			paths = append(paths, taskPaths(core.UserInput{ID: string(in.ID), Text: text})...)
+		if json.Unmarshal(in.Payload, &text) != nil {
+			continue
+		}
+		names := taskPaths(core.UserInput{ID: string(in.ID), Text: text})
+		names = names[:min(len(names), 128-len(paths))]
+		start := len(paths)
+		paths = append(paths, names...)
+		if len(names) != 0 && held.pending && i >= d.afterResponse {
+			names = s.source.localPaths(paths[start:len(paths):len(paths)])
+			pending = append(pending, pendingScope{id: string(in.ID), paths: names, recorded: true})
+			if i > held.marker {
+				held.post += len(names)
+			}
 		}
 	}
+	if held.prior != nil {
+		// A later correction or confirmed deletion wins. A new task
+		// after the clear cannot inherit a pre-clear rule by itself.
+		for topic := range s.directoryRules {
+			delete(held.prior, topic)
+		}
+		s.paths = paths[held.post:]
+		s.carryPendingDirectories(held.prior)
+	}
+	if len(pending) > 0 {
+		s.recovered = &held
+	}
+	slices.Reverse(pending)
+	s.pending.tasks = pending
+	s.paths = paths
+}
 
-	return paths[:min(len(paths), 128)]
+// A marker can become durable while the response it supersedes is
+// still active. Reopening ends that response just like a canceling steer.
+// Keep a bounded fallback until the existing replay pass identifies the
+// surviving task paths. Never cross an answer, withdrawal or workspace.
+type recoveredScopes struct {
+	pending bool
+	marker  int
+	post    int // number of paths on newer tasks, after the marker
+	prior   map[string]ruleUpdate
+	recent  contextprep.Recent
+}
+
+func (h *recoveredScopes) baseline(s *preparedState, id string, marker, from, afterResponse int) {
+	fields := strings.Split(id, ":")
+	key := s.workspaceKey(s.source.Workspace)
+	if len(fields) != 4 || !strings.HasPrefix(fields[1], key+".") || fields[3] == omittedRulesVersion {
+		*h = recoveredScopes{}
+		return
+	}
+	h.pending, h.marker = true, marker
+	if from >= marker || from < afterResponse || s.recent.Omitted() || s.changedWorkspace(key) {
+		h.prior = nil
+		return
+	}
+	if h.prior == nil {
+		// Move the prior map before replayBaseline clears it. A later
+		// live clear can have its own updates for the same tasks.
+		h.prior, h.recent = s.directoryRules, s.recent
+		if h.prior == nil {
+			h.prior = make(map[string]ruleUpdate)
+		}
+		s.directoryRules = nil
+		return
+	}
+	for _, topic := range slices.Sorted(maps.Keys(s.directoryRules)) {
+		rule := s.directoryRules[topic]
+		h.prior[topic] = rule
+		for _, drop := range h.recent.Add(rule.text, marker) {
+			delete(h.prior, drop)
+		}
+	}
+}
+
+// An interrupted task may spell an ancestor differently from its stored
+// name. Use only identities proved by this same refresh. Neither a newer
+// rule nor a successful absence may be replaced by the old fallback.
+func (s *preparedState) refreshHistory(scope instructions.Scope, known []string, current []instructions.Rule) ([]instructions.Rule, error) {
+	paths := s.source.localPaths(s.paths)
+	held := s.recovered
+	if held == nil {
+		return scope.RefreshDelivered(paths, known, s.deliveredRule)
+	}
+	s.recovered = nil
+	history, err := scope.RefreshKnownTasks(paths, known, s.deliveredRule)
+	if err != nil && len(held.prior) != 0 && held.post < len(paths) {
+		for topic := range s.directoryRules {
+			delete(held.prior, topic)
+		}
+		for _, rules := range [][]instructions.Rule{current, history} {
+			for _, rule := range rules {
+				delete(held.prior, contextprep.DirectoryPrefix+rule.Directory)
+			}
+		}
+		s.paths = paths[held.post:]
+		s.carryPendingDirectories(held.prior)
+		s.paths = paths
+	}
+
+	return history, err
 }

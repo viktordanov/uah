@@ -81,23 +81,22 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	clearID := pendingClear(log.items, cuts, records)
 	var recovery *liveClear
 	if !clearing {
-		recovery = recoverClear(log.items, cuts, clearID)
+		recovery, boundary = recoverClear(log.items, cuts, clearID)
 	}
 	clearing = clearing || clearID != ""
 	if w.e.cfg.ContextPreparation {
-		boundary = restoredBoundary(log.items, cuts)
-		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
+		w.prepared = replayWithClear(afterContextReset(log.items, cuts, records), cuts, w.ruleSource(req), recovery)
 		if len(records) > 0 && len(cuts) == 0 {
 			w.prepared.confirmNotices(records[len(records)-1])
 		}
-		w.prepared.source = w.ruleSource(req)
 		messages = w.prepare(ctx, req, w.prepared, messages, resetBaseline(clearing, recovery)).messages
 		if recovery == nil {
+			boundary = restoredBoundary(log.items, cuts)
 			clearID = replacementID(messages)
 		}
 	} else {
 		resetContext = trackContextBoundary(log, cuts)
-		if !clearing {
+		if !resetBaseline(clearing, recovery) {
 			prior := replayPrepared(afterContextReset(log.items, cuts, records), cuts)
 			if w.e.cfg.retirePrior(req, prior) {
 				messages = append(prior.withdrawRules(nil), messages...)

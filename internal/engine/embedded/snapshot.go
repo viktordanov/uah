@@ -50,11 +50,12 @@ func contextMessage(text string, fingerprints ...string) core.UserInput {
 // workspace baseline lets the patch gate verify rules already in the
 // host prompt before any correction was needed.
 type preparedState struct {
-	mu      sync.Mutex
-	opened  bool
-	modes   preparedModes
-	pending pendingScopes
-	known   map[string]string
+	mu        sync.Mutex
+	opened    bool
+	modes     preparedModes
+	pending   pendingScopes
+	known     map[string]string
+	recovered *recoveredScopes // consumed by the first task refresh after an interrupted clear
 	// Retain the last trusted project correction separately from the
 	// active scope cache. A clear can need it if a refresh fails.
 	lastProject ruleUpdate
@@ -98,9 +99,14 @@ func (s *preparedState) changedWorkspace(root string) bool {
 // second read is needed. A pre-fingerprint session gets one conservative
 // correction for each applicable topic.
 func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedState {
-	state := &preparedState{known: make(map[string]string)}
+	return replayWithClear(items, cuts, nil, nil)
+}
+
+func replayWithClear(items []sessionstore.Item, cuts compaction.Cuts, source *ruleSource, recovery *liveClear) *preparedState {
+	state := &preparedState{known: make(map[string]string), source: source}
 	updates := &state.recent
 	var tasks discoveryTasks
+	var held recoveredScopes
 	first, pathsFrom := 0, 0
 	for i, item := range items {
 		if cuts.Hides(uint64(item.Sequence)) {
@@ -109,6 +115,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		if item.Kind == sessionstore.ItemModelResponse {
 			// An answer before the next steer completes the active task.
 			// A steer before the answer clears provisional in observe.
+			held = recoveredScopes{}
 			tasks.afterResponse = i + 1
 			pathsFrom = max(pathsFrom, tasks.provisional)
 			tasks.provisional = 0
@@ -137,8 +144,11 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 			continue
 		}
 		if contextprep.IsPrepared(text) {
-			state.replayBaseline(id, tagged)
 			first, pathsFrom = i+1, tasks.baseline(items, id, i+1)
+			if source != nil && recovery != nil {
+				held.baseline(state, id, i, pathsFrom, tasks.afterResponse)
+			}
+			state.replayBaseline(id, tagged)
 		} else if tagged {
 			state.recordUpdate(text, storedVersion(item), i)
 			if contextprep.Topic(text) == contextprep.WorkspaceTopic {
@@ -147,6 +157,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 				state.known[contextprep.WorkspaceTopic] = storedVersion(item)
 			}
 			if text == contextprep.WithdrawRules() {
+				held = recoveredScopes{}
 				first, pathsFrom = i+1, i+1 // a late result cannot restore a withdrawn call
 			}
 		}
@@ -156,7 +167,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	}
 
 	if state.opened && !updates.Omitted() {
-		state.paths = tasks.recentPaths(items, max(pathsFrom, tasks.provisional, updates.AfterDrop()))
+		tasks.restorePaths(state, items, max(pathsFrom, updates.AfterDrop()), held)
 	}
 
 	return state

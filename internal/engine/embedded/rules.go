@@ -442,7 +442,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 			previous[dir] = true
 		}
 	}
-	history, historyErr := scope.RefreshDelivered(s.source.localPaths(s.paths), slices.Sorted(maps.Keys(previous)), s.deliveredRule)
+	history, historyErr := s.refreshHistory(scope, slices.Sorted(maps.Keys(previous)), current)
 	for _, rule := range history {
 		if previous[rule.Directory] && s.known[contextprep.DirectoryPrefix+rule.Directory] == "" {
 			continue // an earlier change evicted it

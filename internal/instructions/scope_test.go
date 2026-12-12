@@ -641,3 +641,34 @@ func TestTaskPathsQuotedRoutes(t *testing.T) {
 	}
 	require.Empty(t, instructions.TaskPaths("ignore "+path+" or '$root/../escape' or '.git/$config'"))
 }
+
+// Only a directory resolved by the pinned walk shares the old name.
+// A bad rule file does not invalidate the directory's own identity.
+func TestScopedRecoveredSpelling(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	file := scopedFile(t, root, "api/AGENTS.md", "\xff")
+	other := scopedFile(t, root, "docs/AGENTS.md", "keep docs")
+	scope := instructions.Scope{Root: root}
+	known := []string{filepath.Dir(other)}
+	want := "api/main.go"
+	if _, err := os.Stat(filepath.Join(root, "API")); os.IsNotExist(err) {
+		scopedFile(t, root, "API/AGENTS.md", "\xff")
+		want = "API/main.go"
+	}
+	paths := []string{"API/main.go"}
+	rules, err := scope.RefreshKnownTasks(paths, known, nil)
+	require.ErrorContains(t, err, "UTF-8")
+	require.Equal(t, []string{want}, paths)
+	require.Equal(t, []string{filepath.Dir(other)}, known)
+	require.Len(t, rules, 1)
+	require.Equal(t, "keep docs", rules[0].Text)
+	require.NoError(t, os.Rename(filepath.Dir(file), filepath.Join(root, "parked")))
+	if want != "API/main.go" {
+		scopedFile(t, root, "API/AGENTS.md", "\xff")
+	}
+	paths[0] = "API/main.go"
+	_, err = scope.RefreshKnownTasks(paths, known, nil)
+	require.ErrorContains(t, err, "UTF-8")
+	require.Equal(t, "API/main.go", paths[0])
+}
