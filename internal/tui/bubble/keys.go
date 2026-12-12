@@ -374,13 +374,11 @@ func (m Model) scrollStep(move state.ScrollBy) (term.Model, term.Cmd) {
 	// With more history, let the renderer walk the whole step. Its
 	// anchor report includes any rows past the loaded edge.
 	if move.Lines > 0 && (m.st.ViewShown() || m.st.OlderRuns == 0) {
-		m.View() // refresh the limit after a burst of wheel events
-		scrolled := m.st.Scroll
-		if m.st.ViewShown() {
-			scrolled = m.st.View.St.Scroll
-		}
-		if limit := m.cache.MaxScroll(); limit >= 0 {
-			move.Lines = max(min(move.Lines, limit-scrolled), 0)
+		m.View() // refresh after a burst of wheel events
+		// Test whether the first row is visible. Its distance from
+		// the bottom can change without leaving any room to scroll up.
+		if m.cache.MaxScroll() >= 0 {
+			return m, nil
 		}
 	}
 	if move.Lines == 0 {

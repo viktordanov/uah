@@ -138,15 +138,14 @@ func (m Model) edgeScroll() (term.Model, term.Cmd) {
 		return m, nil
 	}
 	lines := -max(min(edge, edgeMaxLines), -edgeMaxLines) // up is positive
-	before := m.st.Scroll
+	// Crossing between measured and estimated tail heights can leave
+	// the distance unchanged even when we moved. Compare the rendered
+	// bottom rows, including the line within a multiline item.
+	before, _ := m.cache.Anchor()
 	model, cmd := m.scrollStep(state.ScrollBy{Lines: lines, Edge: true})
 	m = model.(Model) //nolint:forcetypeassert // scrollStep returns a Model
-	if m.st.OlderRuns > 0 && lines > 0 {
-		m = m.anchor() // compare actual movement after the page edge clamped the step
-	} else {
-		m.View() // lay out the scrolled window
-	}
-	if m.st.Scroll == before {
+	m.View()          // Update reports this frame's movement past the loaded edge
+	if after, _ := m.cache.Anchor(); after == before {
 		return m, cmd // at the top or the bottom
 	}
 	m.edgeTicking = true

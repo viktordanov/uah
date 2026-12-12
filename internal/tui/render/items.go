@@ -26,8 +26,8 @@ type Cache struct {
 	heights     map[string]itemHeight
 	layout      layoutKey
 	itemCount   int // a transcript cut can retire old height records
-	// maxScroll is how far the last frame could scroll up, or -1 when the
-	// frame did not reach the first item (the limit is not known yet).
+	// maxScroll is the estimated distance at the loaded top, or -1
+	// when the last frame did not reach the first visible row.
 	maxScroll int
 	pastTop   int
 	// The session and its agent view share one layout budget.
@@ -52,8 +52,9 @@ type Cache struct {
 	pill       cells
 }
 
-// MaxScroll is how far the last frame's transcript could scroll up, or -1
-// when unknown.
+// MaxScroll returns -1 unless the first loaded row is visible. At the
+// top it returns the estimated distance below the frame, which can
+// change independently of movement. Use Anchor for the actual row.
 func (c *Cache) MaxScroll() int { return c.maxScroll }
 
 // PastTop counts the rows clamped at the loaded beginning on the last
