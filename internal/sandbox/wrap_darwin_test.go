@@ -174,15 +174,18 @@ func TestWrapSeatbeltNetwork(t *testing.T) {
 	defer server.Close()
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	require.NoError(t, os.WriteFile(filepath.Join(ws, "ca.pem"), cert, 0o600))
-	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
 	require.NoError(t, err)
-	probe := "/usr/bin/nc -4 -z -w 3 localhost " + port
+	// A blocked name lookup must not count as a blocked connection.
+	probe := "/usr/bin/nc -n -z -w 3 " + host + " " + port
 	p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws}
 	code, out := run(t, p, probe, nil, nil)
 	assert.NotZero(t, code, "network must be denied: %s", out)
 
 	p.Network = true
 	code, out = run(t, p, probe, nil, nil)
+	require.Zero(t, code, "numeric address with network: %s", out)
+	code, out = run(t, p, "/usr/bin/nc -4 -z -w 3 localhost "+port, nil, nil)
 	require.Zero(t, code, "localhost must resolve and accept connections: %s", out)
 	code, out = run(t, p, "/usr/bin/curl -q -fsS --noproxy '*' --cacert ca.pem -m 5 "+server.URL, nil, nil)
 	require.Zero(t, code, "TLS with network: %s", out)
