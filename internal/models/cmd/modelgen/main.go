@@ -14,7 +14,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -140,8 +139,8 @@ func generate(log io.Writer, p policy, tag, export, old []byte) (map[string][]by
 	if err != nil {
 		return nil, err
 	}
-	if parsed, err := models.ParseCodex(out); err != nil || !reflect.DeepEqual(list, parsed) {
-		return nil, errors.New("generated catalog does not round-trip through the runtime parser")
+	if err := checkRoundTrip(list, out); err != nil {
+		return nil, err
 	}
 	expected, err := json.MarshalIndent(fixture, "", "  ")
 	if err != nil {
@@ -150,6 +149,28 @@ func generate(log io.Writer, p policy, tag, export, old []byte) (map[string][]by
 	fmt.Fprintf(log, "%d models, no entries dropped\n", len(list))
 
 	return map[string][]byte{bundlePath: out, fixturePath: append(expected, '\n'), defaultsPath: defaults}, nil
+}
+
+// Compare the runtime metadata export. An empty plan, tier or effort
+// list and an omitted one describe the same catalog entry.
+func checkRoundTrip(list []models.Model, encoded []byte) error {
+	parsed, err := models.ParseCodex(encoded)
+	if err != nil {
+		return err
+	}
+	want, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	got, err := json.Marshal(parsed)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(want, got) {
+		return errors.New("generated catalog does not round-trip through the runtime parser")
+	}
+
+	return nil
 }
 
 func (p policy) references(list []models.Model) ([]byte, error) {

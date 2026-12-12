@@ -142,8 +142,10 @@ func changes(log io.Writer, prior, stable, provider, out []models.Model, fixture
 		was, ok := old[m.ID]
 		if !ok {
 			fmt.Fprintf(log, "added %s\n", m.ID)
-		}
-		if ok && was.MinClientVersion != m.MinClientVersion {
+			if m.MinClientVersion != "" {
+				fmt.Fprintf(log, "%s minimum client %s\n", m.ID, m.MinClientVersion)
+			}
+		} else if was.MinClientVersion != m.MinClientVersion {
 			fmt.Fprintf(log, "%s minimum client %s -> %s\n", m.ID, was.MinClientVersion, m.MinClientVersion)
 		}
 		if ok && !maps.Equal(was.ReasoningHelp, m.ReasoningHelp) {

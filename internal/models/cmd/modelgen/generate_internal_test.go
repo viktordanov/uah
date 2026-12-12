@@ -146,3 +146,33 @@ func TestCurrentBundleRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 }
+
+func TestEmptyListsAndMinimumVersionOnNewModel(t *testing.T) {
+	t.Parallel()
+	tag := strings.Replace(stableList, `"context_window":300`, `"context_window":300,"available_in_plans":[]`, 1)
+	export := strings.Replace(exportList, `"context_window":400`,
+		`"context_window":400,"reasoning_levels":[],"reasoning_help":{},"service_tiers":[],"min_client_version":"9.0.0"`, 1)
+	p := pinned(t, export)
+	p.Fields = append(p.Fields, "models.available_in_plans")
+	p.StableHash = fmt.Sprintf("%x", sha256.Sum256([]byte(tag)))
+	var log bytes.Buffer
+	files, err := generate(&log, p, []byte(tag), []byte(export), []byte(priorList))
+	require.Contains(t, log.String(), "new minimum client 9.0.0")
+	require.NoError(t, err)
+	list, err := models.ParseCodex(files[bundlePath])
+	require.NoError(t, err)
+	require.Equal(t, "9.0.0", list[0].MinClientVersion)
+	require.Empty(t, list[2].Plans)
+	log.Reset()
+	_, err = generate(&log, p, []byte(tag), []byte(export), files[bundlePath])
+	require.NoError(t, err)
+	require.NotContains(t, log.String(), "minimum client")
+}
+
+func TestRejectLostRuntimeMetadata(t *testing.T) {
+	t.Parallel()
+	want, err := models.ParseCodex([]byte(priorList))
+	require.NoError(t, err)
+	want[0].Plans = []string{"enterprise"}
+	require.ErrorContains(t, checkRoundTrip(want, []byte(priorList)), "round-trip")
+}
