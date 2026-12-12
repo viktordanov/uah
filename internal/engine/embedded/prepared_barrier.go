@@ -21,6 +21,7 @@ import (
 type clearBoundary struct {
 	developers int
 	last       string
+	stable     string // last boundary outside the current task’s rewindable updates
 	// Live external inputs since the most recent response, and the last
 	// durable boundary before the first of them.
 	unanswered int
@@ -28,12 +29,20 @@ type clearBoundary struct {
 }
 
 func (b *clearBoundary) advance(item sessionstore.Item) {
-	if key := contextBoundary(item); key != "" {
-		b.last = key
-		if item.Kind == sessionstore.ItemInput {
-			b.developers++
+	key := contextBoundary(item)
+	if key == "" {
+		return
+	}
+	b.last = key
+	if in, ok := item.Data.(inbox.Input); ok {
+		b.developers++
+		// prefix leaves these updates with their pending task. Rewind
+		// can cut them without invalidating the covered clear.
+		if taskRule(in) != "" {
+			return
 		}
 	}
+	b.stable = key
 }
 
 // A clear accepted while preparation is busy takes precedence over any
@@ -217,7 +226,7 @@ func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
 		c.boundary.anchor = ""
 	} else if ok && in.Kind == inbox.InputExternal {
 		if c.boundary.unanswered == 0 {
-			c.boundary.anchor = c.boundary.last
+			c.boundary.anchor = c.boundary.stable
 		}
 		c.boundary.unanswered++
 	}

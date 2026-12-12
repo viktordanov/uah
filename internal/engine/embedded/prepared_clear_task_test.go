@@ -22,7 +22,7 @@ import (
 )
 
 func TestPreparedContextLiveClearTask(t *testing.T) {
-	for _, action := range []string{"unchanged", "updated", "removed", "created on resume", "unreadable", "unreadable then removed"} {
+	for _, action := range []string{"unchanged", "updated", "removed", "created on resume", "unreadable", "unreadable then removed", "rewind"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
 			finish := sync.OnceFunc(func() { close(response) })
@@ -44,7 +44,12 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 			waitSeen(t, e.llm, 1)
 			ev.until("first turn", isA[core.TurnStarted])
 			armSteer()
-			_, err = s.SteerNow("read api/item.go")
+			task := "read api/item.go"
+			if action == "rewind" {
+				ruleFile(t, e.Workspace, "client/AGENTS.md", "other task rule")
+				task += " and client/main.go"
+			}
+			steer, err := s.SteerNow(task)
 			require.NoError(t, err)
 			waitSteer()
 			require.NoError(t, s.Clear())
@@ -65,6 +70,9 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 			resumeClear()
 			require.Equal(t, core.StatusOK, ev.finished().Status)
 			ev.idle()
+			if action == "rewind" {
+				require.NoError(t, s.Rewind(steer.ID))
+			}
 			id := s.ID()
 			require.NoError(t, s.Close())
 			if action == "created on resume" {
@@ -77,7 +85,19 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 			send(t, s, ev, "again")
 			req := e.llm.Requests()
 			require.Len(t, req, 3)
-			assert.Equal(t, []string{"read api/item.go"}, req[1].UserTexts)
+			assert.Equal(t, []string{task}, req[1].UserTexts)
+			if action == "rewind" {
+				assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "other task rule")
+				assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "original policy")
+				assert.Equal(t, []string{"again"}, req[2].UserTexts)
+				assert.Len(t, req[2].DeveloperTexts, 1)
+				notes := strings.Join(req[2].DeveloperTexts, "\n")
+				assert.Contains(t, notes, "uah prepared this")
+				assert.NotContains(t, notes, "original policy")
+				assert.NotContains(t, notes, "other task rule")
+				assert.NotContains(t, notes, "obsolete policy")
+				return
+			}
 			if action == "created on resume" {
 				assert.NotContains(t, strings.Join(req[1].DeveloperTexts, "\n"), "new guidance")
 				assert.Contains(t, strings.Join(req[2].DeveloperTexts, "\n"), "new guidance")

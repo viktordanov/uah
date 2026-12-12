@@ -108,7 +108,7 @@ func TestPreparedContextRebuiltLiveClear(t *testing.T) {
 		t.Cleanup(func() { _ = client.Close() })
 		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
 		require.NoError(t, err)
-		c := &compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "s"), emit: func(core.Event) {}, boundary: clearBoundary{last: "response:old"}}
+		c := &compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "s"), emit: func(core.Event) {}, boundary: clearBoundary{last: "response:old", stable: "response:old"}}
 		msg := func(role llm.Role, text string) llm.Item {
 			return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 		}
@@ -146,6 +146,7 @@ func TestPreparedContextRebuiltLiveClear(t *testing.T) {
 		records, _, err := c.log.Records()
 		require.NoError(t, err)
 		require.Len(t, records, 1)
+		assert.Equal(t, "response:old", records[0].ResetContext)
 		view, err := compaction.Apply(history, records[0])
 		require.NoError(t, err)
 		assert.Equal(t, []llm.Item{history[0], history[3], history[5], history[6], history[7]}, view)
