@@ -39,14 +39,15 @@ func TestPackagePreview_ShippedPaths(t *testing.T) {
 	commit("fix(models): re-record source", "internal/models/catalog-sources.json", "internal/models/cmd/modelgen/main.go")
 	commit("fix(prompt): maintain the test patch", "internal/instructions/default_prompt.diff")
 	commit("fix(credits): include attribution", "internal/compaction/prompts/LICENSE-codex", "internal/sandbox/seatbelt/NOTICE-codex")
-	commit("fix(exec): preserve output", "cmd/uah/exec.go", "tools/perf/main.go")
+	commit("fix(exec): preserve λ", "cmd/uah/exec.go", "tools/perf/main.go")
 	commit("feat(prompt): improve guidance", "internal/prompt/system.md", "internal/prompt/README.md")
 	commit("fix(models): add metadata", "internal/models/bundled.json", "internal/models/catalog-sources.json")
 	commit("fix(core): update dependency", "go.mod", "go.sum")
 
+	runGit("config", "i18n.logOutputEncoding", "ISO-8859-7")
 	got, err := releaseSubjects(t.Context(), dir, "HEAD")
 	require.NoError(t, err)
-	require.Equal(t, "fix(exec): preserve output\nfeat(prompt): improve guidance\nfix(models): add metadata\nfix(core): update dependency\n", string(got))
+	require.Equal(t, "fix(exec): preserve λ\nfeat(prompt): improve guidance\nfix(models): add metadata\nfix(core): update dependency\n", string(got))
 }
 
 func TestPackagePreview_IndependentOfScratchRepository(t *testing.T) {
