@@ -26,6 +26,8 @@ import (
 // the run's start and syncs it in groups (logStore).
 type runStore struct {
 	store    sessionstore.Store
+	log      *logStore
+	prefix   *restoredPrefix
 	id       session.ID
 	restored sessionstore.ResumeState
 	// early are the items openStore recorded, for the run's observer.
@@ -46,11 +48,12 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	if err != nil {
 		return runStore{}, fmt.Errorf("failed to open the session store: %w", err)
 	}
-	id, restored, err := openSession(ctx, store, req.SessionID)
+	id, restored, prefix, err := w.resumeSession(ctx, store, req.SessionID)
 	if err != nil {
 		return runStore{}, err
 	}
 	log := newLogStore(store, filepath.Join(w.l.SessionsDir, string(id)+".session.jsonl"), id)
+	log.prefix = prefix
 	w.closers = append(w.closers, closer{close: log.Close, saves: true}) // after the checkpoints' flush
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
@@ -69,7 +72,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, log: log, prefix: prefix}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the

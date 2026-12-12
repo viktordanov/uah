@@ -52,7 +52,7 @@ func (w *wiring) client(req core.Request, opts engine.Options) (string, *switche
 		if v.tier != "" && !p.Priority {
 			return nil, errNoPriority
 		}
-		c, err := p.NewClient(ClientConfig{APIKey: apiKey, BaseURL: baseURL, MaxAttempts: maxAttempts, ServiceTier: v.tier, Ultra: v.ultra, Persistent: v.persistent, Getenv: w.getenv, transports: &w.e.transports, turnState: turnState, socket: socket})
+		c, err := p.NewClient(ClientConfig{APIKey: apiKey, BaseURL: baseURL, MaxAttempts: maxAttempts, ServiceTier: v.tier, Ultra: v.ultra, Persistent: v.persistent, Getenv: w.getenv, transports: &w.e.transports, inputs: &w.e.inputs, turnState: turnState, socket: socket})
 		if err != nil {
 			return nil, fmt.Errorf("failed to create the %s client: %w", p.Name, err)
 		}

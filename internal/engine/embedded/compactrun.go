@@ -21,7 +21,12 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	defer job.cancel()
 	trigger := ask.trigger
 	c.emit(engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used})
-	rec, err := c.compact(ctx, req, opts, ask)
+	var rec compaction.Record
+	input, err := c.historyForSummary(ctx, req.Input)
+	if err == nil {
+		req.Input = input
+		rec, err = c.compact(ctx, req, opts, ask)
+	}
 	interrupted := err != nil && ctx.Err() != nil
 	job.interrupted = interrupted
 	if err != nil {
@@ -41,6 +46,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 
 		return
 	}
+	c.savePrefix(ctx, ask.cursor)
 	warning := c.stillFull(req.Input, req.Tools, rec, trigger)
 	c.mu.Lock()
 	c.job = nil

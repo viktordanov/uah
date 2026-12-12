@@ -199,6 +199,11 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	prefetch := newPrefetcher(approvals, registry, s.id, w.e.transcript(req.SessionID).note)
 	registry = prefetch.wrap(registry)
+	if s.prefix != nil {
+		if err := s.prefix.renderActive(runCtx, registry); err != nil {
+			return nil, err
+		}
+	}
 	sw.tools = w.bashTools
 	sw.images = w.e.pastedImages
 	sw.stream, sw.text, sw.diag, sw.logger = w.emit, opts.Stream, w.l.Stderr, w.e.cfg.Logger
@@ -208,14 +213,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
 	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP), newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id)), newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
-	first := compaction.Trigger("")
-	switch {
-	case opts.Clear:
-		first = compaction.TriggerClear
-	case opts.Compact:
-		first = compaction.TriggerManual
-	}
-	comp, err := w.compactor(runCtx, s, sw, first, opts.CompactFocus)
+	comp, err := w.compactor(runCtx, s, sw, initialCompaction(opts), opts.CompactFocus)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +223,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	a.compactor, a.mode, a.stopApprovals = comp, w.mode, stopApprovals
+	comp.source = replaySource{log: s.log, tools: registry}
 	a.mentioned = func(in core.UserInput) []core.UserInput { return w.withMentions(req, []core.UserInput{in}) }
 
 	builder := newContextBuilder(registry, model, req)
@@ -239,6 +238,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		SessionID:             s.id,
 		Inbox:                 a.inputs,
 		Restored:              s.restored,
+		Recovery:              s.recovery(),
+		RequestContext:        s.log.bindCursor,
 		Sessions:              s.store,
 		ContextBuilder:        builder,
 		LLM:                   comp,
@@ -274,6 +275,17 @@ func continueWith(next func(context.Context) *core.UserInput) func(context.Conte
 	}
 }
 
+func initialCompaction(opts engine.Options) compaction.Trigger {
+	if opts.Clear {
+		return compaction.TriggerClear
+	}
+	if opts.Compact {
+		return compaction.TriggerManual
+	}
+
+	return ""
+}
+
 // compactor wraps the switcher with the session's compactions and seeds the
 // context in use from the session's last response. ctx is the run's: a
 // compaction lives until the run ends.
@@ -301,6 +313,13 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	if err != nil {
 		return nil, err
 	}
+	if s.prefix != nil {
+		for id, n := range s.prefix.Reasoned {
+			if _, seen := reasoned[id]; !seen {
+				reasoned[id] = n
+			}
+		}
+	}
 	emit := w.emit
 	if emit == nil {
 		emit = func(core.Event) {}
@@ -316,7 +335,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 
 	return &compactor{
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
-		record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
+		anchor: s.anchor(), record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}, nil
 }
 

@@ -238,7 +238,13 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 		out = append(out, rec.summaryItems()...)
 	}
 
-	return append(out, detachOrphans(Delete(Elide(tail, rec.Elided), rec.Deleted))...), nil
+	return append(out, ProjectTail(tail, rec)...), nil
+}
+
+// ProjectTail applies the rules for the items after a validated covered
+// prefix. A recovered prefix and a complete replay share these rules.
+func ProjectTail(tail []llm.Item, rec Record) []llm.Item {
+	return detachOrphans(Delete(Elide(tail, rec.Elided), rec.Deleted))
 }
 
 // kept are the covered user messages the record keeps: Pinned when it

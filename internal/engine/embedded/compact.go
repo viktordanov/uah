@@ -15,6 +15,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -46,10 +47,12 @@ const stillFullPercent = 95
 // next request waits for the same job instead of starting over. An
 // interrupt or the run's end cancels the job.
 type compactor struct {
-	ctx  context.Context
-	next *switcher
-	log  compaction.Log
-	emit func(core.Event)
+	ctx    context.Context
+	next   *switcher
+	log    compaction.Log
+	source replaySource
+	anchor *resumeAnchor
+	emit   func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger
 	// strategy decides what each compaction does; compaction.Automatic
@@ -155,7 +158,8 @@ func (c *compactor) stop() error {
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
 	// The job runs under the run's context, not this request's (see compactor).
-	if job := c.startOrJoin(req, opts); job != nil { //nolint:contextcheck // deliberately outlives the request
+	cursor, _ := ctx.Value(requestCursor{}).(localfile.Cursor)
+	if job := c.startOrJoin(req, opts, cursor); job != nil { //nolint:contextcheck // deliberately outlives the request
 		select {
 		case <-job.done:
 		case <-ctx.Done():
@@ -184,7 +188,7 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 		if c.measureAuto && c.record != nil {
 			// The rewritten request's pending messages, a steer that joined
 			// the job included: the same last items as the history's.
-			c.autoTail = tailOf(req.Input, pendingCount(history, c.record.Covered))
+			c.autoTail = tailOf(req.Input, pendingCount(c.expandLocked(history), c.record.Covered))
 		}
 		stopped := c.afterAutoLocked(resp.Usage.InputTokens)
 		c.mu.Unlock()
@@ -220,7 +224,7 @@ func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
 
 // startOrJoin returns the compaction job this request waits for: the one in
 // progress, or a new one when a compaction is due; nil when none is.
-func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compactionJob {
+func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions, cursor localfile.Cursor) *compactionJob {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.job != nil {
@@ -235,7 +239,7 @@ func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compa
 	ctx, cancel := context.WithCancel(c.ctx)
 	job := &compactionJob{done: make(chan struct{}), cancel: cancel}
 	c.job = job
-	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used})
+	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, cursor: cursor})
 
 	return job
 }
@@ -245,11 +249,12 @@ func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compa
 // a history that stays large after compacting does not compact on every
 // request. It holds c.mu.
 func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Trigger, int64, bool) {
+	input = c.expandLocked(input)
 	c.settleLocked(input)
 	covered, view, last := 0, input, c.used
 	if c.record != nil && !c.stale {
-		if out, err := compaction.Apply(input, *c.record); err == nil {
-			covered, view = c.record.Covered, out
+		if out, n, err := c.projectLocked(input); err == nil {
+			covered, view = n, out
 		} else {
 			c.stale = true
 		}
@@ -275,6 +280,7 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 // compactionAsk is one compaction to run: why, the user's focus for a
 // /compact, and the context in use when it was due.
 type compactionAsk struct {
+	cursor  localfile.Cursor
 	trigger compaction.Trigger
 	focus   string
 	used    int64
@@ -345,17 +351,17 @@ func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.
 // did not apply).
 func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item) {
 	c.mu.Lock()
+	input = c.expandLocked(input)
 	c.settleLocked(input)
-	rec := c.record
-	c.mu.Unlock()
-	if rec == nil {
+	if c.record == nil {
+		c.mu.Unlock()
 		return input, nil
 	}
-	out, err := compaction.Apply(input, *rec)
+	out, n, err := c.projectLocked(input)
 	if err == nil {
-		return out, input[1 : 1+rec.Covered]
+		c.mu.Unlock()
+		return out, input[1 : 1+n]
 	}
-	c.mu.Lock()
 	again := c.job != nil
 	c.stale = true
 	c.mu.Unlock()

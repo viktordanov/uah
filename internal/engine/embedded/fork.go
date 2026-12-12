@@ -44,28 +44,28 @@ func (e *Engine) Fork(ctx context.Context, parentID, childID, callID string) err
 	if err != nil {
 		return fmt.Errorf("failed to open the session store: %w", err)
 	}
-	parent, err := withCuts(store, dir, parentID)
-	if err != nil {
-		return err
-	}
-	items, err := allItems(ctx, parent, session.ID(parentID))
-	if err != nil {
-		return err
-	}
-	cut, at, err := forkPoint(items, callID)
-	if err != nil {
-		return err
+	history, ok := boundedFork(ctx, store, dir, parentID, callID)
+	if !ok {
+		history, err = fullFork(ctx, store, dir, parentID, callID)
+		if err != nil {
+			return err
+		}
 	}
 	if _, err := store.Create(ctx, session.ID(childID)); err != nil {
 		return fmt.Errorf("failed to create session %q: %w", childID, err)
 	}
 	path := filepath.Join(dir, childID+".session.jsonl")
-	if err := replay(path, items[:cut]); err != nil {
+	if err := replay(path, history.items); err != nil {
 		_ = os.Remove(path)
 
 		return err
 	}
-	if err := copyCompactions(dir, parentID, childID, at); err != nil {
+	if history.summary != nil {
+		err = compaction.OpenLog(dir, childID).Append(*history.summary)
+	} else {
+		err = copyCompactions(dir, parentID, childID, history.at)
+	}
+	if err != nil {
 		return err
 	}
 	if err := copyUpdatesRejected(dir, parentID, childID); err != nil {
@@ -74,13 +74,33 @@ func (e *Engine) Fork(ctx context.Context, parentID, childID, callID string) err
 	if err := copySearches(dir, parentID, childID); err != nil {
 		return err
 	}
-	if temp := uahsession.TempDir(dir, parentID); namesPath(items[:cut], temp) {
+	if temp := uahsession.TempDir(dir, parentID); namesPath(history.items, temp) {
 		if err := os.WriteFile(forkTempPath(dir, childID), []byte(temp), 0o600); err != nil {
 			return fmt.Errorf("failed to note the fork's $TMPDIR: %w", err)
 		}
 	}
 
 	return nil
+}
+
+func fullFork(ctx context.Context, store *localfile.Store, dir, parentID, callID string) (forkHistory, error) {
+	parent, err := withCuts(store, dir, parentID)
+	if err != nil {
+		return forkHistory{}, err
+	}
+	items, err := allItems(ctx, parent, session.ID(parentID))
+	if err != nil {
+		return forkHistory{}, err
+	}
+	cut, at, err := forkPoint(items, callID)
+	if err != nil {
+		return forkHistory{}, err
+	}
+	if callsWithoutStatus(items[:cut]) {
+		return forkHistory{}, errors.New("cannot fork with an untranslated tool call")
+	}
+
+	return forkHistory{items: items[:cut], at: at}, nil
 }
 
 // forkTempPath is sessions/<id>.forktmp: the parent's $TMPDIR, which the

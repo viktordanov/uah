@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,6 +80,7 @@ type logStore struct {
 	f         *os.File
 	size      int64 // the bytes written
 	head      logHead
+	prefix    *restoredPrefix
 	observers map[sessionstore.ObserverID]sessionstore.Observer
 	order     []sessionstore.ObserverID
 	timer     *time.Timer
@@ -249,7 +251,7 @@ func (l *logStore) open(ctx context.Context, id session.ID) error {
 	case l.f != nil:
 		return nil
 	}
-	items, err := allItems(ctx, l.Store, id)
+	head, items, err := l.openHistory(ctx)
 	if err != nil {
 		return err
 	}
@@ -266,7 +268,7 @@ func (l *logStore) open(ctx context.Context, id session.ID) error {
 
 		return fmt.Errorf("failed to open the session file: %w", err)
 	}
-	l.f, l.size, l.head, l.items = f, size, newLogHead(items), items
+	l.f, l.size, l.head, l.items = f, size, head, items
 	l.syncMu.Lock()
 	l.synced = size
 	l.syncMu.Unlock()
@@ -288,10 +290,15 @@ func (l *logStore) Items(ctx context.Context, id session.ID, after sessionstore.
 		return l.Store.Items(ctx, id, after, limit) // localfile's errors pass through
 	}
 	l.served = true
-	rest := l.items[min(after, sessionstore.Sequence(len(l.items))):] // item i has sequence i+1
+	// A checkpoint supplies sparse metadata followed by contiguous tail items.
+	start := sort.Search(len(l.items), func(i int) bool { return l.items[i].Sequence > after })
+	rest := l.items[start:]
 	n := min(limit, len(rest))
+	if n > 0 {
+		after = rest[n-1].Sequence
+	}
 
-	return sessionstore.Page{Items: append([]sessionstore.Item(nil), rest[:n]...), NextAfter: after + sessionstore.Sequence(n), More: n < len(rest)}, nil
+	return sessionstore.Page{Items: append([]sessionstore.Item(nil), rest[:n]...), NextAfter: after, More: n < len(rest)}, nil
 }
 
 // committedSize is the size of the file up to its last line end.
@@ -385,6 +392,11 @@ type logHead struct {
 func newLogHead(items []sessionstore.Item) logHead {
 	h := logHead{turns: map[session.TurnID]bool{}}
 	h.reset()
+	h.addItems(items)
+	return h
+}
+
+func (h *logHead) addItems(items []sessionstore.Item) {
 	for _, it := range items {
 		h.seq = it.Sequence
 		switch d := it.Data.(type) {
@@ -400,8 +412,6 @@ func newLogHead(items []sessionstore.Item) logHead {
 			h.reset()
 		}
 	}
-
-	return h
 }
 
 // reset leaves the turns so far to the parent, as a fork does.

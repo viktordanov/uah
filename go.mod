@@ -64,3 +64,7 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+replace github.com/viktordanov/uah-core => ../uah-core-P3
+
+replace github.com/viktordanov/uagent => ../uagent
