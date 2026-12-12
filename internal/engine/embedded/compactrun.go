@@ -45,7 +45,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 
 		return
 	}
-	warning := c.stillFull(req.Input, req.Tools, rec, trigger)
+	warning, prefix := c.stillFull(req.Input, req.Tools, rec, trigger)
 	c.prepared.confirmNotices(rec)
 	c.mu.Lock()
 	c.job = nil
@@ -54,8 +54,8 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	// A summary or a remote compaction that the estimate did not already
 	// find still full is measured by the next response; an elision only
 	// is not: a still-full one leads to a summary next time.
-	c.autoPrefix = max(compaction.Coverable(req.Input), rec.Covered)
-	c.measureAuto = trigger == compaction.TriggerAuto && warning == "" && (rec.Stats == nil || rec.Stats.Strategy != compaction.StrategyElide)
+	c.autoPrefix = prefix
+	c.measureAuto = prefix > 0 && warning == "" && (rec.Stats == nil || rec.Stats.Strategy != compaction.StrategyElide)
 	if warning != "" {
 		// Another compaction cannot shrink what stays: the system prompt,
 		// the kept user messages, and a summary.
@@ -71,30 +71,33 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 
 // stillFull warns when an automatic compaction left the context at or
 // near the automatic limit: without the warning, and the stop that goes
-// with it, every later request would compact again.
-func (c *compactor) stillFull(input []llm.Item, tools []llm.Tool, rec compaction.Record, trigger compaction.Trigger) string {
+// with it, every later request would compact again. Its second result
+// is the length of the retained prefix in the rewritten request.
+func (c *compactor) stillFull(input []llm.Item, tools []llm.Tool, rec compaction.Record, trigger compaction.Trigger) (string, int) {
 	limit := c.autoLimit()
 	if trigger != compaction.TriggerAuto || limit == 0 {
-		return ""
+		return "", 0
 	}
-	view, err := compaction.Apply(input, rec)
+	// Project the job's non-pending history, including any calls kept
+	// verbatim. Pending items contain no calls and cannot change the
+	// projection of this prefix. A promoted refusal can remove a pending
+	// correction, so counting backwards from the end would lose a summary.
+	end := len(input) - pendingCount(input, rec.Covered)
+	view, err := compaction.Apply(input[:end], rec)
 	if err != nil {
-		return ""
+		return "", 0
 	}
-	// What the compaction kept: the view less the pending messages, such
-	// as a skill a $mention loaded, which the next compaction covers; calls
-	// kept verbatim (compact_keep_recent_calls) count.
 	c.mu.Lock()
 	est := c.estimatorLocked(tools)
 	est.Reasoned = maps.Clone(est.Reasoned)
 	c.mu.Unlock()
-	kept := est.Request(view) - tailOf(view, pendingCount(input, rec.Covered))
+	kept := est.Request(view)
 	if kept*100 < limit*stillFullPercent {
-		return ""
+		return "", len(view)
 	}
 
 	return fmt.Sprintf("the context is still about %d tokens after compacting, near the automatic limit of %d; "+
-		"automatic compaction stops for this run (/compact still works)", kept, limit)
+		"automatic compaction stops for this run (/compact still works)", kept, limit), len(view)
 }
 
 // compact makes the next record with the compactor's strategy and saves
@@ -225,17 +228,14 @@ func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus str
 	}
 }
 
-// tailOf is the estimate of the last n items of a compacted request, the
-// ones a compaction left uncovered (Apply keeps them, one for one).
-func tailOf(view []llm.Item, n int) int64 {
-	n = min(max(n, 0), len(view))
-
-	return compaction.EstimateTokens(view[len(view)-n:])
+// pendingTokens counts only what survived in the projected tail, including
+// any later messages and results that joined the running job.
+func pendingTokens(view []llm.Item, prefix int) int64 {
+	return compaction.EstimateTokens(view[min(prefix, len(view)):])
 }
 
-// pendingCount is how many items at the end of input are the pending
-// turn's messages, which a compaction covering covered items leaves as they
-// are.
+// pendingCount identifies the pending suffix of the raw job input.
+// It can have a different length after applying the record.
 func pendingCount(input []llm.Item, covered int) int {
 	return max(len(input)-1-max(compaction.Coverable(input), covered), 0)
 }

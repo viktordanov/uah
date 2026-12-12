@@ -170,11 +170,13 @@ type permissionsPreparedKey struct{}
 // Recheck a clear under the same lock that starts the provider response.
 // A reservation can arrive while applying a prior summary or checking its
 // size. Retry from the coordinator's original history and unpinned effort.
-func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm.RequestOptions) (context.Context, llm.Request, error) {
+// Keep the projected history for measurement before a live permission
+// correction can insert a message in the middle of the retained prefix.
+func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm.RequestOptions) (context.Context, llm.Request, []llm.Item, error) {
 	for {
 		fresh, err := c.awaitCompaction(ctx, req, opts)
 		if err != nil {
-			return ctx, llm.Request{}, err
+			return ctx, llm.Request{}, nil, err
 		}
 		pinned, view := c.applyPinned(ctx, req.Input)
 		base := req
@@ -192,7 +194,7 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 			return c.overflow(candidate.Input, candidate.Tools)
 		})
 		if !retry {
-			return pinned, candidate, err
+			return pinned, candidate, base.Input, err
 		}
 	}
 }

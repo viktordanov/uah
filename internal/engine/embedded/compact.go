@@ -111,8 +111,8 @@ type compactor struct {
 	// response reports what it left (afterAuto); autoTail is the estimate of
 	// that request's items the compaction left uncovered, which the
 	// response counts too.
-	// autoPrefix is the last non-pending index of the actual job input.
-	// Later results joining it can already be coverable on the next turn.
+	// autoPrefix counts the retained items after projection, including the
+	// system message. A late result may already be coverable on the next turn.
 	autoPrefix  int
 	measureAuto bool
 	autoTail    int64
@@ -168,8 +168,7 @@ func (c *compactor) stop() error {
 }
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
-	history := req.Input
-	ctx, req, err := c.beginResponse(ctx, req, opts)
+	ctx, req, view, err := c.beginResponse(ctx, req, opts)
 	if err != nil {
 		return llm.Response{}, err
 	}
@@ -185,7 +184,7 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 		if c.measureAuto && c.record != nil {
 			// Include results and steers that joined a running job. Counting
 			// this request's coverable prefix would lose a late result.
-			c.autoTail = tailOf(req.Input, len(history)-1-c.autoPrefix)
+			c.autoTail = pendingTokens(view, c.autoPrefix)
 		}
 		stopped := c.afterAutoLocked(resp.Usage.InputTokens)
 		c.mu.Unlock()
