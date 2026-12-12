@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -184,9 +185,10 @@ type Session struct {
 	// its ID, as when the user resumes a child directly).
 	subagent bool
 	// sessionsDir holds the sidecar the settings are saved in ("": none).
-	sessionsDir string
-	cacheLease  GoCacheLease
-	shutdown    func() error
+	sessionsDir  string
+	cacheLease   GoCacheLease
+	createdLease fs.FileInfo
+	shutdown     func() error
 	// shell runs the user's commands; shells stops each running one by ID.
 	shell  *usershell.Runner
 	shells map[string]context.CancelFunc
@@ -255,6 +257,7 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",
 	}
+	s.createdLease = use.newChildLease(id, &opts)
 	// Every caller must wait for the same engine shutdown. Forget can
 	// remove a group from the map before it finishes stopping its shells.
 	s.shutdown = sync.OnceValue(func() error {

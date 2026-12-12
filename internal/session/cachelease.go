@@ -23,8 +23,9 @@ var errCacheBusy = errors.New("session cache cleanup in progress")
 type cacheUse []cacheLease
 
 type cacheLease struct {
-	file  *os.File
-	touch bool
+	file    *os.File
+	touch   bool
+	created fs.FileInfo
 }
 
 // Ordinary sessions also work without writable state. Missing or unsafe
@@ -43,16 +44,16 @@ func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
 		if !diskSessionID(sid) {
 			continue
 		}
-		file, err := sharedLease(dir, sid, writable)
+		lease, err := sharedLease(dir, sid, writable)
 		if errors.Is(err, errCacheBusy) {
 			use.close()
 			return nil, err
 		}
 		if err == nil {
 			if writable {
-				touchLease(file)
+				touchLease(lease.file)
 			}
-			use = append(use, cacheLease{file: file, touch: writable})
+			use = append(use, lease)
 		}
 	}
 
@@ -132,33 +133,85 @@ func touchLease(file *os.File) {
 	runtime.KeepAlive(file)
 }
 
-func sharedLease(sessions *os.File, id string, create bool) (*os.File, error) {
+func sharedLease(sessions *os.File, id string, create bool) (cacheLease, error) {
+	var lease cacheLease
+	var created bool
 	name := id + cacheLeaseSuffix
 	file, err := openDiskChild(sessions, name, false)
 	if create && errors.Is(err, fs.ErrNotExist) {
 		file, err = createCacheFile(sessions, name)
+		created = err == nil
 		if errors.Is(err, fs.ErrExist) {
 			file, err = openDiskChild(sessions, name, false)
 		}
 	}
 	if err != nil {
-		return nil, err
+		return lease, err
 	}
 	info, err := file.Stat()
 	if err != nil || info.Size() != 0 || !privateCacheFile(info) {
 		_ = file.Close()
-		return nil, fs.ErrInvalid
+		return lease, fs.ErrInvalid
 	}
 	if err := unix.Flock(int(file.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
 		_ = file.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, errCacheBusy
+			return lease, errCacheBusy
 		}
 
-		return nil, err
+		return lease, err
 	}
 
-	return file, nil
+	if created {
+		lease.created = info
+	}
+	lease.file, lease.touch = file, create
+
+	return lease, nil
+}
+
+func (use cacheUse) newChildLease(id string, opts *Options) fs.FileInfo {
+	if opts.Source != SourceSubagent || opts.Resumed || opts.Parent == "" || opts.Parent == id {
+		return nil
+	}
+	for _, lease := range use {
+		if filepath.Base(lease.file.Name()) == id+cacheLeaseSuffix {
+			return lease.created
+		}
+	}
+
+	return nil
+}
+
+// DiscardSubagentLease waits for shutdown and removes only a new child's
+// own, still unused lease. A resumed or shared lease stays in place.
+func (s *Session) DiscardSubagentLease() {
+	if s.createdLease == nil || s.Close() != nil {
+		return
+	}
+	dir, err := openCacheSessions(s.sessionsDir)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	name := s.id + cacheLeaseSuffix
+	file, err := openDiskChild(dir, name, false)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	if unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return
+	}
+	info, err := file.Stat()
+	if err != nil || !os.SameFile(info, s.createdLease) || !privateCacheFile(info) || info.Size() != 0 {
+		return
+	}
+	if !(cachePayload{info: info}).namedAt(dir, name) {
+		return
+	}
+	_ = unix.Unlinkat(int(dir.Fd()), name, 0)
+	runtime.KeepAlive(dir)
 }
 
 func openCacheSessions(sessionsDir string) (*os.File, error) {
