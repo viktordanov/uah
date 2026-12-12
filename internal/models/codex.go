@@ -107,7 +107,7 @@ func ParseCodex(body []byte) ([]Model, error) {
 			out = append(out, c.model())
 		}
 	}
-	sortModels(out)
+	SortModels(out)
 
 	return out, nil
 }

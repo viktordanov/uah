@@ -89,7 +89,7 @@ func parseOpenAI(body []byte) ([]Model, error) {
 		}
 		out = append(out, Model{ID: d.ID, DisplayName: d.Name, Description: d.Description, ContextWindow: window})
 	}
-	sortModels(out)
+	SortModels(out)
 
 	return out, nil
 }
@@ -117,7 +117,7 @@ func parseOllama(body []byte) ([]Model, error) {
 			out = append(out, Model{ID: id, DisplayName: t.Name})
 		}
 	}
-	sortModels(out)
+	SortModels(out)
 
 	return out, nil
 }
@@ -141,7 +141,7 @@ func enrich(provider string, list []Model) []Model {
 			list[i] = b
 		}
 	}
-	sortModels(list)
+	SortModels(list)
 
 	return list
 }

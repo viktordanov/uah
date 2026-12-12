@@ -1,4 +1,4 @@
-<!-- memoria:section id="overview" files="model.go codex.go bundled.json catalog-sources.json cmd/modelgen/main.go cmd/modelgen/merge.go cmd/modelgen/encode.go" -->
+<!-- memoria:section id="overview" files="model.go codex.go bundled.json catalog-sources.json cmd/modelgen/main.go cmd/modelgen/merge.go cmd/modelgen/encode.go cmd/modelexport/main.go" -->
 # Model catalog
 
 <!-- memoria:export id="summary" -->
@@ -36,12 +36,13 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 5. Run the same command with `-write`, inspect the diff, then run it with `-check` and run the tests. The outputs are `bundled.json`, the expectations and source for each model in `testdata/catalog.json`, and `internal/app/catalog_defaults.go`, which also supplies the CLI help.
 
 ```sh
-uah models --provider openai-codex --refresh --all --json |
-  jq -e 'select(.provider == "openai-codex" and .origin == "live" and (.error | not)) | {provider, models}' > "$work/provider.json"
+go run ./internal/models/cmd/modelexport -live > "$work/provider.json"
 go run ./internal/models/cmd/modelgen -stable "$work/stable.json" -provider "$work/provider.json"
 ```
 
-The approved export takes precedence. The tag supplies missing entries, then the previous bundle supplies any still missing. A restricted account cannot drop a model from the bundle. uah still checks availability against that login's own list at runtime. The initial export came from the provider rows already recorded for [item 167](../../docs/design/gpt-6-3.md). The stable tag `rust-v0.177.1` lacks both `gpt-6.3-astra` and `gpt-reserve`.
+`modelexport -live` asks the provider directly, applying that login's service tier policy before any cache or bundled lookup. With an approved saved provider response, use `-from "$work/response.json"` in place of `-live` for offline conversion. Do not use the output of `uah models`, which can include bundled metadata.
+
+The approved export takes precedence. The tag supplies missing entries, then the previous bundle supplies any still missing. A row without a context window leaves the choice to the next source. Generation stops if all sources lack that window. Within each source, unranked models follow ranked ones. A restricted account cannot drop a model from the bundle. uah still checks availability against that login's own list at runtime. The initial export came from the provider rows already recorded for [item 167](../../docs/design/gpt-6-3.md). The stable tag `rust-v0.177.1` lacks both `gpt-6.3-astra` and `gpt-reserve`.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="models" files="model.go suggest.go" -->

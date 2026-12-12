@@ -90,6 +90,8 @@ func TestLimitedAccountAndInvalidSources(t *testing.T) {
 	require.Equal(t, []string{"only", "shared", "stable", "older"}, models.Catalog{Models: list}.IDs())
 	for _, bad := range []string{
 		`{"models":[]}`, limited + `{}`,
+		strings.Replace(limited, `"id":`, `"id":"m","id":`, 1),
+		strings.Replace(limited, `"id":`, `"ID":`, 1),
 		strings.Replace(limited, `"provider":`, `"identity":"private","provider":`, 1),
 		strings.Replace(limited, `"priority"`, `"new_semantics":true,"priority"`, 1),
 		strings.Replace(limited, "openai-codex", "openai", 1),
@@ -116,6 +118,24 @@ func TestNestedUnknownAndMissingFieldsBlockWrites(t *testing.T) {
 	require.Nil(t, out)
 	require.Contains(t, log.String(), "unknown field models.supported_reasoning_levels.renamed")
 	require.Contains(t, log.String(), "removed field models.supported_reasoning_levels.effort")
+}
+
+func TestIncompleteRowsKeepSourceAndRank(t *testing.T) {
+	t.Parallel()
+	const live = `{"provider":"openai-codex","models":[{"id":"z","context_window":20},{"id":"shared"},{"id":"a","priority":5,"context_window":10,"hidden":true},{"id":"older"}]}`
+	tag := strings.Replace(stableList, `"priority":1,`, "", 1)
+	var log bytes.Buffer
+	got, fixture, err := combine(&log, []byte(tag), []byte(live), []byte(priorList))
+	require.NoError(t, err)
+	require.Len(t, got, 5)
+	require.Equal(t, "a", got[0].ID)
+	require.Equal(t, []string{"z", "stable", "shared", "older"}, models.Catalog{Models: got}.IDs())
+	require.Equal(t, "stable", fixture[3].From)
+	require.Equal(t, "retained", fixture[4].From)
+	require.Contains(t, log.String(), "no provider window: shared")
+	require.NotContains(t, log.String(), "absent from provider: shared")
+	_, _, err = combine(io.Discard, []byte(tag), []byte(strings.Replace(live, "older", "new", 1)), []byte(priorList))
+	require.ErrorContains(t, err, "no context window for new")
 }
 
 func TestCurrentBundleRoundTrips(t *testing.T) {

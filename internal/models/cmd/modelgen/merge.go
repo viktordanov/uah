@@ -1,14 +1,15 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/viktordanov/uah/internal/models"
 )
@@ -45,41 +46,52 @@ func combine(log io.Writer, tag, export, old []byte) ([]models.Model, []expectat
 	if err != nil {
 		return nil, nil, fmt.Errorf("bundle: %w", err)
 	}
-	// Keep the runtime parser's ordering for the stable and prior entries.
-	slices.SortStableFunc(live.Models, func(a, b models.Model) int {
-		if n := cmp.Compare(a.Priority, b.Priority); n != 0 {
-			return n
-		}
+	models.SortModels(live.Models)
 
-		return cmp.Compare(a.ID, b.ID)
-	})
+	return selectModels(log, live.Models, stable, prior)
+}
+
+// selectModels records the actual source of the first complete row. A
+// login may list only the ID of an existing model.
+func selectModels(log io.Writer, provider, stable, prior []models.Model) ([]models.Model, []expectation, error) {
 	sources := []struct {
 		name string
 		list []models.Model
 	}{
-		{"provider", live.Models}, {"stable", stable}, {"retained", prior},
+		{"provider", provider}, {"stable", stable}, {"retained", prior},
 	}
-	have := make(map[string]string)
+	have := make(map[string]bool)
 	var out []models.Model
 	var fixture []expectation
 	for _, src := range sources {
 		seen := map[string]bool{}
 		for _, m := range src.list {
-			if m.ID == "" || seen[m.ID] || m.ContextWindow <= 0 || m.Priority <= 0 {
-				return nil, nil, fmt.Errorf("%s: duplicate or incomplete metadata for %q", src.name, m.ID)
+			if strings.TrimSpace(m.ID) == "" || seen[m.ID] || m.ContextWindow < 0 {
+				return nil, nil, fmt.Errorf("%s: duplicate or invalid metadata for %q", src.name, m.ID)
 			}
 			seen[m.ID] = true
-			if have[m.ID] != "" {
+			if have[m.ID] {
 				continue
 			}
-			have[m.ID] = src.name
+			if m.ContextWindow == 0 {
+				fmt.Fprintf(log, "no %s window: %s\n", src.name, m.ID)
+				continue
+			}
+			have[m.ID] = true
 			m.Priority = len(out) + 1
 			out = append(out, m)
 			fixture = append(fixture, expectation{m.ID, src.name, m.ContextWindow, m.EffortUpdates, m.ApplyPatchTool, m.DefaultVerbosity})
 			fmt.Fprintf(log, "%s %s\n", src.name, m.ID)
 		}
 	}
-	changes(log, prior, stable, out, have)
+	for _, src := range sources {
+		for _, m := range src.list {
+			if !have[m.ID] {
+				return nil, nil, fmt.Errorf("no context window for %s", m.ID)
+			}
+		}
+	}
+	changes(log, prior, stable, provider, out, fixture)
 
 	return out, fixture, nil
 }
@@ -88,7 +100,7 @@ func readList(data []byte) ([]models.Model, error) {
 	var envelope struct {
 		Models []json.RawMessage `json:"models"`
 	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
+	if err := jsonv2.Unmarshal(data, &envelope); err != nil {
 		return nil, err
 	}
 	list, err := models.ParseCodex(data)
@@ -103,7 +115,15 @@ func readList(data []byte) ([]models.Model, error) {
 }
 
 // changes lists facts for human review, never the contents of a prompt.
-func changes(log io.Writer, prior, stable, out []models.Model, sources map[string]string) {
+func changes(log io.Writer, prior, stable, provider, out []models.Model, fixture []expectation) {
+	sources := make(map[string]string)
+	for _, f := range fixture {
+		sources[f.ID] = f.From
+	}
+	inProvider := make(map[string]bool)
+	for _, m := range provider {
+		inProvider[m.ID] = true
+	}
 	inTag := make(map[string]bool)
 	for _, m := range stable {
 		inTag[m.ID] = true
@@ -114,7 +134,7 @@ func changes(log io.Writer, prior, stable, out []models.Model, sources map[strin
 		if !inTag[m.ID] {
 			fmt.Fprintf(log, "absent from stable: %s (%s)\n", m.ID, sources[m.ID])
 		}
-		if sources[m.ID] != "provider" {
+		if !inProvider[m.ID] {
 			fmt.Fprintf(log, "absent from provider: %s (%s)\n", m.ID, sources[m.ID])
 		}
 	}
@@ -142,7 +162,7 @@ func changes(log io.Writer, prior, stable, out []models.Model, sources map[strin
 // fields inside nested objects and arrays. Only the names are printed.
 func schemaDiff(log io.Writer, tag []byte, fields []string) bool {
 	var root any
-	if err := json.Unmarshal(tag, &root); err != nil {
+	if err := jsonv2.Unmarshal(tag, &root); err != nil {
 		return true
 	}
 	got := map[string]bool{}

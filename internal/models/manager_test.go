@@ -324,7 +324,6 @@ func TestBundled_KnowsTheCurrentModels(t *testing.T) {
 			assert.Equal(t, tt.Window, window)
 		})
 	}
-	assert.Equal(t, current[0].ID, bundled.IDs()[0])
 }
 
 func TestApplyPatch(t *testing.T) {

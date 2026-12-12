@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -107,16 +108,7 @@ func run(stable, provider string, write, check bool, log io.Writer) error {
 }
 
 func strict(data []byte, out any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if err := d.Decode(out); err != nil {
-		return err
-	}
-	if d.Decode(new(any)) != io.EOF {
-		return errors.New("trailing data in metadata")
-	}
-
-	return nil
+	return jsonv2.Unmarshal(data, out, jsonv2.RejectUnknownMembers(true))
 }
 
 func generate(log io.Writer, p policy, tag, export, old []byte) (map[string][]byte, error) {
