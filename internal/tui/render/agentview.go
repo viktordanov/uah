@@ -48,6 +48,7 @@ func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	inner.nested = true
 	st := *v.St
 	st.History = s.History // the composer and its ctrl+r search are the session's
+	st.Attached, st.Graphics = s.Attached, s.Graphics // and so are the draft's images and their thumbnails
 	st.FileLinks, st.Host = s.FileLinks, s.Host
 	if s.AskerShown() { // the agent's question, over its transcript (ctrl+o)
 		st.Questions = s.Questions

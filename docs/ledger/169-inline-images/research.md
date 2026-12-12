@@ -122,6 +122,10 @@ Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79,
   - **Round 3** found 2, both fixed:
     - a cached message could name a forgotten ID after a session was loaded again;
     - text with U+10EEEE was taken for an image row.
+  - **Round 5**, on the composer's thumbnails, which the lead asked for after round 4, found 3:
+    - fixed: an agent's view (ctrl+o) drew no thumbnails, since it draws the agent's state; it now takes the session's draft images;
+    - fixed: the questions' panel was sized without the strip's rows. The test (`TestThumbnailsLeaveTheQuestionsRoom`) holds the invariant, but it passed before the change too, so the change is defensive;
+    - skipped again: a failed image write, for the reason in round 4.
   - **Round 4** (the one more round for the round 3 fixes) found 3:
     - fixed: an image that could not be sent stayed out after it was pasted again;
     - fixed: the pty test kept inherited `STY`, `ZELLIJ` and iTerm2 variables, which turn images off;
@@ -159,7 +163,8 @@ All are Open, with the default taken.
   - a thumbnail per attached image, asked for one at a time, its own ID beside the transcript's;
   - dropped on send;
   - the strip: three tile rows and a band row above the draft, in the draft's order, a label for a tile not shown yet, "+1" at 20 cells, and nothing without graphics;
-  - through the shell: ctrl+v sending a 6×3 tile first, shown four rows above the draft, and deleted after the send.
+  - through the shell: ctrl+v sending a 6×3 tile first, shown four rows above the draft, and deleted after the send;
+  - the strip in an agent's view, and the questions' panel with the strip as without it, four rows taller.
 - **state** (`graphics_test.go`):
   - IDs given once per image, from a random base, within 24 bits and never 0;
   - history noted before the report;

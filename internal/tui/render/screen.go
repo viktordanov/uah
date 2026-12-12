@@ -128,10 +128,11 @@ func (c *Cache) agentsAndPanel(s state.State, f Frame, above int) (rows, panel [
 		rows = c.styles.agentsLine(s, f.Width, f.Draft)
 	}
 	for {
+		thumbs := len(c.styles.thumbLines(s.Attached, f.Draft, f.Width))
 		pf := f
-		pf.Height -= len(rows) // the panel's room
+		pf.Height -= len(rows) + thumbs // the panel's room, above the draft's images
 		panel = c.styles.panelLines(s, pf)
-		keep := strings.Count(f.Composer, "\n") + 1 + 2 + len(c.styles.thumbLines(s.Attached, f.Draft, f.Width))
+		keep := strings.Count(f.Composer, "\n") + 1 + 2 + thumbs
 		if panelShown(s) {
 			keep += len(panel) + 2
 		}

@@ -69,3 +69,37 @@ func TestThumbnailsCountWhatDoesNotFit(t *testing.T) {
 	assert.Empty(t, strings.TrimSpace(ansi.Strip(lines[row-1])))
 	assert.Equal(t, "", lines[row-2], "only the band row above the composer, as before")
 }
+
+// The questions' panel makes room for the draft's images: four rows
+// taller, the screen with the strip is the screen without it, the strip
+// aside, so the panel shortens as on a screen four rows shorter.
+func TestThumbnailsLeaveTheQuestionsRoom(t *testing.T) {
+	without := apply(previewing(t), state.GraphicsReported{Base: imgID})
+	with := apply(previewing(t), state.GraphicsReported{Base: imgID}, state.ImageAttached{Image: attached("a", 0)})
+	draw := func(s state.State, h int) ([]string, int) {
+		out, row := render.Screen(s, render.NewCache(render.Amber), render.Frame{
+			Width: 70, Height: h, Composer: "λ [Image #1]", ComposerHeight: 1, Draft: "[Image #1]",
+		})
+
+		return strings.Split(ansi.Strip(out), "\n"), row
+	}
+	for h := 20; h <= 34; h++ {
+		plain, _ := draw(without, h)
+		strip, row := draw(with, h+4)
+		require.Positive(t, row)
+		assert.Contains(t, strip[row-4], "[Image", "height %d: the tile's label", h)
+		strip = append(strip[:row-4:row-4], strip[row:]...)
+		assert.Equal(t, plain, strip, "height %d", h)
+	}
+}
+
+// Inside an agent's view the composer is the session's, and so are its
+// images' thumbnails.
+func TestThumbnailsInTheAgentView(t *testing.T) {
+	s := apply(viewing(), state.GraphicsReported{Base: imgID}, state.ImageAttached{Image: attached("a", 0)},
+		state.ImageShown{Ref: attached("a", 0).Ref, Thumb: true, ID: imgID, Cols: 6, Rows: 3})
+	out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{
+		Width: 80, Height: 30, Composer: "λ [Image #1]", ComposerHeight: 1, Draft: "[Image #1]",
+	})
+	assert.Contains(t, out, tileRow(0))
+}
