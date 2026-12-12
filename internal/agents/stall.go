@@ -48,7 +48,7 @@ func (m *Manager) interruptStall(c *child, stop *stallStop) {
 	stop.interrupts++
 	session := c.s
 	go func() {
-		_ = session.Interrupt()
+		_ = session.InterruptOnce()
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if c.stopping == stop {
@@ -116,7 +116,7 @@ func (c *child) stallDelay(quiet, after time.Duration) time.Duration {
 	if quiet < after {
 		return after - quiet
 	}
-	if c.status.State != engine.AgentRunning || c.review || c.asking > 0 || len(c.waits) > 0 || c.stopCheck != 0 || c.s == nil {
+	if c.gen == 0 || c.status.State != engine.AgentRunning || c.review || c.asking > 0 || len(c.waits) > 0 || c.stopCheck != 0 || c.s == nil {
 		return after
 	}
 

@@ -132,3 +132,19 @@ func TestOverlappingCallIDsNeverAnchorToProgress(t *testing.T) {
 	assert.Equal(t, "again", got[0].JobID)
 	assert.Equal(t, 7, got[0].Result)
 }
+
+func TestToolHistoryRequiresExplicitShellExit(t *testing.T) {
+	t.Parallel()
+	for _, field := range []string{"", `"ExitCode":null,`, `"ExitCode":0,"ExitCode":1,`, `"ExitCode":"0",`, `"exitcode":0,`, `"ExitCode":0,`} {
+		op := shellStatus(t, "turn", "call", "ok").Operations[0]
+		op.State = []byte(`{"Input":{"Command":"build","Directory":"/work"},"Result":{` + field + `"Out":"ok"}}`)
+		h := newToolHistory()
+		h.completed(toolStart{}, op)
+		if field == `"ExitCode":0,` {
+			require.Len(t, h.events, 1)
+			require.Equal(t, 0, *h.events[0].Exit)
+		} else {
+			assert.Empty(t, h.events, "invalid exit field %q", field)
+		}
+	}
+}

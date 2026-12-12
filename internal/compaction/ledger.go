@@ -51,8 +51,12 @@ func LedgerWithin(covered []llm.Item, focus string, maxTokens int, outcomes ...O
 	if maxTokens <= 0 {
 		maxTokens = LedgerMaxTokens
 	}
-	// Reserve space for headings, omission counts and the frame.
-	return ledgerFor(ExtractFacts(covered, outcomes...), focus, max(1, min(maxTokens, LedgerMaxTokens)-128), "Failing commands (unresolved jobs)")
+	// Leave room for headings, omission counts and the frame without
+	// consuming a small budget before any entries are considered.
+	limit := min(maxTokens, LedgerMaxTokens)
+	reserve := min(128, limit/4)
+
+	return ledgerFor(ExtractFacts(covered, outcomes...), focus, limit-reserve, "Failing commands (unresolved jobs)")
 }
 
 // HistoricalLedger keeps the original untyped scoring fixture available

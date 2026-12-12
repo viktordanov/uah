@@ -34,6 +34,8 @@ The loop tracks where the session is in a run:
 | `stopping` | An interrupt was sent; the run has not ended yet. A second interrupt (one esc in the TUI) kills the run (`engine.Run.Kill`): uagent tears it down at once instead of waiting out the grace period, and abandons an agent that outlives the kill by another grace period, so a stop cannot hang the session |
 | `closed` | `Close` finished: SessionEnd hooks ran and `Events()` is closed |
 
+A child watchdog uses `InterruptOnce`. If the run is already stopping, a repeated watchdog request leaves it time to deliver its last tool results. The user can still force a stop.
+
 `Close` interrupts a live run, waits for it to end, closes the event stream, and then closes the engine when it is an `io.Closer` (MCP servers and subagents stop with the session).
 
 `Open` shows `Options.Notices` after `SessionOpened`, such as configuration warnings, then `Options.Infos` as information (`LevelInfo`), such as the settings new since an update, and reads `Engine.Priority` once for `Session.Priority`, which the TUI's `/fast` reads. The session never checks the engine's name.

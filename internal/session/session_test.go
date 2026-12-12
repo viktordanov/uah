@@ -332,6 +332,8 @@ func TestSession_SecondInterruptKills(t *testing.T) {
 
 	require.NoError(t, h.s.Interrupt())
 	assert.False(t, run.killed.Load(), "the first interrupt is graceful")
+	require.NoError(t, h.s.InterruptOnce())
+	assert.False(t, run.killed.Load(), "a watchdog retry cannot turn a graceful stop into a kill")
 	require.NoError(t, h.s.Interrupt())
 	h.until(isType[core.RunFinished])
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // delayedOutcomes holds just the first real handoff before the session
@@ -119,4 +120,14 @@ func (m *Manager) StallInterrupted(id string) bool {
 	defer m.mu.Unlock()
 	c := m.children[id]
 	return c != nil && c.stopping != nil && c.stopping.interrupts == 0
+}
+
+func TestStallStartsAtFirstSubmission(t *testing.T) {
+	t.Parallel()
+	c := newChild("id", "parent", "role", "agent")
+	c.s = &session.Session{}
+	c.status.State = engine.AgentRunning
+	require.Equal(t, time.Second, c.stallDelay(3*time.Second, time.Second), "fork or SubagentStart hook still running")
+	c.gen++
+	require.Zero(t, c.stallDelay(3*time.Second, time.Second))
 }

@@ -16,7 +16,7 @@ type (
 		text string
 		when When
 	}
-	cmdInterrupt   struct{}
+	cmdInterrupt   struct{ gentle bool }
 	cmdSteerQueued struct{}
 	cmdWithdraw    struct{ id string }
 	cmdSettings    struct{ settings Settings }
@@ -155,7 +155,9 @@ func (s *Session) handle(cmd any) (any, error) {
 		s.restartAfterStop = false
 		s.stopShells()
 		s.stopReview()
-		s.interruptLive()
+		if !c.gentle || s.state != StateStopping {
+			s.interruptLive()
+		}
 
 		return struct{}{}, nil
 	case cmdSteerQueued:

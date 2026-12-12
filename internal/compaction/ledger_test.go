@@ -181,3 +181,12 @@ func TestLedgerWithin_TinyCap(t *testing.T) {
 	}
 	assert.Contains(t, got, "…")
 }
+
+func TestLedgerWithin_ShortFailureFitsSmallLimit(t *testing.T) {
+	got := compaction.LedgerWithin(nil, "", 128, compaction.Outcome{
+		JobID: "job", CallID: "call", Command: "go test", Exit: new(2),
+	})
+	assert.Contains(t, got, "go test")
+	assert.Contains(t, got, "exit 2")
+	assert.LessOrEqual(t, compaction.ApproxTokens(got), 128)
+}
