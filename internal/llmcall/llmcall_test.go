@@ -102,3 +102,24 @@ func TestCall_Deadline(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, d.set, "NoDeadline sets none")
 }
+
+func TestCall_OverflowLlamaCPP(t *testing.T) {
+	body := `{"error":{"code":400,"message":"request (288800 tokens) exceeds the available context size (102400 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":288800,"n_ctx":102400}}`
+	srv := fakellm.New(t,
+		fakellm.Reply{Fail: 400, FailBody: body},
+		fakellm.Reply{Fail: 400, FailCode: "context_length_exceeded"},
+	)
+
+	_, err := llmcall.Call(context.Background(), client(t, srv), llmcall.Request{
+		Model: "gpt-test", Input: []llm.Item{llmcall.Message(llm.RoleUser, "hi")},
+	})
+	require.ErrorIs(t, err, llmcall.ErrContextWindow)
+	// 96000 * 102400 * 8 / (288800 * 10) = 27231 < 72000 (96000 * 3 / 4)
+	assert.Equal(t, int64(27231), llmcall.NextBudget(96_000, err))
+
+	_, genericErr := llmcall.Call(context.Background(), client(t, srv), llmcall.Request{
+		Model: "gpt-test", Input: []llm.Item{llmcall.Message(llm.RoleUser, "hi")},
+	})
+	require.ErrorIs(t, genericErr, llmcall.ErrContextWindow)
+	assert.Equal(t, int64(72_000), llmcall.NextBudget(96_000, genericErr))
+}

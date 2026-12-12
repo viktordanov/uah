@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,8 +110,22 @@ func Call(ctx context.Context, adapter llm.Adapter, req Request) (Result, error)
 }
 
 // overflowSigns are how providers report an input over the window: the
-// Responses API's code, and the wording of OpenAI-compatible servers.
-var overflowSigns = []string{"context_length_exceeded", "maximum context length", "context window", "prompt is too long"}
+// Responses API's code, and the wording of OpenAI-compatible servers
+// (including llama.cpp / llamAmpere).
+var overflowSigns = []string{
+	"context_length_exceeded",
+	"exceed_context_size_error",
+	"exceeds the available context size",
+	"maximum context length",
+	"context window",
+	"prompt is too long",
+}
+
+var (
+	llamaOverflowRe = regexp.MustCompile(`request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)`)
+	promptTokensRe  = regexp.MustCompile(`"n_prompt_tokens"\s*:\s*(\d+)`)
+	ctxTokensRe     = regexp.MustCompile(`"n_ctx"\s*:\s*(\d+)`)
+)
 
 // overflow reports whether a provider's error text says the input did not
 // fit the context window.
@@ -122,6 +138,45 @@ func overflow(text string) bool {
 	}
 
 	return false
+}
+
+// NextBudget returns the next smaller token budget after a context-window
+// overflow error. When err includes actual prompt/context token counts (such
+// as llama.cpp / llamAmpere's exceed_context_size_error), it scales
+// estimated down proportionally with an 80% safety margin rather than taking
+// slow fixed 3/4 steps; otherwise it falls back to estimated * 3 / 4.
+func NextBudget(estimated int64, err error) int64 {
+	if estimated <= 0 {
+		return 0
+	}
+	fallback := max(estimated*3/4, 1)
+	if err == nil {
+		return fallback
+	}
+	prompt, ctx := overflowCounts(err.Error())
+	if prompt <= ctx || ctx <= 0 {
+		return fallback
+	}
+	scaled := max(estimated*ctx*8/(prompt*10), 1)
+
+	return min(fallback, scaled)
+}
+
+func overflowCounts(text string) (prompt, ctx int64) {
+	if m := llamaOverflowRe.FindStringSubmatch(text); m != nil {
+		prompt, _ = strconv.ParseInt(m[1], 10, 64)
+		ctx, _ = strconv.ParseInt(m[2], 10, 64)
+
+		return prompt, ctx
+	}
+	if mp, mc := promptTokensRe.FindStringSubmatch(text), ctxTokensRe.FindStringSubmatch(text); mp != nil && mc != nil {
+		prompt, _ = strconv.ParseInt(mp[1], 10, 64)
+		ctx, _ = strconv.ParseInt(mc[1], 10, 64)
+
+		return prompt, ctx
+	}
+
+	return 0, 0
 }
 
 // Text joins the assistant messages of a response.
