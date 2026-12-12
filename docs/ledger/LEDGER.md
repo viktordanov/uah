@@ -11,7 +11,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | open | Not started |
-| P3 | Keep resume flat in long sessions | in progress | Agent: compare checkpoints with full replay after integration |
+| P3 | Keep resume flat in long sessions | in progress | Agent: reconcile abandoned fork stages safely and verify the combined engine before requesting library releases |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
@@ -19,9 +19,9 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 170 | Keep prepared context current | in progress | Agent: apply report origins across prompt preparation and replay |
-| 178 | Page scrollback | in progress | Agent: repeat the compiled paging probe on the integrated branch |
-| 179 | Reclaim managed caches | in progress | Agent: run the isolated cache, resume and content checks after integration |
+| 170 | Keep prepared context current | in progress | Agent: verify complete directives beyond the displayed prefix and reject trailing wildcards before trimming punctuation |
+| 178 | Page scrollback | in progress | Agent: budget retained Markdown layouts and separate link restyling from new output |
+| 179 | Reclaim managed caches | in progress | Agent: handle unknown family links and recheck executable directory activity immediately before unlinking, using disposable fixtures only |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -75,6 +75,7 @@ Folder: [P3-checkpoint-resume](P3-checkpoint-resume/README.md) · View: [Compact
 - 2026-12-12 · Local `1eafb4e2` passed the child clear and fork checks. A fork with ledger evidence keeps its full log. The owner must release both libraries after integration and another review.
 - 2026-12-12 · Resume `ledger/P3-checkpoint-resume` at `1eafb4e2` for combined replay tests. Releases stay with the owner.
 - 2026-12-12 · `1eaf425f` syncs before dispatch. Interrupting a command at Ready went from two executions to one across checkpoint, full replay and rewind. Treat ambiguous effects as unknown. The library branches remain local.
+- 2026-12-12 · `1eaf61a3` preserves inherited clears through a second interruption. Uncertain commands do not run twice and captured output survives read-phase recovery. Full standalone race and lint passed. The combined rehearsal uses the input lookback for context discovery.
 
 ### P4 · Measure the cost per command
 
@@ -140,6 +141,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · `1eaf1bc9` retires previous rules on instruction opt-out and prompt replacement. Four reopens kept the cached prefix and dropped superseded rules at compaction.
 - 2026-12-12 · Resume at `1eaf65ea`. Check injected and pasted paths across clear, compaction, rewind and resume with 173.
 - 2026-12-12 · Reproduced unintended scope discovery from held notifications and a review handoff in disposable sessions. Combine 173's durable notification IDs with scope discovery and retry checks.
+- 2026-12-12 · `1eaf5140` ties workspace approval to undisplayed sources and rechecks mode and grants after a blocking probe. Interrupted clears retained both steers across two reopens. The combined rehearsal with P3, 178 and 179 passed 126 focused race cases. R48 found a directive after the source display cutoff is never discovered, and trailing question marks can be mistaken for punctuation.
 
 ### 178 · Page scrollback
 
@@ -152,6 +154,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Stopped at `1eafad30`. Focused race and lint checks and the compiled replay passed after fixing link queue growth and preserving rewind on a read error. The final full suite and review remain.
 - 2026-12-12 · Resume `ledger/178-scrollback-paging` at `1eafad30` for final checks on the combined tree.
 - 2026-12-12 · `1eaf1349` keeps the last measured usage across early failures and delayed pages. The 66-run control now reports 53 tokens at every step, matching full replay.
+- 2026-12-12 · `1eaff76f` scans deferred links off the UI thread, tracks activity across the 64-item threshold and preserves 51,300 input tokens while loading only 32 of 512 runs. Full race and both lints passed. R18 found retained Markdown documents and link-only activity notifications.
 
 ### 179 · Reclaim managed caches
 
@@ -164,6 +167,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Stopped at `1eaf0ea2`. The last fixes recheck retained bytes and skip literal shell mentions. The disposable fixture reclaimed 70.2 MiB and resumed three sessions. Full checks and review remain.
 - 2026-12-12 · Resume `ledger/179-cache-reclaim` at `1eaf0ea2`. Verify ownership and previews on disposable sessions only.
 - 2026-12-12 · `1eaf0746` verifies contents again before unlink and holds the lease through concurrent closes. `1eafcfc2` stops a canceled review’s foreground group. A second independent build kept its lock during cancellation.
+- 2026-12-12 · `1eafced1` rechecks the affected family after a sidecar refresh. An unrelated session no longer blocks deletion. Budget decisions still rescan retained caches to account for concurrent trimming. R13 found oversized sidecars can obscure parents and a new executable hit can escape the final age check.
 
 ## Done
 
