@@ -278,6 +278,13 @@ func TestDiskUsageRunAndLiveActivity(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	const item = `{"type":"item","data":{"Item":{"Sequence":1,"RecordedAt":"2022-01-01T00:00:00Z"}}}` + "\n"
+	const imported = `{"created":"2025-01-01T00:00:00Z","last_activity":"2025-01-02T00:00:00Z"}`
+	diskWrite(t, root, "sessions/done.uah.json", imported)
+	diskWrite(t, root, "sessions/request.uah.json", imported)
+	diskWrite(t, root, "sessions/request.session.jsonl", item)
+	diskWrite(t, root, "runs/request/request.json", `{"session_id":"request"}`)
+	diskWrite(t, root, "sessions/onlyrun.uah.json", `{"created":"2025-01-01T00:00:00Z"}`)
+	diskWrite(t, root, "runs/onlyrun/summary.json", `{"session_id":"onlyrun","started_at":"2024-01-02T00:00:00Z"}`)
 	diskWrite(t, root, "sessions/done.session.jsonl", item)
 	diskWrite(t, root, "runs/done/summary.json", `{"session_id":"done","started_at":"2023-01-01T00:00:00Z","wall_ms":2500}`)
 	diskWrite(t, root, "sessions/live.session.jsonl", item)
@@ -286,8 +293,13 @@ func TestDiskUsageRunAndLiveActivity(t *testing.T) {
 
 	got, err := session.DiskUsage(t.Context(), root)
 	require.NoError(t, err)
-	require.Len(t, got.Sessions, 2)
-	want := map[string]string{"done": "2023-01-01T00:00:02.5Z", "live": "2022-01-01T00:00:00Z"}
+	want := map[string]string{
+		"done":    "2023-01-01T00:00:02.5Z",
+		"live":    "2022-01-01T00:00:00Z",
+		"request": "2022-01-01T00:00:00Z",
+		"onlyrun": "2024-01-02T00:00:00Z",
+	}
+	require.Len(t, got.Sessions, len(want))
 	for _, row := range got.Sessions {
 		assert.Equal(t, want[row.ID], row.LastActivity.Format(time.RFC3339Nano), row.ID)
 	}

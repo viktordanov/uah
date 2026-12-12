@@ -37,7 +37,8 @@ type SessionDisk struct {
 
 	modified time.Time
 	recorded time.Time
-	held     bool
+	sidecar  time.Time
+	created  time.Time
 }
 
 // DiskBytes are apparent sizes, not allocated blocks or a promise of
@@ -127,12 +128,12 @@ func (d *diskScan) report(now time.Time) DiskReport {
 		Shared:   d.shared, Total: d.shared, Skipped: d.skipped,
 	}
 	for _, row := range d.rows {
-		// Like unused, trust the last item over an import's sidecar
-		// creation time. A later held message or run is real activity.
-		if !row.recorded.IsZero() && (row.Bytes.Runs == 0 && !row.held || row.recorded.After(row.LastActivity)) {
-			row.LastActivity = row.recorded
+		// Only a run or held input can supersede the transcript.
+		// Importing can create a newer sidecar without user activity.
+		if stamp := cmp.Or(row.recorded, row.sidecar); stamp.After(row.LastActivity) {
+			row.LastActivity = stamp
 		}
-		row.LastActivity = cmp.Or(row.LastActivity, row.modified).UTC()
+		row.LastActivity = cmp.Or(row.LastActivity, row.created, row.modified).UTC()
 		row.AgeSeconds = max(0, int64(now.Sub(row.LastActivity)/time.Second))
 		row.Bytes.sum()
 		out.Sessions = append(out.Sessions, *row)
@@ -180,10 +181,9 @@ func (d *diskScan) session(ctx context.Context, e diskFile) error {
 			if diskSessionID.MatchString(sc.Parent) {
 				row.Parent = sc.Parent
 			}
-			row.held = len(sc.Held) > 0
-			row.LastActivity = cmp.Or(sc.LastActivity, sc.Created)
-			if row.held && sc.Created.After(row.LastActivity) {
-				row.LastActivity = sc.Created
+			row.sidecar, row.created = sc.LastActivity, sc.Created
+			if len(sc.Held) > 0 {
+				row.LastActivity = sc.LastActivity
 			}
 			for _, text := range sc.Queued {
 				d.reference(row, text)
