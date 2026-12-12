@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -39,6 +42,77 @@ func TestPreparedContextLiveMode(t *testing.T) {
 	require.Len(t, req[1].ToolOutputs, 1, "the pending response was kept")
 	for _, r := range req[1:] {
 		assert.Equal(t, 1, strings.Count(strings.Join(r.DeveloperTexts, "\n"), "Sandbox: read-only"))
+	}
+}
+
+// Count the shell probe at the start of preparation. Subsequent tool
+// results should reuse the rendered sandbox module, including its check.
+func TestPreparedContextLiveModeReuse(t *testing.T) {
+	var gates [4]chan struct{}
+	var release [4]func()
+	var replies []fakellm.Reply
+	for i := range gates {
+		gates[i] = make(chan struct{})
+		release[i] = sync.OnceFunc(func() { close(gates[i]) })
+		defer release[i]()
+		replies = append(replies, waitingTool(gates[i]))
+	}
+	e := newEnv(t, append(replies, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "continued"})...)
+	cfg := preparedConfig(e)
+	getenv := cfg.Getenv
+	var probes atomic.Int32
+	cfg.Getenv = func(key string) string {
+		if key == "SHELL" {
+			probes.Add(1)
+		}
+		return getenv(key)
+	}
+	cfg.ContextModules.UserDir = t.TempDir()
+	module := func(body string) {
+		ruleFile(t, cfg.ContextModules.UserDir, "context/sandbox/read-only.md", "---\nid: read-only\ndescription: permission test\nwhen: {sandbox: [read-only]}\ncheck: [/usr/bin/true]\n---\n"+body)
+	}
+	module("permission marker one")
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	_, err := s.Submit("do the work")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	apply := func(mode approval.Mode) {
+		t.Helper()
+		result, err := s.SetSettings(settings.WithMode(mode))
+		require.NoError(t, err)
+		require.Equal(t, session.AppliedLive, result)
+	}
+	apply(approval.ModeReadOnly)
+	before := probes.Load()
+	release[0]()
+	waitSeen(t, e.llm, 2)
+	first := probes.Load()
+	require.Greater(t, first, before)
+	module("permission marker two")
+	release[1]()
+	waitSeen(t, e.llm, 3)
+	assert.Equal(t, first, probes.Load(), "no additional facts or checks for another result")
+	apply(approval.ModeWorkspace)
+	release[2]()
+	waitSeen(t, e.llm, 4)
+	apply(approval.ModeReadOnly)
+	release[3]()
+	ev.finished()
+	ev.idle()
+	assert.Greater(t, probes.Load(), first, "switching back needs a fresh correction")
+	send(t, s, ev, "next task")
+	req := e.llm.Requests()
+	require.Len(t, req, 6)
+	assert.Equal(t, req[1].DeveloperTexts, req[2].DeveloperTexts)
+	assert.Equal(t, req[0].DeveloperTexts, req[3].DeveloperTexts)
+	text := func(i int) string { return strings.Join(req[i].DeveloperTexts, "\n") }
+	for _, i := range []int{1, 2, 4, 5} {
+		assert.Equal(t, 1, strings.Count(text(i), "Current permission mode: read-only."))
+	}
+	if strings.Contains(text(1), "permission marker one") {
+		assert.Contains(t, text(4), "permission marker two")
+		assert.NotContains(t, text(4), "permission marker one")
 	}
 }
 

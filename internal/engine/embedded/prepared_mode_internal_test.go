@@ -1,0 +1,98 @@
+package embedded
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/llm"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/sandbox"
+)
+
+// The actual request can lag a durable correction or clear. A stale
+// request must not suppress a new render or overwrite a later cache entry.
+func TestPreparedModesInvalidation(t *testing.T) {
+	t.Parallel()
+	root, home := t.TempDir(), t.TempDir()
+	var probes atomic.Int32
+	var block atomic.Bool
+	entered, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	getenv := func(key string) string {
+		switch key {
+		case "HOME":
+			return home
+		case "SHELL":
+			probes.Add(1)
+			if block.CompareAndSwap(true, false) {
+				close(entered)
+				<-release
+			}
+			return "/bin/sh"
+		}
+		return ""
+	}
+	w := wiring{
+		e: New(Config{Getenv: getenv, Sandbox: &sandbox.Policy{Workspace: root}}), getenv: getenv,
+		prepared: &preparedState{}, grants: sandbox.NewGrants(root, nil), mode: &modeCell{mode: approval.ModeWorkspace},
+	}
+	w.l.SessionsDir = t.TempDir()
+	w.prepared.modes.initial = approval.ModeWorkspace
+	send := w.permissionRequest(core.Request{SessionID: "s", Workspace: root})
+	built := llm.Request{Input: []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "task"}}}}
+	request := func(render bool) {
+		t.Helper()
+		before := probes.Load()
+		view := send(t.Context(), built)
+		require.Len(t, view.Input, 2)
+		assert.Equal(t, render, probes.Load() > before)
+	}
+	w.mode.set(approval.ModeReadOnly)
+	request(true)
+	request(false)
+	w.mode.set(approval.ModeReadOnly)
+	request(false)
+	w.mode.set(approval.ModeWorkspace)
+	w.mode.set(approval.ModeReadOnly)
+	request(true)
+	durable := contextprep.Update(contextprep.SandboxTopic, "recorded read-only")
+	w.prepared.modes.remember(approval.ModeReadOnly, []core.UserInput{{Text: durable}})
+	delivered := llm.Request{Input: []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: durable}}}}
+	assert.Equal(t, delivered, send(t.Context(), delivered), "durable guidance supersedes the correction")
+	request(true)
+	request(false)
+	w.prepared.modes.remember(approval.ModeReadOnly, []core.UserInput{{Text: contextprep.Empty}})
+	request(true)
+	w.mode.set(approval.ModeWorkspace)
+	assert.Equal(t, built, send(t.Context(), built))
+	view := send(t.Context(), delivered)
+	require.Len(t, view.Input, 2)
+	assert.Contains(t, view.Input[1].Data.(llm.Message).Text, "Current permission mode: workspace.")
+
+	w.mode.set(approval.ModeAuto)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	block.Store(true)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		send(ctx, built)
+	}()
+	<-entered
+	cancel()
+	resume()
+	<-done
+	request(true)
+	request(false)
+	require.True(t, w.grants.Add(sandbox.ResolvePath(t.TempDir()), sandbox.GrantApproved))
+	request(true)
+	request(false)
+}

@@ -84,6 +84,8 @@ var (
 	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
 )
 
+const maxPathBytes = 4096
+
 // allowedPath rejects traversal and protected directories before any
 // filesystem lookup. The Root used by Scope also confines symlinks.
 func allowedPath(p string) bool {
@@ -93,7 +95,7 @@ func allowedPath(p string) bool {
 // A protected child still inherits the ordinary rules of its parents.
 // Reject traversal anywhere, even in a suffix we will never inspect.
 func eligiblePrefix(p string) string {
-	if len(p) > 4096 || strings.ContainsFunc(p, unicode.IsControl) {
+	if len(p) > maxPathBytes || strings.ContainsFunc(p, unicode.IsControl) {
 		return ""
 	}
 	prefix := p

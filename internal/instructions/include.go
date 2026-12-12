@@ -23,8 +23,8 @@ const (
 // a CLAUDE.md's imports: a line that is only "@path" becomes the named
 // file's text, in place. A relative path is resolved against the including
 // file's directory, and "~/" against the home directory. Each file is
-// expanded once, so a loop ends; a file that cannot be read, nests too
-// deep, or does not fit is noted in place of its text.
+// expanded once, so a loop ends. Startup annotates unreadable files in
+// place. A scoped refresh must verify every file it tries to expand.
 type includer struct {
 	// scoped confines changing and nested project references and tracks their versions.
 	scoped  *scopedReader
@@ -86,8 +86,9 @@ func newIncluder(files []File) *includer {
 
 // expand returns text with its @ lines expanded, and the files it
 // included, in order. path is the file text came from; depth is how deep
-// text is nested, 0 for an instruction file.
-func (x *includer) expand(text, path string, depth int) (string, []string) {
+// text is nested, 0 for an instruction file. A scoped verification failure
+// invalidates the whole rule, even when it came from a nested include.
+func (x *includer) expand(text, path string, depth int) (string, []string, error) {
 	lines := strings.Split(text, "\n")
 	var included []string
 	fence := ""
@@ -107,36 +108,62 @@ func (x *includer) expand(text, path string, depth int) (string, []string) {
 		if !ok || fence != "" {
 			continue
 		}
-		if x.scoped != nil && !scopedReference(ref) {
-			lines[i] = "@" + ref + " (uah could not include a protected path or a path outside the instruction root)"
-
-			continue
+		target, err := x.resolve(filepath.Dir(path), ref)
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot verify include %q: %w", ref, err)
 		}
 		var files []string
-		lines[i], files = x.include(ref, resolveInclude(filepath.Dir(path), ref), depth+1)
+		lines[i], files, err = x.include(ref, target, depth+1)
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot verify include %q: %w", ref, err)
+		}
 		included = append(included, files...)
 	}
 
-	return strings.Join(lines, "\n"), included
+	return strings.Join(lines, "\n"), included, nil
 }
 
-// Reject protected components before resolveInclude cleans the path.
-// An ordinary ../guide.md is allowed if the result stays in the root.
-func scopedReference(ref string) bool {
-	if strings.HasPrefix(ref, "~/") {
-		return false
+// Only leading ./ and ../ may be removed from a scoped reference. A
+// missing or linked component followed by .. must never name a different
+// file. Check the original spelling even for an already included path.
+func (x *includer) resolve(dir, ref string) (string, error) {
+	if x.scoped == nil {
+		return resolveInclude(dir, ref), nil
 	}
-	for name := range strings.SplitSeq(filepath.ToSlash(ref), "/") {
-		if protectedDirectory(name) {
-			return false
+	if len(ref) > maxPathBytes {
+		return "", fs.ErrInvalid
+	}
+	root := filepath.Clean(x.scoped.root.Name())
+	if !filepath.IsAbs(ref) {
+		for strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "../") {
+			var part string
+			part, ref, _ = strings.Cut(ref, "/")
+			if part == ".." {
+				if dir == root {
+					return "", fs.ErrPermission
+				}
+				dir = filepath.Dir(dir)
+			}
+		}
+		if filepath.IsAbs(ref) || strings.HasPrefix(ref, "~/") {
+			return "", fs.ErrPermission
 		}
 	}
+	if ref == "." || !allowedPath(ref) || filepath.Clean(ref) != ref {
+		return "", errors.New("invalid or protected instruction path")
+	}
+	if !filepath.IsAbs(ref) {
+		return filepath.Join(dir, ref), nil
+	}
+	if rel, err := filepath.Rel(root, ref); err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", fs.ErrPermission
+	}
 
-	return true
+	return ref, nil
 }
 
 // include is the text that replaces the @ line ref, which names target.
-func (x *includer) include(ref, target string, depth int) (string, []string) {
+func (x *includer) include(ref, target string, depth int) (string, []string, error) {
 	key := target
 	if x.scoped == nil {
 		key = canonical(target)
@@ -149,18 +176,21 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 	}
 	switch {
 	case own:
-		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, target), nil
+		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, target), nil, nil
 	case seen:
-		return fmt.Sprintf("@%s (%s is included above)", ref, target), nil
+		return fmt.Sprintf("@%s (%s is included above)", ref, target), nil, nil
 	case depth > MaxIncludeDepth:
-		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, target), nil
+		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, target), nil, nil
 	}
 	if x.room <= 0 {
-		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, target), nil
+		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, target), nil, nil
 	}
 	data, err := x.read(target)
 	if err != nil {
-		return fmt.Sprintf("@%s (uah could not include %s: %s)", ref, target, reason(err)), nil
+		if x.scoped != nil {
+			return "", nil, err
+		}
+		return fmt.Sprintf("@%s (uah could not include %s: %s)", ref, target, reason(err)), nil, nil
 	}
 	body := string(data)
 	truncated := x.scoped != nil && len(data) > x.room
@@ -177,9 +207,12 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 		body += fmt.Sprintf("\n(cut: the included files passed %d bytes; read %s for the rest)", MaxIncludeBytes, target)
 	}
 	x.room -= len(body)
-	body, nested := x.expand(body, target, depth)
+	body, nested, err := x.expand(body, target, depth)
+	if err != nil {
+		return "", nil, err
+	}
 
-	return fmt.Sprintf("<include path=%q>\n%s\n</include>", target, body), append([]string{target}, nested...)
+	return fmt.Sprintf("<include path=%q>\n%s\n</include>", target, body), append([]string{target}, nested...), nil
 }
 
 func (x *includer) read(target string) ([]byte, error) {

@@ -21,8 +21,9 @@ import (
 // command, the switcher for each model request, and the ask for each
 // approval, so Run.SetMode applies from the next of each.
 type modeCell struct {
-	mu   sync.Mutex
-	mode approval.Mode
+	mu       sync.Mutex
+	mode     approval.Mode
+	revision uint64
 }
 
 // newModeCell starts with the run's mode, else the configured sandbox's.
@@ -36,16 +37,26 @@ func newModeCell(opts engine.Options, cfg Config) *modeCell {
 }
 
 func (c *modeCell) get() approval.Mode {
+	mode, _ := c.snapshot()
+
+	return mode
+}
+
+// The revision also detects a switch away and back between requests.
+func (c *modeCell) snapshot() (approval.Mode, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return c.mode
+	return c.mode, c.revision
 }
 
 func (c *modeCell) set(m approval.Mode) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.mode = m
+	if c.mode != m {
+		c.mode = m
+		c.revision++
+	}
 }
 
 // SetMode changes the permission mode from the next command, model
@@ -91,15 +102,21 @@ func (r sandboxRegistry) StaticDefinitions() []tool.Definition {
 // input, in the same position throughout a sequence of tool results.
 func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.Request) llm.Request {
 	return func(ctx context.Context, model llm.Request) llm.Request {
-		mode := w.mode.get()
+		mode, revision := w.mode.snapshot()
 		if w.bash != nil {
 			model.Tools = bashTools(model.Tools, *w.bash, w.policy(req, mode.Sandbox()))
 		}
 		if w.prepared == nil || !w.prepared.modes.changed(mode, model.Input) {
 			return model
 		}
-		f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
-		text := w.permissionUpdate(ctx, req, mode, f)
+		state := permissionState{mode: mode, revision: revision}
+		if mode.Sandbox() == sandbox.WorkspaceWrite {
+			state.grants = w.grants.Version()
+		}
+		text := w.prepared.modes.correction(ctx, state, func() string {
+			f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
+			return w.permissionUpdate(ctx, req, mode, f)
+		})
 		note := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}}
 		at := len(model.Input)
 		for i, item := range slices.Backward(model.Input) {
@@ -122,21 +139,60 @@ type preparedModes struct {
 	initial approval.Mode
 	mu      sync.Mutex
 	notes   map[string]approval.Mode // only guidance that changed mode during the run
+	live    *liveCorrection
+}
+
+type permissionState struct {
+	mode             approval.Mode
+	revision, grants uint64
+}
+
+type liveCorrection struct {
+	state permissionState
+	text  string
+}
+
+// Reuse the same correction across tool results until new guidance is
+// recorded. Keep module checks outside the lock. A clear or a newer
+// render can retire the pending entry before those checks finish.
+func (m *preparedModes) correction(ctx context.Context, state permissionState, render func() string) string {
+	m.mu.Lock()
+	if live := m.live; live != nil && live.state == state && live.text != "" {
+		m.mu.Unlock()
+		return live.text
+	}
+	pending := &liveCorrection{state: state}
+	m.live = pending
+	m.mu.Unlock()
+
+	text := render()
+	m.mu.Lock()
+	if m.live == pending && ctx.Err() == nil {
+		pending.text = text
+	}
+	m.mu.Unlock()
+
+	return text
 }
 
 func (m *preparedModes) remember(mode approval.Mode, corrections []core.UserInput) {
-	if mode == m.initial {
-		return
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, in := range corrections {
-		if contextprep.IsPrepared(in.Text) || contextprep.Topic(in.Text) == contextprep.SandboxTopic {
-			if m.notes == nil {
-				m.notes = make(map[string]approval.Mode)
-			}
-			m.notes[fingerprint(in.Text)] = mode
+		if !contextprep.IsPrepared(in.Text) && contextprep.Topic(in.Text) != contextprep.SandboxTopic {
+			continue
 		}
+		m.live = nil
+		if mode == m.initial {
+			if len(m.notes) > 0 {
+				delete(m.notes, fingerprint(in.Text))
+			}
+			continue
+		}
+		if m.notes == nil {
+			m.notes = make(map[string]approval.Mode)
+		}
+		m.notes[fingerprint(in.Text)] = mode
 	}
 }
 

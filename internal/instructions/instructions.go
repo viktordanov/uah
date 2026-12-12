@@ -176,7 +176,10 @@ func AssembleForScope(files []File, maxBytes int, scope *Scope) (text string, us
 			return "", nil, false, fmt.Errorf("failed to read %s: %w", f.Path, err)
 		}
 		var body string
-		body, f.Includes = x.expand(strings.TrimSpace(string(data)), f.Path, 0)
+		body, f.Includes, err = x.expand(strings.TrimSpace(string(data)), f.Path, 0)
+		if err != nil {
+			return "", nil, false, fmt.Errorf("expand instructions from %q: %w", f.Path, err)
+		}
 		if scope != nil && f.user {
 			scope.Initial = x.initialIncludes(scope.Root, f.Path)
 		}

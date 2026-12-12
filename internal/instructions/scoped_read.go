@@ -26,7 +26,6 @@ type scopedReader struct {
 	version   hash.Hash
 	linked    string // verified in-root target of a selected rule
 	truncated bool
-	exceeded  bool // an oversized file or include was rejected before reading
 }
 
 var errRuleLink = errors.New("cannot verify instruction link inside the trusted root")
@@ -64,8 +63,6 @@ func (r *scopedReader) read(rel string, limit int, rule bool) ([]byte, error) {
 		return nil, fs.ErrNotExist
 	}
 	if info.Size() > r.left {
-		r.exceeded = true
-
 		return nil, errRuleScan
 	}
 	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

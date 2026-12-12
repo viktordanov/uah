@@ -82,9 +82,9 @@ func TestScopeGlobalIncludes(t *testing.T) {
 	// A guessed external file cannot reveal the user's include history.
 	scopedFile(t, root, "AGENTS.md", "@"+private)
 	rules, err = restored.ForPaths([]string{root}, true)
-	require.NoError(t, err)
-	require.Len(t, rules, 1)
-	assert.NotContains(t, rules[0].Text, "included above")
+	require.ErrorContains(t, err, "cannot verify include")
+	assert.Empty(t, rules)
+	assert.NotContains(t, err.Error(), "included above")
 
 	// Task and patch scopes continue to stand on their own.
 	scopedFile(t, root, "api/AGENTS.md", "@../guide.md")

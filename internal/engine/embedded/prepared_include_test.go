@@ -1,0 +1,79 @@
+package embedded_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+func TestPatchRulesIncludeChangedWhilePending(t *testing.T) {
+	e := newEnv(t, applyPatch(apiPatch)...)
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "@outer.md")
+	outer := ruleFile(t, e.Workspace, "api/outer.md", "@policy.md")
+	ruleFile(t, e.Workspace, "api/policy.md", "verified policy")
+	embedded.BeforePatchWrite(t, func() {
+		assert.NoError(t, os.WriteFile(outer, []byte("@missing/../policy.md"), 0o600))
+	})
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "add api/new.go")
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "api/new.go"))
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "verified policy")
+	output := strings.Join(req[1].ToolOutputs, "\n")
+	assert.Contains(t, output, "could not recheck the instructions")
+	assert.Contains(t, output, "cannot verify include")
+}
+
+// A new call cannot acknowledge an error in lieu of instructions. Keep
+// the last verified rule through compaction and allow a fresh call on repair.
+func TestPatchRulesUnreadableInclude(t *testing.T) {
+	for _, dir := range []string{"workspace", "api"} {
+		t.Run(dir, func(t *testing.T) {
+			attempt := applyPatch(apiPatch)[0]
+			e := newEnv(t, fakellm.Reply{Text: "started"}, attempt, attempt, fakellm.Reply{Text: "blocked"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "compacted"}, attempt, fakellm.Reply{Text: "done"})
+			base := e.Workspace
+			if dir == "api" {
+				base = filepath.Join(base, dir)
+			}
+			ruleFile(t, base, "AGENTS.md", "@policy.md")
+			original := ruleFile(t, base, "policy.md", "currently verified rule")
+			s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+			send(t, s, ev, "inspect api/new.go")
+			require.NoError(t, os.Remove(original))
+			other := ruleFile(t, t.TempDir(), "other.md", "UNTRUSTED POLICY")
+			require.NoError(t, os.Symlink(other, original))
+			send(t, s, ev, "create api/new.go")
+			target := filepath.Join(e.Workspace, "api/new.go")
+			require.NoFileExists(t, target)
+			require.NoError(t, s.Compact())
+			send(t, s, ev, "continue")
+			req := e.llm.Requests()
+			require.Len(t, req, 6)
+			for _, r := range req {
+				assert.NotContains(t, strings.Join(r.DeveloperTexts, "\n"), "UNTRUSTED POLICY")
+				assert.NotContains(t, strings.Join(r.ToolOutputs, "\n"), "UNTRUSTED POLICY")
+			}
+			require.Len(t, req[3].ToolOutputs, 2)
+			for _, result := range req[3].ToolOutputs {
+				assert.Contains(t, result, "could not check the instructions")
+				assert.NotContains(t, result, "apply_patch paused")
+			}
+			last := strings.Join(req[5].DeveloperTexts, "\n")
+			assert.Equal(t, 1, strings.Count(last, "currently verified rule"))
+			assert.Contains(t, last, "cannot verify instruction link")
+			require.NoError(t, os.Remove(original))
+			ruleFile(t, base, "policy.md", "currently verified rule")
+			send(t, s, ev, "create api/new.go now")
+			assert.Equal(t, "package api\n", readFile(t, target))
+		})
+	}
+}

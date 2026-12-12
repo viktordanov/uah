@@ -334,7 +334,7 @@ type selectedRule struct {
 
 func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (selectedRule, error) {
 	reader.version = sha256.New()
-	reader.truncated, reader.exceeded = false, false
+	reader.truncated = false
 	var f selectedRule
 	f.Directory = filepath.Join(s.Root, dir)
 	for _, name := range append([]string{"AGENTS.override.md", "AGENTS.md"}, s.FallbackFilenames...) {
@@ -367,10 +367,11 @@ func (f selectedRule) expand(x *includer, limit int) (Rule, error) {
 		return Rule{Directory: f.Directory}, nil
 	}
 	reader := x.scoped
-	reader.version, reader.truncated, reader.exceeded = f.source, f.Truncated, false
-	f.Text, _ = x.expand(f.Text, f.File, 0)
-	if reader.left < 0 || reader.exceeded {
-		return Rule{}, fmt.Errorf("read instructions from %q: %w", f.File, errRuleScan)
+	reader.version, reader.truncated = f.source, f.Truncated
+	var err error
+	f.Text, _, err = x.expand(f.Text, f.File, 0)
+	if err != nil {
+		return Rule{}, fmt.Errorf("read instructions from %q: %w", f.File, err)
 	}
 	fmt.Fprintf(reader.version, "%s\x00%s", f.File, f.Text)
 	f.Version = hex.EncodeToString(reader.version.Sum(nil)[:12])

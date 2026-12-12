@@ -68,21 +68,23 @@ func TestScopedRulesConfined(t *testing.T) {
 	outside := scopedFile(t, other, "AGENTS.md", "EXTERNAL")
 	scopedFile(t, root, ".git/AGENTS.md", "PROTECTED")
 	scopedFile(t, root, ".codex/token", "PROTECTED")
-	scopedFile(t, root, "api/AGENTS.md", "local rules\n@"+outside+"\n@../escape/AGENTS.md\n@../alias/token\n@../.codex/token")
+	scopedFile(t, root, "api/AGENTS.md", "incomplete rules\n@"+outside+"\n@../escape/AGENTS.md\n@../alias/token\n@../.codex/token")
+	scopedFile(t, root, "local/AGENTS.md", "local rules")
 	require.NoError(t, os.Symlink(other, filepath.Join(root, "escape")))
 	require.NoError(t, os.Symlink(".codex", filepath.Join(root, "alias")))
 	require.NoError(t, os.Mkdir(filepath.Join(root, "docs"), 0o700))
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "docs/AGENTS.md")))
 	scope := instructions.Scope{Root: root}
-	paths := []string{outside, "../unsafe/file", "escape/file.go", ".git/a", "docs/new.md", "api/one.go"}
+	paths := []string{outside, "../unsafe/file", "escape/file.go", ".git/a", "docs/new.md", "api/one.go", "local/main.go"}
 	rules, err := scope.Refresh(paths, nil)
 	require.ErrorContains(t, err, "cannot verify instruction link")
+	require.ErrorContains(t, err, "cannot verify include")
 	require.Len(t, rules, 1, "an uncertain rule must not look like a deletion")
 	assert.Contains(t, rules[0].Text, "local rules")
 	assert.NotContains(t, rules[0].Text, "EXTERNAL")
 	assert.NotContains(t, rules[0].Text, "PROTECTED")
 	_, err = scope.ForPaths(paths, false)
-	require.ErrorContains(t, err, "cannot verify instruction link")
+	require.ErrorContains(t, err, "cannot verify include")
 }
 
 func TestScopedRuleFileLinks(t *testing.T) {
@@ -166,12 +168,17 @@ func TestScopedRulesRejectProtectedIncludeSuffix(t *testing.T) {
 	root := t.TempDir()
 	scopedFile(t, root, "api/policy", "WRONG FILE")
 	scopedFile(t, root, "guide", "local guide")
-	scopedFile(t, root, "api/AGENTS.md", "@policy/.git/config\n@policy/.SSH/key\n@.git/../policy\n@../guide")
-	rules, err := (instructions.Scope{Root: root}).ForPaths([]string{"api/.git/config"}, false)
+	scope := instructions.Scope{Root: root}
+	for _, ref := range []string{"policy/.git/config", "policy/.SSH/key", ".git/../policy"} {
+		scopedFile(t, root, "api/AGENTS.md", "@"+ref+"\n@../guide")
+		rules, err := scope.ForPaths([]string{"api/.git/config"}, false)
+		require.ErrorContains(t, err, "cannot verify include")
+		assert.Empty(t, rules)
+	}
+	scopedFile(t, root, "api/AGENTS.md", "@../guide")
+	rules, err := scope.ForPaths([]string{"api/.git/config"}, false)
 	require.NoError(t, err)
 	require.Len(t, rules, 1, "protected children still inherit ancestor rules")
-	assert.NotContains(t, rules[0].Text, "WRONG FILE")
-	assert.Equal(t, 3, strings.Count(rules[0].Text, "outside the instruction root"))
 	assert.Contains(t, rules[0].Text, "local guide")
 }
 
