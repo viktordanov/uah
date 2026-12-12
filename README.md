@@ -163,7 +163,7 @@ uah keeps everything of its own in `~/.uah`, not `~/.codex`; the [configuration]
 
 ---
 
-<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go" -->
+<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go internal/app/context.go internal/systemskills/skills/uah-customization/SKILL.md" -->
 ## Context preparation
 
 Every new session, a subagent's included, starts with one message of facts the model would otherwise learn by failing: which shell runs its commands and which constructs break there (fish, zsh, macOS's bash 3.2, BSD flags), what the sandbox lets it write and where its private `$TMPDIR` is, the git branch and status, which AGENTS.md and CLAUDE.md files are already loaded, and how to size command output. In the agent benchmark, v1.8.0 took 13% less wall time and ran 39% fewer failed commands than v1.7.5, which had no such message.
