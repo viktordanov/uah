@@ -35,17 +35,20 @@ type Anchored struct {
 	LeftTopEdge bool
 }
 
+// CanScrollTranscript reports whether manual scrolling controls the
+// visible transcript. Search and rewind position their own windows,
+// even while waiting for a match or a page. An agent shown in place
+// of the main transcript has its own independent scroll position.
+func (s State) CanScrollTranscript() bool {
+	return s.Mode == ModeChat && s.Peek == nil && (s.ViewShown() || (s.Find == nil && s.Backtrack == nil))
+}
+
 // ContinueScroll consumes queued movement after a page arrives. Limit
 // each step to a terminal height so even a one-row viewport walks exact
 // lines and the shell can accept new input between steps.
 type ContinueScroll struct{}
 
 func (s *State) continueScroll() {
-	if s.Backtrack != nil || s.Find != nil || s.ViewShown() || s.Mode != ModeChat {
-		s.clearPendingScroll()
-
-		return
-	}
 	if step := min(s.PendingScroll, max(1, s.anchorLayout.height)); step > 0 {
 		// Spend explicit input first. The edge timer's contribution
 		// remains cancellable even when this step spans another page.
@@ -158,6 +161,17 @@ func (s *State) toBottom() {
 // follow drops the anchor and the new-output pill once the window follows
 // the bottom again.
 func (s *State) follow() {
+	// A release delivered to a different view never reaches the drag.
+	if sel := s.Selection; sel != nil && sel.Dragging && !s.CanSelectTranscript() {
+		s.Selection = nil
+		s.stopEdgeScroll()
+	}
+	// Cancel unspent rows when another view takes over. Waiting until
+	// the read finishes would let a quick open and cancel move the
+	// original window, depending on when the page arrived.
+	if s.PendingScroll > 0 && (s.ViewShown() || !s.CanScrollTranscript()) {
+		s.clearPendingScroll()
+	}
 	if !s.Pinned() {
 		s.Anchor, s.NewBelow = TextPos{}, false
 		s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, 0, 0

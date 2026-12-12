@@ -80,6 +80,12 @@ type clicks struct {
 	n    int
 }
 
+// CanSelectTranscript reports whether the main transcript takes mouse
+// presses, motion and releases. Search and rewind still show its rows.
+func (s State) CanSelectTranscript() bool {
+	return s.Mode == ModeChat && s.Peek == nil && s.View == nil
+}
+
 // onSelection handles the mouse's intents; ok is false for other events.
 // Esc clears a selection and does nothing else; typing, sending, and
 // changing the view clear it and go on.

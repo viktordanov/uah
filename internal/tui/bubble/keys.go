@@ -326,9 +326,6 @@ func (m Model) onPickerKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 const wheelLines = 3
 
 func (m Model) onWheel(msg term.MouseWheelMsg) (term.Model, term.Cmd) {
-	if m.st.Mode == state.ModePicker {
-		return m, nil
-	}
 	lines := wheelLines
 	switch msg.Button {
 	case term.MouseWheelUp:
@@ -338,7 +335,7 @@ func (m Model) onWheel(msg term.MouseWheelMsg) (term.Model, term.Cmd) {
 		return m, nil
 	}
 	model, cmd := m.scroll(lines)
-	if sel := m.st.Selection; sel != nil && sel.Dragging {
+	if m.scrollingSelection() {
 		// The text under the mouse moved: the selection follows it.
 		m = model.(Model) //nolint:forcetypeassert // scroll returns a Model
 		m.View()
@@ -371,6 +368,9 @@ func (m Model) scroll(lines int) (term.Model, term.Cmd) {
 }
 
 func (m Model) scrollStep(move state.ScrollBy) (term.Model, term.Cmd) {
+	if move.Lines == 0 || !m.st.CanScrollTranscript() {
+		return m, nil
+	}
 	// With more history, let the renderer walk the whole step. Its
 	// anchor report includes any rows past the loaded edge.
 	if move.Lines > 0 && (m.st.ViewShown() || m.st.OlderRuns == 0) {
@@ -380,9 +380,6 @@ func (m Model) scrollStep(move state.ScrollBy) (term.Model, term.Cmd) {
 		if m.cache.MaxScroll() >= 0 {
 			return m, nil
 		}
-	}
-	if move.Lines == 0 {
-		return m, nil
 	}
 
 	return m.dispatch(move)

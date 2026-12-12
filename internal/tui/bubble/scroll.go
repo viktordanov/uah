@@ -12,7 +12,12 @@ func (m Model) anchor() Model {
 	if m.st.ViewShown() { // else the session's transcript shows: render/screen.go
 		st = *m.st.View.St
 	}
-	if m.st.Mode != state.ModeChat || m.st.Backtrack != nil || m.st.Find != nil || !st.Pinned() || m.w <= 0 || m.h <= 0 {
+	if !m.st.CanScrollTranscript() {
+		m.pointer.dragged = false // an outstanding tick cannot resume a hidden drag on exit
+
+		return m
+	}
+	if !st.Pinned() || m.w <= 0 || m.h <= 0 {
 		return m
 	}
 	m.View()

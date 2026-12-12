@@ -38,7 +38,7 @@ func (c *Cache) notes(s state.State, out []string, w int) {
 		return
 	}
 	toastRow := len(out) - 1
-	if s.NewBelow && s.Scroll > 0 && (s.Selection == nil || !s.Selection.Dragging) {
+	if s.NewBelow && s.Scroll > 0 && s.CanScrollTranscript() && (s.Selection == nil || !s.Selection.Dragging) {
 		if label := fitting(pillLabels, w-2); label != "" {
 			row, at := len(out)-1, (w-ansi.StringWidth(label))/2
 			out[row] = c.styles.Note(out[row], label, at)

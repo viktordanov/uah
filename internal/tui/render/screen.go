@@ -363,7 +363,7 @@ func (st *Styles) compactFooter(s state.State, w int) string {
 	}
 	left := line(full)
 	hint := compactHint(s)
-	if s.Scroll > 0 {
+	if s.Scroll > 0 && s.CanScrollTranscript() {
 		hint = "scrolled up · end returns "
 	}
 	if s.Shell {

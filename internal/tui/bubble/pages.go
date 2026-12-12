@@ -45,8 +45,11 @@ type olderMsg struct {
 // search must see the whole transcript; rewind only needs another page
 // when the requested message predates the ones already offered.
 func (m *Model) requestHistory() term.Cmd {
-	if m.pages.older == nil && m.pages.step == nil && m.st.PendingScroll == 0 {
-		return nil
+	if m.st.PendingScroll == 0 {
+		m.pages.step = nil // a queued step lost its rows to an overlay or cancellation
+		if m.pages.older == nil {
+			return nil
+		}
 	}
 	if m.st.Quitting || (m.st.OlderRuns == 0 && m.st.PendingScroll == 0) {
 		m.pages.reset(nil)
@@ -69,7 +72,7 @@ func (m *Model) nextHistoryStep(search bool) term.Cmd {
 	switch {
 	case search:
 	case m.st.Backtrack != nil && m.st.Backtrack.Earlier > 0:
-	case m.st.Backtrack != nil || m.st.Find != nil:
+	case !m.st.CanScrollTranscript():
 		return nil
 	case m.st.PendingScroll > 0:
 		// A burst of input can span several frames in one page. Finish
@@ -138,8 +141,7 @@ func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
 }
 
 func (m Model) moveHistory(intent any) (term.Model, term.Cmd) {
-	drag := m.pointer.dragged && m.st.PendingScroll > 0 && m.st.Selection != nil && m.st.Selection.Dragging &&
-		m.st.Backtrack == nil && m.st.Find == nil && !m.st.ViewShown()
+	drag := m.pointer.dragged && m.st.PendingScroll > 0 && m.scrollingSelection()
 	next, cmd := m.dispatch(intent)
 	if nm, ok := next.(Model); ok && drag {
 		// A held drag may have stopped its edge timer at the previous
