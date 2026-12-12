@@ -159,7 +159,7 @@ func TestPruneCachesLastChecks(t *testing.T) {
 			locks, reason := idx.lockFamily(sessions, f.id)
 			defer locks.close()
 			require.Empty(t, reason)
-			require.True(t, item.stillOwned(f.sessions, idx, locks.files))
+			require.True(t, item.stillOwned(t.Context(), f.sessions, idx, &locks))
 			dir, err := os.Open(f.dir)
 			require.NoError(t, err)
 			defer dir.Close()
@@ -183,13 +183,13 @@ func TestPruneCachesLastChecks(t *testing.T) {
 				cacheWrite(t, filepath.Join(f.dir, cachePin), "")
 				stamp := tree.rootModified.Add(time.Second)
 				require.NoError(t, os.Chtimes(f.dir, stamp, stamp))
-				n, err := tree.remove(t.Context(), dir, func() bool { return item.stillOwned(f.sessions, idx, locks.owner) })
+				n, err := tree.remove(t.Context(), dir, func() bool { return item.stillOwned(t.Context(), f.sessions, idx, &locks) })
 				require.Error(t, err)
 				assert.Zero(t, n)
 				assert.FileExists(t, f.payload)
 				return
 			}
-			assert.False(t, item.stillOwned(f.sessions, idx, locks.files))
+			assert.False(t, item.stillOwned(t.Context(), f.sessions, idx, &locks))
 			assert.FileExists(t, f.payload)
 		})
 	}

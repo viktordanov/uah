@@ -152,7 +152,7 @@ func TestPruneCachesRechecksAfterLastHashBlock(t *testing.T) {
 					require.NoError(t, os.Chtimes(f.dir, tree.rootModified, tree.rootModified))
 				}
 			})
-			n, err := tree.remove(ctx, dir, func() bool { return item.stillOwned(f.sessions, idx, locks.owner) })
+			n, err := tree.remove(ctx, dir, func() bool { return item.stillOwned(t.Context(), f.sessions, idx, &locks) })
 			if change == "cancel" {
 				assert.ErrorIs(t, err, context.Canceled)
 			} else {

@@ -171,3 +171,70 @@ func TestPruneCachesUnreadableCompetingClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCachesSidecarWriteDuringRemoval(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"unrelated", "owner", "new child", "child lock", "new claim"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+			next := cacheData(t, f.dir, "def")
+			first, second := min(f.payload, next), max(f.payload, next)
+			require.NoError(t, writeSidecar(f.sessions, "other", Sidecar{Source: SourceRun}))
+			if scenario == "child lock" {
+				cacheSession(t, f.state, "child", f.id, -time.Hour)
+			}
+			ctx := afterCacheUnlink{Context: t.Context(), first: first}
+			ctx.change = sync.OnceFunc(func() {
+				switch scenario {
+				case "child lock":
+					path := filepath.Join(f.sessions, "child.lock")
+					require.NoError(t, os.Rename(path, path+".old"))
+					cacheWrite(t, path, "")
+				case "new claim":
+					dir, err := openCacheSessions(f.sessions)
+					require.NoError(t, err)
+					defer dir.Close()
+					record, err := readCacheRecord(dir, f.id)
+					require.NoError(t, err)
+					record.SessionID = "other"
+					require.NoError(t, saveCacheRecord(dir, record))
+				default:
+					id := "other"
+					if scenario == "owner" {
+						id = f.id
+					}
+					require.NoError(t, updateSidecar(f.sessions, id, func(sc *Sidecar) bool {
+						sc.LastActivity = time.Now()
+						if scenario == "new child" {
+							sc.Parent = f.id
+						}
+						return true
+					}))
+				}
+			})
+			report, err := PruneCaches(ctx, f.state, CachePolicy{Delete: true, Budget: new(int64)})
+			if scenario == "unrelated" {
+				require.NoError(t, err)
+				assert.Equal(t, int64(6), report.Removed)
+				assert.NoFileExists(t, second)
+			} else {
+				require.Error(t, err)
+				assert.Equal(t, int64(3), report.Removed)
+				assert.FileExists(t, second)
+			}
+		})
+	}
+}
+
+func TestPruneCachesUnrelatedWriteBeforeSelection(t *testing.T) {
+	t.Parallel()
+	f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+	sessions, idx := f.index(t)
+	require.NoError(t, lockCachePrune(sessions))
+	var out CachePrune
+	require.NoError(t, out.discover(t.Context(), sessions, idx))
+	require.NoError(t, updateSidecar(f.sessions, "other", func(sc *Sidecar) bool { sc.LastActivity = time.Now(); return true }))
+	require.NoError(t, out.apply(t.Context(), sessions, idx, CachePolicy{OlderThan: time.Minute}, time.Now()))
+	assert.Equal(t, int64(3), out.Selected)
+	assert.FileExists(t, f.payload)
+}

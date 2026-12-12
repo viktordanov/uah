@@ -313,15 +313,15 @@ func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheInd
 	if err := budget.confirm(ctx, sessions, idx, c); err != nil {
 		return err
 	}
-	if !idx.recordsCurrent(ctx, sessions) || !tree.intact(dir) || !c.stillOwned(sessions.Name(), idx, locks.files) {
+	if !idx.recordsCurrent(ctx, sessions) || !tree.intact(dir) || !c.stillOwned(ctx, sessions.Name(), idx, &locks) {
 		return nil
 	}
 	c.Action, c.Reason = "would delete", ""
 	if remove {
-		// All family locks stay held. Only the owner's two lock names and
-		// the fixed ownership path need rechecking for every entry.
+		// All family locks stay held. A changed store timestamp triggers
+		// a fresh family check in addition to the per-file owner checks.
 		c.Removed, err = tree.remove(ctx, dir, func() bool {
-			return c.stillOwned(sessions.Name(), idx, locks.owner)
+			return c.stillOwned(ctx, sessions.Name(), idx, &locks)
 		})
 		c.Action = "deleted"
 		if err != nil {
@@ -334,13 +334,13 @@ func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheInd
 
 // Large cache hashes can take seconds. Walk the entire path from the
 // state directory again so renames of any ancestor also invalidate the plan.
-func (c *CacheItem) stillOwned(sessionsDir string, idx cacheIndex, locks []*os.File) bool {
+func (c *CacheItem) stillOwned(ctx context.Context, sessionsDir string, idx cacheIndex, locks *cacheLocks) bool {
 	sessions, err := openCacheSessions(sessionsDir)
 	if err != nil {
 		return false
 	}
 	defer sessions.Close()
-	if !idx.locksCurrent(sessions, locks) {
+	if !idx.locksCurrent(ctx, sessions, c.Session, locks) {
 		return false
 	}
 	parent, err := cacheParent(sessions, c.Session, c.owner.Scratch, false)

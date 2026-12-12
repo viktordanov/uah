@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,7 @@ func lockCachePrune(sessions *os.File) error {
 // Cache ownership must be unique across the store. A child can outlive
 // the turn that started it, so lock a whole related family together.
 type cacheIndex struct {
+	sidecars map[string]cacheRecordStamp
 	parents  map[string]string
 	children map[string][]string
 	records  map[string]cacheRecordStamp
@@ -42,7 +44,8 @@ type cacheIndex struct {
 
 func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 	idx := cacheIndex{
-		parents: make(map[string]string), children: make(map[string][]string),
+		sidecars: make(map[string]cacheRecordStamp),
+		parents:  make(map[string]string), children: make(map[string][]string),
 		records: make(map[string]cacheRecordStamp), entries: make(map[string][]cacheDirectory),
 		ids: make(map[string]int), dirs: make(map[diskIdentity]int),
 	}
@@ -60,6 +63,11 @@ func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 			return idx, err
 		}
 		if id, ok := strings.CutSuffix(name, sidecarSuffix); ok && diskSessionID(id) {
+			stamp, err := recordStamp(sessions, name)
+			if err != nil {
+				continue
+			}
+			idx.sidecars[id] = stamp
 			var sc Sidecar
 			if readDiskJSON(sessions, name, &sc) {
 				idx.parents[id] = sc.Parent
@@ -119,10 +127,11 @@ func (idx cacheIndex) family(id string) []string {
 // Lease and runner locks must already exist for the owner. Never create
 // a lock to preview a prune, or to bless a directory copied from elsewhere.
 type cacheLocks struct {
-	files []*os.File
-	owner []*os.File // fixed subset for checking each unlink
-	last  time.Time
-	lease time.Time
+	checked time.Time
+	files   []*os.File
+	owner   []*os.File // fixed subset for checking each unlink
+	last    time.Time
+	lease   time.Time
 }
 
 func (l *cacheLocks) close() {
@@ -131,8 +140,12 @@ func (l *cacheLocks) close() {
 	}
 }
 
+func cacheLockSuffixes() [2]string {
+	return [2]string{cacheLeaseSuffix, ".lock"}
+}
+
 func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
-	for _, suffix := range []string{cacheLeaseSuffix, ".lock"} {
+	for _, suffix := range cacheLockSuffixes() {
 		name := id + suffix
 		file, err := openDiskChild(sessions, name, false)
 		if id != owner && errors.Is(err, fs.ErrNotExist) {
@@ -163,13 +176,30 @@ func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 	return nil
 }
 
-// Advisory locks protect the opened files. Ensure their names still
-// identify those same files in the original, unchanged owner index.
-func (idx cacheIndex) locksCurrent(sessions *os.File, files []*os.File) bool {
+// A sidecar replacement changes the store timestamp even if it belongs
+// to an unrelated session. Rebuild the index only on change. Reuse the
+// checked timestamp for the remaining files under this family's locks.
+func (idx cacheIndex) locksCurrent(ctx context.Context, sessions *os.File, id string, locks *cacheLocks) bool {
 	info, err := sessions.Stat()
-	if err != nil || diskID(info) != idx.root || !info.ModTime().Equal(idx.stamp) {
+	if err != nil || diskID(info) != idx.root {
 		return false
 	}
+	files := locks.owner
+	if locks.checked.IsZero() {
+		files = locks.files
+		locks.checked = idx.stamp
+	}
+	if !info.ModTime().Equal(locks.checked) {
+		if !idx.familyCurrent(ctx, sessions, id, locks) {
+			return false
+		}
+		now, err := sessions.Stat()
+		if err != nil || !now.ModTime().Equal(info.ModTime()) {
+			return false
+		}
+		files = locks.files
+	}
+	locks.checked = info.ModTime()
 	for _, held := range files {
 		current, err := openDiskChild(sessions, filepath.Base(held.Name()), false)
 		if err != nil {
@@ -180,6 +210,40 @@ func (idx cacheIndex) locksCurrent(sessions *os.File, files []*os.File) bool {
 		original, err := held.Stat()
 		if statErr != nil || err != nil || !privateCacheFile(now) || !os.SameFile(original, now) {
 			return false
+		}
+	}
+
+	return true
+}
+
+// sessions is a fresh handle opened by stillOwned. Any change to a
+// registration, relative, or previously missing family lock invalidates
+// the deletion, even when the candidate's own paths are unchanged.
+func (idx cacheIndex) familyCurrent(ctx context.Context, sessions *os.File, id string, locks *cacheLocks) bool {
+	current, err := indexCaches(ctx, sessions)
+	if err != nil || current.root != idx.root || !maps.Equal(current.records, idx.records) {
+		return false
+	}
+	family := idx.family(id)
+	if !slices.Equal(family, current.family(id)) {
+		return false
+	}
+	held := make(map[string]bool, len(locks.files))
+	for _, file := range locks.files {
+		held[filepath.Base(file.Name())] = true
+	}
+	for _, sid := range family {
+		parent, ok := current.parents[sid]
+		if !ok || parent != idx.parents[sid] || current.sidecars[sid] != idx.sidecars[sid] {
+			return false
+		}
+		for _, suffix := range cacheLockSuffixes() {
+			name := sid + suffix
+			if !held[name] {
+				if _, err := recordStamp(sessions, name); !errors.Is(err, fs.ErrNotExist) {
+					return false
+				}
+			}
 		}
 	}
 

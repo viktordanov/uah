@@ -84,7 +84,7 @@ func newApprovalEnv(t *testing.T, o approvalOpts, replies func(outside string) [
 	if o.mode != "" {
 		settings = settings.WithMode(o.mode)
 	}
-	e.s, err = session.Open(context.Background(), eng, session.Options{Settings: settings, Interactive: o.interactive, Hooks: runner, Stream: o.stream})
+	e.s, err = session.Open(context.Background(), eng, session.Options{Settings: settings, Interactive: o.interactive, Hooks: runner, Stream: o.stream, SessionsDir: filepath.Join(e.StateDir, "sessions"), Source: session.SourceRun})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = e.s.Close() })
 	e.ev = &events{t: t, s: e.s}
