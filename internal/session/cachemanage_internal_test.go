@@ -13,6 +13,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Fixtures have no running shell. Hold the same session lease through
+// registration, then release it so cleanup can inspect the fixture.
+func prepareTestCache(sessionsDir, id, scratch, command string) error {
+	use, err := beginCacheUse(sessionsDir, id, "")
+	if err != nil {
+		return err
+	}
+	defer use.close()
+
+	return use.managed(id).PrepareGoCache(sessionsDir, id, scratch, command)
+}
+
 func TestPrepareGoCacheConcurrentAndLazy(t *testing.T) {
 	t.Parallel()
 	sessions := filepath.Join(t.TempDir(), "sessions")
@@ -21,7 +33,7 @@ func TestPrepareGoCacheConcurrentAndLazy(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(sessions, "operations", id, scratch), 0o700))
 	}
 	for _, command := range []string{"go build ./...", "sh run.sh", "echo $UAH_GO_CACHE_OLD", "echo ${UAH_GO_CACHE_LEGACY}"} {
-		require.NoError(t, PrepareGoCache(sessions, id, TempDirName, command))
+		require.NoError(t, prepareTestCache(sessions, id, TempDirName, command))
 	}
 	assert.NoDirExists(t, GoCachePath(TempDir(sessions, id)))
 	assert.NoFileExists(t, filepath.Join(sessions, id+cacheRecordSuffix))
@@ -32,7 +44,7 @@ func TestPrepareGoCacheConcurrentAndLazy(t *testing.T) {
 			use, err := beginCacheUse(sessions, id, "")
 			assert.NoError(t, err)
 			defer use.close()
-			assert.NoError(t, PrepareGoCache(sessions, id, scratch, `GOCACHE="${UAH_GO_CACHE}" go test`))
+			assert.NoError(t, use.managed(id).PrepareGoCache(sessions, id, scratch, `GOCACHE="${UAH_GO_CACHE}" go test`))
 		})
 	}
 	wg.Wait()
@@ -69,14 +81,14 @@ func TestPrepareGoCacheRefusesAdoptionAndLinks(t *testing.T) {
 			case "existing directory", "indirect script":
 				require.NoError(t, os.MkdirAll(dir, 0o700))
 				if what == "indirect script" {
-					require.NoError(t, PrepareGoCache(sessions, id, TempDirName, "sh run.sh"))
+					require.NoError(t, prepareTestCache(sessions, id, TempDirName, "sh run.sh"))
 					cacheData(t, dir, "abc")
 				}
 			default:
 				require.NoError(t, os.MkdirAll(filepath.Dir(symlink), 0o700))
 				require.NoError(t, os.Symlink(other, symlink))
 			}
-			require.Error(t, PrepareGoCache(sessions, id, TempDirName, cacheBuild))
+			require.Error(t, prepareTestCache(sessions, id, TempDirName, cacheBuild))
 			entries, err := os.ReadDir(other)
 			require.NoError(t, err)
 			assert.Empty(t, entries)
@@ -206,11 +218,53 @@ func TestCacheLeaseThroughStateAlias(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, before.ModTime(), after.ModTime())
 			assert.NoFileExists(t, filepath.Join(f.sessions, "absent-parent"+cacheLeaseSuffix))
-			assert.Error(t, PrepareGoCache(sessions, f.id, TempDirName, cacheBuild))
+			assert.Error(t, prepareTestCache(sessions, f.id, TempDirName, cacheBuild))
 			out, err := PruneCaches(t.Context(), alias, CachePolicy{Delete: true, Budget: new(int64)})
 			assert.Error(t, err)
 			assert.Zero(t, out.Removed)
 			assert.Equal(t, int64(3), f.deleteAll(t).Removed)
+		})
+	}
+}
+
+func TestCacheLeaseRequiresOriginalOpenFile(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"replaced", "closed", "only parent"} {
+		t.Run(name, func(t *testing.T) {
+			f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+			path := filepath.Join(f.sessions, f.id+cacheLeaseSuffix)
+			if name == "only parent" {
+				cacheWrite(t, path, "broken")
+			}
+			use, err := beginCacheUse(f.sessions, f.id, "parent")
+			require.NoError(t, err)
+			closeUse := sync.OnceFunc(use.close)
+			defer closeUse()
+			lease := use.managed(f.id)
+			temp := TempDir(f.sessions, f.id)
+			if name != "only parent" {
+				require.Equal(t, f.dir, lease.Path(f.sessions, f.id, temp))
+			}
+			switch name {
+			case "replaced":
+				require.NoError(t, os.Rename(path, path+".saved"))
+				cacheWrite(t, path, "")
+			case "closed":
+				closeUse()
+			case "only parent":
+				require.NotNil(t, use.managed("parent"))
+				require.NoError(t, os.Truncate(path, 0))
+			}
+			assert.Empty(t, lease.Path(f.sessions, f.id, temp))
+			for _, scratch := range ScratchDirNames() {
+				assert.ErrorIs(t, lease.PrepareGoCache(f.sessions, f.id, scratch, cacheBuild), errNoCacheLease)
+				err := lease.PrepareGoCache(f.sessions, f.id, scratch, "sh indirect.sh")
+				if name == "only parent" {
+					assert.NoError(t, err)
+				} else {
+					assert.ErrorIs(t, err, errNoCacheLease)
+				}
+			}
 		})
 	}
 }

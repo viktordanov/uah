@@ -145,7 +145,7 @@ func (w *wiring) sandboxedBash(req core.Request, opsDir, realShell string) (tool
 		Translator: newBash(plain), plainShell: plain, mode: w.mode, approver: w.e.cfg.Approver, ask: w.ask, grants: w.grants,
 		policy: func(m sandbox.Mode) sandbox.Policy { return w.policy(req, m) },
 		cache: func(command string) error {
-			return uahsession.PrepareGoCache(w.l.SessionsDir, req.SessionID, uahsession.TempDirName, command)
+			return w.cacheLease.PrepareGoCache(w.l.SessionsDir, req.SessionID, uahsession.TempDirName, command)
 		},
 		ctx: context.Background(), cwd: req.Workspace, warn: w.l.Stderr,
 	}

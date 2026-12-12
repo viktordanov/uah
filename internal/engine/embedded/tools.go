@@ -301,7 +301,7 @@ func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
 	p.TempDir = uahsession.TempDir(w.l.SessionsDir, req.SessionID)
 	env := map[string]string{}
 	maps.Copy(env, p.SetEnv)
-	env[uahsession.GoCacheEnv] = uahsession.GoCachePath(p.TempDir)
+	env[uahsession.GoCacheEnv] = w.cacheLease.Path(w.l.SessionsDir, req.SessionID, p.TempDir)
 	p.SetEnv = env
 	if dir := w.e.cfg.SandboxDir; dir != "" {
 		// The sandbox scripts run outside the sandbox (sandbox.Shell).

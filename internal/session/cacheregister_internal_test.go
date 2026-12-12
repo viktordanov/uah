@@ -18,7 +18,7 @@ func TestPrepareGoCacheRetriesRegistration(t *testing.T) {
 			for _, scratch := range ScratchDirNames() {
 				require.NoError(t, os.MkdirAll(filepath.Join(sessions, "operations", id, scratch), 0o700))
 			}
-			require.NoError(t, PrepareGoCache(sessions, id, TempDirName, cacheBuild))
+			require.NoError(t, prepareTestCache(sessions, id, TempDirName, cacheBuild))
 			first := cacheData(t, GoCachePath(TempDir(sessions, id)), "keep the first cache")
 			store, err := openCacheSessions(sessions)
 			require.NoError(t, err)
@@ -60,8 +60,8 @@ func TestPrepareGoCacheRetriesRegistration(t *testing.T) {
 				}
 			}
 			assert.NoDirExists(t, target)
-			require.NoError(t, PrepareGoCache(sessions, id, ReviewTempDirName, cacheBuild))
-			require.NoError(t, PrepareGoCache(sessions, id, TempDirName, cacheBuild))
+			require.NoError(t, prepareTestCache(sessions, id, ReviewTempDirName, cacheBuild))
+			require.NoError(t, prepareTestCache(sessions, id, TempDirName, cacheBuild))
 			got, err := readCacheRecord(store, id)
 			require.NoError(t, err)
 			require.Len(t, got.Caches, 2)
@@ -88,7 +88,7 @@ func checkCacheCollision(t *testing.T, sessions, id string, parent *os.File, nam
 	before, err := os.Lstat(target)
 	require.NoError(t, err)
 	require.Error(t, publishCache(int(parent.Fd()), name))
-	require.Error(t, PrepareGoCache(sessions, id, ReviewTempDirName, cacheBuild))
+	require.Error(t, prepareTestCache(sessions, id, ReviewTempDirName, cacheBuild))
 	after, err := os.Lstat(target)
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(before, after))
@@ -110,18 +110,18 @@ func TestPrepareGoCacheRetriesRecordPermissionFailure(t *testing.T) {
 	const id = "one"
 	require.NoError(t, os.MkdirAll(ReviewTempDir(sessions, id), 0o700))
 	require.NoError(t, os.MkdirAll(TempDir(sessions, id), 0o700))
-	require.NoError(t, PrepareGoCache(sessions, id, ReviewTempDirName, cacheBuild))
+	require.NoError(t, prepareTestCache(sessions, id, ReviewTempDirName, cacheBuild))
 	manifest := filepath.Join(sessions, id+cacheRecordSuffix)
 	before, err := os.ReadFile(manifest)
 	require.NoError(t, err)
 	require.NoError(t, os.Chmod(sessions, 0o500))
-	err = PrepareGoCache(sessions, id, TempDirName, cacheBuild)
+	err = prepareTestCache(sessions, id, TempDirName, cacheBuild)
 	require.NoError(t, os.Chmod(sessions, 0o700))
 	require.ErrorIs(t, err, os.ErrPermission)
 	assert.NoDirExists(t, GoCachePath(TempDir(sessions, id)))
 	after, err := os.ReadFile(manifest)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
-	require.NoError(t, PrepareGoCache(sessions, id, TempDirName, cacheBuild))
-	require.NoError(t, PrepareGoCache(sessions, id, ReviewTempDirName, cacheBuild))
+	require.NoError(t, prepareTestCache(sessions, id, TempDirName, cacheBuild))
+	require.NoError(t, prepareTestCache(sessions, id, ReviewTempDirName, cacheBuild))
 }

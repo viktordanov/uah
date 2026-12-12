@@ -185,6 +185,7 @@ type Session struct {
 	subagent bool
 	// sessionsDir holds the sidecar the settings are saved in ("": none).
 	sessionsDir  string
+	cacheLease   GoCacheLease
 	releaseCache func()
 	// shell runs the user's commands; shells stops each running one by ID.
 	shell  *usershell.Runner
@@ -250,7 +251,7 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
 		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]openQuestions{}, askOverride: opts.Ask, policy: opts.Tools,
 		askUserOverride: opts.AskUser, subagent: opts.Parent != "" || opts.Source == SourceSubagent || strings.HasPrefix(id, SubagentIDPrefix),
-		sessionsDir: opts.SessionsDir, releaseCache: sync.OnceFunc(use.close), shell: opts.Shell, shells: map[string]context.CancelFunc{},
+		sessionsDir: opts.SessionsDir, cacheLease: use.managed(id), releaseCache: sync.OnceFunc(use.close), shell: opts.Shell, shells: map[string]context.CancelFunc{},
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",
 	}

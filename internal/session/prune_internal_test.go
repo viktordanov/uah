@@ -50,7 +50,7 @@ func cacheSession(t *testing.T, state, id, parent string, age time.Duration) cac
 	unlock, err := harness.LockSession(state, id)
 	require.NoError(t, err)
 	unlock()
-	require.NoError(t, PrepareGoCache(sessions, id, TempDirName, cacheBuild))
+	require.NoError(t, prepareTestCache(sessions, id, TempDirName, cacheBuild))
 	file := cacheData(t, dir, "abc")
 	for _, path := range []string{
 		file, filepath.Join(dir, cacheIDFile), filepath.Join(sessions, id+cacheLeaseSuffix),
@@ -122,7 +122,7 @@ func TestPruneCachesAgeBudgetAndReuse(t *testing.T) {
 	assert.FileExists(t, unknown)
 	assert.FileExists(t, filepath.Join(first.dir, cacheIDFile))
 	assert.Zero(t, first.prune(t, CachePolicy{OlderThan: age, Delete: true}).Removed)
-	require.NoError(t, PrepareGoCache(first.sessions, first.id, TempDirName, cacheBuild))
+	require.NoError(t, prepareTestCache(first.sessions, first.id, TempDirName, cacheBuild))
 	assert.Equal(t, first.payload, cacheData(t, first.dir, "abc"))
 }
 
@@ -233,7 +233,7 @@ func TestPruneCachesBusyFamily(t *testing.T) {
 	assert.ErrorIs(t, err, errCacheBusy)
 	_, err = beginCacheUse(f.sessions, "new-child", f.id)
 	assert.ErrorIs(t, err, errCacheBusy)
-	assert.ErrorIs(t, PrepareGoCache(f.sessions, f.id, TempDirName, cacheBuild), errCacheBusy)
+	assert.ErrorIs(t, prepareTestCache(f.sessions, f.id, TempDirName, cacheBuild), errCacheBusy)
 	locks.close()
 	assert.Equal(t, int64(6), f.deleteAll(t).Removed)
 }
@@ -385,8 +385,27 @@ func TestPruneCachesLostOwnershipDuringRemoval(t *testing.T) {
 			assert.Equal(t, int64(6), out.Selected)
 			assert.Equal(t, int64(3), out.Removed)
 			assert.Equal(t, out.Removed, out.Caches[0].Removed)
-			assert.Equal(t, int64(3), out.OverBudget)
+			assert.Zero(t, out.OverBudget, "ownership loss invalidates the total")
 			assert.FileExists(t, second)
 		})
 	}
+}
+
+func TestPruneCachesLostPayloadDuringFinalRemoval(t *testing.T) {
+	t.Parallel()
+	f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+	other := cacheData(t, f.dir, "def")
+	first, second := min(f.payload, other), max(f.payload, other)
+	ctx := afterCacheUnlink{Context: t.Context(), first: first}
+	ctx.change = sync.OnceFunc(func() { require.NoError(t, os.Remove(second)) })
+	out, err := PruneCaches(ctx, f.state, CachePolicy{Delete: true, Budget: new(int64)})
+	require.Error(t, err)
+	require.Len(t, out.Caches, 1)
+	assert.Equal(t, "interrupted", out.Caches[0].Action)
+	assert.Equal(t, int64(6), out.Selected)
+	assert.Equal(t, int64(3), out.Removed)
+	assert.Equal(t, out.Removed, out.Caches[0].Removed)
+	assert.NoFileExists(t, first)
+	assert.NoFileExists(t, second)
+	assert.Zero(t, out.OverBudget, "an external trim invalidates the remaining total")
 }

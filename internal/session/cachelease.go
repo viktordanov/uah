@@ -77,6 +77,46 @@ func leaseDirectory(sessionsDir string) (*os.File, bool) {
 	return dir, false
 }
 
+// GoCacheLease identifies the lease held until the session closes.
+// Missing leases stay disabled even if the file later becomes accessible.
+type GoCacheLease func() (fs.FileInfo, error)
+
+func (use cacheUse) managed(id string) GoCacheLease {
+	for _, lease := range use {
+		if lease.touch && filepath.Base(lease.file.Name()) == id+cacheLeaseSuffix {
+			return lease.file.Stat
+		}
+	}
+
+	return nil
+}
+
+// A lease on a renamed file cannot exclude cleanup through its replacement.
+func (lease GoCacheLease) current(sessions *os.File, id string, touch bool) bool {
+	if lease == nil || !diskSessionID(id) {
+		return false
+	}
+	held, err := lease()
+	if err != nil || held.Size() != 0 || !privateCacheFile(held) {
+		return false
+	}
+	file, err := openDiskChild(sessions, id+cacheLeaseSuffix, false)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+
+	if err != nil || !os.SameFile(held, info) {
+		return false
+	}
+	if touch {
+		touchLease(file)
+	}
+
+	return true
+}
+
 func (use cacheUse) close() {
 	for _, lease := range use {
 		if lease.touch {

@@ -28,6 +28,31 @@ func GoCachePath(tempDir string) string {
 	return filepath.Join(tempDir, cacheRoot, goCacheName)
 }
 
+// Path also gates indirect use from scripts. An empty value overrides
+// any inherited or configured UAH_GO_CACHE when the lease is unavailable.
+func (lease GoCacheLease) Path(sessionsDir, id, tempDir string) string {
+	if !lease.available(sessionsDir, id) {
+		return ""
+	}
+
+	return GoCachePath(tempDir)
+}
+
+func (lease GoCacheLease) available(sessionsDir, id string) bool {
+	if lease == nil || sessionsDir == "" {
+		return false
+	}
+	sessions, err := openCacheSessions(sessionsDir)
+	if err != nil {
+		return false
+	}
+	defer sessions.Close()
+
+	return lease.current(sessions, id, false)
+}
+
+var errNoCacheLease = errors.New("no active cache lease, reopen the session to retry")
+
 // Parallel Bash calls and the auto-reviewer can register both scratch
 // directories in one run. The runner's session lock excludes other runs.
 var cacheRegistration sync.Mutex
@@ -36,8 +61,14 @@ var cacheReference = regexp.MustCompile(`\$\{?` + GoCacheEnv + `\b`)
 
 // PrepareGoCache is called at execution, after approval. An indirect use
 // that created a directory before registration cannot grant ownership.
-func PrepareGoCache(sessionsDir, id, scratch, command string) error {
+func (lease GoCacheLease) PrepareGoCache(sessionsDir, id, scratch, command string) error {
 	if !cacheReference.MatchString(command) {
+		// Prepared shells can still advertise the path to a script.
+		// A session that never held a lease advertises an empty value.
+		if lease != nil && !lease.available(sessionsDir, id) {
+			return errNoCacheLease
+		}
+
 		return nil
 	}
 	if sessionsDir == "" || !diskSessionID(id) || !slices.Contains(ScratchDirNames(), scratch) {
@@ -45,25 +76,22 @@ func PrepareGoCache(sessionsDir, id, scratch, command string) error {
 	}
 	cacheRegistration.Lock()
 	defer cacheRegistration.Unlock()
-	if err := registerGoCache(sessionsDir, id, scratch); err != nil {
+	if err := lease.registerGoCache(sessionsDir, id, scratch); err != nil {
 		return fmt.Errorf("cannot use $%s: %w", GoCacheEnv, err)
 	}
 
 	return nil
 }
 
-func registerGoCache(sessionsDir, id, scratch string) error {
+func (lease GoCacheLease) registerGoCache(sessionsDir, id, scratch string) error {
 	sessions, err := openCacheSessions(sessionsDir)
 	if err != nil {
 		return err
 	}
 	defer sessions.Close()
-	lease, err := sharedLease(sessions, id, true)
-	if err != nil {
-		return err
+	if !lease.current(sessions, id, true) {
+		return errNoCacheLease
 	}
-	defer lease.Close()
-	touchLease(lease)
 	record, err := readCacheRecord(sessions, id)
 	if errors.Is(err, fs.ErrNotExist) {
 		record = cacheRecord{Version: 1, SessionID: id}

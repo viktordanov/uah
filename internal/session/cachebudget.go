@@ -42,6 +42,11 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 
 			remaining -= out.account(c, policy.Delete)
 			if err != nil {
+				// An interrupted removal can lose other entries to a
+				// concurrent trim, even on the last candidate.
+				if budget != nil {
+					budget.changed = true
+				}
 				return fmt.Errorf("cleaning cache for %s: %w", c.Session, err)
 			}
 			if budget != nil && c.Reason != "" {
