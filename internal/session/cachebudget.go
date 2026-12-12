@@ -63,7 +63,7 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 		return err
 	}
 	if budget != nil {
-		if err := budget.checkRetained(ctx, sessions, idx); err != nil {
+		if err := budget.checkTotals(ctx, sessions, idx); err != nil {
 			return err
 		}
 		out.OverBudget = max(remaining-budget.limit, 0)
@@ -97,12 +97,12 @@ func (b *cacheBudget) checkComplete() error {
 	return nil
 }
 
-// Growth in a retained cache can put a pass back over budget, even if
-// the cache was empty at discovery. Check before reporting any result.
-func (b *cacheBudget) checkRetained(ctx context.Context, sessions *os.File, idx cacheIndex) error {
+// A session can reopen and repopulate a cache as soon as its family
+// locks are released. Include reclaimed and initially empty caches.
+func (b *cacheBudget) checkTotals(ctx context.Context, sessions *os.File, idx cacheIndex) error {
 	for i := range b.caches {
 		c := &b.caches[i]
-		if c.retained() {
+		if c.Kind == managedCache {
 			if err := b.remeasure(ctx, sessions, idx, c); err != nil {
 				return err
 			}
@@ -196,5 +196,6 @@ func (c *CacheItem) sameBytes(ctx context.Context, sessions *os.File, idx cacheI
 	}
 	tree, err := inspectCache(ctx, dir, c.owner.Device, false)
 
-	return err == nil && tree.bytes == c.Bytes
+	// A preview leaves all bytes on disk. A completed deletion leaves none.
+	return err == nil && tree.bytes == c.Bytes-c.Removed
 }

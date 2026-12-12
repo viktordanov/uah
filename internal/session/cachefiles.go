@@ -85,6 +85,7 @@ func (t *cacheTree) visit(ctx context.Context, dir *os.File, bucket, executableK
 		return err
 	}
 	slices.SortFunc(entries, func(a, b fs.FileInfo) int { return strings.Compare(a.Name(), b.Name()) })
+	var program fs.FileInfo
 	for _, info := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -125,11 +126,26 @@ func (t *cacheTree) visit(ctx context.Context, dir *os.File, bucket, executableK
 
 			continue
 		}
-		if executableKey != "" && (len(entries) != 1 || info.Mode()&0o111 == 0) {
+		if executableKey == "" {
+			t.addPayload(ctx, dir, info, bucket, "")
+			continue
+		}
+		if info.Mode()&0o111 == 0 {
 			t.reason = unsafeCache
 			continue
 		}
-		t.addPayload(ctx, dir, info, bucket, executableKey)
+		if program != nil {
+			return errors.New("multiple executables for one Go cache key")
+		}
+		program = info
+	}
+	// The key names a directory containing one program. Count the sole
+	// regular executable even if unrelated entries protect the cache.
+	if program != nil {
+		if len(entries) != 1 {
+			t.reason = unsafeCache
+		}
+		t.addPayload(ctx, dir, program, bucket, executableKey)
 	}
 
 	return ctx.Err()
