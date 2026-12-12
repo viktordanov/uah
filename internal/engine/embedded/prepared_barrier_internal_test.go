@@ -151,3 +151,20 @@ func TestPreparedContextRebuiltLiveClear(t *testing.T) {
 		assert.Equal(t, []llm.Item{history[0], history[3], history[5], history[6], history[7]}, view)
 	}
 }
+
+func TestPreparedContextDirectClearReservesBeforePreparation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := &compactor{}
+	a := &agent{ctx: ctx, compactor: c}
+	a.prepare = func(_ context.Context, in *core.UserInput) liveBatch {
+		require.Nil(t, in)
+		require.NotNil(t, c.clear)
+		require.Equal(t, 1, c.clear.preparing)
+		require.Equal(t, compaction.TriggerClear, c.pending)
+		cancel() // stop before any inputs need to reach a real coordinator
+		return liveBatch{}
+	}
+	r := preparedRun{&run{agent: a}}
+	require.ErrorIs(t, r.Clear(), context.Canceled)
+}

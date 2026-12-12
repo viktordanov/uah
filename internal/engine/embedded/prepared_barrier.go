@@ -57,7 +57,7 @@ func (c *compactor) reserveClear() {
 }
 
 // Arm the observer before the first inbox submission can reach the store.
-// A direct, synchronous Run.Clear has no reservation.
+// An unprepared run has no reservation.
 func (c *compactor) expectClear(notes []core.UserInput) (reserved, superseded bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

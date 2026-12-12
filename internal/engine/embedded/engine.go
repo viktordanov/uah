@@ -369,6 +369,13 @@ func (r *run) Clear() error                     { return r.agent.Clear() }
 // Only runs with context preparation enabled need asynchronous delivery.
 type preparedRun struct{ *run }
 
+// Direct callers bypass the session's asynchronous reservation.
+func (r preparedRun) Clear() error {
+	r.ReserveClear()
+
+	return r.run.Clear()
+}
+
 func (r preparedRun) ReserveClear() { r.agent.compactor.reserveClear() }
 
 func (r preparedRun) ReserveAfterTool(batch []core.UserInput) bool {
