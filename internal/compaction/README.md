@@ -69,7 +69,7 @@ A `Strategy` decides what a compaction does. `Compact` takes a `Request` (the hi
 
 `Automatic` is the default, and it is what uah does today:
 
-1. A `/clear` (`TriggerClear`) drops everything, with no model call (`NewClear`).
+1. A `/clear` (`TriggerClear`) drops the completed history without a model call. In a projected child, a matching summary or prior clear keeps inherited messages below the cut even if another clear arrives before the next response.
 2. An automatic compaction first tries elision on top of the latest record, in the shape `Elision.ShapeFor` gives for `Env.Model`. It keeps the result when it brings the context to three quarters of the automatic limit or less.
 3. When `Env.Remote` is set and the `/compact` has no focus, it asks the provider for its remote compaction. A failure, other than a cancel or nothing to compact, is logged, and the local summary runs.
 4. Else it writes a local summary of all but the last tool calls, with the state ledger.

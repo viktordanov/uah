@@ -19,8 +19,9 @@ import (
 // stopped at a shell phase the store leaves out ends at the record before
 // it, ready or read_out; one that stopped while it held the terminal
 // state ends at read_out, or at the status if that was written. Resumed
-// from there, the command has run once and the model gets the whole
-// output, as without the stop. After a whole run, no operation is left
+// from ready, the model gets an unknown outcome and the command is never
+// dispatched again. From read_out, it gets the entire captured output.
+// After a whole run, no operation is left
 // that the harness would take as running and kill the group of.
 func TestEmbedded_ResumesAtEachSkippedPhase(t *testing.T) {
 	t.Parallel()
@@ -99,9 +100,18 @@ func TestEmbedded_ResumesAtEachSkippedPhase(t *testing.T) {
 	} {
 		t.Run(tc.phase, func(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:tc.last+1], "")), 0o600))
-			if tc.files != "all" { // the command has not started
-				require.NoError(t, os.RemoveAll(opDir))
-				require.NoError(t, os.Remove(ran))
+			if tc.files != "all" {
+				// Preserve the original completed command for each read phase.
+				// The journal cannot prove that a Ready command never started.
+				hold := t.TempDir()
+				savedDir, savedRan := filepath.Join(hold, "operation"), filepath.Join(hold, "ran")
+				require.NoError(t, os.Rename(opDir, savedDir))
+				require.NoError(t, os.Rename(ran, savedRan))
+				t.Cleanup(func() {
+					require.NoError(t, os.RemoveAll(opDir))
+					require.NoError(t, os.Rename(savedDir, opDir))
+					require.NoError(t, os.Rename(savedRan, ran))
+				})
 			}
 			if tc.files == "dir" || tc.files == "out" {
 				require.NoError(t, os.Mkdir(opDir, 0o700))
@@ -117,6 +127,16 @@ func TestEmbedded_ResumesAtEachSkippedPhase(t *testing.T) {
 			ev.finished()
 			ev.idle()
 
+			require.NoError(t, s.Close())
+			if tc.files != "all" {
+				require.NoFileExists(t, ran)
+				reqs := e.llm.Requests()
+				require.NotEmpty(t, reqs)
+				got := reqs[len(reqs)-1].ToolOutputs
+				require.Len(t, got, 1)
+				require.Contains(t, got[0], "outcome is unknown")
+				return
+			}
 			runs, err := os.ReadFile(ran)
 			require.NoError(t, err)
 			assert.Equal(t, "ran\n", string(runs), "the command ran once")

@@ -53,8 +53,8 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 func clearAll(req Request) (Record, error) {
 	covered := Coverable(req.Input)
 	// A projected child may inherit only user messages and settings.
-	// Its validated summary still distinguishes these from pending input.
-	if old := req.Latest; old != nil && old.validRange() && old.Floor < old.Covered &&
+	// A matched summary or earlier clear separates them from pending input.
+	if old := req.Latest; old != nil && old.validRange() &&
 		old.Covered > covered && old.Covered < len(req.Input) &&
 		old.matches(req.Input[1:1+old.Covered]) == nil {
 		covered = old.Covered

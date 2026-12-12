@@ -50,3 +50,20 @@ func TestClear_ProjectedHistory(t *testing.T) {
 	_, err = (compaction.Automatic{}).Compact(t.Context(), req, compaction.Env{})
 	require.ErrorIs(t, err, compaction.ErrNothingToCompact)
 }
+
+func TestClear_RepeatProjectedHistory(t *testing.T) {
+	history := []llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleDeveloper, "prepared"), msg(llm.RoleUser, "inherited"), msg(llm.RoleUser, "pending")}
+	prior, err := compaction.NewRecordCovering(history, 2, "summary", compaction.TriggerManual, "m", time.Now())
+	require.NoError(t, err)
+	// An interruption before the response leaves no assistant boundary.
+	for range 2 {
+		req := compaction.Request{Input: history, Latest: &prior, Trigger: compaction.TriggerClear}
+		prior, err = (compaction.Automatic{}).Compact(t.Context(), req, compaction.Env{})
+		require.NoError(t, err)
+		require.Equal(t, 2, prior.Floor)
+		view, err := compaction.Apply(history, prior)
+		require.NoError(t, err)
+		require.NotContains(t, texts(view), "user: inherited")
+		require.Contains(t, texts(view), "user: pending")
+	}
+}
