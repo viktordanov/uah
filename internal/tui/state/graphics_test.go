@@ -185,7 +185,7 @@ func TestFailedImageAskedAgainWhenAttachedAgain(t *testing.T) {
 
 // A retry after a refit that failed forgets the cells the image had:
 // it is not shown until the answer, so the shell sends it again even at
-// its old size.
+// its old size, and the answer at that size redraws its messages.
 func TestRetryAfterAFailedRefitIsNotShown(t *testing.T) {
 	s, effects := apply(opened(), state.GraphicsReported{CellWidth: 10, CellHeight: 20, Base: 10}, messageWith("m1", ref('a')))
 	require.Len(t, shows(effects), 1)
@@ -199,6 +199,12 @@ func TestRetryAfterAFailedRefitIsNotShown(t *testing.T) {
 	img, ok := s.Graphics.Image(ref('a'))
 	assert.False(t, ok, "not shown before the answer")
 	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{img.Cols, img.Rows, img.CellWidth, img.CellHeight}, "the old cells are gone")
+
+	v := s.Items[s.Order("msg:m1")].Version
+	s, _ = apply(s, state.ImageShown{Ref: ref('a'), ID: 10, Cols: 4, Rows: 2, CellWidth: 10, CellHeight: 20})
+	_, ok = s.Graphics.Image(ref('a'))
+	assert.True(t, ok, "shown at its old size")
+	assert.Greater(t, s.Items[s.Order("msg:m1")].Version, v, "the first message draws it again")
 }
 
 // /clear empties the transcript, and its images leave too.
