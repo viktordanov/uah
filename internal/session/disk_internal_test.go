@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,4 +126,74 @@ func TestDiskUsageTimestampAtBlockBoundaries(t *testing.T) {
 	for _, row := range got.Sessions {
 		assert.Equal(t, "2018-03-04", row.LastActivity.Format(time.DateOnly), row.ID)
 	}
+}
+
+func TestDiskUsageStreamedScalars(t *testing.T) {
+	t.Parallel()
+	const prefix = `{"data":{"Item":{"Data":`
+	const suffix = `,"RecordedAt":"2021-08-03T11:23:02Z"}},"type":"item"}` + "\n"
+	large := strings.Repeat("x", 256<<10)
+	digits := strings.Repeat("7", 256<<10)
+	spaces := strings.Repeat(" ", 256<<10)
+	line := prefix + `{"` + large + `": ["` + large + `",` + spaces + digits + `, -0.` + digits + `e+` + digits + `]}` + suffix
+	src := io.NewSectionReader(strings.NewReader(line), 0, int64(len(line)))
+	stream := diskLineReader{ctx: t.Context(), src: src, remaining: src.Size(), buf: make([]byte, 997)}
+	// No single huge token or run of whitespace reaches the decoder.
+	compact, err := io.ReadAll(&stream)
+	require.NoError(t, err)
+	require.True(t, json.Valid(compact))
+	assert.Less(t, len(compact), 10<<10)
+	assert.Less(t, cap(stream.fragment), 10<<10)
+	read := func(s string) diskActivityRecord {
+		t.Helper()
+		section := io.NewSectionReader(strings.NewReader(s), 0, int64(len(s)))
+		record, err := readDiskActivity(t.Context(), section, make([]byte, 997))
+		require.NoError(t, err)
+
+		return record
+	}
+	got := read(line)
+	assert.Equal(t, diskText("item"), got.Type)
+	assert.Equal(t, diskText("2021-08-03T11:23:02Z"), got.Data.Item.RecordedAt)
+
+	for name, bad := range map[string]string{
+		"invalid escape in discarded suffix": prefix + `"` + large + `\q"` + suffix,
+		"bad unicode escape":                 prefix + `"` + large + `\uXX00"` + suffix,
+		"unescaped control":                  prefix + `"` + large + "\x00" + `"` + suffix,
+		"invalid leading zero":               prefix + "0" + digits + suffix,
+		"broken structure":                   prefix + `["` + large + `"` + suffix,
+		"changed line boundary":              prefix + "\nnull" + suffix,
+		"no terminal newline":                strings.TrimSuffix(line, "\n"),
+		"array instead of timestamp":         prefix + `null,"RecordedAt":[` + strings.Repeat("0,", 1<<16) + `0]}},"type":"item"}` + "\n",
+	} {
+		assert.Zero(t, read(bad), name)
+	}
+}
+
+func TestDiskUsageStreamedReadRace(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "changing.session.jsonl")
+	line := `{"data":{"Item":{"Data":"` + strings.Repeat("x", 160<<10) + `","RecordedAt":"2021-08-03T11:23:02Z"}},"type":"item"}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(line), 0o600))
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	section := func() *io.SectionReader { return io.NewSectionReader(file, 0, int64(len(line))) }
+	ctx, cancel := context.WithCancel(t.Context())
+	stream := diskLineReader{ctx: ctx, src: section(), remaining: int64(len(line)), buf: make([]byte, 256)}
+	_, err = stream.Read(make([]byte, 256))
+	require.NoError(t, err)
+	cancel()
+	_, err = io.Copy(io.Discard, &stream)
+	assert.ErrorIs(t, err, context.Canceled)
+
+	// Remove just the committing newline between measuring the line and
+	// opening the section. The remaining bytes are still valid JSON.
+	require.NoError(t, os.Truncate(path, int64(len(line)-1)))
+	record, err := readDiskActivity(t.Context(), section(), make([]byte, 997))
+	require.NoError(t, err)
+	assert.Zero(t, record)
+	require.NoError(t, file.Close())
+	_, err = readDiskActivity(t.Context(), section(), make([]byte, 997))
+	assert.ErrorIs(t, err, os.ErrClosed)
 }

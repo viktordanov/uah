@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -33,6 +34,12 @@ type cacheDirectory struct {
 	Inode   uint64 `json:"inode"`
 }
 
+func (r *SessionDisk) noteModified(mtime time.Time) {
+	if mtime.After(r.modified) {
+		r.modified = mtime
+	}
+}
+
 func (d *diskScan) operations(ctx context.Context, sessions *os.File, op diskFile) error {
 	if !op.IsDir() || !diskSessionID.MatchString(op.Name()) {
 		return d.other(ctx, op)
@@ -44,17 +51,19 @@ func (d *diskScan) operations(ctx context.Context, sessions *os.File, op diskFil
 		}
 		n, mtime, err := d.measure(ctx, e)
 		row.Bytes.Tools += n
-		if mtime.After(row.modified) {
-			row.modified = mtime
-		}
+		row.noteModified(mtime)
 
 		return err
 	})
 }
 
 func (d *diskScan) scratch(ctx context.Context, sessions *os.File, row *SessionDisk, scratch diskFile) error {
+	// Removal of the last file can leave the directory itself as the
+	// only record of activity, including in an empty cache root.
+	row.noteModified(scratch.ModTime())
 	return d.children(ctx, scratch.dir, scratch.Name(), func(e diskFile) error {
 		if e.IsDir() && e.Name() == cacheRoot {
+			row.noteModified(e.ModTime())
 			return d.children(ctx, e.dir, e.Name(), func(cache diskFile) error {
 				if cache.IsDir() && cache.Name() == goCacheName {
 					return d.goCache(ctx, sessions, row, scratch.Name(), cache)
@@ -75,9 +84,7 @@ func (d *diskScan) scratch(ctx context.Context, sessions *os.File, row *SessionD
 func (d *diskScan) scratchSize(ctx context.Context, row *SessionDisk, e diskFile, bucket *int64) error {
 	n, mtime, err := d.measure(ctx, e)
 	*bucket += n
-	if mtime.After(row.modified) {
-		row.modified = mtime
-	}
+	row.noteModified(mtime)
 
 	return err
 }
@@ -98,9 +105,7 @@ func (d *diskScan) goCache(ctx context.Context, sessions *os.File, row *SessionD
 	if err != nil {
 		return err
 	}
-	if mtime.After(row.modified) {
-		row.modified = mtime
-	}
+	row.noteModified(mtime)
 	if ownedCache(sessions, row.ID, scratch, dir, diskID(info)) {
 		row.Bytes.Managed += n
 	} else {

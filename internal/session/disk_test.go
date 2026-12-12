@@ -252,12 +252,12 @@ func TestDiskUsageLargeTranscriptTail(t *testing.T) {
 	for _, record := range []struct{ kind, date string }{
 		{"item", "2020-02-01"}, {"operation", "2023-02-01"}, {"item", "2025-02-01"},
 	} {
-		write(fmt.Sprintf(`{"type":%q,"data":{"Item":{"Sequence":1,"RecordedAt":"%sT12:34:56.001Z","Kind":"tool_call_status","Data":"`, record.kind, record.date))
+		write(`{"data":{"Item":{"Sequence":1,"Kind":"tool_call_status","Data":"`)
 		for range 129 {
 			write(block)
 		}
 		if record.date != "2025-02-01" {
-			write("\"}}}\n")
+			write(fmt.Sprintf(`","RecordedAt":"%sT12:34:56.001Z"}},"type":%q}`+"\n", record.date, record.kind))
 		}
 	}
 	require.NoError(t, f.Close())
@@ -302,5 +302,58 @@ func TestDiskUsageRunAndLiveActivity(t *testing.T) {
 	require.Len(t, got.Sessions, len(want))
 	for _, row := range got.Sessions {
 		assert.Equal(t, want[row.ID], row.LastActivity.Format(time.RFC3339Nano), row.ID)
+	}
+}
+
+func TestDiskUsageReorderedImport(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const older = `{"type":"session","data":{"Version":2,"Session":{"ID":"import","CreatedAt":"2018-01-01T00:00:00Z"}}}
+{"type":"item","data":{"Item":{"Sequence":1,"RecordedAt":"2019-01-01T00:00:00Z","Kind":"turn","Data":{}}}}
+`
+	// Include a fake timestamp in a nested object and in the quoted text.
+	// Unicode escapes and escaped quotes cross both read and string chunks.
+	text := strings.Repeat("x", 4094) + strings.Repeat(`\u0041\\\"RecordedAt\":\"2026-01-01T00:00:00Z\"`, 5000)
+	const stamp = "2021-08-03T11:23:02.321Z"
+	line := `{"data":{"Item":{"Data":{"text":"` + text + `","RecordedAt":"2024-01-01T00:00:00Z"},"Kind":"turn","Sequence":2,"RecordedAt":"` + stamp + `"}},"type":"item"}`
+	diskWrite(t, root, "sessions/import.session.jsonl", older+line+"\n")
+	diskWrite(t, root, "sessions/import.uah.json", `{"created":"2025-01-01T00:00:00Z"}`)
+	unused, err := session.Unused(root, nil)
+	require.NoError(t, err)
+	require.Len(t, unused, 1)
+	require.Equal(t, stamp, unused[0].LastActivity.Format(time.RFC3339Nano))
+	got, err := session.DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, got.Sessions, 1)
+	assert.Equal(t, unused[0].LastActivity, got.Sessions[0].LastActivity)
+}
+
+func TestDiskUsageOrphanScratchMtime(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	old := time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC)
+	recent := old.Add(48 * time.Hour)
+	for id, rel := range map[string]string{
+		"tmp": "tmp", "review": "review-tmp", "cache": "tmp/uah-cache", "review-cache": "review-tmp/uah-cache",
+	} {
+		op := filepath.Join(root, "sessions", "operations", id)
+		target := filepath.Join(op, rel)
+		diskWrite(t, target, "last", "gone")
+		require.NoError(t, os.Remove(filepath.Join(target, "last")))
+		// Pin every parent independently of filesystem clock resolution.
+		for p := filepath.Dir(target); ; p = filepath.Dir(p) {
+			require.NoError(t, os.Chtimes(p, old, old))
+			if p == op {
+				break
+			}
+		}
+		require.NoError(t, os.Chtimes(target, recent, recent))
+	}
+	got, err := session.DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, got.Sessions, 4)
+	for _, row := range got.Sessions {
+		assert.Equal(t, recent, row.LastActivity, row.ID)
+		assert.Zero(t, row.Bytes)
 	}
 }

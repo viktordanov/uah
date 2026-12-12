@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"os"
@@ -29,48 +31,45 @@ func (d *diskScan) transcript(ctx context.Context, row *SessionDisk, e diskFile)
 	return d.transcriptImages(ctx, row, io.LimitReader(f, e.Size()))
 }
 
-// As in sessionfile.Last, walk backwards past any unterminated write and
-// operation records. Keep only the start of a line crossing a block boundary.
-// Even a huge tool result or torn tail costs at most two blocks of storage.
+// As in sessionfile.Last, walk backwards past any unterminated write
+// and operation records. end includes the committing newline. The first
+// block finds line boundaries, the second streams a line that spans blocks.
 func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (time.Time, error) {
 	const block = 64 << 10
 	if d.tail == nil {
 		d.tail = make([]byte, 2*block)
 	}
-	var committed, clipped bool
-	var carried int
+	var end int64
 	for size > 0 {
 		if err := ctx.Err(); err != nil {
 			return time.Time{}, err
 		}
 		n := min(size, block)
 		size -= n
-		part := d.tail[block-n : block]
-		used, err := f.ReadAt(part, size)
+		used, err := f.ReadAt(d.tail[:n], size)
 		if errors.Is(err, io.EOF) {
 			// A resume can truncate a partial line. Drop the stale suffix.
-			committed, clipped, carried = false, false, 0
+			end = 0
 		} else if err != nil {
 			return time.Time{}, err
 		}
-		data := part[:used+carried]
+		data := d.tail[:used]
 		for {
 			i := bytes.LastIndexByte(data, '\n')
 			if i < 0 && size > 0 {
-				carried = copy(d.tail[block:], data)
-				clipped = clipped || carried < len(data)
-
 				break
 			}
-			if committed {
-				if stamp, ok := diskItemTime(data[i+1:], clipped); ok {
-					return stamp, nil
+			start := size + int64(i+1)
+			if end > start {
+				stamp, err := diskLineTime(ctx, f, start, end, data[i+1:], d.tail[block:])
+				if err != nil || !stamp.IsZero() {
+					return stamp, err
 				}
 			}
 			if i < 0 {
 				break
 			}
-			committed, clipped = true, false
+			end = start
 			data = data[:i]
 		}
 	}
@@ -78,53 +77,62 @@ func (d *diskScan) lastRecordedAt(ctx context.Context, f *os.File, size int64) (
 	return time.Time{}, nil
 }
 
-func diskItemTime(line []byte, clipped bool) (time.Time, bool) {
-	if !bytes.Contains(line, []byte(`"RecordedAt"`)) {
-		return time.Time{}, false
-	}
-	if clipped {
-		return diskItemPrefix(line)
-	}
-	var record struct {
-		Type string
-		Data struct {
-			Item struct{ RecordedAt time.Time }
-		}
-	}
-	if json.Unmarshal(line, &record) != nil || record.Type != diskItemType {
-		return time.Time{}, false
-	}
-
-	return record.Data.Item.RecordedAt, true
+type diskActivityRecord struct {
+	Type diskText
+	Data struct{ Item struct{ RecordedAt diskText } }
 }
 
-// The runner writes type, data.Item and its RecordedAt before the payload.
-// Decode that path explicitly on clipped lines so a timestamp quoted in
-// an operation update or payload cannot stand in for the item's time.
-func diskItemPrefix(line []byte) (time.Time, bool) {
-	dec := json.NewDecoder(bytes.NewReader(line))
-	for _, want := range []any{json.Delim('{'), "type", diskItemType, "data", json.Delim('{'), "Item", json.Delim('{')} {
-		tok, err := dec.Token()
-		if err != nil || tok != want {
-			return time.Time{}, false
-		}
+// Only a string belongs in these fields. Read one token so an unexpected
+// object or array in place of a string cannot cause a whole-value read.
+type diskText string
+
+func (s *diskText) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return err
 	}
-	for dec.More() {
-		key, err := dec.Token()
+	if tok.Kind() != '"' {
+		return errDiskLine
+	}
+	*s = diskText(tok.String())
+
+	return nil
+}
+
+func diskLineTime(ctx context.Context, f *os.File, start, end int64, line, buf []byte) (time.Time, error) {
+	var record diskActivityRecord
+	if end-start == int64(len(line))+1 {
+		if json.Unmarshal(line, &record) != nil {
+			return time.Time{}, nil
+		}
+	} else {
+		src := io.NewSectionReader(f, start, end-start)
+		var err error
+		record, err = readDiskActivity(ctx, src, buf)
 		if err != nil {
-			return time.Time{}, false
+			return time.Time{}, err
 		}
-		if key == "RecordedAt" {
-			var stamp time.Time
-			err := dec.Decode(&stamp)
-
-			return stamp, err == nil
-		}
-		var skip json.RawMessage
-		if dec.Decode(&skip) != nil {
-			return time.Time{}, false
+	}
+	if record.Type == diskItemType {
+		if t, err := time.Parse(time.RFC3339Nano, string(record.Data.Item.RecordedAt)); err == nil {
+			return t, nil
 		}
 	}
 
-	return time.Time{}, false
+	return time.Time{}, nil
+}
+
+func readDiskActivity(ctx context.Context, src *io.SectionReader, buf []byte) (diskActivityRecord, error) {
+	r := diskLineReader{ctx: ctx, src: src, remaining: src.Size(), buf: buf}
+	var record diskActivityRecord
+	// Keep sessionfile's field matching and duplicate-name behavior. The
+	// v1 error mode would first buffer and validate the entire line.
+	err := jsonv2.UnmarshalRead(&r, &record, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+	if err != nil {
+		// Malformed or truncated metadata is unusable, but a real read
+		// error or a cancellation must stop the scan.
+		return diskActivityRecord{}, r.failure
+	}
+
+	return record, nil
 }
