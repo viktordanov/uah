@@ -278,6 +278,8 @@ feat(engine)!: show results
 fix(tui): close [tab]
 chore(ci): skip this
 fix(ledger): close item
+fix(tests): isolate host dependencies and validate fixtures
+fix(test): restore the harness
 docs: examples
 test(agents): add coverage
 perf: use less memory!

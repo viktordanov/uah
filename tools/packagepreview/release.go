@@ -131,7 +131,8 @@ func releaseNotes(prev, tag, subjects string) string {
 func note(subject string) (string, string) {
 	group := "Other changes"
 	if m := conventional.FindStringSubmatch(subject); m != nil {
-		if m[2] == "ledger" || m[2] == "docs" {
+		switch m[2] {
+		case "ledger", "docs", "test", "tests":
 			return "", ""
 		}
 		switch m[1] {
