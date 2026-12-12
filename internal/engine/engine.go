@@ -88,6 +88,8 @@ type Rewinder interface {
 
 // Options are run settings that core.Request does not carry.
 type Options struct {
+	// Subagent includes resumed children whose IDs predate the child prefix.
+	Subagent bool
 	// ServiceTier is empty for standard, priority, or ultrafast.
 	ServiceTier string
 	// AdaptiveEffort is "1-step" or "2-steps": a follow-up request after

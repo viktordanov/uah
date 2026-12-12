@@ -41,6 +41,8 @@ type FileChange struct {
 	Added, Removed int
 	// Created or Deleted by the last patch that touched it.
 	Created, Deleted bool
+	// Uncertain invalidates a prior label when a move may be an alias.
+	Uncertain bool `json:"uncertain,omitempty"`
 }
 
 // FailedCommand is an unresolved Bash failure, with its exit code and

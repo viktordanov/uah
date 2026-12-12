@@ -20,6 +20,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/patch"
 	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
@@ -241,8 +242,18 @@ func (h *toolHistory) remote(start toolStart, op operation.Operation) {
 		}
 		start.Directory = plan.Cwd
 		for _, file := range handle.Files {
+			from := plan.editPath(file.Path)
+			to := from
+			if file.MovePath != "" {
+				to = plan.editPath(file.MovePath)
+				if from != to {
+					// Older handles cannot prove removal. Invalidate stale
+					// labels, but count the content diff only at the target.
+					start.Edits = append(start.Edits, compaction.FileChange{Path: from, Deleted: file.SourceRemoved, Uncertain: !file.SourceRemoved})
+				}
+			}
 			start.Edits = append(start.Edits, compaction.FileChange{
-				Path: cmp.Or(file.MovePath, file.Path), Added: file.Added, Removed: file.Removed,
+				Path: to, Added: file.Added, Removed: file.Removed,
 				Created: file.Op == "add", Deleted: file.Op == "delete",
 			})
 		}
@@ -252,6 +263,12 @@ func (h *toolHistory) remote(start toolStart, op operation.Operation) {
 	case agentPlanType:
 		h.agentResult(start, st)
 	}
+}
+
+// Use the approved target recorded before the write, never today's symlink.
+func (p patchPlan) editPath(name string) string {
+	path := patch.Resolve(p.Cwd, name)
+	return filepath.Clean(cmp.Or(p.Targets[path], path))
 }
 
 func (h *toolHistory) notification(in inbox.Input, seq uint64) {

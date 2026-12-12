@@ -75,3 +75,23 @@ func TestEmbedded_ShellWakingIdleChild(t *testing.T) {
 	assert.Equal(t, 9, *outcomes[0].Exit)
 	assert.Contains(t, outcomes[0].Tail, "failed")
 }
+
+func TestEmbedded_LegacyChildPatch(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{{Name: "apply_patch", Custom: true, Args: "*** Begin Patch\n*** Update File: ./old.go\n*** Move to: new.go\n@@\n-old\n+new\n*** End Patch"}}}, fakellm.Reply{Text: "done"})
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "old.go"), []byte("old\n"), 0o600))
+	s, err := session.Open(t.Context(), e.embedded(), session.Options{ID: "00000000-0000-4000-8000-000000000003", Parent: "parent", Resumed: true, Settings: e.settings()})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	ask(t, s, ev, "move")
+	out := childReports(ev.all)
+	require.Len(t, out, 1)
+	require.Len(t, out[0].Edits, 2)
+	from, to := out[0].Edits[0], out[0].Edits[1]
+	require.Equal(t, "old.go", filepath.Base(from.Path))
+	require.True(t, from.Deleted)
+	require.Zero(t, from.Added+from.Removed)
+	require.Equal(t, "new.go", filepath.Base(to.Path))
+	require.Equal(t, 1, to.Removed)
+	require.Equal(t, 1, to.Added)
+}

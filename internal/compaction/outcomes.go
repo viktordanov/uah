@@ -1,10 +1,12 @@
 package compaction
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah/internal/patch"
 )
 
 // Outcome is evidence from a terminal operation, never from stdout or
@@ -71,7 +73,8 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 	commands := foldCommands(outcomes)
 	agents := map[string]string{}
 	readPaths := map[string]bool{}
-	childEdits := map[string]bool{}
+	uncertain := map[string]bool{}
+	roots := map[string]bool{}
 	for _, o := range outcomes {
 		if o.CallID == "" || o.JobID == "" || seen[o.JobID] {
 			continue
@@ -81,10 +84,12 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 			f.Failing = append(f.Failing, FailedCommand{Command: o.Command, Directory: o.Directory, Exit: *o.Exit, Tail: o.Tail})
 		}
 		for _, edit := range o.Edits {
-			f.edit(edit)
-			if o.FromChild {
-				childEdits[edit.Path] = true
+			roots[o.Directory] = true
+			edit.Path = patch.Resolve(o.Directory, edit.Path)
+			if o.FromChild || edit.Uncertain {
+				uncertain[edit.Path] = true
 			}
+			f.edit(edit)
 		}
 		if path := strings.TrimSpace(o.Read); path != "" {
 			f.Read = appendNew(f.Read, path)
@@ -102,18 +107,34 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 			f.Agents = slices.DeleteFunc(f.Agents, func(s string) bool { return s == agents[o.Closed] })
 		}
 	}
-	// Reports from different runs can arrive in either order. Count
-	// observed changes, but never infer final state from a child wait.
-	for i, change := range f.Changed {
-		if childEdits[change.Path] {
-			f.Changed[i].Created, f.Changed[i].Deleted = false, false
-		}
-	}
+	f.displayEdits(roots, uncertain)
 	f.Mentioned = slices.DeleteFunc(f.Mentioned, func(p string) bool {
 		return readPaths[p] || slices.ContainsFunc(f.Changed, func(c FileChange) bool { return c.Path == p })
 	})
 
 	return f
+}
+
+// Reports from different runs can arrive in either order. Count
+// observed changes, but never infer final state from a child wait.
+func (f *Facts) displayEdits(roots, uncertain map[string]bool) {
+	for i, change := range f.Changed {
+		if uncertain[change.Path] {
+			f.Changed[i].Created, f.Changed[i].Deleted = false, false
+		}
+	}
+	// A shared workspace permits short display paths. Keep full
+	// identities when a child edits a different workspace.
+	if len(roots) != 1 {
+		return
+	}
+	for root := range roots {
+		for i, change := range f.Changed {
+			if rel, err := filepath.Rel(root, change.Path); err == nil && filepath.IsLocal(rel) {
+				f.Changed[i].Path = rel
+			}
+		}
+	}
 }
 
 type commandKey struct{ dir, command string }

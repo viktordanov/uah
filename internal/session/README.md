@@ -22,6 +22,8 @@ A session owns its settings, a message queue, at most one live run, pending appr
 <!-- memoria:section id="loop" files="session.go loop.go runs.go mcp.go" -->
 ## The loop
 
+Each run passes the session’s child identity to the engine in `Options.Subagent`. This includes older child IDs with a parent recorded in their sidecar, so a resumed child can hand new tool results to its parent.
+
 `Open` starts one goroutine, `loop`, that owns all session state. Every public method (`Submit`, `SteerNow`, `SteerQueued`, `Interrupt`, `Withdraw`, `SetSettings`, `Compact`, `Rewind`, `Resolve`) sends a command on the `in` channel and waits for the reply (`call[T]`). Engine callbacks do the same: the run's sink, `Start`'s result, `Wait`'s result, hook results, and approval requests all arrive as messages. So nothing else needs a lock, and `Events()` has exactly one writer.
 
 The loop tracks where the session is in a run:

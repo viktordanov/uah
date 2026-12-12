@@ -48,7 +48,7 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 		e: b.e, l: l, getenv: b.e.cfg.Getenv, emit: start.emit, notify: start.opts.Notify, ask: start.opts.Ask,
 		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
 		tier: start.opts.ServiceTier, adaptive: start.opts.AdaptiveEffort, settings: start.opts.Settings,
-		mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants,
+		subagent: start.opts.Subagent, mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants,
 	}
 	b.e.runs.started()
 	a, err := w.start(ctx, start.opts)
@@ -70,10 +70,11 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 // Each step that opens a resource adds its closer; once the coordinator
 // starts, its goroutine owns them.
 type wiring struct {
-	e      *Engine
-	l      harness.Launch
-	getenv func(string) string
-	emit   func(core.Event)
+	subagent bool
+	e        *Engine
+	l        harness.Launch
+	getenv   func(string) string
+	emit     func(core.Event)
 	// notify reaches the session after the run ends (nil: emit only).
 	notify func(core.Event)
 	ask    approval.Ask
@@ -427,7 +428,7 @@ func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordin
 		err := runCoordinator(ctx, coord)
 		a.llm.settle(5 * time.Second) // a canceled request ends promptly
 		detach()
-		if isSubagent(string(obs.sessionID)) && w.emit != nil {
+		if (w.subagent || isSubagent(string(obs.sessionID))) && w.emit != nil {
 			if facts := a.compactor.history.handoff(); len(facts) != 0 {
 				w.emit(engine.ChildOutcomes{At: time.Now(), Outcomes: facts})
 			}
