@@ -67,7 +67,7 @@ func afterResource(s string) string {
 }
 
 func requestBoundary(c rune) bool {
-	return unicode.IsSpace(c) || strings.ContainsRune("`\"'()[]{}<>,;!?=*~", c)
+	return unicode.IsSpace(c) || c >= utf8.RuneSelf && unicode.IsPunct(c) || strings.ContainsRune("`\"'()[]{}<>,;!?=*~", c)
 }
 
 // Prefer the longest complete name. A configured "team=docs" must

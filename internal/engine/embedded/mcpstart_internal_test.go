@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,12 +10,18 @@ import (
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
 func TestMCPExplicitServerName(t *testing.T) {
-	servers := []string{"team", "team/docs", "team:docs", "team+docs", "internal@", "dots.", "_team_", "team=docs", "team docs", "team[api]"}
+	servers := []string{"team", "team/docs", "team:docs", "team+docs", "internal@", "dots.", "_team_", "team=docs", "team docs", "team[api]", "team–docs"}
 	for _, tc := range []struct{ prompt, want string }{
 		{"use team/docs", "team/docs"},
+		{"Use “team”", "team"},
+		{"Use “team–docs”", "team–docs"},
+		{"Call «mcp__team__echo».", "team"},
+		{"Call 「mcp__team__echo」。", "team"},
+		{"Use team…", "team"},
 		{"use team=docs", "team=docs"},
 		{"use **team=docs**.", "team=docs"},
 		{"use team=docs. Please help", "team=docs"},
@@ -101,5 +108,25 @@ func TestMCPRequestBoundaries(t *testing.T) {
 			}
 		}
 		assert.Equal(t, tc.want, got, tc.name)
+	}
+}
+
+func TestMCPWildcardShortenedPrefixes(t *testing.T) {
+	// At 56 bytes the server plus a one-byte tool still fits. Above
+	// that boundary every name loses its tail before the hash.
+	for _, length := range []int{55, 56, 57, 78} {
+		stem := strings.Repeat("x", length-1)
+		server := stem + "a"
+		for _, other := range []string{stem + "b", "separate"} {
+			s := mcpSelection{
+				mcpPolicy: newMCPPolicy(toolpolicy.Policy{}, []string{server, other}, nil),
+				scope:     newScope(engine.Scope{Tools: []string{"mcp__" + server + "__*"}}),
+			}
+			eligible := other == "separate" || length <= 56
+			visible, named := s.server(server, true)
+			assert.Equal(t, eligible, visible, "%d vs %s", length, other)
+			assert.Equal(t, eligible, named)
+			assert.Equal(t, eligible, s.allows(mcpCandidate(server, "x")))
+		}
 	}
 }

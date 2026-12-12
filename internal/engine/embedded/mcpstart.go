@@ -163,12 +163,17 @@ func (s mcpSelection) hasTool(server string, scoped bool) bool {
 	// Reject a prefix that *every* tool from the server would share
 	// with a shorter server. Identical server names are handled in
 	// server(), which also checks resource access and emits a warning.
-	if (scoped || s.policy.Restricted()) && !s.shared[mcp.Sanitize(server)] &&
-		!s.uniqueServer(mcp.Tool{Server: server, Name: prefix}) {
-		return false
+	probe := mcp.Tool{Server: server, Name: prefix}
+	if len(prefix) >= mcp.MaxNameLength {
+		// Even a one-character tool is shortened. All its possible
+		// names share the same retained prefix, regardless of the hash.
+		if s.policy.Restricted() {
+			return false
+		}
+		probe = mcpCandidate(server, "x")
 	}
-	if s.policy.Restricted() && len(prefix) >= mcp.MaxNameLength {
-		return false // even the shortest tool would be hashed
+	if (scoped || s.policy.Restricted()) && !s.shared[mcp.Sanitize(server)] && !s.uniqueServer(probe) {
+		return false
 	}
 
 	return !scoped || toolpolicy.Match(s.scope.Tools, prefix+"*", server) ||
