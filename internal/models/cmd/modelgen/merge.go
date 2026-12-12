@@ -22,6 +22,18 @@ type expectation struct {
 	Verbosity string `json:"verbosity"`
 }
 
+func expected(m models.Model, from string) expectation {
+	row := expectation{
+		ID: m.ID, From: from, Window: m.ContextWindow,
+		Updates: m.EffortUpdates, Patch: m.ApplyPatchTool,
+	}
+	if m.SupportsVerbosity {
+		row.Verbosity = m.DefaultVerbosity
+	}
+
+	return row
+}
+
 type metadata struct {
 	Provider string         `json:"provider"`
 	Models   []models.Model `json:"models"`
@@ -79,7 +91,7 @@ func selectModels(log io.Writer, provider, stable, prior []models.Model) ([]mode
 			have[m.ID] = true
 			m.Priority = len(out) + 1
 			out = append(out, m)
-			fixture = append(fixture, expectation{m.ID, src.name, m.ContextWindow, m.EffortUpdates, m.ApplyPatchTool, m.DefaultVerbosity})
+			fixture = append(fixture, expected(m, src.name))
 			fmt.Fprintf(log, "%s %s\n", src.name, m.ID)
 		}
 	}

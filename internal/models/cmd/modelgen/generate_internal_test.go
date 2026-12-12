@@ -202,3 +202,20 @@ func TestRetainedMetadataNeedsSeparateApproval(t *testing.T) {
 	_, err = generate(io.Discard, p, []byte(stableList), []byte(exportList), files[bundlePath])
 	require.ErrorContains(t, err, "retained")
 }
+
+func TestExpectationsUseEffectiveVerbosity(t *testing.T) {
+	t.Parallel()
+	live := []models.Model{{ID: "provider", ContextWindow: 200, DefaultVerbosity: "high"}}
+	stable := []models.Model{{ID: "stable", ContextWindow: 100, DefaultVerbosity: "high", SupportsVerbosity: true}}
+	prior := []models.Model{{ID: "retained", ContextWindow: 50, DefaultVerbosity: "low"}}
+	rows, fixture, err := selectModels(io.Discard, live, stable, prior)
+	require.NoError(t, err)
+	catalog := models.Catalog{Models: rows}
+	for i, value := range []string{"", "high", ""} {
+		v, ignored := catalog.Verbosity(rows[i].ID, "")
+		require.False(t, ignored)
+		require.Equal(t, value, v)
+		require.Equal(t, value, fixture[i].Verbosity)
+	}
+	require.Equal(t, "high", rows[0].DefaultVerbosity, "retain source metadata")
+}
