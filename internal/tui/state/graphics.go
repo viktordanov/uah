@@ -313,7 +313,7 @@ func (s *State) showImages() []Effect {
 func (s *State) redrawImage(ref string) {
 	for i := range s.Items {
 		if it := &s.Items[i]; it.Kind == KindUser && strings.Contains(it.Raw, ref) {
-			it.Version++
+			s.edited(i)
 		}
 	}
 }

@@ -135,12 +135,12 @@ func TestHeightRefinementIsNotNewActivity(t *testing.T) {
 	// measured height. Canceling search restores the same window.
 	i := len(s.Items) / 2
 	it := &s.Items[i]
-	c.heights[it.Key] = itemHeight{rows: 100, version: it.Version, measured: true}
+	c.recordHeight(&s, i, itemHeight{rows: 100, version: it.Version, measured: true})
 	report()
 	require.Greater(t, s.Scroll, before)
 	assert.False(t, s.NewBelow)
 	it.Version++
-	c.heights[it.Key] = itemHeight{rows: 150, version: it.Version, measured: true}
+	c.recordHeight(&s, i, itemHeight{rows: 150, version: it.Version, measured: true})
 	report()
 	assert.True(t, s.NewBelow)
 }

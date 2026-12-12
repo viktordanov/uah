@@ -32,7 +32,7 @@ func (c *Cache) spacedLines(s *state.State, i, w int) (lines []string, blank boo
 	h := c.measure(s, i, w, lines)
 	h.gap = c.spaced(s, i, w, h)
 	if h.gap && c.canMeasure(s, &s.Items[i], w) {
-		c.heights[s.Items[i].Key] = h
+		c.recordHeight(s, i, h)
 	}
 
 	return lines, h.gap

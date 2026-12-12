@@ -185,11 +185,11 @@ func (s *State) finishRun(r core.Result) {
 		it := &s.Items[i]
 		if it.Kind == KindTool && (it.Tool == ToolRunning || it.Tool == ToolCalled) {
 			it.Tool, it.Detail = ToolStopped, "stopped"
-			it.Version++
+			s.edited(i)
 		}
 		if it.Kind == KindTurn && it.Pending {
 			it.Pending = false
-			it.Version++
+			s.edited(i)
 		}
 	}
 	s.Totals.Runs++
@@ -344,8 +344,9 @@ func (s *State) expireConfirmations() {
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
 	if i, ok := s.index.at(it.Key); ok {
-		it.Version = s.Items[i].Version + 1
+		it.Version = s.Items[i].Version
 		s.Items[i] = it
+		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)
 
@@ -364,7 +365,7 @@ func (s *State) update(key string, fn func(*Item)) bool {
 		return false
 	}
 	fn(&s.Items[i])
-	s.Items[i].Version++
+	s.edited(i)
 	s.noteLinks(&s.Items[i])
 	s.noteImages(&s.Items[i], false)
 

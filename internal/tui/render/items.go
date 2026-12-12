@@ -46,6 +46,8 @@ type Cache struct {
 	bottom     state.TextPos
 	scrolled   int
 	anchorTail state.TailVersion
+	tail       tailCache
+	itemCursor state.ItemCursor
 	pill       cells
 }
 

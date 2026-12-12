@@ -68,8 +68,12 @@ func (c *Cache) layoutFor(s *state.State, width int) layoutKey {
 // change makes them estimates again until the corresponding item is seen.
 func (c *Cache) prepareLayout(s *state.State, width int) {
 	key := c.layoutFor(s, width)
-	cut := len(s.Items) < c.itemCount
+	replaced, complete := s.ItemEdits(&c.itemCursor, c.tail.invalidate)
+	cut := replaced || len(s.Items) < c.itemCount
 	c.itemCount = len(s.Items)
+	if !complete || cut || c.layout != key {
+		c.tail = tailCache{}
+	}
 	if c.layout == key && !cut {
 		return
 	}
@@ -100,10 +104,20 @@ func (c *Cache) measure(s *state.State, i, width int, lines []string) itemHeight
 		h.firstBlank, h.lastBlank, h.apart = lines[0] == "", lines[h.rows-1] == "", apart(it, lines)
 	}
 	if c.canMeasure(s, it, width) {
-		c.heights[it.Key] = h
+		c.recordHeight(s, i, h)
 	}
 
 	return h
+}
+
+// A layout can refine an estimate without an item edit. Keep a distant
+// block in sync when a search, copy or scroll measures one of its rows.
+func (c *Cache) recordHeight(s *state.State, i int, h itemHeight) {
+	key := s.Items[i].Key
+	if old, ok := c.heights[key]; !ok || old.version != h.version || old.total() != h.total() {
+		c.tail.invalidate(s.ItemOffset(i))
+	}
+	c.heights[key] = h
 }
 
 // exactHeight formats only unknown or live items. Spacing can change
@@ -115,7 +129,7 @@ func (v *viewport) exactHeight(i int) int {
 	}
 	if gap := v.c.spaced(v.s, i, v.w, h); gap != h.gap {
 		h.gap = gap
-		v.c.heights[v.s.Items[i].Key] = h
+		v.c.recordHeight(v.s, i, h)
 	}
 
 	return h.total()

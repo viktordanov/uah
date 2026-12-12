@@ -185,7 +185,8 @@ type State struct {
 	Backtrack *Backtrack
 	// Find, when set, is an open search of the transcript
 	// (transcriptsearch.go).
-	Find *TranscriptSearch
+	Find    *TranscriptSearch
+	findGen int // outlives each search to reject results after close and reopen
 	// History is the prompt history ↑ and ctrl+r recall (history.go).
 	History PromptHistory
 	// Selection, when set, is transcript text selected with the mouse

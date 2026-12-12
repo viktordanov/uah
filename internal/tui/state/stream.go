@@ -100,6 +100,7 @@ func (s *State) dropStreamed() {
 	}
 	clear(s.Items[dst:])
 	s.Items = s.Items[:dst]
+	s.index.edits = new(itemEdits) // offsets in the discarded suffix can be reused
 }
 
 // Writing reports whether the model is writing an answer now, for the

@@ -6,6 +6,7 @@ package state
 type itemPositions struct {
 	first int
 	keys  map[string]int
+	edits *itemEdits
 }
 
 func (p *itemPositions) at(key string) (int, bool) {
@@ -20,6 +21,7 @@ func (p *itemPositions) at(key string) (int, bool) {
 func (p *itemPositions) set(key string, i int) {
 	if p.keys == nil {
 		p.keys = make(map[string]int)
+		p.edits = new(itemEdits)
 	}
 	p.keys[key] = p.first + i
 }
@@ -77,4 +79,68 @@ func (head *frontSpace[T]) push(rows []T, next T) []T {
 func (s *State) resetItems() {
 	s.Items, s.itemHead, s.index = nil, nil, itemPositions{}
 	s.agentIDs, s.agentHead = nil, nil
+}
+
+// ItemOffset is an item's position relative to the original page. Unlike
+// a slice index it remains stable when history is prepended.
+func (s *State) ItemOffset(i int) int { return s.index.first + i }
+
+// A short journal lets each renderer observe edits to distant rows
+// without copying the transcript. Consecutive deltas to one item share
+// one slot. Appends and prepends need no entries, as offsets stay stable.
+type itemEdits struct {
+	last, dropped int
+	recent        [64]struct{ revision, offset int }
+}
+
+// ItemCursor is a renderer's last observation of a transcript's edits.
+type ItemCursor struct {
+	log      *itemEdits
+	revision int
+}
+
+// edited advances both the per-item version and the change journal.
+// Call it after direct changes to an existing row, as update does.
+func (s *State) edited(i int) {
+	s.Items[i].Version++
+	log := s.index.edits
+	if log == nil {
+		return // directly supplied items have no journal
+	}
+	offset := s.ItemOffset(i)
+	last := log.recent[log.last]
+	if last.revision > 0 && last.offset != offset {
+		log.last = (log.last + 1) % len(log.recent)
+		log.dropped = log.recent[log.last].revision
+	}
+	log.recent[log.last].revision = last.revision + 1
+	log.recent[log.last].offset = offset
+}
+
+// ItemEdits visits the offsets edited since the cursor was last read,
+// newest first. A replacement invalidates even the styled lines, since
+// keys and versions can recur. A missed edit invalidates only aggregates.
+// The cursor advances in either case so each renderer can resume tracking.
+func (s *State) ItemEdits(cursor *ItemCursor, visit func(offset int)) (replaced, complete bool) {
+	log := s.index.edits
+	before := *cursor
+	*cursor = ItemCursor{log: log}
+	if log != nil {
+		cursor.revision = log.recent[log.last].revision
+	}
+	if before.log != log {
+		return true, false
+	}
+	if log == nil || before.revision < log.dropped {
+		return false, false
+	}
+	for n := range len(log.recent) {
+		edit := log.recent[(log.last-n+len(log.recent))%len(log.recent)]
+		if edit.revision <= before.revision {
+			break
+		}
+		visit(edit.offset)
+	}
+
+	return false, true
 }

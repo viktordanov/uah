@@ -30,7 +30,6 @@ type TranscriptSearch struct {
 	At   int
 	// Searching is true while a search for the query is under way.
 	Searching bool
-	gen       int
 }
 
 // Key is the item the search shows, or "" for none.
@@ -141,7 +140,7 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 
 		return nil, true
 	case Found:
-		if e.Gen != f.gen {
+		if e.Gen != s.findGen {
 			return nil, true
 		}
 		f.Keys, f.Searching, f.At = e.Keys, false, len(e.Keys)-1
@@ -160,7 +159,7 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 // find starts a search for the query, which makes any earlier one stale.
 func (s *State) find() []Effect {
 	f := s.Find
-	f.gen++
+	s.findGen++
 	f.Keys, f.At, f.Searching = nil, -1, f.Query != ""
 	s.Status = s.findHint()
 	if f.Query == "" || s.OlderRuns > 0 { // wait for the full transcript before claiming a match count
@@ -173,7 +172,7 @@ func (s *State) find() []Effect {
 		}
 	}
 
-	return []Effect{EffFindInTranscript{Gen: f.gen, Query: f.Query, Docs: docs}}
+	return []Effect{EffFindInTranscript{Gen: s.findGen, Query: f.Query, Docs: docs}}
 }
 
 // leaveFind closes the search and goes back to choosing a message to
@@ -182,7 +181,7 @@ func (s *State) find() []Effect {
 func (s *State) leaveFind() {
 	key := s.Find.Key()
 	s.Find, s.Status = nil, ""
-	if !s.canBacktrack() || len(s.rewindTargets()) == 0 {
+	if !s.canBacktrack() || (s.OlderRuns == 0 && len(s.rewindTargets()) == 0) {
 		s.Backtrack = nil
 
 		return

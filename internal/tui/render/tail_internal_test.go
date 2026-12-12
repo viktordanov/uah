@@ -1,0 +1,179 @@
+package render
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uagent/harness"
+
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/tui/state"
+)
+
+// Estimating a long unseen item records its height. Remove those estimates
+// after warming the pinned window. A full walk would recreate them.
+func TestPinnedFrameSkipsStableTail(t *testing.T) {
+	s := longTranscript(1024)
+	var probes []string
+	for i := 100; i < 1000; i += 100 {
+		key := fmt.Sprintf("msg:m%d", i)
+		s.Items[s.Order(key)].Text = strings.Repeat("x", 1300)
+		probes = append(probes, key)
+	}
+	s.OlderRuns = 2
+	c := NewCache(Amber)
+	s = scrolledTo(s, c, "top")
+	for _, key := range probes {
+		require.Contains(t, c.heights, key)
+		delete(c.heights, key)
+	}
+	check := func(phase string) {
+		t.Helper()
+		frame(s, c)
+		for _, key := range probes {
+			require.NotContains(t, c.heights, key, "revisited an unchanged distant item during %s", phase)
+		}
+	}
+	check("redraw")
+	s, _ = state.Reduce(s, core.RunStarted{At: s.Now, RunID: "next"})
+	for i := range 80 {
+		s, _ = state.Reduce(s, engine.TextDelta{ItemID: "live", Text: "delta"})
+		if i%10 == 0 {
+			check("streaming")
+		}
+	}
+	for i := range 80 {
+		s, _ = state.Reduce(s, core.UserMessage{At: s.Now, ID: fmt.Sprintf("new-%d", i), Text: "appended"})
+	}
+	check("append")
+	s, _ = state.Reduce(s, engine.TextDelta{ItemID: "live", Text: "middle edit"})
+	check("edit behind the live end")
+	for range 200 {
+		s, _ = state.Reduce(s, engine.TextDelta{ItemID: "live", Text: "!"})
+	}
+	check("coalesced stream burst")
+	s, _ = state.Reduce(s, earlierPage(s))
+	check("prepend")
+}
+
+func earlierPage(s state.State) state.HistoryPrepended {
+	return state.HistoryPrepended{Remaining: 1, Runs: []session.LoadedRun{{
+		Record: harness.RunRecord{Complete: true, Result: core.Result{Request: core.Request{RunID: "prior-run", SessionID: s.SessionID}, Status: core.StatusOK, StartedAt: s.Now}},
+		Events: []core.Event{core.UserMessage{ID: "prior", Text: "earlier"}, core.AssistantMessage{Text: "older answer", Final: true}},
+	}}}
+}
+
+// Compare the running aggregate against a direct scan after every mutation,
+// including a displaced live item and a layout change.
+func TestPinnedTailMatchesDirectScan(t *testing.T) {
+	s := longTranscript(200)
+	s.OlderRuns = 2
+	c := NewCache(Amber)
+	s = scrolledTo(s, c, "top")
+	f := Frame{Width: 100, Height: 40, Composer: "λ ", ComposerHeight: 1}
+	check := func(phase string) {
+		t.Helper()
+		Screen(s, c, f)
+		i := s.Order(c.bottom.Key)
+		require.GreaterOrEqual(t, i, -1)
+		require.Greater(t, len(s.Items)-i-1, exactTailItems)
+		v := viewport{s: &s, c: c, w: f.Width, drawn: make(map[int][]string)}
+		rows := len(v.lines(i)) - 1 - c.bottom.Line
+		want := state.TailVersion{Items: len(s.Items) - i}
+		if i >= 0 {
+			want.Versions = s.Items[i].Version
+		}
+		for j := i + 1; j < len(s.Items); j++ {
+			it := &s.Items[j]
+			h := v.height(j)
+			rows += h
+			want.Versions += it.Version
+			if h > 0 && it.MergedInto == "" {
+				want.Output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
+			}
+		}
+		require.Equal(t, rows, c.scrolled, phase)
+		require.Equal(t, want, c.anchorTail, phase)
+		if s.Find == nil {
+			s, _ = state.Reduce(s, c.AnchorReport(f.Width, f.Height))
+		}
+	}
+	check("initial")
+	other := NewCache(Amber)
+	frame(s, other)
+	s, _ = state.Reduce(s, session.InputDelivered{ID: "m100"})
+	check("distant version change")
+	frame(s, other)
+	require.Equal(t, c.anchorTail, other.anchorTail, "each renderer sees the edit independently")
+	s, _ = state.Reduce(s, core.RunStarted{At: s.Now, RunID: "live"})
+	s, _ = state.Reduce(s, engine.TextDelta{ItemID: "draft", Text: "first"})
+	check("append")
+	for i := range 150 {
+		s, _ = state.Reduce(s, core.UserMessage{ID: fmt.Sprintf("late-%d", i), Text: "later"})
+	}
+	check("grow by several blocks")
+	old := c.anchorTail
+	s, _ = state.Reduce(s, engine.TextDelta{ItemID: "draft", Text: "!"})
+	check("middle edit")
+	assert.Equal(t, old.Versions+1, c.anchorTail.Versions)
+	assert.Equal(t, old.Output+1, c.anchorTail.Output)
+	page := earlierPage(s)
+	page.Remaining = 0
+	for i := range 220 {
+		id := fmt.Sprintf("prefix-%03d", i)
+		page.Runs[0].Events = append(page.Runs[0].Events, core.UserMessage{ID: id, Text: id})
+	}
+	s, _ = state.Reduce(s, page)
+	check("prepend above anchor")
+	s, _ = state.Reduce(s, engine.TextDelta{ItemID: "draft", Text: strings.Repeat("long\n", 30)})
+	check("middle edit after prepend")
+	s, effects := state.Reduce(s, state.FindOpen{Query: "prefix-"})
+	require.Len(t, effects, 1)
+	search := effects[0].(state.EffFindInTranscript)
+	s, _ = state.Reduce(s, state.Found{Gen: search.Gen, Keys: state.FindIn(search.Docs, search.Query, nil)})
+	check("search in prepended items")
+	s, _ = state.Reduce(s, state.FindMove{Delta: -219})
+	check("anchor with negative offsets")
+	s, _ = state.Reduce(s, session.InputDelivered{ID: "prefix-102"})
+	check("edit with a negative offset")
+	s, _ = state.Reduce(s, state.FindMove{Delta: 100})
+	check("another search match")
+	s, _ = state.Reduce(s, state.FindCancel{})
+	check("restore pin after search")
+	for i := range 100 {
+		s, _ = state.Reduce(s, session.InputDelivered{ID: fmt.Sprintf("m%d", i+50)})
+	}
+	check("more edits than the journal holds")
+	f.Width = 67
+	check("resize")
+	s, _ = state.Reduce(s, state.ToggleDetails{})
+	check("details")
+	s, _ = state.Reduce(s, engine.StreamReset{})
+	check("discarded live item")
+}
+
+func TestPinnedTailReplacement(t *testing.T) {
+	// A reload can have the same session, row count and keys but different
+	// content at version zero. The first transcript measured a long row.
+	c := NewCache(Amber)
+	before := longTranscript(250)
+	before.Items[before.Order("msg:m150")].Text = strings.Repeat("x", 2400)
+	before = scrolledTo(before, c, "top")
+	frame(before, c)
+	require.Contains(t, c.heights, "msg:m150")
+	// Compare identical first draws of this pin. Locating the pin itself
+	// can measure extra rows, so use a separate cache for that walk.
+	after := scrolledTo(longTranscript(250), NewCache(Amber), "top")
+	fresh := NewCache(Amber)
+	frame(after, fresh)
+	frame(after, c)
+	require.NotContains(t, c.heights, "msg:m150", "a stale estimate survived the replacement")
+	require.Equal(t, fresh.anchorTail, c.anchorTail)
+	assert.Equal(t, fresh.scrolled, c.scrolled, "a replaced row must not inherit its old height")
+}

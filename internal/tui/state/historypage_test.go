@@ -277,3 +277,35 @@ func TestHistoryPageErrorPreservesLoadedRewind(t *testing.T) {
 	_, effects := apply(s, state.BacktrackSelect{})
 	assert.Contains(t, effects, state.EffRewind{ID: "m1"})
 }
+
+func TestHistoryPageSearchEscFindsDeferredRewind(t *testing.T) {
+	h := savedRuns(3)
+	h.Runs[1].Events = nil
+	h.Runs[2].Events = nil
+	for _, tc := range []struct {
+		name, query string
+		exit        any
+	}{
+		{"empty search", "", state.FindEsc{}},
+		{"pending search", "list", state.Esc{Empty: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tail := state.HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs[2:], OlderRuns: 2}
+			s, effects := apply(opened(), tail, state.FindOpen{Query: tc.query})
+			require.Empty(t, effects)
+			require.NotNil(t, s.Find)
+			assert.Equal(t, tc.query != "", s.Find.Searching)
+			s, effects = apply(s, tc.exit, state.Found{Gen: 1, Keys: []string{"stale"}}, state.BacktrackSelect{})
+			require.Empty(t, effects)
+			require.Nil(t, s.Find)
+			require.Equal(t, &state.Backtrack{Earlier: 1}, s.Backtrack)
+			s, _ = apply(s, state.HistoryPrepended{Runs: h.Runs[1:2], Remaining: 1})
+			require.Equal(t, &state.Backtrack{Earlier: 1}, s.Backtrack)
+			s, effects = apply(s, state.HistoryPrepended{Runs: h.Runs[:1]})
+			require.Empty(t, effects, "do not restart the canceled search")
+			require.Equal(t, &state.Backtrack{Key: "msg:m0"}, s.Backtrack)
+			_, effects = apply(s, state.BacktrackSelect{})
+			assert.Contains(t, effects, state.EffRewind{ID: "m0"})
+		})
+	}
+}

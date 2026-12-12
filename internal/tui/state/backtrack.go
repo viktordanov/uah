@@ -194,6 +194,7 @@ func (s *State) onRewound(e engine.Rewound) {
 	}
 	clear(s.Items[i:])
 	s.Items = s.Items[:i]
+	s.index.edits = new(itemEdits) // offsets in the discarded suffix can be reused
 	s.forgetImages()
 	s.streaming = nil // a rewind needs an idle session, so none is left; none may outlive its item
 	s.agentIDs = slices.DeleteFunc(s.agentIDs, func(id string) bool {

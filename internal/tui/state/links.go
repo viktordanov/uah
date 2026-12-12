@@ -265,7 +265,7 @@ func (s *State) linksResolved(e LinksResolved) {
 			continue
 		}
 		s.Items[i].Links = m.Links
-		s.Items[i].Version++
+		s.edited(i)
 	}
 }
 

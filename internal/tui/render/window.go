@@ -142,30 +142,20 @@ func (v *viewport) below(p rowPoint) int {
 		return 0
 	}
 	rows := len(v.lines(p.item)) - 1 - p.line
-	if len(v.s.Items)-p.item-1 > exactTailItems {
-		v.c.anchorTail.Items = len(v.s.Items) - p.item
-		if p.item >= 0 {
-			v.c.anchorTail.Versions = v.s.Items[p.item].Version
-		}
-	}
-	for i := p.item + 1; i < len(v.s.Items); i++ {
-		if len(v.s.Items)-p.item-1 <= exactTailItems {
+	if len(v.s.Items)-p.item-1 <= exactTailItems {
+		for i := p.item + 1; i < len(v.s.Items); i++ {
 			rows += v.exactHeight(i)
-		} else {
-			h := v.height(i)
-			rows += h
-			it := &v.s.Items[i]
-			v.c.anchorTail.Versions += it.Version
-			if h > 0 && it.MergedInto == "" {
-				// Count content without laying out hidden Markdown or diffs.
-				// Learning a more precise row count does not add content.
-				v.c.anchorTail.Output += len(it.Text) + len(it.Diff) + len(it.Result) +
-					len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
-			}
 		}
+
+		return rows
+	}
+	tail := v.tailBelow(p.item + 1)
+	v.c.anchorTail = state.TailVersion{Items: len(v.s.Items) - p.item, Versions: tail.versions, Output: tail.output}
+	if p.item >= 0 {
+		v.c.anchorTail.Versions += v.s.Items[p.item].Version
 	}
 
-	return rows
+	return rows + tail.rows
 }
 
 func (v *viewport) atTop(p rowPoint) bool {

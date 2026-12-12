@@ -1,0 +1,104 @@
+package render
+
+// Interior blocks have stable offsets across prepends. The two edges
+// stay cheap to count directly as the anchor moves or the tail grows.
+const tailBlockSize = 64
+
+// With a power-of-two block size, clearing the low bits rounds down
+// to the block boundary even for negative offsets.
+func blockStart(offset int) int { return offset &^ (tailBlockSize - 1) }
+
+type tailSum struct{ rows, versions, output int }
+
+func (s *tailSum) add(other tailSum) {
+	s.rows += other.rows
+	s.versions += other.versions
+	s.output += other.output
+}
+
+// tailCache keeps one running sum for the complete blocks in [first,end).
+// An unchanged frame reads that sum without visiting the blocks. An edit
+// or a newly measured height removes just its block until the next draw.
+type tailCache struct {
+	first, end int
+	blocks     map[int]tailSum
+	total      tailSum
+	dirty      []int
+}
+
+func (t *tailCache) remove(at int) {
+	old := t.blocks[at]
+	delete(t.blocks, at)
+	t.total.rows -= old.rows
+	t.total.versions -= old.versions
+	t.total.output -= old.output
+}
+
+func (t *tailCache) invalidate(offset int) {
+	at := blockStart(offset)
+	if _, ok := t.blocks[at]; ok {
+		t.remove(at)
+		t.dirty = append(t.dirty, at)
+	}
+}
+
+// tailBelow uses estimated heights for distant items. Partial blocks
+// include the last item even at a boundary, so streaming at the end
+// rarely needs to touch the map.
+func (v *viewport) tailBelow(start int) tailSum {
+	origin := v.s.ItemOffset(0)
+	first := blockStart(origin + start + tailBlockSize - 1)
+	end := blockStart(origin + len(v.s.Items) - 1)
+	if first >= end {
+		return v.countTail(start, len(v.s.Items))
+	}
+	t := &v.c.tail
+	if t.blocks == nil || first >= t.end || end < t.end {
+		*t = tailCache{first: first, end: first, blocks: make(map[int]tailSum, (end-first)/tailBlockSize)}
+	}
+	fill := func(at int) {
+		i := at - origin
+		block := v.countTail(i, i+tailBlockSize)
+		t.blocks[at] = block
+		t.total.add(block)
+	}
+	for t.first < first {
+		t.remove(t.first)
+		t.first += tailBlockSize
+	}
+	for t.first > first {
+		t.first -= tailBlockSize
+		fill(t.first)
+	}
+	for t.end < end {
+		fill(t.end)
+		t.end += tailBlockSize
+	}
+	for _, at := range t.dirty {
+		if at >= first {
+			fill(at)
+		}
+	}
+	t.dirty = t.dirty[:0]
+	sum := t.total
+	sum.add(v.countTail(start, first-origin))
+	sum.add(v.countTail(end-origin, len(v.s.Items)))
+
+	return sum
+}
+
+func (v *viewport) countTail(start, end int) tailSum {
+	var sum tailSum
+	for i := start; i < end; i++ {
+		h := v.height(i)
+		sum.rows += h
+		it := &v.s.Items[i]
+		sum.versions += it.Version
+		if h > 0 && it.MergedInto == "" {
+			// Learning a more precise row count does not add content.
+			sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
+		}
+	}
+
+	return sum
+}
