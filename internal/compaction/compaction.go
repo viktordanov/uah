@@ -263,7 +263,9 @@ func (rec Record) apply(input []llm.Item) ([]llm.Item, error) {
 	contextFloor := 0
 	if rec.ResetContext != "" {
 		contextFloor = floor
-		if rec.Trigger == TriggerClear {
+		// Elision changes the trigger but leaves the clear's boundary
+		// in place. Only a summary advances past this pending batch.
+		if rec.Floor == rec.Covered {
 			tail = LiveClearTail(tail)
 		}
 	}
