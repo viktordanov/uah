@@ -97,7 +97,11 @@ func (x *includer) include(ref, target string, depth int) (string, []string) {
 	if err != nil {
 		return fmt.Sprintf("@%s (uah could not include %s: %s)", ref, target, reason(err)), nil
 	}
-	body := strings.TrimSpace(string(data))
+	body := string(data)
+	if x.scoped != nil {
+		body = instructionPrefix(body, x.room)
+	}
+	body = strings.TrimSpace(body)
 	if x.room <= 0 {
 		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, target), nil
 	}

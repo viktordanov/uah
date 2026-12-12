@@ -49,6 +49,8 @@ type preparedState struct {
 	opened   bool
 	mode     approval.Mode
 	known    map[string]string
+	paths    []string
+	recent   contextprep.Recent
 	source   *ruleSource
 	baseline string
 }
@@ -58,7 +60,8 @@ type preparedState struct {
 // correction for each applicable topic.
 func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedState {
 	state := &preparedState{known: make(map[string]string)}
-	var updates contextprep.Recent
+	updates := &state.recent
+	first := 0
 	for i, item := range items {
 		in, ok := item.Data.(inbox.Input)
 		if !ok || in.Kind != inbox.InputDeveloper || cuts.Hides(uint64(item.Sequence)) {
@@ -74,7 +77,8 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		}
 		if contextprep.IsPrepared(text) {
 			state.opened = true
-			updates = contextprep.Recent{}
+			first = i + 1
+			*updates = contextprep.Recent{}
 			clear(state.known)
 			if fields := strings.Split(id, ":"); tagged && len(fields) == 4 {
 				state.known[contextprep.WorkspaceTopic] = fields[1]
@@ -91,7 +95,37 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		state.known[topic] = id[strings.LastIndexByte(id, ':')+1:]
 	}
 
+	if state.opened {
+		state.paths = recentPaths(items[max(first, updates.AfterDrop()):], cuts)
+	}
+
 	return state
+}
+
+// A directory need not have contained instructions when first mentioned.
+// Reuse recent task text so an empty check needs no model message or
+// sidecar. Bound both the number of inputs and the bytes decoded.
+func recentPaths(items []sessionstore.Item, cuts compaction.Cuts) []string {
+	var paths []string
+	remaining, inputs := 1<<20, 128
+	for i := len(items) - 1; i >= 0 && inputs > 0 && len(paths) < 128; i-- {
+		item := items[i]
+		in, ok := item.Data.(inbox.Input)
+		if !ok || in.Kind != inbox.InputExternal || cuts.Hides(uint64(item.Sequence)) {
+			continue
+		}
+		inputs--
+		if len(in.Payload) > remaining {
+			continue
+		}
+		remaining -= len(in.Payload)
+		var text string
+		if json.Unmarshal(in.Payload, &text) == nil {
+			paths = append(paths, taskPaths([]core.UserInput{{Text: text}})...)
+		}
+	}
+
+	return paths[:min(len(paths), 128)]
 }
 
 // change records one topic only when a new message is going to be sent.

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
 
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/patch"
@@ -95,23 +96,33 @@ func (g *patchRules) check(callID string, targets patch.Targets) (*patchRuleChec
 	}
 	seen := g.visible()
 	changed := make(map[string]string)
-	var notes []string
+	// A notice counts only if it can reach the model in full. Send
+	// whole updates in order and leave the rest for the next call.
+	var response strings.Builder
+	response.WriteString(reviewRules)
 	for _, rule := range current {
 		topic := contextprep.Topic(rule.text)
 		if rule.empty && seen[topic] == "" {
 			continue
 		}
 		version := rule.version
-		if !coversRule(seen[topic], version) {
-			notes = append(notes, rule.text)
-			changed[topic] = version
+		if coversRule(seen[topic], version) {
+			continue
 		}
+		if response.Len()+2+len(rule.text) > operation.DefaultMaxOutputLength {
+			if len(changed) == 0 {
+				return nil, "apply_patch stopped. No files written. The instruction notice exceeds the tool output limit. Shorten the project instructions before retrying."
+			}
+			break
+		}
+		response.WriteString("\n\n")
+		response.WriteString(rule.text)
+		changed[topic] = version
 	}
-	if len(notes) > 0 {
-		response := reviewRules + "\n\n" + strings.Join(notes, "\n\n")
-		g.pending.Store(callID, ruleNotice{fingerprint(response), changed})
+	if len(changed) > 0 {
+		g.pending.Store(callID, ruleNotice{fingerprint(response.String()), changed})
 
-		return nil, response
+		return nil, response.String()
 	}
 
 	return &patchRuleCheck{Source: g.source, Digest: current.digest()}, ""

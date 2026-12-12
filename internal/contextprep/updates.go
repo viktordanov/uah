@@ -52,9 +52,10 @@ func Topic(text string) string {
 // rules kept through compaction. A dropped scope is checked again on use.
 // Replay and compaction walk the same messages in the same order.
 type Recent struct {
-	indices map[string]int
-	paths   []pathUpdate
-	bytes   int
+	indices   map[string]int
+	paths     []pathUpdate
+	bytes     int
+	afterDrop int
 }
 
 type pathUpdate struct {
@@ -85,11 +86,17 @@ func (r *Recent) Add(text string, index int) {
 	r.paths = append(r.paths, pathUpdate{topic, len(text)})
 	r.bytes += len(text)
 	for len(r.paths) > 1 && (r.bytes > 4*MaxBytes || len(r.paths) > 128) {
+		r.afterDrop = index + 1
 		delete(r.indices, r.paths[0].topic)
 		r.bytes -= r.paths[0].size
 		r.paths = r.paths[1:]
 	}
 }
+
+// AfterDrop is the first index following the last eviction, or zero.
+// Only recheck implicit path mentions after that point. Older mentions
+// could otherwise restore dropped rules on every continuation.
+func (r *Recent) AfterDrop() int { return r.afterDrop }
 
 // Indices returns the index of the last retained update by topic.
 func (r *Recent) Indices() map[string]int { return r.indices }

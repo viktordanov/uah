@@ -169,12 +169,13 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) (string, 
 func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInput {
 	// Check current targets first. Neither a full history nor a read
 	// error in an unrelated old directory may mask their instructions.
-	current, err := s.source.nested(taskPaths(messages))
+	paths := taskPaths(messages)
+	current, err := s.source.nested(paths)
 	if err != nil {
 		return ruleError(out, err)
 	}
 	previous := make(map[string]bool)
-	for topic := range s.known {
+	for topic := range s.recent.Indices() {
 		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok {
 			previous[dir] = true
 		}
@@ -185,22 +186,22 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 		delete(previous, rule.Directory)
 		out = s.directoryChange(out, rule)
 	}
-	if len(previous) == 0 {
+	historyPaths := s.paths
+	s.paths = slices.Concat(paths, historyPaths)
+	s.paths = s.paths[:min(len(s.paths), 128)]
+	if len(previous) == 0 && len(historyPaths) == 0 {
 		return out
 	}
-	history, err := s.source.nested(slices.Sorted(maps.Keys(previous)))
+	scope := s.source.Project
+	scope.Root = s.source.Workspace
+	history, err := scope.Refresh(historyPaths, slices.Sorted(maps.Keys(previous)))
 	if err != nil {
 		return ruleError(out, err)
 	}
 	for _, rule := range history {
 		if !active[rule.Directory] {
-			delete(previous, rule.Directory)
 			out = s.directoryChange(out, rule)
 		}
-	}
-	// A whole directory may have gone away since the last submit.
-	for _, dir := range slices.Sorted(maps.Keys(previous)) {
-		out = s.directoryChange(out, instructions.Rule{Directory: dir})
 	}
 
 	return out
@@ -223,6 +224,8 @@ func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.
 	if coversRule(s.known[topic], version) {
 		return out
 	}
+
+	s.recent.Add(text, 0)
 
 	return s.change(out, topic, version, text)
 }

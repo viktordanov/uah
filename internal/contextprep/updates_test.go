@@ -22,6 +22,7 @@ func TestRecentCorrections(t *testing.T) {
 	for i, dir := range []string{"a", "b", "a", "c"} {
 		recent.Add(contextprep.Update(contextprep.DirectoryPrefix+dir, strings.Repeat("x", 28000)), 5+i)
 	}
+	assert.Equal(t, 9, recent.AfterDrop())
 	assert.Equal(t, map[string]int{
 		contextprep.WorkspaceTopic: 2, contextprep.SandboxTopic: 3,
 		contextprep.DirectoryPrefix + "a": 7, contextprep.DirectoryPrefix + "c": 8,

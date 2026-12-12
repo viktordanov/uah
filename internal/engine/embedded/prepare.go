@@ -42,6 +42,8 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 			corrections = append(corrections, contextMessage(text, workspace, permissions, files))
 		}
 		s.opened = true
+		s.paths = nil
+		s.recent = contextprep.Recent{}
 		s.known = map[string]string{
 			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: files,
 		}

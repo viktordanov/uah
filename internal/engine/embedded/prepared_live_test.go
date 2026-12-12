@@ -2,6 +2,7 @@ package embedded_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,4 +125,62 @@ func TestPreparedContextKeepFullRules(t *testing.T) {
 	assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "other rule")
 	assert.Equal(t, req[1].DeveloperTexts, req[2].DeveloperTexts)
 	assert.Equal(t, req[1].DeveloperTexts, req[3].DeveloperTexts)
+}
+
+func TestPreparedContextEmptyScope(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
+	ruleFile(t, e.Workspace, "api/main.go", "package api")
+	cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	send(t, s, ev, "check api/main.go")
+	id := s.ID()
+	require.NoError(t, s.Close())
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "rules for new API")
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "continue")
+	send(t, s, ev, "again")
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	assert.Len(t, req[0].DeveloperTexts, 1)
+	assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "rules for new API")
+	assert.Equal(t, req[1].DeveloperTexts, req[2].DeveloperTexts)
+}
+
+func TestPreparedContextDeepHistory(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"}, fakellm.Reply{Text: "five"})
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	var paths []string
+	for i := range 65 {
+		dir := fmt.Sprintf("group%02d/api", i)
+		ruleFile(t, e.Workspace, dir+"/AGENTS.md", "rules for "+dir)
+		paths = append(paths, dir+"/file.go")
+		if len(paths) == 32 || i == 64 {
+			send(t, s, ev, strings.Join(paths, " "))
+			paths = nil
+		}
+	}
+	ruleFile(t, e.Workspace, "group00/api/AGENTS.md", "oldest changed")
+	ruleFile(t, e.Workspace, "group64/api/AGENTS.md", "newest changed")
+	send(t, s, ev, "continue")
+	send(t, s, ev, "continue again")
+	req := e.llm.Requests()
+	require.Len(t, req, 5)
+	text := strings.Join(req[3].DeveloperTexts, "\n")
+	assert.True(t, strings.Contains(text, "oldest changed"))
+	assert.True(t, strings.Contains(text, "newest changed"))
+	assert.False(t, strings.Contains(text, "too many directories"))
+	assert.True(t, slices.Equal(req[3].DeveloperTexts, req[4].DeveloperTexts))
+}
+
+func TestPreparedContextNoRuleChurn(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	for _, name := range []string{"a", "b", "c"} {
+		ruleFile(t, e.Workspace, name+"/AGENTS.md", strings.Repeat(name, 24000))
+		send(t, s, ev, "inspect "+name+"/main.go")
+	}
+	send(t, s, ev, "continue")
+	req := e.llm.Requests()
+	require.Len(t, req, 4)
+	assert.True(t, slices.Equal(req[2].DeveloperTexts, req[3].DeveloperTexts))
 }

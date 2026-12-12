@@ -50,6 +50,43 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return s.rules(root, dirs)
+}
+
+const maxDirectories = 128
+
+var errTooManyDirs = errors.New("too many directories to check for instructions; use fewer paths")
+
+// Refresh follows recent task paths and rechecks every retained directory
+// directly. Each set has its own cap. The ancestors of a deep path cannot
+// crowd a known rule out, and a vanished directory produces an empty rule.
+// Both sets share the same source and display budgets.
+func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
+	if len(known) > maxDirectories {
+		return nil, errTooManyDirs
+	}
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return nil, fmt.Errorf("open instruction root: %w", err)
+	}
+	defer root.Close()
+	dirs, err := s.ancestors(root, paths, false)
+	if err != nil && !errors.Is(err, errTooManyDirs) {
+		return nil, err
+	}
+	for _, path := range known {
+		dir, err := filepath.Rel(s.Root, path)
+		if err == nil && dir != "." && filepath.IsLocal(dir) && allowedPath(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.Sort(dirs)
+
+	return s.rules(root, slices.Compact(dirs))
+}
+
+func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	limit := s.MaxBytes
 	if limit <= 0 || limit > DefaultMaxBytes {
 		limit = DefaultMaxBytes
@@ -94,9 +131,6 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool) ([]str
 			if dir == "." || seen[dir] {
 				continue
 			}
-			if len(dirs) >= 128 {
-				return nil, errors.New("too many directories to check for instructions; use fewer paths")
-			}
 			info, err := root.Lstat(dir)
 			if errors.Is(err, fs.ErrNotExist) {
 				break
@@ -106,6 +140,9 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool) ([]str
 			}
 			if !info.IsDir() {
 				break // regular file or symlink
+			}
+			if len(dirs) >= maxDirectories {
+				return dirs, errTooManyDirs
 			}
 			seen[dir] = true
 			dirs = append(dirs, dir)
@@ -204,7 +241,7 @@ func (r *scopedReader) read(rel string, limit int) ([]byte, error) {
 			return nil, err
 		}
 		if !info.IsDir() {
-			return nil, fs.ErrPermission
+			return nil, fs.ErrNotExist
 		}
 	}
 	info, err := root.Lstat(rel)

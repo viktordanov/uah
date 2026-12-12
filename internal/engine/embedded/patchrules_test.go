@@ -172,3 +172,31 @@ func TestPatchRulesKeepFullRules(t *testing.T) {
 	assert.FileExists(t, filepath.Join(e.Workspace, "aaa/new.go"))
 	assert.FileExists(t, filepath.Join(e.Workspace, "bbb/new.go"))
 }
+
+func TestPatchRulesLargeNotices(t *testing.T) {
+	gate, last := make(chan struct{}), make(chan struct{})
+	attempt := applyPatch(apiPatch)[0]
+	first, third := attempt, attempt
+	first.Gate, third.Gate = gate, last
+	e := newEnv(t, first, attempt, third, fakellm.Reply{Text: "done"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", strings.Repeat("x", 25000)+" nested tail")
+	target := filepath.Join(e.Workspace, "api/new.go")
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	_, err := s.Submit("add a file")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	ruleFile(t, e.Workspace, "AGENTS.md", strings.Repeat("y", 25000)+" workspace tail")
+	close(gate)
+	waitSeen(t, e.llm, 3)
+	assert.NoFileExists(t, target)
+	close(last)
+	ev.finished()
+	req := e.llm.Requests()
+	require.Len(t, req, 4)
+	outputs := req[3].ToolOutputs
+	require.Len(t, outputs, 3)
+	assert.True(t, strings.HasSuffix(outputs[0], "workspace tail\n</context_update>"))
+	assert.True(t, strings.HasSuffix(outputs[1], "nested tail\n</context_update>"))
+	assert.False(t, strings.Contains(outputs[2], "paused"))
+	assert.FileExists(t, target)
+}

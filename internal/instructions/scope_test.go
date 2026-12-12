@@ -173,3 +173,17 @@ func TestScopeVersionIndependentOfDisplayBudget(t *testing.T) {
 	assert.NotEmpty(t, only[0].Version)
 	assert.Equal(t, all[1].Version, only[0].Version)
 }
+
+func TestScopeDoesNotExpandPartialNestedDirective(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "@outer")
+	scopedFile(t, root, "api/outer", strings.Repeat(" ", instructions.MaxIncludeBytes+1-len("@guide"))+"@guide.md")
+	scopedFile(t, root, "api/guide", "wrong file")
+	scope := instructions.Scope{Root: root}
+	rules, err := scope.ForPaths([]string{"api/main.go"}, false)
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	assert.True(t, rules[0].Truncated)
+	assert.NotContains(t, rules[0].Text, "wrong file")
+}
