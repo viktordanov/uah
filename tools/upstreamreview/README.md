@@ -56,7 +56,7 @@ go build -o "$fixtures/upstreamreview" ./tools/upstreamreview
 | 1 | Queue complete with at least one blocked entry. |
 | 2 | Invalid input, provenance failure or command error. Check stderr. |
 
-The pinned pair should exit 1. The rubric, patch grammar and patch declaration match, the shell and question declarations need review, and the prompt and metadata are blocked. The prompt has an overlapping edit. The catalog adds `allow_only_chatgpt_workspace_executor`, `allow_only_codex_cloud_agent_orchestrator` and `model_messages.apps`.
+The pinned pair should exit 1. The rubric, patch grammar and patch declaration match, the shell and question declarations need review, and the prompt and metadata are blocked. The prompt has an overlapping edit. The catalog adds `allow_only_chatgpt_workspace_executor`, `allow_only_codex_cloud_agent_orchestrator` and `model_messages.apps`. The two sources also disagree on `gpt-6.2-sol.service_tiers`. The local bundle keeps `priority` and `ultrafast` while the new upstream row lists only `priority`.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="diff" files="compare.go rust.go registration.go git.go catalog.go main.go" -->
