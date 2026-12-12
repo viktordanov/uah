@@ -22,6 +22,8 @@ import (
 // message's item.
 type Backtrack struct {
 	Key string
+	// Earlier holds pending steps beyond the oldest loaded target.
+	Earlier int
 }
 
 type (
@@ -59,7 +61,7 @@ func (s *State) onBacktrack(ev any) (effects []Effect, ok bool) {
 	}
 	if s.escArmed.IsZero() || s.Now.Sub(s.escArmed) >= confirmWindow {
 		s.escArmed, s.Status = s.Now, ""
-		if len(s.rewindTargets()) > 0 {
+		if s.OlderRuns > 0 || len(s.rewindTargets()) > 0 {
 			s.Status = backtrackPrimed
 		}
 
@@ -108,11 +110,44 @@ func (s *State) canBacktrack() bool {
 func (s *State) startBacktrack() {
 	targets := s.rewindTargets()
 	if len(targets) == 0 {
+		if s.OlderRuns > 0 {
+			s.Backtrack, s.Status = &Backtrack{Earlier: 1}, "Loading earlier messages…"
+
+			return
+		}
+		s.Backtrack, s.Status = nil, ""
 		s.notice(session.LevelInfo, noBacktrack)
 
 		return
 	}
 	s.Backtrack, s.Status = &Backtrack{Key: s.Items[targets[len(targets)-1]].Key}, backtrackHint
+}
+
+// resumeBacktrack consumes only newly prepended, distinct rows. Earlier
+// counts steps before the oldest loaded target. A delivery at the live
+// end cannot satisfy a request for an older message.
+func (s *State) resumeBacktrack(added int) {
+	b := s.Backtrack
+	if b == nil || b.Earlier == 0 {
+		return
+	}
+	for i := added - 1; i >= 0 && b.Earlier > 0; i-- {
+		if it := &s.Items[i]; it.Kind == KindUser && it.Input == InputDelivered {
+			b.Key = it.Key
+			b.Earlier--
+		}
+	}
+	if b.Earlier > 0 && s.OlderRuns > 0 {
+		return
+	}
+	if b.Key == "" {
+		s.Backtrack, s.Status = nil, ""
+		s.notice(session.LevelInfo, noBacktrack)
+
+		return
+	}
+	// A request beyond the beginning stays on the oldest available row.
+	b.Earlier, s.Status = 0, backtrackHint
 }
 
 // rewindTargets are the indexes of the messages you can go back to: yours,
@@ -129,12 +164,35 @@ func (s *State) rewindTargets() []int {
 }
 
 func (s *State) moveBacktrack(delta int) {
+	if s.Backtrack.Key == "" {
+		// One step selects the first delivered message. Later keys
+		// still count while pages without a target are loading.
+		s.Backtrack.Earlier = max(1, s.Backtrack.Earlier-delta)
+
+		return
+	}
+	if s.Backtrack.Earlier > 0 && delta <= s.Backtrack.Earlier {
+		s.Backtrack.Earlier -= delta
+		if s.Backtrack.Earlier == 0 {
+			s.Status = backtrackHint
+		}
+
+		return
+	}
+	delta -= s.Backtrack.Earlier
+	s.Backtrack.Earlier = 0
 	targets := s.rewindTargets()
 	at := slices.IndexFunc(targets, func(i int) bool { return s.Items[i].Key == s.Backtrack.Key })
 	if at < 0 {
 		s.Backtrack, s.Status = nil, ""
 
 		return
+	}
+	if at+delta < 0 && s.OlderRuns > 0 {
+		s.Backtrack.Earlier = -(at + delta)
+		s.Status = "Loading earlier messages…"
+	} else {
+		s.Status = backtrackHint
 	}
 	at = min(max(at+delta, 0), len(targets)-1)
 	s.Backtrack.Key = s.Items[targets[at]].Key
@@ -143,12 +201,15 @@ func (s *State) moveBacktrack(delta int) {
 // selectBacktrack asks the session to go back and puts the message, with
 // its images, in the composer, as Codex reopens the prompt for editing.
 func (s *State) selectBacktrack() []Effect {
+	if s.Backtrack.Earlier > 0 {
+		return nil
+	} // the requested target is still being read
 	it, ok := s.Item(s.Backtrack.Key)
 	s.Backtrack, s.Status = nil, ""
 	if !ok {
 		return nil
 	}
-	s.Scroll = 0
+	s.toBottom()
 	draft, _ := s.onImages(DraftRestored{Text: cmp.Or(it.Raw, it.Text)})
 
 	return append([]Effect{EffRewind{ID: strings.TrimPrefix(it.Key, "msg:")}}, draft...)
@@ -158,22 +219,50 @@ func (s *State) selectBacktrack() []Effect {
 // it and everything after it leave, as Codex's transcript ends before the
 // reverted turn.
 func (s *State) onRewound(e engine.Rewound) {
-	s.ContextUsed = e.Tokens
-	i, ok := s.index["msg:"+e.MessageID]
+	s.setContextUsed(e.Tokens)
+	i, ok := s.index.at("msg:" + e.MessageID)
 	if !ok {
 		return
 	}
 	for _, it := range s.Items[i:] {
-		delete(s.index, it.Key)
+		s.countRunningShell(&it, -1)
+		delete(s.index.keys, it.Key)
 	}
+	clear(s.Items[i:])
 	s.Items = s.Items[:i]
+	s.index.edits = new(itemEdits) // offsets in the discarded suffix can be reused
 	s.forgetImages()
 	s.streaming = nil // a rewind needs an idle session, so none is left; none may outlive its item
 	s.agentIDs = slices.DeleteFunc(s.agentIDs, func(id string) bool {
-		_, kept := s.index["agent:"+id]
+		_, kept := s.index.at("agent:" + id)
 
 		return !kept
 	})
-	s.Scroll = 0
+	s.toBottom()
 	s.notice(LevelDebug, "went back to before a message; what followed left the context and stays in the session file")
+	s.RefillAfterRewind = s.needsRewindPage(len(s.Items))
+}
+
+// needsRewindPage checks the retained rows after a cut. Each subsequent
+// page need only check the prefix it added. During saved history replay
+// OlderRuns is still zero, so a resume never starts this work.
+func (s *State) needsRewindPage(added int) bool {
+	if s.OlderRuns == 0 || s.Details {
+		return false
+	}
+	for i := added - 1; i >= 0; i-- {
+		if s.TranscriptVisible(&s.Items[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// New output or a previously hidden row becoming visible can fill the
+// window while a page is in flight. Its arrival must not request another.
+func (s *State) noteRewindRow(it *Item) {
+	if s.RefillAfterRewind && s.TranscriptVisible(it) {
+		s.RefillAfterRewind = false
+	}
 }

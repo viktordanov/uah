@@ -100,11 +100,48 @@ func Read(path string, after uint64, limit int) (Header, Page, error) {
 		return Header{}, Page{}, fmt.Errorf("failed to open the session file: %w", err)
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 1<<16)
+
+	return ReadFrom(f, after, limit)
+}
+
+// ReadFrom applies Read's cursor and commit rules to a stream. A reader
+// limited to an earlier file size excludes both later appends and any
+// record whose terminating newline was missing at that boundary.
+func ReadFrom(src io.Reader, after uint64, limit int) (Header, Page, error) {
+	return readFrom(src, after, limit, nil)
+}
+
+// VisitPrefix visits the same committed items as ReadFrom starting at
+// BeforeFirst, retaining only the current record. A zero limit visits
+// every item. The visitor can stop the read. This startup probe rejects
+// records over 8 MiB, leaving those to the ordinary page reader.
+func VisitPrefix(src io.Reader, limit int, visit func(Item) error) error {
+	_, _, err := readFrom(src, BeforeFirst, limit, visit)
+
+	return err
+}
+
+func readFrom(src io.Reader, after uint64, limit int, visit func(Item) error) (Header, Page, error) {
+	const maxProbeRecord = 8 << 20
+	var limited *io.LimitedReader
+	if visit != nil {
+		limited = &io.LimitedReader{R: src}
+		src = limited
+	}
+	r := bufio.NewReaderSize(src, 1<<16)
+	count := 0
 	var h Header
 	page := Page{Next: after}
 	for n := 0; ; n++ {
+		if visit != nil {
+			// Include the bytes already buffered for the next line.
+			// One extra byte distinguishes an oversized fragment from EOF.
+			limited.N = int64(maxProbeRecord + 1 - r.Buffered())
+		}
 		line, err := r.ReadBytes('\n')
+		if visit != nil && len(line) > maxProbeRecord {
+			return Header{}, Page{}, fmt.Errorf("session prefix record %d exceeds %d bytes", n+1, maxProbeRecord)
+		}
 		if errors.Is(err, io.EOF) {
 			return h, page, nil // an unterminated line is not committed
 		}
@@ -125,12 +162,17 @@ func Read(path string, after uint64, limit int) (Header, Page, error) {
 		if !ok || it.Sequence <= after {
 			continue
 		}
-		if limit > 0 && len(page.Items) == limit {
+		if limit > 0 && count == limit {
 			page.More = true
 
 			return h, page, nil
 		}
-		page.Items = append(page.Items, it)
+		if visit == nil {
+			page.Items = append(page.Items, it)
+		} else if err := visit(it); err != nil {
+			return Header{}, Page{}, err
+		}
+		count++
 		page.Next = it.Sequence
 	}
 }

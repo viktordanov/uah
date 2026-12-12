@@ -59,6 +59,9 @@ func (r *Renderer) previewCode(p *codePreview, lang, code string, w int) []strin
 		plain := r.plainCode(strings.Split(untab(more), "\n"))
 		p.rows = r.codeRows(p.rows, lang, more, w, plain)
 		p.complete = code[:end]
+		if end < len(code) {
+			p.complete = strings.Clone(p.complete) // release the partial line
+		}
 	}
 	if end == len(code) && len(p.rows) > 0 {
 		return p.rows

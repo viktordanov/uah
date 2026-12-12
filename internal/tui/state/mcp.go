@@ -94,7 +94,7 @@ func (s *State) findPrompt(name string) (mcp.Prompt, bool) {
 // runPrompt runs an MCP prompt's command: its result goes out as a
 // message, queued while the agent works, as a typed message would.
 func (s *State) runPrompt(p mcp.Prompt, args string) []Effect {
-	s.Scroll = 0
+	s.toBottom()
 
 	return []Effect{EffRunPrompt{Prompt: p, Args: mcp.SplitArgs(args)}}
 }

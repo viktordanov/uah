@@ -49,10 +49,10 @@ func (m Model) onMouse(msg term.Msg) (term.Model, term.Cmd) {
 	if _, ok := msg.(edgeMsg); ok {
 		return m.edgeScroll()
 	}
-	if click, ok := msg.(term.MouseClickMsg); ok && click.Button == term.MouseLeft && m.st.Mode == state.ModeChat && m.cache.OnPill(click.X, click.Y) {
+	if click, ok := msg.(term.MouseClickMsg); ok && click.Button == term.MouseLeft && m.st.CanScrollTranscript() && m.cache.OnPill(click.X, click.Y) {
 		return m.dispatch(state.ScrollToBottom{}) // also in the agent view
 	}
-	if m.st.Mode != state.ModeChat || m.st.View != nil {
+	if !m.st.CanSelectTranscript() {
 		return m, nil
 	}
 	switch msg := msg.(type) {
@@ -68,6 +68,9 @@ func (m Model) onMouse(msg term.Msg) (term.Model, term.Cmd) {
 
 			return m.dispatch(state.ClearSelection{})
 		}
+		// A delayed page or a previous drag's edge tick must not turn
+		// a fresh click into a selection.
+		m.pointer.x, m.pointer.y, m.pointer.dragged = msg.X, msg.Y, false
 		press := state.MousePress{At: at, Text: text, When: m.deps.Now()}
 		if l, ok := m.cache.LinkAt(msg.X, msg.Y); ok {
 			press.Link = &l // a click opens it (state/links.go)
@@ -87,6 +90,14 @@ func (m Model) onMouse(msg term.Msg) (term.Model, term.Cmd) {
 	return m, nil
 }
 
+// scrollingSelection lets wheel, page delivery and edge ticks extend
+// only a drag on the transcript that owns manual scrolling.
+func (m Model) scrollingSelection() bool {
+	sel := m.st.Selection
+
+	return sel != nil && sel.Dragging && m.st.CanSelectTranscript() && m.st.CanScrollTranscript()
+}
+
 // drag moves a selection's head to the mouse. Held on the transcript's
 // top row, or below its last, it selects to the edge and starts the edge
 // scroll, which goes on while the mouse stays there.
@@ -94,9 +105,11 @@ func (m Model) drag(x, y int) (term.Model, term.Cmd) {
 	if sel := m.st.Selection; sel == nil || !sel.Dragging {
 		return m, nil
 	}
-	m.pointer.x, m.pointer.y = x, y
+	m.pointer.x, m.pointer.y, m.pointer.dragged = x, y, true
 	var cmds []term.Cmd
-	if m.cache.Edge(y) != 0 && !m.edgeTicking {
+	// Selection and copy still work on the focused rows of a search
+	// or rewind, without starting a timer for the window behind it.
+	if m.cache.Edge(y) != 0 && !m.edgeTicking && m.st.CanScrollTranscript() {
 		m.edgeTicking = true
 		cmds = append(cmds, edgeTick())
 	}
@@ -131,17 +144,20 @@ func edgeTick() term.Cmd {
 func (m Model) edgeScroll() (term.Model, term.Cmd) {
 	m.edgeTicking = false
 	edge := m.cache.Edge(m.pointer.y)
-	if sel := m.st.Selection; sel == nil || !sel.Dragging || edge == 0 || m.st.Mode != state.ModeChat || m.st.View != nil {
+	if !m.pointer.dragged || edge == 0 || !m.scrollingSelection() {
 		return m, nil
 	}
 	lines := -max(min(edge, edgeMaxLines), -edgeMaxLines) // up is positive
-	before := m.st.Scroll
-	model, cmd := m.scroll(lines)
-	m = model.(Model) //nolint:forcetypeassert // scroll returns a Model
-	if m.st.Scroll == before {
+	// Crossing between measured and estimated tail heights can leave
+	// the distance unchanged even when we moved. Compare the rendered
+	// bottom rows, including the line within a multiline item.
+	before, _ := m.cache.Anchor()
+	model, cmd := m.scrollStep(state.ScrollBy{Lines: lines, Edge: true})
+	m = model.(Model) //nolint:forcetypeassert // scrollStep returns a Model
+	m.View()          // Update reports this frame's movement past the loaded edge
+	if after, _ := m.cache.Anchor(); after == before {
 		return m, cmd // at the top or the bottom
 	}
-	m.View() // lay out the scrolled window
 	m.edgeTicking = true
 	cmds := []term.Cmd{cmd, edgeTick()}
 	if at, _, ok := m.cache.At(m.pointer.x, m.pointer.y, true); ok {

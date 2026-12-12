@@ -1,7 +1,6 @@
 package render
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/viktordanov/uah/internal/tui/state"
@@ -13,6 +12,18 @@ import (
 // text selection map it like its other lines.
 func (c *Cache) transcriptLines(s *state.State, i, w int) []string {
 	return withBlank(c.spacedLines(s, i, w))
+}
+
+// firstPosition is the TextPos.Line of the first physical row. Reserve
+// line zero for an item's leading blank, whether drawn by the item or
+// inserted by spaced. If no blank is drawn its text still starts at one,
+// so a new neighbor cannot renumber it. The banner has no separator.
+func firstPosition(key string, lines []string) int {
+	if key == state.BannerKey || len(lines) == 0 || lines[0] == "" {
+		return 0
+	}
+
+	return 1
 }
 
 // withBlank are lines after a blank line when blank says so.
@@ -30,30 +41,32 @@ func withBlank(lines []string, blank bool) []string {
 func (c *Cache) spacedLines(s *state.State, i, w int) (lines []string, blank bool) {
 	lines = c.ownLines(s, i, w)
 
-	return lines, len(lines) > 0 && lines[0] != "" && c.spaced(s, i, w, lines)
-}
-
-// transcriptLen is len(transcriptLines(s, i, w)).
-func (c *Cache) transcriptLen(s *state.State, i, w int) int {
-	lines, blank := c.spacedLines(s, i, w)
-	if blank {
-		return len(lines) + 1
+	h := c.measure(s, i, w, lines)
+	h.gap = c.spaced(s, i, w, h)
+	if h.gap && c.canMeasure(s, &s.Items[i], w) {
+		c.recordHeight(s, i, h)
 	}
 
-	return len(lines)
+	return lines, h.gap
 }
 
-// spaced reports whether item i, drawn as lines, needs a blank line above
+// spaced reports whether item i needs a blank line above
 // it: it or the nearest item above that draws anything stands apart, and
 // no blank line is there yet. The first item drawn gets none.
-func (c *Cache) spaced(s *state.State, i, w int, lines []string) bool {
+func (c *Cache) spaced(s *state.State, i, w int, h itemHeight) bool {
+	if h.rows == 0 || h.firstBlank {
+		return false
+	}
 	for j := i - 1; j >= 0; j-- {
-		above := c.ownLines(s, j, w)
-		if len(above) == 0 {
+		above, ok := c.measured(s, j, w)
+		if !ok {
+			above = c.measure(s, j, w, c.ownLines(s, j, w))
+		}
+		if above.rows == 0 {
 			continue
 		}
 
-		return above[len(above)-1] != "" && (apart(&s.Items[i], lines) || apart(&s.Items[j], above))
+		return !above.lastBlank && (h.apart || above.apart)
 	}
 
 	return false
@@ -92,38 +105,12 @@ func focusKey(s state.State) string {
 	return ""
 }
 
-// backtrackScroll is how far the transcript scrolls up so the focused
-// item (focusKey) shows a third of the way down the window, or its top
-// when it is taller; ok is false when nothing is focused.
-func backtrackScroll(s state.State, c *Cache, w, height int) (scroll int, ok bool) {
-	key := focusKey(s)
-	if key == "" {
-		return 0, false
-	}
-	below := 0
-	for i := range slices.Backward(s.Items) {
-		n := c.transcriptLen(&s, i, w)
-		if s.Items[i].Key != key {
-			below += n
-
-			continue
-		}
-		room := height - min(height/3, max(height-n, 0))
-
-		return max(below+n-room, 0), true
-	}
-
-	return 0, false
-}
-
 // fade dims the window's lines outside the selected message while going
 // back, so the message stands out. The selected message is lines [from,
-// from+n) of the transcript, and the window starts at its line start. The
-// cache keeps the items' own lines; fading draws over copies each frame, so
-// entering or leaving the selection renders nothing again.
-func (st *Styles) fade(window []string, start, from, n int) {
+// from+n) of the window. Fading the copies leaves cached items intact.
+func (st *Styles) fade(window []string, from, n int) {
 	for j, l := range window {
-		if k := start + j; l != "" && (k < from || k >= from+n) && !isImageRow(l) {
+		if l != "" && (j < from || j >= from+n) && !isImageRow(l) {
 			window[j] = st.faded(l)
 		}
 	}

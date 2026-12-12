@@ -91,11 +91,15 @@ func withCompactions(stateDir, id string, runs []LoadedRun) ([]LoadedRun, error)
 	if err != nil {
 		return nil, err
 	}
-	for _, rec := range records {
-		place(runs, engine.Compacted{At: rec.At, Trigger: rec.Trigger, Summary: rec.Summary, Stats: rec.Stats})
+	for i := range records {
+		place(runs, savedCompaction(&records[i]))
 	}
 
 	return runs, nil
+}
+
+func savedCompaction(rec *compaction.Record) engine.Compacted {
+	return engine.Compacted{At: rec.At, Trigger: rec.Trigger, Summary: rec.Summary, Stats: rec.Stats}
 }
 
 // place adds an event to the run it happened in, the last one that started

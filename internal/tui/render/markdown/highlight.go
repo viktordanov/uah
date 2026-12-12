@@ -30,6 +30,7 @@ type codeKey struct{ lang, code string }
 type codeCache struct {
 	lines  map[codeKey][]string
 	order  []codeKey
+	bytes  int
 	lexers map[string]chroma.Lexer
 }
 
@@ -48,12 +49,7 @@ func (r *Renderer) highlight(lang, code string) []string {
 		return lines
 	}
 	lines := r.colorize(lang, untab(code))
-	if len(r.code.order) >= maxCached {
-		delete(r.code.lines, r.code.order[0])
-		r.code.order = r.code.order[1:]
-	}
-	r.code.lines[key] = lines
-	r.code.order = append(r.code.order, key)
+	r.code.keep(key, lines)
 
 	return lines
 }
@@ -96,6 +92,8 @@ func format(lexer chroma.Lexer, style *chroma.Style, code string, n int) (out []
 		out = append(out, "")
 	}
 
+	clear(out[n:])
+
 	return out[:n], true
 }
 
@@ -137,10 +135,13 @@ func (r *Renderer) lexer(lang string) chroma.Lexer {
 	if lexer = lexers.Get(lang); lexer != nil {
 		lexer = chroma.Coalesce(lexer)
 	}
+	if len(lang) > maxLanguageBytes {
+		return lexer
+	}
 	if len(r.code.lexers) >= maxLexers {
 		clear(r.code.lexers)
 	}
-	r.code.lexers[lang] = lexer
+	r.code.lexers[strings.Clone(lang)] = lexer
 
 	return lexer
 }

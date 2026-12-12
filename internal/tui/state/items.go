@@ -74,6 +74,7 @@ type Item struct {
 	Kind    Kind
 	Key     string
 	Version int
+	redraws int // presentation-only increments of Version
 
 	// KindUser, KindAssistant, KindReasoning, KindNotice
 	Text string
@@ -137,7 +138,8 @@ type Item struct {
 	Context *contextusage.Usage
 
 	// KindShell
-	Exit int
+	Exit       int
+	ShellBytes int // output received, including text that rolled out of Detail
 
 	// KindAgent
 	Sub []Item
@@ -149,6 +151,52 @@ type Item struct {
 	GitDiff *gitdiff.Diff
 	// KindReview
 	Review *Review
+}
+
+// TranscriptVisible reports whether this mode shows the item. Rewinds,
+// height estimates and activity tracking must agree without drawing it.
+func (s *State) TranscriptVisible(it *Item) bool {
+	switch it.Kind {
+	case KindRun, KindTurn:
+		return s.Details
+	case KindFinish:
+		return !s.Details
+	case KindContext:
+		return it.Context != nil && it.Context.Window > 0
+	case KindReview:
+		return it.Review != nil
+	case KindReasoning:
+		return s.ShowReasoning
+	case KindNotice:
+		return s.Details || it.Level != LevelDebug
+	case KindTool:
+		return s.Details || it.MergedInto == "" || len(it.Diff) > 0
+	case KindAgent:
+		return s.Details || it.Detail != engine.AgentRunning
+	}
+
+	return true
+}
+
+// ShowsCompletion identifies visible end markers, including commands
+// and child agents that finish in place. A tool status alone adds no
+// output. In detailed mode a run updates its divider, with no end row.
+func (it *Item) ShowsCompletion(details bool) bool {
+	switch it.Kind {
+	case KindFinish:
+		return !details
+	case KindShell:
+		return it.Tool == ToolOK || it.Tool == ToolFailed || it.Tool == ToolStopped
+	case KindAgent:
+		switch it.Detail {
+		case engine.AgentCompleted, engine.AgentInterrupted, engine.AgentErrored, engine.AgentShutdown, engine.AgentNotFound:
+			return true
+		}
+	case KindReview:
+		return it.Review != nil && !it.Review.Running
+	}
+
+	return false
 }
 
 // Live reports whether an item changes with time (spinners, elapsed times)

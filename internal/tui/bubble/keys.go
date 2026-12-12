@@ -326,9 +326,6 @@ func (m Model) onPickerKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 const wheelLines = 3
 
 func (m Model) onWheel(msg term.MouseWheelMsg) (term.Model, term.Cmd) {
-	if m.st.Mode == state.ModePicker {
-		return m, nil
-	}
 	lines := wheelLines
 	switch msg.Button {
 	case term.MouseWheelUp:
@@ -338,7 +335,7 @@ func (m Model) onWheel(msg term.MouseWheelMsg) (term.Model, term.Cmd) {
 		return m, nil
 	}
 	model, cmd := m.scroll(lines)
-	if sel := m.st.Selection; sel != nil && sel.Dragging {
+	if m.scrollingSelection() {
 		// The text under the mouse moved: the selection follows it.
 		m = model.(Model) //nolint:forcetypeassert // scroll returns a Model
 		m.View()
@@ -350,7 +347,6 @@ func (m Model) onWheel(msg term.MouseWheelMsg) (term.Model, term.Cmd) {
 	return model, cmd
 }
 
-// scroll moves the transcript, stopping at its first line.
 // scrollKey scrolls the transcript shown: half a window for pgup and
 // pgdown, a line for shift+↑ and shift+↓.
 func (m Model) scrollKey(key string) (term.Model, term.Cmd) {
@@ -368,21 +364,25 @@ func (m Model) scrollKey(key string) (term.Model, term.Cmd) {
 }
 
 func (m Model) scroll(lines int) (term.Model, term.Cmd) {
-	if lines > 0 {
-		m.View() // refresh the limit: frames can lag behind a burst of wheel events
-		scrolled := m.st.Scroll
-		if m.st.ViewShown() {
-			scrolled = m.st.View.St.Scroll
-		}
-		if limit := m.cache.MaxScroll(); limit >= 0 {
-			lines = max(min(lines, limit-scrolled), 0)
-		}
-	}
-	if lines == 0 {
+	return m.scrollStep(state.ScrollBy{Lines: lines})
+}
+
+func (m Model) scrollStep(move state.ScrollBy) (term.Model, term.Cmd) {
+	if move.Lines == 0 || !m.st.CanScrollTranscript() {
 		return m, nil
 	}
+	// With more history, let the renderer walk the whole step. Its
+	// anchor report includes any rows past the loaded edge.
+	if move.Lines > 0 && (m.st.ViewShown() || m.st.OlderRuns == 0) {
+		m.View() // refresh after a burst of wheel events
+		// Test whether the first row is visible. Its distance from
+		// the bottom can change without leaving any room to scroll up.
+		if m.cache.MaxScroll() >= 0 {
+			return m, nil
+		}
+	}
 
-	return m.dispatch(state.ScrollBy{Lines: lines})
+	return m.dispatch(move)
 }
 
 // menuIntent maps a key to a menu intent while the menu is open, or nil.
