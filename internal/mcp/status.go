@@ -61,7 +61,11 @@ func (c ServerConfig) Target() string {
 // are named as if the others fail.
 func (m *Manager) Status() []ServerStatus {
 	m.Start()
-	m.relogin()
+	// A changed login must clear the old error before the snapshot.
+	// Keep the reconnect itself off the caller's path.
+	if err := waitFor(m.ctx, m.relogin(false)); err != nil {
+		return nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

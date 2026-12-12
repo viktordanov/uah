@@ -203,7 +203,7 @@ func (m *Manager) Tools(ctx context.Context) ([]Tool, error) {
 	if err := waitFor(ctx, m.start(nil)); err != nil {
 		return nil, fmt.Errorf("failed to start MCP servers: %w", err)
 	}
-	if err := waitFor(ctx, m.relogin()); err != nil {
+	if err := waitFor(ctx, m.relogin(true)); err != nil {
 		return nil, fmt.Errorf("failed to reconnect MCP servers: %w", err)
 	}
 	m.mu.Lock()

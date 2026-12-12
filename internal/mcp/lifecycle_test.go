@@ -182,6 +182,10 @@ func TestLoginElsewhereReconnects(t *testing.T) {
 	_, err = m.Call(context.Background(), "remote", "whoami", json.RawMessage(`{}`))
 	require.ErrorIs(t, err, mcp.ErrNeedsLogin)
 	login(t, cfg, store)
+	first := m.Status()[0]
+	require.Contains(t, []mcp.State{mcp.StateStarting, mcp.StateReady}, first.State)
+	require.Empty(t, first.Error)
+	require.NotEqual(t, mcp.AuthNotLoggedIn, first.Auth)
 	require.Eventually(t, func() bool { return m.Status()[0].State == mcp.StateReady }, 10*time.Second, 20*time.Millisecond)
 }
 

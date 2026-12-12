@@ -45,7 +45,7 @@ func (w *wiring) selectMCP(scope *scope, req core.Request, warn func(string)) (m
 		resources: len(bridgeResources(true, scope.disallowResources(slices.Clip(disallowed)))) != 0,
 	}
 	want := map[string]bool{}
-	words := requestWords(req)
+	words := requestWords(req, names)
 	for _, name := range names {
 		s.filter.EnabledTools, s.filter.DisabledTools = w.e.cfg.MCP.ToolFilters(name)
 		whole := s.policy.AllowsServer(name)
@@ -171,15 +171,15 @@ func (s mcpSelection) inScope(t mcp.Tool) bool {
 }
 
 // requestWords reads only this submission, without developer instructions
-// or text a resource server attached to it. Keep punctuation in server
-// names and split "@server:uri" at the colon.
-func requestWords(req core.Request) []string {
+// or text a resource server attached to it. Keep configured punctuation
+// such as the slash in "team/docs" and the colon in "team:docs".
+func requestWords(req core.Request, servers []string) []string {
 	var words []string
 	add := func(text string) {
 		for _, word := range strings.FieldsFunc(mcp.WithoutResources(text), func(c rune) bool {
-			return !unicode.IsLetter(c) && !unicode.IsDigit(c) && !strings.ContainsRune("@_.-", c)
+			return unicode.IsSpace(c) || strings.ContainsRune("`\"'()[]{}<>,;!?=", c)
 		}) {
-			words = append(words, strings.TrimSuffix(word, "."))
+			words = append(words, requestWord(word, servers))
 		}
 	}
 	if len(req.Messages) == 0 {
@@ -192,6 +192,23 @@ func requestWords(req core.Request) []string {
 	}
 
 	return words
+}
+
+func requestWord(word string, servers []string) string {
+	if strings.HasPrefix(word, "@") {
+		if mentions := mcp.Mentions(word, servers); len(mentions) != 0 {
+			return "@" + mentions[0].Server
+		}
+	}
+	// A terminal period or colon can be part of a configured name.
+	for strings.HasSuffix(word, ".") || strings.HasSuffix(word, ":") {
+		if slices.Contains(servers, strings.TrimPrefix(word, "@")) {
+			break
+		}
+		word = word[:len(word)-1]
+	}
+
+	return word
 }
 
 // requested recognizes qualified tool and server names, @mentions and

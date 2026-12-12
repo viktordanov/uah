@@ -52,6 +52,9 @@ type server struct {
 	// settled closes after startup, a restart or a login check. It is nil when none
 	// runs. Calls wait on it.
 	settled chan struct{}
+	// checked closes when the stored login has been checked, before
+	// any new dial. Status waits only for this first step.
+	checked chan struct{}
 }
 
 func newServer(name string, cfg ServerConfig, opts Options) *server {
@@ -273,12 +276,15 @@ func (m *Manager) reconnect(ctx context.Context, s *server, old *sdk.ClientSessi
 
 // relogin checks stored logins off the caller's path. A run can wait
 // for a particular check with the same budget as an initial connection.
-func (m *Manager) relogin() []<-chan struct{} {
+func (m *Manager) relogin(waitForConnection bool) []<-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []<-chan struct{}
 	for _, s := range m.servers {
 		if ch := m.reloginLocked(s); ch != nil {
+			if !waitForConnection && s.checked != nil {
+				ch = s.checked
+			}
 			out = append(out, ch)
 		}
 	}
@@ -293,6 +299,7 @@ func (m *Manager) reloginLocked(s *server) <-chan struct{} {
 	}
 	if s.settled == nil {
 		s.settled = make(chan struct{})
+		s.checked = make(chan struct{})
 		go m.checkLogin(m.ctx, s, s.auth)
 	}
 
@@ -304,6 +311,8 @@ func (m *Manager) reloginLocked(s *server) <-chan struct{} {
 func (m *Manager) checkLogin(ctx context.Context, s *server, auth *storedAuth) {
 	changed := auth.loginChanged()
 	m.mu.Lock()
+	close(s.checked)
+	s.checked = nil
 	if !changed || m.closed || s.state != StateNeedsLogin || s.auth != auth {
 		m.settleLocked(s)
 		m.mu.Unlock()

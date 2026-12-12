@@ -34,12 +34,17 @@ func Mentions(text string, servers []string) []Mention {
 		if !ok {
 			continue
 		}
-		server, uri, ok := strings.Cut(rest, ":")
-		uri = strings.TrimRight(uri, mentionTrim)
-		if !ok || uri == "" || !slices.Contains(servers, server) {
+		// A colon can also be part of a configured server name.
+		// Prefer the longest matching name before the URI.
+		var m Mention
+		for _, server := range servers {
+			if uri, found := strings.CutPrefix(rest, server+":"); found && len(server) > len(m.Server) {
+				m = Mention{Server: server, URI: strings.TrimRight(uri, mentionTrim)}
+			}
+		}
+		if m.URI == "" {
 			continue
 		}
-		m := Mention{Server: server, URI: uri}
 		if !slices.Contains(out, m) {
 			out = append(out, m)
 		}
