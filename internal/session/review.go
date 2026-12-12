@@ -135,22 +135,31 @@ func (s *Session) Review(ctx context.Context, target codereview.Target) error {
 		return err
 	}
 	fin := ReviewFinished{ID: start.id}
-	prompt, err := codereview.Prompt(ctx, start.settings.Workspace, target)
+	scope, err := codereview.Prepare(ctx, start.settings.Workspace, target)
 	var answer ReviewAnswer
 	if err == nil {
 		answer, err = reviewer.Review(ctx, ReviewRequest{
-			ParentID: s.id, ReviewerID: start.reviewer, Settings: start.settings, Prompt: prompt,
+			ParentID: s.id, ReviewerID: start.reviewer, Settings: start.settings, Prompt: scope.Prompt,
 			Activity: func(e core.Event) {
 				s.post(evNotify{event: ReviewActivity{At: time.Now(), ID: start.id, Event: e}})
 			},
 		})
-		fin.Output, fin.Tokens, fin.Limit = codereview.Parse(answer.Text), answer.Tokens, answer.Limit
+		fin.Tokens, fin.Limit = answer.Tokens, answer.Limit
 	}
 	switch {
 	case ctx.Err() != nil, answer.Interrupted:
 		fin.Interrupted, fin.Output = true, codereview.Output{}
 	case err != nil:
 		fin.Err = err.Error()
+	default:
+		fin.Output = scope.Assess(ctx, answer.Text)
+		if answer.Limit != "" {
+			fin.Output.Validity = codereview.Incomplete
+			fin.Output.ValidityReason = "review stopped at the " + string(answer.Limit) + " limit"
+		}
+		if ctx.Err() != nil {
+			fin.Interrupted, fin.Output = true, codereview.Output{}
+		}
 	}
 	s.post(evDo(func() { s.onReviewDone(fin) }))
 

@@ -74,7 +74,7 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md) covers the earlier fixes, verified tool outcomes (173) and checkpoint resume (P3).
-6. Item folders with results for [P3](ledger/P3-checkpoint-resume/README.md) and [172](ledger/172-review-validity/README.md).
+6. [P3 verification](ledger/P3-checkpoint-resume/README.md) records the checkpoint and replay measurements.
 
 Maintenance:
 

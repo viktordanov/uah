@@ -90,6 +90,9 @@ func ListCommits(ctx context.Context, dir string, n int) ([]Commit, error) {
 // of the local branch, as Codex's merge_base_with_head does. It returns ""
 // without an error when there is none (no commits yet, an unknown branch).
 func MergeBase(ctx context.Context, dir, branch string) (string, error) {
+	if strings.HasPrefix(branch, "-") {
+		return "", nil
+	}
 	root, err := Root(ctx, dir)
 	if err != nil {
 		return "", err

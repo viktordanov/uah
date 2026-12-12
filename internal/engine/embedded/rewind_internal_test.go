@@ -11,6 +11,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
+	"github.com/viktordanov/uagent/core"
+
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 )
@@ -48,7 +50,7 @@ func TestRewindPoint_TakesTheInputsThatWentWithTheMessage(t *testing.T) {
 	from, held, err := rewindPoint(items, "m2")
 	require.NoError(t, err)
 	assert.Equal(t, 6, from, "the batch starts at the note")
-	assert.Equal(t, []string{"a note", "queued"}, held)
+	assert.Equal(t, []core.UserInput{{ID: "note", Text: "a note"}, {ID: "q1", Text: "queued"}}, held)
 
 	from, held, err = rewindPoint(items, "m1")
 	require.NoError(t, err)

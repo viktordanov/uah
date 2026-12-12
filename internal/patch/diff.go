@@ -22,11 +22,12 @@ const maxEdits = 2000
 // counts, and the changed lines with their line numbers and context.
 type FileDiff struct {
 	// Op is "add", "delete", or "update".
-	Op       string `json:"op"`
-	Path     string `json:"path"`
-	MovePath string `json:"move_path,omitempty"`
-	Added    int    `json:"added"`
-	Removed  int    `json:"removed"`
+	Op            string `json:"op"`
+	Path          string `json:"path"`
+	MovePath      string `json:"move_path,omitempty"`
+	SourceRemoved bool   `json:"source_removed,omitempty"`
+	Added         int    `json:"added"`
+	Removed       int    `json:"removed"`
 	// Hunks are runs of changed lines with DiffContext lines around them.
 	Hunks []DiffHunk `json:"hunks,omitempty"`
 	// Omitted counts the diff lines left out past the cap.
@@ -82,7 +83,7 @@ func Diffs(changes []Change) []FileDiff {
 
 // Diff is the display diff of one change.
 func Diff(c Change) FileDiff {
-	d := FileDiff{Op: c.Op.String(), Path: c.Path, MovePath: c.MovePath}
+	d := FileDiff{Op: c.Op.String(), Path: c.Path, MovePath: c.MovePath, SourceRemoved: c.SourceRemoved}
 	switch c.Op {
 	case Add:
 		d.Added = len(textLines(c.New))

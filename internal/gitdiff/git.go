@@ -21,7 +21,8 @@ var ErrNotRepo = errors.New("not inside a git repository")
 // safeConfig keeps a read from running the repository's own helpers or
 // writing to it: no filesystem monitor, and paths as they are. The diff
 // commands add --no-ext-diff and --no-textconv, as Codex's /diff does.
-var safeConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.quotePath=false"}
+// Blank context lines need their leading space to advance both counters.
+var safeConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false"}
 
 // git runs git in dir and returns its standard output.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -54,7 +55,8 @@ func Root(ctx context.Context, dir string) (string, error) {
 		return "", ErrNotRepo
 	}
 
-	return strings.TrimSpace(out), nil
+	// Whitespace, including a newline, can be part of the checkout name.
+	return strings.TrimSuffix(out, "\n"), nil
 }
 
 // hasHead reports whether the repository has a commit yet.

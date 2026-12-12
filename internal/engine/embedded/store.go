@@ -35,7 +35,7 @@ type runStore struct {
 	cuts         compaction.Cuts
 	resetContext func() string
 	boundary     clearBoundary
-	// early are the items openStore recorded, for the run's observer.
+	// early includes retried notifications persisted by a failed startup.
 	early []sessionstore.Item
 }
 
@@ -99,6 +99,10 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	}
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
+		early, messages, err = retryWakes(ctx, cut, id, restored.ExternalInputIDs, messages)
+		if err != nil {
+			return runStore{}, err
+		}
 		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) {
 			early = append(early, it)
 		})

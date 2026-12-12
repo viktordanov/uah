@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 )
 
@@ -90,6 +91,20 @@ func (m *Manager) Call(ctx context.Context, call engine.AgentCall) (string, erro
 			return "", err
 		}
 		data, err := json.Marshal(out)
+		if wait, ok := out.(waitResult); ok && len(wait.pending) != 0 {
+			switch {
+			case err != nil || ctx.Err() != nil:
+				m.finishWait(wait.pending, false)
+				if err == nil {
+					return "", fmt.Errorf("the wait stopped: %w", ctx.Err())
+				}
+			case call.OnDelivery != nil:
+				pending := wait.pending
+				call.OnDelivery(func(ok bool) { m.finishWait(pending, ok) })
+			default:
+				m.finishWait(wait.pending, true)
+			}
+		}
 		if err != nil {
 			return "", fmt.Errorf("failed to encode the result: %w", err)
 		}
@@ -127,15 +142,18 @@ type (
 		TimeoutMS *float64 `json:"timeout_ms"`
 	}
 	waitResult struct {
-		Status   map[string]Status `json:"status"`
-		TimedOut bool              `json:"timed_out"`
-		Note     string            `json:"note,omitempty"`
+		Status   map[string]Status               `json:"status"`
+		Facts    map[string][]compaction.Outcome `json:"tool_facts,omitempty"`
+		TimedOut bool                            `json:"timed_out"`
+		Note     string                          `json:"note,omitempty"`
+		pending  []*waitDelivery
 	}
 	closeArgs struct {
 		Target string `json:"target"`
 	}
 	closeResult struct {
-		PreviousStatus Status `json:"previous_status"`
+		PreviousStatus Status                          `json:"previous_status"`
+		Facts          map[string][]compaction.Outcome `json:"tool_facts,omitempty"`
 	}
 	resumeArgs struct {
 		ID string `json:"id"`
@@ -181,9 +199,8 @@ func runWait(ctx context.Context, m *Manager, call engine.AgentCall) (any, error
 	if err != nil {
 		return nil, err
 	}
-	statuses, timedOut, err := m.wait(ctx, parentID, a.Targets, timeout)
 
-	return newWaitResult(statuses, timedOut), err
+	return m.prepareWait(ctx, parentID, a.Targets, timeout)
 }
 
 // waitTimeout is how long a wait_agent call with these arguments waits:
@@ -216,23 +233,27 @@ func (m *Manager) WaitTimeout(tool string, args json.RawMessage) (time.Duration,
 // newWaitResult is wait_agent's result; a timed-out one says the agents
 // are fine.
 func newWaitResult(statuses map[string]Status, timedOut bool) waitResult {
-	res := waitResult{Status: bound(statuses), TimedOut: timedOut}
+	res := waitResult{TimedOut: timedOut}
+	res.shareFacts(statuses)
 	if timedOut {
 		res.Note = waitNote
 	}
 
-	return res
+	return res.fit(statuses)
 }
 
-func runClose(_ context.Context, m *Manager, call engine.AgentCall) (any, error) {
+func runClose(ctx context.Context, m *Manager, call engine.AgentCall) (any, error) {
 	parentID := call.ParentID
 	a, err := decode[closeArgs](call.Args)
 	if err != nil {
 		return nil, err
 	}
-	prev, err := m.closeAgent(parentID, a.Target)
+	result, err := m.closeAgent(parentID, a.Target)
+	if len(result.Facts) != 0 {
+		m.watchCloseDelivery(ctx, call, result)
+	}
 
-	return closeResult{PreviousStatus: prev}, err
+	return result, err
 }
 
 func runResume(ctx context.Context, m *Manager, call engine.AgentCall) (any, error) {

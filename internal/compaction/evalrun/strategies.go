@@ -68,7 +68,7 @@ func summarized(keep int, ledger bool) apply {
 			return c.Before, 0, err
 		}
 		if ledger {
-			rec.Ledger = compaction.Ledger(c.Before[1:1+rec.Covered], c.Focus)
+			rec.Ledger = compaction.HistoricalLedger(c.Before[1:1+rec.Covered], c.Focus, 0)
 		}
 		out, err := compaction.Apply(c.Before, rec)
 
@@ -123,7 +123,7 @@ func elided(rules compaction.Elision) apply {
 func automatic(rules compaction.Elision, keep int) apply {
 	return func(ctx context.Context, c eval.Case, s *Summaries) ([]llm.Item, int64, error) {
 		used := c.Estimate.Request(c.Before)
-		req := compaction.Request{Input: c.Before, Trigger: compaction.TriggerAuto, Focus: c.Focus, Used: used, Start: time.Now()}
+		req := compaction.Request{Historical: true, Input: c.Before, Trigger: compaction.TriggerAuto, Focus: c.Focus, Used: used, Start: time.Now()}
 		env := compaction.Env{
 			Window: c.Window, Limit: used, Settings: compaction.Settings{Elision: rules, KeepCalls: keep}, Summarize: s.summarizer(),
 			Model: c.Estimate.Model, Reasoned: c.Estimate.Reasoned, Tools: c.Estimate.Tools,

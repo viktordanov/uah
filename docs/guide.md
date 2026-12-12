@@ -286,7 +286,7 @@ Review only; do not edit files. List each finding with its file and line.
 - **Model and effort:** a subagent runs on the parent's provider. Ask for another model or effort ("use a subagent on gpt-6-luna with low effort"), set `model`, `effort`, and `fast: true` in its agent file, or set defaults in `[agents]`. See [agent files](configuration.md#82-agent-role-files).
 - **Forking:** ask for a forked subagent ("fork a subagent to write the tests for what we just discussed") to hand it the conversation so far through `fork_context`.
 - **Watching:** `/agents <name>`, or alt+← and alt+→ on an empty composer (with a draft they move by a word), shows a subagent's transcript, and what you type goes to it. An accent frame goes around the screen while you are in a subagent's view, and its first row names the agent (`AGENT VIEW · Ada`) and the keys that go back. ctrl+o returns to the main view from any subagent's view. While subagents run, the top of the main view shows them as a breadcrumb, each with how long it has run (`main › Ada 1m 12s · Rex asks you`); ctrl+o opens the one that asks you something, and alt+→ or alt+← opens the first or the last agent's view. `uah sessions show subagent-1a2b3c4d` prints a finished one's transcript.
-- **Results:** when a subagent finishes or is interrupted, the main agent gets its final answer: at its next model request while it works; when it is idle, the answer starts a turn of its own, unless you stopped the last turn with esc esc, in which case it waits for your next message. The main agent is told to leave a running subagent alone and wait for it, and to message it only with something new from you, an answer to its question, or to stop a clear failure.
+- **Results:** when a subagent finishes or is interrupted, the main agent gets its final answer: at its next model request while it works; when it is idle, the answer starts a turn of its own, unless you stopped the last turn with esc esc, in which case it waits for your next message. When an answer includes verified tool results, a wait keeps each subagent's batch together so edits stay in order. If the batches exceed the shared budget, the main agent can retry with fewer subagents. The main agent is told to leave a running subagent alone and wait for it, and to message it only with something new from you, an answer to its question, or to stop a clear failure.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 
@@ -343,14 +343,14 @@ The [web search design](design/web-search.md) compares it with Codex.
 
 1. Type `/review ` and pick a target in the menu: `uncommitted`, `branch` (then a base branch), or `commit` (then one of the last 100 commits). Or type instructions: `/review check the error handling`. Instructions can also follow a target, and the reviewer then follows them for that target: `/review branch main focus on the auth changes`, `/review commit 1a2b3c4 check it against plan.md`, `/review uncommitted only the Go files`.
 2. While it works, the `REVIEW` line shows the reviewer's model and effort, its steps, the tokens so far, and the time, with its latest commands under it, and `waiting on: …` for a command that has run a minute or more; ctrl+t shows every step. Esc esc stops it.
-3. When it is done, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
+3. An incomplete or unverified review carries a warning. When the answer passes the checks, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
 4. Send your next message: it takes the findings to the agent, so "fix the P1" works. If you quit first, the findings wait in the session: resume it and send a message.
 
 - **What the reviewer can do:** run commands in the read-only sandbox, without network, and view images, nothing else; it never asks for approval. The review ends at its first answer, and any command it left running stops.
 - **The agent** sees the reviewer as one of its agents, marked as started by you, and leaves it alone unless you ask it to act on it.
 - **Settings:** `review_model` picks the reviewer's model (default: the session's). One of the reviewer's commands may run 10 minutes (`review_command_timeout`). `review_time_limit` and `review_token_limit`, off by default, bound the whole review: the reviewer then answers with what it has, and the review says "stopped at the time limit".
 
-`uah review` runs the same review without the TUI. It prints the reviewer's steps on stderr and the review on stdout as the TUI shows it, in color on a terminal, and exits 0 when the reviewer answers, whatever it finds:
+`uah review` runs the same review without the TUI. It prints the reviewer's steps on stderr and the review on stdout as the TUI shows it, in color on a terminal, and by default exits 0 when the reviewer answers, whatever it finds.
 
 ```sh
 uah review --base main                    # the changes against main
@@ -359,9 +359,14 @@ uah review --commit 1a2b3c4               # one commit (--title adds its title t
 uah review "check the error handling"     # custom instructions; - reads them from stdin
 uah review --base main "focus on the auth changes"   # a target with your instructions
 uah review --uncommitted - < acceptance.md           # the same, the instructions from stdin
-uah review --base main --json             # one JSON line: findings, verdict, model, effort, tokens
+uah review --base main --json             # one JSON line with the answer, validity and verdict
+uah review --base main --strict --json    # exit 3 for incomplete or unverified reviews
 uah review --base main -o REVIEW.md       # also write the review to a file, in Codex's text
 ```
+
+For CI, check three things in `--json`. A `status` of `ok` means the reviewer answered. A `validity` of `valid` means the required fields were present and each finding cited a changed line in the selected Git scope. Check `overall_correctness` separately. A valid review that finds a bug still exits 0.
+
+A missing, unexpected or miscapitalized field, malformed answer, bad location or review limit gives `incomplete`. Custom instructions without a Git target, a partial change map, unresolved index entries in a working tree review or a scope that changed during review give `unverified`. An uncommitted review can cite a staged change even if the working tree undoes it. A failed or interrupted run gives `unavailable`. Inspect `validity_reason` and `raw_response` for details. The review keeps the findings and any warning, including in the `-o` file.
 
 The findings stay in a session for the agent. The last line on stderr names it, and `--json` has it as `session_id` (with the reviewer's own as `reviewer_session_id`):
 
@@ -377,7 +382,7 @@ The [review design](design/review.md) has Codex's behavior and the decisions.
 
 ### 3.8 Compaction and `/context`
 
-uah compacts automatically at 90% of the context window. It first replaces old tool outputs with short stubs, and summarizes only when that does not free enough; on openai and openai-codex the provider compacts. Each summary ends with a ledger of the files changed, the commands still failing, the files read, and the skills loaded, and the last five tool calls stay as they were.
+uah compacts automatically at 90% of the context window. It first replaces old tool outputs with short stubs, and summarizes only when that does not free enough; on openai and openai-codex the provider compacts. The state ledger keeps confirmed edits, failing commands, file reads and loaded skills. A file named in a shell command counts as a mention. Only a recorded exit status can establish a failure. A successful rerun of the same command in the same directory clears failures that ended before it started. A subagent's result clears only the jobs it verified, so a delayed answer leaves independent failures visible. The last five tool calls stay as they were.
 
 | Command | Does |
 | --- | --- |

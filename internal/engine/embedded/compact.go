@@ -57,6 +57,8 @@ type compactor struct {
 	// strategy decides what each compaction does; compaction.Automatic
 	// when nil.
 	strategy compaction.Strategy
+	// history aligns typed operation results with the raw request.
+	history *toolHistory
 	// remote compacts into the provider's encrypted item (compactremote.go).
 	remote bool
 	// before runs as each compaction starts; an error cancels it. It is where
@@ -107,6 +109,9 @@ type compactor struct {
 	// response reports what it left (afterAuto); autoTail is the estimate of
 	// that request's items the compaction left uncovered, which the
 	// response counts too.
+	// autoPrefix is the last non-pending index of the actual job input.
+	// Later results joining it can already be coverable on the next turn.
+	autoPrefix  int
 	measureAuto bool
 	autoTail    int64
 	// failed is the last compaction's error in this run, nil after one
@@ -177,9 +182,9 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 			c.toolTokens, c.toolKey, c.toolsKnown = n, toolsKey(req.Tools), true
 		}
 		if c.measureAuto && c.record != nil {
-			// The rewritten request's pending messages, a steer that joined
-			// the job included: the same last items as the history's.
-			c.autoTail = tailOf(req.Input, pendingCount(history, c.record.Covered))
+			// Include results and steers that joined a running job. Counting
+			// this request's coverable prefix would lose a late result.
+			c.autoTail = tailOf(req.Input, len(history)-1-c.autoPrefix)
 		}
 		stopped := c.afterAutoLocked(resp.Usage.InputTokens)
 		c.mu.Unlock()
@@ -215,7 +220,7 @@ func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
 
 // startOrJoinLocked returns the job in progress, or a new one when a
 // compaction is due. A reserved clear's developer inputs are recorded.
-func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions) *compactionJob {
+func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, boundary toolBoundary) *compactionJob {
 	if c.job != nil {
 		return c.job
 	}
@@ -228,7 +233,7 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions) 
 	ctx, cancel := context.WithCancel(c.ctx)
 	job := &compactionJob{done: make(chan struct{}), cancel: cancel, clear: c.clear}
 	c.job, c.clear = job, nil
-	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear})
+	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, boundary: boundary})
 
 	return job
 }
@@ -241,8 +246,13 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 	c.settleLocked(input)
 	covered, view, last := 0, input, c.used
 	if c.record != nil && !c.stale {
-		if out, err := compaction.Apply(input, *c.record); err == nil {
-			covered, view = c.record.Covered, out
+		if out, current, err := compaction.ApplyCurrent(input, c.record); err == nil {
+			if current != c.record {
+				// Restored outputs precede the last response. Its token
+				// total no longer covers the input, even on a retry.
+				c.record, c.used, last = current, 0, 0
+			}
+			covered, view = current.Covered, out
 		} else {
 			c.stale = true
 		}
@@ -268,10 +278,11 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 // compactionAsk is one compaction to run: why, the user's focus for a
 // /compact, and the context in use when it was due.
 type compactionAsk struct {
-	clear   *liveClear
-	trigger compaction.Trigger
-	focus   string
-	used    int64
+	boundary toolBoundary
+	clear    *liveClear
+	trigger  compaction.Trigger
+	focus    string
+	used     int64
 }
 
 // estimatorLocked estimates requests to the current model that offer
@@ -410,13 +421,14 @@ func (c *compactor) overflow(input []llm.Item, tools []llm.Tool) error {
 // the reasoning tokens behind each reasoning item of its responses; and the
 // tool tokens the last response that reported them counted (tools false:
 // none did).
-func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID) (used int64, reasoned compaction.Reasoned, toolTokens int64, tools bool, err error) {
+func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID, history *toolHistory) (used int64, reasoned compaction.Reasoned, toolTokens int64, tools bool, err error) {
 	items, err := allItems(ctx, store, id)
 	if err != nil {
 		return 0, nil, 0, false, err
 	}
 	reasoned = compaction.Reasoned{}
 	for _, item := range items {
+		history.record(id, item)
 		if r, ok := item.Data.(sessionstore.ModelResponse); ok {
 			reasoned.Add(r.Response.Output, r.Response.Usage)
 			if n, ok := compaction.ReportedToolTokens(r.Response.Usage); ok {

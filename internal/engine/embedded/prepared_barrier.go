@@ -305,6 +305,9 @@ func includeFresh(view []llm.Item, fresh []core.UserInput) []llm.Item {
 // Never hold the lock while waiting for the coordinator or preparation.
 // Recheck after a running summary: a clear can have arrived during it.
 func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts llm.RequestOptions) ([]core.UserInput, error) {
+	// The coordinator cancels an older request before recording a new turn.
+	// Check cancellation after capturing the turn boundary, before starting work.
+	boundary := c.history.boundary()
 	for {
 		c.mu.Lock()
 		if g := c.clear; g != nil && g.ready != nil {
@@ -321,7 +324,7 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			c.mu.Unlock()
 			return nil, err
 		}
-		job := c.startOrJoinLocked(req, opts) //nolint:contextcheck // the job deliberately outlives the request
+		job := c.startOrJoinLocked(req, opts, boundary) //nolint:contextcheck // the job deliberately outlives the request
 		c.mu.Unlock()
 		if job == nil {
 			return nil, nil

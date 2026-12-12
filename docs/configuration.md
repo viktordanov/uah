@@ -815,7 +815,7 @@ developer_instructions = "Review the diff you are given. List only real bugs, ea
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `review_model` | string | the session's current model, as Codex | override | The model `/review` runs its reviewer on, on the session's provider, with the session's effort ([the review design](design/review.md)) |
+| `review_model` | string | the session's current model, as Codex | override | The model `/review` runs its reviewer on, on the session's provider. If that model lists supported efforts and the inherited effort is missing, uah uses its default or the first supported subagent effort ([the review design](design/review.md)) |
 | `review_time_limit` | duration | none | override | How long one `/review` or `uah review` may run. When it runs out, the reviewer's commands stop and it gets one last turn, with no tools, to answer with what it has; the review says "stopped at the time limit". `0` is no limit |
 | `review_token_limit` | integer | none | override, can unset | The input and output tokens one review's model responses may use, cached input included; when they run out, the same as the time limit ("stopped at the token limit"). `0` is no limit |
 | `review_command_timeout` | duration | `10m` | override | How long one of the reviewer's commands may run before it is stopped, as an interrupt stops it; its result says so. `0` is no limit |

@@ -90,6 +90,29 @@ func newAgents(r Resolved, cfg config.Config, workspace string, opts *session.Op
 	return agents.New(agents.Config{
 		MaxThreads: r.Agents.MaxThreads, MaxDepth: depth, Model: r.Agents.Model, Effort: r.Agents.Effort,
 		ReviewModel: cfg.ReviewModel, ReviewLimits: r.Agents.ReviewLimits, Roles: roles, Validate: validate, MaxWait: r.MaxWait,
+		ReviewEffort: func(model, effort string) string {
+			return reviewEffort(catalog.Loaded(provider), model, effort)
+		},
 		Questions: cfg.SubagentQuestions(),
 	})
+}
+
+// reviewEffort changes the parent's effort only when the review model
+// explicitly lists different levels. Prefer its default, otherwise the
+// first level that both the model and a subagent can use.
+func reviewEffort(c models.Catalog, model, effort string) string {
+	m, ok := models.Describing(c, model).Metadata(model)
+	if !ok || len(m.ReasoningLevels) == 0 || slices.Contains(m.ReasoningLevels, effort) {
+		return effort
+	}
+	if slices.Contains(m.ReasoningLevels, m.DefaultEffort) && slices.Contains(session.Efforts, m.DefaultEffort) {
+		return m.DefaultEffort
+	}
+	for _, e := range m.ReasoningLevels {
+		if slices.Contains(session.Efforts, e) {
+			return e
+		}
+	}
+
+	return ""
 }

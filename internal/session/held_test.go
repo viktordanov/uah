@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,4 +152,54 @@ func TestWithHistory_HeldMessagesAreTheLatestActivity(t *testing.T) {
 	assert.Equal(t, "held", infos[0].ID, "the latest")
 	assert.True(t, later.Equal(infos[0].LastActivity))
 	assert.True(t, infos[1].LastActivity.Before(later), "the last item's time")
+}
+
+// Only an aligned, unique, verified ID may turn held text into a tool
+// notification. Older sidecars without IDs keep plain messages.
+func TestSession_HeldNotificationIDs(t *testing.T) {
+	const id = session.InjectedIDPrefix + "00000000-0000-4000-8000-000000000001"
+	const other = session.InjectedIDPrefix + "00000000-0000-4000-8000-000000000002"
+	for _, tc := range []struct {
+		name     string
+		ids      []string
+		accepted string
+	}{
+		{"unique", []string{id, other}, id},
+		{"duplicate", []string{id, id}, ""},
+		{"too few", []string{id}, ""},
+		{"too many", []string{id, other, ""}, ""},
+		{"wrong prefix", []string{"foreign-00000000-0000-4000-8000-000000000001", ""}, ""},
+		{"bad uuid", []string{session.InjectedIDPrefix + "missing", ""}, ""},
+		{"legacy", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			eng := newFakeEngine(fakeCaps{})
+			opts := session.Options{ID: session.NewSubagentID(), Resumed: true, Settings: settings(), SessionsDir: dir}
+			sc := session.Sidecar{Source: session.SourceSubagent, Created: time.Now(), Held: []string{"same", "same"}, HeldIDs: tc.ids}
+			data, err := json.Marshal(sc)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, opts.ID+".uah.json"), data, 0o600))
+			s, err := session.Open(t.Context(), eng, opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			h := &harness{t: t, eng: eng, s: s}
+			_, err = s.Submit("continue")
+			require.NoError(t, err)
+			run := h.nextRun()
+			msgs := run.req.Messages
+			require.Len(t, msgs, 3)
+			require.NotEqual(t, msgs[0].ID, msgs[1].ID)
+			if tc.accepted != "" {
+				require.Equal(t, tc.ids[0], msgs[0].ID)
+				require.Equal(t, tc.ids[1], msgs[1].ID)
+			} else {
+				for _, m := range msgs {
+					require.False(t, strings.HasPrefix(m.ID, session.InjectedIDPrefix))
+				}
+			}
+			run.finish(core.StatusOK)
+			h.until(isType[session.Idle])
+		})
+	}
 }
