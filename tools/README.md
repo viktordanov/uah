@@ -17,3 +17,7 @@ New harnesses go in this folder, one folder each, with a README and an entry bel
 | [TUI framework benchmark](../bench/tui/README.md) | Bubble Tea v2 against Ultraviolet, vaxis, tcell, tview, and gocui: cold start, idle cost, streaming CPU, bytes written, memory | `./bench.sh` in `bench/tui` (a separate Go module) | Tables in its README |
 
 The compaction evaluation stays in `internal/compaction/eval` and `evalrun` because the hidden `uah compaction eval` command imports them, and it runs on the user's own sessions. The TUI benchmark could move to `tools/tui` as it is: it is a separate module that nothing imports. Moving it needs only its links, the `ignore` entry for its `go.sum` in `memoria.toml`, and the paths in its README.
+
+## Maintenance tools
+
+- [Package preview](packagepreview/README.md) verifies four local release archives and prepares draft notes, a Homebrew formula diff and a `PKGBUILD` offline.
