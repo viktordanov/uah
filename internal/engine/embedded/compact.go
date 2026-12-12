@@ -84,11 +84,12 @@ type compactor struct {
 	// pending is the compaction asked for, "" when none: manual (/compact)
 	// or clear (/clear), which wins over manual. focus is what a /compact
 	// asked the summary to focus on.
-	pending  compaction.Trigger
-	focus    string
-	boundary clearBoundary
-	clear    *liveClear
-	used     int64 // the last response's total tokens; 0 when unknown
+	pending   compaction.Trigger
+	focus     string
+	boundary  clearBoundary
+	clear     *liveClear
+	afterTool afterToolDelivery
+	used      int64 // the last response's total tokens; 0 when unknown
 	// reasoned are the reasoning tokens behind the session's reasoning
 	// items, from its responses, for the estimates (compaction.Estimator).
 	reasoned compaction.Reasoned
@@ -169,6 +170,14 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 	if err := c.overflow(req.Input, req.Tools); err != nil {
 		return llm.Response{}, err
 	}
+	if !c.beginResponse() {
+		// The coordinator will cancel this built request and send one
+		// containing the reserved user input, or cancel the run.
+		<-ctx.Done()
+
+		return llm.Response{}, ctx.Err()
+	}
+	defer c.endResponse()
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {
 		c.mu.Lock()

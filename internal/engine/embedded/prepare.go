@@ -42,6 +42,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 		var version string
 		if project.inPrompt {
 			version = project.version
+			s.lastProject = ruleUpdate{} // the prompt supplies the new baseline
 		}
 		text := contextprep.Prepare(ctx, f, w.modules(req).Adapters()...)
 		corrections = append(corrections, contextMessage(cmp.Or(text, contextprep.Empty), workspace, permissions, version))

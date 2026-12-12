@@ -8,6 +8,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/hooks"
 )
 
@@ -123,6 +124,14 @@ func (s *Session) sendAfterTool() {
 		return
 	}
 	steer := slices.DeleteFunc(slices.Clone(s.queue), func(in core.UserInput) bool { return !s.afterTool[in.ID] })
+	if len(steer) == 0 {
+		return
+	}
+	// The coordinator may have started the next request before the
+	// session saw ToolFinished. Keep the whole batch queued in that case.
+	if run, ok := s.run.(engine.LivePreparer); ok && !run.ReserveAfterTool(steer[len(steer)-1].ID) {
+		return
+	}
 	s.queue = slices.DeleteFunc(s.queue, func(in core.UserInput) bool { return s.afterTool[in.ID] })
 	for _, in := range steer {
 		delete(s.afterTool, in.ID)

@@ -367,13 +367,20 @@ func (s *Session) saveGoal() {
 	}))
 }
 
+// A steer takes precedence over a goal continuation through preparation
+// and until the runner acknowledges it. A run that ends first requeues it.
+func (s *Session) pendingGoalInput() bool {
+	return len(s.queue) > 0 || len(s.hooks.checking) > 0 || len(s.preparing.pending) > 0 ||
+		slices.ContainsFunc(s.live, func(in core.UserInput) bool { return s.sent[in.ID] })
+}
+
 // continueGoal starts a run for the active goal when the session is idle
 // with nothing waiting, and reports whether it did. A goal out of
 // continuations stops as budget-limited instead.
 func (s *Session) continueGoal() bool {
 	g := s.goal.g
 	if !s.goal.enabled || g == nil || g.Status != goal.StatusActive || s.state != StateIdle ||
-		s.closeReply != nil || len(s.queue) > 0 || len(s.hooks.checking) > 0 {
+		s.closeReply != nil || s.pendingGoalInput() {
 		return false
 	}
 	if g.OutOfContinuations() {
@@ -578,7 +585,7 @@ func goalNext(ctx context.Context, s *Session) (*core.UserInput, error) {
 func (s *Session) continueInRun() *core.UserInput {
 	g, r := s.goal.g, s.goal.run
 	if !s.goal.enabled || g == nil || r == nil || r.id != g.ID || g.Status != goal.StatusActive ||
-		s.state != StateRunning || s.closeReply != nil || len(s.queue) > 0 || len(s.hooks.checking) > 0 ||
+		s.state != StateRunning || s.closeReply != nil || s.pendingGoalInput() ||
 		s.goal.inRun+1 >= s.goal.settings.TurnsPerRun {
 		return nil
 	}

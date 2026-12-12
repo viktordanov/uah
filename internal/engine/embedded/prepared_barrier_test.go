@@ -31,6 +31,14 @@ func waitingTool(gate chan struct{}) fakellm.Reply {
 func gatedProbe(t *testing.T, e *env) (embedded.Config, func(), func(), func()) {
 	t.Helper()
 	cfg := preparedConfig(e)
+	arm, wait, resume := gateProbe(t, &cfg)
+
+	return cfg, arm, wait, resume
+}
+
+func gateProbe(t *testing.T, cfg *embedded.Config) (func(), func(), func()) {
+	t.Helper()
+	getenv := cfg.Getenv
 	var armed atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
 	resume := sync.OnceFunc(func() { close(release) })
@@ -40,7 +48,7 @@ func gatedProbe(t *testing.T, e *env) (embedded.Config, func(), func(), func()) 
 			<-release
 		}
 
-		return e.getenv(k)
+		return getenv(k)
 	}
 	wait := func() {
 		t.Helper()
@@ -51,7 +59,7 @@ func gatedProbe(t *testing.T, e *env) (embedded.Config, func(), func(), func()) 
 		}
 	}
 
-	return cfg, func() { armed.Store(true) }, wait, resume
+	return func() { armed.Store(true) }, wait, resume
 }
 
 func openInteractivePrepared(t *testing.T, cfg embedded.Config, settings session.Settings) (*session.Session, *events) {

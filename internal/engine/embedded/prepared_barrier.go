@@ -69,15 +69,59 @@ func (c *compactor) expectClear(notes []core.UserInput) (reserved, superseded bo
 	return true, false
 }
 
-// The coordinator continues draining the inbox while Respond waits. The
-// last recorded developer input releases the request, never the loop.
-func (c *compactor) recordClear(_ session.ID, item sessionstore.Item) {
-	if item.Kind != sessionstore.ItemInput && item.Kind != sessionstore.ItemModelResponse {
+// Reserve the last user ID in the FIFO batch before its probes start.
+// The coordinator cancels a prebuilt request before recording the new
+// turn, so only the new turn may release the reservation. c.mu serializes
+// a reservation against the start of an actual provider response.
+type afterToolDelivery struct {
+	id       string
+	recorded bool
+	active   int
+}
+
+func (c *compactor) reserveAfterTool(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.afterTool.active != 0 {
+		return false
+	}
+	c.afterTool.id, c.afterTool.recorded = id, false
+
+	return true
+}
+
+func (c *compactor) beginResponse() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.afterTool.id != "" {
+		return false
+	}
+	c.afterTool.active++
+
+	return true
+}
+
+func (c *compactor) endResponse() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.afterTool.active--
+}
+
+// The coordinator continues draining the inbox while Respond waits. A
+// clear waits for its developer batch. A user input needs a new turn.
+func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
+	if item.Kind != sessionstore.ItemInput && item.Kind != sessionstore.ItemModelResponse && item.Kind != sessionstore.ItemTurn {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	in, ok := item.Data.(inbox.Input)
+	if item.Kind == sessionstore.ItemTurn && c.afterTool.recorded {
+		c.afterTool.id, c.afterTool.recorded = "", false
+	}
+	if ok && in.Kind == inbox.InputExternal && string(in.ID) == c.afterTool.id {
+		c.afterTool.recorded = true
+	}
 	if pending := c.clear; ok && pending != nil && pending.ready != nil && pending.preparing == 0 {
 		if string(in.ID) == pending.notes[0].ID {
 			pending.before = c.boundary

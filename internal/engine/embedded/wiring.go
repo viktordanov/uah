@@ -327,7 +327,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary
-		s.store.AddObserver(c.recordClear)
+		s.store.AddObserver(c.recordLiveInput)
 	}
 
 	return c, nil

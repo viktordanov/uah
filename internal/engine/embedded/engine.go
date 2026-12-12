@@ -371,6 +371,10 @@ type preparedRun struct{ *run }
 
 func (r preparedRun) ReserveClear() { r.agent.compactor.reserveClear() }
 
+func (r preparedRun) ReserveAfterTool(id string) bool {
+	return r.agent.compactor.reserveAfterTool(id)
+}
+
 func (r preparedRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
 	return r.agent.prepareLive(ctx, in)
 }

@@ -40,7 +40,8 @@ func (e gatedInputEngine) Start(ctx context.Context, req core.Request, opts engi
 	return gatedInputRun{r, e.jobs}, nil
 }
 
-func (r gatedInputRun) ReserveClear() {}
+func (r gatedInputRun) ReserveClear()                {}
+func (r gatedInputRun) ReserveAfterTool(string) bool { return false }
 
 func (r gatedInputRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
 	text := "clear"
@@ -203,4 +204,27 @@ func TestSession_LivePreparationFallback(t *testing.T) {
 			assert.Equal(t, []string{"prime"}, texts(run.sent), "no stale or partial delivery")
 		})
 	}
+}
+
+// The coordinator already began the response when the session received
+// ToolFinished. Keep the entire batch withdrawable, in its original order.
+func TestSession_LivePreparationAfterToolBusy(t *testing.T) {
+	h, run, jobs := liveHarness(t, t.TempDir(), true)
+	run.sink(core.ToolCalled{At: time.Now(), CallID: "busy", Name: "shell"})
+	h.until(isType[core.ToolCalled])
+	first, err := h.s.Send("first", session.SendAfterTool)
+	require.NoError(t, err)
+	_, err = h.s.Send("second", session.SendAfterTool)
+	require.NoError(t, err)
+	run.sink(core.ToolFinished{At: time.Now(), CallID: "busy", Name: "shell", OK: true})
+	h.until(isType[core.ToolFinished])
+	taken, err := h.s.Withdraw(first.ID)
+	require.NoError(t, err)
+	require.True(t, taken)
+	run.finish(core.StatusOK)
+	next := h.nextRun()
+	assert.Equal(t, []string{"second"}, texts(next.req.Messages))
+	assert.Empty(t, jobs)
+	next.finish(core.StatusOK)
+	h.until(isType[session.Idle])
 }

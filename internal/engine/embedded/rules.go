@@ -222,6 +222,11 @@ func (s *preparedState) withdrawRules(out []core.UserInput) []core.UserInput {
 func (s *preparedState) projectChange(out []core.UserInput, project projectRules) []core.UserInput {
 	topic := contextprep.ProjectCheckTopic
 	if project.err != nil {
+		// A reset dropped the prior correction, or the last run ended
+		// after writing its baseline but before writing that correction.
+		if last := s.lastProject; last.text != "" && s.known[contextprep.InstructionsTopic] == "" {
+			out = s.change(out, contextprep.InstructionsTopic, last.version, last.text)
+		}
 		text := contextprep.Update(topic, "Could not refresh the workspace instructions. Keep the last known rules. "+project.err.Error())
 
 		return s.change(out, topic, fingerprint(text), text)
@@ -231,13 +236,19 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 		out = s.change(out, topic, fingerprint(text), text)
 	}
 
-	return s.change(out, contextprep.InstructionsTopic, project.version, contextprep.Update(contextprep.InstructionsTopic, project.text))
+	if s.known[contextprep.InstructionsTopic] == project.version {
+		return out
+	}
+	text := contextprep.Update(contextprep.InstructionsTopic, project.text)
+	s.lastProject = ruleUpdate{text: text, version: project.version}
+
+	return s.change(out, contextprep.InstructionsTopic, project.version, text)
 }
 
 // remember keeps the live fingerprints aligned with the rules that
 // compaction would preserve. A new task can still select an evicted rule.
 func (s *preparedState) remember(text string) {
-	s.recordUpdate(text, 0)
+	s.recordUpdate(text, "", 0)
 }
 
 // withTaskRules puts the scoped corrections next to the inputs that

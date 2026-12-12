@@ -190,6 +190,9 @@ type LivePreparer interface {
 	// ReserveClear holds the next model request until the corresponding
 	// prepared baseline arrives. Called synchronously before a nil input.
 	ReserveClear()
+	// ReserveAfterTool holds the next provider call for the batch ending
+	// in id. False leaves the batch queued if a response already started.
+	ReserveAfterTool(id string) bool
 	PrepareLive(ctx context.Context, input *core.UserInput) (deliver func() error)
 }
 

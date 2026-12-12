@@ -51,6 +51,9 @@ type preparedState struct {
 	opened bool
 	modes  preparedModes
 	known  map[string]string
+	// Retain the last trusted project correction separately from the
+	// active scope cache. A clear can need it if a refresh fails.
+	lastProject ruleUpdate
 	// A compacted prefix can omit an older rule while an uncompacted
 	// request still includes it. Keep only a directory hash, until a
 	// removal or a fresh baseline cancels that earlier instruction.
@@ -74,7 +77,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		}
 		if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
 			for _, rule := range patchNotices(items[first:i], status, cuts) {
-				state.recordUpdate(rule.text, i)
+				state.recordUpdate(rule.text, rule.version, i)
 			}
 			continue
 		}
@@ -91,18 +94,10 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 			continue
 		}
 		if contextprep.IsPrepared(text) {
-			state.opened = true
+			state.replayBaseline(id, tagged)
 			first = i + 1
-			*updates = contextprep.Recent{}
-			clear(state.known)
-			clear(state.delivered)
-			if fields := strings.Split(id, ":"); tagged && len(fields) == 4 {
-				state.known[contextprep.WorkspaceTopic] = fields[1]
-				state.known[contextprep.SandboxTopic] = fields[2]
-				state.known[contextprep.InstructionsTopic] = fields[3]
-			}
 		} else if tagged {
-			state.recordUpdate(text, i)
+			state.recordUpdate(text, storedVersion(item), i)
 		}
 	}
 	for topic, i := range updates.Indices() {
@@ -116,15 +111,44 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	return state
 }
 
+// A missing project digest means the baseline alone did not supply
+// the instructions. Keep the prior correction until a replacement lands.
+func (s *preparedState) replayBaseline(id string, tagged bool) {
+	s.opened = true
+	s.recent = contextprep.Recent{}
+	clear(s.known)
+	clear(s.delivered)
+	fields := strings.Split(id, ":")
+	if !tagged || len(fields) != 4 {
+		s.lastProject = ruleUpdate{}
+		return
+	}
+	s.known[contextprep.WorkspaceTopic] = fields[1]
+	s.known[contextprep.SandboxTopic] = fields[2]
+	s.known[contextprep.InstructionsTopic] = fields[3]
+	if fields[3] != "" {
+		s.lastProject = ruleUpdate{}
+	}
+}
+
 // recordUpdate is shared by replay and live inputs. Keep the expensive
 // source versions and active refresh work bounded by Recent. A digest
 // alone can tell whether a later absence needs an explicit correction.
-func (s *preparedState) recordUpdate(text string, index int) {
+func (s *preparedState) recordUpdate(text, version string, index int) {
+	topic := contextprep.Topic(text)
 	if text == contextprep.WithdrawRules() {
 		clear(s.delivered)
 		s.paths = nil
+		s.lastProject = ruleUpdate{}
+	} else if topic == contextprep.InstructionsTopic {
+		// A validated patch notice has no submit-time project digest.
+		// Recheck its rendered version once the workspace is readable.
+		if version == "" {
+			version = fingerprint(text)
+		}
+		s.lastProject = ruleUpdate{text: text, version: version}
 	}
-	if dir, ok := strings.CutPrefix(contextprep.Topic(text), contextprep.DirectoryPrefix); ok {
+	if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok {
 		key := sha256.Sum256([]byte(dir))
 		if text == directoryUpdate(instructions.Rule{Directory: dir}) {
 			delete(s.delivered, key)
