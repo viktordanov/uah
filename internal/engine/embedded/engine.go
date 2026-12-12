@@ -324,7 +324,12 @@ func (e *Engine) Start(ctx context.Context, req core.Request, opts engine.Option
 		return nil, fmt.Errorf("unexpected process %T", r.Process())
 	}
 
-	return &run{run: r, agent: a, subagents: e.cfg.Subagents, sessionID: req.SessionID}, nil
+	live := &run{run: r, agent: a, subagents: e.cfg.Subagents, sessionID: req.SessionID}
+	if e.cfg.ContextPreparation {
+		return preparedRun{live}, nil
+	}
+
+	return live, nil
 }
 
 // transcript is the session's auto-review transcript.
@@ -360,6 +365,13 @@ func (r *run) SetAdaptiveEffort(v string) error { return r.agent.SetAdaptiveEffo
 func (r *run) SetMode(m approval.Mode) error    { return r.agent.SetMode(m) }
 func (r *run) Compact(focus string) error       { return r.agent.Compact(focus) }
 func (r *run) Clear() error                     { return r.agent.Clear() }
+
+// Only runs with context preparation enabled need asynchronous delivery.
+type preparedRun struct{ *run }
+
+func (r preparedRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
+	return r.agent.prepareLive(ctx, in)
+}
 
 // Interrupt stops the run and its session's subagents' live runs, as the
 // user expects of an interrupt.

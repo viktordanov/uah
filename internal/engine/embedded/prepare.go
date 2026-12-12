@@ -49,6 +49,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 		s.opened = true
 		s.paths = nil
 		s.recent = contextprep.Recent{}
+		s.delivered = nil
 		s.known = map[string]string{
 			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: version,
 		}
@@ -65,20 +66,18 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	return append(corrections, messages...)
 }
 
-// clearInput rebuilds the baseline when a clear does not reopen the store.
-func (w *wiring) clearInput(ctx context.Context, req core.Request) func() []core.UserInput {
-	if w.prepared == nil {
-		return nil
-	}
-
-	return func() []core.UserInput { return w.prepare(ctx, req, nil, true) }
-}
-
-// liveInput handles a user steering the current run. Developer notices
+// liveInput handles a steer or a clear (nil input). Developer notices
 // never trigger Git probes, discovery or fresh context messages.
-func (w *wiring) liveInput(ctx context.Context, req core.Request) func(core.UserInput) []core.UserInput {
-	return func(in core.UserInput) []core.UserInput {
-		messages := w.withMentions(req, []core.UserInput{in})
+func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInput) []core.UserInput {
+	return func(ctx context.Context, in *core.UserInput) []core.UserInput {
+		if in == nil {
+			if w.prepared == nil {
+				return nil
+			}
+
+			return w.prepare(ctx, req, nil, true)
+		}
+		messages := w.withMentions(req, []core.UserInput{*in})
 		if w.prepared != nil && in.Role != core.RoleDeveloper {
 			messages = w.prepare(ctx, req, messages, false)
 		}

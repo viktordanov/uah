@@ -92,13 +92,8 @@ func (s *Session) dispatch(input core.UserInput, steer bool) {
 		s.queue = nil
 		s.startRun(inputs)
 	case StateRunning:
-		if steer {
-			if err := s.run.Send(input); err == nil {
-				s.markSent([]core.UserInput{input})
-				s.live = append(s.live, input)
-
-				return
-			}
+		if steer && s.sendSteer(input) {
+			return
 		}
 		s.queue = append(s.queue, input)
 		if steer {
@@ -209,6 +204,7 @@ func (s *Session) interruptLive() {
 	s.declinePending(true) // a run waiting for the user cannot stop
 	switch s.state {
 	case StateRunning:
+		s.cancelPreparations()
 		s.state = StateStopping
 		s.run.Interrupt()
 	case StateStarting:

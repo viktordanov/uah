@@ -68,7 +68,8 @@ type Options struct {
 	// Interactive means a user answers approvals (ApprovalRequested and
 	// Resolve). Otherwise commands that need approval are denied. An
 	// interactive session also connects the engine's MCP servers as it
-	// opens (MCPStarted).
+	// opens (MCPStarted). Live steers and clears return on acceptance
+	// so a serial UI can still interrupt pending context preparation.
 	Interactive bool
 	// Parent is the spawning session of a subagent, recorded in the sidecar.
 	Parent string
@@ -139,6 +140,8 @@ type Session struct {
 	// live are messages sent into a running run, in order; the ones it had
 	// not read when it ended go out again with the next run.
 	live []core.UserInput
+	// preparing holds the live steers and clears awaiting context.
+	preparing liveInputs
 	// startSteers are steers made while a run was starting.
 	startSteers          []core.UserInput
 	run                  engine.Run
@@ -429,6 +432,7 @@ func (s *Session) AdvisorState() (engine.AdvisorState, bool) {
 // servers.
 func (s *Session) Close() error {
 	err := s.close()
+	s.preparing.workers.Wait()
 	if f, ok := s.eng.(engine.Forgetter); ok {
 		f.Forget(s.id)
 	}

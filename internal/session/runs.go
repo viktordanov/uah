@@ -101,13 +101,9 @@ func (s *Session) onStarted(m evStarted) bool {
 	steers := s.startSteers
 	s.startSteers = nil
 	for _, in := range steers {
-		if err := s.run.Send(in); err != nil {
+		if !s.sendSteer(in) {
 			s.queue = append(s.queue, in)
-
-			continue
 		}
-		s.markSent([]core.UserInput{in})
-		s.live = append(s.live, in)
 	}
 	if s.interruptWhenStarted || s.closeReply != nil {
 		s.interruptWhenStarted = false
@@ -147,6 +143,7 @@ func (s *Session) onRunEvent(e core.Event) {
 
 // onEnded handles the end of a run and reports whether the session closed.
 func (s *Session) onEnded(m evEnded) bool {
+	s.cancelPreparations()
 	s.run = nil
 	s.endPersistentRun()
 	// The run never read them: the next one takes them up, as held

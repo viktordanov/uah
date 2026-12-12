@@ -1,0 +1,136 @@
+package session
+
+import (
+	"context"
+	"slices"
+	"sync"
+
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/engine"
+)
+
+// Live preparation reads the checkout and instruction files, and a clear
+// can run module checks. Only the worker does that work. The session loop
+// owns the queue and submits each completed batch before starting the next.
+type liveInputs struct {
+	pending []*liveInput
+	cancel  context.CancelFunc
+	workers sync.WaitGroup
+}
+
+type liveInput struct {
+	input *core.UserInput // nil for a clear
+	reply func()
+}
+
+// The TUI sends commands serially, so it needs an immediate reply to
+// send an interrupt or approval next. For noninteractive callers keep
+// the delivery boundary: reply after the final batch is sent or requeued.
+func (s *Session) handleRequest(r request) {
+	before := len(s.preparing.pending)
+	value, err := s.handle(r.cmd)
+	result := reply{value: value, err: err}
+	if pending := s.preparing.pending; !s.interactive && len(pending) > before {
+		pending[len(pending)-1].reply = func() { r.reply <- result }
+		return
+	}
+	r.reply <- result
+}
+
+func (s *Session) sendSteer(input core.UserInput) bool {
+	if s.prepareLive(&input) {
+		return true
+	}
+	if err := s.run.Send(input); err != nil {
+		return false
+	}
+	s.steerSent(input)
+
+	return true
+}
+
+func (s *Session) steerSent(input core.UserInput) {
+	s.markSent([]core.UserInput{input})
+	s.live = append(s.live, input)
+}
+
+// prepareLive reports whether this run handles preparation off the loop.
+func (s *Session) prepareLive(input *core.UserInput) bool {
+	run, ok := s.run.(engine.LivePreparer)
+	if !ok {
+		return false
+	}
+	p := &s.preparing
+	p.pending = append(p.pending, &liveInput{input: input})
+	if len(p.pending) == 1 {
+		s.prepareNext(s.ctx, run)
+	}
+
+	return true
+}
+
+func (s *Session) prepareNext(parent context.Context, run engine.LivePreparer) {
+	p := &s.preparing
+	job := p.pending[0]
+	ctx, cancel := context.WithCancel(parent)
+	p.cancel = cancel
+	p.workers.Go(func() {
+		deliver := run.PrepareLive(ctx, job.input)
+		s.post(evDo(func() { s.finishPreparation(run, job, deliver) }))
+	})
+}
+
+func (s *Session) finishPreparation(run engine.LivePreparer, job *liveInput, deliver func() error) {
+	p := &s.preparing
+	if len(p.pending) == 0 || p.pending[0] != job {
+		return // this run ended or was interrupted
+	}
+	if err := deliver(); err != nil && job.input != nil {
+		// The live run refused the steer. Restart with the pending
+		// inputs, just as a synchronous Send failure does.
+		s.restartAfterStop = true
+		s.interruptLive()
+
+		return
+	}
+	p.cancel()
+	p.cancel = nil
+	p.pending[0] = nil
+	p.pending = p.pending[1:]
+	if job.input != nil {
+		s.steerSent(*job.input)
+	} else {
+		s.clearPending = true // until the engine starts the clear
+	}
+	if job.reply != nil {
+		job.reply()
+	}
+	if len(p.pending) > 0 {
+		s.prepareNext(s.ctx, run)
+	}
+}
+
+// As with unread live input, pending steers go before ordinary queued
+// messages. A clear the run did not start applies to the next run.
+func (s *Session) cancelPreparations() {
+	p := &s.preparing
+	if p.cancel == nil {
+		return
+	}
+	p.cancel()
+	p.cancel = nil
+	var unsent []core.UserInput
+	for _, job := range p.pending {
+		if job.input != nil {
+			unsent = append(unsent, *job.input)
+		} else {
+			s.clearPending = true
+		}
+		if job.reply != nil {
+			job.reply()
+		}
+	}
+	p.pending = nil
+	s.queue = slices.Concat(unsent, s.queue)
+}

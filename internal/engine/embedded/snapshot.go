@@ -48,14 +48,18 @@ func contextMessage(text string, fingerprints ...string) core.UserInput {
 // workspace baseline lets the patch gate verify rules already in the
 // host prompt before any correction was needed.
 type preparedState struct {
-	mu       sync.Mutex
-	opened   bool
-	mode     approval.Mode
-	known    map[string]string
-	paths    []string
-	recent   contextprep.Recent
-	source   *ruleSource
-	baseline string
+	mu     sync.Mutex
+	opened bool
+	mode   approval.Mode
+	known  map[string]string
+	// A compacted prefix can omit an older rule while an uncompacted
+	// request still includes it. Keep only a directory hash, until a
+	// removal or a fresh baseline cancels that earlier instruction.
+	delivered map[[sha256.Size]byte]struct{}
+	paths     []string
+	recent    contextprep.Recent
+	source    *ruleSource
+	baseline  string
 }
 
 // replayPrepared uses the run's existing store read. No session sidecar or
@@ -71,7 +75,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		}
 		if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
 			for _, rule := range patchNotices(items[first:i], status, cuts) {
-				updates.Add(rule.text, i)
+				state.recordUpdate(rule.text, i)
 			}
 			continue
 		}
@@ -92,13 +96,14 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 			first = i + 1
 			*updates = contextprep.Recent{}
 			clear(state.known)
+			clear(state.delivered)
 			if fields := strings.Split(id, ":"); tagged && len(fields) == 4 {
 				state.known[contextprep.WorkspaceTopic] = fields[1]
 				state.known[contextprep.SandboxTopic] = fields[2]
 				state.known[contextprep.InstructionsTopic] = fields[3]
 			}
 		} else if tagged {
-			updates.Add(text, i)
+			state.recordUpdate(text, i)
 		}
 	}
 	for topic, i := range updates.Indices() {
@@ -110,6 +115,33 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	}
 
 	return state
+}
+
+// recordUpdate is shared by replay and live inputs. Keep the expensive
+// source versions and active refresh work bounded by Recent. A digest
+// alone can tell whether a later absence needs an explicit correction.
+func (s *preparedState) recordUpdate(text string, index int) {
+	if dir, ok := strings.CutPrefix(contextprep.Topic(text), contextprep.DirectoryPrefix); ok {
+		key := sha256.Sum256([]byte(dir))
+		if text == directoryUpdate(instructions.Rule{Directory: dir}) {
+			delete(s.delivered, key)
+		} else {
+			if s.delivered == nil {
+				s.delivered = make(map[[sha256.Size]byte]struct{})
+			}
+			s.delivered[key] = struct{}{}
+		}
+	}
+	for _, topic := range s.recent.Add(text, index) {
+		delete(s.known, topic)
+		s.paths = nil
+	}
+}
+
+func (s *preparedState) deliveredRule(dir string) bool {
+	_, ok := s.delivered[sha256.Sum256([]byte(dir))]
+
+	return ok
 }
 
 // A patch refusal is temporary evidence in a tool result. Reconcile

@@ -46,6 +46,14 @@ func TestPreparedContextLiveEviction(t *testing.T) {
 			assert.NotContains(t, s.known, topic)
 			messages := task("a")
 			assert.True(t, len(messages) > 0 && contextprep.Topic(messages[0].Text) == topic, "an evicted rule must return on a fresh mention")
+			// Loading a again evicted b. Its developer message remains in an
+			// uncompacted history even though its version left the active set.
+			require.NoError(t, os.Remove(filepath.Join(root, "b", "AGENTS.md")))
+			messages = task("b")
+			require.NotEmpty(t, messages)
+			assert.Contains(t, messages[0].Text, "no longer applies")
+			assert.Empty(t, task("b"))
+			assert.Empty(t, task("never"))
 		})
 	}
 }

@@ -88,8 +88,7 @@ func (s *Session) loop() { //nolint:gocyclo // a dispatch switch over a closed s
 	for msg := range s.in {
 		switch m := msg.(type) {
 		case request:
-			value, err := s.handle(m.cmd)
-			m.reply <- reply{value: value, err: err}
+			s.handleRequest(m)
 		case cmdClose:
 			if s.run == nil && s.state != StateStarting {
 				s.sessionEnd(s.ctx)

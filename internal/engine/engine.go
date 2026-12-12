@@ -182,6 +182,14 @@ type Forgetter interface {
 	Forget(sessionID string)
 }
 
+// LivePreparer is an optional run capability for steers and clears
+// requiring filesystem or subprocess work. PrepareLive runs off the
+// session loop. Its returned function submits the prepared batch in
+// order on the loop, unless the run stopped first. A nil input is Clear.
+type LivePreparer interface {
+	PrepareLive(ctx context.Context, input *core.UserInput) (deliver func() error)
+}
+
 // Run is a started run. A method that changes the live run returns an
 // error when the run can no longer take the change, such as after it
 // stopped; the session then applies it from the next run.

@@ -222,10 +222,7 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 // remember keeps the live fingerprints aligned with the rules that
 // compaction would preserve. A new task can still select an evicted rule.
 func (s *preparedState) remember(text string) {
-	for _, topic := range s.recent.Add(text, 0) {
-		delete(s.known, topic)
-		s.paths = nil
-	}
+	s.recordUpdate(text, 0)
 }
 
 // withTaskRules puts the scoped corrections next to the inputs that
@@ -297,7 +294,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 
 func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.Rule) []core.UserInput {
 	topic := contextprep.DirectoryPrefix + rule.Directory
-	if rule.File == "" && s.known[topic] == "" {
+	if rule.File == "" && s.known[topic] == "" && !s.deliveredRule(rule.Directory) {
 		return out
 	}
 	text := directoryUpdate(rule)

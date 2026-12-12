@@ -148,6 +148,11 @@ func (s *Session) saveSettings(settings Settings) {
 // waiting for hooks) in the sidecar when they change; the loop calls it.
 func (s *Session) saveQueue() {
 	var texts []string
+	for _, job := range s.preparing.pending {
+		if job.input != nil {
+			texts = append(texts, job.input.Text)
+		}
+	}
 	for _, in := range slices.Concat(s.queue, s.startSteers) {
 		texts = append(texts, in.Text)
 	}

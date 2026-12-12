@@ -180,3 +180,33 @@ func TestPatchRulesRetainedScopeParent(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedContextDeletedAfterEviction(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "a"}, fakellm.Reply{Text: "b"}, fakellm.Reply{Text: "c"}, fakellm.Reply{Text: "removed"}, fakellm.Reply{Text: "still absent"}, fakellm.Reply{Text: "cleared"})
+	cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	for _, dir := range []string{"a", "b", "c"} {
+		ruleFile(t, e.Workspace, dir+"/AGENTS.md", dir+" policy "+strings.Repeat("x", 24000))
+		send(t, s, ev, "read "+dir+"/main.go")
+	}
+	id := s.ID()
+	require.NoError(t, s.Close())
+	require.NoError(t, os.Remove(filepath.Join(e.Workspace, "a", "AGENTS.md")))
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "compare a/main.go and no-rule/main.go")
+	send(t, s, ev, "again a/main.go")
+	require.NoError(t, s.Clear())
+	send(t, s, ev, "start over in a/main.go")
+	requests := e.llm.Requests()
+	require.Len(t, requests, 6)
+	before := strings.Join(requests[2].DeveloperTexts, "\n")
+	require.Contains(t, before, "a policy")
+	const removed = "earlier instruction file in this directory no longer applies"
+	for _, i := range []int{3, 4} {
+		text := strings.Join(requests[i].DeveloperTexts, "\n")
+		require.Equal(t, 1, strings.Count(text, removed))
+		assert.Greater(t, strings.LastIndex(text, removed), strings.Index(text, "a policy"))
+		assert.NotContains(t, text, "no-rule")
+	}
+	assert.NotContains(t, strings.Join(requests[5].DeveloperTexts, "\n"), removed)
+}

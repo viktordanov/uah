@@ -43,7 +43,7 @@ An `Options.Interactive` session connects the engine's MCP servers as it opens, 
 `MCPServers` reports the servers for `/mcp` (`engine.MCPLister`), and `MCP` hands the TUI the engine's `mcp.Manager` (`engine.MCPClient`) for the user's own use of them: prompts as slash commands and resources after "@". A run picks up a server's changed tools, or a server reconnected after a login, when it starts; the session does nothing for that. `Skills` lists the skills a run in the session's workspace may load, for the TUI's "$" menu (`engine.SkillLister`; none from an engine without it).
 <!-- /memoria:section -->
 
-<!-- memoria:section id="messages" files="dispatch.go runs.go inject.go history.go shell.go review.go" -->
+<!-- memoria:section id="messages" files="dispatch.go liveinput.go runs.go inject.go history.go shell.go review.go" -->
 ## Messages: queue, steer, interrupt
 
 Every message gets an ID and is reported as `InputQueued`, then `InputSent` when it goes to the runner, and `InputDelivered` when the runner echoes it as a `UserMessage`. Messages that never reached the runner are reported as `InputFailed`.
@@ -60,6 +60,8 @@ What `dispatch` does with a message depends on the state and on whether it is a 
 `Send` with `SendAfterTool` (enter while the agent works) queues the message and marks it (`InputQueued.AfterTool`, so the TUI labels it). `sendAfterTool` steers the marked messages into the run, in order, when no model response is under way (a `core.TurnStarted` without its `core.ModelResponded`) and every `core.ToolCalled` has its `core.ToolFinished`: at once when that holds as the message arrives, else at the `ToolFinished` that ends the last running call. So the message never cuts off a response and rides the request after the tool calls' output. Until then it is an ordinary queued message: `Withdraw` takes it back, `SteerQueued` sends it, and when the run ends first it goes out with the next run (the marks are dropped then).
 
 `SteerQueued` (enter or ctrl+enter on an empty composer) steers every queued message, in order, each keeping its ID: `dispatch` handles each as a steer, and messages still waiting for their hooks go as steers once the hooks allow them. While idle, with the queue a user interrupt kept, the messages start a run together. It reports how many messages it took, and does nothing when none are queued.
+
+With context preparation enabled, `liveinput.go` prepares each live steer or clear on a worker. The session loop handles approvals, settings and interrupts while it waits. Interactive commands return when queued. Other callers wait until the last batch is delivered or requeued. The loop delivers one batch before preparing the next. Pending steers stay in the sidecar until sent. On interruption or run end, the session cancels the worker, puts unsent steers ahead of ordinary queued messages and carries an unstarted clear into the next run. `Close` waits for outstanding reads before releasing the engine. `liveinput_test.go` covers delivery order, retry and cancellation.
 
 When a run ends, messages sent into it that it never read go back to the front of the queue. After a user interrupt (esc esc, `/stop`) the queue stays and the session goes idle; otherwise the queue starts the next run at once. `Withdraw` takes a message back while it is queued or waiting for its hooks.
 

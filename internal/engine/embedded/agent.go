@@ -30,11 +30,9 @@ type agent struct {
 	// stopApprovals ends the hooks and approvals in progress, which the
 	// coordinator waits for before it reads an interrupt.
 	stopApprovals context.CancelFunc
-	// mentioned is a message with the skills it mentions before it
-	// (withMentions).
-	mentioned func(core.UserInput) []core.UserInput
-	// fresh supplies the new baseline for a clear during this run.
-	fresh func() []core.UserInput
+	// prepare supplies skills and context corrections for a live input,
+	// or a fresh baseline for a clear (nil input).
+	prepare func(context.Context, *core.UserInput) []core.UserInput
 
 	interrupted atomic.Bool
 	stopOnce    sync.Once
@@ -74,10 +72,44 @@ func (a *agent) Kill()      { a.Terminate() }
 // Send delivers a message to the running agent, after the skills it
 // mentions.
 func (a *agent) Send(in core.UserInput) error {
-	messages := []core.UserInput{in}
-	if a.mentioned != nil {
-		messages = a.mentioned(in)
+	return a.prepareLive(a.ctx, &in)()
+}
+
+// Clear drops the context before the next model request (/clear).
+func (a *agent) Clear() error { return a.prepareLive(a.ctx, nil)() }
+
+// Preparing messages never submits them. A clear records the new
+// baseline first so it is durable on resume. The session retries a
+// clear next run if this one ends before compaction starts.
+func (a *agent) prepareLive(ctx context.Context, in *core.UserInput) func() error {
+	var messages []core.UserInput
+	if a.prepare != nil {
+		messages = a.prepare(ctx, in)
+	} else if in != nil {
+		messages = []core.UserInput{*in}
 	}
+
+	return func() error {
+		select {
+		case <-a.done:
+			return errStopped
+		default:
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := a.deliver(messages); err != nil {
+			return err
+		}
+		if in == nil {
+			a.compactor.requestCompaction(compaction.TriggerClear, "")
+		}
+
+		return nil
+	}
+}
+
+func (a *agent) deliver(messages []core.UserInput) error {
 	for _, m := range messages {
 		input, err := messageInput(m)
 		if err != nil {
@@ -147,28 +179,6 @@ func (a *agent) Compact(focus string) error {
 	default:
 	}
 	a.compactor.requestCompaction(compaction.TriggerManual, focus)
-
-	return nil
-}
-
-// Clear drops the context before the next model request (/clear).
-func (a *agent) Clear() error {
-	select {
-	case <-a.done:
-		return errStopped
-	default:
-	}
-	// Send through the same inbox as a steer so the new developer
-	// messages are durable on resume. They request no answer. If this
-	// run ends before the clear starts, the session retries at open.
-	if a.fresh != nil {
-		for _, message := range a.fresh() {
-			if err := a.Send(message); err != nil {
-				return err
-			}
-		}
-	}
-	a.compactor.requestCompaction(compaction.TriggerClear, "")
 
 	return nil
 }

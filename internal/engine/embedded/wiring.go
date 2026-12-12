@@ -226,8 +226,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	a.compactor, a.mode, a.stopApprovals = comp, w.mode, stopApprovals
-	a.mentioned = w.liveInput(runCtx, req)
-	a.fresh = w.clearInput(runCtx, req)
+	a.prepare = w.liveInput(req)
 
 	builder := newContextBuilder(registry, model, req)
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
