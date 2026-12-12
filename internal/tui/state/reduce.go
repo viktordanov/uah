@@ -197,6 +197,10 @@ func (s *State) finishRun(r core.Result) {
 	}
 	s.Totals.Runs++
 	s.Totals.Add(r.Stats)
+	if s.replayed != nil {
+		s.replayed.Runs++
+		s.replayed.Add(r.Stats)
+	}
 	s.Live = nil
 	s.endRun(r)
 }
@@ -386,7 +390,7 @@ func (s *State) nextKey(prefix string) string {
 func (s *State) resetTranscript() {
 	s.Items, s.index, s.agentIDs, s.Totals, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, nil, 0
 	s.toBottom()
-	s.OlderRuns = 0
+	s.OlderRuns, s.replayed, s.contextSet = 0, nil, false
 	s.shells = nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()

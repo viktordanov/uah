@@ -123,7 +123,9 @@ func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
 		}
 		m.pages.reset(msg.page.Older)
 
-		return m.moveHistory(state.HistoryPrepended{Runs: msg.page.Runs, Remaining: msg.page.Older.Len()})
+		return m.moveHistory(state.HistoryPrepended{
+			Runs: msg.page.Runs, Remaining: msg.page.Older.Len(), OlderStats: msg.page.OlderStats,
+		})
 	}
 
 	return m, nil

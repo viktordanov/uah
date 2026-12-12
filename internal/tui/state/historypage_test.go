@@ -9,6 +9,8 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/cmdparse"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
@@ -94,4 +96,60 @@ func TestHistoryPageErrorDoesNotClaimCompleteResults(t *testing.T) {
 	s, _ = apply(s, state.HistoryPrepended{Runs: all.Runs[:1]})
 	assert.Empty(t, s.Status)
 	assert.Zero(t, s.OlderRuns)
+}
+
+func TestHistoryPageContextUsage(t *testing.T) {
+	usage := func(tokens int64) core.ModelResponded {
+		return core.ModelResponded{At: t0, Turn: 1, Usage: core.Tokens{InputTokens: tokens, OutputTokens: 3}}
+	}
+	for _, tc := range []struct {
+		name         string
+		middle, live core.Event
+		want         int64
+	}{
+		{"failed and empty responses", core.ModelResponded{}, nil, 53},
+		{"newer response", usage(70), nil, 73},
+		{"live response", usage(70), usage(100), 103},
+		{"compacted", engine.Compacted{Trigger: compaction.TriggerManual}, nil, 0},
+		{"clear", engine.Compacted{Trigger: compaction.TriggerClear}, nil, 0},
+		{"failed compaction", engine.Compacted{Trigger: compaction.TriggerAuto, Err: "failed"}, nil, 53},
+		{"interrupted", engine.Compacted{Interrupted: true}, nil, 53},
+		{"live reset", usage(70), engine.Compacted{Trigger: compaction.TriggerAuto}, 0},
+		{"rewind reset", usage(70), engine.Rewound{MessageID: "m64"}, 0},
+		{"rewind meter", usage(70), engine.Rewound{MessageID: "m64", Tokens: 11}, 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := savedRuns(65)
+			for i := range h.Runs {
+				h.Runs[i].Events[4] = core.ModelResponded{At: t0, Turn: 1, Failure: "offline", Usage: core.Tokens{InputTokens: 900}}
+			}
+			h.Runs[0].Events[4] = usage(50)
+			h.Runs[1].Events[4] = tc.middle
+			eager, _ := apply(opened(), h)
+			s, _ := apply(opened(), state.HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs[33:], OlderRuns: 33})
+			if tc.live != nil {
+				s, _ = apply(s, tc.live)
+				eager, _ = apply(eager, tc.live)
+			}
+			s, _ = apply(s, state.HistoryPrepended{Runs: h.Runs[1:33], Remaining: 1}, state.HistoryPrepended{Runs: h.Runs[:1]})
+			require.Equal(t, tc.want, eager.ContextUsed)
+			assert.Equal(t, eager.ContextUsed, s.ContextUsed)
+		})
+	}
+}
+
+func TestHistoryPagePreservesHomeAndRunWorkspace(t *testing.T) {
+	all := savedRuns(2)
+	for i, id := range []string{"old", "recent"} {
+		all.Runs[i].Record.Result.Request.Workspace = "/w"
+		all.Runs[i].Events = []core.Event{called(id, "Bash", `{"command":"cat /w/file.go /home/me/notes.md"}`)}
+	}
+	s := state.New(t0)
+	s.Home = "/home/me"
+	s, _ = apply(s, state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[1:], OlderRuns: 1},
+		session.SessionOpened{ID: all.SessionID, Settings: session.Settings{Workspace: "/now"}},
+		state.HistoryPrepended{Runs: all.Runs[:1]})
+	for _, key := range []string{"call:recent", "call:old"} {
+		assert.Equal(t, "file.go, ~/notes.md", cmdparse.Summary{Parts: item(t, s, key).Parts}.Text())
+	}
 }

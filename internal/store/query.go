@@ -223,15 +223,8 @@ func Recent(ctx context.Context, stateDir, id string, count int) (session.Histor
 			if err != nil {
 				return page, err
 			}
-			// Previous skips wholly unreadable pages. Only the prefix
-			// still held by the cursor belongs in the deferred total.
-			for _, row := range stats[:page.Older.Len()] {
-				if err := ctx.Err(); err != nil {
-					return session.HistoryPage{}, err
-				}
-				if row.tokens != "" {
-					page.OlderStats.Add(row.decode())
-				}
+			if err := page.IndexStats(ctx, func(i int) core.Stats { return stats[i].decode() }); err != nil {
+				return session.HistoryPage{}, err
 			}
 
 			return page, nil
@@ -252,6 +245,9 @@ type historyStats struct {
 }
 
 func (r historyStats) decode() core.Stats {
+	if r.tokens == "" {
+		return core.Stats{} // running, no final counters
+	}
 	stats := core.Stats{Turns: r.turns, ToolCalls: r.calls, MaxParallelTools: r.parallel, ToolModelOverlap: r.overlap, ToolBusyTime: r.busy}
 	_ = json.Unmarshal([]byte(r.tokens), &stats.Tokens)
 

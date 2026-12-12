@@ -105,8 +105,11 @@ type State struct {
 	Live      *Live
 	Busy      bool // from a message sent until the session is idle
 	Totals    Totals
+	// replayed excludes indexed estimates for directories still deferred.
+	replayed *Totals
 	// ContextUsed is the tokens the last response used (0: unknown).
 	ContextUsed int64
+	contextSet  bool // this suffix contains usage or an explicit reset
 	// Usage is the subscription's usage, for /status and the footer (usage.go).
 	Usage Usage
 

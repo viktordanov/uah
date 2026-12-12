@@ -47,8 +47,10 @@ type layout struct {
 
 // Pinned reports whether the window holds its text in place while
 // scrolled up, waiting for older rows or selecting text with a drag.
+// A downward step can exhaust an estimated Scroll before the real end.
+// Keep its starting row until the renderer reports where it landed.
 func (s State) Pinned() bool {
-	return s.Scroll > 0 || s.PendingScroll > 0 || (s.Selection != nil && s.Selection.Dragging && s.Selection.moved)
+	return s.Scroll > 0 || s.PendingScroll > 0 || s.moveFrom.Key != "" || (s.Selection != nil && s.Selection.Dragging && s.Selection.moved)
 }
 
 // anchored takes the window the shell drew. More lines below the same

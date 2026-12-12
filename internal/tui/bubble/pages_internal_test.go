@@ -11,6 +11,8 @@ import (
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uagent/harness"
 
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/internal/tui/term"
@@ -232,4 +234,40 @@ func TestPageStepCanceledBeforeNextFrame(t *testing.T) {
 	pageUpdate(m, cmd())
 	assert.False(t, m.st.Pinned())
 	assert.Empty(t, m.st.Anchor)
+}
+
+// A compact patch is one estimated row until first drawn. More than
+// 64 hidden turns keep it outside the renderer's exact tail.
+func TestPageDownWalksFromAnchorPastTailEstimate(t *testing.T) {
+	run := pagedRun("tail", 20)
+	var lines []patch.DiffLine
+	for i := range 12 {
+		lines = append(lines, patch.DiffLine{Kind: "+", New: i + 1, Text: "added"})
+	}
+	run.Events = append(run.Events,
+		core.ToolCalled{CallID: "edit", Name: "apply_patch"},
+		engine.PatchApplied{CallID: "edit", Files: []patch.FileDiff{{Op: "add", Path: "notes.md", Added: 12, Hunks: []patch.DiffHunk{{Lines: lines}}}}},
+		core.ToolFinished{CallID: "edit", OK: true},
+	)
+	for i := range 70 {
+		run.Events = append(run.Events, core.TurnStarted{Turn: i + 1})
+	}
+	m := New(t.Context(), Deps{})
+	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{run}})
+	pageUpdate(&m, term.WindowSizeMsg{Width: 100, Height: 16})
+	at := state.TextPos{Key: "msg:tail-19", Line: 3}
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1})
+	m.st, _ = state.Reduce(m.st, state.Anchored{At: at, Scroll: 1, Width: m.w, Height: m.h})
+	m = m.anchor()
+	require.Equal(t, at, m.st.Anchor)
+	require.Positive(t, m.st.Scroll)
+	require.Less(t, m.st.Scroll, m.h/2)
+	pageUpdate(&m, term.KeyPressMsg{Code: term.KeyPgDown})
+	require.Equal(t, state.TextPos{Key: "call:edit", Line: m.h/2 - 1}, m.st.Anchor)
+	require.True(t, m.st.Pinned())
+	for range 2 {
+		pageUpdate(&m, term.KeyPressMsg{Code: term.KeyPgDown})
+	}
+	assert.False(t, m.st.Pinned())
+	assert.Zero(t, m.st.Scroll)
 }

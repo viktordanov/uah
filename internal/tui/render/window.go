@@ -104,7 +104,9 @@ func (v *viewport) endpoint() rowPoint {
 		}
 	}
 	at, delta := v.s.ScrollStart()
-	if at.Key != "" && v.s.Pinned() && delta <= v.exact && delta >= -v.exact {
+	// A negative delta always walks down from the anchor. Only an
+	// upward jump can be absolute. End uses ScrollToBottom directly.
+	if at.Key != "" && v.s.Pinned() && delta <= v.exact {
 		if i := v.s.Order(at.Key); i >= -1 {
 			p := v.seek(i, -1)
 			switch p.item {

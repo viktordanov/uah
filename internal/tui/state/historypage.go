@@ -12,18 +12,16 @@ import (
 // HistoryPrepended adds a page of older records without rebuilding the
 // live tail. Remaining is the cursor's length after the read.
 type HistoryPrepended struct {
-	Runs      []session.LoadedRun
-	Remaining int
-	Err       error
+	Runs       []session.LoadedRun
+	Remaining  int
+	OlderStats session.RunStats // indexed totals for the remaining directories
+	Err        error
 }
 
 // loadHistory rebuilds the transcript from saved runs.
 func (s *State) loadHistory(h HistoryLoaded) {
 	s.resetTranscript()
 	s.SessionID = h.SessionID
-	s.OlderRuns = h.OlderRuns
-	s.Totals.Runs = h.OlderRuns
-	s.Totals.RunStats = h.OlderStats
 	for _, run := range h.Runs {
 		res := run.Record.Result
 		s.loadedWorkspace = res.Request.Workspace
@@ -45,9 +43,25 @@ func (s *State) loadHistory(h HistoryLoaded) {
 			s.onEngineEvent(e)
 		}
 	}
+	s.withDeferred(h.OlderRuns, h.OlderStats)
 	s.Live = nil
 	s.settleLoaded() // a saved run's end and its subagents' are not news
 	s.runErr, s.pending, s.unread = "", nil, nil
+}
+
+// Keep actual totals separately while paging. A missing summary can
+// change any counter, including a peak that cannot be subtracted.
+func (s *State) withDeferred(remaining int, stats session.RunStats) {
+	s.OlderRuns = remaining
+	if remaining == 0 {
+		s.replayed = nil
+
+		return
+	}
+	actual := s.Totals
+	s.replayed = &actual
+	s.Totals.Runs += remaining
+	s.Totals.Merge(stats)
 }
 
 const historyFailure = "Could not read older messages. Scroll up or search to retry."
@@ -72,14 +86,20 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		s.Status = ""
 	}
 	older := New(s.Now)
+	older.Home = s.Home
 	older.nextNoticeN = s.nextNoticeN
 	older.loadHistory(HistoryLoaded{SessionID: s.SessionID, Runs: e.Runs})
 	s.nextNoticeN = older.nextNoticeN
 	s.prependItems(&older)
-	// The index already contributed all session stats and run counts.
-	// Adjust the latter for converted history or a missing summary.
-	s.Totals.Runs += older.Totals.Runs - (s.OlderRuns - e.Remaining)
-	s.OlderRuns = e.Remaining
+	if !s.contextSet && older.contextSet {
+		s.setContextUsed(older.ContextUsed)
+	}
+	if s.replayed != nil {
+		s.Totals = *s.replayed
+	}
+	s.Totals.Runs += older.Totals.Runs
+	s.Totals.Merge(older.Totals.RunStats)
+	s.withDeferred(e.Remaining, e.OlderStats)
 	// Move from the pinned row before follow can drop it.
 	s.continueScroll()
 	if b := s.Backtrack; b != nil && b.Earlier > 0 {

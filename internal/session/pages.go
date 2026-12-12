@@ -23,17 +23,25 @@ type RunStats struct {
 
 // Add includes one finished run. Parallelism is a peak across runs.
 func (s *RunStats) Add(r core.Stats) {
-	s.Turns += r.Turns
-	s.ToolCalls += r.ToolCalls
-	s.MaxParallel = max(s.MaxParallel, r.MaxParallelTools)
-	s.Tokens = s.Tokens.Add(r.Tokens)
-	s.Overlap += r.ToolModelOverlap
-	s.ToolBusy += r.ToolBusyTime
+	s.Merge(RunStats{
+		Turns: r.Turns, ToolCalls: r.ToolCalls, MaxParallel: r.MaxParallelTools,
+		Tokens: r.Tokens, Overlap: r.ToolModelOverlap, ToolBusy: r.ToolBusyTime,
+	})
+}
+
+// Merge combines the counters for two disjoint sets of runs.
+func (s *RunStats) Merge(other RunStats) {
+	s.Turns += other.Turns
+	s.ToolCalls += other.ToolCalls
+	s.MaxParallel = max(s.MaxParallel, other.MaxParallel)
+	s.Tokens = s.Tokens.Add(other.Tokens)
+	s.Overlap += other.Overlap
+	s.ToolBusy += other.ToolBusy
 }
 
 // HistoryPage contains an ordered suffix of a resumed transcript. Older is
-// nil at its beginning. At open, OlderStats counts the indexed statistics
-// outside the first page so total usage is independent of scrolling.
+// nil at its beginning. OlderStats covers exactly the directories still
+// deferred after this page, excluding every summary skipped so far.
 type HistoryPage struct {
 	Runs       []LoadedRun
 	Older      *HistoryCursor
@@ -46,6 +54,7 @@ type HistoryPage struct {
 type HistoryCursor struct {
 	stateDir, id string
 	dirs         []string
+	prefix       []RunStats // cumulative indexed totals through each directory
 	records      []compaction.Record
 	until        time.Time // start of the first newer run, exclusive
 	before       uint64    // boundary for converted history
@@ -59,6 +68,30 @@ func (c *HistoryCursor) Len() int {
 	}
 
 	return len(c.dirs)
+}
+
+// IndexStats snapshots the totals for the run directories left after
+// opening, in the same order as RecentRuns. A prefix sum also records
+// the peak parallelism up to that point. Each subsequent page can drop
+// the visited suffix, including skipped rows, without a second query.
+func (p *HistoryPage) IndexStats(ctx context.Context, stats func(i int) core.Stats) error {
+	n := p.Older.Len()
+	if n == 0 {
+		return nil
+	}
+	prefix := make([]RunStats, n)
+	var total RunStats
+	for i := range n {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		total.Add(stats(i))
+		prefix[i] = total
+	}
+	p.Older.prefix = prefix
+	p.OlderStats = total
+
+	return nil
 }
 
 // RecentRuns reads the newest count run directories, supplied in start
@@ -132,6 +165,10 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 		if start > 0 {
 			c.until = first
 			c.before = priorBoundary(runs, c.before)
+			if c.prefix != nil {
+				c.prefix = c.prefix[:start]
+				page.OlderStats = c.prefix[start-1]
+			}
 			page.Older = &c
 		}
 

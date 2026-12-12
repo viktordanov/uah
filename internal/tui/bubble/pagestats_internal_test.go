@@ -111,3 +111,68 @@ func TestPagedResumeKeepsAllSummaryStatistics(t *testing.T) {
 	assert.Equal(t, 3*complete+5, m.st.Totals.ToolCalls)
 	assert.Equal(t, 9, m.st.Totals.MaxParallel)
 }
+
+// The index keeps an old row for a torn summary. Replacing a deferred
+// page with its actual runs must also replace that page's peak and all
+// additive counters, even if a run completed while the read was pending.
+func TestPagedResumeReconcilesSkippedSummaries(t *testing.T) {
+	const id = "3f2a1b2c-0000-4000-8000-000000000178"
+	ctx, root := t.Context(), t.TempDir()
+	for i, peak := range []int{9, 3, 2, 16, 2, 1} {
+		run := fmt.Sprintf("run-%d", i)
+		dir := filepath.Join(root, "runs", run)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		dto := stream.SummaryDTO{
+			RunID: run, SessionID: id, StartedAt: time.Unix(int64(i), 0), Status: string(core.StatusOK),
+			Stats: stream.StatsDTO{
+				Turns: peak, ToolCalls: peak * 2, MaxParallelTools: peak, ToolBusyMS: int64(peak * 100), ToolModelOverlapMS: int64(peak * 25),
+				Tokens: stream.TokensDTO{Input: int64(peak * 10), Output: int64(peak), CachedInput: 1, CacheWriteInput: 2, Reasoning: 3},
+			},
+		}
+		data, err := json.Marshal(dto)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.EventsFile), nil, 0o600))
+	}
+	idx, err := store.Open(ctx, root)
+	require.NoError(t, err)
+	require.NoError(t, idx.Close())
+	breakSummary := func(run string) {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "runs", run, harness.SummaryFile), []byte("{"), 0o600))
+	}
+	breakSummary("run-3")
+	page, err := store.Recent(ctx, root, id, 2)
+	require.NoError(t, err)
+	require.Equal(t, 4, page.Older.Len())
+	require.Equal(t, 16, page.OlderStats.MaxParallel)
+	m := New(ctx, Deps{})
+	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: id, Runs: page.Runs, OlderRuns: page.Older.Len(), OlderStats: page.OlderStats})
+	complete := func(s state.State) state.State {
+		s, _ = state.Reduce(s, core.RunStarted{RunID: "live"})
+		s, _ = state.Reduce(s, core.RunFinished{Result: core.Result{
+			Request: core.Request{RunID: "live"}, Status: core.StatusOK, Stats: core.Stats{Turns: 5, ToolCalls: 8, MaxParallelTools: 7, Tokens: core.Tokens{OutputTokens: 19}},
+		}})
+		return s
+	}
+	for i, wantPeak := range []int{9, 7} {
+		if i == 1 {
+			breakSummary("run-0")
+			breakSummary("run-1") // entire oldest page now unreadable
+		}
+		page, err = page.Older.Previous(ctx, 2)
+		require.NoError(t, err)
+		if i == 0 {
+			m.st = complete(m.st)
+		}
+		_, cancel := context.WithCancel(ctx)
+		m.pages.active = &pageRequest{cancel: cancel}
+		pageUpdate(&m, olderMsg{gen: m.gen, request: m.pages.active, page: page})
+		require.Equal(t, 2-2*i, m.st.OlderRuns)
+		all, err := store.Load(ctx, root, id)
+		require.NoError(t, err)
+		eager, _ := state.Reduce(state.New(m.st.Now), state.HistoryLoaded{SessionID: id, Runs: all})
+		eager = complete(eager)
+		require.Equal(t, wantPeak, eager.Totals.MaxParallel)
+		assert.Equal(t, eager.Totals, m.st.Totals, "after page %d", i+1)
+	}
+}

@@ -180,7 +180,7 @@ func (s *State) selectBacktrack() []Effect {
 // it and everything after it leave, as Codex's transcript ends before the
 // reverted turn.
 func (s *State) onRewound(e engine.Rewound) {
-	s.ContextUsed = e.Tokens
+	s.setContextUsed(e.Tokens)
 	i, ok := s.index["msg:"+e.MessageID]
 	if !ok {
 		return
