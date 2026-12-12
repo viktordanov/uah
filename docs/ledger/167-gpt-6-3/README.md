@@ -97,6 +97,7 @@ The reasoning results are those of gpt-6.2: a stub in place loses the later reas
 | --- | --- |
 | `uah exec -m gpt-6.3-astra --effort persistent`, a three-file task with a check | DONE, 4 requests, 16.7 s. Each request had `reasoning: {"effort": "disabled", "summary": "auto"}`, the `<persistent_mode>` instructions, and the budget with "The task deadline is 2026-12-12 23:36:12 UTC." (24 hours after the start) |
 | The same session resumed, `model_auto_compact_token_limit = 19000`, one more step | DONE2. The resumed run sent only its own budget (deadline 23:36:41); the instructions were not sent again. A remote compaction ran in the middle of the run, and the two requests after it carried the instructions and the new budget once each, at `disabled` |
+| Both again after the review fixes: a sum over a file, then resumed with one more step | SUM=15, then SUM=21, 8 requests, all at `disabled`. The resumed run sent only its budget; a remote compaction in the middle of it kept the instructions and the latest budget once each |
 
 **Open** (in the design record): Codex's current-time reminder and `sleep` tool, which its mode turns on; a `configuration_update` with `disabled` on a model that takes effort updates; local compaction's summary at `disabled`.
 
