@@ -3,7 +3,9 @@ package contextprep_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 
@@ -87,4 +89,20 @@ func TestSandboxNotesCorrectionWithOverrides(t *testing.T) {
 	assert.NotContains(t, text, "pgrep")
 	assert.NotContains(t, text, "Private process note.")
 	assert.Equal(t, notes.Prepare(t.Context(), facts), text)
+}
+
+func TestSandboxNotesBoundWritableRoots(t *testing.T) {
+	t.Parallel()
+	f := contextprep.Facts{Sandbox: contextprep.Sandbox{Mode: "workspace-write", WritableRoots: []string{"/short", "/" + strings.Repeat("重", contextprep.MaxAdapterBytes), "/must-not-fit"}}}
+	notes := contextprep.SandboxNotes{}
+	for _, text := range []string{notes.Correction(t.Context(), f), contextprep.Prepare(t.Context(), f, notes)} {
+		assert.True(t, utf8.ValidString(text))
+		assert.Contains(t, text, "workspace-write")
+		assert.Contains(t, text, "writable roots omitted")
+		assert.NotContains(t, text, "/must-not-fit")
+		assert.NotContains(t, text, "重", "never display half a root")
+	}
+	assert.LessOrEqual(t, len(notes.Correction(t.Context(), f)), contextprep.MaxAdapterBytes)
+	f.Sandbox.WritableRoots = []string{"/one", "/two"}
+	assert.Contains(t, notes.Correction(t.Context(), f), "Additional writable roots: [\"/one\" \"/two\"].")
 }

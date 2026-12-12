@@ -95,15 +95,36 @@ func (a SandboxNotes) Prepare(ctx context.Context, f Facts) string {
 		return "" // no sandbox guidance requested
 	}
 
-	return text + f.Sandbox.rootNote()
+	return f.Sandbox.withRoots(text)
 }
 
-func (s Sandbox) rootNote() string {
+// Never truncate a quoted path into a different apparent grant. Bound
+// work on the list as well as output, including escaping, before joining.
+func (s Sandbox) withRoots(text string) string {
 	if s.Mode != "workspace-write" || len(s.WritableRoots) == 0 {
-		return ""
+		return cut(text, MaxAdapterBytes)
+	}
+	const (
+		start   = "\nAdditional writable roots: ["
+		end     = "]."
+		omitted = "\nAdditional writable roots omitted to fit the sandbox guidance."
+	)
+	room := MaxAdapterBytes - len(text) - len(start) - len(end)
+	var roots strings.Builder
+	for i, root := range s.WritableRoots {
+		if i != 0 {
+			roots.WriteByte(' ')
+		}
+		if len(root) > room-roots.Len() {
+			return cut(text, MaxAdapterBytes-len(omitted)) + omitted
+		}
+		roots.WriteString(strconv.Quote(root))
+		if roots.Len() > room {
+			return cut(text, MaxAdapterBytes-len(omitted)) + omitted
+		}
 	}
 
-	return fmt.Sprintf("\nAdditional writable roots: %q.", s.WritableRoots)
+	return text + start + roots.String() + end
 }
 
 // Correction replaces the earlier guidance as a whole. A session
@@ -112,7 +133,7 @@ func (s Sandbox) rootNote() string {
 func (a SandboxNotes) Correction(ctx context.Context, f Facts) string {
 	text := orBuiltin(a.Modules).block(ctx, a.Name(), f)
 
-	return cut(text, MaxAdapterBytes) + f.Sandbox.rootNote()
+	return f.Sandbox.withRoots(text)
 }
 
 // Prepare implements Adapter.
