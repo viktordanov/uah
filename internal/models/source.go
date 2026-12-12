@@ -83,7 +83,7 @@ func NewSource(provider, baseURL string, getenv func(string) string) (Source, er
 		base = ep.BaseURL
 	}
 	if provider == ProviderCodex {
-		return newCodexSource(base, getenv)
+		return newCodexSource(base, getenv, ParseCodex)
 	}
 	key, err := apiKey(ep, getenv)
 	if err != nil {
