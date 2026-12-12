@@ -1,11 +1,11 @@
-<!-- memoria:section id="overview" files="model.go codex.go bundled.json" -->
+<!-- memoria:section id="overview" files="model.go codex.go bundled.json catalog-sources.json cmd/modelgen/main.go cmd/modelgen/merge.go cmd/modelgen/encode.go cmd/modelexport/main.go" -->
 # Model catalog
 
 <!-- memoria:export id="summary" -->
 uah asks the provider which models the login can use, as Codex does: the list comes from the provider at runtime, is cached for five minutes with its ETag, and falls back to Codex's bundled catalog only when the provider cannot be asked. A new model therefore needs no uah release. When the provider's list is at hand, a model it lacks is refused with the nearest names: by `/model`, by `spawn_agent`, and as a warning in `uah doctor`; `-m` at start and the configuration's `model` are not checked: the model goes to the provider as written.
 <!-- /memoria:export -->
 
-This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The facts about Codex were checked against Codex `rust-v0.156.1`, the bundled catalog against the ChatGPT backend's list of 2026-12-12 and, for the models that list lacks, `rust-v0.159.1`, and the facts about the runner against unreal-agent v0.1.1.
+This package holds the catalog types, the model profiles, one source per provider, the file cache, and the did-you-mean suggestions. The `/model` menu and picker, the `/model` check, the context window, `uah doctor`, `uah models`, and `-m` completion read it. The [source record](catalog-sources.json) identifies the bundled sources. The original provider behavior was checked against Codex `rust-v0.156.1` and unreal-agent v0.1.1.
 
 1. [Models and catalogs](#models-and-catalogs)
 2. [Model profiles](#model-profiles)
@@ -23,16 +23,33 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 | `bundled` | `bundled.json`, from the ChatGPT backend's list and Codex's `models-manager/models.json` | no |
 | `none` | No list is known for the provider | no |
 
-`bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it. It holds the backend's list of 2026-12-12, in the backend's order, and after it the models of Codex's `models.json` at `rust-v0.159.1` that the list lacks (gpt-daybreak-blue-latest, gpt-daybreak-red-latest, gpt-5.5). A model the file lacks is unknown to a session without a cached list: it gets no effort updates, no verbosity, and the default window (B5 was gpt-6.2-astra).
+`bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it. The bundle keeps provider models first, stable fallbacks next and retained entries last. A model the file lacks is unknown to a session without a cached list: it gets no effort updates, no verbosity, and the default window (B5 was gpt-6.2-astra).
 
 ### Refresh the bundled catalog
 
-Do this when the provider's list has a model that `bundled.json` lacks, or when an entry changed.
+`cmd/modelgen` reads local files. It writes no credentials or provider cache and makes no network requests. Run it from the repository root. Set `work` to an empty directory outside the checkout for the two inputs. The [source record](catalog-sources.json) holds the provider date, the stable tag and commit, both file hashes, the digest of retained model metadata, the reviewed fields and the owner's model choices.
 
-1. Run `uah models --refresh` with a ChatGPT login. This writes the login's list to `~/.uah/models/openai-codex.json`.
-2. Run `UAH_REFRESH_BUNDLED=$HOME/.uah/models/openai-codex.json go test ./internal/models -run TestRefreshBundled -count=1`. The test rewrites `bundled.json`: each cached model replaces its entry or is added, with the list's priority, and a bundled model that the list lacks stays after the list. It writes only model metadata, not the cache's identity, ETag, or time. Without the variable, the test is skipped.
-3. Update the date of the list in `codex.go` (`bundledJSON`), in this README, and in `TestBundled_KnowsTheCurrentModels` (`manager_test.go`). Add the new models to that test.
-4. Run `go test ./...`. Tests that show the bundled list, such as the windows in `uah models` and the `spawn_agent` message, can change.
+1. Choose a stable Codex release. Resolve its tag with `git ls-remote --tags https://github.com/openai/codex.git 'refs/tags/rust-vX.Y.Z*'`. Check the exact tag and use its peeled commit for an annotated tag. Download `codex-rs/models-manager/models.json` at that **commit** as `stable.json` outside the checkout.
+2. Use an approved export containing just `provider` and `models` from the live OpenAI Codex catalog. With permission to refresh that login, the command below creates one. Review model descriptions and persistent-mode instructions before approving the export. Keep the two original files with the release evidence.
+3. Preview the update. The tool reports the two file hashes and a separate SHA-256 digest of retained entries, new and missing fields, efforts, minimum client versions, added models and prior entries absent from either input. It fails on an unreviewed digest or field set. Check the original source for changes in tools, modalities, budgets and compatibility, including fields uah ignores. Keep profiles tied to the measured E1 results.
+4. Review retained rows against the last committed bundle before approving their digest. It covers every exported field and the new ranks of those rows, or the empty list when nothing is retained. After review, update the source record. A different client version is a proposal. Change `CodexClientVersion` separately only after checking request compatibility. The default, previous model and provider fallbacks also require an explicit policy decision.
+5. Run the same command with `-write`, inspect the diff, then run it with `-check` and run the tests. The outputs are `bundled.json`, the expectations and source for each model in `testdata/catalog.json`, and `internal/app/catalog_defaults.go`, which also supplies the CLI help.
+
+```sh
+go run ./internal/models/cmd/modelexport -live > "$work/provider.json"
+go run ./internal/models/cmd/modelgen -stable "$work/stable.json" -provider "$work/provider.json"
+```
+
+`modelexport -live` asks the provider directly, applying that login's service tier policy before any cache or bundled lookup. With an approved saved provider response, use `-from "$work/response.json"` in place of `-live` for offline conversion. Both modes reject empty lists, missing or duplicate model IDs, duplicate JSON keys and two spellings of the same recognized field before conversion. Do not use the output of `uah models`, which can include bundled metadata.
+
+The approved export takes precedence. The tag supplies missing entries, then the previous bundle supplies any still missing. A row without a context window leaves the choice to the next source. Generation stops if all sources lack that window. Within each source, unranked models follow ranked ones. A restricted account cannot drop a model from the bundle. uah still checks availability against that login's own list at runtime. The stable tag `rust-v0.177.1` lacks both `gpt-6.3-astra` and `gpt-reserve`.
+
+To replay the initial pin offline, use the 13 provider rows already recorded for [item 167](../../docs/design/gpt-6-3.md). That revision stored those rows first and appended the two Daybreak models and `gpt-5.5` from the stable fallback. The count below applies only to that revision. Pair this export with the pinned stable file and run the generator with `-check`.
+
+```sh
+git show 1eafb511:internal/models/bundled.json | jq '.models |= .[:13]' > "$work/response.json"
+go run ./internal/models/cmd/modelexport -from "$work/response.json" > "$work/provider.json"
+```
 <!-- /memoria:section -->
 
 <!-- memoria:section id="models" files="model.go suggest.go" -->
@@ -91,7 +108,7 @@ A `Source` lists one provider's models for one login. `NewSource` builds it from
 
 The Codex catalog is also the authority for `/speed ultrafast`: the exact model must advertise the tier for this login. For a workspace or unknown plan, uah reads the authenticated `/wham/config/bundle` requirements before offering it; a failed policy check removes Ultrafast but leaves the other speeds available. The cache identity includes the reported plan and client version.
 
-`client_version` is pinned independently of the bundled catalog, because the backend can gate new models on it; Codex sends its own version (`client_version_to_whole`). The bundled catalog comes from the backend's list of 2026-12-12 (see [Refresh the bundled catalog](#refresh-the-bundled-catalog)). No request follows a redirect, so credentials go only to the configured host. The ETag comes from the response header.
+`client_version` is pinned independently of the bundled catalog, because the backend can gate new models on it; Codex sends its own version (`client_version_to_whole`). See [Refresh the bundled catalog](#refresh-the-bundled-catalog) for the approved inputs. No request follows a redirect, so credentials go only to the configured host. The ETag comes from the response header.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="cache" files="cache.go manager.go" -->

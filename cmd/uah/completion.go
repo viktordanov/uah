@@ -59,6 +59,11 @@ func previousWord(args []string) string {
 // completionValues lists the values the word after prev can take, or nil
 // when prev is not a flag with known values.
 func completionValues(ctx context.Context, cmd *cli.Command, prev string) []string {
+	// du takes no session argument. The inherited --session completer
+	// opens the writable index, which a read-only command must avoid.
+	if cmd.Name == subDU {
+		return nil
+	}
 	switch strings.TrimLeft(prev, "-") {
 	case "provider":
 		return session.Providers
