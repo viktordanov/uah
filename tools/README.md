@@ -20,4 +20,5 @@ The compaction evaluation stays in `internal/compaction/eval` and `evalrun` beca
 
 ## Maintenance tools
 
+- [Upstream review](upstreamreview/README.md) compares pinned Codex releases with local adaptations and flags conflicts for review offline.
 - [Package preview](packagepreview/README.md) verifies four local release archives and prepares draft notes, a Homebrew formula diff and a `PKGBUILD` offline.
