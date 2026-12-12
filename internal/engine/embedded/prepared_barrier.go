@@ -90,15 +90,46 @@ func (c *compactor) reserveAfterTool(id string) bool {
 	return true
 }
 
-func (c *compactor) beginResponse() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.afterTool.id != "" {
-		return false
-	}
-	c.afterTool.active++
+func (c *compactor) clearingLocked() bool {
+	return c.pending == compaction.TriggerClear || c.job != nil && c.job.clear != nil
+}
 
-	return true
+// Recheck a clear under the same lock that starts the provider response.
+// A reservation can arrive while applying a prior summary or checking its
+// size. Retry from the coordinator's original history and unpinned effort.
+func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm.RequestOptions) (context.Context, []llm.Item, error) {
+	for {
+		fresh, err := c.awaitCompaction(ctx, req, opts)
+		if err != nil {
+			return ctx, nil, err
+		}
+		pinned, view := c.applyPinned(ctx, req.Input)
+		view = includeFresh(view, fresh)
+		err = c.overflow(view, req.Tools)
+
+		c.mu.Lock()
+		if c.clearingLocked() {
+			c.mu.Unlock()
+			continue
+		}
+		wait := c.afterTool.id != ""
+		if err == nil {
+			err = ctx.Err()
+		}
+		if !wait && err == nil {
+			c.afterTool.active++
+		}
+		c.mu.Unlock()
+		if wait {
+			// The coordinator cancels this request before building
+			// the turn with the reserved user input, or stops the run.
+			<-ctx.Done()
+
+			return ctx, nil, ctx.Err()
+		}
+
+		return pinned, view, err
+	}
 }
 
 func (c *compactor) endResponse() {
@@ -195,7 +226,7 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			return nil, ctx.Err()
 		}
 		c.mu.Lock()
-		again := c.clear != nil || c.job != nil && c.job.clear != nil
+		again := c.clearingLocked()
 		c.mu.Unlock()
 		if again {
 			continue

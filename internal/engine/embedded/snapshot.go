@@ -115,11 +115,12 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 // the instructions. Keep the prior correction until a replacement lands.
 func (s *preparedState) replayBaseline(id string, tagged bool) {
 	s.opened = true
-	s.recent = contextprep.Recent{}
 	clear(s.known)
 	clear(s.delivered)
 	fields := strings.Split(id, ":")
-	if !tagged || len(fields) != 4 {
+	valid := tagged && len(fields) == 4
+	s.recent = contextprep.NewRecent(valid && fields[3] == omittedRulesVersion)
+	if !valid {
 		s.lastProject = ruleUpdate{}
 		return
 	}

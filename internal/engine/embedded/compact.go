@@ -160,23 +160,12 @@ func (c *compactor) stop() error {
 }
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
-	fresh, err := c.awaitCompaction(ctx, req, opts)
+	history := req.Input
+	ctx, view, err := c.beginResponse(ctx, req, opts)
 	if err != nil {
 		return llm.Response{}, err
 	}
-	history := req.Input
-	ctx, req.Input = c.applyPinned(ctx, req.Input)
-	req.Input = includeFresh(req.Input, fresh)
-	if err := c.overflow(req.Input, req.Tools); err != nil {
-		return llm.Response{}, err
-	}
-	if !c.beginResponse() {
-		// The coordinator will cancel this built request and send one
-		// containing the reserved user input, or cancel the run.
-		<-ctx.Done()
-
-		return llm.Response{}, ctx.Err()
-	}
+	req.Input = view
 	defer c.endResponse()
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {

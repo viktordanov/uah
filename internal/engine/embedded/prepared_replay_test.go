@@ -79,6 +79,50 @@ func TestPreparedContextInterruptedBeforeProjectCorrection(t *testing.T) {
 	assert.Equal(t, req[1].DeveloperTexts, req[2].DeveloperTexts)
 }
 
+// An initially omitted baseline has no explicit withdrawal message.
+func TestPreparedContextOmittedBaselinePaths(t *testing.T) {
+	for _, initial := range []string{"disabled", "empty baseline", "replacement prompt"} {
+		t.Run(initial, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
+			cfg := preparedConfig(e)
+			cfg.HostPrompt = "base"
+			cfg.InstructionsOff = initial != "replacement prompt"
+			if initial == "empty baseline" {
+				cfg.ContextModules.UserDir = disabledModules(t)
+			}
+			settings := e.settings()
+			settings.SystemPrompt = cfg.HostPrompt
+			if initial == "replacement prompt" {
+				settings.SystemPrompt = "replacement"
+			}
+			ruleFile(t, e.Workspace, "private/AGENTS.md", "old task only")
+			s, ev := preparedSession(t, cfg, settings, "")
+			send(t, s, ev, "check private/a.go")
+			id := s.ID()
+			require.NoError(t, s.Close())
+
+			cfg.InstructionsOff = false
+			settings.SystemPrompt = cfg.HostPrompt
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "check public/b.go")
+			require.NoError(t, s.Close())
+			// A continuation may discover new rules for tasks after
+			// instruction discovery returned, even in a new directory.
+			ruleFile(t, e.Workspace, "public/AGENTS.md", "new task only")
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "continue")
+			send(t, s, ev, "now check private/a.go")
+			req := e.llm.Requests()
+			require.Len(t, req, 4)
+			for i, r := range req[:3] {
+				assert.NotContains(t, strings.Join(r.DeveloperTexts, "\n"), "old task only", "request %d", i+1)
+			}
+			assert.Contains(t, strings.Join(req[2].DeveloperTexts, "\n"), "new task only")
+			assert.Equal(t, 1, strings.Count(strings.Join(req[3].DeveloperTexts, "\n"), "old task only"))
+		})
+	}
+}
+
 func TestPreparedContextDisabledClear(t *testing.T) {
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"}, fakellm.Reply{Text: "five"})
 	ruleFile(t, e.Workspace, "api/AGENTS.md", "API before")

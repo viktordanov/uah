@@ -99,6 +99,11 @@ type pathUpdate struct {
 	size  int
 }
 
+// NewRecent starts a baseline. If it omitted instructions, the first
+// project update has the same effect as re-enabling after a withdrawal.
+// The baseline itself is not a correction and has no entry in Indices.
+func NewRecent(omitted bool) Recent { return Recent{omitted: omitted} }
+
 // Add records a recognized update and returns any evicted topics.
 // Live runs use the same eviction boundary as replay.
 func (r *Recent) Add(text string, index int) []string {
