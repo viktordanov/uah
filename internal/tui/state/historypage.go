@@ -119,7 +119,9 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		// Avoid claiming a complete search or letting enter apply the
 		// loaded edge instead of the earlier requested rewind target.
 		if s.Backtrack == nil || s.Backtrack.Earlier > 0 {
-			if s.Find != nil || s.Backtrack != nil {
+			// A scroll read may fail after an empty search took the
+			// keyboard. Only an active query depends on this page.
+			if s.Backtrack != nil || (s.Find != nil && s.Find.Searching) {
 				s.Find, s.Backtrack, s.Status = nil, nil, ""
 			}
 			s.ShowToast(historyFailure, s.Now)

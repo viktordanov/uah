@@ -246,3 +246,51 @@ func TestScrollControlsUnderSearch(t *testing.T) {
 	require.Equal(t, pin, m.st.Anchor)
 	require.Contains(t, m.View().Content, "New activity")
 }
+
+// A scroll read can finish after an empty search takes the keyboard.
+// The first query must retry the same cursor and keep typing out of the draft.
+func TestPageFailurePreservesIdleSearch(t *testing.T) {
+	page := singleMessagePages(t, "page", 2)
+	for _, command := range []string{"/search", "/search n"} {
+		t.Run(command, func(t *testing.T) {
+			m := rewindWindow(t, page)
+			next, read := m.Update(term.KeyPressMsg{Code: term.KeyPgUp})
+			m = next.(Model)
+			require.NotNil(t, m.pages.active)
+			require.False(t, m.pages.active.search)
+			scrollOverlay(t, &m, command)
+			if m.st.Find.Searching {
+				pageUpdate(&m, term.KeyPressMsg{Code: term.KeyBackspace})
+			}
+			require.False(t, m.st.Find.Searching)
+			hint := m.st.Status
+			m.pages.active.cancel() // fail the pending scroll read deterministically
+			failed := read().(olderMsg)
+			require.Error(t, failed.err)
+			pageUpdate(&m, failed)
+			assert.Nil(t, m.pages.active, "wait for explicit input to retry")
+			assert.Same(t, page.Older, m.pages.older)
+			assert.Equal(t, hint, m.st.Status)
+			require.NotNil(t, m.st.Toast)
+			assert.Contains(t, m.st.Toast.Text, "retry")
+
+			next, retry := m.Update(term.KeyPressMsg{Code: 'n', Text: "n"})
+			m = next.(Model)
+			assert.Empty(t, m.Draft())
+			require.NotNil(t, m.st.Find)
+			require.Equal(t, "n", m.st.Find.Query)
+			require.NotNil(t, m.pages.active)
+			require.True(t, m.pages.active.search)
+			pageUpdate(&m, failed) // stale result cannot cancel the retry
+			next, find := m.Update(retry())
+			m = next.(Model)
+			require.NotNil(t, find)
+			pageUpdate(&m, find())
+			require.NotNil(t, m.st.Find)
+			assert.Equal(t, []string{"msg:m0", "msg:m1"}, m.st.Find.Keys)
+			assert.False(t, m.st.Find.Searching)
+			assert.Nil(t, m.st.Toast)
+			assert.False(t, m.pages.retry)
+		})
+	}
+}
