@@ -44,22 +44,22 @@ Everything lives under uagent's state directory (`~/.local/state/unreal-agent`),
 
 ### Syncing the session file
 
-The runner's `localfile` store opens the session file, appends a record, and syncs it (`F_FULLFSYNC` on macOS) for each record: about 2 to 3 ms each, 51 times in a turn of six commands and a patch. uah's embedded engine writes the run's records itself (`logStore`, `internal/engine/embedded/sessionlog.go`). The lines are byte for byte the ones `localfile` writes, and reads still go to `localfile`. Each record is written to the file at once, so a crash of uah loses nothing: the next reader sees every record. Only a crash of the system loses records, the ones after the last sync. So the engine syncs the file only where such a loss matters:
+The runner's `localfile` store opens the session file, appends a record, and syncs it (`F_FULLFSYNC` on macOS) for each record: about 2 to 3 ms each, 51 times in a turn of six commands and a patch. uah's embedded engine writes the run's records itself (`logStore`, `internal/engine/embedded/sessionlog.go`). The lines are byte for byte the ones `localfile` writes, and reads still go to `localfile`. The next reader can see complete records as soon as the engine writes them. A crash can leave a partial last line. System failure can also lose writes after the last sync. The engine groups syncs around the following recovery boundaries.
 
 | Record | Synced | Why |
 | --- | --- | --- |
 | Initial `Ready` status of a shell or remote job | Before dispatch | The coordinator records the batch first. The first call syncs the journal for the batch. A sync error prevents dispatch |
 | A nonterminal operation state | Before the save returns | A command records `process`, its process group and leader start, then `read_out` with its exit code. Recovery can stop the matching group or read captured output |
 | A final tool status for a non-command operation | Before the save returns | Keeps its result so an interrupted call can finish without repeating a patch, MCP call or agent action |
-| A model response with no tool call | Before the save returns | Ends the turn |
-| Other inputs, turns, responses, statuses and terminal states | At the next sync or within 100 ms | A command that has reached `read_out` already has its exit code on disk |
+| Every model response | Before observers see it | Ends the turn or identifies calls whose hooks may run before the first status |
+| Other inputs, turns, statuses and terminal states | At the next sync or within 100 ms | A command that has reached `read_out` already has its exit code on disk |
 | Everything | When the run ends | |
 
 An unfinished shell or remote job may have taken effect before its first update reached the journal. Both checkpoint and full replay treat an ambiguous `Ready` record as an unknown outcome. This can skip a call that never actually started. Recovery keeps a completed result, a saved goal or question reply, and any command output available after `read_out`. A patch that was awaiting its result may already have changed files. Inspect them before retrying.
 
-This guarantee starts at dispatch. Hooks, grants and interactive choices can happen before the first status. Older journals may lack a durable first status if the system lost power. A call with no translated operation can still be translated.
+A tool hook, grant or interactive decision may already have taken effect when no status exists for a saved call. On resume the engine returns an unknown outcome for each such call without translating it again. A new model response can request a fresh call. This requires a surviving response record. An old journal that lost the response itself cannot identify these calls.
 
-One sync covers earlier writes. The original grouping change reduced a six-command and one-patch turn from 51 syncs to 21, before the dispatch check. `TestLogStore_WritesAsLocalfile` compares the files byte for byte. `TestEmbedded_ResumesAfterACrashAtEachSync` reopens a one-command journal at each sync. The recovery tests also cut it after the first status, after success and across rewind. They use a disposable counter to detect a repeated command.
+One sync covers earlier writes. The original grouping change reduced a six-command and one-patch turn from 51 syncs to 21, before the response and dispatch checks. `TestLogStore_WritesAsLocalfile` compares the files byte for byte. `TestEmbedded_ResumesAfterACrashAtEachSync` reopens a one-command journal at each sync. The recovery tests also cut it before the first status, after that status, after success and across rewind. They use a disposable counter to detect a repeated command.
 
 There is no database. Listing sessions reads every `summary.json` and the first `request.json` of each session: the cost grows with the number of runs, and there is no search.
 

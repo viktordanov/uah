@@ -23,8 +23,8 @@ import (
 // of a run with one command, the session resumes; the command never runs
 // again; the model gets its whole output once the exit code was synced,
 // and an error for the call before; and no operation is left that the
-// harness would take as running. The file is synced before dispatch,
-// at each nonterminal operation state, and at turn and run boundaries.
+// harness would take as running. The file is synced before translation,
+// before dispatch, at each nonterminal operation state and at run end.
 func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 	syncs := embedded.WatchSyncs(t)
 	const cmd = `echo ran >> ran.txt; seq 1 40000; seq 1 40000 | sed s/^/e/ >&2`
@@ -52,11 +52,11 @@ func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 	for line := range strings.Lines(string(full)) {
 		end += int64(len(line))
 		state := strings.HasPrefix(line, `{"type":"operation"`) && strings.Contains(line, `"Status":"awaiting"`)
-		if end == ready || state || strings.Contains(line, `"Kind":"model_response"`) && !strings.Contains(line, `"Type":"tool_call"`) {
+		if end == ready || state || strings.Contains(line, `"Kind":"model_response"`) {
 			needed = append(needed, end)
 		}
 	}
-	require.Len(t, needed, 5, "ready, process, its group, read_out, and the answer")
+	require.Len(t, needed, 6, "tool call, ready, process, its group, read_out, and the answer")
 	for _, n := range needed {
 		assert.Contains(t, durable, n)
 	}
@@ -90,7 +90,7 @@ func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 			case strings.Contains(prefix, `"type":"operation"`):
 				require.NotEmpty(t, got)
 				assert.Contains(t, got[len(got)-1], "shell execution", "the call failed: its outcome is unknown")
-			case size == ready:
+			case size == ready || strings.Contains(prefix, `"Type":"tool_call"`):
 				require.Len(t, got, 1)
 				assert.Contains(t, got[0], "outcome is unknown")
 			default:

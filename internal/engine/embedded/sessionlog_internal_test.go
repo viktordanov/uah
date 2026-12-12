@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/inbox"
-	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
@@ -96,7 +95,7 @@ func TestLogStore_WritesAsLocalfile(t *testing.T) {
 			durable++
 		}
 	}
-	assert.Equal(t, int64(durable), sessionSyncs.Load()-before, "a sync for each state that is not terminal and each turn's end")
+	assert.Equal(t, int64(durable), sessionSyncs.Load()-before, "a sync at each required state and each response")
 	require.NoError(t, log.Close())
 
 	wantFile, err := os.ReadFile(filepath.Join(want, id+".session.jsonl"))
@@ -110,7 +109,7 @@ func TestLogStore_WritesAsLocalfile(t *testing.T) {
 
 // needsSync reports whether the policy syncs after the line: an operation
 // state that is not terminal, a status that ends an operation other than
-// a command, and a response with no tool call.
+// a command, and every model response.
 func needsSync(t *testing.T, line []byte) bool {
 	t.Helper()
 	var rec struct {
@@ -124,9 +123,9 @@ func needsSync(t *testing.T, line []byte) bool {
 	if rec.Type == "operation" {
 		return !finalOperation(rec.Data.Operation.Status)
 	}
-	switch d := rec.Data.Item.Data.(type) {
+	switch rec.Data.Item.Data.(type) {
 	case sessionstore.ModelResponse:
-		return !slices.ContainsFunc(d.Response.Output, func(o llm.Item) bool { return o.Type == llm.ItemToolCall })
+		return true
 	case sessionstore.ToolCallStatus:
 		return slices.ContainsFunc(rec.Data.Operations, func(op operation.Operation) bool { return op.Type != operation.TypeShell && finalOperation(op.Status) })
 	}

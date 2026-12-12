@@ -14,7 +14,6 @@ import (
 	"uuid"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
-	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
@@ -53,7 +52,8 @@ func SessionSyncs() int64 { return sessionSyncs.Load() }
 //   - a tool status that ends an operation other than a command, whose
 //     result a resume from the state before would not have (a command's
 //     exit code is in read_out);
-//   - a model response with no tool call, which ends the turn.
+//   - a model response, which either ends the turn or can start
+//     pre-tool hooks as soon as the observers receive it.
 //
 // Any other record is synced with the next of those, within syncWindow,
 // or at Close. A caller that needs a sync while another runs waits for
@@ -124,9 +124,7 @@ func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn
 }
 
 func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r sessionstore.ModelResponse) error {
-	endsTurn := !slices.ContainsFunc(r.Response.Output, func(o llm.Item) bool { return o.Type == llm.ItemToolCall })
-
-	return l.append(ctx, id, sessionstore.ItemModelResponse, r, nil, endsTurn, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemModelResponse, r, nil, true, func(h *logHead) error {
 		if !h.turns[r.TurnID] || h.responded[r.TurnID] {
 			return fmt.Errorf("append model response for turn %q: %w", r.TurnID, fs.ErrInvalid)
 		}
@@ -229,9 +227,10 @@ func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHea
 	if err == nil && !durable && l.timer == nil {
 		l.timer = time.AfterFunc(syncWindow, func() { _ = l.sync() })
 	}
+	f, want := l.f, l.size
 	l.mu.Unlock()
 	if err == nil && durable {
-		err = l.sync()
+		err = l.syncThrough(f, want)
 	}
 
 	return err
@@ -271,12 +270,21 @@ func (l *logStore) sync() error {
 	if err != nil || f == nil {
 		return err
 	}
+
+	return l.syncThrough(f, want)
+}
+
+// A timer or another writer can finish a sync while we wait. Check both
+// its error and the durable offset under the lock: a later successful
+// fsync cannot repair an earlier writeback failure.
+func (l *logStore) syncThrough(f *os.File, want int64) error {
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
-	if l.synced >= want {
-		return nil
-	}
 	l.mu.Lock()
+	if err := l.err; err != nil || l.synced >= want {
+		l.mu.Unlock()
+		return err
+	}
 	upto := l.size
 	if l.timer != nil {
 		l.timer.Stop()
