@@ -79,6 +79,8 @@ type Sidecar struct {
 	QueuedUserBytes []int `json:"queued_user_bytes,omitempty"`
 	// ClearPending applies before the next request, even with no queued text.
 	ClearPending bool `json:"clear_pending,omitempty"`
+	// ClearID distinguishes a retry from a new clear of an interrupted run.
+	ClearID string `json:"clear_id,omitempty"`
 	// Held are the messages held for the next run, such as a /review's
 	// hand-over, held again on resume (saveHeld).
 	Held []string `json:"held,omitempty"`

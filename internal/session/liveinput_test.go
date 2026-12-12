@@ -44,7 +44,7 @@ func (r gatedInputRun) ReserveClear()                          {}
 func (r gatedInputRun) ReserveAfterTool([]core.UserInput) bool { return false }
 func (r gatedInputRun) WithdrawAfterTool(string)               {}
 
-func (r gatedInputRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
+func (r gatedInputRun) PrepareLive(ctx context.Context, in *core.UserInput, _ string) func() error {
 	text := "clear"
 	if in != nil {
 		text = in.Text

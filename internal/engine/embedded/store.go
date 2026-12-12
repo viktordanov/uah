@@ -20,6 +20,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 )
 
 // runStore is the session a run records to.
@@ -34,6 +35,7 @@ type runStore struct {
 	records      []compaction.Record
 	cuts         compaction.Cuts
 	resetContext func() string
+	clearing     bool
 	clearID      string
 	boundary     clearBoundary
 	recovery     *liveClear
@@ -50,7 +52,7 @@ type runStore struct {
 // messages go through the inbox, so the model is asked once its result is
 // in. The run's output goes to runs/<id>/events.jsonl only: the runner's
 // copy in logs/<time>.jsonl was byte for byte the same, and nothing read it.
-func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput, clearing bool) (runStore, error) {
+func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput, opts engine.Options) (runStore, error) {
 	store, err := localfile.New(w.l.SessionsDir)
 	if err != nil {
 		return runStore{}, fmt.Errorf("failed to open the session store: %w", err)
@@ -77,19 +79,18 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		return runStore{}, err
 	}
 	var resetContext func() string
-	var boundary clearBoundary
-	clearID := pendingClear(log.items, cuts, records)
-	var recovery *liveClear
-	if !clearing {
-		recovery, boundary = recoverClear(log.items, cuts, clearID)
-	}
-	clearing = clearing || clearID != ""
+	clearID, clearing := pendingClear(log.items, cuts, records, opts)
+	recovery, boundary := recoverClear(log.items, cuts, clearID)
 	if w.e.cfg.ContextPreparation {
 		w.prepared = replayWithClear(afterContextReset(log.items, cuts, records), cuts, w.ruleSource(req), recovery)
 		if len(records) > 0 && len(cuts) == 0 {
 			w.prepared.confirmNotices(records[len(records)-1])
 		}
-		messages = w.prepare(ctx, req, w.prepared, messages, resetBaseline(clearing, recovery)).messages
+		var request string
+		if resetBaseline(clearing, recovery) {
+			request = ensureClearID(opts.ClearID)
+		}
+		messages = w.prepare(ctx, req, w.prepared, messages, request).messages
 		if recovery == nil {
 			boundary = restoredBoundary(log.items, cuts)
 			clearID = replacementID(messages)
@@ -126,7 +127,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary, clearID: clearID, recovery: recovery}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary, clearing: clearing, clearID: clearID, recovery: recovery}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the

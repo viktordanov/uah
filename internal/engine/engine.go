@@ -108,6 +108,10 @@ type Options struct {
 	// Clear drops the context before the run's first model request, as
 	// /clear does.
 	Clear bool
+	// ClearID links a pending clear to its journaled baseline. ClearApplied
+	// acknowledges an already committed clear after a crash.
+	ClearID      string
+	ClearApplied func(id string)
 	// Ask asks the user to approve a command; nil means no one can, as in
 	// a headless run.
 	Ask approval.Ask
@@ -195,7 +199,8 @@ type Forgetter interface {
 // LivePreparer is an optional run capability for steers and clears
 // requiring filesystem or subprocess work. PrepareLive runs off the
 // session loop. Its returned function submits the prepared batch in
-// order on the loop, unless the run stopped first. A nil input is Clear.
+// order on the loop, unless the run stopped first. A nil input is Clear,
+// with the session's request ID. A steer has an empty clearID.
 type LivePreparer interface {
 	// ReserveClear holds the next model request until the corresponding
 	// prepared baseline arrives. Called synchronously before a nil input.
@@ -205,7 +210,7 @@ type LivePreparer interface {
 	ReserveAfterTool(batch []core.UserInput) bool
 	// WithdrawAfterTool releases only an unsent input's reservation.
 	WithdrawAfterTool(id string)
-	PrepareLive(ctx context.Context, input *core.UserInput) (deliver func() error)
+	PrepareLive(ctx context.Context, input *core.UserInput, clearID string) (deliver func() error)
 }
 
 // Run is a started run. A method that changes the live run returns an

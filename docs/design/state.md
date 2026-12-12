@@ -8,7 +8,7 @@ Update, 2026-09-30: the sidecar also keeps the session's unsent messages, `queue
 
 Update, 2026-12-04: the sidecar also keeps the messages held for the next run, `held` (a `/review`'s findings, a `!` command's record, a goal note), so a session closed before its next message, such as `uah review`'s, loses none; resuming holds them again, and a session with `held` counts as used for `--last` and `--session-id` (ledger item 166; see [sessions](../../internal/session/README.md#messages-queue-steer-interrupt)).
 
-On 13 December 2026 the session sidecar gained `clear_pending`. An accepted `/clear` survives closing during preparation, with or without queued messages. The next run requests that clear until the engine reports it has started. Older sidecars omit this flag. The compaction log and journal still govern recovery after the clear starts. See [settings and compaction](../../internal/session/README.md#settings-and-compaction).
+On 13 December 2026 the session sidecar gained `clear_pending` and an optional `clear_id`. An accepted `/clear` survives closing during preparation, with or without queued messages. The replacement developer message carries the same request ID. On restart a matching journal entry restores unanswered input, and a matching completed compaction retires a stale request. A newer clear supersedes the older request. An idle clear discards earlier input. Older sidecars and journal entries remain readable without request IDs. See [settings and compaction](../../internal/session/README.md#settings-and-compaction).
 
 Update, 2026-10-01: the embedded engine writes the session file itself, in the runner's format, and syncs it in groups, not after each record (ledger item 88; see [syncing the session file](#syncing-the-session-file)).
 

@@ -158,7 +158,7 @@ func TestPreparedContextDirectClearReservesBeforePreparation(t *testing.T) {
 	defer cancel()
 	c := &compactor{}
 	a := &agent{ctx: ctx, compactor: c}
-	a.prepare = func(_ context.Context, in *core.UserInput) liveBatch {
+	a.prepare = func(_ context.Context, in *core.UserInput, _ string) liveBatch {
 		require.Nil(t, in)
 		require.NotNil(t, c.clear)
 		require.Equal(t, 1, c.clear.preparing)

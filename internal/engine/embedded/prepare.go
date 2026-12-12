@@ -23,7 +23,8 @@ import (
 // prepare leaves the system prompt and recorded prefix byte-for-byte
 // unchanged. A new session or /clear gets a baseline. At a submit,
 // including a resumed or forked session's, only changed facts follow.
-func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState, messages []core.UserInput, reset bool) liveBatch {
+func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState, messages []core.UserInput, clearID string) liveBatch {
+	reset := clearID != ""
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	checkout := contextprep.CurrentCheckout(ctx, req.Workspace)
@@ -77,7 +78,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 			corrections[0].ID = preparedID + liveBaseline + pending + "." + strings.TrimPrefix(corrections[0].ID, preparedID)
 		}
 		if reset {
-			corrections[0].ID = preparedID + clearBaseline + strings.TrimPrefix(corrections[0].ID, preparedID)
+			corrections[0].ID = markClear(corrections[0].ID, clearID, clearBase == nil)
 		}
 		s.archiveBaseline(corrections[0].ID, project)
 		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
@@ -122,18 +123,18 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 
 // liveInput handles a steer or a clear (nil input). Developer notices
 // never trigger Git probes, discovery or fresh context messages.
-func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInput) liveBatch {
-	return func(ctx context.Context, in *core.UserInput) liveBatch {
+func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInput, string) liveBatch {
+	return func(ctx context.Context, in *core.UserInput, clearID string) liveBatch {
 		if in == nil {
 			if w.prepared == nil {
 				return liveBatch{}
 			}
 
-			return w.prepare(ctx, req, w.prepared.liveDraft(), nil, true)
+			return w.prepare(ctx, req, w.prepared.liveDraft(), nil, ensureClearID(clearID))
 		}
 		messages := w.withMentions(req, []core.UserInput{*in})
 		if w.prepared != nil && in.Role != core.RoleDeveloper {
-			return w.prepare(ctx, req, w.prepared.liveDraft(), messages, false)
+			return w.prepare(ctx, req, w.prepared.liveDraft(), messages, "")
 		}
 
 		return liveBatch{messages: messages}

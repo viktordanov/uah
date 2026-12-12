@@ -15,6 +15,8 @@ import (
 type CompactionStarted struct {
 	At      time.Time
 	Trigger compaction.Trigger
+	// ClearID identifies a prepared clear when several are in flight.
+	ClearID string
 	// Tokens is the context in use that the last response reported.
 	Tokens int64
 }

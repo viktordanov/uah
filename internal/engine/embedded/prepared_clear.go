@@ -5,12 +5,14 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/google/uuid"
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 )
 
 // A clear with preparation off has no fresh baseline in the session log.
@@ -82,7 +84,56 @@ func afterContextReset(items []sessionstore.Item, cuts compaction.Cuts, records 
 // request is still answering. If it is the last answer of the run,
 // there might never be a turn on which to apply the reserved clear.
 // Only a matching durable compaction consumes this marker.
-const clearBaseline = "clear-"
+const (
+	clearBaseline   = "clear-"
+	idleBaseline    = "idle-"
+	clearRequestTag = ".request-"
+)
+
+// Legacy pending requests and direct engine callers may omit the ID.
+func ensureClearID(id string) string {
+	if id == "" {
+		return uuid.NewString()
+	}
+
+	return id
+}
+
+// Keep the optional live task digest first. A retry can write another
+// baseline, so retain the input's unique ID as well as the request ID.
+func markClear(id, request string, idle bool) string {
+	name, versions, _ := strings.Cut(strings.TrimPrefix(id, preparedID), ":")
+	if idle {
+		name = idleBaseline + name
+	}
+
+	return preparedID + clearBaseline + name + clearRequestTag + request + ":" + versions
+}
+
+func clearRequestID(id string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(id, preparedID), ":")
+	_, request, _ := strings.Cut(name, clearRequestTag)
+
+	return request
+}
+
+// Older idle markers directly follow the run's opening settings. A live
+// clear without any named paths also lacked a live task digest.
+func idleClear(items []sessionstore.Item, i int, id string) bool {
+	name, marked := strings.CutPrefix(id, preparedID+clearBaseline)
+	if !marked || strings.HasPrefix(name, liveBaseline) {
+		return false
+	}
+	if strings.HasPrefix(name, idleBaseline) {
+		return true
+	}
+	if i == 0 || clearRequestID(id) != "" {
+		return false
+	}
+	in, ok := items[i-1].Data.(inbox.Input)
+
+	return ok && in.Kind == inbox.InputControl && (strings.HasPrefix(string(in.ID), discoveryOn) || strings.HasPrefix(string(in.ID), discoveryOff))
+}
 
 func replacementID(batch []core.UserInput) string {
 	if len(batch) > 0 && strings.HasPrefix(batch[0].ID, preparedID+clearBaseline) {
@@ -116,7 +167,7 @@ func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) (*
 	}
 	var before clearBoundary
 	var pending *liveClear
-	for _, item := range items {
+	for i, item := range items {
 		if cuts.Hides(uint64(item.Sequence)) {
 			continue
 		}
@@ -129,11 +180,19 @@ func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) (*
 				before.anchor = before.stable
 			}
 			before.unanswered++
-		case ok && in.Kind == inbox.InputDeveloper && string(in.ID) == id:
-			if before.unanswered == 0 {
-				before.anchor = before.stable
+		case ok && in.Kind == inbox.InputDeveloper:
+			idle := idleClear(items, i, string(in.ID))
+			if idle {
+				// An idle clear intentionally discarded all earlier input.
+				// A later live clear must respect the same boundary.
+				before.unanswered, before.anchor = 0, ""
 			}
-			pending = &liveClear{before: before}
+			if string(in.ID) == id {
+				if !idle && before.unanswered == 0 {
+					before.anchor = before.stable
+				}
+				pending = &liveClear{before: before, idle: idle}
+			}
 		}
 		before.advance(item)
 	}
@@ -144,8 +203,32 @@ func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) (*
 	return pending, before
 }
 
-func pendingClear(items []sessionstore.Item, cuts compaction.Cuts, records []compaction.Record) string {
-	var response bool
+// A matching journaled clear takes precedence over the pending flag.
+// A different request supersedes it, even across close and reopen.
+func pendingClear(items []sessionstore.Item, cuts compaction.Cuts, records []compaction.Record, opts engine.Options) (string, bool) {
+	id, answered := latestClear(items, cuts, opts.ClearID != "")
+	if id == "" || opts.ClearID != "" && opts.ClearID != clearRequestID(id) {
+		return "", opts.Clear
+	}
+	if !answered && !slices.ContainsFunc(records, func(rec compaction.Record) bool { return rec.ClearBaseline == id }) {
+		return id, true
+	}
+	if opts.ClearID == "" {
+		return "", opts.Clear
+	}
+	// The engine can commit before the session saves the acknowledgement.
+	if opts.ClearApplied != nil {
+		opts.ClearApplied(opts.ClearID)
+	}
+
+	return "", false
+}
+
+// A later turn already answered with the clear in force. Losing the
+// compaction file must not erase newer turns. Only a pending request
+// with an ID needs to check even an answered marker.
+func latestClear(items []sessionstore.Item, cuts compaction.Cuts, checkAnswered bool) (string, bool) {
+	var response, answered bool
 	for _, item := range slices.Backward(items) {
 		if cuts.Hides(uint64(item.Sequence)) {
 			continue
@@ -154,25 +237,16 @@ func pendingClear(items []sessionstore.Item, cuts compaction.Cuts, records []com
 		case sessionstore.ItemModelResponse:
 			response = true
 		case sessionstore.ItemTurn:
-			// A later turn already answered with the clear in force.
-			// Losing the compaction file must not erase newer turns.
-			if response {
-				return ""
+			if response && !checkAnswered {
+				return "", false
 			}
+			answered = response
 		}
 		in, ok := item.Data.(inbox.Input)
-		if !ok || in.Kind != inbox.InputDeveloper || !strings.HasPrefix(string(in.ID), preparedID+clearBaseline) {
-			continue
+		if ok && in.Kind == inbox.InputDeveloper && strings.HasPrefix(string(in.ID), preparedID+clearBaseline) {
+			return string(in.ID), answered
 		}
-		id := string(in.ID)
-		for _, rec := range slices.Backward(records) {
-			if rec.ClearBaseline == id {
-				return ""
-			}
-		}
-
-		return id
 	}
 
-	return ""
+	return "", false
 }

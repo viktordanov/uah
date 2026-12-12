@@ -1,7 +1,11 @@
 package embedded_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,17 +35,7 @@ func TestPreparedContextCloseDuringClear(t *testing.T) {
 			cfg, arm, wait, resume := gatedProbe(t, e)
 			defer resume()
 			dir := filepath.Join(e.StateDir, "sessions")
-			open := func(id string) (*session.Session, *events) {
-				t.Helper()
-				s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
-					ID: id, Resumed: id != "", Source: session.SourceTUI, SessionsDir: dir,
-					Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace),
-				})
-				require.NoError(t, err)
-				t.Cleanup(func() { _ = s.Close() })
-
-				return s, &events{t: t, s: s}
-			}
+			open := clearSession(t, e, cfg)
 
 			s, ev := open("")
 			id := s.ID()
@@ -100,6 +94,247 @@ func TestPreparedContextCloseDuringClear(t *testing.T) {
 				notes := strings.Join(r.DeveloperTexts, "\n")
 				assert.NotContains(t, notes, "obsolete scope")
 				assert.Equal(t, len(queued), strings.Count(notes, "post-clear scope"))
+			}
+		})
+	}
+}
+
+func clearSession(t *testing.T, e *env, cfg embedded.Config) func(string) (*session.Session, *events) {
+	t.Helper()
+
+	return func(id string) (*session.Session, *events) {
+		t.Helper()
+		s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+			ID: id, Resumed: id != "", Source: session.SourceTUI, SessionsDir: filepath.Join(e.StateDir, "sessions"),
+			Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+
+		return s, &events{t: t, s: s}
+	}
+}
+
+func journalLiveClear(t *testing.T, s *session.Session, ev *events) string {
+	t.Helper()
+	require.NoError(t, s.Clear())
+	var marker string
+	ev.until("journaled replacement baseline", func(e core.Event) bool {
+		m, ok := e.(core.DeveloperMessage)
+		if ok && strings.HasPrefix(m.ID, "uah-context-v1:clear-") {
+			marker = m.ID
+			return true
+		}
+
+		return false
+	})
+
+	return marker
+}
+
+// Reproduce a store written before clear IDs and explicit idle markers.
+func legacyClear(t *testing.T, pending, journal []byte) ([]byte, []byte) {
+	t.Helper()
+	var sc session.Sidecar
+	require.NoError(t, json.Unmarshal(pending, &sc))
+	require.NotEmpty(t, sc.ClearID)
+	tag := []byte(".request-" + sc.ClearID)
+	require.Contains(t, string(journal), string(tag))
+	journal = bytes.ReplaceAll(journal, tag, nil)
+	journal = bytes.ReplaceAll(journal, []byte("uah-context-v1:clear-idle-"), []byte("uah-context-v1:clear-"))
+	sc.ClearID = ""
+	pending, err := json.Marshal(sc)
+	require.NoError(t, err)
+
+	return pending, journal
+}
+
+// A clear can be both pending in the sidecar and already journaled.
+// Its interrupted turn still needs an answer. A new idle clear, even
+// one closed before the next run, supersedes that boundary.
+func TestPreparedContextCloseAfterClearMarker(t *testing.T) {
+	for _, action := range []string{"alone", "queued steer", "prior clear", "twice", "legacy", "fresh clear", "fresh clear reopened"} {
+		t.Run(action, func(t *testing.T) {
+			response := make(chan struct{})
+			defer close(response)
+			ok := fakellm.Reply{Text: "done"}
+			e := newEnv(t, ok, fakellm.Reply{Text: "interrupted", Gate: response}, ok, ok)
+			ruleFile(t, e.Workspace, "old/AGENTS.md", "obsolete scope")
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "unanswered scope")
+			ruleFile(t, e.Workspace, "fresh/AGENTS.md", "queued scope")
+			cfg, arm, wait, resume := gatedProbe(t, e)
+			defer resume()
+			dir := filepath.Join(e.StateDir, "sessions")
+			open := clearSession(t, e, cfg)
+			s, ev := open("")
+			id := s.ID()
+			if action == "prior clear" {
+				require.NoError(t, s.Clear())
+			}
+			send(t, s, ev, "read old/main.go")
+			const task = "read api/item.go"
+			_, err := s.Submit(task)
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 2)
+			ev.until("active turn", isA[core.TurnStarted])
+			marker := journalLiveClear(t, s, ev)
+			if action == "twice" {
+				next := journalLiveClear(t, s, ev)
+				require.NotEqual(t, marker, next)
+				marker = next
+			}
+			var queued []string
+			if action == "queued steer" {
+				queued = []string{"read fresh/main.go"}
+				arm()
+				_, err = s.SteerNow(queued[0])
+				require.NoError(t, err)
+				wait()
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- s.Close() }()
+			require.Equal(t, core.StatusInterrupted, ev.finished().Status)
+			resume()
+			require.NoError(t, <-closed)
+			sc, found, err := session.ReadSidecar(dir, id)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.True(t, sc.ClearPending)
+			require.NotEmpty(t, sc.ClearID)
+			require.Contains(t, marker, sc.ClearID)
+			require.Equal(t, queued, sc.Queued)
+			if action == "legacy" {
+				base := filepath.Join(dir, id)
+				pending, err := os.ReadFile(base + ".uah.json")
+				require.NoError(t, err)
+				journal, err := os.ReadFile(base + ".session.jsonl")
+				require.NoError(t, err)
+				pending, journal = legacyClear(t, pending, journal)
+				require.NoError(t, os.WriteFile(base+".uah.json", pending, 0o600))
+				require.NoError(t, os.WriteFile(base+".session.jsonl", journal, 0o600))
+			}
+
+			s, ev = open(id)
+			want := slices.Concat([]string{task}, queued, []string{"resume"})
+			fresh := strings.HasPrefix(action, "fresh clear")
+			if fresh {
+				require.NoError(t, s.Clear())
+				want = []string{"resume"}
+				if action == "fresh clear reopened" {
+					require.NoError(t, s.Close())
+					s, ev = open(id)
+				}
+			}
+			send(t, s, ev, "resume")
+			require.NoError(t, s.Close())
+			_, done := compactions(ev.all)
+			require.Len(t, done, 1)
+			require.Equal(t, compaction.TriggerClear, done[0].Trigger)
+			require.Empty(t, done[0].Err)
+			sc, found, err = session.ReadSidecar(dir, id)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.False(t, sc.ClearPending)
+			assert.Empty(t, sc.ClearID)
+			assert.Empty(t, sc.Queued)
+
+			s, ev = open(id)
+			send(t, s, ev, "again")
+			started, done := compactions(ev.all)
+			assert.Empty(t, started)
+			assert.Empty(t, done)
+			req := e.llm.Requests()
+			require.Len(t, req, 4)
+			assert.Equal(t, want, req[2].UserTexts)
+			assert.Equal(t, append(want, "again"), req[3].UserTexts)
+			for _, r := range req[2:] {
+				notes := strings.Join(r.DeveloperTexts, "\n")
+				assert.NotContains(t, notes, "obsolete scope")
+				if fresh {
+					assert.NotContains(t, notes, "unanswered scope")
+				} else {
+					assert.Equal(t, 1, strings.Count(notes, "unanswered scope"))
+				}
+				assert.Equal(t, len(queued), strings.Count(notes, "queued scope"))
+			}
+		})
+	}
+}
+
+// Interrupt a fresh idle clear after its new task was journaled. Whether
+// the session has observed CompactionStarted or not, that task survives
+// while an unanswered task from before the idle clear stays discarded.
+func TestPreparedContextInterruptedIdleClear(t *testing.T) {
+	for _, stage := range []string{"before start", "after start", "legacy", "committed", "superseded live clear", "superseded live clear after start"} {
+		t.Run(stage, func(t *testing.T) {
+			response := make(chan struct{})
+			defer close(response)
+			ok := fakellm.Reply{Text: "done"}
+			e := newEnv(t, fakellm.Reply{Text: "aborted", Gate: response}, fakellm.Reply{Text: "lost reply"}, ok, ok)
+			ruleFile(t, e.Workspace, "old/AGENTS.md", "obsolete scope")
+			ruleFile(t, e.Workspace, "fresh/AGENTS.md", "current scope")
+			open := clearSession(t, e, preparedConfig(e))
+			s, ev := open("")
+			id := s.ID()
+			_, err := s.Submit("read old/item.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			ev.until("active turn", isA[core.TurnStarted])
+			if strings.HasPrefix(stage, "superseded") {
+				journalLiveClear(t, s, ev)
+			}
+			require.NoError(t, s.Close())
+
+			s, _ = open(id)
+			require.NoError(t, s.Clear())
+			require.NoError(t, s.Close())
+			base := filepath.Join(e.StateDir, "sessions", id)
+			pending, err := os.ReadFile(base + ".uah.json")
+			require.NoError(t, err)
+			require.Contains(t, string(pending), "clear_pending")
+			s, ev = open(id)
+			const fresh = "read fresh/item.go"
+			send(t, s, ev, fresh)
+			require.NoError(t, s.Close())
+			require.Equal(t, []string{fresh}, e.llm.Requests()[1].UserTexts)
+
+			journal, err := os.ReadFile(base + ".session.jsonl")
+			require.NoError(t, err)
+			end := bytes.Index(journal, []byte("lost reply"))
+			require.Positive(t, end)
+			journal = journal[:bytes.LastIndexByte(journal[:end], '\n')+1]
+			require.Contains(t, string(journal), fresh)
+			require.Contains(t, string(journal), "uah-context-v1:clear-")
+			if stage == "legacy" {
+				pending, journal = legacyClear(t, pending, journal)
+			}
+			require.NoError(t, os.WriteFile(base+".session.jsonl", journal, 0o600))
+			if stage != "committed" {
+				require.NoError(t, os.WriteFile(base+".compaction.jsonl", nil, 0o600))
+			}
+			if !strings.HasSuffix(stage, "after start") {
+				require.NoError(t, os.WriteFile(base+".uah.json", pending, 0o600))
+			}
+			for i, prompt := range []string{"resume", "again"} {
+				s, ev = open(id)
+				send(t, s, ev, prompt)
+				require.NoError(t, s.Close())
+				_, done := compactions(ev.all)
+				if stage == "committed" {
+					assert.Empty(t, done, "the matching clear is already durable")
+				} else {
+					assert.Len(t, done, 1-i)
+				}
+				sc, found, err := session.ReadSidecar(filepath.Dir(base), id)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.False(t, sc.ClearPending)
+				assert.Empty(t, sc.ClearID)
+				req := e.llm.Requests()[2+i]
+				assert.Equal(t, []string{fresh, "resume", "again"}[:2+i], req.UserTexts)
+				notes := strings.Join(req.DeveloperTexts, "\n")
+				assert.NotContains(t, notes, "obsolete scope")
+				assert.Equal(t, 1, strings.Count(notes, "current scope"))
 			}
 		})
 	}

@@ -53,6 +53,7 @@ type liveClear struct {
 	preparing int
 	notes     []core.UserInput
 	before    clearBoundary
+	idle      bool // recovered idle clear, whose marker covers all earlier users
 }
 
 func (c *compactor) reserveClear() {
@@ -306,7 +307,13 @@ func (g *liveClear) prefix(input []llm.Item) []llm.Item {
 	for i, item := range input {
 		if msg, ok := item.Data.(llm.Message); ok && msg.Role == llm.RoleDeveloper {
 			if developers == 0 {
+				if g.idle {
+					// Include the baseline so even a trailing unanswered user
+					// before it is covered. Every later task stays in the tail.
+					return input[:i+1]
+				}
 				end = i
+
 				break
 			}
 			developers--

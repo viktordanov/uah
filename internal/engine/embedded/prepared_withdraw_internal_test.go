@@ -28,7 +28,7 @@ func TestPreparedWithdrawCompleted(t *testing.T) {
 	w := wiring{e: New(Config{ContextPreparation: true, Getenv: getenv}), getenv: getenv, mode: &modeCell{mode: approval.ModeWorkspace}}
 	state := &preparedState{opened: true, known: map[string]string{}, source: w.ruleSource(req)}
 	w.prepared = state
-	w.liveInput(req)(t.Context(), &core.UserInput{ID: "first", Text: "consider api/one.go"})
+	w.liveInput(req)(t.Context(), &core.UserInput{ID: "first", Text: "consider api/one.go"}, "")
 	assert.Empty(t, state.paths)
 	assert.Empty(t, state.known)
 	assert.Empty(t, state.delivered)
@@ -38,7 +38,7 @@ func TestPreparedWithdrawCompleted(t *testing.T) {
 	// A patch can deliver its own notice between preparation and
 	// submission. Committing only the new steer must preserve it.
 	state.paths = []string{"previous/main.go"}
-	batch := w.liveInput(req)(t.Context(), &core.UserInput{ID: "second", Text: "consider api/two.go"})
+	batch := w.liveInput(req)(t.Context(), &core.UserInput{ID: "second", Text: "consider api/two.go"}, "")
 	topic := contextprep.DirectoryPrefix + filepath.Join(root, "other")
 	state.recordPatch(ruleUpdate{text: contextprep.Update(topic, "a later patch"), version: "accepted"}, 0)
 	state.paths = nil // the later notice evicted the old task paths
@@ -62,16 +62,16 @@ func TestPreparedContextAnswerBeforeAcceptance(t *testing.T) {
 	state := &preparedState{known: map[string]string{}, source: w.ruleSource(req)}
 	w.prepared = state
 	original := core.UserInput{ID: "first", Text: "api/item.go"}
-	w.prepare(t.Context(), req, state, []core.UserInput{original}, false)
+	w.prepare(t.Context(), req, state, []core.UserInput{original}, "")
 	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, ID: inbox.ID(original.ID)}})
 	state.pending.claim()
 	live := w.liveInput(req)
-	clearBatch := live(t.Context(), nil)
+	clearBatch := live(t.Context(), nil, "clear")
 	require.Nil(t, state.pending.waiting(), "a prepared clear is still private")
 	require.NotNil(t, clearBatch.commit)
 	clearBatch.commit()
 	require.NotNil(t, state.pending.waiting())
-	batch := live(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"})
+	batch := live(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"}, "")
 	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemModelResponse})
 	for _, in := range batch.commit() {
 		require.False(t, strings.Contains(in.Text, "original rule"))
@@ -93,12 +93,12 @@ func TestPreparedContextAnswerBeforeClearAcceptance(t *testing.T) {
 	state := &preparedState{known: map[string]string{}, source: w.ruleSource(req)}
 	w.prepared = state
 	task := core.UserInput{ID: "first", Text: "api/item.go"}
-	w.prepare(t.Context(), req, state, []core.UserInput{task}, false)
+	w.prepare(t.Context(), req, state, []core.UserInput{task}, "")
 	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, ID: inbox.ID(task.ID)}})
 	state.pending.claim()
 	prepare := w.liveInput(req)
-	prepare(t.Context(), nil)
-	batch := prepare(t.Context(), nil)
+	prepare(t.Context(), nil, "clear")
+	batch := prepare(t.Context(), nil, "clear")
 	require.Nil(t, state.pending.waiting())
 	require.NotEmpty(t, state.paths)
 	require.NotEmpty(t, state.directoryRules)
@@ -107,7 +107,7 @@ func TestPreparedContextAnswerBeforeClearAcceptance(t *testing.T) {
 	require.Empty(t, state.paths)
 	require.Empty(t, state.directoryRules)
 	require.Nil(t, state.pending.waiting())
-	for _, in := range prepare(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"}).commit() {
+	for _, in := range prepare(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"}, "").commit() {
 		require.NotContains(t, in.Text, "original rule")
 	}
 }

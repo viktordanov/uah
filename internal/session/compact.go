@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -51,7 +52,7 @@ func (s *Session) Clear() error {
 }
 
 func (s *Session) onClear() {
-	s.clearPending = true
+	s.clearPending, s.clearID = true, uuid.NewString()
 	s.clearGoal(false) // as Codex's /clear starts a thread without one
 	if s.state == StateRunning && s.run != nil && !s.prepareLive(nil) {
 		_ = s.run.Clear() // a run that ended already leaves it to the next
@@ -67,7 +68,14 @@ func (s *Session) noteCompaction(e core.Event) {
 	case v.Trigger == compaction.TriggerManual:
 		s.compactPending, s.compactFocus = false, ""
 	case v.Trigger == compaction.TriggerClear:
-		s.clearPending = false
+		s.acceptClear(v.ClearID)
+	}
+}
+
+// A newer /clear can arrive while a previous one starts.
+func (s *Session) acceptClear(id string) {
+	if id == "" || s.clearID == "" || id == s.clearID {
+		s.clearPending, s.clearID = false, ""
 	}
 }
 

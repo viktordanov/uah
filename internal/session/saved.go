@@ -175,16 +175,16 @@ func (s *Session) saveQueue() {
 	if !limited {
 		sizes = nil
 	}
-	if pending == s.savedClear && slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) {
+	if pending == s.savedClear && s.clearID == s.savedClearID && slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) {
 		return
 	}
 	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Queued, sc.QueuedUserBytes, sc.ClearPending = texts, sizes, pending
+		sc.Queued, sc.QueuedUserBytes, sc.ClearPending, sc.ClearID = texts, sizes, pending, s.clearID
 
 		return true
 	})
 	if err == nil {
-		s.savedQueue, s.savedQueueBytes, s.savedClear = texts, sizes, pending
+		s.savedQueue, s.savedQueueBytes, s.savedClear, s.savedClearID = texts, sizes, pending, s.clearID
 	}
 	s.warnIf(err)
 }
@@ -196,6 +196,9 @@ func (s *Session) saveQueue() {
 func (s *Session) restoreQueue(sc Sidecar, err error) {
 	s.warnIf(err)
 	s.clearPending, s.savedClear = sc.ClearPending, sc.ClearPending
+	if sc.ClearPending {
+		s.clearID, s.savedClearID = sc.ClearID, sc.ClearID
+	}
 	s.savedQueueBytes = sc.QueuedUserBytes
 	for i, text := range sc.Queued {
 		n := len(text)

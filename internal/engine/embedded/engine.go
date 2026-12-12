@@ -389,8 +389,8 @@ func (r preparedRun) WithdrawAfterTool(id string) {
 	r.agent.compactor.withdrawAfterTool(id)
 }
 
-func (r preparedRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
-	return r.agent.prepareLive(ctx, in)
+func (r preparedRun) PrepareLive(ctx context.Context, in *core.UserInput, clearID string) func() error {
+	return r.agent.prepareLive(ctx, in, clearID)
 }
 
 // Interrupt stops the run and its session's subagents' live runs, as the

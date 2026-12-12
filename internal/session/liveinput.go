@@ -20,8 +20,9 @@ type liveInputs struct {
 }
 
 type liveInput struct {
-	input *core.UserInput // nil for a clear
-	reply func()
+	input   *core.UserInput // nil for a clear
+	clearID string
+	reply   func()
 }
 
 // The TUI sends commands serially, so it needs an immediate reply to
@@ -72,11 +73,13 @@ func (s *Session) prepareLive(input *core.UserInput) bool {
 	if !ok {
 		return false
 	}
+	job := &liveInput{input: input}
 	if input == nil {
+		job.clearID = s.clearID
 		run.ReserveClear() // before a tool result can start another request
 	}
 	p := &s.preparing
-	p.pending = append(p.pending, &liveInput{input: input})
+	p.pending = append(p.pending, job)
 	if len(p.pending) == 1 {
 		s.prepareNext(s.ctx, run)
 	}
@@ -90,7 +93,7 @@ func (s *Session) prepareNext(parent context.Context, run engine.LivePreparer) {
 	ctx, cancel := context.WithCancel(parent)
 	p.cancel = cancel
 	p.workers.Go(func() {
-		deliver := run.PrepareLive(ctx, job.input)
+		deliver := run.PrepareLive(ctx, job.input, job.clearID)
 		s.post(evDo(func() { s.finishPreparation(run, job, deliver) }))
 	})
 }

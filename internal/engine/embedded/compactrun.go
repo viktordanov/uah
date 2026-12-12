@@ -20,7 +20,11 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	defer close(job.done)
 	defer job.cancel()
 	trigger := ask.trigger
-	c.emit(engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used})
+	started := engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used}
+	if trigger == compaction.TriggerClear {
+		started.ClearID = clearRequestID(c.clearBaseline(ask.clear))
+	}
+	c.emit(started)
 	rec, err := c.compact(ctx, req, opts, ask)
 	interrupted := err != nil && ctx.Err() != nil
 	job.interrupted = interrupted
@@ -128,10 +132,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		return compaction.Record{}, err
 	}
 	if ask.trigger == compaction.TriggerClear {
-		rec.ClearBaseline = c.clearID
-		if g := ask.clear; g != nil && len(g.notes) > 0 {
-			rec.ClearBaseline = g.notes[0].ID
-		}
+		rec.ClearBaseline = c.clearBaseline(ask.clear)
 	}
 	err = c.log.Append(rec)
 	if err != nil && env.Remote != nil && rec.Stats != nil && rec.Stats.Strategy == compaction.StrategyRemote && ctx.Err() == nil {
@@ -152,6 +153,14 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	}
 
 	return rec, nil
+}
+
+func (c *compactor) clearBaseline(g *liveClear) string {
+	if g != nil && len(g.notes) > 0 {
+		return g.notes[0].ID
+	}
+
+	return c.clearID
 }
 
 // latest is a copy of the session's latest compaction, nil when there is

@@ -204,20 +204,58 @@ func TestSession_ClearSurvivesReopenUntilStarted(t *testing.T) {
 	require.NoError(t, h.s.Clear())
 	require.NoError(t, h.s.Close())
 	require.NoError(t, open().s.Close())
+	sc, found, err := session.ReadSidecar(dir, opts.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEmpty(t, sc.ClearID)
 	for _, trigger := range []compaction.Trigger{compaction.TriggerManual, compaction.TriggerClear} {
 		h = open()
 		_, err := h.s.Submit("continue")
 		require.NoError(t, err)
 		r := h.nextRun()
 		require.True(t, r.opts.Clear)
-		r.sink(engine.CompactionStarted{At: time.Now(), Trigger: trigger})
+		require.Equal(t, sc.ClearID, r.opts.ClearID)
+		r.sink(engine.CompactionStarted{At: time.Now(), Trigger: trigger, ClearID: r.opts.ClearID})
 		h.until(isType[engine.CompactionStarted])
 		r.finish(core.StatusOK)
 		h.until(isType[session.Idle])
 		require.NoError(t, h.s.Close())
 	}
 	h = open()
-	_, err := h.s.Submit("next")
+	_, err = h.s.Submit("next")
 	require.NoError(t, err)
-	require.False(t, h.nextRun().opts.Clear)
+	last := h.nextRun()
+	require.False(t, last.opts.Clear)
+	require.Empty(t, last.opts.ClearID)
+}
+
+// The prior run can acknowledge a durable clear after another request
+// has superseded it. Both the live event and the startup acknowledgement
+// must leave the new clear pending, even with no change to the queue.
+func TestSession_ClearIgnoresEarlierAcknowledgement(t *testing.T) {
+	dir := t.TempDir()
+	eng := newFakeEngine(fakeCaps{})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceTUI})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	h := &harness{t: t, eng: eng, s: s}
+	require.NoError(t, s.Clear())
+	_, err = s.Submit("continue")
+	require.NoError(t, err)
+	r := h.nextRun()
+	first := r.opts.ClearID
+	require.NotEmpty(t, first)
+	require.NoError(t, s.Clear())
+	r.opts.ClearApplied(first)
+	r.sink(engine.CompactionStarted{At: time.Now(), Trigger: compaction.TriggerClear, ClearID: first})
+	h.until(isType[engine.CompactionStarted])
+	r.finish(core.StatusOK)
+	h.until(isType[session.Idle])
+	require.NoError(t, s.Close())
+	sc, found, err := session.ReadSidecar(dir, s.ID())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, sc.ClearPending)
+	assert.NotEmpty(t, sc.ClearID)
+	assert.NotEqual(t, first, sc.ClearID)
 }

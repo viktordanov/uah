@@ -34,7 +34,7 @@ type agent struct {
 	stopApprovals context.CancelFunc
 	// prepare supplies skills and context corrections for a live input,
 	// or a fresh baseline for a clear (nil input).
-	prepare func(context.Context, *core.UserInput) liveBatch
+	prepare func(context.Context, *core.UserInput, string) liveBatch
 
 	interrupted atomic.Bool
 	stopOnce    sync.Once
@@ -74,19 +74,19 @@ func (a *agent) Kill()      { a.Terminate() }
 // Send delivers a message to the running agent, after the skills it
 // mentions.
 func (a *agent) Send(in core.UserInput) error {
-	return a.prepareLive(a.ctx, &in)()
+	return a.prepareLive(a.ctx, &in, "")()
 }
 
 // Clear drops the context before the next model request (/clear).
-func (a *agent) Clear() error { return a.prepareLive(a.ctx, nil)() }
+func (a *agent) Clear() error { return a.prepareLive(a.ctx, nil, "")() }
 
 // Preparing messages never submits them. A clear records the new
 // baseline first so it is durable on resume. The session retries a
 // clear next run if this one ends before compaction starts.
-func (a *agent) prepareLive(ctx context.Context, in *core.UserInput) func() error {
+func (a *agent) prepareLive(ctx context.Context, in *core.UserInput, clearID string) func() error {
 	var batch liveBatch
 	if a.prepare != nil {
-		batch = a.prepare(ctx, in)
+		batch = a.prepare(ctx, in, clearID)
 	} else if in != nil {
 		batch.messages = []core.UserInput{*in}
 	}

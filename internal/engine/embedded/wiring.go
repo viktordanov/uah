@@ -180,7 +180,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	} else if sc != nil && len(sc.Approve) > 0 {
 		w.ask = sc.ask(w.ask, w.mode.get) // before the auto-reviewer, as a rule would be
 	}
-	s, err := w.openStore(ctx, req, messages, opts.Clear)
+	s, err := w.openStore(ctx, req, messages, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
 	first := compaction.Trigger("")
 	switch {
-	case opts.Clear, s.clearID != "":
+	case s.clearing:
 		first = compaction.TriggerClear
 	case opts.Compact:
 		first = compaction.TriggerManual
@@ -288,7 +288,7 @@ func (w *wiring) continueWith(req core.Request, next func(context.Context) *engi
 		messages := []core.UserInput{in.Input}
 		var batch liveBatch
 		if s := w.prepared; s != nil {
-			batch = w.prepare(ctx, req, s.liveDraft(), messages, false)
+			batch = w.prepare(ctx, req, s.liveDraft(), messages, "")
 		}
 		if ctx.Err() != nil || !in.Accept() {
 			return nil

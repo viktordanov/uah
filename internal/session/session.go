@@ -154,6 +154,7 @@ type Session struct {
 	compactFocus string
 	// clearPending is a /clear the engine has not started yet.
 	clearPending bool
+	clearID      string // empty for an older sidecar
 	// held are injected messages waiting for the next run (Inject).
 	held []core.UserInput
 	// wake are the held injected messages that should start a run
@@ -203,6 +204,7 @@ type Session struct {
 	savedQueue      []string // what the sidecar keeps as Queued
 	savedQueueBytes []int    // matching original submission lengths
 	savedClear      bool     // last clear_pending written with the queue
+	savedClearID    string
 	savedHeld       []string // what the sidecar keeps as Held
 	savedHeldIDs    []string // matching notification IDs in HeldIDs
 	// goal is the session's goal and its accounting (goal.go).
