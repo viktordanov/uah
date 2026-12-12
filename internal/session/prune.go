@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -53,6 +54,7 @@ const (
 	managedCache    = "managed"
 	cacheUnverified = "ownership could not be verified"
 	cacheChanged    = "cache or activity changed during the scan"
+	cacheUnmeasured = "could not measure all cache payloads"
 )
 
 // PruneCaches previews by default. It takes no writable index or metadata
@@ -131,11 +133,13 @@ func (out *CachePrune) discover(ctx context.Context, sessions *os.File, index ca
 		}
 		op, err := openDiskChild(operations, id, true)
 		if err != nil {
+			out.unreadable(sessions, id, "", err)
 			continue
 		}
 		for _, scratch := range ScratchDirNames() {
 			temp, err := openDiskChild(op, scratch, true)
 			if err != nil {
+				out.unreadable(sessions, id, scratch, err)
 				continue
 			}
 			out.collect(ctx, sessions, index, id, temp, scratch)
@@ -170,9 +174,32 @@ func (out *CachePrune) collect(ctx context.Context, sessions *os.File, index cac
 			out.Managed += item.Bytes
 		}
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	if !errors.Is(err, fs.ErrNotExist) && !out.unreadable(sessions, id, scratch, err) {
 		out.Caches = append(out.Caches, item)
 	}
+}
+
+// An inaccessible registered path may hide payloads. Missing paths, links
+// and non-directories have no cache tree here that we could safely count.
+func (out *CachePrune) unreadable(sessions *os.File, id, scratch string, err error) bool {
+	if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
+		return false
+	}
+	record, err := readCacheRecord(sessions, id)
+	if err != nil {
+		return false
+	}
+	before := len(out.Caches)
+	for _, entry := range record.Caches {
+		if scratch == "" || entry.Scratch == scratch {
+			out.Caches = append(out.Caches, CacheItem{
+				Session: id, Path: filepath.Join("sessions", "operations", id, entry.Scratch, cacheRoot, goCacheName),
+				Kind: "unmanaged", Action: skipCache, Reason: cacheUnmeasured,
+			})
+		}
+	}
+
+	return len(out.Caches) != before
 }
 
 func (idx cacheIndex) owner(sessions, dir *os.File, id, scratch string) (cacheDirectory, bool) {
@@ -180,7 +207,13 @@ func (idx cacheIndex) owner(sessions, dir *os.File, id, scratch string) (cacheDi
 	if err != nil || !privateCacheFile(info) {
 		return cacheDirectory{}, false
 	}
-	identity := diskID(info)
+
+	return idx.registered(sessions, dir, id, scratch, diskID(info))
+}
+
+// Matching registration allows read-only accounting. Deletion also requires
+// a private root, checked again by owner on each pass through the path.
+func (idx cacheIndex) registered(sessions, dir *os.File, id, scratch string, identity diskIdentity) (cacheDirectory, bool) {
 	record, err := readCacheRecord(sessions, id)
 	if err != nil || idx.dirs[identity] != 1 || !record.matches(dir, scratch, identity) {
 		return cacheDirectory{}, false
@@ -195,17 +228,22 @@ func (idx cacheIndex) owner(sessions, dir *os.File, id, scratch string) (cacheDi
 }
 
 func (c *CacheItem) inspect(ctx context.Context, sessions, dir *os.File, idx cacheIndex, scratch string) {
-	owner, ok := idx.owner(sessions, dir, c.Session, scratch)
+	info, err := dir.Stat()
+	if err != nil {
+		c.Reason = cacheUnmeasured
+		return
+	}
+	owner, ok := idx.registered(sessions, dir, c.Session, scratch, diskID(info))
 	if !ok {
 		return
 	}
 	c.owner, c.Kind = owner, managedCache
 	tree, err := inspectCache(ctx, dir, owner.Device, false)
+	c.snapshot, c.Bytes, c.LastUsed = tree.cacheSnapshot, tree.bytes, tree.newest
 	if err != nil {
-		c.Reason = cacheChanged
+		c.Reason = cacheUnmeasured
 		return
 	}
-	c.snapshot, c.Bytes, c.LastUsed = tree.cacheSnapshot, tree.bytes, tree.newest
 	locks, reason := idx.lockFamily(sessions, c.Session)
 	defer locks.close()
 	c.lease = locks.lease
@@ -221,6 +259,11 @@ func (c *CacheItem) inspect(ctx context.Context, sessions, dir *os.File, idx cac
 func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIndex, policy CachePolicy, at time.Time) error {
 	remaining := out.Managed
 	if policy.Budget != nil {
+		for _, c := range out.Caches {
+			if c.Reason == cacheUnmeasured {
+				return fmt.Errorf("cannot determine cache budget: %s in %s", cacheUnmeasured, c.Path)
+			}
+		}
 		defer func() { out.OverBudget = max(remaining-*policy.Budget, 0) }()
 	}
 	for i := range out.Caches {

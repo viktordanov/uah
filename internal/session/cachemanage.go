@@ -75,12 +75,20 @@ func registerGoCache(sessionsDir, id, scratch string) error {
 		return err
 	}
 	defer parent.Close()
-	err = unix.Mkdirat(int(parent.Fd()), goCacheName, 0o700)
-	if err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	created := err == nil
 	dir, err := openDiskChild(parent, goCacheName, true)
+	if errors.Is(err, fs.ErrNotExist) {
+		name, stageErr := record.stage(sessions, parent, scratch)
+		if stageErr != nil {
+			return stageErr
+		}
+		if err := publishCache(int(parent.Fd()), name); err != nil {
+			return fmt.Errorf("publish Go cache: %w", err)
+		}
+		if err := parent.Sync(); err != nil {
+			return err
+		}
+		dir, err = openDiskChild(parent, goCacheName, true)
+	}
 	if err != nil {
 		return err
 	}
@@ -89,27 +97,50 @@ func registerGoCache(sessionsDir, id, scratch string) error {
 	if err != nil || !privateCacheFile(info) {
 		return fs.ErrPermission
 	}
-	identity := diskID(info)
-	if !created {
-		if !record.matches(dir, scratch, identity) {
-			return errors.New("an existing directory has no matching ownership record")
-		}
+	if !record.matches(dir, scratch, diskID(info)) {
+		return errors.New("an existing directory has no matching ownership record")
+	}
 
-		return nil
+	return nil
+}
+
+// Publish only after the staging directory and ownership record are durable.
+// Each attempt has a fresh name. An interrupted attempt stays in scratch and
+// cannot block a retry or grant ownership of an existing go-build directory.
+func (r *cacheRecord) stage(sessions, parent *os.File, scratch string) (string, error) {
+	name := ".go-build-" + uuid.NewString()
+	if err := unix.Mkdirat(int(parent.Fd()), name, 0o700); err != nil {
+		return "", err
+	}
+	dir, err := openDiskChild(parent, name, true)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err != nil || !privateCacheFile(info) {
+		return "", fs.ErrPermission
 	}
 	if names, err := dir.Readdirnames(1); !errors.Is(err, io.EOF) || len(names) != 0 {
-		return errors.New("new cache directory is not empty")
+		return "", errors.New("new cache directory is not empty")
 	}
+	identity := diskID(info)
 	entry := cacheDirectory{Scratch: scratch, ID: uuid.NewString(), Device: identity.device, Inode: identity.inode}
 	if err := writeNewCacheFile(dir, cacheIDFile, []byte(entry.ID+"\n")); err != nil {
-		return err
+		return "", err
+	}
+	if err := dir.Sync(); err != nil {
+		return "", err
 	}
 	// A user may have cleared an earlier directory entirely. Its identity
 	// does not transfer to a replacement, even under the same name.
-	record.Caches = slices.DeleteFunc(record.Caches, func(c cacheDirectory) bool { return c.Scratch == scratch })
-	record.Caches = append(record.Caches, entry)
+	r.Caches = slices.DeleteFunc(r.Caches, func(c cacheDirectory) bool { return c.Scratch == scratch })
+	r.Caches = append(r.Caches, entry)
+	if !r.valid(r.SessionID) {
+		return "", fs.ErrInvalid
+	}
 
-	return saveCacheRecord(sessions, record)
+	return name, saveCacheRecord(sessions, *r)
 }
 
 func privateCacheFile(info fs.FileInfo) bool {
@@ -135,18 +166,26 @@ func cacheParent(sessions *os.File, id, scratch string, create bool) (*os.File, 
 				return nil, err
 			}
 		}
-		next, err := openDiskChild(dir, name, true)
+		next, err := openPrivateCacheDir(dir, name)
 		_ = dir.Close()
 		if err != nil {
 			return nil, err
 		}
-		info, err := next.Stat()
-		if err != nil || !privateCacheFile(info) {
-			_ = next.Close()
-
-			return nil, fs.ErrPermission
-		}
 		dir = next
+	}
+
+	return dir, nil
+}
+
+func openPrivateCacheDir(parent *os.File, name string) (*os.File, error) {
+	dir, err := openDiskChild(parent, name, true)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := dir.Stat(); err != nil || !privateCacheFile(info) {
+		_ = dir.Close()
+
+		return nil, fs.ErrPermission
 	}
 
 	return dir, nil
@@ -217,5 +256,5 @@ func saveCacheRecord(dir *os.File, record cacheRecord) error {
 		return err
 	}
 
-	return nil
+	return dir.Sync()
 }

@@ -67,6 +67,9 @@ func inspectCache(ctx context.Context, dir *os.File, device int64, verify bool) 
 	if err != nil {
 		return tree, err
 	}
+	if !privateCacheFile(info) {
+		tree.reason = unsafeCache
+	}
 	tree.rootID, tree.rootModified = diskID(info), info.ModTime()
 	err = tree.visit(ctx, dir, "", "")
 	copy(tree.digest[:], tree.sum.Sum(nil))
@@ -86,9 +89,17 @@ func (t *cacheTree) visit(ctx context.Context, dir *os.File, bucket, executableK
 		}
 		name := info.Name()
 		id := diskID(info)
-		if !privateCacheFile(info) || id.device != t.device {
+		if id.device != t.device {
+			return errDiskReplacement
+		}
+		if !privateCacheFile(info) {
+			// A permissive umask can leave Go's buckets and files group
+			// writable. Count their lengths without opening the payloads.
+			// Any such entry still protects the entire cache from deletion.
 			t.reason = unsafeCache
-			continue
+			if !info.IsDir() && !info.Mode().IsRegular() {
+				continue
+			}
 		}
 		fmt.Fprintf(t.sum, "%q %d %d %d %d\n", name, id.inode, info.Size(), info.ModTime().UnixNano(), info.Mode())
 		if info.IsDir() {
@@ -239,13 +250,13 @@ func (p cachePayload) namedAt(dir *os.File, name string) bool {
 // Never remove a directory or recursively delete a path. Each component
 // is opened relative to the verified root without following links.
 func (p cachePayload) unlink(root *os.File) error {
-	dir, err := openDiskChild(root, p.bucket, true)
+	dir, err := openPrivateCacheDir(root, p.bucket)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
 	if p.executable != "" {
-		dir, err = openDiskChild(dir, p.key, true)
+		dir, err = openPrivateCacheDir(dir, p.key)
 		if err != nil {
 			return err
 		}
