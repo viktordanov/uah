@@ -15,11 +15,21 @@ import (
 // originator and User-Agent; the models request sends the same.
 const codexOriginator = "uah-core"
 
+// NewCodexExportSource uses the same login and tier policy as NewSource,
+// but rejects a malformed catalog before filtering it for the export.
+func NewCodexExportSource(base string, getenv func(string) string) (Source, error) {
+	if base == "" {
+		base = Endpoints[ProviderCodex].BaseURL
+	}
+
+	return newCodexSource(base, getenv, ParseCodexExport)
+}
+
 // newCodexSource lists the ChatGPT backend's models for the Codex login, as
 // Codex does for ChatGPT auth: GET {base}/models?client_version=…, with the
 // headers the engine sends to {base}/responses. The login's transport sets
 // the credentials on each request and refreshes them as the engine does.
-func newCodexSource(base string, getenv func(string) string) (Source, error) {
+func newCodexSource(base string, getenv func(string) string, parse func([]byte) ([]Model, error)) (Source, error) {
 	base, err := codexBaseURL(base)
 	if err != nil {
 		return nil, err
@@ -46,7 +56,7 @@ func newCodexSource(base string, getenv func(string) string) (Source, error) {
 			"originator": codexOriginator,
 			"User-Agent": codexOriginator,
 		},
-		parse: parseCodex, personal: codexauth.AccountKind(creds.PlanHint()) == "personal", policyURL: strings.TrimSuffix(base, "/codex") + "/wham/config/bundle",
+		parse: parse, personal: codexauth.AccountKind(creds.PlanHint()) == "personal", policyURL: strings.TrimSuffix(base, "/codex") + "/wham/config/bundle",
 	}, nil
 }
 
@@ -73,7 +83,7 @@ func parseOpenAI(body []byte) ([]Model, error) {
 		return nil, fmt.Errorf("invalid models response: %w", err)
 	}
 	if list.Data == nil && list.Models != nil {
-		return parseCodex(body)
+		return ParseCodex(body)
 	}
 	out := make([]Model, 0, len(list.Data))
 	for _, d := range list.Data {
@@ -89,7 +99,7 @@ func parseOpenAI(body []byte) ([]Model, error) {
 		}
 		out = append(out, Model{ID: d.ID, DisplayName: d.Name, Description: d.Description, ContextWindow: window})
 	}
-	sortModels(out)
+	SortModels(out)
 
 	return out, nil
 }
@@ -117,7 +127,7 @@ func parseOllama(body []byte) ([]Model, error) {
 			out = append(out, Model{ID: id, DisplayName: t.Name})
 		}
 	}
-	sortModels(out)
+	SortModels(out)
 
 	return out, nil
 }
@@ -141,7 +151,7 @@ func enrich(provider string, list []Model) []Model {
 			list[i] = b
 		}
 	}
-	sortModels(list)
+	SortModels(list)
 
 	return list
 }

@@ -216,3 +216,33 @@ func TestEndpoints_MatchTheEngine(t *testing.T) {
 		assert.Equal(t, p.APIKeyEnv, ep.KeyEnv, p.Name)
 	}
 }
+
+func TestCodexExportChecksEveryLiveRow(t *testing.T) {
+	t.Parallel()
+	vars := env(map[string]string{"CODEX_HOME": codexHome(t, "test-export")})
+	for _, body := range []string{
+		`{"models":[{"slug":"good"},{}]}`,
+		`{"models":[{"slug":"good"},{"slug":" "}]}`,
+		`{"models":[{"slug":"good"},{"slug":"good"}]}`,
+		`{"models":[{"slug":"one","slug":"two"}]}`,
+		`{"models":[{"slug":"one","Slug":"two"}]}`,
+		`{"models":[{"Slug":"one","slug":"two"}]}`,
+		`{"models":[{"slug":"one","context_window":5,"CONTEXT_WINDOW":10}]}`,
+		`{"models":[{"slug":"one"}],"Models":[{"slug":"two"}]}`,
+	} {
+		var last *http.Request
+		srv := serve(t, "/models", body, &last)
+		src, err := models.NewCodexExportSource(srv.URL, vars)
+		require.NoError(t, err)
+		result, err := src.Fetch(t.Context(), "")
+		require.Error(t, err)
+		require.Empty(t, result.Models)
+	}
+	var last *http.Request
+	srv := serve(t, "/models", `{"models":[{"slug":"good","context_window":10,"unused":true}]}`, &last)
+	src, err := models.NewCodexExportSource(srv.URL, vars)
+	require.NoError(t, err)
+	result, err := src.Fetch(t.Context(), "")
+	require.NoError(t, err)
+	require.Equal(t, []models.Model{{ID: "good", ContextWindow: 10}}, result.Models)
+}

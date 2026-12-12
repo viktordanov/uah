@@ -232,7 +232,7 @@ func checkMCP(ctx context.Context, cfg config.Config, workspace string, stderr i
 	defer m.Close()
 	_, _ = m.Tools(ctx) // waits for each server; a failed one is reported below
 	checks := make([]Check, 0, len(cfg.MCPServers))
-	for _, st := range m.Status() { //nolint:contextcheck // Tools already started them
+	for _, st := range m.Status() {
 		checks = append(checks, mcpCheck(st, cfg.MCPServers[st.Name]))
 	}
 

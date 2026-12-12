@@ -71,8 +71,9 @@ uah mcp list                                             # every server, its sta
 ```
 
 - **In the TUI,** `/mcp` shows each server and its tools. A server's prompts are commands (`/mcp__docs__review main.go`, quoted arguments kept together), and its resources come after `@` with your files: `@docs:docs://index` adds the resource to the message. The agent lists and reads resources itself, with `list_mcp_resources` and `read_mcp_resource`.
-- **Connecting:** servers connect when a TUI session opens, before any message (`uah exec` connects them on its first run), and stop with the session; `/clear` keeps them, and `/new` and `/resume` reconnect them once; `/new` also picks up a server added while the TUI runs. One that fails to start is shown then and left out; with `required = true`, every message fails until the server is fixed and `/new` connects it.
-- **Restarts and tool changes:** a server that stops restarts after 1, 2, 4, 8, and 16 s, at most 5 times in a row, and keeps its tools meanwhile, so the prompt cache holds; a call made while it restarts waits for it. A changed tool list applies from your next message, never in the middle of a turn.
+- **Connecting.** The TUI connects enabled servers when the session opens, even before the first message. `uah exec` connects the servers its tools can use on demand. `/clear` keeps connections. `/new` and `/resume` reconnect, picking up configuration changes.
+- **Choosing a server.** Name the tool, for example `mcp__docs__search`, or say `use docs` to wait for that server. A run also waits for servers named by its tool allowlist or role and any required servers it can use. A failed required server stops that run. Other servers share 250 ms to get ready. A notice names pending servers. Their tools become available on the next run once connected.
+- **Restarts and tool changes.** A disconnected server retries after 1, 2, 4, 8 and 16 seconds. The active run keeps its tools, and calls wait for a restart within the tool timeout. The next run picks up changes. The model and scripts using `uah tool` see the same set throughout a run.
 - **Calls** run in the background, so the agent keeps working, and each asks for approval by its tool's `approval_mode`.
 - **OAuth tokens** are kept in the OS keyring (or a 0600 file without one) and refreshed as they expire. A server that needs a login shows "needs login" in `/mcp` and `uah doctor`, and reconnects at the next message once `uah mcp login`, in any terminal, stored a new login.
 
@@ -590,9 +591,13 @@ uah sessions                           # this directory's sessions, newest first
 uah sessions --search "flaky parser"   # sessions whose prompts or answers contain the words
 uah sessions show 3f2a                 # the transcript and the prompt cache line (--json)
 uah sessions --json -C ~/src/app --since 2026-09-29T08:00:00Z   # a directory's sessions active since then
+uah sessions du                        # disk usage by session, largest first (--bytes, --json)
 uah sessions rm 3f2a                   # delete a session with its runs and subagents (--dry-run, --json)
 ```
 
+- **`uah sessions du`** reads the session, run and image directories without modifying them or opening the index. It lists all sessions and subagents, with the age of their last recorded activity. Use `--bytes` for exact file lengths or `--json` for full IDs and age in seconds.
+  - History includes session metadata. Run records, tool logs and images have separate columns. Shared includes images used by multiple sessions, files with no known owner and hard links counted once. The scan skips symlinks. It counts large files even when a metadata record or transcript line exceeds the 8 MiB limit for attribution.
+  - Managed caches have matching ownership records. Legacy counts directories called `go-build` directly under session scratch. Other scratch has its own column. Scratch stays outside `max_disk`. These sizes measure file lengths and do not predict how much space deletion would free.
 - **`uah sessions rm`** removes the session's files, its tool output, its run records, its rows in the index, and the same for each subagent it started. It refuses while a run holds the session's lock; `--force` removes the session anyway.
 - **For programs:** each session's sidecar, `~/.uah/sessions/<id>.uah.json`, has its `workspace`, its `first_prompt` (200 characters), its `last_activity`, and its `last_sequence`, so a program can find a session and see that it changed from that file alone. `last_sequence` is the `Sequence` of the last item in the [session file](../internal/sessionfile/README.md) when the last turn ended.
 - **A session another program wrote**, such as a conversation converted from another harness into a [session file](../internal/sessionfile/README.md#history-another-program-wrote), is listed, shown, and resumed like any other, with 0 runs until uah runs it; `--search` finds it once it has a run.

@@ -30,7 +30,7 @@ import (
 // so a tool added or changed here reaches both. approvals bounds the hooks
 // and approvals of the calls: the run's context, ended early by an
 // interrupt.
-func (w *wiring) tools(ctx, approvals context.Context, req core.Request, sessionID session.ID) (tool.Registry, error) {
+func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request, sessionID session.ID) (tool.Registry, error) {
 	scope := w.e.scope(string(sessionID))
 	req.SessionID = string(sessionID)
 	policy := w.e.cfg.Tools
@@ -44,7 +44,7 @@ func (w *wiring) tools(ctx, approvals context.Context, req core.Request, session
 		background, sandboxed bool
 		b                     sandboxedBash
 	)
-	translators.Bash, b, sandboxed, background = w.wireBash(ctx, approvals, req, scope, string(sessionID), translators.Bash)
+	translators.Bash, b, sandboxed, background = w.wireBash(runCtx, approvals, req, scope, string(sessionID), translators.Bash)
 	var skills []tool.Skill
 	var skillErrs []error
 	if !w.e.cfg.NoSkills {
@@ -63,29 +63,25 @@ func (w *wiring) tools(ctx, approvals context.Context, req core.Request, session
 	for _, err := range skillErrs {
 		_, _ = fmt.Fprintf(w.l.Stderr, "skill error> %s\n", err)
 	}
-	mcpTools, err := w.mcpTools(ctx)
+	catalog, mp, err := w.mcpCatalog(ctx, scope, req)
 	if err != nil {
 		return nil, err
 	}
 	never := w.e.cfg.Approver != nil && w.e.cfg.Approver.Policy() == approval.Never
 	gate := w.mcpGate(approvals, never)
-	gate.approved = scope.approvesTool
-	resources := w.e.cfg.MCP != nil && w.e.cfg.MCP.HasServers()
-	var servers []string
-	if resources {
-		servers = w.e.cfg.MCP.Names()
-	}
-	mp := newMCPPolicy(policy, servers, func(msg string) { _, _ = fmt.Fprintf(w.l.Stderr, "mcp> %s\n", msg) })
+	gate.approved = scope.mcpApprovals(mp, catalog.Tools)
+	resources := len(catalog.Ready) > 0
+	allowed := scope.mcpTools(mp.tools(catalog.Tools), mp)
+	allowed = slices.DeleteFunc(slices.Clone(allowed), func(t mcp.Tool) bool { return slices.Contains(req.DisallowedTools, t.Name) })
 	if policy.Restricted() {
 		gate.servers = mp.allowsServer
-	}
-	allowed := mp.tools(mcpTools)
-	if policy.Restricted() {
 		w.opAllowed = operationAllowed(policy, allowed, mp.allowsServer)
 	}
-	registry = withMCP(registry, scope.mcpTools(allowed), resources, scope.disallowResources(req.DisallowedTools), gate)
+	disallowed := scope.disallowResources(req.DisallowedTools)
+	w.mcpRun = mcpRun{ready: catalog.Ready, tools: allowed, resources: bridgeResources(resources, disallowed)}
+	registry = withMCP(registry, w.mcpRun, gate)
 	if w.bridge != nil {
-		w.updateBridge(req, scope.mcpTools(allowed), bridgeResources(resources, scope.disallowResources(req.DisallowedTools)), gate)
+		w.updateBridge(req, gate)
 	}
 	registry = withPatch(registry, offersPatch(w.e.models, req), w.patchGate(approvals, req))
 	registry = w.withAgents(registry, req)
@@ -97,7 +93,7 @@ func (w *wiring) tools(ctx, approvals context.Context, req core.Request, session
 
 	registry = withPreToolUse(approvals, registry, w.e.cfg.Hooks, req, w.l.SessionsDir)
 
-	registry = withPolicy(registry, policy, allowed, mcpTools)
+	registry = withPolicy(registry, policy, allowed, catalog.Tools)
 	if scope.closed() {
 		registry = closedRegistry{registry}
 	}
@@ -116,9 +112,14 @@ func (w *wiring) tools(ctx, approvals context.Context, req core.Request, session
 // where the environment policy drops PATH, commands could not find uah,
 // so the model is not told of it.
 func (w *wiring) offersBridge(scope *scope, disallowed []string) bool {
-	return !w.e.cfg.NoToolBridge && w.e.cfg.Sandbox != nil && w.e.cfg.MCP != nil && w.e.cfg.MCP.HasServers() && sandbox.ProcIsolated() &&
-		w.e.cfg.Env.Getenv(w.getenv, "PATH")("PATH") != "" &&
-		!scope.closed() && scope.commandTimeout() == 0 && !slices.Contains(disallowed, tool.BashName)
+	if w.e.cfg.NoToolBridge || w.e.cfg.Sandbox == nil || w.e.cfg.MCP == nil ||
+		!w.e.cfg.Tools.Allows(tool.BashName) || scope.commandTimeout() != 0 || slices.Contains(disallowed, tool.BashName) ||
+		!sandbox.ProcIsolated() || w.e.cfg.Env.Getenv(w.getenv, "PATH")("PATH") == "" {
+		return false
+	}
+	_, want := w.selectMCP(scope, core.Request{DisallowedTools: disallowed}, nil)
+
+	return len(want) > 0
 }
 
 // wireBash puts the run's commands, background shells, and the scope's
@@ -161,6 +162,7 @@ func (w *wiring) openBridge(scope *scope, disallowed []string, sessionID string)
 
 		return
 	}
+	br.update(bridgeState{}) // revoke the old run’s tools before waiting for this one
 	w.bridge = br
 }
 
@@ -186,14 +188,13 @@ func bridgeResources(offered bool, disallowed []string) []string {
 // model's own call), and the PreToolUse hooks. A call that needs the user
 // after the run ended, from a background shell, is refused with the
 // reason, as the run's ask is gone.
-func (w *wiring) updateBridge(req core.Request, tools []mcp.Tool, resources []string, gate mcpGate) {
-	tools = slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool { return slices.Contains(req.DisallowedTools, t.Name) })
+func (w *wiring) updateBridge(req core.Request, gate mcpGate) {
 	notify := w.notify
 	if notify == nil {
 		notify = w.emit
 	}
 	w.bridge.update(bridgeState{
-		manager: w.e.cfg.MCP, tools: tools, resources: resources, servers: gate.servers, gate: gate,
+		manager: w.e.cfg.MCP, tools: w.mcpRun.tools, resources: w.mcpRun.resources, ready: w.mcpRun.ready, servers: gate.servers, gate: gate,
 		hooks: w.e.cfg.Hooks, hookBase: hooks.Input{
 			Event: hooks.PreToolUse, SessionID: req.SessionID, RunID: req.RunID, Cwd: req.Workspace,
 			Model: req.Model, Effort: req.Effort, TranscriptPath: filepath.Join(w.l.SessionsDir, req.SessionID+".session.jsonl"),
@@ -288,27 +289,6 @@ func (w *wiring) mcpGate(ctx context.Context, never bool) mcpGate {
 	}
 
 	return g
-}
-
-// mcpTools returns the MCP servers' tools, starting the servers on the
-// first run unless an interactive session connected them as it opened; a
-// server that fails to start is reported and left out.
-func (w *wiring) mcpTools(ctx context.Context) ([]mcp.Tool, error) {
-	m := w.e.cfg.MCP
-	if m == nil {
-		return nil, nil
-	}
-	tools, err := m.Tools(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to start MCP servers: %w", err)
-	}
-	for _, s := range m.Status() { //nolint:contextcheck // started above; servers outlive the run
-		if s.State == mcp.StateFailed || s.State == mcp.StateNeedsLogin {
-			_, _ = fmt.Fprintf(w.l.Stderr, "mcp> %s: %s\n", s.Name, s.Error)
-		}
-	}
-
-	return tools, nil
 }
 
 // policy is the configured sandbox policy for the request's workspace,

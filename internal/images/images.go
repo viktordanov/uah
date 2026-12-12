@@ -9,6 +9,7 @@ package images
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -62,22 +63,24 @@ func Split(text string) (string, []Image) {
 	if !strings.Contains(text, tagPrefix) {
 		return text, nil
 	}
-	lines := strings.Split(text, "\n")
-	end := len(lines)
+	// Walk only the suffix. Splitting the whole message would allocate
+	// an entry per line even if most of it is plain text.
 	var imgs []Image
-	for end > 0 {
-		img, ok := parseTag(lines[end-1])
+	for text != "" {
+		start := strings.LastIndexByte(text, '\n') + 1
+		img, ok := parseTag(text[start:])
 		if !ok {
 			break
 		}
-		imgs = append([]Image{img}, imgs...)
-		end--
+		imgs = append(imgs, img)
+		text = text[:max(0, start-1)]
 	}
 	if len(imgs) == 0 {
 		return text, nil
 	}
+	slices.Reverse(imgs)
 
-	return strings.TrimRight(strings.Join(lines[:end], "\n"), "\n"), imgs
+	return strings.TrimRight(text, "\n"), imgs
 }
 
 // Display is the text as the transcript shows it: the placeholders stay,
