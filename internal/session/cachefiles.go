@@ -285,7 +285,10 @@ func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, 
 		return err
 	}
 	if !authorized() {
-		return errors.New("cache root or ownership changed during removal")
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("cache ownership, family or root changed during removal")
 	}
 	dir, err = p.parent(root)
 	if err != nil {

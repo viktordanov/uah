@@ -313,13 +313,13 @@ func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheInd
 	if err := budget.confirm(ctx, sessions, idx, c, remove); err != nil {
 		return err
 	}
-	if !idx.recordsCurrent(ctx, sessions) || !c.stillOwned(ctx, sessions.Name(), idx, &locks) || !tree.pathsCurrent(ctx, dir) {
-		return nil
+	if !c.stillOwned(ctx, sessions.Name(), idx, &locks) || !tree.pathsCurrent(ctx, dir) {
+		return ctx.Err()
 	}
 	c.Action, c.Reason = "would delete", ""
 	if remove {
-		// All family locks stay held. A changed store timestamp triggers
-		// a fresh family check in addition to the per-file owner checks.
+		// Keep family locks held while each file is verified and its
+		// ownership and family relationships are checked again.
 		c.Removed, err = tree.remove(ctx, dir, func() bool {
 			return c.stillOwned(ctx, sessions.Name(), idx, &locks)
 		})

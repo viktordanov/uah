@@ -101,7 +101,7 @@ func (ctx afterCacheRead) Err() error {
 
 func TestPruneCachesRechecksAfterLastHashBlock(t *testing.T) {
 	t.Parallel()
-	for _, change := range []string{"cancel", "pin", "lease", "mode", "name", "bucket"} {
+	for _, change := range []string{"cancel", "cancel during authorization", "pin", "lease", "mode", "name", "bucket"} {
 		t.Run(change, func(t *testing.T) {
 			f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
 			require.NoError(t, os.Remove(f.payload))
@@ -152,8 +152,14 @@ func TestPruneCachesRechecksAfterLastHashBlock(t *testing.T) {
 					require.NoError(t, os.Chtimes(f.dir, tree.rootStamp.modTime(), tree.rootStamp.modTime()))
 				}
 			})
-			n, err := tree.remove(ctx, dir, func() bool { return item.stillOwned(t.Context(), f.sessions, idx, &locks) })
-			if change == "cancel" {
+			n, err := tree.remove(ctx, dir, func() bool {
+				if change == "cancel during authorization" {
+					cancel()
+				}
+
+				return item.stillOwned(ctx, f.sessions, idx, &locks)
+			})
+			if strings.HasPrefix(change, "cancel") {
 				assert.ErrorIs(t, err, context.Canceled)
 			} else {
 				assert.Error(t, err)

@@ -238,3 +238,80 @@ func TestPruneCachesUnrelatedWriteBeforeSelection(t *testing.T) {
 	assert.Equal(t, int64(3), out.Selected)
 	assert.FileExists(t, f.payload)
 }
+
+// Preserve the path, size, mtime and directory stamp. Replacing the
+// file by rename would exercise the directory-change path instead.
+func rewriteCacheMetadata(t *testing.T, path, body string) {
+	t.Helper()
+	dir, err := os.Open(filepath.Dir(path))
+	require.NoError(t, err)
+	defer dir.Close()
+	store, err := fileStamp(dir)
+	require.NoError(t, err)
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, before.Size(), int64(len(body)))
+	cacheWrite(t, path, body)
+	require.NoError(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after))
+	require.Equal(t, before.ModTime(), after.ModTime())
+	now, err := fileStamp(dir)
+	require.NoError(t, err)
+	require.Equal(t, store, now)
+}
+
+func TestPruneCachesInPlaceClaimDuringRemoval(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"uuid", "directory", "invalid then valid"} {
+		t.Run(name, func(t *testing.T) {
+			f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+			next := cacheData(t, f.dir, "def")
+			require.Less(t, f.payload, next)
+			store, err := openCacheSessions(f.sessions)
+			require.NoError(t, err)
+			defer store.Close()
+			record, err := readCacheRecord(store, f.id)
+			require.NoError(t, err)
+			owner := record.Caches[0]
+			record.SessionID = "hidden"
+			record.Caches[0].ID = "00000000-0000-4000-8000-000000000001"
+			record.Caches[0].Inode ^= 1
+			require.True(t, record.valid(record.SessionID))
+			before, err := json.Marshal(record)
+			require.NoError(t, err)
+			if name == "directory" {
+				record.Caches[0].Inode = owner.Inode
+			} else {
+				record.Caches[0].ID = owner.ID
+			}
+			require.True(t, record.valid(record.SessionID))
+			claim, err := json.Marshal(record)
+			require.NoError(t, err)
+			if name == "invalid then valid" {
+				before[0] = '!'
+			}
+			path := filepath.Join(f.sessions, record.SessionID+cacheRecordSuffix)
+			cacheWrite(t, path, string(before))
+			ctx := afterCacheUnlink{Context: t.Context(), first: f.payload, change: sync.OnceFunc(func() {
+				rewriteCacheMetadata(t, path, string(claim))
+			})}
+			policy := CachePolicy{Delete: true, Budget: new(int64)}
+			if name == "directory" {
+				old := time.Now().Add(-time.Hour)
+				require.NoError(t, os.Chtimes(next, old, old))
+				policy = CachePolicy{Delete: true, OlderThan: time.Minute}
+			}
+			report, err := PruneCaches(ctx, f.state, policy)
+			require.Error(t, err)
+			require.Len(t, report.Caches, 1)
+			assert.Equal(t, "interrupted", report.Caches[0].Action)
+			assert.Equal(t, int64(3), report.Removed)
+			assert.Zero(t, report.OverBudget)
+			assert.NoFileExists(t, f.payload)
+			assert.FileExists(t, next)
+			assert.Zero(t, f.deleteAll(t).Removed, "the competing claim stays protective on retry")
+		})
+	}
+}

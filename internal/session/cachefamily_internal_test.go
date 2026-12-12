@@ -282,3 +282,68 @@ func TestPruneCachesSidecarReadRace(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCachesReparentDuringRemoval(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"join", "malformed", "unrelated", "new sidecar then join"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, program := executableCache(t)
+			first, second := cachedAction(t, program, 0), cachedAction(t, program, 1)
+			require.Less(t, first, second)
+			require.Less(t, second, program)
+			idle, free := strings.Repeat("i", len(f.id)), strings.Repeat("f", len(f.id))
+			for _, id := range []string{idle, free} {
+				require.NoError(t, writeSidecar(f.sessions, id, Sidecar{Source: SourceRun}))
+			}
+			parent := sidecarPath(f.sessions, "middle")
+			var use cacheUse
+			defer func() { use.close() }()
+			start := func() {
+				cacheWrite(t, parent, `{"parent":"`+idle+`"}`)
+				require.NoError(t, writeSidecar(f.sessions, "leaf", Sidecar{Source: SourceSubagent, Parent: "middle"}))
+				var err error
+				use, err = beginCacheUse(f.sessions, "leaf", "middle")
+				require.NoError(t, err)
+				require.Len(t, use, 2)
+			}
+			candidate := t.Context()
+			trigger := first
+			if scenario == "new sidecar then join" {
+				candidate = afterCacheUnlink{Context: candidate, first: first, change: sync.OnceFunc(start)}
+				trigger = second
+			} else {
+				start()
+			}
+			body := `{"parent":"` + f.id + `"}`
+			switch scenario {
+			case "malformed":
+				body = body[:len(body)-1] + "]"
+			case "unrelated":
+				body = `{"parent":"` + free + `"}`
+			}
+			ctx := afterCacheUnlink{Context: candidate, first: trigger, change: sync.OnceFunc(func() {
+				rewriteCacheMetadata(t, parent, body)
+			})}
+			report, err := PruneCaches(ctx, f.state, CachePolicy{Delete: true, Budget: new(int64)})
+			if scenario == "unrelated" {
+				require.NoError(t, err)
+				assert.Equal(t, int64(353), report.Removed)
+				assert.NoFileExists(t, program)
+				return
+			}
+			require.Error(t, err)
+			require.Len(t, report.Caches, 1)
+			assert.Equal(t, "interrupted", report.Caches[0].Action)
+			assert.Zero(t, report.OverBudget)
+			assert.NoFileExists(t, first)
+			assert.FileExists(t, program)
+			if trigger == second {
+				assert.Equal(t, int64(350), report.Removed)
+				assert.NoFileExists(t, second)
+			} else {
+				assert.Equal(t, int64(175), report.Removed)
+				assert.FileExists(t, second)
+			}
+		})
+	}
+}

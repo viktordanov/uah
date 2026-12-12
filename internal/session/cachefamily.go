@@ -18,6 +18,7 @@ import (
 // Cache cleanup needs a complete family graph. The size limit for the
 // read-only disk report must never turn a valid child into a new root.
 type cacheSidecar struct {
+	name   string // basename for descriptor-relative checks before each unlink
 	stamp  cacheRecordStamp
 	parent string
 	child  bool
@@ -69,7 +70,7 @@ func readCacheSidecar(ctx context.Context, sessions *os.File, name string, buf [
 	if err != nil || fields == nil {
 		return cacheSidecar{}, fs.ErrInvalid
 	}
-	sc := cacheSidecar{stamp: stamp, parent: string(fields.Parent.text), child: fields.Source.text == SourceSubagent}
+	sc := cacheSidecar{name: name, stamp: stamp, parent: string(fields.Parent.text), child: fields.Source.text == SourceSubagent}
 	// A parent must fit in one filename. In particular it must never
 	// be the clipped prefix of a large string.
 	if sc.parent != "" && (!diskSessionID(sc.parent) || utf8.RuneCountInString(sc.parent) > 255) {
@@ -147,11 +148,13 @@ func (idx cacheIndex) sidecarCurrent(sessions *os.File, id string) bool {
 	return err == nil && now == before.stamp
 }
 
-// Recheck known names after hashing a candidate. An unrelated sidecar
-// rewritten in place can join this family without touching the directory.
 func (idx cacheIndex) sidecarsCurrent(ctx context.Context, sessions *os.File) bool {
-	for id := range idx.sidecars {
-		if ctx.Err() != nil || !idx.sidecarCurrent(sessions, id) {
+	for _, sc := range idx.sidecars {
+		if ctx.Err() != nil {
+			return false
+		}
+		now, err := recordStamp(sessions, sc.name)
+		if err != nil || now != sc.stamp {
 			return false
 		}
 	}

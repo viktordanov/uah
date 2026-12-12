@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"runtime"
 	"strings"
@@ -46,8 +48,22 @@ func recordStamp(sessions *os.File, name string) (cacheRecordStamp, error) {
 	return cacheStamp(&st), err
 }
 
-// Check every original record once per candidate after hashing the
-// entire tree. Include invalid records that could become competing claims.
+// A sidecar update can trigger another directory scan. Reuse an
+// unchanged registration, including a previously invalid one.
+func (idx cacheIndex) registrationEntries(sessions *os.File, id, name string, stamp cacheRecordStamp) ([]cacheDirectory, error) {
+	if idx.records[name] == stamp {
+		return idx.entries[id], nil
+	}
+	record, err := readCacheRecord(sessions, id)
+	if absentCachePath(err) || errors.Is(err, fs.ErrInvalid) {
+		return nil, nil
+	}
+
+	return record.Caches, err
+}
+
+// Include invalid records. An in-place edit can turn any one of them
+// into a competing claim without touching the sessions directory.
 func (idx cacheIndex) recordsCurrent(ctx context.Context, sessions *os.File) bool {
 	for name, before := range idx.records {
 		if ctx.Err() != nil {

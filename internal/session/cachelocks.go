@@ -91,17 +91,14 @@ func (old cacheIndex) refresh(ctx context.Context, sessions *os.File) (cacheInde
 			return idx, fmt.Errorf("stat %s: %w", name, err)
 		}
 		idx.records[name] = stamp
-		record, err := readCacheRecord(sessions, id)
-		if absentCachePath(err) || errors.Is(err, fs.ErrInvalid) {
-			continue
-		}
+		entries, err := old.registrationEntries(sessions, id, name, stamp)
 		if err != nil {
 			// Even an owner with no operations directory can claim a
 			// different cache's UUID or inode. No deletion is safe.
 			return idx, fmt.Errorf("cannot verify unique ownership from %s: %w", name, err)
 		}
-		idx.entries[id] = record.Caches
-		for _, entry := range record.Caches {
+		idx.entries[id] = entries
+		for _, entry := range entries {
 			idx.ids[entry.ID]++
 			idx.dirs[diskIdentity{entry.Device, entry.Inode}]++
 		}
@@ -132,7 +129,7 @@ func (idx cacheIndex) family(id string) []string {
 // Lease and runner locks must already exist for the owner. Never create
 // a lock to preview a prune, or to bless a directory copied from elsewhere.
 type cacheLocks struct {
-	checked cacheRecordStamp
+	checked cacheIndex
 	files   []*os.File
 	guards  map[string]cacheRecordStamp // zero means the name must remain absent
 	last    time.Time
@@ -184,27 +181,44 @@ func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 	return nil
 }
 
-// Check the held family and the owner's history again before each
-// unlink. The first call also checks for in-place changes elsewhere.
-// A new or renamed entry updates the store stamp. Rebuild the graph on
-// change so an unrelated session refresh need not interrupt removal.
+// An unrelated sidecar can join the family in place, without touching
+// the sessions directory. On any change, rebuild from the most recent
+// checked graph. Retain newly discovered names for the next unlink.
+// Recheck the stamps after a potentially expensive sidecar decode.
+func (idx cacheIndex) familyCurrent(ctx context.Context, sessions *os.File, id string, locks *cacheLocks, stamp cacheRecordStamp) bool {
+	last := locks.checked
+	if stamp == last.stamp && last.sidecarsCurrent(ctx, sessions) {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	fresh, err := last.refresh(ctx, sessions)
+	if err != nil || !maps.Equal(fresh.records, idx.records) ||
+		!slices.Equal(fresh.family(id), idx.family(id)) || !slices.Equal(fresh.orphans, idx.orphans) ||
+		!fresh.sidecarsCurrent(ctx, sessions) {
+		return false
+	}
+	locks.checked = fresh
+
+	return true
+}
+
+// Both preview and deletion authorize a candidate once. Actual removal
+// repeats these metadata checks after hashing each file. The open sessions
+// handle lets every check resolve just one name without following links.
 func (idx cacheIndex) locksCurrent(ctx context.Context, sessions *os.File, id string, locks *cacheLocks) bool {
 	current, err := fileStamp(sessions)
 	if err != nil || current.file != idx.stamp.file {
 		return false
 	}
-	first := locks.checked == (cacheRecordStamp{})
-	if first {
-		locks.checked = idx.stamp
-	}
-	if current != locks.checked || first && !idx.sidecarsCurrent(ctx, sessions) {
-		fresh, err := idx.refresh(ctx, sessions)
-		if err != nil || !maps.Equal(fresh.records, idx.records) ||
-			!slices.Equal(fresh.family(id), idx.family(id)) || !slices.Equal(fresh.orphans, idx.orphans) {
-			return false
-		}
+	if !idx.familyCurrent(ctx, sessions, id, locks, current) || !idx.recordsCurrent(ctx, sessions) {
+		return false
 	}
 	for name, before := range locks.guards {
+		if ctx.Err() != nil {
+			return false
+		}
 		now, err := recordStamp(sessions, name)
 		if before == (cacheRecordStamp{}) && errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -214,12 +228,8 @@ func (idx cacheIndex) locksCurrent(ctx context.Context, sessions *os.File, id st
 		}
 	}
 	after, err := fileStamp(sessions)
-	if err != nil || after != current {
-		return false
-	}
-	locks.checked = current
 
-	return ctx.Err() == nil
+	return err == nil && after == current && ctx.Err() == nil
 }
 
 func (idx cacheIndex) lockFamily(sessions *os.File, id string) (cacheLocks, string) {
@@ -230,6 +240,7 @@ func (idx cacheIndex) lockFamily(sessions *os.File, id string) (cacheLocks, stri
 	if _, orphan := slices.BinarySearch(idx.orphans, id); orphan {
 		return locks, "unverified parent, check the session sidecar"
 	}
+	locks.checked = idx
 	locks.guards = make(map[string]cacheRecordStamp)
 	for _, sid := range append(idx.family(id), idx.orphans...) {
 		if err := locks.take(sessions, sid, id); err != nil {
