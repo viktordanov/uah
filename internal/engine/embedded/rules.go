@@ -247,9 +247,9 @@ const (
 )
 
 type projectRules struct {
-	text, version string
-	inPrompt      bool
-	err           error
+	text, version, shown string
+	inPrompt             bool
+	err                  error
 }
 
 // Setup named each file by its discovery path. Classify that name
@@ -307,14 +307,14 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 			}
 		}
 
-		return projectRules{err: err}
+		return projectRules{err: err, shown: loaded}
 	}
 	inPrompt := display == loaded
 	if s.baseline == "" && inPrompt {
 		s.baseline = fingerprint(contextprep.Update(contextprep.InstructionsTopic, project))
 	}
 
-	return projectRules{text: project, version: version(project), inPrompt: inPrompt}
+	return projectRules{text: project, version: version(project), inPrompt: inPrompt, shown: loaded}
 }
 
 var omittedRulesVersion = fingerprint("omitted")
@@ -347,11 +347,15 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 		// A reset or interruption may have left only the baseline.
 		// A patch refusal may have delivered the last readable rules
 		// in a tool result that the next summary can discard.
+		advice := "Keep the last known rules."
+		if s.lastProject.text == "" && !s.recoverProject(project.shown) {
+			advice = "No verified copy of the workspace instructions is available."
+		}
 		known := s.known[contextprep.InstructionsTopic]
 		if last := s.lastProject; last.text != "" && (known == "" || known == refreshRequired) {
 			out = s.change(out, contextprep.InstructionsTopic, last.version, last.text)
 		}
-		text := contextprep.Update(topic, "Could not refresh the workspace instructions. Keep the last known rules. "+project.err.Error())
+		text := contextprep.Update(topic, "Could not refresh the workspace instructions. "+advice+" "+project.err.Error())
 		s.remember(text)
 
 		return s.change(out, topic, fingerprint(text), text)

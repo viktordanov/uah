@@ -40,7 +40,7 @@ func (s *preparedState) liveDraft() *preparedState {
 
 func (s *preparedState) cloneDraft() *preparedState {
 	return &preparedState{
-		opened: s.opened, source: s.source, baseline: s.baseline, lastProject: s.lastProject,
+		opened: s.opened, source: s.source, baseline: s.baseline, lastProject: s.lastProject, archive: s.archive,
 		known: maps.Clone(s.known), directoryRules: maps.Clone(s.directoryRules),
 		draft: &steerChanges{base: s}, paths: slices.Clone(s.paths), recent: s.recent.Clone(),
 	}
@@ -54,6 +54,7 @@ func (s *preparedState) acceptClear(next *preparedState, state permissionState, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.opened, s.baseline, s.lastProject = next.opened, next.baseline, next.lastProject
+	s.archive = next.archive
 	s.known, s.directoryRules, s.delivered = next.known, next.directoryRules, next.delivered
 	s.paths, s.recent = next.paths, next.recent
 	s.modes.remember(state, corrections)

@@ -79,6 +79,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		if reset {
 			corrections[0].ID = preparedID + clearBaseline + strings.TrimPrefix(corrections[0].ID, preparedID)
 		}
+		s.archiveBaseline(corrections[0].ID, project)
 		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
 		s.delivered = nil
 		prior := s.directoryRules

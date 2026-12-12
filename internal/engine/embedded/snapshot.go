@@ -59,6 +59,7 @@ type preparedState struct {
 	// Retain the last trusted project correction separately from the
 	// active scope cache. A clear can need it if a refresh fails.
 	lastProject ruleUpdate
+	archive     *projectArchive
 	// Recent bounds the text held for each active directory. It can
 	// survive a failed refresh during a clear or after a patch refusal.
 	directoryRules map[string]ruleUpdate
@@ -132,7 +133,7 @@ func replayWithClear(items []sessionstore.Item, cuts compaction.Cuts, source *ru
 			continue
 		}
 		if in.Kind != inbox.InputDeveloper {
-			tasks.observe(i, in)
+			tasks.observeReplay(state, i, in)
 			continue
 		}
 		id, tagged := strings.CutPrefix(string(in.ID), preparedID)
@@ -149,6 +150,7 @@ func replayWithClear(items []sessionstore.Item, cuts compaction.Cuts, source *ru
 				held.baseline(state, id, i, pathsFrom, tasks.afterResponse)
 			}
 			state.replayBaseline(id, tagged)
+			state.archive = tasks.takeArchive(string(in.ID))
 		} else if tagged {
 			state.recordUpdate(text, storedVersion(item), i)
 			if contextprep.Topic(text) == contextprep.WorkspaceTopic {
@@ -223,6 +225,9 @@ func (s *preparedState) recordUpdate(text, version string, index int) {
 			s.directoryRules = make(map[string]ruleUpdate)
 		}
 		s.directoryRules[topic] = ruleUpdate{text: text, version: version}
+	}
+	if topic == contextprep.InstructionsTopic {
+		s.archive = nil
 	}
 	if text == contextprep.WithdrawRules() {
 		clear(s.delivered)

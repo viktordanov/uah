@@ -23,15 +23,27 @@ const (
 )
 
 func (w *wiring) openingSettings(effort string) (inbox.Input, error) {
-	control, err := controlInput(inbox.ControlMessage{Mode: inbox.UpdateSettings, Parameters: inbox.Settings{ReasoningEffort: reasoningEffort(effort)}})
+	msg := inbox.ControlMessage{Mode: inbox.UpdateSettings, Parameters: inbox.Settings{ReasoningEffort: reasoningEffort(effort)}}
+	prefix := discoveryOff
+	var archive *projectArchive
+	if s := w.prepared; s != nil && s.source != nil {
+		prefix = discoveryOn
+		s.mu.Lock()
+		archive = s.archive
+		s.mu.Unlock()
+		if archive != nil {
+			msg.Reason = archive.body
+		}
+	}
+	control, err := controlInput(msg)
 	if err != nil {
 		return inbox.Input{}, err
 	}
-	prefix := discoveryOff
-	if w.prepared != nil && w.prepared.source != nil {
-		prefix = discoveryOn
+	if msg.Reason != "" {
+		control.ID = archive.control.ID
+	} else {
+		control.ID = inbox.ID(prefix) + control.ID
 	}
-	control.ID = inbox.ID(prefix) + control.ID
 
 	return control, nil
 }
@@ -41,10 +53,20 @@ func (w *wiring) openingSettings(effort string) (inbox.Input, error) {
 // Untagged older sessions retain their previous discovery behavior.
 type discoveryTasks struct {
 	disabled      bool
+	project       inbox.Input
 	indices       [128]int
 	count         int
 	afterResponse int
 	provisional   int // ignore prior tasks until a steer supersedes the active response
+}
+
+// Disabling preparation alone need not withdraw the existing visible
+// rules. It does end recovery of a hidden startup copy on re-enable.
+func (d *discoveryTasks) observeReplay(s *preparedState, i int, in inbox.Input) {
+	d.observe(i, in)
+	if d.disabled {
+		s.archive = nil
+	}
 }
 
 func (d *discoveryTasks) observe(i int, in inbox.Input) {
@@ -53,8 +75,10 @@ func (d *discoveryTasks) observe(i int, in inbox.Input) {
 		switch {
 		case strings.HasPrefix(string(in.ID), discoveryOff):
 			d.disabled = true
+			d.project = inbox.Input{}
 		case strings.HasPrefix(string(in.ID), discoveryOn):
 			d.disabled = false
+			d.project = in
 		}
 	case inbox.InputExternal:
 		d.provisional = 0
