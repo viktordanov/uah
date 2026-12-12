@@ -8,12 +8,9 @@ import (
 	"sync"
 )
 
-// bundledJSON is the offline fallback: the fields uah uses from the ChatGPT
-// backend's model list of 2026-12-12, in Codex's shape so the backend's
-// response and this file share one parser. The models that list lacks
-// (gpt-daybreak-*, gpt-5.5) are from Codex's
-// codex-rs/models-manager/models.json at rust-v0.159.1. TestRefreshBundled
-// rewrites the file from a cached list (see the package README).
+// bundledJSON is the offline fallback in the same shape as the provider
+// response. cmd/modelgen merges the approved metadata, stable Codex tag
+// and earlier entries. See catalog-sources.json for the date and pins.
 //
 //go:embed bundled.json
 var bundledJSON []byte
@@ -98,8 +95,8 @@ func (c codexModel) model() Model {
 	return m
 }
 
-// parseCodex reads Codex's ModelsResponse.
-func parseCodex(body []byte) ([]Model, error) {
+// ParseCodex reads Codex's ModelsResponse.
+func ParseCodex(body []byte) ([]Model, error) {
 	var resp codexModels
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("invalid models response: %w", err)
@@ -116,7 +113,7 @@ func parseCodex(body []byte) ([]Model, error) {
 }
 
 var bundledOnce = sync.OnceValue(func() []Model {
-	models, err := parseCodex(bundledJSON)
+	models, err := ParseCodex(bundledJSON)
 	if err != nil {
 		panic("the bundled model catalog is invalid: " + err.Error())
 	}

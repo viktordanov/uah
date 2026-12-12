@@ -1,0 +1,179 @@
+package main
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"reflect"
+	"slices"
+
+	"github.com/viktordanov/uah/internal/models"
+)
+
+type expectation struct {
+	ID        string `json:"id"`
+	From      string `json:"from"`
+	Window    int64  `json:"window"`
+	Updates   bool   `json:"updates"`
+	Patch     string `json:"patch"`
+	Verbosity string `json:"verbosity"`
+}
+
+type metadata struct {
+	Provider string         `json:"provider"`
+	Models   []models.Model `json:"models"`
+}
+
+// combine prefers the approved provider export, then the pinned tag, then
+// the previous bundle. The account list can never remove an offline model.
+func combine(log io.Writer, tag, export, old []byte) ([]models.Model, []expectation, error) {
+	var live metadata
+	if err := strict(export, &live); err != nil {
+		return nil, nil, fmt.Errorf("metadata-only provider export: %w", err)
+	}
+	if live.Provider != models.ProviderCodex || len(live.Models) == 0 {
+		return nil, nil, errors.New("expected non-empty openai-codex metadata")
+	}
+	stable, err := readList(tag)
+	if err != nil {
+		return nil, nil, fmt.Errorf("stable: %w", err)
+	}
+	prior, err := readList(old)
+	if err != nil {
+		return nil, nil, fmt.Errorf("bundle: %w", err)
+	}
+	// Keep the runtime parser's ordering for the stable and prior entries.
+	slices.SortStableFunc(live.Models, func(a, b models.Model) int {
+		if n := cmp.Compare(a.Priority, b.Priority); n != 0 {
+			return n
+		}
+
+		return cmp.Compare(a.ID, b.ID)
+	})
+	sources := []struct {
+		name string
+		list []models.Model
+	}{
+		{"provider", live.Models}, {"stable", stable}, {"retained", prior},
+	}
+	have := make(map[string]string)
+	var out []models.Model
+	var fixture []expectation
+	for _, src := range sources {
+		seen := map[string]bool{}
+		for _, m := range src.list {
+			if m.ID == "" || seen[m.ID] || m.ContextWindow <= 0 || m.Priority <= 0 {
+				return nil, nil, fmt.Errorf("%s: duplicate or incomplete metadata for %q", src.name, m.ID)
+			}
+			seen[m.ID] = true
+			if have[m.ID] != "" {
+				continue
+			}
+			have[m.ID] = src.name
+			m.Priority = len(out) + 1
+			out = append(out, m)
+			fixture = append(fixture, expectation{m.ID, src.name, m.ContextWindow, m.EffortUpdates, m.ApplyPatchTool, m.DefaultVerbosity})
+			fmt.Fprintf(log, "%s %s\n", src.name, m.ID)
+		}
+	}
+	changes(log, prior, stable, out, have)
+
+	return out, fixture, nil
+}
+
+func readList(data []byte) ([]models.Model, error) {
+	var envelope struct {
+		Models []json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return nil, err
+	}
+	list, err := models.ParseCodex(data)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 || len(list) != len(envelope.Models) {
+		return nil, errors.New("empty list or missing model ID")
+	}
+
+	return list, nil
+}
+
+// changes lists facts for human review, never the contents of a prompt.
+func changes(log io.Writer, prior, stable, out []models.Model, sources map[string]string) {
+	inTag := make(map[string]bool)
+	for _, m := range stable {
+		inTag[m.ID] = true
+	}
+	old := make(map[string]models.Model)
+	for _, m := range prior {
+		old[m.ID] = m
+		if !inTag[m.ID] {
+			fmt.Fprintf(log, "absent from stable: %s (%s)\n", m.ID, sources[m.ID])
+		}
+		if sources[m.ID] != "provider" {
+			fmt.Fprintf(log, "absent from provider: %s (%s)\n", m.ID, sources[m.ID])
+		}
+	}
+	for _, m := range out {
+		was, ok := old[m.ID]
+		if !ok {
+			fmt.Fprintf(log, "added %s\n", m.ID)
+		}
+		if ok && was.MinClientVersion != m.MinClientVersion {
+			fmt.Fprintf(log, "%s minimum client %s -> %s\n", m.ID, was.MinClientVersion, m.MinClientVersion)
+		}
+		if ok && !maps.Equal(was.ReasoningHelp, m.ReasoningHelp) {
+			fmt.Fprintf(log, "%s effort descriptions changed\n", m.ID)
+		}
+		if !slices.Equal(was.ReasoningLevels, m.ReasoningLevels) || was.DefaultEffort != m.DefaultEffort {
+			fmt.Fprintf(log, "%s efforts %v (%s) -> %v (%s)\n", m.ID, was.ReasoningLevels, was.DefaultEffort, m.ReasoningLevels, m.DefaultEffort)
+		}
+		if was.ApplyPatchTool != m.ApplyPatchTool || !reflect.DeepEqual(was.Persistent, m.Persistent) {
+			fmt.Fprintf(log, "review %s tool or persistent-mode policy\n", m.ID)
+		}
+	}
+}
+
+// schemaDiff compares even fields ignored by the runtime, including
+// fields inside nested objects and arrays. Only the names are printed.
+func schemaDiff(log io.Writer, tag []byte, fields []string) bool {
+	var root any
+	if err := json.Unmarshal(tag, &root); err != nil {
+		return true
+	}
+	got := map[string]bool{}
+	paths(root, "", got)
+	changed := false
+	for _, k := range slices.Sorted(maps.Keys(got)) {
+		if !slices.Contains(fields, k) {
+			fmt.Fprintln(log, "unknown field", k)
+			changed = true
+		}
+	}
+	for _, k := range fields {
+		if !got[k] {
+			fmt.Fprintln(log, "removed field", k)
+			changed = true
+		}
+	}
+
+	return changed
+}
+
+func paths(x any, prefix string, out map[string]bool) {
+	switch v := x.(type) {
+	case map[string]any:
+		for k, child := range v {
+			out[prefix+k] = true
+			paths(child, prefix+k+".", out)
+		}
+	case []any:
+		for _, child := range v {
+			paths(child, prefix, out)
+		}
+	}
+}

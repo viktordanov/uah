@@ -32,7 +32,7 @@ func sessionFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name: "model", Aliases: []string{"m"}, Usage: "model ID",
-			DefaultText: app.DefaultCodexModel + " on openai-codex and openai when your login lists it, else " + app.PreviousCodexModel + ", else " + app.FallbackCodexModel + " (openai: gpt-6-astra); or the resumed session's", Sources: cli.EnvVars(app.EnvModel),
+			DefaultText: app.DefaultCodexModel + " on openai-codex and openai when your login lists it, else " + app.PreviousCodexModel + ", else " + app.FallbackCodexModel + " (openai: " + app.OpenAIFallbackModel + "); or the resumed session's", Sources: cli.EnvVars(app.EnvModel),
 		},
 		&cli.StringFlag{
 			Name: "effort", Aliases: []string{"e"}, Usage: "thinking level: " + strings.Join(session.SessionEfforts, ", ") + " (persistent: Codex's persistent mode, on a model that lists it)",

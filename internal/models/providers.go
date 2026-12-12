@@ -46,7 +46,7 @@ func newCodexSource(base string, getenv func(string) string) (Source, error) {
 			"originator": codexOriginator,
 			"User-Agent": codexOriginator,
 		},
-		parse: parseCodex, personal: codexauth.AccountKind(creds.PlanHint()) == "personal", policyURL: strings.TrimSuffix(base, "/codex") + "/wham/config/bundle",
+		parse: ParseCodex, personal: codexauth.AccountKind(creds.PlanHint()) == "personal", policyURL: strings.TrimSuffix(base, "/codex") + "/wham/config/bundle",
 	}, nil
 }
 
@@ -73,7 +73,7 @@ func parseOpenAI(body []byte) ([]Model, error) {
 		return nil, fmt.Errorf("invalid models response: %w", err)
 	}
 	if list.Data == nil && list.Models != nil {
-		return parseCodex(body)
+		return ParseCodex(body)
 	}
 	out := make([]Model, 0, len(list.Data))
 	for _, d := range list.Data {
