@@ -351,7 +351,7 @@ func (m *Manager) send(parentID, id, message string, interrupt bool) (string, er
 // wait returns when any of the children reaches a final status, with every
 // final one's status, or when the timeout passes. An unknown child is
 // final as not_found.
-func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (map[string]Status, bool, error) {
+func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (waitResult, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	// The same children are counted down as up, even if resume_agent
@@ -374,35 +374,51 @@ func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeo
 	}()
 	for {
 		m.mu.Lock()
-		out := map[string]Status{}
-		for _, id := range ids {
-			c, ok := m.find(parentID, id)
-			switch {
-			case !ok:
-				out[id] = Status{State: engine.AgentNotFound}
-			case c.status.Final() && c.noting == c.gen && c.noting > 0:
-				// Its notification is on its way: the next change says
-				// whether it reached the live run.
-			case c.status.Final():
-				out[id] = c.reported()
-				if w := c.unhold(); w != nil {
-					m.outboxOf(parentID).push(w) // it waits on the parent's session
-				}
-			}
-		}
+		result, found := m.finalStatuses(parentID, ids)
 		changed := m.changed
 		m.mu.Unlock()
-		if len(out) > 0 {
-			return out, false, nil
+		if found {
+			return result, nil
 		}
 		select {
 		case <-changed:
 		case <-timer.C:
-			return map[string]Status{}, true, nil
+			return newWaitResult(map[string]Status{}, true), nil
 		case <-ctx.Done():
-			return nil, false, fmt.Errorf("the wait stopped: %w", ctx.Err())
+			return waitResult{}, fmt.Errorf("the wait stopped: %w", ctx.Err())
 		}
 	}
+}
+
+// Fit the result before consuming any notification. Holding the manager
+// lock keeps a follow-up from changing the generation between these steps.
+// Even a result too large to return a single status ends the wait.
+func (m *Manager) finalStatuses(parentID string, ids []string) (waitResult, bool) {
+	out := map[string]Status{}
+	for _, id := range ids {
+		c, ok := m.find(parentID, id)
+		switch {
+		case !ok:
+			out[id] = Status{State: engine.AgentNotFound}
+		case c.status.Final() && c.noting == c.gen && c.noting > 0:
+			// The next change says whether the note reached the live run.
+		case c.status.Final():
+			out[id] = c.reported()
+		}
+	}
+	if len(out) == 0 {
+		return waitResult{}, false
+	}
+	result := newWaitResult(out, false)
+	for id := range result.Status {
+		if c, ok := m.find(parentID, id); ok {
+			if w := c.unhold(); w != nil {
+				m.outboxOf(parentID).push(w) // it waits on the parent's session
+			}
+		}
+	}
+
+	return result, true
 }
 
 // closeAgent closes a child and its descendants and returns its status

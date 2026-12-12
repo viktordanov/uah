@@ -49,7 +49,7 @@ func TestCompletionDuringWaitCancellation(t *testing.T) {
 				defer cancel()
 				done := make(chan error, 1)
 				go func() {
-					_, _, err := m.wait(ctx, c.parent, []string{c.id}, time.Minute)
+					_, err := m.wait(ctx, c.parent, []string{c.id}, time.Minute)
 					done <- err
 				}()
 				synctest.Wait()
@@ -131,7 +131,7 @@ func TestIdleSettlementReleasesStall(t *testing.T) {
 		m.children[c.id] = c
 		m.observe(c, session.Idle{})
 		c.stalled = "stalled"
-		c.stopping = &stallStop{gen: 1, ready: make(chan struct{}), timer: time.NewTimer(stallGrace), interrupted: true}
+		c.stopping = &stallStop{gen: 1, ready: make(chan struct{}), timer: time.NewTimer(stallGrace)}
 		if expired {
 			m.expireStall(c, c.stopping)
 		}
@@ -167,8 +167,8 @@ func TestCompletionCompetingWaiters(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan result, 1)
 				go func() {
-					statuses, _, err := m.wait(ctx, c.parent, []string{c.id}, time.Minute)
-					done <- result{statuses, err}
+					res, err := m.wait(ctx, c.parent, []string{c.id}, time.Minute)
+					done <- result{res.Status, err}
 				}()
 
 				return cancel, done

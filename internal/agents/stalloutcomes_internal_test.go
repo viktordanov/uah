@@ -69,7 +69,7 @@ func TestStallCanceledWait(t *testing.T) {
 		c.gen, c.waiters = 1, 1
 		c.status = Status{State: engine.AgentErrored, Message: "stalled"}
 		c.outcomes = []compaction.Outcome{{CallID: "call", JobID: "job", Command: "build", Exit: new(2)}}
-		c.stopping = &stallStop{gen: 1, ready: make(chan struct{}), timer: time.NewTimer(stallGrace), interrupted: true, idle: true}
+		c.stopping = &stallStop{gen: 1, ready: make(chan struct{}), timer: time.NewTimer(stallGrace), idle: true}
 		m.children[c.id] = c
 		var notes []string
 		m.parents[c.parent] = engine.AgentParent{Inject: func(note string) (func(), bool) {
@@ -112,4 +112,11 @@ func TestStallHeldNoteGeneration(t *testing.T) {
 		require.True(t, withdrawn, "a matching wait still withdraws its notification")
 		c.cancel()
 	}
+}
+
+func (m *Manager) StallInterrupted(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.children[id]
+	return c != nil && c.stopping != nil && c.stopping.interrupts == 0
 }

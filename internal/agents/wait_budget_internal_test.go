@@ -65,13 +65,14 @@ func TestWaitRetriesChildFacts(t *testing.T) {
 	}
 	m := &Manager{children: map[string]*child{"a": makeChild("a"), "b": makeChild("b")}}
 	wait := func(ids ...string) waitResult {
-		statuses, timeout, err := m.wait(t.Context(), "owner", ids, time.Second)
+		result, err := m.wait(t.Context(), "owner", ids, time.Second)
 		require.NoError(t, err)
-		return newWaitResult(statuses, timeout)
+		return result
 	}
 	got := wait("b", strings.Repeat("\\", 40001))
 	require.Contains(t, got.Note, "fewer")
 	require.Empty(t, got.Status)
+	require.Zero(t, m.children["b"].waited, "a wait returning no status must not consume the child's notification")
 	require.Len(t, wait("b").Facts["b"], 1, "complete retry after oversized result")
 	got = wait("b", "a")
 	require.Contains(t, got.Note, "fewer")

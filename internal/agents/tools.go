@@ -183,9 +183,8 @@ func runWait(ctx context.Context, m *Manager, call engine.AgentCall) (any, error
 	if err != nil {
 		return nil, err
 	}
-	statuses, timedOut, err := m.wait(ctx, parentID, a.Targets, timeout)
 
-	return newWaitResult(statuses, timedOut), err
+	return m.wait(ctx, parentID, a.Targets, timeout)
 }
 
 // waitTimeout is how long a wait_agent call with these arguments waits:

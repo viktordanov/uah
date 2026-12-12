@@ -25,7 +25,9 @@ func WaitResult(statuses map[string]Status, timedOut bool) string {
 
 // Wait is wait_agent without its one-minute minimum, for tests.
 func (m *Manager) Wait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (map[string]Status, bool, error) {
-	return m.wait(ctx, parentID, ids, timeout)
+	res, err := m.wait(ctx, parentID, ids, timeout)
+
+	return res.Status, res.TimedOut, err
 }
 
 // ChildOptions are the session options a default child of the parent's

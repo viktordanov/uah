@@ -13,10 +13,11 @@ import (
 const stallGrace = 6 * time.Second
 
 type stallStop struct {
-	gen                        int
-	ready                      chan struct{}
-	timer                      *time.Timer
-	interrupted, idle, expired bool
+	gen           int
+	ready         chan struct{}
+	timer         *time.Timer
+	interrupts    int
+	idle, expired bool
 }
 
 // stall asks the session to stop. The ordinary Idle event publishes the
@@ -37,13 +38,21 @@ func (m *Manager) stall(c *child) {
 	stop := &stallStop{gen: c.gen, ready: make(chan struct{})}
 	c.stopping = stop
 	stop.timer = time.AfterFunc(stallGrace, func() { m.expireStall(c, stop) })
+	m.interruptStall(c, stop)
+}
+
+// The first interrupt can arrive while a submission is still pending.
+// Every late RunStarted needs an interrupt of its own. Count each one
+// so no delayed interrupt can reach the next generation. Caller holds m.mu.
+func (m *Manager) interruptStall(c *child, stop *stallStop) {
+	stop.interrupts++
 	session := c.s
 	go func() {
 		_ = session.Interrupt()
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if c.stopping == stop {
-			stop.interrupted = true
+			stop.interrupts--
 			c.releaseStall()
 		}
 	}()
@@ -72,7 +81,7 @@ func (c *child) releaseStall() {
 	if stop == nil {
 		return
 	}
-	if !c.closed && (!stop.interrupted || !stop.idle || c.deferredNote) {
+	if !c.closed && (stop.interrupts != 0 || !stop.idle || c.deferredNote) {
 		return
 	}
 	c.stopping = nil

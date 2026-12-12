@@ -399,6 +399,7 @@ func (m *Manager) observe(c *child, e core.Event) (bool, *stopCheck) {
 		if stop := c.stopping; stop != nil && !stop.idle {
 			// A stalled startup can report RunStarted after the deadline.
 			c.runGen = stop.gen
+			m.interruptStall(c, stop)
 
 			return false, nil
 		}
