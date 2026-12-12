@@ -18,6 +18,7 @@ const (
 	toolPkg     = "github.com/viktordanov/uah-core/harness/tool"
 	coreBash    = toolPkg + "#BashName"
 	definitions = "StaticDefinitions"
+	offerField  = "offered"
 )
 
 // Resolve local names from constant declarations and the corresponding
@@ -44,7 +45,7 @@ func (a asset) localTool(root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	if !registration(source, pkg, name, a.Receiver) {
+	if !a.installed(source) || !registration(source, pkg, name, a.Receiver) {
 		return fmt.Errorf("missing registration of %s in %s", a.LocalSymbol, a.Registration)
 	}
 
@@ -292,9 +293,9 @@ func (p listPath) defines(receiver, registry, tools, llm, pkg, name string) bool
 	if !ok || len(base.Args) != 0 || !matches(base.Fun, receiver, "Registry", definitions) || !matches(p.result, p.list) {
 		return false
 	}
-	guard := []string{"offered"}
+	guard := []string{offerField}
 	if registry == "questionRegistry" {
-		guard = []string{"t", "offered"}
+		guard = []string{"t", offerField}
 	}
 	if !matches(p.guard, receiver, guard...) {
 		return false
@@ -309,6 +310,10 @@ func literalField(expr ast.Expr, pkg, typ, field string) ast.Expr {
 	if !ok || !matches(lit.Type, pkg, typ) {
 		return nil
 	}
+	return fieldValue(lit, field)
+}
+
+func fieldValue(lit *ast.CompositeLit, field string) ast.Expr {
 	var found ast.Expr
 	for _, el := range lit.Elts {
 		kv, ok := el.(*ast.KeyValueExpr)
@@ -324,4 +329,45 @@ func literalField(expr ast.Expr, pkg, typ, field string) ast.Expr {
 	}
 
 	return found
+}
+
+// A matching method on an unused registry does not install a tool.
+// The supported constructors are straight-line wrappers. Their single
+// return must carry the incoming registry and the actual offer argument.
+func (a asset) installed(f *ast.File) bool {
+	if a.Receiver == "" {
+		return true
+	}
+	var constructor *ast.FuncDecl
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != a.Constructor {
+			continue
+		}
+		if constructor != nil {
+			return false
+		}
+		constructor = fn
+	}
+	if constructor == nil || constructor.Body == nil || len(constructor.Body.List) != 1 {
+		return false
+	}
+
+	return a.wraps(constructor, importedName(f, toolPkg))
+}
+
+func (a asset) wraps(fn *ast.FuncDecl, tools string) bool {
+	params, results := fn.Type.Params, fn.Type.Results
+	if len(params.List) < 2 || results.NumFields() != 1 ||
+		!matches(results.List[0].Type, tools, "Registry") || !matches(params.List[0].Type, tools, "Registry") {
+		return false
+	}
+	field, kind := offerField, "bool"
+	if a.Receiver == "questionRegistry" {
+		field, kind = "t", "questionTranslator"
+	}
+	lit, ok := returned(fn.Body.List[0]).(*ast.CompositeLit)
+
+	return ok && matches(lit.Type, a.Receiver) && matches(params.List[1].Type, kind) &&
+		matches(fieldValue(lit, "Registry"), parameter(params, 0)) && matches(fieldValue(lit, field), parameter(params, 1))
 }

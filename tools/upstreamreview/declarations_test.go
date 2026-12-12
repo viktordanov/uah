@@ -138,7 +138,7 @@ func (tools registry) StaticDefinitions() []reg.Definition {
 			source := string(read(t, path))
 			if test.builtin {
 				a.LocalSymbol = coreBash
-				a.Receiver = ""
+				a.Receiver, a.Constructor = "", ""
 				source = enabled
 			}
 			if test.from == "" {
@@ -189,6 +189,19 @@ func TestUpstreamRegistrationReceivers(t *testing.T) {
 			write(t, filepath.Join(dir, file), read(t, filepath.Join("../..", file)))
 			typ := a.Receiver
 			require.NotEmpty(t, typ)
+			field, arg, constructor := "offered", "offered", "withPatch"
+			if typ == "questionRegistry" {
+				field, arg, constructor = "t", "t", "withQuestions"
+			}
+			init := "return " + typ + "{Registry: r, " + field + ": " + arg
+			require.Contains(t, src, init)
+			check(src, true)
+			check(strings.Replace(src, init, "return r // "+init, 1), false)
+			check(strings.Replace(src, init, "return "+typ+"{Registry: r", 1), false)
+			check(strings.Replace(src, init, "return "+typ+"{Registry: nil, "+field+": "+arg, 1), false)
+			check(strings.Replace(src, init, init+"Missing", 1), false)
+			check(strings.Replace(src, "func "+constructor+"(", "func legacyBuilder(", 1), false)
+			check(strings.Replace(src, init, "if true { return r }; "+init, 1), false)
 			method := "func (r " + typ + ") StaticDefinitions()"
 			require.Contains(t, src, method)
 			legacy := src + "\ntype legacy " + typ + "\n"
@@ -208,6 +221,10 @@ func TestUpstreamValidatesReceiver(t *testing.T) {
 		require.ErrorContains(t, a.validate(), "receiver")
 	}
 	a.Receiver = "registry"
+	for _, bad := range []string{"", "_", "pkg.withPatch"} {
+		a.Constructor = bad
+		require.ErrorContains(t, a.validate(), "constructor")
+	}
 	a.LocalSymbol = coreBash
 	require.ErrorContains(t, a.validate(), "standalone")
 }

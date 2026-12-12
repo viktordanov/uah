@@ -69,6 +69,7 @@ type asset struct {
 	LocalSymbol  string   `json:"local_symbol"`
 	Registration string   `json:"registration"`
 	Receiver     string   `json:"receiver,omitempty"`
+	Constructor  string   `json:"constructor,omitempty"`
 	WireTest     string   `json:"wire_test"`
 	Watch        []string `json:"watch"`
 	Keep         []string `json:"keep"`
@@ -160,11 +161,13 @@ func (a asset) validateTool() error {
 		return errors.New("tool needs a local constant and its registration file")
 	}
 	if a.LocalSymbol == coreBash {
-		if a.Receiver != "" {
+		if a.Receiver != "" || a.Constructor != "" {
 			return errors.New("builtin registration must be a standalone function")
 		}
 	} else if !token.IsIdentifier(a.Receiver) || a.Receiver == "_" {
 		return errors.New("tool needs a registry receiver type")
+	} else if !token.IsIdentifier(a.Constructor) || a.Constructor == "_" {
+		return errors.New("tool needs a registry constructor")
 	}
 	if !identifier.MatchString(a.UpstreamName) || !identifier.MatchString(a.LocalName) || !strings.Contains(a.Selector, `"`+a.UpstreamName+`"`) || a.WireTest == "" {
 		return errors.New("tool needs a declaration, upstream and local names and a wire test")

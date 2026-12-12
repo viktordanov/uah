@@ -122,6 +122,9 @@ import (
  msg "github.com/viktordanov/uah-core/harness/llm"
  reg "github.com/viktordanov/uah-core/harness/tool"
 )
+func withTest(r reg.Registry, allow bool) reg.Registry {
+ return registry{Registry:r, offered:allow}
+}
 type registry struct{ reg.Registry; offered bool }
 func (r registry) StaticDefinitions() []reg.Definition {
  list := r.Registry.StaticDefinitions()
@@ -135,7 +138,7 @@ func (r registry) StaticDefinitions() []reg.Definition {
 	f.m.Assets = []asset{
 		{ID: "prompt", Kind: "prompt", Path: modelFile, Selector: "sol", Reference: "internal/reference.md", Local: "internal/local.md", LocalSHA: digest([]byte(localPrompt)), Keep: []string{"You are uah."}, Omit: []string{"# Plugins"}, Adaptation: "Keep uah identity"},
 		{ID: "rubric", Kind: "rubric", Path: rubricFile, Local: "internal/rubric.md", LocalSHA: digest(rubric), Adaptation: "Verbatim"},
-		{ID: "shell", Kind: "tool", Path: shellFile, Selector: shellDecl, UpstreamName: "exec_command", LocalName: "Bash", LocalSymbol: "internal/tools.go#Tool", Registration: "internal/registration.go", Receiver: "registry", Local: "internal/tools.go", Adaptation: "Keep Bash", WireTest: "internal/engine/embedded/embedded_test.go#TestEmbedded_RunsToolsAndAnswers"},
+		{ID: "shell", Kind: "tool", Path: shellFile, Selector: shellDecl, UpstreamName: "exec_command", LocalName: "Bash", LocalSymbol: "internal/tools.go#Tool", Registration: "internal/registration.go", Receiver: "registry", Constructor: "withTest", Local: "internal/tools.go", Adaptation: "Keep Bash", WireTest: "internal/engine/embedded/embedded_test.go#TestEmbedded_RunsToolsAndAnswers"},
 		{ID: "metadata", Kind: "catalog", Path: modelFile, Local: "internal/bundled.json", Fields: []string{"context_window"}, Adaptation: "Retain overrides"},
 	}
 	refs := fmt.Sprintf("%s\trefs/tags/%s^{}\n%s\trefs/tags/%s^{}\n", f.m.Base.Commit, f.m.Base.Tag, f.m.Candidate.Commit, f.m.Candidate.Tag)

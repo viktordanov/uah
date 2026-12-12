@@ -128,7 +128,8 @@
       "wire_test": "internal/engine/embedded/patch_tool_test.go#TestPatch_IsCodexsCustomTool",
       "local_symbol": "internal/patch/tool.go#ToolName",
       "registration": "internal/engine/embedded/patchtool.go",
-      "receiver": "patchRegistry"
+      "receiver": "patchRegistry",
+      "constructor": "withPatch"
     },
     {
       "id": "shell-tool",
@@ -179,7 +180,8 @@
       "wire_test": "internal/engine/embedded/question_test.go#TestQuestions_Offered",
       "local_symbol": "internal/engine/question.go#QuestionToolName",
       "registration": "internal/engine/embedded/questiontool.go",
-      "receiver": "questionRegistry"
+      "receiver": "questionRegistry",
+      "constructor": "withQuestions"
     },
     {
       "id": "model-metadata",
