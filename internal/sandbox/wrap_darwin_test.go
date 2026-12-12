@@ -4,8 +4,11 @@ package sandbox_test
 
 import (
 	"bytes"
+	"encoding/pem"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,18 +166,30 @@ func TestWrapSeatbeltInheritedFd(t *testing.T) {
 
 func TestWrapSeatbeltNetwork(t *testing.T) {
 	ws := workspace(t, false)
-	probe := "/usr/bin/nc -z -w 3 1.1.1.1 443"
-	code, out := run(t, sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws}, probe, nil, nil)
+	// Exercise the real sandbox and a verified TLS handshake independently
+	// of public hosts, proxies and the machine's certificate store.
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("sandbox network ok"))
+	}))
+	defer server.Close()
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	require.NoError(t, os.WriteFile(filepath.Join(ws, "ca.pem"), cert, 0o600))
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	require.NoError(t, err)
+	// A blocked name lookup must not count as a blocked connection.
+	probe := "/usr/bin/nc -n -z -w 3 " + host + " " + port
+	p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws}
+	code, out := run(t, p, probe, nil, nil)
 	assert.NotZero(t, code, "network must be denied: %s", out)
 
-	if err := exec.CommandContext(t.Context(), "/bin/sh", "-c", probe).Run(); err != nil {
-		t.Skipf("no network outside the sandbox: %v", err)
-	}
-	p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws, Network: true}
+	p.Network = true
 	code, out = run(t, p, probe, nil, nil)
-	assert.Zero(t, code, out)
-	code, out = run(t, p, "/usr/bin/curl -sS -m 5 -o /dev/null https://example.com", nil, nil)
-	assert.Zero(t, code, "TLS and DNS with network: %s", out)
+	require.Zero(t, code, "numeric address with network: %s", out)
+	code, out = run(t, p, "/usr/bin/nc -4 -z -w 3 localhost "+port, nil, nil)
+	require.Zero(t, code, "localhost must resolve and accept connections: %s", out)
+	code, out = run(t, p, "/usr/bin/curl -q -fsS --noproxy '*' --cacert ca.pem -m 5 "+server.URL, nil, nil)
+	require.Zero(t, code, "TLS with network: %s", out)
+	assert.Equal(t, "sandbox network ok", out)
 }
 
 // TestWrapSeatbeltGoBuild records how go build behaves in workspace-write.

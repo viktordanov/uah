@@ -230,7 +230,7 @@ func TestQuestions_ChildWaitingIsNotStalled(t *testing.T) {
 	_, err := s.Submit("delegate")
 	require.NoError(t, err)
 	q := ev.questions()
-	time.Sleep(3 * time.Second) // three times StallAfter
+	require.True(t, e.mgr.CheckStallWhileAsking())
 	require.NoError(t, s.AnswerQuestions(q.ID, answer("Keep")))
 	assert.Equal(t, "done", ev.finished().Answer)
 	assert.Contains(t, answers(e), `{"completed":"decided"}`)
