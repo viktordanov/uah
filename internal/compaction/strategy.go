@@ -26,6 +26,9 @@ type Request struct {
 	// enables the original output-text heuristic only for offline replay.
 	Receipts   []Receipt
 	Historical bool
+	// Outstanding lists calls that could still produce a result when
+	// Input was built. A progress update cannot close one of these calls.
+	Outstanding []string
 	// Latest is the session's latest compaction; nil when there is none or
 	// it no longer matches the history.
 	Latest  *Record

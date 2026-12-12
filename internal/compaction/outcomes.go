@@ -247,6 +247,7 @@ func Handoff(outcomes []Outcome, seeded int) []Outcome {
 // keepResults marks evidence unavailable for elision. A shell start and
 // the later wait that reports its exit are distinct calls.
 func (r Request) keepResults(skip []string) []string {
+	skip = append(skip, r.Outstanding...)
 	history := newCommandHistory()
 	for _, v := range r.Receipts {
 		resolution := history.add(v.Outcome)

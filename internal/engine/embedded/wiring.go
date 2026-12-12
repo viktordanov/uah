@@ -322,7 +322,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		return cfg.BeforeCompact(ctx, string(s.id), t)
 	}
 
-	history.seeded = len(history.events)
+	history.seedBefore(s.early)
 
 	return &compactor{
 		history: history,

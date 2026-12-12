@@ -159,8 +159,13 @@ func (c *compactor) stop() error {
 }
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
-	// The job runs under the run's context, not this request's (see compactor).
-	if job := c.startOrJoin(req, opts); job != nil { //nolint:contextcheck // deliberately outlives the request
+	// The coordinator cancels an older request before recording a new
+	// turn. Check cancellation after capturing the turn's boundary.
+	boundary := c.history.boundary()
+	if err := ctx.Err(); err != nil {
+		return llm.Response{}, err
+	}
+	if job := c.startOrJoin(req, opts, boundary); job != nil { //nolint:contextcheck // deliberately outlives the request
 		select {
 		case <-job.done:
 		case <-ctx.Done():
@@ -225,7 +230,7 @@ func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
 
 // startOrJoin returns the compaction job this request waits for: the one in
 // progress, or a new one when a compaction is due; nil when none is.
-func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compactionJob {
+func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions, boundary toolBoundary) *compactionJob {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.job != nil {
@@ -240,7 +245,7 @@ func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compa
 	ctx, cancel := context.WithCancel(c.ctx)
 	job := &compactionJob{done: make(chan struct{}), cancel: cancel}
 	c.job = job
-	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used})
+	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, boundary: boundary})
 
 	return job
 }
@@ -280,9 +285,10 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 // compactionAsk is one compaction to run: why, the user's focus for a
 // /compact, and the context in use when it was due.
 type compactionAsk struct {
-	trigger compaction.Trigger
-	focus   string
-	used    int64
+	boundary toolBoundary
+	trigger  compaction.Trigger
+	focus    string
+	used     int64
 }
 
 // estimatorLocked estimates requests to the current model that offer

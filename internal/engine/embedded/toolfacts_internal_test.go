@@ -9,6 +9,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
 
@@ -37,12 +38,20 @@ func TestToolFacts_MatchTerminalJobAndReusedCallID(t *testing.T) {
 
 	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "c", Name: "Bash"}}
 	h := newToolHistory()
-	h.events = []toolEvent{{toolStart: anchored(marker{id: "c", n: 2}, compaction.Outcome{CallID: "c", JobID: "new", Command: "build", Directory: "/work", Exit: new(2)})}}
+	reply := llm.Response{Output: []llm.Item{call}}
+	h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "old", Response: reply}})
+	h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ToolCallStatus{TurnID: "old", CallID: "c", Status: tool.CallStatus{Error: "unavailable"}}})
+	h.record("s", sessionstore.Item{Sequence: 3, Data: sessionstore.ModelResponse{TurnID: "new", Response: reply}})
+	h.record("s", sessionstore.Item{Sequence: 4, Data: session.Turn{ID: "progress"}})
+	pending := h.boundary()
+	assert.Equal(t, []marker{{id: "c", n: 2}}, pending.open)
 	items := []llm.Item{{}, call, factResult("c", "first"), call, factResult("c", contextbuilder.ToolCallRunningPayload)}
-	assert.Empty(t, h.receipts(items), "the first call or a pending marker cannot anchor the second result")
-	items = append(items, factResult("c", "Still running after 1 second. The call continues in the background, and its result arrives in a later turn."))
-	assert.Empty(t, h.receipts(items))
-	got := h.receipts(append(items, factResult("c", "final")))
+	assert.Empty(t, h.receipts(items, pending), "the first call or a pending marker cannot anchor the second result")
+	items = append(items, factResult("c", progressPayload))
+	h.record("s", sessionstore.Item{Sequence: 5, Data: shellStatus(t, "new", "c", contextbuilder.ToolCallRunningPayload)})
+	h.record("s", sessionstore.Item{Sequence: 6, Data: session.Turn{ID: "completed"}})
+	assert.Empty(t, h.receipts(items, pending), "late completion cannot turn progress into a terminal result")
+	got := h.receipts(append(items, factResult("c", contextbuilder.ToolCallRunningPayload)), h.boundary())
 	require.Len(t, got, 1)
 	assert.Equal(t, 3, got[0].Call)
 	assert.Equal(t, 6, got[0].Result)
@@ -60,13 +69,13 @@ func TestToolFacts_OnlyInjectedNotificationsCountOnce(t *testing.T) {
 	pasted := input(t, "user", text)
 	pasted.Sequence = 3
 	h.record("s", pasted)
-	assert.Empty(t, h.receipts(items))
+	assert.Empty(t, h.receipts(items, h.atTurn()))
 	injected := input(t, uahsession.InjectedIDPrefix+"a", text)
 	injected.Sequence = 4
 	h.record("s", injected)
-	assert.Empty(t, h.receipts(items), "the identical pasted text was earlier")
+	assert.Empty(t, h.receipts(items, h.atTurn()), "the identical pasted text was earlier")
 	items = append(items, note)
-	got := h.receipts(items)
+	got := h.receipts(items, h.atTurn())
 	require.Len(t, got, 1)
 	assert.Equal(t, "launch", got[0].JobID)
 	assert.Equal(t, 4, got[0].Result)

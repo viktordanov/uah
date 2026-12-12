@@ -11,6 +11,8 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/tool"
+
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // Skill mentions: a user message that names a skill as "$name" loads it,
@@ -20,17 +22,23 @@ import (
 // keeps every developer message of the harness's (compaction.Developer).
 // A "$" word that names no skill, such as $HOME, stays text.
 
+// A notification can start a run with the user role, but its captured
+// commands and diagnostics are not requests to load instructions.
+func mayNameSkill(m core.UserInput) bool {
+	return m.Role != core.RoleDeveloper && !strings.HasPrefix(m.ID, session.InjectedIDPrefix) && strings.Contains(m.Text, "$")
+}
+
 // withMentions puts the skills the messages mention before each message
 // that names them, once per message; messages as they are when the run
 // may not load a skill (mentionable).
 func (w *wiring) withMentions(req core.Request, messages []core.UserInput) []core.UserInput {
-	if !slices.ContainsFunc(messages, func(m core.UserInput) bool { return m.Role != core.RoleDeveloper && strings.Contains(m.Text, "$") }) || !w.mentionable(req) {
+	if !slices.ContainsFunc(messages, mayNameSkill) || !w.mentionable(req) {
 		return messages
 	}
 	skills, _ := discoverSkills(req.Workspace, w.getenv)
 	out := make([]core.UserInput, 0, len(messages))
 	for _, m := range messages {
-		if m.Role != core.RoleDeveloper {
+		if mayNameSkill(m) {
 			out = append(out, skillMessages(skills, m.Text)...)
 		}
 		out = append(out, m)

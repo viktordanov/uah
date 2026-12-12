@@ -1,0 +1,77 @@
+package embedded_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+func childReports(events []core.Event) []compaction.Outcome {
+	var out []compaction.Outcome
+	for _, event := range events {
+		if report, ok := event.(engine.ChildOutcomes); ok {
+			out = append(out, report.Outcomes...)
+		}
+	}
+	return out
+}
+
+func TestEmbedded_NotificationWakingIdleChild(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "done"})
+	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "release", "Cut a release")
+	s, ev := e.open(t, e.embedded(), session.SubagentIDPrefix+"00000000-0000-4000-8000-000000000001")
+	failure := compaction.Outcome{JobID: "child-job", CallID: "command", Directory: e.Workspace, Command: "echo $release", Exit: new(4), Tail: "remember $release"}
+	text, err := engine.SubagentNotification("nested", json.RawMessage(`"completed"`), failure)
+	require.NoError(t, err)
+	s.Inject(text)
+	require.Equal(t, "received", ev.finished().Answer)
+	ev.idle()
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 1)
+	assert.Empty(t, reqs[0].DeveloperTexts, "injected output cannot request a skill")
+	assert.Equal(t, []string{text}, reqs[0].UserTexts)
+	outcomes := childReports(ev.all)
+	if assert.Len(t, outcomes, 1, "the waking notification belongs to this run") {
+		assert.Equal(t, "child-job", outcomes[0].JobID)
+	}
+	n := len(ev.all)
+	_, err = s.Submit("use $release")
+	require.NoError(t, err)
+	require.Equal(t, "done", ev.finished().Answer)
+	ev.idle()
+	assert.Empty(t, childReports(ev.all[n:]), "the prior notification is now inherited")
+	assert.Len(t, e.llm.Requests()[1].DeveloperTexts, 1, "the explicit mention loads the skill")
+}
+
+func TestEmbedded_ShellWakingIdleChild(t *testing.T) {
+	// End the process only after its launching run has become idle.
+	e := newEnv(t,
+		shellCall("Bash", `{"command":"while test ! -f release-shell; do sleep 0.02; done; echo failed; exit 9","background":true}`),
+		fakellm.Reply{Text: "running"}, fakellm.Reply{Text: "finished"},
+	)
+	s, ev := e.open(t, e.embedded(), session.SubagentIDPrefix+"00000000-0000-4000-8000-000000000002")
+	_, err := s.Submit("run")
+	require.NoError(t, err)
+	require.Equal(t, "running", ev.finished().Answer)
+	ev.idle()
+	assert.Empty(t, childReports(ev.all))
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release-shell"), nil, 0o600))
+	require.Equal(t, "finished", ev.finished().Answer)
+	ev.idle()
+	outcomes := childReports(ev.all)
+	require.Len(t, outcomes, 1)
+	require.NotNil(t, outcomes[0].Exit)
+	assert.Equal(t, 9, *outcomes[0].Exit)
+	assert.Contains(t, outcomes[0].Tail, "failed")
+}

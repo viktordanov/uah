@@ -116,7 +116,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	}
 	creq := compaction.Request{
 		Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start,
-		Receipts: c.history.receipts(req.Input),
+		Receipts: c.history.receipts(req.Input, ask.boundary), Outstanding: ask.boundary.outstanding(),
 	}
 	env := c.env(req, opts, ask, latest)
 	rec, err := strategy.Compact(ctx, creq, env)

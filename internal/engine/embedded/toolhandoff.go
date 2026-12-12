@@ -6,9 +6,24 @@ import (
 	"slices"
 
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
+
+// openStore can persist a run's inputs before lastUsage reads the log.
+// A notification that woke this run is new even if its job started in
+// a previous run. A deferred inbox has no early inputs at all.
+func (h *toolHistory) seedBefore(early []sessionstore.Item) {
+	h.seeded = len(h.events)
+	if len(early) == 0 {
+		return
+	}
+	first := uint64(early[0].Sequence)
+	for h.seeded > 0 && h.events[h.seeded-1].Sequence >= first {
+		h.seeded--
+	}
+}
 
 // handoff excludes the fork's inherited history. A later wait for a
 // previously started job still counts as a new terminal event.

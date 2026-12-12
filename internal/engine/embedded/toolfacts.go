@@ -5,10 +5,10 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 
-	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
@@ -32,6 +32,7 @@ type toolHistory struct {
 	notes    map[string]int
 	events   []toolEvent
 	seeded   int
+	built    toolBoundary
 }
 
 func newToolHistory() *toolHistory {
@@ -78,6 +79,8 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 	defer h.mu.Unlock()
 	seq := uint64(item.Sequence)
 	switch d := item.Data.(type) {
+	case session.Turn:
+		h.built = h.atTurn()
 	case sessionstore.ModelResponse:
 		for _, it := range d.Response.Output {
 			call, ok := it.Data.(llm.ToolCall)
@@ -111,16 +114,18 @@ func (h *toolHistory) status(s sessionstore.ToolCallStatus, seq uint64) {
 	if !ok || seq <= start.Started {
 		return
 	}
-	if s.Status.Error != "" || len(s.Status.WaitingFor) == 0 {
-		delete(h.calls, key)
-
-		return
-	}
-	op, ok := completedOperation(s)
-	if !ok {
-		return
+	for _, id := range s.Status.WaitingFor {
+		if !slices.ContainsFunc(s.Operations, func(op operation.Operation) bool {
+			return op.ID == id && terminal(op.Status)
+		}) {
+			return // the builder can still present progress for this call
+		}
 	}
 	delete(h.calls, key)
+	op, ok := completedOperation(s)
+	if s.Status.Error != "" || !ok {
+		return
+	}
 	start.JobID, start.Sequence = string(op.ID), seq
 	h.completed(start, op)
 }
@@ -276,11 +281,49 @@ func (h *toolHistory) resolved(event toolEvent) (toolStart, bool) {
 	return start, true
 }
 
+// The coordinator commits its builder and records a turn before it
+// dispatches the request. Freeze the event count and outstanding calls
+// there. Their state can change while a hook or a summary is running.
+type toolBoundary struct {
+	events int
+	open   []marker
+}
+
+// atTurn runs under the history lock. Never reuse the previous slice:
+// a compaction job can outlive the request that started it.
+func (h *toolHistory) atTurn() toolBoundary {
+	b := toolBoundary{events: len(h.events)}
+	for _, call := range h.calls {
+		b.open = append(b.open, call.at)
+	}
+
+	return b
+}
+
+func (h *toolHistory) boundary() toolBoundary {
+	if h == nil {
+		return toolBoundary{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return h.built
+}
+
+func (b toolBoundary) outstanding() []string {
+	var ids []string
+	for _, m := range b.open {
+		ids = append(ids, m.id)
+	}
+
+	return ids
+}
+
 type position struct{ call, result int }
 
-// positions matches the builder's raw input, before elision and orphan
-// detachment. A progress placeholder cannot anchor a terminal result
-// that arrived while this particular request was being compacted.
+// positions finds each call's last result before elision and orphan
+// detachment. Only the recorded turn can say whether it was terminal.
+// A tool may print the coordinator's entire progress payload verbatim.
 func positions(input []llm.Item) map[marker]position {
 	found := map[marker]position{}
 	calls, notes := map[string]int{}, map[string]int{}
@@ -290,12 +333,6 @@ func positions(input []llm.Item) map[marker]position {
 			calls[d.CallID]++
 			found[marker{id: d.CallID, n: calls[d.CallID]}] = position{call: i}
 		case llm.ToolResult:
-			if len(d.Output) == 1 {
-				s := d.Output[0].Value
-				if s == contextbuilder.ToolCallRunningPayload || (strings.HasPrefix(s, "Still running after ") && strings.Contains(s, ". The call continues in the background, and its result arrives in a later turn.")) {
-					continue
-				}
-			}
 			key := marker{id: d.CallID, n: calls[d.CallID]}
 			if p, ok := found[key]; ok {
 				p.result = i
@@ -311,15 +348,18 @@ func positions(input []llm.Item) map[marker]position {
 	return found
 }
 
-func (h *toolHistory) receipts(input []llm.Item) []compaction.Receipt {
-	if h == nil {
+func (h *toolHistory) receipts(input []llm.Item, b toolBoundary) []compaction.Receipt {
+	if h == nil || b.events == 0 {
 		return nil
 	}
 	pos := positions(input)
+	for _, m := range b.open {
+		delete(pos, m)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []compaction.Receipt
-	for _, event := range h.events {
+	for _, event := range h.events[:b.events] {
 		start, ok := h.resolved(event)
 		launch, end := pos[start.at], pos[event.at]
 		if !ok || launch.result == 0 || end.result == 0 {

@@ -84,8 +84,8 @@ func elide(req Request, env Env) (Record, bool) {
 		return Record{}, false // the summary handles a mismatch
 	}
 	shape := env.Settings.Elision.ShapeFor(env.Model)
-	// Elision alone writes no new ledger. Until a summary covers them,
-	// preserve failures, verified resolutions and edits in their original results.
+	// A stored ID also hides every later result from that call. Keep
+	// outstanding calls and evidence still awaiting a summary.
 	ids := env.Settings.Elision.ToHide(view, req.keepResults(base.Hidden()), shape)
 	if len(ids) == 0 {
 		return Record{}, false
