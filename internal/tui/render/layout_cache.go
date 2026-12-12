@@ -3,7 +3,6 @@ package render
 import (
 	"strings"
 
-	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -187,34 +186,8 @@ func (v *viewport) height(i int) int {
 	return n
 }
 
-// transcriptVisible determines whether an item has a row in this mode.
-// Use the same rule for estimates and activity so learning an exact height
-// cannot be mistaken for an entry appearing or disappearing.
-func transcriptVisible(s *state.State, it *state.Item) bool {
-	switch it.Kind {
-	case state.KindRun, state.KindTurn:
-		return s.Details
-	case state.KindFinish:
-		return !s.Details
-	case state.KindContext:
-		return it.Context != nil && it.Context.Window > 0
-	case state.KindReview:
-		return it.Review != nil
-	case state.KindReasoning:
-		return s.ShowReasoning
-	case state.KindNotice:
-		return s.Details || it.Level != state.LevelDebug
-	case state.KindTool:
-		return s.Details || it.MergedInto == "" || len(it.Diff) > 0
-	case state.KindAgent:
-		return s.Details || it.Detail != engine.AgentRunning
-	}
-
-	return true
-}
-
 func (v *viewport) estimate(it *state.Item) int {
-	if !transcriptVisible(v.s, it) {
+	if !v.s.TranscriptVisible(it) {
 		return 0
 	}
 	if it.Kind == state.KindFinish {

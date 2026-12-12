@@ -139,6 +139,7 @@ func (s *State) newOutput(e Anchored) bool {
 
 func (s *State) clearPendingScroll() {
 	s.PendingScroll, s.pendingEdge = 0, 0
+	s.RefillAfterRewind = false
 }
 
 // A selection can finish while unrelated wheel or key steps are still

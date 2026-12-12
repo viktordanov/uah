@@ -116,6 +116,7 @@ func (s *State) redrawn(i int) {
 // Call it after direct changes to an existing row, as update does.
 func (s *State) edited(i int) {
 	s.Items[i].Version++
+	s.noteRewindRow(&s.Items[i])
 	log := s.index.edits
 	if log == nil {
 		return // directly supplied items have no journal

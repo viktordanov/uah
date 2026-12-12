@@ -338,11 +338,12 @@ func TestPagedImportedContextMeter(t *testing.T) {
 	}
 }
 
-func TestPageSearchCanStopBetweenReads(t *testing.T) {
+// singleMessagePages returns the latest run and a real cursor over the rest.
+func singleMessagePages(t *testing.T, id string, count int) session.HistoryPage {
+	t.Helper()
 	root := t.TempDir()
-	const id = "search"
 	var dirs []string
-	for i := range 2*HistoryPageSize + 2 {
+	for i := range count {
 		dir := filepath.Join(root, fmt.Sprintf("run-%d", i))
 		dirs = append(dirs, dir)
 		require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -355,6 +356,13 @@ func TestPageSearchCanStopBetweenReads(t *testing.T) {
 	}
 	page, err := session.RecentRuns(t.Context(), root, id, dirs, 1)
 	require.NoError(t, err)
+
+	return page
+}
+
+func TestPageSearchCanStopBetweenReads(t *testing.T) {
+	const id, count = "search", 2*HistoryPageSize + 2
+	page := singleMessagePages(t, id, count)
 	m := New(t.Context(), Deps{})
 	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: id, Runs: page.Runs, OlderRuns: page.Older.Len()})
 	m.pages.reset(page.Older)
@@ -389,7 +397,7 @@ func TestPageSearchCanStopBetweenReads(t *testing.T) {
 	}
 	pageUpdate(&m, again())
 	require.False(t, m.st.Find.Searching)
-	require.Len(t, m.st.Find.Keys, len(dirs))
+	require.Len(t, m.st.Find.Keys, count)
 	assert.Equal(t, "msg:m0", m.st.Find.Keys[0])
 }
 

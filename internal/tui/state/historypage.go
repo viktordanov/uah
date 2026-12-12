@@ -148,6 +148,9 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	s.Totals.Runs += older.Totals.Runs
 	s.Totals.Merge(older.Totals.RunStats)
 	s.withDeferred(e.Remaining, e.OlderStats)
+	if s.RefillAfterRewind {
+		s.RefillAfterRewind = s.needsRewindPage(added)
+	}
 	// Move from the pinned row before follow can drop it.
 	s.continueScroll()
 	s.resumeBacktrack(added)

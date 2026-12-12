@@ -153,6 +153,31 @@ type Item struct {
 	Review *Review
 }
 
+// TranscriptVisible reports whether this mode shows the item. Rewinds,
+// height estimates and activity tracking must agree without drawing it.
+func (s *State) TranscriptVisible(it *Item) bool {
+	switch it.Kind {
+	case KindRun, KindTurn:
+		return s.Details
+	case KindFinish:
+		return !s.Details
+	case KindContext:
+		return it.Context != nil && it.Context.Window > 0
+	case KindReview:
+		return it.Review != nil
+	case KindReasoning:
+		return s.ShowReasoning
+	case KindNotice:
+		return s.Details || it.Level != LevelDebug
+	case KindTool:
+		return s.Details || it.MergedInto == "" || len(it.Diff) > 0
+	case KindAgent:
+		return s.Details || it.Detail != engine.AgentRunning
+	}
+
+	return true
+}
+
 // ShowsCompletion identifies visible end markers, including commands
 // and child agents that finish in place. A tool status alone adds no
 // output. In detailed mode a run updates its divider, with no end row.

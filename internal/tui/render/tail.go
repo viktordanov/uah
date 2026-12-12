@@ -107,7 +107,7 @@ func (v *viewport) countTail(start, end int) tailSum {
 
 func (sum *tailSum) include(s *state.State, it *state.Item, h int) {
 	sum.rows += h
-	if !transcriptVisible(s, it) {
+	if !s.TranscriptVisible(it) {
 		return
 	}
 	// One visible entry counts even when it has no text, such as a

@@ -239,4 +239,29 @@ func (s *State) onRewound(e engine.Rewound) {
 	})
 	s.toBottom()
 	s.notice(LevelDebug, "went back to before a message; what followed left the context and stays in the session file")
+	s.RefillAfterRewind = s.needsRewindPage(len(s.Items))
+}
+
+// needsRewindPage checks the retained rows after a cut. Each subsequent
+// page need only check the prefix it added. During saved history replay
+// OlderRuns is still zero, so a resume never starts this work.
+func (s *State) needsRewindPage(added int) bool {
+	if s.OlderRuns == 0 || s.Details {
+		return false
+	}
+	for i := added - 1; i >= 0; i-- {
+		if s.TranscriptVisible(&s.Items[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// New output or a previously hidden row becoming visible can fill the
+// window while a page is in flight. Its arrival must not request another.
+func (s *State) noteRewindRow(it *Item) {
+	if s.RefillAfterRewind && s.TranscriptVisible(it) {
+		s.RefillAfterRewind = false
+	}
 }

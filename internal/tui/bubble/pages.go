@@ -86,6 +86,7 @@ func (m *Model) nextHistoryStep(search bool) term.Cmd {
 
 			return func() term.Msg { return step }
 		}
+	case m.st.RefillAfterRewind: // already at the bottom, but no visible rows remain
 	case m.pages.retry || m.st.Scroll == 0 || m.cache.MaxScroll() < 0:
 		return nil
 	}

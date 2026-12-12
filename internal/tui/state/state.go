@@ -135,6 +135,9 @@ type State struct {
 	anchorTail   TailVersion
 	// OlderRuns counts retained run references outside the loaded transcript.
 	OlderRuns int
+	// RefillAfterRewind requests an earlier page after a cut leaves no
+	// visible rows. Unlike PendingScroll it requests no movement.
+	RefillAfterRewind bool
 	// PendingScroll counts outstanding rows across page reads and frames.
 	PendingScroll int
 	pendingEdge   int     // subset requested by a held drag's edge timer

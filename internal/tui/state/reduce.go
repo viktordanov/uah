@@ -357,6 +357,7 @@ func (s *State) put(it Item) {
 	}
 	s.index.set(it.Key, len(s.Items))
 	s.Items = s.itemHead.push(s.Items, it)
+	s.noteRewindRow(&it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
 	s.noteImages(&s.Items[len(s.Items)-1], true)
 }
