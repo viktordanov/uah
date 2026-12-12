@@ -138,7 +138,7 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		s.nextNoticeN = replay.nextNoticeN
 		older = &replay
 	}
-	s.prependItems(older, e.Remaining > 0)
+	added := s.prependItems(older, e.Remaining > 0)
 	if !s.contextSet && older.contextSet {
 		s.setContextUsed(older.ContextUsed)
 	}
@@ -150,17 +150,7 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	s.withDeferred(e.Remaining, e.OlderStats)
 	// Move from the pinned row before follow can drop it.
 	s.continueScroll()
-	if b := s.Backtrack; b != nil && b.Earlier > 0 {
-		if b.Key == "" {
-			steps := b.Earlier - 1
-			s.startBacktrack()
-			if s.Backtrack != nil && steps > 0 {
-				s.moveBacktrack(-steps)
-			}
-		} else {
-			s.moveBacktrack(0)
-		}
-	}
+	s.resumeBacktrack(added)
 	if s.Find != nil && s.Find.Searching && s.OlderRuns == 0 {
 		effects := s.find()
 
@@ -170,7 +160,7 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	return *s, nil
 }
 
-func (s *State) prependItems(older *State, more bool) {
+func (s *State) prependItems(older *State, more bool) int {
 	items := older.Items[:0]
 	var ids []string
 	for i := range older.Items {
@@ -198,6 +188,8 @@ func (s *State) prependItems(older *State, more bool) {
 	for i := range items {
 		s.index.set(items[i].Key, i)
 	}
+
+	return len(items)
 }
 
 func copyAgentTime(dst, src map[string]time.Time, id string) map[string]time.Time {

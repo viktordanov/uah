@@ -360,3 +360,108 @@ func TestHistoryPageSearchYieldsDuringDocumentCollection(t *testing.T) {
 	}
 	t.Fatal("document collection did not finish")
 }
+
+func TestHistoryPageSearchRestartsAfterStreamReset(t *testing.T) {
+	s, _ := apply(opened(), core.RunStarted{RunID: "active"}, engine.TextDelta{ItemID: "draft", Text: "needle discarded"})
+	for len(s.Items) < 512 {
+		s, _ = apply(s, core.UserMessage{ID: fmt.Sprint(len(s.Items)), Text: "other"})
+	}
+	s, _ = apply(s, core.UserMessage{ID: "boundary", Text: "needle kept"}, core.UserMessage{ID: "end", Text: "other"})
+	require.Equal(t, 512, s.Order("msg:boundary"))
+	s, effects := apply(s, state.FindOpen{Query: "needle"})
+	require.Len(t, effects, 1)
+	step, ok := effects[0].(state.ContinueFind)
+	require.True(t, ok)
+	s, _ = apply(s, engine.StreamReset{})
+	require.Equal(t, 511, s.Order("msg:boundary"))
+	s, effects = apply(s, step)
+	for range 4 {
+		require.Len(t, effects, 1)
+		if search, ok := effects[0].(state.EffFindInTranscript); ok {
+			assert.Equal(t, []string{"msg:boundary"}, state.FindIn(search.Docs, search.Query, nil))
+			return
+		}
+		s, effects = apply(s, effects[0])
+	}
+	t.Fatal("search did not complete")
+}
+
+func TestDeferredRewindDoesNotRevisitTail(t *testing.T) {
+	h := savedRuns(3)
+	h.Runs[2].Events = nil
+	h.Runs[1].Events = nil
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs[2:], OlderRuns: 2}, state.Submit{Text: "/rewind"})
+	require.Equal(t, &state.Backtrack{Earlier: 1}, s.Backtrack)
+	// A new delivery while paging is newer than the requested target.
+	s, _ = apply(s, core.UserMessage{ID: "new", Text: "just arrived"}, state.HistoryPrepended{Runs: h.Runs[1:2], Remaining: 1})
+	assert.Equal(t, &state.Backtrack{Earlier: 1}, s.Backtrack)
+	s, _ = apply(s, state.HistoryPrepended{Runs: h.Runs[:1]})
+	assert.Equal(t, &state.Backtrack{Key: "msg:m0"}, s.Backtrack)
+}
+
+func TestDeferredRewindEmptyPageCost(t *testing.T) {
+	// Rebuilding a slice of every loaded target allocates progressively
+	// more space even when a page contributes no new messages.
+	cost := func(n int) float64 {
+		h := savedRuns(n)
+		h.OlderRuns = 2
+		s, _ := apply(opened(), h, state.Submit{Text: "/rewind"}, state.BacktrackMove{Delta: -n})
+		require.Equal(t, &state.Backtrack{Key: "msg:m0", Earlier: 1}, s.Backtrack)
+		allocs := testing.AllocsPerRun(10, func() {
+			s, _ = state.Reduce(s, state.HistoryPrepended{Remaining: 1})
+		})
+		require.Equal(t, &state.Backtrack{Key: "msg:m0", Earlier: 1}, s.Backtrack)
+		s, _ = apply(s, state.HistoryPrepended{})
+		require.Equal(t, &state.Backtrack{Key: "msg:m0"}, s.Backtrack, "clamp at the oldest target")
+		return allocs
+	}
+	small, large := cost(1), cost(512)
+	t.Logf("empty page allocations with 1 and 512 existing targets: %.0f and %.0f", small, large)
+	assert.LessOrEqual(t, large, small+2)
+}
+
+func TestHistoryPageSearchRestartsAfterSnapshot(t *testing.T) {
+	s, first := apply(opened(), core.RunStarted{RunID: "active"}, engine.TextDelta{ItemID: "draft", Text: "needle discarded"}, state.FindOpen{Query: "needle"})
+	result := found(t, first)
+	require.NotEmpty(t, result.Keys)
+	s, next := apply(s, engine.StreamReset{}, result)
+	require.True(t, s.Find.Searching)
+	require.Empty(t, s.Find.Keys)
+	updated := found(t, next)
+	require.NotEqual(t, result.Gen, updated.Gen)
+	assert.Empty(t, updated.Keys)
+	s, _ = apply(s, result, updated)
+	assert.False(t, s.Find.Searching)
+	assert.Empty(t, s.Find.Keys)
+}
+
+func TestHistoryPageSearchIgnoresLiveGrowth(t *testing.T) {
+	s, _ := apply(opened(), core.RunStarted{RunID: "active"}, engine.TextDelta{ItemID: "draft", Text: "needle"})
+	for len(s.Items) < 600 {
+		s, _ = apply(s, core.UserMessage{ID: fmt.Sprint(len(s.Items)), Text: "other"})
+	}
+	s, effects := apply(s, state.FindOpen{Query: "needle"})
+	require.Len(t, effects, 1)
+	step, ok := effects[0].(state.ContinueFind)
+	require.True(t, ok)
+	s, effects = apply(s, engine.TextDelta{ItemID: "draft", Text: " again"}, core.UserMessage{ID: "late", Text: "needle"}, step)
+	result := found(t, effects)
+	require.Len(t, result.Keys, 1, "an append must not extend or restart a snapshot")
+	s, _ = apply(s, result)
+	assert.False(t, s.Find.Searching)
+}
+
+func TestDeferredRewindSkipsDuplicateAndClamps(t *testing.T) {
+	h := savedRuns(4)
+	h.Runs[2].Events[0] = core.UserMessage{ID: "m3", Text: "duplicate"}
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs[3:], OlderRuns: 3},
+		state.Submit{Text: "/rewind"}, state.BacktrackMove{Delta: -3},
+		state.HistoryPrepended{Runs: h.Runs[2:3], Remaining: 2})
+	require.Equal(t, &state.Backtrack{Key: "msg:m3", Earlier: 3}, s.Backtrack)
+	s, _ = apply(s, state.BacktrackMove{Delta: 1}, state.HistoryPrepended{Runs: h.Runs[1:2], Remaining: 1})
+	require.Equal(t, &state.Backtrack{Key: "msg:m1", Earlier: 1}, s.Backtrack)
+	s, _ = apply(s, state.BacktrackMove{Delta: 1})
+	require.Equal(t, &state.Backtrack{Key: "msg:m1"}, s.Backtrack)
+	s, _ = apply(s, state.BacktrackMove{Delta: -4}, state.HistoryPrepended{Runs: h.Runs[:1]})
+	require.Equal(t, &state.Backtrack{Key: "msg:m0"}, s.Backtrack)
+}

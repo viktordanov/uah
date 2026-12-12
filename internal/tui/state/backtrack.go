@@ -123,6 +123,33 @@ func (s *State) startBacktrack() {
 	s.Backtrack, s.Status = &Backtrack{Key: s.Items[targets[len(targets)-1]].Key}, backtrackHint
 }
 
+// resumeBacktrack consumes only newly prepended, distinct rows. Earlier
+// counts steps before the oldest loaded target. A delivery at the live
+// end cannot satisfy a request for an older message.
+func (s *State) resumeBacktrack(added int) {
+	b := s.Backtrack
+	if b == nil || b.Earlier == 0 {
+		return
+	}
+	for i := added - 1; i >= 0 && b.Earlier > 0; i-- {
+		if it := &s.Items[i]; it.Kind == KindUser && it.Input == InputDelivered {
+			b.Key = it.Key
+			b.Earlier--
+		}
+	}
+	if b.Earlier > 0 && s.OlderRuns > 0 {
+		return
+	}
+	if b.Key == "" {
+		s.Backtrack, s.Status = nil, ""
+		s.notice(session.LevelInfo, noBacktrack)
+
+		return
+	}
+	// A request beyond the beginning stays on the oldest available row.
+	b.Earlier, s.Status = 0, backtrackHint
+}
+
 // rewindTargets are the indexes of the messages you can go back to: yours,
 // delivered to the agent.
 func (s *State) rewindTargets() []int {
@@ -141,6 +168,14 @@ func (s *State) moveBacktrack(delta int) {
 		// One step selects the first delivered message. Later keys
 		// still count while pages without a target are loading.
 		s.Backtrack.Earlier = max(1, s.Backtrack.Earlier-delta)
+
+		return
+	}
+	if s.Backtrack.Earlier > 0 && delta <= s.Backtrack.Earlier {
+		s.Backtrack.Earlier -= delta
+		if s.Backtrack.Earlier == 0 {
+			s.Status = backtrackHint
+		}
 
 		return
 	}
