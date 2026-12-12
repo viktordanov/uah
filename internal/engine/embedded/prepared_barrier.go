@@ -163,20 +163,20 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 			return ctx, llm.Request{}, err
 		}
 		pinned, view := c.applyPinned(ctx, req.Input)
-		view = includeFresh(view, fresh)
-		err = c.overflow(view, req.Tools)
-		candidate := req
-		candidate.Input = view
-		// Sandbox probes and module checks may block. A clear accepted
-		// meanwhile must discard this candidate before it reaches the provider.
-		var prepare func()
-		if err == nil && c.next != nil && c.next.permissions != nil {
-			base := candidate
-			prepare = func() { candidate = c.next.permissions(pinned, base) }
+		base := req
+		base.Input = includeFresh(view, fresh)
+		candidate := base
+		permissions := c.next != nil && c.next.permissions != nil
+		if permissions {
 			pinned = context.WithValue(pinned, permissionsPreparedKey{}, true)
 		}
+		retry, err := c.claimResponse(ctx, func() error {
+			if permissions {
+				candidate = c.next.permissions(pinned, base)
+			}
 
-		retry, err := c.claimResponse(ctx, err, prepare)
+			return c.overflow(candidate.Input, candidate.Tools)
+		})
 		if !retry {
 			return pinned, candidate, err
 		}
@@ -185,11 +185,13 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 
 // Keep any freshly prepared clear notes when an entire batch is
 // withdrawn. Only a newer clear requires rebuilding the pinned view.
-func (c *compactor) claimResponse(ctx context.Context, err error, prepare func()) (bool, error) {
+func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bool, error) {
 	for {
 		// A withdrawn batch can release this request under a new policy.
-		if prepare != nil && ctx.Err() == nil {
-			prepare()
+		// Render and measure it again, discarding the previous estimate.
+		err := ctx.Err()
+		if err == nil {
+			err = prepare()
 		}
 		c.mu.Lock()
 		if c.clearingLocked() {

@@ -291,9 +291,17 @@ type compactionAsk struct {
 // tokens the last response reported for the same tools (else the tools'
 // estimate). It holds c.mu.
 func (c *compactor) estimatorLocked(tools []llm.Tool) compaction.Estimator {
-	est := compaction.Estimator{Model: c.next.currentModel(), Reasoned: c.reasoned, Tools: compaction.ToolTokens(tools)}
-	if c.toolsKnown && (c.toolKey == "" || c.toolKey == toolsKey(tools)) {
+	return c.estimateToolsLocked(tools, true)
+}
+
+// A resumed response's attribution without a tool key can guide
+// compaction, but cannot establish the size of the final Bash schema.
+func (c *compactor) estimateToolsLocked(tools []llm.Tool, allowUnkeyed bool) compaction.Estimator {
+	est := compaction.Estimator{Model: c.next.currentModel(), Reasoned: c.reasoned}
+	if c.toolsKnown && (allowUnkeyed && c.toolKey == "" || c.toolKey == toolsKey(tools)) {
 		est.Tools = c.toolTokens
+	} else {
+		est.Tools = compaction.ToolTokens(tools)
 	}
 
 	return est
@@ -402,7 +410,7 @@ func (c *compactor) overflow(input []llm.Item, tools []llm.Tool) error {
 	failed := c.failed
 	var est compaction.Estimator
 	if failed != nil {
-		est = c.estimatorLocked(tools)
+		est = c.estimateToolsLocked(tools, false)
 	}
 	est.Reasoned = maps.Clone(est.Reasoned) // the estimate runs without c.mu
 	c.mu.Unlock()
