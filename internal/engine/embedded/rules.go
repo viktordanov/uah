@@ -45,6 +45,15 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 	}
 
 	alias := filepath.Clean(req.Workspace)
+	// The nested scope may have a different root. Keep both mappings
+	// through the patch job and recheck containment after translation.
+	project.Aliases = nil
+	if alias != workspace {
+		project.Aliases = append(project.Aliases, instructions.RootAlias{Path: alias, Root: workspace})
+	}
+	if projectAlias != project.Root && projectAlias != alias {
+		project.Aliases = append(project.Aliases, instructions.RootAlias{Path: projectAlias, Root: project.Root})
+	}
 	if projectAlias != project.Root {
 		project.DisplayRoot = projectAlias
 	} else if project.Root == workspace && alias != workspace {

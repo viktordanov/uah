@@ -113,3 +113,21 @@ func TestSubmissionMarkdown(t *testing.T) {
 		}
 	}
 }
+
+func TestSubmissionBlankLines(t *testing.T) {
+	t.Parallel()
+	for _, head := range []string{"test api/x.go\n", "$check\r\n", "request\n\n\n", "request\n\n\n\n"} {
+		for _, role := range []sdk.Role{"user", "assistant"} {
+			for _, res := range []sdk.Content{
+				&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "demo://resource", Text: "$hidden @private\n\nprivate/x.go"}},
+				&sdk.ResourceLink{URI: "demo://resource", Name: "$hidden @private"},
+			} {
+				text := mcp.PromptText("docs", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{
+					{Role: "user", Content: &sdk.TextContent{Text: head}}, {Role: role, Content: res},
+				}}, nil)
+				assert.Equal(t, head, mcp.SubmissionText(text))
+				assert.Equal(t, head+"\n\n"+mcp.ResourcesOmitted, mcp.WithoutResources(text))
+			}
+		}
+	}
+}

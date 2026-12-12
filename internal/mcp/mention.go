@@ -118,9 +118,12 @@ func beforeResources(body string) (string, bool) {
 	}
 	for rest := body; ; {
 		part, more, ok := strings.Cut(rest, "\n\n")
-		part = strings.TrimPrefix(part, "Assistant: ")
+		// A message ending in a newline overlaps the first byte
+		// of the separator. Keep that newline in the submission.
+		leading := len(part) - len(strings.TrimLeft(part, "\n"))
+		part = strings.TrimPrefix(part[leading:], "Assistant: ")
 		if strings.HasPrefix(part, "<resource server=") || legacyResourceLink(part) {
-			return body[:max(0, len(body)-len(rest)-2)], true
+			return body[:max(0, len(body)-len(rest)+leading-2)], true
 		}
 		if !ok {
 			return body, false

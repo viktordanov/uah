@@ -22,7 +22,14 @@ type Scope struct {
 	MaxBytes          int
 	Initial           *initialIncludes `json:",omitempty"`
 	// DisplayRoot affects generated project include labels only, never reads.
-	DisplayRoot string `json:",omitempty"`
+	DisplayRoot string      `json:",omitempty"`
+	Aliases     []RootAlias `json:",omitempty"`
+}
+
+// RootAlias is a directory spelling resolved once at setup. Patches
+// carry the same mapping so an approval never follows a changed link.
+type RootAlias struct {
+	Path, Root string
 }
 
 // Rule applies only to Directory and its descendants. An empty File
@@ -301,6 +308,7 @@ func instructionDirectory(root *os.Root, dir string) (bool, error) {
 // just as Assemble does. No project reference reopens a selected file.
 func (s Scope) projectRules(root *os.Root, dirs []string, workspace string) ([]Rule, error) {
 	x := newIncluder(nil)
+	x.aliases = s.Aliases
 	x.scoped = &scopedReader{root: root, left: maxRuleScan, workspace: workspace}
 	x.displayRoot = s.DisplayRoot
 	if s.Initial != nil {
@@ -343,6 +351,7 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 		return f.Rule, nil
 	}
 	x := newIncluder(nil)
+	x.aliases = s.Aliases
 	x.scoped = reader
 	f.own(x, s.Root)
 

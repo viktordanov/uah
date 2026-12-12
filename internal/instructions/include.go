@@ -31,6 +31,7 @@ type includer struct {
 	scoped      *scopedReader
 	initial     *initialIncludes
 	displayRoot string
+	aliases     []RootAlias
 	// own are the instruction files themselves, which are never included.
 	own map[string]bool
 	// seen are the files already expanded.
@@ -243,9 +244,11 @@ func (x *includer) resolve(dir, ref string) (string, error) {
 	if ref == "." || filepath.Clean(ref) != ref {
 		return "", errors.New("invalid or protected instruction path")
 	}
-	target := ref
+	var target string
 	if !filepath.IsAbs(ref) {
 		target = filepath.Join(dir, ref)
+	} else {
+		target = x.absoluteTarget(ref)
 	}
 	rel, err := filepath.Rel(root, target)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
@@ -258,10 +261,26 @@ func (x *includer) resolve(dir, ref string) (string, error) {
 	return target, nil
 }
 
-// Render a relative reference as setup saw it. The canonical
+// Translate only a known setup prefix, most specific first. Never
+// stat the alias or resolve links supplied by an instruction file.
+// The translated target is still checked below the current scope.
+func (x *includer) absoluteTarget(ref string) string {
+	for _, alias := range x.aliases {
+		if rel, err := filepath.Rel(alias.Path, ref); err == nil && filepath.IsLocal(rel) {
+			return filepath.Join(alias.Root, rel)
+		}
+	}
+
+	return ref
+}
+
+// Render a reference as setup saw it. The canonical
 // target still owns the read, checks, include key and recursion.
 func (x *includer) label(ref, target string) string {
-	if x.scoped != nil && x.displayRoot != "" && !filepath.IsAbs(ref) {
+	if filepath.IsAbs(ref) {
+		return ref
+	}
+	if x.scoped != nil && x.displayRoot != "" {
 		if rel, err := filepath.Rel(x.scoped.root.Name(), target); err == nil && filepath.IsLocal(rel) {
 			return filepath.Join(x.displayRoot, rel)
 		}
