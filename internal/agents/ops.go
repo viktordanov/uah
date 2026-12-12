@@ -57,7 +57,7 @@ func (m *Manager) spawn(ctx context.Context, call engine.AgentCall, a spawnArgs)
 	if note := m.firstNote(c); note != "" {
 		message += "\n\n" + note
 	}
-	if _, err := m.submit(c, message, session.SendAfterRun); err != nil {
+	if _, err := m.submitWithContext(c, message, len(a.Message), session.SendAfterRun); err != nil {
 		m.discard(c)
 
 		return spawnResult{}, err

@@ -26,13 +26,24 @@ type liveInput struct {
 
 // The TUI sends commands serially, so it needs an immediate reply to
 // send an interrupt or approval next. For noninteractive callers keep
-// the delivery boundary: reply after the final batch is sent or requeued.
+// the delivery boundary. Withdrawing any job, even the last one queued,
+// completes only that job. All callbacks run on the session loop.
 func (s *Session) handleRequest(r request) {
 	before := len(s.preparing.pending)
 	value, err := s.handle(r.cmd)
 	result := reply{value: value, err: err}
 	if pending := s.preparing.pending; !s.interactive && len(pending) > before {
-		pending[len(pending)-1].reply = func() { r.reply <- result }
+		left := len(pending) - before
+		complete := func() {
+			left--
+			if left == 0 {
+				r.reply <- result
+			}
+		}
+		for _, job := range pending[before:] {
+			job.reply = complete
+		}
+
 		return
 	}
 	r.reply <- result
@@ -162,10 +173,12 @@ func (s *Session) cancelPreparations() {
 		} else {
 			s.clearPending = true
 		}
+	}
+	s.queue = slices.Concat(unsent, s.queue)
+	for _, job := range p.pending {
 		if job.reply != nil {
 			job.reply()
 		}
 	}
 	p.pending = nil
-	s.queue = slices.Concat(unsent, s.queue)
 }

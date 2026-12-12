@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,7 @@ import (
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/sessionfile"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -68,4 +70,23 @@ func TestParity_ChildSharesTheParentsSystemPrompt(t *testing.T) {
 	assert.Equal(t, parent.System, child.System, "the child's system prompt is its parent's")
 	assert.NotContains(t, child.System, instructions.SubagentNote)
 	assert.Equal(t, []string{"CHILD-P task\n\n" + instructions.SubagentNote}, child.UserTexts)
+
+	childIDs := ids(lastParent(e))
+	require.Len(t, childIDs, 1)
+	_, page, err := sessionfile.Read(filepath.Join(e.sessionsDir(), childIDs[0]+".session.jsonl"), sessionfile.BeforeFirst, 0)
+	require.NoError(t, err)
+	var submitted []string
+	for _, it := range page.Items {
+		if it.Kind != sessionfile.KindInput {
+			continue
+		}
+		var in sessionfile.Input
+		require.NoError(t, it.Decode(&in))
+		if in.Kind == sessionfile.InputExternal {
+			text, err := in.Text()
+			require.NoError(t, err)
+			submitted = append(submitted, session.UserText(string(in.ID), text))
+		}
+	}
+	assert.Equal(t, []string{"CHILD-P task"}, submitted, "the generated note is not a user instruction")
 }
