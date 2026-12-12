@@ -122,6 +122,7 @@ Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79,
   - **Round 3** found 2, both fixed:
     - a cached message could name a forgotten ID after a session was loaded again;
     - text with U+10EEEE was taken for an image row.
+  - **The lead's review of 1eafa247** found 1, fixed: a retry after a failed refit kept the image's old cells, so it counted as shown before the answer, and at the old size was never sent again.
   - **Round 5**, on the composer's thumbnails, which the lead asked for after round 4, found 3:
     - fixed: an agent's view (ctrl+o) drew no thumbnails, since it draws the agent's state; it now takes the session's draft images;
     - fixed: the questions' panel was sized without the strip's rows. The test (`TestThumbnailsLeaveTheQuestionsRoom`) holds the invariant, but it passed before the change too, so the change is defensive;

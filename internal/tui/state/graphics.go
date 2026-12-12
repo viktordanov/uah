@@ -264,7 +264,9 @@ func (s *State) noteImages(it *Item, retry bool) {
 	for _, img := range imgs {
 		if known, ok := g.images[img.Ref]; ok {
 			if retry && known.Failed {
-				known.Failed = false
+				// Not shown until the answer: the cells it was placed in
+				// before it failed may not be the terminal's now.
+				known.Failed, known.Cols, known.Rows, known.CellWidth, known.CellHeight = false, 0, 0, 0, 0
 				g.images[img.Ref] = known
 				g.enqueue(img.Ref)
 			}
