@@ -174,6 +174,34 @@ func TestPatchRulesKeepFullRules(t *testing.T) {
 	assert.FileExists(t, filepath.Join(e.Workspace, "bbb/new.go"))
 }
 
+// The tool's output limit counts Unicode code points. Byte-sized frames
+// must still decode both updates and authorize only a subsequent attempt.
+func TestPatchRulesMultilingualNotices(t *testing.T) {
+	gate := make(chan struct{})
+	attempt := applyPatch(apiPatch)[0]
+	first := attempt
+	first.Gate = gate
+	e := newEnv(t, first, attempt, fakellm.Reply{Text: "done"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", strings.Repeat("界", 8400)+" nested tail")
+	target := filepath.Join(e.Workspace, "api/new.go")
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	_, err := s.Submit("add a file")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	ruleFile(t, e.Workspace, "AGENTS.md", strings.Repeat("語", 8400)+" workspace tail")
+	close(gate)
+	ev.finished()
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	outputs := req[2].ToolOutputs
+	require.Len(t, outputs, 2)
+	require.Greater(t, len(outputs[0]), 40_000)
+	assert.True(t, strings.Contains(outputs[0], "workspace tail\n</context_update>"))
+	assert.True(t, strings.HasSuffix(outputs[0], "nested tail\n</context_update>"))
+	assert.False(t, strings.Contains(outputs[1], "paused"))
+	assert.FileExists(t, target)
+}
+
 func TestPatchRulesLargeNotices(t *testing.T) {
 	gate, last := make(chan struct{}), make(chan struct{})
 	attempt := applyPatch(apiPatch)[0]

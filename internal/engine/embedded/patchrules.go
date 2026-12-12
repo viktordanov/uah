@@ -110,6 +110,7 @@ func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {
 	// whole updates in order and leave the rest for the next call.
 	var response strings.Builder
 	response.WriteString(reviewRules)
+	remaining := operation.DefaultMaxOutputLength - utf8.RuneCountInString(reviewRules)
 	for _, rule := range current {
 		topic := contextprep.Topic(rule.text)
 		if rule.empty && seen[topic] == "" {
@@ -120,12 +121,16 @@ func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {
 			continue
 		}
 		header := fmt.Sprintf("\n\n%d %s\n", len(rule.text), version)
-		if response.Len()+len(header)+len(rule.text) > operation.DefaultMaxOutputLength {
+		// Frames slice by byte offset. BoundOutput limits the entire
+		// serialized status, including its headers, in Unicode code points.
+		cost := utf8.RuneCountInString(header) + utf8.RuneCountInString(rule.text)
+		if cost > remaining {
 			if !changed {
 				return nil, "apply_patch stopped. No files written. The instruction notice exceeds the tool output limit. Shorten the project instructions before retrying."
 			}
 			break
 		}
+		remaining -= cost
 		response.WriteString(header)
 		response.WriteString(rule.text)
 		changed = true
