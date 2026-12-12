@@ -269,3 +269,13 @@ func TestUpstreamSingleBundleAliases(t *testing.T) {
 	}
 	require.NotContains(t, string(encode(t, e)), "hidden")
 }
+
+func TestUpstreamNewFieldOnSharedModel(t *testing.T) {
+	a := asset{Fields: []string{"context_window"}}
+	base := []byte(`{"models":[{"slug":"sol"},{"slug":"nova","context_window":10}]}`)
+	next := []byte(`{"models":[{"slug":"sol","context_window":20},{"slug":"nova","context_window":10}]}`)
+	var e entry
+	require.NoError(t, a.catalog(&e, base, next, base))
+	require.Empty(t, e.Issues)
+	require.Equal(t, []change{{Field: "sol.context_window", Base: missing, Candidate: "20", Local: missing, Decision: "review upstream change"}}, e.Changes)
+}

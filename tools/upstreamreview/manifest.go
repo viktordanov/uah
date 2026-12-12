@@ -317,18 +317,32 @@ func codexCredit(data []byte) string {
 		if !active || node.Kind() != ast.KindParagraph {
 			continue
 		}
-		for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-			switch v := child.(type) {
-			case *ast.Text:
-				credit.Write(v.Segment.Value(data))
-			case *ast.AutoLink:
-				fmt.Fprintf(&credit, "<%s>", v.URL(data))
-			case *ast.Link:
-				fmt.Fprintf(&credit, "<%s>", v.Destination)
-			}
-			credit.WriteByte(' ')
-		}
+		noticeText(&credit, node, data)
+		credit.WriteByte(' ')
 	}
 
 	return strings.Join(strings.Fields(credit.String()), " ")
+}
+
+func noticeText(out *strings.Builder, parent ast.Node, data []byte) {
+	for n := parent.FirstChild(); n != nil; n = n.NextSibling() {
+		switch v := n.(type) {
+		case *ast.Text:
+			out.Write(v.Segment.Value(data))
+			if v.SoftLineBreak() || v.HardLineBreak() {
+				out.WriteByte(' ')
+			}
+		case *ast.Emphasis:
+			noticeText(out, v, data)
+		case *ast.AutoLink:
+			fmt.Fprintf(out, " <%s> ", v.URL(data))
+		case *ast.Link:
+			noticeText(out, v, data)
+			if string(v.Destination) == sourceURL {
+				fmt.Fprintf(out, " <%s> ", v.Destination)
+			}
+		default:
+			out.WriteByte(' ')
+		}
+	}
 }

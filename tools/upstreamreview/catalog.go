@@ -356,11 +356,11 @@ func (a asset) compareModel(e *entry, slug string, base, candidate, local object
 		if old == now && (base != nil || here == missing) {
 			continue
 		}
-		e.compareField(change{Field: slug + "." + k, Base: old, Candidate: now, Local: here})
+		e.compareField(change{Field: slug + "." + k, Base: old, Candidate: now, Local: here}, base != nil && local != nil)
 	}
 }
 
-func (e *entry) compareField(c change) {
+func (e *entry) compareField(c change, sharedModel bool) {
 	switch {
 	case c.Candidate == missing:
 		if c.Base != missing {
@@ -369,10 +369,10 @@ func (e *entry) compareField(c change) {
 		c.Decision = "retain local value"
 	case c.Candidate == c.Local:
 		c.Decision = "already local"
+	case sharedModel && c.Local == c.Base:
+		c.Decision = "review upstream change"
 	case c.Local == missing:
 		c.Decision = "preserve local omission"
-	case c.Local == c.Base:
-		c.Decision = "review upstream change"
 	default:
 		e.block("conflict", c.Field+" changed independently")
 		c.Decision = "retain local value pending review"

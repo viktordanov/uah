@@ -130,3 +130,13 @@ func TestUpstreamAttributionMustBeVisible(t *testing.T) {
 	}
 	require.Contains(t, codexCredit([]byte("## OpenAI Codex\n\n[Codex]("+sourceURL+")\n")), "<"+sourceURL+">")
 }
+
+func TestUpstreamCreditIncludesVisibleLabels(t *testing.T) {
+	const head = "## OpenAI Codex\n\n"
+	for _, label := range []string{"**Copyright 2025 OpenAI**", "Copyright *2025* OpenAI", "[Copyright **2025** OpenAI](https://example.org)"} {
+		require.Contains(t, codexCredit([]byte(head+label)), "Copyright 2025 OpenAI")
+	}
+	for _, hidden := range []string{"**`Copyright 2025 OpenAI`**", "label <!-- Copyright 2025 OpenAI -->", "![Copyright 2025 OpenAI](x)"} {
+		require.NotContains(t, codexCredit([]byte(head+hidden)), "Copyright 2025 OpenAI")
+	}
+}
