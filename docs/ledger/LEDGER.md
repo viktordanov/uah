@@ -25,7 +25,6 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 173 | Keep verified tool outcomes | in progress | Agent: check job identities and late tool results |
 | 175 | Account for session disk use | in progress | Agent: verify startup, migration and accounting |
 | 176 | Generate model catalog updates | in progress | Agent: replay the two-source update and check the fallback chain |
-| 177 | Pin Memoria consistently | in progress | Agent: finish packet review and run checks |
 | 178 | Page scrollback | in progress | Agent: measure paged history and anchored resize |
 | 179 | Reclaim managed caches | open | Agent: check leases, races, interrupted cleanup and resume |
 | 180 | Compare upstream contracts | open | Agent: test unchanged, renamed and conflicting inputs |
@@ -181,14 +180,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/176-model-generator` from 1eaf8eb1. The signed-off tag resolves to 68bee04c62 and has 14 models. The bundle has 16.
 
-### 177 · Pin Memoria consistently
-
-**Intent.** Use the same exact Memoria version for local documentation checks and CI. Keep explicit packet reviews.
-
-**Progress.**
-- 2026-12-12 · Approved for the local run.
-- 2026-12-12 · Started `ledger/177-memoria-pin` from 1eaf8eb1. 1eaf14c7 pins the local check and CI to 0.9.2.
-
 ### 178 · Page scrollback
 
 **Intent.** Paint around the visible anchor with bounded layout memory. Fetch older events on demand and preserve search, selection, images, resize and rewind.
@@ -224,6 +215,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 177 | Pin Memoria consistently | The local wrapper and managed action both use 0.9.2. A mismatched executable stops before review or check (local merge faee39c9, `ledger/177-memoria-pin`) |
 | 2026-12-12 | 174 | Highlight streaming code once | Reuse completed rows and defer syntax colors to fence closure or the final message. Same final screen, 2,012 to 147 ms of drawing at 30 fps (local merge 3f284c27, `ledger/174-stream-highlighting`) |
 | 2026-12-12 | 182 | Remove accidental test dependencies | Path, proxy, timer and network checks isolated. All 57 fixtures in the dry run. Test results stay uncached (local merge 2a3ce8c0, `ledger/182-test-dependencies`) |
 | 2026-12-12 | 169 | Show images in the transcript | Thumbnails of pasted images above the prompt and previews under your messages, in kitty, Ghostty and iTerm2 3.6+; released in v1.21.0 ([record](../design/inline-images.md)) |
