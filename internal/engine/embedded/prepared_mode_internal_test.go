@@ -96,3 +96,28 @@ func TestPreparedModesInvalidation(t *testing.T) {
 	request(true)
 	request(false)
 }
+
+func TestPreparedModesClearOrder(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	getenv := func(key string) string {
+		if key == "HOME" {
+			return home
+		}
+		return ""
+	}
+	w := wiring{e: New(Config{Getenv: getenv}), getenv: getenv, prepared: &preparedState{}, mode: &modeCell{mode: approval.ModeReadOnly}}
+	w.prepared.modes.remember(permissionState{mode: approval.ModeWorkspace}, nil)
+	call := w.permissionRequest(core.Request{SessionID: "s", Workspace: t.TempDir()})
+	msg := func(role llm.Role, text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+	}
+	for _, late := range []string{contextprep.Open + "\nold\n" + contextprep.Close, contextprep.Update(contextprep.SandboxTopic, "previous policy"), contextprep.Empty} {
+		in := []llm.Item{msg(llm.RoleUser, "before"), msg(llm.RoleDeveloper, late), msg(llm.RoleAssistant, "answer")}
+		out := call(t.Context(), llm.Request{Input: in})
+		require.Len(t, out.Input, 4)
+		assert.Equal(t, in[:2], out.Input[:2])
+		assert.Contains(t, out.Input[2].Data.(llm.Message).Text, "Current permission mode: read-only.")
+		assert.Equal(t, in[2], out.Input[3])
+	}
+}

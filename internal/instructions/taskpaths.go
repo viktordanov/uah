@@ -115,7 +115,7 @@ func eligiblePrefix(p string) string {
 
 func protectedDirectory(name string) bool {
 	switch strings.ToLower(name) {
-	case ".git", ".uah", ".codex", ".agents", ".claude", ".ssh", ".aws":
+	case ".git", ".uah", ".uagent", ".codex", ".agents", ".claude", ".ssh", ".aws":
 		return true
 	}
 

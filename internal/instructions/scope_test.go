@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/instructions"
+	"github.com/viktordanov/uah/internal/sandbox"
 )
 
 func TestTaskPaths(t *testing.T) {
@@ -344,4 +345,25 @@ func TestTaskPathsDynamicRoutes(t *testing.T) {
 	t.Parallel()
 	got := instructions.TaskPaths("edit app/users/[id]/page.tsx, [lang]/home, app/[...slug], [locale]/(admin)/[id], [app/[id]/index], and [docs/guide.md](docs/guide.md#L1)")
 	assert.Equal(t, []string{"app/users/[id]/page.tsx", "[lang]/home", "app/[...slug]", "[locale]/(admin)/[id]", "app/[id]/index", "docs/guide.md"}, got)
+}
+
+func TestScopedProtectedNames(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scope := instructions.Scope{Root: root}
+	scopedFile(t, root, "api/AGENTS.md", "parent")
+	for _, name := range sandbox.ProtectedNames {
+		scopedFile(t, root, "api/"+name+"/AGENTS.md", "private")
+		assert.Empty(t, instructions.TaskPaths(name+"/task "+strings.ToUpper(name)+"/task"))
+		assert.Equal(t, []string{"api", name + "-example/file"}, instructions.TaskPaths("api/"+name+"/task "+name+"-example/file"))
+		paths := []string{filepath.Join(root, "api", name, "task")}
+		rules, err := scope.Refresh(paths, nil)
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		assert.Equal(t, "parent", rules[0].Text)
+		rules, err = scope.ForPatch(paths)
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		assert.Equal(t, "parent", rules[0].Text)
+	}
 }

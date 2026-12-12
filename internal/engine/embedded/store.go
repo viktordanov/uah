@@ -101,7 +101,6 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
 		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) {
 			early = append(early, it)
-			boundary.advance(it)
 		})
 		err = w.recordInputs(ctx, log, id, messages, req.Effort)
 		log.RemoveObserver(first)

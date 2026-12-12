@@ -124,17 +124,13 @@ func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 
 // taskPaths leaves out developer notes, skill bodies, images and MCP
 // resources. Only the user's explicit paths select nested directories.
-func taskPaths(messages []core.UserInput) []string {
-	var paths []string
-	for _, m := range messages {
-		if m.Role == core.RoleDeveloper {
-			continue
-		}
-		text, _ := images.Split(m.Text)
-		paths = append(paths, instructions.TaskPaths(mcp.WithoutResources(text))...)
+func taskPaths(m core.UserInput) []string {
+	if m.Role == core.RoleDeveloper {
+		return nil
 	}
+	text, _ := images.Split(m.Text)
 
-	return paths
+	return instructions.TaskPaths(mcp.WithoutResources(text))
 }
 
 // localPaths accepts the spelling used to open the workspace. Convert
@@ -346,7 +342,16 @@ func (s *preparedState) withTaskRules(out, messages []core.UserInput) []core.Use
 func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInput {
 	// Check current targets first. Neither a full history nor a read
 	// error in an unrelated old directory may mask their instructions.
-	paths := s.source.localPaths(taskPaths(messages))
+	var paths []string
+	for _, m := range messages {
+		mentioned := s.source.localPaths(taskPaths(m))
+		if s.draft == nil && len(mentioned) > 0 {
+			// A startup input can wait behind compaction before the
+			// provider sees it. A live steer registers only at acceptance.
+			s.pending.add(m.ID, mentioned)
+		}
+		paths = append(paths, mentioned...)
+	}
 	scope := s.source.Project
 	scope.Root = s.source.Workspace
 	current, currentErr := scope.RefreshDelivered(paths, nil, s.deliveredRule)

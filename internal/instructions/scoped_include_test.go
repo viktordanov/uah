@@ -37,7 +37,7 @@ func TestScopedIncludeVerification(t *testing.T) {
 		require.Len(t, rules, 2)
 		assert.Contains(t, rules[0].Text, "trusted")
 	}
-	for _, component := range []string{".GiT", ".AgEnts", ".ssh", ".aws", ".UAH", ".CODEX", ".claude"} {
+	for _, component := range []string{".GiT", ".AgEnts", ".ssh", ".aws", ".UAH", ".UaGent", ".CODEX", ".claude"} {
 		// Use existing files so an ordinary missing-file error cannot pass.
 		scopedFile(t, root, "api/"+component+"/private", "PROTECTED")
 		rules, err := read("../" + component + "/private")

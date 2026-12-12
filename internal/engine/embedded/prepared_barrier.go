@@ -178,6 +178,9 @@ func (c *compactor) claimResponse(ctx context.Context, err error) (bool, error) 
 			}
 			if err == nil {
 				c.afterTool.active++
+				if c.scopes != nil {
+					c.scopes.claim()
+				}
 			}
 			c.mu.Unlock()
 
@@ -208,6 +211,7 @@ func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
 	defer c.mu.Unlock()
 	in, ok := item.Data.(inbox.Input)
 	c.afterTool.record(item)
+	responding := c.scopes != nil && c.scopes.observe(item)
 	if item.Kind == sessionstore.ItemModelResponse {
 		c.boundary.unanswered = 0
 		c.boundary.anchor = ""
@@ -220,6 +224,9 @@ func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
 	if pending := c.clear; ok && pending != nil && pending.ready != nil && pending.preparing == 0 {
 		if string(in.ID) == pending.notes[0].ID {
 			pending.before = c.boundary
+			if responding {
+				pending.before.unanswered = 0
+			}
 		}
 		if string(in.ID) == pending.notes[len(pending.notes)-1].ID {
 			close(pending.ready)

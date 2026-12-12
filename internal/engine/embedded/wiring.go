@@ -327,8 +327,13 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary
+		c.scopes = &w.prepared.pending
+		// The startup batch may already be durable or still waiting behind
+		// a restored operation. Observe its actual inputs exactly once.
+		for _, item := range s.early {
+			c.recordLiveInput(s.id, item)
+		}
 		s.store.AddObserver(c.recordLiveInput)
-		s.store.AddObserver(w.prepared.pending.observe)
 	}
 
 	return c, nil

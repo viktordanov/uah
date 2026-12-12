@@ -87,6 +87,7 @@ type compactor struct {
 	pending   compaction.Trigger
 	focus     string
 	boundary  clearBoundary
+	scopes    *pendingScopes
 	clear     *liveClear
 	afterTool afterToolDelivery
 	used      int64 // the last response's total tokens; 0 when unknown

@@ -1,6 +1,8 @@
 package embedded_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
@@ -141,4 +145,113 @@ func TestPreparedContextReplayedHost(t *testing.T) {
 	for _, r := range req[1:] {
 		assert.Equal(t, 1, strings.Count(strings.Join(r.DeveloperTexts, "\n"), "initial project"))
 	}
+}
+
+// The coordinator has logged the new run's task and built its request,
+// but no provider has seen it. Let a clear replace the pending summary.
+func TestPreparedContextStartupClear(t *testing.T) {
+	for _, action := range []string{"unchanged", "updated", "created on resume", "second steer"} {
+		t.Run(action, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			finish := sync.OnceFunc(func() { close(release) })
+			defer finish()
+			e := newEnv(t, fakellm.Reply{Text: "before"}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "again"})
+			cfg := preparedConfig(e)
+			cfg.BeforeCompact = func(ctx context.Context, _ string, _ compaction.Trigger) error {
+				close(entered)
+				select {
+				case <-release:
+					return errors.New("stop summary")
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			previous := ruleFile(t, e.Workspace, "old/AGENTS.md", "retired guidance")
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := preparedSession(t, cfg, settings, "")
+			send(t, s, ev, "read old/item.go")
+			require.NoError(t, os.Remove(previous))
+			if action != "created on resume" {
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "earlier guidance")
+			}
+			require.NoError(t, s.Compact())
+			_, err := s.Submit("read api/item.go")
+			require.NoError(t, err)
+			ev.until("manual compaction", isA[engine.CompactionStarted])
+			<-entered
+			if action == "updated" {
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "revised guidance")
+			}
+			require.NoError(t, s.Clear())
+			users := []string{"read api/item.go"}
+			if action == "second steer" {
+				_, err = s.SteerNow("then test api/code.go")
+				require.NoError(t, err)
+				users = append(users, "then test api/code.go")
+				ev.until("new turn", isA[core.TurnStarted])
+			}
+			settings = settings.WithMode(approval.ModeReadOnly)
+			_, err = s.SetSettings(settings)
+			require.NoError(t, err)
+			finish()
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			ev.idle()
+			id := s.ID()
+			require.NoError(t, s.Close())
+			if action == "created on resume" {
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "new guidance")
+			}
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "continue")
+			req := e.llm.Requests()
+			require.Len(t, req, 3)
+			assert.Equal(t, users, req[1].UserTexts)
+			notes := strings.Join(req[1].DeveloperTexts, "\n")
+			assert.Greater(t, strings.Index(notes, "Current permission mode: read-only."), strings.Index(notes, "</context_preparation>"))
+			for i, r := range req[1:] {
+				notes := strings.Join(r.DeveloperTexts, "\n")
+				assert.NotContains(t, notes, "retired guidance")
+				assert.Equal(t, action == "updated", strings.Count(notes, "revised guidance") == 1)
+				assert.Equal(t, action == "unchanged" || action == "second steer", strings.Count(notes, "earlier guidance") == 1)
+				assert.Equal(t, i == 1 && action == "created on resume", strings.Count(notes, "new guidance") == 1)
+			}
+		})
+	}
+}
+
+// An accepted steer cancels an active request. Its own text need not
+// repeat the path from the startup task that still needs a response.
+func TestPreparedContextStartupCanceled(t *testing.T) {
+	response := make(chan struct{})
+	defer close(response)
+	e := newEnv(t, fakellm.Reply{Text: "superseded", Gate: response}, fakellm.Reply{Text: "done"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "original policy")
+	cfg, armSteer, waitSteer, resumeSteer := gatedProbe(t, e)
+	defer resumeSteer()
+	armClear, waitClear, resumeClear := gateProbe(t, &cfg)
+	defer resumeClear()
+	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+	_, err := s.Submit("read api/item.go")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	ev.until("first turn", isA[core.TurnStarted])
+	armSteer()
+	_, err = s.SteerNow("check tests too")
+	require.NoError(t, err)
+	waitSteer()
+	require.NoError(t, s.Clear())
+	armClear()
+	resumeSteer()
+	waitClear()
+	ev.until("pending steer turn", isA[core.TurnStarted])
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "replacement policy")
+	resumeClear()
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	ev.idle()
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	assert.Equal(t, []string{"read api/item.go", "check tests too"}, req[1].UserTexts)
+	notes := strings.Join(req[1].DeveloperTexts, "\n")
+	assert.Equal(t, 1, strings.Count(notes, "replacement policy"))
+	assert.NotContains(t, notes, "original policy")
 }

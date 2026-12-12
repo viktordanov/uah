@@ -111,8 +111,9 @@ func (w *wiring) permissions(req core.Request) (permissionState, sandbox.Policy)
 // permissionRequest takes one mode snapshot for the Bash definition and
 // the prepared context on a live request. A settings change does not
 // cancel the response in flight, inject a user turn or wake the model.
-// Until the next submit records the change, put it after the last user
-// input, in the same position throughout a sequence of tool results.
+// Until the next submit records the change, put it after both the last
+// user input and any newer baseline or permission update. This position
+// stays stable through a sequence of tool results.
 func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.Request) llm.Request {
 	return func(ctx context.Context, model llm.Request) llm.Request {
 		if w.bash == nil && w.prepared == nil {
@@ -132,7 +133,7 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 		note := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}}
 		at := len(model.Input)
 		for i, item := range slices.Backward(model.Input) {
-			if compaction.IsUserMessage(item) && !compaction.IsHeartbeat(item) {
+			if (compaction.IsUserMessage(item) && !compaction.IsHeartbeat(item)) || permissionGuidance(item) != "" {
 				at = i + 1
 				break
 			}
@@ -141,6 +142,15 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 
 		return model
 	}
+}
+
+func permissionGuidance(item llm.Item) string {
+	msg, ok := item.Data.(llm.Message)
+	if ok && msg.Role == llm.RoleDeveloper && (contextprep.IsPrepared(msg.Text) || contextprep.Topic(msg.Text) == contextprep.SandboxTopic) {
+		return msg.Text
+	}
+
+	return ""
 }
 
 // A tool result can build a request while a steer is still preparing
@@ -225,11 +235,11 @@ func (m *preparedModes) changed(state permissionState, input []llm.Item) bool {
 		return !state.matches(m.initial) // most runs need no scan
 	}
 	for _, item := range slices.Backward(input) {
-		msg, ok := item.Data.(llm.Message)
-		if !ok || msg.Role != llm.RoleDeveloper || !contextprep.IsPrepared(msg.Text) && contextprep.Topic(msg.Text) != contextprep.SandboxTopic {
+		text := permissionGuidance(item)
+		if text == "" {
 			continue
 		}
-		if delivered, ok := m.notes[fingerprint(msg.Text)]; ok {
+		if delivered, ok := m.notes[fingerprint(text)]; ok {
 			return !state.matches(delivered)
 		}
 
