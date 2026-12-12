@@ -45,6 +45,25 @@ func TestJoinSplit_RoundTrip(t *testing.T) {
 	assert.Equal(t, got, images.Display(text))
 }
 
+func TestSplitTrailingTags(t *testing.T) {
+	t.Parallel()
+	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 1, Height: 1}
+	tag := images.Tag(img)
+	for _, want := range []string{"", "\nheader", tag + "\nregular text", strings.Repeat("line\n", 1024) + "last"} {
+		input := tag
+		if want != "" {
+			input = want + "\n\n" + tag
+		}
+		body, refs := images.Split(input)
+		require.Equal(t, want, body)
+		require.Equal(t, []images.Image{img}, refs)
+	}
+	withTrailingLine := tag + "\n"
+	body, refs := images.Split(withTrailingLine)
+	require.Equal(t, withTrailingLine, body)
+	require.Empty(t, refs)
+}
+
 func TestSplit_LeavesOtherText(t *testing.T) {
 	for _, text := range []string{"plain", `<uah-image label="x"/> is not a tag`, "a\n<uah-image nope/>"} {
 		got, imgs := images.Split(text)
@@ -133,5 +152,19 @@ func TestPastedPath(t *testing.T) {
 		got, ok := images.PastedPath(c.in, dir)
 		assert.Equal(t, c.want != "", ok, c.in)
 		assert.Equal(t, c.want, got, c.in)
+	}
+}
+
+// BenchmarkSplitMany measures the trailing tags from a large imported message.
+func BenchmarkSplitMany(b *testing.B) {
+	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 1, Height: 1}
+	const n = 1024
+	text := "body" + strings.Repeat("\n"+images.Tag(img), n)
+	b.ReportAllocs()
+	for b.Loop() {
+		body, refs := images.Split(text)
+		if len(refs) != n || body != "body" {
+			b.Fatal("lost message or attachment")
+		}
 	}
 }

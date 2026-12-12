@@ -81,3 +81,21 @@ func NestedQuestions(ask engine.AskUser) (rex engine.AskUser, interruptAda func(
 
 	return m.questionsFor(r, m.parents["ada-id"]), interrupt
 }
+
+// CheckStallWhileAsking evaluates the watcher's decision on the real
+// child at the question or approval barrier. Hold the lock throughout
+// and supply elapsed time without touching the timer or activity clock.
+func (m *Manager) CheckStallWhileAsking() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.children {
+		if c.asking > 0 && c.status.State == engine.AgentRunning && c.s != nil {
+			after := m.cfg.StallAfter
+
+			return !c.closed && !c.review && len(c.waits) == 0 && c.stopCheck == 0 &&
+				c.stallDelay(3*after, after) == after
+		}
+	}
+
+	return false
+}

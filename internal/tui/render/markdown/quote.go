@@ -21,7 +21,10 @@ func (r *Renderer) quote(src []byte, n *ast.Blockquote, f frame) []string {
 	if kind := alertKind(src, n); kind != "" {
 		return r.alert(src, n, kind, f)
 	}
-	body := r.children(src, n, frame{w: f.w - 2, quoted: true, depth: f.depth}, false)
+	inner := f
+	inner.w -= 2
+	inner.quoted = true
+	body := r.children(src, n, inner, false)
 	if len(body) == 0 {
 		return nil
 	}
@@ -52,7 +55,10 @@ func (r *Renderer) alert(src []byte, n *ast.Blockquote, kind string, f frame) []
 	}
 	out := []string{style.Render("! " + alertTitles[kind])}
 	dropMarker(n)
-	for _, l := range r.children(src, n, frame{w: f.w - 2, depth: f.depth}, false) {
+	inner := f
+	inner.w -= 2
+	inner.quoted = false
+	for _, l := range r.children(src, n, inner, false) {
 		if l != "" {
 			l = "  " + l
 		}
