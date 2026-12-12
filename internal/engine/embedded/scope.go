@@ -125,18 +125,57 @@ func (s *scope) commandTimeout() time.Duration {
 }
 
 // mcpTools are the MCP tools the scope offers.
-func (s *scope) mcpTools(tools []mcp.Tool) []mcp.Tool {
+func (s *scope) mcpTools(tools []mcp.Tool, policy mcpPolicy) []mcp.Tool {
 	if s == nil || s.Tools == nil {
 		return tools
 	}
 
-	return slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool { return !toolpolicy.Match(s.Tools, t.Name, t.Server) })
+	return slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool {
+		return !policy.uniqueServer(t) || !toolpolicy.Match(s.Tools, t.Name, t.Server)
+	})
 }
 
-// approvesTool reports whether the scope approved the MCP tool in advance;
-// the MCP gate then runs it as with approval_mode approve.
-func (s *scope) approvesTool(name string) bool {
-	return s != nil && toolpolicy.Match(s.Approve, name, "")
+// mcpApprovals binds role approvals to this run's raw identities. A
+// pending server can still own the plain name of a collision, so compare
+// against all configured servers before approving a model or bridge call.
+func (s *scope) mcpApprovals(policy mcpPolicy, tools []mcp.Tool) map[[2]string]bool {
+	if s == nil || len(s.Approve) == 0 {
+		return nil
+	}
+	owners := map[string][2]string{}
+	for _, t := range tools {
+		name := mcpCandidate(t.Server, t.Tool).Name
+		if _, seen := owners[name]; seen {
+			owners[name] = [2]string{} // both sides need approval
+		} else {
+			owners[name] = [2]string{t.Server, t.Tool}
+		}
+	}
+	approved := map[[2]string]bool{}
+	for _, t := range tools {
+		id := [2]string{t.Server, t.Tool}
+		if owners[t.Name] == id && toolpolicy.Match(s.Approve, t.Name, t.Server) && policy.uniqueServer(t) {
+			approved[id] = true
+		}
+	}
+
+	return approved
+}
+
+// A delimiter inside a longer server name can also overlap a shorter
+// server's tool. A shortened name may not contain the whole server name.
+func (p mcpPolicy) uniqueServer(t mcp.Tool) bool {
+	server := mcp.Sanitize(t.Server)
+	if p.shared[server] {
+		return false
+	}
+	for name := range p.shared {
+		if name != server && (strings.HasPrefix(t.Name, mcp.Prefix+name+"__") || mcp.ShortenedServer(t.Name, name)) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // approves reports whether a command or a patch is approved in advance:

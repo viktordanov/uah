@@ -39,9 +39,8 @@ type server struct {
 	state   State
 	err     error
 	session *sdk.ClientSession
-	// raw is the last tool list the server sent. It stays while the server
-	// restarts or after it failed, so the tools offered stay the same and
-	// the prompt cache holds; calls to them fail with the reason.
+	// raw keeps the last tool list for diagnostics and calls in existing
+	// runs. A new run selects only servers ready for its catalog.
 	raw     []*sdk.Tool
 	prompts []*sdk.Prompt
 	caps    *sdk.ServerCapabilities
@@ -50,9 +49,12 @@ type server struct {
 	// restarts since the server last ran for stableAfter.
 	readyAt  time.Time
 	restarts int
-	// settled is closed when a restart or a reconnect ends; nil while none
+	// settled closes after startup, a restart or a login check. It is nil when none
 	// runs. Calls wait on it.
 	settled chan struct{}
+	// checked closes when the stored login has been checked, before
+	// any new dial. Status waits only for this first step.
+	checked chan struct{}
 }
 
 func newServer(name string, cfg ServerConfig, opts Options) *server {
@@ -83,6 +85,7 @@ func (m *Manager) connect(ctx context.Context, s *server) {
 	c, err := m.dial(ctx, s)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.settleLocked(s)
 	var login *LoginError
 	switch {
 	case errors.As(err, &login):
@@ -119,7 +122,7 @@ func (m *Manager) up(ctx context.Context, s *server, c conn) {
 	changed := !sameTools(s.raw, c.tools)
 	s.state, s.err, s.session, s.raw, s.prompts, s.caps, s.readyAt = StateReady, nil, c.session, c.tools, c.prompts, c.caps, time.Now()
 	if changed {
-		m.retool()
+		m.tools = nil
 	}
 	go m.watch(ctx, s, c.session)
 }
@@ -228,10 +231,14 @@ func (m *Manager) settle(s *server) {
 
 // settleLocked wakes the calls waiting for a restart or reconnect; the
 // caller holds mu.
-func (*Manager) settleLocked(s *server) {
+func (m *Manager) settleLocked(s *server) {
 	if s.settled != nil {
 		close(s.settled)
 		s.settled = nil
+		if m.progress != nil {
+			close(m.progress)
+			m.progress = nil
+		}
 	}
 }
 
@@ -267,61 +274,55 @@ func (m *Manager) reconnect(ctx context.Context, s *server, old *sdk.ClientSessi
 	return c.session, nil
 }
 
-// relogin reconnects each needs_login server whose stored login changed
-// since it was refused, so a `uah mcp login` in another terminal takes
-// effect without /new. It returns a channel per reconnect, closed when it
-// ends.
-func (m *Manager) relogin() []chan struct{} {
+// relogin checks stored logins off the caller's path. A run can wait
+// for a particular check with the same budget as an initial connection.
+func (m *Manager) relogin(waitForConnection bool) []<-chan struct{} {
 	m.mu.Lock()
-	ctx := m.ctx
-	auths := map[*server]*storedAuth{}
+	defer m.mu.Unlock()
+	var out []<-chan struct{}
 	for _, s := range m.servers {
-		if s.state == StateNeedsLogin && s.auth != nil && s.settled == nil {
-			auths[s] = s.auth
+		if ch := m.reloginLocked(s); ch != nil {
+			if !waitForConnection && s.checked != nil {
+				ch = s.checked
+			}
+			out = append(out, ch)
 		}
-	}
-	m.mu.Unlock()
-	var out []chan struct{}
-	for s, a := range auths {
-		if !a.loginChanged() {
-			continue
-		}
-		m.mu.Lock()
-		if m.closed || s.state != StateNeedsLogin || s.auth != a {
-			m.mu.Unlock()
-
-			continue
-		}
-		s.auth = newStoredAuth(s.name, s.cfg.URL, m.opts)
-		s.state, s.err, s.settled = StateStarting, nil, make(chan struct{})
-		out = append(out, s.settled)
-		m.mu.Unlock()
-		go m.redial(ctx, s)
 	}
 
 	return out
 }
 
-// redial connects a server again after a new login.
-func (m *Manager) redial(ctx context.Context, s *server) {
-	c, err := m.dial(ctx, s)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var login *LoginError
-	switch {
-	case ctx.Err() != nil:
-		if err == nil {
-			_ = c.session.Close()
-		}
-	case errors.As(err, &login):
-		s.state, s.err = StateNeedsLogin, login
-	case err != nil:
-		s.state, s.err = StateFailed, err
-	default:
-		m.opts.Logger.LogAttrs(ctx, slog.LevelInfo, "MCP server reconnected after a new login", slog.String("server", s.name))
-		m.up(ctx, s, c)
+// reloginLocked starts or joins one login check. The caller holds mu.
+func (m *Manager) reloginLocked(s *server) <-chan struct{} {
+	if s.state != StateNeedsLogin || s.auth == nil {
+		return nil
 	}
-	m.settleLocked(s)
+	if s.settled == nil {
+		s.settled = make(chan struct{})
+		s.checked = make(chan struct{})
+		go m.checkLogin(m.ctx, s, s.auth)
+	}
+
+	return s.settled
+}
+
+// checkLogin reconnects a server when another terminal logged in since
+// its last attempt. A check with no change leaves the login error intact.
+func (m *Manager) checkLogin(ctx context.Context, s *server, auth *storedAuth) {
+	changed := auth.loginChanged()
+	m.mu.Lock()
+	close(s.checked)
+	s.checked = nil
+	if !changed || m.closed || s.state != StateNeedsLogin || s.auth != auth {
+		m.settleLocked(s)
+		m.mu.Unlock()
+
+		return
+	}
+	s.auth = newStoredAuth(s.name, s.cfg.URL, m.opts)
+	s.state, s.err = StateStarting, nil
+	m.mu.Unlock()
+	m.connect(ctx, s)
 }
 
 // open connects and lists the tools and prompts under ctx; life is the
@@ -426,7 +427,7 @@ func (m *Manager) relist(life context.Context, s *server, session *sdk.ClientSes
 		return
 	}
 	s.raw = tools
-	m.retool()
+	m.tools = nil
 	m.opts.Logger.LogAttrs(ctx, slog.LevelInfo, "MCP server tool list changed; the new list applies from the next run",
 		slog.String("server", s.name),
 		slog.Int("tools", len(tools)))
@@ -451,13 +452,14 @@ func errOrEOF(err error) error {
 	return err
 }
 
-// retool names the tools again after a server's list changed; runs that
-// start later offer them. Until every server has started, Start's
-// goroutine names them. The caller holds mu.
-func (m *Manager) retool() {
-	if m.started {
+// definitions qualifies the lists received so far on demand. A late
+// arrival invalidates the cache for the next run. The caller holds mu.
+func (m *Manager) definitions() []Tool {
+	if m.tools == nil {
 		m.tools = m.qualify()
 	}
+
+	return m.tools
 }
 
 // qualify names the allowed tools of every server that listed some, in

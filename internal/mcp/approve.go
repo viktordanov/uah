@@ -45,13 +45,20 @@ func SetApproval(path, server, tool string, mode ApprovalMode) error {
 	return tomledit.Write(path, data, perm) // Write names the file
 }
 
-// ToolApproval is the current approval mode of the tool with the
-// qualified name, which AlwaysAllow may have changed since Tools returned
-// it. ok is false for a tool the manager does not offer.
-func (m *Manager) ToolApproval(name string) (mode ApprovalMode, ok bool) {
+// toolIndex finds a run's tool by identity. A server that arrives later
+// can take its qualified name in the next catalog. The caller holds mu.
+func (m *Manager) toolIndex(tool Tool) int {
+	return slices.IndexFunc(m.definitions(), func(t Tool) bool {
+		return t.Server == tool.Server && t.Tool == tool.Tool
+	})
+}
+
+// ToolApproval is the current approval mode, including changes made
+// after this run took its snapshot.
+func (m *Manager) ToolApproval(tool Tool) (mode ApprovalMode, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	i := slices.IndexFunc(m.tools, func(t Tool) bool { return t.Name == name })
+	i := m.toolIndex(tool)
 	if i < 0 {
 		return "", false
 	}
@@ -59,17 +66,17 @@ func (m *Manager) ToolApproval(name string) (mode ApprovalMode, ok bool) {
 	return m.tools[i].Approval, true
 }
 
-// AlwaysAllow sets the tool with the qualified name to approval_mode
+// AlwaysAllow sets the tool to approval_mode
 // approve, as Codex's "Allow and don't ask me again" does: at once for
 // this session, and in the file Options.ServerFile names for its server.
 // The session keeps it when the file cannot be written.
-func (m *Manager) AlwaysAllow(name string) error {
+func (m *Manager) AlwaysAllow(selected Tool) error {
 	m.mu.Lock()
-	i := slices.IndexFunc(m.tools, func(t Tool) bool { return t.Name == name })
+	i := m.toolIndex(selected)
 	if i < 0 {
 		m.mu.Unlock()
 
-		return fmt.Errorf("no MCP tool %s", name)
+		return fmt.Errorf("no MCP tool %s", selected.Name)
 	}
 	t := &m.tools[i]
 	t.Approval = ApprovalApprove
@@ -90,7 +97,7 @@ func (m *Manager) AlwaysAllow(name string) error {
 		return nil
 	}
 	if err := SetApproval(path, server, tool, ApprovalApprove); err != nil {
-		return fmt.Errorf("allowed %s for this session, but failed to save it: %w", name, err)
+		return fmt.Errorf("allowed %s for this session, but failed to save it: %w", selected.Name, err)
 	}
 
 	return nil
