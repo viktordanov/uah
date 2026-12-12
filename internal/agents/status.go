@@ -82,9 +82,8 @@ func (c *child) reported() Status {
 	if c.notified != c.gen {
 		s.outcomes = slices.Clone(c.outcomes)
 	}
-	// unhold records that a wait consumed the status, not that every
-	// fact fit in its response. A retry can recover a partial result.
-	// The parent ledger deduplicates receipts by job ID.
+	// A retry can recover a batch omitted from an earlier wait.
+	// A live notification already delivered the complete batch.
 	if c.told == c.gen {
 		s.outcomes = nil
 	}
@@ -96,7 +95,7 @@ func (c *child) reported() Status {
 }
 
 // shareFacts sends each child's already bounded batch in full or leaves
-// it for a retry. A suffix alone could put a delete before its create
+// it for a notification or retry. A suffix could put a delete before its create
 // once the parent deduplicates jobs from successive waits.
 func (res *waitResult) shareFacts(statuses map[string]Status) {
 	var ids []string

@@ -51,8 +51,8 @@ type child struct {
 	// deferredNote lets a pending wait take that generation first.
 	notified     int
 	deferredNote bool
-	// waiters counts the parent's wait_agent calls pending on this child;
-	// their result tells the parent, so no notification is sent.
+	// waiters counts pending wait_agent calls. The last waiter releases
+	// any notification whose batch did not fit in a wait result.
 	waiters int
 	// A wait can withdraw a held notification only for the generation
 	// it actually returned. An earlier notification still carries its facts.

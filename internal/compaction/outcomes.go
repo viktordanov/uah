@@ -125,7 +125,29 @@ func (o Outcome) command() commandKey { return commandKey{o.Directory, o.Command
 // them. Keep only the times needed to prove that a rerun came later.
 type failedJob struct{ started, sequence uint64 }
 
+// A wait can deliver a later generation's rerun before the outbox
+// delivers its original failure. Match the link in either order.
+type resolutionKey struct {
+	command commandKey
+	failure string
+}
+
+type linkedRerun struct {
+	job               string
+	started, sequence uint64
+	fromChild         bool
+}
+
+func (r linkedRerun) confirms(f failedJob) bool {
+	// Child timestamps are receipt positions. The child's own Handoff
+	// already proved the order for the jobs it explicitly named.
+	sameBatch := f.sequence == r.sequence && f.started == f.sequence && r.started == r.sequence
+
+	return f.sequence != 0 && (r.fromChild || r.started > f.sequence || sameBatch)
+}
+
 type commandHistory struct {
+	early      map[resolutionKey]linkedRerun
 	pending    map[commandKey]map[string]failedJob
 	resolvedBy map[string]string // failed job ID to the first successful rerun
 	seen       map[string]bool
@@ -133,6 +155,7 @@ type commandHistory struct {
 
 func newCommandHistory() commandHistory {
 	return commandHistory{
+		early:      map[resolutionKey]linkedRerun{},
 		pending:    map[commandKey]map[string]failedJob{},
 		resolvedBy: map[string]string{},
 		seen:       map[string]bool{},
@@ -154,8 +177,8 @@ func (h commandHistory) failed(o Outcome) bool {
 	return ok
 }
 
-// add returns true only for the first successful rerun that resolves
-// an outstanding failure. Elision and summaries use the same test.
+// add returns true for a new resolution, including a verified link
+// whose failure has yet to arrive. Elision must keep both receipts.
 func (h commandHistory) add(o Outcome) bool {
 	if o.JobID == "" || o.CallID == "" || h.seen[o.JobID] {
 		return false
@@ -166,10 +189,19 @@ func (h commandHistory) add(o Outcome) bool {
 	}
 	key := o.command()
 	if *o.Exit != 0 {
+		failure := failedJob{o.Started, o.Sequence}
+		link := resolutionKey{key, o.JobID}
+		if rerun, ok := h.early[link]; ok {
+			delete(h.early, link)
+			if rerun.confirms(failure) {
+				h.resolvedBy[o.JobID] = rerun.job
+				return false
+			}
+		}
 		if h.pending[key] == nil {
 			h.pending[key] = map[string]failedJob{}
 		}
-		h.pending[key][o.JobID] = failedJob{o.Started, o.Sequence}
+		h.pending[key][o.JobID] = failure
 
 		return false
 	}
@@ -178,34 +210,52 @@ func (h commandHistory) add(o Outcome) bool {
 }
 
 func (h commandHistory) resolve(o Outcome, pending map[string]failedJob) bool {
-	if len(pending) == 0 || o.Directory == "" || o.Sequence < o.Started {
+	if o.Directory == "" || o.Started == 0 || o.Sequence < o.Started {
 		return false
 	}
-	before := len(pending)
-	resolve := func(id string) {
-		f := pending[id]
-		// The child's own Handoff already verified the order when both
-		// jobs appear together in one wait result or notification.
-		sameBatch := o.Resolves != "" && f.sequence == o.Sequence && f.started == f.sequence && o.Started == o.Sequence
-		if f.sequence == 0 || (o.Started <= f.sequence && !sameBatch) {
-			return
-		}
-		delete(pending, id)
-		h.resolvedBy[id] = o.JobID
-	}
 	if o.Resolves != "" {
-		resolve(o.Resolves)
+		linked := h.link(o, pending, o.Resolves)
 		for _, id := range o.AlsoResolves {
-			resolve(id)
+			if h.link(o, pending, id) {
+				linked = true
+			}
 		}
-	} else if len(o.AlsoResolves) == 0 {
-		// A local rerun has a known start relative to every failure.
-		for id := range pending {
-			resolve(id)
+
+		return linked
+	}
+	if o.FromChild || len(o.AlsoResolves) != 0 {
+		return false
+	}
+	// A local rerun has a known start relative to every failure.
+	before := len(pending)
+	for id, f := range pending {
+		if f.sequence != 0 && o.Started > f.sequence {
+			delete(pending, id)
+			h.resolvedBy[id] = o.JobID
 		}
 	}
 
 	return len(pending) < before
+}
+
+func (h commandHistory) link(o Outcome, pending map[string]failedJob, id string) bool {
+	rerun := linkedRerun{o.JobID, o.Started, o.Sequence, o.FromChild}
+	if f, ok := pending[id]; ok {
+		if !rerun.confirms(f) {
+			return false
+		}
+		delete(pending, id)
+		h.resolvedBy[id] = o.JobID
+
+		return true
+	}
+	key := resolutionKey{o.command(), id}
+	if id == "" || h.seen[id] || h.early[key].job != "" {
+		return false
+	}
+	h.early[key] = rerun
+
+	return true
 }
 
 func (f *Facts) edit(change FileChange) {

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/operation"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -132,4 +134,77 @@ func TestWaitDropsOlderEditsAtOversizedPatch(t *testing.T) {
 	failure := compaction.Outcome{CallID: "f", JobID: "failure", Exit: new(5), Command: "test"}
 	assert.Empty(t, boundFacts([]compaction.Outcome{create, remove}, factsBudget))
 	assert.Equal(t, []compaction.Outcome{failure}, boundFacts([]compaction.Outcome{create, remove, failure}, factsBudget))
+}
+
+func TestWaitOmittedFactsAcrossGenerations(t *testing.T) {
+	for _, mode := range []string{"held", "held retry", "deferred", "live"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := New(Config{})
+				newWorker := func(id string) *child {
+					c := newChild(id, "owner", "", "worker")
+					t.Cleanup(c.cancel)
+					c.s, c.gen = &session.Session{}, 1
+					m.children[id] = c
+					c.status = Status{State: engine.AgentCompleted, Message: "original"}
+					c.outcomes = []compaction.Outcome{{CallID: id, JobID: id, Command: "build", Exit: new(1), Tail: strings.Repeat("x", 1400)}}
+					return c
+				}
+				a, b := newWorker("a"), newWorker("b")
+				a.notified, a.status.outcomes, a.outcomes = a.gen, a.outcomes, nil
+				facts := b.outcomes
+				var notes []string
+				withdrawn := 0
+				m.parents["owner"] = engine.AgentParent{Inject: func(text string) (func(), bool) {
+					notes = append(notes, text)
+					return func() { withdrawn++ }, mode == "live"
+				}}
+				if mode == "deferred" {
+					b.waiters++ // another wait still deciding when this one returns
+				}
+				m.notify(b)
+				synctest.Wait()
+				got, err := m.wait(t.Context(), "owner", []string{"a", "b"}, time.Minute)
+				require.NoError(t, err)
+				require.Contains(t, got.Status, "b")
+				require.Contains(t, got.Facts, "a")
+				require.NotContains(t, got.Facts, "b")
+				if mode == "live" {
+					require.Equal(t, toldNote, got.Status["b"].Message)
+				} else {
+					require.Contains(t, got.Note, "fewer")
+				}
+				if mode == "held retry" {
+					retry, err := m.wait(t.Context(), "owner", []string{"b"}, time.Minute)
+					require.NoError(t, err)
+					require.Equal(t, facts, retry.Facts["b"])
+				}
+				synctest.Wait()
+				m.mu.Lock()
+				m.observe(b, core.RunStarted{}) // automatic wake replaces the frozen status
+				if mode == "deferred" {
+					m.leaveWait(b)
+				}
+				b.waiters++
+				b.status = Status{State: engine.AgentCompleted, Message: "next"}
+				m.notifyLocked(b)
+				m.mu.Unlock()
+				next, err := m.wait(t.Context(), "owner", []string{"b"}, time.Minute)
+				require.NoError(t, err)
+				require.Empty(t, next.Facts)
+				require.Equal(t, "next", next.Status["b"].Message)
+				m.mu.Lock()
+				m.leaveWait(b)
+				m.mu.Unlock()
+				synctest.Wait()
+				require.Len(t, notes, 1)
+				require.Equal(t, facts, engine.NotificationFacts(notes[0])["b"])
+				if mode == "held retry" {
+					require.Equal(t, 1, withdrawn)
+				} else {
+					require.Zero(t, withdrawn)
+				}
+			})
+		})
+	}
 }

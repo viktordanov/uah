@@ -95,7 +95,7 @@ func TestToolFacts_ChildResolutionIdentity(t *testing.T) {
 	success := compaction.Outcome{CallID: "again", JobID: "job-2", Started: 3, Sequence: 4, Directory: "/tmp/work", Command: "build", Exit: new(0)}
 	linked := compaction.Handoff([]compaction.Outcome{failure, success}, 1)
 	require.Len(t, linked, 1)
-	for _, test := range []string{"same batch", "inherited", "two waits", "unrelated parent failure", "earlier parent failure"} {
+	for _, test := range []string{"same batch", "inherited", "two waits", "delayed failure", "unrelated parent failure", "earlier parent failure"} {
 		t.Run(test, func(t *testing.T) {
 			h := newToolHistory()
 			add := func(seq uint64, out ...compaction.Outcome) {
@@ -120,6 +120,9 @@ func TestToolFacts_ChildResolutionIdentity(t *testing.T) {
 			case "two waits":
 				add(7, failure)
 				add(8, linked...)
+			case "delayed failure":
+				add(7, linked...)
+				add(8, failure)
 			}
 			add(10, linked...) // a duplicate notification
 			outcomes := h.handoff()

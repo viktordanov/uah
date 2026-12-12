@@ -98,6 +98,17 @@ func TestAutomatic_KeepResolvingRerun(t *testing.T) {
 		after, err := compaction.Apply(input, rec)
 		require.NoError(t, err)
 		assert.Equal(t, input[:6], after[:6])
+
+		// A wait carrying a successful rerun can overtake the original
+		// failure's notification. Both results must survive elision.
+		early, late := success, failure
+		early.Started, early.Sequence, early.Resolves, early.FromChild = 2, 2, failure.JobID, true
+		late.Started, late.Sequence, late.FromChild = 4, 4, true
+		reversed := req
+		reversed.Receipts = []compaction.Receipt{{Outcome: early, Call: 2, Result: 3}, {Outcome: late, Call: 4, Result: 5}, req.Receipts[2]}
+		rec, err = compaction.Automatic{}.Compact(t.Context(), reversed, env)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"c2", "c3"}, rec.Hidden())
 	}
 }
 
@@ -169,4 +180,44 @@ func TestHandoffResolvesOnlyVerifiedJobs(t *testing.T) {
 	assert.Empty(t, one[0].AlsoResolves)
 	out[0].Directory = "/other"
 	assert.Len(t, compaction.ExtractFacts(nil, a, b, out[0]).Failing, 2)
+}
+
+func TestLinkedRerunBeforeFailure(t *testing.T) {
+	t.Parallel()
+	fail := compaction.Outcome{CallID: "f", JobID: "f", Directory: "/work", Command: "build", Exit: new(1), Started: 9, Sequence: 9, FromChild: true}
+	also := fail
+	also.JobID = "also"
+	pass := compaction.Outcome{CallID: "p", JobID: "p", Directory: "/work", Command: "build", Exit: new(0), Started: 4, Sequence: 4, FromChild: true, Resolves: "f", AlsoResolves: []string{"also"}}
+	other := fail
+	other.JobID, other.Tail = "other", "independent"
+	for _, outcomes := range [][]compaction.Outcome{
+		{pass, pass, fail, also, other, fail},
+		{also, pass, other, fail, pass},
+		{fail, also, pass, other},
+	} {
+		facts := compaction.ExtractFacts(nil, outcomes...)
+		require.Len(t, facts.Failing, 1)
+		require.Equal(t, other.Tail, facts.Failing[0].Tail)
+		require.Equal(t, []compaction.Outcome{other}, compaction.Handoff(outcomes, 0))
+	}
+	// A later generation that finally receives an already-resolved
+	// failure must not hand that stale failure up to another parent.
+	require.Empty(t, compaction.Handoff([]compaction.Outcome{pass, fail, also}, 1))
+	mixed := compaction.Handoff([]compaction.Outcome{also, pass, fail}, 1)
+	require.Len(t, mixed, 1)
+	require.Equal(t, also.JobID, mixed[0].Resolves)
+	require.Empty(t, mixed[0].AlsoResolves)
+	for _, mutate := range []func(*compaction.Outcome){
+		func(o *compaction.Outcome) { o.Directory = "/elsewhere" },
+		func(o *compaction.Outcome) { o.Directory = "" },
+		func(o *compaction.Outcome) { o.Command += " " },
+		func(o *compaction.Outcome) { o.Resolves = "unrelated" },
+		func(o *compaction.Outcome) { o.Resolves = "" },
+		func(o *compaction.Outcome) { o.Exit = nil },
+		func(o *compaction.Outcome) { o.Started = 5 },
+	} {
+		unrelated := pass
+		mutate(&unrelated)
+		require.Len(t, compaction.ExtractFacts(nil, unrelated, fail).Failing, 1)
+	}
 }

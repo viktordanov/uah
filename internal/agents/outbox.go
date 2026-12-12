@@ -102,8 +102,8 @@ func (m *Manager) outboxOf(parentID string) *outbox {
 }
 
 // completionNote freezes this generation's facts and lets a pending wait
-// take them. An actual wait result calls unhold. A timeout, cancellation
-// or wait that returned a different child does not.
+// take them. Only a wait returning the status and its whole pending
+// batch calls unhold. Cancellation and omitted batches leave it intact.
 func (m *Manager) completionNote(c *child, current bool) {
 	if !current || c.review || !c.status.Final() || c.status.State == engine.AgentShutdown || c.notified == c.gen {
 		return
@@ -169,7 +169,7 @@ func (m *Manager) hold(c *child, gen int, withdraw func(), live bool) {
 	}
 }
 
-// unhold takes the held notification's withdraw, as a wait returns the status. It holds m.mu.
+// unhold takes the withdraw for a complete wait result. It holds m.mu.
 func (c *child) unhold() func() {
 	var w func()
 	if c.heldGen == c.gen {

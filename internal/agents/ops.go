@@ -421,7 +421,12 @@ func (m *Manager) finalStatuses(ctx context.Context, parentID string, ids []stri
 	if ctx.Err() != nil {
 		return waitResult{}, false
 	}
-	for id := range result.Status {
+	for id, status := range result.Status {
+		// A status can fit without its batch. Keep that generation's
+		// notification available even if new work precedes a retry.
+		if len(status.outcomes) != len(result.Facts[id]) {
+			continue
+		}
 		if c, ok := m.find(parentID, id); ok {
 			if w := c.unhold(); w != nil {
 				m.outboxOf(parentID).push(w) // it waits on the parent's session
