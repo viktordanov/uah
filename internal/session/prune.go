@@ -310,7 +310,7 @@ func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheInd
 	if c.snapshot != tree.cacheSnapshot {
 		return nil
 	}
-	if err := budget.confirm(ctx, sessions, idx, c); err != nil {
+	if err := budget.confirm(ctx, sessions, idx, c, remove); err != nil {
 		return err
 	}
 	if !idx.recordsCurrent(ctx, sessions) || !c.stillOwned(ctx, sessions.Name(), idx, &locks) || !tree.pathsCurrent(ctx, dir) {

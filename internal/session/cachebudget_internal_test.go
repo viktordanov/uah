@@ -413,3 +413,35 @@ func TestPruneCachesRetainedGrowthAfterFinalUnlink(t *testing.T) {
 		})
 	}
 }
+
+// A preview can share its original inventory across selections. It
+// still has to catch a trim before returning a plan. Deletion must stop
+// *before* the second selection, without using that preview shortcut.
+func TestPruneCachesBudgetLateTrim(t *testing.T) {
+	t.Parallel()
+	for _, remove := range []bool{false, true} {
+		first := cacheSession(t, t.TempDir(), "oldest", "", 4*time.Hour)
+		next := cacheSession(t, first.state, "next", "", 3*time.Hour)
+		protected := cacheSession(t, first.state, "pinned", "", time.Hour)
+		cacheWrite(t, filepath.Join(protected.dir, cachePin), "")
+		sessions, idx := first.index(t)
+		require.NoError(t, lockCachePrune(sessions))
+		out := CachePrune{DryRun: !remove}
+		require.NoError(t, out.discover(t.Context(), sessions, idx))
+		slices.SortFunc(out.Caches, func(a, b CacheItem) int { return a.LastUsed.Compare(b.LastUsed) })
+		ctx := afterCacheSelection{Context: t.Context(), report: &out}
+		ctx.change = sync.OnceFunc(func() { require.NoError(t, os.Truncate(protected.payload, 0)) })
+		err := out.apply(ctx, sessions, idx, CachePolicy{Delete: remove, Budget: new(int64(3))}, time.Now())
+		require.ErrorContains(t, err, "cannot determine cache budget")
+		assert.Zero(t, out.OverBudget)
+		assert.FileExists(t, next.payload)
+		if remove {
+			assert.Equal(t, int64(3), out.Selected)
+			assert.Equal(t, int64(3), out.Removed)
+			assert.NoFileExists(t, first.payload)
+		} else {
+			assert.Zero(t, out.Removed)
+			assert.FileExists(t, first.payload)
+		}
+	}
+}
