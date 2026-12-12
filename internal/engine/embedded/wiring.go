@@ -353,6 +353,9 @@ func (w *wiring) effortUpdates(ctx context.Context, sw *switcher, s runStore, re
 	if err != nil {
 		return err
 	}
+	if p := s.prefix; p != nil {
+		sw.adaptive.restoreRouting(&p.resumeData)
+	}
 	sw.base = cmp.Or(firstEffort(items), reasoningEffort(req.Effort))
 	sw.updates = func(model string) bool { return w.e.models.EffortUpdates(req.Provider, model) }
 	sw.offUpdates = func(e engine.EffortUpdatesOff) error { return saveUpdatesRejected(dir, string(s.id), e) }

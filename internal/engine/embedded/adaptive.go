@@ -37,6 +37,11 @@ import (
 type adaptiveRouter struct {
 	// steps is how many levels a follow-up goes down: 1 or 2 (0: off).
 	steps int
+
+	// Only the coordinator's EffortUpdate sees the raw builder prefix.
+	// The fallback route in Respond already sees a compacted request.
+	skip  int
+	prior turnTail
 }
 
 // effortChoice is a request's effort: the runner's level, ultra when the
@@ -48,6 +53,11 @@ type effortChoice struct {
 	// updated is set when a configuration update set the effort for the
 	// request.
 	updated bool
+}
+
+func (l *adaptiveRouter) restoreRouting(p *resumeData) {
+	l.skip = 1 + p.Prefix // system and projected prefix
+	l.prior = p.Routing
 }
 
 // effortUpdate is the coordinator's EffortUpdate: with effort updates in
@@ -64,7 +74,12 @@ func (s *switcher) effortUpdate(req llm.Request) llm.ReasoningEffort {
 	}
 	c := effortChoice{effort: req.Model.ReasoningEffort}
 	if s.adaptive.steps > 0 {
-		c = s.adaptive.route(req.Input, c.effort, false)
+		input := req.Input
+		prior := turnTail{}
+		if n := s.adaptive.skip; n > 0 && n <= len(input) {
+			input, prior = input[n:], s.adaptive.prior
+		}
+		c = s.adaptive.choose(prior.after(input), c.effort, false)
 	}
 	// The first turn sets its effort too, as Codex's baseline.
 	c.updated = c.effort != lastEffort(req.Input, s.base) || !slices.ContainsFunc(req.Input, isUpdate)
@@ -113,39 +128,61 @@ func lastEffort(input []llm.Item, base llm.ReasoningEffort) llm.ReasoningEffort 
 
 // route picks the effort for a request at e (ultra: at effort ultra).
 func (l adaptiveRouter) route(input []llm.Item, e llm.ReasoningEffort, ultra bool) effortChoice {
+	return l.choose(turnTail{}.after(input), e, ultra)
+}
+
+func (l adaptiveRouter) choose(t turnTail, e llm.ReasoningEffort, ultra bool) effortChoice {
 	tag := fmt.Sprintf("%d-steps: ", l.steps)
 	if l.steps == 1 {
 		tag = "1-step: "
 	}
-	if why := userTurn(input); why != "" {
+	if why := t.userTurn(); why != "" {
 		return effortChoice{effort: e, ultra: ultra, reason: tag + why}
 	}
 
 	return effortChoice{effort: lowerEffort(e, ultra, l.steps), reason: tag + "tool results only"}
 }
 
-// userTurn says why a request keeps the user's effort, or "" when its input
-// since the model's last output is only tool results.
-func userTurn(input []llm.Item) string {
-	if !slices.ContainsFunc(input, modelOutput) {
-		return "first request"
-	}
-	results := false
+// turnTail preserves only what routing needs from the covered history.
+// Summary text and kept messages cannot stand in for the raw last turn.
+type turnTail struct {
+	Output  bool
+	User    bool
+	Results bool
+}
+
+func (t turnTail) after(input []llm.Item) turnTail {
+	var next turnTail
 	for _, it := range slices.Backward(input) {
 		if modelOutput(it) {
-			break
+			next.Output = true
+
+			return next
 		}
 		if it.Type == llm.ItemToolResult {
-			results = true
+			next.Results = true
 		} else if m, ok := it.Data.(llm.Message); ok && m.Role == llm.RoleUser {
-			return "user message"
+			next.User = true
 		}
 	}
-	if !results {
-		return "no tool results"
-	}
+	t.Results = t.Results || next.Results
+	t.User = t.User || next.User
 
-	return ""
+	return t
+}
+
+// userTurn explains why the request stays at the user's effort.
+func (t turnTail) userTurn() string {
+	switch {
+	case !t.Output:
+		return "first request"
+	case t.User:
+		return "user message"
+	case !t.Results:
+		return "no tool results"
+	default:
+		return ""
+	}
 }
 
 // modelOutput reports whether an item is the model's: its text, a tool

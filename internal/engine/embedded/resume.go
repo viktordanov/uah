@@ -29,10 +29,11 @@ import (
 // A checkpoint is disposable. The session, compactions (including any
 // ledger and provider item), goals and image files keep their normal
 // owners. Bind the projected input to the exact durable compaction log.
-const resumeVersion = "uah-1:"
+const resumeVersion = "uah-2:"
 
 type resumeData struct {
 	Recovery coordinator.Recovery
+	Routing  turnTail
 	Visible  int // projected items after the freshly built system message
 	Prefix   int // Visible plus any covered configuration update for routing
 	Groups   map[string]harness.OperationGroup
@@ -205,6 +206,7 @@ func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items 
 		return resumeData{}, fmt.Errorf("validate saved compaction: %w", err)
 	}
 	data := resumeData{Visible: len(view) - 1, Recovery: *recovery, Reasoned: compaction.Reasoned{}}
+	data.Routing = turnTail{}.after(covered)
 	input := view[1:]
 	if effort := compaction.Configured(covered); effort != "" {
 		input = append(input, llm.Item{Type: llm.ItemConfigurationUpdate, Data: llm.ConfigurationUpdate{ReasoningEffort: effort}})
