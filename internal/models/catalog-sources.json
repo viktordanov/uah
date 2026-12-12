@@ -2,7 +2,7 @@
   "tag": "rust-v0.177.1",
   "commit": "68bee04c62461278e97c4b88a9b04770aaa8539b",
   "stable_sha256": "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
-  "provider_sha256": "cd9311806acac7df475c8199383802f3f9af1f2572e54a1c088deea9e41aa77a",
+  "provider_sha256": "9fdb7d4ad46966fbde90f7d5c89659bf2e80b6b69395d87d04898dd99f260134",
   "provider_date": "2026-12-12",
   "default": "gpt-6.3-astra",
   "previous": "gpt-6.1-sol",

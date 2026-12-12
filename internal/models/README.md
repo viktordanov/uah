@@ -42,7 +42,14 @@ go run ./internal/models/cmd/modelgen -stable "$work/stable.json" -provider "$wo
 
 `modelexport -live` asks the provider directly, applying that login's service tier policy before any cache or bundled lookup. With an approved saved provider response, use `-from "$work/response.json"` in place of `-live` for offline conversion. Do not use the output of `uah models`, which can include bundled metadata.
 
-The approved export takes precedence. The tag supplies missing entries, then the previous bundle supplies any still missing. A row without a context window leaves the choice to the next source. Generation stops if all sources lack that window. Within each source, unranked models follow ranked ones. A restricted account cannot drop a model from the bundle. uah still checks availability against that login's own list at runtime. The initial export came from the provider rows already recorded for [item 167](../../docs/design/gpt-6-3.md). The stable tag `rust-v0.177.1` lacks both `gpt-6.3-astra` and `gpt-reserve`.
+The approved export takes precedence. The tag supplies missing entries, then the previous bundle supplies any still missing. A row without a context window leaves the choice to the next source. Generation stops if all sources lack that window. Within each source, unranked models follow ranked ones. A restricted account cannot drop a model from the bundle. uah still checks availability against that login's own list at runtime. The stable tag `rust-v0.177.1` lacks both `gpt-6.3-astra` and `gpt-reserve`.
+
+To replay the initial pin offline, use the 13 provider rows already recorded for [item 167](../../docs/design/gpt-6-3.md). That revision stored those rows first and appended the two Daybreak models and `gpt-5.5` from the stable fallback. The count below applies only to that revision. Pair this export with the pinned stable file and run the generator with `-check`.
+
+```sh
+git show 1eafb511:internal/models/bundled.json | jq '.models |= .[:13]' > "$work/response.json"
+go run ./internal/models/cmd/modelexport -from "$work/response.json" > "$work/provider.json"
+```
 <!-- /memoria:section -->
 
 <!-- memoria:section id="models" files="model.go suggest.go" -->
