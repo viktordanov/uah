@@ -64,3 +64,28 @@ func TestPreview(t *testing.T) {
 	_, err = store.Preview(img.Ref[:60]+"0000.png", 1, 1, 1, 1, 10, 20)
 	require.Error(t, err, "a missing file")
 }
+
+// A thumbnail is a tile of 6x3 cells, square with 8x16 cells, the image
+// fitted and centred inside a one-pixel edge on a clear tile; a tile past
+// Codex's 384x160 is drawn at a fraction of the cells' size.
+func TestThumbnail(t *testing.T) {
+	for _, c := range []struct{ cw, ch, w, h int }{{10, 20, 60, 60}, {8, 16, 48, 48}, {0, 0, 48, 48}, {64, 128, 128, 128}} {
+		w, h := images.ThumbSize(c.cw, c.ch)
+		assert.Equal(t, [2]int{c.w, c.h}, [2]int{w, h}, "cells %dx%d", c.cw, c.ch)
+	}
+	store := images.Store{Dir: t.TempDir()}
+	img, err := store.Put(pngOf(t, 1280, 800))
+	require.NoError(t, err)
+	pic, err := store.Thumbnail(img.Ref, 10, 20)
+	require.NoError(t, err)
+	at := func(x, y int) color.NRGBA { return color.NRGBAModel.Convert(pic.At(x, y)).(color.NRGBA) }
+	assert.Equal(t, image.Rect(0, 0, 60, 60), pic.Bounds())
+	assert.Equal(t, color.NRGBA{R: 128, G: 128, B: 128, A: 150}, at(0, 0), "the edge")
+	assert.Equal(t, color.NRGBA{R: 128, G: 128, B: 128, A: 150}, at(59, 30), "the edge")
+	assert.Equal(t, uint8(0), at(30, 5).A, "clear above the image")
+	assert.Equal(t, uint8(255), at(30, 12).R, "the image's red top row, 58x36 centred at y 12")
+	assert.Equal(t, uint8(0), at(30, 52).A, "clear below")
+
+	_, err = store.Thumbnail("../etc/passwd", 10, 20)
+	require.Error(t, err)
+}

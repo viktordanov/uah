@@ -3,6 +3,7 @@ package bubble_test
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,6 +59,25 @@ func rowsOf(view string, id uint32) int {
 	return n
 }
 
+// previews are the images sent for the transcript, without the composer's
+// thumbnails (tiles of 6x3 cells).
+func previews(t *testing.T, dr *driver) []term.ImageMsg {
+	t.Helper()
+	var out []term.ImageMsg
+	for _, img := range dr.images {
+		if _, cols, rows := placement(t, img); cols != 6 || rows != 3 {
+			out = append(out, img)
+		}
+	}
+
+	return out
+}
+
+// dropped reports whether the terminal was told to delete image id alone.
+func dropped(dr *driver, id uint32) bool {
+	return slices.ContainsFunc(dr.drops, func(m term.Msg) bool { return assert.ObjectsAreEqual(term.DropImages(id), m) })
+}
+
 func bigImageDeps(t *testing.T) bubble.Deps {
 	t.Helper()
 	d, _, _ := imageDeps(t)
@@ -85,26 +105,26 @@ func TestTUI_ImageInTheTranscript(t *testing.T) {
 	dr := start(t, bigImageDeps(t))
 	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: cellH})
 	sendImage(dr)
-	dr.until("the image is sent", func() bool { return len(dr.images) == 1 })
-	id, cols, rows := placement(t, dr.images[0])
+	dr.until("the image is sent", func() bool { return len(previews(t, dr)) == 1 })
+	id, cols, rows := placement(t, previews(t, dr)[0])
 	assert.Equal(t, [2]int{48, 15}, [2]int{cols, rows}, "480x300 pixels in cells of 10x20")
 	dr.until("the image shows", func() bool { return rowsOf(dr.m.View().Content, id) > 0 })
 	assert.Contains(t, dr.view(), "λ [Image #1] what is this?", "the text keeps its placeholder")
 	assert.LessOrEqual(t, rowsOf(dr.m.View().Content, id), rows)
 
 	dr.send(term.WindowSizeMsg{Width: 40, Height: 30})
-	dr.until("placed again", func() bool { return len(dr.images) == 2 })
-	id2, cols, rows := placement(t, dr.images[1])
+	dr.until("placed again", func() bool { return len(previews(t, dr)) == 2 })
+	id2, cols, rows := placement(t, previews(t, dr)[1])
 	assert.Equal(t, id, id2, "the same image")
 	assert.Equal(t, [2]int{36, 12}, [2]int{cols, rows}, "the window's 40 cells less 4")
 
 	dr.send(term.WindowSizeMsg{Width: 40, Height: 20})
 	dr.pump(50e6)
-	assert.Len(t, dr.images, 2, "a height change places nothing again")
+	assert.Len(t, previews(t, dr), 2, "a height change places nothing again")
 
 	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: 19})
-	dr.until("sent for the new cell", func() bool { return len(dr.images) == 3 })
-	_, cols, rows = placement(t, dr.images[2])
+	dr.until("sent for the new cell", func() bool { return len(previews(t, dr)) == 3 })
+	_, cols, rows = placement(t, previews(t, dr)[2])
 	assert.Equal(t, [2]int{36, 12}, [2]int{cols, rows}, "the same cells, padded for the new cell's pixels")
 }
 
@@ -114,13 +134,37 @@ func TestTUI_NewSessionDropsImages(t *testing.T) {
 	dr := start(t, bigImageDeps(t))
 	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: cellH})
 	sendImage(dr)
-	dr.until("the image is sent", func() bool { return len(dr.images) == 1 })
-	id, _, _ := placement(t, dr.images[0])
+	dr.until("the image is sent", func() bool { return len(previews(t, dr)) == 1 })
+	id, _, _ := placement(t, previews(t, dr)[0])
 	dr.waitIdle()
 	dr.typeText("/new")
 	dr.key(term.KeyEnter, 0)
-	dr.until("the image is deleted", func() bool { return len(dr.drops) == 1 })
-	assert.Equal(t, term.DropImages(id), dr.drops[0])
+	dr.until("the image is deleted", func() bool { return dropped(dr, id) })
+	assert.Zero(t, rowsOf(dr.m.View().Content, id))
+}
+
+// TestTUI_PastedImageThumbnail: an image pasted into the composer shows
+// above the draft as a tile of 6x3 cells, sent before anything else, and
+// leaves the terminal once the message is sent.
+func TestTUI_PastedImageThumbnail(t *testing.T) {
+	dr := start(t, bigImageDeps(t))
+	dr.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: cellH})
+	dr.until("the session is open", func() bool { return dr.m.(bubble.Model).Exit().SessionID != "" })
+	dr.key('v', term.ModCtrl)
+	dr.waitFor("λ [Image #1]")
+	dr.until("the tile is sent", func() bool { return len(dr.images) == 1 })
+	id, cols, rows := placement(t, dr.images[0])
+	assert.Equal(t, [2]int{6, 3}, [2]int{cols, rows})
+	dr.until("the tile shows", func() bool { return rowsOf(dr.m.View().Content, id) == 3 })
+	lines := strings.Split(dr.m.View().Content, "\n")
+	tile := slices.IndexFunc(lines, func(l string) bool { return rowsOf(l, id) > 0 })
+	draft := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "[Image #1]") })
+	assert.Equal(t, tile+4, draft, "three tile rows and a band row above the draft")
+
+	dr.typeText("what is this?")
+	dr.key(term.KeyEnter, 0)
+	dr.waitFor("• an image")
+	dr.until("the tile is deleted", func() bool { return dropped(dr, id) })
 	assert.Zero(t, rowsOf(dr.m.View().Content, id))
 }
 
@@ -151,7 +195,7 @@ func TestTUI_ResumedImagesShow(t *testing.T) {
 	again := start(t, d)
 	again.send(term.GraphicsMsg{CellWidth: cellW, CellHeight: cellH})
 	again.waitFor("λ [Image #1] what is this?")
-	again.until("the image is sent", func() bool { return len(again.images) == 1 })
-	img, _, _ := placement(t, again.images[0])
+	again.until("the image is sent", func() bool { return len(previews(t, again)) == 1 })
+	img, _, _ := placement(t, previews(t, again)[0])
 	again.until("the image shows", func() bool { return rowsOf(again.m.View().Content, img) > 0 })
 }

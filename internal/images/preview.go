@@ -56,10 +56,22 @@ func Cells(w, h, cw, ch, maxCols int) (cols, rows, pw, ph int) {
 // cells, cols×rows cells cw×ch pixels, since a terminal stretches an image
 // to the cells it is placed in.
 func (s Store) Preview(ref string, pw, ph, cols, rows, cw, ch int) (image.Image, error) {
+	src, err := s.decode(ref)
+	if err != nil {
+		return nil, err
+	}
+	cw, ch = cellOr(cw, ch)
+	canvas := image.NewNRGBA(image.Rect(0, 0, max(cols*cw, pw), max(rows*ch, ph)))
+	draw.CatmullRom.Scale(canvas, image.Rect(0, 0, pw, ph), src, src.Bounds(), draw.Src, nil)
+
+	return canvas, nil
+}
+
+// decode reads and decodes a stored image.
+func (s Store) decode(ref string) (image.Image, error) {
 	if !refRE.MatchString(ref) {
 		return nil, fmt.Errorf("invalid image reference %q", ref)
 	}
-	cw, ch = cellOr(cw, ch)
 	data, err := os.ReadFile(filepath.Join(s.Dir, ref))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the image: %w", err)
@@ -68,10 +80,8 @@ func (s Store) Preview(ref string, pw, ph, cols, rows, cw, ch int) (image.Image,
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode the image: %w", err)
 	}
-	canvas := image.NewNRGBA(image.Rect(0, 0, max(cols*cw, pw), max(rows*ch, ph)))
-	draw.CatmullRom.Scale(canvas, image.Rect(0, 0, pw, ph), src, src.Bounds(), draw.Src, nil)
 
-	return canvas, nil
+	return src, nil
 }
 
 // minCellSide is the smallest cell side taken as reported; a smaller one,

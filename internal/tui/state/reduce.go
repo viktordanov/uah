@@ -30,6 +30,7 @@ func Reduce(s State, ev any) (State, []Effect) {
 	if len(s.unlinked) > 0 {
 		effects = append(effects, s.resolveLinks()...)
 	}
+	s.noteThumbs()
 	if g := s.Graphics; len(g.dropped) > 0 || len(g.queued) > 0 && !g.sending {
 		effects = append(effects, s.showImages()...)
 	}

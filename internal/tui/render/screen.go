@@ -76,6 +76,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	bottom = append(bottom, panel...)
 	// The composer sits on the band, with a band row above and below.
 	bottom = append(bottom, "", c.styles.band("", f.Width))
+	bottom = append(bottom, c.styles.thumbLines(s.Attached, f.Draft, f.Width)...) // the draft's images
 	composerTop := len(bottom)
 	for l := range strings.SplitSeq(f.Composer, "\n") {
 		bottom = append(bottom, c.styles.band(l, f.Width))
@@ -130,7 +131,7 @@ func (c *Cache) agentsAndPanel(s state.State, f Frame, above int) (rows, panel [
 		pf := f
 		pf.Height -= len(rows) // the panel's room
 		panel = c.styles.panelLines(s, pf)
-		keep := strings.Count(f.Composer, "\n") + 1 + 2
+		keep := strings.Count(f.Composer, "\n") + 1 + 2 + len(c.styles.thumbLines(s.Attached, f.Draft, f.Width))
 		if panelShown(s) {
 			keep += len(panel) + 2
 		}

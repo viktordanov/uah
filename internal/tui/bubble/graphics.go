@@ -2,6 +2,7 @@ package bubble
 
 import (
 	"errors"
+	"image"
 	"math/rand/v2"
 	"strings"
 
@@ -78,10 +79,14 @@ func (m Model) showImage(e state.EffShowImage) term.Cmd {
 	img, store := e.Image, m.deps.Images
 	cols, rows, pw, ph := images.Cells(img.Width, img.Height, e.CellWidth, e.CellHeight, m.w-imageMargin)
 	shown, ok := m.st.Graphics.Image(img.Ref)
+	if img.Thumb {
+		cols, rows = images.ThumbCols, images.ThumbRows
+		shown, ok = m.st.Graphics.Thumb(img.Ref)
+	}
 	same := ok && shown.ID == img.ID && shown.Cols == cols && shown.Rows == rows &&
 		shown.CellWidth == e.CellWidth && shown.CellHeight == e.CellHeight // the preview is padded to whole cells
 	if cols == 0 || same {
-		answer := state.ImageShown{Ref: img.Ref, ID: img.ID}
+		answer := state.ImageShown{Ref: img.Ref, Thumb: img.Thumb, ID: img.ID}
 		if ok {
 			answer.Cols, answer.Rows, answer.CellWidth, answer.CellHeight = shown.Cols, shown.Rows, shown.CellWidth, shown.CellHeight
 		}
@@ -90,32 +95,40 @@ func (m Model) showImage(e state.EffShowImage) term.Cmd {
 	}
 
 	return func() term.Msg {
+		notShown := func(err error) term.Msg {
+			return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, Thumb: img.Thumb, ID: img.ID, Err: err}}
+		}
 		if store == nil {
-			return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, ID: img.ID, Err: errNoStore}}
+			return notShown(errNoStore)
 		}
-		seq, err := placeImage(*store, img, cols, rows, pw, ph, e.CellWidth, e.CellHeight)
+		var pic image.Image
+		var err error
+		if img.Thumb {
+			pic, err = store.Thumbnail(img.Ref, e.CellWidth, e.CellHeight)
+		} else {
+			pic, err = store.Preview(img.Ref, pw, ph, cols, rows, e.CellWidth, e.CellHeight)
+		}
 		if err != nil {
-			return imageSentMsg{result: state.ImageNotShown{Ref: img.Ref, ID: img.ID, Err: err}}
+			return notShown(err)
 		}
-
-		shown := state.ImageShown{Ref: img.Ref, ID: img.ID, Cols: cols, Rows: rows, CellWidth: e.CellWidth, CellHeight: e.CellHeight}
+		seq, err := placeImage(pic, img.ID, cols, rows)
+		if err != nil {
+			return notShown(err)
+		}
+		shown := state.ImageShown{Ref: img.Ref, Thumb: img.Thumb, ID: img.ID, Cols: cols, Rows: rows, CellWidth: e.CellWidth, CellHeight: e.CellHeight}
 
 		return term.PutImage(img.ID, seq, imageSentMsg{result: shown})
 	}
 }
 
-// placeImage is the sequence that sends an image's preview to the terminal
+// placeImage is the sequence that sends an image (a preview or a tile) to the terminal
 // and places it virtually in cols×rows cells: kitty's graphics protocol,
 // as PNG, in chunks, quietly (q=2), so no answer comes back as input, and
 // without moving the cursor (C=1).
-func placeImage(store images.Store, img state.ImageToShow, cols, rows, pw, ph, cw, ch int) (string, error) {
-	pic, err := store.Preview(img.Ref, pw, ph, cols, rows, cw, ch)
-	if err != nil {
-		return "", err //nolint:wrapcheck // the store says what failed
-	}
+func placeImage(pic image.Image, id uint32, cols, rows int) (string, error) {
 	var b strings.Builder
-	err = kitty.EncodeGraphics(&b, pic, &kitty.Options{
-		Action: kitty.TransmitAndPut, ID: int(img.ID), Format: kitty.PNG, Transmission: kitty.Direct,
+	err := kitty.EncodeGraphics(&b, pic, &kitty.Options{
+		Action: kitty.TransmitAndPut, ID: int(id), Format: kitty.PNG, Transmission: kitty.Direct,
 		Chunk: true, VirtualPlacement: true, Columns: cols, Rows: rows, Quiet: 2,
 		DoNotMoveCursor: true, // as Codex: the screen knows where it left the cursor
 	})

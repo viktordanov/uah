@@ -39,6 +39,8 @@ type Graphics struct {
 	// dropped are the IDs of images no message has now, for the terminal
 	// to delete (EffDropImages).
 	dropped []uint32
+	// thumbs are the keys of the composer's thumbnails (thumbs.go).
+	thumbs map[string]bool
 }
 
 // ShownImage is an image the terminal shows, or is about to.
@@ -85,6 +87,7 @@ type ImagesRefit struct{}
 // CellWidth×CellHeight pixels.
 type ImageShown struct {
 	Ref                   string
+	Thumb                 bool // the composer's thumbnail of the image
 	ID                    uint32
 	Cols, Rows            int
 	CellWidth, CellHeight int
@@ -93,9 +96,10 @@ type ImageShown struct {
 // ImageNotShown says an image could not be sent: the store has no such file,
 // or it does not decode.
 type ImageNotShown struct {
-	Ref string
-	ID  uint32
-	Err error
+	Ref   string
+	Thumb bool
+	ID    uint32
+	Err   error
 }
 
 // EffShowImage asks the shell to send an image to the terminal, placed in
@@ -115,9 +119,12 @@ type EffDropImages struct{ IDs []uint32 }
 func (EffDropImages) effect() {}
 
 // ImageToShow is one image to send: its reference in the store, its ID,
-// and its pixels.
+// and its pixels. Thumb asks for the composer's thumbnail of the image, a
+// tile of images.ThumbCols×images.ThumbRows cells, in place of its
+// preview in the transcript.
 type ImageToShow struct {
 	Ref           string
+	Thumb         bool
 	ID            uint32
 	Width, Height int
 }
@@ -146,37 +153,50 @@ func (s *State) onGraphics(ev any) bool {
 		if g.On {
 			g.requeue()
 		}
+	case ImageShown, ImageNotShown:
+		s.onImageAnswer(e)
+	default:
+		return false
+	}
+
+	return true
+}
+
+// onImageAnswer takes the shell's answer for the image asked for.
+func (s *State) onImageAnswer(ev any) {
+	g := &s.Graphics
+	switch e := ev.(type) {
 	case ImageShown:
 		g.sending = false
-		img, ok := g.images[e.Ref]
+		key := imageKey(e.Ref, e.Thumb)
+		img, ok := g.images[key]
 		switch {
 		case !ok || img.ID != e.ID:
 			g.dropped = append(g.dropped, e.ID) // its messages left while it was sent
 		default:
 			redraw := img.Cols != e.Cols || img.Rows != e.Rows || img.Failed
 			img.Cols, img.Rows, img.CellWidth, img.CellHeight, img.Failed = e.Cols, e.Rows, e.CellWidth, e.CellHeight, false
-			g.images[e.Ref] = img
-			if redraw {
+			g.images[key] = img
+			if redraw && !e.Thumb {
 				s.redrawImage(e.Ref)
 			}
 		}
 	case ImageNotShown:
 		g.sending = false
-		if img, ok := g.images[e.Ref]; ok && img.ID == e.ID {
+		key := imageKey(e.Ref, e.Thumb)
+		if img, ok := g.images[key]; ok && img.ID == e.ID {
 			img.Failed = true
-			g.images[e.Ref] = img
-			s.redrawImage(e.Ref)
+			g.images[key] = img
+			if !e.Thumb {
+				s.redrawImage(e.Ref)
+			}
 			why := "unknown error"
 			if e.Err != nil {
 				why = e.Err.Error()
 			}
-			s.notice(LevelDebug, "image "+e.Ref+" not shown in the transcript: "+why)
+			s.notice(LevelDebug, "image "+e.Ref+" not shown: "+why)
 		}
-	default:
-		return false
 	}
-
-	return true
 }
 
 // requeue asks for every image that was given an ID again, in the order
@@ -218,16 +238,16 @@ func (s *State) forgetImages() {
 			}
 		}
 	}
-	for ref, img := range g.images {
-		if !kept[ref] {
-			delete(g.images, ref)
+	for key, img := range g.images {
+		if !kept[key] && !g.thumbs[key] {
+			delete(g.images, key)
 			g.dropped = append(g.dropped, img.ID)
 		}
 	}
 	if len(g.dropped) > 0 {
 		g.Gen++
 	}
-	g.queued = slices.DeleteFunc(g.queued, func(ref string) bool { return !kept[ref] })
+	g.queued = slices.DeleteFunc(g.queued, func(key string) bool { return !kept[key] && !g.thumbs[key] })
 	slices.Sort(g.dropped)
 }
 
@@ -271,12 +291,13 @@ func (s *State) showImages() []Effect {
 		g.dropped = nil
 	}
 	for !g.sending && len(g.queued) > 0 {
-		ref := g.queued[0]
+		key := g.queued[0]
 		g.queued = g.queued[1:]
-		if img, ok := g.images[ref]; ok {
+		if img, ok := g.images[key]; ok {
 			g.sending = true
+			ref, thumb := splitKey(key)
 			out = append(out, EffShowImage{
-				Image:     ImageToShow{Ref: ref, ID: img.ID, Width: img.Width, Height: img.Height},
+				Image:     ImageToShow{Ref: ref, Thumb: thumb, ID: img.ID, Width: img.Width, Height: img.Height},
 				CellWidth: g.CellWidth, CellHeight: g.CellHeight,
 			})
 		}

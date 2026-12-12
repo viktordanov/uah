@@ -1,0 +1,41 @@
+package state_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/tui/state"
+)
+
+// An image attached to the draft gets a thumbnail, asked for before the
+// transcript's images; it is shown once the shell answers, and leaves the
+// terminal when the draft no longer has the image, as after a send.
+func TestThumbnailOfAnAttachedImage(t *testing.T) {
+	s, effects := apply(opened(), state.ImageAttached{Image: stored("a")})
+	assert.Empty(t, shows(effects), "a terminal without images")
+
+	s, effects = apply(s, state.GraphicsReported{CellWidth: 10, CellHeight: 20, Base: 40})
+	require.Equal(t, []state.Effect{state.EffShowImage{
+		Image: state.ImageToShow{Ref: stored("a").Ref, Thumb: true, ID: 40, Width: 4, Height: 3}, CellWidth: 10, CellHeight: 20,
+	}}, effects)
+	_, ok := s.Graphics.Thumb(stored("a").Ref)
+	assert.False(t, ok, "not before it is shown")
+
+	s, effects = apply(s, state.ImageAttached{Image: stored("b")})
+	assert.Empty(t, shows(effects), "one at a time")
+	s, effects = apply(s, state.ImageShown{Ref: stored("a").Ref, Thumb: true, ID: 40, Cols: 6, Rows: 3, CellWidth: 10, CellHeight: 20})
+	assert.Equal(t, []state.ImageToShow{{Ref: stored("b").Ref, Thumb: true, ID: 41, Width: 4, Height: 3}}, shows(effects))
+	thumb, ok := s.Graphics.Thumb(stored("a").Ref)
+	require.True(t, ok)
+	assert.Equal(t, uint32(40), thumb.ID)
+	_, ok = s.Graphics.Image(stored("a").Ref)
+	assert.False(t, ok, "the transcript's image is another")
+
+	s, _ = apply(s, state.ImageShown{Ref: stored("b").Ref, Thumb: true, ID: 41, Cols: 6, Rows: 3})
+	s, effects = apply(s, state.Submit{Text: "[Image #1] [Image #2] look"})
+	assert.Equal(t, []uint32{40, 41}, drops(effects), "sent: the draft has no image")
+	_, ok = s.Graphics.Thumb(stored("a").Ref)
+	assert.False(t, ok)
+}
