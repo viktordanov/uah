@@ -137,15 +137,23 @@ func (v *viewport) endpoint() rowPoint {
 }
 
 func (v *viewport) below(p rowPoint) int {
+	v.c.anchorTail = state.TailVersion{}
 	if p.item == -2 {
 		return 0
 	}
 	rows := len(v.lines(p.item)) - 1 - p.line
+	if len(v.s.Items)-p.item-1 > exactTailItems {
+		v.c.anchorTail.Items = len(v.s.Items) - p.item
+		if p.item >= 0 {
+			v.c.anchorTail.Versions = v.s.Items[p.item].Version
+		}
+	}
 	for i := p.item + 1; i < len(v.s.Items); i++ {
 		if len(v.s.Items)-p.item-1 <= exactTailItems {
 			rows += v.exactHeight(i)
 		} else {
 			rows += v.height(i)
+			v.c.anchorTail.Versions += v.s.Items[i].Version
 		}
 	}
 

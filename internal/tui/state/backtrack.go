@@ -138,6 +138,10 @@ func (s *State) rewindTargets() []int {
 
 func (s *State) moveBacktrack(delta int) {
 	if s.Backtrack.Key == "" {
+		// One step selects the first delivered message. Later keys
+		// still count while pages without a target are loading.
+		s.Backtrack.Earlier = max(1, s.Backtrack.Earlier-delta)
+
 		return
 	}
 	delta -= s.Backtrack.Earlier

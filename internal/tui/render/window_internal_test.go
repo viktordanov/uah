@@ -120,3 +120,26 @@ func scrolledTo(s state.State, c *Cache, at string) state.State {
 
 	return s
 }
+
+func TestHeightRefinementIsNotNewActivity(t *testing.T) {
+	c := NewCache(Amber)
+	s := scrolledTo(longTranscript(100), c, "top")
+	report := func() {
+		frame(s, c)
+		s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+	}
+	report()
+	before := s.Scroll
+	// A search visits a large diff below the pin and fills in its
+	// measured height. Canceling search restores the same window.
+	i := len(s.Items) / 2
+	it := &s.Items[i]
+	c.heights[it.Key] = itemHeight{rows: 100, version: it.Version, measured: true}
+	report()
+	require.Greater(t, s.Scroll, before)
+	assert.False(t, s.NewBelow)
+	it.Version++
+	c.heights[it.Key] = itemHeight{rows: 150, version: it.Version, measured: true}
+	report()
+	assert.True(t, s.NewBelow)
+}

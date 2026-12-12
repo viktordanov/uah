@@ -107,3 +107,9 @@ func (c *Cache) OnPill(x, y int) bool {
 // Anchor is the transcript line on the bottom row of the last frame's
 // window and how many lines lay below it, for state.Anchored.
 func (c *Cache) Anchor() (at state.TextPos, scroll int) { return c.bottom, c.scrolled }
+
+// AnchorReport includes the version of the distant tail so measuring
+// an offscreen item during search cannot mimic new output.
+func (c *Cache) AnchorReport(width, height int) state.Anchored {
+	return state.Anchored{At: c.bottom, Scroll: c.scrolled, Width: width, Height: height, PastTop: c.pastTop, Tail: c.anchorTail}
+}

@@ -104,7 +104,11 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	s.continueScroll()
 	if b := s.Backtrack; b != nil && b.Earlier > 0 {
 		if b.Key == "" {
+			steps := b.Earlier - 1
 			s.startBacktrack()
+			if s.Backtrack != nil && steps > 0 {
+				s.moveBacktrack(-steps)
+			}
 		} else {
 			s.moveBacktrack(0)
 		}

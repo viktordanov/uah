@@ -16,10 +16,9 @@ func (m Model) anchor() Model {
 		return m
 	}
 	m.View()
-	at, scroll := m.cache.Anchor()
 	// Reported even when unchanged, since the report also records the
 	// layout it was drawn in (a resize may change no line below).
-	m.st, _ = state.Reduce(m.st, state.Anchored{At: at, Scroll: scroll, Width: m.w, Height: m.h, PastTop: m.cache.PastTop()})
+	m.st, _ = state.Reduce(m.st, m.cache.AnchorReport(m.w, m.h))
 
 	return m
 }

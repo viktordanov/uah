@@ -132,6 +132,7 @@ type State struct {
 	// anchorLayout is the layout Anchor was reported in, so a resize or a
 	// change of view does not count as new output.
 	anchorLayout layout
+	anchorTail   TailVersion
 	// OlderRuns counts retained run references outside the loaded transcript.
 	OlderRuns int
 	// PendingScroll counts outstanding rows across page reads and frames.

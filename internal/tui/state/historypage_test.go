@@ -245,3 +245,23 @@ func BenchmarkHistoryPagePrepend(b *testing.B) {
 		})
 	}
 }
+
+func TestRewindMovesWhileInitialPagePending(t *testing.T) {
+	all := savedRuns(5)
+	all.Runs[4].Events = all.Runs[4].Events[1:]
+	all.Runs[3].Events = all.Runs[3].Events[1:]
+	s, effects := apply(opened(), state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[4:], OlderRuns: 4},
+		state.Submit{Text: "/rewind"}, state.BacktrackMove{Delta: 1}, state.BacktrackMove{Delta: -3}, state.BacktrackMove{Delta: 1}, state.BacktrackSelect{})
+	require.Empty(t, effects)
+	require.NotNil(t, s.Backtrack)
+	assert.Equal(t, 3, s.Backtrack.Earlier)
+	s, _ = apply(s, state.HistoryPrepended{Runs: all.Runs[3:4], Remaining: 3})
+	require.NotNil(t, s.Backtrack)
+	assert.Equal(t, 3, s.Backtrack.Earlier)
+	s, effects = apply(s, state.HistoryPrepended{Runs: all.Runs[1:3], Remaining: 1}, state.BacktrackSelect{})
+	require.Empty(t, effects)
+	require.NotNil(t, s.Backtrack)
+	assert.Equal(t, 1, s.Backtrack.Earlier)
+	_, effects = apply(s, state.HistoryPrepended{Runs: all.Runs[:1]}, state.BacktrackSelect{})
+	assert.Contains(t, effects, state.EffRewind{ID: "m0"})
+}

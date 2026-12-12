@@ -9,11 +9,16 @@ package state
 // (Anchored), so Scroll tracks the distance below it. A drag that selects
 // text pins the window too, so the text under the mouse holds still.
 
+// TailVersion identifies changes to the items at and below an anchor
+// independently of the row estimates stored by the renderer.
+type TailVersion struct{ Items, Versions int }
+
 // Anchored reports the window the last frame drew while pinned: At is the
 // transcript line on its bottom row, Scroll the estimated rows below it, and Width
 // the window's width.
 type Anchored struct {
 	At     TextPos
+	Tail   TailVersion
 	Scroll int
 	Width  int
 	// PastTop counts rows the frame could not walk before the first
@@ -54,13 +59,16 @@ func (s State) Pinned() bool {
 }
 
 // anchored takes the window the shell drew. More lines below the same
-// anchor, in the same layout, are new output.
+// anchor are new output only if the underlying items changed. Without
+// estimates, the exact row count alone still suffices.
 func (s *State) anchored(e Anchored) {
 	if !s.Pinned() {
 		return
 	}
 	l := layout{width: e.Width, height: e.Height, details: s.Details, reasoning: s.ShowReasoning}
-	if s.Anchor.Key != "" && e.At == s.Anchor && l == s.anchorLayout && e.Scroll > s.Scroll {
+	changed := e.Tail.Items == 0 || e.Tail != s.anchorTail
+	s.anchorTail = e.Tail
+	if changed && s.Anchor.Key != "" && e.At == s.Anchor && l == s.anchorLayout && e.Scroll > s.Scroll {
 		s.NewBelow = true
 	}
 	if s.moveLines > 0 && e.PastTop > 0 {
