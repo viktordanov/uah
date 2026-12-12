@@ -12,6 +12,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/persistent"
 	"github.com/viktordanov/uah/internal/session"
 )
@@ -388,4 +389,34 @@ func TestSubagentEffort(t *testing.T) {
 	assert.Equal(t, "low", session.SubagentEffort(session.EffortPersistent, "gpt-6.3-astra", modes), "the model's fallback")
 	assert.Equal(t, "xhigh", session.SubagentEffort("xhigh", "gpt-6.3-astra", modes))
 	assert.Equal(t, "high", session.SubagentEffort(session.EffortPersistent, "gpt-6.3-astra", nil))
+}
+
+// TestSettings_ChangesWhileStartingAllReachTheRun: every field changed
+// while the run was starting goes to it when the change is sent again
+// once it is live, so a live report means the run has them all.
+func TestSettings_ChangesWhileStartingAllReachTheRun(t *testing.T) {
+	s := settings()
+	eng := newFakeEngine(fakeCaps{LiveModel: true, LiveMode: true})
+	eng.gate = make(chan struct{})
+	sess, err := session.Open(context.Background(), eng, session.Options{Settings: s})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sess.Close() })
+	h := &harness{t: t, eng: eng, s: sess}
+	_, err = sess.Submit("work")
+	require.NoError(t, err)
+	s.Model = "gpt-6.3-astra"
+	s = s.WithMode(approval.ModeReadOnly)
+	_, err = sess.SetSettings(s)
+	require.NoError(t, err)
+	close(eng.gate)
+	run := h.nextRun()
+
+	require.Eventually(t, func() bool {
+		applied, err := sess.SetSettings(s)
+		require.NoError(t, err)
+
+		return applied == session.AppliedLive
+	}, 5*time.Second, 5*time.Millisecond)
+	h.finishRun(run)
+	assert.Equal(t, approval.ModeReadOnly, run.mode, "the mode reached the run with the model")
 }

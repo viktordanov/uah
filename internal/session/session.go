@@ -210,6 +210,9 @@ type Session struct {
 	// its messages (persistentState.held).
 	persistent        persistentState
 	persistentHistory atomic.Bool
+	// runLive are the live run's settings: what it started with and the
+	// live changes it took (setLive).
+	runLive Settings
 }
 
 // Open starts a session. Its first event is SessionOpened.

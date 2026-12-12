@@ -27,6 +27,7 @@ func (s *Session) startRun(inputs []core.UserInput) {
 		inputs = append([]core.UserInput{{ID: uuid.NewString(), Text: reviewRunningNote(s.reviewerID), Role: core.RoleDeveloper}}, inputs...)
 	}
 	s.settleRun()
+	s.runLive = s.settings                                    // what the run starts with; setLive tracks what it takes
 	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
 	opts := engine.Options{

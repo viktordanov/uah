@@ -148,15 +148,15 @@ func (s *Session) onSettings(next Settings) Applied {
 	applied := AppliedNextRun
 	if s.state == StateRunning && s.run != nil {
 		onlyLiveFields := next.Provider == prev.Provider && next.Workspace == prev.Workspace && next.BaseURL == prev.BaseURL
-		run := prev // the run's effort and model, which a change it did not take leaves
-		run.Effort, run.Model = s.persistent.effort, s.persistent.model
+		run := s.runLive // what the run took, which a change it did not take leaves
 		changed := next.Effort != run.Effort || next.Model != run.Model || next.ServiceTier != run.ServiceTier ||
 			next.AdaptiveEffort != run.AdaptiveEffort || next.Mode != run.Mode
-		all, effort, model := s.setLive(run, next)
+		all, took := s.setLive(run, next)
+		s.runLive = took
 		if all && onlyLiveFields && changed {
 			applied = AppliedLive
 		}
-		s.persistentLive(time.Now(), effort, model) // the messages follow what the run now sends, whatever else changed
+		s.persistentLive(time.Now(), took.Effort != run.Effort, took.Model != run.Model) // the messages follow what the run now sends, whatever else changed
 	}
 	s.emit(SettingsChanged{At: time.Now(), Settings: next, Applied: applied})
 	s.saveSettings(next)
@@ -164,11 +164,11 @@ func (s *Session) onSettings(next Settings) Applied {
 	return applied
 }
 
-// setLive passes the fields that changed to the live run, each even when
-// one before it failed, and reports whether it took them all, and whether
-// it took a new effort and a new model, which decide persistent mode.
-func (s *Session) setLive(prev, next Settings) (all, effort, model bool) {
-	all = true
+// setLive passes the fields that differ from what the run took to the
+// live run, each even when one before it failed, and reports whether it
+// took them all, and what it now has.
+func (s *Session) setLive(run, next Settings) (all bool, took Settings) {
+	all, took = true, run
 	set := func(changed bool, apply func() error) bool {
 		if !changed {
 			return false
@@ -181,13 +181,23 @@ func (s *Session) setLive(prev, next Settings) (all, effort, model bool) {
 
 		return true
 	}
-	effort = set(next.Effort != prev.Effort, func() error { return s.run.SetEffort(next.Effort) })
-	model = set(next.Model != prev.Model, func() error { return s.run.SetModel(next.Model) })
-	set(next.ServiceTier != prev.ServiceTier, func() error { return s.run.SetServiceTier(next.ServiceTier) })
-	set(next.AdaptiveEffort != prev.AdaptiveEffort, func() error { return s.run.SetAdaptiveEffort(next.AdaptiveEffort) })
-	set(next.Mode != prev.Mode, func() error { return s.run.SetMode(next.Mode) })
+	if set(next.Effort != run.Effort, func() error { return s.run.SetEffort(next.Effort) }) {
+		took.Effort = next.Effort
+	}
+	if set(next.Model != run.Model, func() error { return s.run.SetModel(next.Model) }) {
+		took.Model = next.Model
+	}
+	if set(next.ServiceTier != run.ServiceTier, func() error { return s.run.SetServiceTier(next.ServiceTier) }) {
+		took.ServiceTier = next.ServiceTier
+	}
+	if set(next.AdaptiveEffort != run.AdaptiveEffort, func() error { return s.run.SetAdaptiveEffort(next.AdaptiveEffort) }) {
+		took.AdaptiveEffort = next.AdaptiveEffort
+	}
+	if set(next.Mode != run.Mode, func() error { return s.run.SetMode(next.Mode) }) {
+		took = took.WithMode(next.Mode)
+	}
 
-	return all, effort, model
+	return all, took
 }
 
 // interruptLive stops the live run, or the run that is starting.
