@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -79,16 +80,22 @@ func (s mcpSelection) candidates(server string, whole bool) []mcp.Tool {
 			tools = append(tools, mcp.Tool{Server: server, Tool: raw})
 		}
 	}
-	if !s.policy.Restricted() {
-		return mcp.Qualify(tools)
+	// Each enabled raw name may be the only one actually advertised.
+	// Retain the plain form for every possible owner, plus possible
+	// suffixed names. Only discovery decides which names to expose.
+	var aliases []mcp.Tool
+	if !s.policy.Restricted() && len(tools) > 1 {
+		for _, t := range mcp.Qualify(slices.Clone(tools)) {
+			if t.Name != mcpCandidate(server, t.Tool).Name {
+				aliases = append(aliases, t)
+			}
+		}
 	}
-	// A second configured spelling might never be offered. Only
-	// discovery knows if two names actually collide.
 	for i, t := range tools {
 		tools[i] = mcpCandidate(server, t.Tool)
 	}
 
-	return tools
+	return append(tools, aliases...)
 }
 
 // server reports whether any tool or resource can be offered, and
@@ -181,15 +188,35 @@ func (s mcpSelection) inScope(t mcp.Tool) bool {
 }
 
 // requestWords reads only this submission, without developer instructions
-// or text a resource server attached to it. Keep configured punctuation
-// such as the slash in "team/docs" and the colon in "team:docs".
+// or text a resource server attached to it. Try exact configured names
+// before treating punctuation inside a name as a word boundary.
 func requestWords(req core.Request, servers []string) []string {
 	var words []string
 	add := func(text string) {
-		for _, word := range strings.FieldsFunc(mcp.WithoutResources(text), func(c rune) bool {
-			return unicode.IsSpace(c) || strings.ContainsRune("`\"'()[]{}<>,;!?=", c)
-		}) {
-			words = append(words, requestWord(word, servers))
+		for rest := mcp.WithoutResources(text); rest != ""; {
+			if name := requestServer(rest, servers); name != "" {
+				words = append(words, name)
+				rest = rest[len(name):]
+				if name[0] == '@' && strings.HasPrefix(rest, ":") {
+					rest = afterResource(rest)
+				}
+
+				continue
+			}
+			end := strings.IndexFunc(rest, requestBoundary)
+			if end < 0 {
+				end = len(rest)
+			}
+			if end == 0 {
+				_, n := utf8.DecodeRuneInString(rest)
+				rest = rest[n:]
+
+				continue
+			}
+			if word := requestWord(rest[:end], servers); word != "" {
+				words = append(words, word)
+			}
+			rest = rest[end:]
 		}
 	}
 	if len(req.Messages) == 0 {
@@ -202,6 +229,42 @@ func requestWords(req core.Request, servers []string) []string {
 	}
 
 	return words
+}
+
+func afterResource(s string) string {
+	if i := strings.IndexFunc(s, unicode.IsSpace); i >= 0 {
+		return s[i:]
+	}
+	return ""
+}
+
+func requestBoundary(c rune) bool {
+	return unicode.IsSpace(c) || strings.ContainsRune("`\"'()[]{}<>,;!?=*~", c)
+}
+
+// Prefer the longest complete name. A configured "team=docs" must
+// win over "team", including when used as a resource mention.
+func requestServer(text string, servers []string) string {
+	best := ""
+	for _, name := range servers {
+		if name == "" {
+			continue
+		}
+		if strings.HasPrefix(text, "@") && !strings.HasPrefix(name, "@") {
+			name = "@" + name
+		}
+		rest, ok := strings.CutPrefix(text, name)
+		if !ok || len(name) <= len(best) {
+			continue
+		}
+		tail := strings.TrimLeft(rest, ".:")
+		after, _ := utf8.DecodeRuneInString(tail)
+		if tail == "" || requestBoundary(after) || strings.HasPrefix(rest, ":") && text[0] == '@' {
+			best = name
+		}
+	}
+
+	return best
 }
 
 func requestWord(word string, servers []string) string {

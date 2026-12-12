@@ -6,12 +6,23 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 func TestMCPExplicitServerName(t *testing.T) {
-	servers := []string{"team", "team/docs", "team:docs", "team+docs", "internal@", "dots.", "_team_"}
+	servers := []string{"team", "team/docs", "team:docs", "team+docs", "internal@", "dots.", "_team_", "team=docs", "team docs", "team[api]"}
 	for _, tc := range []struct{ prompt, want string }{
 		{"use team/docs", "team/docs"},
+		{"use team=docs", "team=docs"},
+		{"use **team=docs**.", "team=docs"},
+		{"use team=docs. Please help", "team=docs"},
+		{"@team=docs:source://foo", "team=docs"},
+		{"use team docs", "team docs"},
+		{"use team[api]", "team[api]"},
+		{"team.", "team"},
+		{"@team/docs:source://abc?name=mcp__team__echo", "team/docs"},
 		{"use **team/docs**.", "team/docs"},
 		{"use _team_", "_team_"},
 		{"use ***team***", "team"},
@@ -36,6 +47,34 @@ func TestMCPExplicitServerName(t *testing.T) {
 		words := requestWords(core.Request{Prompt: tc.prompt}, servers)
 		for _, server := range servers {
 			assert.Equal(t, server == tc.want, (mcpSelection{}).requested(server, words), "%q selecting %q", tc.prompt, server)
+		}
+	}
+}
+
+func TestMCPConfiguredCandidateNames(t *testing.T) {
+	const server = "team"
+	raw := []string{"read-file", "read.file", "read_file"}
+	s := mcpSelection{filter: mcp.ServerConfig{EnabledTools: raw}}
+	s.configured = s.candidates(server, true)
+	// Every possible advertised subset must select the server by the
+	// same raw identity and exposed spelling as the actual catalog.
+	for mask := 1; mask < 1<<len(raw); mask++ {
+		var advertised []mcp.Tool
+		for i, name := range raw {
+			if mask&(1<<i) != 0 {
+				advertised = append(advertised, mcp.Tool{Server: server, Tool: name})
+			}
+		}
+		for _, actual := range mcp.Qualify(advertised) {
+			s.scope = newScope(engine.Scope{Tools: []string{actual.Name}})
+			assert.True(t, s.hasTool(server, true))
+			found := false
+			for _, candidate := range s.configured {
+				if candidate.Tool == actual.Tool && candidate.Name == actual.Name && s.allows(candidate) {
+					found = true
+				}
+			}
+			assert.True(t, found, "mask %d: %s as %s", mask, actual.Tool, actual.Name)
 		}
 	}
 }
