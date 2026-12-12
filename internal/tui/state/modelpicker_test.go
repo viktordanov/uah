@@ -275,6 +275,8 @@ func TestModelPicker_Persistent(t *testing.T) {
 
 	_, effects = apply(opened(), state.Submit{Text: "/effort persistent"})
 	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6-sol", "persistent")}}, effects, "without the list, the session decides")
+	_, effects = apply(opened(), state.Submit{Text: "/model gpt-6.3-astra persistent"})
+	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "persistent")}}, effects, "and so does /model")
 }
 
 // TestModelPicker_ModelWithNoEffortUahRuns: an entry that lists only efforts

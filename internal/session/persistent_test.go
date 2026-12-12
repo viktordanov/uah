@@ -306,10 +306,10 @@ func TestPersistent_LiveModelSwitch(t *testing.T) {
 	h.finishRun(run)
 }
 
-// TestPersistent_ChangeTheRunDidNotTake: a change made while the run was
-// starting reaches only the next run, so a later live change of another
-// field sends no messages for it.
-func TestPersistent_ChangeTheRunDidNotTake(t *testing.T) {
+// TestPersistent_ChangeWhileStarting: a change made while the run was
+// starting does not reach the run at once, so no message goes for it; the
+// next live change brings it to the run with its messages.
+func TestPersistent_ChangeWhileStarting(t *testing.T) {
 	s := settings()
 	s.Model, s.Effort = "gpt-6.3-astra", "high"
 	eng := newFakeEngine(fakeCaps{LiveInput: true, LiveEffort: true, LiveAdaptive: true})
@@ -327,6 +327,7 @@ func TestPersistent_ChangeTheRunDidNotTake(t *testing.T) {
 	close(eng.gate)
 	run := h.nextRun()
 	assert.Empty(t, kindsOf(run.req.Messages))
+	assert.Empty(t, kindsOf(run.sent))
 	adaptive := []string{"1-step", "off"}
 	i := 0
 	require.Eventually(t, func() bool { // until the run is live
@@ -337,10 +338,49 @@ func TestPersistent_ChangeTheRunDidNotTake(t *testing.T) {
 
 		return applied == session.AppliedLive
 	}, 5*time.Second, 5*time.Millisecond)
-	assert.Empty(t, kindsOf(run.sent), "the run still goes at high")
+	assert.Equal(t, session.EffortPersistent, run.effort, "the run takes the effort now")
+	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(run.sent), "with its messages")
 	h.finishRun(run)
 
 	next := h.runWith("more")
-	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(next.req.Messages))
+	assert.Equal(t, []persistent.Kind{persistent.KindBudget}, kindsOf(next.req.Messages))
 	h.finishRun(next)
+}
+
+// TestPersistent_ModelChangedWhileStarting: a model chosen while the run
+// was starting goes to the run with the next live change, so turning
+// persistent on then sends the instructions for the model the run now
+// sends.
+func TestPersistent_ModelChangedWhileStarting(t *testing.T) {
+	s := settings() // gpt-6-sol, no mode
+	eng := newFakeEngine(fakeCaps{LiveInput: true, LiveEffort: true, LiveModel: true})
+	eng.gate = make(chan struct{})
+	sess, err := session.Open(context.Background(), eng, session.Options{Settings: s, Persistent: fakeModes{refresh: time.Hour}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sess.Close() })
+	h := &harness{t: t, eng: eng, s: sess}
+	_, err = sess.Submit("work")
+	require.NoError(t, err)
+	s.Model = "gpt-6.3-astra"
+	_, err = sess.SetSettings(s)
+	require.NoError(t, err)
+	close(eng.gate)
+	run := h.nextRun()
+
+	s.Effort = session.EffortPersistent
+	require.Eventually(t, func() bool { // until the run is live
+		applied, err := sess.SetSettings(s)
+		require.NoError(t, err)
+
+		return applied == session.AppliedLive || len(run.sent) > 0
+	}, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(run.sent))
+	h.finishRun(run)
+}
+
+func TestSubagentEffort(t *testing.T) {
+	modes := fakeModes{}
+	assert.Equal(t, "low", session.SubagentEffort(session.EffortPersistent, "gpt-6.3-astra", modes), "the model's fallback")
+	assert.Equal(t, "xhigh", session.SubagentEffort("xhigh", "gpt-6.3-astra", modes))
+	assert.Equal(t, "high", session.SubagentEffort(session.EffortPersistent, "gpt-6.3-astra", nil))
 }

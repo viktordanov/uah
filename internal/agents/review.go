@@ -29,6 +29,10 @@ func (m *Manager) ReviewSettings(parent session.Settings) session.Settings {
 	s := parent.WithMode(approval.ModeReadOnly)
 	s.SystemPrompt = instructions.HostPrompt(codereview.Instructions(), "", environment(parent.SystemPrompt))
 	s.Model = first(m.cfg.ReviewModel, s.Model)
+	m.mu.Lock()
+	modes := m.tmpl.Persistent
+	m.mu.Unlock()
+	s.Effort = session.SubagentEffort(s.Effort, s.Model, modes) // the reviewer's session runs it, and the header shows it
 
 	return s
 }

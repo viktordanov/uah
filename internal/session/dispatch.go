@@ -150,7 +150,9 @@ func (s *Session) onSettings(next Settings) Applied {
 		onlyLiveFields := next.Provider == prev.Provider && next.Workspace == prev.Workspace && next.BaseURL == prev.BaseURL
 		changed := next.Effort != prev.Effort || next.Model != prev.Model || next.ServiceTier != prev.ServiceTier ||
 			next.AdaptiveEffort != prev.AdaptiveEffort || next.Mode != prev.Mode
-		all, effort, model := s.setLive(prev, next)
+		run := prev // the run's effort and model, which a change it did not take leaves
+		run.Effort, run.Model = s.persistent.effort, s.persistent.model
+		all, effort, model := s.setLive(run, next)
 		if all && onlyLiveFields && changed {
 			applied = AppliedLive
 		}

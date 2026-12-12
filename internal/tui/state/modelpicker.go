@@ -205,7 +205,7 @@ func (s *State) applyModel(id, effort string) []Effect {
 
 		return nil
 	}
-	if !slices.Contains(levels, effort) {
+	if !slices.Contains(levels, effort) && (effort != session.EffortPersistent || s.described(id)) { // without the list the session decides
 		s.notice(session.LevelError, fmt.Sprintf("%s does not accept effort %s (%s)", id, effort, strings.Join(levels, ", ")))
 
 		return nil

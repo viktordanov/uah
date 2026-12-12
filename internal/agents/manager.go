@@ -344,6 +344,7 @@ func (m *Manager) childOptions(p engine.AgentParent, c *child, role Role, rec re
 	// messages, which its first run turns off; the parent's history says so,
 	// not its effort, which may have changed since.
 	opts.InheritsPersistent = rec.Fork && live.PersistentHistory
+	s.Effort = session.SubagentEffort(s.Effort, s.Model, opts.Persistent) // as the child's session settles it, so the parent shows it
 	s.SystemPrompt = first(s.SystemPrompt, instructions.DefaultPrompt)
 	if role.DeveloperInstructions != "" {
 		s.SystemPrompt += "\n\n" + strings.TrimSpace(role.DeveloperInstructions)

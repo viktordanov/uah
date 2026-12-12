@@ -110,18 +110,29 @@ func (s *Session) settlePersistent(next Settings, modes PersistentModes) (Settin
 	if _, ok := persistentMode(modes, next.Model); ok && !s.subagent {
 		return next, ""
 	}
-	fallback := "high"
-	if modes != nil {
-		if f := modes.Fallback(next.Model); f != "" && f != EffortPersistent {
-			fallback = f
-		}
-	}
+	fallback := SubagentEffort(EffortPersistent, next.Model, modes)
 	next.Effort = fallback
 	if s.subagent {
 		return next, "a subagent does not run effort persistent: it runs at " + fallback
 	}
 
 	return next, fmt.Sprintf("%s does not list effort persistent: it runs at %s, its default", next.Model, fallback)
+}
+
+// SubagentEffort is the effort a subagent's session runs at for effort:
+// the model's fallback in place of persistent, which only a root session
+// runs. The parent reports it, so it shows what the child runs.
+func SubagentEffort(effort, model string, modes PersistentModes) string {
+	if effort != EffortPersistent {
+		return effort
+	}
+	if modes != nil {
+		if f := modes.Fallback(model); f != "" && f != EffortPersistent {
+			return f
+		}
+	}
+
+	return "high"
 }
 
 func persistentMode(modes PersistentModes, model string) (persistent.Mode, bool) {
