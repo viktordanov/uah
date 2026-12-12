@@ -30,6 +30,9 @@ func (s Scope) Assess(ctx context.Context, text string) Output {
 }
 
 func (s Scope) assess(ctx context.Context, o Output) (Validity, string) {
+	if o.recoveryReason != "" {
+		return Incomplete, o.recoveryReason
+	}
 	raw := jsontext.Value(o.RawResponse)
 	if raw.Kind() != '{' || !raw.IsValid() {
 		return Incomplete, "expected a single JSON review object"

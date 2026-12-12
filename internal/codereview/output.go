@@ -26,6 +26,8 @@ type Output struct {
 	// it wrote counts and one left out does not.
 	scored     bool
 	unexpected bool
+	// A display-only recovery can never verify the answer.
+	recoveryReason string
 }
 
 // Finding is one issue: a title (which the rubric starts with "[P1]"), a
@@ -125,8 +127,12 @@ func Parse(text string) Output {
 		return out
 	}
 	if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
-		if json.Unmarshal([]byte(text[i:j+1]), &out) == nil {
+		raw := []byte(text[i : j+1])
+		if (i != 0 || j+1 != len(text)) && json.Unmarshal(raw, &out) == nil {
 			return out
+		}
+		if recovered, ok := recoverReview(raw); ok {
+			return recovered
 		}
 	}
 
