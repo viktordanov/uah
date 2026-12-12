@@ -32,7 +32,7 @@ type agent struct {
 	stopApprovals context.CancelFunc
 	// prepare supplies skills and context corrections for a live input,
 	// or a fresh baseline for a clear (nil input).
-	prepare func(context.Context, *core.UserInput) []core.UserInput
+	prepare func(context.Context, *core.UserInput) liveBatch
 
 	interrupted atomic.Bool
 	stopOnce    sync.Once
@@ -82,11 +82,11 @@ func (a *agent) Clear() error { return a.prepareLive(a.ctx, nil)() }
 // baseline first so it is durable on resume. The session retries a
 // clear next run if this one ends before compaction starts.
 func (a *agent) prepareLive(ctx context.Context, in *core.UserInput) func() error {
-	var messages []core.UserInput
+	var batch liveBatch
 	if a.prepare != nil {
-		messages = a.prepare(ctx, in)
+		batch = a.prepare(ctx, in)
 	} else if in != nil {
-		messages = []core.UserInput{*in}
+		batch.messages = []core.UserInput{*in}
 	}
 
 	return func() error {
@@ -101,12 +101,15 @@ func (a *agent) prepareLive(ctx context.Context, in *core.UserInput) func() erro
 		var reserved bool
 		if in == nil {
 			var superseded bool
-			reserved, superseded = a.compactor.expectClear(messages)
+			reserved, superseded = a.compactor.expectClear(batch.messages)
 			if superseded {
 				return nil
 			}
 		}
-		if err := a.deliver(messages); err != nil {
+		if batch.commit != nil {
+			batch.commit()
+		}
+		if err := a.deliver(batch.messages); err != nil {
 			return err
 		}
 		if in == nil && !reserved {

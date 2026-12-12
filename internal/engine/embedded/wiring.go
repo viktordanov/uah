@@ -223,7 +223,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	w.closers = append(w.closers, closer{close: comp.stop})
-	a, err := newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
+	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +366,7 @@ func (w *wiring) remoteCompaction() bool {
 
 // newAgent opens the inbox and submits the initial settings and messages,
 // unless openStore recorded them (recorded).
-func newAgent(ctx context.Context, cancel context.CancelFunc, sw *switcher, restored sessionstore.ResumeState, effort string, messages []core.UserInput, recorded bool) (*agent, error) {
+func (w *wiring) newAgent(ctx context.Context, cancel context.CancelFunc, sw *switcher, restored sessionstore.ResumeState, effort string, messages []core.UserInput, recorded bool) (*agent, error) {
 	inputs, err := inbox.New(ctx, restored.ExternalInputIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the inbox: %w", err)
@@ -376,7 +376,11 @@ func newAgent(ctx context.Context, cancel context.CancelFunc, sw *switcher, rest
 		return nil, err
 	}
 	if !recorded {
-		if err := a.SetEffort(effort); err != nil {
+		settings, err := w.openingSettings(effort)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.submit(settings); err != nil {
 			return nil, err
 		}
 		for _, m := range messages {

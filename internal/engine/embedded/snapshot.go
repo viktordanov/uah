@@ -65,6 +65,7 @@ type preparedState struct {
 	recent    contextprep.Recent
 	source    *ruleSource
 	baseline  string
+	draft     *steerChanges // only on a worker preparing a single live user input
 }
 
 // replayPrepared uses the run's existing store read. No session sidecar or
@@ -73,6 +74,7 @@ type preparedState struct {
 func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedState {
 	state := &preparedState{known: make(map[string]string)}
 	updates := &state.recent
+	var tasks discoveryTasks
 	first := 0
 	for i, item := range items {
 		if cuts.Hides(uint64(item.Sequence)) {
@@ -85,7 +87,11 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 			continue
 		}
 		in, ok := item.Data.(inbox.Input)
-		if !ok || in.Kind != inbox.InputDeveloper {
+		if !ok {
+			continue
+		}
+		if in.Kind != inbox.InputDeveloper {
+			tasks.observe(i, in)
 			continue
 		}
 		id, tagged := strings.CutPrefix(string(in.ID), preparedID)
@@ -111,7 +117,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	}
 
 	if state.opened && !updates.Omitted() {
-		state.paths = recentPaths(items[max(first, updates.AfterDrop()):], cuts)
+		state.paths = tasks.recentPaths(items, max(first, updates.AfterDrop()))
 	}
 
 	return state
@@ -172,7 +178,7 @@ func (s *preparedState) recordUpdate(text, version string, index int) {
 		}
 		s.lastProject = ruleUpdate{text: text, version: version}
 	}
-	if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok {
+	if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok && s.draft == nil {
 		key := sha256.Sum256([]byte(dir))
 		if text == directoryUpdate(instructions.Rule{Directory: dir}) {
 			delete(s.delivered, key)
@@ -191,6 +197,13 @@ func (s *preparedState) recordUpdate(text, version string, index int) {
 }
 
 func (s *preparedState) deliveredRule(dir string) bool {
+	// A single steer checks each directory once. Consult individual
+	// prior digests without copying the whole session's set.
+	if s.draft != nil {
+		s = s.draft.base
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
 	_, ok := s.delivered[sha256.Sum256([]byte(dir))]
 
 	return ok
@@ -234,32 +247,6 @@ func patchNotices(before []sessionstore.Item, status sessionstore.ToolCallStatus
 	}
 
 	return nil
-}
-
-// A directory need not have contained instructions when first mentioned.
-// Reuse recent task text so an empty check needs no model message or
-// sidecar. Bound both the number of inputs and the bytes decoded.
-func recentPaths(items []sessionstore.Item, cuts compaction.Cuts) []string {
-	var paths []string
-	remaining, inputs := 1<<20, 128
-	for i := len(items) - 1; i >= 0 && inputs > 0 && len(paths) < 128; i-- {
-		item := items[i]
-		in, ok := item.Data.(inbox.Input)
-		if !ok || in.Kind != inbox.InputExternal || cuts.Hides(uint64(item.Sequence)) {
-			continue
-		}
-		inputs--
-		if len(in.Payload) > remaining {
-			continue
-		}
-		remaining -= len(in.Payload)
-		var text string
-		if json.Unmarshal(in.Payload, &text) == nil {
-			paths = append(paths, taskPaths([]core.UserInput{{Text: text}})...)
-		}
-	}
-
-	return paths[:min(len(paths), 128)]
 }
 
 // change records one topic only when a new message is going to be sent.

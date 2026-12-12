@@ -2,6 +2,7 @@ package contextprep
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -114,6 +115,15 @@ type pathUpdate struct {
 // discovery result has the same effect as re-enabling after a withdrawal.
 // The baseline itself is not a correction and has no entry in Indices.
 func NewRecent(omitted bool) Recent { return Recent{omitted: omitted} }
+
+// Clone isolates updates prepared for a live input that can still be
+// withdrawn. Indices and paths both change during an eviction.
+func (r Recent) Clone() Recent {
+	r.indices = maps.Clone(r.indices)
+	r.paths = slices.Clone(r.paths)
+
+	return r
+}
 
 // Omitted reports whether discovery is still off. A failed workspace
 // check is evidence of re-enabling, even before a verified replacement

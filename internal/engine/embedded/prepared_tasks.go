@@ -1,0 +1,83 @@
+package embedded
+
+import (
+	"encoding/json/v2"
+	"strings"
+
+	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
+)
+
+// Each run already records an effort setting before any startup or live
+// inputs. Its opaque control ID can record whether discovery was enabled
+// without changing the user IDs, history content or cached model prefix.
+const (
+	discoveryOn  = "uah-discovery-on:"
+	discoveryOff = "uah-discovery-off:"
+)
+
+func (w *wiring) openingSettings(effort string) (inbox.Input, error) {
+	control, err := controlInput(inbox.ControlMessage{Mode: inbox.UpdateSettings, Parameters: inbox.Settings{ReasoningEffort: reasoningEffort(effort)}})
+	if err != nil {
+		return inbox.Input{}, err
+	}
+	prefix := discoveryOff
+	if w.prepared != nil && w.prepared.source != nil {
+		prefix = discoveryOn
+	}
+	control.ID = inbox.ID(prefix) + control.ID
+
+	return control, nil
+}
+
+// Remember the last 128 eligible input positions during the existing
+// replay pass. Disabled tasks never enter this window or cost a decode.
+// Untagged older sessions retain their previous discovery behavior.
+type discoveryTasks struct {
+	disabled bool
+	indices  [128]int
+	count    int
+}
+
+func (d *discoveryTasks) observe(i int, in inbox.Input) {
+	switch in.Kind {
+	case inbox.InputControl:
+		switch {
+		case strings.HasPrefix(string(in.ID), discoveryOff):
+			d.disabled = true
+		case strings.HasPrefix(string(in.ID), discoveryOn):
+			d.disabled = false
+		}
+	case inbox.InputExternal:
+		if !d.disabled {
+			d.indices[d.count%len(d.indices)] = i
+			d.count++
+		}
+	}
+}
+
+// A directory need not have contained instructions when first mentioned.
+// Recheck earlier enabled tasks across a pause, still respecting clears,
+// withdrawals, evictions and the byte limit.
+func (d *discoveryTasks) recentPaths(items []sessionstore.Item, first int) []string {
+	var paths []string
+	remaining := 1 << 20
+	for n := d.count - 1; n >= max(0, d.count-len(d.indices)) && len(paths) < 128; n-- {
+		i := d.indices[n%len(d.indices)]
+		if i < first {
+			break
+		}
+		in, _ := items[i].Data.(inbox.Input)
+		if len(in.Payload) > remaining {
+			continue
+		}
+		remaining -= len(in.Payload)
+		var text string
+		if json.Unmarshal(in.Payload, &text) == nil {
+			paths = append(paths, taskPaths([]core.UserInput{{Text: text}})...)
+		}
+	}
+
+	return paths[:min(len(paths), 128)]
+}

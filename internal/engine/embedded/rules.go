@@ -325,8 +325,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	if currentErr != nil || historyErr != nil {
 		out = s.restorePatchDirectories(out)
 	}
-	s.paths = slices.Concat(paths, s.paths)
-	s.paths = s.paths[:min(len(s.paths), 128)]
+	s.rememberPaths(paths)
 	topic := contextprep.InstructionCheckTopic
 	if currentErr == nil && historyErr == nil && s.known[topic] == "" {
 		return out
@@ -334,6 +333,18 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	text := contextprep.InstructionCheck(currentErr, historyErr)
 
 	return s.change(out, topic, fingerprint(text), text)
+}
+
+func (s *preparedState) rememberPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	if s.draft != nil {
+		s.draft.paths = paths
+		return
+	}
+	s.paths = slices.Concat(paths, s.paths)
+	s.paths = s.paths[:min(len(s.paths), 128)]
 }
 
 // A successful lookup, including a confirmed absence, already replaced

@@ -21,7 +21,7 @@ import (
 // Then hold the first of two after-tool inputs while that clear completes.
 // No provider response may begin in the gap, or between the two inputs.
 func TestPreparedContextAfterToolBatch(t *testing.T) {
-	for _, action := range []string{"release", "interrupt"} {
+	for _, action := range []string{"release", "interrupt", "withdraw first", "withdraw last", "withdraw both"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
 			finish := sync.OnceFunc(func() { close(response) })
@@ -39,9 +39,11 @@ func TestPreparedContextAfterToolBatch(t *testing.T) {
 			armClear()
 			require.NoError(t, s.Clear())
 			waitClear()
+			var ids []string
 			for _, text := range []string{"first", "second"} {
-				_, err = s.Send(text, session.SendAfterTool)
+				in, err := s.Send(text, session.SendAfterTool)
 				require.NoError(t, err)
+				ids = append(ids, in.ID)
 			}
 			finish()
 			ev.until("tool-result turn", isA[core.TurnStarted])
@@ -50,7 +52,16 @@ func TestPreparedContextAfterToolBatch(t *testing.T) {
 			waitInput()
 			ev.until("clear completed", isA[engine.Compacted])
 			require.Len(t, e.llm.Requests(), 1)
-			want := []string{"first", "second"}
+			var want []string
+			for i, text := range []string{"first", "second"} {
+				if action == "withdraw both" || i == 0 && action == "withdraw first" || i == 1 && action == "withdraw last" {
+					taken, err := s.Withdraw(ids[i])
+					require.NoError(t, err)
+					require.True(t, taken)
+					continue
+				}
+				want = append(want, text)
+			}
 			if action == "interrupt" {
 				require.NoError(t, s.Interrupt())
 				assert.Equal(t, core.StatusInterrupted, ev.finished().Status)

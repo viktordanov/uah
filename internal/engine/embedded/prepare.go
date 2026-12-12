@@ -23,14 +23,16 @@ import (
 // prepare leaves the system prompt and recorded prefix byte-for-byte
 // unchanged. A new session or /clear gets a baseline. At a submit,
 // including a resumed or forked session's, only changed facts follow.
-func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.UserInput, reset bool) []core.UserInput {
-	s := w.prepared
+func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState, messages []core.UserInput, reset bool) liveBatch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	checkout := contextprep.CurrentCheckout(ctx, req.Workspace)
 	workspace := fingerprint(fmt.Sprintf("%q", checkout))
 	state, policy := w.permissions(req)
 	f := w.facts(req, policy) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
+	if s.draft != nil && ctx.Err() != nil {
+		return liveBatch{}
+	}
 	f.Checkout = &checkout
 	permissions := permissionFingerprint(state.mode, policy, f)
 	project := s.project(req, f)
@@ -59,32 +61,40 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	if permissions != s.known[contextprep.SandboxTopic] {
 		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, state.mode, f))
 	}
-	s.modes.remember(state, corrections)
+	var out []core.UserInput
 	if s.source != nil {
 		corrections = s.projectChange(corrections, project)
-		return s.withTaskRules(corrections, messages)
+		out = s.withTaskRules(corrections, messages)
+	} else {
+		out = append(s.withdrawRules(corrections), messages...)
+	}
+	batch := liveBatch{messages: out}
+	if draft := s.draft; draft != nil {
+		batch.commit = func() { draft.base.acceptSteer(state, draft.paths, out) }
+	} else {
+		s.modes.remember(state, corrections)
 	}
 
-	return append(s.withdrawRules(corrections), messages...)
+	return batch
 }
 
 // liveInput handles a steer or a clear (nil input). Developer notices
 // never trigger Git probes, discovery or fresh context messages.
-func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInput) []core.UserInput {
-	return func(ctx context.Context, in *core.UserInput) []core.UserInput {
+func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInput) liveBatch {
+	return func(ctx context.Context, in *core.UserInput) liveBatch {
 		if in == nil {
 			if w.prepared == nil {
-				return nil
+				return liveBatch{}
 			}
 
-			return w.prepare(ctx, req, nil, true)
+			return w.prepare(ctx, req, w.prepared, nil, true)
 		}
 		messages := w.withMentions(req, []core.UserInput{*in})
 		if w.prepared != nil && in.Role != core.RoleDeveloper {
-			messages = w.prepare(ctx, req, messages, false)
+			return w.prepare(ctx, req, w.prepared.steerDraft(), messages, false)
 		}
 
-		return messages
+		return liveBatch{messages: messages}
 	}
 }
 

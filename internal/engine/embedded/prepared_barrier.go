@@ -69,25 +69,69 @@ func (c *compactor) expectClear(notes []core.UserInput) (reserved, superseded bo
 	return true, false
 }
 
-// Reserve the last user ID in the FIFO batch before its probes start.
-// The coordinator cancels a prebuilt request before recording the new
-// turn, so only the new turn may release the reservation. c.mu serializes
-// a reservation against the start of an actual provider response.
+// Wait for every remaining user in the reserved batch. Each ID stays
+// reserved from acceptance through the turn that includes it, unless
+// the session withdraws that input before delivery.
 type afterToolDelivery struct {
-	id       string
-	recorded bool
-	active   int
+	pending map[string]bool // true once recorded, until the next turn
+	ready   chan struct{}
+	active  int
 }
 
-func (c *compactor) reserveAfterTool(id string) bool {
+func (c *compactor) reserveAfterTool(batch []core.UserInput) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.afterTool.active != 0 {
+	d := &c.afterTool
+	if d.active != 0 {
 		return false
 	}
-	c.afterTool.id, c.afterTool.recorded = id, false
+	if d.ready == nil {
+		d.pending = make(map[string]bool, len(batch))
+		d.ready = make(chan struct{})
+	}
+	for _, in := range batch {
+		d.pending[in.ID] = false
+	}
 
 	return true
+}
+
+func (c *compactor) withdrawAfterTool(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d := &c.afterTool
+	if recorded, ok := d.pending[id]; ok && !recorded {
+		delete(d.pending, id)
+		if len(d.pending) == 0 {
+			// With every remaining input withdrawn, there may never
+			// be another turn. Let the current request proceed.
+			close(d.ready)
+			d.ready = nil
+		}
+	}
+}
+
+func (d *afterToolDelivery) record(item sessionstore.Item) {
+	if d.ready == nil {
+		return
+	}
+	if item.Kind == sessionstore.ItemTurn {
+		for id, recorded := range d.pending {
+			if recorded {
+				delete(d.pending, id)
+			}
+		}
+		if len(d.pending) == 0 {
+			// The coordinator cancels the old request before this
+			// turn. Only the new turn may reach the provider.
+			d.ready = nil
+		}
+	}
+	if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
+		if _, reserved := d.pending[string(in.ID)]; reserved {
+			d.pending[string(in.ID)] = true
+		}
+	}
 }
 
 func (c *compactor) clearingLocked() bool {
@@ -107,28 +151,40 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 		view = includeFresh(view, fresh)
 		err = c.overflow(view, req.Tools)
 
+		retry, err := c.claimResponse(ctx, err)
+		if !retry {
+			return pinned, view, err
+		}
+	}
+}
+
+// Keep any freshly prepared clear notes when an entire batch is
+// withdrawn. Only a newer clear requires rebuilding the pinned view.
+func (c *compactor) claimResponse(ctx context.Context, err error) (bool, error) {
+	for {
 		c.mu.Lock()
 		if c.clearingLocked() {
 			c.mu.Unlock()
-			continue
+			return true, nil
 		}
-		wait := c.afterTool.id != ""
-		if err == nil {
-			err = ctx.Err()
-		}
-		if !wait && err == nil {
-			c.afterTool.active++
+		wait := c.afterTool.ready
+		if wait == nil {
+			if err == nil {
+				err = ctx.Err()
+			}
+			if err == nil {
+				c.afterTool.active++
+			}
+			c.mu.Unlock()
+
+			return false, err
 		}
 		c.mu.Unlock()
-		if wait {
-			// The coordinator cancels this request before building
-			// the turn with the reserved user input, or stops the run.
-			<-ctx.Done()
-
-			return ctx, nil, ctx.Err()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return false, ctx.Err()
 		}
-
-		return pinned, view, err
 	}
 }
 
@@ -147,12 +203,7 @@ func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	in, ok := item.Data.(inbox.Input)
-	if item.Kind == sessionstore.ItemTurn && c.afterTool.recorded {
-		c.afterTool.id, c.afterTool.recorded = "", false
-	}
-	if ok && in.Kind == inbox.InputExternal && string(in.ID) == c.afterTool.id {
-		c.afterTool.recorded = true
-	}
+	c.afterTool.record(item)
 	if pending := c.clear; ok && pending != nil && pending.ready != nil && pending.preparing == 0 {
 		if string(in.ID) == pending.notes[0].ID {
 			pending.before = c.boundary

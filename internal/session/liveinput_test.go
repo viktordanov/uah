@@ -40,8 +40,9 @@ func (e gatedInputEngine) Start(ctx context.Context, req core.Request, opts engi
 	return gatedInputRun{r, e.jobs}, nil
 }
 
-func (r gatedInputRun) ReserveClear()                {}
-func (r gatedInputRun) ReserveAfterTool(string) bool { return false }
+func (r gatedInputRun) ReserveClear()                          {}
+func (r gatedInputRun) ReserveAfterTool([]core.UserInput) bool { return false }
+func (r gatedInputRun) WithdrawAfterTool(string)               {}
 
 func (r gatedInputRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
 	text := "clear"
@@ -227,4 +228,61 @@ func TestSession_LivePreparationAfterToolBusy(t *testing.T) {
 	assert.Empty(t, jobs)
 	next.finish(core.StatusOK)
 	h.until(isType[session.Idle])
+}
+
+// Withdrawing a waiting job leaves the active preparation alone. Taking
+// back the active job cancels its worker and immediately advances to the
+// next job. A stale completion must not send its notes or its user text.
+func TestSession_LivePreparationWithdraw(t *testing.T) {
+	dir := t.TempDir()
+	h, run, jobs := liveHarness(t, dir, true)
+	active, err := h.s.SteerNow("active")
+	require.NoError(t, err)
+	first := receiveLive(t, jobs)
+	queued, err := h.s.SteerNow("queued")
+	require.NoError(t, err)
+	require.NoError(t, h.s.Clear())
+	_, err = h.s.SteerNow("kept")
+	require.NoError(t, err)
+	withdraw := func(id string) {
+		t.Helper()
+		ok, err := h.s.Withdraw(id)
+		require.NoError(t, err)
+		require.True(t, ok)
+		h.until(isType[session.InputWithdrawn])
+		ok, err = h.s.Withdraw(id)
+		require.NoError(t, err)
+		assert.False(t, ok)
+	}
+	withdraw(queued.ID)
+	assert.NoError(t, first.ctx.Err())
+	queuedOnDisk(t, dir, h.s.ID(), "active", "kept")
+	withdraw(active.ID)
+	receiveLive(t, first.ctx.Done())
+	next := receiveLive(t, jobs)
+	require.Equal(t, "clear", next.text)
+	next.release <- nil
+	kept := receiveLive(t, jobs)
+	require.Equal(t, "kept", kept.text)
+	kept.release <- nil
+	h.until(isType[session.InputDelivered])
+	run.finish(core.StatusOK)
+	h.until(isType[session.Idle])
+	assert.Equal(t, []string{"prime", "prepared clear", "prepared kept", "kept"}, texts(run.sent))
+	queuedOnDisk(t, dir, h.s.ID())
+}
+
+func TestSession_LivePreparationWithdrawCaller(t *testing.T) {
+	h, run, jobs := liveHarness(t, t.TempDir(), false)
+	done := liveSteer(h.s, "withdraw me")
+	job := receiveLive(t, jobs)
+	queued := h.until(isType[session.InputQueued]).(session.InputQueued)
+	ok, err := h.s.Withdraw(queued.Input.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, receiveLive(t, done))
+	receiveLive(t, job.ctx.Done())
+	run.finish(core.StatusOK)
+	h.until(isType[session.Idle])
+	assert.Equal(t, []string{"prime"}, texts(run.sent))
 }

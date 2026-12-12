@@ -84,7 +84,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		}
 		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
 		w.prepared.source = w.ruleSource(req)
-		messages = w.prepare(ctx, req, messages, clearing)
+		messages = w.prepare(ctx, req, w.prepared, messages, clearing).messages
 	} else {
 		resetContext = trackContextBoundary(log, cuts)
 		if !clearing && (w.e.cfg.InstructionsOff || !w.e.cfg.hostPrompt(req.SystemPrompt)) {
@@ -103,7 +103,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 			early = append(early, it)
 			boundary.advance(it)
 		})
-		err = recordInputs(ctx, log, id, messages, req.Effort)
+		err = w.recordInputs(ctx, log, id, messages, req.Effort)
 		log.RemoveObserver(first)
 		if err != nil {
 			return runStore{}, err
@@ -117,8 +117,8 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 
 // recordInputs puts the run's effort and messages in the session, as the
 // inbox would.
-func recordInputs(ctx context.Context, store sessionstore.Store, id session.ID, messages []core.UserInput, effort string) error {
-	control, err := controlInput(inbox.ControlMessage{Mode: inbox.UpdateSettings, Parameters: inbox.Settings{ReasoningEffort: reasoningEffort(effort)}})
+func (w *wiring) recordInputs(ctx context.Context, store sessionstore.Store, id session.ID, messages []core.UserInput, effort string) error {
+	control, err := w.openingSettings(effort)
 	inputs := []inbox.Input{control}
 	for _, m := range messages {
 		in, merr := messageInput(m)

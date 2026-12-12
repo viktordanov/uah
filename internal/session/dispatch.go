@@ -41,20 +41,19 @@ func (s *Session) onSubmit(c cmdSubmit) core.UserInput {
 	return input
 }
 
-// onWithdraw takes back a message that is waiting for its hooks or queued,
-// and reports whether it found one.
+// onWithdraw takes back a message until the loop sends it, including
+// while hooks or the live context worker are still preparing it.
 func (s *Session) onWithdraw(id string) bool {
 	if i := slices.IndexFunc(s.hooks.checking, func(p pendingInput) bool { return p.input.ID == id }); i >= 0 {
 		s.hooks.checking = slices.Delete(s.hooks.checking, i, i+1)
-		s.emit(InputWithdrawn{At: time.Now(), ID: id})
-
-		return true
+	} else if !s.withdrawPreparing(id) {
+		i := slices.IndexFunc(s.queue, func(in core.UserInput) bool { return in.ID == id })
+		if i < 0 {
+			return false
+		}
+		s.queue = slices.Delete(s.queue, i, i+1)
 	}
-	i := slices.IndexFunc(s.queue, func(in core.UserInput) bool { return in.ID == id })
-	if i < 0 {
-		return false
-	}
-	s.queue = slices.Delete(s.queue, i, i+1)
+	delete(s.afterTool, id)
 	s.emit(InputWithdrawn{At: time.Now(), ID: id})
 
 	return true
@@ -129,7 +128,7 @@ func (s *Session) sendAfterTool() {
 	}
 	// The coordinator may have started the next request before the
 	// session saw ToolFinished. Keep the whole batch queued in that case.
-	if run, ok := s.run.(engine.LivePreparer); ok && !run.ReserveAfterTool(steer[len(steer)-1].ID) {
+	if run, ok := s.run.(engine.LivePreparer); ok && !run.ReserveAfterTool(steer) {
 		return
 	}
 	s.queue = slices.DeleteFunc(s.queue, func(in core.UserInput) bool { return s.afterTool[in.ID] })

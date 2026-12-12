@@ -114,6 +114,38 @@ func (s *Session) finishPreparation(run engine.LivePreparer, job *liveInput, del
 	}
 }
 
+// Removing the job first invalidates even a completion already posted
+// to the loop. A blocked read may outlive its context, so advance without
+// waiting for the canceled worker to return.
+func (s *Session) withdrawPreparing(id string) bool {
+	p := &s.preparing
+	i := slices.IndexFunc(p.pending, func(job *liveInput) bool {
+		return job.input != nil && job.input.ID == id
+	})
+	if i < 0 {
+		return false
+	}
+	run, ok := s.run.(engine.LivePreparer)
+	if !ok {
+		return false
+	}
+	job := p.pending[i]
+	p.pending = slices.Delete(p.pending, i, i+1)
+	run.WithdrawAfterTool(id)
+	if i == 0 {
+		p.cancel()
+		p.cancel = nil
+		if len(p.pending) > 0 {
+			s.prepareNext(s.ctx, run)
+		}
+	}
+	if job.reply != nil {
+		job.reply()
+	}
+
+	return true
+}
+
 // As with unread live input, pending steers go before ordinary queued
 // messages. A clear the run did not start applies to the next run.
 func (s *Session) cancelPreparations() {
