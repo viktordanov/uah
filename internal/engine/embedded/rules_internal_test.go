@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -204,4 +205,37 @@ func TestPatchRulesTruncatedInclude(t *testing.T) {
 		require.Len(t, updates, 2)
 		assert.Contains(t, updates[1].text, warning)
 	}
+}
+
+func TestPatchRulesWorkspaceHiddenPolicy(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
+	}
+	write("AGENTS.md", "@large.md\n@policy.md")
+	write("large.md", strings.Repeat("x", instructions.MaxIncludeBytes))
+	write("policy.md", "first hidden policy")
+	source := ruleSource{Project: instructions.Scope{Root: root}, Workspace: root}
+	before, err := source.workspaceText()
+	require.NoError(t, err)
+	require.NotContains(t, before, "first hidden policy")
+	guard := patchRules{source: source, baseline: fingerprint(contextprep.Update(contextprep.InstructionsTopic, before)), input: func() []llm.Item { return nil }}
+	target := filepath.Join(root, "new.go")
+	targets := patch.Targets{target: target}
+	check, reason := guard.check(targets)
+	require.NotNil(t, check, reason)
+	data, err := json.Marshal(check)
+	require.NoError(t, err)
+	var approved patchRuleCheck
+	require.NoError(t, json.Unmarshal(data, &approved))
+	require.NoError(t, approved.verify(targets))
+	write("policy.md", "other hidden policy")
+	after, err := source.workspaceText()
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.ErrorContains(t, approved.verify(targets), "Instructions changed")
+	_, err = applyPatch(patchPlan{Cwd: root, Patch: "*** Begin Patch\n*** Add File: new.go\n+new\n*** End Patch", Targets: targets, Rules: &approved})
+	require.ErrorContains(t, err, "Instructions changed")
+	require.NoFileExists(t, target)
 }

@@ -121,3 +121,36 @@ func TestPreparedModesClearOrder(t *testing.T) {
 		assert.Equal(t, in[2], out.Input[3])
 	}
 }
+
+func TestPreparedModesGrantDuringProbe(t *testing.T) {
+	t.Parallel()
+	root, home := t.TempDir(), t.TempDir()
+	grants := sandbox.NewGrants(root, nil)
+	extra := sandbox.ResolvePath(t.TempDir())
+	var probes int
+	getenv := func(key string) string {
+		if key == "HOME" {
+			return home
+		}
+		if key == "SHELL" {
+			probes++
+			if probes == 1 {
+				require.True(t, grants.Add(extra, sandbox.GrantApproved))
+			}
+		}
+
+		return ""
+	}
+	w := wiring{
+		e: New(Config{Getenv: getenv, Sandbox: &sandbox.Policy{Workspace: root}}), getenv: getenv,
+		prepared: &preparedState{}, grants: grants, mode: &modeCell{mode: approval.ModeWorkspace},
+	}
+	w.l.SessionsDir = t.TempDir()
+	w.prepared.modes.remember(permissionState{mode: approval.ModeReadOnly}, nil)
+	send := w.permissionRequest(core.Request{SessionID: "s", Workspace: root})
+	first := send(t.Context(), llm.Request{})
+	require.Positive(t, probes)
+	before := probes
+	require.Equal(t, first, send(t.Context(), llm.Request{}))
+	require.Equal(t, before, probes, "the first request must have rendered the final grant version")
+}

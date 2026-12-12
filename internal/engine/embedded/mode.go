@@ -115,11 +115,7 @@ func (w *wiring) permissions(req core.Request) (permissionState, sandbox.Policy)
 // user input and any newer baseline or permission update. This position
 // stays stable through a sequence of tool results.
 func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.Request) llm.Request {
-	return func(ctx context.Context, model llm.Request) llm.Request {
-		if w.bash == nil && w.prepared == nil {
-			return model
-		}
-		state, policy := w.permissions(req)
+	render := func(ctx context.Context, model llm.Request, state permissionState, policy sandbox.Policy) llm.Request {
 		if w.bash != nil {
 			model.Tools = bashTools(model.Tools, *w.bash, policy)
 		}
@@ -142,6 +138,30 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 
 		return model
 	}
+
+	return func(ctx context.Context, model llm.Request) llm.Request {
+		if w.bash == nil && w.prepared == nil {
+			return model
+		}
+		for {
+			state, policy := w.permissions(req)
+			candidate := render(ctx, model, state, policy)
+			// Probes may have blocked while grants or settings changed.
+			// Rebuild both Bash and guidance from the unmodified request.
+			if ctx.Err() != nil || w.permissionsCurrent(state) {
+				return candidate
+			}
+		}
+	}
+}
+
+func (w *wiring) permissionsCurrent(state permissionState) bool {
+	if w.e.cfg.Sandbox != nil && state.mode.Sandbox() == sandbox.WorkspaceWrite && w.grants.Version() != state.grants {
+		return false
+	}
+	_, revision := w.mode.snapshot()
+
+	return revision == state.revision
 }
 
 func permissionGuidance(item llm.Item) string {

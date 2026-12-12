@@ -169,12 +169,14 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 		candidate.Input = view
 		// Sandbox probes and module checks may block. A clear accepted
 		// meanwhile must discard this candidate before it reaches the provider.
+		var prepare func()
 		if err == nil && c.next != nil && c.next.permissions != nil {
-			candidate = c.next.permissions(pinned, candidate)
+			base := candidate
+			prepare = func() { candidate = c.next.permissions(pinned, base) }
 			pinned = context.WithValue(pinned, permissionsPreparedKey{}, true)
 		}
 
-		retry, err := c.claimResponse(ctx, err)
+		retry, err := c.claimResponse(ctx, err, prepare)
 		if !retry {
 			return pinned, candidate, err
 		}
@@ -183,8 +185,12 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 
 // Keep any freshly prepared clear notes when an entire batch is
 // withdrawn. Only a newer clear requires rebuilding the pinned view.
-func (c *compactor) claimResponse(ctx context.Context, err error) (bool, error) {
+func (c *compactor) claimResponse(ctx context.Context, err error, prepare func()) (bool, error) {
 	for {
+		// A withdrawn batch can release this request under a new policy.
+		if prepare != nil && ctx.Err() == nil {
+			prepare()
+		}
 		c.mu.Lock()
 		if c.clearingLocked() {
 			c.mu.Unlock()

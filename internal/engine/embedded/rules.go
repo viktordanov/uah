@@ -133,21 +133,24 @@ func (cfg *Config) hostPrompt(prompt string) bool {
 // instructions from outside the project stay in the system prompt. No
 // changing @ reference can bring a file from outside the trusted root.
 func (s ruleSource) workspaceText() (string, error) {
-	project, _, err := s.workspaceSections(nil)
+	project, _, _, err := s.workspaceSections(nil)
 
 	return project, err
 }
 
 // Compare using startup's section names, retaining canonical paths
 // for checks and fingerprints. Never rewrite a rule's own text.
-func (s ruleSource) workspaceSections(files []string) (string, string, error) {
+// The third result binds patch approvals to the complete sources read
+// for these sections, including verified but undisplayed includes.
+func (s ruleSource) workspaceSections(files []string) (string, string, string, error) {
 	if s.UnverifiedChain {
-		return "", "", errors.New("the resolved workspace has different project ancestors than the startup path")
+		return "", "", "", errors.New("the resolved workspace has different project ancestors than the startup path")
 	}
 	rules, err := s.Project.ForWorkspace(s.Workspace)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
+	var versions strings.Builder
 	var sections, display []string
 	names := make(map[string]string)
 	for _, file := range files {
@@ -157,6 +160,8 @@ func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 	}
 	for _, rule := range rules {
 		if rule.File != "" {
+			versions.WriteString(rule.Version)
+			versions.WriteByte(0)
 			sections = append(sections, ruleText(rule))
 			if name := names[rule.File]; name != "" {
 				rule.File = name
@@ -167,7 +172,7 @@ func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 		}
 	}
 	if len(sections) == 0 {
-		return noFiles, "", nil
+		return noFiles, "", "", nil
 	}
 
 	canonical := strings.Join(sections, "\n\n")
@@ -176,7 +181,7 @@ func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 		shown = strings.Join(display, "\n\n")
 	}
 
-	return currentFiles + canonical, shown, nil
+	return currentFiles + canonical, shown, fingerprint(versions.String()), nil
 }
 
 // taskPaths leaves out developer notes, skill bodies, images and MCP
@@ -291,7 +296,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 		}
 	}
 	version := func(text string) string { return fingerprint(text + "\x00" + strings.TrimSpace(user)) }
-	project, display, err := s.source.workspaceSections(f.InstructionFiles)
+	project, display, _, err := s.source.workspaceSections(f.InstructionFiles)
 	if err != nil {
 		// A patch fingerprints its rendered update. Bind the last
 		// trusted body to this prompt before making it durable, so
