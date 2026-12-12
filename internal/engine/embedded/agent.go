@@ -98,10 +98,18 @@ func (a *agent) prepareLive(ctx context.Context, in *core.UserInput) func() erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		var reserved bool
+		if in == nil {
+			var superseded bool
+			reserved, superseded = a.compactor.expectClear(messages)
+			if superseded {
+				return nil
+			}
+		}
 		if err := a.deliver(messages); err != nil {
 			return err
 		}
-		if in == nil {
+		if in == nil && !reserved {
 			a.compactor.requestCompaction(compaction.TriggerClear, "")
 		}
 

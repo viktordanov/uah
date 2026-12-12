@@ -187,6 +187,9 @@ type Forgetter interface {
 // session loop. Its returned function submits the prepared batch in
 // order on the loop, unless the run stopped first. A nil input is Clear.
 type LivePreparer interface {
+	// ReserveClear holds the next model request until the corresponding
+	// prepared baseline arrives. Called synchronously before a nil input.
+	ReserveClear()
 	PrepareLive(ctx context.Context, input *core.UserInput) (deliver func() error)
 }
 

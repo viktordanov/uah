@@ -2,7 +2,6 @@ package embedded_test
 
 import (
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
-	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
@@ -27,28 +25,14 @@ func TestPreparedContextInterruptLivePreparation(t *testing.T) {
 			finish := sync.OnceFunc(func() { close(response) })
 			defer finish()
 			e := newEnv(t, fakellm.Reply{Text: "waiting", Gate: response}, fakellm.Reply{Text: "done"})
-			cfg := preparedConfig(e)
-			var armed atomic.Bool
-			entered, release := make(chan struct{}), make(chan struct{})
-			resume := sync.OnceFunc(func() { close(release) })
+			cfg, arm, wait, resume := gatedProbe(t, e)
 			defer resume()
-			cfg.Getenv = func(k string) string {
-				if k == "SHELL" && armed.CompareAndSwap(true, false) {
-					close(entered)
-					<-release
-				}
-
-				return e.getenv(k)
-			}
 			settings := e.settings().WithMode(approval.ModeWorkspace)
-			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{Interactive: true, Settings: settings})
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = s.Close() })
-			ev := &events{t: t, s: s}
-			_, err = s.Submit("initial")
+			s, ev := openInteractivePrepared(t, cfg, settings)
+			_, err := s.Submit("initial")
 			require.NoError(t, err)
 			waitSeen(t, e.llm, 1)
-			armed.Store(true)
+			arm()
 			done := make(chan error, 1)
 			go func() {
 				if action == "clear" {
@@ -58,11 +42,7 @@ func TestPreparedContextInterruptLivePreparation(t *testing.T) {
 				_, err := s.SteerNow("pending")
 				done <- err
 			}()
-			select {
-			case <-entered:
-			case <-time.After(waitTimeout):
-				t.Fatal("no live context probe")
-			}
+			wait()
 			// TUI commands are serial: wait for acceptance, then change
 			// mode and interrupt without releasing the context probe.
 			select {

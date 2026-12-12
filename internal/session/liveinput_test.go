@@ -40,6 +40,8 @@ func (e gatedInputEngine) Start(ctx context.Context, req core.Request, opts engi
 	return gatedInputRun{r, e.jobs}, nil
 }
 
+func (r gatedInputRun) ReserveClear() {}
+
 func (r gatedInputRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
 	text := "clear"
 	if in != nil {

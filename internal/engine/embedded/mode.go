@@ -12,6 +12,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/sandbox"
 )
@@ -94,7 +95,7 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 		if w.bash != nil {
 			model.Tools = bashTools(model.Tools, *w.bash, w.policy(req, mode.Sandbox()))
 		}
-		if w.prepared == nil || !w.prepared.modeChanged(mode) {
+		if w.prepared == nil || !w.prepared.modes.changed(mode, model.Input) {
 			return model
 		}
 		f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
@@ -113,11 +114,51 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 	}
 }
 
-func (s *preparedState) modeChanged(mode approval.Mode) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// A tool result can build a request while a steer is still preparing
+// its permission note. Use the last guidance in that particular request.
+// Replayed guidance already matched the startup mode or was corrected at
+// open. Never wait here on the checkout and instruction probes.
+type preparedModes struct {
+	initial approval.Mode
+	mu      sync.Mutex
+	notes   map[string]approval.Mode // only guidance that changed mode during the run
+}
 
-	return mode != s.mode
+func (m *preparedModes) remember(mode approval.Mode, corrections []core.UserInput) {
+	if mode == m.initial {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, in := range corrections {
+		if contextprep.IsPrepared(in.Text) || contextprep.Topic(in.Text) == contextprep.SandboxTopic {
+			if m.notes == nil {
+				m.notes = make(map[string]approval.Mode)
+			}
+			m.notes[fingerprint(in.Text)] = mode
+		}
+	}
+}
+
+func (m *preparedModes) changed(mode approval.Mode, input []llm.Item) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.notes) == 0 {
+		return mode != m.initial // most runs need no scan
+	}
+	for _, item := range slices.Backward(input) {
+		msg, ok := item.Data.(llm.Message)
+		if !ok || msg.Role != llm.RoleDeveloper || !contextprep.IsPrepared(msg.Text) && contextprep.Topic(msg.Text) != contextprep.SandboxTopic {
+			continue
+		}
+		if delivered, ok := m.notes[fingerprint(msg.Text)]; ok {
+			return mode != delivered
+		}
+
+		break
+	}
+
+	return mode != m.initial
 }
 
 // bashTools keeps the offered definition in step with the active policy.

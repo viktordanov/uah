@@ -34,6 +34,7 @@ type runStore struct {
 	records      []compaction.Record
 	cuts         compaction.Cuts
 	resetContext func() string
+	boundary     clearBoundary
 	// early are the items openStore recorded, for the run's observer.
 	early []sessionstore.Item
 }
@@ -74,7 +75,13 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		return runStore{}, err
 	}
 	var resetContext func() string
+	var boundary clearBoundary
 	if w.e.cfg.ContextPreparation {
+		for _, item := range log.items {
+			if !cuts.Hides(uint64(item.Sequence)) {
+				boundary.advance(item)
+			}
+		}
 		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
 		w.prepared.source = w.ruleSource(req)
 		w.prepared.modes.initial = w.mode.get()
@@ -93,7 +100,10 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	}
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
-		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) { early = append(early, it) })
+		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) {
+			early = append(early, it)
+			boundary.advance(it)
+		})
 		err = recordInputs(ctx, log, id, messages, req.Effort)
 		log.RemoveObserver(first)
 		if err != nil {
@@ -103,7 +113,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the

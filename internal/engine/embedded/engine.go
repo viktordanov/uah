@@ -369,6 +369,8 @@ func (r *run) Clear() error                     { return r.agent.Clear() }
 // Only runs with context preparation enabled need asynchronous delivery.
 type preparedRun struct{ *run }
 
+func (r preparedRun) ReserveClear() { r.agent.compactor.reserveClear() }
+
 func (r preparedRun) PrepareLive(ctx context.Context, in *core.UserInput) func() error {
 	return r.agent.prepareLive(ctx, in)
 }

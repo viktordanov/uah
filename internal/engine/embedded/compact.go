@@ -84,9 +84,11 @@ type compactor struct {
 	// pending is the compaction asked for, "" when none: manual (/compact)
 	// or clear (/clear), which wins over manual. focus is what a /compact
 	// asked the summary to focus on.
-	pending compaction.Trigger
-	focus   string
-	used    int64 // the last response's total tokens; 0 when unknown
+	pending  compaction.Trigger
+	focus    string
+	boundary clearBoundary
+	clear    *liveClear
+	used     int64 // the last response's total tokens; 0 when unknown
 	// reasoned are the reasoning tokens behind the session's reasoning
 	// items, from its responses, for the estimates (compaction.Estimator).
 	reasoned compaction.Reasoned
@@ -111,6 +113,7 @@ type compactor struct {
 }
 
 type compactionJob struct {
+	clear  *liveClear
 	done   chan struct{}
 	cancel context.CancelFunc
 	// interrupted is set before done closes: the request that waited must
@@ -156,22 +159,13 @@ func (c *compactor) stop() error {
 }
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
-	// The job runs under the run's context, not this request's (see compactor).
-	if job := c.startOrJoin(req, opts); job != nil { //nolint:contextcheck // deliberately outlives the request
-		select {
-		case <-job.done:
-		case <-ctx.Done():
-			return llm.Response{}, ctx.Err() // the coordinator drops a canceled request
-		}
-		if job.interrupted {
-			// The stop that interrupted it cancels this request next.
-			<-ctx.Done()
-
-			return llm.Response{}, ctx.Err()
-		}
+	fresh, err := c.awaitCompaction(ctx, req, opts)
+	if err != nil {
+		return llm.Response{}, err
 	}
 	history := req.Input
 	ctx, req.Input = c.applyPinned(ctx, req.Input)
+	req.Input = includeFresh(req.Input, fresh)
 	if err := c.overflow(req.Input, req.Tools); err != nil {
 		return llm.Response{}, err
 	}
@@ -220,11 +214,9 @@ func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
 	return &engine.AutoCompactionStopped{At: time.Now(), Tokens: input, Limit: limit}
 }
 
-// startOrJoin returns the compaction job this request waits for: the one in
-// progress, or a new one when a compaction is due; nil when none is.
-func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compactionJob {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// startOrJoinLocked returns the job in progress, or a new one when a
+// compaction is due. A reserved clear's developer inputs are recorded.
+func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions) *compactionJob {
 	if c.job != nil {
 		return c.job
 	}
@@ -235,9 +227,9 @@ func (c *compactor) startOrJoin(req llm.Request, opts llm.RequestOptions) *compa
 	focus := c.focus
 	c.pending, c.focus = "", ""
 	ctx, cancel := context.WithCancel(c.ctx)
-	job := &compactionJob{done: make(chan struct{}), cancel: cancel}
-	c.job = job
-	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used})
+	job := &compactionJob{done: make(chan struct{}), cancel: cancel, clear: c.clear}
+	c.job, c.clear = job, nil
+	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear})
 
 	return job
 }
@@ -277,6 +269,7 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 // compactionAsk is one compaction to run: why, the user's focus for a
 // /compact, and the context in use when it was due.
 type compactionAsk struct {
+	clear   *liveClear
 	trigger compaction.Trigger
 	focus   string
 	used    int64

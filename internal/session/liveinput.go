@@ -61,6 +61,9 @@ func (s *Session) prepareLive(input *core.UserInput) bool {
 	if !ok {
 		return false
 	}
+	if input == nil {
+		run.ReserveClear() // before a tool result can start another request
+	}
 	p := &s.preparing
 	p.pending = append(p.pending, &liveInput{input: input})
 	if len(p.pending) == 1 {
@@ -86,9 +89,9 @@ func (s *Session) finishPreparation(run engine.LivePreparer, job *liveInput, del
 	if len(p.pending) == 0 || p.pending[0] != job {
 		return // this run ended or was interrupted
 	}
-	if err := deliver(); err != nil && job.input != nil {
-		// The live run refused the steer. Restart with the pending
-		// inputs, just as a synchronous Send failure does.
+	if err := deliver(); err != nil {
+		// Restart with any pending input. A failed baseline must also
+		// release the request waiting on this run's clear.
 		s.restartAfterStop = true
 		s.interruptLive()
 

@@ -319,10 +319,16 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		return cfg.BeforeCompact(ctx, string(s.id), t)
 	}
 
-	return &compactor{
+	c := &compactor{
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
 		record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
-	}, nil
+	}
+	if w.prepared != nil {
+		c.boundary = s.boundary
+		s.store.AddObserver(c.recordClear)
+	}
+
+	return c, nil
 }
 
 // effortUpdates turns effort updates on for the run when they are on and
