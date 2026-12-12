@@ -98,6 +98,11 @@ func TestReviewScoresBeforeScopeRecheck(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main", dir)
 	require.NoError(t, cmd.Run())
+	// This test needs a verifiable base even on Git without show-ref --exists.
+	cmd = exec.CommandContext(t.Context(), "git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com",
+		"commit", "-q", "--allow-empty", "-m", "root")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
 	path := filepath.Join(dir, "a.txt")
 	require.NoError(t, os.WriteFile(path, []byte("before\n"), 0o600))
 	scope, err := codereview.Prepare(t.Context(), dir, codereview.Target{Kind: codereview.Uncommitted})
