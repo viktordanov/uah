@@ -211,7 +211,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
 	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
-	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
+	shellCalls := newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells"))
+	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
 	first := compaction.Trigger("")
 	switch {
 	case opts.Clear:
@@ -239,6 +240,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	observerID := s.store.AddObserver(obs.observe)
 	historyID := s.store.AddObserver(comp.history.record)
 	deliveryID := s.store.AddObserver(agentCalls.observe)
+	shellDeliveryID := s.store.AddObserver(shellCalls.observe)
 	prefetchID := s.store.AddObserver(prefetch.observe) // after obs, which writes the response first
 	coord := coordinator.New(coordinator.Dependencies{
 		ToolHeartbeatInterval: toolHeartbeatInterval,
@@ -256,6 +258,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	})
 	w.launch(runCtx, a, coord, obs, func() {
 		s.store.RemoveObserver(prefetchID)
+		s.store.RemoveObserver(shellDeliveryID)
+		shellCalls.releaseWaits()
 		s.store.RemoveObserver(deliveryID)
 		agentCalls.releaseWaits()
 		s.store.RemoveObserver(historyID)

@@ -85,7 +85,10 @@ func TestRewind_HeldOriginSurvivesResume(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{text, text}, sc.Held)
 		if !legacy {
-			assert.Equal(t, []int{1}, sc.HeldInjected)
+			require.Len(t, sc.HeldIDs, 2)
+			assert.Empty(t, sc.HeldIDs[0])
+			assert.True(t, strings.HasPrefix(sc.HeldIDs[1], session.InjectedIDPrefix))
+			assert.NotEqual(t, session.InjectedIDPrefix+"original", sc.HeldIDs[1])
 		}
 		opts.ID, opts.Resumed = s.ID(), true
 		resumed, err := session.Open(t.Context(), eng, opts)
@@ -99,6 +102,9 @@ func TestRewind_HeldOriginSurvivesResume(t *testing.T) {
 		for i, message := range run.req.Messages {
 			assert.Equal(t, !legacy && i == 1, strings.HasPrefix(message.ID, session.InjectedIDPrefix))
 			assert.NotEqual(t, session.InjectedIDPrefix+"original", message.ID)
+			if !legacy && i == 1 {
+				assert.Equal(t, sc.HeldIDs[i], message.ID)
+			}
 		}
 		run.finish(core.StatusOK)
 		h.until(isType[session.Idle])

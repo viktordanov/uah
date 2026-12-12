@@ -15,13 +15,18 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 )
 
-func completedShellJob(t *testing.T, jobs *shellJobs, id string, plan shellPlan) operation.RemoteJobState {
+func shellOperation(t *testing.T, id string, plan shellPlan) operation.Operation {
 	t.Helper()
 	data, err := json.Marshal(plan)
 	require.NoError(t, err)
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{Type: shellPlanType, Version: shellPlanVersion, Data: data})
 	require.NoError(t, err)
-	op := operation.Operation{ID: operation.ID(id), Status: operation.StatusReady, Type: spec.Type, Version: spec.Version, State: spec.State, MaxOutputLength: spec.MaxOutputLength}
+	return operation.Operation{ID: operation.ID(id), Status: operation.StatusReady, Type: spec.Type, Version: spec.Version, State: spec.State, MaxOutputLength: spec.MaxOutputLength}
+}
+
+func completedShellOperation(t *testing.T, jobs *shellJobs, id string, plan shellPlan) operation.Operation {
+	t.Helper()
+	op := shellOperation(t, id, plan)
 	require.NoError(t, jobs.AddRemoteJob(op))
 	for _, expected := range []operation.Status{operation.StatusAwaiting, operation.StatusCompleted} {
 		select {
@@ -31,6 +36,15 @@ func completedShellJob(t *testing.T, jobs *shellJobs, id string, plan shellPlan)
 			t.Fatal("shell job did not finish")
 		}
 	}
+	return op
+}
+
+func completedShellJob(t *testing.T, jobs *shellJobs, id string, plan shellPlan) operation.RemoteJobState {
+	t.Helper()
+	op := completedShellOperation(t, jobs, id, plan)
+	jobs.observe("s", shellWaitItem(op))
+	data, err := json.Marshal(plan)
+	require.NoError(t, err)
 	st, err := operation.DecodeRemoteJobState(op)
 	require.NoError(t, err)
 	require.JSONEq(t, string(data), string(st.Plan.Data), "the coordinator's plan must not change")

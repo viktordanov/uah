@@ -195,11 +195,11 @@ type Session struct {
 	// message yet; the first run records it.
 	firstPromptPending bool
 	// afterTool marks the queued SendAfterTool messages; modelBusy, a model request under way.
-	afterTool     map[string]bool
-	modelBusy     bool
-	savedQueue    []string // what the sidecar keeps as Queued
-	savedHeld     []string // what the sidecar keeps as Held
-	savedInjected []int    // matching HeldInjected positions
+	afterTool    map[string]bool
+	modelBusy    bool
+	savedQueue   []string // what the sidecar keeps as Queued
+	savedHeld    []string // what the sidecar keeps as Held
+	savedHeldIDs []string // matching notification IDs in HeldIDs
 	// goal is the session's goal and its accounting (goal.go).
 	goal goalState
 	// grants are the directories the session made writable (grants.go);

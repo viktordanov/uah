@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -49,7 +48,7 @@ func (s *Session) onRewind(id string) error {
 	// before anything held since.
 	again := make([]core.UserInput, 0, len(held)+len(s.held))
 	for _, input := range held {
-		again = append(again, heldInput(input.Text, strings.HasPrefix(input.ID, InjectedIDPrefix)))
+		again = append(again, replayHeld(input))
 	}
 	s.held = append(again, s.held...)
 	s.rewoundPersistent()

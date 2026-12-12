@@ -136,14 +136,23 @@ func (h *toolHistory) shellEnd(start toolStart, end engine.ShellEnd) {
 	}
 }
 
-func (h *toolHistory) shellResult(start toolStart, st operation.RemoteJobState) {
+func shellEvidence(st operation.RemoteJobState) (shellPlan, shellHandle, bool) {
 	if st.Plan.Type != shellPlanType || st.Plan.Version != shellPlanVersion || st.TerminalError != "" || len(st.Handle) == 0 || len(st.Handle) > shellHandleBytes {
-		return // absent, unsupported or oversized legacy evidence
+		return shellPlan{}, shellHandle{}, false // absent, unsupported or oversized legacy evidence
 	}
 	var plan shellPlan
 	var handle shellHandle
 	strict := jsonv2.RejectUnknownMembers(true)
 	if jsonv2.Unmarshal(st.Plan.Data, &plan, strict) != nil || jsonv2.Unmarshal(st.Handle, &handle, strict) != nil {
+		return shellPlan{}, shellHandle{}, false
+	}
+
+	return plan, handle, true
+}
+
+func (h *toolHistory) shellResult(start toolStart, st operation.RemoteJobState) {
+	plan, handle, ok := shellEvidence(st)
+	if !ok {
 		return
 	}
 	if plan.Op == shellOpStart {

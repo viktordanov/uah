@@ -1,15 +1,109 @@
 package embedded
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
+	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	uahsession "github.com/viktordanov/uah/internal/session"
 )
+
+// The inbox deduplicates external IDs, but openStore writes early inputs
+// directly. Reuse an injected wake that a failed startup already saved.
+// The original item gives the observer the same ID and puts that receipt
+// on the new side of seedBefore. User text never identifies a retry.
+func retryWakes(ctx context.Context, store sessionstore.Store, id session.ID, saved []inbox.ID, messages []core.UserInput) ([]sessionstore.Item, []core.UserInput, error) {
+	wanted := requestedWakes(messages)
+	if len(wanted) == 0 || !slices.ContainsFunc(saved, func(id inbox.ID) bool { return wanted[id] != "" }) {
+		return nil, messages, nil
+	}
+	// Only the exceptional retry path needs the rewind-filtered log
+	// before appending. The normal startup still reads it once.
+	items, err := allItems(ctx, store, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	found := matchingWakes(startupInputs(items), wanted)
+	retry := slices.SortedFunc(maps.Values(found), func(a, b sessionstore.Item) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	remaining := slices.DeleteFunc(slices.Clone(messages), func(m core.UserInput) bool {
+		_, ok := found[inbox.ID(m.ID)]
+		return ok
+	})
+
+	return retry, remaining, nil
+}
+
+func requestedWakes(messages []core.UserInput) map[inbox.ID]string {
+	wanted := map[inbox.ID]string{}
+	for _, m := range messages {
+		if !strings.HasPrefix(m.ID, uahsession.InjectedIDPrefix) {
+			continue
+		}
+		id := inbox.ID(m.ID)
+		if _, repeat := wanted[id]; repeat || m.Role == core.RoleDeveloper || !isToolNote(m.Text) {
+			wanted[id] = "" // never suppress an ambiguous current input
+			continue
+		}
+		wanted[id] = m.Text
+	}
+
+	return wanted
+}
+
+// Earlier failures may have recorded the same ID repeatedly. Borrow the
+// first copy only when every occurrence agrees on its origin and text.
+func matchingWakes(items []sessionstore.Item, wanted map[inbox.ID]string) map[inbox.ID]sessionstore.Item {
+	found := map[inbox.ID]sessionstore.Item{}
+	for _, item := range items {
+		in, ok := item.Data.(inbox.Input)
+		if !ok || wanted[in.ID] == "" {
+			continue
+		}
+		var text string
+		if in.Kind != inbox.InputExternal || json.Unmarshal(in.Payload, &text) != nil || text != wanted[in.ID] {
+			delete(wanted, in.ID)
+			delete(found, in.ID)
+			continue
+		}
+		if _, ok := found[in.ID]; !ok {
+			found[in.ID] = item
+		}
+	}
+
+	return found
+}
+
+// recordInputs starts each batch with UpdateSettings. Once the coordinator
+// starts it records StopWhenIdle or begins a turn. Never borrow inputs
+// across that boundary, even if an old ID appears again.
+func startupInputs(items []sessionstore.Item) []sessionstore.Item {
+	start := len(items)
+	for i, item := range slices.Backward(items) {
+		in, ok := item.Data.(inbox.Input)
+		if !ok {
+			break
+		}
+		if in.Kind == inbox.InputControl {
+			c, err := in.DecodeControlMessage()
+			if err != nil || c.Mode != inbox.UpdateSettings {
+				break
+			}
+			start = i
+		}
+	}
+
+	return items[start:]
+}
 
 // openStore can persist a run's inputs before lastUsage reads the log.
 // A notification that woke this run is new even if its job started in

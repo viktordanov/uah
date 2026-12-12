@@ -78,9 +78,10 @@ type Sidecar struct {
 	// Held are the messages held for the next run, such as a /review's
 	// hand-over, held again on resume (saveHeld).
 	Held []string `json:"held,omitempty"`
-	// HeldInjected marks only the zero-based positions of notifications
-	// inserted by the session. A pasted copy has no such provenance.
-	HeldInjected []int `json:"held_injected,omitempty"`
+	// HeldIDs parallels Held. Only notifications retain an ID so that an
+	// interrupted startup can retry a message already in the session log.
+	// An ordinary message or a legacy sidecar has no such provenance.
+	HeldIDs []string `json:"held_ids,omitempty"`
 	// Goal is the session's goal (/goal), restored on resume.
 	Goal *goal.Goal `json:"goal,omitempty"`
 	// Tools is the tool policy the session last ran under, when it had

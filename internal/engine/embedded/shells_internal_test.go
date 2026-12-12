@@ -106,9 +106,10 @@ func TestShells_WaitTakesBackANotificationGoingOut(t *testing.T) {
 	require.NoError(t, err)
 	<-injecting
 
-	ends, _, err := s.waitFor(context.Background(), time.Minute, "s1", []string{sh.id})
+	wait, err := s.waitFor(context.Background(), time.Minute, "s1", []string{sh.id})
 	require.NoError(t, err)
-	assert.Equal(t, "exited", ends[0].State)
+	assert.Equal(t, "exited", wait.Shells[0].State)
+	s.releaseWait(wait.held, map[string]bool{sh.id: true})
 	close(release)
 	select {
 	case <-withdrawn:
@@ -128,10 +129,11 @@ func TestShells_AnEndAfterAWaitIsTold(t *testing.T) {
 	sh, err := s.start(s.attach("s1", nil, nil), "", "/bin/sh", "sleep 0.3", dir, filepath.Join(dir, "logs"))
 	require.NoError(t, err)
 
-	ends, timedOut, err := s.waitFor(context.Background(), 50*time.Millisecond, "s1", []string{sh.id})
+	wait, err := s.waitFor(context.Background(), 50*time.Millisecond, "s1", []string{sh.id})
 	require.NoError(t, err)
-	assert.True(t, timedOut)
-	assert.Equal(t, "running", ends[0].State)
+	assert.True(t, wait.TimedOut)
+	assert.Equal(t, "running", wait.Shells[0].State)
+	require.Empty(t, wait.held)
 	select {
 	case text := <-told:
 		assert.Contains(t, text, `"state":"exited"`)
@@ -269,7 +271,7 @@ func TestShells_CanceledWaitTakesNothing(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err = s.waitFor(ctx, time.Minute, "s1", []string{sh.id})
+	_, err = s.waitFor(ctx, time.Minute, "s1", []string{sh.id})
 	require.ErrorIs(t, err, context.Canceled)
 	select {
 	case text := <-told:
@@ -324,7 +326,7 @@ func TestShells_CanceledWaitSendsAHeldEnd(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err = s.waitFor(ctx, time.Minute, "s1", []string{sh.id})
+	_, err = s.waitFor(ctx, time.Minute, "s1", []string{sh.id})
 	require.ErrorIs(t, err, context.Canceled)
 	select {
 	case text := <-told:
