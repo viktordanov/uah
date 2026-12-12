@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,5 +170,38 @@ func TestPreparedContextLiveEviction(t *testing.T) {
 			assert.Empty(t, task("b"))
 			assert.Empty(t, task("never"))
 		})
+	}
+}
+
+func TestPatchRulesTruncatedInclude(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "api")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	policy := filepath.Join(dir, "policy.md")
+	for name, text := range map[string]string{
+		"AGENTS.md": "@short.md\n@nested.md",
+		"short.md":  "first",
+		"nested.md": "@policy.md",
+		"policy.md": strings.Repeat("x", 20<<10),
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
+	}
+	source := ruleSource{Project: instructions.Scope{Root: root, MaxBytes: 1024}, Workspace: root}
+	target := filepath.Join(dir, "main.go")
+	for _, limit := range []int{1024, 840} {
+		source.Project.MaxBytes = limit
+		rules, err := source.nested([]string{target})
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		require.LessOrEqual(t, len(rules[0].Text), limit)
+		text := ruleText(rules[0])
+		_, warning, ok := strings.Cut(text, "Truncated at the instruction limit.")
+		require.True(t, ok)
+		assert.Contains(t, warning, fmt.Sprintf("%q", policy))
+		updates, err := source.patchUpdates(patch.Targets{"api/main.go": target})
+		require.NoError(t, err)
+		require.Len(t, updates, 2)
+		assert.Contains(t, updates[1].text, warning)
 	}
 }

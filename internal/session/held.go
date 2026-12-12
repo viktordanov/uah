@@ -92,6 +92,16 @@ func IsReportID(id string) bool {
 	return strings.HasPrefix(id, InjectedIDPrefix) || strings.HasPrefix(id, reportIDPrefix)
 }
 
+// NoDiscoveryPrefix keeps the original opt-out when a rewind detaches
+// a held task from the control message that governed its first delivery.
+// It remains a user submission, including any hook boundary.
+const NoDiscoveryPrefix = "uah-no-discovery-"
+
+// DiscoverPaths reports whether this user input can name task rules.
+func DiscoverPaths(id string) bool {
+	return !IsReportID(id) && !strings.HasPrefix(id, NoDiscoveryPrefix)
+}
+
 // heldPrefix identifies origins that survive a rewind or reopen.
 func heldPrefix(id string) string {
 	if strings.HasPrefix(id, InjectedIDPrefix) {
@@ -100,15 +110,19 @@ func heldPrefix(id string) string {
 	if strings.HasPrefix(id, reportIDPrefix) {
 		return reportIDPrefix
 	}
+	prefix := ""
+	if rest, ok := strings.CutPrefix(id, NoDiscoveryPrefix); ok {
+		prefix, id = NoDiscoveryPrefix, rest
+	}
 	if tail, ok := strings.CutPrefix(id, submittedPrefix); ok {
 		if field, _, found := strings.Cut(tail, "-"); found {
 			if n, err := strconv.Atoi(field); err == nil && n > 0 && strconv.Itoa(n) == field {
-				return submittedPrefix + field + "-"
+				return prefix + submittedPrefix + field + "-"
 			}
 		}
 	}
 
-	return ""
+	return prefix
 }
 
 // Rewind replays a cut message as new work. Reopening the session keeps
@@ -186,6 +200,7 @@ func validBoundary(text string, n int) bool {
 // notifications and captured commands must never select a skill, an
 // instruction source or a server, or serve as evidence of user consent.
 func UserText(id, text string) string {
+	id = strings.TrimPrefix(id, NoDiscoveryPrefix)
 	if IsReportID(id) {
 		return ""
 	}

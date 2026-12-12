@@ -265,3 +265,62 @@ func TestPreparedContextHookPaths(t *testing.T) {
 		}
 	}
 }
+
+// Rewind holds the first member of the queued batch. Its original
+// discovery setting and hook boundary must survive a further reopen.
+func TestPreparedContextRewindDisabledBatch(t *testing.T) {
+	for _, action := range []string{"disabled", "enabled"} {
+		t.Run(action, func(t *testing.T) {
+			gate := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(gate) })
+			defer finish()
+			e := newEnv(t, fakellm.Reply{Text: "initial", Gate: gate}, fakellm.Reply{Text: "batch"}, fakellm.Reply{Text: "edited"}, fakellm.Reply{Text: "again"}, fakellm.Reply{Text: "explicit"})
+			cfg := preparedConfig(e)
+			cfg.ContextPreparation = action == "enabled"
+			open := func(id string) (*session.Session, *events) {
+				s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{ID: id, Resumed: id != "", Settings: e.settings(), SessionsDir: filepath.Join(e.StateDir, "sessions")})
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = s.Close() })
+
+				return s, &events{t: t, s: s}
+			}
+			s, ev := open("")
+			id := s.ID()
+			_, err := s.Submit("wait")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			const task = "read private/x.go"
+			const full = task + "\n\nhook/path.go"
+			_, err = s.SendWithContext(full, len(task), session.SendAfterRun)
+			require.NoError(t, err)
+			last, err := s.Submit("edit this")
+			require.NoError(t, err)
+			finish()
+			ev.finished()
+			ev.finished()
+			ev.idle()
+			require.NoError(t, s.Rewind(last.ID))
+			require.NoError(t, s.Close())
+			cfg.ContextPreparation = true
+			ruleFile(t, e.Workspace, "private/AGENTS.md", "private rule")
+			ruleFile(t, e.Workspace, "hook/AGENTS.md", "hook rule")
+			s, ev = open(id)
+			send(t, s, ev, "edited")
+			require.NoError(t, s.Close())
+			ruleFile(t, e.Workspace, "private/AGENTS.md", "updated private rule")
+			s, ev = open(id)
+			send(t, s, ev, "again")
+			send(t, s, ev, task)
+			req := e.llm.Requests()
+			require.Len(t, req, 5)
+			for i, r := range req[2:4] {
+				assert.Contains(t, r.UserTexts, full)
+				notes := strings.Join(r.DeveloperTexts, "\n")
+				assert.NotContains(t, notes, "hook rule")
+				assert.Equal(t, action == "enabled", strings.Contains(notes, "private rule"))
+				assert.Equal(t, action == "enabled" && i == 1, strings.Contains(notes, "updated private rule"))
+			}
+			assert.Contains(t, strings.Join(req[4].DeveloperTexts, "\n"), "updated private rule")
+		})
+	}
+}

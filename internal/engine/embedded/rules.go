@@ -125,7 +125,7 @@ func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 // taskPaths leaves out developer notes, skill bodies, images and MCP
 // resources, notifications and captured output. Only the user's explicit paths select nested directories.
 func taskPaths(m core.UserInput) []string {
-	if m.Role == core.RoleDeveloper || session.IsReportID(m.ID) {
+	if m.Role == core.RoleDeveloper || !session.DiscoverPaths(m.ID) {
 		return nil
 	}
 
@@ -161,7 +161,11 @@ func (s ruleSource) nested(paths []string) ([]instructions.Rule, error) {
 func ruleText(rule instructions.Rule) string {
 	body := fmt.Sprintf("## %s\n\n%s", rule.File, rule.Text)
 	if rule.Truncated {
-		body += "\n(Truncated at the instruction limit. Read the rest of the file before editing. Version " + rule.Version + ".)"
+		guidance := "Read the rest of the file before editing."
+		if rule.CutInclude != "" {
+			guidance = fmt.Sprintf("Read the full instructions, including %q, before editing.", rule.CutInclude)
+		}
+		body += "\n(Truncated at the instruction limit. " + guidance + " Version " + rule.Version + ".)"
 	}
 
 	return body

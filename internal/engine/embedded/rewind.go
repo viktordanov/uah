@@ -22,6 +22,7 @@ import (
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
+	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
 var _ engine.Rewinder = (*Engine)(nil)
@@ -65,7 +66,7 @@ func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engin
 	if err := compaction.OpenRewinds(dir, sessionID).Append(cut); err != nil {
 		return engine.Rewound{}, nil, err
 	}
-	dropped := externalInputs(items[from:])
+	dropped := externalInputs(items[from:], 0)
 	e.last.rewind(sessionID, len(dropped), dropped[0].Text, cut.Tokens, items[from:]...)
 
 	return engine.Rewound{At: cut.At, MessageID: messageID, Tokens: cut.Tokens}, held, nil
@@ -96,7 +97,7 @@ func rewindPoint(items []sessionstore.Item, messageID string) (from int, held []
 	if callsWithoutStatus(items[:from]) {
 		return 0, nil, errMidTool
 	}
-	held = externalInputs(items[from:at])
+	held = externalInputs(items[:at], from)
 
 	return from, held, nil
 }
@@ -138,17 +139,26 @@ func callsWithoutStatus(items []sessionstore.Item) bool {
 	return len(open) > 0
 }
 
-// externalInputs are the user-role inputs among the items, in order.
-func externalInputs(items []sessionstore.Item) []core.UserInput {
+// Carry the discovery mode in force at each external input. The
+// opening control may precede the cut, or be in the cut itself.
+func externalInputs(items []sessionstore.Item, from int) []core.UserInput {
+	var tasks discoveryTasks
 	var out []core.UserInput
-	for _, it := range items {
+	for i, it := range items {
 		in, ok := it.Data.(inbox.Input)
-		if !ok || in.Kind != inbox.InputExternal {
+		if ok && in.Kind == inbox.InputControl {
+			tasks.observe(i, in)
+		}
+		if i < from || !ok || in.Kind != inbox.InputExternal {
 			continue
 		}
 		var text string
 		if json.Unmarshal(in.Payload, &text) == nil {
-			out = append(out, core.UserInput{ID: string(in.ID), Text: text})
+			id := string(in.ID)
+			if tasks.disabled && uahsession.DiscoverPaths(id) {
+				id = uahsession.NoDiscoveryPrefix + id
+			}
+			out = append(out, core.UserInput{ID: id, Text: text})
 		}
 	}
 

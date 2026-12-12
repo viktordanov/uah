@@ -56,7 +56,7 @@ func (d *discoveryTasks) observe(i int, in inbox.Input) {
 		}
 	case inbox.InputExternal:
 		d.provisional = 0
-		if !d.disabled && !session.IsReportID(string(in.ID)) {
+		if !d.disabled && session.DiscoverPaths(string(in.ID)) {
 			d.indices[d.count%len(d.indices)] = i
 			d.count++
 		}

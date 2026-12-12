@@ -30,6 +30,7 @@ type Scope struct {
 type Rule struct {
 	Directory, File, Text string
 	Truncated             bool
+	CutInclude            string // included file affected by the outer display limit
 	// Version tracks the file and loaded includes independently of the display budget.
 	Version string
 }
@@ -410,6 +411,7 @@ func (f selectedRule) expand(x *includer, limit int) (Rule, error) {
 	f.Truncated = reader.truncated || len(f.Text) > limit
 	if len(f.Text) > limit {
 		f.Text = cutAt(f.Text, limit)
+		f.CutInclude = x.cutInclude(len(f.Text))
 	}
 
 	return f.Rule, nil

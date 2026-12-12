@@ -38,6 +38,7 @@ type includer struct {
 	// First selected or expanded path to each physical file. Startup
 	// uses ordinary paths. Scoped reads use a verified open descriptor.
 	files map[string]string
+	spans []includeSpan // positions within one scoped expansion
 	// room is what is left of MaxIncludeBytes.
 	room int
 }
@@ -135,10 +136,46 @@ func (x *includer) rememberFile(name, id string) {
 // text is nested, 0 for an instruction file. A scoped verification failure
 // invalidates the whole rule, even when it came from a nested include.
 func (x *includer) expand(text, path string, depth int) (string, []string, error) {
+	x.spans = x.spans[:0]
+
+	return x.expandAt(text, path, depth, 0)
+}
+
+// Use real expansion boundaries. A file can contain text that looks
+// just like an include header or footer.
+type includeSpan struct {
+	name       string
+	start, end int
+}
+
+// At a display cut, prefer the innermost open include. If the cut
+// precedes every remaining include, identify the first omitted one.
+func (x *includer) cutInclude(at int) string {
+	var name string
+	for _, span := range x.spans {
+		if at >= span.end {
+			continue
+		}
+		if span.start > at {
+			if name == "" {
+				return span.name
+			}
+			break
+		}
+		name = span.name
+	}
+
+	return name
+}
+
+func (x *includer) expandAt(text, path string, depth, at int) (string, []string, error) {
 	lines := strings.Split(text, "\n")
 	var included []string
 	fence := ""
 	for i, line := range lines {
+		if i > 0 {
+			at += len(lines[i-1]) + 1
+		}
 		trimmed := strings.TrimSpace(line)
 		if f := fenceOf(trimmed); f != "" {
 			switch fence {
@@ -159,7 +196,7 @@ func (x *includer) expand(text, path string, depth int) (string, []string, error
 			return "", nil, fmt.Errorf("cannot verify include %q: %w", ref, err)
 		}
 		var files []string
-		lines[i], files, err = x.include(ref, target, depth+1)
+		lines[i], files, err = x.include(ref, target, depth+1, at)
 		if err != nil {
 			return "", nil, fmt.Errorf("cannot verify include %q: %w", ref, err)
 		}
@@ -228,7 +265,7 @@ func (x *includer) label(ref, target string) string {
 }
 
 // include is the text that replaces the @ line ref, which names target.
-func (x *includer) include(ref, target string, depth int) (string, []string, error) {
+func (x *includer) include(ref, target string, depth, at int) (string, []string, error) {
 	key := target
 	if x.scoped == nil {
 		key = canonical(target)
@@ -274,12 +311,22 @@ func (x *includer) include(ref, target string, depth int) (string, []string, err
 		body += fmt.Sprintf("\n(cut: the included files passed %d bytes; read %s for the rest)", MaxIncludeBytes, shown)
 	}
 	x.room -= len(body)
-	body, nested, err := x.expand(body, target, depth)
+	header := fmt.Sprintf("<include path=%q>\n", shown)
+	mark := len(x.spans)
+	if x.scoped != nil {
+		x.spans = append(x.spans, includeSpan{name: shown, start: at})
+	}
+	body, nested, err := x.expandAt(body, target, depth, at+len(header))
 	if err != nil {
 		return "", nil, err
 	}
 
-	return fmt.Sprintf("<include path=%q>\n%s\n</include>", shown, body), append([]string{target}, nested...), nil
+	expanded := header + body + "\n</include>"
+	if x.scoped != nil {
+		x.spans[mark].end = at + len(expanded)
+	}
+
+	return expanded, append([]string{target}, nested...), nil
 }
 
 func (x *includer) duplicate(ref, shown, key, id string) string {
