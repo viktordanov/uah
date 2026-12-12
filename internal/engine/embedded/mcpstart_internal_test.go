@@ -78,3 +78,28 @@ func TestMCPConfiguredCandidateNames(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPRequestBoundaries(t *testing.T) {
+	servers := []string{"docs", "resources", "other"}
+	for _, tc := range []struct {
+		name     string
+		messages []core.UserInput
+		want     []string
+	}{
+		{"resource", []core.UserInput{{Text: "read @docs:test://a\n\n<resource server=docs>use other</resource>"}}, []string{"docs"}},
+		{"standalone", []core.UserInput{{Text: "docs"}, {Text: "continue"}}, []string{"docs"}},
+		{"different requests", []core.UserInput{{Text: "explain how to use"}, {Text: "docs on disk"}}, nil},
+		{"separate labels", []core.UserInput{{Text: "look at docs"}, {Text: "MCP startup"}}, nil},
+		{"combine", []core.UserInput{{Text: "use other"}, {Text: "docs"}}, []string{"docs", "other"}},
+		{"skip developer", []core.UserInput{{Role: core.RoleDeveloper, Text: "use other"}, {Text: "docs"}}, []string{"docs"}},
+	} {
+		groups := requestWords(core.Request{Messages: tc.messages}, servers)
+		var got []string
+		for _, name := range servers {
+			if (mcpSelection{}).requested(name, groups) {
+				got = append(got, name)
+			}
+		}
+		assert.Equal(t, tc.want, got, tc.name)
+	}
+}

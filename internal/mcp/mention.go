@@ -112,6 +112,15 @@ func blobText(b Blob, attach Attach) string {
 // text when it names resources (the TUI's withResources).
 const resourcesStart = "\n\n<resource server="
 
+// SubmissionText keeps the user's words, including resource mentions,
+// without appended resource contents, generated notices or image tags.
+func SubmissionText(text string) string {
+	body, _ := images.Split(text)
+	words, _, _ := strings.Cut(body, resourcesStart)
+
+	return words
+}
+
 // ResourcesOmitted stands for a message's resource blocks in
 // WithoutResources.
 const ResourcesOmitted = "[MCP resources attached, not shown]"

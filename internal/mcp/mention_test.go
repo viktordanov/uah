@@ -30,6 +30,8 @@ func TestWithoutResources(t *testing.T) {
 
 	assert.Equal(t, images.Join("read @docs:test://a [Image #1]\n\n"+mcp.ResourcesOmitted, []images.Image{img}), mcp.WithoutResources(text))
 	assert.Equal(t, "no resources", mcp.WithoutResources("no resources"))
+	assert.Equal(t, "read @docs:test://a [Image #1]", mcp.SubmissionText(text))
+	assert.Equal(t, mcp.ResourcesOmitted, mcp.SubmissionText(mcp.ResourcesOmitted), "preserve a manually typed phrase")
 }
 
 func TestSplitArgs(t *testing.T) {
