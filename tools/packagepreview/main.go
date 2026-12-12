@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 type options struct {
@@ -60,7 +61,34 @@ func run(ctx context.Context, args []string, out, diag io.Writer) error {
 	return nil
 }
 
+// Resolve the existing paths before filepath.Join or Dir can discard a
+// symlink followed by "..". Keep the new directory's final name literal.
+func resolvedOutput(path string) (string, error) {
+	parent, name := filepath.Split(strings.TrimRight(path, string(filepath.Separator)))
+	if name == "" || name == "." || name == ".." {
+		return "", errors.New("expected a new directory name")
+	}
+	if parent == "" {
+		parent = "."
+	}
+	dir, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(dir, name), nil
+}
+
 func prepare(ctx context.Context, o options, r release) error {
+	var err error
+	o.assets, err = filepath.EvalSymlinks(o.assets)
+	if err != nil {
+		return err
+	}
+	o.output, err = resolvedOutput(o.output)
+	if err != nil {
+		return err
+	}
 	// A preview inside the asset directory would change the next run's inputs.
 	assets, err := os.Stat(o.assets)
 	if err != nil {

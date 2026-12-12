@@ -146,6 +146,27 @@ func TestPackagePreview_ExactlySixHashesAndDeterministicCopies(t *testing.T) {
 	assert.NoDirExists(t, o.output)
 }
 
+func TestPackagePreview_ResolvesDirectoryBeforeJoining(t *testing.T) {
+	o, _ := fixture(t)
+	other := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(other, "child"), 0o700))
+	require.NoError(t, os.Mkdir(filepath.Join(other, "assets"), 0o700))
+	link := filepath.Join(filepath.Dir(o.assets), "link")
+	require.NoError(t, os.Symlink(filepath.Join(other, "child"), link))
+
+	// A lexical clean would read the valid fixture next to the link
+	// instead of the empty assets directory reached through it.
+	swapped := o
+	swapped.assets = link + "/../assets"
+	require.Error(t, prepare(t.Context(), swapped, testRelease()))
+	assert.NoDirExists(t, o.output)
+
+	o.output = link + "/../preview"
+	require.NoError(t, prepare(t.Context(), o, testRelease()))
+	assert.FileExists(t, filepath.Join(other, "preview/notes.md"))
+	assert.NoDirExists(t, filepath.Clean(o.output))
+}
+
 func TestPackagePreview_RejectsMissingSwappedOrUntrustedInputs(t *testing.T) {
 	const arm = "uah-1.10.0-aarch64-apple-darwin.tar.gz"
 	const intel = "uah-1.10.0-x86_64-apple-darwin.tar.gz"
