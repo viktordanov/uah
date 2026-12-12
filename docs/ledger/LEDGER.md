@@ -19,10 +19,9 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 170 | Keep prepared context current | in progress | Agent: merge notification identity and verify prompt freshness |
-| 173 | Keep verified tool outcomes | in progress | Agent: keep retried and omitted outcomes until durable delivery |
-| 178 | Page scrollback | in progress | Agent: recheck indexed paging and review the integrated code |
-| 179 | Reclaim managed caches | in progress | Agent: repeat the isolated replay and full checks |
+| 170 | Keep prepared context current | in progress | Agent: apply report origins across prompt preparation and replay |
+| 178 | Page scrollback | in progress | Agent: repeat the compiled paging probe on the integrated branch |
+| 179 | Reclaim managed caches | in progress | Agent: run the isolated cache, resume and content checks after integration |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -75,6 +74,7 @@ Folder: [P3-checkpoint-resume](P3-checkpoint-resume/README.md) · View: [Compact
 - 2026-12-12 · The library branches passed build, race and vet. `1eafa88` in uah-core adds no lint diagnostics. `1eaf7fe` in uagent also passed lint and Memoria. Before the owner releases the libraries, verify clear and tool history on projected forks.
 - 2026-12-12 · Local `1eafb4e2` passed the child clear and fork checks. A fork with ledger evidence keeps its full log. The owner must release both libraries after integration and another review.
 - 2026-12-12 · Resume `ledger/P3-checkpoint-resume` at `1eafb4e2` for combined replay tests. Releases stay with the owner.
+- 2026-12-12 · `1eaf425f` syncs before dispatch. Interrupting a command at Ready went from two executions to one across checkpoint, full replay and rewind. Treat ambiguous effects as unknown. The library branches remain local.
 
 ### P4 · Measure the cost per command
 
@@ -139,17 +139,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · `1eafb145` handles visible project links, missing patch directories and ancestors first learned through a patch. The seven-submit fixture kept the previous request prefix across all five ordinary transitions.
 - 2026-12-12 · `1eaf1bc9` retires previous rules on instruction opt-out and prompt replacement. Four reopens kept the cached prefix and dropped superseded rules at compaction.
 - 2026-12-12 · Resume at `1eaf65ea`. Check injected and pasted paths across clear, compaction, rewind and resume with 173.
-
-### 173 · Keep verified tool outcomes
-
-**Intent.** Carry typed command outcomes and applied edits through compaction. Preserve late results, distinguish mentions from reads and clear only a matching successful rerun within the 8,000-token ceiling.
-
-**Progress.**
-- 2026-12-12 · Started `ledger/173-tool-facts` from 1eaf8eb1. The scripted compaction kept one of two failures and invented an exit status.
-- 2026-12-12 · `1eaf827c` keeps verified resolutions during elision and limits child summaries. Both real failures survived 3 manual and 10 automatic compactions. Rewind and resume keep trusted notifications distinct from pasted text.
-- 2026-12-12 · At `1eaf1e52` child waits acknowledge delivered facts only after recording the result. Review found two more cases in failed wakes and oversized wait answers.
-- 2026-12-12 · Stopped at `1eaf1c44`. Legacy child and move regressions pass. A retried child startup can still lose a fact. A wait beyond the handle limit can consume an omitted exit.
-- 2026-12-12 · Resume at `1eaf1c44`. Check delivery after a failed startup and after an oversized shell wait.
+- 2026-12-12 · Reproduced unintended scope discovery from held notifications and a review handoff in disposable sessions. Combine 173's durable notification IDs with scope discovery and retry checks.
 
 ### 178 · Page scrollback
 
@@ -161,6 +151,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · At `1eaf85b5` the focused checks cover paging, pending rewind, visible growth below a distant anchor and measured height changes.
 - 2026-12-12 · Stopped at `1eafad30`. Focused race and lint checks and the compiled replay passed after fixing link queue growth and preserving rewind on a read error. The final full suite and review remain.
 - 2026-12-12 · Resume `ledger/178-scrollback-paging` at `1eafad30` for final checks on the combined tree.
+- 2026-12-12 · `1eaf1349` keeps the last measured usage across early failures and delayed pages. The 66-run control now reports 53 tokens at every step, matching full replay.
 
 ### 179 · Reclaim managed caches
 
@@ -172,6 +163,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · `1eafcf64` checks each owned file before removal and leaves unverified and active caches alone. Ownership and interruption tests pass.
 - 2026-12-12 · Stopped at `1eaf0ea2`. The last fixes recheck retained bytes and skip literal shell mentions. The disposable fixture reclaimed 70.2 MiB and resumed three sessions. Full checks and review remain.
 - 2026-12-12 · Resume `ledger/179-cache-reclaim` at `1eaf0ea2`. Verify ownership and previews on disposable sessions only.
+- 2026-12-12 · `1eaf0746` verifies contents again before unlink and holds the lease through concurrent closes. `1eafcfc2` stops a canceled review’s foreground group. A second independent build kept its lock during cancellation.
 
 ## Done
 
@@ -179,6 +171,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 173 | Keep verified tool outcomes | Preserved verified outcomes, late results and notification retries across summaries (local merge 62e52239, `ledger/173-tool-facts`) |
 | 2026-12-12 | 172 | Distinguish incomplete reviews | Flag incomplete and unverified reviews, preserve replies and offer strict exits (local merge acf0c8b3, `ledger/172-review-validity`) |
 | 2026-12-12 | 180 | Compare upstream contracts | Replayed two sets of eight pinned files offline. Flagged prompt, schema and service tier conflicts. Six wire checks passed. No upstream change adopted. (local merge 3fada2d1, `ledger/180-upstream-review`) |
 | 2026-12-12 | 181 | Prepare packages offline | Verified dry-run notes and both package recipes twice on v1.21.0. Missing or swapped archives fail before publication. No release workflow changes. (local merge fa669986, `ledger/181-package-preview`) |
