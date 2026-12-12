@@ -125,13 +125,20 @@ func (w *wiring) permissionUpdate(ctx context.Context, req core.Request, mode ap
 // the history it copied names its parent's (Engine.Fork, forkTempPath);
 // "" otherwise. Once the run's store records it, the wiring removes the
 // file (doneForkNote), so a later run does not repeat it.
-func (w *wiring) forkNote(req core.Request) string {
+func (w *wiring) forkNote(req core.Request, messages []core.UserInput) string {
 	parent, err := os.ReadFile(forkTempPath(w.l.SessionsDir, req.SessionID))
 	if err != nil || w.e.cfg.Sandbox == nil {
 		return ""
 	}
 
-	return fmt.Sprintf(forkTempNote, session.TempDir(w.l.SessionsDir, req.SessionID), parent)
+	dir := session.TempDir(w.l.SessionsDir, req.SessionID)
+	for _, m := range messages {
+		if strings.HasPrefix(m.ID, preparedID) && m.Role == core.RoleDeveloper && contextprep.Topic(m.Text) == contextprep.SandboxTopic && strings.Contains(m.Text, dir) {
+			return fmt.Sprintf(compaction.ForkNotePrefix+". The new sandbox note gives your scratch directory. %s belongs to your parent.", parent)
+		}
+	}
+
+	return fmt.Sprintf(forkTempNote, dir, parent)
 }
 
 // doneForkNote removes a fork's note once the store has recorded the run's

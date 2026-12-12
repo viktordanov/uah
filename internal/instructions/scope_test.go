@@ -215,3 +215,27 @@ func TestScopedProtectedPathKeepsAncestors(t *testing.T) {
 	}
 	assert.Empty(t, instructions.TaskPaths("inspect api/../other/file and api/.claude/../a"))
 }
+
+func TestScopePartialTaskAndStrictPatch(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "API")
+	scopedFile(t, root, "docs/AGENTS.md", "\xff")
+	scopedFile(t, root, "ui/AGENTS.md", "UI")
+	scope := instructions.Scope{Root: root}
+	paths := []string{"api/file", "docs/file", "ui/file"}
+	rules, err := scope.Refresh(paths, []string{filepath.Join(root, "docs")})
+	require.ErrorContains(t, err, "docs/AGENTS.md")
+	require.Len(t, rules, 2)
+	assert.Equal(t, "API", rules[0].Text)
+	assert.Equal(t, "UI", rules[1].Text)
+	rules, err = scope.ForPaths(paths, false)
+	require.ErrorContains(t, err, "docs/AGENTS.md")
+	assert.Nil(t, rules)
+
+	require.NoError(t, os.Truncate(filepath.Join(root, "docs/AGENTS.md"), (8<<20)+1))
+	rules, err = scope.Refresh(paths, nil)
+	require.ErrorContains(t, err, "verification limit")
+	require.Len(t, rules, 2)
+	assert.Equal(t, "UI", rules[1].Text, "refusing an oversized file spends no bytes on it")
+}

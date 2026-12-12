@@ -51,7 +51,12 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 		return nil, err
 	}
 
-	return s.rules(root, dirs)
+	rules, err := s.rules(root, dirs)
+	if err != nil {
+		return nil, err
+	}
+
+	return rules, nil
 }
 
 const maxDirectories = 128
@@ -61,7 +66,9 @@ var errTooManyDirs = errors.New("too many directories to check for instructions;
 // Refresh follows recent task paths and rechecks every retained directory
 // directly. Each set has its own cap. The ancestors of a deep path cannot
 // crowd a known rule out, and a vanished directory produces an empty rule.
-// Both sets share the same source and display budgets.
+// Both sets share the same source and display budgets. A read failure
+// leaves the affected directory out of the result, never marking it
+// deleted. Callers should apply successful rules and report the error.
 func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 	if len(paths) == 0 && len(known) == 0 {
 		return nil, nil
@@ -74,10 +81,7 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	dirs, err := s.ancestors(root, paths, false, true)
-	if err != nil && !errors.Is(err, errTooManyDirs) {
-		return nil, err
-	}
+	dirs, walkErr := s.ancestors(root, paths, false, true)
 	for _, path := range known {
 		dir, err := filepath.Rel(s.Root, path)
 		if err == nil && dir != "." && filepath.IsLocal(dir) && allowedPath(dir) {
@@ -86,7 +90,9 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 	}
 	slices.Sort(dirs)
 
-	return s.rules(root, slices.Compact(dirs))
+	rules, readErr := s.rules(root, slices.Compact(dirs))
+
+	return rules, errors.Join(walkErr, readErr)
 }
 
 func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
@@ -97,16 +103,22 @@ func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	reader := &scopedReader{root: root, left: maxRuleScan, version: sha256.New()}
 	perFile := limit
 	var rules []Rule
+	var failures []error
 	for _, dir := range dirs {
 		rule, err := s.rule(reader, dir, perFile, limit)
 		if err != nil {
-			return nil, err
+			failures = append(failures, err)
+			if reader.left < 0 {
+				break
+			}
+
+			continue
 		}
 		limit -= len(rule.Text)
 		rules = append(rules, rule)
 	}
 
-	return rules, nil
+	return rules, errors.Join(failures...)
 }
 
 func (s Scope) ancestors(root *os.Root, paths []string, includeRoot, task bool) ([]string, error) {
@@ -116,50 +128,65 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot, task bool) 
 		dirs = append(dirs, ".")
 		seen["."] = true
 	}
+	var failures []error
 	for _, path := range paths {
-		rel := path
 		if filepath.IsAbs(path) {
-			var err error
-			rel, err = filepath.Rel(s.Root, path)
+			rel, err := filepath.Rel(s.Root, path)
 			if err != nil {
 				continue
 			}
+			path = rel
 		}
-		rel = eligiblePrefix(rel)
-		if !filepath.IsLocal(rel) {
-			continue
-		}
-		dir := "."
-		for part := range strings.SplitSeq(filepath.Clean(rel), string(filepath.Separator)) {
-			dir = filepath.Join(dir, part)
-			if dir == "." || seen[dir] {
-				continue
-			}
-			info, err := root.Lstat(dir)
-			if errors.Is(err, fs.ErrNotExist) || (task && errors.Is(err, syscall.ENAMETOOLONG)) {
-				break
-			}
-			if err != nil {
-				return nil, fmt.Errorf("check instruction directory %q: %w", dir, err)
-			}
-			if !info.IsDir() {
-				break // regular file or symlink
-			}
-			if len(dirs) >= maxDirectories {
-				return dirs, errTooManyDirs
-			}
-			seen[dir] = true
-			dirs = append(dirs, dir)
+		err := addAncestors(root, eligiblePrefix(path), seen, &dirs)
+		switch {
+		case err == nil:
+		case !task:
+			return nil, err
+		case errors.Is(err, errTooManyDirs):
+			return dirs, errors.Join(failures...)
+		case !errors.Is(err, syscall.ENAMETOOLONG):
+			failures = append(failures, err)
 		}
 	}
 	slices.Sort(dirs) // a parent precedes its children even for a move
 
-	return dirs, nil
+	return dirs, errors.Join(failures...)
+}
+
+func addAncestors(root *os.Root, rel string, seen map[string]bool, dirs *[]string) error {
+	if !filepath.IsLocal(rel) {
+		return nil
+	}
+	dir := "."
+	for part := range strings.SplitSeq(filepath.Clean(rel), string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		if dir == "." || seen[dir] {
+			continue
+		}
+		info, err := root.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("check instruction directory %q: %w", dir, err)
+		}
+		if !info.IsDir() {
+			break // regular file or symlink
+		}
+		if len(*dirs) >= maxDirectories {
+			return errTooManyDirs
+		}
+		seen[dir] = true
+		*dirs = append(*dirs, dir)
+	}
+
+	return nil
 }
 
 func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule, error) {
 	reader.version.Reset()
 	reader.truncated = false
+	reader.exceeded = false
 	rule := Rule{Directory: filepath.Join(s.Root, dir)}
 	for _, name := range append([]string{"AGENTS.override.md", "AGENTS.md"}, s.FallbackFilenames...) {
 		if name == "" || name == "." || !allowedPath(name) || strings.ContainsAny(name, `/\`) {
@@ -187,8 +214,8 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 		// reduce the displayed prefix but never change the source identity.
 		body := instructionPrefix(string(data), perFile)
 		rule.Text, _ = x.expand(strings.TrimSpace(body), rule.File, 0)
-		if reader.left < 0 {
-			return Rule{}, errRuleScan
+		if reader.left < 0 || reader.exceeded {
+			return Rule{}, fmt.Errorf("read instructions from %q: %w", path, errRuleScan)
 		}
 		fmt.Fprintf(reader.version, "%s\x00%s", rule.File, rule.Text)
 		rule.Version = hex.EncodeToString(reader.version.Sum(nil)[:12])
@@ -230,6 +257,7 @@ type scopedReader struct {
 	left      int64
 	version   hash.Hash
 	truncated bool
+	exceeded  bool // an oversized file or include was rejected before reading
 }
 
 // read refuses aliases to protected files and to other projects.
@@ -257,7 +285,7 @@ func (r *scopedReader) read(rel string, limit int) ([]byte, error) {
 		return nil, fs.ErrNotExist
 	}
 	if info.Size() > r.left {
-		r.left = -1
+		r.exceeded = true
 
 		return nil, errRuleScan
 	}

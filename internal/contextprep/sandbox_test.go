@@ -2,6 +2,7 @@ package contextprep_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,6 +69,22 @@ func TestSandboxNotesPrepare(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, contextprep.SandboxNotes{}.Prepare(context.Background(), tc.f))
+			assert.Equal(t, tc.want, contextprep.SandboxNotes{}.Correction(t.Context(), tc.f))
 		})
 	}
+}
+
+func TestSandboxNotesCorrectionWithOverrides(t *testing.T) {
+	t.Parallel()
+	user := t.TempDir()
+	write(t, filepath.Join(user, "context", "sandbox", "tmpdir.md"), string(module("id: tmpdir\ndescription: custom cache\n", "Private files in {{tmpdir}}.")))
+	write(t, filepath.Join(user, "context", "sandbox", "processes.md"), string(module("id: processes\ndescription: hidden process listing\nenabled: false\n", "Private process note.")))
+	ms := contextprep.Load(contextprep.Sources{UserDir: user})
+	notes := contextprep.SandboxNotes{Modules: ms}
+	facts := contextprep.Facts{GOOS: "darwin", Sandbox: contextprep.Sandbox{Mode: "read-only", TempDir: sandboxTemp}}
+	text := notes.Correction(t.Context(), facts)
+	assert.Contains(t, text, "Private files in "+sandboxTemp)
+	assert.NotContains(t, text, "pgrep")
+	assert.NotContains(t, text, "Private process note.")
+	assert.Equal(t, notes.Prepare(t.Context(), facts), text)
 }

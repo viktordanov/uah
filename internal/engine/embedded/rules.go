@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/contextprep"
@@ -22,6 +21,7 @@ import (
 type ruleSource struct {
 	Project   instructions.Scope
 	Workspace string
+	alias     string
 }
 
 func (w *wiring) ruleSource(req core.Request) *ruleSource {
@@ -41,7 +41,7 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 		project.Root = workspace
 	}
 
-	return &ruleSource{Project: project, Workspace: workspace}
+	return &ruleSource{Project: project, Workspace: workspace, alias: filepath.Clean(req.Workspace)}
 }
 
 // canonicalPath uses the same spelling for patch targets and scope
@@ -96,6 +96,24 @@ func taskPaths(messages []core.UserInput) []string {
 		}
 		text, _ := images.Split(m.Text)
 		paths = append(paths, instructions.TaskPaths(mcp.WithoutResources(text))...)
+	}
+
+	return paths
+}
+
+// localPaths accepts the spelling used to open the workspace. Convert
+// only explicit task mentions under that root, without resolving any
+// symlink in a user-supplied path. Discovery still starts at Workspace.
+func (s ruleSource) localPaths(paths []string) []string {
+	if s.alias == s.Workspace || s.alias == "" {
+		return paths
+	}
+	for i, path := range paths {
+		if filepath.IsAbs(path) {
+			if rel, err := filepath.Rel(s.alias, path); err == nil && filepath.IsLocal(rel) {
+				paths[i] = rel
+			}
+		}
 	}
 
 	return paths
@@ -169,13 +187,10 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) (string, 
 func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInput {
 	// Check current targets first. Neither a full history nor a read
 	// error in an unrelated old directory may mask their instructions.
-	paths := taskPaths(messages)
+	paths := s.source.localPaths(taskPaths(messages))
 	scope := s.source.Project
 	scope.Root = s.source.Workspace
-	current, err := scope.Refresh(paths, nil)
-	if err != nil {
-		return ruleError(out, err)
-	}
+	current, currentErr := scope.Refresh(paths, nil)
 	previous := make(map[string]bool)
 	for topic := range s.recent.Indices() {
 		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok {
@@ -188,29 +203,23 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 		delete(previous, rule.Directory)
 		out = s.directoryChange(out, rule)
 	}
-	historyPaths := s.paths
+	historyPaths := s.source.localPaths(s.paths)
 	s.paths = slices.Concat(paths, historyPaths)
 	s.paths = s.paths[:min(len(s.paths), 128)]
-	if len(previous) == 0 && len(historyPaths) == 0 {
-		return out
-	}
-	history, err := scope.Refresh(historyPaths, slices.Sorted(maps.Keys(previous)))
-	if err != nil {
-		return ruleError(out, err)
-	}
+	history, historyErr := scope.Refresh(historyPaths, slices.Sorted(maps.Keys(previous)))
 	for _, rule := range history {
 		if !active[rule.Directory] {
 			out = s.directoryChange(out, rule)
 		}
 	}
 
-	return out
-}
+	topic := contextprep.InstructionCheckTopic
+	if currentErr == nil && historyErr == nil && s.known[topic] == "" {
+		return out
+	}
+	text := contextprep.InstructionCheck(currentErr, historyErr)
 
-func ruleError(out []core.UserInput, err error) []core.UserInput {
-	text := "Could not check task instructions: " + err.Error()
-
-	return append(out, core.UserInput{ID: uuid.NewString(), Text: text, Role: core.RoleDeveloper})
+	return s.change(out, topic, fingerprint(text), text)
 }
 
 func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.Rule) []core.UserInput {

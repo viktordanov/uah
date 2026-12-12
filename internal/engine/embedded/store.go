@@ -70,7 +70,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		w.prepared = replayPrepared(log.items, cuts)
 		w.prepared.source = w.ruleSource(req)
 		messages = w.prepare(ctx, req, messages, clearing)
-		if note := w.forkNote(req); note != "" && !clearing {
+		if note := w.forkNote(req, messages); note != "" && !clearing {
 			messages = append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
 		}
 	}

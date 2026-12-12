@@ -201,3 +201,37 @@ func TestPreparedContextOptOutAndReplacementPrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedContextAliasAndBadSibling(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.Symlink(e.Workspace, alias))
+	cfg := preparedConfig(e)
+	cfg.Sandbox.Workspace = alias
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	settings.Workspace = alias
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "API first")
+	ruleFile(t, e.Workspace, "docs/AGENTS.md", "\xff")
+	s, ev := preparedSession(t, cfg, settings, "")
+	send(t, s, ev, "read docs/a.md and "+filepath.Join(alias, "api/a.go"))
+	id := s.ID()
+	require.NoError(t, s.Close())
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "again")
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "API refreshed")
+	send(t, s, ev, "continue")
+	ruleFile(t, e.Workspace, "docs/AGENTS.md", "Docs repaired")
+	send(t, s, ev, "again")
+	req := e.llm.Requests()
+	require.Len(t, req, 4)
+	first := strings.Join(req[0].DeveloperTexts, "\n")
+	assert.Contains(t, first, "API first")
+	assert.Contains(t, first, "docs/AGENTS.md")
+	assert.Contains(t, first, "instructions are not UTF-8")
+	assert.Equal(t, req[0].DeveloperTexts, req[1].DeveloperTexts)
+	assert.Contains(t, strings.Join(req[2].DeveloperTexts, "\n"), "API refreshed")
+	last := strings.Join(req[3].DeveloperTexts, "\n")
+	assert.Contains(t, last, "Docs repaired")
+	assert.Contains(t, last, "no read errors")
+	assert.Equal(t, 1, strings.Count(last, "instructions are not UTF-8"))
+}

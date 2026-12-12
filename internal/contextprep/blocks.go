@@ -93,21 +93,11 @@ func (a SandboxNotes) Prepare(ctx context.Context, f Facts) string {
 	return orBuiltin(a.Modules).block(ctx, a.Name(), f)
 }
 
-// Correction renders just the sandbox rules that can change with the
-// applied permission mode or network access. A user's replacements and
-// disabled modules apply here just as they do at session start.
+// Correction replaces the earlier guidance as a whole. A session
+// that started without a sandbox has no previous scratch or process
+// notes to rely on. Respect the same module replacements as at startup.
 func (a SandboxNotes) Correction(ctx context.Context, f Facts) string {
-	ms := orBuiltin(a.Modules)
-	var lines []string
-	for _, name := range []string{"sandbox/read-only", "sandbox/workspace-write", "sandbox/bash-heredoc", "sandbox/local-sockets"} {
-		if m := ms.builtin[name]; m != nil {
-			if text := ms.Evaluate(ctx, m, f).Text; text != "" {
-				lines = append(lines, text)
-			}
-		}
-	}
-
-	return cut(strings.Join(lines, "\n"), MaxAdapterBytes)
+	return cut(a.Prepare(ctx, f), MaxAdapterBytes)
 }
 
 // Prepare implements Adapter.

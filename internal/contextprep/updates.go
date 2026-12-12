@@ -2,6 +2,7 @@ package contextprep
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -10,12 +11,13 @@ import (
 // Each correction stands on its own, so a compaction needs only the latest
 // per topic. Path-specific instructions have one topic per directory.
 const (
-	WorkspaceTopic    = "workspace"
-	SandboxTopic      = "permissions"
-	InstructionsTopic = "workspace instructions"
-	DirectoryPrefix   = "instructions under "
-	updateOpen        = "<context_update topic="
-	updateClose       = "</context_update>"
+	WorkspaceTopic        = "workspace"
+	SandboxTopic          = "permissions"
+	InstructionsTopic     = "workspace instructions"
+	InstructionCheckTopic = "task instruction check"
+	DirectoryPrefix       = "instructions under "
+	updateOpen            = "<context_update topic="
+	updateClose           = "</context_update>"
 )
 
 // Update supersedes earlier facts on this topic, leaving the cached prefix
@@ -38,7 +40,7 @@ func Topic(text string) string {
 		return ""
 	}
 	switch topic {
-	case WorkspaceTopic, SandboxTopic, InstructionsTopic:
+	case WorkspaceTopic, SandboxTopic, InstructionsTopic, InstructionCheckTopic:
 		return topic
 	}
 	if strings.HasPrefix(topic, DirectoryPrefix) {
@@ -46,6 +48,24 @@ func Topic(text string) string {
 	}
 
 	return ""
+}
+
+// InstructionCheck consolidates failures seen in both new and retained
+// paths. The latest result replaces a warning when a file is repaired.
+func InstructionCheck(failures ...error) string {
+	var lines []string
+	for _, err := range failures {
+		if err != nil {
+			lines = append(lines, strings.Split(err.Error(), "\n")...)
+		}
+	}
+	body := "The latest task instruction check found no read errors."
+	if len(lines) > 0 {
+		slices.Sort(lines)
+		body = "Could not check task instructions in these scopes:\n" + strings.Join(slices.Compact(lines), "\n")
+	}
+
+	return Update(InstructionCheckTopic, cut(body, MaxAdapterBytes))
 }
 
 // Recent tracks the latest update on each topic, bounding the path-specific
