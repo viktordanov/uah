@@ -36,9 +36,12 @@ func TestPackagePreview_ShippedPaths(t *testing.T) {
 	commit("fix(models): stabilize catalog fixtures", "internal/models/modelstest/modelstest.go")
 	commit("fix(models): repair the export helper", "internal/models/cmd/modelexport/main.go")
 	commit("feat(models): add developer checks", "internal/models/cmd/modelgen/main.go")
+	commit("fix(models): re-record source", "internal/models/catalog-sources.json", "internal/models/cmd/modelgen/main.go")
+	commit("fix(prompt): maintain the test patch", "internal/instructions/default_prompt.diff")
+	commit("fix(credits): include attribution", "internal/compaction/prompts/LICENSE-codex", "internal/sandbox/seatbelt/NOTICE-codex")
 	commit("fix(exec): preserve output", "cmd/uah/exec.go", "tools/perf/main.go")
 	commit("feat(prompt): improve guidance", "internal/prompt/system.md", "internal/prompt/README.md")
-	commit("fix(models): add metadata", "internal/models/bundled.json")
+	commit("fix(models): add metadata", "internal/models/bundled.json", "internal/models/catalog-sources.json")
 	commit("fix(core): update dependency", "go.mod", "go.sum")
 
 	got, err := releaseSubjects(t.Context(), dir, "HEAD")
