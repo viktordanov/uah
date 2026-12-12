@@ -92,30 +92,33 @@ func (v *viewport) tailBelow(start int) tailSum {
 func (v *viewport) countTail(start, end int) tailSum {
 	var sum tailSum
 	for i := start; i < end; i++ {
-		h := v.height(i)
-		sum.rows += h
-		it := &v.s.Items[i]
-		sum.versions += it.Version
-		if h > 0 && it.MergedInto == "" {
-			// Learning a more precise row count does not add content.
-			sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
-			switch it.Kind {
-			case state.KindShell:
-				sum.output += max(it.ShellBytes, len(it.Detail))
-			case state.KindTool:
-				// A failed call can supply its reason in Detail alone.
-				// Keep its contribution if a separate ErrorLine follows.
-				if it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
-					sum.output += len(it.Detail)
-				}
-			case state.KindReview:
-				// A review changes only on progress or completion. Its
-				// version keeps growing as steps change in place, reach
-				// the cap or give way to a shorter verdict.
-				sum.output += it.Version
-			}
-		}
+		sum.include(&v.s.Items[i], v.height(i))
 	}
 
 	return sum
+}
+
+func (sum *tailSum) include(it *state.Item, h int) {
+	sum.rows += h
+	sum.versions += it.Version
+	if h > 0 && it.MergedInto == "" {
+		// Refining the row count does not add content.
+		sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
+		switch it.Kind {
+		case state.KindShell:
+			sum.output += max(it.ShellBytes, len(it.Detail))
+		case state.KindTool:
+			sum.output += len(it.Name) // a new call can have no text
+			// A failed call can supply its reason in Detail alone.
+			// Keep its contribution if a separate ErrorLine follows.
+			if it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
+				sum.output += len(it.Detail)
+			}
+		case state.KindReview:
+			// A review changes only on progress or completion. Its
+			// version keeps growing as steps change in place, reach
+			// the cap or give way to a shorter verdict.
+			sum.output += it.Version
+		}
+	}
 }

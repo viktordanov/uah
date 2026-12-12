@@ -143,14 +143,16 @@ func (v *viewport) below(p rowPoint) int {
 		return 0
 	}
 	rows := len(v.lines(p.item)) - 1 - p.line
+	// The row count can shrink when a live item changes from measured
+	// to estimated. Keep the same activity counters on both sides.
+	var tail tailSum
 	if len(v.s.Items)-p.item-1 <= exactTailItems {
 		for i := p.item + 1; i < len(v.s.Items); i++ {
-			rows += v.exactHeight(i)
+			tail.include(&v.s.Items[i], v.exactHeight(i))
 		}
-
-		return rows
+	} else {
+		tail = v.tailBelow(p.item + 1)
 	}
-	tail := v.tailBelow(p.item + 1)
 	v.c.anchorTail = state.TailVersion{Items: len(v.s.Items) - p.item, Versions: tail.versions, Output: tail.output}
 	if p.item >= 0 {
 		v.c.anchorTail.Versions += v.s.Items[p.item].Version

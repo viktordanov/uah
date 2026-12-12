@@ -418,3 +418,30 @@ func TestPageSearchWorkerKeepsLiveAndOlderKeysDistinct(t *testing.T) {
 	}
 	assert.Equal(t, []string{"prior0", "prior1", "live1", "live0"}, texts)
 }
+
+func TestPageLinksExtractedOffUpdate(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "here.go"), []byte("hello"), 0o600))
+	m, _ := pageWindow(t, 1)
+	m.st.FileLinks = state.LinksPeek
+	m.st.Settings.Workspace = root
+	run := pagedRun("links", 1)
+	const text = "Use here.go:1 or missing.go.\n~~~\nskip.go\n~~~"
+	run.Events = append(run.Events, core.AssistantMessage{Text: text, Final: true})
+	prepared, err := state.PrepareHistory(t.Context(), m.st.Now, "", state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{run}})
+	require.NoError(t, err)
+	s, effects := state.Reduce(m.st, prepared)
+	require.Len(t, effects, 1)
+	ask := effects[0].(state.EffResolveLinks)
+	require.Len(t, ask.Messages, 1)
+	msg := ask.Messages[0]
+	assert.Nil(t, msg.Words, "the reducer handed off the text without parsing it")
+	assert.Equal(t, text, msg.Text)
+	cmd, ok := m.runLinks(ask)
+	require.True(t, ok)
+	s, _ = state.Reduce(s, cmd())
+	got, ok := s.Item(msg.Key)
+	require.True(t, ok)
+	require.Len(t, got.Links, 1)
+	assert.Equal(t, state.FileLink{Path: filepath.Join(root, "here.go"), Line: 1}, got.Links["here.go:1"])
+}

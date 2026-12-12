@@ -95,6 +95,16 @@ func (EffEditFile) effect()     {}
 func (EffOpenFile) effect()     {}
 func (EffResolveLinks) effect() {}
 
+// Candidates returns the words to resolve. Deferred pages send only
+// immutable text, leaving Markdown scanning to the resolution command.
+func (m LinkWords) Candidates() []string {
+	if m.Words != nil {
+		return m.Words
+	}
+
+	return linkWords(m.Text)
+}
+
 // Printable is text with its control characters as U+FFFD, so a path or
 // an error that names one cannot send the terminal a command.
 func Printable(text string) string {
@@ -227,9 +237,8 @@ func (s *State) relinkAll() {
 // maxLinkWords is how many words of one message are looked up.
 const maxLinkWords = 64
 
-// resolveLinks asks for the queued messages' words; nil when none has a
-// word that may name a file, or before the workspace is known, which keeps
-// them queued.
+// resolveLinks asks for the queued messages' words. A missing workspace
+// leaves them queued. Negative item offsets belong to prepended pages.
 func (s *State) resolveLinks() []Effect {
 	workspace := cmp.Or(s.Settings.Workspace, s.loadedWorkspace)
 	if workspace == "" {
@@ -245,6 +254,11 @@ func (s *State) resolveLinks() []Effect {
 		}
 		it := &s.Items[i]
 		it.linked = it.Text // asked once per text
+		if s.ItemOffset(i) < 0 {
+			msgs = append(msgs, LinkWords{Key: key, Text: it.Text})
+
+			continue
+		}
 		if words := linkWords(it.Text); len(words) > 0 {
 			msgs = append(msgs, LinkWords{Key: key, Text: it.Text, Words: words})
 		}

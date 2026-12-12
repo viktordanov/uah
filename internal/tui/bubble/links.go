@@ -73,8 +73,12 @@ func resolveLinks(e state.EffResolveLinks) state.LinksResolved {
 	}
 	var out state.LinksResolved
 	for _, msg := range e.Messages {
+		words := msg.Candidates()
+		if len(words) == 0 {
+			continue
+		}
 		links := map[string]state.FileLink{}
-		for _, w := range msg.Words {
+		for _, w := range words {
 			p, line, end := state.SplitLines(w)
 			path := expand(p, e.Workspace, e.Home)
 			resolved, err := regularFile(path)

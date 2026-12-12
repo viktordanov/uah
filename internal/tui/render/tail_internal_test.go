@@ -104,6 +104,9 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 				if it.Kind == state.KindReview {
 					want.Output += it.Version
 				}
+				if it.Kind == state.KindTool {
+					want.Output += len(it.Name)
+				}
 				if it.Kind == state.KindTool && it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
 					want.Output += len(it.Detail)
 				}
@@ -355,4 +358,48 @@ func TestPinnedMergedSkillsHaveNoCompactHeight(t *testing.T) {
 	s, _ = state.Reduce(s, core.ToolFinished{CallID: "50", OK: false, Detail: "failed"})
 	frame(s, c)
 	assert.Greater(t, c.scrolled, before)
+}
+
+func TestPinnedAcrossExactTail(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event core.Event
+		want  bool
+	}{
+		{"answer", core.AssistantMessage{Text: "new output", Final: true}, true},
+		{"tool", core.ToolCalled{CallID: "build", Name: "Bash", Label: "build"}, true},
+		{"hidden", core.TurnStarted{Turn: 22}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkPinnedThreshold(t, tc.event, tc.want) })
+	}
+}
+
+func checkPinnedThreshold(t *testing.T, event core.Event, want bool) {
+	t.Helper()
+	s := longTranscript(32)
+	s, _ = state.Reduce(s, core.UserMessage{ID: "pin", Text: "anchor"})
+	s, _ = state.Reduce(s, session.ShellStarted{ID: "job", Command: "build", At: s.Now})
+	s, _ = state.Reduce(s, session.ShellOutput{ID: "job", Text: strings.Repeat("extra line\n", 32), At: s.Now})
+	for i := range exactTailItems - 1 {
+		s, _ = state.Reduce(s, core.UserMessage{ID: fmt.Sprint(i), Text: "later"})
+	}
+	c := NewCache(Amber)
+	s, _ = state.Reduce(s, state.ScrollBy{Lines: 1})
+	s, _ = state.Reduce(s, state.Anchored{At: state.TextPos{Key: "msg:pin", Line: 1}, Scroll: 1, Width: 100})
+	report := func() {
+		frame(s, c)
+		s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+	}
+	report()
+	require.Equal(t, exactTailItems, len(s.Items)-s.Order(s.Anchor.Key)-1)
+	s.NewBelow = false
+	before, pin := s.Scroll, s.Anchor
+	s, _ = state.Reduce(s, event)
+	report()
+	require.Equal(t, pin, s.Anchor)
+	require.LessOrEqual(t, s.Scroll, before, "live shell must shrink at the estimate threshold")
+	assert.Equal(t, want, s.NewBelow)
+	s.NewBelow = false
+	report()
+	assert.False(t, s.NewBelow, "redraw is not new activity")
 }
