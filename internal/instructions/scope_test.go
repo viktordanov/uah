@@ -556,6 +556,21 @@ func TestScopedUTF8LimitCountsRejectedBytes(t *testing.T) {
 
 // Only remove the actual pair of delimiters. A quoted filename
 // can have a sibling that differs by one punctuation mark.
+func TestTaskPathsQuotedDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "my package/AGENTS.md", "top rule")
+	for _, text := range []string{"inspect 'my package'", "inspect \"my package\"", "inspect `my package`"} {
+		paths := instructions.TaskPaths(text)
+		require.Equal(t, []string{"my package"}, paths)
+		rules, err := (instructions.Scope{Root: root}).ForPaths(paths)
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		assert.Equal(t, "top rule", rules[0].Text)
+	}
+	assert.Empty(t, instructions.TaskPaths("inspect my package and '.git' or '..'"))
+}
+
 func TestTaskPathsQuotedPunctuation(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

@@ -51,6 +51,7 @@ type compactor struct {
 	log  compaction.Log
 	// resetContext is set for clears that cannot produce a new baseline.
 	resetContext func() string
+	clearID      string // startup baseline, superseded by a live clear
 	emit         func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger

@@ -88,12 +88,15 @@ type Record struct {
 	// create a fresh prepared context. The floor then drops the prepared
 	// context too. Its stable ID lets a reopen or fork skip the same
 	// preparation history, even after rewinds renumber the copied items.
-	ResetContext string    `json:"reset_context,omitempty"`
-	Hash         string    `json:"hash"`
-	Summary      string    `json:"summary"`
-	Trigger      Trigger   `json:"trigger"`
-	Model        string    `json:"model,omitempty"`
-	At           time.Time `json:"at"`
+	ResetContext string `json:"reset_context,omitempty"`
+	// ClearBaseline acknowledges the replacement developer input once
+	// the corresponding clear has made it to the compaction log.
+	ClearBaseline string    `json:"clear_baseline,omitempty"`
+	Hash          string    `json:"hash"`
+	Summary       string    `json:"summary"`
+	Trigger       Trigger   `json:"trigger"`
+	Model         string    `json:"model,omitempty"`
+	At            time.Time `json:"at"`
 	// Keep is the cap on kept user messages in tokens (0: Codex's 20,000),
 	// saved with the record so what the model sees stays the same when the
 	// setting changes later.

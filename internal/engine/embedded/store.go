@@ -34,6 +34,7 @@ type runStore struct {
 	records      []compaction.Record
 	cuts         compaction.Cuts
 	resetContext func() string
+	clearID      string
 	boundary     clearBoundary
 	// early includes retried notifications persisted by a failed startup.
 	early []sessionstore.Item
@@ -76,6 +77,8 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	}
 	var resetContext func() string
 	var boundary clearBoundary
+	clearID := pendingClear(log.items, cuts, records)
+	clearing = clearing || clearID != ""
 	if w.e.cfg.ContextPreparation {
 		for _, item := range log.items {
 			if !cuts.Hides(uint64(item.Sequence)) {
@@ -88,6 +91,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		}
 		w.prepared.source = w.ruleSource(req)
 		messages = w.prepare(ctx, req, w.prepared, messages, clearing).messages
+		clearID = replacementID(messages)
 	} else {
 		resetContext = trackContextBoundary(log, cuts)
 		if !clearing {
@@ -120,7 +124,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary, clearID: clearID}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the

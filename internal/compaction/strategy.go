@@ -126,6 +126,7 @@ func carry(rec *Record, req Request) {
 	if req.Latest != nil {
 		rec.Floor = min(req.Latest.Floor, rec.Covered)
 		rec.ResetContext = req.Latest.ResetContext
+		rec.ClearBaseline = req.Latest.ClearBaseline
 		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
 		rec.Deleted = StillElided(req.Input[1+rec.Covered:], req.Latest.Deleted)
 	}

@@ -216,7 +216,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
 	first := compaction.Trigger("")
 	switch {
-	case opts.Clear:
+	case opts.Clear, s.clearID != "":
 		first = compaction.TriggerClear
 	case opts.Compact:
 		first = compaction.TriggerManual
@@ -341,7 +341,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	c := &compactor{
 		history: history,
 		ctx:     ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
-		record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
+		record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, clearID: s.clearID, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary

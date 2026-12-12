@@ -118,6 +118,41 @@ func TestPreparedContextLiveModeReuse(t *testing.T) {
 
 // A live clear can complete without opening another run. Its fresh
 // baseline must also survive the next open of the same session.
+func TestPreparedContextLiveClearAtEnd(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			gate := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(gate) })
+			defer finish()
+			e := newEnv(t, fakellm.Reply{Text: "final answer", Gate: gate}, fakellm.Reply{Text: "new answer"}, fakellm.Reply{Text: "again"})
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "obsolete API rules")
+			cfg := preparedConfig(e)
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := preparedSession(t, cfg, settings, "")
+			_, err := s.Submit("old task api/a.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			require.NoError(t, s.Clear())
+			finish()
+			ev.finished()
+			ev.idle()
+			id := s.ID()
+			require.NoError(t, s.Close())
+			cfg.ContextPreparation = enabled
+			for i, prompt := range []string{"new task", "follow up"} {
+				s, ev = preparedSession(t, cfg, settings, id)
+				send(t, s, ev, prompt)
+				require.NoError(t, s.Close())
+				req := e.llm.Requests()
+				require.Len(t, req, i+2)
+				assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "obsolete API rules")
+				assert.NotContains(t, strings.Join(req[i+1].DeveloperTexts, "\n"), "obsolete API rules")
+				assert.Equal(t, []string{"new task", "follow up"}[:i+1], req[i+1].UserTexts)
+			}
+		})
+	}
+}
+
 func TestPreparedContextLiveClear(t *testing.T) {
 	gate := make(chan struct{})
 	e := newEnv(t, fakellm.Reply{Commands: []string{"echo live"}, Gate: gate}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "again"})

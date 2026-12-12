@@ -68,7 +68,7 @@ func (d *discoveryTasks) observe(i int, in inbox.Input) {
 // Idle clears, withdrawals, missing inputs and rewinds start fresh.
 func (d *discoveryTasks) baseline(items []sessionstore.Item, id string, next int) int {
 	d.provisional = 0
-	marker, live := strings.CutPrefix(id, liveBaseline)
+	marker, live := strings.CutPrefix(strings.TrimPrefix(id, clearBaseline), liveBaseline)
 	if live {
 		marker, active := strings.CutPrefix(marker, activeBaseline)
 		key, _, _ := strings.Cut(marker, ".")

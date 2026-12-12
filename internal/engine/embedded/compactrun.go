@@ -127,6 +127,12 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	if err != nil {
 		return compaction.Record{}, err
 	}
+	if ask.trigger == compaction.TriggerClear {
+		rec.ClearBaseline = c.clearID
+		if g := ask.clear; g != nil && len(g.notes) > 0 {
+			rec.ClearBaseline = g.notes[0].ID
+		}
+	}
 	err = c.log.Append(rec)
 	if err != nil && env.Remote != nil && rec.Stats != nil && rec.Stats.Strategy == compaction.StrategyRemote && ctx.Err() == nil {
 		// A remote record that cannot be saved is a failed remote

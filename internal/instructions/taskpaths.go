@@ -14,7 +14,7 @@ import (
 func TaskPaths(text string) []string {
 	const maxPaths = 32
 	var paths []string
-	if !strings.ContainsAny(text, "/@") {
+	if !strings.ContainsAny(text, "/@\"'`") {
 		return nil
 	}
 	// Stop scanning after the first distinct targets. A long pasted log
@@ -68,7 +68,7 @@ func taskWord(word string) string {
 	if strings.Contains(word, "://") || strings.ContainsAny(word, "$~*\\") {
 		return ""
 	}
-	if quoted && strings.ContainsRune(word, '/') {
+	if quoted {
 		return word
 	}
 	path, mention := strings.CutPrefix(word, "@")

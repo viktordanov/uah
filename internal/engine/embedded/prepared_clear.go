@@ -2,8 +2,10 @@ package embedded
 
 import (
 	"slices"
+	"strings"
 	"sync/atomic"
 
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
@@ -74,4 +76,51 @@ func afterContextReset(items []sessionstore.Item, cuts compaction.Cuts, records 
 	}
 
 	return items
+}
+
+// A replacement baseline can reach the journal while the previous
+// request is still answering. If it is the last answer of the run,
+// there might never be a turn on which to apply the reserved clear.
+// Only a matching durable compaction consumes this marker.
+const clearBaseline = "clear-"
+
+func replacementID(batch []core.UserInput) string {
+	if len(batch) > 0 && strings.HasPrefix(batch[0].ID, preparedID+clearBaseline) {
+		return batch[0].ID
+	}
+
+	return ""
+}
+
+func pendingClear(items []sessionstore.Item, cuts compaction.Cuts, records []compaction.Record) string {
+	var response bool
+	for _, item := range slices.Backward(items) {
+		if cuts.Hides(uint64(item.Sequence)) {
+			continue
+		}
+		switch item.Kind {
+		case sessionstore.ItemModelResponse:
+			response = true
+		case sessionstore.ItemTurn:
+			// A later turn already answered with the clear in force.
+			// Losing the compaction file must not erase newer turns.
+			if response {
+				return ""
+			}
+		}
+		in, ok := item.Data.(inbox.Input)
+		if !ok || in.Kind != inbox.InputDeveloper || !strings.HasPrefix(string(in.ID), preparedID+clearBaseline) {
+			continue
+		}
+		id := string(in.ID)
+		for _, rec := range slices.Backward(records) {
+			if rec.ClearBaseline == id {
+				return ""
+			}
+		}
+
+		return id
+	}
+
+	return ""
 }

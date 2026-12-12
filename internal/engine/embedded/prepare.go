@@ -76,6 +76,9 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 			// Keep only the first surviving input's digest in the opaque ID.
 			corrections[0].ID = preparedID + liveBaseline + pending + "." + strings.TrimPrefix(corrections[0].ID, preparedID)
 		}
+		if reset {
+			corrections[0].ID = preparedID + clearBaseline + strings.TrimPrefix(corrections[0].ID, preparedID)
+		}
 		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
 		s.delivered = nil
 		prior := s.directoryRules
