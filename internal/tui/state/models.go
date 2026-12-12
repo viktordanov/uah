@@ -19,10 +19,11 @@ type (
 
 func (EffLoadModels) effect() {}
 
-// loadModels starts loading the model list when the draft is /model and
-// the current provider's list is neither loaded nor loading.
+// loadModels starts loading the model list when the draft is /model,
+// /speed, or /effort (whose choices include persistent on a model with the
+// mode) and the current provider's list is neither loaded nor loading.
 func (s *State) loadModels(draft string) Effect {
-	if (!strings.HasPrefix(draft, "/model") && !strings.HasPrefix(draft, "/speed")) || s.Menu.modelsLoading {
+	if (!strings.HasPrefix(draft, "/model") && !strings.HasPrefix(draft, "/speed") && !strings.HasPrefix(draft, "/effort")) || s.Menu.modelsLoading {
 		return nil
 	}
 	if s.Menu.Models != nil && s.Menu.Models.Provider == s.Settings.Provider {

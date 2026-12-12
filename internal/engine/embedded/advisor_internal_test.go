@@ -22,6 +22,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/persistent"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/toolpolicy"
 )
@@ -666,4 +667,18 @@ func TestEngine_AdvisorState(t *testing.T) {
 	shared := advisorEngine(t, "openai", Advisor{Command: []string{"claude", "-p"}, Subagents: true})
 	shared.SetCacheKey("child", "root")
 	assert.True(t, shared.AdvisorState("child", "openai").On)
+}
+
+// TestAdvisorTranscript_WithoutPersistentMode: the advisor never reads
+// persistent mode's messages as its own instructions; other developer
+// messages stay.
+func TestAdvisorTranscript_WithoutPersistentMode(t *testing.T) {
+	dev := func(text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}}
+	}
+	budget := persistent.Budget{Instructions: "BUDGET", DeadlineTemplate: "By {{ deadline }}."}
+	items := []llm.Item{dev("<context_preparation>x</context_preparation>"), dev(persistent.ModeMessage("KEEP GOING", false)), dev(budget.Message(time.Now())), dev(persistent.RemovalMessage())}
+	got := withoutPersistentMode(items)
+	require.Len(t, got, 1)
+	assert.Equal(t, "<context_preparation>x</context_preparation>", got[0].Data.(llm.Message).Text)
 }

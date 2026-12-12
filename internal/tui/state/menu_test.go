@@ -62,7 +62,8 @@ func TestMenu_EnterRunsOrFills(t *testing.T) {
 	assert.True(t, s.Details, "a command without arguments runs")
 
 	_, effects = apply(opened(), state.MenuEnter{Draft: "/eff"})
-	assert.Equal(t, []state.Effect{state.EffSetDraft{Text: "/effort "}}, effects, "one with arguments is filled in")
+	assert.Equal(t, []state.Effect{state.EffSetDraft{Text: "/effort "}, state.EffLoadModels{Provider: "openai-codex"}}, effects,
+		"one with arguments is filled in; /effort loads the list, whose model may offer persistent")
 }
 
 // TestMenu_Adaptive: /adaptive lists its values with what each does at the

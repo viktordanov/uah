@@ -156,9 +156,7 @@ func (s *Session) onSettings(next Settings) Applied {
 		if all && onlyLiveFields && changed {
 			applied = AppliedLive
 		}
-		if onlyLiveFields {
-			s.persistentLive(time.Now(), effort, model) // the messages follow what the run now sends
-		}
+		s.persistentLive(time.Now(), effort, model) // the messages follow what the run now sends, whatever else changed
 	}
 	s.emit(SettingsChanged{At: time.Now(), Settings: next, Applied: applied})
 	s.saveSettings(next)

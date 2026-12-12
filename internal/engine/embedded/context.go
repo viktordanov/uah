@@ -8,6 +8,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextusage"
+	"github.com/viktordanov/uah/internal/persistent"
 )
 
 // lastRequests keep each session's latest model request, as sent after any
@@ -81,9 +82,23 @@ func (l *lastRequests) transcript(sessionID, callID string) (advisorTranscript, 
 	for _, tool := range last.req.Tools {
 		t.tools = append(t.tools, tool.Name)
 	}
-	t.items = withPendingResults(slices.Concat(history, last.output[:at+1]), callID)
+	t.items = withoutPersistentMode(withPendingResults(slices.Concat(history, last.output[:at+1]), callID))
 
 	return t, true
+}
+
+// withoutPersistentMode drops persistent mode's messages: they are the
+// session's, not the advisor's, whose one-shot advice they would steer.
+func withoutPersistentMode(items []llm.Item) []llm.Item {
+	return slices.DeleteFunc(items, func(item llm.Item) bool {
+		m, ok := item.Data.(llm.Message)
+		if !ok || item.Type != llm.ItemMessage || m.Role != llm.RoleDeveloper {
+			return false
+		}
+		kind, _ := persistent.Parse(m.Text)
+
+		return kind != persistent.KindNone
+	})
 }
 
 // ContextUsage breaks the session's last request down by what fills the
