@@ -2,6 +2,7 @@ package compaction_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,5 +73,30 @@ func TestCoverable_LateResultBesidePendingSkill(t *testing.T) {
 			want = 3
 		}
 		assert.Equal(t, want, compaction.Coverable(input))
+	}
+}
+
+func TestAutomatic_KeepResolvingRerun(t *testing.T) {
+	t.Parallel()
+	input := append([]llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "task")}, calls(14, func(int) int { return 500 })...)
+	input = append(input, msg(llm.RoleUser, "more"))
+	failure := compaction.Outcome{CallID: "c0", JobID: "job0", Started: 1, Sequence: 2, Directory: "/work", Command: "build", Exit: new(1)}
+	success := compaction.Outcome{CallID: "c1", JobID: "job1", Started: 3, Sequence: 4, Directory: "/work", Command: "build", Exit: new(0)}
+	unrelated := success
+	unrelated.JobID, unrelated.CallID, unrelated.Directory = "job2", "c2", "/other"
+	req := compaction.Request{Input: input, Trigger: compaction.TriggerAuto, Start: time.Now(), Receipts: []compaction.Receipt{
+		{Outcome: failure, Call: 2, Result: 3},
+		{Outcome: success, Call: 4, Result: 5},
+		{Outcome: unrelated, Call: 6, Result: 7},
+	}}
+	env := compaction.Env{Window: 100_000, Limit: 50_000, Model: "gpt-6.2-astra", Settings: compaction.Settings{Elision: compaction.DefaultElision}}
+	for _, shape := range []compaction.ElideShape{compaction.ShapeStub, compaction.ShapeDelete} {
+		env.Settings.Elision.Shape = shape
+		rec, err := compaction.Automatic{}.Compact(t.Context(), req, env)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"c2", "c3"}, rec.Hidden())
+		after, err := compaction.Apply(input, rec)
+		require.NoError(t, err)
+		assert.Equal(t, input[:6], after[:6])
 	}
 }

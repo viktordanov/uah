@@ -69,13 +69,12 @@ func (h *toolHistory) childResults(at toolStart, facts map[string][]compaction.O
 			if id == "" || o.JobID == "" || o.CallID == "" || (o.Exit == nil && len(o.Edits) == 0) {
 				continue
 			}
-			if o.Exit != nil && *o.Exit == 0 {
-				if o.Resolves == "" {
-					continue
-				}
-				o.Resolves = id + "/" + o.Resolves
+			if o.Exit != nil && *o.Exit == 0 && o.Resolves == "" {
+				continue
 			}
-			o.JobID = id + "/" + o.JobID
+			// The coordinator gives each operation a UUID. Keep it
+			// unchanged through every fork and handoff: a child can
+			// resolve a job it inherited from the parent itself.
 			o.Started, o.Sequence = at.Sequence, at.Sequence
 			h.events = append(h.events, toolEvent{toolStart: anchored(at.at, o)})
 		}

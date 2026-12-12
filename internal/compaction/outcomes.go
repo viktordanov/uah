@@ -97,27 +97,59 @@ type commandKey struct{ dir, command string }
 
 func (o Outcome) command() commandKey { return commandKey{o.Directory, o.Command} }
 
-// latestCommands tracks failures and their verified reruns. An overlapping
-// success cannot resolve a failure observed after that process started.
+type commandHistory struct {
+	latest map[commandKey]Outcome
+	seen   map[string]bool
+}
+
+func newCommandHistory() commandHistory {
+	return commandHistory{latest: map[commandKey]Outcome{}, seen: map[string]bool{}}
+}
+
 func latestCommands(outcomes []Outcome) map[commandKey]Outcome {
-	latest := map[commandKey]Outcome{}
-	seen := map[string]bool{}
+	history := newCommandHistory()
 	for _, o := range outcomes {
-		if o.Exit == nil || o.JobID == "" || o.CallID == "" || seen[o.JobID] || strings.TrimSpace(o.Command) == "" {
-			continue
-		}
-		seen[o.JobID] = true
-		key := o.command()
-		if *o.Exit == 0 {
-			previous, ok := latest[key]
-			if !ok || o.Directory == "" || previous.Sequence == 0 || o.Started <= previous.Sequence || o.Sequence < o.Started || (o.Resolves != "" && o.Resolves != previous.JobID) {
-				continue
-			}
-		}
-		latest[key] = o
+		history.add(o)
 	}
 
-	return latest
+	return history.latest
+}
+
+// add returns true only for the first successful rerun that resolves
+// an outstanding failure. Elision and summaries use the same test.
+func (h commandHistory) add(o Outcome) bool {
+	if o.Exit == nil || o.JobID == "" || o.CallID == "" || h.seen[o.JobID] || strings.TrimSpace(o.Command) == "" {
+		return false
+	}
+	h.seen[o.JobID] = true
+	key := o.command()
+	if *o.Exit != 0 {
+		h.latest[key] = o
+
+		return false
+	}
+	previous, ok := h.latest[key]
+	if !ok || *previous.Exit == 0 || !o.resolves(previous) {
+		return false
+	}
+	h.latest[key] = o
+
+	return true
+}
+
+func (o Outcome) resolves(previous Outcome) bool {
+	if o.Directory == "" || previous.Sequence == 0 || o.Sequence < o.Started {
+		return false
+	}
+	if o.Resolves != "" {
+		// The child's own Handoff already verified the order. Both
+		// records may have arrived in a single wait or notification.
+		sameBatch := previous.Sequence == o.Sequence && previous.Started == previous.Sequence && o.Started == o.Sequence
+
+		return o.Resolves == previous.JobID && (o.Started > previous.Sequence || sameBatch)
+	}
+
+	return o.Started > previous.Sequence
 }
 
 func (f *Facts) edit(change FileChange) {
@@ -165,8 +197,10 @@ func Handoff(outcomes []Outcome, seeded int) []Outcome {
 // keepResults marks evidence unavailable for elision. A shell start and
 // the later wait that reports its exit are distinct calls.
 func (r Request) keepResults(skip []string) []string {
+	history := newCommandHistory()
 	for _, v := range r.Receipts {
-		if (v.Exit == nil || *v.Exit == 0) && len(v.Edits) == 0 {
+		resolution := history.add(v.Outcome)
+		if !resolution && (v.Exit == nil || *v.Exit == 0) && len(v.Edits) == 0 {
 			continue
 		}
 		if v.Call > 0 && v.Call < len(r.Input) {

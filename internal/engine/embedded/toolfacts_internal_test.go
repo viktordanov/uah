@@ -78,3 +78,42 @@ func TestToolFacts_OnlyInjectedNotificationsCountOnce(t *testing.T) {
 	assert.False(t, ok, "a reused shell number alone is insufficient")
 	assert.Equal(t, []compaction.Outcome{got[0].Outcome}, h.handoff())
 }
+
+func TestToolFacts_ChildResolutionIdentity(t *testing.T) {
+	t.Parallel()
+	failure := compaction.Outcome{CallID: "first", JobID: "job-1", Started: 1, Sequence: 2, Directory: "/tmp/work", Command: "build", Exit: new(3)}
+	success := compaction.Outcome{CallID: "again", JobID: "job-2", Started: 3, Sequence: 4, Directory: "/tmp/work", Command: "build", Exit: new(0)}
+	linked := compaction.Handoff([]compaction.Outcome{failure, success}, 1)
+	require.Len(t, linked, 1)
+	for _, test := range []string{"same batch", "inherited", "two waits", "unrelated parent failure"} {
+		t.Run(test, func(t *testing.T) {
+			h := newToolHistory()
+			add := func(seq uint64, out ...compaction.Outcome) {
+				h.childResults(toolStart{Outcome: compaction.Outcome{Sequence: seq}}, map[string][]compaction.Outcome{"child": out})
+			}
+			switch test {
+			case "inherited", "unrelated parent failure":
+				h.events = append(h.events, toolEvent{toolStart: toolStart{Outcome: failure}})
+				if test != "inherited" {
+					later := failure
+					later.JobID, later.Started, later.Sequence = "other", 5, 6
+					h.events = append(h.events, toolEvent{toolStart: toolStart{Outcome: later}})
+				}
+				add(8, linked...)
+			case "same batch":
+				add(8, failure, linked[0])
+			case "two waits":
+				add(7, failure)
+				add(8, linked...)
+			}
+			add(10, linked...) // a duplicate notification
+			outcomes := h.handoff()
+			if test == "unrelated parent failure" {
+				require.Len(t, outcomes, 1)
+				assert.Equal(t, "other", outcomes[0].JobID)
+			} else {
+				assert.Empty(t, outcomes)
+			}
+		})
+	}
+}

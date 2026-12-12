@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/viktordanov/uah-core/harness/operation"
 
@@ -10,9 +11,8 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 )
 
-// resultBudget bounds the final messages in one tool result, in
-// characters, below the runner's cap on a remote job's result (40,000), so
-// the runner never cuts the JSON.
+// resultBudget bounds the unescaped messages before measuring the
+// complete wait result against the runner's limit.
 const resultBudget = 36_000
 
 // factsBudget leaves room under the remote job cap for status keys,
@@ -90,16 +90,37 @@ func (c *child) reported() Status {
 	return s
 }
 
-// bound shares resultBudget among the statuses' messages, keeping the head
+// fit accounts for escaping, keys, status wrappers and the complete
+// facts. Keep the facts intact and shorten the messages when needed.
+// The runner counts characters in the encoded result, including escapes.
+func (res waitResult) fit(statuses map[string]Status) waitResult {
+	for budget := resultBudget; ; budget /= 2 {
+		res.Status = bound(statuses, budget)
+		data, err := json.Marshal(res)
+		if err == nil && utf8.RuneCount(data) <= operation.DefaultMaxOutputLength {
+			return res
+		}
+		if budget == 0 {
+			// Even the caller's target IDs alone can exceed the cap.
+			return waitResult{Status: map[string]Status{}, Note: "The wait result is too large. Request fewer or shorter agent IDs."}
+		}
+	}
+}
+
+// bound shares the budget among final messages, keeping the head
 // and the tail of a long one, as the runner bounds tool output.
-func bound(statuses map[string]Status) map[string]Status {
+func bound(statuses map[string]Status, budget int) map[string]Status {
 	if len(statuses) == 0 {
 		return statuses
 	}
-	limit := resultBudget / len(statuses)
+	limit := budget / len(statuses)
 	out := make(map[string]Status, len(statuses))
 	for id, s := range statuses {
-		s.Message, _ = operation.BoundOutput(s.Message, limit)
+		if limit == 0 {
+			s.Message = ""
+		} else {
+			s.Message, _ = operation.BoundOutput(s.Message, limit)
+		}
 		out[id] = s
 	}
 

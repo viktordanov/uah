@@ -218,7 +218,7 @@ func (m *Manager) WaitTimeout(tool string, args json.RawMessage) (time.Duration,
 // newWaitResult is wait_agent's result; a timed-out one says the agents
 // are fine.
 func newWaitResult(statuses map[string]Status, timedOut bool) waitResult {
-	res := waitResult{Status: bound(statuses), TimedOut: timedOut}
+	res := waitResult{TimedOut: timedOut}
 	for id, status := range statuses {
 		if facts := boundFacts(status.outcomes, factsBudget/len(statuses)); len(facts) > 0 {
 			if res.Facts == nil {
@@ -231,7 +231,7 @@ func newWaitResult(statuses map[string]Status, timedOut bool) waitResult {
 		res.Note = waitNote
 	}
 
-	return res
+	return res.fit(statuses)
 }
 
 func runClose(_ context.Context, m *Manager, call engine.AgentCall) (any, error) {
