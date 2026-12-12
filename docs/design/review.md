@@ -74,6 +74,12 @@ For worktree reviews, uah streams the index to find submodules, including nested
 
 The chosen review model inherits the parent's effort when supported or when the catalog has no levels for it. Otherwise uah chooses its listed default or the first supported subagent level. The header and the actual request use that same effort. Persistent effort still uses the subagent fallback first.
 
+### Checks on 12 December 2026
+
+The original CLI accepted prose, an empty object, an impossible location and a clean control. The compiled replay now checks ten replies in both modes. Normal mode preserves every answer and returns 0. Strict mode returns 3 for seven incomplete replies and one custom scope. It returns 0 for both valid replies, including a finding against the change. The tests also cover the handoff to a later parent turn, Git without `show-ref --exists` and binary or mode-only paths containing ` b/`.
+
+In the branch fixture the map covered all three planted defects, including the swallowed error. In the incident fixture it covered the changed configuration and excluded the unchanged Redis alert. The prompts grew by 512 and 283 bytes respectively. The isolated live run stopped before a model call because the scratch home had no login. These fixtures measure which citations the reviewer could use. Recall and false-positive rates remain open.
+
 ## Limits
 
 Ledger item 139. On 2026-10-05 a `/review` with custom instructions ran for 1h 24m and 2.3M tokens until the user stopped it. The reviewer answered after 17 minutes, but an offline `pnpm install` it had started in `$TMPDIR` retried every lookup against the blocked network, and the run waited for that call. The runner's 10-minute tool heartbeat woke the reviewer six times, and it answered seven times in all. It could not stop the install: the sandbox lets a command signal only its own children, and its escalated `kill` was declined, since the reviewer never asks. Then the main agent found the reviewer's session in `~/.uah` and resumed it with `resume_agent`, which opened a second session on the busy file and queued a message that never arrived. This section keeps what changed.
