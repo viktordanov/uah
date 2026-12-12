@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -38,11 +37,11 @@ func combine(log io.Writer, tag, export, old []byte) ([]models.Model, []expectat
 	if live.Provider != models.ProviderCodex || len(live.Models) == 0 {
 		return nil, nil, errors.New("expected non-empty openai-codex metadata")
 	}
-	stable, err := readList(tag)
+	stable, err := models.ParseCodexExport(tag)
 	if err != nil {
 		return nil, nil, fmt.Errorf("stable: %w", err)
 	}
-	prior, err := readList(old)
+	prior, err := models.ParseCodexExport(old)
 	if err != nil {
 		return nil, nil, fmt.Errorf("bundle: %w", err)
 	}
@@ -94,24 +93,6 @@ func selectModels(log io.Writer, provider, stable, prior []models.Model) ([]mode
 	changes(log, prior, stable, provider, out, fixture)
 
 	return out, fixture, nil
-}
-
-func readList(data []byte) ([]models.Model, error) {
-	var envelope struct {
-		Models []json.RawMessage `json:"models"`
-	}
-	if err := jsonv2.Unmarshal(data, &envelope); err != nil {
-		return nil, err
-	}
-	list, err := models.ParseCodex(data)
-	if err != nil {
-		return nil, err
-	}
-	if len(list) == 0 || len(list) != len(envelope.Models) {
-		return nil, errors.New("empty list or missing model ID")
-	}
-
-	return list, nil
 }
 
 // changes lists facts for human review, never the contents of a prompt.

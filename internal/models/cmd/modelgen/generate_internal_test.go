@@ -30,8 +30,12 @@ func pinned(t *testing.T, export string) policy {
 	fields := map[string]bool{}
 	paths(root, "", fields)
 
+	retained, err := json.Marshal([]models.Model{{ID: "older", Priority: 4, ContextWindow: 50}})
+	require.NoError(t, err)
+
 	return policy{
-		Tag: "rust-v0.999.10", Commit: strings.Repeat("a", 40), Date: "2026-12-12",
+		RetainedHash: fmt.Sprintf("%x", sha256.Sum256(retained)),
+		Tag:          "rust-v0.999.10", Commit: strings.Repeat("a", 40), Date: "2026-12-12",
 		StableHash:   fmt.Sprintf("%x", sha256.Sum256([]byte(stableList))),
 		ProviderHash: fmt.Sprintf("%x", sha256.Sum256([]byte(export))),
 		Default:      "shared", Previous: "older", Codex: "stable", OpenAI: "shared",
@@ -175,4 +179,24 @@ func TestRejectLostRuntimeMetadata(t *testing.T) {
 	require.NoError(t, err)
 	want[0].Plans = []string{"enterprise"}
 	require.ErrorContains(t, checkRoundTrip(want, []byte(priorList)), "round-trip")
+}
+
+func TestRetainedMetadataNeedsSeparateApproval(t *testing.T) {
+	t.Parallel()
+	p := pinned(t, exportList)
+	files, err := generate(io.Discard, p, []byte(stableList), []byte(exportList), []byte(priorList))
+	require.NoError(t, err)
+	for _, change := range []string{
+		`"description":"replacement"`, `"service_tiers":[{"id":"priority"}]`,
+	} {
+		mutated := bytes.Replace(files[bundlePath], []byte(`"slug": "older"`), []byte(`"slug": "older",`+change), 1)
+		var log bytes.Buffer
+		out, err := generate(&log, p, []byte(stableList), []byte(exportList), mutated)
+		require.ErrorContains(t, err, "retained")
+		require.Nil(t, out)
+		require.Contains(t, log.String(), "retained_sha256 ")
+	}
+	p.RetainedHash = ""
+	_, err = generate(io.Discard, p, []byte(stableList), []byte(exportList), files[bundlePath])
+	require.ErrorContains(t, err, "retained")
 }

@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,24 +34,14 @@ func export(from string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		var response struct {
-			Models []json.RawMessage `json:"models"`
-		}
-		if err := jsonv2.Unmarshal(b, &response); err != nil {
-			return err
-		}
-		list, err := models.ParseCodex(b)
+		list, err := models.ParseCodexExport(b)
 		if err != nil {
 			return err
 		}
 
-		if len(list) != len(response.Models) {
-			return errors.New("provider response contains a missing model ID")
-		}
-
 		return write(out, list)
 	}
-	src, err := models.NewSource(models.ProviderCodex, "", os.Getenv)
+	src, err := models.NewCodexExportSource("", os.Getenv)
 	if err != nil {
 		return err
 	}

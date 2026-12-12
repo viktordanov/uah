@@ -3,8 +3,11 @@ package models
 import (
 	_ "embed"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -95,12 +98,37 @@ func (c codexModel) model() Model {
 	return m
 }
 
+// ParseCodexExport checks every original row before converting it for a
+// catalog update. A missing or ambiguous ID must not pass as a removal.
+func ParseCodexExport(body []byte) ([]Model, error) {
+	var resp codexModels
+	if err := jsonv2.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("invalid models response: %w", err)
+	}
+	if len(resp.Models) == 0 {
+		return nil, errors.New("empty models response")
+	}
+	seen := map[string]bool{}
+	for _, c := range resp.Models {
+		if c.Slug == "" || strings.TrimSpace(c.Slug) != c.Slug || seen[c.Slug] {
+			return nil, errors.New("missing, invalid or duplicate model ID")
+		}
+		seen[c.Slug] = true
+	}
+
+	return resp.list(), nil
+}
+
 // ParseCodex reads Codex's ModelsResponse.
 func ParseCodex(body []byte) ([]Model, error) {
 	var resp codexModels
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("invalid models response: %w", err)
 	}
+	return resp.list(), nil
+}
+
+func (resp codexModels) list() []Model {
 	out := make([]Model, 0, len(resp.Models))
 	for _, c := range resp.Models {
 		if c.Slug != "" {
@@ -109,7 +137,7 @@ func ParseCodex(body []byte) ([]Model, error) {
 	}
 	SortModels(out)
 
-	return out, nil
+	return out
 }
 
 var bundledOnce = sync.OnceValue(func() []Model {

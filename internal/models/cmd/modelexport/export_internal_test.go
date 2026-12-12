@@ -26,6 +26,8 @@ func TestExportNoBundleOrIdentity(t *testing.T) {
 	require.JSONEq(t, want, out.String())
 	for _, invalid := range []string{
 		`{"models":[{"slug":"good"},{}]}`,
+		`{"models":[{"slug":"good"},{"slug":" "}]}`,
+		`{"models":[{"slug":"good"},{"slug":"good"}]}`,
 		`{"models":[{"slug":"one","slug":"two"}]}`,
 	} {
 		out.Reset()

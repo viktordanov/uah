@@ -33,6 +33,7 @@ type policy struct {
 	Commit       string   `json:"commit"`
 	StableHash   string   `json:"stable_sha256"`
 	ProviderHash string   `json:"provider_sha256"`
+	RetainedHash string   `json:"retained_sha256"`
 	Date         string   `json:"provider_date"`
 	Default      string   `json:"default"`
 	Previous     string   `json:"previous"`
@@ -128,6 +129,14 @@ func generate(log io.Writer, p policy, tag, export, old []byte) (map[string][]by
 	if err != nil {
 		return nil, err
 	}
+	retained, err := retainedHash(list, fixture)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(log, "retained_sha256 %s\n", retained)
+	if retained != p.RetainedHash {
+		return nil, errors.New("review the retained metadata and its digest in catalog-sources.json")
+	}
 	defaults, err := p.references(list)
 	if err != nil {
 		return nil, err
@@ -149,6 +158,23 @@ func generate(log io.Writer, p policy, tag, export, old []byte) (map[string][]by
 	fmt.Fprintf(log, "%d models, no entries dropped\n", len(list))
 
 	return map[string][]byte{bundlePath: out, fixturePath: append(expected, '\n'), defaultsPath: defaults}, nil
+}
+
+// retainedHash binds the full metadata of earlier entries to the reviewed
+// policy. The generated catalog alone must not authorize its own edits.
+func retainedHash(list []models.Model, fixture []expectation) (string, error) {
+	retained := make([]models.Model, 0)
+	for i, f := range fixture {
+		if f.From == "retained" {
+			retained = append(retained, list[i])
+		}
+	}
+	data, err := json.Marshal(retained)
+	if err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 // Compare the runtime metadata export. An empty plan, tier or effort

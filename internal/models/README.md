@@ -27,12 +27,12 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 
 ### Refresh the bundled catalog
 
-`cmd/modelgen` reads local files. It writes no credentials or provider cache and makes no network requests. Run it from the repository root. Set `work` to an empty directory outside the checkout for the two inputs. The [source record](catalog-sources.json) holds the provider date, the stable tag and commit, both file hashes, the reviewed fields and the owner's model choices.
+`cmd/modelgen` reads local files. It writes no credentials or provider cache and makes no network requests. Run it from the repository root. Set `work` to an empty directory outside the checkout for the two inputs. The [source record](catalog-sources.json) holds the provider date, the stable tag and commit, both file hashes, the digest of retained model metadata, the reviewed fields and the owner's model choices.
 
 1. Choose a stable Codex release. Resolve its tag with `git ls-remote --tags https://github.com/openai/codex.git 'refs/tags/rust-vX.Y.Z*'`. Check the exact tag and use its peeled commit for an annotated tag. Download `codex-rs/models-manager/models.json` at that **commit** as `stable.json` outside the checkout.
 2. Use an approved export containing just `provider` and `models` from the live OpenAI Codex catalog. With permission to refresh that login, the command below creates one. Review model descriptions and persistent-mode instructions before approving the export. Keep the two original files with the release evidence.
-3. Preview the update. The tool reports the two SHA-256 hashes, new and missing fields, efforts, minimum client versions, added models and prior entries absent from either input. It fails on an unreviewed digest or field set. Check the original source for changes in tools, modalities, budgets and compatibility, including fields uah ignores. Keep profiles tied to the measured E1 results.
-4. After review, update the source record. A different client version is a proposal. Change `CodexClientVersion` separately only after checking request compatibility. The default, previous model and provider fallbacks also require an explicit policy decision.
+3. Preview the update. The tool reports the two file hashes and a separate SHA-256 digest of retained entries, new and missing fields, efforts, minimum client versions, added models and prior entries absent from either input. It fails on an unreviewed digest or field set. Check the original source for changes in tools, modalities, budgets and compatibility, including fields uah ignores. Keep profiles tied to the measured E1 results.
+4. Review retained rows against the last committed bundle before approving their digest. It covers every exported field and the new ranks of those rows, or the empty list when nothing is retained. After review, update the source record. A different client version is a proposal. Change `CodexClientVersion` separately only after checking request compatibility. The default, previous model and provider fallbacks also require an explicit policy decision.
 5. Run the same command with `-write`, inspect the diff, then run it with `-check` and run the tests. The outputs are `bundled.json`, the expectations and source for each model in `testdata/catalog.json`, and `internal/app/catalog_defaults.go`, which also supplies the CLI help.
 
 ```sh
@@ -40,7 +40,7 @@ go run ./internal/models/cmd/modelexport -live > "$work/provider.json"
 go run ./internal/models/cmd/modelgen -stable "$work/stable.json" -provider "$work/provider.json"
 ```
 
-`modelexport -live` asks the provider directly, applying that login's service tier policy before any cache or bundled lookup. With an approved saved provider response, use `-from "$work/response.json"` in place of `-live` for offline conversion. Do not use the output of `uah models`, which can include bundled metadata.
+`modelexport -live` asks the provider directly, applying that login's service tier policy before any cache or bundled lookup. With an approved saved provider response, use `-from "$work/response.json"` in place of `-live` for offline conversion. Both modes reject empty lists, missing or duplicate model IDs and duplicate JSON keys before conversion. Do not use the output of `uah models`, which can include bundled metadata.
 
 The approved export takes precedence. The tag supplies missing entries, then the previous bundle supplies any still missing. A row without a context window leaves the choice to the next source. Generation stops if all sources lack that window. Within each source, unranked models follow ranked ones. A restricted account cannot drop a model from the bundle. uah still checks availability against that login's own list at runtime. The stable tag `rust-v0.177.1` lacks both `gpt-6.3-astra` and `gpt-reserve`.
 
