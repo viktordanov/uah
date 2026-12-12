@@ -35,7 +35,7 @@ func sessionInstructions(workspace string, cfg config.Config, enabled bool) (ins
 	if err != nil {
 		return instructionSet{}, fmt.Errorf("failed to find instruction root: %w", err)
 	}
-	scope := instructions.Scope{Root: dirs[0], FallbackFilenames: fallbacks, MaxBytes: limit}
+	scope := instructions.Scope{Root: dirs[0], FallbackFilenames: fallbacks, MaxBytes: limit}.Bind(workspace)
 	loaded, text, err := loadScopedInstructions(workspace, cfg, &scope)
 
 	return instructionSet{loaded: loaded, text: text, scope: scope}, err

@@ -78,3 +78,40 @@ func TestPreparedWorkspaceMove(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedWorkspaceMoveBeforeClear(t *testing.T) {
+	for _, move := range []bool{false, true} {
+		name := "same"
+		if move {
+			name = "moved"
+		}
+		t.Run(name, func(t *testing.T) {
+			ok := fakellm.Reply{Text: "ok"}
+			e := newEnv(t, ok, ok, ok, ok)
+			ruleFile(t, e.Workspace, "AGENTS.md", "old project policy")
+			s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+			send(t, s, ev, "start")
+			id := s.ID()
+			require.NoError(t, s.Close())
+			if move {
+				e.Workspace = t.TempDir()
+			}
+			ruleFile(t, e.Workspace, "AGENTS.md", "@missing.md")
+			for i := range 2 {
+				s, ev = preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), id)
+				if i == 0 {
+					require.NoError(t, s.Clear())
+				}
+				send(t, s, ev, "continue")
+				require.NoError(t, s.Close())
+				notes := strings.Join(e.llm.Requests()[i+1].DeveloperTexts, "\n")
+				require.Contains(t, notes, "Could not refresh the workspace instructions")
+				require.Equal(t, !move, strings.Contains(notes, "old project policy"))
+			}
+			ruleFile(t, e.Workspace, "AGENTS.md", "current rules")
+			s, ev = preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), id)
+			send(t, s, ev, "recovered")
+			require.Contains(t, strings.Join(e.llm.Requests()[3].DeveloperTexts, "\n"), "current rules")
+		})
+	}
+}

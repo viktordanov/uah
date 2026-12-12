@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,5 +64,56 @@ func TestPreparedAbsoluteIncludes(t *testing.T) {
 		write(workspace, "api/AGENTS.md", "@"+file)
 		_, err = restored.nested([]string{filepath.Join(restored.Workspace, "api", "x.go")})
 		require.ErrorContains(t, err, "include", file)
+	}
+}
+
+func TestPreparedDirectoryReplaced(t *testing.T) {
+	t.Parallel()
+	for _, replace := range []string{"project", "workspace", "rename"} {
+		t.Run(replace, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "repo")
+			workspace := filepath.Join(root, "work")
+			target := filepath.Join(workspace, "api", "item.go")
+			setup := func(dir, body string) {
+				require.NoError(t, os.MkdirAll(filepath.Join(dir, "api"), 0700))
+				for _, f := range []string{"AGENTS.md", "api/AGENTS.md"} {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, f), []byte(body), 0600))
+				}
+			}
+			setup(workspace, "trusted")
+			w := wiring{e: New(Config{ContextPreparation: true, InstructionScope: instructions.Scope{Root: root}})}
+			req := core.Request{Workspace: workspace}
+			source := w.ruleSource(req)
+			text, err := source.workspaceText()
+			require.NoError(t, err)
+			require.Contains(t, text, "trusted")
+			data, err := json.Marshal(source)
+			require.NoError(t, err)
+			var restored ruleSource
+			require.NoError(t, json.Unmarshal(data, &restored))
+			swap := workspace
+			if replace == "project" {
+				swap = root
+			}
+			require.NoError(t, os.Rename(swap, filepath.Join(parent, "original")))
+			if replace != "rename" {
+				other := t.TempDir()
+				require.NoError(t, os.Symlink(other, swap))
+			}
+			setup(workspace, "unrelated")
+			for _, src := range []*ruleSource{source, &restored} {
+				text, err = src.workspaceText()
+				require.Error(t, err)
+				require.Empty(t, text)
+				rules, err := src.nested([]string{target})
+				require.Error(t, err)
+				require.Empty(t, rules)
+				state := &preparedState{source: src, known: map[string]string{}}
+				updates := state.pathRules(nil, []core.UserInput{{ID: "task", Text: "api/item.go"}})
+				require.NotContains(t, fmt.Sprint(updates), "unrelated")
+				require.NotEmpty(t, updates)
+			}
+		})
 	}
 }

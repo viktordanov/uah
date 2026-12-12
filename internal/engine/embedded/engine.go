@@ -219,6 +219,9 @@ func (e *Engine) Forget(sessionID string) {
 }
 
 func New(cfg Config) *Engine {
+	if cfg.ContextPreparation && cfg.Sandbox != nil && cfg.Sandbox.Workspace != "" {
+		cfg.InstructionScope = cfg.InstructionScope.Bind(cfg.Sandbox.Workspace)
+	}
 	if cfg.Getenv == nil {
 		cfg.Getenv = os.Getenv
 	}

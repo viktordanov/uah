@@ -30,18 +30,18 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 		return nil
 	}
 	workspace := canonicalPath(req.Workspace)
-	project := cfg.InstructionScope
+	project := cfg.InstructionScope.Bind(req.Workspace)
 	projectAlias := filepath.Clean(req.Workspace)
 	if project.Root != "" {
 		projectAlias = filepath.Clean(project.Root)
 		project.Root = canonicalPath(project.Root)
 		rel, err := filepath.Rel(project.Root, workspace)
 		if err != nil || !filepath.IsLocal(rel) {
-			project.Root = workspace
+			project = project.AtWorkspace(workspace)
 			projectAlias = filepath.Clean(req.Workspace)
 		}
 	} else {
-		project.Root = workspace
+		project = project.AtWorkspace(workspace)
 	}
 
 	alias := filepath.Clean(req.Workspace)
@@ -161,8 +161,7 @@ func (s ruleSource) localPaths(paths []string) []string {
 
 // nested uses strict path checks for the patch gate.
 func (s ruleSource) nested(paths []string) ([]instructions.Rule, error) {
-	scope := s.Project
-	scope.Root = s.Workspace
+	scope := s.Project.AtWorkspace(s.Workspace)
 
 	return scope.ForPatch(paths)
 }
@@ -371,8 +370,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 		}
 		paths = append(paths, mentioned...)
 	}
-	scope := s.source.Project
-	scope.Root = s.source.Workspace
+	scope := s.source.Project.AtWorkspace(s.source.Workspace)
 	current, currentErr := scope.RefreshTasks(paths, s.deliveredRule)
 	offset := 0
 	for _, task := range pending {

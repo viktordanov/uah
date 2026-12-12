@@ -37,10 +37,14 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 	f.Checkout = &checkout
 	permissions := permissionFingerprint(state.mode, policy, f)
 	var corrections []core.UserInput
-	if !reset && s.draft == nil && s.changedWorkspace(root) {
-		// Retire old topics before any new workspace fingerprint can
-		// become durable. The same boundary stops relative path replay.
-		corrections = s.withdrawRules(corrections)
+	if s.draft == nil && s.changedWorkspace(root) {
+		// A new baseline supersedes the old topics but must never
+		// restore the last readable project from a different directory.
+		if reset {
+			s.lastProject = ruleUpdate{}
+		} else {
+			corrections = s.withdrawRules(corrections)
+		}
 	}
 	project := s.project(req, f)
 	var clearBase *preparedState

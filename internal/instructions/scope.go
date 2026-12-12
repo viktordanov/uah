@@ -24,12 +24,72 @@ type Scope struct {
 	// DisplayRoot affects generated project include labels only, never reads.
 	DisplayRoot string      `json:",omitempty"`
 	Aliases     []RootAlias `json:",omitempty"`
+	// Identities survive transfer to an approved patch job.
+	RootID         string `json:",omitempty"`
+	WorkspaceID    string `json:",omitempty"`
+	BoundWorkspace string `json:",omitempty"`
 }
 
 // RootAlias is a directory spelling resolved once at setup. Patches
 // carry the same mapping so an approval never follows a changed link.
 type RootAlias struct {
 	Path, Root string
+}
+
+// Bind records both trusted directories before rule discovery. A new
+// workspace supplied by the caller gets its own identity, but a second
+// open of the same workspace must not authorize its replacement.
+func (s Scope) Bind(workspace string) Scope {
+	if s.Root != "" && s.RootID == "" {
+		s.RootID = directoryIdentity(s.Root)
+	}
+	workspace = filepath.Clean(workspace)
+	if s.BoundWorkspace != workspace || s.WorkspaceID == "" {
+		s.BoundWorkspace = workspace
+		s.WorkspaceID = directoryIdentity(workspace)
+	}
+
+	return s
+}
+
+// AtWorkspace narrows project discovery to the trusted workspace.
+func (s Scope) AtWorkspace(path string) Scope {
+	s.Root, s.RootID = path, s.WorkspaceID
+
+	return s
+}
+
+// Unknown identities fail closed. An empty field is reserved for an
+// unbound, one-shot lookup.
+func directoryIdentity(path string) string {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() || includeIdentity(info) == "" {
+		return "unavailable"
+	}
+
+	return includeKey(includeIdentity(info))
+}
+
+func sameDirectory(root *os.Root, path, expected string) bool {
+	info, err := root.Stat(path)
+
+	return err == nil && info.IsDir() && includeIdentity(info) != "" && includeKey(includeIdentity(info)) == expected
+}
+
+// Check the opened directory itself, not a path that could have changed
+// between a Stat and OpenRoot. All reads use the verified handle.
+func (s Scope) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return nil, err
+	}
+	if s.RootID != "" && !sameDirectory(root, ".", s.RootID) {
+		root.Close()
+
+		return nil, errors.New("instruction root changed since setup")
+	}
+
+	return root, nil
 }
 
 // Rule applies only to Directory and its descendants. An empty File
@@ -58,11 +118,15 @@ func (s Scope) ForWorkspace(workspace string) ([]Rule, error) {
 		dirs = append(dirs, dir)
 	}
 	slices.Reverse(dirs[1:])
-	root, err := os.OpenRoot(s.Root)
+	root, err := s.openRoot()
 	if err != nil {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
+
+	if s.WorkspaceID != "" && !sameDirectory(root, rel, s.WorkspaceID) {
+		return nil, errors.New("instruction workspace changed since setup")
+	}
 
 	return s.projectRules(root, dirs, rel)
 }
@@ -73,7 +137,7 @@ func (s Scope) ForPaths(paths []string) ([]Rule, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	root, err := os.OpenRoot(s.Root)
+	root, err := s.openRoot()
 	if err != nil {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
@@ -116,7 +180,7 @@ func (s Scope) ForPatch(targets []string) ([]Rule, error) {
 		return nil, nil
 	}
 	slices.Sort(dirs)
-	root, err := os.OpenRoot(s.Root)
+	root, err := s.openRoot()
 	if err != nil {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
@@ -158,7 +222,7 @@ func (s Scope) refresh(paths, known []string, delivered func(string) bool, names
 	if len(known) > maxDirectories {
 		return nil, errTooManyDirs
 	}
-	root, err := os.OpenRoot(s.Root)
+	root, err := s.openRoot()
 	if err != nil {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}

@@ -76,10 +76,10 @@ type preparedState struct {
 // Changing Git branches keeps earlier mentions in the same workspace.
 func (s *preparedState) workspaceKey(path string) string {
 	if s.source != nil {
-		return fingerprint(s.source.Workspace)
+		return fingerprint(s.source.Workspace + "\x00" + s.source.Project.WorkspaceID)
 	}
 
-	return fingerprint(canonicalPath(path))
+	return fingerprint(canonicalPath(path) + "\x00" + instructions.Scope{}.Bind(path).WorkspaceID)
 }
 
 func (s *preparedState) changedWorkspace(root string) bool {
@@ -141,6 +141,11 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 			first, pathsFrom = i+1, tasks.baseline(items, id, i+1)
 		} else if tagged {
 			state.recordUpdate(text, storedVersion(item), i)
+			if contextprep.Topic(text) == contextprep.WorkspaceTopic {
+				// A later baseline in this same replay must compare against
+				// the most recent checkout, not the initial one.
+				state.known[contextprep.WorkspaceTopic] = storedVersion(item)
+			}
 			if text == contextprep.WithdrawRules() {
 				first, pathsFrom = i+1, i+1 // a late result cannot restore a withdrawn call
 			}
@@ -160,12 +165,18 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 // A missing project digest means the baseline alone did not supply
 // the instructions. Keep the prior correction until a replacement lands.
 func (s *preparedState) replayBaseline(id string, tagged bool) {
+	fields := strings.Split(id, ":")
+	valid := tagged && len(fields) == 4
+	if valid {
+		key, _, _ := strings.Cut(fields[1], ".")
+		if s.changedWorkspace(key) {
+			s.lastProject = ruleUpdate{}
+		}
+	}
 	s.opened = true
 	clear(s.known)
 	clear(s.delivered)
 	clear(s.directoryRules)
-	fields := strings.Split(id, ":")
-	valid := tagged && len(fields) == 4
 	s.recent = contextprep.NewRecent(valid && fields[3] == omittedRulesVersion)
 	if !valid {
 		s.lastProject = ruleUpdate{}
