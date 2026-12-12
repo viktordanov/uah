@@ -28,6 +28,19 @@ type clearBoundary struct {
 	anchor     string
 }
 
+// Match replay and live delivery. A claimed request can be canceled,
+// so only a recorded response consumes the outstanding user inputs.
+func (b *clearBoundary) observeTask(item sessionstore.Item, in inbox.Input) {
+	if item.Kind == sessionstore.ItemModelResponse {
+		b.unanswered, b.anchor = 0, ""
+	} else if item.Kind == sessionstore.ItemInput && in.Kind == inbox.InputExternal {
+		if b.unanswered == 0 {
+			b.anchor = b.stable
+		}
+		b.unanswered++
+	}
+}
+
 func (b *clearBoundary) advance(item sessionstore.Item) {
 	key := contextBoundary(item)
 	if key == "" {
@@ -242,19 +255,9 @@ func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
 	if c.scopes != nil {
 		c.scopes.observe(item)
 	}
-	if item.Kind == sessionstore.ItemModelResponse {
-		// Claiming a request does not answer it. A later steer may
-		// still cancel it before any response reaches the log.
-		if c.clear != nil {
-			c.clear.before.unanswered = 0
-		}
-		c.boundary.unanswered = 0
-		c.boundary.anchor = ""
-	} else if ok && in.Kind == inbox.InputExternal {
-		if c.boundary.unanswered == 0 {
-			c.boundary.anchor = c.boundary.stable
-		}
-		c.boundary.unanswered++
+	c.boundary.observeTask(item, in)
+	if item.Kind == sessionstore.ItemModelResponse && c.clear != nil {
+		c.clear.before.unanswered = 0
 	}
 	if pending := c.clear; ok && pending != nil && pending.ready != nil && pending.preparing == 0 {
 		if string(in.ID) == pending.notes[0].ID {

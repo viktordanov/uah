@@ -55,7 +55,7 @@ type preparedState struct {
 	modes     preparedModes
 	pending   pendingScopes
 	known     map[string]string
-	recovered *recoveredScopes // consumed by the first task refresh after an interrupted clear
+	recovered *recoveredScopes // pending task spellings and any pre-clear fallback for the first refresh
 	// Retain the last trusted project correction separately from the
 	// active scope cache. A clear can need it if a refresh fails.
 	lastProject ruleUpdate

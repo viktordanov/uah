@@ -80,7 +80,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	}
 	var resetContext func() string
 	clearID, clearing := pendingClear(log.items, cuts, records, opts)
-	recovery, boundary := recoverClear(log.items, cuts, clearID)
+	recovery, boundary := restoredBoundary(log.items, cuts, clearID, w.e.cfg.ContextPreparation)
 	if w.e.cfg.ContextPreparation {
 		w.prepared = replayWithClear(afterContextReset(log.items, cuts, records), cuts, w.ruleSource(req), recovery)
 		if len(records) > 0 && len(cuts) == 0 {
@@ -88,11 +88,13 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		}
 		var request string
 		if resetBaseline(clearing, recovery) {
+			// A fresh idle clear deliberately discards all prior tasks.
 			request = ensureClearID(opts.ClearID)
+			boundary.unanswered, boundary.anchor = 0, ""
+			w.prepared.pending.tasks, w.prepared.recovered = nil, nil
 		}
 		messages = w.prepare(ctx, req, w.prepared, messages, request).messages
 		if recovery == nil {
-			boundary = restoredBoundary(log.items, cuts)
 			clearID = replacementID(messages)
 		}
 	} else {

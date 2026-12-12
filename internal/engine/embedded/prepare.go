@@ -39,6 +39,9 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 	permissions := permissionFingerprint(state.mode, policy, f)
 	var corrections []core.UserInput
 	if s.draft == nil && s.changedWorkspace(root) {
+		// Relative mentions from the old workspace must not cross a
+		// later live clear just because their tasks are unanswered.
+		s.pending.tasks, s.recovered = nil, nil
 		// A new baseline supersedes the old topics but must never
 		// restore the last readable project from a different directory.
 		if reset {

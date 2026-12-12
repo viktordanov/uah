@@ -143,26 +143,15 @@ func replacementID(batch []core.UserInput) string {
 	return ""
 }
 
-func restoredBoundary(items []sessionstore.Item, cuts compaction.Cuts) (boundary clearBoundary) {
-	for _, item := range items {
-		if !cuts.Hides(uint64(item.Sequence)) {
-			boundary.advance(item)
-		}
-	}
-
-	return boundary
-}
-
 func resetBaseline(clearing bool, recovery *liveClear) bool {
 	return clearing && recovery == nil
 }
 
-// A crash can strand unanswered tasks on either side of the marker.
-// Restore the original cut and let normal preparation refresh the
-// surviving baseline. A response consumes the pending tasks. Keep the
-// final boundary as well, in case another clear precedes that response.
-func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) (*liveClear, clearBoundary) {
-	if id == "" {
+// Restore all unanswered input, including a task interrupted before
+// any clear. A live clear can still arrive before the first response
+// of this run. For a journaled clear, also restore its original cut.
+func restoredBoundary(items []sessionstore.Item, cuts compaction.Cuts, id string, prepared bool) (*liveClear, clearBoundary) {
+	if id == "" && !prepared {
 		return nil, clearBoundary{}
 	}
 	var before clearBoundary
@@ -172,22 +161,18 @@ func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) (*
 			continue
 		}
 		in, ok := item.Data.(inbox.Input)
-		switch {
-		case item.Kind == sessionstore.ItemModelResponse:
-			before.unanswered, before.anchor, pending = 0, "", nil
-		case ok && in.Kind == inbox.InputExternal:
-			if before.unanswered == 0 {
-				before.anchor = before.stable
-			}
-			before.unanswered++
-		case ok && in.Kind == inbox.InputDeveloper:
+		before.observeTask(item, in)
+		if item.Kind == sessionstore.ItemModelResponse {
+			pending = nil
+		}
+		if ok && in.Kind == inbox.InputDeveloper {
 			idle := idleClear(items, i, string(in.ID))
 			if idle {
 				// An idle clear intentionally discarded all earlier input.
 				// A later live clear must respect the same boundary.
 				before.unanswered, before.anchor = 0, ""
 			}
-			if string(in.ID) == id {
+			if id != "" && string(in.ID) == id {
 				if !idle && before.unanswered == 0 {
 					before.anchor = before.stable
 				}
@@ -196,8 +181,8 @@ func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) (*
 		}
 		before.advance(item)
 	}
-	if before.unanswered == 0 || pending == nil {
-		return nil, clearBoundary{}
+	if before.unanswered == 0 {
+		pending = nil
 	}
 
 	return pending, before

@@ -2,17 +2,169 @@ package embedded_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uagent/core"
+
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
+
+// An ordinary interruption strands a task without a clear marker. Hold the
+// next run before it can respond, then ask for a live clear. Its boundary
+// and directory guidance must account for both runs' unanswered messages.
+func TestPreparedContextResumeThenLiveClear(t *testing.T) {
+	for _, action := range []string{"ordinary", "sidecar", "changed mode", "updated", "unreadable", "answered", "rejected", "rewound", "opted out", "moved", "legacy", "compacted", "after idle clear", "notification", "attachment"} {
+		t.Run(action, func(t *testing.T) {
+			gate := make(chan struct{})
+			defer close(gate)
+			ok := fakellm.Reply{Text: "done"}
+			replies := []fakellm.Reply{ok}
+			if action == "compacted" {
+				replies = append(replies, fakellm.Reply{Text: "prior summary"})
+			}
+			interrupted := fakellm.Reply{Text: "interrupted", Gate: gate}
+			switch action {
+			case "answered":
+				interrupted = ok
+			case "rejected":
+				interrupted = fakellm.Reply{Fail: 400, FailCode: "invalid_prompt"}
+			}
+			e := newEnv(t, append(replies, interrupted, ok, ok)...)
+			ruleFile(t, e.Workspace, "docs/AGENTS.md", "obsolete policy")
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "original policy")
+			cfg := preparedConfig(e)
+			cfg.InstructionsOff = action == "opted out"
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			open := func(id string) (*session.Session, *events) {
+				if action == "sidecar" {
+					return clearSession(t, e, cfg)(id)
+				}
+				return preparedSession(t, cfg, settings, id)
+			}
+			s, ev := open("")
+			send(t, s, ev, "read docs/item.md")
+			if action == "compacted" {
+				require.NoError(t, s.Compact())
+			}
+			if action == "after idle clear" {
+				require.NoError(t, s.Clear())
+			}
+			task := "read api/item.go"
+			var submitted string
+			switch action {
+			case "notification":
+				_, live := s.Inject(task)
+				require.True(t, live)
+			case "attachment":
+				const typed = "check the report"
+				task = typed + "\n\n" + task
+				_, err := s.SendWithContext(task, len(typed), session.SendAfterRun)
+				require.NoError(t, err)
+			default:
+				in, err := s.Submit(task)
+				require.NoError(t, err)
+				submitted = in.ID
+			}
+			waitSeen(t, e.llm, len(replies)+1)
+			switch action {
+			case "answered":
+				require.Equal(t, core.StatusOK, ev.finished().Status)
+				ev.idle()
+			case "rejected":
+				require.Equal(t, core.StatusFailed, ev.finished().Status)
+				ev.idle()
+			}
+			id := s.ID()
+			require.NoError(t, s.Close())
+			cfg.InstructionsOff = false
+			switch action {
+			case "changed mode":
+				settings = settings.WithMode(approval.ModeReadOnly)
+			case "moved":
+				settings.Workspace = t.TempDir()
+				cfg.Sandbox.Workspace = settings.Workspace
+				ruleFile(t, settings.Workspace, "api/AGENTS.md", "unrelated policy")
+			case "legacy":
+				path := filepath.Join(e.StateDir, "sessions", id+".session.jsonl")
+				raw, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Contains(t, string(raw), "uah-discovery-on:")
+				require.NoError(t, os.WriteFile(path, bytes.ReplaceAll(raw, []byte("uah-discovery-on:"), nil), 0o600))
+			}
+			entered, release := make(chan struct{}), make(chan struct{})
+			finish := sync.OnceFunc(func() { close(release) })
+			defer finish()
+			cfg.BeforeCompact = func(ctx context.Context, _ string, _ compaction.Trigger) error {
+				close(entered)
+				select {
+				case <-release:
+					return errors.New("stop summary")
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			s, ev = open(id)
+			if action == "rewound" {
+				require.NoError(t, s.Rewind(submitted))
+			}
+			require.NoError(t, s.Compact())
+			_, err := s.Submit("resume")
+			require.NoError(t, err)
+			ev.until("manual compaction", isA[engine.CompactionStarted])
+			<-entered
+			switch action {
+			case "updated":
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "replacement policy")
+			case "unreadable":
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "\xff")
+			}
+			journalLiveClear(t, s, ev)
+			finish()
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			ev.idle()
+			require.NoError(t, s.Close())
+			s, ev = open(id)
+			send(t, s, ev, "again")
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, len(replies)+3)
+			want := []string{"resume"}
+			if action != "answered" && action != "rewound" {
+				want = []string{task, "resume"}
+			}
+			original, replacement := 1, 0
+			switch action {
+			case "updated":
+				original, replacement = 0, 1
+			case "answered", "rewound", "opted out", "moved", "attachment", "notification":
+				original = 0
+			}
+			for _, req := range reqs[len(reqs)-2:] {
+				assert.Equal(t, want, req.UserTexts)
+				want = append(want, "again")
+				notes := strings.Join(req.DeveloperTexts, "\n")
+				assert.NotContains(t, notes, "obsolete policy")
+				assert.NotContains(t, notes, "unrelated policy")
+				assert.Equal(t, original, strings.Count(notes, "original policy"))
+				assert.Equal(t, replacement, strings.Count(notes, "replacement policy"))
+				assert.Equal(t, action == "unreadable", strings.Contains(notes, "Could not check task instructions"))
+			}
+		})
+	}
+}
 
 // Leave the accepted inputs durable, but not their clear or their answer.
 func TestPreparedContextRecoverUnansweredClear(t *testing.T) {

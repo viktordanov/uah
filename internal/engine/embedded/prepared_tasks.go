@@ -126,8 +126,11 @@ func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Ite
 	}
 	var paths []string
 	var pending []pendingScope
-	if held.pending {
-		// Pending slices share the spelling updates from the first refresh.
+	// An ordinary interruption also leaves unanswered tasks. Reserve
+	// space only if the newest eligible input can be one of them. Its
+	// paths share the spelling updates from the first refresh.
+	unanswered := s.source != nil && d.count > 0 && d.indices[(d.count-1)%len(d.indices)] >= max(first, d.afterResponse)
+	if unanswered {
 		paths = make([]string, 0, 128)
 	}
 	remaining := replayTaskBytes
@@ -143,10 +146,10 @@ func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Ite
 		names = names[:min(len(names), 128-len(paths))]
 		start := len(paths)
 		paths = append(paths, names...)
-		if len(names) != 0 && held.pending && i >= d.afterResponse {
+		if len(names) != 0 && unanswered && i >= d.afterResponse {
 			names = s.source.localPaths(paths[start:len(paths):len(paths)])
 			pending = append(pending, pendingScope{id: string(in.ID), paths: names, recorded: true})
-			if i > held.marker {
+			if held.prior != nil && i > held.marker {
 				held.post += len(names)
 			}
 		}
@@ -173,11 +176,10 @@ func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Ite
 // Keep a bounded fallback until the existing replay pass identifies the
 // surviving task paths. Never cross an answer, withdrawal or workspace.
 type recoveredScopes struct {
-	pending bool
-	marker  int
-	post    int // number of paths on newer tasks, after the marker
-	prior   map[string]ruleUpdate
-	recent  contextprep.Recent
+	marker int
+	post   int // number of paths on newer tasks, after the marker
+	prior  map[string]ruleUpdate
+	recent contextprep.Recent
 }
 
 func (h *recoveredScopes) baseline(s *preparedState, id string, marker, from, afterResponse int) {
@@ -187,7 +189,7 @@ func (h *recoveredScopes) baseline(s *preparedState, id string, marker, from, af
 		*h = recoveredScopes{}
 		return
 	}
-	h.pending, h.marker = true, marker
+	h.marker = marker
 	if from >= marker || from < afterResponse || s.recent.Omitted() || s.changedWorkspace(key) {
 		h.prior = nil
 		return
