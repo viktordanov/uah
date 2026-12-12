@@ -186,3 +186,31 @@ func TestEmbedded_MCPWaitsForCollision(t *testing.T) {
 	require.Contains(t, reqs[1].ToolOutputs[0], "second")
 	require.Zero(t, countKind[session.Notice](ev.all))
 }
+
+func TestEmbedded_MCPWaitsForApprovalOnly(t *testing.T) {
+	const name = "mcp__documents__echo"
+	for _, approval := range []string{name, "mcp__documents", "mcp__documents__*"} {
+		t.Run(approval, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call(name, "{}")}}, fakellm.Reply{Text: "done"})
+			m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+				"documents": {
+					URL:                      namedServer(t, "echo", "approved", func() { time.Sleep(400 * time.Millisecond) }),
+					DefaultToolsApprovalMode: mcp.ApprovalPrompt,
+				},
+			}, mcp.Options{})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = m.Close() })
+			eng := e.withMCP(m, nil)
+			s, ev := e.open(t, eng, "")
+			eng.SetScope(s.ID(), engine.Scope{Approve: []string{approval}})
+			_, err = s.Submit("continue")
+			require.NoError(t, err)
+			require.Equal(t, "done", ev.finished().Answer)
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 2)
+			require.Contains(t, reqs[0].Tools, name)
+			require.Contains(t, reqs[1].ToolOutputs[0], "approved")
+			require.Zero(t, countKind[session.Notice](ev.all))
+		})
+	}
+}

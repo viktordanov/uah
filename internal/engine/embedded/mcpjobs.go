@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/viktordanov/uah-core/harness/operation"
@@ -13,6 +14,31 @@ import (
 
 var errInterrupted = errors.New("interrupted: the run stopped while this MCP call was running, and it was not repeated")
 
+// mcpRun is the filtered snapshot used by the registry, bridge and
+// restored jobs. A saved tool plan identifies the raw server and tool.
+type mcpRun struct {
+	ready     []string
+	tools     []mcp.Tool
+	resources []string
+}
+
+func (r mcpRun) offers(plan mcpPlan) bool {
+	switch plan.Op {
+	case "":
+		return slices.ContainsFunc(r.tools, func(t mcp.Tool) bool {
+			return t.Server == plan.Server && t.Tool == plan.Tool
+		})
+	case opListResources:
+		return slices.Contains(r.resources, mcp.ListResourcesTool)
+	case opListTemplates:
+		return slices.Contains(r.resources, mcp.ListResourceTemplatesTool)
+	case opReadResource:
+		return slices.Contains(r.resources, mcp.ReadResourceTool)
+	default:
+		return false
+	}
+}
+
 // mcpJobs is the runner's RemoteJobHandler for MCP calls. Each call runs on
 // its own goroutine, so the coordinator never waits on a server; it reports
 // awaiting when the call starts and its result when it ends.
@@ -20,14 +46,14 @@ type mcpJobs struct {
 	ctx     context.Context
 	manager *mcp.Manager // nil when no servers are configured
 	updates chan operation.Operation
-	ready   []string
+	catalog mcpRun
 
 	mu      sync.Mutex
 	cancels map[operation.ID]context.CancelFunc
 }
 
-func newMCPJobs(ctx context.Context, manager *mcp.Manager, ready []string) *mcpJobs {
-	return &mcpJobs{ctx: ctx, manager: manager, ready: ready, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}}
+func newMCPJobs(ctx context.Context, manager *mcp.Manager, catalog mcpRun) *mcpJobs {
+	return &mcpJobs{ctx: ctx, manager: manager, catalog: catalog, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}}
 }
 
 func (*mcpJobs) RemoteJobPlanType() operation.RemoteJobPlanType       { return mcpPlanType }
@@ -47,6 +73,11 @@ func (j *mcpJobs) AddRemoteJob(op operation.Operation) error {
 	}
 	if op.Status != operation.StatusReady {
 		go j.finish(operation.FailRemoteJob(op, errInterrupted))
+
+		return nil
+	}
+	if !j.catalog.offers(plan) {
+		go j.finish(operation.FailRemoteJob(op, errors.New("MCP tool not offered in this run")))
 
 		return nil
 	}
@@ -89,7 +120,7 @@ func (j *mcpJobs) run(ctx context.Context, op operation.Operation, state operati
 		return
 	}
 	if plan.Op != "" {
-		text, err := resourceJob(ctx, j.manager, plan, j.ready)
+		text, err := resourceJob(ctx, j.manager, plan, j.catalog.ready)
 		switch {
 		case ctx.Err() != nil && j.ctx.Err() == nil: // canceled by the coordinator
 			j.finish(operation.CancelRemoteJob(op))

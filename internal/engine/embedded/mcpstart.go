@@ -115,7 +115,21 @@ func (s mcpSelection) server(server string, whole bool) (visible, named bool) {
 		return false, false
 	}
 
-	return true, hasTool && scoped || s.policy.Allow != nil
+	return true, hasTool && (scoped || s.approvalNames(server)) || s.policy.Allow != nil
+}
+
+// An approval is an explicit reference only for an eligible tool. It
+// never grants a server access or preapproves an ambiguous name.
+func (s mcpSelection) approvalNames(server string) bool {
+	if s.scope == nil || len(s.scope.Approve) == 0 || s.shared[mcp.Sanitize(server)] {
+		return false
+	}
+	prefix := mcp.Prefix + mcp.Sanitize(server) + "__"
+
+	return toolpolicy.Match(s.scope.Approve, prefix+"*", server) ||
+		slices.ContainsFunc(s.scope.Approve, func(entry string) bool {
+			return strings.HasPrefix(entry, mcp.Prefix) && s.requestedTool(server, prefix, entry)
+		})
 }
 
 // If the server can start, discovery reports its own exclusions instead.

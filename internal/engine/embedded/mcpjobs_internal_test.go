@@ -9,11 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
+
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 // A call found awaiting after a restart fails instead of running twice.
 func TestMCPJobs_InterruptedCallIsNotRepeated(t *testing.T) {
-	jobs := newMCPJobs(t.Context(), nil, nil)
+	jobs := newMCPJobs(t.Context(), nil, mcpRun{})
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
 		Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(`{"server":"s","tool":"t","arguments":{}}`),
 	})
@@ -33,4 +35,41 @@ func TestMCPJobs_InterruptedCallIsNotRepeated(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no update")
 	}
+}
+
+// Ready operations can return from disk without passing through the
+// current translator or tool policy. Only the exact saved identity runs.
+func TestMCPJobs_RequiresOfferedIdentity(t *testing.T) {
+	m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+		"pending": {Command: "/nonexistent/must-not-start"},
+		"ready":   {Command: "/nonexistent/must-not-start"},
+	}, mcp.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = m.Close() })
+	run := mcpRun{ready: []string{"ready"}, tools: []mcp.Tool{{Server: "ready", Tool: "echo"}}, resources: []string{mcp.ListResourcesTool}}
+	jobs := newMCPJobs(t.Context(), m, run)
+	for _, data := range []string{
+		`{"server":"pending","tool":"echo","arguments":{}}`,
+		`{"server":"ready","tool":"hidden","arguments":{}}`,
+		`{"server":"ready","op":"resources/read","uri":"resource"}`,
+	} {
+		spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
+			Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(data),
+		})
+		require.NoError(t, err)
+		op := operation.Operation{ID: operation.ID(data), Type: spec.Type, Version: spec.Version, MaxOutputLength: spec.MaxOutputLength, State: spec.State, Status: operation.StatusReady}
+		require.NoError(t, jobs.AddRemoteJob(op))
+		select {
+		case got := <-jobs.RemoteJobUpdates():
+			require.Equal(t, operation.StatusFailed, got.Status)
+			state, err := operation.DecodeRemoteJobState(got)
+			require.NoError(t, err)
+			require.Contains(t, state.TerminalError, "not offered in this run")
+		case <-time.After(5 * time.Second):
+			t.Fatal("no update")
+		}
+	}
+	require.True(t, run.offers(mcpPlan{Server: "ready", Tool: "echo"}))
+	require.True(t, run.offers(mcpPlan{Op: opListResources}))
+	require.False(t, run.offers(mcpPlan{Op: "unknown"}))
 }

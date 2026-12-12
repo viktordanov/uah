@@ -132,6 +132,7 @@ func TestEmbedded_MCPFiltersBeforeRequiredStartup(t *testing.T) {
 		{name: "review", scope: engine.Scope{Tools: []string{"Bash", "ViewImage"}, NeverAsk: true, CommandTimeout: time.Minute}},
 		{name: "closed", scope: engine.Scope{NoTools: true}},
 		{name: "role", scope: engine.Scope{Tools: []string{"Bash"}}},
+		{name: "approval cannot offer", scope: engine.Scope{Tools: []string{"Bash"}, Approve: []string{"mcp__broken__echo"}}},
 		{name: "denied", policy: toolpolicy.Policy{Deny: []string{"mcp__broken__*"}}},
 		{name: "allowlist", policy: toolpolicy.Policy{Allow: []string{"Bash", "ViewImage"}}},
 		{name: "shortened", policy: shortened},

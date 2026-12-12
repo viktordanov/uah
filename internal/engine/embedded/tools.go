@@ -67,20 +67,21 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	if err != nil {
 		return nil, err
 	}
-	w.mcpReady = catalog.Ready
 	never := w.e.cfg.Approver != nil && w.e.cfg.Approver.Policy() == approval.Never
 	gate := w.mcpGate(approvals, never)
 	gate.approved = scope.mcpApprovals(mp, catalog.Tools)
 	resources := len(catalog.Ready) > 0
 	allowed := scope.mcpTools(mp.tools(catalog.Tools), mp)
+	allowed = slices.DeleteFunc(slices.Clone(allowed), func(t mcp.Tool) bool { return slices.Contains(req.DisallowedTools, t.Name) })
 	if policy.Restricted() {
 		gate.servers = mp.allowsServer
 		w.opAllowed = operationAllowed(policy, allowed, mp.allowsServer)
 	}
 	disallowed := scope.disallowResources(req.DisallowedTools)
-	registry = withMCP(registry, allowed, resources, disallowed, gate)
+	w.mcpRun = mcpRun{ready: catalog.Ready, tools: allowed, resources: bridgeResources(resources, disallowed)}
+	registry = withMCP(registry, w.mcpRun, gate)
 	if w.bridge != nil {
-		w.updateBridge(req, allowed, bridgeResources(resources, disallowed), gate)
+		w.updateBridge(req, gate)
 	}
 	registry = withPatch(registry, offersPatch(w.e.models, req), w.patchGate(approvals, req))
 	registry = w.withAgents(registry, req)
@@ -187,14 +188,13 @@ func bridgeResources(offered bool, disallowed []string) []string {
 // model's own call), and the PreToolUse hooks. A call that needs the user
 // after the run ended, from a background shell, is refused with the
 // reason, as the run's ask is gone.
-func (w *wiring) updateBridge(req core.Request, tools []mcp.Tool, resources []string, gate mcpGate) {
-	tools = slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool { return slices.Contains(req.DisallowedTools, t.Name) })
+func (w *wiring) updateBridge(req core.Request, gate mcpGate) {
 	notify := w.notify
 	if notify == nil {
 		notify = w.emit
 	}
 	w.bridge.update(bridgeState{
-		manager: w.e.cfg.MCP, tools: tools, resources: resources, ready: w.mcpReady, servers: gate.servers, gate: gate,
+		manager: w.e.cfg.MCP, tools: w.mcpRun.tools, resources: w.mcpRun.resources, ready: w.mcpRun.ready, servers: gate.servers, gate: gate,
 		hooks: w.e.cfg.Hooks, hookBase: hooks.Input{
 			Event: hooks.PreToolUse, SessionID: req.SessionID, RunID: req.RunID, Cwd: req.Workspace,
 			Model: req.Model, Effort: req.Effort, TranscriptPath: filepath.Join(w.l.SessionsDir, req.SessionID+".session.jsonl"),

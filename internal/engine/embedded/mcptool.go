@@ -79,16 +79,14 @@ type mcpGate struct {
 	servers func(server string) bool
 }
 
-// withMCP adds the tools the request does not disallow, and with
-// resources, the resource tools it does not disallow.
-func withMCP(r tool.Registry, tools []mcp.Tool, resources bool, disallowed []string, gate mcpGate) tool.Registry {
-	tools = slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool { return slices.Contains(disallowed, t.Name) })
+// withMCP adds this run's tools and resource requests.
+func withMCP(r tool.Registry, run mcpRun, gate mcpGate) tool.Registry {
 	var defs []tool.Definition
-	if resources {
-		defs = slices.DeleteFunc(resourceTools(), func(d tool.Definition) bool { return slices.Contains(disallowed, d.Tool.Name) })
+	if len(run.resources) > 0 {
+		defs = slices.DeleteFunc(resourceTools(), func(d tool.Definition) bool { return !slices.Contains(run.resources, d.Tool.Name) })
 	}
 
-	return mcpRegistry{Registry: r, tools: tools, resources: defs, gate: gate}
+	return mcpRegistry{Registry: r, tools: run.tools, resources: defs, gate: gate}
 }
 
 func (r mcpRegistry) StaticDefinitions() []tool.Definition {
