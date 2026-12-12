@@ -28,10 +28,10 @@ type steerChanges struct {
 	paths []string
 }
 
-// Snapshot the rule state before a live steer. The worker must neither
+// Snapshot the rule state before a live steer or clear. The worker must neither
 // block another job behind a canceled probe nor publish its discoveries
 // until the session actually sends the input.
-func (s *preparedState) steerDraft() *preparedState {
+func (s *preparedState) liveDraft() *preparedState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -43,6 +43,26 @@ func (s *preparedState) cloneDraft() *preparedState {
 		opened: s.opened, source: s.source, baseline: s.baseline, lastProject: s.lastProject,
 		known: maps.Clone(s.known), directoryRules: maps.Clone(s.directoryRules),
 		draft: &steerChanges{base: s}, paths: slices.Clone(s.paths), recent: s.recent.Clone(),
+	}
+}
+
+// A clear supersedes earlier patch notices just as a new baseline in
+// the log does. Keep the live queue and permission observer, which can
+// change while probes run. A response that has already arrived must not
+// regain a deferred task at acceptance.
+func (s *preparedState) acceptClear(next *preparedState, state permissionState, corrections []core.UserInput, deferred *deferredScopes) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.opened, s.baseline, s.lastProject = next.opened, next.baseline, next.lastProject
+	s.known, s.directoryRules, s.delivered = next.known, next.directoryRules, next.delivered
+	s.paths, s.recent = next.paths, next.recent
+	s.modes.remember(state, corrections)
+	if deferred != nil {
+		s.pending.mu.Lock()
+		if s.pending.responding {
+			s.pending.deferred = deferred
+		}
+		s.pending.mu.Unlock()
 	}
 }
 
@@ -149,7 +169,7 @@ func (p *pendingScopes) waiting() *deferredScopes {
 	return p.deferred
 }
 
-func (p *pendingScopes) paths(prior map[string]ruleUpdate) ([]string, string) {
+func (p *pendingScopes) paths(prior map[string]ruleUpdate) ([]string, string, *deferredScopes) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var paths []string
@@ -164,14 +184,15 @@ func (p *pendingScopes) paths(prior map[string]ruleUpdate) ([]string, string) {
 
 	paths = paths[:min(len(paths), 128)]
 	if p.responding && len(paths) != 0 {
-		if p.deferred == nil {
-			p.deferred = &deferredScopes{paths: paths, prior: prior}
+		deferred := p.deferred
+		if deferred == nil {
+			deferred = &deferredScopes{paths: paths, prior: prior}
 		}
 
-		return nil, activeBaseline + first
+		return nil, activeBaseline + first, deferred
 	}
 
-	return paths, first
+	return paths, first, nil
 }
 
 type deferredSteer struct {

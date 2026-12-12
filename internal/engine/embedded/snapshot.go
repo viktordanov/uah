@@ -69,7 +69,7 @@ type preparedState struct {
 	recent    contextprep.Recent
 	source    *ruleSource
 	baseline  string
-	draft     *steerChanges // only on a worker preparing a single live user input
+	draft     *steerChanges // on a worker until it starts a replacement baseline
 }
 
 // replayPrepared uses the run's existing store read. No session sidecar or

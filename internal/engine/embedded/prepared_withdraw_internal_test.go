@@ -66,7 +66,10 @@ func TestPreparedContextAnswerBeforeAcceptance(t *testing.T) {
 	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, ID: inbox.ID(original.ID)}})
 	state.pending.claim()
 	live := w.liveInput(req)
-	live(t.Context(), nil)
+	clearBatch := live(t.Context(), nil)
+	require.Nil(t, state.pending.waiting(), "a prepared clear is still private")
+	require.NotNil(t, clearBatch.commit)
+	clearBatch.commit()
 	require.NotNil(t, state.pending.waiting())
 	batch := live(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"})
 	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemModelResponse})
@@ -74,4 +77,37 @@ func TestPreparedContextAnswerBeforeAcceptance(t *testing.T) {
 		require.False(t, strings.Contains(in.Text, "original rule"))
 	}
 	require.Empty(t, state.paths)
+}
+
+// The coordinator can record the answer after the live clear worker
+// finishes but before the session accepts its batch. Do not revive the
+// answered paths even if an earlier prepared clear was superseded.
+func TestPreparedContextAnswerBeforeClearAcceptance(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "api"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "api", "AGENTS.md"), []byte("original rule"), 0o600))
+	getenv := func(string) string { return "" }
+	req := core.Request{SessionID: "s", Workspace: root}
+	w := wiring{e: New(Config{ContextPreparation: true, Getenv: getenv}), getenv: getenv, mode: &modeCell{mode: approval.ModeWorkspace}}
+	state := &preparedState{known: map[string]string{}, source: w.ruleSource(req)}
+	w.prepared = state
+	task := core.UserInput{ID: "first", Text: "api/item.go"}
+	w.prepare(t.Context(), req, state, []core.UserInput{task}, false)
+	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, ID: inbox.ID(task.ID)}})
+	state.pending.claim()
+	prepare := w.liveInput(req)
+	prepare(t.Context(), nil)
+	batch := prepare(t.Context(), nil)
+	require.Nil(t, state.pending.waiting())
+	require.NotEmpty(t, state.paths)
+	require.NotEmpty(t, state.directoryRules)
+	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemModelResponse})
+	require.Equal(t, batch.messages, batch.commit())
+	require.Empty(t, state.paths)
+	require.Empty(t, state.directoryRules)
+	require.Nil(t, state.pending.waiting())
+	for _, in := range prepare(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"}).commit() {
+		require.NotContains(t, in.Text, "original rule")
+	}
 }

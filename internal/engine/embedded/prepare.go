@@ -37,6 +37,8 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 	permissions := permissionFingerprint(state.mode, policy, f)
 	project := s.project(req, f)
 	var corrections []core.UserInput
+	var clearBase *preparedState
+	var deferred *deferredScopes
 	if !s.opened || reset {
 		// Only record what the baseline actually delivers. When the
 		// project has changed since setup, its own correction (and its
@@ -52,7 +54,14 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		// A pending steer survives the clear. Recheck its named paths
 		// from scratch, discarding changes for unrelated earlier tasks.
 		var pending string
-		s.paths, pending = s.pending.paths(s.directoryRules)
+		scopes := &s.pending
+		if reset && s.draft != nil {
+			// A clear builds a complete replacement on the worker, not
+			// just a delta. Only the live task queue keeps changing.
+			clearBase, s.draft = s.draft.base, nil
+			scopes = &clearBase.pending
+		}
+		s.paths, pending, deferred = scopes.paths(s.directoryRules)
 		if pending != "" {
 			// Keep only the first surviving input's digest in the opaque ID.
 			corrections[0].ID = preparedID + liveBaseline + pending + "." + strings.TrimPrefix(corrections[0].ID, preparedID)
@@ -80,7 +89,13 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		out = append(s.withdrawRules(corrections), messages...)
 	}
 	batch := liveBatch{messages: out}
-	if draft := s.draft; draft != nil {
+	if clearBase != nil {
+		batch.commit = func() []core.UserInput {
+			clearBase.acceptClear(s, state, corrections, deferred)
+
+			return out
+		}
+	} else if draft := s.draft; draft != nil {
 		batch.commit = func() []core.UserInput {
 			return draft.base.acceptSteer(state, draft.paths, out, retry)
 		}
@@ -100,11 +115,11 @@ func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInp
 				return liveBatch{}
 			}
 
-			return w.prepare(ctx, req, w.prepared, nil, true)
+			return w.prepare(ctx, req, w.prepared.liveDraft(), nil, true)
 		}
 		messages := w.withMentions(req, []core.UserInput{*in})
 		if w.prepared != nil && in.Role != core.RoleDeveloper {
-			return w.prepare(ctx, req, w.prepared.steerDraft(), messages, false)
+			return w.prepare(ctx, req, w.prepared.liveDraft(), messages, false)
 		}
 
 		return liveBatch{messages: messages}

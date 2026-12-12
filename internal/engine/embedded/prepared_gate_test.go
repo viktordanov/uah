@@ -1,6 +1,7 @@
 package embedded_test
 
 import (
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -83,4 +84,55 @@ func TestPreparedContextInterruptLivePreparation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A live clear can be probing the shell while an earlier model response
+// needs to record a patch refusal. Neither its decision nor a subsequent
+// interrupt should have to wait for the probe.
+func TestPreparedContextClearDuringPatch(t *testing.T) {
+	response := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(response) })
+	defer finish()
+	reply := applyPatch(apiPatch)[0]
+	reply.Gate = response
+	e := newEnv(t, reply, fakellm.Reply{Text: "done"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "review changes first")
+	cfg, arm, wait, resume := gatedProbe(t, e)
+	defer resume()
+	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+	_, err := s.Submit("inspect the project")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	ev.until("first turn", isA[core.TurnStarted])
+	arm()
+	require.NoError(t, s.Clear())
+	wait()
+	finish()
+	next := func(match func(core.Event) bool) core.Event {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case e, ok := <-s.Events():
+				require.True(t, ok)
+				if match(e) {
+					return e
+				}
+			case <-deadline:
+				t.Fatal("coordinator waited for live clear I/O")
+			}
+		}
+	}
+	next(isA[core.TurnStarted])
+	require.NoFileExists(t, filepath.Join(e.Workspace, "api/new.go"))
+	require.NoError(t, s.Interrupt())
+	result := next(isA[core.RunFinished]).(core.RunFinished)
+	require.Equal(t, core.StatusInterrupted, result.Result.Status)
+	resume()
+	ev.idle()
+	send(t, s, ev, "next")
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	assert.Equal(t, []string{"next"}, req[1].UserTexts)
+	assert.Len(t, req[1].DeveloperTexts, 1, "interrupted clear takes effect on the next run")
 }
