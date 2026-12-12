@@ -36,6 +36,8 @@ type SessionDisk struct {
 	Bytes        DiskBytes `json:"bytes"`
 
 	modified time.Time
+	recorded time.Time
+	held     bool
 }
 
 // DiskBytes are apparent sizes, not allocated blocks or a promise of
@@ -74,6 +76,7 @@ type diskScan struct {
 	rows   map[string]*SessionDisk
 	images map[string]*diskImage
 	shared DiskBytes
+	tail   []byte // two blocks reused for transcript activity reads
 }
 
 // DiskUsage scans the state files only on request. It never opens the
@@ -124,6 +127,11 @@ func (d *diskScan) report(now time.Time) DiskReport {
 		Shared:   d.shared, Total: d.shared, Skipped: d.skipped,
 	}
 	for _, row := range d.rows {
+		// Like unused, trust the last item over an import's sidecar
+		// creation time. A later held message or run is real activity.
+		if !row.recorded.IsZero() && (row.Bytes.Runs == 0 && !row.held || row.recorded.After(row.LastActivity)) {
+			row.LastActivity = row.recorded
+		}
 		row.LastActivity = cmp.Or(row.LastActivity, row.modified).UTC()
 		row.AgeSeconds = max(0, int64(now.Sub(row.LastActivity)/time.Second))
 		row.Bytes.sum()
@@ -172,15 +180,17 @@ func (d *diskScan) session(ctx context.Context, e diskFile) error {
 			if diskSessionID.MatchString(sc.Parent) {
 				row.Parent = sc.Parent
 			}
+			row.held = len(sc.Held) > 0
 			row.LastActivity = cmp.Or(sc.LastActivity, sc.Created)
+			if row.held && sc.Created.After(row.LastActivity) {
+				row.LastActivity = sc.Created
+			}
 			for _, text := range sc.Queued {
 				d.reference(row, text)
 			}
 		}
 	case sessionFileSuffix:
-		if len(d.images) > 0 {
-			return d.transcriptImages(ctx, row, e)
-		}
+		return d.transcript(ctx, row, e)
 	}
 
 	return nil
@@ -203,7 +213,7 @@ func (d *diskScan) run(ctx context.Context, e diskFile) error {
 	}
 	dir, err := openDiskChild(e.dir, e.Name(), true)
 	if err != nil {
-		return err
+		return d.openError(err)
 	}
 	defer dir.Close()
 

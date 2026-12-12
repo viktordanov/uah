@@ -87,7 +87,7 @@ func (d *diskScan) scratchSize(ctx context.Context, row *SessionDisk, e diskFile
 func (d *diskScan) goCache(ctx context.Context, sessions *os.File, row *SessionDisk, scratch string, cache diskFile) error {
 	dir, err := openDiskChild(cache.dir, cache.Name(), true)
 	if err != nil {
-		return err
+		return d.openError(err)
 	}
 	defer dir.Close()
 	info, err := dir.Stat()

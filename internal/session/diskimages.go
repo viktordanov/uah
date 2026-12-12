@@ -44,13 +44,8 @@ func (d *diskScan) reference(row *SessionDisk, text string) {
 // transcriptImages visits complete lines only, decoding only candidates
 // containing an image tag. Tool output and quoted tags in a model response
 // are not image attachments. No blob or transcript is kept in memory.
-func (d *diskScan) transcriptImages(ctx context.Context, row *SessionDisk, e diskFile) error {
-	f, err := openDiskChild(e.dir, e.Name(), false)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	r := bufio.NewReaderSize(io.LimitReader(f, e.Size()), 64<<10)
+func (d *diskScan) transcriptImages(ctx context.Context, row *SessionDisk, src io.Reader) error {
+	r := bufio.NewReaderSize(src, 64<<10)
 	var line []byte
 	for {
 		if err := ctx.Err(); err != nil {
@@ -88,7 +83,7 @@ func (d *diskScan) inputImages(row *SessionDisk, line []byte) {
 		Type string                          `json:"type"`
 		Data struct{ Item sessionfile.Item } `json:"data"`
 	}
-	if json.Unmarshal(line, &record) != nil || record.Type != "item" || record.Data.Item.Kind != sessionfile.KindInput {
+	if json.Unmarshal(line, &record) != nil || record.Type != diskItemType || record.Data.Item.Kind != sessionfile.KindInput {
 		return
 	}
 	var input sessionfile.Input

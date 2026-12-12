@@ -186,3 +186,109 @@ func TestDiskUsageLinksAndSpecialFiles(t *testing.T) {
 	_, err = session.DiskUsage(ctx, root)
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+func TestDiskUsageImportedActivity(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const history = `{"type":"session","data":{"Version":2,"Session":{"ID":"import","CreatedAt":"2019-01-01T00:00:00Z"}}}
+{"type":"item","data":{"Item":{"Sequence":1,"RecordedAt":"2020-04-04T00:00:00Z","Kind":"input","Data":{"Kind":"external","Payload":"hello"}}}}
+{"type":"item","data":{"Item":{"Sequence":2,"RecordedAt":"2020-04-03T00:00:00Z","Kind":"turn","Data":{}}}}
+{"type":"operation","data":{"Item":{"RecordedAt":"2027-01-01T00:00:00Z"}}}
+{"type":"item","data":{"Item":{"Sequence":3,"RecordedAt":"2028-01-01T00:00:00Z"}}}`
+	// The last item above is syntactically valid but lacks its committing
+	// newline. The last committed item also predates the preceding one.
+	for _, id := range []string{"plain", "import", "held", "later-item"} {
+		diskWrite(t, root, "sessions/"+id+".session.jsonl", history)
+	}
+	const converted = `{"created":"2024-01-01T00:00:00Z","last_activity":"2025-01-01T00:00:00Z"`
+	diskWrite(t, root, "sessions/import.uah.json", converted+"}")
+	diskWrite(t, root, "sessions/held.uah.json", converted+`,"held":["findings"]}`)
+	diskWrite(t, root, "sessions/later-item.uah.json", `{"created":"2019-01-01T00:00:00Z","held":["earlier"]}`)
+	diskWrite(t, root, "sessions/never.uah.json", `{"created":"2024-01-01T00:00:00Z"}`)
+
+	unused, err := session.Unused(root, nil)
+	require.NoError(t, err)
+	require.Len(t, unused, 5)
+	want := map[string]time.Time{}
+	for _, info := range unused {
+		want[info.ID] = info.LastActivity
+	}
+	assert.Equal(t, "2020-04-03", want["import"].Format(time.DateOnly))
+	assert.Equal(t, "2025-01-01", want["held"].Format(time.DateOnly))
+	got, err := session.DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, got.Sessions, len(want))
+	for _, row := range got.Sessions {
+		assert.Equal(t, want[row.ID], row.LastActivity, row.ID)
+	}
+	assert.Equal(t, history, readDiskTranscript(t, root, "import"))
+	assert.NoFileExists(t, filepath.Join(root, "sessions", "import.lock"))
+	assert.NoFileExists(t, filepath.Join(root, "uah.db"))
+}
+
+func readDiskTranscript(t *testing.T, root, id string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "sessions", id+".session.jsonl"))
+	require.NoError(t, err)
+
+	return string(b)
+}
+
+func TestDiskUsageLargeTranscriptTail(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "sessions", "large.session.jsonl")
+	require.NoError(t, os.Mkdir(filepath.Dir(path), 0o700))
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	write := func(s string) {
+		t.Helper()
+		_, err := f.WriteString(s)
+		require.NoError(t, err)
+	}
+	block := strings.Repeat("x", 64<<10)
+	// All three records are larger than the image attribution limit.
+	// The operation has an item-shaped field, and the final item is torn.
+	for _, record := range []struct{ kind, date string }{
+		{"item", "2020-02-01"}, {"operation", "2023-02-01"}, {"item", "2025-02-01"},
+	} {
+		write(fmt.Sprintf(`{"type":%q,"data":{"Item":{"Sequence":1,"RecordedAt":"%sT12:34:56.001Z","Kind":"tool_call_status","Data":"`, record.kind, record.date))
+		for range 129 {
+			write(block)
+		}
+		if record.date != "2025-02-01" {
+			write("\"}}}\n")
+		}
+	}
+	require.NoError(t, f.Close())
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	got, err := session.DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, got.Sessions, 1)
+	assert.Equal(t, "2020-02-01T12:34:56.001Z", got.Sessions[0].LastActivity.Format(time.RFC3339Nano))
+	assert.Equal(t, before.Size(), got.Total.Transcript)
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, before.Size(), after.Size())
+	assert.Equal(t, before.ModTime(), after.ModTime())
+}
+
+func TestDiskUsageRunAndLiveActivity(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const item = `{"type":"item","data":{"Item":{"Sequence":1,"RecordedAt":"2022-01-01T00:00:00Z"}}}` + "\n"
+	diskWrite(t, root, "sessions/done.session.jsonl", item)
+	diskWrite(t, root, "runs/done/summary.json", `{"session_id":"done","started_at":"2023-01-01T00:00:00Z","wall_ms":2500}`)
+	diskWrite(t, root, "sessions/live.session.jsonl", item)
+	diskWrite(t, root, "sessions/live.uah.json", `{"last_activity":"2020-01-01T00:00:00Z"}`)
+	diskWrite(t, root, "runs/live/summary.json", `{"session_id":"live","started_at":"2021-01-01T00:00:00Z","status":"running"}`)
+
+	got, err := session.DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, got.Sessions, 2)
+	want := map[string]string{"done": "2023-01-01T00:00:02.5Z", "live": "2022-01-01T00:00:00Z"}
+	for _, row := range got.Sessions {
+		assert.Equal(t, want[row.ID], row.LastActivity.Format(time.RFC3339Nano), row.ID)
+	}
+}

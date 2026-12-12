@@ -23,6 +23,8 @@ type diskFile struct {
 	dir *os.File
 }
 
+var errDiskReplacement = errors.New("file replaced by a link or special file")
+
 // openDiskChild keeps a replaced directory from leading the scan through a
 // symlink. Nonblocking opens also keep a FIFO swapped for a file from
 // hanging the command.
@@ -42,10 +44,15 @@ func openDiskChild(dir *os.File, name string, directory bool) (*os.File, error) 
 	f := os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name))
 	if !directory {
 		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || linked(info) {
+		if err != nil {
 			_ = f.Close()
 
-			return nil, fs.ErrInvalid
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || linked(info) {
+			_ = f.Close()
+
+			return nil, errDiskReplacement
 		}
 	}
 
@@ -129,18 +136,25 @@ func (w *diskWalker) entries(ctx context.Context, dir *os.File, visit func(diskF
 	}
 }
 
-func (w *diskWalker) children(ctx context.Context, parent *os.File, name string, visit func(diskFile) error) error {
-	f, err := openDiskChild(parent, name, true)
+// Between Readdir and openat, a live session can remove a temporary
+// directory or replace it with a link. Other open errors still matter.
+func (w *diskWalker) openError(err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil // an absent state subdirectory or a concurrent removal
+		return nil
 	}
-	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, errDiskReplacement) {
 		w.skipped++
 
 		return nil
 	}
+
+	return err
+}
+
+func (w *diskWalker) children(ctx context.Context, parent *os.File, name string, visit func(diskFile) error) error {
+	f, err := openDiskChild(parent, name, true)
 	if err != nil {
-		return err
+		return w.openError(err)
 	}
 	defer f.Close()
 
@@ -156,7 +170,7 @@ func (w *diskWalker) measure(ctx context.Context, e diskFile) (int64, time.Time,
 	}
 	dir, err := openDiskChild(e.dir, e.Name(), true)
 	if err != nil {
-		return 0, last, err
+		return 0, time.Time{}, w.openError(err)
 	}
 	defer dir.Close()
 
