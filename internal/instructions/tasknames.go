@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -108,6 +109,7 @@ func (s Scope) taskRules(root *os.Root, dirs []string, delivered func(string) bo
 // Visit parents before their children and group aliases of the same
 // parent together. Even a task naming 128 siblings scans it only once.
 func (r *scopedReader) spellDirs(dirs []string, names taskNames) error {
+	budget := namingBudget{entries: 4096, stats: 256}
 	levels := map[int][]string{}
 	for _, dir := range dirs {
 		depth := strings.Count(dir, string(filepath.Separator))
@@ -128,7 +130,7 @@ func (r *scopedReader) spellDirs(dirs []string, names taskNames) error {
 			children[parent] = append(children[parent], dir)
 		}
 		for _, parent := range slices.Sorted(maps.Keys(children)) {
-			if err := r.spellChildren(parent, children[parent], names); err != nil {
+			if err := r.spellChildren(parent, children[parent], names, &budget); err != nil {
 				failures = append(failures, fmt.Errorf("check directories under %q: %w", parent, err))
 			}
 		}
@@ -142,7 +144,7 @@ type requestedDir struct {
 	info os.FileInfo
 }
 
-func (r *scopedReader) spellChildren(parent string, dirs []string, names taskNames) error {
+func (r *scopedReader) spellChildren(parent string, dirs []string, names taskNames, budget *namingBudget) error {
 	dir, err := r.directory(parent)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -171,21 +173,71 @@ func (r *scopedReader) spellChildren(parent string, dirs []string, names taskNam
 		case !info.IsDir():
 			continue
 		default:
-			pending = append(pending, requestedDir{rel, info})
+			d := requestedDir{rel, info}
+			if name := d.direct(dir); name != "" && names.match(d, parent, name) {
+				continue
+			}
+			pending = append(pending, d)
 		}
 		names[rel] = "" // no rules or removals until the identity matches
 	}
 	if len(pending) > 0 {
-		failures = append(failures, matchDirectories(dir, parent, pending, names))
+		failures = append(failures, budget.matchDirectories(dir, parent, pending, names))
 	}
 
 	return errors.Join(failures...)
 }
 
+// Ask for the stored basename through a no-follow handle first. The
+// kernel's path is never used for a read. Recheck just the basename
+// against the same pinned parent and the original directory identity.
+func (d requestedDir) direct(dir *os.Root) string {
+	f, err := dir.OpenFile(filepath.Base(d.rel), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(opened, d.info) {
+		return ""
+	}
+	path := openedPath(f)
+	name := filepath.Base(path)
+	if !filepath.IsAbs(path) || name == "." || name == ".." || !allowedPath(name) || !filepath.IsLocal(name) {
+		return ""
+	}
+	entry, err := dir.Lstat(name)
+	if err != nil || !os.SameFile(entry, d.info) {
+		return ""
+	}
+
+	return name
+}
+
+// A missing descriptor path (for example without procfs) may need a
+// listing. Share these limits across every parent in one lookup.
+type namingBudget struct{ entries, stats int }
+
+var errDirectoryBudget = errors.New("directory spelling lookup exceeded its scan limit")
+
+func (names taskNames) match(d requestedDir, parent, base string) bool {
+	stored := filepath.Join(parent, base)
+	if !allowedPath(stored) {
+		return false
+	}
+	if stored == d.rel {
+		delete(names, d.rel)
+	} else {
+		names[d.rel] = stored
+	}
+
+	return true
+}
+
 // Read the pinned parent in bounded batches. Filter ASCII candidates
 // first. Case folding is not proof of identity, and a Unicode alias
 // may have a different normalization from its stored spelling.
-func matchDirectories(dir *os.Root, parent string, want []requestedDir, names taskNames) error {
+func (b *namingBudget) matchDirectories(dir *os.Root, parent string, want []requestedDir, names taskNames) error {
 	f, err := dir.Open(".")
 	if err != nil {
 		return err
@@ -202,30 +254,25 @@ func matchDirectories(dir *os.Root, parent string, want []requestedDir, names ta
 		}
 	}
 	for {
-		list, err := f.Readdirnames(256)
+		if b.entries == 0 {
+			return errDirectoryBudget
+		}
+		list, err := f.Readdirnames(min(256, b.entries))
+		b.entries -= len(list)
 		for _, name := range list {
 			if !unicode && asciiName(name) && !ascii[strings.ToLower(name)] {
 				continue
 			}
+			if b.stats == 0 {
+				return errDirectoryBudget
+			}
+			b.stats--
 			entry, statErr := dir.Lstat(name)
 			if statErr != nil || !entry.IsDir() {
 				continue
 			}
-			stored := filepath.Join(parent, name)
-			if !allowedPath(stored) {
-				continue
-			}
 			want = slices.DeleteFunc(want, func(d requestedDir) bool {
-				if !os.SameFile(d.info, entry) {
-					return false
-				}
-				if stored == d.rel {
-					delete(names, d.rel)
-				} else {
-					names[d.rel] = stored
-				}
-
-				return true
+				return os.SameFile(d.info, entry) && names.match(d, parent, name)
 			})
 			if len(want) == 0 {
 				return nil

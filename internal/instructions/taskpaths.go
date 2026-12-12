@@ -10,7 +10,7 @@ import (
 // TaskPaths extracts explicit path mentions only. No directory search or
 // shell interpretation: an unquoted word must include a slash or start
 // with @. Quoted paths can have spaces. A source location's line and
-// column suffix does not belong to the path.
+// column suffix is stripped from unquoted paths.
 func TaskPaths(text string) []string {
 	const maxPaths = 32
 	var paths []string
@@ -26,26 +26,8 @@ func TaskPaths(text string) []string {
 		if at == nil {
 			break
 		}
-		word := text[at[0]:at[1]]
-		literal := strings.ContainsRune("\"'`", rune(word[0]))
+		p := taskWord(text[at[0]:at[1]])
 		text = text[at[1]:]
-		word = strings.TrimLeft(word, ",;:{}<>\"'`!?")
-		// Keep a final traversal component through punctuation cleanup.
-		// Otherwise "api/.." would select api rather than being rejected.
-		clean := strings.TrimRight(word, ".,;:{}<>\"'`!?")
-		if strings.HasSuffix(clean, "/") && strings.HasPrefix(word[len(clean):], "..") {
-			continue
-		}
-		word = linkText(clean)
-		if !literal {
-			word = linkText(unemphasize(word))
-		}
-		p, mention := strings.CutPrefix(word, "@")
-		if p == "" || (!mention && !strings.ContainsRune(p, '/')) ||
-			strings.Contains(p, "://") || strings.ContainsAny(p, "$~*?\\") {
-			continue
-		}
-		p = locationSuffix.ReplaceAllString(p, "")
 		// A protected directory above the workspace is not an
 		// instruction source. Scope checks absolute paths relative
 		// to its root. Reject traversal before filepath.Rel cleans it.
@@ -61,6 +43,40 @@ func TaskPaths(text string) []string {
 	}
 
 	return paths
+}
+
+// Quoted paths are literal. A trailing exclamation point, a line-like
+// suffix or square brackets can distinguish two different directories.
+func taskWord(word string) string {
+	last := len(word) - 1
+	quoted := last > 0 && strings.ContainsRune("\"'`", rune(word[0])) && word[last] == word[0]
+	if quoted {
+		word = word[1:last]
+	} else {
+		word = strings.TrimLeft(word, ",;:{}<>\"'`!?")
+		// Do not turn a final traversal component into its parent.
+		clean := strings.TrimRight(word, ".,;:{}<>\"'`!?")
+		if strings.HasSuffix(clean, "/") && strings.HasPrefix(word[len(clean):], "..") {
+			return ""
+		}
+		word = linkText(unemphasize(linkText(clean)))
+		if strings.ContainsRune(word, '?') {
+			return ""
+		}
+		word = locationSuffix.ReplaceAllString(word, "")
+	}
+	if strings.Contains(word, "://") || strings.ContainsAny(word, "$~*\\") {
+		return ""
+	}
+	if quoted && strings.ContainsRune(word, '/') {
+		return word
+	}
+	path, mention := strings.CutPrefix(word, "@")
+	if !mention && !strings.ContainsRune(path, '/') {
+		return ""
+	}
+
+	return path
 }
 
 // Unwrap paired Markdown emphasis around a path. Keep wildcards in

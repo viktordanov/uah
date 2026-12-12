@@ -521,3 +521,56 @@ func TestScopedUTF8LimitCountsRejectedBytes(t *testing.T) {
 	require.ErrorContains(t, err, "UTF-8")
 	require.ErrorContains(t, err, "verification limit")
 }
+
+// Only remove the actual pair of delimiters. A quoted filename
+// can have a sibling that differs by one punctuation mark.
+func TestTaskPathsQuotedPunctuation(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scope := instructions.Scope{Root: root}
+	scopedFile(t, root, "api/generated/AGENTS.md", "wrong rule")
+	for _, name := range []string{"api/generated!", "api/generated.", "api/generated:", "api/generated?", "api/generated;", "api/generated}", "api/generated'", "api/generated:12", "api/[linked]", "[outer/path]", "!odd/file", "api/with space!"} {
+		for _, quote := range []string{"\x60", "\"", "'"} {
+			if strings.Contains(name, quote) {
+				continue
+			}
+			paths := instructions.TaskPaths("edit " + quote + name + quote + ".")
+			assert.Equal(t, []string{name}, paths, name)
+		}
+	}
+	scopedFile(t, root, "api/generated!/AGENTS.md", "right rule")
+	rules, err := scope.Refresh(instructions.TaskPaths("edit \x60api/generated!\x60"), nil)
+	require.NoError(t, err)
+	require.Len(t, rules, 2)
+	assert.Equal(t, "right rule", rules[1].Text)
+}
+
+func BenchmarkScopedUnicode(b *testing.B) {
+	root := b.TempDir()
+	for i := range 1536 {
+		f, err := os.Create(filepath.Join(root, fmt.Sprintf("file%d", i)))
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+	var paths []string
+	for i := range 12 {
+		base := fmt.Sprintf("проба%d", i)
+		if err := os.Mkdir(filepath.Join(root, base), 0o700); err != nil {
+			b.Fatal(err)
+		}
+		paths = append(paths, base+"/new.go")
+	}
+	scope := instructions.Scope{Root: root}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rules, err := scope.Refresh(paths, nil)
+		if err != nil || len(rules) != len(paths) {
+			b.Fatalf("got %d siblings, err %v", len(rules), err)
+		}
+	}
+}
