@@ -148,7 +148,7 @@ func TestPruneCachesBudgetAfterTrim(t *testing.T) {
 				cacheWrite(t, filepath.Join(trimmed.dir, cachePin), "")
 			}
 			sessions, idx := trimmed.index(t)
-			require.NoError(t, lockCacheDeletion(sessions))
+			require.NoError(t, lockCachePrune(sessions))
 			var out CachePrune
 			require.NoError(t, out.discover(t.Context(), sessions, idx))
 			require.Equal(t, int64(6), out.Managed)
@@ -255,7 +255,7 @@ func TestPruneCachesBudgetStableProtectedBytes(t *testing.T) {
 			protected := cacheSession(t, t.TempDir(), "protected", "", 3*time.Hour)
 			eligible := cacheSession(t, protected.state, "eligible", "", 2*time.Hour)
 			sessions, idx := protected.index(t)
-			require.NoError(t, lockCacheDeletion(sessions))
+			require.NoError(t, lockCachePrune(sessions))
 			var out CachePrune
 			require.NoError(t, out.discover(t.Context(), sessions, idx))
 			slices.SortFunc(out.Caches, func(a, b CacheItem) int { return a.LastUsed.Compare(b.LastUsed) })
@@ -280,6 +280,48 @@ func TestPruneCachesBudgetStableProtectedBytes(t *testing.T) {
 			require.NotEmpty(t, out.Caches[0].Reason)
 			assert.FileExists(t, protected.payload)
 			assert.NoFileExists(t, eligible.payload)
+		})
+	}
+}
+
+func TestPruneCachesLastCandidateChanges(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"alone", "followed by recent", "followed by pinned", "after selection"} {
+		t.Run(name, func(t *testing.T) {
+			last := cacheSession(t, t.TempDir(), "last", "", 4*time.Hour)
+			var selected int64
+			switch name {
+			case "followed by recent":
+				cacheSession(t, last.state, "recent", "", time.Hour)
+			case "followed by pinned":
+				pinned := cacheSession(t, last.state, "pinned", "", 3*time.Hour)
+				cacheWrite(t, filepath.Join(pinned.dir, cachePin), "")
+			case "after selection":
+				cacheSession(t, last.state, "first", "", 5*time.Hour)
+				selected = 3
+			}
+			sessions, idx := last.index(t)
+			require.NoError(t, lockCachePrune(sessions))
+			var out CachePrune
+			require.NoError(t, out.discover(t.Context(), sessions, idx))
+			slices.SortFunc(out.Caches, func(a, b CacheItem) int { return a.LastUsed.Compare(b.LastUsed) })
+			added := cacheData(t, last.dir, "added")
+			for _, del := range []bool{false, true} {
+				report := out
+				report.Caches = slices.Clone(out.Caches)
+				plan := CachePolicy{Delete: del, Budget: new(int64), OlderThan: 2 * time.Hour}
+				err := report.apply(t.Context(), sessions, idx, plan, time.Now())
+				assert.ErrorContains(t, err, "cannot determine cache budget")
+				assert.Zero(t, report.OverBudget, "no exact overage after a change")
+				assert.Equal(t, selected, report.Selected)
+				if del {
+					assert.Equal(t, selected, report.Removed)
+				} else {
+					assert.Zero(t, report.Removed)
+				}
+				assert.FileExists(t, last.payload)
+				assert.FileExists(t, added)
+			}
 		})
 	}
 }

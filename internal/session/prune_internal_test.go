@@ -264,7 +264,14 @@ func TestPruneCachesRecheckBeforeDelete(t *testing.T) {
 				require.NoError(t, os.Remove(filepath.Join(f.sessions, f.id+cacheRecordSuffix)))
 			}
 			var budget int64
-			require.NoError(t, out.apply(t.Context(), sessions, idx, CachePolicy{Delete: true, Budget: &budget}, time.Now()))
+			err := out.apply(t.Context(), sessions, idx, CachePolicy{Delete: true, Budget: &budget}, time.Now())
+			if name == "reopen" || name == "pin" {
+				require.NoError(t, err)
+				assert.Equal(t, int64(3), out.OverBudget)
+			} else {
+				require.ErrorContains(t, err, "cannot determine cache budget")
+				assert.Zero(t, out.OverBudget)
+			}
 			assert.Zero(t, out.Removed)
 			assert.FileExists(t, f.payload)
 		})

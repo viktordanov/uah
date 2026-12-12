@@ -13,14 +13,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A destructive pass must hold the store lock from discovery through
-// the last unlink. Otherwise a second pass could count a busy family's
-// old bytes and evict another cache to satisfy the same budget.
-// Locking the already open directory creates no lock file. Close releases it.
-func lockCacheDeletion(sessions *os.File) error {
+// Previews and deletions both take exclusive family locks. Serialize
+// them before discovery so another pass can't mistake verification of
+// an old cache for session activity and select a newer cache instead.
+// Locking the open read-only directory creates no file. Close releases it.
+func lockCachePrune(sessions *os.File) error {
 	err := unix.Flock(int(sessions.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	if errors.Is(err, unix.EWOULDBLOCK) {
-		return errors.New("another cache deletion is in progress, retry when it finishes")
+		return errors.New("another cache deletion or preview is in progress, retry when it finishes")
 	}
 
 	return err

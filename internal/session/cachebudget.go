@@ -12,7 +12,7 @@ import (
 type cacheBudget struct {
 	limit   int64
 	caches  []CacheItem
-	changed error
+	changed bool
 }
 
 func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIndex, policy CachePolicy, at time.Time) error {
@@ -37,9 +37,6 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 			c.Action, c.Reason = "keep", "too recent"
 		case budget != nil && remaining <= budget.limit:
 			c.Action, c.Reason = "keep", "within budget"
-		case budget != nil && budget.changed != nil:
-			c.Reason = cacheChanged
-			return budget.changed
 		default:
 			err := c.recheck(ctx, sessions, idx, policy.Delete, budget)
 
@@ -50,7 +47,9 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 			if budget != nil && c.Reason != "" {
 				// A new lease or pin alone is a safe skip. Check the
 				// original bytes before considering another cache.
-				budget.remeasure(ctx, sessions, idx, c)
+				if err := budget.remeasure(ctx, sessions, idx, c); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -86,7 +85,7 @@ func (b *cacheBudget) checkComplete() error {
 // An invalidated total cannot support an exact overage in a partial
 // report. Keep counts of actions already taken and explain later skips.
 func (b *cacheBudget) finish(out *CachePrune, remaining int64) {
-	if b.changed == nil {
+	if !b.changed {
 		out.OverBudget = max(remaining-b.limit, 0)
 
 		return
@@ -115,26 +114,29 @@ func (b *cacheBudget) confirm(ctx context.Context, sessions *os.File, idx cacheI
 		if other == candidate || other.Kind != managedCache || other.Bytes == 0 || other.Action == "deleted" || other.Action == "would delete" {
 			continue
 		}
-		b.remeasure(ctx, sessions, idx, other)
-		if b.changed != nil {
-			return b.changed
+		if err := b.remeasure(ctx, sessions, idx, other); err != nil {
+			return err
 		}
 		need -= other.Bytes
 	}
 	if need >= 0 {
-		b.changed = fmt.Errorf("cannot determine cache budget: %s, rerun to measure again", cacheChanged)
+		b.changed = true
+		return fmt.Errorf("cannot determine cache budget: %s, rerun to measure again", cacheChanged)
 	}
 
-	return b.changed
+	return nil
 }
 
-func (b *cacheBudget) remeasure(ctx context.Context, sessions *os.File, idx cacheIndex, c *CacheItem) {
-	if !c.sameBytes(ctx, sessions, idx) {
-		b.changed = ctx.Err()
-		if b.changed == nil {
-			b.changed = fmt.Errorf("cannot determine cache budget: %s in %s, rerun to measure again", cacheChanged, c.Path)
-		}
+func (b *cacheBudget) remeasure(ctx context.Context, sessions *os.File, idx cacheIndex, c *CacheItem) error {
+	if c.sameBytes(ctx, sessions, idx) {
+		return nil
 	}
+	b.changed = true
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	return fmt.Errorf("cannot determine cache budget: %s in %s, rerun to measure again", cacheChanged, c.Path)
 }
 
 // Read-only verification has the same scope as discovery, including

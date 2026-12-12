@@ -76,10 +76,8 @@ func PruneCaches(ctx context.Context, stateDir string, policy CachePolicy) (Cach
 		return out, fmt.Errorf("open cache records: %w", err)
 	}
 	defer sessions.Close()
-	if policy.Delete {
-		if err := lockCacheDeletion(sessions); err != nil {
-			return out, fmt.Errorf("lock cache store: %w", err)
-		}
+	if err := lockCachePrune(sessions); err != nil {
+		return out, fmt.Errorf("lock cache store: %w", err)
 	}
 	index, err := indexCaches(ctx, sessions)
 	if err != nil {

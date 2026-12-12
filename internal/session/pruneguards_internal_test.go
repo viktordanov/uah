@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -55,8 +56,9 @@ func TestPruneCachesSerializesDeletion(t *testing.T) {
 					assert.NoError(t, err, "%s", output)
 				}
 				preview, err := PruneCaches(t.Context(), cold.state, CachePolicy{Budget: &budget})
-				assert.NoError(t, err)
+				assert.ErrorContains(t, err, "retry")
 				assert.True(t, preview.DryRun)
+				assert.Empty(t, preview.Caches)
 				for _, next := range []CachePolicy{budgetPolicy, agePolicy} {
 					report, err := PruneCaches(t.Context(), cold.state, next)
 					assert.ErrorContains(t, err, "another cache deletion")
@@ -171,6 +173,82 @@ func TestPruneCachesReportsIncompleteLegacyMeasurements(t *testing.T) {
 			require.NoError(t, os.Chmod(path, 0o700))
 			assert.FileExists(t, filepath.Join(hidden, "keep"))
 			assert.FileExists(t, filepath.Join(legacy, "visible"))
+		})
+	}
+}
+
+// Detect the oldest family's exclusive lock during a live preview,
+// without suspending a goroutine or relying on timing.
+type duringCacheVerification struct {
+	context.Context
+	lease *os.File
+	check func()
+}
+
+func (ctx duringCacheVerification) Err() error {
+	fd := int(ctx.lease.Fd())
+	switch err := unix.Flock(fd, unix.LOCK_SH|unix.LOCK_NB); err {
+	case unix.EWOULDBLOCK:
+		ctx.check()
+	case nil:
+		if err := unix.Flock(fd, unix.LOCK_UN); err != nil {
+			return err
+		}
+	default:
+		return err
+	}
+
+	return ctx.Context.Err()
+}
+
+func TestPruneCachesSerializesPreview(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"budget", "age"} {
+		t.Run(name, func(t *testing.T) {
+			cold := cacheSession(t, t.TempDir(), "oldest", "", 4*time.Hour)
+			warm := cacheSession(t, cold.state, "warm", "", time.Hour)
+			lease, err := os.Open(filepath.Join(cold.sessions, cold.id+cacheLeaseSuffix))
+			require.NoError(t, err)
+			defer lease.Close()
+			before, err := os.Stat(cold.sessions)
+			require.NoError(t, err)
+			budget := CachePolicy{Budget: new(int64(3))}
+			age := CachePolicy{OlderThan: 2 * time.Hour}
+			first := budget
+			if name == "age" {
+				first = age
+			}
+			checked := false
+			ctx := duringCacheVerification{Context: t.Context(), lease: lease}
+			ctx.check = sync.OnceFunc(func() {
+				checked = true
+				for _, next := range []CachePolicy{age, budget} {
+					for _, del := range []bool{false, true} {
+						policy := next
+						policy.Delete = del
+						report, err := PruneCaches(t.Context(), cold.state, policy)
+						assert.ErrorContains(t, err, "retry")
+						assert.Empty(t, report.Caches, "no discovery on contention")
+						assert.Zero(t, report.Removed)
+						assert.Equal(t, !del, report.DryRun)
+					}
+				}
+			})
+			report, err := PruneCaches(ctx, cold.state, first)
+			require.NoError(t, err)
+			require.True(t, checked)
+			require.True(t, report.DryRun)
+			require.Equal(t, int64(3), report.Selected)
+			require.Equal(t, "would delete", report.Caches[0].Action)
+			assert.FileExists(t, cold.payload)
+			assert.FileExists(t, warm.payload)
+			after, err := os.Stat(cold.sessions)
+			require.NoError(t, err)
+			assert.True(t, before.ModTime().Equal(after.ModTime()))
+			budget.Delete = true
+			assert.Equal(t, int64(3), cold.prune(t, budget).Removed)
+			assert.NoFileExists(t, cold.payload)
+			assert.FileExists(t, warm.payload)
 		})
 	}
 }
