@@ -11,7 +11,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | open | Not started |
-| P3 | Keep resume flat in long sessions | ready for review | Owner: release the libraries after fork parity and integration checks |
+| P3 | Keep resume flat in long sessions | ready for review | Owner: review the prototype before releasing the two libraries |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
@@ -19,11 +19,11 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 170 | Keep prepared context current | in progress | Agent: verify startup paths and permission order through a clear |
+| 170 | Keep prepared context current | in progress | Agent: combine the notification identity with scope selection, then repeat all checks |
 | 172 | Distinguish incomplete reviews | ready for review | Owner: decide whether to resume the stopped review |
-| 173 | Keep verified tool outcomes | in progress | Agent: recheck failed wakes and oversized results |
-| 178 | Page scrollback | in progress | Agent: repeat the full checks with the latest paging fixes |
-| 179 | Reclaim managed caches | in progress | Agent: verify the latest changes before merging |
+| 173 | Keep verified tool outcomes | in progress | Agent: keep retried and omitted outcomes until durable delivery |
+| 178 | Page scrollback | ready for review | Agent: run a final review and full checks before merging |
+| 179 | Reclaim managed caches | ready for review | Agent: repeat the full checks and review before any use on real data |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -76,6 +76,7 @@ Folder: [P3-checkpoint-resume](P3-checkpoint-resume/README.md) · View: [Compact
 - 2026-12-12 · On the 10,000-record workload, the first compacted request took 164 ms before and 30 ms with the local libraries. Keep replacements off the integration branch.
 - 2026-12-12 · `1eaf2810` stages complete forks and checks reopened log identity. Local uah-core `1eaf972` and uagent `1eaf7fe` reject stale or uncommitted state.
 - 2026-12-12 · The library branches passed build, race and vet. `1eafa88` in uah-core adds no lint diagnostics. `1eaf7fe` in uagent also passed lint and Memoria. Before the owner releases the libraries, verify clear and tool history on projected forks.
+- 2026-12-12 · Local `1eafb4e2` passed the child clear and fork checks. A fork with ledger evidence keeps its full log. The owner must release both libraries after integration and another review.
 
 ### P4 · Measure the cost per command
 
@@ -141,6 +142,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · `1eafb145` handles visible project links, missing patch directories and ancestors first learned through a patch. The seven-submit fixture kept the previous request prefix across all five ordinary transitions.
 - 2026-12-12 · `1eaf1bc9` retires previous rules on instruction opt-out and prompt replacement. Four reopens kept the cached prefix and dropped superseded rules at compaction.
 - 2026-12-12 · At `1eafff70` the full checks and both seven-turn probes passed. Review found startup input ordering, a legacy protected path and a permission correction to check.
+- 2026-12-12 · Stopped at `1eaf65ea`. The direct clear now reserves its next request before preparation. Held notifications still need the injection identity from 173 to avoid selecting task rules on replay.
 
 ### 172 · Distinguish incomplete reviews
 
@@ -166,6 +168,7 @@ Folder: [172-review-validity](172-review-validity/README.md)
 - 2026-12-12 · `1eaf5f60` records a successful close even when the previous answer was clipped. A completed skill load keeps its registered name and an image read counts once.
 - 2026-12-12 · `1eaf37b1` shares space among children with evidence. A narrower wait can recover facts omitted from a long result.
 - 2026-12-12 · At `1eaf1e52` child waits acknowledge delivered facts only after recording the result. Review found two more cases in failed wakes and oversized wait answers.
+- 2026-12-12 · Stopped at `1eaf1c44`. Legacy child and move regressions pass. A retried child startup can still lose a fact. A wait beyond the handle limit can consume an omitted exit.
 
 ### 178 · Page scrollback
 
@@ -177,6 +180,7 @@ Folder: [172-review-validity](172-review-validity/README.md)
 - 2026-12-12 · On 8,000 exchanges, first jump fell from 387 to 1.74 ms. A warm indexed fixture showed 32 runs immediately and deferred 480.
 - 2026-12-12 · `1eafb0b0` pages old runs on demand. A follow-up checks prefix token counts when a summary cannot be read.
 - 2026-12-12 · At `1eaf85b5` the focused checks cover paging, pending rewind, visible growth below a distant anchor and measured height changes.
+- 2026-12-12 · Stopped at `1eafad30`. Focused race and lint checks and the compiled replay passed after fixing link queue growth and preserving rewind on a read error. The final full suite and review remain.
 
 ### 179 · Reclaim managed caches
 
@@ -188,6 +192,7 @@ Folder: [172-review-validity](172-review-validity/README.md)
 - 2026-12-12 · The first disposable run freed 73,603,694 bytes and resumed all three sessions. Open, default taken. Start with a 14-day preview when no age or budget is given. Require explicit deletion and skip legacy caches.
 - 2026-12-12 · `1eafcf64` checks each owned file before removal and leaves unverified and active caches alone. Ownership and interruption tests pass.
 - 2026-12-12 · At `1eafcd84` the compiled fixture recovered 70.2 MiB. All 450 retained files matched and all three sessions reopened. Focused checks cover lease loss and executable directory hits.
+- 2026-12-12 · Stopped at `1eaf0ea2`. The last fixes recheck retained bytes and skip literal shell mentions. The disposable fixture reclaimed 70.2 MiB and resumed three sessions. Full checks and review remain.
 
 ## Done
 
