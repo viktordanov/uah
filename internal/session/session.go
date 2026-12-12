@@ -202,6 +202,7 @@ type Session struct {
 	modelBusy       bool
 	savedQueue      []string // what the sidecar keeps as Queued
 	savedQueueBytes []int    // matching original submission lengths
+	savedClear      bool     // last clear_pending written with the queue
 	savedHeld       []string // what the sidecar keeps as Held
 	savedHeldIDs    []string // matching notification IDs in HeldIDs
 	// goal is the session's goal and its accounting (goal.go).

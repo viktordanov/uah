@@ -15,6 +15,8 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -182,4 +184,40 @@ func TestSession_RestoresOriginalSubmission(t *testing.T) {
 		assert.Equal(t, want, session.UserText(inputs[i].ID, inputs[i].Text))
 	}
 	queuedOnDisk(t, dir, s.ID())
+}
+
+// An idle clear needs no text to persist. Opening and closing, starting
+// a run and a manual compaction cannot consume the pending clear.
+func TestSession_ClearSurvivesReopenUntilStarted(t *testing.T) {
+	dir := t.TempDir()
+	opts := session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceTUI}
+	eng := newFakeEngine(fakeCaps{})
+	open := func() *harness {
+		t.Helper()
+		s, err := session.Open(t.Context(), eng, opts)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		opts.ID, opts.Resumed = s.ID(), true
+		return &harness{t: t, eng: eng, s: s}
+	}
+	h := open()
+	require.NoError(t, h.s.Clear())
+	require.NoError(t, h.s.Close())
+	require.NoError(t, open().s.Close())
+	for _, trigger := range []compaction.Trigger{compaction.TriggerManual, compaction.TriggerClear} {
+		h = open()
+		_, err := h.s.Submit("continue")
+		require.NoError(t, err)
+		r := h.nextRun()
+		require.True(t, r.opts.Clear)
+		r.sink(engine.CompactionStarted{At: time.Now(), Trigger: trigger})
+		h.until(isType[engine.CompactionStarted])
+		r.finish(core.StatusOK)
+		h.until(isType[session.Idle])
+		require.NoError(t, h.s.Close())
+	}
+	h = open()
+	_, err := h.s.Submit("next")
+	require.NoError(t, err)
+	require.False(t, h.nextRun().opts.Clear)
 }

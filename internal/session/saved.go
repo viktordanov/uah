@@ -142,8 +142,8 @@ func (s *Session) saveSettings(settings Settings) {
 	}
 }
 
-// saveQueue keeps the unsent messages (queued, steers waiting for the run,
-// waiting for hooks) in the sidecar when they change; the loop calls it.
+// Save an unstarted clear with its unsent messages. A clear can be
+// accepted without any queued text or journaled replacement baseline.
 func (s *Session) saveQueue() {
 	if s.sessionsDir == "" {
 		return
@@ -151,6 +151,7 @@ func (s *Session) saveQueue() {
 	var texts []string
 	var sizes []int
 	limited := false
+	pending := s.clearPending
 	add := func(in core.UserInput) {
 		n := len(UserText(in.ID, in.Text))
 		limited = limited || n != len(in.Text)
@@ -158,9 +159,12 @@ func (s *Session) saveQueue() {
 		sizes = append(sizes, n)
 	}
 	for _, job := range s.preparing.pending {
-		if job.input != nil {
-			add(*job.input)
+		if job.input == nil {
+			// A previous clear can start while another is still waiting.
+			pending = true
+			continue
 		}
+		add(*job.input)
 	}
 	for _, in := range slices.Concat(s.queue, s.startSteers) {
 		add(in)
@@ -171,16 +175,16 @@ func (s *Session) saveQueue() {
 	if !limited {
 		sizes = nil
 	}
-	if slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) {
+	if pending == s.savedClear && slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) {
 		return
 	}
 	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Queued, sc.QueuedUserBytes = texts, sizes
+		sc.Queued, sc.QueuedUserBytes, sc.ClearPending = texts, sizes, pending
 
 		return true
 	})
 	if err == nil {
-		s.savedQueue, s.savedQueueBytes = texts, sizes
+		s.savedQueue, s.savedQueueBytes, s.savedClear = texts, sizes, pending
 	}
 	s.warnIf(err)
 }
@@ -191,6 +195,7 @@ func (s *Session) saveQueue() {
 // so Open makes room for its events in the stream (queuedRoom).
 func (s *Session) restoreQueue(sc Sidecar, err error) {
 	s.warnIf(err)
+	s.clearPending, s.savedClear = sc.ClearPending, sc.ClearPending
 	s.savedQueueBytes = sc.QueuedUserBytes
 	for i, text := range sc.Queued {
 		n := len(text)

@@ -223,7 +223,12 @@ func TestPreparedContextStartupClear(t *testing.T) {
 				_, err = s.SteerNow("then test api/code.go")
 				require.NoError(t, err)
 				users = append(users, "then test api/code.go")
-				ev.until("new turn", isA[core.TurnStarted])
+				// The manual compaction can announce itself before turn one.
+				// Wait for the turn containing the steer before releasing it.
+				ev.until("turn after steer", func(event core.Event) bool {
+					start, ok := event.(core.TurnStarted)
+					return ok && start.Turn > 1
+				})
 			}
 			settings = settings.WithMode(approval.ModeReadOnly)
 			_, err = s.SetSettings(settings)
