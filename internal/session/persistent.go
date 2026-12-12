@@ -113,10 +113,16 @@ func (s *Session) settlePersistent(next Settings, modes PersistentModes) (Settin
 	fallback := SubagentEffort(EffortPersistent, next.Model, modes)
 	next.Effort = fallback
 	if s.subagent {
-		return next, "a subagent does not run effort persistent: it runs at " + fallback
+		return next, SubagentNote(fallback)
 	}
 
 	return next, fmt.Sprintf("%s does not list effort persistent: it runs at %s, its default", next.Model, fallback)
+}
+
+// SubagentNote is the notice of a subagent that runs effort in place of
+// persistent.
+func SubagentNote(effort string) string {
+	return "a subagent does not run effort persistent: it runs at " + effort
 }
 
 // SubagentEffort is the effort a subagent's session runs at for effort:

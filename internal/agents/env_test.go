@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,10 @@ type env struct {
 	stream bool
 	// yolo opens the parent as --yolo does, in yolo mode.
 	yolo bool
+	// persistent, when set, gives the sessions models' persistent mode, and
+	// effort the parent's effort.
+	persistent session.PersistentModes
+	effort     string
 }
 
 // newEnv starts one fake model for the parent (the main script) and its
@@ -86,6 +91,7 @@ func (e *env) openID(t *testing.T, id string, interactive bool, configure ...fun
 	opts := session.Options{
 		ID: id, Resumed: id != "", Settings: e.settings(), Hooks: e.hooks,
 		SessionsDir: e.sessionsDir(), Source: session.SourceTUI, Interactive: interactive, Stream: e.stream, Yolo: e.yolo,
+		Persistent: e.persistent,
 	}
 	if e.yolo {
 		opts.Settings = opts.Settings.WithMode(approval.ModeYolo)
@@ -99,7 +105,7 @@ func (e *env) openID(t *testing.T, id string, interactive bool, configure ...fun
 }
 
 func (e *env) settings() session.Settings {
-	return session.Settings{Provider: "openai", Model: "gpt-test", Effort: "high", Workspace: e.Workspace, BaseURL: e.llm.URL}
+	return session.Settings{Provider: "openai", Model: "gpt-test", Effort: cmp.Or(e.effort, "high"), Workspace: e.Workspace, BaseURL: e.llm.URL}
 }
 
 // sandboxed configures the workspace-write sandbox, or skips the test

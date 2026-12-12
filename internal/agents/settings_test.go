@@ -12,6 +12,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/persistent"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
@@ -214,4 +215,30 @@ func TestAgents_SpawnRefusesPersistent(t *testing.T) {
 	for _, r := range e.llm.Requests() {
 		assert.False(t, slices.ContainsFunc(r.UserTexts, func(u string) bool { return strings.HasPrefix(u, "CHILD-LONG") }), "no child ran")
 	}
+}
+
+// testModes gives gpt-test a persistent mode; its default effort is low.
+type testModes struct{}
+
+func (testModes) Mode(string) (persistent.Mode, bool) {
+	return persistent.Mode{Instructions: "KEEP GOING"}, true
+}
+
+func (testModes) Fallback(string) string { return "low" }
+
+// TestAgents_ChildOfAPersistentParent: a child of a parent in persistent
+// mode opens at the model's default, which the parent shows, and its
+// session says why.
+func TestAgents_ChildOfAPersistentParent(t *testing.T) {
+	e := newEnv(t, agents.Config{}, fakellm.Reply{Text: "done"})
+	e.persistent, e.effort = testModes{}, session.EffortPersistent
+	s, ev := e.open(t, false)
+	_, err := s.Submit("hello")
+	require.NoError(t, err)
+	ev.finished()
+	require.Equal(t, "disabled", e.llm.Requests()[0].Effort, "the parent runs the mode")
+
+	child := e.mgr.ChildOptions(s.ID())
+	assert.Equal(t, "low", child.Settings.Effort)
+	assert.Contains(t, child.Notices, session.SubagentNote("low"))
 }

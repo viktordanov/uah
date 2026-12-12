@@ -367,13 +367,18 @@ func TestPersistent_ModelChangedWhileStarting(t *testing.T) {
 	close(eng.gate)
 	run := h.nextRun()
 
-	s.Effort = session.EffortPersistent
-	require.Eventually(t, func() bool { // until the run is live
+	// The model chosen while starting, sent again, is next-run while the run
+	// starts and a live change once it is live: without the fix it never was.
+	require.Eventually(t, func() bool {
 		applied, err := sess.SetSettings(s)
 		require.NoError(t, err)
 
-		return applied == session.AppliedLive || len(run.sent) > 0
-	}, 5*time.Second, 5*time.Millisecond)
+		return applied == session.AppliedLive
+	}, 5*time.Second, 5*time.Millisecond, "the run takes the model once live")
+	s.Effort = session.EffortPersistent
+	applied, err := sess.SetSettings(s)
+	require.NoError(t, err)
+	assert.Equal(t, session.AppliedLive, applied)
 	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(run.sent))
 	h.finishRun(run)
 }
