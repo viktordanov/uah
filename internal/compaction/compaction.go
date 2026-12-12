@@ -228,7 +228,12 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 // becomes a user-role note, so no output lacks its call. A record that
 // covers nothing only elides and deletes.
 func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
-	rec = rec.uniqueElisions(input)
+	return rec.uniqueElisions(input).apply(input)
+}
+
+// apply rewrites the input with elisions already resolved against the
+// complete request. The input may be just its covered prefix.
+func (rec Record) apply(input []llm.Item) ([]llm.Item, error) {
 	if rec.Covered <= 0 || len(input) == 0 {
 		return Delete(Elide(input, rec.Elided), rec.Deleted), nil
 	}

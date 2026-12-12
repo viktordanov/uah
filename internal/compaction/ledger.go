@@ -2,6 +2,7 @@ package compaction
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"slices"
 	"strings"
@@ -53,10 +54,9 @@ func LedgerWithin(covered []llm.Item, focus string, maxTokens int, outcomes ...O
 	}
 	// Leave room for headings, omission counts and the frame without
 	// consuming a small budget before any entries are considered.
-	limit := min(maxTokens, LedgerMaxTokens)
-	reserve := min(128, limit/4)
+	reserve := min(128, maxTokens/4)
 
-	return ledgerFor(ExtractFacts(covered, outcomes...), focus, limit-reserve, "Failing commands (unresolved jobs)")
+	return ledgerFor(ExtractFacts(covered, outcomes...), focus, maxTokens-reserve, "Failing commands (unresolved jobs)")
 }
 
 // HistoricalLedger keeps the original untyped scoring fixture available
@@ -72,7 +72,7 @@ func ledgerFor(f Facts, focus string, maxTokens int, failureTitle string) string
 	var sections []string
 	add := func(title string, entries []string, budget int) {
 		if len(entries) > 0 {
-			sections = append(sections, title+": "+fit(entries, budget*maxTokens/ledgerShareTokens))
+			sections = append(sections, title+": "+fit(entries, sectionBytes(budget, maxTokens)))
 		}
 	}
 	add("Changed files (apply_patch)", byDirectory(changedEntries(f.Changed)), ledgerChangedBytes)
@@ -93,6 +93,18 @@ func ledgerFor(f Facts, focus string, maxTokens int, failureTitle string) string
 	}
 
 	return "<uah_state_ledger>\nFacts uah read from the tool calls this summary replaces:\n" + strings.Join(sections, "\n") + "\n</uah_state_ledger>"
+}
+
+// sectionBytes scales a section's share even for a token count near
+// the platform integer limit. No entry can exceed MaxInt bytes.
+func sectionBytes(share, tokens int) int {
+	whole, rest := tokens/ledgerShareTokens, tokens%ledgerShareTokens
+	extra := rest * share / ledgerShareTokens
+	if whole > (math.MaxInt-extra)/share {
+		return math.MaxInt
+	}
+
+	return whole*share + extra
 }
 
 func changedEntries(changes []FileChange) []string {

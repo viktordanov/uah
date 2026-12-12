@@ -41,6 +41,18 @@ type Request struct {
 	Start time.Time
 }
 
+// withUniqueElisions resolves saved IDs before any step splits the
+// input. A newer call in the retained tail can restore a whole response
+// in the summary prefix. Do not carry that ID onto the newer call.
+func (r Request) withUniqueElisions() Request {
+	if r.Latest != nil && (len(r.Latest.Elided) > 0 || len(r.Latest.Deleted) > 0) {
+		resolved := r.Latest.uniqueElisions(r.Input)
+		r.Latest = &resolved
+	}
+
+	return r
+}
+
 // Env is what a strategy can use: the model's window and the automatic
 // limit, the settings, the summary call, and the provider's remote
 // compaction when it has one.
@@ -122,7 +134,7 @@ func (r Request) view(covered int) []llm.Item {
 	if r.Latest == nil {
 		return items
 	}
-	if out, err := Apply(items, *r.Latest); err == nil {
+	if out, err := r.Latest.apply(items); err == nil {
 		return out
 	}
 

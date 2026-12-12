@@ -3,6 +3,7 @@ package compaction_test
 import (
 	"encoding/json/v2"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -122,11 +123,20 @@ func TestLedger_StaysUnderItsCap(t *testing.T) {
 			applyPatch(fmt.Sprintf("p%d", i), fmt.Sprintf("*** Begin Patch\n*** Add File: new%d/%s.go\n+x\n*** End Patch", i, strings.Repeat("n", 50)), "Success."),
 		)
 	}
-	got := compaction.LedgerWithin(history(parts...), strings.Repeat("focus ", 100), 2*compaction.LedgerMaxTokens, outcomes...)
+	items := history(parts...)
+	focus := strings.Repeat("focus ", 100)
+	got := compaction.LedgerWithin(items, focus, 0, outcomes...)
 	assert.LessOrEqual(t, compaction.ApproxTokens(got), compaction.LedgerMaxTokens, "including the frame")
 	assert.Contains(t, got, "go test ./pkg399/...")
 	assert.Contains(t, got, "new399/")
 	assert.Contains(t, got, "file399.go", "the newest entries stay")
+	const higher = 2 * compaction.LedgerMaxTokens
+	large := compaction.LedgerWithin(items, focus, higher, outcomes...)
+	assert.Greater(t, compaction.ApproxTokens(large), compaction.LedgerMaxTokens, "respect an explicit larger budget")
+	assert.LessOrEqual(t, compaction.ApproxTokens(large), higher)
+	assert.Greater(t, strings.Count(large, "go test"), strings.Count(got, "go test"))
+	huge := compaction.LedgerWithin(items, focus, math.MaxInt, outcomes...)
+	assert.Contains(t, huge, "go test ./pkg0/...", "scaling a valid token count must not overflow")
 	assert.Contains(t, got, "earlier not listed")
 }
 

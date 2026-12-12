@@ -293,3 +293,33 @@ func TestApply_RestoresWholeDeletedResponsesWhenAnotherCallReusesAnID(t *testing
 	require.NoError(t, err)
 	assert.Equal(t, compaction.Elide(items, []string{"c1", "c3b", "c5"}), stubs)
 }
+
+func TestSummary_RestoresElisionsWhenRetainedCallsReuseAnID(t *testing.T) {
+	t.Parallel()
+	input := append(responses(), msg(llm.RoleUser, "next"), reasoning("r5"), call("c5"), call("c3a"), result("c5", "five"), result("c3a", "late"))
+	covered := compaction.CoverableKeeping(input, 1)
+	require.Equal(t, len(responses()), covered)
+	for _, prior := range []compaction.Record{
+		{Deleted: []string{"c1", "c3a", "c3b"}},
+		{Elided: []string{"c1", "c3a", "c3b"}},
+	} {
+		want, err := compaction.Apply(input, prior)
+		require.NoError(t, err)
+		tail := len(input) - 1 - covered
+		expected := want[:len(want)-tail]
+		var seen []llm.Item
+		req := compaction.Request{Input: input, Latest: &prior, Trigger: compaction.TriggerManual, Start: time.Now()}
+		env := compaction.Env{Window: 100000, Settings: compaction.Settings{KeepCalls: 1}}
+		env.Summarize = func(_ context.Context, view []llm.Item) (compaction.Summary, error) {
+			seen = view
+
+			return compaction.Summary{Text: "summary"}, nil
+		}
+
+		rec, err := compaction.Automatic{}.Compact(t.Context(), req, env)
+		require.NoError(t, err)
+		assert.Equal(t, expected, seen, "the covered prefix matches the restored model view")
+		assert.Empty(t, rec.Hidden(), "do not carry the old ID onto the retained call")
+		assert.Equal(t, []string{"c1", "c3a", "c3b"}, prior.Hidden())
+	}
+}

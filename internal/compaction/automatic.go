@@ -25,6 +25,7 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 	if req.Trigger == TriggerClear {
 		return clearAll(req)
 	}
+	req = req.withUniqueElisions()
 	if req.Trigger == TriggerAuto {
 		if rec, ok := elide(req, env); ok {
 			return rec, nil
@@ -79,7 +80,7 @@ func elide(req Request, env Env) (Record, bool) {
 	if req.Latest != nil {
 		base = *req.Latest
 	}
-	view, err := Apply(req.Input, base)
+	view, err := base.apply(req.Input)
 	if err != nil {
 		return Record{}, false // the summary handles a mismatch
 	}
