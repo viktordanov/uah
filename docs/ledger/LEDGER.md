@@ -24,7 +24,6 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 173 | Keep verified tool outcomes | in progress | Agent: recheck failed wakes and oversized results |
 | 178 | Page scrollback | in progress | Agent: repeat the full checks with the latest paging fixes |
 | 179 | Reclaim managed caches | in progress | Agent: verify the latest changes before merging |
-| 180 | Compare upstream contracts | in progress | Agent: repeat the full checks on the combined maintenance tools |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -190,22 +189,13 @@ Folder: [172-review-validity](172-review-validity/README.md)
 - 2026-12-12 · `1eafcf64` checks each owned file before removal and leaves unverified and active caches alone. Ownership and interruption tests pass.
 - 2026-12-12 · At `1eafcd84` the compiled fixture recovered 70.2 MiB. All 450 retained files matched and all three sessions reopened. Focused checks cover lease loss and executable directory hits.
 
-### 180 · Compare upstream contracts
-
-**Intent.** Compare stable Codex changes to the pinned sources and local adaptations. Flag conflicts and changes to selectors, contracts, catalogs and licensing for review.
-
-**Progress.**
-- 2026-12-12 · Approved for the local run.
-- 2026-12-12 · Started `ledger/180-upstream-review` from 1eaf811e. The first comparison found a prompt conflict and new catalog fields. The rubric and patch grammar match.
-- 2026-12-12 · `1eaf007b` compares selectors and local edits offline. Its fixtures now check invalid fields on new models.
-- 2026-12-12 · At `1eaf9c74` the compiled offline replay passed. It checked the two pinned snapshots, detected three unknown metadata fields and retained the local service tier conflict.
-
 ## Done
 
 Newest first. The hash is the commit that recorded the item done, usually the change itself or the merge that brought it to `main`; the old ledger's full row is in `git show 1eaf20aa:docs/ledger.md`.
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 180 | Compare upstream contracts | Replayed two sets of eight pinned files offline. Flagged prompt, schema and service tier conflicts. Six wire checks passed. No upstream change adopted. (local merge 3fada2d1, `ledger/180-upstream-review`) |
 | 2026-12-12 | 181 | Prepare packages offline | Verified dry-run notes and both package recipes twice on v1.21.0. Missing or swapped archives fail before publication. No release workflow changes. (local merge fa669986, `ledger/181-package-preview`) |
 | 2026-12-12 | 171 | Bound optional MCP startup | Optional servers share 250 ms, scoped requests await named tools (local merge b4a0fc27, `ledger/171-mcp-readiness`) |
 | 2026-12-12 | 176 | Generate model catalog updates | The pinned tag and approved export reproduce 167 with no model lost. A second run rewrites nothing. The client version remains a proposal ([refresh](../../internal/models/README.md#refresh-the-bundled-catalog)) (local merge 292e221a, `ledger/176-model-generator`) |
