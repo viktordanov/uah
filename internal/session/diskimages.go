@@ -30,6 +30,9 @@ func (d *diskScan) image(ctx context.Context, e diskFile) error {
 }
 
 func (d *diskScan) reference(row *SessionDisk, text string) {
+	if len(d.images) == 0 {
+		return
+	}
 	_, refs := images.Split(text)
 	for _, ref := range refs {
 		if img := d.images[ref.Ref]; img != nil {
