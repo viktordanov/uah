@@ -27,6 +27,7 @@ func TaskPaths(text string) []string {
 			break
 		}
 		word := text[at[0]:at[1]]
+		literal := strings.ContainsRune("\"'`", rune(word[0]))
 		text = text[at[1]:]
 		word = strings.TrimLeft(word, ",;:{}<>\"'`!?")
 		// Keep a final traversal component through punctuation cleanup.
@@ -36,6 +37,9 @@ func TaskPaths(text string) []string {
 			continue
 		}
 		word = linkText(clean)
+		if !literal {
+			word = linkText(unemphasize(word))
+		}
 		p, mention := strings.CutPrefix(word, "@")
 		if p == "" || (!mention && !strings.ContainsRune(p, '/')) ||
 			strings.Contains(p, "://") || strings.ContainsAny(p, "$~*?\\") {
@@ -57,6 +61,29 @@ func TaskPaths(text string) []string {
 	}
 
 	return paths
+}
+
+// Unwrap paired Markdown emphasis around a path. Keep wildcards in
+// the path and whole wildcard components so a glob such as **/api/** fails
+// the wildcard check. Quoted and code spans keep literal underscores.
+func unemphasize(word string) string {
+	if len(word) < 3 || (word[0] != '*' && word[0] != '_') {
+		return word
+	}
+	mark := word[0]
+	n := 0
+	for n < 3 && n < len(word) && word[n] == mark {
+		n++
+	}
+	if len(word) <= 2*n || !strings.HasSuffix(word, word[:n]) {
+		return word
+	}
+	inner := word[n : len(word)-n]
+	if mark == '*' && (strings.HasPrefix(inner, "/") && strings.HasSuffix(inner, "/") || strings.ContainsRune(inner, '*')) {
+		return word
+	}
+
+	return inner
 }
 
 // Strip the outer brackets of a link label, keeping route segments

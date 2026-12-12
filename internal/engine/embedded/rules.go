@@ -342,18 +342,25 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	// Check current targets first. Neither a full history nor a read
 	// error in an unrelated old directory may mask their instructions.
 	var paths []string
+	var pending []pendingScope
 	for _, m := range messages {
 		mentioned := s.source.localPaths(taskPaths(m))
 		if s.draft == nil && len(mentioned) > 0 {
 			// A startup input can wait behind compaction before the
 			// provider sees it. A live steer registers only at acceptance.
-			s.pending.add(m.ID, mentioned)
+			pending = append(pending, pendingScope{id: m.ID, paths: mentioned})
 		}
 		paths = append(paths, mentioned...)
 	}
 	scope := s.source.Project
 	scope.Root = s.source.Workspace
-	current, currentErr := scope.RefreshDelivered(paths, nil, s.deliveredRule)
+	current, currentErr := scope.RefreshTasks(paths, s.deliveredRule)
+	offset := 0
+	for _, task := range pending {
+		copy(task.paths, paths[offset:])
+		offset += len(task.paths)
+		s.pending.add(task.id, task.paths)
+	}
 	active := make(map[string]bool)
 	for _, rule := range current {
 		active[rule.Directory] = true

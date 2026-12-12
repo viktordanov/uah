@@ -22,7 +22,7 @@ import (
 )
 
 func TestPreparedContextLiveClearTask(t *testing.T) {
-	for _, action := range []string{"unchanged", "updated", "removed", "created on resume", "unreadable", "unreadable then removed", "rewind"} {
+	for _, action := range []string{"unchanged", "updated", "removed", "created on resume", "unreadable", "unreadable alias", "unreadable then removed", "rewind"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
 			finish := sync.OnceFunc(func() { close(response) })
@@ -45,6 +45,11 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 			ev.until("first turn", isA[core.TurnStarted])
 			armSteer()
 			task := "read api/item.go"
+			if action == "unreadable alias" {
+				if _, err := os.Stat(filepath.Join(e.Workspace, "API", "AGENTS.md")); err == nil {
+					task = "read **API/item.go**"
+				}
+			}
 			if action == "rewind" {
 				ruleFile(t, e.Workspace, "client/AGENTS.md", "other task rule")
 				task += " and client/main.go"
@@ -62,7 +67,7 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 			switch action {
 			case "updated":
 				ruleFile(t, e.Workspace, "api/AGENTS.md", "replacement policy")
-			case "unreadable", "unreadable then removed":
+			case "unreadable", "unreadable alias", "unreadable then removed":
 				ruleFile(t, e.Workspace, "api/AGENTS.md", "\xff")
 			case "removed":
 				require.NoError(t, os.Remove(path))

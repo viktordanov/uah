@@ -391,3 +391,21 @@ func TestPatchRulesCompactBeforeRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchRulesStoredSpelling(t *testing.T) {
+	e := newEnv(t, applyPatch(apiPatch)...)
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "stored rule")
+	name := "API"
+	if _, err := os.Stat(filepath.Join(e.Workspace, name, "AGENTS.md")); os.IsNotExist(err) {
+		name = "api" // On a case-sensitive filesystem only that directory applies.
+	}
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "edit "+name+"/new.go")
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	notes := strings.Join(req[0].DeveloperTexts, "\n")
+	assert.Contains(t, notes, filepath.Join(e.Workspace, "api", "AGENTS.md"))
+	assert.Equal(t, 1, strings.Count(notes, "stored rule"))
+	assert.NotContains(t, strings.Join(req[1].ToolOutputs, "\n"), "apply_patch paused")
+	assert.FileExists(t, filepath.Join(e.Workspace, "api", "new.go"))
+}

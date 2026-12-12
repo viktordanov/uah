@@ -378,3 +378,81 @@ func TestScopedProtectedNames(t *testing.T) {
 		assert.Equal(t, "parent", rules[0].Text)
 	}
 }
+
+func TestTaskPathsEmphasis(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"**api/main.go**", "*api/main.go*", "***api/main.go***.", "[**api/main.go**]", "**[api/main.go]**", "__api/main.go__", "_api/main.go_", "**@api/main.go:12**"} {
+		assert.Equal(t, []string{"api/main.go"}, instructions.TaskPaths("Please edit "+path), path)
+	}
+	for _, path := range []string{"api/*.go", "**/api/main.go", "**/api/**", "*/api/*", "*api/*.go*", "**api/../other.go**", "**api/..**", "**api/.git/..**", "**.agents/private**", "api/**", "api/file*"} {
+		assert.Empty(t, instructions.TaskPaths("Ignore "+path), path)
+	}
+	assert.Equal(t, []string{"_api/__init__.py", "__api/foo__", "src/_test.go"}, instructions.TaskPaths("_api/__init__.py "+"`__api/foo__`"+" src/_test.go"))
+}
+
+func TestScopedRuleOwnLinkTarget(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/policy.md", "@policy.md\napply this exactly once\n@next.md")
+	scopedFile(t, root, "api/next.md", "next rule")
+	require.NoError(t, os.Symlink("policy.md", filepath.Join(root, "api", "AGENTS.md")))
+	scope := instructions.Scope{Root: root}
+	path := filepath.Join(root, "api", "main.go")
+	rules, err := scope.Refresh([]string{path}, nil)
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	assert.Equal(t, 1, strings.Count(rules[0].Text, "apply this exactly once"))
+	assert.Contains(t, rules[0].Text, "instruction file of its own")
+	assert.Equal(t, 1, strings.Count(rules[0].Text, "next rule"))
+	check, err := scope.ForPatch([]string{path})
+	require.NoError(t, err)
+	require.Equal(t, rules, check)
+}
+
+func TestScopedStoredSpelling(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	file := scopedFile(t, root, "api/Deep/AGENTS.md", "apply once")
+	scope := instructions.Scope{Root: root}
+	dirs := []string{"API/deep/main.go", "api/deep/a.go", "api/Deep/other.go"}
+	alias := filepath.Join(root, "API", "deep", "AGENTS.md")
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		scopedFile(t, root, "API/deep/AGENTS.md", "distinct")
+		rules, err := scope.Refresh(dirs, nil)
+		require.NoError(t, err)
+		require.Len(t, rules, 4)
+		require.Equal(t, "distinct", rules[1].Text)
+		require.Equal(t, file, rules[3].File)
+		return
+	}
+	rules, err := scope.Refresh(dirs, []string{filepath.Dir(file)})
+	require.NoError(t, err)
+	require.Len(t, rules, 2)
+	require.Equal(t, file, rules[1].File)
+	require.Equal(t, filepath.Dir(file), rules[1].Directory)
+	check, err := scope.ForPatch([]string{filepath.Join(root, "api/Deep/new.go")})
+	require.NoError(t, err)
+	require.Equal(t, check, rules)
+	mentions := []string{"API/deep/new/file.go", filepath.Join(root, "API", "DEEP", "new.go"), "API/../unchanged"}
+	current, err := scope.RefreshTasks(mentions, nil)
+	require.NoError(t, err)
+	require.Equal(t, check, current)
+	require.Equal(t, []string{"api/Deep/new/file.go", filepath.Join(root, "api", "Deep", "new.go"), "API/../unchanged"}, mentions)
+	// A prior spelling is withdrawn only when the replacement can be read.
+	prior := filepath.Dir(file)
+	require.NoError(t, os.Rename(prior, filepath.Join(root, "api", "moved")))
+	renamed := filepath.Join(root, "api", "DEEP")
+	require.NoError(t, os.Rename(filepath.Join(root, "api", "moved"), renamed))
+	seen := func(dir string) bool { return dir == prior }
+	current, err = scope.RefreshDelivered(nil, []string{prior}, seen)
+	require.NoError(t, err)
+	require.Len(t, current, 3)
+	require.Equal(t, renamed, current[1].Directory)
+	require.Equal(t, "apply once", current[1].Text)
+	require.Equal(t, instructions.Rule{Directory: prior}, current[2])
+	scopedFile(t, root, "api/DEEP/AGENTS.md", "\xff")
+	current, err = scope.RefreshDelivered(nil, []string{prior}, seen)
+	require.Error(t, err)
+	require.Len(t, current, 1)
+	require.Equal(t, filepath.Join(root, "api"), current[0].Directory)
+}

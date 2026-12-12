@@ -75,7 +75,7 @@ func (s Scope) ForPaths(paths []string) ([]Rule, error) {
 		return nil, err
 	}
 
-	rules, err := s.rules(root, dirs)
+	rules, err := s.taskRules(root, dirs, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +140,10 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 // still be visible after eviction. The predicate matches directory names
 // without filesystem access. Each match counts toward the path limit.
 func (s Scope) RefreshDelivered(paths, known []string, delivered func(string) bool) ([]Rule, error) {
+	return s.refresh(paths, known, delivered, nil)
+}
+
+func (s Scope) refresh(paths, known []string, delivered func(string) bool, names taskNames) ([]Rule, error) {
 	if len(paths) == 0 && len(known) == 0 {
 		return nil, nil
 	}
@@ -164,7 +168,7 @@ func (s Scope) RefreshDelivered(paths, known []string, delivered func(string) bo
 	}
 	slices.Sort(dirs)
 
-	rules, readErr := s.rules(root, dirs)
+	rules, readErr := s.taskRules(root, dirs, delivered, names)
 
 	return rules, errors.Join(walkErr, readErr)
 }
@@ -310,10 +314,7 @@ func (s Scope) projectRules(root *os.Root, dirs []string, workspace string) ([]R
 			return nil, err
 		}
 		if f.File != "" {
-			x.own[f.File] = true
-			if f.linked != "" {
-				x.own[filepath.Join(s.Root, f.linked)] = true
-			}
+			f.own(x, s.Root)
 		}
 		files = append(files, f)
 	}
@@ -342,7 +343,7 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 	}
 	x := newIncluder(nil)
 	x.scoped = reader
-	x.own[f.File] = true
+	f.own(x, s.Root)
 
 	return f.expand(x, limit)
 }
@@ -382,6 +383,13 @@ func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (select
 	}
 
 	return f, nil
+}
+
+func (f selectedRule) own(x *includer, root string) {
+	x.own[f.File] = true
+	if f.linked != "" {
+		x.own[filepath.Join(root, f.linked)] = true
+	}
 }
 
 func (f selectedRule) expand(x *includer, limit int) (Rule, error) {
