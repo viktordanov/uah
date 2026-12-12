@@ -102,7 +102,9 @@ func (c codexModel) model() Model {
 // catalog update. A missing or ambiguous ID must not pass as a removal.
 func ParseCodexExport(body []byte) ([]Model, error) {
 	var resp codexModels
-	if err := jsonv2.Unmarshal(body, &resp); err != nil {
+	// Match the runtime's field names, but let v2 reject multiple
+	// spellings of the same field before the last value can win.
+	if err := jsonv2.Unmarshal(body, &resp, jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true)); err != nil {
 		return nil, fmt.Errorf("invalid models response: %w", err)
 	}
 	if len(resp.Models) == 0 {

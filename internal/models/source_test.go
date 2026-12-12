@@ -225,6 +225,10 @@ func TestCodexExportChecksEveryLiveRow(t *testing.T) {
 		`{"models":[{"slug":"good"},{"slug":" "}]}`,
 		`{"models":[{"slug":"good"},{"slug":"good"}]}`,
 		`{"models":[{"slug":"one","slug":"two"}]}`,
+		`{"models":[{"slug":"one","Slug":"two"}]}`,
+		`{"models":[{"Slug":"one","slug":"two"}]}`,
+		`{"models":[{"slug":"one","context_window":5,"CONTEXT_WINDOW":10}]}`,
+		`{"models":[{"slug":"one"}],"Models":[{"slug":"two"}]}`,
 	} {
 		var last *http.Request
 		srv := serve(t, "/models", body, &last)

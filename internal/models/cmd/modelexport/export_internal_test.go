@@ -29,6 +29,10 @@ func TestExportNoBundleOrIdentity(t *testing.T) {
 		`{"models":[{"slug":"good"},{"slug":" "}]}`,
 		`{"models":[{"slug":"good"},{"slug":"good"}]}`,
 		`{"models":[{"slug":"one","slug":"two"}]}`,
+		`{"models":[{"slug":"one","Slug":"two"}]}`,
+		`{"models":[{"Slug":"one","slug":"two"}]}`,
+		`{"models":[{"slug":"one","context_window":5,"CONTEXT_WINDOW":10}]}`,
+		`{"models":[{"slug":"one"}],"Models":[{"slug":"two"}]}`,
 	} {
 		out.Reset()
 		require.NoError(t, os.WriteFile(p, []byte(invalid), 0o600))

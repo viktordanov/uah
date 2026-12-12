@@ -40,7 +40,7 @@ go run ./internal/models/cmd/modelexport -live > "$work/provider.json"
 go run ./internal/models/cmd/modelgen -stable "$work/stable.json" -provider "$work/provider.json"
 ```
 
-`modelexport -live` asks the provider directly, applying that login's service tier policy before any cache or bundled lookup. With an approved saved provider response, use `-from "$work/response.json"` in place of `-live` for offline conversion. Both modes reject empty lists, missing or duplicate model IDs and duplicate JSON keys before conversion. Do not use the output of `uah models`, which can include bundled metadata.
+`modelexport -live` asks the provider directly, applying that login's service tier policy before any cache or bundled lookup. With an approved saved provider response, use `-from "$work/response.json"` in place of `-live` for offline conversion. Both modes reject empty lists, missing or duplicate model IDs, duplicate JSON keys and two spellings of the same recognized field before conversion. Do not use the output of `uah models`, which can include bundled metadata.
 
 The approved export takes precedence. The tag supplies missing entries, then the previous bundle supplies any still missing. A row without a context window leaves the choice to the next source. Generation stops if all sources lack that window. Within each source, unranked models follow ranked ones. A restricted account cannot drop a model from the bundle. uah still checks availability against that login's own list at runtime. The stable tag `rust-v0.177.1` lacks both `gpt-6.3-astra` and `gpt-reserve`.
 
