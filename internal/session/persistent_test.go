@@ -268,3 +268,79 @@ func TestPersistent_LiveBudgetFromTheRunsStart(t *testing.T) {
 	assert.True(t, run.opts.Settings().PersistentHistory, "the history still holds the instructions")
 	h.finishRun(run)
 }
+
+// twoModels gives gpt-6.3-astra the fake mode and gpt-7 another with its
+// own budget; gpt-8 has the mode without a budget.
+type twoModels struct{ fakeModes }
+
+func (m twoModels) Mode(model string) (persistent.Mode, bool) {
+	switch model {
+	case "gpt-7":
+		return persistent.Mode{Instructions: "KEEP GOING", Budget: &persistent.Budget{
+			Instructions: "OTHER BUDGET", DeadlineTemplate: "Done by {{ deadline }}.", Duration: 2 * time.Hour, Refresh: time.Hour,
+		}}, true
+	case "gpt-8":
+		return persistent.Mode{Instructions: "KEEP GOING"}, true
+	}
+
+	return m.fakeModes.Mode(model)
+}
+
+// TestPersistent_LiveModelSwitch: a live switch between models with the
+// mode sends the new model's budget, or ends the budget on a model without
+// one.
+func TestPersistent_LiveModelSwitch(t *testing.T) {
+	h := openModes(t, fakeCaps{LiveInput: true, LiveEffort: true, LiveModel: true}, session.Options{Persistent: twoModels{fakeModes{refresh: time.Hour}}})
+	run := h.runWith("work")
+	s := settings()
+	s.Model, s.Effort = "gpt-7", session.EffortPersistent
+	_, err := h.s.SetSettings(s)
+	require.NoError(t, err)
+	require.Equal(t, []persistent.Kind{persistent.KindBudget}, kindsOf(run.sent), "the same instructions; the new budget")
+	assert.Contains(t, run.sent[0].Text, "OTHER BUDGET")
+
+	s.Model = "gpt-8"
+	_, err = h.s.SetSettings(s)
+	require.NoError(t, err)
+	assert.Equal(t, []persistent.Kind{persistent.KindBudget, persistent.KindBudgetOff}, kindsOf(run.sent))
+	h.finishRun(run)
+}
+
+// TestPersistent_ChangeTheRunDidNotTake: a change made while the run was
+// starting reaches only the next run, so a later live change of another
+// field sends no messages for it.
+func TestPersistent_ChangeTheRunDidNotTake(t *testing.T) {
+	s := settings()
+	s.Model, s.Effort = "gpt-6.3-astra", "high"
+	eng := newFakeEngine(fakeCaps{LiveInput: true, LiveEffort: true, LiveAdaptive: true})
+	eng.gate = make(chan struct{})
+	sess, err := session.Open(context.Background(), eng, session.Options{Settings: s, Persistent: fakeModes{refresh: time.Hour}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sess.Close() })
+	h := &harness{t: t, eng: eng, s: sess}
+	_, err = sess.Submit("work")
+	require.NoError(t, err)
+	s.Effort = session.EffortPersistent
+	applied, err := sess.SetSettings(s)
+	require.NoError(t, err)
+	assert.Equal(t, session.AppliedNextRun, applied, "the run is still starting")
+	close(eng.gate)
+	run := h.nextRun()
+	assert.Empty(t, kindsOf(run.req.Messages))
+	adaptive := []string{"1-step", "off"}
+	i := 0
+	require.Eventually(t, func() bool { // until the run is live
+		i++
+		s.AdaptiveEffort = adaptive[i%2]
+		applied, err := sess.SetSettings(s)
+		require.NoError(t, err)
+
+		return applied == session.AppliedLive
+	}, 5*time.Second, 5*time.Millisecond)
+	assert.Empty(t, kindsOf(run.sent), "the run still goes at high")
+	h.finishRun(run)
+
+	next := h.runWith("more")
+	assert.Equal(t, []persistent.Kind{persistent.KindMode, persistent.KindBudget}, kindsOf(next.req.Messages))
+	h.finishRun(next)
+}

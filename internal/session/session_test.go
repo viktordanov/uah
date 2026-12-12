@@ -23,7 +23,7 @@ import (
 // fails with errNotLive, as a real run's does once it stopped, and the
 // session applies it from the next run. SlowStop ignores an interrupt:
 // only a kill ends the run.
-type fakeCaps struct{ LiveInput, LiveEffort, LiveMode, LiveAdaptive, SlowStop bool }
+type fakeCaps struct{ LiveInput, LiveEffort, LiveModel, LiveMode, LiveAdaptive, SlowStop bool }
 
 var errNotLive = errors.New("the run takes no live changes")
 
@@ -124,7 +124,13 @@ func (r *fakeRun) SetEffort(e string) error {
 	return nil
 }
 
-func (r *fakeRun) SetModel(string) error       { return errNotLive }
+func (r *fakeRun) SetModel(string) error {
+	if !r.caps.LiveModel {
+		return errNotLive
+	}
+
+	return nil
+}
 func (r *fakeRun) SetServiceTier(string) error { return errNotLive }
 
 func (r *fakeRun) SetAdaptiveEffort(v string) error {

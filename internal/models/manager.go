@@ -243,16 +243,22 @@ func (m *Manager) EffortUpdates(provider, model string) bool {
 // effort or lacks the instructions. Unlike the other capabilities it never
 // reads another login's cache: its texts become developer messages.
 func (m *Manager) Persistent(provider, model string) (Persistent, bool) {
-	c := Bundled(provider)
-	if a := m.active.Load(); a != nil && provider == m.opts.Provider {
-		c = *a
-	}
-	md, ok := Describing(c, model).Metadata(model)
+	md, ok := Describing(m.Loaded(provider), model).Metadata(model)
 	if !ok {
 		return Persistent{}, false
 	}
 
 	return md.PersistentMode()
+}
+
+// Loaded is the list Catalog last loaded for the session's provider, which
+// it checked against the login and base URL, else the bundled list.
+func (m *Manager) Loaded(provider string) Catalog {
+	if a := m.active.Load(); a != nil && provider == m.opts.Provider {
+		return *a
+	}
+
+	return Bundled(provider)
 }
 
 // Describing is the catalog whose entry describes the model: c when it has

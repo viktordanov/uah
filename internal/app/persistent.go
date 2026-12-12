@@ -37,10 +37,11 @@ func (p persistentModes) Mode(model string) (persistent.Mode, bool) {
 	return persistent.Adapt(m.Instructions, budget), true
 }
 
-// Fallback is the model's default effort from its catalog entry, as
-// Codex falls back from persistent, else DefaultEffort.
+// Fallback is the model's default effort from its catalog entry in the
+// session's list (models.Manager.Loaded), as Codex falls back from
+// persistent, else DefaultEffort.
 func (p persistentModes) Fallback(model string) string {
-	m, ok := models.Describing(p.catalog.Cached(p.provider), model).Metadata(model)
+	m, ok := models.Describing(p.catalog.Loaded(p.provider), model).Metadata(model)
 	if ok && slices.Contains(session.Efforts, m.DefaultEffort) {
 		return m.DefaultEffort
 	}

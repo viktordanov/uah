@@ -75,6 +75,15 @@ type persistentState struct {
 	run             int
 	start, deadline time.Time
 	timer           *time.Timer
+	// model and effort are what the live run sends, which a change the run
+	// did not take leaves; budget identifies the budget in force (budgetKey).
+	model, effort string
+	budget        string
+}
+
+// budgetKey identifies a budget: its instructions and its clock.
+func budgetKey(b *persistent.Budget) string {
+	return modeKey(fmt.Sprintf("%s\x00%s\x00%d\x00%d", b.Instructions, b.DeadlineTemplate, b.Duration, b.Refresh))
 }
 
 // openPersistent restores what the sidecar keeps; a fork of a parent whose
@@ -132,13 +141,14 @@ func (s *Session) settleRun() {
 	}
 }
 
-// wantPersistent is the mode the session runs in now: false off it.
+// wantPersistent is the mode the run runs in: false off it.
 func (s *Session) wantPersistent() (persistent.Mode, bool) {
-	if s.subagent || s.settings.Effort != EffortPersistent {
+	p := &s.persistent
+	if s.subagent || p.effort != EffortPersistent {
 		return persistent.Mode{}, false
 	}
 
-	return persistentMode(s.persistent.modes, s.settings.Model)
+	return persistentMode(p.modes, p.model)
 }
 
 // modeMessages turn the instructions on, replace them, or turn them off,
@@ -166,11 +176,12 @@ func (s *Session) persistentStart(now time.Time) []core.UserInput {
 	p := &s.persistent
 	p.run++
 	p.start = now // the budget's anchor, also when the mode turns on during the run
+	p.model, p.effort = s.settings.Model, s.settings.Effort
 	mode, on := s.wantPersistent()
 	texts := p.modeMessages(mode, on)
 	switch {
 	case on && mode.Budget != nil:
-		p.deadline = now.Add(mode.Budget.Duration)
+		p.deadline, p.budget = now.Add(mode.Budget.Duration), budgetKey(mode.Budget)
 		p.sent.Budget = true
 		texts = append(texts, mode.Budget.Message(p.deadline))
 		s.renewAfter(mode.Budget.Refresh)
@@ -187,20 +198,27 @@ func (s *Session) persistentStart(now time.Time) []core.UserInput {
 // persistentLive sends the live run what an effort or model change during
 // it needs: the mode's messages, and the budget, from the run's start, or
 // its end.
-func (s *Session) persistentLive(now time.Time) {
+func (s *Session) persistentLive(now time.Time, effort, model bool) {
 	p := &s.persistent
+	if effort {
+		p.effort = s.settings.Effort
+	}
+	if model {
+		p.model = s.settings.Model
+	}
 	mode, on := s.wantPersistent()
 	texts := p.modeMessages(mode, on)
 	switch {
-	case on && mode.Budget != nil && p.deadline.IsZero():
+	case on && mode.Budget != nil && (p.deadline.IsZero() || p.budget != budgetKey(mode.Budget)):
+		// A new budget, or another model's: in full, from the run's start.
 		anchor := p.runStart(now, mode.Budget.Refresh)
-		p.start, p.deadline = anchor, anchor.Add(mode.Budget.Duration)
+		p.start, p.deadline, p.budget = anchor, anchor.Add(mode.Budget.Duration), budgetKey(mode.Budget)
 		p.sent.Budget = true
 		texts = append(texts, mode.Budget.Message(p.deadline))
 		s.renewAfter(anchor.Add(mode.Budget.Refresh).Sub(now))
-	case !on && p.sent.Budget:
+	case (!on || mode.Budget == nil) && p.sent.Budget:
 		p.sent.Budget = false
-		p.deadline = time.Time{}
+		p.deadline, p.budget = time.Time{}, ""
 		p.stopTimer()
 		texts = append(texts, persistent.BudgetOffNotice)
 	}
@@ -258,7 +276,7 @@ func (s *Session) sendPersistent(texts []string) {
 func (s *Session) endPersistentRun() {
 	p := &s.persistent
 	p.stopTimer()
-	p.start, p.deadline = time.Time{}, time.Time{}
+	p.start, p.deadline, p.budget = time.Time{}, time.Time{}, ""
 	p.sent = p.recorded
 	s.syncPersistentHistory()
 }

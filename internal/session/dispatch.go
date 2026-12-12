@@ -150,12 +150,12 @@ func (s *Session) onSettings(next Settings) Applied {
 		onlyLiveFields := next.Provider == prev.Provider && next.Workspace == prev.Workspace && next.BaseURL == prev.BaseURL
 		changed := next.Effort != prev.Effort || next.Model != prev.Model || next.ServiceTier != prev.ServiceTier ||
 			next.AdaptiveEffort != prev.AdaptiveEffort || next.Mode != prev.Mode
-		all, effortAndModel := s.setLive(prev, next)
+		all, effort, model := s.setLive(prev, next)
 		if all && onlyLiveFields && changed {
 			applied = AppliedLive
 		}
-		if effortAndModel && onlyLiveFields {
-			s.persistentLive(time.Now()) // the messages follow the effort the run now sends
+		if onlyLiveFields {
+			s.persistentLive(time.Now(), effort, model) // the messages follow what the run now sends
 		}
 	}
 	s.emit(SettingsChanged{At: time.Now(), Settings: next, Applied: applied})
@@ -166,11 +166,14 @@ func (s *Session) onSettings(next Settings) Applied {
 
 // setLive passes the fields that changed to the live run, each even when
 // one before it failed, and reports whether it took them all, and whether
-// it took the effort and the model, which decide persistent mode.
-func (s *Session) setLive(prev, next Settings) (all, effortAndModel bool) {
+// it took a new effort and a new model, which decide persistent mode.
+func (s *Session) setLive(prev, next Settings) (all, effort, model bool) {
 	all = true
 	set := func(changed bool, apply func() error) bool {
-		if changed && apply() != nil {
+		if !changed {
+			return false
+		}
+		if apply() != nil {
 			all = false
 
 			return false
@@ -178,13 +181,13 @@ func (s *Session) setLive(prev, next Settings) (all, effortAndModel bool) {
 
 		return true
 	}
-	effort := set(next.Effort != prev.Effort, func() error { return s.run.SetEffort(next.Effort) })
-	model := set(next.Model != prev.Model, func() error { return s.run.SetModel(next.Model) })
+	effort = set(next.Effort != prev.Effort, func() error { return s.run.SetEffort(next.Effort) })
+	model = set(next.Model != prev.Model, func() error { return s.run.SetModel(next.Model) })
 	set(next.ServiceTier != prev.ServiceTier, func() error { return s.run.SetServiceTier(next.ServiceTier) })
 	set(next.AdaptiveEffort != prev.AdaptiveEffort, func() error { return s.run.SetAdaptiveEffort(next.AdaptiveEffort) })
 	set(next.Mode != prev.Mode, func() error { return s.run.SetMode(next.Mode) })
 
-	return all, effort && model
+	return all, effort, model
 }
 
 // interruptLive stops the live run, or the run that is starting.

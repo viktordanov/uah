@@ -40,7 +40,7 @@ Checked against Codex `main` at d5532b08a1 (2026-12-11). The release `rust-v0.17
 | Each run with the mode on | the run's budget, deadline 24 hours after the run starts |
 | A run starts with the mode off, and a budget was sent | "The previous reasoning budget and deadline no longer apply." |
 | 12 hours into a run | the renewal, with a new deadline |
-| The effort or model changes during a run | the messages above, into the live run; a budget from the run's start |
+| The effort or model changes during a run, and the run takes it | the messages above, into the live run; a budget from the run's start, the new model's budget in place of the old one, or the end of the budget on a model with the mode and no budget |
 
 A uah run is Codex's turn: one user message and the work after it. The messages go before the user's message, so a rewind to it keeps them, as it keeps the prepared context.
 
