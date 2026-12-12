@@ -7,6 +7,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/citations"
 	"github.com/viktordanov/uah/internal/tui/render/markdown"
+	"github.com/viktordanov/uah/internal/tui/state"
 )
 
 // markdownLines renders the Markdown the model writes at width w, the way
@@ -16,6 +17,16 @@ import (
 // model's web-search citation markers are left out (package citations).
 func (st *Styles) markdownLines(text string, w int, first, rest string) []string {
 	return st.markdown.Render(citations.Strip(text), w, first, rest)
+}
+
+// assistantLines draws both views. Streaming is independent of Final,
+// which tells a final answer from an intermediate message.
+func (st *Styles) assistantLines(it *state.Item, w int, first, rest string) []string {
+	if it.Streaming {
+		return st.linkWords(st.markdown.RenderStreaming(citations.Strip(it.Text), w, first, rest), it.Links)
+	}
+
+	return st.linkWords(st.markdownLines(it.Text, w, first, rest), it.Links)
 }
 
 // newMarkdown is the theme's Markdown renderer: headings and table headers

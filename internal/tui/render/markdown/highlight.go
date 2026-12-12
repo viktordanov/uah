@@ -39,6 +39,10 @@ func newCodeCache() codeCache {
 
 // highlight colors code with chroma, one string per line.
 func (r *Renderer) highlight(lang, code string) []string {
+	// A language name may itself still be streaming.
+	if code == "" {
+		return r.colorize(lang, code)
+	}
 	key := codeKey{lang, code}
 	if lines, ok := r.code.lines[key]; ok {
 		return lines
