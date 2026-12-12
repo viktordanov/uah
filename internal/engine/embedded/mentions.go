@@ -12,6 +12,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -25,7 +26,7 @@ import (
 // A notification can start a run with the user role, but its captured
 // commands and diagnostics are not requests to load instructions.
 func mayNameSkill(m core.UserInput) bool {
-	return m.Role != core.RoleDeveloper && !session.IsReportID(m.ID) && strings.Contains(m.Text, "$")
+	return m.Role != core.RoleDeveloper && !session.IsReportID(m.ID) && strings.Contains(m.Text, "$") && strings.Contains(mcp.SubmissionText(m.Text), "$")
 }
 
 // withMentions puts the skills the messages mention before each message
@@ -39,7 +40,7 @@ func (w *wiring) withMentions(req core.Request, messages []core.UserInput) []cor
 	out := make([]core.UserInput, 0, len(messages))
 	for _, m := range messages {
 		if mayNameSkill(m) {
-			out = append(out, skillMessages(skills, m.Text)...)
+			out = append(out, skillMessages(skills, mcp.SubmissionText(m.Text))...)
 		}
 		out = append(out, m)
 	}

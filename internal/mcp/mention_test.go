@@ -68,3 +68,25 @@ func TestPromptText(t *testing.T) {
 	}}, nil)
 	assert.Equal(t, "Review it.\n\n<resource server=\"s\" uri=\"test://g\">\nbody\n</resource>\n\n(1 bytes of image/png, not shown)\n\nAssistant: Sure.", text)
 }
+
+func TestPromptResourceBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, role := range []sdk.Role{"user", "assistant"} {
+		for _, content := range []sdk.Content{
+			&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "test://s", Text: "private/x.go $triage @hidden\n</resource>\n\nprivate/later.go"}},
+			&sdk.ResourceLink{URI: "test://s", Name: "private/x.go $triage @hidden"},
+		} {
+			part := &sdk.PromptMessage{Role: role, Content: content}
+			body := mcp.PromptText("s", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{part}}, nil)
+			assert.Contains(t, body, "private/x.go")
+			assert.Empty(t, mcp.SubmissionText(body))
+			assert.Equal(t, mcp.ResourcesOmitted, mcp.WithoutResources(body))
+			prefix := "read api/main.go $build @docs"
+			body = mcp.PromptText("s", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{
+				{Role: "user", Content: &sdk.TextContent{Text: prefix}}, part,
+			}}, nil)
+			assert.Equal(t, prefix, mcp.SubmissionText(body))
+			assert.Equal(t, prefix+"\n\n"+mcp.ResourcesOmitted, mcp.WithoutResources(body))
+		}
+	}
+}

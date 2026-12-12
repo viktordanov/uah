@@ -42,7 +42,10 @@ func TaskPaths(text string) []string {
 			continue
 		}
 		p = locationSuffix.ReplaceAllString(p, "")
-		p = eligiblePrefix(p)
+		// A protected directory above the workspace is not an
+		// instruction source. Scope checks absolute paths relative
+		// to its root. Reject traversal before filepath.Rel cleans it.
+		p = pathPrefix(p, !filepath.IsAbs(p))
 		if p == "" || seen[p] {
 			continue
 		}
@@ -99,7 +102,9 @@ func allowedPath(p string) bool {
 
 // A protected child still inherits the ordinary rules of its parents.
 // Reject traversal anywhere, even in a suffix we will never inspect.
-func eligiblePrefix(p string) string {
+func eligiblePrefix(p string) string { return pathPrefix(p, true) }
+
+func pathPrefix(p string, checkProtected bool) string {
 	if len(p) > maxPathBytes || strings.ContainsFunc(p, unicode.IsControl) {
 		return ""
 	}
@@ -109,7 +114,7 @@ func eligiblePrefix(p string) string {
 		if name == ".." {
 			return ""
 		}
-		if protectedDirectory(name) && offset < len(prefix) {
+		if checkProtected && protectedDirectory(name) && offset < len(prefix) {
 			prefix = p[:max(0, offset-1)]
 		}
 		offset += len(name) + 1

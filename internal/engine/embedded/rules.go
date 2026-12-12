@@ -10,7 +10,6 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/contextprep"
-	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/sandbox"
@@ -129,9 +128,8 @@ func taskPaths(m core.UserInput) []string {
 	if m.Role == core.RoleDeveloper || session.IsReportID(m.ID) {
 		return nil
 	}
-	text, _ := images.Split(m.Text)
 
-	return instructions.TaskPaths(mcp.WithoutResources(text))
+	return instructions.TaskPaths(mcp.SubmissionText(m.Text))
 }
 
 // localPaths accepts the spelling used to open the workspace. Convert

@@ -190,6 +190,9 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool, retain
 	var failures []error
 	for _, path := range paths {
 		if filepath.IsAbs(path) {
+			if pathPrefix(path, false) == "" {
+				continue
+			}
 			rel, err := filepath.Rel(s.Root, path)
 			if err != nil {
 				continue

@@ -108,15 +108,32 @@ func blobText(b Blob, attach Attach) string {
 	return fmt.Sprintf("(%d bytes of %s, not shown)", len(b.Data), cmp.Or(b.MIMEType, "binary content"))
 }
 
-// resourcesStart starts the resource blocks a message gets after its
-// text when it names resources (the TUI's withResources).
-const resourcesStart = "\n\n<resource server="
+// beforeResources recognizes the TUI's appended resources and the
+// embedded blocks and links in PromptText, including a first message
+// or an assistant message. A server controls the entire resource and
+// can include a closing tag, so never resume scanning after a marker.
+func beforeResources(body string) (string, bool) {
+	if !strings.Contains(body, "resource ") {
+		return body, false
+	}
+	end := len(body)
+	for _, marker := range []string{"<resource server=", "[resource ", "Assistant: <resource server=", "Assistant: [resource "} {
+		if strings.HasPrefix(body, marker) {
+			return "", true
+		}
+		if i := strings.Index(body[:end], "\n\n"+marker); i >= 0 {
+			end = i
+		}
+	}
+
+	return body[:end], end != len(body)
+}
 
 // SubmissionText keeps the user's words, including resource mentions,
 // without appended resource contents, generated notices or image tags.
 func SubmissionText(text string) string {
 	body, _ := images.Split(text)
-	words, _, _ := strings.Cut(body, resourcesStart)
+	words, _ := beforeResources(body)
 
 	return words
 }
@@ -131,12 +148,16 @@ const ResourcesOmitted = "[MCP resources attached, not shown]"
 // stay; a text the user typed with such a block in it is cut there too.
 func WithoutResources(text string) string {
 	body, imgs := images.Split(text)
-	words, _, ok := strings.Cut(body, resourcesStart)
+	words, ok := beforeResources(body)
 	if !ok {
 		return text
 	}
 
-	return images.Join(words+"\n\n"+ResourcesOmitted, imgs)
+	if words != "" {
+		words += "\n\n"
+	}
+
+	return images.Join(words+ResourcesOmitted, imgs)
 }
 
 // PromptText turns a prompt's messages into one user message, as Claude

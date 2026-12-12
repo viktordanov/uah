@@ -5,12 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/usershell"
 	"github.com/viktordanov/uah/testing/fakellm"
@@ -115,5 +117,62 @@ func TestPreparedContextShellNotificationPaths(t *testing.T) {
 	for _, marker := range []string{"shell directory marker", "<name>triage</name>"} {
 		assert.NotContains(t, strings.Join(req[0].DeveloperTexts, "\n"), marker)
 		assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), marker)
+	}
+}
+
+func TestPreparedContextMCPResourcePaths(t *testing.T) {
+	for _, role := range []sdk.Role{"user", "assistant"} {
+		t.Run(string(role), func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "explicit"})
+			cfg := preparedConfig(e)
+			writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "triage", "Review issues")
+			ruleFile(t, e.Workspace, "private/AGENTS.md", "private rule marker")
+			s, ev := preparedSession(t, cfg, e.settings(), "")
+			content := "private/x.go late/more.go $triage"
+			prompt := mcp.PromptText("docs", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{
+				{Role: role, Content: &sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "file:///example", Text: content}}},
+			}}, nil)
+			send(t, s, ev, prompt)
+			id := s.ID()
+			require.NoError(t, s.Close())
+			ruleFile(t, e.Workspace, "late/AGENTS.md", "late rule marker")
+			s, ev = preparedSession(t, cfg, e.settings(), id)
+			send(t, s, ev, "continue")
+			send(t, s, ev, content)
+			requests := e.llm.Requests()
+			require.Len(t, requests, 3)
+			require.Contains(t, requests[0].UserTexts, prompt)
+			for _, marker := range []string{"private rule marker", "late rule marker", "<name>triage</name>"} {
+				for _, r := range requests[:2] {
+					assert.NotContains(t, strings.Join(r.DeveloperTexts, "\n"), marker)
+				}
+				assert.Contains(t, strings.Join(requests[2].DeveloperTexts, "\n"), marker)
+			}
+		})
+	}
+}
+
+func TestPreparedContextAbsoluteWorktreePaths(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "resumed"})
+	e.Workspace = filepath.Join(e.Workspace, ".codex", "worktrees", "project")
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "api marker")
+	ruleFile(t, e.Workspace, "api/.agents/AGENTS.md", "protected marker")
+	ruleFile(t, e.Workspace, "hidden/AGENTS.md", "traversal marker")
+	cfg := preparedConfig(e)
+	s, ev := preparedSession(t, cfg, e.settings(), "")
+	send(t, s, ev, "check "+filepath.Join(e.Workspace, "api/.agents/agent.go")+" "+filepath.Join(e.Workspace, "late/main.go")+" "+e.Workspace+"/api/../hidden/bad.go")
+	id := s.ID()
+	require.NoError(t, s.Close())
+	ruleFile(t, e.Workspace, "late/AGENTS.md", "late marker")
+	s, ev = preparedSession(t, cfg, e.settings(), id)
+	send(t, s, ev, "continue")
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	for i, r := range req {
+		text := strings.Join(r.DeveloperTexts, "\n")
+		assert.Equal(t, 1, strings.Count(text, "api marker"))
+		assert.Equal(t, i, strings.Count(text, "late marker"))
+		assert.NotContains(t, text, "protected marker")
+		assert.NotContains(t, text, "traversal marker")
 	}
 }
