@@ -60,7 +60,7 @@ func TestScopedRulesSpecificity(t *testing.T) {
 	fallback := scopedFile(t, root, "api/db/CLAUDE.md", "fallback")
 	scopedFile(t, root, "api/unused/AGENTS.md", "unrelated")
 	scope := instructions.Scope{Root: root, FallbackFilenames: []string{"../AGENTS.md", "CLAUDE.md"}}
-	rules, err := scope.ForPaths([]string{"api/db/new/not-created.go", filepath.Join(root, "api/db"), "api/other.go"}, false)
+	rules, err := scope.ForPaths([]string{"api/db/new/not-created.go", filepath.Join(root, "api/db"), "api/other.go"})
 	require.NoError(t, err)
 	require.Len(t, rules, 2)
 	assert.Equal(t, override, rules[0].File)
@@ -68,7 +68,7 @@ func TestScopedRulesSpecificity(t *testing.T) {
 	assert.Contains(t, rules[0].Text, "in scope")
 	assert.Equal(t, fallback, rules[1].File)
 	assert.Equal(t, "fallback", rules[1].Text)
-	all, err := scope.ForPaths([]string{filepath.Join(root, "api/db")}, true)
+	all, err := scope.ForWorkspace(filepath.Join(root, "api/db"))
 	require.NoError(t, err)
 	require.Len(t, all, 3)
 	assert.Equal(t, "top", all[0].Text)
@@ -95,7 +95,7 @@ func TestScopedRulesConfined(t *testing.T) {
 	assert.Contains(t, rules[0].Text, "local rules")
 	assert.NotContains(t, rules[0].Text, "EXTERNAL")
 	assert.NotContains(t, rules[0].Text, "PROTECTED")
-	_, err = scope.ForPaths(paths, false)
+	_, err = scope.ForPaths(paths)
 	require.ErrorContains(t, err, "cannot verify include")
 }
 
@@ -183,12 +183,12 @@ func TestScopedRulesRejectProtectedIncludeSuffix(t *testing.T) {
 	scope := instructions.Scope{Root: root}
 	for _, ref := range []string{"policy/.git/config", "policy/.SSH/key", ".git/../policy"} {
 		scopedFile(t, root, "api/AGENTS.md", "@"+ref+"\n@../guide")
-		rules, err := scope.ForPaths([]string{"api/.git/config"}, false)
+		rules, err := scope.ForPaths([]string{"api/.git/config"})
 		require.ErrorContains(t, err, "cannot verify include")
 		assert.Empty(t, rules)
 	}
 	scopedFile(t, root, "api/AGENTS.md", "@../guide")
-	rules, err := scope.ForPaths([]string{"api/.git/config"}, false)
+	rules, err := scope.ForPaths([]string{"api/.git/config"})
 	require.NoError(t, err)
 	require.Len(t, rules, 1, "protected children still inherit ancestor rules")
 	assert.Contains(t, rules[0].Text, "local guide")
@@ -199,7 +199,7 @@ func TestScopedRulesShareOneBudget(t *testing.T) {
 	root := t.TempDir()
 	scopedFile(t, root, "api/AGENTS.md", "alpha")
 	scopedFile(t, root, "api/db/AGENTS.md", strings.Repeat("β", 100))
-	rules, err := (instructions.Scope{Root: root, MaxBytes: 10}).ForPaths([]string{"api/db/new.go"}, false)
+	rules, err := (instructions.Scope{Root: root, MaxBytes: 10}).ForPaths([]string{"api/db/new.go"})
 	require.NoError(t, err)
 	require.Len(t, rules, 2)
 	assert.LessOrEqual(t, len(rules[0].Text)+len(rules[1].Text), 10)
@@ -220,7 +220,7 @@ func TestScopeVersionsIncludeHiddenTail(t *testing.T) {
 	scopedFile(t, root, "api/AGENTS.md", "parent")
 	path := scopedFile(t, root, "api/db/AGENTS.md", "hidden A")
 	read := func() instructions.Rule {
-		rules, err := scope.ForPaths([]string{"api/db/a.go"}, false)
+		rules, err := scope.ForPaths([]string{"api/db/a.go"})
 		require.NoError(t, err)
 		return rules[len(rules)-1]
 	}
@@ -244,7 +244,7 @@ func TestScopeVersionsIncludeHiddenTail(t *testing.T) {
 	assert.NotEqual(t, a.Version, b.Version)
 
 	require.NoError(t, os.Truncate(included, (8<<20)+1))
-	_, err := scope.ForPaths([]string{"api/db/a.go"}, false)
+	_, err := scope.ForPaths([]string{"api/db/a.go"})
 	require.ErrorContains(t, err, "verification limit")
 }
 
@@ -255,14 +255,14 @@ func TestScopeDoesNotExpandPartialDirective(t *testing.T) {
 	scopedFile(t, root, "api/guide", "wrong")
 	scopedFile(t, root, "api/guide.md", "right")
 	scope := instructions.Scope{Root: root, MaxBytes: 6}
-	first, err := scope.ForPaths([]string{"api/main.go"}, false)
+	first, err := scope.ForPaths([]string{"api/main.go"})
 	require.NoError(t, err)
 	require.Len(t, first, 1)
 	assert.True(t, first[0].Truncated)
 	assert.NotContains(t, first[0].Text, "@guide")
 	assert.NotContains(t, first[0].Text, "<inclu")
 	scopedFile(t, root, "api/guide", "different")
-	second, err := scope.ForPaths([]string{"api/main.go"}, false)
+	second, err := scope.ForPaths([]string{"api/main.go"})
 	require.NoError(t, err)
 	assert.Equal(t, first, second, "the similarly named file must never have been read")
 }
@@ -274,9 +274,9 @@ func TestScopeVersionIndependentOfDisplayBudget(t *testing.T) {
 	scopedFile(t, root, "b/AGENTS.md", "@guide.md")
 	scopedFile(t, root, "b/guide.md", "the real guide")
 	scope := instructions.Scope{Root: root, MaxBytes: 256}
-	all, err := scope.ForPaths([]string{"a/f", "b/g"}, false)
+	all, err := scope.ForPaths([]string{"a/f", "b/g"})
 	require.NoError(t, err)
-	only, err := scope.ForPaths([]string{"b/g"}, false)
+	only, err := scope.ForPaths([]string{"b/g"})
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	require.Len(t, only, 1)
@@ -293,7 +293,7 @@ func TestScopeDoesNotExpandPartialNestedDirective(t *testing.T) {
 	scopedFile(t, root, "api/outer", strings.Repeat(" ", instructions.MaxIncludeBytes+1-len("@guide"))+"@guide.md")
 	scopedFile(t, root, "api/guide", "wrong file")
 	scope := instructions.Scope{Root: root}
-	rules, err := scope.ForPaths([]string{"api/main.go"}, false)
+	rules, err := scope.ForPaths([]string{"api/main.go"})
 	require.NoError(t, err)
 	require.Len(t, rules, 1)
 	assert.True(t, rules[0].Truncated)
@@ -306,7 +306,7 @@ func TestScopedIncludeNamesLongTarget(t *testing.T) {
 	scopedFile(t, root, "api/AGENTS.md", "@policy.md")
 	policy := scopedFile(t, root, "api/policy.md", strings.Repeat("x", instructions.MaxIncludeBytes+17))
 	scope := instructions.Scope{Root: root}
-	rules, err := scope.ForPaths([]string{"api/main.go"}, false)
+	rules, err := scope.ForPaths([]string{"api/main.go"})
 	require.NoError(t, err)
 	require.Len(t, rules, 1)
 	assert.True(t, rules[0].Truncated)
@@ -320,7 +320,7 @@ func TestScopedProtectedPathKeepsAncestors(t *testing.T) {
 	scopedFile(t, root, "api/.claude/AGENTS.md", "protected")
 	scope := instructions.Scope{Root: root}
 	for _, paths := range [][]string{{"api/.claude/settings.json"}, instructions.TaskPaths("read api/.claude/settings.json")} {
-		rules, err := scope.ForPaths(paths, false)
+		rules, err := scope.ForPaths(paths)
 		require.NoError(t, err)
 		require.Len(t, rules, 1)
 		assert.Equal(t, "eligible", rules[0].Text)
@@ -341,7 +341,7 @@ func TestScopePartialTaskAndStrictPatch(t *testing.T) {
 	require.Len(t, rules, 2)
 	assert.Equal(t, "API", rules[0].Text)
 	assert.Equal(t, "UI", rules[1].Text)
-	rules, err = scope.ForPaths(paths, false)
+	rules, err = scope.ForPaths(paths)
 	require.ErrorContains(t, err, "docs/AGENTS.md")
 	assert.Nil(t, rules)
 

@@ -22,6 +22,7 @@ var errRuleScan = errors.New("instruction files exceed the 8 MiB verification li
 
 type scopedReader struct {
 	root      *os.Root
+	workspace string // trusted relative path, only during a project refresh
 	left      int64
 	version   hash.Hash
 	linked    string // verified in-root target of a selected rule
@@ -30,6 +31,35 @@ type scopedReader struct {
 
 var errRuleLink = errors.New("cannot verify instruction link inside the trusted root")
 
+// Keep the full name for pinned reads. Only the exact workspace prefix
+// may be left out when checking a project reference for hidden names.
+// In particular, a sibling under a protected ancestor stays protected.
+func belowWorkspace(workspace, rel string) string {
+	if workspace != "" {
+		if rest, ok := strings.CutPrefix(rel, workspace+string(filepath.Separator)); ok {
+			return rest
+		}
+	}
+
+	return rel
+}
+
+// Only the rule filename selected on the trusted chain can be read
+// directly in a protected ancestor. References and link targets cannot.
+func (r *scopedReader) allowed(rel string, rule bool) bool {
+	if !filepath.IsLocal(rel) {
+		return false
+	}
+	if rule && r.workspace != "" {
+		dir := filepath.Dir(rel)
+		onChain := dir == "." || dir == r.workspace || strings.HasPrefix(r.workspace, dir+string(filepath.Separator))
+
+		return onChain && allowedPath(filepath.Base(rel)) && pathPrefix(rel, false) != ""
+	}
+
+	return allowedPath(belowWorkspace(r.workspace, rel))
+}
+
 // read never follows a link at open. Only a selected instruction file
 // may refer to a plain file by one safe link. An @ include must name
 // an ordinary file directly.
@@ -37,7 +67,7 @@ func (r *scopedReader) read(rel string, limit int, rule bool) ([]byte, error) {
 	if rule {
 		r.linked = ""
 	}
-	if !filepath.IsLocal(rel) || !allowedPath(rel) {
+	if !r.allowed(rel, rule) {
 		return nil, fs.ErrPermission
 	}
 	dir, err := r.directory(filepath.Dir(rel))
@@ -142,12 +172,11 @@ func (r *scopedReader) linkedRule(dir *os.Root, rel string, limit int) ([]byte, 
 		if err != nil || !filepath.IsLocal(target) {
 			return nil, errRuleLink
 		}
-	}
-	if !visibleRuleTarget(target) {
+	} else if !visibleRuleTarget(target) {
 		return nil, errRuleLink
 	}
 	path := filepath.Join(base, target)
-	if !filepath.IsLocal(path) || !allowedPath(path) || !visibleRuleTarget(path) {
+	if !r.allowed(path, false) || !visibleRuleTarget(belowWorkspace(r.workspace, path)) {
 		return nil, errRuleLink
 	}
 	r.linked = path

@@ -36,8 +36,8 @@ type File struct {
 	Bytes int
 	// Includes are the files Assemble expanded into this one from its @
 	// lines, in order.
-	Includes []string
-	user     bool // the optional first file from Discover
+	Includes      []string
+	userWorkspace string // set on the optional user file by Discover
 }
 
 // Options are Codex's AGENTS.md settings (codex-rs/core/src/agents_md.rs).
@@ -63,7 +63,6 @@ func Discover(workspace string, userFiles []string, opts Options) ([]File, error
 		if f, ok, err := stat(p); err != nil {
 			return nil, err
 		} else if ok {
-			f.user = true
 			files = append(files, f)
 
 			break
@@ -72,6 +71,9 @@ func Discover(workspace string, userFiles []string, opts Options) ([]File, error
 	dirs, err := ProjectDirs(workspace, opts.RootMarkers)
 	if err != nil {
 		return nil, err
+	}
+	if len(files) > 0 {
+		files[0].userWorkspace = dirs[len(dirs)-1]
 	}
 	names := append([]string{"AGENTS.override.md", "AGENTS.md"}, opts.FallbackFilenames...)
 	for _, dir := range dirs {
@@ -180,8 +182,8 @@ func AssembleForScope(files []File, maxBytes int, scope *Scope) (text string, us
 		if err != nil {
 			return "", nil, false, fmt.Errorf("expand instructions from %q: %w", f.Path, err)
 		}
-		if scope != nil && f.user {
-			scope.Initial = x.initialIncludes(scope.Root, f.Path)
+		if scope != nil && f.userWorkspace != "" {
+			scope.Initial = x.initialIncludes(scope.Root, f.userWorkspace, f.Path)
 		}
 		if body == "" {
 			continue // Codex skips blank files

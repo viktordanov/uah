@@ -87,7 +87,7 @@ func (s ruleSource) workspaceText() (string, error) {
 // Compare using startup's section names, retaining canonical paths
 // for checks and fingerprints. Never rewrite a rule's own text.
 func (s ruleSource) workspaceSections(files []string) (string, string, error) {
-	rules, err := s.Project.ForPaths([]string{s.Workspace}, true)
+	rules, err := s.Project.ForWorkspace(s.Workspace)
 	if err != nil {
 		return "", "", err
 	}

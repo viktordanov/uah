@@ -69,7 +69,7 @@ func TestScopedIncludeProseAndStartup(t *testing.T) {
 	text := "Ask @maintainer about this.\n@team please review\nhello@example.org\n@ alone\n~~~text\n@missing.md\n~~~"
 	file := scopedFile(t, root, "AGENTS.md", text)
 	scope := instructions.Scope{Root: root}
-	rules, err := scope.ForPaths([]string{root}, true)
+	rules, err := scope.ForWorkspace(root)
 	require.NoError(t, err)
 	require.Len(t, rules, 1)
 	assert.Equal(t, text, rules[0].Text)
@@ -80,6 +80,6 @@ func TestScopedIncludeProseAndStartup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, startup, "uah could not include")
 	assert.Contains(t, startup, "permitted at startup")
-	_, err = scope.ForPaths([]string{root}, true)
+	_, err = scope.ForWorkspace(root)
 	assert.ErrorContains(t, err, "include")
 }

@@ -33,7 +33,7 @@ func TestScopeProjectIncludes(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, truncated)
 	scope := instructions.Scope{Root: root}
-	rules, err := scope.ForPaths([]string{ws}, true)
+	rules, err := scope.ForWorkspace(ws)
 	require.NoError(t, err)
 	require.Len(t, rules, 2)
 	assert.Equal(t, startup, fmt.Sprintf("## %s\n\n%s\n\n## %s\n\n%s\n", rules[0].File, rules[0].Text, rules[1].File, rules[1].Text))
@@ -71,7 +71,7 @@ func TestScopeGlobalIncludes(t *testing.T) {
 	require.NoError(t, os.Remove(private))
 	var restored instructions.Scope
 	require.NoError(t, json.Unmarshal(data, &restored))
-	rules, err := restored.ForPaths([]string{root}, true)
+	rules, err := restored.ForWorkspace(root)
 	require.NoError(t, err)
 	require.Len(t, rules, 1)
 	assert.True(t, strings.HasSuffix(startup, "## "+rules[0].File+"\n\n"+rules[0].Text+"\n"))
@@ -81,7 +81,7 @@ func TestScopeGlobalIncludes(t *testing.T) {
 
 	// A guessed external file cannot reveal the user's include history.
 	scopedFile(t, root, "AGENTS.md", "@"+private)
-	rules, err = restored.ForPaths([]string{root}, true)
+	rules, err = restored.ForWorkspace(root)
 	require.ErrorContains(t, err, "cannot verify include")
 	assert.Empty(t, rules)
 	assert.NotContains(t, err.Error(), "included above")
@@ -99,4 +99,50 @@ func TestScopeGlobalIncludes(t *testing.T) {
 	refreshed, err := restored.Refresh([]string{path}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, nested, refreshed)
+}
+
+// A startup-owned include inside a protected checkout remains fixed.
+// The same prefix cannot authorize a sibling, a nested protected name
+// or a second checkout via a link.
+func TestScopeWorkspaceChain(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ws := filepath.Join(root, ".agents", "demo")
+	scopedFile(t, root, ".git/HEAD", "marker")
+	shared := scopedFile(t, ws, "policy.md", "shared once")
+	user := scopedFile(t, t.TempDir(), "AGENTS.md", "@"+shared)
+	selected := scopedFile(t, ws, "AGENTS.md", "@policy.md\nworkspace instructions")
+	files, err := instructions.Discover(ws, []string{user}, instructions.Options{})
+	require.NoError(t, err)
+	scope := instructions.Scope{Root: root}
+	startup, _, _, err := instructions.AssembleForScope(files, 0, &scope)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(startup, "shared once"))
+	require.NoError(t, os.Remove(shared))
+	rules, err := scope.ForWorkspace(ws)
+	require.NoError(t, err)
+	require.Len(t, rules, 3)
+	assert.Contains(t, rules[2].Text, "included above")
+	assert.Contains(t, rules[2].Text, "workspace instructions")
+	// The same absolute path from a task is untrusted at the outer scope.
+	nested, err := scope.Refresh([]string{ws}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, nested)
+	private := scopedFile(t, root, ".agents/demo2/policy.md", "sibling")
+	inner := scopedFile(t, ws, ".codex/token", "nested")
+	for _, ref := range []string{"../demo2/policy.md", private, ".codex/token", inner, "./../demo2/policy.md"} {
+		scopedFile(t, ws, "AGENTS.md", "@"+ref)
+		_, err = scope.ForWorkspace(ws)
+		require.ErrorContains(t, err, "protected instruction path", ref)
+	}
+	for _, link := range []string{private, inner, "../demo2/policy.md"} {
+		require.NoError(t, os.Remove(selected))
+		require.NoError(t, os.Symlink(link, selected))
+		_, err = scope.ForWorkspace(ws)
+		require.ErrorContains(t, err, "cannot verify instruction link", link)
+	}
+	for _, path := range []string{t.TempDir(), ws + "/../demo2"} {
+		_, err = scope.ForWorkspace(path)
+		require.Error(t, err)
+	}
 }

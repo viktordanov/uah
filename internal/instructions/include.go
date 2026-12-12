@@ -52,12 +52,16 @@ func includeKey(path string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (x *includer) initialIncludes(root, path string) *initialIncludes {
+func (x *includer) initialIncludes(root, workspace, path string) *initialIncludes {
 	root = canonical(root)
+	relWorkspace, err := filepath.Rel(root, canonical(workspace))
+	if err != nil || !filepath.IsLocal(relWorkspace) {
+		relWorkspace = ""
+	}
 	// A project cannot query whether the user loaded an external path.
 	localKey := func(name string) string {
 		rel, err := filepath.Rel(root, name)
-		if err != nil || !filepath.IsLocal(rel) || !allowedPath(rel) {
+		if err != nil || !filepath.IsLocal(rel) || !allowedPath(belowWorkspace(relWorkspace, rel)) {
 			return ""
 		}
 
@@ -163,7 +167,7 @@ func (x *includer) resolve(dir, ref string) (string, error) {
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return "", fs.ErrPermission
 	}
-	if !allowedPath(rel) {
+	if !x.scoped.allowed(rel, false) {
 		return "", errors.New("invalid or protected instruction path")
 	}
 

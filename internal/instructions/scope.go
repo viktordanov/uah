@@ -34,11 +34,34 @@ type Rule struct {
 	Version string
 }
 
-// ForPaths looks only along the ancestors of the given paths. A task
-// may name a new file, so a missing suffix still has existing ancestors.
-// IncludeRoot also checks the scope root (for refreshing the files from
-// the system prompt). The ordinary nested lookup starts below it.
-func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
+// ForWorkspace refreshes the same chain that was trusted at startup.
+// Only setup can choose the workspace. A protected component of that
+// exact chain does not turn a selected instruction file into a deletion.
+func (s Scope) ForWorkspace(workspace string) ([]Rule, error) {
+	rel, err := filepath.Rel(s.Root, workspace)
+	if err != nil || !filepath.IsLocal(rel) || pathPrefix(workspace, false) == "" {
+		return nil, fs.ErrPermission
+	}
+	dirs := []string{"."}
+	for dir := rel; dir != "."; dir = filepath.Dir(dir) {
+		if len(dirs) >= maxDirectories {
+			return nil, errTooManyDirs
+		}
+		dirs = append(dirs, dir)
+	}
+	slices.Reverse(dirs[1:])
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return nil, fmt.Errorf("open instruction root: %w", err)
+	}
+	defer root.Close()
+
+	return s.projectRules(root, dirs, rel)
+}
+
+// ForPaths looks only along ancestors below the workspace. A task may
+// name a new file, so a missing suffix still has existing ancestors.
+func (s Scope) ForPaths(paths []string) ([]Rule, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -47,12 +70,9 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	dirs, err := s.ancestors(root, paths, includeRoot, nil, nil)
+	dirs, err := s.ancestors(root, paths, nil, nil)
 	if err != nil {
 		return nil, err
-	}
-	if includeRoot {
-		return s.projectRules(root, dirs)
 	}
 
 	rules, err := s.rules(root, dirs)
@@ -138,7 +158,7 @@ func (s Scope) RefreshDelivered(paths, known []string, delivered func(string) bo
 			retained[dir] = true
 		}
 	}
-	dirs, walkErr := s.ancestors(root, slices.Concat(known, paths), false, retained, delivered)
+	dirs, walkErr := s.ancestors(root, slices.Concat(known, paths), retained, delivered)
 	for dir := range retained {
 		dirs = append(dirs, dir)
 	}
@@ -180,13 +200,9 @@ func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	return rules, errors.Join(failures...)
 }
 
-func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool, retained map[string]bool, delivered func(string) bool) ([]string, error) {
+func (s Scope) ancestors(root *os.Root, paths []string, retained map[string]bool, delivered func(string) bool) ([]string, error) {
 	seen := map[string]bool{}
 	var dirs []string
-	if includeRoot {
-		dirs = append(dirs, ".")
-		seen["."] = true
-	}
 	var failures []error
 	for _, path := range paths {
 		if filepath.IsAbs(path) {
@@ -278,9 +294,9 @@ func instructionDirectory(root *os.Root, dir string) (bool, error) {
 // Project files own their sections even when an earlier rule names a
 // later one. Select them all first, then expand with one include budget,
 // just as Assemble does. No project reference reopens a selected file.
-func (s Scope) projectRules(root *os.Root, dirs []string) ([]Rule, error) {
+func (s Scope) projectRules(root *os.Root, dirs []string, workspace string) ([]Rule, error) {
 	x := newIncluder(nil)
-	x.scoped = &scopedReader{root: root, left: maxRuleScan}
+	x.scoped = &scopedReader{root: root, left: maxRuleScan, workspace: workspace}
 	x.displayRoot = s.DisplayRoot
 	if s.Initial != nil {
 		x.initial = s.Initial
