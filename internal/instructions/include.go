@@ -144,7 +144,7 @@ func (x *includer) read(target string) ([]byte, error) {
 		return nil, fs.ErrPermission
 	}
 
-	return x.scoped.read(rel, min(x.room, MaxIncludeBytes))
+	return x.scoped.read(rel, min(x.room, MaxIncludeBytes), false)
 }
 
 // includeRef is the path of an @ line: a line that is "@" and a path with

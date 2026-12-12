@@ -1,6 +1,7 @@
 package instructions_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,13 +74,69 @@ func TestScopedRulesConfined(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(root, "docs"), 0o700))
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "docs/AGENTS.md")))
 	scope := instructions.Scope{Root: root}
-	rules, err := scope.ForPaths([]string{outside, "../unsafe/file", "escape/file.go", ".git/a", "docs/new.md", "api/one.go"}, false)
-	require.NoError(t, err)
-	require.Len(t, rules, 2)
+	paths := []string{outside, "../unsafe/file", "escape/file.go", ".git/a", "docs/new.md", "api/one.go"}
+	rules, err := scope.Refresh(paths, nil)
+	require.ErrorContains(t, err, "cannot verify instruction link")
+	require.Len(t, rules, 1, "an uncertain rule must not look like a deletion")
 	assert.Contains(t, rules[0].Text, "local rules")
 	assert.NotContains(t, rules[0].Text, "EXTERNAL")
 	assert.NotContains(t, rules[0].Text, "PROTECTED")
-	assert.Empty(t, rules[1].File)
+	_, err = scope.ForPaths(paths, false)
+	require.ErrorContains(t, err, "cannot verify instruction link")
+}
+
+func TestScopedRuleFileLinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := scopedFile(t, root, "shared/policy.md", "approved local policy")
+	outside := scopedFile(t, t.TempDir(), "policy.md", "outside")
+	scopedFile(t, root, ".hidden/policy", "hidden")
+	scopedFile(t, root, ".git/policy", "protected")
+	scopedFile(t, root, "api/fallback", "incorrect fallback")
+	require.NoError(t, os.Symlink(".git", filepath.Join(root, "alias")))
+	require.NoError(t, os.Symlink("shared/policy.md", filepath.Join(root, "chain")))
+	link := filepath.Join(root, "api/AGENTS.md")
+	scope := instructions.Scope{Root: root, FallbackFilenames: []string{"fallback"}}
+	targets := []string{filepath.Join(root, "api/main.go")}
+	for _, target := range []string{"../shared/policy.md", path} {
+		require.NoError(t, os.Symlink(target, link))
+		rules, err := scope.ForPatch(targets)
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		assert.Equal(t, "approved local policy", rules[0].Text)
+		assert.Equal(t, link, rules[0].File)
+		require.NoError(t, os.Remove(link))
+	}
+	for _, target := range []string{outside, "../../outside", "../.hidden/policy", "../.git/policy", "../alias/policy", "../chain", "../missing", "../alias/../shared/policy.md", "../shared/policy.md/"} {
+		require.NoError(t, os.Symlink(target, link))
+		rules, err := scope.Refresh(targets, nil)
+		require.ErrorContains(t, err, "cannot verify instruction link", target)
+		assert.Empty(t, rules, target)
+		_, err = scope.ForPatch(targets)
+		require.ErrorContains(t, err, "cannot verify instruction link", target)
+		require.NoError(t, os.Remove(link))
+	}
+}
+
+func TestScopedRetainedParentsAndBudgets(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scope := instructions.Scope{Root: root}
+	var known []string
+	for i := range 128 {
+		dir := fmt.Sprintf("area%03d", i)
+		scopedFile(t, root, dir+"/AGENTS.md", "new parent")
+		known = append(known, filepath.Join(root, dir, "gone"))
+	}
+	rules, err := scope.Refresh(nil, known)
+	require.NoError(t, err)
+	require.Len(t, rules, 256)
+	assert.Equal(t, "new parent", rules[254].Text)
+	assert.Empty(t, rules[255].File, "a missing leaf still gets its deletion")
+	require.NoError(t, os.Mkdir(filepath.Join(root, "extra"), 0o700))
+	rules, err = scope.Refresh([]string{"extra/file.go"}, known)
+	require.ErrorContains(t, err, "too many directories")
+	assert.Len(t, rules, 256, "a partial check keeps its successful results")
 }
 
 func TestScopedRulesRejectProtectedIncludeSuffix(t *testing.T) {

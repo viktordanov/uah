@@ -19,9 +19,9 @@ import (
 // ruleSource fixes the outer boundary at setup. A task or patch can
 // select directories under the workspace, never a new project root.
 type ruleSource struct {
-	Project   instructions.Scope
-	Workspace string
-	alias     string
+	Project             instructions.Scope
+	Workspace           string
+	alias, projectAlias string
 }
 
 func (w *wiring) ruleSource(req core.Request) *ruleSource {
@@ -31,17 +31,20 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 	}
 	workspace := canonicalPath(req.Workspace)
 	project := cfg.InstructionScope
+	projectAlias := filepath.Clean(req.Workspace)
 	if project.Root != "" {
+		projectAlias = filepath.Clean(project.Root)
 		project.Root = canonicalPath(project.Root)
 		rel, err := filepath.Rel(project.Root, workspace)
 		if err != nil || !filepath.IsLocal(rel) {
 			project.Root = workspace
+			projectAlias = filepath.Clean(req.Workspace)
 		}
 	} else {
 		project.Root = workspace
 	}
 
-	return &ruleSource{Project: project, Workspace: workspace, alias: filepath.Clean(req.Workspace)}
+	return &ruleSource{Project: project, Workspace: workspace, alias: filepath.Clean(req.Workspace), projectAlias: projectAlias}
 }
 
 // canonicalPath uses the same spelling for patch targets and scope
@@ -124,7 +127,7 @@ func (s ruleSource) nested(paths []string) ([]instructions.Rule, error) {
 	scope := s.Project
 	scope.Root = s.Workspace
 
-	return scope.ForPaths(paths, false)
+	return scope.ForPatch(paths)
 }
 
 func ruleText(rule instructions.Rule) string {
@@ -156,6 +159,18 @@ type projectRules struct {
 	err           error
 }
 
+// Setup named each file by its discovery path. Classify that name
+// without following a link whose target may have changed outside the root.
+func (s ruleSource) projectFile(file string) bool {
+	for _, root := range []string{s.Project.Root, s.projectAlias} {
+		if rel, err := filepath.Rel(root, file); root != "" && err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // project combines the current trusted files with the user portion of
 // the host prompt, which only setup loads. A reopened session may have a
 // different user file even when its project files are identical.
@@ -173,7 +188,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 	}
 	user, loaded := host, ""
 	for _, file := range f.InstructionFiles {
-		if rel, err := filepath.Rel(s.source.Project.Root, canonicalPath(file)); err == nil && filepath.IsLocal(rel) {
+		if s.source.projectFile(file) {
 			if index := strings.Index(host, "## "+file+"\n"); index >= 0 {
 				user, loaded = host[:index], strings.TrimSpace(host[index:])
 			}

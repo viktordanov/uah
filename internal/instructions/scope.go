@@ -5,15 +5,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
-	"unicode/utf8"
 )
 
 // Scope loads rules for paths under one trusted directory. It never
@@ -46,7 +43,7 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	dirs, err := s.ancestors(root, paths, includeRoot, false)
+	dirs, err := s.ancestors(root, paths, includeRoot, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -59,13 +56,52 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 	return rules, nil
 }
 
+// ForPatch checks the ancestors of the resolved file targets, including
+// missing directories. An empty rule for one of them can supersede an
+// instruction the model saw before the directory disappeared.
+func (s Scope) ForPatch(targets []string) ([]Rule, error) {
+	seen := map[string]bool{}
+	var dirs []string
+	for _, path := range targets {
+		rel, err := filepath.Rel(s.Root, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		dir := eligiblePrefix(filepath.Dir(rel))
+		for dir != "" && dir != "." && !seen[dir] {
+			if len(dirs) >= maxDirectories {
+				return nil, errTooManyDirs
+			}
+			seen[dir] = true
+			dirs = append(dirs, dir)
+			dir = filepath.Dir(dir)
+		}
+	}
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	slices.Sort(dirs)
+	root, err := os.OpenRoot(s.Root)
+	if err != nil {
+		return nil, fmt.Errorf("open instruction root: %w", err)
+	}
+	defer root.Close()
+	rules, err := s.rules(root, dirs)
+	if err != nil {
+		return nil, err
+	}
+
+	return rules, nil
+}
+
 const maxDirectories = 128
 
 var errTooManyDirs = errors.New("too many directories to check for instructions; use fewer paths")
 
-// Refresh follows recent task paths and rechecks every retained directory
-// directly. Each set has its own cap. The ancestors of a deep path cannot
-// crowd a known rule out, and a vanished directory produces an empty rule.
+// Refresh follows recent task paths and the parents of retained scopes,
+// including rules first seen in a patch refusal. It also checks retained
+// directories directly. The separate cap keeps a deep path from
+// crowding a known rule out. A vanished directory produces an empty rule.
 // Both sets share the same source and display budgets. A read failure
 // leaves the affected directory out of the result, never marking it
 // deleted. Callers should apply successful rules and report the error.
@@ -81,16 +117,20 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	dirs, walkErr := s.ancestors(root, paths, false, true)
+	retained := make(map[string]bool, len(known))
 	for _, path := range known {
 		dir, err := filepath.Rel(s.Root, path)
 		if err == nil && dir != "." && filepath.IsLocal(dir) && allowedPath(dir) {
-			dirs = append(dirs, dir)
+			retained[dir] = true
 		}
+	}
+	dirs, walkErr := s.ancestors(root, slices.Concat(known, paths), false, retained)
+	for dir := range retained {
+		dirs = append(dirs, dir)
 	}
 	slices.Sort(dirs)
 
-	rules, readErr := s.rules(root, slices.Compact(dirs))
+	rules, readErr := s.rules(root, dirs)
 
 	return rules, errors.Join(walkErr, readErr)
 }
@@ -121,7 +161,7 @@ func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	return rules, errors.Join(failures...)
 }
 
-func (s Scope) ancestors(root *os.Root, paths []string, includeRoot, task bool) ([]string, error) {
+func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool, retained map[string]bool) ([]string, error) {
 	seen := map[string]bool{}
 	var dirs []string
 	if includeRoot {
@@ -137,13 +177,13 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot, task bool) 
 			}
 			path = rel
 		}
-		err := addAncestors(root, eligiblePrefix(path), seen, &dirs)
+		err := addAncestors(root, eligiblePrefix(path), seen, retained, &dirs)
 		switch {
 		case err == nil:
-		case !task:
+		case retained == nil:
 			return nil, err
 		case errors.Is(err, errTooManyDirs):
-			return dirs, errors.Join(failures...)
+			return dirs, errors.Join(append(failures, err)...)
 		case !errors.Is(err, syscall.ENAMETOOLONG):
 			failures = append(failures, err)
 		}
@@ -153,7 +193,7 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot, task bool) 
 	return dirs, errors.Join(failures...)
 }
 
-func addAncestors(root *os.Root, rel string, seen map[string]bool, dirs *[]string) error {
+func addAncestors(root *os.Root, rel string, seen, retained map[string]bool, dirs *[]string) error {
 	if !filepath.IsLocal(rel) {
 		return nil
 	}
@@ -173,10 +213,13 @@ func addAncestors(root *os.Root, rel string, seen map[string]bool, dirs *[]strin
 		if !info.IsDir() {
 			break // regular file or symlink
 		}
+		seen[dir] = true
+		if retained[dir] {
+			continue
+		}
 		if len(*dirs) >= maxDirectories {
 			return errTooManyDirs
 		}
-		seen[dir] = true
 		*dirs = append(*dirs, dir)
 	}
 
@@ -193,7 +236,7 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 			continue
 		}
 		path := filepath.Join(dir, name)
-		data, err := reader.read(path, perFile)
+		data, err := reader.read(path, perFile, true)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -243,98 +286,4 @@ func instructionPrefix(text string, limit int) string {
 	}
 
 	return head
-}
-
-// Only the configured prefix enters the prompt. Hash the whole file,
-// including its hidden tail, before approval and just before a write.
-// Bound all files together so large or growing inputs fail closed.
-const maxRuleScan = 8 << 20
-
-var errRuleScan = errors.New("instruction files exceed the 8 MiB verification limit")
-
-type scopedReader struct {
-	root      *os.Root
-	left      int64
-	version   hash.Hash
-	truncated bool
-	exceeded  bool // an oversized file or include was rejected before reading
-}
-
-// read refuses aliases to protected files and to other projects.
-func (r *scopedReader) read(rel string, limit int) ([]byte, error) {
-	root := r.root
-	// Includes select an exact file. A protected suffix must not turn
-	// its prefix into a different include.
-	if !filepath.IsLocal(rel) || !allowedPath(rel) {
-		return nil, fs.ErrPermission
-	}
-	// A link inside the root can also alias a protected directory.
-	for dir := filepath.Dir(rel); dir != "."; dir = filepath.Dir(dir) {
-		info, err := root.Lstat(dir)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, fs.ErrNotExist
-		}
-	}
-	info, err := root.Lstat(rel)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fs.ErrNotExist
-	}
-	if info.Size() > r.left {
-		r.exceeded = true
-
-		return nil, errRuleScan
-	}
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) {
-		return nil, fs.ErrInvalid
-	}
-
-	return r.content(f, limit)
-}
-
-func (r *scopedReader) content(f *os.File, limit int) ([]byte, error) {
-	sum := sha256.New()
-	stream := io.TeeReader(io.LimitReader(f, r.left+1), sum)
-	data, err := io.ReadAll(io.LimitReader(stream, int64(limit)+1))
-	if err != nil {
-		return nil, err
-	}
-	var tail int64
-	if len(data) > limit {
-		r.truncated = true
-		tail, err = io.Copy(io.Discard, stream)
-		if err != nil {
-			return nil, err
-		}
-	}
-	r.left -= int64(len(data)) + tail
-	if r.left < 0 {
-		return nil, errRuleScan
-	}
-	_, _ = r.version.Write(sum.Sum(nil))
-	// A bounded read can finish partway through the last rune. Reject
-	// other invalid text, including binary @ references, before expansion.
-	end := len(data)
-	if end > limit {
-		for end > 0 && len(data)-end < utf8.UTFMax-1 && !utf8.Valid(data[:end]) {
-			end--
-		}
-	}
-	if !utf8.Valid(data[:end]) {
-		return nil, errors.New("instructions are not UTF-8")
-	}
-
-	return data, nil
 }
