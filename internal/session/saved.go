@@ -10,8 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
@@ -147,27 +145,44 @@ func (s *Session) saveSettings(settings Settings) {
 // saveQueue keeps the unsent messages (queued, steers waiting for the run,
 // waiting for hooks) in the sidecar when they change; the loop calls it.
 func (s *Session) saveQueue() {
+	if s.sessionsDir == "" {
+		return
+	}
 	var texts []string
+	var sizes []int
+	limited := false
+	add := func(in core.UserInput) {
+		n := len(UserText(in.ID, in.Text))
+		limited = limited || n != len(in.Text)
+		texts = append(texts, in.Text)
+		sizes = append(sizes, n)
+	}
 	for _, job := range s.preparing.pending {
 		if job.input != nil {
-			texts = append(texts, job.input.Text)
+			add(*job.input)
 		}
 	}
 	for _, in := range slices.Concat(s.queue, s.startSteers) {
-		texts = append(texts, in.Text)
+		add(in)
 	}
 	for _, p := range s.hooks.checking {
-		texts = append(texts, p.input.Text)
+		add(p.input)
 	}
-	if s.sessionsDir == "" || slices.Equal(texts, s.savedQueue) {
+	if !limited {
+		sizes = nil
+	}
+	if slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) {
 		return
 	}
-	s.savedQueue = texts
-	s.warnIf(updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Queued = texts
+	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
+		sc.Queued, sc.QueuedUserBytes = texts, sizes
 
 		return true
-	}))
+	})
+	if err == nil {
+		s.savedQueue, s.savedQueueBytes = texts, sizes
+	}
+	s.warnIf(err)
 }
 
 // restoreQueue queues again the messages the session kept when it closed
@@ -176,8 +191,16 @@ func (s *Session) saveQueue() {
 // so Open makes room for its events in the stream (queuedRoom).
 func (s *Session) restoreQueue(sc Sidecar, err error) {
 	s.warnIf(err)
-	for _, text := range sc.Queued {
-		in := core.UserInput{ID: uuid.NewString(), Text: text}
+	s.savedQueueBytes = sc.QueuedUserBytes
+	for i, text := range sc.Queued {
+		n := len(text)
+		if len(sc.QueuedUserBytes) != 0 {
+			n = 0 // a damaged parallel array cannot establish authorship
+			if len(sc.QueuedUserBytes) == len(sc.Queued) {
+				n = sc.QueuedUserBytes[i]
+			}
+		}
+		in := core.UserInput{ID: inputID(text, n, false), Text: text}
 		s.queue = append(s.queue, in)
 		s.emit(InputQueued{At: time.Now(), Input: in})
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,14 +76,14 @@ func (s Scope) taskRules(root *os.Root, dirs []string, delivered func(string) bo
 		names = taskNames{}
 	}
 	reader := scopedReader{root: root}
-	var failures []error
-	var canonical []string
-	var aliases []string
+	walkErr := reader.spellDirs(dirs, names)
+	var canonical, aliases []string
 	for _, dir := range dirs {
-		stored, err := reader.storedDir(dir, names)
-		if err != nil {
-			names[dir] = "" // do not inspect children of an unverified directory
-			failures = append(failures, fmt.Errorf("check instruction directory %q: %w", dir, err))
+		stored, changed := names[dir]
+		if !changed {
+			stored = dir
+		}
+		if stored == "" {
 			continue
 		}
 		canonical = append(canonical, stored)
@@ -101,86 +102,140 @@ func (s Scope) taskRules(root *os.Root, dirs []string, delivered func(string) bo
 		}
 	}
 
-	return rules, errors.Join(append(failures, err)...)
+	return rules, errors.Join(walkErr, err)
 }
 
-func (r *scopedReader) storedDir(rel string, names taskNames) (string, error) {
-	if rel == "." {
-		return rel, nil
+// Visit parents before their children and group aliases of the same
+// parent together. Even a task naming 128 siblings scans it only once.
+func (r *scopedReader) spellDirs(dirs []string, names taskNames) error {
+	levels := map[int][]string{}
+	for _, dir := range dirs {
+		depth := strings.Count(dir, string(filepath.Separator))
+		levels[depth] = append(levels[depth], dir)
 	}
-	parent, base := filepath.Dir(rel), filepath.Base(rel)
-	if stored, ok := names[parent]; ok {
-		if stored == "" {
-			return "", fs.ErrPermission
+	var failures []error
+	for _, level := range slices.Sorted(maps.Keys(levels)) {
+		children := map[string][]string{}
+		for _, dir := range levels[level] {
+			parent := filepath.Dir(dir)
+			if stored, ok := names[parent]; ok {
+				parent = stored
+			}
+			if parent == "" {
+				names[dir] = "" // never inspect descendants of a failed lookup
+				continue
+			}
+			children[parent] = append(children[parent], dir)
 		}
-		parent = stored
+		for _, parent := range slices.Sorted(maps.Keys(children)) {
+			if err := r.spellChildren(parent, children[parent], names); err != nil {
+				failures = append(failures, fmt.Errorf("check directories under %q: %w", parent, err))
+			}
+		}
 	}
+
+	return errors.Join(failures...)
+}
+
+type requestedDir struct {
+	rel  string
+	info os.FileInfo
+}
+
+func (r *scopedReader) spellChildren(parent string, dirs []string, names taskNames) error {
 	dir, err := r.directory(parent)
 	if errors.Is(err, fs.ErrNotExist) {
-		return rel, nil
+		return nil
 	}
 	if err != nil {
-		return "", err
+		for _, rel := range dirs {
+			names[rel] = ""
+		}
+
+		return err
 	}
 	if dir != r.root {
 		defer dir.Close()
 	}
-	info, err := dir.Lstat(base)
-	if errors.Is(err, fs.ErrNotExist) {
-		return rel, nil
+	var pending []requestedDir
+	var failures []error
+	for _, rel := range dirs {
+		info, err := dir.Lstat(filepath.Base(rel))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			failures = append(failures, err)
+		case info.Mode()&fs.ModeSymlink != 0:
+			failures = append(failures, errRuleLink)
+		case !info.IsDir():
+			continue
+		default:
+			pending = append(pending, requestedDir{rel, info})
+		}
+		names[rel] = "" // no rules or removals until the identity matches
 	}
-	if err != nil {
-		return "", err
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return "", errRuleLink
-	}
-	if !info.IsDir() {
-		return rel, nil
-	}
-	name, err := storedDirectoryName(dir, base, info)
-	if err != nil {
-		return "", err
-	}
-	stored := filepath.Join(parent, name)
-	if !allowedPath(stored) {
-		return "", fs.ErrPermission
-	}
-	if stored != rel {
-		names[rel] = stored
+	if len(pending) > 0 {
+		failures = append(failures, matchDirectories(dir, parent, pending, names))
 	}
 
-	return stored, nil
+	return errors.Join(failures...)
 }
 
-// Read the pinned parent in bounded batches. Lstat is relative to that
-// same handle. A different case on a case-sensitive disk can denote a
-// separate directory, so an equal-fold match alone is insufficient.
-func storedDirectoryName(parent *os.Root, want string, info os.FileInfo) (string, error) {
-	f, err := parent.Open(".")
+// Read the pinned parent in bounded batches. Filter ASCII candidates
+// first. Case folding is not proof of identity, and a Unicode alias
+// may have a different normalization from its stored spelling.
+func matchDirectories(dir *os.Root, parent string, want []requestedDir, names taskNames) error {
+	f, err := dir.Open(".")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer f.Close()
+	ascii := map[string]bool{}
+	unicode := false
+	for _, d := range want {
+		base := filepath.Base(d.rel)
+		if asciiName(base) {
+			ascii[strings.ToLower(base)] = true
+		} else {
+			unicode = true
+		}
+	}
 	for {
-		names, err := f.Readdirnames(256)
-		for _, name := range names {
-			if name == want {
-				return name, nil
-			}
-			if !strings.EqualFold(name, want) && asciiName(name) && asciiName(want) {
+		list, err := f.Readdirnames(256)
+		for _, name := range list {
+			if !unicode && asciiName(name) && !ascii[strings.ToLower(name)] {
 				continue
 			}
-			entry, statErr := parent.Lstat(name)
-			if statErr == nil && os.SameFile(info, entry) {
-				return name, nil
+			entry, statErr := dir.Lstat(name)
+			if statErr != nil || !entry.IsDir() {
+				continue
+			}
+			stored := filepath.Join(parent, name)
+			if !allowedPath(stored) {
+				continue
+			}
+			want = slices.DeleteFunc(want, func(d requestedDir) bool {
+				if !os.SameFile(d.info, entry) {
+					return false
+				}
+				if stored == d.rel {
+					delete(names, d.rel)
+				} else {
+					names[d.rel] = stored
+				}
+
+				return true
+			})
+			if len(want) == 0 {
+				return nil
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return "", fs.ErrInvalid
+			return fs.ErrInvalid
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
 }

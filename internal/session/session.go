@@ -198,11 +198,12 @@ type Session struct {
 	// message yet; the first run records it.
 	firstPromptPending bool
 	// afterTool marks the queued SendAfterTool messages; modelBusy, a model request under way.
-	afterTool    map[string]bool
-	modelBusy    bool
-	savedQueue   []string // what the sidecar keeps as Queued
-	savedHeld    []string // what the sidecar keeps as Held
-	savedHeldIDs []string // matching notification IDs in HeldIDs
+	afterTool       map[string]bool
+	modelBusy       bool
+	savedQueue      []string // what the sidecar keeps as Queued
+	savedQueueBytes []int    // matching original submission lengths
+	savedHeld       []string // what the sidecar keeps as Held
+	savedHeldIDs    []string // matching notification IDs in HeldIDs
 	// goal is the session's goal and its accounting (goal.go).
 	goal goalState
 	// grants are the directories the session made writable (grants.go);
@@ -466,9 +467,15 @@ func (s *Session) close() error {
 // Send sends a message: it starts a run when idle, and while a run is live
 // it reaches the agent when says.
 func (s *Session) Send(text string, when When) (core.UserInput, error) {
+	return s.SendWithContext(text, len(text), when)
+}
+
+// SendWithContext preserves the length of the original request when a
+// child note follows it. A zero length identifies a hook continuation.
+func (s *Session) SendWithContext(text string, userBytes int, when When) (core.UserInput, error) {
 	if strings.TrimSpace(text) == "" {
 		return core.UserInput{}, errors.New("the message is empty")
 	}
 
-	return call[core.UserInput](s, cmdSubmit{text: text, when: when})
+	return call[core.UserInput](s, cmdSubmit{text: text, when: when, userBytes: userBytes})
 }

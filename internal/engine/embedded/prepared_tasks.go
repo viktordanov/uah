@@ -96,7 +96,7 @@ func (d *discoveryTasks) recentPaths(items []sessionstore.Item, first int) []str
 		remaining -= len(in.Payload)
 		var text string
 		if json.Unmarshal(in.Payload, &text) == nil {
-			paths = append(paths, taskPaths(core.UserInput{Text: text})...)
+			paths = append(paths, taskPaths(core.UserInput{ID: string(in.ID), Text: text})...)
 		}
 	}
 

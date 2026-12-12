@@ -62,3 +62,22 @@ func TestReportInputSelection(t *testing.T) {
 		require.Equal(t, want, requestWords(core.Request{Messages: []core.UserInput{report, task}}, []string{"docs"}))
 	}
 }
+
+func TestHookContextDiscovery(t *testing.T) {
+	const prompt = "docs"
+	const full = prompt + "\n\nother $triage private/x.go"
+	m := core.UserInput{ID: "uah-submitted-4-9734e6f4-b6fc-4dcf-9709-3b46bb28d760", Text: full}
+	servers := []string{"docs", "other"}
+	require.Equal(t, requestWords(core.Request{Prompt: prompt}, servers), requestWords(core.Request{Messages: []core.UserInput{m}}, servers))
+	require.False(t, mayNameSkill(m))
+	require.Empty(t, taskPaths(m))
+	var tr transcript
+	tr.observe(core.UserMessage{ID: m.ID, Text: full})
+	tr.observe(core.UserMessage{ID: "uah-report-24ac8b9b-1769-49d5-b5d0-38413385137d", Text: "private/x.go"})
+	entries := tr.snapshot().Entries
+	require.Len(t, entries, 1)
+	require.Equal(t, prompt, entries[0].Text)
+	for _, bad := range []string{"uah-submitted-5-x", "uah-submitted-100-x", "uah-submitted-a-x", "uah-submitted--2-x"} {
+		require.Empty(t, uahsession.UserText(bad, full))
+	}
+}

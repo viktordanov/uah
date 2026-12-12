@@ -4,8 +4,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
@@ -15,12 +13,13 @@ import (
 // onSubmit accepts a message and sends it through its UserPromptSubmit hooks,
 // or dispatches it directly when there are none to wait for.
 func (s *Session) onSubmit(c cmdSubmit) core.UserInput {
-	input := core.UserInput{ID: uuid.NewString(), Text: c.text}
+	checking := s.hooks.jobs != nil && (s.hooks.runner.Has(hooks.UserPromptSubmit, "") || s.hooks.runner.Has(hooks.SessionStart, ""))
+	input := core.UserInput{ID: inputID(c.text, c.userBytes, checking), Text: c.text}
 	s.afterTool[input.ID] = c.when == SendAfterTool
 	s.emit(InputQueued{At: time.Now(), Input: input, AfterTool: s.afterTool[input.ID]})
 	s.hooks.stopStreak = 0
 	s.hooks.stopGen++ // a pending Stop hook no longer decides anything
-	if s.hooks.jobs != nil && (s.hooks.runner.Has(hooks.UserPromptSubmit, "") || s.hooks.runner.Has(hooks.SessionStart, "")) {
+	if checking {
 		// Through the worker even without UserPromptSubmit hooks, so the
 		// SessionStart context is ready and the order is kept.
 		s.hooks.checking = append(s.hooks.checking, pendingInput{input: input, steer: c.when == SendNow})

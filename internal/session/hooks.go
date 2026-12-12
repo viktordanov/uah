@@ -146,7 +146,7 @@ func (s *Session) onStopChecked(m evStopChecked) {
 			s.emit(Notice{At: time.Now(), Level: LevelWarning, Message: fmt.Sprintf("Stop hooks continued the agent %d times in a row; stopping", s.hooks.stopStreak)})
 		} else {
 			s.hooks.stopStreak++
-			input := core.UserInput{ID: uuid.NewString(), Text: reason}
+			input := core.UserInput{ID: reportIDPrefix + uuid.NewString(), Text: reason}
 			s.emit(InputQueued{At: time.Now(), Input: input})
 			s.startRun([]core.UserInput{input})
 

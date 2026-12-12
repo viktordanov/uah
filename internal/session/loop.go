@@ -13,8 +13,9 @@ import (
 // Commands and internal events handled by the loop.
 type (
 	cmdSubmit struct {
-		text string
-		when When
+		userBytes int
+		text      string
+		when      When
 	}
 	cmdInterrupt   struct{ gentle bool }
 	cmdSteerQueued struct{}

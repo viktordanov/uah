@@ -14,6 +14,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/usershell"
@@ -221,5 +222,46 @@ func TestPreparedContextNotificationLooksLikePreparation(t *testing.T) {
 				assert.NotContains(t, notes, text)
 			}
 		})
+	}
+}
+
+// Preserve the original user text on the wire, but ignore the hook's
+// paths and skill names at startup, after compaction and after reopen.
+func TestPreparedContextHookPaths(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "compacted"}, fakellm.Reply{Text: "reopened"}, fakellm.Reply{Text: "explicit"})
+	cfg := preparedConfig(e)
+	writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "triage", "Review issues")
+	ruleFile(t, e.Workspace, "private/AGENTS.md", "private rule marker")
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "authored guidance")
+	runner, err := hooks.New([]hooks.Hook{
+		{Event: hooks.SessionStart, Command: "echo 'private/x.go $triage'", Source: hooks.SourceUser},
+		{Event: hooks.UserPromptSubmit, Command: "echo 'extra/y.go late/z.go'", Source: hooks.SourceUser},
+	}, nil, t.TempDir())
+	require.NoError(t, err)
+	ruleFile(t, e.Workspace, "extra/AGENTS.md", "hook rule marker")
+	s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{Settings: e.settings(), Hooks: runner})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	const typed = "Прегледай api/main.go"
+	send(t, s, ev, typed)
+	id := s.ID()
+	require.NoError(t, s.Compact())
+	send(t, s, ev, "next")
+	require.NoError(t, s.Close())
+	ruleFile(t, e.Workspace, "late/AGENTS.md", "late rule marker")
+	s, ev = preparedSession(t, cfg, e.settings(), id)
+	send(t, s, ev, "again")
+	send(t, s, ev, "private/x.go $triage extra/y.go late/z.go")
+	req := e.llm.Requests()
+	require.Len(t, req, 5)
+	require.Contains(t, req[0].UserTexts, typed+"\n\nprivate/x.go $triage\n\nextra/y.go late/z.go")
+	for _, i := range []int{0, 2, 3} {
+		notes := strings.Join(req[i].DeveloperTexts, "\n")
+		assert.Contains(t, notes, "authored guidance")
+		for _, marker := range []string{"private rule marker", "hook rule marker", "late rule marker", "<name>triage</name>"} {
+			assert.NotContains(t, notes, marker)
+			assert.Contains(t, strings.Join(req[4].DeveloperTexts, "\n"), marker)
+		}
 	}
 }

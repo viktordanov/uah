@@ -3,6 +3,7 @@ package session
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,7 +88,9 @@ const reportIDPrefix = "uah-report-"
 
 // IsReportID distinguishes a notification or captured output from a
 // task, even when both were delivered with the same role and text.
-func IsReportID(id string) bool { return heldPrefix(id) != "" }
+func IsReportID(id string) bool {
+	return strings.HasPrefix(id, InjectedIDPrefix) || strings.HasPrefix(id, reportIDPrefix)
+}
 
 // heldPrefix identifies origins that survive a rewind or reopen.
 func heldPrefix(id string) string {
@@ -96,6 +99,13 @@ func heldPrefix(id string) string {
 	}
 	if strings.HasPrefix(id, reportIDPrefix) {
 		return reportIDPrefix
+	}
+	if tail, ok := strings.CutPrefix(id, submittedPrefix); ok {
+		if field, _, found := strings.Cut(tail, "-"); found {
+			if n, err := strconv.Atoi(field); err == nil && n > 0 && strconv.Itoa(n) == field {
+				return submittedPrefix + field + "-"
+			}
+		}
 	}
 
 	return ""
@@ -149,4 +159,45 @@ func heldRoom(sc Sidecar) int {
 	}
 
 	return 0
+}
+
+// The inbox keeps IDs across a steer, replay and rewind. Record the
+// length before a hook can append to the message. Keep the provider's
+// text unchanged, including the original blank lines and any images.
+const submittedPrefix = "uah-submitted-"
+
+func inputID(text string, n int, hooks bool) string {
+	id := uuid.NewString()
+	switch {
+	case !validBoundary(text, n) || n == 0:
+		return reportIDPrefix + id
+	case hooks || n != len(text):
+		return submittedPrefix + strconv.Itoa(n) + "-" + id
+	default:
+		return id
+	}
+}
+
+func validBoundary(text string, n int) bool {
+	return n == 0 || n == len(text) || n > 0 && n < len(text) && strings.HasPrefix(text[n:], "\n\n")
+}
+
+// UserText returns only the original submission. Attached hook output,
+// notifications and captured commands must never select a skill, an
+// instruction source or a server, or serve as evidence of user consent.
+func UserText(id, text string) string {
+	if IsReportID(id) {
+		return ""
+	}
+	tail, ok := strings.CutPrefix(id, submittedPrefix)
+	if !ok {
+		return text
+	}
+	field, _, found := strings.Cut(tail, "-")
+	n, err := strconv.Atoi(field)
+	if !found || err != nil || !validBoundary(text, n) {
+		return ""
+	}
+
+	return text[:n]
 }

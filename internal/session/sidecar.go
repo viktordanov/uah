@@ -75,10 +75,12 @@ type Sidecar struct {
 	LastSequence uint64 `json:"last_sequence,omitempty"`
 	// Queued are the unsent messages, queued again on resume (saveQueue).
 	Queued []string `json:"queued,omitempty"`
+	// QueuedUserBytes parallels Queued when a message has attached context.
+	QueuedUserBytes []int `json:"queued_user_bytes,omitempty"`
 	// Held are the messages held for the next run, such as a /review's
 	// hand-over, held again on resume (saveHeld).
 	Held []string `json:"held,omitempty"`
-	// HeldIDs parallels Held. Only notifications retain an ID so that an
+	// HeldIDs parallels Held. Only messages with origin information retain an ID so that an
 	// interrupted startup can retry a message already in the session log.
 	// An ordinary message or a legacy sidecar has no such provenance.
 	HeldIDs []string `json:"held_ids,omitempty"`

@@ -143,3 +143,43 @@ func TestSession_RestoresAQueueLongerThanTheEventBuffer(t *testing.T) {
 	run.finish(core.StatusOK)
 	h.until(isType[session.Idle])
 }
+
+func TestSession_RestoresOriginalSubmission(t *testing.T) {
+	dir := t.TempDir()
+	eng := newFakeEngine(fakeCaps{LiveInput: true})
+	opts := session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceTUI}
+	s, err := session.Open(t.Context(), eng, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	h := &harness{t: t, eng: eng, s: s}
+	_, err = s.Submit("work")
+	require.NoError(t, err)
+	run := h.nextRun()
+	run.sink(core.TurnStarted{At: time.Now(), Turn: 1})
+	h.until(isType[core.TurnStarted])
+	const typed = "провери api/main.go"
+	const combined = typed + "\n\nprivate/key.go"
+	in, err := s.SendWithContext(combined, len(typed), session.SendAfterRun)
+	require.NoError(t, err)
+	_, err = s.Submit(combined)
+	require.NoError(t, err)
+	_, err = s.SendWithContext(combined, 0, session.SendAfterRun)
+	require.NoError(t, err)
+	queuedOnDisk(t, dir, s.ID(), combined, combined, combined)
+	require.NoError(t, s.Close())
+	opts.Resumed, opts.ID = true, s.ID()
+	resumed, err := session.Open(t.Context(), eng, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	h = &harness{t: t, eng: eng, s: resumed}
+	h.until(isType[session.Idle])
+	_, err = resumed.Submit("go")
+	require.NoError(t, err)
+	inputs := h.nextRun().req.Messages
+	require.Len(t, inputs, 4)
+	require.NotEqual(t, in.ID, inputs[0].ID)
+	for i, want := range []string{typed, combined, "", "go"} {
+		assert.Equal(t, want, session.UserText(inputs[i].ID, inputs[i].Text))
+	}
+	queuedOnDisk(t, dir, s.ID())
+}

@@ -129,7 +129,7 @@ func taskPaths(m core.UserInput) []string {
 		return nil
 	}
 
-	return instructions.TaskPaths(mcp.SubmissionText(m.Text))
+	return instructions.TaskPaths(mcp.SubmissionText(session.UserText(m.ID, m.Text)))
 }
 
 // localPaths accepts the spelling used to open the workspace. Convert

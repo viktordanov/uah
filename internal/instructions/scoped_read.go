@@ -1,6 +1,7 @@
 package instructions
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"hash"
@@ -215,35 +216,65 @@ func visibleRuleTarget(path string) bool {
 
 func (r *scopedReader) content(f *os.File, limit int) ([]byte, error) {
 	sum := sha256.New()
-	stream := io.TeeReader(io.LimitReader(f, r.left+1), sum)
+	// Count even a failed read or a file rejected by the UTF-8 check.
+	budget := io.LimitedReader{R: f, N: r.left + 1}
+	defer func() { r.left = budget.N - 1 }()
+	stream := io.TeeReader(&budget, sum)
 	data, err := io.ReadAll(io.LimitReader(stream, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	var tail int64
 	if len(data) > limit {
 		r.truncated = true
-		tail, err = io.Copy(io.Discard, stream)
-		if err != nil {
+		if err := verifyText(stream, data); err != nil {
 			return nil, err
 		}
 	}
-	r.left -= int64(len(data)) + tail
-	if r.left < 0 {
+	if budget.N == 0 {
 		return nil, errRuleScan
 	}
 	_, _ = r.version.Write(sum.Sum(nil))
-	// A bounded read can finish partway through the last rune. Reject
-	// other invalid text, including binary @ references, before expansion.
-	end := len(data)
-	if end > limit {
-		for end > 0 && len(data)-end < utf8.UTFMax-1 && !utf8.Valid(data[:end]) {
-			end--
-		}
-	}
-	if !utf8.Valid(data[:end]) {
-		return nil, errors.New("instructions are not UTF-8")
+	if len(data) <= limit && !utf8.Valid(data) {
+		return nil, errRuleUTF8
 	}
 
 	return data, nil
 }
+
+// The text budget can split a rune. Validate its continuation and the
+// rest of the hashed file in bounded chunks. A short invalid suffix or
+// a genuinely incomplete final rune must never look like truncation.
+func verifyText(stream io.Reader, prefix []byte) error {
+	buf := make([]byte, 32<<10)
+	r := io.MultiReader(bytes.NewReader(prefix), stream)
+	carry := 0
+	for {
+		n, err := io.ReadFull(r, buf[carry:])
+		size := carry + n
+		end := size
+		if err == nil {
+			// With a full chunk the last rune might span the next read.
+			for i := size - 1; i >= size-(utf8.UTFMax-1); i-- {
+				if utf8.RuneStart(buf[i]) {
+					if !utf8.FullRune(buf[i:size]) {
+						end = i
+					}
+					break
+				}
+			}
+		}
+		if !utf8.Valid(buf[:end]) {
+			return errRuleUTF8
+		}
+		switch err {
+		case nil:
+			carry = copy(buf, buf[end:size])
+		case io.EOF, io.ErrUnexpectedEOF:
+			return nil
+		default:
+			return err
+		}
+	}
+}
+
+var errRuleUTF8 = errors.New("instructions are not UTF-8")

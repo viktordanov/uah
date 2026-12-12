@@ -456,3 +456,68 @@ func TestScopedStoredSpelling(t *testing.T) {
 	require.Len(t, current, 1)
 	require.Equal(t, filepath.Join(root, "api"), current[0].Directory)
 }
+
+func TestScopedUTF8Limit(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scope := instructions.Scope{Root: root, MaxBytes: 4}
+	path := filepath.Join(root, "api", "new.go")
+	for _, prefix := range []string{"a", "ab", "abc", "abcd", strings.Repeat("x", 32767)} {
+		for _, suffix := range []string{"\xffx", "\xf0\x80\x80\x80", "\xe2\x82", "\xed\xa0\x80", "a\xff"} {
+			scopedFile(t, root, "api/AGENTS.md", prefix+suffix)
+			rules, err := scope.ForPatch([]string{path})
+			assert.Empty(t, rules)
+			assert.ErrorContains(t, err, "UTF-8")
+		}
+		scopedFile(t, root, "api/AGENTS.md", prefix+"🐈 remaining rules")
+		rules, err := scope.ForPatch([]string{path})
+		require.NoError(t, err)
+		require.Len(t, rules, 1)
+		assert.Equal(t, prefix[:min(4, len(prefix))], rules[0].Text)
+		assert.True(t, rules[0].Truncated)
+	}
+}
+
+func BenchmarkScopedSiblings(b *testing.B) {
+	root := b.TempDir()
+	// Irrelevant directory entries must not multiply by the path count.
+	for i := range 512 {
+		f, err := os.Create(filepath.Join(root, fmt.Sprintf("file%d", i)))
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+	var paths []string
+	for i := range 64 {
+		base := fmt.Sprintf("api%d", i)
+		if err := os.Mkdir(filepath.Join(root, base), 0o700); err != nil {
+			b.Fatal(err)
+		}
+		paths = append(paths, base+"/new.go")
+	}
+	scope := instructions.Scope{Root: root}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rules, err := scope.Refresh(paths, nil)
+		if err != nil || len(rules) != len(paths) {
+			b.Fatalf("got %d siblings, err %v", len(rules), err)
+		}
+	}
+}
+
+func TestScopedUTF8LimitCountsRejectedBytes(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	value := strings.Repeat("x", 4<<20)
+	scopedFile(t, root, "a/AGENTS.md", value+"\xff")
+	scopedFile(t, root, "b/AGENTS.md", value)
+	scope := instructions.Scope{Root: root, MaxBytes: 4}
+	rules, err := scope.Refresh([]string{"a/new.go", "b/new.go"}, nil)
+	require.Empty(t, rules)
+	require.ErrorContains(t, err, "UTF-8")
+	require.ErrorContains(t, err, "verification limit")
+}
