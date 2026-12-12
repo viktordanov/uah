@@ -46,7 +46,7 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	dirs, err := s.ancestors(root, paths, includeRoot)
+	dirs, err := s.ancestors(root, paths, includeRoot, false)
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +63,9 @@ var errTooManyDirs = errors.New("too many directories to check for instructions;
 // crowd a known rule out, and a vanished directory produces an empty rule.
 // Both sets share the same source and display budgets.
 func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
+	if len(paths) == 0 && len(known) == 0 {
+		return nil, nil
+	}
 	if len(known) > maxDirectories {
 		return nil, errTooManyDirs
 	}
@@ -71,7 +74,7 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	dirs, err := s.ancestors(root, paths, false)
+	dirs, err := s.ancestors(root, paths, false, true)
 	if err != nil && !errors.Is(err, errTooManyDirs) {
 		return nil, err
 	}
@@ -106,7 +109,7 @@ func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	return rules, nil
 }
 
-func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool) ([]string, error) {
+func (s Scope) ancestors(root *os.Root, paths []string, includeRoot, task bool) ([]string, error) {
 	seen := map[string]bool{}
 	var dirs []string
 	if includeRoot {
@@ -133,7 +136,7 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool) ([]str
 				continue
 			}
 			info, err := root.Lstat(dir)
-			if errors.Is(err, fs.ErrNotExist) {
+			if errors.Is(err, fs.ErrNotExist) || (task && errors.Is(err, syscall.ENAMETOOLONG)) {
 				break
 			}
 			if err != nil {

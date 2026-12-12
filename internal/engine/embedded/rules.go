@@ -101,7 +101,7 @@ func taskPaths(messages []core.UserInput) []string {
 	return paths
 }
 
-// nested reads the same files at submit time and at the patch gate.
+// nested uses strict path checks for the patch gate.
 func (s ruleSource) nested(paths []string) ([]instructions.Rule, error) {
 	scope := s.Project
 	scope.Root = s.Workspace
@@ -170,7 +170,9 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	// Check current targets first. Neither a full history nor a read
 	// error in an unrelated old directory may mask their instructions.
 	paths := taskPaths(messages)
-	current, err := s.source.nested(paths)
+	scope := s.source.Project
+	scope.Root = s.source.Workspace
+	current, err := scope.Refresh(paths, nil)
 	if err != nil {
 		return ruleError(out, err)
 	}
@@ -192,8 +194,6 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	if len(previous) == 0 && len(historyPaths) == 0 {
 		return out
 	}
-	scope := s.source.Project
-	scope.Root = s.source.Workspace
 	history, err := scope.Refresh(historyPaths, slices.Sorted(maps.Keys(previous)))
 	if err != nil {
 		return ruleError(out, err)

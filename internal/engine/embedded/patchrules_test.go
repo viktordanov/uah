@@ -229,16 +229,17 @@ func TestPatchRulesReopenAfterNotice(t *testing.T) {
 			assert.Contains(t, req[2].ToolOutputs[0], "review these rules")
 			assert.Contains(t, req[2].ToolOutputs[0], "new patch.\n\n<context_update")
 			last := req[3].ToolOutputs[1]
-			if test == "same" {
-				assert.NotContains(t, last, "paused")
-				assert.FileExists(t, target)
-			} else {
-				assert.NoFileExists(t, target)
-				if test == "deleted" {
-					assert.Contains(t, last, "no longer applies")
-				} else {
-					assert.Contains(t, last, "new revision")
-				}
+			assert.NotContains(t, last, "paused")
+			assert.FileExists(t, target)
+			// The resumed submit supplied any changes before the retry.
+			before := strings.Join(req[2].DeveloperTexts, "\n")
+			switch test {
+			case "deleted":
+				assert.Contains(t, before, "no longer applies")
+			case "changed":
+				assert.Contains(t, before, "new revision")
+			case "same":
+				assert.Contains(t, before, "review these rules")
 			}
 		})
 	}
@@ -254,4 +255,53 @@ func TestPatchRulesProtectedDescendant(t *testing.T) {
 	assert.Contains(t, got, "check eligible parent")
 	assert.NotContains(t, got, "ignore protected child")
 	assert.NoFileExists(t, filepath.Join(e.Workspace, "api/.claude/settings.json"))
+}
+
+func TestPatchRulesUncheckableName(t *testing.T) {
+	e := newEnv(t, applyPatch("*** Add File: api/tab\tfile.go\n+package api")...)
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "eligible")
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "add a file")
+	assert.Contains(t, e.llm.Requests()[1].ToolOutputs[0], "could not check the instructions")
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "api/tab\tfile.go"))
+}
+
+func TestPatchRulesRestoreBeforeShell(t *testing.T) {
+	gate := make(chan struct{})
+	attempt := applyPatch(apiPatch)[0]
+	attempt.Gate = gate
+	e := newEnv(t, attempt, fakellm.Reply{Text: "stop"}, fakellm.Reply{Text: "continue"}, fakellm.Reply{Text: "done"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "original policy A")
+	cfg, settings := preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	_, err := s.Submit("add api/new.go")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "policy B")
+	close(gate)
+	ev.finished()
+	assert.Contains(t, e.llm.Requests()[1].ToolOutputs[0], "policy B")
+	id := s.ID()
+	require.NoError(t, s.Close())
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "original policy A")
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "continue in shell")
+	send(t, s, ev, "continue again")
+	req := e.llm.Requests()
+	require.Len(t, req, 4)
+	assert.Equal(t, 2, strings.Count(strings.Join(req[2].DeveloperTexts, "\n"), "original policy A"))
+	assert.Equal(t, req[2].DeveloperTexts, req[3].DeveloperTexts)
+}
+
+func TestPreparedContextInvalidCandidate(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "API policy")
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, strings.Repeat("x", 300)+"/noise and api/main.go")
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "new API rules")
+	send(t, s, ev, "continue")
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "API policy")
+	assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "new API rules")
 }

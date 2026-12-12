@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
@@ -124,6 +126,15 @@ func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {
 		changed = true
 	}
 	if changed {
+		// A live steer can be submitted without reopening the log.
+		_, updates := decodeNotice(response.String())
+		g.prepared.mu.Lock()
+		for _, update := range updates {
+			g.prepared.recent.Add(update.text, 0)
+			g.prepared.known[contextprep.Topic(update.text)] = refreshAfterPatch
+		}
+		g.prepared.mu.Unlock()
+
 		return nil, response.String()
 	}
 
@@ -135,42 +146,52 @@ func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {
 // Byte lengths keep a rule containing update tags from injecting another
 // topic. An incomplete frame never acknowledges any of its contents.
 func (g *patchRules) notice(callID, status string) string {
+	text, updates := decodeNotice(status)
+	if g != nil && len(updates) > 0 {
+		versions := make(map[string]string)
+		for _, update := range updates {
+			versions[contextprep.Topic(update.text)] = update.version
+		}
+		g.pending.Store(ruleNotice{callID, fingerprint(text)}, versions)
+	}
+
+	return text
+}
+
+func decodeNotice(status string) (string, ruleUpdates) {
 	body, ok := strings.CutPrefix(status, reviewRules+"\n\n")
 	if !ok {
-		return status
+		return status, nil
 	}
 	var text strings.Builder
 	text.WriteString(reviewRules)
-	versions := make(map[string]string)
+	var updates ruleUpdates
 	for {
 		header, rest, found := strings.Cut(body, "\n")
 		length, version, _ := strings.Cut(header, " ")
 		n, err := strconv.Atoi(length)
 		if !found || err != nil || n < 1 || n > len(rest) {
-			return status
+			return status, nil
 		}
 		update := rest[:n]
 		topic := contextprep.Topic(update)
 		sum := fingerprint(update)
 		if topic == "" || (version != sum && !strings.HasSuffix(version, "."+sum)) {
-			return status
+			return status, nil
 		}
 		text.WriteString("\n\n")
 		text.WriteString(update)
-		versions[topic] = version
+		updates = append(updates, ruleUpdate{text: update, version: version})
 		if len(rest) == n {
 			break
 		}
 		body, ok = strings.CutPrefix(rest[n:], "\n\n")
 		if !ok {
-			return status
+			return status, nil
 		}
 	}
-	if g != nil {
-		g.pending.Store(ruleNotice{callID, fingerprint(text.String())}, versions)
-	}
 
-	return text.String()
+	return text.String(), updates
 }
 
 // patchRuleCheck travels with the job. A rule change during approval or
@@ -215,6 +236,13 @@ func (s ruleSource) patchUpdates(targets patch.Targets) (ruleUpdates, error) {
 	project, err := s.workspaceText()
 	if err != nil {
 		return nil, err
+	}
+	// Do not apply prose-oriented filtering to an unrepresentable
+	// target. Silently losing a whole path would lose its parents too.
+	for _, path := range targets {
+		if path == "" || len(path) > 4096 || !utf8.ValidString(path) || strings.ContainsFunc(path, unicode.IsControl) {
+			return nil, errors.New("invalid instruction target path")
+		}
 	}
 	nested, err := s.nested(slices.Collect(maps.Values(targets)))
 	if err != nil {

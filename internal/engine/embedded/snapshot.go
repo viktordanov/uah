@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
 	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
@@ -18,6 +20,7 @@ import (
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/instructions"
+	"github.com/viktordanov/uah/internal/patch"
 )
 
 // Store small fingerprints with the developer input they describe. The
@@ -63,8 +66,17 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	updates := &state.recent
 	first := 0
 	for i, item := range items {
+		if cuts.Hides(uint64(item.Sequence)) {
+			continue
+		}
+		if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
+			for _, rule := range patchNotices(items[first:i], status, cuts) {
+				updates.Add(rule.text, i)
+			}
+			continue
+		}
 		in, ok := item.Data.(inbox.Input)
-		if !ok || in.Kind != inbox.InputDeveloper || cuts.Hides(uint64(item.Sequence)) {
+		if !ok || in.Kind != inbox.InputDeveloper {
 			continue
 		}
 		id, tagged := strings.CutPrefix(string(in.ID), preparedID)
@@ -90,9 +102,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		}
 	}
 	for topic, i := range updates.Indices() {
-		in, _ := items[i].Data.(inbox.Input)
-		id := string(in.ID)
-		state.known[topic] = id[strings.LastIndexByte(id, ':')+1:]
+		state.known[topic] = storedVersion(items[i])
 	}
 
 	if state.opened {
@@ -100,6 +110,46 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	}
 
 	return state
+}
+
+// A patch refusal is temporary evidence in a tool result. Reconcile
+// its topics once into durable developer messages on the next submit,
+// even if an earlier rule has since come back into force.
+const refreshAfterPatch = "refresh after patch"
+
+func storedVersion(item sessionstore.Item) string {
+	in, ok := item.Data.(inbox.Input)
+	if !ok {
+		return refreshAfterPatch
+	}
+	id := string(in.ID)
+
+	return id[strings.LastIndexByte(id, ':')+1:]
+}
+
+// Only consider a complete refusal from apply_patch on the same turn.
+// A pasted copy or another tool's identical error has no effect.
+func patchNotices(before []sessionstore.Item, status sessionstore.ToolCallStatus, cuts compaction.Cuts) ruleUpdates {
+	if status.Status.ErrorTruncated || !strings.HasPrefix(status.Status.Error, reviewRules) {
+		return nil
+	}
+	for _, previous := range slices.Backward(before) {
+		r, ok := previous.Data.(sessionstore.ModelResponse)
+		if !ok || r.TurnID != status.TurnID || cuts.Hides(uint64(previous.Sequence)) {
+			continue
+		}
+		for _, item := range r.Response.Output {
+			if call, ok := item.Data.(llm.ToolCall); ok && call.Name == patch.ToolName && call.CallID == status.CallID {
+				_, updates := decodeNotice(status.Status.Error)
+
+				return updates
+			}
+		}
+
+		break
+	}
+
+	return nil
 }
 
 // A directory need not have contained instructions when first mentioned.
