@@ -1,0 +1,124 @@
+package embedded_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/sandbox"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/toolbridge"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// namedServer offers exactly one tool, optionally delaying discovery.
+func namedServer(t *testing.T, raw, result string, start func()) string {
+	t.Helper()
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: raw, InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: result}}}, nil
+	})
+	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if start != nil {
+			once.Do(start)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv.URL
+}
+
+func TestEmbedded_MCPPendingServerCannotPassRoleApproval(t *testing.T) {
+	const ambiguous = "mcp__a_b__echo"
+	const unique = "mcp__ok__echo"
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call(ambiguous, "{}"), call(unique, "{}")}}, fakellm.Reply{Text: "done"})
+	delayed := make(chan struct{})
+	release := sync.OnceFunc(func() { close(delayed) })
+	defer release()
+	config := func(result string, start func()) mcp.ServerConfig {
+		return mcp.ServerConfig{URL: namedServer(t, "echo", result, start), DefaultToolsApprovalMode: mcp.ApprovalPrompt}
+	}
+	manager, err := mcp.NewManager(map[string]mcp.ServerConfig{
+		"a-b": config("original owner", func() { <-delayed }),
+		"a.b": config("wrong server", nil),
+		"ok":  config("unique succeeded", nil),
+	}, mcp.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = manager.Close() })
+	_, err = manager.RunCatalog(t.Context(), map[string]bool{"a.b": true, "ok": true})
+	require.NoError(t, err)
+	eng := bridgeEngine(t, e, func(cfg *embedded.Config) {
+		cfg.MCP = manager
+		cfg.Sandbox.Mode = sandbox.WorkspaceWrite
+	})
+	s, ev := e.open(t, eng, "")
+	eng.SetScope(s.ID(), engine.Scope{Approve: []string{ambiguous, unique}})
+	_, err = s.Submit("check the available tools")
+	require.NoError(t, err)
+	require.Equal(t, "done", ev.finished().Answer)
+	requests := e.llm.Requests()
+	require.Len(t, requests, 2)
+	require.Contains(t, requests[0].Tools, ambiguous)
+	out := strings.Join(requests[1].ToolOutputs, "\n")
+	require.NotContains(t, out, "wrong server")
+	require.Contains(t, out, "not run")
+	require.Contains(t, out, "unique succeeded")
+	release()
+	all, err := manager.Tools(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "a-b", all[0].Server)
+	require.Equal(t, ambiguous, all[0].Name)
+	dir := session.TempDir(filepath.Join(e.StateDir, "sessions"), s.ID())
+	for _, name := range []string{ambiguous, unique} {
+		response, err := toolbridge.Do(t.Context(), dir, toolbridge.Request{Op: toolbridge.OpCall, Token: embedded.BridgeToken(eng, s.ID()), Name: name, Arguments: json.RawMessage("{}")})
+		require.NoError(t, err)
+		require.Equal(t, name == unique, response.OK, response.Error)
+	}
+}
+
+func TestEmbedded_MCPWaitsForShortenedTool(t *testing.T) {
+	for _, role := range []bool{false, true} {
+		t.Run(map[bool]string{false: "prompt", true: "role"}[role], func(t *testing.T) {
+			raw := strings.Repeat("look_up_", 7)
+			name := mcp.Qualify([]mcp.Tool{{Server: "documents", Tool: raw}})[0].Name
+			require.Len(t, name, mcp.MaxNameLength)
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call(name, "{}")}}, fakellm.Reply{Text: "done"})
+			url := namedServer(t, raw, "short tool called", func() { time.Sleep(430 * time.Millisecond) })
+			m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+				"documents": {URL: url, EnabledTools: []string{raw}, DefaultToolsApprovalMode: mcp.ApprovalApprove},
+			}, mcp.Options{})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = m.Close() })
+			eng := e.withMCP(m, nil)
+			s, ev := e.open(t, eng, "")
+			prompt := "call " + name
+			if role {
+				eng.SetScope(s.ID(), engine.Scope{Tools: []string{name}})
+				prompt = "continue"
+			}
+			_, err = s.Submit(prompt)
+			require.NoError(t, err)
+			require.Equal(t, "done", ev.finished().Answer)
+			requests := e.llm.Requests()
+			require.Len(t, requests, 2)
+			require.Contains(t, requests[0].Tools, name)
+			require.Contains(t, requests[1].ToolOutputs[0], "short tool called")
+			require.Zero(t, countKind[session.Notice](ev.all))
+		})
+	}
+}

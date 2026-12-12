@@ -107,6 +107,8 @@ type Manager struct {
 	ctx     context.Context // the servers' lifetime, until Close
 	cancel  context.CancelFunc
 	servers map[string]*server // nil until started
+	// progress wakes waiting catalogs when any connection settles.
+	progress chan struct{}
 	// tools caches qualified definitions until a server lists different tools.
 	tools []Tool
 }
@@ -201,7 +203,7 @@ func (m *Manager) Tools(ctx context.Context) ([]Tool, error) {
 	if err := waitFor(ctx, m.start(nil)); err != nil {
 		return nil, fmt.Errorf("failed to start MCP servers: %w", err)
 	}
-	if err := waitFor(ctx, m.relogin(nil)); err != nil {
+	if err := waitFor(ctx, m.relogin()); err != nil {
 		return nil, fmt.Errorf("failed to reconnect MCP servers: %w", err)
 	}
 	m.mu.Lock()

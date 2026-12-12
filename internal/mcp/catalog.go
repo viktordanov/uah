@@ -42,14 +42,14 @@ func (m *Manager) RunCatalog(ctx context.Context, want map[string]bool) (Catalog
 	defer timer.Stop()
 	grace := timer.C
 	m.start(want)
-	m.relogin(want)
+	checked := map[*server]bool{}
 	names := slices.Sorted(maps.Keys(want))
 	for {
 		if err := ctx.Err(); err != nil {
 			return Catalog{}, err
 		}
 		m.mu.Lock()
-		ch := m.waiting(names, want, grace != nil)
+		ch := m.waiting(names, want, checked, grace != nil)
 		if ch == nil {
 			catalog, err := m.catalog(names)
 			m.mu.Unlock()
@@ -67,17 +67,32 @@ func (m *Manager) RunCatalog(ctx context.Context, want map[string]bool) (Catalog
 	}
 }
 
-// waiting picks one outstanding connection to wait for. Recheck under
-// the same lock as the snapshot in case another connection restarted.
-func (m *Manager) waiting(names []string, want map[string]bool, grace bool) <-chan struct{} {
+// Check each login once per run, including a server that first reports
+// needs_login while we wait. Any completed dial wakes us so an unrelated
+// slow server cannot use up the grace period before a reconnect starts.
+// The caller holds mu from here through the snapshot.
+func (m *Manager) waiting(names []string, want map[string]bool, checked map[*server]bool, grace bool) <-chan struct{} {
+	wait := false
 	for _, name := range names {
 		s := m.servers[name]
-		if s != nil && s.settled != nil && (grace || s.cfg.Required || want[name]) {
-			return s.settled
+		if s == nil {
+			continue
+		}
+		if !checked[s] && m.reloginLocked(s) != nil {
+			checked[s] = true
+		}
+		if s.settled != nil && (grace || s.cfg.Required || want[name]) {
+			wait = true
 		}
 	}
+	if !wait {
+		return nil
+	}
+	if m.progress == nil {
+		m.progress = make(chan struct{})
+	}
 
-	return nil
+	return m.progress
 }
 
 // catalog copies only the ready servers' definitions. The caller holds mu.

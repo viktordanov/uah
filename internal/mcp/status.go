@@ -61,7 +61,7 @@ func (c ServerConfig) Target() string {
 // are named as if the others fail.
 func (m *Manager) Status() []ServerStatus {
 	m.Start()
-	m.relogin(nil)
+	m.relogin()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

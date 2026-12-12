@@ -42,8 +42,9 @@ func TestScope_Approves(t *testing.T) {
 		assert.Equal(t, want, s.approves(approval.Prompt{Command: cmd}), cmd)
 	}
 	assert.False(t, s.approves(approval.Prompt{Command: "mcp__gh__get_issue {}", MCPTool: "mcp__gh__get_issue"}), "the MCP gate applies MCP approvals")
-	assert.True(t, s.approvesTool("mcp__gh__get_issue"))
-	assert.False(t, s.approvesTool("mcp__gh__close_issue"))
+	approved := s.mcpApprovals(mcpPolicy{}, mcp.Qualify([]mcp.Tool{{Server: "gh", Tool: "get_issue"}, {Server: "gh", Tool: "close_issue"}}))
+	assert.True(t, approved[[2]string{"gh", "get_issue"}])
+	assert.False(t, approved[[2]string{"gh", "close_issue"}])
 }
 
 func TestScope_Ask(t *testing.T) {

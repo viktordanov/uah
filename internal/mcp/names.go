@@ -35,6 +35,22 @@ func Sanitize(name string) string {
 	return b.String()
 }
 
+// ShortenedServer reports whether a qualified name could have lost part
+// of this server's prefix. Only discovery can confirm the raw tool.
+func ShortenedServer(name, server string) bool {
+	const keep = MaxNameLength - hashLength - 1
+	if len(name) != MaxNameLength || name[keep] != '_' {
+		return false
+	}
+	prefix := Prefix + Sanitize(server) + "__"
+	if len(prefix) <= keep || !strings.HasPrefix(name, prefix[:keep]) {
+		return false
+	}
+	_, err := hex.DecodeString(name[keep+1:])
+
+	return err == nil
+}
+
 // namer hands out unique qualified names, mcp__<server>__<tool>. A name that
 // is too long or already taken keeps its head and gets "_" and 12 hex digits
 // of a SHA-1 of the raw server and tool names, as in Codex.

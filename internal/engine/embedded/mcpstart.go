@@ -23,6 +23,7 @@ type mcpSelection struct {
 	mcpPolicy
 
 	filter     mcp.ServerConfig // only enabled_tools and disabled_tools
+	configured []mcp.Tool       // qualified names of the enabled candidates
 	scope      *scope
 	disallowed []string
 	resources  bool
@@ -45,12 +46,26 @@ func (w *wiring) selectMCP(scope *scope, disallowed []string, req core.Request) 
 	words := requestWords(req)
 	for _, name := range names {
 		s.filter.EnabledTools, s.filter.DisabledTools = w.e.cfg.MCP.ToolFilters(name)
+		s.configured = s.candidates(name)
 		if visible, named := s.server(name); visible {
 			want[name] = named || s.requested(name, words)
 		}
 	}
 
 	return mp, want
+}
+
+// candidates uses the same sanitizing, shortening and collision rules
+// as discovery. These names select a connection, never authorize a call.
+func (s mcpSelection) candidates(server string) []mcp.Tool {
+	var tools []mcp.Tool
+	for _, raw := range s.filter.EnabledTools {
+		if !slices.Contains(s.filter.DisabledTools, raw) {
+			tools = append(tools, mcp.Tool{Server: server, Tool: raw})
+		}
+	}
+
+	return mcp.Qualify(tools)
 }
 
 // server reports whether any tool or resource can be offered, and
@@ -72,7 +87,7 @@ func (s mcpSelection) server(server string) (visible, named bool) {
 // list, a server pattern or a permitted individual name can match.
 func (s mcpSelection) hasTool(server string, whole, scoped bool) bool {
 	if s.filter.EnabledTools != nil {
-		return slices.ContainsFunc(s.filter.EnabledTools, func(raw string) bool { return s.allows(server, raw) })
+		return slices.ContainsFunc(s.configured, s.allows)
 	}
 	prefix := mcp.Prefix + mcp.Sanitize(server) + "__"
 	if whole && (!scoped || toolpolicy.Match(s.scope.Tools, prefix+"*", server)) {
@@ -85,7 +100,10 @@ func (s mcpSelection) hasTool(server string, whole, scoped bool) bool {
 		entries = s.scope.Tools
 	}
 	for _, entry := range entries {
-		if raw, ok := strings.CutPrefix(entry, prefix); ok && raw != "*" && s.allows(server, raw) {
+		if whole && mcp.ShortenedServer(entry, server) && !slices.Contains(s.disallowed, entry) {
+			return true
+		}
+		if raw, ok := strings.CutPrefix(entry, prefix); ok && raw != "*" && s.allows(mcpCandidate(server, raw)) {
 			return true
 		}
 	}
@@ -93,11 +111,13 @@ func (s mcpSelection) hasTool(server string, whole, scoped bool) bool {
 	return false
 }
 
-func (s mcpSelection) allows(server, raw string) bool {
-	name := exposed(mcp.Tool{Server: server, Tool: raw})
+func mcpCandidate(server, raw string) mcp.Tool {
+	return mcp.Qualify([]mcp.Tool{{Server: server, Tool: raw}})[0]
+}
 
-	return s.filter.Allows(raw) && s.policy.AllowsMCP(server, raw) && !slices.Contains(s.disallowed, name) &&
-		(s.scope == nil || s.scope.Tools == nil || toolpolicy.Match(s.scope.Tools, name, server))
+func (s mcpSelection) allows(t mcp.Tool) bool {
+	return s.filter.Allows(t.Tool) && s.policy.AllowsMCP(t.Server, t.Tool) && !slices.Contains(s.disallowed, t.Name) &&
+		(s.scope == nil || s.scope.Tools == nil || toolpolicy.Match(s.scope.Tools, t.Name, t.Server))
 }
 
 // requestWords reads only this submission, without developer instructions
@@ -135,17 +155,23 @@ func (s mcpSelection) requested(server string, words []string) bool {
 			return true
 		case word == server && namesServer(words, i):
 			return true
-		case strings.HasPrefix(word, name+"__"):
-			raw := strings.TrimPrefix(word, name+"__")
-			if s.allows(server, raw) || slices.ContainsFunc(s.filter.EnabledTools, func(tool string) bool {
-				return mcp.Sanitize(tool) == raw && s.allows(server, tool)
-			}) {
-				return true
-			}
+		case strings.HasPrefix(word, mcp.Prefix) && s.requestedTool(server, name+"__", word):
+			return true
 		}
 	}
 
 	return false
+}
+
+func (s mcpSelection) requestedTool(server, prefix, word string) bool {
+	if slices.ContainsFunc(s.configured, func(t mcp.Tool) bool { return word == t.Name && s.allows(t) }) {
+		return true
+	}
+	if raw, ok := strings.CutPrefix(word, prefix); ok {
+		return s.allows(mcpCandidate(server, raw))
+	}
+
+	return s.filter.EnabledTools == nil && mcp.ShortenedServer(word, server) && !slices.Contains(s.disallowed, word)
 }
 
 func namesServer(words []string, i int) bool {

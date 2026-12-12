@@ -228,10 +228,14 @@ func (m *Manager) settle(s *server) {
 
 // settleLocked wakes the calls waiting for a restart or reconnect; the
 // caller holds mu.
-func (*Manager) settleLocked(s *server) {
+func (m *Manager) settleLocked(s *server) {
 	if s.settled != nil {
 		close(s.settled)
 		s.settled = nil
+		if m.progress != nil {
+			close(m.progress)
+			m.progress = nil
+		}
 	}
 }
 
@@ -269,25 +273,30 @@ func (m *Manager) reconnect(ctx context.Context, s *server, old *sdk.ClientSessi
 
 // relogin checks stored logins off the caller's path. A run can wait
 // for a particular check with the same budget as an initial connection.
-func (m *Manager) relogin(want map[string]bool) []<-chan struct{} {
+func (m *Manager) relogin() []<-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []<-chan struct{}
-	for name, s := range m.servers {
-		if _, ok := want[name]; want != nil && !ok {
-			continue
+	for _, s := range m.servers {
+		if ch := m.reloginLocked(s); ch != nil {
+			out = append(out, ch)
 		}
-		if s.state != StateNeedsLogin || s.auth == nil {
-			continue
-		}
-		if s.settled == nil {
-			s.settled = make(chan struct{})
-			go m.checkLogin(m.ctx, s, s.auth)
-		}
-		out = append(out, s.settled)
 	}
 
 	return out
+}
+
+// reloginLocked starts or joins one login check. The caller holds mu.
+func (m *Manager) reloginLocked(s *server) <-chan struct{} {
+	if s.state != StateNeedsLogin || s.auth == nil {
+		return nil
+	}
+	if s.settled == nil {
+		s.settled = make(chan struct{})
+		go m.checkLogin(m.ctx, s, s.auth)
+	}
+
+	return s.settled
 }
 
 // checkLogin reconnects a server when another terminal logged in since

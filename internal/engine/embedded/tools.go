@@ -70,7 +70,7 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	w.mcpReady = catalog.Ready
 	never := w.e.cfg.Approver != nil && w.e.cfg.Approver.Policy() == approval.Never
 	gate := w.mcpGate(approvals, never)
-	gate.approved = scope.approvesTool
+	gate.approved = scope.mcpApprovals(mp, catalog.Tools)
 	resources := len(catalog.Ready) > 0
 	allowed := scope.mcpTools(mp.tools(catalog.Tools))
 	if policy.Restricted() {

@@ -71,7 +71,7 @@ type mcpGate struct {
 	changes *approval.Changes
 	// approved, when set, reports the tools the session's scope approved
 	// in advance: they run as with approval_mode approve.
-	approved func(name string) bool
+	approved map[[2]string]bool // raw server and tool, fixed for the run
 	// yolo, when set, reports yolo mode, where every tool runs unasked.
 	yolo func() bool
 	// servers, when set, reports the servers the resource tools may reach
@@ -164,7 +164,7 @@ func (g mcpGate) check(ctx context.Context, t mcp.Tool, args string) string {
 			t.Approval = mode // "don't ask again" applies at once
 		}
 	}
-	if g.approved != nil && g.approved(t.Name) {
+	if g.approved[[2]string{t.Server, t.Tool}] {
 		t.Approval = mcp.ApprovalApprove
 	}
 	if !t.NeedsApproval() || g.yolo != nil && g.yolo() || hookAllowed(ctx) {
