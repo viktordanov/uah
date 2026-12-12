@@ -113,7 +113,8 @@ func ReadFrom(src io.Reader, after uint64, limit int) (Header, Page, error) {
 
 // VisitPrefix visits the same committed items as ReadFrom starting at
 // BeforeFirst, retaining only the current record. A zero limit visits
-// every item. The visitor can return an error to stop the read.
+// every item. The visitor can stop the read. This startup probe rejects
+// records over 8 MiB, leaving those to the ordinary page reader.
 func VisitPrefix(src io.Reader, limit int, visit func(Item) error) error {
 	_, _, err := readFrom(src, BeforeFirst, limit, visit)
 
@@ -121,12 +122,26 @@ func VisitPrefix(src io.Reader, limit int, visit func(Item) error) error {
 }
 
 func readFrom(src io.Reader, after uint64, limit int, visit func(Item) error) (Header, Page, error) {
+	const maxProbeRecord = 8 << 20
+	var limited *io.LimitedReader
+	if visit != nil {
+		limited = &io.LimitedReader{R: src}
+		src = limited
+	}
 	r := bufio.NewReaderSize(src, 1<<16)
 	count := 0
 	var h Header
 	page := Page{Next: after}
 	for n := 0; ; n++ {
+		if visit != nil {
+			// Include the bytes already buffered for the next line.
+			// One extra byte distinguishes an oversized fragment from EOF.
+			limited.N = int64(maxProbeRecord + 1 - r.Buffered())
+		}
 		line, err := r.ReadBytes('\n')
+		if visit != nil && len(line) > maxProbeRecord {
+			return Header{}, Page{}, fmt.Errorf("session prefix record %d exceeds %d bytes", n+1, maxProbeRecord)
+		}
 		if errors.Is(err, io.EOF) {
 			return h, page, nil // an unterminated line is not committed
 		}

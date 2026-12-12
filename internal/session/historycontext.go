@@ -55,56 +55,86 @@ func (p *HistoryPage) contextHint(ctx context.Context) (index int, used int64) {
 		return 0, 0
 	}
 	c := p.Older
-	var reset time.Time
-	for _, rec := range c.records {
-		if rec.At.After(reset) {
-			reset = rec.At
-		}
-	}
+	reset := c.lastReset()
 	buf := make([]byte, 64<<10)
 	for i := range slices.Backward(c.dirs) {
 		if ctx.Err() != nil {
-			break
+			return 0, 0
 		}
 		if n, stop := c.contextAt(ctx, buf, i, reset); stop {
 			return i, n
 		}
 	}
 
-	return 0, 0
+	// The imported prefix is replayed with the final directory. Its
+	// hint survives until then, unless a newer page sets the meter.
+	return 0, c.priorContext
+}
+
+func (c *HistoryCursor) lastReset() time.Time {
+	var reset time.Time
+	for _, rec := range c.records {
+		if rec.At.After(reset) {
+			reset = rec.At
+		}
+	}
+
+	return reset
+}
+
+// probeMetadata bounds startup reads even if a file grows after Stat.
+// A missing file returns no data, like an unreadable summary in readRuns.
+// An oversized or non-regular file is inconclusive until the page loads.
+func probeMetadata(path string) (data []byte, bounded bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, true
+	}
+	if !info.Mode().IsRegular() || info.Size() > diskRecordLimit {
+		return nil, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, true
+	}
+	defer f.Close()
+	data, err = io.ReadAll(io.LimitReader(f, diskRecordLimit+1))
+	if len(data) > diskRecordLimit {
+		return nil, false
+	}
+	if err != nil {
+		return nil, true
+	}
+
+	return data, true
 }
 
 // Skip unreadable summaries as readRuns does. A reserved row may still
 // replay from the cursor even when its file no longer identifies it.
-// Leave the meter unknown if that row or an event stream is uncertain.
-func (c *HistoryCursor) contextAt(ctx context.Context, buf []byte, i int, reset time.Time) (used int64, stop bool) {
-	dir := c.dirs[i]
+// Neither the meter nor the import boundary can skip an uncertain owner.
+func (c *HistoryCursor) probeSummary(dir string) (s stream.SummaryDTO, data []byte, ok bool) {
+	data, bounded := probeMetadata(filepath.Join(dir, harness.SummaryFile))
+	if !bounded {
+		return s, nil, false
+	}
 	reserved := c.next != nil && c.next.Dir == dir
-	path := filepath.Join(dir, harness.SummaryFile)
-	info, err := os.Stat(path)
-	if err != nil {
-		return 0, reserved
-	}
-	if !info.Mode().IsRegular() || info.Size() > diskRecordLimit {
-		return 0, true
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, reserved
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, diskRecordLimit+1))
-	if len(data) > diskRecordLimit {
-		return 0, true
-	}
-	var s stream.SummaryDTO
-	if err != nil || json.Unmarshal(data, &s) != nil || s.SessionID != c.id {
-		return 0, reserved
+	if data == nil || json.Unmarshal(data, &s) != nil || s.SessionID != c.id {
+		return s, nil, !reserved
 	}
 	if reserved && s.RunID != c.next.Result.Request.RunID {
-		return 0, true
+		return s, nil, false
 	}
-	if i > 0 && s.StartedAt.After(reset) {
+
+	return s, data, true
+}
+
+func (c *HistoryCursor) contextAt(ctx context.Context, buf []byte, i int, reset time.Time) (used int64, stop bool) {
+	dir := c.dirs[i]
+	s, data, ok := c.probeSummary(dir)
+	if !ok || data == nil {
+		return 0, !ok
+	}
+	if (i > 0 || c.prior) && s.StartedAt.After(reset) {
 		reset = time.Time{} // place assigns this reset to an earlier run
 	}
 	if !mayHaveUsage(s, data) {
@@ -153,31 +183,41 @@ func runContext(ctx context.Context, buf []byte, dir string, after time.Time) (i
 	snapshot := &io.LimitedReader{R: f, N: info.Size()}
 	sc := bufio.NewScanner(snapshot)
 	sc.Buffer(buf, diskRecordLimit+1)
-	var used int64
+	probe := contextProbe{after: after}
 	for ctx.Err() == nil && sc.Scan() {
-		// Past the reset, skip unrelated tool and input records. An
-		// escaped ASCII byte in the kind still needs the ordinary decoder.
-		line := sc.Bytes()
-		if after.IsZero() && !bytes.Contains(line, []byte(`"model_response"`)) && !bytes.Contains(line, []byte(`\u00`)) {
-			continue
-		}
-		for _, event := range harness.NewDecoder().Decode(line) {
-			if !after.IsZero() {
-				if !event.OccurredAt().After(after) {
-					continue
-				}
-				after = time.Time{} // place inserts the reset before the first later event
-			}
-			if response, ok := event.(core.ModelResponded); ok {
-				if n := ResponseContext(response); n > 0 {
-					used = n
-				}
-			}
-		}
+		probe.observe(sc.Bytes())
 	}
 	if sc.Err() != nil || snapshot.N != 0 || ctx.Err() != nil {
 		return 0, false
 	}
 
-	return used, true
+	return probe.used, true
+}
+
+// Like place, insert a saved reset before the first later event. Keep
+// only the last usable response after it, including in converted history.
+type contextProbe struct {
+	after time.Time
+	used  int64
+}
+
+func (p *contextProbe) observe(line []byte) {
+	// Past the reset, skip unrelated tool and input records. An
+	// escaped ASCII byte in the kind still needs the ordinary decoder.
+	if p.after.IsZero() && !bytes.Contains(line, []byte(`"model_response"`)) && !bytes.Contains(line, []byte(`\u00`)) {
+		return
+	}
+	for _, event := range harness.NewDecoder().Decode(line) {
+		if !p.after.IsZero() {
+			if !event.OccurredAt().After(p.after) {
+				continue
+			}
+			p.after = time.Time{}
+		}
+		if response, ok := event.(core.ModelResponded); ok {
+			if n := ResponseContext(response); n > 0 {
+				p.used = n
+			}
+		}
+	}
 }

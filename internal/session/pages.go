@@ -68,6 +68,7 @@ type HistoryCursor struct {
 	until        time.Time          // start of the first newer run, exclusive
 	before       uint64             // boundary for converted history
 	prior        bool               // an imported run is still deferred
+	priorContext int64              // usage after the last imported fork and reset
 	priorBytes   int64              // file size at resume, even when every run was eventless
 }
 
@@ -136,7 +137,7 @@ func RecentRuns(ctx context.Context, stateDir, id string, dirs []string, count i
 
 			page, err := cursor.Previous(ctx, count)
 			if err == nil && page.Older != nil {
-				page.Older.prior = page.Older.hasPrior(ctx)
+				page.Older.prior, page.Older.priorContext = page.Older.probePrior(ctx, page.Runs)
 				page.OlderStats.Prior = page.Older.prior
 				err = ctx.Err()
 			}

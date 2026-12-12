@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,10 +30,15 @@ func TestRecentRunsPreservesImportedHistoryAndForkBoundaries(t *testing.T) {
 		{"import", []string{"msg", "msg", "msg", "msg"}, []string{"message 1", "message 2", "message 3"}},
 		{"fork", []string{"msg", "fork", "msg", "msg"}, []string{"message 3"}},
 		{SubagentIDPrefix + "child", []string{"msg", "msg", "msg", "msg"}, nil},
+		{"legacy-child", []string{"msg", "msg", "msg", "msg"}, nil},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			state := t.TempDir()
 			sessionFile(t, state, tc.id, tc.kinds...)
+			if tc.id == "legacy-child" {
+				path := sidecarPath(filepath.Join(state, "sessions"), tc.id)
+				require.NoError(t, os.WriteFile(path, []byte(`{"parent":"parent-id"}`), 0o600))
+			}
 			var dirs []string
 			for i := range 2 {
 				dir := runFrom(t, 4).Record.Dir
@@ -239,4 +245,70 @@ func TestHistoryContextProbeBounds(t *testing.T) {
 	got, ok = runContext(t.Context(), buf, dir, time.Time{})
 	assert.False(t, ok)
 	assert.Zero(t, got)
+}
+
+// Missing or inconclusive startup evidence must not turn a later
+// sequence into the boundary, or prevent replay when the page arrives.
+func TestRecentRunsBoundsDeferredPriorProbe(t *testing.T) {
+	for _, which := range []string{"malformed", "unterminated", "oversized event", "oversized summary", "oversized sidecar", "oversized journal"} {
+		t.Run(which, func(t *testing.T) {
+			root, ctx := t.TempDir(), t.Context()
+			const id = "bounded"
+			sessionFile(t, root, id, "msg", "msg", "msg")
+			dirs := []string{runFrom(t, 3).Record.Dir, runFrom(t, 4).Record.Dir}
+			for i, dir := range dirs {
+				data, err := json.Marshal(stream.SummaryDTO{RunID: fmt.Sprint(i), SessionID: id, StartedAt: time.Unix(int64(i)+5, 0)})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+			}
+			path := filepath.Join(dirs[0], harness.EventsFile)
+			switch which {
+			case "oversized summary":
+				path = filepath.Join(dirs[0], harness.SummaryFile)
+			case "oversized sidecar":
+				path = sidecarPath(filepath.Join(root, "sessions"), id)
+				require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+			case "oversized journal":
+				path = filepath.Join(root, "sessions", id+sessionFileSuffix)
+			}
+			original, err := os.ReadFile(path)
+			require.NoError(t, err)
+			switch which {
+			case "malformed":
+				require.NoError(t, os.WriteFile(path, []byte("{\n"), 0o600))
+			case "unterminated":
+				require.NoError(t, os.Truncate(path, 0))
+				require.NoError(t, os.Truncate(path, diskRecordLimit+1))
+			default:
+				require.NoError(t, os.WriteFile(path, append(bytes.Repeat([]byte(" "), diskRecordLimit+1), original...), 0o600))
+			}
+			page, err := RecentRuns(ctx, root, id, dirs, 1)
+			require.NoError(t, err)
+			require.Equal(t, 1, page.Older.Len())
+			assert.False(t, page.OlderStats.Prior, "a partial probe cannot certify converted history")
+			require.NoError(t, os.WriteFile(path, original, 0o600))
+			older, err := page.Older.Previous(ctx, 1)
+			require.NoError(t, err)
+			require.Len(t, older.Runs, 2)
+			assert.Equal(t, []string{"message 1", "message 2"}, messages(older.Runs[0]))
+		})
+	}
+}
+
+func TestFirstSequenceProbeAndReplay(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, harness.EventsFile)
+	const line = `{"Sequence":3}`
+	require.NoError(t, os.WriteFile(path, []byte(line+"\n"), 0o600))
+	_, ok := firstSequence(dir, int64(len(line)))
+	assert.False(t, ok, "the probe needs the whole committed line")
+	seq, ok := firstSequence(dir, int64(len(line)+1))
+	require.True(t, ok)
+	assert.EqualValues(t, 3, seq)
+	require.NoError(t, os.WriteFile(path, []byte(line), 0o600))
+	_, ok = firstSequence(dir, diskRecordLimit)
+	assert.False(t, ok, "a partially written line cannot establish a startup boundary")
+	seq, ok = firstSequence(dir, 0)
+	require.True(t, ok, "ordinary replay keeps its legacy behavior")
+	assert.EqualValues(t, 3, seq)
 }

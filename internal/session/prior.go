@@ -38,7 +38,7 @@ func withPrior(br *bufio.Reader, stateDir, id string, runs []LoadedRun) []Loaded
 // A whole page can consist of runs which failed before writing an item.
 func priorBoundary(runs []LoadedRun, later uint64) uint64 {
 	for _, r := range runs {
-		if first, ok := firstSequence(r.Record.Dir); ok {
+		if first, ok := firstSequence(r.Record.Dir, 0); ok && first != 0 {
 			return first
 		}
 	}
@@ -49,51 +49,73 @@ func priorBoundary(runs []LoadedRun, later uint64) uint64 {
 // Only converted sessions need a prefix scan. A native session normally
 // starts at sequence one, so checking the earliest saved run suffices.
 // Empty runs can precede the first sequence, even across several pages.
-func (c *HistoryCursor) hasPrior(ctx context.Context) bool {
-	if c.priorBytes == 0 || subagent(c.stateDir, c.id) {
-		return false
-	}
-	before := c.before
+func (c *HistoryCursor) deferredBoundary(ctx context.Context) (uint64, bool) {
 	for _, dir := range c.dirs {
 		if ctx.Err() != nil {
-			return false
+			return 0, false
 		}
-		first, ok := firstSequence(dir)
+		_, data, ok := c.probeSummary(dir)
 		if !ok {
+			return 0, false
+		}
+		if data == nil {
 			continue
 		}
-		if info, err := os.Stat(filepath.Join(dir, harness.SummaryFile)); err != nil || !info.Mode().IsRegular() {
-			continue
+		first, ok := firstSequence(dir, diskRecordLimit)
+		if !ok || first != 0 {
+			return first, ok
 		}
-		if record, ok := loadRecord(dir); ok && record.Result.Request.SessionID == c.id {
-			before = first
+	}
 
-			break
-		}
+	return c.before, true
+}
+
+// probePrior counts a converted prefix without retaining it. Only a
+// page with no usable meter needs to decode its response records.
+func (c *HistoryCursor) probePrior(ctx context.Context, recent []LoadedRun) (bool, int64) {
+	if c.priorBytes == 0 || strings.HasPrefix(c.id, SubagentIDPrefix) {
+		return false, 0
 	}
-	if before == 1 {
-		return false
+	dir := filepath.Join(c.stateDir, "sessions")
+	data, bounded := probeMetadata(sidecarPath(dir, c.id))
+	var sc Sidecar
+	if !bounded || data != nil && json.Unmarshal(data, &sc) == nil && sc.Parent != "" {
+		return false, 0
 	}
-	f, err := os.Open(filepath.Join(c.stateDir, "sessions", c.id+sessionFileSuffix))
+	before, ok := c.deferredBoundary(ctx)
+	if !ok || before == 1 {
+		return false, 0
+	}
+	f, err := os.Open(filepath.Join(dir, c.id+sessionFileSuffix))
 	if err != nil {
-		return false
+		return false, 0
 	}
 	defer f.Close()
-	// Match withPriorBefore's final fork and commit boundaries without
-	// materializing the transcript or running the event decoder at open.
 	var found, invalid bool
+	meter := !hasContext(recent)
+	reset := c.lastReset()
+	probe := contextProbe{after: reset}
 	err = sessionfile.VisitPrefix(io.LimitReader(f, c.priorBytes), priorLimit(before), func(it sessionfile.Item) error {
 		if it.Kind == sessionfile.KindFork {
 			found, invalid = false, false
+			probe = contextProbe{after: reset}
 		} else if !invalid {
-			_, err := eventData(it)
+			data, err := eventData(it)
 			found, invalid = true, err != nil
+			if !invalid && meter && (it.Kind == sessionfile.KindModelResponse || !probe.after.IsZero()) {
+				line, err := priorLine(it, data)
+				invalid = err != nil
+				probe.observe(line)
+			}
 		}
 
 		return ctx.Err()
 	})
+	if err != nil || invalid || !found {
+		return false, 0
+	}
 
-	return err == nil && found && !invalid
+	return true, probe.used
 }
 
 func priorLimit(before uint64) int {
@@ -144,12 +166,7 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 		if err != nil {
 			return runs
 		}
-		line, err := json.Marshal(struct {
-			Sequence   uint64
-			RecordedAt time.Time
-			Kind       sessionfile.Kind
-			Data       json.RawMessage
-		}{it.Sequence, it.RecordedAt, it.Kind, data})
+		line, err := priorLine(it, data)
 		if err != nil {
 			return runs
 		}
@@ -170,6 +187,16 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 	}
 
 	return append([]LoadedRun{prior}, runs...)
+}
+
+// priorLine supplies the same event shape to the meter and full replay.
+func priorLine(it sessionfile.Item, data json.RawMessage) ([]byte, error) {
+	return json.Marshal(struct {
+		Sequence   uint64
+		RecordedAt time.Time
+		Kind       sessionfile.Kind
+		Data       json.RawMessage
+	}{it.Sequence, it.RecordedAt, it.Kind, data})
 }
 
 // eventData is an item's data as a run's events file has it: a
@@ -199,9 +226,10 @@ func eventData(it sessionfile.Item) (json.RawMessage, error) {
 // first run (withPrior), which has no run record.
 func (r LoadedRun) IsPrior() bool { return r.Record.Dir == "" && r.Record.Result.Request.RunID == "" }
 
-// firstSequence is the Sequence of a run's first item; ok is false when
-// the run has none (it failed before its first) or its events do not read.
-func firstSequence(runDir string) (uint64, bool) {
+// firstSequence returns zero for an empty run and false for an
+// inconclusive boundary. Only deferred runs use a bounded probe. The
+// actual page keeps the full reader's handling of an unterminated item.
+func firstSequence(runDir string, limit int64) (uint64, bool) {
 	path := filepath.Join(runDir, harness.EventsFile)
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		return 0, false
@@ -211,8 +239,15 @@ func firstSequence(runDir string) (uint64, bool) {
 		return 0, false
 	}
 	defer f.Close()
-	line, err := bufio.NewReader(f).ReadBytes('\n')
-	if err != nil && len(line) == 0 {
+	var src io.Reader = f
+	if limit > 0 {
+		src = io.LimitReader(f, limit+1)
+	}
+	line, err := bufio.NewReader(src).ReadBytes('\n')
+	if errors.Is(err, io.EOF) && len(line) == 0 {
+		return 0, true
+	}
+	if limit > 0 && (err != nil || int64(len(line)) > limit) {
 		return 0, false
 	}
 	var it struct{ Sequence uint64 }
