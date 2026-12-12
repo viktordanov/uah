@@ -40,6 +40,11 @@ func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0",
 		"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_NO_REPLACE_OBJECTS=1", "GIT_OPTIONAL_LOCKS=0",
 	}
+	if len(args) >= 2 && args[0] == "diff" && args[1] == "--no-index" {
+		// The staging directory can be inside an unrelated checkout.
+		// An explicit non-repository stops Git from finding its config.
+		cmd.Env = append(cmd.Env, "GIT_DIR="+os.DevNull)
+	}
 	output, err := cmd.Output()
 	if err != nil {
 		return output, fmt.Errorf("git %s: %w", args[0], err)

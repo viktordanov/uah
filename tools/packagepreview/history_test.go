@@ -45,3 +45,18 @@ func TestPackagePreview_ShippedPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "fix(exec): preserve output\nfeat(prompt): improve guidance\nfix(models): add metadata\nfix(core): update dependency\n", string(got))
 }
+
+func TestPackagePreview_IndependentOfScratchRepository(t *testing.T) {
+	o, _ := fixture(t)
+	first := o.output
+	require.NoError(t, prepare(t.Context(), o, testRelease()))
+	want := read(t, filepath.Join(first, "uah.rb.diff"))
+	root := filepath.Dir(first)
+	for _, args := range [][]string{{"init", "--quiet"}, {"config", "diff.suppressBlankEmpty", "true"}, {"config", "diff.orderFile", "missing-order"}} {
+		_, err := git(t.Context(), root, args...)
+		require.NoError(t, err)
+	}
+	o.output += "-inner"
+	require.NoError(t, prepare(t.Context(), o, testRelease()))
+	require.Equal(t, want, read(t, filepath.Join(o.output, "uah.rb.diff")))
+}
