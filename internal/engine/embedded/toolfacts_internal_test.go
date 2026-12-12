@@ -117,3 +117,61 @@ func TestToolFacts_ChildResolutionIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestToolFacts_ConfirmedCallMetadata(t *testing.T) {
+	t.Parallel()
+	for _, fail := range []bool{false, true} {
+		h := newToolHistory()
+		calls := []llm.Item{
+			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "s", Name: tool.SkillUseName, Arguments: `{"name":"review"}`}},
+			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "i", Name: tool.ViewImageName, Arguments: `{"path":"assets/logo.png"}`}},
+		}
+		h.record("session", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "turn", Response: llm.Response{Output: calls}}})
+		require.Empty(t, h.events, "requests alone are not facts")
+		results := []operation.Operation{
+			{ID: "skill", Type: operation.TypeSkillUse, Version: operation.VersionSkillUse, State: []byte(`{"Path":"/project/alpha/SKILL.md"}`)},
+			{ID: "image", Type: operation.TypeViewImage, Version: operation.VersionViewImage, State: []byte(`{"Path":"/project/assets/logo.png","Config":{"MaxSize":1,"MaxWidth":1,"MaxHeight":1},"Result":{}}`)},
+		}
+		for i, op := range results {
+			op.Status = operation.StatusCompleted
+			if fail {
+				op.Status = operation.StatusFailed
+			}
+			h.status(sessionstore.ToolCallStatus{
+				TurnID: "turn", CallID: calls[i].Data.(llm.ToolCall).CallID, Status: tool.CallStatus{WaitingFor: []operation.ID{op.ID}},
+				Operations: []operation.Operation{op},
+			}, uint64(2+i))
+		}
+		var outcomes []compaction.Outcome
+		for _, ev := range h.events {
+			outcomes = append(outcomes, ev.Outcome)
+		}
+		f := compaction.ExtractFacts(calls, outcomes...)
+		if fail {
+			assert.Empty(t, f.Read)
+			assert.Empty(t, f.Skills)
+			assert.Equal(t, []string{"assets/logo.png"}, f.Mentioned)
+			continue
+		}
+		assert.Equal(t, []string{"review"}, f.Skills)
+		assert.Equal(t, []string{"/project/assets/logo.png"}, f.Read)
+		assert.Empty(t, f.Mentioned)
+	}
+}
+
+func TestToolFacts_TruncatedSuccessfulClose(t *testing.T) {
+	t.Parallel()
+	h := newToolHistory()
+	start := toolStart{Outcome: compaction.Outcome{CallID: "close", JobID: "child-close"}}
+	st := operation.RemoteJobState{
+		Plan:           operation.RemoteJobPlan{Type: agentPlanType, Version: agentPlanVersion, Data: []byte(`{"tool":"close_agent","arguments":{"target":"child"},"call_id":"close"}`)},
+		TerminalResult: `{"previous_status":"large`, ResultTruncated: true,
+	}
+	h.agentResult(toolStart{Outcome: compaction.Outcome{CallID: "wrong"}}, st)
+	require.Empty(t, h.events, "mismatched call ID")
+	h.agentResult(start, st)
+	require.Len(t, h.events, 1)
+	require.Equal(t, "child", h.events[0].Closed)
+	spawn := compaction.Outcome{CallID: "spawn", JobID: "child-start", AgentID: "child", Nickname: "scribe"}
+	require.Empty(t, compaction.ExtractFacts(nil, spawn, h.events[0].Outcome).Agents)
+}

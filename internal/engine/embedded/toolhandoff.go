@@ -35,7 +35,23 @@ func (h *toolHistory) handoff() []compaction.Outcome {
 
 func (h *toolHistory) agentResult(start toolStart, st operation.RemoteJobState) {
 	var plan agentPlan
-	if json.Unmarshal(st.Plan.Data, &plan) != nil || (plan.CallID != "" && plan.CallID != start.CallID) || st.ResultTruncated {
+	if json.Unmarshal(st.Plan.Data, &plan) != nil || (plan.CallID != "" && plan.CallID != start.CallID) {
+		return
+	}
+	// The close already succeeded. Its result describes the previous
+	// status, which may contain a truncated final answer.
+	if plan.Tool == "close_agent" {
+		var args struct {
+			Target string `json:"target"`
+		}
+		if json.Unmarshal(plan.Arguments, &args) == nil && args.Target != "" {
+			start.Closed = args.Target
+			h.events = append(h.events, toolEvent{toolStart: start})
+		}
+
+		return
+	}
+	if st.ResultTruncated {
 		return
 	}
 	var result struct {
@@ -49,8 +65,6 @@ func (h *toolHistory) agentResult(start toolStart, st operation.RemoteJobState) 
 	switch plan.Tool {
 	case "spawn_agent":
 		start.AgentID, start.Nickname = result.AgentID, result.Nickname
-	case "close_agent":
-		start.Closed = compaction.Argument(string(plan.Arguments), "target")
 	case "wait_agent", "wait":
 		h.childResults(start, result.Facts)
 

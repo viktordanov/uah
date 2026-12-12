@@ -24,6 +24,7 @@ type Outcome struct {
 	Tail      string       `json:"tail,omitempty"`
 	Edits     []FileChange `json:"edits,omitempty"`
 	Read      string       `json:"-"`
+	ReadAs    string       `json:"-"` // spelling in the confirmed ViewImage call
 	Skill     string       `json:"-"`
 	AgentID   string       `json:"-"`
 	Nickname  string       `json:"-"`
@@ -65,6 +66,7 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 	seen := map[string]bool{}
 	commands := latestCommands(outcomes)
 	agents := map[string]string{}
+	readPaths := map[string]bool{}
 	for _, o := range outcomes {
 		if o.CallID == "" || o.JobID == "" || seen[o.JobID] {
 			continue
@@ -76,7 +78,13 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 		for _, edit := range o.Edits {
 			f.edit(edit)
 		}
-		f.Read = appendNew(f.Read, o.Read)
+		if path := strings.TrimSpace(o.Read); path != "" {
+			f.Read = appendNew(f.Read, path)
+			readPaths[path] = true
+			if alias := strings.TrimSpace(o.ReadAs); alias != "" {
+				readPaths[alias] = true
+			}
+		}
 		f.Skills = appendNew(f.Skills, o.Skill)
 		if o.AgentID != "" {
 			agents[o.AgentID] = o.AgentID + " (" + o.Nickname + ")"
@@ -87,7 +95,7 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 		}
 	}
 	f.Mentioned = slices.DeleteFunc(f.Mentioned, func(p string) bool {
-		return slices.Contains(f.Read, p) || slices.ContainsFunc(f.Changed, func(c FileChange) bool { return c.Path == p })
+		return readPaths[p] || slices.ContainsFunc(f.Changed, func(c FileChange) bool { return c.Path == p })
 	})
 
 	return f

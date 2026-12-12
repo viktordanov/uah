@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
@@ -57,6 +57,8 @@ type toolStart struct {
 	compaction.Outcome
 
 	at marker
+	// Unverified until the matching typed operation succeeds.
+	skillName, imagePath string
 }
 
 func anchored(at marker, outcome compaction.Outcome) toolStart {
@@ -78,11 +80,20 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 	switch d := item.Data.(type) {
 	case sessionstore.ModelResponse:
 		for _, it := range d.Response.Output {
-			if call, ok := it.Data.(llm.ToolCall); ok {
-				h.counts[call.CallID]++
-				at := marker{id: call.CallID, n: h.counts[call.CallID]}
-				h.calls[turnCall{d.TurnID, call.CallID}] = anchored(at, compaction.Outcome{CallID: call.CallID, Started: seq})
+			call, ok := it.Data.(llm.ToolCall)
+			if !ok {
+				continue
 			}
+			h.counts[call.CallID]++
+			at := marker{id: call.CallID, n: h.counts[call.CallID]}
+			start := anchored(at, compaction.Outcome{CallID: call.CallID, Started: seq})
+			switch call.Name {
+			case tool.SkillUseName:
+				start.skillName = compaction.Argument(call.Arguments, "name")
+			case tool.ViewImageName:
+				start.imagePath = compaction.Argument(call.Arguments, "path")
+			}
+			h.calls[turnCall{d.TurnID, call.CallID}] = start
 		}
 	case sessionstore.ToolCallStatus:
 		h.status(d, seq)
@@ -140,13 +151,15 @@ func (h *toolHistory) completed(start toolStart, op operation.Operation) {
 		if err != nil || st.Result == nil || st.Result.Error != "" {
 			return
 		}
-		start.Read = st.Path
+		start.Read, start.ReadAs = st.Path, start.imagePath
 	case operation.TypeSkillUse:
 		st, err := operation.DecodeSkillUse(op)
-		if err != nil || st.TerminalError != "" || st.Path == "" {
+		if err != nil || st.TerminalError != "" || st.Path == "" || start.skillName == "" {
 			return
 		}
-		start.Skill = filepath.Base(filepath.Dir(st.Path))
+		// SkillUse resolves the registered name, which can differ from
+		// the directory containing the file.
+		start.Skill = start.skillName
 	case operation.TypeRemoteJob:
 		h.remote(start, op)
 
