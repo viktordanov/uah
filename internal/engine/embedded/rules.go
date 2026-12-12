@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -19,8 +20,10 @@ import (
 // ruleSource fixes the outer boundary at setup. A task or patch can
 // select directories under the workspace, never a new project root.
 type ruleSource struct {
-	Project             instructions.Scope
-	Workspace           string
+	Project   instructions.Scope
+	Workspace string
+	// Keep the refusal through serialization to the patch job.
+	UnverifiedChain     bool `json:",omitempty"`
 	alias, projectAlias string
 }
 
@@ -31,11 +34,13 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 	}
 	workspace := canonicalPath(req.Workspace)
 	project := cfg.InstructionScope.Bind(req.Workspace)
+	var unverified bool
 	projectAlias := filepath.Clean(req.Workspace)
 	if project.Root != "" {
 		projectAlias = filepath.Clean(project.Root)
 		project.Root = canonicalPath(project.Root)
 		rel, err := filepath.Rel(project.Root, workspace)
+		unverified = changedChain(projectAlias, req.Workspace, rel)
 		if err != nil || !filepath.IsLocal(rel) {
 			project = project.AtWorkspace(workspace)
 			projectAlias = filepath.Clean(req.Workspace)
@@ -60,7 +65,21 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 		project.DisplayRoot = alias
 	}
 
-	return &ruleSource{Project: project, Workspace: workspace, alias: alias, projectAlias: projectAlias}
+	return &ruleSource{Project: project, Workspace: workspace, UnverifiedChain: unverified, alias: alias, projectAlias: projectAlias}
+}
+
+// Startup reads each ancestor in the spelling supplied by the caller.
+// Resolving a link below that root can skip or introduce ancestors. The
+// canonical workspace alone cannot safely reconstruct the original chain.
+// A separately supplied alias outside the project has no such chain.
+func changedChain(root, workspace, resolved string) bool {
+	original, err := filepath.Rel(root, workspace)
+	if err != nil || !filepath.IsLocal(original) {
+		return false
+	}
+
+	return !filepath.IsLocal(resolved) || (original == ".") != (resolved == ".") ||
+		filepath.Dir(original) != filepath.Dir(resolved)
 }
 
 // canonicalPath uses the same spelling for patch targets and scope
@@ -96,6 +115,9 @@ func (s ruleSource) workspaceText() (string, error) {
 // Compare using startup's section names, retaining canonical paths
 // for checks and fingerprints. Never rewrite a rule's own text.
 func (s ruleSource) workspaceSections(files []string) (string, string, error) {
+	if s.UnverifiedChain {
+		return "", "", errors.New("the resolved workspace has different project ancestors than the startup path")
+	}
 	rules, err := s.Project.ForWorkspace(s.Workspace)
 	if err != nil {
 		return "", "", err

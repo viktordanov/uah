@@ -65,7 +65,7 @@ func taskWord(word string) string {
 		}
 		word = locationSuffix.ReplaceAllString(word, "")
 	}
-	if strings.Contains(word, "://") || strings.ContainsAny(word, "$~*\\") {
+	if strings.Contains(word, "://") || !quoted && strings.ContainsAny(word, "$~*\\") {
 		return ""
 	}
 	if quoted {

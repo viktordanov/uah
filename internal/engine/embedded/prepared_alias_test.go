@@ -117,3 +117,37 @@ func TestPreparedDirectoryReplaced(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedDivergentChain(t *testing.T) {
+	for _, name := range []string{"sibling", "outside", "ancestor"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			target := filepath.Join(root, "shared")
+			if name == "outside" {
+				target = t.TempDir()
+			}
+			if name == "ancestor" {
+				target = root
+			}
+			team := filepath.Join(root, "team")
+			require.NoError(t, os.MkdirAll(target, 0700))
+			require.NoError(t, os.Mkdir(team, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(team, "AGENTS.md"), []byte("original team policy"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(target, "AGENTS.md"), []byte("other policy"), 0600))
+			alias := filepath.Join(team, "link")
+			require.NoError(t, os.Symlink(target, alias))
+			w := wiring{e: New(Config{ContextPreparation: true, InstructionScope: instructions.Scope{Root: root}.Bind(alias)})}
+			source := w.ruleSource(core.Request{Workspace: alias})
+			require.NotNil(t, source)
+			data, err := json.Marshal(source)
+			require.NoError(t, err)
+			var restored ruleSource
+			require.NoError(t, json.Unmarshal(data, &restored))
+			for _, src := range []*ruleSource{source, &restored} {
+				text, err := src.workspaceText()
+				require.Error(t, err, "cannot replace the team policy with %q", text)
+				require.Empty(t, text)
+			}
+		})
+	}
+}

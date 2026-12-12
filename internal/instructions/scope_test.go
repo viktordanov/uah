@@ -621,3 +621,21 @@ func BenchmarkScopedUnicode(b *testing.B) {
 		}
 	}
 }
+
+func TestTaskPathsQuotedRoutes(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scope := instructions.Scope{Root: root}
+	scopedFile(t, root, "routes/AGENTS.md", "parent policy")
+	scopedFile(t, root, "routes/$userId/AGENTS.md", "route policy")
+	path := "routes/$userId/settings.tsx"
+	for _, quote := range []string{"\"", "'", "\x60"} {
+		paths := instructions.TaskPaths("inspect " + quote + path + quote)
+		require.Equal(t, []string{path}, paths)
+		rules, err := scope.ForPaths(paths)
+		require.NoError(t, err)
+		require.Len(t, rules, 2)
+		require.Equal(t, "route policy", rules[1].Text)
+	}
+	require.Empty(t, instructions.TaskPaths("ignore "+path+" or '$root/../escape' or '.git/$config'"))
+}
