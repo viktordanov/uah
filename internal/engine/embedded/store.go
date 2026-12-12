@@ -84,7 +84,6 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		}
 		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
 		w.prepared.source = w.ruleSource(req)
-		w.prepared.modes.initial = w.mode.get()
 		messages = w.prepare(ctx, req, messages, clearing)
 	} else {
 		resetContext = trackContextBoundary(log, cuts)

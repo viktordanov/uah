@@ -111,9 +111,18 @@ type pathUpdate struct {
 }
 
 // NewRecent starts a baseline. If it omitted instructions, the first
-// project update has the same effect as re-enabling after a withdrawal.
+// discovery result has the same effect as re-enabling after a withdrawal.
 // The baseline itself is not a correction and has no entry in Indices.
 func NewRecent(omitted bool) Recent { return Recent{omitted: omitted} }
+
+// Omitted reports whether discovery is still off. A failed workspace
+// check is evidence of re-enabling, even before a verified replacement
+// for the old project instructions arrives.
+func (r *Recent) Omitted() bool { return r.omitted }
+
+func discoveryResult(topic string) bool {
+	return topic == InstructionCheckTopic || topic == ProjectCheckTopic || strings.HasPrefix(topic, DirectoryPrefix)
+}
 
 // Add records a recognized update and returns any evicted topics.
 // Live runs use the same eviction boundary as replay.
@@ -129,7 +138,7 @@ func (r *Recent) Add(text string, index int) []string {
 	if text == withdrawal {
 		return r.withdraw(index)
 	}
-	if r.omitted && topic == InstructionsTopic {
+	if r.omitted && (topic == InstructionsTopic || discoveryResult(topic)) {
 		// Do not discover paths from tasks submitted while opted out.
 		r.omitted = false
 		r.afterDrop = index + 1
@@ -161,7 +170,7 @@ func (r *Recent) Add(text string, index int) []string {
 func (r *Recent) withdraw(index int) []string {
 	var dropped []string
 	for topic := range r.indices {
-		if topic == InstructionCheckTopic || topic == ProjectCheckTopic || strings.HasPrefix(topic, DirectoryPrefix) {
+		if discoveryResult(topic) {
 			delete(r.indices, topic)
 			dropped = append(dropped, topic)
 		}
@@ -174,7 +183,7 @@ func (r *Recent) withdraw(index int) []string {
 	return dropped
 }
 
-// AfterDrop is the first index following the last eviction, or zero.
+// AfterDrop follows the last eviction or discovery change, or is zero.
 // Only recheck implicit path mentions after that point. Older mentions
 // could otherwise restore dropped rules on every continuation.
 func (r *Recent) AfterDrop() int { return r.afterDrop }

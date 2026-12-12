@@ -294,6 +294,14 @@ func (w *wiring) mcpGate(ctx context.Context, never bool) mcpGate {
 // with its private temporary directory, the sandbox scripts read-only, and
 // the session's grants as more writable roots (withGrants).
 func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
+	p, _ := w.policyVersion(req, mode)
+
+	return p
+}
+
+// The live permission note and Bash need the same validated roots.
+func (w *wiring) policyVersion(req core.Request, mode sandbox.Mode) (sandbox.Policy, uint64) {
+	var version uint64
 	p := *w.e.cfg.Sandbox
 	p.Mode, p.Workspace = mode, req.Workspace
 	p.TempDir = uahsession.TempDir(w.l.SessionsDir, req.SessionID)
@@ -303,7 +311,9 @@ func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
 	}
 	switch mode {
 	case sandbox.WorkspaceWrite:
-		p = withGrants(p, w.grants.Roots())
+		roots, v := w.grants.RootsVersion()
+		version = v
+		p = withGrants(p, roots)
 	case sandbox.ReadOnly:
 		// network_access is [sandbox_workspace_write]'s, as in Codex,
 		// whose read-only sandbox has no network: a /review's reviewer
@@ -316,7 +326,7 @@ func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
 		p.SetEnv = map[string]string{toolbridge.TokenVar: w.bridge.token}
 	}
 
-	return p
+	return p, version
 }
 
 // withGrants adds the granted directories to the policy's writable roots,

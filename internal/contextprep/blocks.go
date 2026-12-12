@@ -90,14 +90,29 @@ func (a Environment) Prepare(ctx context.Context, f Facts) string {
 
 // Prepare implements Adapter.
 func (a SandboxNotes) Prepare(ctx context.Context, f Facts) string {
-	return orBuiltin(a.Modules).block(ctx, a.Name(), f)
+	text := orBuiltin(a.Modules).block(ctx, a.Name(), f)
+	if text == "" {
+		return "" // no sandbox guidance requested
+	}
+
+	return text + f.Sandbox.rootNote()
+}
+
+func (s Sandbox) rootNote() string {
+	if s.Mode != "workspace-write" || len(s.WritableRoots) == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf("\nAdditional writable roots: %q.", s.WritableRoots)
 }
 
 // Correction replaces the earlier guidance as a whole. A session
 // that started without a sandbox has no previous scratch or process
 // notes to rely on. Respect the same module replacements as at startup.
 func (a SandboxNotes) Correction(ctx context.Context, f Facts) string {
-	return cut(a.Prepare(ctx, f), MaxAdapterBytes)
+	text := orBuiltin(a.Modules).block(ctx, a.Name(), f)
+
+	return cut(text, MaxAdapterBytes) + f.Sandbox.rootNote()
 }
 
 // Prepare implements Adapter.

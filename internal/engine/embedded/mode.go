@@ -95,6 +95,19 @@ func (r sandboxRegistry) StaticDefinitions() []tool.Definition {
 	return defs
 }
 
+// permissions snapshots the applied mode and its policy together. The
+// grant version belongs to the exact root list used to build this policy.
+func (w *wiring) permissions(req core.Request) (permissionState, sandbox.Policy) {
+	var state permissionState
+	state.mode, state.revision = w.mode.snapshot()
+	var policy sandbox.Policy
+	if w.e.cfg.Sandbox != nil {
+		policy, state.grants = w.policyVersion(req, state.mode.Sandbox())
+	}
+
+	return state, policy
+}
+
 // permissionRequest takes one mode snapshot for the Bash definition and
 // the prepared context on a live request. A settings change does not
 // cancel the response in flight, inject a user turn or wake the model.
@@ -102,20 +115,19 @@ func (r sandboxRegistry) StaticDefinitions() []tool.Definition {
 // input, in the same position throughout a sequence of tool results.
 func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.Request) llm.Request {
 	return func(ctx context.Context, model llm.Request) llm.Request {
-		mode, revision := w.mode.snapshot()
-		if w.bash != nil {
-			model.Tools = bashTools(model.Tools, *w.bash, w.policy(req, mode.Sandbox()))
-		}
-		if w.prepared == nil || !w.prepared.modes.changed(mode, model.Input) {
+		if w.bash == nil && w.prepared == nil {
 			return model
 		}
-		state := permissionState{mode: mode, revision: revision}
-		if mode.Sandbox() == sandbox.WorkspaceWrite {
-			state.grants = w.grants.Version()
+		state, policy := w.permissions(req)
+		if w.bash != nil {
+			model.Tools = bashTools(model.Tools, *w.bash, policy)
+		}
+		if w.prepared == nil || !w.prepared.modes.changed(state, model.Input) {
+			return model
 		}
 		text := w.prepared.modes.correction(ctx, state, func() string {
-			f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
-			return w.permissionUpdate(ctx, req, mode, f)
+			f := w.facts(req, policy) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
+			return w.permissionUpdate(ctx, req, state.mode, f)
 		})
 		note := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}}
 		at := len(model.Input)
@@ -133,18 +145,25 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 
 // A tool result can build a request while a steer is still preparing
 // its permission note. Use the last guidance in that particular request.
-// Replayed guidance already matched the startup mode or was corrected at
+// Replayed guidance already matched the startup policy or was corrected at
 // open. Never wait here on the checkout and instruction probes.
 type preparedModes struct {
-	initial approval.Mode
 	mu      sync.Mutex
-	notes   map[string]approval.Mode // only guidance that changed mode during the run
+	ready   bool
+	initial permissionState
+	notes   map[string]permissionState // only changes to the run's initial policy
 	live    *liveCorrection
 }
 
 type permissionState struct {
 	mode             approval.Mode
 	revision, grants uint64
+}
+
+// Returning to the policy already in the request needs no extra note.
+// The revision matters only when reusing an earlier live render.
+func (s permissionState) matches(other permissionState) bool {
+	return s.mode == other.mode && s.grants == other.grants
 }
 
 type liveCorrection struct {
@@ -175,32 +194,35 @@ func (m *preparedModes) correction(ctx context.Context, state permissionState, r
 	return text
 }
 
-func (m *preparedModes) remember(mode approval.Mode, corrections []core.UserInput) {
+func (m *preparedModes) remember(state permissionState, corrections []core.UserInput) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.ready {
+		m.initial, m.ready = state, true
+	}
 	for _, in := range corrections {
 		if !contextprep.IsPrepared(in.Text) && contextprep.Topic(in.Text) != contextprep.SandboxTopic {
 			continue
 		}
 		m.live = nil
-		if mode == m.initial {
+		if state.matches(m.initial) {
 			if len(m.notes) > 0 {
 				delete(m.notes, fingerprint(in.Text))
 			}
 			continue
 		}
 		if m.notes == nil {
-			m.notes = make(map[string]approval.Mode)
+			m.notes = make(map[string]permissionState)
 		}
-		m.notes[fingerprint(in.Text)] = mode
+		m.notes[fingerprint(in.Text)] = state
 	}
 }
 
-func (m *preparedModes) changed(mode approval.Mode, input []llm.Item) bool {
+func (m *preparedModes) changed(state permissionState, input []llm.Item) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.notes) == 0 {
-		return mode != m.initial // most runs need no scan
+		return !state.matches(m.initial) // most runs need no scan
 	}
 	for _, item := range slices.Backward(input) {
 		msg, ok := item.Data.(llm.Message)
@@ -208,13 +230,13 @@ func (m *preparedModes) changed(mode approval.Mode, input []llm.Item) bool {
 			continue
 		}
 		if delivered, ok := m.notes[fingerprint(msg.Text)]; ok {
-			return mode != delivered
+			return !state.matches(delivered)
 		}
 
 		break
 	}
 
-	return mode != m.initial
+	return !state.matches(m.initial)
 }
 
 // bashTools keeps the offered definition in step with the active policy.

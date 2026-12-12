@@ -49,14 +49,14 @@ func TestSandboxNotesPrepare(t *testing.T) {
 		},
 		{
 			name: "workspace-write on Linux",
-			f:    contextprep.Facts{GOOS: "linux", Shell: "/bin/bash", Sandbox: contextprep.Sandbox{Mode: "workspace-write", TempDir: sandboxTemp}},
+			f:    contextprep.Facts{GOOS: "linux", Shell: "/bin/bash", Sandbox: contextprep.Sandbox{Mode: "workspace-write", TempDir: sandboxTemp, WritableRoots: []string{"/extra", "/with spaces"}}},
 			want: "Sandbox: workspace-write. Commands can read any file and write the workspace, /tmp, and $TMPDIR; " +
-				".git, .uah, .agents, and .codex stay read-only.\n" + scratch,
+				".git, .uah, .agents, and .codex stay read-only.\n" + scratch + "\nAdditional writable roots: [\"/extra\" \"/with spaces\"].",
 		},
 		{
 			// A sandboxed session always has one; without, the $TMPDIR line has no value.
 			name: "read-only without a temp dir",
-			f:    contextprep.Facts{GOOS: "linux", Sandbox: contextprep.Sandbox{Mode: "read-only"}},
+			f:    contextprep.Facts{GOOS: "linux", Sandbox: contextprep.Sandbox{Mode: "read-only", WritableRoots: []string{"/extra"}}},
 			want: "Sandbox: read-only. Commands can read any file and write only $TMPDIR.",
 		},
 		{

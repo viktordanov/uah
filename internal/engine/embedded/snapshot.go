@@ -110,7 +110,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		state.known[topic] = storedVersion(items[i])
 	}
 
-	if state.opened && state.known[contextprep.InstructionsTopic] != omittedRulesVersion {
+	if state.opened && !updates.Omitted() {
 		state.paths = recentPaths(items[max(first, updates.AfterDrop()):], cuts)
 	}
 

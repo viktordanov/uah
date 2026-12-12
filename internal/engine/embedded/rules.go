@@ -216,16 +216,18 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 var omittedRulesVersion = fingerprint("omitted")
 
 // An opt-out on a resumed session supersedes prior rules even if the
-// caller also disabled new context preparation. A fresh opt-out already
-// carries this version and does not need another message.
+// caller also disabled new context preparation. A failed project check
+// can leave the old omission digest in place while nested rules resume.
+// Use the discovery boundary, independent of that digest, to withdraw once.
 func (s *preparedState) withdrawRules(out []core.UserInput) []core.UserInput {
-	if !s.opened || s.known[contextprep.InstructionsTopic] == omittedRulesVersion {
+	if !s.opened || s.recent.Omitted() {
 		return out
 	}
 	text := contextprep.WithdrawRules()
 	s.remember(text)
+	s.known[contextprep.InstructionsTopic] = omittedRulesVersion
 
-	return s.change(out, contextprep.InstructionsTopic, omittedRulesVersion, text)
+	return append(out, contextMessage(text, omittedRulesVersion))
 }
 
 // A failed refresh must not supersede the last readable instructions.
@@ -240,6 +242,7 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 			out = s.change(out, contextprep.InstructionsTopic, last.version, last.text)
 		}
 		text := contextprep.Update(topic, "Could not refresh the workspace instructions. Keep the last known rules. "+project.err.Error())
+		s.remember(text)
 
 		return s.change(out, topic, fingerprint(text), text)
 	}
@@ -252,7 +255,7 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 		return out
 	}
 	text := contextprep.Update(contextprep.InstructionsTopic, project.text)
-	s.lastProject = ruleUpdate{text: text, version: project.version}
+	s.recordUpdate(text, project.version, 0)
 
 	return s.change(out, contextprep.InstructionsTopic, project.version, text)
 }

@@ -197,7 +197,7 @@ uah evaluates a module in this order and stops at the first step that fails:
 7. The `check` exits 0.
 
 - **Cost.** Cheap checks run first. Within a preparation pass, modules that use the same command share its result.
-- **Timing.** The full set runs at startup and when rebuilding after a clear. A live permission change can reevaluate the sandbox modules. Successive tool results reuse the same correction until the mode or applicable writable grants change, a clear rebuilds the snapshot or a submit records new guidance.
+- **Timing.** The full set runs at startup and when rebuilding after a clear. Adding or losing a writable directory grant during a workspace-write run updates the guidance on the next model request, even if the mode stays the same. A permission change can reevaluate the sandbox modules. Successive tool results reuse the same correction until the mode or applicable writable grants change, a clear rebuilds the snapshot or a submit records new guidance.
 
 <sub>[↑ Back to top](#context-preparation)</sub>
 

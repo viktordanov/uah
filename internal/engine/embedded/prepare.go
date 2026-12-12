@@ -29,10 +29,10 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	defer s.mu.Unlock()
 	checkout := contextprep.CurrentCheckout(ctx, req.Workspace)
 	workspace := fingerprint(fmt.Sprintf("%q", checkout))
-	mode := w.mode.get()
-	f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
+	state, policy := w.permissions(req)
+	f := w.facts(req, policy) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
 	f.Checkout = &checkout
-	permissions := w.permissionFingerprint(req, mode, f)
+	permissions := permissionFingerprint(state.mode, policy, f)
 	project := s.project(req, f)
 	var corrections []core.UserInput
 	if !s.opened || reset {
@@ -57,9 +57,9 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	}
 	corrections = s.change(corrections, contextprep.WorkspaceTopic, workspace, contextprep.Update(contextprep.WorkspaceTopic, checkout.Correction()))
 	if permissions != s.known[contextprep.SandboxTopic] {
-		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, mode, f))
+		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, state.mode, f))
 	}
-	s.modes.remember(mode, corrections)
+	s.modes.remember(state, corrections)
 	if s.source != nil {
 		corrections = s.projectChange(corrections, project)
 		return s.withTaskRules(corrections, messages)
@@ -91,17 +91,13 @@ func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInp
 // The fork's session-local $TMPDIR gets its own note. Persistent budgets
 // and deadlines have their own messages too. Neither invalidates the
 // sandbox fingerprint.
-func (w *wiring) permissionFingerprint(req core.Request, mode approval.Mode, f contextprep.Facts) string {
-	var roots, readOnly []string
-	if w.e.cfg.Sandbox != nil {
-		policy := w.policy(req, mode.Sandbox())
-		readOnly = policy.ReadOnly
-		if mode.Sandbox() == sandbox.WorkspaceWrite {
-			roots = policy.WritableRoots
-		}
+func permissionFingerprint(mode approval.Mode, policy sandbox.Policy, f contextprep.Facts) string {
+	var roots []string
+	if policy.Mode == sandbox.WorkspaceWrite {
+		roots = policy.WritableRoots
 	}
 
-	return fingerprint(fmt.Sprintf("%q/%q/%t/%q/%q", mode, f.Sandbox.Mode, f.Sandbox.Network, roots, readOnly))
+	return fingerprint(fmt.Sprintf("%q/%q/%t/%q/%q", mode, f.Sandbox.Mode, f.Sandbox.Network, roots, policy.ReadOnly))
 }
 
 func (w *wiring) permissionUpdate(ctx context.Context, req core.Request, mode approval.Mode, f contextprep.Facts) string {
@@ -110,8 +106,8 @@ func (w *wiring) permissionUpdate(ctx context.Context, req core.Request, mode ap
 		notes := contextprep.SandboxNotes{Modules: w.modules(req)}
 		text += "\n" + notes.Correction(ctx, f)
 		text += fmt.Sprintf("\nSandbox network access: %t.", f.Sandbox.Network)
-		if p := w.policy(req, mode.Sandbox()); p.Mode == sandbox.WorkspaceWrite && len(p.WritableRoots) > 0 {
-			text += fmt.Sprintf("\nAdditional writable roots: %q.", p.WritableRoots)
+		if mode.Sandbox() == sandbox.WorkspaceWrite && len(f.Sandbox.WritableRoots) == 0 {
+			text += "\nNo additional writable roots."
 		}
 	} else if w.e.cfg.Sandbox != nil && mode.Sandbox() != sandbox.FullAccess {
 		text += "\nNo sandbox is available here. Commands require approval."
@@ -157,7 +153,7 @@ const forkTempNote = compaction.ForkNotePrefix + ", with a session of your own: 
 // the instruction files in its system prompt, or the ones its system
 // prompt leaves out, the shell its commands run in, and the sandbox of its
 // permission mode when it starts, with the session's private $TMPDIR.
-func (w *wiring) facts(req core.Request, mode sandbox.Mode) contextprep.Facts {
+func (w *wiring) facts(req core.Request, p sandbox.Policy) contextprep.Facts {
 	f := contextprep.Facts{
 		Workspace: req.Workspace, GOOS: runtime.GOOS,
 		MaxOutputLength: operation.DefaultMaxOutputLength,
@@ -172,17 +168,16 @@ func (w *wiring) facts(req core.Request, mode sandbox.Mode) contextprep.Facts {
 			f.OmittedInstructionFiles = w.e.cfg.InstructionFiles // a replacement prompt such as /review's
 		}
 	}
-	if w.e.cfg.Sandbox == nil {
-		return f
-	}
-	p := w.policy(req, mode)
-	if mode == sandbox.FullAccess {
+	if w.e.cfg.Sandbox == nil || p.Mode == sandbox.FullAccess {
 		return f
 	}
 	if _, err := p.Wrap([]string{f.Shell}); err != nil {
 		return f // no sandbox on this system: commands ask instead
 	}
-	f.Sandbox = contextprep.Sandbox{Mode: string(mode), Network: p.Network, TempDir: p.TempDir}
+	f.Sandbox = contextprep.Sandbox{Mode: string(p.Mode), Network: p.Network, TempDir: p.TempDir}
+	if p.Mode == sandbox.WorkspaceWrite {
+		f.Sandbox.WritableRoots = p.WritableRoots
+	}
 
 	return f
 }

@@ -81,3 +81,22 @@ func TestRecentWithdrawRules(t *testing.T) {
 	recent.Add(contextprep.Update(directory, "new"), 11)
 	assert.Equal(t, 11, recent.Indices()[directory])
 }
+
+func TestRecentFailedReenable(t *testing.T) {
+	t.Parallel()
+	for _, topic := range []string{contextprep.ProjectCheckTopic, contextprep.InstructionCheckTopic, contextprep.DirectoryPrefix + "api"} {
+		r := contextprep.NewRecent(true)
+		r.Add(contextprep.Update(contextprep.SandboxTopic, "ignore"), 1)
+		assert.Zero(t, r.AfterDrop())
+		assert.True(t, r.Omitted())
+		r.Add(contextprep.Update(topic, "enabled"), 4)
+		assert.Equal(t, 5, r.AfterDrop(), topic)
+		assert.False(t, r.Omitted())
+		r.Add(contextprep.Update(contextprep.InstructionsTopic, "verified later"), 6)
+		assert.Equal(t, 5, r.AfterDrop(), "a successful check must not discard paths after the failed check")
+		r.Add(contextprep.WithdrawRules(), 7)
+		assert.True(t, r.Omitted())
+		r.Add(contextprep.Update(topic, "enabled again"), 9)
+		assert.Equal(t, 10, r.AfterDrop(), topic)
+	}
+}

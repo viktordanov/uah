@@ -45,7 +45,7 @@ func TestPreparedModesInvalidation(t *testing.T) {
 		prepared: &preparedState{}, grants: sandbox.NewGrants(root, nil), mode: &modeCell{mode: approval.ModeWorkspace},
 	}
 	w.l.SessionsDir = t.TempDir()
-	w.prepared.modes.initial = approval.ModeWorkspace
+	w.prepared.modes.remember(permissionState{mode: approval.ModeWorkspace}, nil)
 	send := w.permissionRequest(core.Request{SessionID: "s", Workspace: root})
 	built := llm.Request{Input: []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "task"}}}}
 	request := func(render bool) {
@@ -64,12 +64,12 @@ func TestPreparedModesInvalidation(t *testing.T) {
 	w.mode.set(approval.ModeReadOnly)
 	request(true)
 	durable := contextprep.Update(contextprep.SandboxTopic, "recorded read-only")
-	w.prepared.modes.remember(approval.ModeReadOnly, []core.UserInput{{Text: durable}})
+	w.prepared.modes.remember(permissionState{mode: approval.ModeReadOnly}, []core.UserInput{{Text: durable}})
 	delivered := llm.Request{Input: []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: durable}}}}
 	assert.Equal(t, delivered, send(t.Context(), delivered), "durable guidance supersedes the correction")
 	request(true)
 	request(false)
-	w.prepared.modes.remember(approval.ModeReadOnly, []core.UserInput{{Text: contextprep.Empty}})
+	w.prepared.modes.remember(permissionState{mode: approval.ModeReadOnly}, []core.UserInput{{Text: contextprep.Empty}})
 	request(true)
 	w.mode.set(approval.ModeWorkspace)
 	assert.Equal(t, built, send(t.Context(), built))

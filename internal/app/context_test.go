@@ -20,7 +20,9 @@ import (
 // change only once trusted again.
 func TestPreviewContext(t *testing.T) {
 	e, in := setupEnv(t)
-	writeConfig(t, &in, "[context]\nmodules = [\"go\"]\n")
+	writeConfig(t, &in, "[context]\nmodules = [\"go\"]\n[sandbox_workspace_write]\nwritable_roots = [\"build-cache\"]\n")
+	cache := filepath.Join(e.Workspace, "build-cache")
+	require.NoError(t, os.Mkdir(cache, 0o700))
 	prompts := filepath.Join(filepath.Dir(in.ConfigPath), "prompts")
 	writeFile(t, filepath.Join(prompts, "context.d", "mine.md"), "---\nid: mine\ndescription: x\n---\nThe user's note.\n")
 	repo := filepath.Join(e.Workspace, ".uah", "context.d", "repo.md")
@@ -46,6 +48,8 @@ func TestPreviewContext(t *testing.T) {
 	if _, err := (sandbox.Policy{Mode: sandbox.ReadOnly, Workspace: e.Workspace}).Wrap([]string{"/bin/sh"}); err == nil {
 		assert.Contains(t, p.Subagent, "Sandbox: read-only.")
 		assert.Contains(t, p.Main, "Sandbox: workspace-write.")
+		assert.Contains(t, p.Main, "Additional writable roots: [\""+cache+"\"]")
+		assert.NotContains(t, p.Subagent, "Additional writable roots:")
 	}
 
 	paths, err := app.TrustContextModules(in)

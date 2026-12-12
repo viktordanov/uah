@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -74,6 +75,79 @@ func TestPreparedContextRetireRules(t *testing.T) {
 			}
 			assert.Contains(t, text(6), "SECRET NEW RULE")
 			assert.Contains(t, text(6), "ROOT RULE")
+		})
+	}
+}
+
+// A failed workspace check can coexist with successful directory
+// discovery. Reopening must recover paths mentioned since that check,
+// ignore older opted-out mentions and withdraw the new rules once.
+func TestPreparedContextReenabledFailure(t *testing.T) {
+	for _, optout := range []string{"instructions off", "custom prompt", "both off"} {
+		t.Run(optout, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "off"}, fakellm.Reply{Text: "failed"}, fakellm.Reply{Text: "continued"}, fakellm.Reply{Text: "off again"}, fakellm.Reply{Text: "stable"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "after compact"}, fakellm.Reply{Text: "enabled again"}, fakellm.Reply{Text: "readable"})
+			ruleFile(t, e.Workspace, "AGENTS.md", "@missing.md")
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "verified nested rule")
+			ruleFile(t, e.Workspace, "private/AGENTS.md", "disabled path only")
+			cfg := preparedConfig(e)
+			cfg.HostPrompt = "base"
+			cfg.InstructionsOff = true
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			settings.SystemPrompt = cfg.HostPrompt
+			s, ev := preparedSession(t, cfg, settings, "")
+			send(t, s, ev, "check private/file.go")
+			id := s.ID()
+			require.NoError(t, s.Close())
+			cfg.InstructionsOff = false
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "read api/main.go and empty/main.go")
+			require.NoError(t, s.Close())
+			ruleFile(t, e.Workspace, "empty/AGENTS.md", "new after re-enable")
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "continue")
+			require.NoError(t, s.Close())
+			cfg.InstructionsOff = optout != "custom prompt"
+			cfg.ContextPreparation = optout != "both off"
+			if optout == "custom prompt" {
+				settings.SystemPrompt = "other"
+			}
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "check private/file.go")
+			send(t, s, ev, "continue")
+			require.NoError(t, s.Compact())
+			send(t, s, ev, "after compact")
+			require.NoError(t, s.Close())
+			cfg.InstructionsOff = false
+			cfg.ContextPreparation = true
+			settings.SystemPrompt = cfg.HostPrompt
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "continue")
+			ruleFile(t, e.Workspace, "missing.md", "workspace recovered")
+			send(t, s, ev, "check api/main.go")
+			got := e.llm.Requests()
+			require.Len(t, got, 9)
+			text := func(i int) string { return strings.Join(got[i].DeveloperTexts, "\n") }
+			withdrawal := contextprep.WithdrawRules()
+			assert.NotContains(t, text(0), withdrawal)
+			assert.Contains(t, text(1), "Could not refresh the workspace instructions")
+			assert.Contains(t, text(1), "verified nested rule")
+			assert.Contains(t, text(2), "new after re-enable")
+			assert.Greater(t, strings.LastIndex(text(3), withdrawal), strings.LastIndex(text(3), "verified nested rule"))
+			assert.Equal(t, text(3), text(4))
+			for _, i := range []int{3, 4, 6, 7, 8} {
+				assert.Equal(t, 1, strings.Count(text(i), withdrawal), "request %d", i)
+			}
+			for _, i := range []int{6, 7} {
+				assert.NotContains(t, text(i), "verified nested rule")
+				assert.NotContains(t, text(i), "new after re-enable")
+			}
+			assert.NotContains(t, text(6), "Could not refresh the workspace instructions")
+			assert.Contains(t, text(7), "Could not refresh the workspace instructions")
+			assert.Contains(t, text(8), "workspace recovered")
+			assert.Contains(t, text(8), "verified nested rule")
+			for i := range got {
+				assert.NotContains(t, text(i), "disabled path only", "request %d", i)
+			}
 		})
 	}
 }
