@@ -162,6 +162,13 @@ func (s mcpSelection) hasTool(server string, scoped bool) bool {
 		return slices.ContainsFunc(s.configured, s.allows)
 	}
 	prefix := mcp.Prefix + mcp.Sanitize(server) + "__"
+	// Reject a prefix that *every* tool from the server would share
+	// with a shorter server. Identical server names are handled in
+	// server(), which also checks resource access and emits a warning.
+	if (scoped || s.policy.Restricted()) && !s.shared[mcp.Sanitize(server)] &&
+		!s.uniqueServer(mcp.Tool{Server: server, Name: prefix}) {
+		return false
+	}
 	if s.policy.Restricted() && len(prefix) >= mcp.MaxNameLength {
 		return false // even the shortest tool would be hashed
 	}

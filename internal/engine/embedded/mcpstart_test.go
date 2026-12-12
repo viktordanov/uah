@@ -198,3 +198,22 @@ func TestEmbedded_MCPReportsExcludedServersOnce(t *testing.T) {
 		assert.Contains(t, logs, `mcp__a_b__* (server "`+server+`"): its server's name is ambiguous`)
 	}
 }
+
+// A wildcard accepts any usable tool. No name starting with mcp__a___
+// can belong unambiguously to a_ when a also exists.
+func TestEmbedded_MCPWildcardOverlappingServer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, fakellm.Reply{Text: "done"})
+	required := mcp.ServerConfig{Command: "/nonexistent/mcp-server", Required: true}
+	m, err := mcp.NewManager(map[string]mcp.ServerConfig{"a": required, "a_": required}, mcp.Options{Workspace: e.Workspace})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = m.Close() })
+	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP = m })
+	s, ev := e.open(t, eng, "")
+	eng.SetScope(s.ID(), engine.Scope{Tools: []string{"mcp__a___*"}})
+	_, err = s.Submit("use a_")
+	require.NoError(t, err)
+	require.Equal(t, "done", ev.finished().Answer)
+	assert.Empty(t, embedded.BridgeToken(eng, s.ID()))
+	assert.Zero(t, countKind[session.Notice](ev.all))
+}
