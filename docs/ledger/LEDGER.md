@@ -11,7 +11,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | open | Not started |
-| P3 | Keep resume flat in long sessions | open | Not started |
+| P3 | Keep resume flat in long sessions | open | Agent: checkpoint compaction and measure request reconstruction on a library branch |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
@@ -19,6 +19,19 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
+| 170 | Keep prepared context current | in progress | Agent: check scope, resets, forks and permission changes |
+| 171 | Bound optional MCP startup | open | Agent: measure immediate submits and reconnects |
+| 172 | Distinguish incomplete reviews | open | Agent: test invalid answers and changed paths |
+| 173 | Keep verified tool outcomes | open | Agent: replay background jobs, retries and compaction boundaries |
+| 174 | Highlight streaming code once | in progress | Agent: compare draw cost and final screens |
+| 175 | Account for session disk use | in progress | Agent: check byte totals and read-only behavior |
+| 176 | Generate model catalog updates | open | Agent: replay the Astra update offline twice |
+| 177 | Pin Memoria consistently | open | Agent: verify the local and workflow versions |
+| 178 | Page scrollback | open | Agent: measure cold jumps, resize and retained memory |
+| 179 | Reclaim managed caches | open | Agent: check leases, races, interrupted cleanup and resume |
+| 180 | Compare upstream contracts | open | Agent: test unchanged, renamed and conflicting inputs |
+| 181 | Prepare packages offline | open | Agent: verify twice and reject missing or swapped archives |
+| 182 | Remove accidental test dependencies | open | Agent: repeat on two CPUs and measure cold and warm runs |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -35,7 +48,6 @@ Status: `open` · `researching` · `researched` · `in progress` · `ready for r
 
 Ideas and owner decisions that are not items. The owner promotes one to an item.
 
-- Derive Codex's `client_version` for model discovery instead of pinning it (owner, 2026-11-17): 0.159.1 did not list `gpt-6.2-astra`; v1.17.1 advertises 0.169.0.
 - A small model picks each turn's effort instead of adaptive effort's fixed rule (owner, 2026-10-02); compare with agentbench, latency and cost included.
 - Stop reading `~/.codex/AGENTS.md` and `~/.codex/skills` by default; `uah import codex` copies them once, `codex_home = true` keeps sharing (owner, 2026-09-25).
 - Rewrite the repository history as agreed on 2026-09-29 (generic names in design records, tags moved, old history backed up).
@@ -66,6 +78,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
+- 2026-12-12 · Approved local uah-core and uagent work. Keep the log authoritative and the replacements off the integration branch until the owner releases the libraries.
 
 ### P4 · Measure the cost per command
 
@@ -119,6 +132,97 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Added.
+
+### 170 · Keep prepared context current
+
+**Intent.** Refresh changed worktree, branch, permissions and instruction facts on submit, resume and fork. Respect opt-outs and path scope, keep the prefix stable and give children the mode applied to their run.
+
+**Progress.**
+- 2026-12-12 · Started `ledger/170-prepared-context` from 1eafa35e.
+
+### 171 · Bound optional MCP startup
+
+**Intent.** Give optional servers one shared 250 ms budget per run. Wait for required and explicitly named servers, skip irrelevant roles and show pending tools on the next run when ready.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 172 · Distinguish incomplete reviews
+
+**Intent.** Separate answer delivery from review validity. Preserve the reply, check locations against the selected change and offer a strict exit status while keeping session continuation.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 173 · Keep verified tool outcomes
+
+**Intent.** Carry typed command outcomes and applied edits through compaction. Preserve late results, distinguish mentions from reads and clear only a matching successful rerun within the 8,000-token ceiling.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 174 · Highlight streaming code once
+
+**Intent.** Avoid re-highlighting each growing code prefix. Preserve the final colors, wrapping and copied code.
+
+**Progress.**
+- 2026-12-12 · Started `ledger/174-stream-highlighting` from 1eafa35e.
+
+### 175 · Account for session disk use
+
+**Intent.** Add a read-only `uah sessions du` that separates history, logs, images, managed caches and unknown scratch. Keep scans off the startup path and scratch outside `max_disk`.
+
+**Progress.**
+- 2026-12-12 · Started `ledger/175-session-disk` from 1eafa35e.
+
+### 176 · Generate model catalog updates
+
+**Intent.** Combine a pinned stable Codex catalog with approved provider metadata. Show provenance and schema changes, preserve existing models and treat a derived client version as a compatibility proposal.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 177 · Pin Memoria consistently
+
+**Intent.** Use the same exact Memoria version for local documentation checks and CI. Keep explicit packet reviews.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 178 · Page scrollback
+
+**Intent.** Paint around the visible anchor with bounded layout memory. Fetch older events on demand and preserve search, selection, images, resize and rewind.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 179 · Reclaim managed caches
+
+**Intent.** Preview by default. Require explicit deletion, proof of ownership and inactivity, and preserve sessions, other scratch and shared caches. Exercise removal only on synthetic data.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 180 · Compare upstream contracts
+
+**Intent.** Compare stable Codex changes to the pinned sources and local adaptations. Flag conflicts and changes to selectors, contracts, catalogs and licensing for review.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 181 · Prepare packages offline
+
+**Intent.** Draft release notes, a Homebrew formula diff and Arch package inputs from verified archives. Keep the title image and publication steps unchanged. Dry run only.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
+
+### 182 · Remove accidental test dependencies
+
+**Intent.** Make tests independent of path length, HOME and proxy settings. Replace unnecessary waits, keep real OS coverage and measure costs before changing CI caching.
+
+**Progress.**
+- 2026-12-12 · Approved for the local run.
 
 ## Done
 
