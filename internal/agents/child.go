@@ -548,14 +548,8 @@ func (m *Manager) stall(c *child) {
 
 		return
 	}
-	if quiet := time.Since(c.active); quiet < m.cfg.StallAfter { // an event or an answer came as it fired
-		c.quiet.Reset(m.cfg.StallAfter - quiet)
-		m.mu.Unlock()
-
-		return
-	}
-	if c.status.State != engine.AgentRunning || c.review || c.asking > 0 || len(c.waits) > 0 || c.stopCheck != 0 || c.s == nil {
-		c.quiet.Reset(m.cfg.StallAfter)
+	if delay := c.stallDelay(time.Since(c.active), m.cfg.StallAfter); delay > 0 {
+		c.quiet.Reset(delay)
 		m.mu.Unlock()
 
 		return
@@ -571,6 +565,19 @@ func (m *Manager) stall(c *child) {
 		_ = s.Interrupt()
 		close(unstalled)
 	}()
+}
+
+// stallDelay returns the time until the next check, or zero to stop
+// the child. The caller holds its manager's lock.
+func (c *child) stallDelay(quiet, after time.Duration) time.Duration {
+	if quiet < after {
+		return after - quiet
+	}
+	if c.status.State != engine.AgentRunning || c.review || c.asking > 0 || len(c.waits) > 0 || c.stopCheck != 0 || c.s == nil {
+		return after
+	}
+
+	return 0
 }
 
 // minutes is "20 minutes" for a whole number of them, else d as Go

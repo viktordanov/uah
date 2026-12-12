@@ -12,30 +12,14 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 )
 
-// DefaultCodexModel is the default model on openai-codex and openai: Codex
-// rust-v0.177.1 ranks gpt-6.3-astra first in its catalog, and the owner
-// pinned it (ledger item 167). OpenAI rolls a new model out by account, so
-// a login whose list lacks it gets the first model of codexFallbacks that
-// the list has.
-const DefaultCodexModel = "gpt-6.3-astra"
-
-// PreviousCodexModel is the default before gpt-6.3-astra, for a login
-// whose list lacks it: Codex rust-v0.159.1 ranked gpt-6.1-sol first.
-const PreviousCodexModel = "gpt-6.1-sol"
-
-// FallbackCodexModel is openai-codex's model before gpt-6.1-sol, for a
-// login whose list has neither, and without a list.
-const FallbackCodexModel = "gpt-6-sol"
-
-// codexFallbacks are the defaults in order: the first that the provider's
-// list has is the default.
+// codexFallbacks follows the choices in catalog_defaults.go. The provider
+// list for item 167 included gpt-6.3-astra. Codex rust-v0.177.1 did not.
+// The first model that the login lists is the default.
 var codexFallbacks = []string{DefaultCodexModel, PreviousCodexModel}
 
-// fallbackModels are the providers with a default model and the model each
-// gets while its list has none of codexFallbacks: gpt-6-sol on
-// openai-codex, and on openai the runner's default, gpt-6-astra, which led
-// Codex's catalog at rust-v0.156.1.
-var fallbackModels = map[string]string{CodexProvider: FallbackCodexModel, models.ProviderOpenAI: "gpt-6-astra"}
+// fallbackModels supplies the provider-specific choice when the list
+// has none of codexFallbacks or when the login has no list.
+var fallbackModels = map[string]string{CodexProvider: FallbackCodexModel, models.ProviderOpenAI: OpenAIFallbackModel}
 
 // DefaultModel is the provider's default model for its list: the first of
 // codexFallbacks that the list has, when the list came from the provider,

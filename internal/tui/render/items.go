@@ -139,10 +139,10 @@ func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []strin
 		return st.reviewLines(it, w, now, v.details)
 	case state.KindAssistant:
 		if it.Final {
-			return append([]string{"", st.accent.Render("● answer")}, st.linkWords(st.markdownLines(it.Text, w, "  ", "  "), it.Links)...)
+			return append([]string{"", st.accent.Render("● answer")}, st.assistantLines(&it, w, "  ", "  ")...)
 		}
 
-		return st.linkWords(st.markdownLines(it.Text, w, st.dim.Render("  · "), "    "), it.Links)
+		return st.assistantLines(&it, w, st.dim.Render("  · "), "    ")
 	case state.KindReasoning:
 		if !reasoning {
 			return nil

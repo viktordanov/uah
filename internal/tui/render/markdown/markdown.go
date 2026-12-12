@@ -108,6 +108,9 @@ type doc struct {
 	lines       []string
 	text        string
 	out         []string
+	streaming   bool
+	// preview holds one growing code block while this text streams.
+	preview codePreview
 }
 
 // Render draws text at width w. The first line starts with first and the
@@ -115,11 +118,27 @@ type doc struct {
 // after the finished blocks of the same document drawn before is parsed,
 // so a text that grows costs its last block, not the whole.
 func (r *Renderer) Render(text string, w int, first, rest string) []string {
+	return r.render(text, w, first, rest, false)
+}
+
+// RenderStreaming draws an answer in progress. Code at an open fence
+// keeps its layout and gets syntax colors when the fence closes or the
+// answer ends. Call Render on the final answer even if its text is the same.
+func (r *Renderer) RenderStreaming(text string, w int, first, rest string) []string {
+	return r.render(text, w, first, rest, true)
+}
+
+func (r *Renderer) render(text string, w int, first, rest string, streaming bool) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d := r.find(text, max(w-ansi.StringWidth(rest), 10), first, rest)
-	if d.out == nil || d.text != text {
+	if d.out == nil || d.text != text || d.streaming != streaming {
+		d.streaming = streaming
+		d.preview.used = false
 		d.out, d.text = r.update(d, text), text
+		if !d.preview.used {
+			d.preview = codePreview{} // the fence closed or the answer ended
+		}
 	}
 
 	return slices.Clone(d.out)
@@ -205,9 +224,13 @@ func (r *Renderer) parse(src []byte) ([]ast.Node, bool) {
 // join appends blocks to out with d's prefixes and a blank line between
 // blocks.
 func (r *Renderer) join(d *doc, out []string, src []byte, blocks []ast.Node) []string {
+	f := frame{w: d.width}
+	if d.streaming {
+		f.preview = &d.preview
+	}
 	for _, b := range blocks {
 		r.stats.blocks++
-		lines := r.block(src, b, frame{w: d.width})
+		lines := r.block(src, b, f)
 		if len(lines) == 0 {
 			continue
 		}

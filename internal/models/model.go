@@ -246,9 +246,9 @@ func simpleNamespace(s string) bool {
 	})
 }
 
-// sortModels orders by priority, as Codex's picker does, then by ID; a
+// SortModels orders by priority, as Codex's picker does, then by ID; a
 // model without a priority comes after those with one.
-func sortModels(models []Model) {
+func SortModels(models []Model) {
 	rank := func(m Model) int {
 		if m.Priority <= 0 {
 			return math.MaxInt

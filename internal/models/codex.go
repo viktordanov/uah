@@ -3,17 +3,17 @@ package models
 import (
 	_ "embed"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 )
 
-// bundledJSON is the offline fallback: the fields uah uses from the ChatGPT
-// backend's model list of 2026-12-12, in Codex's shape so the backend's
-// response and this file share one parser. The models that list lacks
-// (gpt-daybreak-*, gpt-5.5) are from Codex's
-// codex-rs/models-manager/models.json at rust-v0.159.1. TestRefreshBundled
-// rewrites the file from a cached list (see the package README).
+// bundledJSON is the offline fallback in the same shape as the provider
+// response. cmd/modelgen merges the approved metadata, stable Codex tag
+// and earlier entries. See catalog-sources.json for the date and pins.
 //
 //go:embed bundled.json
 var bundledJSON []byte
@@ -98,25 +98,52 @@ func (c codexModel) model() Model {
 	return m
 }
 
-// parseCodex reads Codex's ModelsResponse.
-func parseCodex(body []byte) ([]Model, error) {
+// ParseCodexExport checks every original row before converting it for a
+// catalog update. A missing or ambiguous ID must not pass as a removal.
+func ParseCodexExport(body []byte) ([]Model, error) {
+	var resp codexModels
+	// Match the runtime's field names, but let v2 reject multiple
+	// spellings of the same field before the last value can win.
+	if err := jsonv2.Unmarshal(body, &resp, jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true)); err != nil {
+		return nil, fmt.Errorf("invalid models response: %w", err)
+	}
+	if len(resp.Models) == 0 {
+		return nil, errors.New("empty models response")
+	}
+	seen := map[string]bool{}
+	for _, c := range resp.Models {
+		if c.Slug == "" || strings.TrimSpace(c.Slug) != c.Slug || seen[c.Slug] {
+			return nil, errors.New("missing, invalid or duplicate model ID")
+		}
+		seen[c.Slug] = true
+	}
+
+	return resp.list(), nil
+}
+
+// ParseCodex reads Codex's ModelsResponse.
+func ParseCodex(body []byte) ([]Model, error) {
 	var resp codexModels
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("invalid models response: %w", err)
 	}
+	return resp.list(), nil
+}
+
+func (resp codexModels) list() []Model {
 	out := make([]Model, 0, len(resp.Models))
 	for _, c := range resp.Models {
 		if c.Slug != "" {
 			out = append(out, c.model())
 		}
 	}
-	sortModels(out)
+	SortModels(out)
 
-	return out, nil
+	return out
 }
 
 var bundledOnce = sync.OnceValue(func() []Model {
-	models, err := parseCodex(bundledJSON)
+	models, err := ParseCodex(bundledJSON)
 	if err != nil {
 		panic("the bundled model catalog is invalid: " + err.Error())
 	}

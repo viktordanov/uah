@@ -48,7 +48,7 @@ func (st *Styles) compactLines(it state.Item, w int, now time.Time) ([]string, b
 		return st.agentLines(it, w, now), true
 	case state.KindAssistant:
 		mark := st.accent.Render("• ")
-		lines := st.linkWords(st.markdownLines(it.Text, w, mark, "  "), it.Links)
+		lines := st.assistantLines(&it, w, mark, "  ")
 		if it.Final {
 			return append([]string{""}, lines...), true
 		}

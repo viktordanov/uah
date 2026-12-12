@@ -171,16 +171,75 @@ func TestHighlightingIsCached(t *testing.T) {
 	assert.Len(t, r.code.lexers, 1)
 }
 
-func TestAnOpenFenceHighlightsItsCompleteLinesOnce(t *testing.T) {
+func TestOpenFenceKeepsOnlyCompleteRows(t *testing.T) {
 	t.Parallel()
 	st := testStyles()
 	st.CodeStyle = codeStyle(t)
-	r := New(st)
-	head := "```go\nfunc main() {\n\tx := 1\n"
-	for _, tail := range []string{"p", "pr", "pri", "prin"} {
-		r.Render(head+tail, 40, "", "")
+	draws, band := 0, st.Band
+	st.Band = func(line string, w int) string {
+		draws++
+
+		return band(line, w)
 	}
-	_, ok := r.code.lines[codeKey{"go", "func main() {\n\tx := 1"}]
-	assert.True(t, ok, "the complete lines are one cached piece")
-	assert.Len(t, r.code.lines, 5, "the head once, and each partial line")
+	r := New(st)
+	head := "~~~go\nfunc main() {\n\tx := 1\n"
+	for _, tail := range []string{"p", "pr", "pri", "prin"} {
+		lines := r.RenderStreaming(head+tail, 40, "", "")
+		assert.Contains(t, shown(lines[2]), "<c>"+tail+"</>")
+	}
+	assert.Equal(t, 6, draws, "two complete lines once and each partial line")
+	assert.Empty(t, r.code.lines, "no partial line or block in the highlight cache")
+
+	src := head + "print(x)\n}\n"
+	r.RenderStreaming(src, 40, "", "")
+	assert.Equal(t, 8, draws, "only the two new complete lines")
+	assert.Empty(t, r.code.lines, "open even after a newline")
+
+	closed := src + "~~~"
+	got := r.RenderStreaming(closed, 40, "", "")
+	assert.Equal(t, New(st).Render(closed, 40, "", ""), got, "highlight on closure while still streaming")
+	assert.Empty(t, r.docs[0].preview, "closure releases the preview rows")
+	assert.Len(t, r.code.lines, 1)
+	assert.Contains(t, r.code.lines, codeKey{"go", "func main() {\n\tx := 1\nprint(x)\n}"})
+}
+
+func TestStreamingCodeMatchesFreshAfterEveryChange(t *testing.T) {
+	t.Parallel()
+	st := testStyles()
+	st.CodeStyle = codeStyle(t)
+	for _, src := range []string{
+		"~~~~go\nvar answer = `first\n~~~\nsecond`\n~~~~\n\nnext",
+		"> ~~~go\n> func hello() {\n> \tprintln(42)\n> }\n> ~~~",
+		"- example\n\n  ~~~go\n  var a = true\n  ~~~",
+		"[ref]: https://example.com\n\n~~~diff\n-old\n+new\n\n+more\n~~~",
+		"~~~go\nfunc hello() {\n~~~\n\n~~~go\nfunc hello() {\n\treturn\n}\n~~~",
+	} {
+		live, full := New(st), New(st)
+		for i := range len(src) + 1 {
+			w := 40
+			if i%7 == 0 {
+				w = 16
+			}
+			full.docs = nil
+			want := full.RenderStreaming(src[:i], w, "● ", "  ")
+			got := live.RenderStreaming(src[:i], w, "● ", "  ")
+			require.Equal(t, want, got, "prefix %q, width %d", src[:i], w)
+		}
+		assert.Equal(t, fresh(full, src, 40), live.Render(src, 40, "● ", "  "))
+	}
+}
+
+func TestOpenFenceFinalizesEvenWhenTextIsUnchanged(t *testing.T) {
+	t.Parallel()
+	st := testStyles()
+	st.CodeStyle = codeStyle(t)
+	src := "Done.\n\n~~~go\nvar s = `first\nsecond`"
+	r := New(st)
+	plain := r.RenderStreaming(src, 40, "", "")
+	assert.Empty(t, r.code.lines)
+	final := r.Render(src, 40, "", "")
+	assert.Equal(t, New(st).Render(src+"\n~~~", 40, "", ""), final, "one lexer pass over the multiline string")
+	assert.NotEqual(t, plain, final)
+	assert.Equal(t, plain, r.RenderStreaming(src, 40, "", ""), "a later stream can have exactly the same text")
+	assert.Len(t, r.code.lines, 1)
 }
