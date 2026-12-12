@@ -86,3 +86,67 @@ func TestCheckpointBoundsTheFork(t *testing.T) {
 		})
 	}
 }
+
+// The turn making the fork call is excluded from both children. Rewinding
+// the child's first task must hold only the parent's pending input. Reopen
+// after the cut, before a session can reinsert the held messages.
+func TestCheckpointForkRewindKeepsInheritedSummary(t *testing.T) {
+	for _, updates := range []bool{false, true} {
+		t.Run(fmt.Sprintf("effort_updates=%t", updates), func(t *testing.T) {
+			e := newEnv(t,
+				fakellm.Reply{Text: strings.Repeat("discarded text ", 5000)},
+				fakellm.Reply{Text: "before"},
+				fakellm.Reply{Text: "SUMMARY"},
+				fakellm.Reply{Commands: []string{"echo once >> parent-count"}},
+				fakellm.Reply{Text: "after"},
+			)
+			cfg := embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, EffortUpdates: updates}
+			eng := embedded.New(cfg)
+			s, ev := e.open(t, eng, "")
+			ask(t, s, ev, "first")
+			ask(t, s, ev, "second")
+			require.NoError(t, s.Compact())
+			ask(t, s, ev, "pending")
+			id := s.ID()
+			require.NoError(t, s.Close())
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 5)
+			require.Len(t, reqs[4].CallIDs, 1)
+			call := reqs[4].CallIDs[0]
+			dir := filepath.Join(e.StateDir, "sessions")
+			require.NoError(t, eng.Fork(t.Context(), id, "small", call))
+			require.NoError(t, os.Remove(filepath.Join(dir, id+".checkpoint.json")))
+			require.NoError(t, eng.Fork(t.Context(), id, "whole", call))
+			size := func(child string) int64 {
+				t.Helper()
+				info, err := os.Stat(filepath.Join(dir, child+".session.jsonl"))
+				require.NoError(t, err)
+				return info.Size()
+			}
+			small, whole := size("small"), size("whole")
+			t.Logf("bounded %d bytes, complete copy %d bytes", small, whole)
+			require.Less(t, small, whole/4)
+			var heldCounts []int
+			for _, childID := range []string{"small", "whole"} {
+				child, events := e.open(t, embedded.New(cfg), childID)
+				task := send(t, child, events, "child task")
+				require.NoError(t, child.Close())
+				_, held, err := eng.Rewind(t.Context(), childID, task)
+				require.NoError(t, err)
+				heldCounts = append(heldCounts, len(held))
+				child, events = e.open(t, embedded.New(cfg), childID)
+				ask(t, child, events, "replacement")
+				require.NoError(t, child.Close())
+			}
+			reqs = e.llm.Requests()
+			require.Len(t, reqs, 9)
+			require.Equal(t, []string{"first", "second", summaryText("SUMMARY"), "replacement"}, reqs[8].UserTexts)
+			require.Equal(t, reqs[8].UserTexts, reqs[6].UserTexts)
+			require.Equal(t, reqs[8].Input, reqs[6].Input)
+			require.Equal(t, []int{1, 1}, heldCounts)
+			data, err := os.ReadFile(filepath.Join(e.Workspace, "parent-count"))
+			require.NoError(t, err)
+			require.Equal(t, "once\n", string(data))
+		})
+	}
+}

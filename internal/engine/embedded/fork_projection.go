@@ -163,7 +163,11 @@ func selectForkItems(items []sessionstore.Item, kept []llm.Item, effort llm.Reas
 	for i, it := range items {
 		switch value := it.Data.(type) {
 		case session.Turn:
-			if value.ID == response.TurnID {
+			// A kept response needs its own turn. Without one, retain
+			// the last covered turn so rewind stops before the messages
+			// that the inherited summary covers. forkPoint drops the
+			// requesting turn itself.
+			if response.TurnID == "" || value.ID == response.TurnID {
 				turn = it
 			}
 			if effort != "" && value.EffortUpdate == effort {
@@ -193,13 +197,16 @@ func selectForkItems(items []sessionstore.Item, kept []llm.Item, effort llm.Reas
 			return nil, false
 		}
 		messages[i] = matches[len(matches)-1]
+		if messages[i].Sequence >= turn.Sequence {
+			return nil, false // no original turn separating this message from the tail
+		}
 		wanted[msg] = matches[:len(matches)-1]
 	}
 	selected = append(selected, messages...)
 	if baseline.Sequence != 0 {
 		selected = append(selected, baseline)
 	}
-	if turn.Sequence != 0 && turn.Sequence != baseline.Sequence {
+	if turn.Sequence > baseline.Sequence {
 		selected = append(selected, turn)
 	}
 
@@ -250,6 +257,12 @@ func boundedFork(ctx context.Context, store *localfile.Store, dir, parentID, cal
 	rec := &records[len(records)-1]
 	items, err := store.CheckpointItems(ctx, p.Checkpoint, p.Fork.Items)
 	if err != nil {
+		return forkHistory{}, false
+	}
+	// Earlier checkpoints could save just the requesting turn, which
+	// forkPoint removes. Never use such a plan for a new child.
+	boundary := slices.IndexFunc(items, func(it sessionstore.Item) bool { return it.Kind == sessionstore.ItemTurn })
+	if boundary < 0 || boundary == len(items)-1 {
 		return forkHistory{}, false
 	}
 	items = append(items, p.Tail...)
