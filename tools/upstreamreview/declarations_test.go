@@ -116,6 +116,7 @@ func toolNames(input core.Request, skills bool) []string {
 		{"discarded declaration", false, "list = append", "_ = append"},
 		{"shadowed result", false, "list = append(list, reg.Definition{Tool: msg.Tool{Name: tools.Tool}})", "list := append(list, reg.Definition{Tool: msg.Tool{Name: tools.Tool}}); _ = list"},
 		{"unreachable", false, "if r.offered", "if false"},
+		{"wrong offer flag", false, "if r.offered", "if r.t.offered"},
 		{"other slice", false, "return list", "return r.Registry.StaticDefinitions()"},
 		{"overwritten", false, "return list", "list = nil; return list"},
 		{"nested literal", false, "msg.Tool{Name: tools.Tool}", `func() msg.Tool { _ = msg.Tool{Name: tools.Tool}; return msg.Tool{} }()`},
@@ -137,6 +138,7 @@ func (tools registry) StaticDefinitions() []reg.Definition {
 			source := string(read(t, path))
 			if test.builtin {
 				a.LocalSymbol = coreBash
+				a.Receiver = ""
 				source = enabled
 			}
 			if test.from == "" {
@@ -152,4 +154,60 @@ func (tools registry) StaticDefinitions() []reg.Definition {
 			require.Contains(t, e.Issues[0].Detail, "missing registration")
 		})
 	}
+}
+
+func TestUpstreamRegistrationReceivers(t *testing.T) {
+	m, err := parseManifest(defaultManifest)
+	require.NoError(t, err)
+	for _, a := range m.Assets {
+		if a.Kind != "tool" {
+			continue
+		}
+		t.Run(a.ID, func(t *testing.T) {
+			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			defer root.Close()
+			src := string(read(t, filepath.Join("../..", a.Registration)))
+			check := func(content string, ok bool) {
+				t.Helper()
+				write(t, filepath.Join(dir, a.Registration), []byte(content))
+				err := a.localTool(root)
+				if ok {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, "missing registration")
+				}
+			}
+			if a.LocalSymbol == coreBash {
+				legacy := src + "\ntype legacy struct{}\n"
+				check(legacy+"func (legacy) toolNames() {}\n", true)
+				check(strings.Replace(legacy, "func toolNames(", "func (legacy) toolNames(", 1), false)
+				return
+			}
+			file, _, _ := strings.Cut(a.LocalSymbol, "#")
+			write(t, filepath.Join(dir, file), read(t, filepath.Join("../..", file)))
+			typ := a.Receiver
+			require.NotEmpty(t, typ)
+			method := "func (r " + typ + ") StaticDefinitions()"
+			require.Contains(t, src, method)
+			legacy := src + "\ntype legacy " + typ + "\n"
+			check(strings.Replace(legacy, method, "func (r legacy) StaticDefinitions()", 1), false)
+			check(legacy+"func (legacy) StaticDefinitions() {}\n", true)
+			check(strings.Replace(src, method, "func (r ("+typ+")) StaticDefinitions()", 1), true)
+			check(strings.Replace(src, method, "func (r *"+typ+") StaticDefinitions()", 1), false)
+			check(src+"\nfunc ("+typ+") StaticDefinitions() {}\n", false)
+		})
+	}
+}
+
+func TestUpstreamValidatesReceiver(t *testing.T) {
+	a := newFixture(t).m.Assets[2]
+	for _, bad := range []string{"", "_", "*registry", "pkg.registry"} {
+		a.Receiver = bad
+		require.ErrorContains(t, a.validate(), "receiver")
+	}
+	a.Receiver = "registry"
+	a.LocalSymbol = coreBash
+	require.ErrorContains(t, a.validate(), "standalone")
 }

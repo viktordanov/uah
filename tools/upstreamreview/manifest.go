@@ -68,6 +68,7 @@ type asset struct {
 	LocalName    string   `json:"local_name"`
 	LocalSymbol  string   `json:"local_symbol"`
 	Registration string   `json:"registration"`
+	Receiver     string   `json:"receiver,omitempty"`
 	WireTest     string   `json:"wire_test"`
 	Watch        []string `json:"watch"`
 	Keep         []string `json:"keep"`
@@ -143,17 +144,30 @@ func (a asset) validate() error {
 			return errors.New("missing local digest")
 		}
 	case "tool":
-		file, name, ok := strings.Cut(a.LocalSymbol, "#")
-		if !ok || !token.IsIdentifier(name) || !internalGo(a.Registration) || (a.LocalSymbol != coreBash && !internalGo(file)) {
-			return errors.New("tool needs a local constant and its registration file")
-		}
-		if !identifier.MatchString(a.UpstreamName) || !identifier.MatchString(a.LocalName) || !strings.Contains(a.Selector, `"`+a.UpstreamName+`"`) || a.WireTest == "" {
-			return errors.New("tool needs a declaration, upstream and local names and a wire test")
-		}
+		return a.validateTool()
 	case "catalog":
 		return checkFields(a.Fields)
 	default:
 		return fmt.Errorf("unknown asset kind %q", a.Kind)
+	}
+
+	return nil
+}
+
+func (a asset) validateTool() error {
+	file, name, ok := strings.Cut(a.LocalSymbol, "#")
+	if !ok || !token.IsIdentifier(name) || !internalGo(a.Registration) || (a.LocalSymbol != coreBash && !internalGo(file)) {
+		return errors.New("tool needs a local constant and its registration file")
+	}
+	if a.LocalSymbol == coreBash {
+		if a.Receiver != "" {
+			return errors.New("builtin registration must be a standalone function")
+		}
+	} else if !token.IsIdentifier(a.Receiver) || a.Receiver == "_" {
+		return errors.New("tool needs a registry receiver type")
+	}
+	if !identifier.MatchString(a.UpstreamName) || !identifier.MatchString(a.LocalName) || !strings.Contains(a.Selector, `"`+a.UpstreamName+`"`) || a.WireTest == "" {
+		return errors.New("tool needs a declaration, upstream and local names and a wire test")
 	}
 
 	return nil

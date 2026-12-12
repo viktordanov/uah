@@ -44,7 +44,7 @@ func (a asset) localTool(root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	if !registration(source, pkg, name, a.LocalSymbol == coreBash) {
+	if !registration(source, pkg, name, a.Receiver) {
 		return fmt.Errorf("missing registration of %s in %s", a.LocalSymbol, a.Registration)
 	}
 
@@ -116,15 +116,11 @@ func importedName(f *ast.File, pkg string) string {
 // Only recognize the two registration paths in the embedded engine. A
 // different builder, filter or control flow needs review before we can
 // certify it. Finding a matching literal elsewhere proves nothing.
-func registration(f *ast.File, pkg, name string, builtin bool) bool {
-	fnName := definitions
-	if builtin {
-		fnName = "toolNames"
-	}
+func registration(f *ast.File, pkg, name, registry string) bool {
 	var target *ast.FuncDecl
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != fnName {
+		if !ok || !registrationTarget(fn, registry) {
 			continue
 		}
 		if target != nil {
@@ -141,13 +137,24 @@ func registration(f *ast.File, pkg, name string, builtin bool) bool {
 	}
 	elem := sliceElement(target.Type.Results.List[0].Type)
 	tools := importedName(f, toolPkg)
-	if builtin {
-		return target.Recv == nil && matches(elem, "string") && p.enables(target.Type.Params, tools, name, importedName(f, "slices"))
+	if registry == "" {
+		return matches(elem, "string") && p.enables(target.Type.Params, tools, name, importedName(f, "slices"))
 	}
 	llm := importedName(f, "github.com/viktordanov/uah-core/harness/llm")
 
 	return target.Type.Params.NumFields() == 0 && matches(elem, tools, "Definition") &&
-		p.defines(parameter(target.Recv, 0), tools, llm, importedName(f, pkg), name)
+		p.defines(parameter(target.Recv, 0), registry, tools, llm, importedName(f, pkg), name)
+}
+
+// The constructors return registry values. A pointer-only method is
+// outside the method set of those values.
+func registrationTarget(fn *ast.FuncDecl, registry string) bool {
+	if registry == "" {
+		return fn.Recv == nil && fn.Name.Name == "toolNames"
+	}
+
+	return fn.Name.Name == definitions && fn.Recv.NumFields() == 1 &&
+		matches(ast.Unparen(fn.Recv.List[0].Type), registry)
 }
 
 // Both paths initialize a slice, conditionally append to that same slice,
@@ -277,7 +284,7 @@ func (p listPath) filteredBy(req, lists string) bool {
 		matches(contains.Args[0], req, "DisallowedTools") && matches(contains.Args[1], key)
 }
 
-func (p listPath) defines(receiver, tools, llm, pkg, name string) bool {
+func (p listPath) defines(receiver, registry, tools, llm, pkg, name string) bool {
 	if shadows([]string{receiver, p.list}, tools, llm, pkg, "append") {
 		return false
 	}
@@ -285,7 +292,11 @@ func (p listPath) defines(receiver, tools, llm, pkg, name string) bool {
 	if !ok || len(base.Args) != 0 || !matches(base.Fun, receiver, "Registry", definitions) || !matches(p.result, p.list) {
 		return false
 	}
-	if !matches(p.guard, receiver, "offered") && !matches(p.guard, receiver, "t", "offered") {
+	guard := []string{"offered"}
+	if registry == "questionRegistry" {
+		guard = []string{"t", "offered"}
+	}
+	if !matches(p.guard, receiver, guard...) {
 		return false
 	}
 	message := literalField(p.item, tools, "Definition", "Tool")
