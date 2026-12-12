@@ -69,7 +69,7 @@ func TestAgents_ChildWaitingOnAnApprovalIsNotStalled(t *testing.T) {
 	_, err := s.Submit("delegate a fetch")
 	require.NoError(t, err)
 	req := ev.approval()
-	time.Sleep(3 * time.Second) // three times StallAfter
+	require.True(t, e.mgr.CheckStallWhileAsking())
 	require.NoError(t, s.Resolve(req.ID, approval.Approve))
 	assert.Equal(t, "done", ev.finished().Answer)
 	assert.Contains(t, answers(e), `{"completed":"fetched"}`)

@@ -1,7 +1,9 @@
 # Maintain the documentation with Memoria
 
 [Memoria](https://github.com/viktordanov/rs-memoria) connects each README to the files it covers and reports when a README needs review.
-This procedure uses Memoria 0.8.0 (configuration `version = 3`). The managed agent skill (`memoria integrations skill install --target claude`) contains the full review contract.
+Use the same Memoria executable version as CI (currently 0.9.2, configuration `version = 3`). From the repository root, run `scripts/memoria-pin check` to check the installed version and the documentation. The wrapper needs Python 3 and reads the [managed workflow record](../../.github/memoria-workflows/memoria.yml.json). It stops before running a command with the wrong version. Use `scripts/memoria-pin` in place of `memoria` throughout the review loop.
+
+To change the pin, use the new binary to run `memoria integrations github upgrade --apply`, then check the workflow and its record together. The managed agent skill (`memoria agent install --target claude`) contains the full review contract.
 
 ## Which README covers a file
 

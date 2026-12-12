@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -152,24 +151,6 @@ func TestTasksLoad(t *testing.T) {
 	assert.GreaterOrEqual(t, len(tasks), 10)
 	for _, task := range tasks {
 		assert.NotEmpty(t, task.Tags, task.Name)
-	}
-}
-
-// TestTasksValid dry-runs every task without a slow check: the check fails
-// on the untouched repository and passes on the reference solution. -short
-// skips it; `go run ./tools/agentbench -dry` runs every task.
-func TestTasksValid(t *testing.T) {
-	if testing.Short() {
-		t.Skip("dry-runs the tasks' checks")
-	}
-	tasks, err := bench.LoadTasks(tasksDir, nil)
-	require.NoError(t, err)
-	tasks = slices.DeleteFunc(tasks, func(task bench.Task) bool { return slices.Contains(task.Tags, "slow") })
-	// A fixed scratch directory keeps its Go build cache between runs.
-	vs, err := bench.Validate(context.Background(), tasks, filepath.Join(os.TempDir(), "uah-agentbench-test"), 8)
-	require.NoError(t, err)
-	for _, v := range vs {
-		assert.True(t, v.OK(), "%s: untouched passed=%v, solution passed=%v %s\n%s", v.Task, v.Untouched.Passed, v.Solved.Passed, v.Error, v.Solved.Output)
 	}
 }
 
