@@ -351,8 +351,9 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 type selectedRule struct {
 	Rule
 
-	source hash.Hash
-	linked string
+	source   hash.Hash
+	linked   string
+	identity string
 }
 
 func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (selectedRule, error) {
@@ -365,7 +366,7 @@ func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (select
 			continue
 		}
 		path := filepath.Join(dir, name)
-		data, err := reader.read(path, perFile, true)
+		data, err := reader.read(path, perFile, true, nil)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -377,7 +378,7 @@ func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (select
 		}
 		f.File = filepath.Join(s.Root, path)
 		f.Text = strings.TrimSpace(instructionPrefix(string(data), perFile))
-		f.Truncated, f.source, f.linked = reader.truncated, reader.version, reader.linked
+		f.Truncated, f.source, f.linked, f.identity = reader.truncated, reader.version, reader.linked, reader.identity
 
 		break
 	}
@@ -387,6 +388,7 @@ func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (select
 
 func (f selectedRule) own(x *includer, root string) {
 	x.own[f.File] = true
+	x.rememberFile(f.File, f.identity)
 	if f.linked != "" {
 		x.own[filepath.Join(root, f.linked)] = true
 	}

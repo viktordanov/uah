@@ -3,6 +3,7 @@ package instructions_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,4 +83,45 @@ func TestScopedIncludeProseAndStartup(t *testing.T) {
 	assert.Contains(t, startup, "permitted at startup")
 	_, err = scope.ForWorkspace(root)
 	assert.ErrorContains(t, err, "include")
+}
+
+func TestScopedIncludeAliases(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "own guidance\n@agents.md\n@Docs/Policy.md\n@docs/policy.md")
+	scopedFile(t, root, "api/Docs/Policy.md", "shared guidance")
+	if _, err := os.Stat(filepath.Join(root, "api", "agents.md")); err != nil {
+		t.Skip("case-sensitive checkout")
+	}
+	scope := instructions.Scope{Root: root}
+	rules, err := scope.ForPatch([]string{filepath.Join(root, "api/new.go")})
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	assert.Equal(t, 1, strings.Count(rules[0].Text, "own guidance"))
+	assert.Equal(t, 1, strings.Count(rules[0].Text, "shared guidance"))
+	assert.Contains(t, rules[0].Text, "is an instruction file of its own")
+	assert.Contains(t, rules[0].Text, "is included above")
+}
+
+func TestScopedIncludeHardLinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	own := scopedFile(t, root, "api/AGENTS.md", "own guidance\n@own.md\n@policy.md\n@alias.md\n@tail.md")
+	shared := scopedFile(t, root, "api/policy.md", strings.Repeat("x", instructions.MaxIncludeBytes-24))
+	scopedFile(t, root, "api/tail.md", "last rule")
+	for from, to := range map[string]string{own: "own.md", shared: "alias.md"} {
+		require.NoError(t, os.Link(from, filepath.Join(root, "api", to)))
+	}
+	startup, _, _, err := instructions.Assemble([]instructions.File{{Path: own}}, 0)
+	require.NoError(t, err)
+	scope := instructions.Scope{Root: root}
+	rules, err := scope.ForPatch([]string{filepath.Join(root, "api/new.go")})
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	for _, text := range []string{startup, rules[0].Text} {
+		assert.Equal(t, 1, strings.Count(text, "own guidance"))
+		assert.Equal(t, 1, strings.Count(text, "last rule"))
+		assert.Equal(t, 1, strings.Count(text, "is an instruction file of its own"))
+		assert.Equal(t, 1, strings.Count(text, "is included above"))
+	}
 }

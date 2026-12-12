@@ -52,7 +52,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		// A pending steer survives the clear. Recheck its named paths
 		// from scratch, discarding changes for unrelated earlier tasks.
 		var pending string
-		s.paths, pending = s.pending.paths()
+		s.paths, pending = s.pending.paths(s.directoryRules)
 		if pending != "" {
 			// Keep only the first surviving input's digest in the opaque ID.
 			corrections[0].ID = preparedID + liveBaseline + pending + "." + strings.TrimPrefix(corrections[0].ID, preparedID)
@@ -71,15 +71,19 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, state.mode, f))
 	}
 	var out []core.UserInput
+	var retry *deferredSteer
 	if s.source != nil {
 		corrections = s.projectChange(corrections, project)
+		retry = s.afterClear(corrections, messages)
 		out = s.withTaskRules(corrections, messages)
 	} else {
 		out = append(s.withdrawRules(corrections), messages...)
 	}
 	batch := liveBatch{messages: out}
 	if draft := s.draft; draft != nil {
-		batch.commit = func() { draft.base.acceptSteer(state, draft.paths, out) }
+		batch.commit = func() []core.UserInput {
+			return draft.base.acceptSteer(state, draft.paths, out, retry)
+		}
 	} else {
 		s.modes.remember(state, corrections)
 	}

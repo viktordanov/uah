@@ -62,9 +62,9 @@ type preparedState struct {
 	// survive a failed refresh during a clear or after a patch refusal.
 	directoryRules map[string]ruleUpdate
 	// A compacted prefix can omit an older rule while an uncompacted
-	// request still includes it. Keep only a directory hash, until a
-	// removal or a fresh baseline cancels that earlier instruction.
-	delivered map[[sha256.Size]byte]struct{}
+	// request still includes it. Keep its exact version by directory
+	// hash until a removal or a fresh baseline cancels that instruction.
+	delivered map[[sha256.Size]byte]string
 	paths     []string
 	recent    contextprep.Recent
 	source    *ruleSource
@@ -82,6 +82,14 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	first, pathsFrom := 0, 0
 	for i, item := range items {
 		if cuts.Hides(uint64(item.Sequence)) {
+			continue
+		}
+		if item.Kind == sessionstore.ItemModelResponse {
+			// An answer before the next steer completes the active task.
+			// A steer before the answer clears provisional in observe.
+			tasks.afterResponse = i + 1
+			pathsFrom = max(pathsFrom, tasks.provisional)
+			tasks.provisional = 0
 			continue
 		}
 		if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
@@ -121,7 +129,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	}
 
 	if state.opened && !updates.Omitted() {
-		state.paths = tasks.recentPaths(items, max(pathsFrom, updates.AfterDrop()))
+		state.paths = tasks.recentPaths(items, max(pathsFrom, tasks.provisional, updates.AfterDrop()))
 	}
 
 	return state
@@ -161,9 +169,9 @@ func (s *preparedState) recordPatch(rule ruleUpdate, index int) {
 	s.known[topic] = refreshRequired
 }
 
-// recordUpdate is shared by replay and live inputs. Keep the expensive
-// source versions and active refresh work bounded by Recent. A digest
-// alone can tell whether a later absence needs an explicit correction.
+// recordUpdate is shared by replay and live inputs. Recent bounds
+// the retained text and active refresh work. A version alone can verify
+// a still-visible rule or tell when a deletion needs a correction.
 func (s *preparedState) recordUpdate(text, version string, index int) {
 	topic := contextprep.Topic(text)
 	if strings.HasPrefix(topic, contextprep.DirectoryPrefix) {
@@ -190,9 +198,9 @@ func (s *preparedState) recordUpdate(text, version string, index int) {
 			delete(s.delivered, key)
 		} else {
 			if s.delivered == nil {
-				s.delivered = make(map[[sha256.Size]byte]struct{})
+				s.delivered = make(map[[sha256.Size]byte]string)
 			}
-			s.delivered[key] = struct{}{}
+			s.delivered[key] = strings.Clone(version)
 		}
 	}
 	for _, topic := range s.recent.Add(text, index) {
@@ -305,7 +313,11 @@ func (s *preparedState) shown(topic, text string) string {
 	rendered := fingerprint(text)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id := s.known[topic]; strings.HasSuffix(id, "."+rendered) {
+	id := s.known[topic]
+	if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok && id == "" {
+		id = s.delivered[sha256.Sum256([]byte(dir))]
+	}
+	if strings.HasSuffix(id, "."+rendered) {
 		return id
 	}
 

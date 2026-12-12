@@ -15,8 +15,9 @@ import (
 // inputs. Its opaque control ID can record whether discovery was enabled
 // without changing the user IDs, history content or cached model prefix.
 const (
-	discoveryOn  = "uah-discovery-on:"
-	discoveryOff = "uah-discovery-off:"
+	discoveryOn    = "uah-discovery-on:"
+	discoveryOff   = "uah-discovery-off:"
+	activeBaseline = "active-"
 )
 
 func (w *wiring) openingSettings(effort string) (inbox.Input, error) {
@@ -37,9 +38,11 @@ func (w *wiring) openingSettings(effort string) (inbox.Input, error) {
 // replay pass. Disabled tasks and reports do not occupy a slot or cost a decode.
 // Untagged older sessions retain their previous discovery behavior.
 type discoveryTasks struct {
-	disabled bool
-	indices  [128]int
-	count    int
+	disabled      bool
+	indices       [128]int
+	count         int
+	afterResponse int
+	provisional   int // ignore prior tasks until a steer supersedes the active response
 }
 
 func (d *discoveryTasks) observe(i int, in inbox.Input) {
@@ -52,6 +55,7 @@ func (d *discoveryTasks) observe(i int, in inbox.Input) {
 			d.disabled = false
 		}
 	case inbox.InputExternal:
+		d.provisional = 0
 		if !d.disabled && !session.IsReportID(string(in.ID)) {
 			d.indices[d.count%len(d.indices)] = i
 			d.count++
@@ -63,13 +67,22 @@ func (d *discoveryTasks) observe(i int, in inbox.Input) {
 // only to the named surviving input within the enabled discovery window.
 // Idle clears, withdrawals, missing inputs and rewinds start fresh.
 func (d *discoveryTasks) baseline(items []sessionstore.Item, id string, next int) int {
+	d.provisional = 0
 	marker, live := strings.CutPrefix(id, liveBaseline)
 	if live {
+		marker, active := strings.CutPrefix(marker, activeBaseline)
 		key, _, _ := strings.Cut(marker, ".")
 		for n := d.count - 1; n >= max(0, d.count-len(d.indices)); n-- {
 			i := d.indices[n%len(d.indices)]
 			in, _ := items[i].Data.(inbox.Input)
 			if fingerprint(string(in.ID)) == key {
+				if active {
+					if i < d.afterResponse {
+						return next
+					}
+					d.provisional = next
+				}
+
 				return i
 			}
 		}

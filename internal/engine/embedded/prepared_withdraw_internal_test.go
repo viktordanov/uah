@@ -3,11 +3,14 @@ package embedded
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/contextprep"
@@ -44,4 +47,31 @@ func TestPreparedWithdrawCompleted(t *testing.T) {
 	assert.Equal(t, []string{"api/two.go"}, state.paths)
 	assert.Equal(t, refreshRequired, state.known[topic])
 	assert.NotEmpty(t, state.known[contextprep.DirectoryPrefix+filepath.Join(root, "api")])
+}
+
+// Preparation can finish before the session accepts a steer. If the
+// original request answered in that interval, its task leaves the clear.
+func TestPreparedContextAnswerBeforeAcceptance(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "api"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "api", "AGENTS.md"), []byte("original rule"), 0o600))
+	getenv := func(string) string { return "" }
+	req := core.Request{SessionID: "s", Workspace: root}
+	w := wiring{e: New(Config{ContextPreparation: true, Getenv: getenv}), getenv: getenv, mode: &modeCell{mode: approval.ModeWorkspace}}
+	state := &preparedState{known: map[string]string{}, source: w.ruleSource(req)}
+	w.prepared = state
+	original := core.UserInput{ID: "first", Text: "api/item.go"}
+	w.prepare(t.Context(), req, state, []core.UserInput{original}, false)
+	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, ID: inbox.ID(original.ID)}})
+	state.pending.claim()
+	live := w.liveInput(req)
+	live(t.Context(), nil)
+	require.NotNil(t, state.pending.waiting())
+	batch := live(t.Context(), &core.UserInput{ID: "next", Text: "check tests too"})
+	state.pending.observe(sessionstore.Item{Kind: sessionstore.ItemModelResponse})
+	for _, in := range batch.commit() {
+		require.False(t, strings.Contains(in.Text, "original rule"))
+	}
+	require.Empty(t, state.paths)
 }

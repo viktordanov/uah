@@ -18,7 +18,7 @@ import (
 // commits, including when its completion was already queued on the loop.
 type liveBatch struct {
 	messages []core.UserInput
-	commit   func()
+	commit   func() []core.UserInput
 }
 
 // A live steer has one user input. Keep only its new mentions so a
@@ -35,6 +35,10 @@ func (s *preparedState) steerDraft() *preparedState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.cloneDraft()
+}
+
+func (s *preparedState) cloneDraft() *preparedState {
 	return &preparedState{
 		opened: s.opened, source: s.source, baseline: s.baseline, lastProject: s.lastProject,
 		known: maps.Clone(s.known), directoryRules: maps.Clone(s.directoryRules),
@@ -44,9 +48,13 @@ func (s *preparedState) steerDraft() *preparedState {
 
 // Apply only the messages being sent. Replacing the whole state could
 // erase patch refusals recorded while the worker was checking the files.
-func (s *preparedState) acceptSteer(state permissionState, paths []string, messages []core.UserInput) {
+func (s *preparedState) acceptSteer(state permissionState, paths []string, messages []core.UserInput, retry *deferredSteer) []core.UserInput {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if retry != nil && s.pending.waiting() == retry.task {
+		s.rememberPaths(retry.task.paths)
+		paths, messages = retry.paths, retry.messages
+	}
 	for _, in := range messages {
 		if in.Role != core.RoleDeveloper {
 			// Even a steer without paths interrupts the current request.
@@ -68,6 +76,8 @@ func (s *preparedState) acceptSteer(state permissionState, paths []string, messa
 		}
 	}
 	s.rememberPaths(paths)
+
+	return messages
 }
 
 // Keep only accepted, unanswered task paths. A clear can be prepared
@@ -77,6 +87,7 @@ type pendingScopes struct {
 	mu         sync.Mutex
 	tasks      []pendingScope
 	responding bool
+	deferred   *deferredScopes
 }
 
 type pendingScope struct {
@@ -98,6 +109,7 @@ func (p *pendingScopes) add(id string, paths []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.responding = false
+	p.deferred = nil
 	if len(paths) == 0 {
 		return
 	}
@@ -105,11 +117,12 @@ func (p *pendingScopes) add(id string, paths []string) {
 	p.tasks = p.tasks[max(0, len(p.tasks)-128):]
 }
 
-func (p *pendingScopes) observe(item sessionstore.Item) bool {
+func (p *pendingScopes) observe(item sessionstore.Item) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if item.Kind == sessionstore.ItemModelResponse {
 		p.responding = false
+		p.deferred = nil
 		p.tasks = slices.DeleteFunc(p.tasks, func(t pendingScope) bool { return t.recorded })
 	} else if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
 		p.responding = false
@@ -119,16 +132,26 @@ func (p *pendingScopes) observe(item sessionstore.Item) bool {
 			}
 		}
 	}
-
-	return p.responding
 }
 
-func (p *pendingScopes) paths() ([]string, string) {
+// A clear cannot know yet whether the active response will be recorded
+// or superseded. Only this bounded set of paths and rule texts is needed
+// if another steer arrives before the response.
+type deferredScopes struct {
+	paths []string
+	prior map[string]ruleUpdate
+}
+
+func (p *pendingScopes) waiting() *deferredScopes {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.responding {
-		return nil, ""
-	}
+
+	return p.deferred
+}
+
+func (p *pendingScopes) paths(prior map[string]ruleUpdate) ([]string, string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var paths []string
 	var first string
 	for _, t := range slices.Backward(p.tasks) {
@@ -139,5 +162,40 @@ func (p *pendingScopes) paths() ([]string, string) {
 		}
 	}
 
-	return paths[:min(len(paths), 128)], first
+	paths = paths[:min(len(paths), 128)]
+	if p.responding && len(paths) != 0 {
+		if p.deferred == nil {
+			p.deferred = &deferredScopes{paths: paths, prior: prior}
+		}
+
+		return nil, activeBaseline + first
+	}
+
+	return paths, first
+}
+
+type deferredSteer struct {
+	task     *deferredScopes
+	paths    []string
+	messages []core.UserInput
+}
+
+// Only the first steer after clearing an in-flight response needs two
+// possibilities. Prepare both on the worker. Acceptance takes the one
+// that matches the actual response, even if it arrived during I/O.
+func (s *preparedState) afterClear(corrections, messages []core.UserInput) *deferredSteer {
+	if s.draft == nil {
+		return nil
+	}
+	task := s.draft.base.pending.waiting()
+	if task == nil {
+		return nil
+	}
+	alternate := s.cloneDraft()
+	alternate.draft.base = s.draft.base
+	alternate.paths = task.paths
+	alternate.carryPendingDirectories(task.prior)
+	out := alternate.withTaskRules(slices.Clone(corrections), messages)
+
+	return &deferredSteer{task: task, paths: alternate.draft.paths, messages: out}
 }

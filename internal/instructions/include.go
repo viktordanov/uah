@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -34,6 +35,9 @@ type includer struct {
 	own map[string]bool
 	// seen are the files already expanded.
 	seen map[string]bool
+	// First selected or expanded path to each physical file. Startup
+	// uses ordinary paths. Scoped reads use a verified open descriptor.
+	files map[string]string
 	// room is what is left of MaxIncludeBytes.
 	room int
 }
@@ -41,9 +45,10 @@ type includer struct {
 // Patch checks carry the scope in the job. Keep only the remaining
 // budget and path hashes, never the user's files or their names.
 type initialIncludes struct {
-	Owner string
-	Seen  map[string]bool
-	Room  int
+	Owner   string
+	OwnerID string `json:",omitempty"`
+	Seen    map[string]bool
+	Room    int
 }
 
 func includeKey(path string) string {
@@ -73,6 +78,17 @@ func (x *includer) initialIncludes(root, workspace, path string) *initialInclude
 			state.Seen[sum] = true
 		}
 	}
+	for id, name := range x.files {
+		sum := localKey(name)
+		if sum == "" {
+			continue
+		}
+		if sum == state.Owner {
+			state.OwnerID = includeKey(id)
+		} else if state.Seen[sum] {
+			state.Seen[includeKey(id)] = true
+		}
+	}
 	if state.Owner == "" && len(state.Seen) == 0 && state.Room == MaxIncludeBytes {
 		return nil
 	}
@@ -81,12 +97,37 @@ func (x *includer) initialIncludes(root, workspace, path string) *initialInclude
 }
 
 func newIncluder(files []File) *includer {
-	x := &includer{own: map[string]bool{}, seen: map[string]bool{}, room: MaxIncludeBytes}
+	x := &includer{own: map[string]bool{}, seen: map[string]bool{}, files: map[string]string{}, room: MaxIncludeBytes}
 	for _, f := range files {
-		x.own[canonical(f.Path)] = true
+		name := canonical(f.Path)
+		x.own[name] = true
+		x.rememberFile(name, startupIdentity(name))
 	}
 
 	return x
+}
+
+// Distinguish filesystem identities without guessing a case or Unicode
+// normalization rule. The ID is only a comparison key, never a path.
+func includeIdentity(info fs.FileInfo) string {
+	if info != nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			return fmt.Sprintf("\x00%d:%d", st.Dev, st.Ino)
+		}
+	}
+
+	return ""
+}
+
+func startupIdentity(path string) string {
+	info, _ := os.Stat(path)
+	return includeIdentity(info)
+}
+
+func (x *includer) rememberFile(name, id string) {
+	if id != "" && x.files[id] == "" {
+		x.files[id] = name
+	}
 }
 
 // expand returns text with its @ lines expanded, and the files it
@@ -193,30 +234,31 @@ func (x *includer) include(ref, target string, depth int) (string, []string, err
 		key = canonical(target)
 	}
 	shown := x.label(ref, target)
-	own, seen := x.own[key], x.seen[key]
-	if x.initial != nil {
-		sum := includeKey(key)
-		own = own || x.initial.Owner == sum
-		seen = seen || x.initial.Seen[sum]
+	if note := x.duplicate(ref, shown, key, ""); note != "" {
+		return note, nil, nil
 	}
-	switch {
-	case own:
-		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, shown), nil, nil
-	case seen:
-		return fmt.Sprintf("@%s (%s is included above)", ref, shown), nil, nil
-	case depth > MaxIncludeDepth:
+	if depth > MaxIncludeDepth {
 		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, shown), nil, nil
 	}
 	if x.room <= 0 {
 		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, shown), nil, nil
 	}
-	data, err := x.read(target)
+	var id, note string
+	data, err := x.read(target, func(identity string) bool {
+		id = identity
+		note = x.duplicate(ref, shown, key, id)
+		return note != ""
+	})
 	if err != nil {
 		if x.scoped != nil {
 			return "", nil, err
 		}
 		return fmt.Sprintf("@%s (uah could not include %s: %s)", ref, target, reason(err)), nil, nil
 	}
+	if note != "" {
+		return note, nil, nil
+	}
+	x.rememberFile(key, id)
 	body := string(data)
 	truncated := x.scoped != nil && len(data) > x.room
 	if truncated {
@@ -240,8 +282,29 @@ func (x *includer) include(ref, target string, depth int) (string, []string, err
 	return fmt.Sprintf("<include path=%q>\n%s\n</include>", shown, body), append([]string{target}, nested...), nil
 }
 
-func (x *includer) read(target string) ([]byte, error) {
+func (x *includer) duplicate(ref, shown, key, id string) string {
+	alias := x.files[id]
+	own, seen := x.own[key] || x.own[alias], x.seen[key] || x.seen[alias]
+	if x.initial != nil {
+		sum := includeKey(key)
+		own = own || x.initial.Owner == sum || id != "" && x.initial.OwnerID == includeKey(id)
+		seen = seen || x.initial.Seen[sum] || id != "" && x.initial.Seen[includeKey(id)]
+	}
+	if own {
+		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, shown)
+	}
+	if seen {
+		return fmt.Sprintf("@%s (%s is included above)", ref, shown)
+	}
+
+	return ""
+}
+
+func (x *includer) read(target string, skip func(string) bool) ([]byte, error) {
 	if x.scoped == nil {
+		if skip(startupIdentity(target)) {
+			return nil, nil
+		}
 		return os.ReadFile(target)
 	}
 	rel, err := filepath.Rel(x.scoped.root.Name(), target)
@@ -249,7 +312,7 @@ func (x *includer) read(target string) ([]byte, error) {
 		return nil, fs.ErrPermission
 	}
 
-	return x.scoped.read(rel, min(x.room, MaxIncludeBytes), false)
+	return x.scoped.read(rel, min(x.room, MaxIncludeBytes), false, skip)
 }
 
 // includeRef is the path of an @ line: a line that is "@" and a path with

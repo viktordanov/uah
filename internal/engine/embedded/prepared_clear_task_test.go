@@ -290,3 +290,64 @@ func TestPreparedContextStartupCanceled(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(notes, "replacement policy"))
 	assert.NotContains(t, notes, "original policy")
 }
+
+// A clear alone lets an active provider finish. If a steer subsequently
+// cancels it, the replacement request owes the original task an answer.
+func TestPreparedContextClearThenCancel(t *testing.T) {
+	for _, action := range []string{"updated", "unreadable", "created on resume", "answered"} {
+		t.Run(action, func(t *testing.T) {
+			gate := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(gate) })
+			defer finish()
+			first := fakellm.Reply{Text: "superseded", Gate: gate}
+			if action == "answered" {
+				first = fakellm.Reply{Commands: []string{"echo live"}, Gate: gate}
+			}
+			e := newEnv(t, first, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})
+			cfg := preparedConfig(e)
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := preparedSession(t, cfg, settings, "")
+			if action != "created on resume" {
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "original policy")
+			}
+			_, err := s.Submit("read api/item.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			require.NoError(t, s.Clear())
+			switch action {
+			case "updated":
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "updated policy")
+			case "unreadable":
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "\xff")
+			}
+			if action == "answered" {
+				finish()
+			} else {
+				_, err = s.SteerNow("check tests too")
+				require.NoError(t, err)
+			}
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			ev.idle()
+			id := s.ID()
+			require.NoError(t, s.Close())
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "new policy on resume")
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "again")
+			req := e.llm.Requests()
+			require.Len(t, req, 3)
+			notes := strings.Join(req[1].DeveloperTexts, "\n")
+			later := strings.Join(req[2].DeveloperTexts, "\n")
+			if action == "answered" {
+				assert.NotContains(t, req[1].UserTexts, "read api/item.go")
+				assert.NotContains(t, notes+later, "original policy")
+				assert.NotContains(t, later, "new policy on resume")
+				return
+			}
+			assert.Equal(t, []string{"read api/item.go", "check tests too"}, req[1].UserTexts)
+			assert.Equal(t, 1, strings.Count(later, "new policy on resume"))
+			assert.Equal(t, action == "updated", strings.Count(notes, "updated policy") == 1)
+			assert.Equal(t, action == "unreadable", strings.Contains(notes, "Could not check task instructions"))
+			assert.Equal(t, action == "unreadable", strings.Count(notes, "original policy") == 1)
+		})
+	}
+}

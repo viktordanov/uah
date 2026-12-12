@@ -26,6 +26,7 @@ type scopedReader struct {
 	workspace string // trusted relative path, only during a project refresh
 	left      int64
 	version   hash.Hash
+	identity  string
 	linked    string // verified in-root target of a selected rule
 	truncated bool
 }
@@ -64,7 +65,7 @@ func (r *scopedReader) allowed(rel string, rule bool) bool {
 // read never follows a link at open. Only a selected instruction file
 // may refer to a plain file by one safe link. An @ include must name
 // an ordinary file directly.
-func (r *scopedReader) read(rel string, limit int, rule bool) ([]byte, error) {
+func (r *scopedReader) read(rel string, limit int, rule bool, skip func(string) bool) ([]byte, error) {
 	if rule {
 		r.linked = ""
 	}
@@ -93,9 +94,6 @@ func (r *scopedReader) read(rel string, limit int, rule bool) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fs.ErrNotExist
 	}
-	if info.Size() > r.left {
-		return nil, errRuleScan
-	}
 	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -104,6 +102,14 @@ func (r *scopedReader) read(rel string, limit int, rule bool) ([]byte, error) {
 	current, err := f.Stat()
 	if err != nil || !os.SameFile(info, current) {
 		return nil, fs.ErrInvalid
+	}
+
+	r.identity = includeIdentity(current)
+	if skip != nil && skip(r.identity) {
+		return nil, nil
+	}
+	if current.Size() > r.left {
+		return nil, errRuleScan
 	}
 
 	return r.content(f, limit)
@@ -181,7 +187,7 @@ func (r *scopedReader) linkedRule(dir *os.Root, rel string, limit int) ([]byte, 
 		return nil, errRuleLink
 	}
 	r.linked = path
-	data, err := r.read(path, limit, false)
+	data, err := r.read(path, limit, false, nil)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, errRuleLink
 	}

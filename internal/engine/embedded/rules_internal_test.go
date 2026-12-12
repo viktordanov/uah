@@ -134,7 +134,7 @@ func TestPreparedContextLiveEviction(t *testing.T) {
 				require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(root, dir, "AGENTS.md"), []byte(strings.Repeat(dir, 24000)), 0o600))
 			}
-			task("a")
+			first := task("a")
 			task("b")
 			if kind == "patch" {
 				g := patchRules{prepared: &s, source: source, input: func() []llm.Item { return nil }}
@@ -147,6 +147,17 @@ func TestPreparedContextLiveEviction(t *testing.T) {
 			topic := contextprep.DirectoryPrefix + filepath.Join(root, "a")
 			assert.NotContains(t, s.recent.Indices(), topic)
 			assert.NotContains(t, s.known, topic)
+			visible := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: first[0].Text}}}
+			workspace, err := source.workspaceText()
+			require.NoError(t, err)
+			baseline := fingerprint(contextprep.Update(contextprep.InstructionsTopic, workspace))
+			guard := patchRules{prepared: &s, source: source, baseline: baseline, input: func() []llm.Item { return visible }}
+			target := patch.Targets{"a/main.go": filepath.Join(root, "a/main.go")}
+			check, _ := guard.check(target)
+			assert.NotNil(t, check, "an evicted rule still visible in the request should not pause the patch")
+			visible = nil
+			_, notice := guard.check(target)
+			assert.True(t, strings.HasPrefix(notice, reviewRules), "a compacted-away rule must still pause")
 			messages := task("a")
 			assert.True(t, len(messages) > 0 && contextprep.Topic(messages[0].Text) == topic, "an evicted rule must return on a fresh mention")
 			// Loading a again evicted b. Its developer message remains in an

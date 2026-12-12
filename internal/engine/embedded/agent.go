@@ -109,7 +109,7 @@ func (a *agent) prepareLive(ctx context.Context, in *core.UserInput) func() erro
 			}
 		}
 		if batch.commit != nil {
-			batch.commit()
+			batch.messages = batch.commit()
 		}
 		if err := a.deliver(batch.messages); err != nil {
 			return err
