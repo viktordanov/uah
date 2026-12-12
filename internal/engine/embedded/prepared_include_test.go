@@ -77,3 +77,38 @@ func TestPatchRulesUnreadableInclude(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchRulesAbsoluteIncludeInWorktree(t *testing.T) {
+	for _, kind := range []string{"inside", "traversal", "protected", "outside"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t, applyPatch(apiPatch)...)
+			parent := e.Workspace
+			e.Workspace = filepath.Join(parent, ".codex", "worktrees", "project")
+			policy := ruleFile(t, e.Workspace, "api/policy.md", "verified absolute include")
+			switch kind {
+			case "traversal":
+				policy = filepath.Dir(policy) + "/missing/../policy.md"
+			case "protected":
+				policy = ruleFile(t, e.Workspace, "api/.agents/policy.md", "forbidden rule")
+			case "outside":
+				policy = ruleFile(t, parent, "outside.md", "forbidden rule")
+			}
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "@"+policy)
+			s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+			send(t, s, ev, "add api/new.go")
+			req := e.llm.Requests()
+			require.Len(t, req, 2)
+			target := filepath.Join(e.Workspace, "api/new.go")
+			first := strings.Join(req[0].DeveloperTexts, "\n")
+			if kind == "inside" {
+				assert.Contains(t, first, "verified absolute include")
+				assert.FileExists(t, target)
+			} else {
+				assert.NotContains(t, first, "forbidden rule")
+				assert.NotContains(t, first, "verified absolute include")
+				assert.Contains(t, first, "Could not check task instructions")
+				assert.NoFileExists(t, target)
+			}
+		})
+	}
+}

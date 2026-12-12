@@ -93,7 +93,7 @@ func TestRewindPoint_TakesOnlyTaggedTaskUpdates(t *testing.T) {
 		from, held, err := rewindPoint(items, "task")
 		require.NoError(t, err)
 		assert.Equal(t, 1, from)
-		assert.Equal(t, []string{"queued"}, held)
+		assert.Equal(t, []core.UserInput{{ID: "held", Text: "queued"}}, held)
 	}
 }
 

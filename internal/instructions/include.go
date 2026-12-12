@@ -150,17 +150,24 @@ func (x *includer) resolve(dir, ref string) (string, error) {
 			return "", fs.ErrPermission
 		}
 	}
-	if ref == "." || !allowedPath(ref) || filepath.Clean(ref) != ref {
+	// Reject traversal before Rel can clean it. A protected ancestor of
+	// the trusted root does not restrict references inside the checkout.
+	if ref == "." || filepath.Clean(ref) != ref {
 		return "", errors.New("invalid or protected instruction path")
 	}
+	target := ref
 	if !filepath.IsAbs(ref) {
-		return filepath.Join(dir, ref), nil
+		target = filepath.Join(dir, ref)
 	}
-	if rel, err := filepath.Rel(root, ref); err != nil || rel == "." || !filepath.IsLocal(rel) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return "", fs.ErrPermission
 	}
+	if !allowedPath(rel) {
+		return "", errors.New("invalid or protected instruction path")
+	}
 
-	return ref, nil
+	return target, nil
 }
 
 // Render a relative reference as setup saw it. The canonical

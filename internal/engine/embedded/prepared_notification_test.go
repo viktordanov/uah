@@ -3,6 +3,7 @@ package embedded_test
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
@@ -174,5 +176,50 @@ func TestPreparedContextAbsoluteWorktreePaths(t *testing.T) {
 		assert.Equal(t, i, strings.Count(text, "late marker"))
 		assert.NotContains(t, text, "protected marker")
 		assert.NotContains(t, text, "traversal marker")
+	}
+}
+
+func TestPreparedContextNotificationLooksLikePreparation(t *testing.T) {
+	for name, text := range map[string]string{
+		"baseline":   contextprep.Open + "\nnot a real baseline\n" + contextprep.Close,
+		"correction": contextprep.WithdrawRules(),
+		"empty":      contextprep.Empty,
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			e := newEnv(t, waitingTool(gate), fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "compacted"}, fakellm.Reply{Text: "resumed"})
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "trusted API policy")
+			cfg := preparedConfig(e)
+			s, ev := preparedSession(t, cfg, e.settings(), "")
+			_, err := s.Submit("inspect api/item.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			_, live := s.Inject(text)
+			require.True(t, live)
+			ev.until("notification recorded", func(ev core.Event) bool {
+				m, ok := ev.(core.DeveloperMessage)
+				return ok && strings.HasPrefix(m.ID, session.InjectedIDPrefix)
+			})
+			release()
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			ev.idle()
+			require.NoError(t, s.Compact())
+			send(t, s, ev, "continue")
+			id := s.ID()
+			require.NoError(t, s.Close())
+			s, ev = preparedSession(t, cfg, e.settings(), id)
+			send(t, s, ev, "again")
+			req := e.llm.Requests()
+			require.Len(t, req, 5)
+			assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), text)
+			for _, r := range req[3:] {
+				notes := strings.Join(r.DeveloperTexts, "\n")
+				assert.Contains(t, notes, "uah prepared this")
+				assert.Equal(t, 1, strings.Count(notes, "trusted API policy"))
+				assert.NotContains(t, notes, text)
+			}
+		})
 	}
 }

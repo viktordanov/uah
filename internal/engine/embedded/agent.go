@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -137,6 +139,13 @@ func (a *agent) deliver(messages []core.UserInput) error {
 // messageInput is a message as the inbox takes it: the user's, or a
 // developer message (core.RoleDeveloper) such as the prepared context.
 func messageInput(in core.UserInput) (inbox.Input, error) {
+	// The coordinator drops the inbox ID when it builds model input.
+	// Quote a lookalike while its origin is still known, so a notification
+	// cannot replace the genuine prepared baseline or a retained update.
+	if in.Role == core.RoleDeveloper && !strings.HasPrefix(in.ID, preparedID) &&
+		(contextprep.IsPrepared(in.Text) || contextprep.Topic(in.Text) != "") {
+		in.Text = "Quoted developer message\n" + in.Text
+	}
 	payload, err := json.Marshal(in.Text)
 	if err != nil {
 		return inbox.Input{}, fmt.Errorf("failed to encode message: %w", err)
