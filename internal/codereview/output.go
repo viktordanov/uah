@@ -124,23 +124,39 @@ const FallbackMessage = "Reviewer failed to output a response."
 func Parse(text string) Output {
 	var out Output
 	if json.Unmarshal([]byte(text), &out) == nil {
-		return out
+		return out.withFeedback(text)
 	}
 	if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
 		raw := []byte(text[i : j+1])
 		if (i != 0 || j+1 != len(text)) && json.Unmarshal(raw, &out) == nil {
-			return out
+			return out.withFeedback(text)
 		}
 		if recovered, ok := recoverReview(raw); ok {
-			if len(recovered.Findings) == 0 && strings.TrimSpace(recovered.OverallExplanation) == "" {
-				recovered.OverallExplanation = text
-			}
-
-			return recovered
+			return recovered.withFeedback(text)
 		}
 	}
 
 	return Output{OverallExplanation: text}
+}
+
+// Preserve otherwise lost commentary for display. Unknown field names
+// never become canonical findings or count towards a valid review.
+func (o Output) withFeedback(text string) Output {
+	if strings.TrimSpace(Clean(o.OverallExplanation)) != "" {
+		return o
+	}
+	fallback := o.unexpected || o.recoveryReason != ""
+	for _, f := range o.Findings {
+		if strings.TrimSpace(Clean(f.Heading())) != "" || strings.TrimSpace(Clean(f.Body)) != "" {
+			return o
+		}
+		fallback = fallback || f.unexpected
+	}
+	if fallback {
+		o.OverallExplanation = text
+	}
+
+	return o
 }
 
 // Location is "path:start-end", Codex's form.

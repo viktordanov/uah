@@ -40,6 +40,14 @@ func (s Scope) assess(ctx context.Context, o Output) (Validity, string) {
 	if reason := o.missing(); reason != "" {
 		return Incomplete, reason
 	}
+	if !o.scored || o.OverallConfidenceScore < 0 || o.OverallConfidenceScore > 1 {
+		return Incomplete, "expected overall_confidence_score from 0 to 1"
+	}
+	for i, f := range o.Findings {
+		if !f.scored || f.ConfidenceScore < 0 || f.ConfidenceScore > 1 {
+			return Incomplete, fmt.Sprintf("finding %d needs confidence_score from 0 to 1", i+1)
+		}
+	}
 	if s.changes != nil && s.problem == "" {
 		if !s.changes.Unchanged(ctx) {
 			return Unverified, "the Git scope changed or could not be rechecked"
@@ -49,14 +57,6 @@ func (s Scope) assess(ctx context.Context, o Output) (Validity, string) {
 			if !s.changes.Overlaps(loc.AbsoluteFilePath, loc.LineRange.Start, loc.LineRange.End) {
 				return Incomplete, fmt.Sprintf("finding %d does not overlap the mapped changes", i+1)
 			}
-		}
-	}
-	if !o.scored || o.OverallConfidenceScore < 0 || o.OverallConfidenceScore > 1 {
-		return Incomplete, "expected overall_confidence_score from 0 to 1"
-	}
-	for i, f := range o.Findings {
-		if !f.scored || f.ConfidenceScore < 0 || f.ConfidenceScore > 1 {
-			return Incomplete, fmt.Sprintf("finding %d needs confidence_score from 0 to 1", i+1)
 		}
 	}
 	if s.problem != "" {

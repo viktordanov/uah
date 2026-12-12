@@ -1,10 +1,14 @@
 package codereview_test
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/codereview"
 )
@@ -69,5 +73,47 @@ func TestReviewValidityRejectsAliasesWithoutHidingCanonicalFindings(t *testing.T
 			assert.Contains(t, got.Text(), "[P1] Check the error — /repo/a.go:10-12")
 			assert.Contains(t, codereview.ExitMessage(got, false), "[P3] Name it")
 		})
+	}
+}
+
+func TestReviewAliasOnlyFeedback(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		`{"Findings":[{"Title":"Missed a record"}],"Overall_explanation":"Found a bug"}`,
+		`{"findings":[{"TITLE":"Missed a record","Body":"Recheck the loop."}]}`,
+		"Here it is:\n" + `{"Findings":[],"Overall_explanation":"Double check this."}`,
+	} {
+		got := (codereview.Scope{}).Assess(t.Context(), text)
+		assert.Equal(t, codereview.Incomplete, got.Validity)
+		assert.Equal(t, text, got.RawResponse)
+		assert.Equal(t, text, got.OverallExplanation)
+		assert.Contains(t, got.Text(), text)
+		assert.Contains(t, codereview.ExitMessage(got, false), text)
+	}
+}
+
+func TestReviewScoresBeforeScopeRecheck(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main", dir)
+	require.NoError(t, cmd.Run())
+	path := filepath.Join(dir, "a.txt")
+	require.NoError(t, os.WriteFile(path, []byte("before\n"), 0o600))
+	scope, err := codereview.Prepare(t.Context(), dir, codereview.Target{Kind: codereview.Uncommitted})
+	require.NoError(t, err)
+	const clean = `{"findings":[],"overall_correctness":"patch is correct","overall_explanation":"OK","overall_confidence_score":0.8}`
+	require.Equal(t, codereview.Valid, scope.Assess(t.Context(), clean).Validity)
+	require.NoError(t, os.WriteFile(path, []byte("after\n"), 0o600))
+	require.Equal(t, codereview.Unverified, scope.Assess(t.Context(), clean).Validity)
+	for _, text := range []string{
+		strings.Replace(clean, `,"overall_confidence_score":0.8`, "", 1),
+		strings.Replace(clean, "0.8", "1.5", 1),
+		strings.Replace(answer, `"confidence_score":0.8,`, "", 1),
+		strings.Replace(answer, `"confidence_score":0.8`, `"confidence_score":-1`, 1),
+	} {
+		got := scope.Assess(t.Context(), text)
+		assert.Equal(t, codereview.Incomplete, got.Validity)
+		assert.Contains(t, got.ValidityReason, "confidence_score")
 	}
 }
