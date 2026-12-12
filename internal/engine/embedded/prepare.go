@@ -51,7 +51,12 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		s.opened = true
 		// A pending steer survives the clear. Recheck its named paths
 		// from scratch, discarding changes for unrelated earlier tasks.
-		s.paths = s.pending.paths()
+		var pending string
+		s.paths, pending = s.pending.paths()
+		if pending != "" {
+			// Keep only the first surviving input's digest in the opaque ID.
+			corrections[0].ID = preparedID + liveBaseline + pending + "." + strings.TrimPrefix(corrections[0].ID, preparedID)
+		}
 		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
 		s.delivered = nil
 		s.patchDirectories = nil

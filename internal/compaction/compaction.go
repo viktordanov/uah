@@ -254,6 +254,9 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 	contextFloor := 0
 	if rec.ResetContext != "" {
 		contextFloor = floor
+		if rec.Trigger == TriggerClear {
+			tail = LiveClearTail(tail)
+		}
 	}
 	developer := developerAfter(covered, contextFloor)
 	kept := rec.kept(covered[floor:])

@@ -21,6 +21,10 @@ import (
 type clearBoundary struct {
 	developers int
 	last       string
+	// Live external inputs since the most recent response, and the last
+	// durable boundary before the first of them.
+	unanswered int
+	anchor     string
 }
 
 func (b *clearBoundary) advance(item sessionstore.Item) {
@@ -204,6 +208,15 @@ func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
 	defer c.mu.Unlock()
 	in, ok := item.Data.(inbox.Input)
 	c.afterTool.record(item)
+	if item.Kind == sessionstore.ItemModelResponse {
+		c.boundary.unanswered = 0
+		c.boundary.anchor = ""
+	} else if ok && in.Kind == inbox.InputExternal {
+		if c.boundary.unanswered == 0 {
+			c.boundary.anchor = c.boundary.last
+		}
+		c.boundary.unanswered++
+	}
 	if pending := c.clear; ok && pending != nil && pending.ready != nil && pending.preparing == 0 {
 		if string(in.ID) == pending.notes[0].ID {
 			pending.before = c.boundary
@@ -230,6 +243,46 @@ func (g *liveClear) present(history []llm.Item) int {
 	return min(max(n, 0), len(g.notes))
 }
 
+func (c *compactor) clearRequest(req *compaction.Request, g *liveClear) {
+	if c.resetContext != nil {
+		req.ResetContext = c.resetContext()
+	} else if g != nil && g.before.unanswered > 0 {
+		req.Input = g.prefix(req.Input)
+		req.ResetContext = g.before.anchor
+	} else if g != nil && g.present(req.Input) == 0 {
+		// Built before the baseline. Add the fresh notes only in the model view.
+		req.ResetContext = g.before.last
+	}
+}
+
+// A rebuild may already include some or all of the new baseline.
+// Cover only the prefix preceding the first unanswered steer, so
+// later inputs, a retry and replay all see the same clear record.
+func (g *liveClear) prefix(input []llm.Item) []llm.Item {
+	end := len(input)
+	developers := g.before.developers
+	for i, item := range input {
+		if msg, ok := item.Data.(llm.Message); ok && msg.Role == llm.RoleDeveloper {
+			if developers == 0 {
+				end = i
+				break
+			}
+			developers--
+		}
+	}
+	pending := g.before.unanswered
+	for i := end - 1; i > 0 && pending > 0; i-- {
+		if compaction.IsUserMessage(input[i]) {
+			pending--
+			end = i
+		}
+	}
+
+	// Include skills and scoped developer notes in the tail. Only
+	// superseded notices will be removed when the baseline arrives.
+	return input[:min(len(input), 1+compaction.Coverable(input[:end]))]
+}
+
 func includeFresh(view []llm.Item, fresh []core.UserInput) []llm.Item {
 	if len(fresh) == 0 {
 		return view
@@ -239,7 +292,7 @@ func includeFresh(view []llm.Item, fresh []core.UserInput) []llm.Item {
 		view = append(view, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: in.Text}})
 	}
 
-	return view
+	return compaction.LiveClearTail(view)
 }
 
 // Never hold the lock while waiting for the coordinator or preparation.

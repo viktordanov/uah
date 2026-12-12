@@ -57,6 +57,25 @@ func (d *discoveryTasks) observe(i int, in inbox.Input) {
 	}
 }
 
+// A live clear can leave pending tasks before its baseline. Look back
+// only to the named surviving input within the enabled discovery window.
+// Idle clears, withdrawals, missing inputs and rewinds start fresh.
+func (d *discoveryTasks) baseline(items []sessionstore.Item, id string, next int) int {
+	marker, live := strings.CutPrefix(id, liveBaseline)
+	if live {
+		key, _, _ := strings.Cut(marker, ".")
+		for n := d.count - 1; n >= max(0, d.count-len(d.indices)); n-- {
+			i := d.indices[n%len(d.indices)]
+			in, _ := items[i].Data.(inbox.Input)
+			if fingerprint(string(in.ID)) == key {
+				return i
+			}
+		}
+	}
+
+	return next
+}
+
 // A directory need not have contained instructions when first mentioned.
 // Recheck earlier enabled tasks across a pause, still respecting clears,
 // withdrawals, evictions and the byte limit.

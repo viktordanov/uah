@@ -44,7 +44,14 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 		project.Root = workspace
 	}
 
-	return &ruleSource{Project: project, Workspace: workspace, alias: filepath.Clean(req.Workspace), projectAlias: projectAlias}
+	alias := filepath.Clean(req.Workspace)
+	if projectAlias != project.Root {
+		project.DisplayRoot = projectAlias
+	} else if project.Root == workspace && alias != workspace {
+		project.DisplayRoot = alias
+	}
+
+	return &ruleSource{Project: project, Workspace: workspace, alias: alias, projectAlias: projectAlias}
 }
 
 // canonicalPath uses the same spelling for patch targets and scope
@@ -289,7 +296,12 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 	}
 
 	if s.known[contextprep.InstructionsTopic] == project.version {
-		return out
+		// A baseline-only digest was supplied by that run's host prompt.
+		// It cannot vouch for a different prompt at resume.
+		if project.inPrompt || s.lastProject.text != "" {
+			return out
+		}
+		delete(s.known, contextprep.InstructionsTopic)
 	}
 	text := contextprep.Update(contextprep.InstructionsTopic, project.text)
 	s.recordUpdate(text, project.version, 0)

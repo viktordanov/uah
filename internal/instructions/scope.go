@@ -21,6 +21,8 @@ type Scope struct {
 	FallbackFilenames []string
 	MaxBytes          int
 	Initial           *initialIncludes `json:",omitempty"`
+	// DisplayRoot affects generated project include labels only, never reads.
+	DisplayRoot string `json:",omitempty"`
 }
 
 // Rule applies only to Directory and its descendants. An empty File
@@ -276,6 +278,7 @@ func instructionDirectory(root *os.Root, dir string) (bool, error) {
 func (s Scope) projectRules(root *os.Root, dirs []string) ([]Rule, error) {
 	x := newIncluder(nil)
 	x.scoped = &scopedReader{root: root, left: maxRuleScan}
+	x.displayRoot = s.DisplayRoot
 	if s.Initial != nil {
 		x.initial = s.Initial
 		x.room = min(max(s.Initial.Room, 0), MaxIncludeBytes)

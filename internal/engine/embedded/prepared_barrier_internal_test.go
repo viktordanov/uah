@@ -16,6 +16,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -97,4 +98,56 @@ func TestPreparedContextClearBeforeProvider(t *testing.T) {
 	after, err := compaction.Apply(input, records[0])
 	require.NoError(t, err, "a retry must cover the original history")
 	assert.Equal(t, input[:1], after)
+}
+
+func TestPreparedContextRebuiltLiveClear(t *testing.T) {
+	for _, rebuilt := range []bool{false, true} {
+		srv := fakellm.New(t, fakellm.Reply{Text: "ok"})
+		client, err := newClient(remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+		require.NoError(t, err)
+		c := &compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "s"), emit: func(core.Event) {}, boundary: clearBoundary{last: "response:old"}}
+		msg := func(role llm.Role, text string) llm.Item {
+			return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+		}
+		history := []llm.Item{msg(llm.RoleSystem, "system"), msg(llm.RoleUser, "prior task"), msg(llm.RoleAssistant, "prior reply")}
+		add := func(message core.UserInput) {
+			in, err := messageInput(message)
+			require.NoError(t, err)
+			c.recordLiveInput("s", sessionstore.Item{Kind: sessionstore.ItemInput, Data: in})
+			role := llm.RoleUser
+			if message.Role == core.RoleDeveloper {
+				role = llm.RoleDeveloper
+			}
+			history = append(history, msg(role, message.Text))
+		}
+		add(core.UserInput{ID: "first", Text: "first"})
+		add(contextMessage(contextprep.Update(contextprep.DirectoryPrefix+"api", "obsolete"), "v"))
+		add(core.UserInput{ID: "second", Text: "second"})
+		before := history
+		c.reserveClear()
+		fresh := contextMessage(contextprep.Open+"\nfresh\n"+contextprep.Close, "workspace", "permissions", "project")
+		c.expectClear([]core.UserInput{fresh})
+		add(fresh)
+		add(core.UserInput{ID: "third", Text: "third"})
+		want := []string{"first", "second"}
+		if rebuilt {
+			before = history
+			want = append(want, "third")
+		}
+		_, err = c.Respond(t.Context(), llm.Request{Model: llm.Model{ID: "m"}, Input: before}, llm.RequestOptions{})
+		require.NoError(t, err)
+		req := srv.Requests()
+		require.Len(t, req, 1)
+		assert.Equal(t, want, req[0].UserTexts)
+		assert.Equal(t, []string{fresh.Text}, req[0].DeveloperTexts)
+		records, _, err := c.log.Records()
+		require.NoError(t, err)
+		require.Len(t, records, 1)
+		view, err := compaction.Apply(history, records[0])
+		require.NoError(t, err)
+		assert.Equal(t, []llm.Item{history[0], history[3], history[5], history[6], history[7]}, view)
+	}
 }

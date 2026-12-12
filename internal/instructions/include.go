@@ -27,8 +27,9 @@ const (
 // place. A scoped refresh must verify every file it tries to expand.
 type includer struct {
 	// scoped confines changing and nested project references and tracks their versions.
-	scoped  *scopedReader
-	initial *initialIncludes
+	scoped      *scopedReader
+	initial     *initialIncludes
+	displayRoot string
 	// own are the instruction files themselves, which are never included.
 	own map[string]bool
 	// seen are the files already expanded.
@@ -162,12 +163,25 @@ func (x *includer) resolve(dir, ref string) (string, error) {
 	return ref, nil
 }
 
+// Render a relative reference as setup saw it. The canonical
+// target still owns the read, checks, include key and recursion.
+func (x *includer) label(ref, target string) string {
+	if x.scoped != nil && x.displayRoot != "" && !filepath.IsAbs(ref) {
+		if rel, err := filepath.Rel(x.scoped.root.Name(), target); err == nil && filepath.IsLocal(rel) {
+			return filepath.Join(x.displayRoot, rel)
+		}
+	}
+
+	return target
+}
+
 // include is the text that replaces the @ line ref, which names target.
 func (x *includer) include(ref, target string, depth int) (string, []string, error) {
 	key := target
 	if x.scoped == nil {
 		key = canonical(target)
 	}
+	shown := x.label(ref, target)
 	own, seen := x.own[key], x.seen[key]
 	if x.initial != nil {
 		sum := includeKey(key)
@@ -176,14 +190,14 @@ func (x *includer) include(ref, target string, depth int) (string, []string, err
 	}
 	switch {
 	case own:
-		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, target), nil, nil
+		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, shown), nil, nil
 	case seen:
-		return fmt.Sprintf("@%s (%s is included above)", ref, target), nil, nil
+		return fmt.Sprintf("@%s (%s is included above)", ref, shown), nil, nil
 	case depth > MaxIncludeDepth:
-		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, target), nil, nil
+		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, shown), nil, nil
 	}
 	if x.room <= 0 {
-		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, target), nil, nil
+		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, shown), nil, nil
 	}
 	data, err := x.read(target)
 	if err != nil {
@@ -204,7 +218,7 @@ func (x *includer) include(ref, target string, depth int) (string, []string, err
 		truncated = true
 	}
 	if truncated {
-		body += fmt.Sprintf("\n(cut: the included files passed %d bytes; read %s for the rest)", MaxIncludeBytes, target)
+		body += fmt.Sprintf("\n(cut: the included files passed %d bytes; read %s for the rest)", MaxIncludeBytes, shown)
 	}
 	x.room -= len(body)
 	body, nested, err := x.expand(body, target, depth)
@@ -212,7 +226,7 @@ func (x *includer) include(ref, target string, depth int) (string, []string, err
 		return "", nil, err
 	}
 
-	return fmt.Sprintf("<include path=%q>\n%s\n</include>", target, body), append([]string{target}, nested...), nil
+	return fmt.Sprintf("<include path=%q>\n%s\n</include>", shown, body), append([]string{target}, nested...), nil
 }
 
 func (x *includer) read(target string) ([]byte, error) {

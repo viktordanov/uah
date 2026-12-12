@@ -26,7 +26,10 @@ import (
 // runner treats input IDs as opaque and sends only the text to the model.
 // This way copying a fork, interrupting a write, and hiding a range on
 // rewind all move the fingerprints with the corresponding messages.
-const preparedID = "uah-context-v1:"
+const (
+	preparedID   = "uah-context-v1:"
+	liveBaseline = "live-"
+)
 
 func fingerprint(text string) string {
 	digest := sha256.Sum256([]byte(text))
@@ -76,7 +79,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	state := &preparedState{known: make(map[string]string)}
 	updates := &state.recent
 	var tasks discoveryTasks
-	first := 0
+	first, pathsFrom := 0, 0
 	for i, item := range items {
 		if cuts.Hides(uint64(item.Sequence)) {
 			continue
@@ -105,11 +108,11 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		}
 		if contextprep.IsPrepared(text) {
 			state.replayBaseline(id, tagged)
-			first = i + 1
+			first, pathsFrom = i+1, tasks.baseline(items, id, i+1)
 		} else if tagged {
 			state.recordUpdate(text, storedVersion(item), i)
 			if text == contextprep.WithdrawRules() {
-				first = i + 1 // a late result cannot restore a withdrawn call
+				first, pathsFrom = i+1, i+1 // a late result cannot restore a withdrawn call
 			}
 		}
 	}
@@ -118,7 +121,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 	}
 
 	if state.opened && !updates.Omitted() {
-		state.paths = tasks.recentPaths(items, max(first, updates.AfterDrop()))
+		state.paths = tasks.recentPaths(items, max(pathsFrom, updates.AfterDrop()))
 	}
 
 	return state

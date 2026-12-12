@@ -112,16 +112,18 @@ func (p *pendingScopes) observe(_ session.ID, item sessionstore.Item) {
 	}
 }
 
-func (p *pendingScopes) paths() []string {
+func (p *pendingScopes) paths() ([]string, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var paths []string
+	var first string
 	for _, t := range slices.Backward(p.tasks) {
+		first = fingerprint(t.id)
 		paths = append(paths, t.paths...)
 		if len(paths) >= 128 {
 			break
 		}
 	}
 
-	return paths[:min(len(paths), 128)]
+	return paths[:min(len(paths), 128)], first
 }
