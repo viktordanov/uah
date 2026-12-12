@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/tool"
@@ -79,6 +80,11 @@ func runReviewCommand(ctx context.Context, shell, command, dir string) (string, 
 	cmd.Dir = dir
 	out := &capped{max: maxReviewOutput}
 	cmd.Stdout, cmd.Stderr = out, out
+	// A foreground build can outlive a canceled /bin/sh and keep using
+	// the review cache. Signal only this command's group from Cancel,
+	// never by a saved group ID after Run returns.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {
