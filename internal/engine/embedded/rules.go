@@ -29,10 +29,10 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 	if !cfg.ContextPreparation || cfg.InstructionsOff || req.Workspace == "" || !cfg.hostPrompt(req.SystemPrompt) {
 		return nil
 	}
-	workspace := sandbox.ResolvePath(req.Workspace)
+	workspace := canonicalPath(req.Workspace)
 	project := cfg.InstructionScope
 	if project.Root != "" {
-		project.Root = sandbox.ResolvePath(project.Root)
+		project.Root = canonicalPath(project.Root)
 		rel, err := filepath.Rel(project.Root, workspace)
 		if err != nil || !filepath.IsLocal(rel) {
 			project.Root = workspace
@@ -42,6 +42,16 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 	}
 
 	return &ruleSource{Project: project, Workspace: workspace}
+}
+
+// canonicalPath uses the same spelling for patch targets and scope
+// roots, including workspaces opened with different casing on macOS.
+func canonicalPath(path string) string {
+	if actual, ok := sandbox.Canonical(path); ok {
+		return actual
+	}
+
+	return sandbox.ResolvePath(path)
 }
 
 // A role can append to the host prompt. Replacement prompts, including
@@ -139,7 +149,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) (string, 
 	}
 	user, loaded := host, ""
 	for _, file := range f.InstructionFiles {
-		if rel, err := filepath.Rel(s.source.Project.Root, sandbox.ResolvePath(file)); err == nil && filepath.IsLocal(rel) {
+		if rel, err := filepath.Rel(s.source.Project.Root, canonicalPath(file)); err == nil && filepath.IsLocal(rel) {
 			if index := strings.Index(host, "## "+file+"\n"); index >= 0 {
 				user, loaded = host[:index], strings.TrimSpace(host[index:])
 			}
@@ -169,7 +179,9 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 			previous[dir] = true
 		}
 	}
+	active := make(map[string]bool)
 	for _, rule := range current {
+		active[rule.Directory] = true
 		delete(previous, rule.Directory)
 		out = s.directoryChange(out, rule)
 	}
@@ -181,7 +193,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 		return ruleError(out, err)
 	}
 	for _, rule := range history {
-		if previous[rule.Directory] {
+		if !active[rule.Directory] {
 			delete(previous, rule.Directory)
 			out = s.directoryChange(out, rule)
 		}
@@ -207,5 +219,10 @@ func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.
 	}
 	text := directoryUpdate(rule)
 
-	return s.change(out, topic, fingerprint(text), text)
+	version := directoryVersion(rule, text)
+	if coversRule(s.known[topic], version) {
+		return out
+	}
+
+	return s.change(out, topic, version, text)
 }

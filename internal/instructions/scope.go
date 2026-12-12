@@ -29,7 +29,7 @@ type Scope struct {
 type Rule struct {
 	Directory, File, Text string
 	Truncated             bool
-	// Version tracks the full inputs when the model sees only a prefix.
+	// Version tracks the file and loaded includes independently of the display budget.
 	Version string
 }
 
@@ -55,9 +55,10 @@ func (s Scope) ForPaths(paths []string, includeRoot bool) ([]Rule, error) {
 		limit = DefaultMaxBytes
 	}
 	reader := &scopedReader{root: root, left: maxRuleScan, version: sha256.New()}
+	perFile := limit
 	var rules []Rule
 	for _, dir := range dirs {
-		rule, err := s.rule(reader, dir, limit)
+		rule, err := s.rule(reader, dir, perFile, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -115,7 +116,7 @@ func (s Scope) ancestors(root *os.Root, paths []string, includeRoot bool) ([]str
 	return dirs, nil
 }
 
-func (s Scope) rule(reader *scopedReader, dir string, limit int) (Rule, error) {
+func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule, error) {
 	reader.version.Reset()
 	reader.truncated = false
 	rule := Rule{Directory: filepath.Join(s.Root, dir)}
@@ -124,7 +125,7 @@ func (s Scope) rule(reader *scopedReader, dir string, limit int) (Rule, error) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		data, err := reader.read(path, limit)
+		data, err := reader.read(path, perFile)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -134,34 +135,46 @@ func (s Scope) rule(reader *scopedReader, dir string, limit int) (Rule, error) {
 		if len(data) == 0 {
 			continue
 		}
-		if len(data) <= limit && strings.TrimSpace(string(data)) == "" {
+		if len(data) <= perFile && strings.TrimSpace(string(data)) == "" {
 			break
 		}
 		x := newIncluder(nil)
 		x.scoped = reader
 		rule.File = filepath.Join(s.Root, path)
 		x.own[rule.File] = true
-		if len(data) > limit {
-			rule.Truncated = true
-			data = []byte(cutAt(string(data), limit))
-		}
-		rule.Text, _ = x.expand(strings.TrimSpace(string(data)), rule.File, 0)
+		// Expand within one fixed per-file ceiling. Other files can
+		// reduce the displayed prefix but never change the source identity.
+		body := instructionPrefix(string(data), perFile)
+		rule.Text, _ = x.expand(strings.TrimSpace(body), rule.File, 0)
 		if reader.left < 0 {
 			return Rule{}, errRuleScan
 		}
+		fmt.Fprintf(reader.version, "%s\x00%s", rule.File, rule.Text)
+		rule.Version = hex.EncodeToString(reader.version.Sum(nil)[:12])
+		rule.Truncated = reader.truncated || len(rule.Text) > limit
 		if len(rule.Text) > limit {
-			rule.Truncated = true
 			rule.Text = cutAt(rule.Text, limit)
-		}
-		if reader.truncated || rule.Truncated {
-			rule.Truncated = true
-			rule.Version = hex.EncodeToString(reader.version.Sum(nil)[:12])
 		}
 
 		break
 	}
 
 	return rule, nil
+}
+
+// instructionPrefix drops an incomplete final @ line. Its shortened
+// spelling could name a different file.
+func instructionPrefix(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	head := cutAt(text, limit)
+	end := strings.LastIndexByte(head, '\n') + 1
+	if text[len(head)] != '\n' && strings.HasPrefix(strings.TrimSpace(head[end:]), "@") {
+		return head[:end]
+	}
+
+	return head
 }
 
 // Only the configured prefix enters the prompt. Hash the whole file,

@@ -19,6 +19,7 @@ import (
 // returns the rules, without applying or approving anything. Only a
 // separate call made after the model saw those rules may proceed.
 type patchRules struct {
+	prepared *preparedState
 	source   ruleSource
 	baseline string
 	input    func() []llm.Item
@@ -38,6 +39,7 @@ func (w *wiring) patchRules(sessionID string) *patchRules {
 		return nil
 	}
 	return &patchRules{
+		prepared: w.prepared,
 		source:   *w.prepared.source,
 		baseline: w.prepared.baseline,
 		input: func() []llm.Item {
@@ -60,7 +62,7 @@ func (g *patchRules) visible() map[string]string {
 		case llm.Message:
 			if m.Role == llm.RoleDeveloper {
 				if topic := contextprep.Topic(m.Text); topic != "" {
-					seen[topic] = fingerprint(m.Text)
+					seen[topic] = g.prepared.shown(topic, m.Text)
 				}
 			}
 		case llm.ToolResult:
@@ -99,8 +101,8 @@ func (g *patchRules) check(callID string, targets patch.Targets) (*patchRuleChec
 		if rule.empty && seen[topic] == "" {
 			continue
 		}
-		version := fingerprint(rule.text)
-		if seen[topic] != version {
+		version := rule.version
+		if !coversRule(seen[topic], version) {
 			notes = append(notes, rule.text)
 			changed[topic] = version
 		}
@@ -138,8 +140,8 @@ func (c *patchRuleCheck) verify(targets patch.Targets) error {
 }
 
 type ruleUpdate struct {
-	text  string
-	empty bool
+	text, version string
+	empty         bool
 }
 
 type ruleUpdates []ruleUpdate
@@ -147,7 +149,7 @@ type ruleUpdates []ruleUpdate
 func (u ruleUpdates) digest() string {
 	var sums strings.Builder
 	for _, r := range u {
-		sums.WriteString(fingerprint(r.text))
+		sums.WriteString(fingerprint(r.version))
 	}
 
 	return fingerprint(sums.String())
@@ -162,9 +164,11 @@ func (s ruleSource) patchUpdates(targets patch.Targets) (ruleUpdates, error) {
 	if err != nil {
 		return nil, err
 	}
-	updates := ruleUpdates{{text: contextprep.Update(contextprep.InstructionsTopic, project)}}
+	workspace := contextprep.Update(contextprep.InstructionsTopic, project)
+	updates := ruleUpdates{{text: workspace, version: fingerprint(workspace)}}
 	for _, rule := range nested {
-		updates = append(updates, ruleUpdate{text: directoryUpdate(rule), empty: rule.File == ""})
+		text := directoryUpdate(rule)
+		updates = append(updates, ruleUpdate{text: text, version: directoryVersion(rule, text), empty: rule.File == ""})
 	}
 
 	return updates, nil

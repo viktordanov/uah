@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/instructions"
 )
 
 // Store small fingerprints with the developer input they describe. The
@@ -100,4 +102,48 @@ func (s *preparedState) change(messages []core.UserInput, topic, sum, text strin
 	s.known[topic] = sum
 
 	return append(messages, contextMessage(text, sum))
+}
+
+// directoryVersion travels in the developer input's opaque ID. Bind
+// the complete source digest and bytes shown to the exact rendered text.
+// A missing file still gets an ordinary deletion notice.
+func directoryVersion(rule instructions.Rule, text string) string {
+	rendered := fingerprint(text)
+	if rule.File == "" {
+		return rendered
+	}
+
+	return rule.Version + "." + strconv.Itoa(len(rule.Text)) + "." + rendered
+}
+
+// coversRule accepts a more complete rendering of the same source. A
+// smaller display budget later must not replace it or pause a patch.
+func coversRule(known, current string) bool {
+	if known == current {
+		return true
+	}
+	before, a, ok := strings.Cut(known, ".")
+	after, b, _ := strings.Cut(current, ".")
+	if !ok || before != after || b == "" {
+		return false
+	}
+	a, _, _ = strings.Cut(a, ".")
+	b, _, _ = strings.Cut(b, ".")
+	n, err := strconv.Atoi(a)
+	m, other := strconv.Atoi(b)
+
+	return err == nil && other == nil && n >= m
+}
+
+// shown returns a directory version only for the corresponding message
+// in the actual model request, never just because it is in the store.
+func (s *preparedState) shown(topic, text string) string {
+	rendered := fingerprint(text)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id := s.known[topic]; strings.HasSuffix(id, "."+rendered) {
+		return id
+	}
+
+	return rendered
 }

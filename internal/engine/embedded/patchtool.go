@@ -295,11 +295,7 @@ func (g patchGate) recheck(targets patch.Targets, approved []string) string {
 func patchTargets(cwd string, hunks []patch.Hunk) patch.Targets {
 	targets := patch.Targets{}
 	for _, p := range patch.Paths(cwd, hunks) {
-		if target, ok := sandbox.Canonical(p); ok {
-			targets[p] = target
-		} else {
-			targets[p] = sandbox.ResolvePath(p)
-		}
+		targets[p] = canonicalPath(p)
 	}
 
 	return targets

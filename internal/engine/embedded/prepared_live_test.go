@@ -93,3 +93,35 @@ func TestPreparedContextFullHistoryNewPath(t *testing.T) {
 	assert.Contains(t, text, "fresh target rules")
 	assert.NotContains(t, text, "too many directories")
 }
+
+func TestPreparedContextNewAncestor(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
+	ruleFile(t, e.Workspace, "api/db/AGENTS.md", "existing leaf")
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "check api/db/main.go")
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "new parent")
+	send(t, s, ev, "continue")
+	send(t, s, ev, "continue again")
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "new parent")
+	assert.Equal(t, req[1].DeveloperTexts, req[2].DeveloperTexts)
+}
+
+func TestPreparedContextKeepFullRules(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "four"})
+	ruleFile(t, e.Workspace, "aaa/AGENTS.md", "abcdefghij")
+	ruleFile(t, e.Workspace, "bbb/AGENTS.md", "other rule")
+	cfg := preparedConfig(e)
+	cfg.InstructionScope.MaxBytes = 10
+	s, ev := preparedSession(t, cfg, e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "check aaa/a.go and bbb/b.go")
+	send(t, s, ev, "check bbb/b.go")
+	send(t, s, ev, "continue")
+	send(t, s, ev, "check aaa/a.go and bbb/b.go")
+	req := e.llm.Requests()
+	require.Len(t, req, 4)
+	assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "other rule")
+	assert.Equal(t, req[1].DeveloperTexts, req[2].DeveloperTexts)
+	assert.Equal(t, req[1].DeveloperTexts, req[3].DeveloperTexts)
+}

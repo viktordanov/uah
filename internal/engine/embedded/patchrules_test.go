@@ -138,3 +138,37 @@ func TestPatchRulesChangedAfterLimit(t *testing.T) {
 	assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "Truncated")
 	assert.Contains(t, strings.Join(req[1].ToolOutputs, "\n"), "Instructions changed")
 }
+
+func TestPatchRulesCanonicalWorkspace(t *testing.T) {
+	e := newEnv(t, applyPatch(apiPatch)...)
+	path := ruleFile(t, e.Workspace, "api/AGENTS.md", "stop before adding")
+	alias := filepath.Join(filepath.Dir(e.Workspace), strings.ToUpper(filepath.Base(e.Workspace)))
+	if _, err := os.Stat(alias); err != nil || alias == e.Workspace {
+		t.Skip("case-sensitive workspace")
+	}
+	cfg := preparedConfig(e)
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	settings.Workspace = alias
+	cfg.Sandbox.Workspace = alias
+	s, ev := preparedSession(t, cfg, settings, "")
+	send(t, s, ev, "add a file")
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	assert.Contains(t, strings.Join(req[1].ToolOutputs, "\n"), "stop before adding")
+	assert.NoFileExists(t, filepath.Join(filepath.Dir(path), "new.go"))
+}
+
+func TestPatchRulesKeepFullRules(t *testing.T) {
+	change := "*** Add File: aaa/new.go\n+package aaa\n*** Add File: bbb/new.go\n+package bbb"
+	e := newEnv(t, append([]fakellm.Reply{{Text: "one"}, {Text: "two"}}, applyPatch(change)...)...)
+	ruleFile(t, e.Workspace, "aaa/AGENTS.md", "abcdefghij")
+	ruleFile(t, e.Workspace, "bbb/AGENTS.md", "other rule")
+	cfg := preparedConfig(e)
+	cfg.InstructionScope.MaxBytes = 10
+	s, ev := preparedSession(t, cfg, e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "check aaa/a.go")
+	send(t, s, ev, "check bbb/b.go")
+	send(t, s, ev, "add both")
+	assert.FileExists(t, filepath.Join(e.Workspace, "aaa/new.go"))
+	assert.FileExists(t, filepath.Join(e.Workspace, "bbb/new.go"))
+}

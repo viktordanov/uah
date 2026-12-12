@@ -135,3 +135,41 @@ func TestScopeVersionsIncludeHiddenTail(t *testing.T) {
 	_, err := scope.ForPaths([]string{"api/db/a.go"}, false)
 	require.ErrorContains(t, err, "verification limit")
 }
+
+func TestScopeDoesNotExpandPartialDirective(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "@guide.md")
+	scopedFile(t, root, "api/guide", "wrong")
+	scopedFile(t, root, "api/guide.md", "right")
+	scope := instructions.Scope{Root: root, MaxBytes: 6}
+	first, err := scope.ForPaths([]string{"api/main.go"}, false)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.True(t, first[0].Truncated)
+	assert.NotContains(t, first[0].Text, "@guide")
+	assert.NotContains(t, first[0].Text, "<inclu")
+	scopedFile(t, root, "api/guide", "different")
+	second, err := scope.ForPaths([]string{"api/main.go"}, false)
+	require.NoError(t, err)
+	assert.Equal(t, first, second, "the similarly named file must never have been read")
+}
+
+func TestScopeVersionIndependentOfDisplayBudget(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "a/AGENTS.md", strings.Repeat("x", 256))
+	scopedFile(t, root, "b/AGENTS.md", "@guide.md")
+	scopedFile(t, root, "b/guide.md", "the real guide")
+	scope := instructions.Scope{Root: root, MaxBytes: 256}
+	all, err := scope.ForPaths([]string{"a/f", "b/g"}, false)
+	require.NoError(t, err)
+	only, err := scope.ForPaths([]string{"b/g"}, false)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	require.Len(t, only, 1)
+	assert.Empty(t, all[1].Text)
+	assert.Contains(t, only[0].Text, "the real guide")
+	assert.NotEmpty(t, only[0].Version)
+	assert.Equal(t, all[1].Version, only[0].Version)
+}
