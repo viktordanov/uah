@@ -165,6 +165,8 @@ type Model struct {
 	// findGen is the newest transcript search's generation, so a stale
 	// one stops early (find.go).
 	findGen *atomic.Int64
+	// transcriptGen lets a background resolver abandon a replaced transcript.
+	transcriptGen *atomic.Int64
 	// pointer is where the mouse is while a drag selects text, and
 	// edgeTicking says the drag's edge scroll waits for its tick (mouse.go).
 	pointer struct {
@@ -208,7 +210,7 @@ func New(ctx context.Context, deps Deps) Model {
 	m := Model{
 		ctx: ctx, deps: deps, st: st,
 		cache: render.NewCache(render.Amber), theme: render.Amber, composer: newComposer(render.NewStyles(render.Amber)),
-		calls: &calls{}, findGen: &atomic.Int64{},
+		calls: &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
 	}
 	if deps.History != nil {
 		m.prompts = history.NewRecorder(*deps.History)
@@ -277,6 +279,10 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 		}
 		if m.st.Find != nil && (nm.st.Find == nil || !nm.st.Find.Searching) {
 			nm.findGen.Store(0)
+		}
+		if nm.transcriptGen != nil && nm.transcriptGen.Load() != nm.st.TranscriptGen {
+			nm.transcriptGen.Store(nm.st.TranscriptGen)
+			nm.cache.ForgetWindow()
 		}
 		nm.fitComposer()
 		nm = nm.anchor()
@@ -363,8 +369,8 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited, state.UsageLoaded, state.CacheLoaded, state.Copied,
 		state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found, state.ContinueFind:
 		return m.dispatch(msg)
-	case state.LinksResolved, state.PeekLoaded, state.FileOpened, state.LinkTimer:
-		return m.now().dispatch(msg) // a toast starts now, not at the last tick
+	case peekResult, state.LinksResolved, state.PeekLoaded, state.FileOpened, state.LinkTimer:
+		return m.onLinkResult(msg)
 	}
 
 	return m, nil
@@ -378,12 +384,15 @@ func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 	m.st.Priority = msg.sess.Priority()
 	m.st.Yolo = msg.sess.Yolo()
 	var cmds []term.Cmd
-	if len(msg.history) > 0 {
+	// SessionOpened is still in the event stream. No lookup can use
+	// the previous workspace in the meantime, even on a reopen.
+	m.st.Settings.Workspace = ""
+	if len(msg.history) > 0 || m.st.SessionID != "" {
 		var effects []state.Effect
 		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history, OlderRuns: msg.older.Len(), OlderStats: msg.stats})
 		for _, e := range effects {
 			switch e.(type) {
-			case state.EffResolveLinks, state.EffShowImage, state.EffDropImages: // the loaded messages' file links and images
+			case state.EffShowImage, state.EffDropImages:
 				cmds = append(cmds, m.run(e))
 			}
 		}
@@ -444,8 +453,8 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 			m.watchIntent = m.viewIntent
 
 			continue
-		case state.EffViewAgent:
-			m.viewIntent++ // the latest request wins (onAgentOpened)
+		case state.EffViewAgent, state.EffClear:
+			m.viewIntent++ // a clear also calls off a view still opening
 		}
 		if a, ok := e.(state.EffAdvisor); ok && m.previewsAdvisor(a) {
 			cmds = append(cmds, m.advisorBeforeSession(a))

@@ -61,7 +61,7 @@ func TestPinnedLinkResolutionIsNotOutput(t *testing.T) {
 	s.NewBelow = false
 	pin, before := s.Anchor, s.Scroll
 	resolved := state.ResolvedLinks{Key: key, Text: text, Links: map[string]state.FileLink{"here.go": {Path: "/w/here.go"}}}
-	s, _ = state.Reduce(s, state.LinksResolved{Messages: []state.ResolvedLinks{resolved}})
+	s, _ = state.Reduce(s, state.LinksResolved{Generation: s.TranscriptGen, Messages: []state.ResolvedLinks{resolved}})
 	report()
 	assert.Equal(t, pin, s.Anchor)
 	assert.Equal(t, before, s.Scroll, "OSC 8 changes no text geometry")

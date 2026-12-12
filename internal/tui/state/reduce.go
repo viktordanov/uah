@@ -105,7 +105,6 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 	case session.SessionOpened:
 		if e.ID != s.SessionID {
 			s.resetTranscript()
-			s.View = nil
 		}
 		s.AskerView = ""
 		s.SessionID, s.Resumed, s.Engine, s.Settings = e.ID, e.Resumed, e.Engine, e.Settings
@@ -393,9 +392,10 @@ func (s *State) nextKey(prefix string) string {
 }
 
 func (s *State) resetTranscript() {
-	if s.Find != nil {
-		s.Find, s.Status = nil, ""
+	if s.Find != nil || s.Backtrack != nil {
+		s.Find, s.Backtrack, s.Status = nil, nil, ""
 	}
+	s.View, s.loadedWorkspace = nil, ""
 	s.resetItems()
 	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
 	s.toBottom()

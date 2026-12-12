@@ -40,17 +40,22 @@ func Screen(s state.State, c *Cache, f Frame) (string, int) {
 	return strings.Join(c.styles.overlayPeek(strings.Split(out, "\n"), s, f.Width, f.Height), "\n"), row
 }
 
+// ForgetWindow retires the last frame's hit targets. A click can arrive
+// between replacing the transcript and drawing its first frame.
+func (c *Cache) ForgetWindow() {
+	c.rows, c.window, c.pill = nil, nil, cells{row: -1}
+	if c.view != nil {
+		c.view.rows, c.view.window = nil, nil
+	}
+}
+
 func screen(s state.State, c *Cache, f Frame) (string, int) {
+	c.ForgetWindow()
 	if f.Width <= 0 || f.Height <= 0 {
 		return "", 0
 	}
-	// Only the visible frame needs mouse coordinates and styled rows.
-	c.rows, c.window = nil, nil
-	if c.view != nil {
-		c.view.rows, c.view.window = nil, nil
-		if s.View == nil {
-			c.view, c.viewID, c.viewGen = nil, "", 0
-		}
+	if c.view != nil && s.View == nil {
+		c.view, c.viewID, c.viewGen = nil, "", 0
 	}
 	c.styles.setLinks(s)
 	c.styles.setGraphics(s)

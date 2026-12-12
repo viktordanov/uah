@@ -211,6 +211,9 @@ type State struct {
 	// are not looked up yet (links.go).
 	pressed  *FileLink
 	unlinked []string
+	// TranscriptGen changes whenever the transcript is replaced, even
+	// for a clear or a reopen of the same session and workspace.
+	TranscriptGen int64
 	// Graphics is whether the terminal draws images, and the images of
 	// your messages it shows (graphics.go).
 	Graphics Graphics

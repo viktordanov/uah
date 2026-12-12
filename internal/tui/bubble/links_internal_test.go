@@ -101,7 +101,7 @@ func TestResolveLinks(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(ws, "a.go"), filepath.Join(ws, "in.go")))
 	require.NoError(t, os.Symlink(outside, filepath.Join(ws, "out.go")))
 	words := []string{"a.go", "pkg/b.go:3", ws + "/a.go", "~/pkg/b.go", "in.go", "out.go", outside, "missing.go", "pkg", "../outside.go"}
-	got := resolveLinks(state.EffResolveLinks{Workspace: ws, Home: ws, Messages: []state.LinkWords{{Key: "k", Text: "t", Words: words}}})
+	got := resolveLinks(state.EffResolveLinks{Workspace: ws, Home: ws, Messages: []state.LinkWords{{Key: "k", Text: "t", Words: words}}}, func() bool { return false })
 	require.Len(t, got.Messages, 1)
 	assert.Equal(t, map[string]state.FileLink{
 		"a.go":       {Path: filepath.Join(ws, "a.go")},

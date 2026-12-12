@@ -171,7 +171,7 @@ func TestLinks_MarkdownWords(t *testing.T) {
 	require.Len(t, ask.Messages, 1, "the finished message is looked up")
 	assert.Equal(t, []string{"internal/tui/state/peek.go:12", "README.md", "docs/missing.md", long}, ask.Messages[0].Words, "outside the fence, once each")
 	m := ask.Messages[0]
-	s = apply(s, state.LinksResolved{Messages: []state.ResolvedLinks{{Key: m.Key, Text: m.Text, Links: map[string]state.FileLink{
+	s = apply(s, state.LinksResolved{Generation: ask.Generation, Messages: []state.ResolvedLinks{{Key: m.Key, Text: m.Text, Links: map[string]state.FileLink{
 		"internal/tui/state/peek.go:12": {Path: ws + "/internal/tui/state/peek.go", Line: 12},
 		"README.md":                     {Path: ws + "/README.md"},
 		long:                            {Path: ws + "/" + long},
@@ -289,7 +289,7 @@ func TestLinks_WebLinkOverFileWord(t *testing.T) {
 	s := linksOn(apply(base(), core.RunStarted{At: t0, RunID: "r1"}))
 	s = apply(s, core.AssistantMessage{At: t0, Text: text, Final: true})
 	key := s.Items[len(s.Items)-1].Key
-	s = apply(s, state.LinksResolved{Messages: []state.ResolvedLinks{{Key: key, Text: text, Links: map[string]state.FileLink{
+	s = apply(s, state.LinksResolved{Generation: s.TranscriptGen, Messages: []state.ResolvedLinks{{Key: key, Text: text, Links: map[string]state.FileLink{
 		"README.md": {Path: ws + "/README.md"},
 	}}}})
 	found := linksShown(t, s, 80, 20)

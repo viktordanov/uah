@@ -115,11 +115,11 @@ func TestLinks_MessageWordsLookedUp(t *testing.T) {
 	_, again := apply(s, state.Tick{Now: t0})
 	assert.Empty(t, again, "asked once")
 
-	s, _ = apply(s, state.LinksResolved{Messages: []state.ResolvedLinks{{Key: m.Key, Text: m.Text, Links: map[string]state.FileLink{"a.go:12": {Path: "/w/a.go", Line: 12}}}}})
+	s, _ = apply(s, state.LinksResolved{Generation: ask.Generation, Messages: []state.ResolvedLinks{{Key: m.Key, Text: m.Text, Links: map[string]state.FileLink{"a.go:12": {Path: "/w/a.go", Line: 12}}}}})
 	it := s.Items[len(s.Items)-1]
 	assert.Equal(t, map[string]state.FileLink{"a.go:12": {Path: "/w/a.go", Line: 12}}, it.Links)
 
-	s, _ = apply(s, state.LinksResolved{Messages: []state.ResolvedLinks{{Key: m.Key, Text: "older text", Links: map[string]state.FileLink{"b.go": {Path: "/w/b.go"}}}}})
+	s, _ = apply(s, state.LinksResolved{Generation: ask.Generation, Messages: []state.ResolvedLinks{{Key: m.Key, Text: "older text", Links: map[string]state.FileLink{"b.go": {Path: "/w/b.go"}}}}})
 	assert.NotContains(t, s.Items[len(s.Items)-1].Links, "b.go", "for another text: dropped")
 
 	early := state.New(t0)

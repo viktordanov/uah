@@ -78,7 +78,10 @@ func (head *frontSpace[T]) push(rows []T, next T) []T {
 
 func (s *State) resetItems() {
 	s.Items, s.itemHead, s.index = nil, nil, itemPositions{}
-	s.agentIDs, s.agentHead = nil, nil
+	s.agentIDs, s.agentHead, s.streaming = nil, nil, nil
+	s.TranscriptGen++
+	s.pressed, s.waiting, s.unlinked, s.Peek = nil, nil, nil, nil
+	s.Selection, s.click = nil, clicks{}
 }
 
 // ItemOffset is an item's position relative to the original page. Unlike

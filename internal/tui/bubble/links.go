@@ -44,17 +44,53 @@ const (
 	binaryProbe = 8 << 10
 )
 
+// A closed preview can reopen the same link before the old read arrives.
+// Only the update loop inspects owner, by identity.
+type peekResult struct {
+	owner  *state.Peek
+	loaded state.PeekLoaded
+}
+
+func (m Model) onLinkResult(msg term.Msg) (term.Model, term.Cmd) {
+	if preview, ok := msg.(peekResult); ok {
+		if preview.owner != m.st.Peek {
+			return m, nil
+		}
+		msg = preview.loaded
+	}
+
+	return m.now().dispatch(msg) // a toast starts now, not at the last tick
+}
+
 // runLinks runs the file links' effects; ok is false for any other.
 func (m Model) runLinks(e state.Effect) (term.Cmd, bool) {
 	switch e := e.(type) {
 	case state.EffLinkTimer:
 		return term.Tick(e.After, func(time.Time) term.Msg { return state.LinkTimer{Seq: e.Seq} }), true
 	case state.EffResolveLinks:
-		return func() term.Msg { return resolveLinks(e) }, true
+		ctx, active := m.ctx, m.transcriptGen
+		stale := func() bool { return ctx.Err() != nil || active.Load() != e.Generation }
+
+		return func() term.Msg {
+			out := resolveLinks(e, stale)
+			if stale() {
+				return nil
+			}
+
+			return out
+		}, true
 	case state.EffPeekFile:
 		styles, rows := m.cache.Styles(), render.PeekRows(m.w, m.h)
+		owner, gen := m.st.Peek, m.st.TranscriptGen
+		ctx, active := m.ctx, m.transcriptGen
 
-		return func() term.Msg { return readPeek(e.Link, styles, rows) }, true
+		return func() term.Msg {
+			if ctx.Err() != nil || active.Load() != gen {
+				return nil
+			}
+
+			return peekResult{owner: owner, loaded: readPeek(e.Link, styles, rows)}
+		}, true
 	case state.EffEditFile:
 		return m.editFile(e.Link), true
 	case state.EffOpenFile:
@@ -66,19 +102,28 @@ func (m Model) runLinks(e state.Effect) (term.Cmd, bool) {
 
 // resolveLinks finds which words of each message name a regular file in
 // the workspace.
-func resolveLinks(e state.EffResolveLinks) state.LinksResolved {
+func resolveLinks(e state.EffResolveLinks, stale func() bool) state.LinksResolved {
+	out := state.LinksResolved{Generation: e.Generation}
+	if stale() {
+		return out
+	}
 	root, err := filepath.EvalSymlinks(e.Workspace)
 	if err != nil {
-		return state.LinksResolved{}
+		return out
 	}
-	var out state.LinksResolved
 	for _, msg := range e.Messages {
+		if stale() {
+			break
+		}
 		words := msg.Candidates()
 		if len(words) == 0 {
 			continue
 		}
 		links := map[string]state.FileLink{}
 		for _, w := range words {
+			if stale() {
+				return out
+			}
 			p, line, end := state.SplitLines(w)
 			path := expand(p, e.Workspace, e.Home)
 			resolved, err := regularFile(path)

@@ -1,7 +1,6 @@
 package state
 
 import (
-	"cmp"
 	"path"
 	"regexp"
 	"slices"
@@ -70,6 +69,7 @@ type (
 	// regular file in the workspace (Home for ~); the answer is
 	// LinksResolved.
 	EffResolveLinks struct {
+		Generation      int64
 		Workspace, Home string
 		Messages        []LinkWords
 	}
@@ -81,7 +81,10 @@ type (
 	}
 	// LinksResolved are the words that name files, per message: Links
 	// maps a word, as LinkWord gives it, to its file.
-	LinksResolved struct{ Messages []ResolvedLinks }
+	LinksResolved struct {
+		Generation int64
+		Messages   []ResolvedLinks
+	}
 	// ResolvedLinks are one message's links, for the text they were found
 	// in.
 	ResolvedLinks struct {
@@ -240,7 +243,9 @@ const maxLinkWords = 64
 // resolveLinks asks for the queued messages' words. A missing workspace
 // leaves them queued. Negative item offsets belong to prepended pages.
 func (s *State) resolveLinks() []Effect {
-	workspace := cmp.Or(s.Settings.Workspace, s.loadedWorkspace)
+	// A historical run's workspace is useful for shortening tool labels.
+	// Resolve links only in the active session's workspace, once known.
+	workspace := s.Settings.Workspace
 	if workspace == "" {
 		return nil
 	}
@@ -267,12 +272,14 @@ func (s *State) resolveLinks() []Effect {
 		return nil
 	}
 
-	return []Effect{EffResolveLinks{Workspace: workspace, Home: s.Home, Messages: msgs}}
+	return []Effect{EffResolveLinks{Generation: s.TranscriptGen, Workspace: workspace, Home: s.Home, Messages: msgs}}
 }
 
-// linksResolved puts each message's links on it, when its text is still
-// the one they were found in.
+// Keys and text can recur verbatim on a new session's older pages.
 func (s *State) linksResolved(e LinksResolved) {
+	if e.Generation != s.TranscriptGen {
+		return
+	}
 	for _, m := range e.Messages {
 		i, ok := s.index.at(m.Key)
 		if !ok || s.Items[i].Text != m.Text || len(m.Links) == 0 {

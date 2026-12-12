@@ -221,7 +221,7 @@ func TestHistoryPageAfterLiveGrowth(t *testing.T) {
 	last := &s.Items[len(s.Items)-1]
 	key := last.Key
 	s, _ = apply(s, state.HistoryPrepended{Runs: h.Runs[:1]},
-		state.LinksResolved{Messages: []state.ResolvedLinks{{Key: key, Text: "file.go", Links: map[string]state.FileLink{"file.go": {Path: "/w/file.go"}}}}})
+		state.LinksResolved{Generation: s.TranscriptGen, Messages: []state.ResolvedLinks{{Key: key, Text: "file.go", Links: map[string]state.FileLink{"file.go": {Path: "/w/file.go"}}}}})
 	require.Same(t, last, &s.Items[len(s.Items)-1], "a tail append lost the space reserved for the next page")
 	assert.Equal(t, "/w/file.go", last.Links["file.go"].Path)
 	assert.Equal(t, "still here", item(t, s, "msg:kept").Text)

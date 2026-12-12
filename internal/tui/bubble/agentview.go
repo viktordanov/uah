@@ -15,6 +15,9 @@ type (
 	// (Model.viewIntent).
 	agentOpenedMsg struct {
 		w      *session.AgentWatch
+		err    error
+		gen    int // the session that requested this watch
+		watch  int // on reopen, the watch that ended
 		intent int
 		// reopen is a watch opened again for the view shown, after its
 		// events ended (onAgentWatchEnded).
@@ -54,18 +57,17 @@ func (m Model) watchAgent(id string) term.Cmd { return m.watchAgentFor(id, m.vie
 // watchAgentFor starts following an agent for the view request intent, or
 // again for the view shown (reopen).
 func (m Model) watchAgentFor(id string, intent int, reopen bool) term.Cmd {
-	sess := m.sess
+	sess, gen, watch := m.sess, m.gen, m.watchGen
 
 	return func() term.Msg {
+		msg := agentOpenedMsg{gen: gen, watch: watch, intent: intent, reopen: reopen}
 		if sess == nil {
-			return state.Failed{Err: errNoSession}
-		}
-		w, err := sess.WatchAgent(id)
-		if err != nil {
-			return state.Failed{Err: err}
+			msg.err = errNoSession
+		} else {
+			msg.w, msg.err = sess.WatchAgent(id)
 		}
 
-		return agentOpenedMsg{w: w, intent: intent, reopen: reopen}
+		return msg
 	}
 }
 
@@ -77,11 +79,17 @@ func (m Model) watchAgentFor(id string, intent int, reopen bool) term.Cmd {
 // still opening was called off meanwhile, since the shown view's events
 // ended and nothing else would bring them back.
 func (m Model) onAgentOpened(msg agentOpenedMsg) (term.Model, term.Cmd) {
-	shown := msg.reopen && m.st.View != nil && m.st.View.ID == msg.w.ID
-	if msg.intent != m.viewIntent && !shown {
-		msg.w.Stop()
+	shown := msg.reopen && msg.w != nil && m.st.View != nil && m.st.View.ID == msg.w.ID
+	stale := msg.gen != m.gen || (msg.reopen && msg.watch != m.watchGen)
+	if stale || (msg.intent != m.viewIntent && !shown) {
+		if msg.w != nil {
+			msg.w.Stop()
+		}
 
 		return m, nil
+	}
+	if msg.err != nil {
+		return m.dispatch(state.Failed{Err: msg.err})
 	}
 	m.stopWatch()
 	m.watch = msg.w
