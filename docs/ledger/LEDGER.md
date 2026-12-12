@@ -11,7 +11,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | open | Not started |
-| P3 | Keep resume flat in long sessions | open | Agent: checkpoint compaction and measure request reconstruction on a library branch |
+| P3 | Keep resume flat in long sessions | in progress | Agent: verify request equivalence, recovery and allocation |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
@@ -21,13 +21,12 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 168 | Audio input | open | Not started |
 | 170 | Keep prepared context current | in progress | Agent: check changes to nested rules and patch targets |
 | 171 | Bound optional MCP startup | in progress | Agent: check the final snapshot and reconnect behavior |
-| 172 | Distinguish incomplete reviews | in progress | Agent: exercise strict output and changed-line checks |
+| 172 | Distinguish incomplete reviews | in progress | Agent: review strict mode and scope checks |
 | 173 | Keep verified tool outcomes | in progress | Agent: check job identities and late tool results |
-| 174 | Highlight streaming code once | in progress | Agent: run final gates |
 | 175 | Account for session disk use | in progress | Agent: verify startup, migration and accounting |
 | 176 | Generate model catalog updates | in progress | Agent: replay the two-source update and check the fallback chain |
 | 177 | Pin Memoria consistently | in progress | Agent: finish packet review and run checks |
-| 178 | Page scrollback | open | Agent: measure cold jumps, resize and retained memory |
+| 178 | Page scrollback | in progress | Agent: measure paged history and anchored resize |
 | 179 | Reclaim managed caches | open | Agent: check leases, races, interrupted cleanup and resume |
 | 180 | Compare upstream contracts | open | Agent: test unchanged, renamed and conflicting inputs |
 | 181 | Prepare packages offline | open | Agent: verify twice and reject missing or swapped archives |
@@ -78,6 +77,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
 - 2026-12-12 · Approved local uah-core and uagent work. Keep the log authoritative and the replacements off the integration branch until the owner releases the libraries.
+- 2026-12-12 · Started `ledger/P3-checkpoint-resume` at 1eaf6681 with same-named local branches for uah-core v0.11.1 and uagent v0.9.2. The UAH worktree alone uses replacements.
 
 ### P4 · Measure the cost per command
 
@@ -155,6 +155,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/172-review-validity` from 1eaf8eb1. The compiled baseline accepted all three invalid answers.
+- 2026-12-12 · Three invalid scripted reviews now carry warnings. The valid control still passes. All four raw responses survive.
 
 ### 173 · Keep verified tool outcomes
 
@@ -163,14 +164,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/173-tool-facts` from 1eaf8eb1. The scripted compaction kept one of two failures and invented an exit status.
-
-### 174 · Highlight streaming code once
-
-**Intent.** Avoid re-highlighting each growing code prefix. Preserve the final colors, wrapping and copied code.
-
-**Progress.**
-- 2026-12-12 · Started `ledger/174-stream-highlighting` from 1eafa35e.
-- 2026-12-12 · The 30 fps replay kept the final screen and reduced median time in draws from 2,012 to 147 ms.
 
 ### 175 · Account for session disk use
 
@@ -202,6 +195,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Approved for the local run.
+- 2026-12-12 · Started `ledger/178-scrollback-paging` from 1eaf6681 and took 3f284c27 for the renderer. The cold 8,000-exchange baseline took 385 ms to reach the top.
 
 ### 179 · Reclaim managed caches
 
@@ -230,6 +224,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 174 | Highlight streaming code once | Reuse completed rows and defer syntax colors to fence closure or the final message. Same final screen, 2,012 to 147 ms of drawing at 30 fps (local merge 3f284c27, `ledger/174-stream-highlighting`) |
 | 2026-12-12 | 182 | Remove accidental test dependencies | Path, proxy, timer and network checks isolated. All 57 fixtures in the dry run. Test results stay uncached (local merge 2a3ce8c0, `ledger/182-test-dependencies`) |
 | 2026-12-12 | 169 | Show images in the transcript | Thumbnails of pasted images above the prompt and previews under your messages, in kitty, Ghostty and iTerm2 3.6+; released in v1.21.0 ([record](../design/inline-images.md)) |
 | 2026-12-12 | 167 | GPT-6.3 Astra and Codex 0.177 | gpt-6.3-astra listed and the default, persistent mode; released in v1.21.0 ([record](../design/gpt-6-3.md), [design](../design/persistent-mode.md)) |
