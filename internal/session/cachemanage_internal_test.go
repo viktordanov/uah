@@ -287,3 +287,37 @@ func TestPruneCachesExecutableHit(t *testing.T) {
 	require.NoError(t, os.Chtimes(dir, old, old))
 	require.Equal(t, int64(9), f.prune(t, policy).Removed)
 }
+
+func TestPrepareGoCacheShellExpansions(t *testing.T) {
+	t.Parallel()
+	sessions := filepath.Join(t.TempDir(), "sessions")
+	const id = "literal"
+	dir := GoCachePath(TempDir(sessions, id))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	var unavailable GoCacheLease
+	for _, command := range []string{
+		`git grep -F '$UAH_GO_CACHE'`,
+		`printf '%s' '${UAH_GO_CACHE}'`,
+		`echo \$UAH_GO_CACHE`,
+		`echo "\${UAH_GO_CACHE}"`,
+		`echo done # $UAH_GO_CACHE`,
+		"cat <<'EOF'\n$UAH_GO_CACHE\nEOF\n",
+		"cat <<\\EOF\n${UAH_GO_CACHE}\nEOF\n",
+		`echo $UAH_GO_CACHE_OLD`,
+		`echo ${UAH_GO_CACHE_OTHER}`,
+		`echo '$UAH_GO_CACHE`,
+	} {
+		assert.NoError(t, unavailable.PrepareGoCache(sessions, id, TempDirName, command), command)
+		assert.NoError(t, prepareTestCache(sessions, id, TempDirName, command), command)
+	}
+	assert.NoFileExists(t, filepath.Join(sessions, id+cacheRecordSuffix))
+	for _, command := range []string{
+		cacheBuild, `echo "$UAH_GO_CACHE"`, `echo ${UAH_GO_CACHE:-fallback}`,
+		`dir="$(printf %s "$UAH_GO_CACHE")"`, `echo ${other:-$UAH_GO_CACHE}`,
+		"cat <<EOF\n$UAH_GO_CACHE\nEOF\n",
+		`echo '$UAH_GO_CACHE' "$UAH_GO_CACHE"`,
+	} {
+		assert.ErrorIs(t, unavailable.PrepareGoCache(sessions, id, TempDirName, command), errNoCacheLease, command)
+		assert.ErrorContains(t, prepareTestCache(sessions, id, TempDirName, command), "ownership record", command)
+	}
+}

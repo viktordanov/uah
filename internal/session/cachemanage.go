@@ -8,14 +8,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // GoCacheEnv is an opt-in path set by uah for the session's commands.
@@ -57,12 +58,32 @@ var errNoCacheLease = errors.New("no active cache lease, reopen the session to r
 // directories in one run. The runner's session lock excludes other runs.
 var cacheRegistration sync.Mutex
 
-var cacheReference = regexp.MustCompile(`\$\{?` + GoCacheEnv + `\b`)
+// Only direct Bash parameter expansions opt in. Never interpret literal
+// text as another script or guess at malformed or unsupported syntax.
+func referencesGoCache(command string) bool {
+	if !strings.Contains(command, GoCacheEnv) || !strings.Contains(command, "$") {
+		return false
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if param, ok := n.(*syntax.ParamExp); ok && param.Param != nil && param.Param.Value == GoCacheEnv {
+			found = true
+		}
+
+		return !found
+	})
+
+	return found
+}
 
 // PrepareGoCache is called at execution, after approval. An indirect use
 // that created a directory before registration cannot grant ownership.
 func (lease GoCacheLease) PrepareGoCache(sessionsDir, id, scratch, command string) error {
-	if !cacheReference.MatchString(command) {
+	if !referencesGoCache(command) {
 		// Prepared shells can still advertise the path to a script.
 		// A session that never held a lease advertises an empty value.
 		if lease != nil && !lease.available(sessionsDir, id) {

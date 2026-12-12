@@ -325,3 +325,50 @@ func TestPruneCachesLastCandidateChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCachesRetainedOverage(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"pinned", "too recent", "after final unlink", "growth"} {
+		t.Run(change, func(t *testing.T) {
+			cold := cacheSession(t, t.TempDir(), "cold", "", 4*time.Hour)
+			protected := cacheSession(t, cold.state, "protected", "", time.Hour)
+			if change != "too recent" {
+				cacheWrite(t, filepath.Join(protected.dir, cachePin), "")
+			}
+			sessions, idx := cold.index(t)
+			require.NoError(t, lockCachePrune(sessions))
+			var out CachePrune
+			require.NoError(t, out.discover(t.Context(), sessions, idx))
+			require.Equal(t, int64(6), out.Managed)
+			slices.SortFunc(out.Caches, func(a, b CacheItem) int { return a.LastUsed.Compare(b.LastUsed) })
+			ctx := t.Context()
+			trim := func() { require.NoError(t, os.Remove(protected.payload)) }
+			switch change {
+			case "after final unlink":
+				ctx = afterCacheUnlink{Context: ctx, first: cold.payload, change: sync.OnceFunc(trim)}
+			case "growth":
+				cacheData(t, protected.dir, "added")
+			default:
+				trim()
+			}
+			for _, remove := range []bool{false, true} {
+				if change == "after final unlink" && !remove {
+					continue
+				}
+				report := out
+				report.Caches = slices.Clone(out.Caches)
+				err := report.apply(ctx, sessions, idx, CachePolicy{Delete: remove, Budget: new(int64), OlderThan: 2 * time.Hour}, time.Now())
+				require.ErrorContains(t, err, "cannot determine cache budget")
+				assert.Zero(t, report.OverBudget)
+				assert.Equal(t, int64(3), report.Selected)
+				if remove {
+					assert.Equal(t, int64(3), report.Removed)
+					assert.NoFileExists(t, cold.payload)
+				} else {
+					assert.Zero(t, report.Removed)
+					assert.FileExists(t, cold.payload)
+				}
+			}
+		})
+	}
+}

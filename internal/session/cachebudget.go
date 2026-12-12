@@ -23,7 +23,7 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 		if err := budget.checkComplete(); err != nil {
 			return err
 		}
-		defer func() { budget.finish(out, remaining) }()
+		defer budget.markSkipped()
 	}
 	for i := range out.Caches {
 		if err := ctx.Err(); err != nil {
@@ -59,7 +59,17 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 		}
 	}
 
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if budget != nil && remaining > budget.limit {
+		if err := budget.checkRetained(ctx, sessions, idx); err != nil {
+			return err
+		}
+		out.OverBudget = remaining - budget.limit
+	}
+
+	return nil
 }
 
 // account returns the exact reduction in the working total, including
@@ -87,12 +97,28 @@ func (b *cacheBudget) checkComplete() error {
 	return nil
 }
 
-// An invalidated total cannot support an exact overage in a partial
-// report. Keep counts of actions already taken and explain later skips.
-func (b *cacheBudget) finish(out *CachePrune, remaining int64) {
-	if !b.changed {
-		out.OverBudget = max(remaining-b.limit, 0)
+// A candidate alone can justify eviction. An exact overage also needs
+// the sizes of every retained managed cache, even one empty at discovery.
+func (b *cacheBudget) checkRetained(ctx context.Context, sessions *os.File, idx cacheIndex) error {
+	for i := range b.caches {
+		c := &b.caches[i]
+		if c.retained() {
+			if err := b.remeasure(ctx, sessions, idx, c); err != nil {
+				return err
+			}
+		}
+	}
 
+	return ctx.Err()
+}
+
+func (c *CacheItem) retained() bool {
+	return c.Kind == managedCache && c.Action != "deleted" && c.Action != "would delete"
+}
+
+// Keep counts of actions already taken and explain later skips.
+func (b *cacheBudget) markSkipped() {
+	if !b.changed {
 		return
 	}
 	for i := range b.caches {
@@ -116,7 +142,7 @@ func (b *cacheBudget) confirm(ctx context.Context, sessions *os.File, idx cacheI
 			return nil
 		}
 		other := &b.caches[i]
-		if other == candidate || other.Kind != managedCache || other.Bytes == 0 || other.Action == "deleted" || other.Action == "would delete" {
+		if other == candidate || !other.retained() || other.Bytes == 0 {
 			continue
 		}
 		if err := b.remeasure(ctx, sessions, idx, other); err != nil {
