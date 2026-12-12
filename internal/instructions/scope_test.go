@@ -292,12 +292,14 @@ func TestScopeDoesNotExpandPartialNestedDirective(t *testing.T) {
 	scopedFile(t, root, "api/AGENTS.md", "@outer")
 	scopedFile(t, root, "api/outer", strings.Repeat(" ", instructions.MaxIncludeBytes+1-len("@guide"))+"@guide.md")
 	scopedFile(t, root, "api/guide", "wrong file")
+	scopedFile(t, root, "api/guide.md", "right file, beyond the limit")
 	scope := instructions.Scope{Root: root}
 	rules, err := scope.ForPaths([]string{"api/main.go"})
 	require.NoError(t, err)
 	require.Len(t, rules, 1)
 	assert.True(t, rules[0].Truncated)
 	assert.NotContains(t, rules[0].Text, "wrong file")
+	assert.NotContains(t, rules[0].Text, "right file, beyond the limit")
 }
 
 func TestScopedIncludeNamesLongTarget(t *testing.T) {

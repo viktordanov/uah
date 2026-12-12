@@ -26,6 +26,8 @@ type scopedReader struct {
 	aliases   []RootAlias
 	workspace string // trusted relative path, only during a project refresh
 	left      int64
+	includes  int
+	buffer    []byte // shared by sequential reads, including recursive verification
 	version   hash.Hash
 	identity  string
 	linked    string // verified in-root target of a selected rule
@@ -63,19 +65,24 @@ func (r *scopedReader) allowed(rel string, rule bool) bool {
 	return allowedPath(belowWorkspace(r.workspace, rel))
 }
 
+type scopedSource struct {
+	data   []byte   // startup bytes, or scoped prefix with one lookahead byte
+	hidden []string // complete directives omitted from the prefix
+}
+
 // read never follows a link at open. Only a selected instruction file
 // may refer to a plain file by one safe link. An @ include must name
 // an ordinary file directly.
-func (r *scopedReader) read(rel string, limit int, rule bool, skip func(string) bool) ([]byte, error) {
+func (r *scopedReader) read(rel string, limit int, rule bool, skip func(string) bool) (scopedSource, error) {
 	if rule {
 		r.linked = ""
 	}
 	if !r.allowed(rel, rule) {
-		return nil, fs.ErrPermission
+		return scopedSource{}, fs.ErrPermission
 	}
 	dir, err := r.directory(filepath.Dir(rel))
 	if err != nil {
-		return nil, err
+		return scopedSource{}, err
 	}
 	if dir != r.root {
 		defer dir.Close()
@@ -83,34 +90,34 @@ func (r *scopedReader) read(rel string, limit int, rule bool, skip func(string) 
 	name := filepath.Base(rel)
 	info, err := dir.Lstat(name)
 	if err != nil {
-		return nil, err
+		return scopedSource{}, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		if !rule {
-			return nil, errRuleLink
+			return scopedSource{}, errRuleLink
 		}
 
 		return r.linkedRule(dir, rel, limit)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fs.ErrNotExist
+		return scopedSource{}, fs.ErrNotExist
 	}
 	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return scopedSource{}, err
 	}
 	defer f.Close()
 	current, err := f.Stat()
 	if err != nil || !os.SameFile(info, current) {
-		return nil, fs.ErrInvalid
+		return scopedSource{}, fs.ErrInvalid
 	}
 
 	r.identity = includeIdentity(current)
 	if skip != nil && skip(r.identity) {
-		return nil, nil
+		return scopedSource{}, nil
 	}
 	if current.Size() > r.left {
-		return nil, errRuleScan
+		return scopedSource{}, errRuleScan
 	}
 
 	return r.content(f, limit)
@@ -165,32 +172,32 @@ func childDirectory(dir *os.Root, name string) (*os.Root, error) {
 
 // Resolve the link syntactically, never by probing a destination outside
 // the root. A broken or indirect link is uncertain, not a deletion.
-func (r *scopedReader) linkedRule(dir *os.Root, rel string, limit int) ([]byte, error) {
+func (r *scopedReader) linkedRule(dir *os.Root, rel string, limit int) (scopedSource, error) {
 	target, err := dir.Readlink(filepath.Base(rel))
 	if err != nil {
-		return nil, errRuleLink
+		return scopedSource{}, errRuleLink
 	}
 	base := filepath.Dir(rel)
 	if filepath.IsAbs(target) {
 		if filepath.Clean(target) != target {
-			return nil, errRuleLink
+			return scopedSource{}, errRuleLink
 		}
 		base = "."
 		target, err = filepath.Rel(r.root.Name(), r.absoluteTarget(target))
 		if err != nil || !filepath.IsLocal(target) {
-			return nil, errRuleLink
+			return scopedSource{}, errRuleLink
 		}
 	} else if !visibleRuleTarget(target) {
-		return nil, errRuleLink
+		return scopedSource{}, errRuleLink
 	}
 	path := filepath.Join(base, target)
 	if !r.allowed(path, false) || !visibleRuleTarget(belowWorkspace(r.workspace, path)) {
-		return nil, errRuleLink
+		return scopedSource{}, errRuleLink
 	}
 	r.linked = path
 	data, err := r.read(path, limit, false, nil)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errRuleLink
+		return scopedSource{}, errRuleLink
 	}
 
 	return data, err
@@ -221,7 +228,7 @@ func visibleRuleTarget(path string) bool {
 	return true
 }
 
-func (r *scopedReader) content(f *os.File, limit int) ([]byte, error) {
+func (r *scopedReader) content(f *os.File, limit int) (scopedSource, error) {
 	sum := sha256.New()
 	// Count even a failed read or a file rejected by the UTF-8 check.
 	budget := io.LimitedReader{R: f, N: r.left + 1}
@@ -229,30 +236,36 @@ func (r *scopedReader) content(f *os.File, limit int) ([]byte, error) {
 	stream := io.TeeReader(&budget, sum)
 	data, err := io.ReadAll(io.LimitReader(stream, int64(limit)+1))
 	if err != nil {
-		return nil, err
+		return scopedSource{}, err
 	}
+	source := scopedSource{data: data}
 	if len(data) > limit {
 		r.truncated = true
-		if err := verifyText(stream, data); err != nil {
-			return nil, err
+		scan := hiddenScan{reader: r, visible: lineCut(string(data[:limit]), limit)}
+		if err := scan.verifyText(stream, data); err != nil {
+			return scopedSource{}, err
 		}
+		source.hidden = scan.refs
 	}
 	if budget.N == 0 {
-		return nil, errRuleScan
+		return scopedSource{}, errRuleScan
 	}
 	_, _ = r.version.Write(sum.Sum(nil))
 	if len(data) <= limit && !utf8.Valid(data) {
-		return nil, errRuleUTF8
+		return scopedSource{}, errRuleUTF8
 	}
 
-	return data, nil
+	return source, nil
 }
 
 // The text budget can split a rune. Validate its continuation and the
 // rest of the hashed file in bounded chunks. A short invalid suffix or
 // a genuinely incomplete final rune must never look like truncation.
-func verifyText(stream io.Reader, prefix []byte) error {
-	buf := make([]byte, 32<<10)
+func (scan *hiddenScan) verifyText(stream io.Reader, prefix []byte) error {
+	if scan.reader.buffer == nil {
+		scan.reader.buffer = make([]byte, 32<<10)
+	}
+	buf := scan.reader.buffer
 	r := io.MultiReader(bytes.NewReader(prefix), stream)
 	carry := 0
 	for {
@@ -272,6 +285,9 @@ func verifyText(stream io.Reader, prefix []byte) error {
 		}
 		if !utf8.Valid(buf[:end]) {
 			return errRuleUTF8
+		}
+		if scanErr := scan.consume(buf[:end], err != nil); scanErr != nil {
+			return scanErr
 		}
 		switch err {
 		case nil:

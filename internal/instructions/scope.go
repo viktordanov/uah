@@ -424,6 +424,7 @@ type selectedRule struct {
 	Rule
 
 	source   hash.Hash
+	hidden   []string
 	linked   string
 	identity string
 }
@@ -438,18 +439,19 @@ func (s Scope) selectRule(reader *scopedReader, dir string, perFile int) (select
 			continue
 		}
 		path := filepath.Join(dir, name)
-		data, err := reader.read(path, perFile, true, nil)
+		src, err := reader.read(path, perFile, true, nil)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return selectedRule{}, fmt.Errorf("read instructions from %q: %w", path, err)
 		}
-		if len(data) == 0 {
+		if len(src.data) == 0 {
 			continue
 		}
 		f.File = filepath.Join(s.Root, path)
-		f.Text = strings.TrimSpace(instructionPrefix(string(data), perFile))
+		f.Text = strings.TrimSpace(instructionPrefix(string(src.data), perFile))
+		f.hidden = src.hidden
 		f.Truncated, f.source, f.linked, f.identity = reader.truncated, reader.version, reader.linked, reader.identity
 
 		break
@@ -472,8 +474,12 @@ func (f selectedRule) expand(x *includer, limit int) (Rule, error) {
 	}
 	reader := x.scoped
 	reader.version, reader.truncated = f.source, f.Truncated
+	x.verified = nil // each selected source has its own version
 	var err error
 	f.Text, _, err = x.expand(f.Text, f.File, 0)
+	if err == nil {
+		err = x.verifyHidden(f.hidden, f.File, 0)
+	}
 	if err != nil {
 		return Rule{}, fmt.Errorf("read instructions from %q: %w", f.File, err)
 	}

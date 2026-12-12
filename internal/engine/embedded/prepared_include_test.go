@@ -112,3 +112,58 @@ func TestPatchRulesAbsoluteIncludeInWorktree(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchRulesHiddenIncludeWhilePending(t *testing.T) {
+	for _, dir := range []string{"", "api/"} {
+		t.Run(dir+"approval", func(t *testing.T) {
+			e := newEnv(t, applyPatch(apiPatch)...)
+			cfg := preparedConfig(e)
+			cfg.InstructionScope.MaxBytes = 7
+			ruleFile(t, e.Workspace, dir+"AGENTS.md", "visible\n@docs/outer.md")
+			ruleFile(t, e.Workspace, dir+"docs/outer.md", "@policy.md")
+			policy := ruleFile(t, e.Workspace, dir+"docs/policy.md", "hidden original")
+			embedded.BeforePatchWrite(t, func() {
+				assert.NoError(t, os.WriteFile(policy, []byte("hidden revision"), 0o600))
+			})
+			s, ev := preparedSession(t, cfg, e.settings().WithMode(approval.ModeWorkspace), "")
+			send(t, s, ev, "create api/new.go")
+			req := e.llm.Requests()
+			require.Len(t, req, 2)
+			assert.NoFileExists(t, filepath.Join(e.Workspace, "api/new.go"))
+			assert.Contains(t, strings.Join(req[1].ToolOutputs, "\n"), "Instructions changed")
+			assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "Truncated")
+			for _, r := range req {
+				assert.NotContains(t, strings.Join(r.DeveloperTexts, "\n"), "hidden original")
+				assert.NotContains(t, strings.Join(r.ToolOutputs, "\n"), "hidden revision")
+			}
+		})
+	}
+}
+
+func TestPatchRulesHiddenIncludeOptOut(t *testing.T) {
+	for _, mode := range []string{"instructions off", "preparation off", "enabled"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, applyPatch(apiPatch)...)
+			cfg := preparedConfig(e)
+			cfg.InstructionScope.MaxBytes = 7
+			cfg.ContextPreparation = mode != "preparation off"
+			cfg.InstructionsOff = mode == "instructions off"
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "visible\n@missing.md")
+			s, ev := preparedSession(t, cfg, e.settings().WithMode(approval.ModeWorkspace), "")
+			send(t, s, ev, "create api/new.go")
+			req := e.llm.Requests()
+			require.Len(t, req, 2)
+			target := filepath.Join(e.Workspace, "api/new.go")
+			notes := strings.Join(req[0].DeveloperTexts, "\n")
+			if mode == "enabled" {
+				assert.NoFileExists(t, target)
+				assert.Contains(t, notes, "Could not check task instructions")
+				assert.Contains(t, strings.Join(req[1].ToolOutputs, "\n"), "could not check the instructions")
+				return
+			}
+			assert.FileExists(t, target)
+			assert.NotContains(t, notes, "missing.md")
+			assert.NotContains(t, notes, "visible")
+		})
+	}
+}

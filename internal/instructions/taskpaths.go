@@ -59,11 +59,14 @@ func taskWord(word string) string {
 		if strings.HasSuffix(clean, "/") && strings.HasPrefix(word[len(clean):], "..") {
 			return ""
 		}
-		word = linkText(unemphasize(linkText(clean)))
-		if strings.ContainsRune(word, '?') {
+		path := linkText(unemphasize(linkText(clean)))
+		// A question mark touching an unquoted filename can be a
+		// wildcard, even just before other punctuation. Only a closing
+		// Markdown delimiter separates it unambiguously from the path.
+		if n := strings.Count(word, "?"); n > 1 || n == 1 && (path == clean || strings.ContainsRune(path, '?')) {
 			return ""
 		}
-		word = locationSuffix.ReplaceAllString(word, "")
+		word = locationSuffix.ReplaceAllString(path, "")
 	}
 	if strings.Contains(word, "://") || !quoted && strings.ContainsAny(word, "$~*\\") {
 		return ""

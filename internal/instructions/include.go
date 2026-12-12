@@ -33,8 +33,10 @@ type includer struct {
 	displayRoot string
 	// own are the instruction files themselves, which are never included.
 	own map[string]bool
-	// seen are the files already expanded.
-	seen map[string]bool
+	// seen holds the depth of each displayed expansion, starting at one.
+	seen map[string]int
+	// verified tracks verification-only visits within the current rule.
+	verified map[string]int
 	// First selected or expanded path to each physical file. Startup
 	// uses ordinary paths. Scoped reads use a verified open descriptor.
 	files map[string]string
@@ -104,7 +106,7 @@ func (x *includer) initialIncludes(root, workspace, path string, visible int) *i
 }
 
 func newIncluder(files []File) *includer {
-	x := &includer{own: map[string]bool{}, seen: map[string]bool{}, files: map[string]string{}, room: MaxIncludeBytes}
+	x := &includer{own: map[string]bool{}, seen: map[string]int{}, files: map[string]string{}, room: MaxIncludeBytes}
 	for _, f := range files {
 		name := canonical(f.Path)
 		x.own[name] = true
@@ -177,24 +179,17 @@ func (x *includer) cutInclude(at int) string {
 func (x *includer) expandAt(text, path string, depth, at int) (string, []string, error) {
 	lines := strings.Split(text, "\n")
 	var included []string
-	fence := ""
+	var fence includeFence
 	for i, line := range lines {
 		if i > 0 {
 			at += len(lines[i-1]) + 1
 		}
 		trimmed := strings.TrimSpace(line)
-		if f := fenceOf(trimmed); f != "" {
-			switch fence {
-			case "":
-				fence = f
-			case f:
-				fence = ""
-			}
-
+		if fence.skip(trimmed) {
 			continue
 		}
 		ref, ok := includeRef(trimmed)
-		if !ok || fence != "" {
+		if !ok {
 			continue
 		}
 		target, err := x.resolve(filepath.Dir(path), ref)
@@ -296,20 +291,19 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 	}
 	shown := x.label(ref, target)
 	if note := x.duplicate(ref, shown, key, ""); note != "" {
-		return note, nil, nil
+		return note, nil, x.verifyDuplicate(target, "", depth)
 	}
 	if depth > MaxIncludeDepth {
 		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, shown), nil, nil
 	}
+	if x.scoped != nil {
+		if err := x.scoped.countInclude(); err != nil {
+			return "", nil, err
+		}
+	}
 	if x.room <= 0 {
-		// Exhaustion only limits the displayed text. A scoped patch
-		// must still bind the named file to its approval digest.
 		if x.scoped != nil {
-			// A zero-byte verification read must not change the outer
-			// rule's display truncation flag.
-			truncated := x.scoped.truncated
-			defer func() { x.scoped.truncated = truncated }()
-			if _, err := x.read(target, func(id string) bool { return x.duplicate(ref, shown, key, id) != "" }); err != nil {
+			if err := x.verifyOnly(target, depth); err != nil {
 				return "", nil, err
 			}
 		}
@@ -317,7 +311,7 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, shown), nil, nil
 	}
 	var id, note string
-	data, err := x.read(target, func(identity string) bool {
+	src, err := x.read(target, x.room, func(identity string) bool {
 		id = identity
 		note = x.duplicate(ref, shown, key, id)
 		return note != ""
@@ -329,16 +323,16 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 		return fmt.Sprintf("@%s (uah could not include %s: %s)", ref, target, reason(err)), nil, nil
 	}
 	if note != "" {
-		return note, nil, nil
+		return note, nil, x.verifyDuplicate(target, id, depth)
 	}
 	x.rememberFile(key, id)
-	body := string(data)
-	truncated := x.scoped != nil && len(data) > x.room
+	body := string(src.data)
+	truncated := x.scoped != nil && len(src.data) > x.room
 	if truncated {
 		body = instructionPrefix(body, x.room)
 	}
 	body = strings.TrimSpace(body)
-	x.seen[key] = true
+	x.seen[key] = depth
 	if len(body) > x.room {
 		body = cutAt(body, x.room)
 		truncated = true
@@ -351,6 +345,9 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 	mark := len(x.spans)
 	x.spans = append(x.spans, includeSpan{name: shown, key: key, start: at, cost: len(body)})
 	body, nested, err := x.expandAt(body, target, depth, at+len(header))
+	if err == nil {
+		err = x.verifyHidden(src.hidden, target, depth)
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -361,37 +358,46 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 	return expanded, append([]string{target}, nested...), nil
 }
 
-func (x *includer) duplicate(ref, shown, key, id string) string {
-	alias := x.files[id]
-	own, seen := x.own[key] || x.own[alias], x.seen[key] || x.seen[alias]
+// Selected rules own their sections. User sources belong exclusively
+// to the startup prompt, regardless of the verification route.
+func (x *includer) reserved(key, id string) (own, frozen bool) {
+	own = x.own[key] || x.own[x.files[id]]
 	if x.initial != nil {
 		sum := includeKey(key)
 		own = own || x.initial.Owner == sum || id != "" && x.initial.OwnerID == includeKey(id)
-		seen = seen || x.initial.Seen[sum] || id != "" && x.initial.Seen[includeKey(id)]
+		frozen = x.initial.Seen[sum] || id != "" && x.initial.Seen[includeKey(id)]
 	}
+
+	return own, frozen
+}
+
+func (x *includer) duplicate(ref, shown, key, id string) string {
+	own, frozen := x.reserved(key, id)
 	if own {
 		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, shown)
 	}
-	if seen {
+	if frozen || x.seen[key] != 0 || x.seen[x.files[id]] != 0 {
 		return fmt.Sprintf("@%s (%s is included above)", ref, shown)
 	}
 
 	return ""
 }
 
-func (x *includer) read(target string, skip func(string) bool) ([]byte, error) {
+func (x *includer) read(target string, limit int, skip func(string) bool) (scopedSource, error) {
 	if x.scoped == nil {
 		if skip(startupIdentity(target)) {
-			return nil, nil
+			return scopedSource{}, nil
 		}
-		return os.ReadFile(target)
+		data, err := os.ReadFile(target)
+
+		return scopedSource{data: data}, err
 	}
 	rel, err := filepath.Rel(x.scoped.root.Name(), target)
 	if err != nil {
-		return nil, fs.ErrPermission
+		return scopedSource{}, fs.ErrPermission
 	}
 
-	return x.scoped.read(rel, max(0, min(x.room, MaxIncludeBytes)), false, skip)
+	return x.scoped.read(rel, limit, false, skip)
 }
 
 // includeRef is the path of an @ line: a line that is "@" and a path with
@@ -403,6 +409,23 @@ func includeRef(line string) (string, bool) {
 	}
 
 	return ref, true
+}
+
+type includeFence string
+
+func (f *includeFence) skip(line string) bool {
+	marker := includeFence(fenceOf(line))
+	if marker == "" {
+		return *f != ""
+	}
+	switch *f {
+	case "":
+		*f = marker
+	case marker:
+		*f = ""
+	}
+
+	return true
 }
 
 // fenceOf is the fence a line opens or closes (``` or ~~~), or "".
@@ -457,9 +480,16 @@ func cutAt(text string, limit int) string {
 	for !utf8.ValidString(head) {
 		head = head[:len(head)-1]
 	}
+
+	return head[:lineCut(head, limit)]
+}
+
+// Display and verification use the same newline boundary. A cut
+// through the middle of a rune can never split a newline.
+func lineCut(head string, limit int) int {
 	if i := strings.LastIndexByte(head, '\n'); i > limit/2 {
-		head = head[:i]
+		return i
 	}
 
-	return head
+	return len(head)
 }
