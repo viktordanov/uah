@@ -60,7 +60,7 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 
 | # | Item | Mark | Next |
 |---|---|---|---|
-| 173 | Verified tool outcomes | `[next]` | Carry typed results over the summary boundary |
+| 173 | Verified tool outcomes | `[run]` | `ledger/173-tool-facts` carries typed results over the summary boundary |
 | P3 | Checkpoint resume | `[later]` | Verify recovery and measure reconstruction with local libraries |
 
 ## Order (from Claude)
