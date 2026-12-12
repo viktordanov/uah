@@ -1,12 +1,10 @@
 package embedded
 
 import (
-	"encoding/json/v2"
 	"maps"
 	"slices"
 	"strings"
 
-	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
@@ -108,22 +106,16 @@ func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Ite
 		// Pending slices share the spelling updates from the first refresh.
 		paths = make([]string, 0, 128)
 	}
-	remaining := 1 << 20
+	remaining := replayTaskBytes
 	for n := d.count - 1; n >= max(0, d.count-len(d.indices)) && len(paths) < 128; n-- {
 		i := d.indices[n%len(d.indices)]
 		if i < first {
 			break
 		}
 		in, _ := items[i].Data.(inbox.Input)
-		if len(in.Payload) > remaining {
-			continue
-		}
-		remaining -= len(in.Payload)
-		var text string
-		if json.Unmarshal(in.Payload, &text) != nil {
-			continue
-		}
-		names := taskPaths(core.UserInput{ID: string(in.ID), Text: text})
+		text, used := replaySubmission(in, remaining)
+		remaining -= used
+		names := instructions.TaskPaths(text)
 		names = names[:min(len(names), 128-len(paths))]
 		start := len(paths)
 		paths = append(paths, names...)
@@ -198,21 +190,21 @@ func (h *recoveredScopes) baseline(s *preparedState, id string, marker, from, af
 // An interrupted task may spell an ancestor differently from its stored
 // name. Use only identities proved by this same refresh. Neither a newer
 // rule nor a successful absence may be replaced by the old fallback.
-func (s *preparedState) refreshHistory(scope instructions.Scope, known []string, current []instructions.Rule) ([]instructions.Rule, error) {
+func (s *preparedState) refreshHistory(scope instructions.Scope, known []string, checked map[string]bool, currentErr error) ([]instructions.Rule, error) {
 	paths := s.source.localPaths(s.paths)
 	held := s.recovered
-	if held == nil {
+	if held == nil && len(checked) == 0 {
 		return scope.RefreshDelivered(paths, known, s.deliveredRule)
 	}
 	s.recovered = nil
-	history, err := scope.RefreshKnownTasks(paths, known, s.deliveredRule)
-	if err != nil && len(held.prior) != 0 && held.post < len(paths) {
+	history, err := scope.RefreshKnownTasks(paths, known, s.deliveredRule, checked)
+	if (currentErr != nil || err != nil) && held != nil && len(held.prior) != 0 && held.post < len(paths) {
 		for topic := range s.directoryRules {
 			delete(held.prior, topic)
 		}
-		for _, rules := range [][]instructions.Rule{current, history} {
-			for _, rule := range rules {
-				delete(held.prior, contextprep.DirectoryPrefix+rule.Directory)
+		for dir, verified := range checked {
+			if verified {
+				delete(held.prior, contextprep.DirectoryPrefix+dir)
 			}
 		}
 		s.paths = paths[held.post:]

@@ -58,7 +58,7 @@ func TestPreparedContextRecoverUnansweredClear(t *testing.T) {
 // journal after its live clear marker, before the queued steer and
 // before the coordinator commits any replacement response.
 func TestPreparedContextRecoverActiveClear(t *testing.T) {
-	for _, action := range []string{"unchanged", "changed", "created", "removed", "unreadable", "post-marker rule", "post-marker disable both", "second clear", "later path only", "case variant", "replaced alias", "instructions off", "preparation off", "opted out at submit"} {
+	for _, action := range []string{"unchanged", "changed", "created", "removed", "unreadable", "post-marker rule", "post-marker disable both", "second clear", "later path only", "case variant", "repeated alias", "replaced alias", "instructions off", "preparation off", "opted out at submit"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})
 			defer close(gate)
@@ -79,7 +79,7 @@ func TestPreparedContextRecoverActiveClear(t *testing.T) {
 			s, ev := preparedSession(t, cfg, settings, "")
 			send(t, s, ev, "prior docs/file.md")
 			task, steer := "inspect api/client/item.go", "another steer"
-			if action == "case variant" || action == "replaced alias" {
+			if action == "case variant" || action == "repeated alias" || action == "replaced alias" {
 				if _, err := os.Stat(filepath.Join(e.Workspace, "API")); os.IsNotExist(err) {
 					t.Skip("case-sensitive filesystem")
 				}
@@ -128,7 +128,7 @@ func TestPreparedContextRecoverActiveClear(t *testing.T) {
 			switch action {
 			case "changed", "created":
 				ruleFile(t, e.Workspace, "api/AGENTS.md", "current API policy")
-			case "unreadable", "case variant", "post-marker rule":
+			case "unreadable", "case variant", "repeated alias", "post-marker rule":
 				ruleFile(t, e.Workspace, "api/AGENTS.md", "\xff")
 			case "replaced alias":
 				require.NoError(t, os.Rename(filepath.Dir(policy), filepath.Join(e.Workspace, "parked")))
@@ -138,6 +138,9 @@ func TestPreparedContextRecoverActiveClear(t *testing.T) {
 			}
 			for _, prompt := range []string{"resume", "again"} {
 				s, ev = preparedSession(t, cfg, settings, id)
+				if action == "repeated alias" && prompt == "resume" {
+					prompt = "resume api/main.go"
+				}
 				if again != nil && prompt == "resume" {
 					_, err = s.Submit(prompt)
 					require.NoError(t, err)
@@ -171,7 +174,7 @@ func TestPreparedContextRecoverActiveClear(t *testing.T) {
 					}
 					assert.Equal(t, count, strings.Count(notes, text), "%s %s", prompt, text)
 				}
-				unreadable := action == "unreadable" || action == "case variant"
+				unreadable := action == "unreadable" || action == "case variant" || action == "repeated alias"
 				check("original API policy", action == "unchanged" || unreadable || again != nil)
 				check("current API policy", action == "changed" || action == "created")
 				check("post-marker API policy", action == "post-marker rule")

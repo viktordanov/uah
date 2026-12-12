@@ -147,7 +147,7 @@ func (s Scope) ForPaths(paths []string) ([]Rule, error) {
 		return nil, err
 	}
 
-	rules, err := s.taskRules(root, dirs, nil, nil)
+	rules, err := s.taskRules(root, dirs, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (s Scope) ForPatch(targets []string) ([]Rule, error) {
 		return nil, fmt.Errorf("open instruction root: %w", err)
 	}
 	defer root.Close()
-	rules, err := s.rules(root, dirs)
+	rules, err := s.rules(root, dirs, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -212,10 +212,10 @@ func (s Scope) Refresh(paths, known []string) ([]Rule, error) {
 // still be visible after eviction. The predicate matches directory names
 // without filesystem access. Each match counts toward the path limit.
 func (s Scope) RefreshDelivered(paths, known []string, delivered func(string) bool) ([]Rule, error) {
-	return s.refresh(paths, known, delivered, nil)
+	return s.refresh(paths, known, delivered, nil, nil)
 }
 
-func (s Scope) refresh(paths, known []string, delivered func(string) bool, names taskNames) ([]Rule, error) {
+func (s Scope) refresh(paths, known []string, delivered func(string) bool, names taskNames, checked map[string]bool) ([]Rule, error) {
 	if len(paths) == 0 && len(known) == 0 {
 		return nil, nil
 	}
@@ -240,7 +240,7 @@ func (s Scope) refresh(paths, known []string, delivered func(string) bool, names
 	}
 	slices.Sort(dirs)
 
-	rules, readErr := s.taskRules(root, dirs, delivered, names)
+	rules, readErr := s.taskRules(root, dirs, delivered, names, checked)
 
 	return rules, errors.Join(walkErr, readErr)
 }
@@ -253,7 +253,7 @@ func (s Scope) textLimit() int {
 	return s.MaxBytes
 }
 
-func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
+func (s Scope) rules(root *os.Root, dirs []string, checked map[string]bool) ([]Rule, error) {
 	limit := s.textLimit()
 	reader := &scopedReader{root: root, aliases: s.Aliases, left: maxRuleScan}
 	perFile := limit
@@ -261,6 +261,9 @@ func (s Scope) rules(root *os.Root, dirs []string) ([]Rule, error) {
 	var failures []error
 	for _, dir := range dirs {
 		rule, err := s.rule(reader, dir, perFile, limit)
+		if checked != nil {
+			checked[filepath.Join(s.Root, dir)] = err == nil
+		}
 		if err != nil {
 			failures = append(failures, err)
 			if reader.left < 0 {

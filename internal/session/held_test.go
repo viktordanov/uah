@@ -205,3 +205,29 @@ func TestSession_HeldNotificationIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestSubmissionBytes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id      string
+		n       int
+		limited bool
+		want    string
+	}{
+		{"ordinary", 0, false, "世\n\nhook"},
+		{"uah-submitted-3-id", 3, true, "世"},
+		{session.NoDiscoveryPrefix + "uah-submitted-3-id", 3, true, "世"},
+		{"uah-submitted-2-id", 2, true, ""},
+		{"uah-submitted-4-id", 4, true, ""},
+		{"uah-submitted-9-id", 9, true, "世\n\nhook"},
+		{"uah-submitted-20-id", 20, true, ""},
+		{"uah-submitted-9", 0, true, ""},
+		{"uah-submitted-NaN-id", 0, true, ""},
+		{"uah-report-id", 0, true, ""},
+	} {
+		n, limited := session.SubmissionBytes(tc.id)
+		assert.Equal(t, tc.n, n, tc.id)
+		assert.Equal(t, tc.limited, limited, tc.id)
+		assert.Equal(t, tc.want, session.UserText(tc.id, "世\n\nhook"), tc.id)
+	}
+}

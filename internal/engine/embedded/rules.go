@@ -424,32 +424,29 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 		paths = append(paths, mentioned...)
 	}
 	scope := s.source.Project.AtWorkspace(s.source.Workspace)
-	current, currentErr := scope.RefreshTasks(paths, s.deliveredRule)
+	checked := make(map[string]bool)
+	current, currentErr := scope.RefreshKnownTasks(paths, nil, s.deliveredRule, checked)
 	offset := 0
 	for _, task := range pending {
 		copy(task.paths, paths[offset:])
 		offset += len(task.paths)
 		s.pending.add(task.id, task.paths)
 	}
-	active := make(map[string]bool)
 	for _, rule := range current {
-		active[rule.Directory] = true
 		out = s.directoryChange(out, rule)
 	}
 	previous := make(map[string]bool)
 	for topic := range s.recent.Indices() {
-		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok && !active[dir] {
+		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok && !checked[dir] {
 			previous[dir] = true
 		}
 	}
-	history, historyErr := s.refreshHistory(scope, slices.Sorted(maps.Keys(previous)), current)
+	history, historyErr := s.refreshHistory(scope, slices.Sorted(maps.Keys(previous)), checked, currentErr)
 	for _, rule := range history {
 		if previous[rule.Directory] && s.known[contextprep.DirectoryPrefix+rule.Directory] == "" {
 			continue // an earlier change evicted it
 		}
-		if !active[rule.Directory] {
-			out = s.directoryChange(out, rule)
-		}
+		out = s.directoryChange(out, rule)
 	}
 
 	if currentErr != nil || historyErr != nil {

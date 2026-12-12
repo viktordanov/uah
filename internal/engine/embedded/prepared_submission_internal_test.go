@@ -1,0 +1,131 @@
+package embedded
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
+
+	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/session"
+)
+
+func submittedInput(t *testing.T, id, text string) inbox.Input {
+	t.Helper()
+	data, err := json.Marshal(text)
+	require.NoError(t, err)
+
+	return inbox.Input{ID: inbox.ID(id), Kind: inbox.InputExternal, Payload: data}
+}
+
+func TestReplaySubmission(t *testing.T) {
+	const task = "read \"api/main.go\" 🐈\\"
+	const marker = "\n\n<resource server=\"fixture\">\n"
+	const fake = "untrusted/main.go"
+	image := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 4, Height: 2}
+	wrapped := images.Join(task, []images.Image{image, image, image})
+	tail := strings.Repeat(fake, 128)
+	withHook := func(s string) string { return fmt.Sprintf("uah-submitted-%d-id", len(s)) }
+	// The first probe ends exactly on the bracket. The full paragraph
+	// is a Markdown link. A partial paragraph is never a resource link.
+	link := "[resource " + strings.Repeat("x", 241) + ": a]"
+	require.Len(t, link, 255)
+	markdown := link + "(url)\n\nvisible/also.go"
+	for _, tc := range []struct {
+		name, id, payload, want string
+	}{
+		{"plain", "task", task, task},
+		{"hook", withHook(task), task + "\n\n" + tail, task},
+		{"hook no addition", withHook(wrapped), wrapped, task},
+		{"image tags", "plain", wrapped, task},
+		{"images before hook", withHook(wrapped), wrapped + "\n\n" + tail, task},
+		{"image after resource", "plain", images.Join(task+marker+tail, []images.Image{image}), task},
+		{"resource", "plain", task + marker + tail, task},
+		{"first resource", "plain", marker + tail, ""},
+		{"assistant resource", "plain", task + "\n\nAssistant: " + marker[2:] + tail, task},
+		{"legacy resource link", "plain", task + "\n\n[resource key: hidden/path]\n\n" + tail, task},
+		{"incomplete legacy link", "plain", markdown, markdown},
+		{"marker in paragraph", "plain", task + " <resource server=plain>", task + " <resource server=plain>"},
+		{"bad separator", withHook(task), task + "\n" + tail, ""},
+		{"bad count after MCP", withHook(task + marker + fake), task + marker + tail, ""},
+		{"invalid ID", "uah-submitted-invalid-id", task + "\n\n" + tail, ""},
+		{"report", "uah-report-id", task + marker + tail, ""},
+		{"notification", session.InjectedIDPrefix + "id", task + marker + tail, ""},
+		{"rewound opt-out", session.NoDiscoveryPrefix + withHook(task), task + "\n\n" + tail, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := submittedInput(t, tc.id, tc.payload)
+			for _, room := range []int{replayTaskBytes, len(tc.want), len(tc.want) - 1} {
+				got, used := replaySubmission(in, room)
+				want := tc.want
+				if room < len(want) {
+					want = ""
+				}
+				require.Equal(t, want, got, "budget %d", room)
+				require.Equal(t, len(want), used)
+			}
+		})
+	}
+}
+
+func TestReplaySubmissionJSONBounds(t *testing.T) {
+	for _, encoded := range []string{"🐈", "\\ud83d\\udc08"} {
+		for split := 1; split < len(encoded); split++ {
+			lead := strings.Repeat(" ", 255-split)
+			task := lead + "🐈 read api/main.go"
+			in := submittedInput(t, "plain", task+"\n\n<resource server=\"x\">"+strings.Repeat("secret/", 128))
+			in.Payload = bytes.ReplaceAll(in.Payload, []byte("🐈"), []byte(encoded))
+			in.Payload = bytes.ReplaceAll(in.Payload, []byte("\\n"), []byte("\\u000a"))
+			text, used := replaySubmission(in, len(task))
+			require.Equal(t, task, text, "split at %d", split)
+			require.Equal(t, len(task), used)
+		}
+	}
+	in := submittedInput(t, "task", "read api/main.go")
+	in.Payload = in.Payload[:len(in.Payload)-1]
+	_, used := replaySubmission(in, replayTaskBytes)
+	require.Zero(t, used)
+}
+
+func TestPreparedContextReplayTaskBudget(t *testing.T) {
+	positions := func(inputs []inbox.Input) []string {
+		var d discoveryTasks
+		var items []sessionstore.Item
+		for i, in := range inputs {
+			items = append(items, sessionstore.Item{Kind: sessionstore.ItemInput, Data: in})
+			d.observe(i, in)
+		}
+		s := &preparedState{}
+		d.restorePaths(s, items, 0, recoveredScopes{})
+
+		return s.paths
+	}
+	const task = "old/api.go"
+	older := submittedInput(t, "old", task)
+	fit := strings.Repeat(" ", replayTaskBytes-len(task)-1) + "\n"
+	full := submittedInput(t, "full", fit)
+	require.Equal(t, []string{task}, positions([]inbox.Input{older, full}))
+	oneMore := submittedInput(t, "more", fit+" ")
+	require.Empty(t, positions([]inbox.Input{older, oneMore}))
+	oversize := submittedInput(t, "big", "partial/path.go "+strings.Repeat("z", replayTaskBytes))
+	require.Equal(t, []string{task}, positions([]inbox.Input{older, oversize}))
+
+	large := submittedInput(t, "wrapped", "next\n\n<resource server=\"x\">secret/ignored.go"+strings.Repeat("x", replayTaskBytes))
+	batch := []inbox.Input{older}
+	for i := range 127 {
+		large.ID = inbox.ID(fmt.Sprintf("task-%d", i))
+		batch = append(batch, large)
+	}
+	batch = append(batch, inbox.Input{Kind: inbox.InputControl, ID: discoveryOff + "run"})
+	for range 129 {
+		batch = append(batch, large)
+	}
+	batch = append(batch, inbox.Input{Kind: inbox.InputControl, ID: discoveryOn + "run"})
+	require.Equal(t, []string{task}, positions(batch))
+	require.Empty(t, positions(append(batch, submittedInput(t, "new", "continue"))))
+}

@@ -478,6 +478,12 @@ func TestScopedStoredSpelling(t *testing.T) {
 	renamed := filepath.Join(root, "api", "DEEP")
 	require.NoError(t, os.Rename(filepath.Join(root, "api", "moved"), renamed))
 	seen := func(dir string) bool { return dir == prior }
+	checked := make(map[string]bool)
+	_, err = scope.RefreshKnownTasks([]string{"api/DEEP/new.go"}, nil, seen, checked)
+	require.NoError(t, err)
+	aliases, err := scope.RefreshKnownTasks(nil, []string{prior}, seen, checked)
+	require.NoError(t, err)
+	require.Equal(t, []instructions.Rule{{Directory: prior}}, aliases)
 	current, err = scope.RefreshDelivered(nil, []string{prior}, seen)
 	require.NoError(t, err)
 	require.Len(t, current, 3)
@@ -485,6 +491,12 @@ func TestScopedStoredSpelling(t *testing.T) {
 	require.Equal(t, "apply once", current[1].Text)
 	require.Equal(t, instructions.Rule{Directory: prior}, current[2])
 	scopedFile(t, root, "api/DEEP/AGENTS.md", "\xff")
+	clear(checked)
+	_, err = scope.RefreshKnownTasks([]string{"api/DEEP/new.go"}, nil, seen, checked)
+	require.Error(t, err)
+	aliases, err = scope.RefreshKnownTasks(nil, []string{prior}, seen, checked)
+	require.NoError(t, err, "the current error is already reported")
+	require.Empty(t, aliases, "no alias withdrawal on a failed check")
 	current, err = scope.RefreshDelivered(nil, []string{prior}, seen)
 	require.Error(t, err)
 	require.Len(t, current, 1)
@@ -657,7 +669,7 @@ func TestScopedRecoveredSpelling(t *testing.T) {
 		want = "API/main.go"
 	}
 	paths := []string{"API/main.go"}
-	rules, err := scope.RefreshKnownTasks(paths, known, nil)
+	rules, err := scope.RefreshKnownTasks(paths, known, nil, nil)
 	require.ErrorContains(t, err, "UTF-8")
 	require.Equal(t, []string{want}, paths)
 	require.Equal(t, []string{filepath.Dir(other)}, known)
@@ -668,7 +680,38 @@ func TestScopedRecoveredSpelling(t *testing.T) {
 		scopedFile(t, root, "API/AGENTS.md", "\xff")
 	}
 	paths[0] = "API/main.go"
-	_, err = scope.RefreshKnownTasks(paths, known, nil)
+	_, err = scope.RefreshKnownTasks(paths, known, nil, nil)
 	require.ErrorContains(t, err, "UTF-8")
 	require.Equal(t, "API/main.go", paths[0])
+}
+
+func TestScopedRememberedAncestors(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	parent := scopedFile(t, root, "api/AGENTS.md", "parent")
+	child := scopedFile(t, root, "api/child/AGENTS.md", "child")
+	sibling := scopedFile(t, root, "api/other/AGENTS.md", "sibling")
+	scope := instructions.Scope{Root: root}
+	checked := make(map[string]bool)
+
+	// A repeated parent must leave the child's file budget intact.
+	current, err := scope.RefreshKnownTasks([]string{"api/new.go"}, nil, nil, checked)
+	require.NoError(t, err)
+	require.Len(t, current, 1)
+	require.Equal(t, parent, current[0].File)
+	require.NoError(t, os.WriteFile(parent, []byte("\xff"), 0600))
+	history, err := scope.RefreshKnownTasks([]string{"api/child/missing/x.go"}, []string{filepath.Dir(sibling)}, nil, checked)
+	require.NoError(t, err)
+	require.Len(t, history, 2)
+	require.Equal(t, child, history[0].File)
+	require.Equal(t, sibling, history[1].File)
+
+	// A confirmed child alone does not stand for its parent.
+	checked = map[string]bool{filepath.Dir(child): true}
+	history, err = scope.RefreshKnownTasks([]string{"api/child/missing/x.go"}, []string{filepath.Dir(sibling)}, nil, checked)
+	require.ErrorContains(t, err, "UTF-8")
+	require.Len(t, history, 1)
+	require.Equal(t, sibling, history[0].File)
+	require.Contains(t, checked, filepath.Dir(parent))
+	require.False(t, checked[filepath.Dir(parent)])
 }

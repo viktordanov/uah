@@ -200,19 +200,34 @@ func validBoundary(text string, n int) bool {
 // notifications and captured commands must never select a skill, an
 // instruction source or a server, or serve as evidence of user consent.
 func UserText(id, text string) string {
-	id = strings.TrimPrefix(id, NoDiscoveryPrefix)
-	if IsReportID(id) {
-		return ""
-	}
-	tail, ok := strings.CutPrefix(id, submittedPrefix)
-	if !ok {
+	n, limited := SubmissionBytes(id)
+	if !limited {
 		return text
 	}
-	field, _, found := strings.Cut(tail, "-")
-	n, err := strconv.Atoi(field)
-	if !found || err != nil || !validBoundary(text, n) {
+	if !validBoundary(text, n) {
 		return ""
 	}
 
 	return text[:n]
+}
+
+// SubmissionBytes reports whether an input ID limits the user portion.
+// A report or malformed boundary has no user bytes. The count alone is
+// not proof of the separator. Validate it against the text with UserText.
+func SubmissionBytes(id string) (int, bool) {
+	id = strings.TrimPrefix(id, NoDiscoveryPrefix)
+	if IsReportID(id) {
+		return 0, true
+	}
+	tail, ok := strings.CutPrefix(id, submittedPrefix)
+	if !ok {
+		return 0, false
+	}
+	field, _, found := strings.Cut(tail, "-")
+	n, err := strconv.Atoi(field)
+	if !found || err != nil || n < 0 {
+		return 0, true
+	}
+
+	return n, true
 }

@@ -23,15 +23,18 @@ type taskNames map[string]string
 // prefix. Pending tasks need these identities if a live clear has to
 // carry an earlier rule while the directory is no longer readable.
 func (s Scope) RefreshTasks(paths []string, delivered func(string) bool) ([]Rule, error) {
-	return s.RefreshKnownTasks(paths, nil, delivered)
+	return s.RefreshKnownTasks(paths, nil, delivered, nil)
 }
 
 // RefreshKnownTasks includes retained directories in the same bounded
 // walk. Return proved task spellings even if a rule file was unreadable.
 // The caller owns paths. The retained directory list stays unchanged.
-func (s Scope) RefreshKnownTasks(paths, known []string, delivered func(string) bool) ([]Rule, error) {
+// Share checked only within one submission. It records absolute directories
+// whose files were checked, true for success and false for uncertainty.
+// Keep walking their ancestors and children, but read each scope once.
+func (s Scope) RefreshKnownTasks(paths, known []string, delivered func(string) bool, checked map[string]bool) ([]Rule, error) {
 	names := taskNames{}
-	rules, err := s.refresh(paths, known, delivered, names)
+	rules, err := s.refresh(paths, known, delivered, names, checked)
 	if len(names) != 0 {
 		for i, path := range paths {
 			paths[i] = names.spell(s.Root, path)
@@ -79,7 +82,7 @@ func (names taskNames) spell(root, path string) string {
 	return original
 }
 
-func (s Scope) taskRules(root *os.Root, dirs []string, delivered func(string) bool, names taskNames) ([]Rule, error) {
+func (s Scope) taskRules(root *os.Root, dirs []string, delivered func(string) bool, names taskNames, checked map[string]bool) ([]Rule, error) {
 	if names == nil {
 		names = taskNames{}
 	}
@@ -94,19 +97,30 @@ func (s Scope) taskRules(root *os.Root, dirs []string, delivered func(string) bo
 		if stored == "" {
 			continue
 		}
-		canonical = append(canonical, stored)
-		if stored != dir && delivered != nil && delivered(filepath.Join(s.Root, dir)) {
-			aliases = append(aliases, dir)
+		// Resolve spelling before checking coverage. Different directories
+		// sharing one hard-linked file are still separate rule scopes.
+		if _, read := checked[filepath.Join(s.Root, stored)]; !read {
+			canonical = append(canonical, stored)
+		}
+		if stored != dir && delivered != nil {
+			alias := filepath.Join(s.Root, dir)
+			if _, read := checked[alias]; !read && delivered(alias) {
+				aliases = append(aliases, dir)
+			}
 		}
 	}
 	slices.Sort(canonical)
-	rules, err := s.rules(root, slices.Compact(canonical))
+	rules, err := s.rules(root, slices.Compact(canonical), checked)
 	// A rename that changed only case can leave a previously delivered
 	// topic behind. Retire that spelling only after a successful check.
 	for _, alias := range aliases {
 		current := filepath.Join(s.Root, names[alias])
-		if slices.ContainsFunc(rules, func(r Rule) bool { return r.Directory == current }) {
-			rules = append(rules, Rule{Directory: filepath.Join(s.Root, alias)})
+		if checked[current] || slices.ContainsFunc(rules, func(r Rule) bool { return r.Directory == current }) {
+			dir := filepath.Join(s.Root, alias)
+			rules = append(rules, Rule{Directory: dir})
+			if checked != nil {
+				checked[dir] = true
+			}
 		}
 	}
 
