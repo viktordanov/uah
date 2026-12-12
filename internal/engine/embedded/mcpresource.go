@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -15,7 +16,7 @@ import (
 )
 
 // Codex's MCP resource tools (codex-rs/core/src/tools/handlers/
-// mcp_resource_spec.rs), offered whenever an MCP server is configured. They
+// mcp_resource_spec.rs), offered when the run has a ready server. They
 // run as MCP remote jobs, with the plan's op naming the request, and never
 // ask: reading a resource changes nothing.
 const (
@@ -109,16 +110,19 @@ func resourcePlan(name, arguments string) (mcpPlan, error) {
 }
 
 // resourceJob runs a resource request and returns its JSON text.
-func resourceJob(ctx context.Context, m *mcp.Manager, plan mcpPlan) (string, error) {
+func resourceJob(ctx context.Context, m *mcp.Manager, plan mcpPlan, ready []string) (string, error) {
+	if len(ready) == 0 || plan.Server != "" && !slices.Contains(ready, plan.Server) {
+		return "", fmt.Errorf("the MCP server %q was not ready for this run", plan.Server)
+	}
 	var (
 		v   any
 		err error
 	)
 	switch plan.Op {
 	case opListResources:
-		v, err = m.ListResources(ctx, plan.Server, plan.Cursor)
+		v, err = m.ListResources(ctx, plan.Server, plan.Cursor, ready...)
 	case opListTemplates:
-		v, err = m.ListResourceTemplates(ctx, plan.Server, plan.Cursor)
+		v, err = m.ListResourceTemplates(ctx, plan.Server, plan.Cursor, ready...)
 	case opReadResource:
 		v, _, err = m.ReadResource(ctx, plan.Server, plan.URI)
 	default:

@@ -356,7 +356,7 @@ command = [
 - **`--ephemeral`:** the inner session stays out of `sessions/`, `runs/`, and the index, in a temporary directory it removes at exit. A call that is stopped or times out kills it, so that copy, the transcript included, stays under `$TMPDIR/uah-ephemeral-*`.
 - **No advisor inside:** uah sets `UAH_ADVISOR=off` for the command, so the inner run offers no `advisor` tool.
 - **What it leaves out:** every tool, skills, AGENTS.md and CLAUDE.md files, and the prepared context. Its answer goes to stdout, which is the advice.
-- **Not isolated:** the inner uah loads your user file, its layers, and in a trusted workspace the project's file, as any session there would. Their hooks run with each call, a project's once `uah hooks trust` approved them (a `UserPromptSubmit` hook gets the whole transcript), their MCP servers start (`--tools ""` only hides their tools), and a `model_instructions_file` replaces its prompt (`--no-instructions` only skips AGENTS.md files). `--config` with a small file of the advisor's own, by an absolute path outside the workspace and the writable roots (written out in full, such as `/home/me/.uah/advisor-config.toml`, since no shell expands `~` in `command`; the inner uah reads it as a user file, so its hooks run unasked), leaves out the user file's; the layers in `config.d` and the file `UAH_EXTRA_CONFIG` names still load, with a project's file that one of them trusts. So `claude -p` (but for managed settings) or the model backend is the isolated choice.
+- **Not isolated:** the inner uah loads your user file, its layers, and in a trusted workspace the project's file, as any session there would. Their hooks run with each call, a project's once `uah hooks trust` approved them (a `UserPromptSubmit` hook gets the whole transcript), an older inner uah may start MCP servers even with `--tools ""`, and a `model_instructions_file` replaces its prompt (`--no-instructions` only skips AGENTS.md files). `--config` with a small file of the advisor's own, by an absolute path outside the workspace and the writable roots (written out in full, such as `/home/me/.uah/advisor-config.toml`, since no shell expands `~` in `command`; the inner uah reads it as a user file, so its hooks run unasked), leaves out the user file's; the layers in `config.d` and the file `UAH_EXTRA_CONFIG` names still load, with a project's file that one of them trusts. So `claude -p` (but for managed settings) or the model backend is the isolated choice.
 - **What it inherits:** your environment, `UAH_HOME`, `UAH_CONFIG`, and `UAH_EXTRA_CONFIG` included, but not the session's flags: a session started with `--config` runs an inner uah on the default user file unless the command passes `--config` too. The command runs in the session's workspace, so a relative path in those variables or in `--config` names a file there (a relative `UAH_HOME` puts `config.d` there, whose hooks run as yours); use absolute paths, outside where the agent's commands can write. `--provider openai-codex` keeps the model on its provider when your default provider is another, and `--base-url ""` keeps its endpoint when `UAH_LLM_BASE_URL` names another.
 - **The same uah:** the inner uah reads the same configuration, the `UAH_EXTRA_CONFIG` layer included, since it gets your environment. So it must be a uah that has the advisor. An older one stops at `[advisor]`, and every call fails with `unknown key "advisor"`.
 
@@ -518,7 +518,7 @@ The policy decides which tools the model sees and refuses every other call befor
 - Without `request_user_input`, the default prompt does not mention the question tool.
 - A session under a policy fails closed when a hook fails: a PreToolUse or PermissionRequest hook that exits with a code other than 0 or 2, crashes, times out, prints invalid JSON, or answers a `permissionDecision` uah does not know blocks the call ([hook failures](#7-hooks)).
 
-- **Not covered:** the policy does not cover what the user does: commands typed in the TUI's shell mode (`!`), MCP resources attached with `@`, and MCP prompts used as slash commands. MCP servers still start, all of them, so a server whose tools are all denied still runs.
+- **Not covered:** the policy does not cover what the user does: commands typed in the TUI's shell mode (`!`), MCP resources attached with `@`, and MCP prompts used as slash commands. The TUI connects all enabled MCP servers for these interactive features. A headless model run connects just the servers its role and tool policy can use.
 
 <sub>[↑ Back to top](#configuration-reference)</sub>
 
@@ -665,8 +665,8 @@ A server has `command` (stdio) or `url` (streamable HTTP), not both. Merge: repl
 | `http_headers` | table of strings | `{}` | HTTP | Headers to send |
 | `env_http_headers` | table of strings | `{}` | HTTP | Headers whose values come from the named variables |
 | `enabled` | bool | true | both | `false` does not start the server |
-| `required` | bool | false | both | A run fails when the server does not start, instead of leaving it out |
-| `startup_timeout_sec` | number | 30 | both | Seconds to wait for the server to start |
+| `required` | bool | false | both | A run that can use this server waits for it and fails if it cannot start |
+| `startup_timeout_sec` | number | 30 | both | Seconds allowed for each connection attempt, including attempts that continue after a run starts |
 | `startup_timeout_ms` | integer | none | both | The same in milliseconds, when `startup_timeout_sec` is unset |
 | `tool_timeout_sec` | number | 300 | both | Seconds a tool call may take |
 | `enabled_tools` | list of strings | all | both | When set, only these tools are offered |
@@ -675,6 +675,7 @@ A server has `command` (stdio) or `url` (streamable HTTP), not both. Merge: repl
 | `default_tools_approval_mode` | string | `auto` | both | The approval mode for tools without their own |
 | `tools` | tables | none | both | Per-tool settings, by tool name, in [Tool approval modes](#62-tool-approval-modes) |
 
+- **Which servers a run waits for.** uah first checks the role and tool policy. A run waits for required servers in scope and servers named by the request, role or allowlist. Other servers share one 250 ms wait, overlapping those connections. Pending servers keep connecting. The model and tool bridge pick up newly ready tools on the next run. See [MCP servers](guide.md#12-mcp-servers).
 - **Restarts:** a server that stops on its own restarts after 1, 2, 4, 8, and 16 s, at most 5 times in a row (a server that ran for a minute starts the count again); `startup_timeout_sec` bounds each attempt, and a call made meanwhile waits within its `tool_timeout_sec`. There are no keys for this.
 - **Unsupported Codex keys:** Codex keys uah does not support are errors: `bearer_token`, `http_headers_helper`, `environment_id`, `omit_tools_from`, `oauth.authorization_server_issuer`, `tools.<tool>.output_token_limit`, `env_vars` entries written as tables, and the top-level `tool_output_token_limit`.
 

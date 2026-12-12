@@ -107,15 +107,14 @@ type Manager struct {
 	ctx     context.Context // the servers' lifetime, until Close
 	cancel  context.CancelFunc
 	servers map[string]*server // nil until started
-	// tools are the tools offered, named when every server has started or
-	// failed (started) and again when a server's list changes.
-	tools   []Tool
-	started bool
-	done    chan struct{} // closed when started
+	// progress wakes waiting catalogs when any connection settles.
+	progress chan struct{}
+	// tools caches qualified definitions until a server lists different tools.
+	tools []Tool
 }
 
 // NewManager returns a manager for the servers, keyed by name. It starts
-// nothing until Start, Tools, or Status. An invalid server fails it, except
+// nothing until a run, Start, Tools, or Status. An invalid server fails it, except
 // that a server with an auth uah does not support only fails to start.
 func NewManager(servers map[string]ServerConfig, opts Options) (*Manager, error) {
 	unsupported := map[string]error{}
@@ -144,68 +143,68 @@ func NewManager(servers map[string]ServerConfig, opts Options) (*Manager, error)
 	return &Manager{configs: maps.Clone(servers), unsupported: unsupported, opts: opts}, nil
 }
 
-// Start begins starting the enabled servers, once, unless the manager
-// closed.
-func (m *Manager) Start() {
+// Start connects all enabled servers in the background, once each.
+func (m *Manager) Start() { m.start(nil) }
+
+// start connects just the servers the caller can use (nil means all).
+// Runs with different scopes share the connections. The channels signal
+// completion of the initial dials, for callers that need a full report.
+func (m *Manager) start(want map[string]bool) []<-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.servers != nil || m.closed {
-		return
+	if m.closed {
+		return nil
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	m.ctx, m.cancel = ctx, cancel
-	m.servers, m.done = map[string]*server{}, make(chan struct{})
-	var wg sync.WaitGroup
+	if m.servers == nil {
+		m.ctx, m.cancel = context.WithCancel(context.Background())
+		m.servers = map[string]*server{}
+	}
+	var starting []<-chan struct{}
 	for name, cfg := range m.configs {
-		s := newServer(name, cfg, m.opts)
-		m.servers[name] = s
-		if s.state == StateDisabled {
+		if _, ok := want[name]; want != nil && !ok {
 			continue
 		}
-		if err := m.unsupported[name]; err != nil {
-			s.state, s.err = StateFailed, err
-
-			continue
+		s := m.servers[name]
+		if s == nil {
+			s = newServer(name, cfg, m.opts)
+			m.servers[name] = s
+			switch {
+			case s.state == StateDisabled:
+			case m.unsupported[name] != nil:
+				s.state, s.err = StateFailed, m.unsupported[name]
+			default:
+				s.settled = make(chan struct{})
+				go m.connect(m.ctx, s)
+			}
 		}
-		wg.Go(func() { m.connect(ctx, s) })
+		if s.state == StateStarting {
+			starting = append(starting, s.settled)
+		}
 	}
-	done := m.done
-	go func() {
-		wg.Wait()
-		m.mu.Lock()
-		if !m.closed {
-			m.tools, m.started = m.qualify(), true
-		}
-		m.mu.Unlock()
-		close(done)
-	}()
+
+	return starting
 }
 
-// Tools starts the servers, waits until each has started or failed, and
-// returns the tools to offer. A run calls it as it starts, so a run's tools
-// stay the same while it runs and a changed list applies from the next
-// one. A needs_login server whose stored login changed since (`uah mcp
-// login` in another terminal) reconnects first, as Codex does before each
-// step. It fails when a required server did not start.
-func (m *Manager) Tools(ctx context.Context) ([]Tool, error) {
-	m.Start() //nolint:contextcheck // servers outlive the caller's context
-	m.mu.Lock()
-	done, closed := m.done, m.closed
-	m.mu.Unlock()
-	if closed {
-		return nil, ErrClosed
-	}
-	select {
-	case <-done:
-	case <-ctx.Done():
-		return nil, fmt.Errorf("failed to start MCP servers: %w", ctx.Err())
-	}
-	for _, settled := range m.relogin() {
+func waitFor(ctx context.Context, pending []<-chan struct{}) error {
+	for _, settled := range pending {
 		select {
 		case <-settled:
 		case <-ctx.Done():
-			return nil, fmt.Errorf("failed to reconnect MCP servers: %w", ctx.Err())
+			return ctx.Err()
 		}
+	}
+
+	return nil
+}
+
+// Tools waits for the full catalog, including login changes, for callers
+// such as doctor. Model runs use RunCatalog with their own scope instead.
+func (m *Manager) Tools(ctx context.Context) ([]Tool, error) {
+	if err := waitFor(ctx, m.start(nil)); err != nil {
+		return nil, fmt.Errorf("failed to start MCP servers: %w", err)
+	}
+	if err := waitFor(ctx, m.relogin(true)); err != nil {
+		return nil, fmt.Errorf("failed to reconnect MCP servers: %w", err)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -219,7 +218,7 @@ func (m *Manager) Tools(ctx context.Context) ([]Tool, error) {
 		}
 	}
 
-	return slices.Clone(m.tools), nil
+	return slices.Clone(m.definitions()), nil
 }
 
 // Close stops the servers for good: the closed state is set under the
@@ -234,7 +233,7 @@ func (m *Manager) Close() error {
 	}
 	servers, cancel := m.servers, m.cancel
 	m.closed = true
-	m.servers, m.tools, m.cancel, m.done = nil, nil, nil, nil
+	m.servers, m.tools, m.cancel = nil, nil, nil
 	if cancel != nil {
 		cancel()
 	}
