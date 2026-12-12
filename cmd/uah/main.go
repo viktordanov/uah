@@ -36,13 +36,15 @@ func main() {
 		os.Exit(runTool(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	ctx = context.WithValue(ctx, startupKey{}, startup(ctx, os.Stderr, os.Args))
 	err := newApp().Run(ctx, os.Args)
 	stop()
 	os.Exit(exitCode(err))
 }
 
 func newApp() *cli.Command {
+	// Share this flag through sessions so --state-dir also works before
+	// the subcommand and wins over UAH_STATE_DIR in every position.
+	stateDir := stateDirFlag()
 	return withCompletion(&cli.Command{
 		Name:    "uah",
 		Usage:   "a general-purpose agent harness built on uah-core",
@@ -55,8 +57,17 @@ func newApp() *cli.Command {
 			"enter sends (while the agent works, before its next model request), tab queues for the\n" +
 			"end of the run, esc esc interrupts,\n" +
 			"/help lists commands. Resume with `uah resume`, --session <id or prefix>, or ctrl+s inside.",
-		Flags:  sessionFlags(),
+		Flags:  sessionFlagsAt(stateDir),
 		Action: tuiAction,
+		Before: func(ctx context.Context, root *cli.Command) (context.Context, error) {
+			// Inspect the parsed subcommand so flags can go before du too.
+			// Migrating the old home would make this read-only scan write.
+			if args := root.Command("sessions").Args(); args != nil && args.First() == subDU {
+				return ctx, nil
+			}
+
+			return context.WithValue(ctx, startupKey{}, startup(ctx, os.Stderr, os.Args)), nil
+		},
 		// `uah completion bash|zsh|fish` prints the script; the scripts ask
 		// uah itself for completions.
 		EnableShellCompletion: true,
@@ -64,7 +75,7 @@ func newApp() *cli.Command {
 			c.Hidden = false
 			c.Usage = "print the shell completion script: bash, zsh, fish, or pwsh"
 		},
-		Commands: []*cli.Command{runCommand(), reviewCommand(), resumeCommand(), sessionsCommand(), statsCommand(), hooksCommand(), contextCommand(), configCommand(), doctorCommand(), modelsCommand(), usageCommand(), mcpCommand(), promptsCommand(), compactionCommand(), toolCommand()},
+		Commands: []*cli.Command{runCommand(), reviewCommand(), resumeCommand(), sessionsCommand(stateDir), statsCommand(), hooksCommand(), contextCommand(), configCommand(), doctorCommand(), modelsCommand(), usageCommand(), mcpCommand(), promptsCommand(), compactionCommand(), toolCommand()},
 	})
 }
 

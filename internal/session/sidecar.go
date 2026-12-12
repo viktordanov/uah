@@ -41,7 +41,8 @@ func NewSubagentID() string { return SubagentIDPrefix + uuid.NewString() }
 // the ID, so it resumes the session.
 func ShortID(id string) string {
 	rest, sub := strings.CutPrefix(id, SubagentIDPrefix)
-	short := rest[:min(8, len(rest))]
+	runes := []rune(rest)
+	short := string(runes[:min(8, len(runes))])
 	if sub {
 		return SubagentIDPrefix + short
 	}
