@@ -88,7 +88,7 @@ A project instruction file can link directly to a visible regular file within th
 
 `apply_patch` checks both ends of a move and every other target. If the model has yet to see an applicable rule, the call returns that rule without writing anything. A new call is required. Large notices may need several calls because each result carries only complete rules that fit the tool output limit. A patch that would recreate a missing directory first reports any rules that disappeared with it. The next task rechecks the rules shown in a patch notice and looks for new parent rules, including after a resume. A rule change while approval is pending also stops the write, even beyond the displayed text. uah verifies up to 8 MiB of source files per lookup and stops the patch if the files exceed that limit. Normal approvals and sandbox limits still apply. Shell commands do not go through this patch check.
 
-`--no-instructions` and `[instructions] enabled = false` disable instruction discovery. A replacement system prompt such as the reviewer's also keeps project rules out.
+`--no-instructions` and `[instructions] enabled = false` disable instruction discovery. A replacement system prompt such as the reviewer’s also keeps project rules out. If a resumed session previously used project rules, uah adds one message withdrawing them. The original conversation still contains the earlier text. Compaction drops the old rule updates and keeps the withdrawal. This also works when you turn context preparation off at the same time.
 
 <sub>[↑ Back to top](#context-preparation)</sub>
 

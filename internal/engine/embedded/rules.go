@@ -176,7 +176,7 @@ func (s ruleSource) projectFile(file string) bool {
 // different user file even when its project files are identical.
 func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRules {
 	if s.source == nil {
-		return projectRules{version: fingerprint("omitted"), inPrompt: true}
+		return projectRules{version: omittedRulesVersion, inPrompt: true}
 	}
 	project, err := s.source.workspaceText()
 	if err != nil {
@@ -201,6 +201,21 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 	}
 
 	return projectRules{text: project, version: fingerprint(project + "\x00" + strings.TrimSpace(user)), inPrompt: inPrompt}
+}
+
+var omittedRulesVersion = fingerprint("omitted")
+
+// An opt-out on a resumed session supersedes prior rules even if the
+// caller also disabled new context preparation. A fresh opt-out already
+// carries this version and does not need another message.
+func (s *preparedState) withdrawRules(out []core.UserInput) []core.UserInput {
+	if !s.opened || s.known[contextprep.InstructionsTopic] == omittedRulesVersion {
+		return out
+	}
+	text := contextprep.WithdrawRules()
+	s.remember(text)
+
+	return s.change(out, contextprep.InstructionsTopic, omittedRulesVersion, text)
 }
 
 // A failed refresh must not supersede the last readable instructions.

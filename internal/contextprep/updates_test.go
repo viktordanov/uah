@@ -51,3 +51,20 @@ func TestCheckoutDistinguishesDetachedCommits(t *testing.T) {
 	run("commit", "-q", "--allow-empty", "-m", "second")
 	assert.NotEqual(t, detached.Branch, contextprep.CurrentCheckout(t.Context(), workspace).Branch)
 }
+
+func TestRecentWithdrawRules(t *testing.T) {
+	t.Parallel()
+	var recent contextprep.Recent
+	directory := contextprep.DirectoryPrefix + "api"
+	for i, topic := range []string{contextprep.WorkspaceTopic, contextprep.SandboxTopic, contextprep.InstructionsTopic, directory, contextprep.InstructionCheckTopic, contextprep.ProjectCheckTopic} {
+		recent.Add(contextprep.Update(topic, "before"), i)
+	}
+	dropped := recent.Add(contextprep.WithdrawRules(), 6)
+	assert.ElementsMatch(t, []string{directory, contextprep.InstructionCheckTopic, contextprep.ProjectCheckTopic}, dropped)
+	assert.Equal(t, map[string]int{contextprep.WorkspaceTopic: 0, contextprep.SandboxTopic: 1, contextprep.InstructionsTopic: 6}, recent.Indices())
+	assert.Equal(t, 7, recent.AfterDrop())
+	recent.Add(contextprep.Update(contextprep.InstructionsTopic, "enabled again"), 10)
+	assert.Equal(t, 11, recent.AfterDrop(), "skip tasks from the disabled interval")
+	recent.Add(contextprep.Update(directory, "new"), 11)
+	assert.Equal(t, 11, recent.Indices()[directory])
+}

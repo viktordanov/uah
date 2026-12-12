@@ -64,6 +64,10 @@ func (g *patchRules) visible() map[string]string {
 		switch m := item.Data.(type) {
 		case llm.Message:
 			if m.Role == llm.RoleDeveloper {
+				if m.Text == contextprep.WithdrawRules() {
+					clear(seen)
+					clear(calls)
+				}
 				if topic := contextprep.Topic(m.Text); topic != "" {
 					seen[topic] = g.prepared.shown(topic, m.Text)
 				}

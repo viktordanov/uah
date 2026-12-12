@@ -27,6 +27,12 @@ func Update(topic, body string) string {
 	return fmt.Sprintf("%s%q>\n%s\n%s", updateOpen, topic, body, updateClose)
 }
 
+var withdrawal = Update(InstructionsTopic, "Earlier workspace and directory instructions no longer apply. Ignore previous instruction files, patch notices and file discovery guidance. Use only the instructions in the current prompt or supplied after this update.")
+
+// WithdrawRules supersedes all previously delivered project and path
+// rules without copying any of them or changing the cached prefix.
+func WithdrawRules() string { return withdrawal }
+
 // Topic recognizes one of uah's updates in a developer message.
 func Topic(text string) string {
 	if !strings.HasPrefix(text, updateOpen) || !strings.HasSuffix(text, "\n"+updateClose) {
@@ -85,6 +91,7 @@ type Recent struct {
 	paths     []pathUpdate
 	bytes     int
 	afterDrop int
+	omitted   bool
 }
 
 type pathUpdate struct {
@@ -103,6 +110,14 @@ func (r *Recent) Add(text string, index int) []string {
 		r.indices = make(map[string]int)
 	}
 	r.indices[topic] = index
+	if text == withdrawal {
+		return r.withdraw(index)
+	}
+	if r.omitted && topic == InstructionsTopic {
+		// Do not discover paths from tasks submitted while opted out.
+		r.omitted = false
+		r.afterDrop = index + 1
+	}
 	if !strings.HasPrefix(topic, DirectoryPrefix) {
 		return nil
 	}
@@ -123,6 +138,22 @@ func (r *Recent) Add(text string, index int) []string {
 		r.bytes -= r.paths[0].size
 		r.paths = r.paths[1:]
 	}
+
+	return dropped
+}
+
+func (r *Recent) withdraw(index int) []string {
+	var dropped []string
+	for topic := range r.indices {
+		if topic == InstructionCheckTopic || topic == ProjectCheckTopic || strings.HasPrefix(topic, DirectoryPrefix) {
+			delete(r.indices, topic)
+			dropped = append(dropped, topic)
+		}
+	}
+	r.paths = nil
+	r.bytes = 0
+	r.omitted = true
+	r.afterDrop = index + 1
 
 	return dropped
 }

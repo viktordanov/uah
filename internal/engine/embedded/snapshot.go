@@ -16,7 +16,6 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
-	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/instructions"
@@ -50,7 +49,7 @@ func contextMessage(text string, fingerprints ...string) core.UserInput {
 type preparedState struct {
 	mu     sync.Mutex
 	opened bool
-	mode   approval.Mode
+	modes  preparedModes
 	known  map[string]string
 	// A compacted prefix can omit an older rule while an uncompacted
 	// request still includes it. Keep only a directory hash, until a
@@ -110,7 +109,7 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 		state.known[topic] = storedVersion(items[i])
 	}
 
-	if state.opened {
+	if state.opened && state.known[contextprep.InstructionsTopic] != omittedRulesVersion {
 		state.paths = recentPaths(items[max(first, updates.AfterDrop()):], cuts)
 	}
 
@@ -121,6 +120,10 @@ func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedSt
 // source versions and active refresh work bounded by Recent. A digest
 // alone can tell whether a later absence needs an explicit correction.
 func (s *preparedState) recordUpdate(text string, index int) {
+	if text == contextprep.WithdrawRules() {
+		clear(s.delivered)
+		s.paths = nil
+	}
 	if dir, ok := strings.CutPrefix(contextprep.Topic(text), contextprep.DirectoryPrefix); ok {
 		key := sha256.Sum256([]byte(dir))
 		if text == directoryUpdate(instructions.Rule{Directory: dir}) {

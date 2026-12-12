@@ -77,9 +77,14 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	if w.e.cfg.ContextPreparation {
 		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
 		w.prepared.source = w.ruleSource(req)
+		w.prepared.modes.initial = w.mode.get()
 		messages = w.prepare(ctx, req, messages, clearing)
 	} else {
 		resetContext = trackContextBoundary(log, cuts)
+		if !clearing && (w.e.cfg.InstructionsOff || !w.e.cfg.hostPrompt(req.SystemPrompt)) {
+			prior := replayPrepared(afterContextReset(log.items, cuts, records), cuts)
+			messages = append(prior.withdrawRules(nil), messages...)
+		}
 	}
 	// A fork can inherit a prepared parent even when preparation is
 	// disabled in the child's settings.

@@ -30,7 +30,6 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	checkout := contextprep.CurrentCheckout(ctx, req.Workspace)
 	workspace := fingerprint(fmt.Sprintf("%q", checkout))
 	mode := w.mode.get()
-	s.mode = mode
 	f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
 	f.Checkout = &checkout
 	permissions := w.permissionFingerprint(req, mode, f)
@@ -58,12 +57,13 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	if permissions != s.known[contextprep.SandboxTopic] {
 		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, mode, f))
 	}
+	s.modes.remember(mode, corrections)
 	if s.source != nil {
 		corrections = s.projectChange(corrections, project)
 		return s.withTaskRules(corrections, messages)
 	}
 
-	return append(corrections, messages...)
+	return append(s.withdrawRules(corrections), messages...)
 }
 
 // liveInput handles a steer or a clear (nil input). Developer notices
