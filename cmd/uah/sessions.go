@@ -33,14 +33,13 @@ import (
 // stateDirFlag is --state-dir for the commands that read the sessions.
 func stateDirFlag() *cli.StringFlag {
 	return &cli.StringFlag{
-		Name: "state-dir", Usage: "sessions, logs, and run records",
-		Value: defaultStateDir(), Sources: cli.EnvVars(home.EnvStateDir), TakesFile: true,
+		Name: "state-dir", Usage: "sessions, logs, and run records (outside the workspace for runs)",
+		Value: defaultStateDir(), Sources: cli.NewValueSourceChain(nonEmptyEnv(home.EnvStateDir)), TakesFile: true,
 	}
 }
 
 // sessionsCommand is `uah sessions`: list sessions, or show one.
-func sessionsCommand() *cli.Command {
-	stateDir := stateDirFlag()
+func sessionsCommand(stateDir cli.Flag) *cli.Command {
 	jsonFlag := &cli.BoolFlag{Name: flagJSON, Usage: "print JSON"}
 	all := &cli.BoolFlag{Name: flagAll, Usage: "list sessions from every directory"}
 	search := &cli.StringFlag{Name: "search", Usage: "only sessions whose prompts or answers contain these words (any directory)"}
@@ -57,7 +56,7 @@ func sessionsCommand() *cli.Command {
 		Flags:        []cli.Flag{stateDir, jsonFlag, all, workspace, search, since},
 		OnUsageError: onUsageError,
 		Action:       listSessions,
-		Commands: []*cli.Command{sessionsRmCommand(stateDir), {
+		Commands: []*cli.Command{sessionsDUCommand(stateDir, jsonFlag), sessionsRmCommand(stateDir), {
 			Name:         subShow,
 			Usage:        "print a session's transcript",
 			ArgsUsage:    "<id or unique prefix>",

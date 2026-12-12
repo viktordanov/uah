@@ -592,9 +592,13 @@ uah sessions                           # this directory's sessions, newest first
 uah sessions --search "flaky parser"   # sessions whose prompts or answers contain the words
 uah sessions show 3f2a                 # the transcript and the prompt cache line (--json)
 uah sessions --json -C ~/src/app --since 2026-09-29T08:00:00Z   # a directory's sessions active since then
+uah sessions du                        # disk usage by session, largest first (--bytes, --json)
 uah sessions rm 3f2a                   # delete a session with its runs and subagents (--dry-run, --json)
 ```
 
+- **`uah sessions du`** reads the session, run and image directories without modifying them or opening the index. It lists all sessions and subagents, with the age of their last recorded activity. Use `--bytes` for exact file lengths or `--json` for full IDs and age in seconds.
+  - History includes session metadata. Run records, tool logs and images have separate columns. Shared includes images used by multiple sessions, files with no known owner and hard links counted once. The scan skips symlinks. It counts large files even when a metadata record or transcript line exceeds the 8 MiB limit for attribution.
+  - Managed caches have matching ownership records. Legacy counts directories called `go-build` directly under session scratch. Other scratch has its own column. Scratch stays outside `max_disk`. These sizes measure file lengths and do not predict how much space deletion would free.
 - **`uah sessions rm`** removes the session's files, its tool output, its run records, its rows in the index, and the same for each subagent it started. It refuses while a run holds the session's lock; `--force` removes the session anyway.
 - **For programs:** each session's sidecar, `~/.uah/sessions/<id>.uah.json`, has its `workspace`, its `first_prompt` (200 characters), its `last_activity`, and its `last_sequence`, so a program can find a session and see that it changed from that file alone. `last_sequence` is the `Sequence` of the last item in the [session file](../internal/sessionfile/README.md) when the last turn ended.
 - **A session another program wrote**, such as a conversation converted from another harness into a [session file](../internal/sessionfile/README.md#history-another-program-wrote), is listed, shown, and resumed like any other, with 0 runs until uah runs it; `--search` finds it once it has a run.
