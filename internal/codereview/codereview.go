@@ -108,6 +108,9 @@ func Prepare(ctx context.Context, dir string, t Target) (Scope, error) {
 	}
 	s.Prompt = targetPrompt(t, changes)
 	if changes != nil {
+		if changes.Commit != "" && changes.Base != "" {
+			s.Prompt += fmt.Sprintf(" Run `git diff %s %s --` to inspect these changes.", changes.Base, changes.Commit)
+		}
 		if desc := changes.Description(); desc != "" {
 			s.Prompt += "\n\n" + desc
 		}

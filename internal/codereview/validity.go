@@ -68,6 +68,8 @@ func (s Scope) assess(ctx context.Context, o Output) (Validity, string) {
 
 func (o Output) missing() string {
 	switch {
+	case o.unexpected:
+		return "unexpected review field or incorrect capitalization"
 	case o.Findings == nil:
 		return "missing findings array"
 	case o.OverallCorrectness != VerdictCorrect && o.OverallCorrectness != VerdictIncorrect:
@@ -78,6 +80,8 @@ func (o Output) missing() string {
 	for i, f := range o.Findings {
 		loc := f.CodeLocation
 		switch {
+		case f.unexpected:
+			return fmt.Sprintf("finding %d has an unexpected field or incorrect capitalization", i+1)
 		case strings.TrimSpace(Clean(f.Heading())) == "" || strings.TrimSpace(Clean(f.Body)) == "":
 			return fmt.Sprintf("finding %d needs a title and body", i+1)
 		case f.Priority != nil && (*f.Priority < 0 || *f.Priority > 3):

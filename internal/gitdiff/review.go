@@ -55,6 +55,9 @@ func CaptureReview(ctx context.Context, dir string, target ReviewTarget) (*Revie
 	}
 	if m.Base == "" {
 		m.Problem = "no merge base for this review"
+		if m.Commit != "" {
+			m.Problem = "the commit's first parent is unavailable"
+		}
 		return m, nil
 	}
 	if err := m.collect(ctx, head); err != nil {
@@ -67,20 +70,12 @@ func CaptureReview(ctx context.Context, dir string, target ReviewTarget) (*Revie
 func (m *ReviewMap) resolve(ctx context.Context) (string, error) {
 	var err error
 	if m.target.Commit != "" {
-		m.Commit, err = git(ctx, m.root, "rev-parse", "--verify", "--end-of-options", m.target.Commit+"^{commit}")
+		m.Commit, err = reviewGit(ctx, m.root, "rev-parse", "--verify", "--end-of-options", m.target.Commit+"^{commit}")
 		if err != nil {
 			return "", err
 		}
 		m.Commit = strings.TrimSpace(m.Commit)
-		parents, err := git(ctx, m.root, "rev-list", "--max-count=1", "--parents", m.Commit, "--")
-		if err != nil {
-			return "", err
-		}
-		if ids := strings.Fields(parents); len(ids) > 1 {
-			m.Base = ids[1]
-		} else {
-			m.Base, err = emptyTree(ctx, m.root)
-		}
+		m.Base, err = reviewCommitBase(ctx, m.root, m.Commit)
 
 		return "", err
 	}
@@ -114,7 +109,7 @@ func (m *ReviewMap) collect(ctx context.Context, head string) error {
 		// leaves the net diff identical. A reviewer can inspect the index
 		// separately, so a change there must invalidate the scope too.
 		index, err := reviewGit(ctx, m.root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames",
-			"--no-ext-diff", "--no-textconv", "-z", m.Base, "--")
+			"--no-ext-diff", "--no-textconv", "--no-relative", "-O"+os.DevNull, "-z", m.Base, "--")
 		if err != nil {
 			return err
 		}

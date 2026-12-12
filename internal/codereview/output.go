@@ -1,7 +1,9 @@
 package codereview
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -22,7 +24,8 @@ type Output struct {
 
 	// scored is whether the answer had overall_confidence_score, so a 0
 	// it wrote counts and one left out does not.
-	scored bool
+	scored     bool
+	unexpected bool
 }
 
 // Finding is one issue: a title (which the rubric starts with "[P1]"), a
@@ -36,17 +39,34 @@ type Finding struct {
 	CodeLocation    Location `json:"code_location"`
 
 	// scored is whether the finding had confidence_score.
-	scored bool
+	scored     bool
+	unexpected bool
+}
+
+// Decode the rubric's exact, case-sensitive names. On an unexpected
+// member, retain the canonical fields for display while marking the
+// answer incomplete. In particular, "Findings" cannot replace "findings".
+func reviewFields[T any](data []byte, dst *T) (bool, error) {
+	err := json.Unmarshal(data, dst, json.RejectUnknownMembers(true))
+	if !errors.Is(err, json.ErrUnknownName) {
+		return false, err
+	}
+	var zero T
+	*dst = zero
+
+	return true, json.Unmarshal(data, dst)
 }
 
 // UnmarshalJSON reads a finding and notes whether it had a confidence.
 func (f *Finding) UnmarshalJSON(data []byte) error {
 	type plain Finding
 	var p plain
-	if err := json.Unmarshal(data, &p); err != nil {
-		return err //nolint:wrapcheck // the caller's own decoding error
+	unexpected, err := reviewFields(data, &p)
+	if err != nil {
+		return err
 	}
 	*f = Finding(p)
+	f.unexpected = unexpected
 	f.scored = has(data, "confidence_score")
 
 	return nil
@@ -57,10 +77,12 @@ func (f *Finding) UnmarshalJSON(data []byte) error {
 func (o *Output) UnmarshalJSON(data []byte) error {
 	type plain Output
 	var p plain
-	if err := json.Unmarshal(data, &p); err != nil {
-		return err //nolint:wrapcheck // the caller's own decoding error
+	unexpected, err := reviewFields(data, &p)
+	if err != nil {
+		return err
 	}
 	*o = Output(p)
+	o.unexpected = unexpected
 	o.scored = has(data, "overall_confidence_score")
 
 	return nil
@@ -68,7 +90,7 @@ func (o *Output) UnmarshalJSON(data []byte) error {
 
 // has reports whether a JSON object has key with a value other than null.
 func has(data []byte, key string) bool {
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if json.Unmarshal(data, &fields) != nil {
 		return false
 	}

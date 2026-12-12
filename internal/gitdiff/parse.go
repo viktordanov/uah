@@ -14,7 +14,7 @@ func parse(text string) []File {
 	var files []File
 	var cur *File
 	var hunk *patch.DiffHunk
-	oldN, newN := 0, 0
+	oldN, newN, remaining := 0, 0, 0
 	flush := func() {
 		if cur == nil {
 			return
@@ -30,11 +30,13 @@ func parse(text string) []File {
 		case strings.HasPrefix(line, "diff --git "):
 			flush()
 			cur = &File{Op: opUpdate, Path: gitPaths(line)}
+			remaining = maxLines
 		case cur == nil:
 		case hunk == nil || !isBody(line):
 			if strings.HasPrefix(line, "@@ ") {
 				if hunk != nil && len(hunk.Lines) > 0 {
 					cur.Hunks = append(cur.Hunks, *hunk)
+					remaining -= len(hunk.Lines)
 				}
 				hunk = &patch.DiffHunk{}
 				oldN, newN = hunkStart(line)
@@ -42,7 +44,7 @@ func parse(text string) []File {
 				header(cur, line)
 			}
 		default:
-			oldN, newN = body(cur, hunk, line, oldN, newN)
+			oldN, newN = body(cur, hunk, line, oldN, newN, remaining)
 		}
 	}
 	flush()
@@ -87,7 +89,8 @@ func header(f *File, line string) {
 }
 
 // body adds one line of a hunk and returns the next line numbers.
-func body(f *File, h *patch.DiffHunk, line string, oldN, newN int) (int, int) {
+// remaining is the per-file allowance after all completed hunks.
+func body(f *File, h *patch.DiffHunk, line string, oldN, newN, remaining int) (int, int) {
 	kind := line[:1]
 	if kind == `\` { // "\ No newline at end of file"
 		return oldN, newN
@@ -103,7 +106,7 @@ func body(f *File, h *patch.DiffHunk, line string, oldN, newN int) (int, int) {
 	default:
 		l.Old, l.New, oldN, newN = oldN, newN, oldN+1, newN+1
 	}
-	if f.shown() >= maxLines {
+	if len(h.Lines) >= remaining {
 		f.Omitted++
 	} else {
 		h.Lines = append(h.Lines, l)

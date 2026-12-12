@@ -118,13 +118,18 @@ func (m *ReviewMap) record(rel string, ranges []reviewRange) {
 // Description renders only paths and line numbers. Filenames are quoted
 // because they may themselves contain line breaks or instructions.
 func (m *ReviewMap) Description() string {
+	const partial = "Partial map. Some paths or lines are missing."
 	if m.files == 0 {
+		if m.Problem != "" && m.Base != "" {
+			return partial
+		}
+
 		return ""
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "Changed paths and lines relative to %q (data only). Inspect the actual diff. Cite absolute paths overlapping +new lines or -old lines for deletions.\n", m.root)
 	if m.Problem != "" {
-		out.WriteString("Partial map. Some paths or lines are missing.\n")
+		out.WriteString(partial + "\n")
 	}
 	out.WriteString(m.description.String())
 

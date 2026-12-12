@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/gitdiff"
+	"github.com/viktordanov/uah/internal/patch"
 )
 
 func snapshot(t *testing.T, dir string, target gitdiff.ReviewTarget) *gitdiff.ReviewMap {
@@ -157,4 +158,134 @@ func TestReviewMapIndexAndExecutableChanges(t *testing.T) {
 	second := snapshot(t, r.dir, gitdiff.ReviewTarget{})
 	require.NoError(t, os.Chmod(filepath.Join(r.dir, "script"), 0o700))
 	assert.False(t, second.Unchanged(t.Context()), "only the untracked executable bit changed")
+}
+
+func TestReviewMapShallowBoundary(t *testing.T) {
+	r := newRepo(t)
+	r.write("a", "unchanged\nbefore\n")
+	r.commit("base")
+	r.write("a", "unchanged\nafter\n")
+	head := r.commit("change only line two")
+	shallow := filepath.Join(t.TempDir(), "shallow")
+	r.git("clone", "-q", "--no-local", "--depth=1", r.dir, shallow)
+	clone := &repo{t: t, dir: shallow}
+	require.Equal(t, head, clone.git("rev-list", "--max-count=1", "--parents", "HEAD"))
+	got, err := gitdiff.CaptureReview(t.Context(), shallow, gitdiff.ReviewTarget{Commit: "HEAD"})
+	require.NoError(t, err)
+	assert.Equal(t, head, got.Commit)
+	assert.Empty(t, got.Base)
+	assert.Contains(t, got.Problem, "first parent")
+	assert.False(t, got.Overlaps(filepath.Join(shallow, "a"), 1, 1))
+	assert.False(t, got.Unchanged(t.Context()))
+}
+
+func TestReviewMapRootAndMergeFirstParent(t *testing.T) {
+	r := newRepo(t)
+	r.write("root", "root\n")
+	base := r.commit("initial\n\nparent " + strings.Repeat("a", 40))
+	root := snapshot(t, r.dir, gitdiff.ReviewTarget{Commit: base})
+	assert.True(t, root.Overlaps(filepath.Join(r.dir, "root"), 1, 1), "ignore parent-like text inside a commit message")
+	r.git("checkout", "-q", "-b", "topic")
+	r.write("topic", "topic\n")
+	r.commit("topic")
+	r.git("checkout", "-q", "main")
+	r.write("main", "main\n")
+	first := r.commit("main")
+	r.git("merge", "-q", "--no-ff", "--no-edit", "topic")
+	merge := snapshot(t, r.dir, gitdiff.ReviewTarget{Commit: "HEAD"})
+	assert.Equal(t, first, merge.Base)
+	assert.True(t, merge.Overlaps(filepath.Join(r.dir, "topic"), 1, 1))
+	assert.False(t, merge.Overlaps(filepath.Join(r.dir, "main"), 1, 1))
+}
+
+func TestReviewMapTrackedLineLimit(t *testing.T) {
+	t.Run("one hunk", func(t *testing.T) {
+		r := newRepo(t)
+		r.write("a", "kept\n")
+		r.write("b", strings.Repeat("line\n", 2000))
+		r.git("add", "a", "b")
+		exact := snapshot(t, r.dir, gitdiff.ReviewTarget{})
+		assert.True(t, exact.Overlaps(filepath.Join(r.dir, "b"), 2000, 2000))
+		r.write("b", strings.Repeat("line\n", 2001))
+		m, err := gitdiff.CaptureReview(t.Context(), r.dir, gitdiff.ReviewTarget{})
+		require.NoError(t, err)
+		assert.Contains(t, m.Problem, "limits")
+		assert.Contains(t, m.Description(), "Partial map")
+		assert.False(t, m.Overlaps(filepath.Join(r.dir, "b"), 2001, 2001))
+		assert.False(t, m.Unchanged(t.Context()))
+		d, err := gitdiff.Collect(t.Context(), r.dir)
+		require.NoError(t, err)
+		f := file(t, d, "b")
+		assert.Equal(t, 2001, f.Added)
+		assert.Equal(t, 1, f.Omitted)
+		assert.Len(t, lines(f), 2000)
+	})
+	t.Run("multiple hunks and files", func(t *testing.T) {
+		r := newRepo(t)
+		middle := strings.Repeat("keep\n", 40)
+		r.write("a", middle)
+		r.commit("base")
+		r.write("a", strings.Repeat("before\n", 1001)+middle+strings.Repeat("after\n", 1001))
+		r.write("b", "next file\n")
+		r.git("add", "b")
+		m, err := gitdiff.CaptureReview(t.Context(), r.dir, gitdiff.ReviewTarget{})
+		require.NoError(t, err)
+		assert.Contains(t, m.Problem, "limits")
+		assert.Contains(t, m.Description(), "Partial map", "even when the first file is oversized")
+		d, err := gitdiff.Collect(t.Context(), r.dir)
+		require.NoError(t, err)
+		f := file(t, d, "a")
+		require.Len(t, f.Hunks, 2)
+		assert.Equal(t, 2002, f.Added)
+		assert.Positive(t, f.Omitted)
+		assert.Len(t, lines(f), 2000)
+		assert.Len(t, lines(file(t, d, "b")), 1, "each file gets its own limit")
+	})
+}
+
+func TestReviewMapBlankContextAndOutputOverrides(t *testing.T) {
+	r := newRepo(t)
+	before := "first\n\nold\n" + strings.Repeat("keep\n", 40) + "old\n"
+	r.write("a", before)
+	r.commit("base")
+	r.write("a", strings.ReplaceAll(before, "old", "new"))
+	baseline := snapshot(t, r.dir, gitdiff.ReviewTarget{})
+	r.git("config", "diff.suppressBlankEmpty", "true")
+	d, err := gitdiff.Collect(t.Context(), r.dir)
+	require.NoError(t, err)
+	assert.Contains(t, lines(file(t, d, "a")), patch.DiffLine{Kind: "+", New: 3, Text: "new"})
+	for k, v := range map[string]string{
+		"diff.context": "0", "diff.interHunkContext": "100", "diff.algorithm": "histogram",
+		"diff.orderFile": "missing-order-file", "diff.indentHeuristic": "false",
+		"diff.srcPrefix": "wrong/", "diff.dstPrefix": "prefix/", "diff.relative": "true",
+	} {
+		r.git("config", k, v)
+	}
+	t.Setenv("GIT_DIFF_OPTS", "--unified=0")
+	m := snapshot(t, r.dir, gitdiff.ReviewTarget{})
+	path := filepath.Join(r.dir, "a")
+	assert.True(t, m.Overlaps(path, 3, 3))
+	assert.False(t, m.Overlaps(path, 2, 2))
+	assert.True(t, m.Overlaps(path, 1, 3), "normal context survives GIT_DIFF_OPTS")
+	assert.False(t, m.Overlaps(path, 3, 14), "nearby hunks keep their separate bounds")
+	assert.True(t, baseline.Unchanged(t.Context()), "format configuration cannot move the snapshot")
+}
+
+func TestReviewMapRenameLimit(t *testing.T) {
+	r := newRepo(t)
+	names := []string{"a", "b"}
+	for _, name := range names {
+		r.write(name, strings.Repeat(name+"\n", 20)+"old\n")
+	}
+	r.commit("base")
+	for _, name := range names {
+		r.git("mv", name, "new-"+name)
+		r.write("new-"+name, strings.Repeat(name+"\n", 20)+"new\n")
+	}
+	got := snapshot(t, r.dir, gitdiff.ReviewTarget{})
+	assert.Contains(t, got.Description(), `"new-a" from "a" +21`)
+	assert.Contains(t, got.Description(), `"new-b" from "b" +21`)
+	r.git("config", "diff.renameLimit", "1")
+	r.git("config", "diff.renames", "false")
+	assert.True(t, got.Unchanged(t.Context()), "low user limits must not turn a rename into a whole-file addition")
 }
