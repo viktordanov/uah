@@ -178,9 +178,14 @@ func TestScreens_ReviewVerdict(t *testing.T) {
 		}
 	}
 
-	empty := screen(reviewed(codereview.Output{}), "")
-	assert.Contains(t, empty, "no findings")
+	empty := screen(reviewed(codereview.Scope{}.Assess(t.Context(), "{}")), "")
+	assert.Contains(t, empty, "incomplete review")
+	assert.Contains(t, empty, "missing findings array")
+	assert.NotContains(t, empty, "no findings")
 	assert.Contains(t, empty, codereview.FallbackMessage)
+	unverified := screen(reviewed(codereview.Scope{}.Assess(t.Context(), `{"findings":[],"overall_correctness":"patch is correct","overall_explanation":"Clean.","overall_confidence_score":1}`)), "")
+	assert.Contains(t, unverified, "unverified review")
+	assert.NotContains(t, unverified, "✓ patch is correct")
 }
 
 // TestScreens_ReviewEnded draws a review that failed or was stopped: its

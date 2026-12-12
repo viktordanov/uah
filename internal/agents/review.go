@@ -32,7 +32,10 @@ func (m *Manager) ReviewSettings(parent session.Settings) session.Settings {
 	m.mu.Lock()
 	modes := m.tmpl.Persistent
 	m.mu.Unlock()
-	s.Effort = session.SubagentEffort(s.Effort, s.Model, modes) // the reviewer's session runs it, and the header shows it
+	s.Effort = session.SubagentEffort(s.Effort, s.Model, modes)
+	if m.cfg.ReviewEffort != nil {
+		s.Effort = m.cfg.ReviewEffort(s.Model, s.Effort)
+	}
 
 	return s
 }

@@ -48,16 +48,6 @@ type File struct {
 	Untracked bool
 }
 
-// shown counts the lines the file keeps.
-func (f *File) shown() int {
-	n := 0
-	for _, h := range f.Hunks {
-		n += len(h.Lines)
-	}
-
-	return n
-}
-
 // Diff is a work tree's changes: the tracked files against HEAD (staged
 // and unstaged together) and then the untracked files, which are not
 // ignored, as additions.

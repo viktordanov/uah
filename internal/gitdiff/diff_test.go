@@ -25,9 +25,15 @@ type repo struct {
 
 func newRepo(t *testing.T) *repo {
 	t.Helper()
+	return newRepoAt(t, t.TempDir())
+}
+
+func newRepoAt(t *testing.T, dir string) *repo {
+	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	r := &repo{t: t, dir: t.TempDir()}
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	r := &repo{t: t, dir: dir}
 	r.git("init", "-q", "-b", "main")
 
 	return r

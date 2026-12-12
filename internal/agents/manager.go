@@ -41,6 +41,9 @@ type Config struct {
 	// ReviewModel is /review's model, Codex's review_model ("": the
 	// session's).
 	ReviewModel string
+	// ReviewEffort checks an inherited effort against the review model's
+	// loaded catalog entry. A nil callback keeps the inherited setting.
+	ReviewEffort func(model, effort string) string
 	// ReviewLimits bound each /review.
 	ReviewLimits ReviewLimits
 	Roles        []Role
