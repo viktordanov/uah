@@ -238,3 +238,54 @@ func TestPreparedContextGoalInterrupt(t *testing.T) {
 		})
 	}
 }
+
+// Git and sandbox facts still change when directory instructions are off.
+// Only switching off all context preparation suppresses those updates.
+func TestPreparedContextGoalCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare bool
+	}{{"no instructions", true}, {"no preparation", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			gate := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(gate) })
+			defer finish()
+			ok := fakellm.Reply{Text: "ok"}
+			e := newEnv(t, fakellm.Reply{Text: "first", Gate: gate}, ok, ok)
+			gitIn(t, e.Workspace, "init", "-q", "-b", "start")
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "IGNORED OBJECTIVE RULE")
+			cfg := preparedConfig(e)
+			cfg.InstructionsOff = true
+			cfg.ContextPreparation = tc.prepare
+			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+				Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace),
+				Goals: goal.Settings{TurnsPerRun: 4, MaxContinuations: 3},
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			_, err = s.SetGoal("check api/a.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			gitIn(t, e.Workspace, "branch", "-m", "next")
+			finish()
+			ev.idle()
+			requests := e.llm.Requests()
+			require.Len(t, requests, 3)
+			runs := 0
+			for _, event := range ev.all {
+				if _, ok := event.(core.RunFinished); ok {
+					runs++
+				}
+			}
+			require.Equal(t, 1, runs)
+			for i, req := range requests {
+				notes := strings.Join(req.DeveloperTexts, "\n")
+				assert.NotContains(t, notes, "IGNORED OBJECTIVE RULE")
+				assert.Equal(t, tc.prepare, strings.Contains(notes, "Git branch: start"), "request %d", i)
+				assert.Equal(t, tc.prepare && i > 0, strings.Contains(notes, "Git branch: next"), "request %d", i)
+			}
+			assert.Equal(t, requests[1].DeveloperTexts, requests[2].DeveloperTexts)
+		})
+	}
+}

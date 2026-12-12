@@ -283,11 +283,11 @@ func (w *wiring) continueWith(req core.Request, next func(context.Context) *engi
 			return nil
 		}
 		// A continuation can share a run with the previous response.
-		// Refresh the objective's rules here too. Existing skill messages
-		// stay in history and do not need to be injected on every turn.
+		// Checkout and permissions can change even when instruction
+		// discovery is off. Existing skill messages stay in history.
 		messages := []core.UserInput{in.Input}
 		var batch liveBatch
-		if s := w.prepared; s != nil && s.source != nil {
+		if s := w.prepared; s != nil {
 			batch = w.prepare(ctx, req, s.liveDraft(), messages, false)
 		}
 		if ctx.Err() != nil || !in.Accept() {
