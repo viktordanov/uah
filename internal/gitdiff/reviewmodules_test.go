@@ -89,3 +89,33 @@ func TestReviewUninitializedSubmodule(t *testing.T) {
 	r.write("module/local", "unrepresented contents")
 	assert.False(t, m.Unchanged(t.Context()))
 }
+
+func TestReviewSubmoduleLosesRevision(t *testing.T) {
+	for _, state := range []string{"uninitialized", "unborn", "moved"} {
+		t.Run(state, func(t *testing.T) {
+			r := newRepo(t)
+			sub := addCheckout(t, r, "module")
+			// Recheck the checkout independently, even if a worktree
+			// optimization hides the revision change from git diff.
+			r.git("update-index", "--assume-unchanged", "module")
+			before := snapshot(t, r.dir, gitdiff.ReviewTarget{})
+			switch state {
+			case "moved":
+				sub.write("file", "new revision\n")
+				sub.commit("move")
+			case "uninitialized", "unborn":
+				require.NoError(t, os.Rename(sub.dir, filepath.Join(t.TempDir(), "prior")))
+				require.NoError(t, os.Mkdir(sub.dir, 0o700))
+				if state == "unborn" {
+					newRepoAt(t, sub.dir)
+					m, err := gitdiff.CaptureReview(t.Context(), r.dir, gitdiff.ReviewTarget{})
+					require.NoError(t, err)
+					assert.Contains(t, m.Problem, "submodule")
+				} else {
+					snapshot(t, r.dir, gitdiff.ReviewTarget{})
+				}
+			}
+			assert.False(t, before.Unchanged(t.Context()), "checkout identity changed")
+		})
+	}
+}

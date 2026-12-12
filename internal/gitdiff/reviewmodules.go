@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,7 +16,7 @@ import (
 // each child's own filters. Inspect each checkout separately with its
 // filters disabled, including nested checkouts. A fixed commit never
 // depends on the state of a checkout.
-func cleanSubmodules(ctx context.Context, root string) bool {
+func cleanSubmodules(ctx context.Context, root string, sum hash.Hash) bool {
 	dirs := []string{root}
 	for i := 0; i < len(dirs); i++ {
 		dir := dirs[i]
@@ -26,7 +28,7 @@ func cleanSubmodules(ctx context.Context, root string) bool {
 			if !initialized {
 				continue
 			}
-			if !cleanCheckout(ctx, dir) {
+			if !cleanCheckout(ctx, dir, sum) {
 				return false
 			}
 		}
@@ -82,10 +84,18 @@ func emptyCheckout(dir string) error {
 	return os.ErrInvalid
 }
 
-func cleanCheckout(ctx context.Context, dir string) bool {
+func cleanCheckout(ctx context.Context, dir string, sum hash.Hash) bool {
 	if root, err := Root(ctx, dir); err != nil || root != dir {
 		return false
 	}
+	// An empty repository can report clean status without having any
+	// revision. Include each initialized checkout in the digest even
+	// if the parent index hides a move or the checkout disappears.
+	head, err := reviewGit(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil || head == "" {
+		return false
+	}
+	fmt.Fprintf(sum, "\x00checkout\x00%s\x00%s\x00", dir, head)
 	args, err := reviewFilters(ctx, dir)
 	if err != nil {
 		return false
