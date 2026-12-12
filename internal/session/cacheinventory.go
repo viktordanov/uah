@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -12,9 +13,29 @@ import (
 // An in-place rewrite need not change the directory timestamp, the
 // record's length or its mtime. The OS updates ctime even on chtimes.
 type cacheRecordStamp struct {
-	file    diskIdentity
-	changed unix.Timespec
-	size    int64
+	file              diskIdentity
+	changed, modified unix.Timespec
+	size, mode, links int64
+	uid               uint32
+}
+
+func cacheStamp(st *unix.Stat_t) cacheRecordStamp {
+	return cacheRecordStamp{
+		file: diskIdentity{int64(st.Dev), st.Ino}, changed: st.Ctim, modified: st.Mtim,
+		size: st.Size, mode: int64(st.Mode), uid: st.Uid, links: int64(st.Nlink),
+	}
+}
+
+func (s cacheRecordStamp) modTime() time.Time {
+	return time.Unix(s.modified.Unix())
+}
+
+func fileStamp(f *os.File) (cacheRecordStamp, error) {
+	var st unix.Stat_t
+	err := unix.Fstat(int(f.Fd()), &st)
+	runtime.KeepAlive(f)
+
+	return cacheStamp(&st), err
 }
 
 func recordStamp(sessions *os.File, name string) (cacheRecordStamp, error) {
@@ -22,7 +43,7 @@ func recordStamp(sessions *os.File, name string) (cacheRecordStamp, error) {
 	err := unix.Fstatat(int(sessions.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	runtime.KeepAlive(sessions)
 
-	return cacheRecordStamp{diskIdentity{int64(st.Dev), st.Ino}, st.Ctim, st.Size}, err
+	return cacheStamp(&st), err
 }
 
 // Check every original record once per candidate after hashing the
@@ -50,7 +71,7 @@ func (idx cacheIndex) inventoryCurrent(ctx context.Context, sessions *os.File, c
 	}
 	defer current.Close()
 	info, err := current.Stat()
-	if err != nil || diskID(info) != idx.root {
+	if err != nil || diskID(info) != idx.stamp.file {
 		return false
 	}
 	seen := make(map[cacheDirectory]bool, len(caches))

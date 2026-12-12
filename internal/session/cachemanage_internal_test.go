@@ -176,12 +176,12 @@ func TestPruneCachesLastChecks(t *testing.T) {
 				require.NoError(t, os.Rename(path, path+".old"))
 				cacheWrite(t, path, "")
 				// Even a coarse timestamp cannot hide a replaced lock.
-				require.NoError(t, os.Chtimes(f.sessions, idx.stamp, idx.stamp))
+				require.NoError(t, os.Chtimes(f.sessions, idx.stamp.modTime(), idx.stamp.modTime()))
 			case "marker":
 				cacheWrite(t, filepath.Join(f.dir, cacheIDFile), "changed")
 			case "pin":
 				cacheWrite(t, filepath.Join(f.dir, cachePin), "")
-				stamp := tree.rootModified.Add(time.Second)
+				stamp := tree.rootStamp.modTime().Add(time.Second)
 				require.NoError(t, os.Chtimes(f.dir, stamp, stamp))
 				n, err := tree.remove(t.Context(), dir, func() bool { return item.stillOwned(t.Context(), f.sessions, idx, &locks) })
 				require.Error(t, err)

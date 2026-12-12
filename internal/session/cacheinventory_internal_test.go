@@ -109,7 +109,7 @@ func TestPruneCachesInPlaceRegistrationChange(t *testing.T) {
 				require.NoError(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
 				after, err := sessions.Stat()
 				require.NoError(t, err)
-				require.True(t, after.ModTime().Equal(idx.stamp))
+				require.True(t, after.ModTime().Equal(idx.stamp.modTime()))
 			})
 			ctx := t.Context()
 			if name == "during verification" {

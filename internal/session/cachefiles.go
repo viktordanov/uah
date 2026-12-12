@@ -30,12 +30,11 @@ const (
 )
 
 type cacheSnapshot struct {
-	newest       time.Time
-	rootID       diskIdentity
-	rootModified time.Time
-	bytes        int64
-	files        int
-	digest       [sha256.Size]byte
+	newest    time.Time
+	rootStamp cacheRecordStamp
+	bytes     int64
+	files     int
+	digest    [sha256.Size]byte
 }
 
 type cacheTree struct {
@@ -50,11 +49,12 @@ type cacheTree struct {
 }
 
 type cachePayload struct {
-	bucket     string
-	key        string
-	executable string
-	info       fs.FileInfo
-	digest     [sha256.Size]byte
+	bucketStamp, executableStamp *cacheRecordStamp
+	bucket                       string
+	key                          string
+	executable                   string
+	info                         fs.FileInfo
+	digest                       [sha256.Size]byte
 }
 
 // The discovery pass keeps only aggregate metadata. The deletion pass
@@ -65,6 +65,11 @@ func inspectCache(ctx context.Context, dir *os.File, device int64, verify bool) 
 	if verify {
 		tree.buffer = make([]byte, 64<<10)
 	}
+	stamp, err := fileStamp(dir)
+	if err != nil {
+		return tree, err
+	}
+	tree.rootStamp = stamp
 	info, err := dir.Stat()
 	if err != nil {
 		return tree, err
@@ -72,7 +77,6 @@ func inspectCache(ctx context.Context, dir *os.File, device int64, verify bool) 
 	if !privateCacheFile(info) {
 		tree.reason = unsafeCache
 	}
-	tree.rootID, tree.rootModified = diskID(info), info.ModTime()
 	err = tree.visit(ctx, dir, "", "")
 	copy(tree.digest[:], tree.sum.Sum(nil))
 
@@ -181,39 +185,6 @@ func goEntry(bucket, name string) bool {
 	return len(name) == 66 && strings.HasPrefix(name, bucket) && lowerHex(name[:64], 64) && (name[64:] == "-d" || name[64:] == "-a")
 }
 
-func (t *cacheTree) subdir(ctx context.Context, parent *os.File, info fs.FileInfo, bucket, executableKey string) error {
-	name := info.Name()
-	switch {
-	case bucket == "" && lowerHex(name, 2):
-		bucket = name
-	case executableKey == "" && bucket != "" && goEntry(bucket, name) && strings.HasSuffix(name, "-d"):
-		executableKey = name
-	default:
-		t.reason = unsafeCache
-		return nil
-	}
-	dir, err := openDiskChild(parent, name, true)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	if current, err := dir.Stat(); err != nil || !os.SameFile(info, current) {
-		return errDiskReplacement
-	}
-
-	before := t.files
-	if err := t.visit(ctx, dir, bucket, executableKey); err != nil {
-		return err
-	}
-	// A Go hit touches the program's directory. Unlinking the program
-	// also touches it, so an empty directory cannot prove recent use.
-	if executableKey != "" && t.files > before && info.ModTime().After(t.newest) {
-		t.newest = info.ModTime()
-	}
-
-	return nil
-}
-
 // Check the entire candidate before deleting its first file. Data keys
 // include the expected digest. For an action the key names the build step,
 // so also retain the digest of the exact v1 record that passed verification.
@@ -293,18 +264,6 @@ func (p cachePayload) namedAt(dir *os.File, name string) bool {
 	return err == nil && st.Nlink == 1 && int64(st.Dev) == id.device && st.Ino == id.inode
 }
 
-// Resolve the payload's parent from the verified root without following
-// links. Reopen after hashing, since even a bucket can have been renamed.
-func (p cachePayload) parent(root *os.File) (*os.File, error) {
-	bucket, err := openPrivateCacheDir(root, p.bucket)
-	if err != nil || p.executable == "" {
-		return bucket, err
-	}
-	defer bucket.Close()
-
-	return openPrivateCacheDir(bucket, p.key)
-}
-
 // An in-place write can preserve the file's length and modification time.
 // Verify the open file again before the final ownership and name checks.
 func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, authorized func() bool) error {
@@ -336,29 +295,24 @@ func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !p.unchanged(f) || !p.namedAt(dir, name) {
+	parent := p.bucketStamp
+	if p.executable != "" {
+		parent = p.executableStamp
+	}
+	if !p.unchanged(f) || !parent.intact(dir) || !p.namedAt(dir, name) {
 		return errCachePayloadChanged
 	}
 	// The OS has no atomic compare-and-unlink. Keep the final name
 	// check adjacent to unlinkat and hold the family locks throughout.
 	err = unix.Unlinkat(int(dir.Fd()), name, 0)
 	runtime.KeepAlive(dir)
+	if err == nil && p.executable == "" {
+		// Removing a direct entry changes its bucket. Share the new stamp
+		// with later targets. A failed stat prevents the next removal.
+		*p.bucketStamp, _ = fileStamp(dir)
+	}
 
 	return err
-}
-
-// Removing a payload below a bucket leaves the root timestamp alone.
-// Check pins directly too, even on filesystems with coarse timestamps.
-func (t *cacheTree) intact(dir *os.File) bool {
-	info, err := dir.Stat()
-	if err != nil || !privateCacheFile(info) || diskID(info) != t.rootID || !info.ModTime().Equal(t.rootModified) {
-		return false
-	}
-	var st unix.Stat_t
-	err = unix.Fstatat(int(dir.Fd()), cachePin, &st, unix.AT_SYMLINK_NOFOLLOW)
-	runtime.KeepAlive(dir)
-
-	return errors.Is(err, fs.ErrNotExist)
 }
 
 // A directory rename or an in-place marker edit leaves the open root's

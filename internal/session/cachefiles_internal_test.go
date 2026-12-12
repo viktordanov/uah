@@ -133,12 +133,12 @@ func TestPruneCachesRechecksAfterLastHashBlock(t *testing.T) {
 					cancel()
 				case "pin":
 					cacheWrite(t, filepath.Join(f.dir, cachePin), "")
-					require.NoError(t, os.Chtimes(f.dir, tree.rootModified, tree.rootModified))
+					require.NoError(t, os.Chtimes(f.dir, tree.rootStamp.modTime(), tree.rootStamp.modTime()))
 				case "lease":
 					path := filepath.Join(f.sessions, f.id+cacheLeaseSuffix)
 					require.NoError(t, os.Rename(path, path+".saved"))
 					cacheWrite(t, path, "")
-					require.NoError(t, os.Chtimes(f.sessions, idx.stamp, idx.stamp))
+					require.NoError(t, os.Chtimes(f.sessions, idx.stamp.modTime(), idx.stamp.modTime()))
 				case "mode":
 					require.NoError(t, os.Chmod(payload, 0o664))
 				case "name":
@@ -149,7 +149,7 @@ func TestPruneCachesRechecksAfterLastHashBlock(t *testing.T) {
 					require.NoError(t, os.Rename(bucket, bucket+".saved"))
 					keep = filepath.Join(bucket+".saved", filepath.Base(payload))
 					require.NoError(t, os.Mkdir(bucket, 0o700))
-					require.NoError(t, os.Chtimes(f.dir, tree.rootModified, tree.rootModified))
+					require.NoError(t, os.Chtimes(f.dir, tree.rootStamp.modTime(), tree.rootStamp.modTime()))
 				}
 			})
 			n, err := tree.remove(ctx, dir, func() bool { return item.stillOwned(t.Context(), f.sessions, idx, &locks) })

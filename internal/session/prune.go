@@ -313,7 +313,7 @@ func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheInd
 	if err := budget.confirm(ctx, sessions, idx, c); err != nil {
 		return err
 	}
-	if !idx.recordsCurrent(ctx, sessions) || !tree.intact(dir) || !c.stillOwned(ctx, sessions.Name(), idx, &locks) {
+	if !idx.recordsCurrent(ctx, sessions) || !c.stillOwned(ctx, sessions.Name(), idx, &locks) || !tree.pathsCurrent(ctx, dir) {
 		return nil
 	}
 	c.Action, c.Reason = "would delete", ""

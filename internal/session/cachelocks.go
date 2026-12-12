@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -31,29 +30,34 @@ func lockCachePrune(sessions *os.File) error {
 // Cache ownership must be unique across the store. A child can outlive
 // the turn that started it, so lock a whole related family together.
 type cacheIndex struct {
-	sidecars map[string]cacheRecordStamp
-	parents  map[string]string
+	sidecars map[string]cacheSidecar
+	orphans  []string
 	children map[string][]string
 	records  map[string]cacheRecordStamp
 	entries  map[string][]cacheDirectory
 	ids      map[string]int
 	dirs     map[diskIdentity]int
-	root     diskIdentity
-	stamp    time.Time
+	stamp    cacheRecordStamp
 }
 
 func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
+	return cacheIndex{}.refresh(ctx, sessions)
+}
+
+// A write to another session can require a new directory scan. Reuse
+// unchanged sidecar projections, including those with very large queues.
+func (old cacheIndex) refresh(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 	idx := cacheIndex{
-		sidecars: make(map[string]cacheRecordStamp),
-		parents:  make(map[string]string), children: make(map[string][]string),
+		sidecars: make(map[string]cacheSidecar), children: make(map[string][]string),
 		records: make(map[string]cacheRecordStamp), entries: make(map[string][]cacheDirectory),
 		ids: make(map[string]int), dirs: make(map[diskIdentity]int),
 	}
-	info, err := sessions.Stat()
+	stamp, err := fileStamp(sessions)
 	if err != nil {
 		return idx, err
 	}
-	idx.root, idx.stamp = diskID(info), info.ModTime()
+	idx.stamp = stamp
+	buf := make([]byte, 32<<10)
 	names, err := sessions.Readdirnames(-1)
 	if err != nil {
 		return idx, err
@@ -63,17 +67,16 @@ func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 			return idx, err
 		}
 		if id, ok := strings.CutSuffix(name, sidecarSuffix); ok && diskSessionID(id) {
-			stamp, err := recordStamp(sessions, name)
-			if err != nil {
-				continue
-			}
-			idx.sidecars[id] = stamp
-			var sc Sidecar
-			if readDiskJSON(sessions, name, &sc) {
-				idx.parents[id] = sc.Parent
-				if diskSessionID(sc.Parent) {
-					idx.children[sc.Parent] = append(idx.children[sc.Parent], id)
+			sc, known := old.sidecars[id]
+			if !known || !old.sidecarCurrent(sessions, id) {
+				sc, err = readCacheSidecar(ctx, sessions, name, buf)
+				if err != nil {
+					return idx, fmt.Errorf("cannot verify session family from %s (check the sidecar and retry): %w", name, err)
 				}
+			}
+			idx.sidecars[id] = sc
+			if sc.parent != "" {
+				idx.children[sc.parent] = append(idx.children[sc.parent], id)
 			}
 		}
 		id, ok := strings.CutSuffix(name, cacheRecordSuffix)
@@ -104,6 +107,8 @@ func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 		}
 	}
 
+	idx.orphans = idx.orphaned(names)
+
 	return idx, nil
 }
 
@@ -112,7 +117,7 @@ func (idx cacheIndex) family(id string) []string {
 	seen := map[string]bool{id: true}
 	for i := 0; i < len(queue); i++ {
 		current := queue[i]
-		for _, next := range append(slices.Clip(idx.children[current]), idx.parents[current]) {
+		for _, next := range append(slices.Clip(idx.children[current]), idx.sidecars[current].parent) {
 			if diskSessionID(next) && !seen[next] {
 				seen[next] = true
 				queue = append(queue, next)
@@ -127,9 +132,9 @@ func (idx cacheIndex) family(id string) []string {
 // Lease and runner locks must already exist for the owner. Never create
 // a lock to preview a prune, or to bless a directory copied from elsewhere.
 type cacheLocks struct {
-	checked time.Time
+	checked cacheRecordStamp
 	files   []*os.File
-	owner   []*os.File // fixed subset for checking each unlink
+	guards  map[string]cacheRecordStamp // zero means the name must remain absent
 	last    time.Time
 	lease   time.Time
 }
@@ -149,18 +154,21 @@ func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 		name := id + suffix
 		file, err := openDiskChild(sessions, name, false)
 		if id != owner && errors.Is(err, fs.ErrNotExist) {
+			l.guards[name] = cacheRecordStamp{}
 			continue // an older child or one that never started a run
 		}
 		if err != nil {
 			return err
 		}
 		l.files = append(l.files, file)
-		if id == owner {
-			l.owner = append(l.owner, file)
-		}
 		if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 			return err
 		}
+		stamp, err := fileStamp(file)
+		if err != nil {
+			return err
+		}
+		l.guards[name] = stamp
 		info, err := file.Stat()
 		if err != nil || !privateCacheFile(info) || info.Size() != 0 {
 			return fs.ErrInvalid
@@ -176,101 +184,71 @@ func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 	return nil
 }
 
-// A sidecar replacement changes the store timestamp even if it belongs
-// to an unrelated session. Rebuild the index only on change. Reuse the
-// checked timestamp for the remaining files under this family's locks.
+// Check the held family and the owner's history again before each
+// unlink. The first call also checks for in-place changes elsewhere.
+// A new or renamed entry updates the store stamp. Rebuild the graph on
+// change so an unrelated session refresh need not interrupt removal.
 func (idx cacheIndex) locksCurrent(ctx context.Context, sessions *os.File, id string, locks *cacheLocks) bool {
-	info, err := sessions.Stat()
-	if err != nil || diskID(info) != idx.root {
+	current, err := fileStamp(sessions)
+	if err != nil || current.file != idx.stamp.file {
 		return false
 	}
-	files := locks.owner
-	if locks.checked.IsZero() {
-		files = locks.files
+	first := locks.checked == (cacheRecordStamp{})
+	if first {
 		locks.checked = idx.stamp
 	}
-	if !info.ModTime().Equal(locks.checked) {
-		if !idx.familyCurrent(ctx, sessions, id, locks) {
-			return false
-		}
-		now, err := sessions.Stat()
-		if err != nil || !now.ModTime().Equal(info.ModTime()) {
-			return false
-		}
-		files = locks.files
-	}
-	locks.checked = info.ModTime()
-	for _, held := range files {
-		current, err := openDiskChild(sessions, filepath.Base(held.Name()), false)
-		if err != nil {
-			return false
-		}
-		now, statErr := current.Stat()
-		_ = current.Close()
-		original, err := held.Stat()
-		if statErr != nil || err != nil || !privateCacheFile(now) || !os.SameFile(original, now) {
+	if current != locks.checked || first && !idx.sidecarsCurrent(ctx, sessions) {
+		fresh, err := idx.refresh(ctx, sessions)
+		if err != nil || !maps.Equal(fresh.records, idx.records) ||
+			!slices.Equal(fresh.family(id), idx.family(id)) || !slices.Equal(fresh.orphans, idx.orphans) {
 			return false
 		}
 	}
-
-	return true
-}
-
-// sessions is a fresh handle opened by stillOwned. Any change to a
-// registration, relative, or previously missing family lock invalidates
-// the deletion, even when the candidate's own paths are unchanged.
-func (idx cacheIndex) familyCurrent(ctx context.Context, sessions *os.File, id string, locks *cacheLocks) bool {
-	current, err := indexCaches(ctx, sessions)
-	if err != nil || current.root != idx.root || !maps.Equal(current.records, idx.records) {
+	for name, before := range locks.guards {
+		now, err := recordStamp(sessions, name)
+		if before == (cacheRecordStamp{}) && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || now != before {
+			return false
+		}
+	}
+	after, err := fileStamp(sessions)
+	if err != nil || after != current {
 		return false
 	}
-	family := idx.family(id)
-	if !slices.Equal(family, current.family(id)) {
-		return false
-	}
-	held := make(map[string]bool, len(locks.files))
-	for _, file := range locks.files {
-		held[filepath.Base(file.Name())] = true
-	}
-	for _, sid := range family {
-		parent, ok := current.parents[sid]
-		if !ok || parent != idx.parents[sid] || current.sidecars[sid] != idx.sidecars[sid] {
-			return false
-		}
-		for _, suffix := range cacheLockSuffixes() {
-			name := sid + suffix
-			if !held[name] {
-				if _, err := recordStamp(sessions, name); !errors.Is(err, fs.ErrNotExist) {
-					return false
-				}
-			}
-		}
-	}
+	locks.checked = current
 
-	return true
+	return ctx.Err() == nil
 }
 
 func (idx cacheIndex) lockFamily(sessions *os.File, id string) (cacheLocks, string) {
 	var locks cacheLocks
-	for _, sid := range idx.family(id) {
+	if _, ok := idx.sidecars[id]; !ok {
+		return locks, "missing session metadata"
+	}
+	if _, orphan := slices.BinarySearch(idx.orphans, id); orphan {
+		return locks, "unverified parent, check the session sidecar"
+	}
+	locks.guards = make(map[string]cacheRecordStamp)
+	for _, sid := range append(idx.family(id), idx.orphans...) {
 		if err := locks.take(sessions, sid, id); err != nil {
 			if errors.Is(err, unix.EWOULDBLOCK) {
+				if _, orphan := slices.BinarySearch(idx.orphans, sid); orphan {
+					return locks, "busy child with unverified ancestry: " + sid
+				}
 				return locks, "open session, busy child or background job"
 			}
 
-			return locks, "missing or unsafe session lock"
+			return locks, "missing or unsafe session lock for " + sid
 		}
-		parent, known := idx.parents[sid]
-		var sc Sidecar
-		if !known || !readDiskJSON(sessions, sid+sidecarSuffix, &sc) || sc.Parent != parent {
+		if !idx.sidecarCurrent(sessions, sid) {
 			return locks, "missing or changed session metadata"
 		}
-		if sid == id {
-			for _, stamp := range []time.Time{sc.Created, sc.LastActivity} {
-				if stamp.After(locks.last) {
-					locks.last = stamp
-				}
-			}
+		sc := idx.sidecars[sid]
+		locks.guards[sid+sidecarSuffix] = sc.stamp
+		if sid == id && sc.last.After(locks.last) {
+			locks.last = sc.last
 		}
 	}
 	// A runner can append a transcript before it updates the sidecar.
@@ -279,12 +257,13 @@ func (idx cacheIndex) lockFamily(sessions *os.File, id string) (cacheLocks, stri
 		return locks, "missing or unsafe session history"
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	stamp, err := fileStamp(file)
 	if err != nil {
 		return locks, "session activity could not be checked"
 	}
-	if info.ModTime().After(locks.last) {
-		locks.last = info.ModTime()
+	locks.guards[id+sessionFileSuffix] = stamp
+	if modified := stamp.modTime(); modified.After(locks.last) {
+		locks.last = modified
 	}
 
 	return locks, ""
