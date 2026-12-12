@@ -139,31 +139,32 @@ func (b *cacheBudget) markSkipped() {
 	}
 }
 
-// A single candidate over the limit needs no other cache to justify it.
-// For a read-only preview, validate the original inventory once when
-// the plan first depends on other caches. apply always verifies the
-// complete inventory again before reporting a successful budget.
-func (b *cacheBudget) confirm(ctx context.Context, sessions *os.File, idx cacheIndex, candidate *CacheItem, remove bool) error {
+// Validate the original inventory once when a preview first depends
+// on other caches. apply also checks the final inventory.
+func (b *cacheBudget) preview(ctx context.Context, sessions *os.File, idx cacheIndex, candidate *CacheItem) error {
+	if b == nil || candidate.Bytes > b.limit || b.previewChecked {
+		return nil
+	}
+	if err := b.checkTotals(ctx, sessions, idx); err != nil {
+		return err
+	}
+	b.previewChecked = true
+
+	return nil
+}
+
+// After the first payload hash, remeasure enough retained bytes to
+// justify evicting this cache. Go can trim a pinned or busy cache without
+// touching its root. A candidate over the limit needs no other cache.
+func (b *cacheBudget) confirm(ctx context.Context, sessions *os.File, idx cacheIndex, candidate *CacheItem) error {
 	if b == nil || candidate.Bytes > b.limit {
 		return nil
 	}
-	if !remove {
-		if b.previewChecked {
-			return nil
-		}
-		if err := b.checkTotals(ctx, sessions, idx); err != nil {
-			return err
-		}
-		b.previewChecked = true
-
-		return nil
-	}
-
-	// Before each deletion, remeasure enough retained bytes to prove
-	// the budget is still exceeded. Another process can trim a nested
-	// file without changing the root of even a pinned or busy cache.
 	need := b.limit - candidate.Bytes
 	for i := range b.caches {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if need < 0 {
 			return nil
 		}

@@ -310,23 +310,53 @@ func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheInd
 	if c.snapshot != tree.cacheSnapshot {
 		return nil
 	}
-	if err := budget.confirm(ctx, sessions, idx, c, remove); err != nil {
-		return err
+	if !remove {
+		if err := budget.preview(ctx, sessions, idx, c); err != nil {
+			return err
+		}
 	}
-	if !c.stillOwned(ctx, sessions.Name(), idx, &locks) || !tree.pathsCurrent(ctx, dir) {
+	// Arm the watch before the initial full ownership check, outside the
+	// interval between the last budget confirmation and the first unlink.
+	locks.mayWatch = remove && len(tree.targets) > 1
+	stillOwned := func() bool {
+		return c.stillOwned(ctx, sessions.Name(), idx, &locks)
+	}
+	if !stillOwned() || !tree.pathsCurrent(ctx, dir) {
 		return ctx.Err()
 	}
 	c.Action, c.Reason = "would delete", ""
-	if remove {
-		// Keep family locks held while each file is verified and its
-		// ownership and family relationships are checked again.
-		c.Removed, err = tree.remove(ctx, dir, func() bool {
-			return c.stillOwned(ctx, sessions.Name(), idx, &locks)
-		})
-		c.Action = "deleted"
-		if err != nil {
-			c.Action, c.Reason = "interrupted", "rerun to inspect the remaining cache entries"
+	if !remove {
+		return nil
+	}
+
+	return c.remove(ctx, dir, &tree, stillOwned, func() error {
+		return budget.confirm(ctx, sessions, idx, c)
+	})
+}
+
+// Authorization runs after each payload's final hash. Confirm the
+// budget once, before the first unlink, then recheck ownership even if
+// a slow scan of retained bytes gave another process time to make changes.
+func (c *CacheItem) remove(ctx context.Context, dir *os.File, tree *cacheTree, stillOwned func() bool, confirm func() error) error {
+	var budgetErr error
+	removed, err := tree.remove(ctx, dir, func() bool {
+		if confirm != nil {
+			budgetErr = confirm()
+			confirm = nil
 		}
+
+		return budgetErr == nil && stillOwned()
+	})
+	if budgetErr != nil {
+		// No unlink was authorized. Keep earlier evictions in the report
+		// without counting this cache as selected or interrupted.
+		c.Action, c.Reason = skipCache, cacheChanged
+
+		return budgetErr
+	}
+	c.Removed, c.Action = removed, "deleted"
+	if err != nil {
+		c.Action, c.Reason = "interrupted", "rerun to inspect the remaining cache entries"
 	}
 
 	return err

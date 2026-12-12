@@ -129,14 +129,17 @@ func (idx cacheIndex) family(id string) []string {
 // Lease and runner locks must already exist for the owner. Never create
 // a lock to preview a prune, or to bless a directory copied from elsewhere.
 type cacheLocks struct {
-	checked cacheIndex
-	files   []*os.File
-	guards  map[string]cacheRecordStamp // zero means the name must remain absent
-	last    time.Time
-	lease   time.Time
+	mayWatch bool
+	watch    cacheWatch
+	checked  cacheIndex
+	files    []*os.File
+	guards   map[string]cacheRecordStamp // zero means the name must remain absent
+	last     time.Time
+	lease    time.Time
 }
 
 func (l *cacheLocks) close() {
+	l.stopWatching()
 	for _, f := range l.files {
 		_ = f.Close()
 	}
@@ -212,7 +215,7 @@ func (idx cacheIndex) locksCurrent(ctx context.Context, sessions *os.File, id st
 	if err != nil || current.file != idx.stamp.file {
 		return false
 	}
-	if !idx.familyCurrent(ctx, sessions, id, locks, current) || !idx.recordsCurrent(ctx, sessions) {
+	if ctx.Err() != nil || !idx.metadataCurrent(ctx, sessions, id, locks, current) {
 		return false
 	}
 	for name, before := range locks.guards {
@@ -228,6 +231,11 @@ func (idx cacheIndex) locksCurrent(ctx context.Context, sessions *os.File, id st
 		}
 	}
 	after, err := fileStamp(sessions)
+	if locks.watch != nil && !locks.watch.unchanged() {
+		locks.stopWatching()
+
+		return false
+	}
 
 	return err == nil && after == current && ctx.Err() == nil
 }
