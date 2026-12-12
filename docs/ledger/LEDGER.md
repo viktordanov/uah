@@ -11,7 +11,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | open | Not started |
-| P3 | Keep resume flat in long sessions | in progress | Agent: verify recovery, replay and memory use with the new context and tool records |
+| P3 | Keep resume flat in long sessions | in progress | Agent: check parity with current rules and verified outcomes |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
@@ -19,14 +19,13 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 170 | Keep prepared context current | in progress | Agent: run final review and integrated checks |
-| 171 | Bound optional MCP startup | in progress | Agent: check integrated startup timing and tool calls |
-| 172 | Distinguish incomplete reviews | in progress | Agent: check the command, TUI and held review results |
-| 173 | Keep verified tool outcomes | in progress | Agent: verify summaries with the new context records |
+| 170 | Keep prepared context current | in progress | Agent: check in-flight clears and permission changes |
+| 172 | Distinguish incomplete reviews | in progress | Agent: retain usable findings in invalid JSON responses |
+| 173 | Keep verified tool outcomes | in progress | Agent: verify child results and integrated compaction |
 | 178 | Page scrollback | in progress | Agent: check paging alongside integrated session changes |
-| 179 | Reclaim managed caches | in progress | Agent: finish lease and interrupted removal checks |
-| 180 | Compare upstream contracts | in progress | Agent: check conflicting, renamed and missing upstream inputs |
-| 181 | Prepare packages offline | in progress | Agent: check the runbook and repeat the dry run |
+| 179 | Reclaim managed caches | in progress | Agent: review and repeat the isolated deletion test |
+| 180 | Compare upstream contracts | in progress | Agent: verify the queue with the integrated model generator |
+| 181 | Prepare packages offline | in progress | Agent: repeat the package previews on the integrated branch |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -76,6 +75,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 - 2026-12-12 · Approved local uah-core and uagent work. Keep the log authoritative and the replacements off the integration branch until the owner releases the libraries.
 - 2026-12-12 · Started `ledger/P3-checkpoint-resume` at 1eaf6681 with same-named local branches for uah-core v0.11.1 and uagent v0.9.2. The UAH worktree alone uses replacements.
 - 2026-12-12 · Local builds of `1eaf9b76` with uah-core and uagent changes cut the first compacted request from 164 to 30 ms in the initial 41 MiB fixture. No replacement moves to the integration branch.
+- 2026-12-12 · `1eaf2810` stages complete forks and checks reopened log identity. Local uah-core `1eaf972` and uagent `1eaf7fe` reject stale or uncommitted state.
 
 ### P4 · Measure the cost per command
 
@@ -139,16 +139,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · `1eafc14d` gives new children the permission mode applied to the parent run. The transition checks now pass.
 - 2026-12-12 · `1eaf1cc6` keeps task rules with the task on rewind and clears the previous baseline when preparation is off. Interrupted writes cannot certify unseen instructions.
 - 2026-12-12 · `1eafb145` handles visible project links, missing patch directories and ancestors first learned through a patch. The seven-submit fixture kept the previous request prefix across all five ordinary transitions.
-
-### 171 · Bound optional MCP startup
-
-**Intent.** Give optional servers one shared 250 ms budget per run. Wait for required and explicitly named servers, skip irrelevant roles and show pending tools on the next run when ready.
-
-**Progress.**
-- 2026-12-12 · Approved for the local run.
-- 2026-12-12 · Started `ledger/171-mcp-readiness` from 1eaf8eb1. Three immediate submits with a delayed server reached first text in a median 331 ms.
-- 2026-12-12 · `1eafd3b7` detects collisions with pending names and rechecks the login during discovery. Seventeen targeted tests passed.
-- 2026-12-12 · `1eaf5de2` matches exposed names to possible raw aliases and warns once for exclusions. Open, default taken. Keep a fixed 250 ms budget shared by the optional servers.
+- 2026-12-12 · `1eaf1bc9` retires previous rules on instruction opt-out and prompt replacement. Four reopens kept the cached prefix and dropped superseded rules at compaction.
 
 ### 172 · Distinguish incomplete reviews
 
@@ -159,6 +150,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Started `ledger/172-review-validity` from 1eaf8eb1. The compiled baseline accepted all three invalid answers.
 - 2026-12-12 · Three invalid scripted reviews now carry warnings. The valid control still passes. All four raw responses survive.
 - 2026-12-12 · `1eaf9fc1` catches ambiguous verdicts, a shallow history boundary and changes to staged files or modes. The four strict probes exited 3, 3, 3 and 0.
+- 2026-12-12 · `1eaf2ead` verifies the actual Git root even with trailing whitespace, and distinguishes missing commits from an unborn branch.
 
 ### 173 · Keep verified tool outcomes
 
@@ -169,6 +161,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Started `ledger/173-tool-facts` from 1eaf8eb1. The scripted compaction kept one of two failures and invented an exit status.
 - 2026-12-12 · `1eaf827c` keeps verified resolutions during elision and limits child summaries. Both real failures survived 3 manual and 10 automatic compactions. Rewind and resume keep trusted notifications distinct from pasted text.
 - 2026-12-12 · `1eaf5f60` records a successful close even when the previous answer was clipped. A completed skill load keeps its registered name and an image read counts once.
+- 2026-12-12 · `1eaf37b1` shares space among children with evidence. A narrower wait can recover facts omitted from a long result.
 
 ### 178 · Page scrollback
 
@@ -178,6 +171,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/178-scrollback-paging` from 1eaf6681 and took 3f284c27 for the renderer. The cold 8,000-exchange baseline took 385 ms to reach the top.
 - 2026-12-12 · On 8,000 exchanges, first jump fell from 387 to 1.74 ms. A warm indexed fixture showed 32 runs immediately and deferred 480.
+- 2026-12-12 · `1eafb0b0` pages old runs on demand. A follow-up checks prefix token counts when a summary cannot be read.
 
 ### 179 · Reclaim managed caches
 
@@ -187,6 +181,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/179-cache-reclaim` from 1e3a24cc after the read-only disk command passed all local checks. Legacy cache names alone never establish ownership.
 - 2026-12-12 · The first disposable run freed 73,603,694 bytes and resumed all three sessions. Open, default taken. Start with a 14-day preview when no age or budget is given. Require explicit deletion and skip legacy caches.
+- 2026-12-12 · `1eafcf64` checks each owned file before removal and leaves unverified and active caches alone. Ownership and interruption tests pass.
 
 ### 180 · Compare upstream contracts
 
@@ -195,6 +190,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/180-upstream-review` from 1eaf811e. The first comparison found a prompt conflict and new catalog fields. The rubric and patch grammar match.
+- 2026-12-12 · `1eaf007b` compares selectors and local edits offline. Its fixtures now check invalid fields on new models.
 
 ### 181 · Prepare packages offline
 
@@ -203,6 +199,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Approved for the local run.
 - 2026-12-12 · Started `ledger/181-package-preview` from 1eaf811e. Two offline previews reproduced the published 1.21.0 formula and PKGBUILD exactly. Missing and swapped archives failed.
+- 2026-12-12 · `1eafe898` checks the resolved directory before writing drafts. A link followed by a parent directory cannot redirect output into the assets.
 
 ## Done
 
@@ -210,6 +207,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-12 | 171 | Bound optional MCP startup | Optional servers share 250 ms, scoped requests await named tools (local merge b4a0fc27, `ledger/171-mcp-readiness`) |
 | 2026-12-12 | 176 | Generate model catalog updates | The pinned tag and approved export reproduce 167 with no model lost. A second run rewrites nothing. The client version remains a proposal ([refresh](../../internal/models/README.md#refresh-the-bundled-catalog)) (local merge 292e221a, `ledger/176-model-generator`) |
 | 2026-12-12 | 175 | Account for session disk use | `uah sessions du` measures each session by category without opening the index. It identified 105.3 MiB in legacy caches and left 2,069 fixture paths unchanged. The median scan took 42 ms. (local merge 1e3a24cc, `ledger/175-session-disk`) |
 | 2026-12-12 | 177 | Pin Memoria consistently | The local wrapper and managed action both use 0.9.2. A mismatched executable stops before review or check (local merge faee39c9, `ledger/177-memoria-pin`) |
