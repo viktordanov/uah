@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -44,6 +46,64 @@ func priorBoundary(runs []LoadedRun, later uint64) uint64 {
 	return later
 }
 
+// Only converted sessions need a prefix scan. A native session normally
+// starts at sequence one, so checking the earliest saved run suffices.
+// Empty runs can precede the first sequence, even across several pages.
+func (c *HistoryCursor) hasPrior(ctx context.Context) bool {
+	if c.priorBytes == 0 || subagent(c.stateDir, c.id) {
+		return false
+	}
+	before := c.before
+	for _, dir := range c.dirs {
+		if ctx.Err() != nil {
+			return false
+		}
+		first, ok := firstSequence(dir)
+		if !ok {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(dir, harness.SummaryFile)); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if record, ok := loadRecord(dir); ok && record.Result.Request.SessionID == c.id {
+			before = first
+
+			break
+		}
+	}
+	if before == 1 {
+		return false
+	}
+	f, err := os.Open(filepath.Join(c.stateDir, "sessions", c.id+sessionFileSuffix))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	// Match withPriorBefore's final fork and commit boundaries without
+	// materializing the transcript or running the event decoder at open.
+	var found, invalid bool
+	err = sessionfile.VisitPrefix(io.LimitReader(f, c.priorBytes), priorLimit(before), func(it sessionfile.Item) error {
+		if it.Kind == sessionfile.KindFork {
+			found, invalid = false, false
+		} else if !invalid {
+			_, err := eventData(it)
+			found, invalid = true, err != nil
+		}
+
+		return ctx.Err()
+	})
+
+	return err == nil && found && !invalid
+}
+
+func priorLimit(before uint64) int {
+	if before > 0 {
+		return int(before - 1)
+	}
+
+	return 0
+}
+
 // A negative size reads the current file during eager replay. A paged
 // replay must not include bytes written since the cursor was opened.
 func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, later uint64, size int64) []LoadedRun {
@@ -54,10 +114,6 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 	if before == 1 {
 		return runs
 	}
-	limit := 0
-	if before > 0 {
-		limit = int(before - 1)
-	}
 	f, err := os.Open(filepath.Join(stateDir, "sessions", id+sessionFileSuffix))
 	if err != nil {
 		return runs
@@ -67,7 +123,7 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 	if size >= 0 {
 		src = io.LimitReader(f, size)
 	}
-	h, page, err := sessionfile.ReadFrom(src, sessionfile.BeforeFirst, limit)
+	h, page, err := sessionfile.ReadFrom(src, sessionfile.BeforeFirst, priorLimit(before))
 	if err != nil {
 		return runs // no file, or one this version does not read: the runs are the transcript, as before
 	}
@@ -127,6 +183,9 @@ func eventData(it sessionfile.Item) (json.RawMessage, error) {
 	if err := json.Unmarshal(it.Data, &fields); err != nil {
 		return nil, err
 	}
+	if fields == nil {
+		return nil, errors.New("operation snapshots need an item object")
+	}
 	ops, err := json.Marshal(it.Operations)
 	if err != nil {
 		return nil, err
@@ -143,7 +202,11 @@ func (r LoadedRun) IsPrior() bool { return r.Record.Dir == "" && r.Record.Result
 // firstSequence is the Sequence of a run's first item; ok is false when
 // the run has none (it failed before its first) or its events do not read.
 func firstSequence(runDir string) (uint64, bool) {
-	f, err := os.Open(filepath.Join(runDir, harness.EventsFile))
+	path := filepath.Join(runDir, harness.EventsFile)
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return 0, false
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return 0, false
 	}

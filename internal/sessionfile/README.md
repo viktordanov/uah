@@ -92,6 +92,7 @@ These files change what the model sees. They never remove an item from the sessi
 
 - `Read(path, after, limit)` returns the header and a `Page`: the items with a `Sequence` higher than `after`, at most `limit` of them (all when `limit` is 0), with `Next`, the cursor for the next page, and `More`. It refuses a header with another version (`ErrVersion`).
 - `ReadFrom(reader, after, limit)` uses the same rules on a stream. Paged resume limits the reader to the byte length saved at open, so a line completed later stays out of the imported history.
+- `VisitPrefix(reader, limit, visit)` visits the same committed prefix as `ReadFrom` from the beginning. It retains only the current record and stops when the visitor returns an error. The history cursor uses it to count imported history before replaying its events.
 - `Last(path)` returns the last item. It reads from the end of the file, so its cost does not grow with the history. The session writes the sidecar's `last_sequence` and `last_activity` with it.
 - `Item.Decode` and `Output.Decode` decode the data into `Input`, `Turn`, `ModelResponse`, `ToolCallStatus`, `Fork`, `Message`, `Reasoning`, or `ToolCall`. `Operation` reads an operation snapshot.
 <!-- /memoria:section -->

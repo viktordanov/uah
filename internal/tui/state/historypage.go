@@ -66,6 +66,9 @@ func (s *State) withDeferred(remaining int, stats session.RunStats) {
 	actual := s.Totals
 	s.replayed = &actual
 	s.Totals.Runs += remaining
+	if stats.Prior {
+		s.Totals.Runs++
+	}
 	s.Totals.Merge(stats)
 }
 

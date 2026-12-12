@@ -24,6 +24,9 @@ type RunStats struct {
 	// ContextHint belongs only to a deferred prefix. It is not a total
 	// and Merge deliberately does not combine it with live counters.
 	ContextHint int64
+	// Prior counts one synthetic run until the imported history appears.
+	// Like ContextHint it is not part of the counters combined by Merge.
+	Prior bool
 }
 
 // Add includes one finished run. Parallelism is a peak across runs.
@@ -64,6 +67,7 @@ type HistoryCursor struct {
 	next         *harness.RunRecord // one summary reserved for an earlier compaction
 	until        time.Time          // start of the first newer run, exclusive
 	before       uint64             // boundary for converted history
+	prior        bool               // an imported run is still deferred
 	priorBytes   int64              // file size at resume, even when every run was eventless
 }
 
@@ -88,7 +92,7 @@ func (p *HistoryPage) IndexStats(ctx context.Context, stats func(i int) core.Sta
 	}
 	source, hint := p.contextHint(ctx)
 	prefix := make([]RunStats, n)
-	var total RunStats
+	total := RunStats{Prior: p.Older.prior}
 	for i := range n {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -130,7 +134,14 @@ func RecentRuns(ctx context.Context, stateDir, id string, dirs []string, count i
 				cursor.priorBytes = file.Size()
 			}
 
-			return cursor.Previous(ctx, count)
+			page, err := cursor.Previous(ctx, count)
+			if err == nil && page.Older != nil {
+				page.Older.prior = page.Older.hasPrior(ctx)
+				page.OlderStats.Prior = page.Older.prior
+				err = ctx.Err()
+			}
+
+			return page, err
 		}
 	}
 	runs, err := LoadRunsContext(ctx, stateDir, id, dirs)
@@ -186,6 +197,7 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 				c.prefix = c.prefix[:start]
 				page.OlderStats = c.prefix[start-1]
 			}
+			page.OlderStats.Prior = c.prior
 			page.Older = &c
 		}
 

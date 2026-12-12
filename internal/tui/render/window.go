@@ -111,7 +111,8 @@ func (v *viewport) endpoint() rowPoint {
 			p := v.seek(i, -1)
 			switch p.item {
 			case i:
-				p.line = min(max(0, at.Line), p.line)
+				base := firstPosition(at.Key, v.lines(i))
+				p.line = min(max(0, at.Line-base), p.line)
 			case -2:
 				p = v.seek(-1, 1)
 			}
@@ -186,6 +187,7 @@ func transcript(s state.State, c *Cache, frame Frame, height int, head []string)
 			key = s.Items[p.item].Key
 		}
 		lines := v.lines(p.item)
+		base := firstPosition(key, lines)
 		for ; p.line < len(lines) && len(out) < height; p.line++ {
 			if s.Backtrack != nil && key == s.Backtrack.Key {
 				if selected == 0 {
@@ -194,7 +196,7 @@ func transcript(s state.State, c *Cache, frame Frame, height int, head []string)
 				selected++
 			}
 			out = append(out, ansi.Truncate(lines[p.line], w, ""))
-			refs = append(refs, state.TextPos{Key: key, Line: p.line})
+			refs = append(refs, state.TextPos{Key: key, Line: base + p.line})
 			last = p
 		}
 		if len(out) == height {

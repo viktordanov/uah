@@ -242,3 +242,32 @@ func TestDecodeCustomToolCall(t *testing.T) {
 		assert.Equal(t, want, got)
 	}
 }
+
+// The resume counter must agree with the eventual page, including a
+// fork after the last visible item, a partial write and early cancellation.
+func TestVisitPrefix(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(recorded)
+	require.NoError(t, err)
+	for _, src := range [][]byte{data, data[:len(data)-1]} {
+		for _, limit := range []int{1, 4, 0} {
+			_, page, err := sessionfile.ReadFrom(bytes.NewReader(src), 0, limit)
+			require.NoError(t, err)
+			var got []sessionfile.Item
+			require.NoError(t, sessionfile.VisitPrefix(bytes.NewReader(src), limit, func(it sessionfile.Item) error {
+				got = append(got, it)
+
+				return nil
+			}))
+			require.Equal(t, page.Items, got)
+		}
+	}
+	visits := 0
+	err = sessionfile.VisitPrefix(bytes.NewReader(data), 0, func(sessionfile.Item) error {
+		visits++
+
+		return context.Canceled
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, visits)
+}

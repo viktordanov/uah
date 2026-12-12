@@ -84,7 +84,8 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 		require.GreaterOrEqual(t, i, -1)
 		require.Greater(t, len(s.Items)-i-1, exactTailItems)
 		v := viewport{s: &s, c: c, w: f.Width, drawn: make(map[int][]string)}
-		rows := len(v.lines(i)) - 1 - c.bottom.Line
+		lines := v.lines(i)
+		rows := len(lines) - 1 - (c.bottom.Line - firstPosition(c.bottom.Key, lines))
 		want := state.TailVersion{Items: len(s.Items) - i}
 		if i >= 0 {
 			want.Versions = s.Items[i].Version

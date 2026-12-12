@@ -176,3 +176,70 @@ func TestPagedResumeReconcilesSkippedSummaries(t *testing.T) {
 		assert.Equal(t, eager.Totals, m.st.Totals, "after page %d", i+1)
 	}
 }
+
+// The synthetic run for converted history has no directory in the
+// index. Its count should not change merely because we display it.
+func TestPagedImportedRunTotals(t *testing.T) {
+	const n = 2*HistoryPageSize + 1
+	const id = "a4c6ff8c-0000-4000-8000-000000000178"
+	for _, tc := range []struct {
+		name                         string
+		fork, first, sequence, extra int
+	}{
+		{"converted", 0, 0, 3, 1},
+		{"eventless oldest page", 0, HistoryPageSize + 1, 3, 1},
+		{"eventless", 0, n, 3, 1},
+		{"fork with new items", 1, 0, 3, 1},
+		{"inherited fork only", 2, 0, 3, 0},
+		{"native", 0, 0, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			dir := filepath.Join(root, "sessions")
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			journal := fmt.Sprintf("{\"type\":\"session\",\"data\":{\"Version\":2,\"Session\":{\"ID\":%q}}}\n", id)
+			for i := 1; i < tc.sequence; i++ {
+				data := fmt.Sprintf("\"Kind\":\"input\",\"Data\":{\"ID\":\"earlier-%d\",\"Kind\":\"external\",\"Payload\":\"earlier\"}", i)
+				if i == tc.fork {
+					data = "\"Kind\":\"fork\",\"Data\":{\"ParentID\":\"p\"}"
+				}
+				journal += fmt.Sprintf("{\"type\":\"item\",\"data\":{\"Item\":{\"Sequence\":%d,%s}}}\n", i, data)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, id+".session.jsonl"), []byte(journal), 0o600))
+			for i := range n {
+				run := fmt.Sprintf("run-%03d", i)
+				d := filepath.Join(root, "runs", run)
+				require.NoError(t, os.MkdirAll(d, 0o700))
+				dto := stream.SummaryDTO{RunID: run, SessionID: id, StartedAt: time.Unix(int64(i)+1, 0), Status: string(core.StatusOK)}
+				b, err := json.Marshal(dto)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(d, harness.SummaryFile), b, 0o600))
+				var events string
+				if i == tc.first {
+					events = fmt.Sprintf("{\"Sequence\":%d,\"Kind\":\"input\",\"Data\":{\"ID\":\"now\",\"Kind\":\"external\",\"Payload\":\"now\"}}\n", tc.sequence)
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(d, harness.EventsFile), []byte(events), 0o600))
+			}
+			all, err := store.Load(ctx, root, id)
+			require.NoError(t, err)
+			require.Len(t, all, n+tc.extra)
+			eager, _ := state.Reduce(state.New(time.Now()), state.HistoryLoaded{SessionID: id, Runs: all})
+			require.Equal(t, n+tc.extra, eager.Totals.Runs)
+			page, err := store.Recent(ctx, root, id, HistoryPageSize)
+			require.NoError(t, err)
+			require.Len(t, page.Runs, HistoryPageSize)
+			m := New(ctx, Deps{})
+			m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: id, Runs: page.Runs, OlderRuns: page.Older.Len(), OlderStats: page.OlderStats})
+			for {
+				assert.Equal(t, eager.Totals, m.st.Totals, "with %d deferred directories", page.Older.Len())
+				if page.Older == nil {
+					break
+				}
+				page, err = page.Older.Previous(ctx, HistoryPageSize)
+				require.NoError(t, err)
+				m.st, _ = state.Reduce(m.st, state.HistoryPrepended{Runs: page.Runs, Remaining: page.Older.Len(), OlderStats: page.OlderStats})
+			}
+		})
+	}
+}

@@ -108,7 +108,21 @@ func Read(path string, after uint64, limit int) (Header, Page, error) {
 // limited to an earlier file size excludes both later appends and any
 // record whose terminating newline was missing at that boundary.
 func ReadFrom(src io.Reader, after uint64, limit int) (Header, Page, error) {
+	return readFrom(src, after, limit, nil)
+}
+
+// VisitPrefix visits the same committed items as ReadFrom starting at
+// BeforeFirst, retaining only the current record. A zero limit visits
+// every item. The visitor can return an error to stop the read.
+func VisitPrefix(src io.Reader, limit int, visit func(Item) error) error {
+	_, _, err := readFrom(src, BeforeFirst, limit, visit)
+
+	return err
+}
+
+func readFrom(src io.Reader, after uint64, limit int, visit func(Item) error) (Header, Page, error) {
 	r := bufio.NewReaderSize(src, 1<<16)
+	count := 0
 	var h Header
 	page := Page{Next: after}
 	for n := 0; ; n++ {
@@ -133,12 +147,17 @@ func ReadFrom(src io.Reader, after uint64, limit int) (Header, Page, error) {
 		if !ok || it.Sequence <= after {
 			continue
 		}
-		if limit > 0 && len(page.Items) == limit {
+		if limit > 0 && count == limit {
 			page.More = true
 
 			return h, page, nil
 		}
-		page.Items = append(page.Items, it)
+		if visit == nil {
+			page.Items = append(page.Items, it)
+		} else if err := visit(it); err != nil {
+			return Header{}, Page{}, err
+		}
+		count++
 		page.Next = it.Sequence
 	}
 }

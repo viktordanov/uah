@@ -14,6 +14,18 @@ func (c *Cache) transcriptLines(s *state.State, i, w int) []string {
 	return withBlank(c.spacedLines(s, i, w))
 }
 
+// firstPosition is the TextPos.Line of the first physical row. Reserve
+// line zero for an item's leading blank, whether drawn by the item or
+// inserted by spaced. If no blank is drawn its text still starts at one,
+// so a new neighbor cannot renumber it. The banner has no separator.
+func firstPosition(key string, lines []string) int {
+	if key == state.BannerKey || len(lines) == 0 || lines[0] == "" {
+		return 0
+	}
+
+	return 1
+}
+
 // withBlank are lines after a blank line when blank says so.
 func withBlank(lines []string, blank bool) []string {
 	if !blank {

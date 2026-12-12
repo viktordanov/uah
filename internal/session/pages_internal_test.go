@@ -50,6 +50,7 @@ func TestRecentRunsPreservesImportedHistoryAndForkBoundaries(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, page.Runs, 1)
 			require.NotNil(t, page.Older)
+			assert.Equal(t, tc.want != nil, page.OlderStats.Prior)
 			first, err := page.Older.Previous(t.Context(), 1)
 			require.NoError(t, err)
 			require.Nil(t, first.Older)
@@ -103,6 +104,7 @@ func TestRecentRunsSnapshotEventlessHistory(t *testing.T) {
 			page, err := RecentRuns(t.Context(), state, id, dirs, 1)
 			require.NoError(t, err)
 			require.Equal(t, 2, page.Older.Len())
+			assert.Equal(t, len(want) > 0, page.OlderStats.Prior)
 			switch name {
 			case "absent":
 				sessionFile(t, state, id, "msg")
