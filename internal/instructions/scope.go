@@ -263,8 +263,9 @@ type scopedReader struct {
 // read refuses aliases to protected files and to other projects.
 func (r *scopedReader) read(rel string, limit int) ([]byte, error) {
 	root := r.root
-	rel = eligiblePrefix(rel)
-	if !filepath.IsLocal(rel) {
+	// Includes select an exact file. A protected suffix must not turn
+	// its prefix into a different include.
+	if !filepath.IsLocal(rel) || !allowedPath(rel) {
 		return nil, fs.ErrPermission
 	}
 	// A link inside the root can also alias a protected directory.

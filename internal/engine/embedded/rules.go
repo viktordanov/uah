@@ -213,6 +213,32 @@ func (s *preparedState) remember(text string) {
 	}
 }
 
+// withTaskRules puts the scoped corrections next to the inputs that
+// caused them. A prior developer note (including a skill) stays on its
+// own side of a rewind. Queued inputs that rewind together share a check.
+func (s *preparedState) withTaskRules(out, messages []core.UserInput) []core.UserInput {
+	if len(messages) == 0 {
+		return s.pathRules(out, nil)
+	}
+	for len(messages) > 0 {
+		if messages[0].Role == core.RoleDeveloper {
+			out = append(out, messages[0])
+			messages = messages[1:]
+
+			continue
+		}
+		n := 1
+		for n < len(messages) && messages[n].Role != core.RoleDeveloper {
+			n++
+		}
+		out = s.pathRules(out, messages[:n])
+		out = append(out, messages[:n]...)
+		messages = messages[n:]
+	}
+
+	return out
+}
+
 // pathRules refreshes rules already loaded and adds those of explicit
 // task paths. A deleted file supersedes its earlier text once.
 func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInput {

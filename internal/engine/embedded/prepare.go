@@ -37,20 +37,22 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	project := s.project(req, f)
 	var corrections []core.UserInput
 	if !s.opened || reset {
+		// Only record what the baseline actually delivers. When the
+		// project has changed since setup, its own correction (and its
+		// fingerprint) may not be durable yet after an interruption.
+		var version string
+		if project.inPrompt {
+			version = project.version
+		}
 		text := contextprep.Prepare(ctx, f, w.modules(req).Adapters()...)
 		if text != "" {
-			corrections = append(corrections, contextMessage(text, workspace, permissions, project.version))
+			corrections = append(corrections, contextMessage(text, workspace, permissions, version))
 		}
 		s.opened = true
 		s.paths = nil
 		s.recent = contextprep.Recent{}
 		s.known = map[string]string{
-			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: project.version,
-		}
-		// The system prompt stays fixed within an engine. If a project
-		// file has changed since setup, a clear still needs its correction.
-		if !project.inPrompt {
-			delete(s.known, contextprep.InstructionsTopic)
+			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: version,
 		}
 	}
 	corrections = s.change(corrections, contextprep.WorkspaceTopic, workspace, contextprep.Update(contextprep.WorkspaceTopic, checkout.Correction()))
@@ -59,7 +61,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	}
 	if s.source != nil {
 		corrections = s.projectChange(corrections, project)
-		corrections = s.pathRules(corrections, messages)
+		return s.withTaskRules(corrections, messages)
 	}
 
 	return append(corrections, messages...)

@@ -9,6 +9,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/persistent"
 )
 
 func TestClear_DropsEverythingBeforeIt(t *testing.T) {
@@ -20,6 +22,41 @@ func TestClear_DropsEverythingBeforeIt(t *testing.T) {
 	got, err := compaction.Apply(history, rec)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"system: sys", "user: new"}, texts(got), "no user message and no summary from before the clear")
+}
+
+func TestClear_PreparationOffKeepsPersistentMode(t *testing.T) {
+	mode := persistent.ModeMessage("Keep checking.", false)
+	history := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleDeveloper, mode),
+		msg(llm.RoleDeveloper, contextprep.Open+"\nold\n"+contextprep.Close),
+		msg(llm.RoleDeveloper, contextprep.Update(contextprep.SandboxTopic, "previous mode")),
+		msg(llm.RoleUser, "before"), msg(llm.RoleAssistant, "done"),
+		msg(llm.RoleDeveloper, contextprep.Update(contextprep.DirectoryPrefix+"api", "stale")),
+		msg(llm.RoleUser, "after"),
+	}
+	rec, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: history, Trigger: compaction.TriggerClear, ResetContext: "developer:id",
+	}, compaction.Env{})
+	require.NoError(t, err)
+	got, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"system: sys", "developer: " + mode, "user: after"}, texts(got))
+}
+
+func TestClear_PendingRulesAndSkillStayWithTask(t *testing.T) {
+	history := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "before"), msg(llm.RoleAssistant, "done"),
+		msg(llm.RoleDeveloper, contextprep.Open+"\ncurrent\n"+contextprep.Close),
+		msg(llm.RoleDeveloper, "<skill>\n<name>deploy</name>\n</skill>"),
+		msg(llm.RoleDeveloper, contextprep.Update(contextprep.DirectoryPrefix+"api", "current")),
+		msg(llm.RoleUser, "$deploy api/main.go"),
+	}
+	assert.Equal(t, 3, compaction.Coverable(history))
+	rec, err := compaction.NewClear(history, time.Now())
+	require.NoError(t, err)
+	got, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	assert.Equal(t, history[3:], got[1:])
 }
 
 func TestClear_ALaterCompactionKeepsOnlyMessagesAfterIt(t *testing.T) {

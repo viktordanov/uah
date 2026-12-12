@@ -27,10 +27,13 @@ import (
 // fewer operation records (checkpointStore), and reads the file once for
 // the run's start and syncs it in groups (logStore).
 type runStore struct {
-	store    sessionstore.Store
-	id       session.ID
-	restored sessionstore.ResumeState
-	messages []core.UserInput
+	store        sessionstore.Store
+	id           session.ID
+	restored     sessionstore.ResumeState
+	messages     []core.UserInput
+	records      []compaction.Record
+	cuts         compaction.Cuts
+	resetContext func() string
 	// early are the items openStore recorded, for the run's observer.
 	early []sessionstore.Item
 }
@@ -59,17 +62,24 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	if err != nil {
 		return runStore{}, err
 	}
+	records, err := w.compactions(ctx, string(id))
+	if err != nil {
+		return runStore{}, err
+	}
+	var cuts compaction.Cuts
+	if c, ok := cut.(*cutStore); ok {
+		cuts = c.cuts
+	}
+	if err := log.open(ctx, id); err != nil {
+		return runStore{}, err
+	}
+	var resetContext func() string
 	if w.e.cfg.ContextPreparation {
-		if err := log.open(ctx, id); err != nil {
-			return runStore{}, err
-		}
-		var cuts compaction.Cuts
-		if c, ok := cut.(*cutStore); ok {
-			cuts = c.cuts
-		}
-		w.prepared = replayPrepared(log.items, cuts)
+		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
 		w.prepared.source = w.ruleSource(req)
 		messages = w.prepare(ctx, req, messages, clearing)
+	} else {
+		resetContext = trackContextBoundary(log, cuts)
 	}
 	// A fork can inherit a prepared parent even when preparation is
 	// disabled in the child's settings.
@@ -79,7 +89,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
 		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) { early = append(early, it) })
-		err = recordInputs(ctx, log, id, messages, req.Effort) // the first append reads the file for the run
+		err = recordInputs(ctx, log, id, messages, req.Effort)
 		log.RemoveObserver(first)
 		if err != nil {
 			return runStore{}, err
@@ -88,7 +98,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the

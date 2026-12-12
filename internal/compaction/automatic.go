@@ -51,10 +51,10 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 // model sees, with no summary and no model call. The session file keeps
 // them.
 func clearAll(req Request) (Record, error) {
-	if Coverable(req.Input) == 0 {
+	if coverable(req.Input, req.ResetContext == "") == 0 {
 		return Record{}, ErrNothingToCompact
 	}
-	rec, err := NewClear(req.Input, time.Now().UTC())
+	rec, err := newClear(req.Input, time.Now().UTC(), req.ResetContext)
 	if err != nil {
 		return Record{}, err
 	}

@@ -114,6 +114,9 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		strategy = compaction.Automatic{}
 	}
 	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
+	if ask.trigger == compaction.TriggerClear && c.resetContext != nil {
+		creq.ResetContext = c.resetContext()
+	}
 	env := c.env(req, opts, ask, latest)
 	rec, err := strategy.Compact(ctx, creq, env)
 	if err != nil {

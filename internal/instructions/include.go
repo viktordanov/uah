@@ -66,8 +66,8 @@ func (x *includer) expand(text, path string, depth int) (string, []string) {
 		if !ok || fence != "" {
 			continue
 		}
-		if x.scoped != nil && strings.HasPrefix(ref, "~/") {
-			lines[i] = "@" + ref + " (outside the instruction root)"
+		if x.scoped != nil && !scopedReference(ref) {
+			lines[i] = "@" + ref + " (uah could not include a protected path or a path outside the instruction root)"
 
 			continue
 		}
@@ -77,6 +77,21 @@ func (x *includer) expand(text, path string, depth int) (string, []string) {
 	}
 
 	return strings.Join(lines, "\n"), included
+}
+
+// Reject protected components before resolveInclude cleans the path.
+// An ordinary ../guide.md is allowed if the result stays in the root.
+func scopedReference(ref string) bool {
+	if strings.HasPrefix(ref, "~/") {
+		return false
+	}
+	for name := range strings.SplitSeq(filepath.ToSlash(ref), "/") {
+		if protectedDirectory(name) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // include is the text that replaces the @ line ref, which names target.

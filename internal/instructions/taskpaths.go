@@ -99,16 +99,23 @@ func eligiblePrefix(p string) string {
 	prefix := p
 	offset := 0
 	for name := range strings.SplitSeq(filepath.ToSlash(p), "/") {
-		switch strings.ToLower(name) {
-		case "..":
+		if name == ".." {
 			return ""
-		case ".git", ".uah", ".codex", ".agents", ".claude", ".ssh", ".aws":
-			if offset < len(prefix) {
-				prefix = p[:max(0, offset-1)]
-			}
+		}
+		if protectedDirectory(name) && offset < len(prefix) {
+			prefix = p[:max(0, offset-1)]
 		}
 		offset += len(name) + 1
 	}
 
 	return prefix
+}
+
+func protectedDirectory(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", ".uah", ".codex", ".agents", ".claude", ".ssh", ".aws":
+		return true
+	}
+
+	return false
 }

@@ -276,28 +276,32 @@ func continueWith(next func(context.Context) *core.UserInput) func(context.Conte
 	}
 }
 
-// compactor wraps the switcher with the session's compactions and seeds the
-// context in use from the session's last response. ctx is the run's: a
-// compaction lives until the run ends.
-func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first compaction.Trigger, focus string) (*compactor, error) {
-	log := compaction.OpenLog(w.l.SessionsDir, string(s.id))
+// Read the compaction log once, before preparing this run's inputs.
+func (w *wiring) compactions(ctx context.Context, id string) ([]compaction.Record, error) {
+	log := compaction.OpenLog(w.l.SessionsDir, id)
 	records, corrupt, err := log.Records()
 	if err != nil {
 		return nil, err
-	}
-	cuts, err := compaction.OpenRewinds(w.l.SessionsDir, string(s.id)).Records()
-	if err != nil {
-		return nil, err
-	}
-	var rec *compaction.Record
-	if n := len(records); n > 0 {
-		rec, records = &records[n-1], records[:n-1]
 	}
 	if corrupt > 0 && w.e.cfg.Logger != nil {
 		w.e.cfg.Logger.WarnContext(ctx, "skipped unreadable lines in the compaction log",
 			slog.String("path", log.Path()),
 			slog.Int("lines", corrupt),
 		)
+	}
+
+	return records, nil
+}
+
+// compactor wraps the switcher with the session's compactions and seeds the
+// context in use from the session's last response. ctx is the run's: a
+// compaction lives until the run ends.
+func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first compaction.Trigger, focus string) (*compactor, error) {
+	log := compaction.OpenLog(w.l.SessionsDir, string(s.id))
+	records := s.records
+	var rec *compaction.Record
+	if n := len(records); n > 0 {
+		rec, records = &records[n-1], records[:n-1]
 	}
 	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id)
 	if err != nil {
@@ -318,7 +322,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 
 	return &compactor{
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
-		record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
+		record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}, nil
 }
 

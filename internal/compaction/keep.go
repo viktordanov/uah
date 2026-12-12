@@ -85,6 +85,12 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 // kept whole, they piled up over a long run until a compaction freed
 // nothing and the session compacted after every command.
 func Developer(covered []llm.Item) []llm.Item {
+	return developerAfter(covered, 0)
+}
+
+// Persistent mode is independent of context preparation. Its settings
+// survive a clear even when the previous prepared context does not.
+func developerAfter(covered []llm.Item, floor int) []llm.Item {
 	prepared, fork := -1, -1
 	var updates contextprep.Recent
 	var texts []string
@@ -94,6 +100,9 @@ func Developer(covered []llm.Item) []llm.Item {
 			continue
 		}
 		texts = append(texts, m.Text)
+		if i < floor {
+			continue
+		}
 		switch {
 		case contextprep.IsPrepared(m.Text):
 			prepared, fork, updates = i, -1, contextprep.Recent{}

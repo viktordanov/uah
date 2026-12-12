@@ -49,7 +49,9 @@ type compactor struct {
 	ctx  context.Context
 	next *switcher
 	log  compaction.Log
-	emit func(core.Event)
+	// resetContext is set for clears that cannot produce a new baseline.
+	resetContext func() string
+	emit         func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger
 	// strategy decides what each compaction does; compaction.Automatic

@@ -51,6 +51,14 @@ func Topic(text string) string {
 	return ""
 }
 
+// IsTaskUpdate identifies scope updates that accompany a task. Project
+// and permission corrections belong to the session, even on a rewind.
+func IsTaskUpdate(text string) bool {
+	topic := Topic(text)
+
+	return topic == InstructionCheckTopic || strings.HasPrefix(topic, DirectoryPrefix)
+}
+
 // InstructionCheck consolidates failures seen in both new and retained
 // paths. The latest result replaces a warning when a file is repaired.
 func InstructionCheck(failures ...error) string {

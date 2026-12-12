@@ -82,6 +82,20 @@ func TestScopedRulesConfined(t *testing.T) {
 	assert.Empty(t, rules[1].File)
 }
 
+func TestScopedRulesRejectProtectedIncludeSuffix(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/policy", "WRONG FILE")
+	scopedFile(t, root, "guide", "local guide")
+	scopedFile(t, root, "api/AGENTS.md", "@policy/.git/config\n@policy/.SSH/key\n@.git/../policy\n@../guide")
+	rules, err := (instructions.Scope{Root: root}).ForPaths([]string{"api/.git/config"}, false)
+	require.NoError(t, err)
+	require.Len(t, rules, 1, "protected children still inherit ancestor rules")
+	assert.NotContains(t, rules[0].Text, "WRONG FILE")
+	assert.Equal(t, 3, strings.Count(rules[0].Text, "outside the instruction root"))
+	assert.Contains(t, rules[0].Text, "local guide")
+}
+
 func TestScopedRulesShareOneBudget(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

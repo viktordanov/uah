@@ -10,6 +10,9 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 )
 
 func input(t *testing.T, id, text string) sessionstore.Item {
@@ -64,6 +67,60 @@ func TestRewindPoint_KeepsTheDeveloperMessage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, from, "the prepared context stays")
 	assert.Empty(t, held)
+}
+
+func TestRewindPoint_TakesOnlyTaggedTaskUpdates(t *testing.T) {
+	dev := func(id, text string) sessionstore.Item {
+		it := input(t, id, text)
+		in := it.Data.(inbox.Input)
+		in.Kind = inbox.InputDeveloper
+		it.Data = in
+
+		return it
+	}
+	scope := contextprep.Update(contextprep.DirectoryPrefix+"api", "api rules")
+	check := contextprep.InstructionCheck(nil)
+	for _, keep := range []sessionstore.Item{
+		dev(preparedID+"base", contextprep.Open+"\nbase\n"+contextprep.Close),
+		dev("fork", compaction.ForkNotePrefix+" scratch"),
+		dev("ordinary", scope),
+		dev(preparedID+"project", contextprep.Update(contextprep.InstructionsTopic, "root")),
+		dev(preparedID+"mode", contextprep.Update(contextprep.SandboxTopic, "read-only")),
+	} {
+		items := []sessionstore.Item{keep, dev(preparedID+"api", scope), dev(preparedID+"check", check), input(t, "held", "queued"), input(t, "task", "second")}
+		from, held, err := rewindPoint(items, "task")
+		require.NoError(t, err)
+		assert.Equal(t, 1, from)
+		assert.Equal(t, []string{"queued"}, held)
+	}
+}
+
+func TestRewindPoint_TrimsCachedRules(t *testing.T) {
+	rule := contextMessage(contextprep.Update(contextprep.DirectoryPrefix+"api", "api rules"), "version")
+	in, err := messageInput(rule)
+	require.NoError(t, err)
+	req := llm.Request{Input: []llm.Item{
+		advisorMessage(llm.RoleDeveloper, "unrelated note"), advisorMessage(llm.RoleDeveloper, rule.Text), advisorMessage(llm.RoleUser, "check api/main.go"),
+	}}
+	var cache lastRequests
+	cache.recorder("s")(req, llm.Response{}, "high", remoteItem{})
+	cache.rewind("s", 1, "check api/main.go", 0, sessionstore.Item{Kind: sessionstore.ItemInput, Data: in}, input(t, "user", "check api/main.go"))
+	assert.Equal(t, req.Input[:1], cache.sessions["s"].req.Input)
+}
+
+func TestPreparedContextResetAfterRewindAndFork(t *testing.T) {
+	items := []sessionstore.Item{response("before"), input(t, "user", "one"), response("later"), input(t, "another", "two")}
+	for i := range items {
+		items[i].Sequence = sessionstore.Sequence(i + 11)
+	}
+	records := []compaction.Record{{ResetContext: contextBoundary(items[0])}, {ResetContext: contextBoundary(items[2])}}
+	assert.Equal(t, items[3:], afterContextReset(items, nil, records))
+	cuts := compaction.Cuts{{From: 13, To: 14}}
+	assert.Equal(t, items[1:], afterContextReset(items, cuts, records))
+	// The fork drops hidden items and numbers its own history from one.
+	items = items[:2]
+	items[0].Sequence, items[1].Sequence = 1, 2
+	assert.Equal(t, items[1:], afterContextReset(items, nil, records))
 }
 
 func TestRewindPoint_RefusesAMessageSentWhileAToolCallWaited(t *testing.T) {
