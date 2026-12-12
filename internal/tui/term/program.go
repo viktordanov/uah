@@ -106,6 +106,9 @@ type Program struct {
 	graphics   GraphicsMsg
 	graphicsOK bool
 	images     sentImages
+	// replay makes the next frame send the images again first: writing
+	// them after Exec failed.
+	replay bool
 }
 
 // NewProgram returns a program that runs model.
@@ -412,8 +415,9 @@ func (p *Program) runExec(msg execMsg) {
 
 		return
 	}
-	// The images went with the alt screen when it was released.
-	_ = p.term.write(p.images.replay())
+	// The images went with the alt screen when it was released. If they
+	// fail to write, the next frame sends them again, before its cells.
+	p.replay = p.term.write(p.images.replay()) != nil
 	// The terminal may have been resized while it was released, so its
 	// size is read again; the SIGWINCH still queued then finds no change.
 	p.resize()
@@ -506,6 +510,9 @@ func (p *Program) draw() {
 	p.last = p.clock.Now()
 	v := p.model.View()
 	var pre strings.Builder
+	if p.replay {
+		pre.WriteString(p.images.replay())
+	}
 	if p.resend {
 		p.resend = false
 		p.mouse, p.title, p.cursorStyle, p.cursorColor = !v.Mouse, "\x00", -1, "\x00"
@@ -556,7 +563,7 @@ func (p *Program) draw() {
 
 		return
 	}
-	p.writeFails = 0
+	p.writeFails, p.replay = 0, false
 	p.status = status
 }
 

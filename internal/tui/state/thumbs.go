@@ -35,6 +35,21 @@ func splitKey(key string) (ref string, thumb bool) {
 // whether the terminal shows it.
 func (g Graphics) Thumb(ref string) (ShownImage, bool) { return g.Image(thumbPrefix + ref) }
 
+// Thumbs is the graphics with the thumbnails only, for a view whose
+// transcript is not the session's (an agent's): its messages show no image
+// the session sent.
+func (g Graphics) Thumbs() Graphics {
+	out := g
+	out.images = make(map[string]ShownImage, len(g.thumbs))
+	for key, img := range g.images {
+		if _, thumb := splitKey(key); thumb {
+			out.images[key] = img
+		}
+	}
+
+	return out
+}
+
 // retryThumb asks again for the thumbnail of an image attached afresh if
 // it could not be sent: attaching it put its file back in the store under
 // the same reference. It is not shown until the answer.

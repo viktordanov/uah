@@ -2,6 +2,7 @@ package term
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,6 +115,55 @@ func TestLoopSendsImagesAgainAfterExec(t *testing.T) {
 	at := strings.Index(after, resent)
 	require.Positive(t, at, "each image's last sequence, again: %q", after)
 	assert.Less(t, at, strings.Index(after, "\x1b[2J"), "before the redraw")
+	require.NoError(t, h.stop())
+}
+
+// imageFails is an output whose next write of an image fails, once armed.
+type imageFails struct {
+	output
+	armed atomic.Bool
+}
+
+func (f *imageFails) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), "\x1b_Ga=T") && f.armed.CompareAndSwap(true, false) {
+		return 0, errBroken
+	}
+
+	return f.output.Write(b)
+}
+
+// editorThen is an editor that runs then after it writes.
+type editorThen struct {
+	fakeEditor
+	then func()
+}
+
+func (e *editorThen) Run() error {
+	err := e.fakeEditor.Run()
+	e.then()
+
+	return err
+}
+
+// Images that fail to come back after Exec are sent with the next frame,
+// before its cells.
+func TestLoopSendsImagesWithTheFrameWhenTheyFailAfterExec(t *testing.T) {
+	out := &imageFails{}
+	h := startHarnessWith(t, counter{}, func(o *Options) { withGraphics(o); o.Out = out })
+	h.waitFor("the first frame", func() bool { return h.log.viewCount() == 1 })
+	h.p.Send(PutImage(7, testSeq, countMsg{}))
+	h.waitFor("the image", func() bool { return contains(h.log.all(), "update term.countMsg") })
+	h.settle()
+	h.p.Send(cmdMsg{cmd: Exec(&editorThen{then: func() { out.armed.Store(true) }}, func(err error) Msg { return editedMsg{err} })})
+	h.waitFor("the callback", func() bool { return contains(h.log.all(), "update term.editedMsg") })
+	h.clock.advance(time.Second)
+	h.waitFor("the redraw", func() bool { return h.log.viewCount() >= 2 })
+	h.settle()
+	require.False(t, out.armed.Load(), "the replay failed")
+	after := out.String()[strings.Index(out.String(), "editor ran"):]
+	at := strings.Index(after, testSeq)
+	require.Positive(t, at, "sent with the frame: %q", after)
+	assert.Less(t, at, strings.Index(after, "\x1b[2J"), "before the frame's cells")
 	require.NoError(t, h.stop())
 }
 

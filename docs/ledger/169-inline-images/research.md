@@ -122,6 +122,10 @@ Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79,
   - **Round 3** found 2, both fixed:
     - a cached message could name a forgotten ID after a session was loaded again;
     - text with U+10EEEE was taken for an image row.
+  - **Round 8** (the 1 for a later commit, the last) found 3, all fixed, with no review after them:
+    - images that failed to write again after `Exec` were taken as shown; they now go with the next frame, before its cells, and that frame is retried as any failed frame is;
+    - an agent's view took the session's whole graphics, so its messages could show an image the session sent, with cells a refit did not redraw there; it now takes the thumbnails only (`Graphics.Thumbs`);
+    - `PutImage` without a failure message kept an image whose write failed; it no longer does.
   - **Round 7** (the last of the lead's 2 more) found 2:
     - fixed: a failed image write was taken as shown. Rounds 4 and 5 skipped this, on the belief that a failed write ends the program. That was wrong: a failed frame is drawn again, and the program ends only when writes keep failing (`TestFrameWriteErrors`). `term.PutImageOr` now hands the model `ImageNotShown`, and the image is not kept;
     - left Open (Decision 11): an image sent from an agent's view (ctrl+o) shows no preview there, since that view reduces the agent's events into a state of its own and drops their effects.

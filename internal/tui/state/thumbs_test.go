@@ -54,3 +54,22 @@ func TestThumbnailAskedAgainWhenPastedAgain(t *testing.T) {
 	_, ok := s.Graphics.Thumb(stored("a").Ref)
 	assert.False(t, ok, "not before the answer")
 }
+
+// An agent's view shares the draft's thumbnails, not the images the
+// session's own messages show.
+func TestThumbsLeaveTheTranscriptImages(t *testing.T) {
+	s, _ := apply(opened(), state.GraphicsReported{CellWidth: 10, CellHeight: 20, Base: 40}, messageWith("m1", ref('a')))
+	s, _ = apply(s, state.ImageShown{Ref: ref('a'), ID: 40, Cols: 4, Rows: 2, CellWidth: 10, CellHeight: 20},
+		state.ImageAttached{Image: stored("a")})
+	s, _ = apply(s, state.ImageShown{Ref: ref('a'), Thumb: true, ID: 41, Cols: 6, Rows: 3, CellWidth: 10, CellHeight: 20})
+	_, shown := s.Graphics.Image(ref('a'))
+	require.True(t, shown)
+
+	g := s.Graphics.Thumbs()
+	_, shown = g.Image(ref('a'))
+	assert.False(t, shown, "not the session's message image")
+	_, shown = g.Thumb(ref('a'))
+	assert.True(t, shown, "the draft's thumbnail")
+	_, shown = s.Graphics.Image(ref('a'))
+	assert.True(t, shown, "the session's graphics stay whole")
+}

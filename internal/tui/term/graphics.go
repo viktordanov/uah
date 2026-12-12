@@ -34,8 +34,8 @@ type GraphicsMsg struct {
 // Exec, and deletes every image it sent when it leaves the terminal, on
 // every path (a quit, a signal, a panic), so none outlives the program. A
 // terminal that draws no images gets nothing, and the model still gets
-// Then. When the write fails, the model gets Failed in place of Then (if
-// set), and the image is not kept.
+// Then. When the write fails, the image is not kept, and the model gets
+// Failed in place of Then if it is set.
 type ImageMsg struct {
 	ID     uint32
 	Seq    string
@@ -219,15 +219,18 @@ func (t *terminal) graphics() (GraphicsMsg, bool) {
 // hands the model its message. A terminal without images gets nothing.
 func (p *Program) putImage(msg ImageMsg) {
 	if p.graphicsOK && msg.Seq != "" {
-		if err := p.term.write(msg.Seq); err != nil && msg.Failed != nil {
-			p.handle(msg.Failed(err))
+		if err := p.term.write(msg.Seq); err != nil {
+			if msg.Failed != nil {
+				p.handle(msg.Failed(err))
 
-			return
+				return
+			}
+		} else {
+			if p.images == nil {
+				p.images = sentImages{}
+			}
+			p.images[msg.ID] = msg.Seq
 		}
-		if p.images == nil {
-			p.images = sentImages{}
-		}
-		p.images[msg.ID] = msg.Seq
 	}
 	if msg.Then != nil {
 		p.handle(msg.Then)
