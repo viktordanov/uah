@@ -38,6 +38,12 @@ func (s *preparedState) archiveID(baseline, shown, body string) inbox.ID {
 }
 
 func (s *preparedState) archiveBaseline(id string, project projectRules) {
+	// Verify against the old baseline before replacing its digest. A live
+	// clear has no new settings control, so preserve the rules as a
+	// correction even when this run's prompt still contains them.
+	if project.err != nil && s.lastProject.text == "" {
+		s.recoverProject(project.shown, true)
+	}
 	s.archive = nil
 	if !project.inPrompt || !strings.HasPrefix(project.text, currentFiles) || len(project.text) > maxProjectArchiveBytes {
 		return
@@ -60,10 +66,10 @@ func (d *discoveryTasks) takeArchive(id string) *projectArchive {
 
 // A recovered body is evidence of previous guidance, never of the
 // current file contents. Leave the patch gate's baseline untouched.
-func (s *preparedState) recoverProject(shown string) bool {
+func (s *preparedState) recoverProject(shown string, replacing bool) bool {
 	a := s.archive
 	version := s.known[contextprep.InstructionsTopic]
-	if a == nil || s.source.UnverifiedChain || version == "" || version == omittedRulesVersion {
+	if a == nil || s.source == nil || s.source.UnverifiedChain || version == "" || version == omittedRulesVersion {
 		return false
 	}
 	shown = fingerprint(shown)
@@ -89,7 +95,7 @@ func (s *preparedState) recoverProject(shown string) bool {
 	if p.WorkspaceID != now.WorkspaceID || p.RootID != now.RootID {
 		return false
 	}
-	if prior != shown {
+	if replacing || prior != shown {
 		s.recordUpdate(contextprep.Update(contextprep.InstructionsTopic, body), version, 0)
 		delete(s.known, contextprep.InstructionsTopic)
 	}

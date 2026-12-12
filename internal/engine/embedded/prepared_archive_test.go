@@ -91,9 +91,79 @@ func TestPreparedContextProjectArchive(t *testing.T) {
 
 const unavailableProject = "No verified copy of the workspace instructions is available."
 
+func TestPreparedContextProjectArchiveFailedClear(t *testing.T) {
+	for _, when := range []string{"reopen", "idle", "live"} {
+		t.Run(when, func(t *testing.T) {
+			gate := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(gate) })
+			defer finish()
+			ok := fakellm.Reply{Text: "ok"}
+			second := ok
+			if when == "live" {
+				second = waitingTool(gate)
+			}
+			e := newEnv(t, ok, second, ok, ok, ok)
+			global := ruleFile(t, t.TempDir(), "user.md", "private user instructions")
+			ruleFile(t, e.Workspace, "AGENTS.md", "@guide.md")
+			guide := ruleFile(t, e.Workspace, "guide.md", "archived workspace policy")
+			cfg, settings := projectSetup(t, e, global)
+			s, ev := preparedSession(t, cfg, settings, "")
+			send(t, s, ev, "start")
+			id := s.ID()
+			if when == "live" {
+				_, err := s.Submit("second")
+				require.NoError(t, err)
+				waitSeen(t, e.llm, 2)
+			}
+			require.NoError(t, os.Remove(guide))
+			if when == "reopen" {
+				require.NoError(t, s.Close())
+				cfg, settings = projectSetup(t, e, global)
+				s, ev = preparedSession(t, cfg, settings, id)
+			}
+			require.NoError(t, s.Clear())
+			if when == "live" {
+				finish()
+				ev.finished()
+				ev.idle()
+			} else {
+				send(t, s, ev, "after clear")
+			}
+			require.NoError(t, s.Close())
+			cfg, settings = projectSetup(t, e, global)
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "after reopen")
+			ruleFile(t, e.Workspace, "guide.md", "archived workspace policy")
+			send(t, s, ev, "after repair")
+
+			req := e.llm.Requests()
+			require.GreaterOrEqual(t, len(req), 4)
+			assert.NotContains(t, req[len(req)-2].System, "archived workspace policy")
+			if when == "reopen" {
+				assert.NotContains(t, req[len(req)-3].System, "archived workspace policy")
+			}
+			for _, r := range req[len(req)-3 : len(req)-1] {
+				text := strings.Join(r.DeveloperTexts, "\n")
+				assert.NotContains(t, text, unavailableProject)
+				assert.NotContains(t, text, "private user instructions")
+				assert.Contains(t, text, "Keep the last known rules")
+				assert.Equal(t, 1, strings.Count(text, "archived workspace policy"))
+				assert.Greater(t, strings.Index(text, "Keep the last known rules"), strings.Index(text, "archived workspace policy"))
+			}
+			repaired := strings.Join(req[len(req)-1].DeveloperTexts, "\n")
+			assert.Contains(t, repaired, "checked successfully")
+			assert.Equal(t, 1, strings.Count(repaired, "archived workspace policy"))
+		})
+	}
+}
+
 func TestPreparedContextProjectArchiveBarriers(t *testing.T) {
-	for _, action := range []string{"legacy", "damaged", "wrong baseline", "moved", "replaced", "stale scope", "opt out", "replacement prompt", "disable preparation", "clear", "removed", "superseded"} {
-		t.Run(action, func(t *testing.T) {
+	for _, name := range []string{
+		"legacy", "damaged", "wrong baseline", "moved", "replaced", "stale scope", "opt out", "replacement prompt", "disable preparation", "removed", "superseded",
+		"damaged clear", "moved clear", "replaced clear", "stale scope clear", "opt out clear", "replacement prompt clear",
+	} {
+		t.Run(name, func(t *testing.T) {
+			action, clearPending := strings.CutSuffix(name, " clear")
 			ok := fakellm.Reply{Text: "ok"}
 			e := newEnv(t, ok, ok, ok, ok)
 			e.Workspace = filepath.Join(t.TempDir(), "workspace")
@@ -144,10 +214,12 @@ func TestPreparedContextProjectArchiveBarriers(t *testing.T) {
 					settings.SystemPrompt = "replacement"
 				}
 				s, ev = preparedSession(t, cfg, settings, id)
-				if action == "clear" {
+				if clearPending {
 					require.NoError(t, s.Clear())
 				}
 				send(t, s, ev, "boundary")
+				assert.NotContains(t, strings.Join(e.llm.Requests()[1].DeveloperTexts, "\n"), "earlier-only instructions")
+				clearPending = false
 				require.NoError(t, s.Close())
 				if action == "superseded" {
 					require.NoError(t, os.Remove(guide))
@@ -160,6 +232,9 @@ func TestPreparedContextProjectArchiveBarriers(t *testing.T) {
 				cfg.InstructionScope = prior
 			}
 			s, ev = preparedSession(t, cfg, settings, id)
+			if clearPending {
+				require.NoError(t, s.Clear())
+			}
 			send(t, s, ev, "resume")
 			send(t, s, ev, "continue")
 			req := e.llm.Requests()

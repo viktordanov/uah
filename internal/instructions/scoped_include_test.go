@@ -152,3 +152,124 @@ func TestScopedIncludeAfterDisplayLimit(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
+
+func TestScopedIncludeRelativeHardLinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	own := scopedFile(t, root, "api/AGENTS.md", "@a/guide.md\n@b/guide.md\n@b/again.md\n@a/shared.md\n@b/shared.md")
+	guide := scopedFile(t, root, "api/a/guide.md", "guide\n@local.md")
+	scopedFile(t, root, "api/a/local.md", "first local rule")
+	scopedFile(t, root, "api/b/local.md", "second local rule")
+	shared := scopedFile(t, root, "api/a/shared.md", "one common rule\n```\n@ignore.md\n```")
+	for _, link := range []struct{ source, path string }{{guide, "guide.md"}, {guide, "again.md"}, {shared, "shared.md"}} {
+		require.NoError(t, os.Link(link.source, filepath.Join(root, "api/b", link.path)))
+	}
+	check := func(text string) {
+		t.Helper()
+		for _, rule := range []string{"first local rule", "second local rule", "one common rule"} {
+			assert.Equal(t, 1, strings.Count(text, rule), rule)
+		}
+		assert.Equal(t, 2, strings.Count(text, "is included above"))
+	}
+	startup, _, _, err := instructions.Assemble([]instructions.File{{Path: own}}, 0)
+	require.NoError(t, err)
+	check(startup)
+	scope := instructions.Scope{Root: root}
+	paths := []string{filepath.Join(root, "api/new.go")}
+	before, err := scope.ForPatch(paths)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	check(before[0].Text)
+	project, err := scope.ForWorkspace(filepath.Join(root, "api"))
+	require.NoError(t, err)
+	require.NotEmpty(t, project)
+	check(project[len(project)-1].Text)
+	scopedFile(t, root, "api/b/local.md", "other local rule")
+	after, err := scope.ForPatch(paths)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	require.NotEqual(t, before[0].Version, after[0].Version)
+	assert.Contains(t, after[0].Text, "other local rule")
+	assert.NotContains(t, after[0].Text, "second local rule")
+}
+
+func TestScopedStartupRelativeHardLinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	user := scopedFile(t, root, "user.md", "@a/guide.md")
+	guide := scopedFile(t, root, "a/guide.md", "@local.md")
+	scopedFile(t, root, "a/local.md", "startup-only rule")
+	scopedFile(t, root, "b/local.md", "project-only rule")
+	require.NoError(t, os.Link(guide, filepath.Join(root, "b/guide.md")))
+	scopedFile(t, root, "AGENTS.md", "@a/guide.md\n@b/guide.md")
+	files, err := instructions.Discover(root, []string{user}, instructions.Options{RootMarkers: []string{}})
+	require.NoError(t, err)
+	scope := instructions.Scope{Root: root}
+	prompt, _, _, err := instructions.AssembleForScope(files, 0, &scope)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(prompt, "startup-only rule"))
+	assert.Equal(t, 1, strings.Count(prompt, "project-only rule"))
+	require.NoError(t, os.Remove(filepath.Join(root, "a/local.md")))
+	current, err := scope.ForWorkspace(root)
+	require.NoError(t, err)
+	require.Len(t, current, 1)
+	assert.NotContains(t, current[0].Text, "startup-only rule")
+	assert.Contains(t, current[0].Text, "project-only rule")
+}
+
+func TestStartupRelativeIncludeAliases(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	guide := scopedFile(t, root, "a/guide.md", "@local.md")
+	scopedFile(t, root, "a/local.md", "rule in the first directory")
+	scopedFile(t, root, "b/local.md", "rule in the other directory")
+	require.NoError(t, os.Symlink(guide, filepath.Join(root, "b/guide.md")))
+	own := scopedFile(t, root, "AGENTS.md", "@a/guide.md\n@b/guide.md\n@b/guide.md")
+	text, _, _, err := instructions.Assemble([]instructions.File{{Path: own}}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(text, "rule in the first directory"))
+	assert.Equal(t, 1, strings.Count(text, "rule in the other directory"))
+	// Startup can follow an include link. Scoped updates may not.
+	_, err = (instructions.Scope{Root: root}).ForWorkspace(root)
+	require.Error(t, err)
+
+	// A user include through the link cannot freeze the project's
+	// direct read of the same guide in a different directory.
+	user := scopedFile(t, root, "user.md", "@b/guide.md")
+	scopedFile(t, root, "AGENTS.md", "@a/guide.md")
+	files, err := instructions.Discover(root, []string{user}, instructions.Options{RootMarkers: []string{}})
+	require.NoError(t, err)
+	scope := instructions.Scope{Root: root}
+	prompt, _, _, err := instructions.AssembleForScope(files, 0, &scope)
+	require.NoError(t, err)
+	assert.Contains(t, prompt, "rule in the first directory")
+	assert.Contains(t, prompt, "rule in the other directory")
+	scopedFile(t, root, "a/local.md", "revised project rule")
+	current, err := scope.ForWorkspace(root)
+	require.NoError(t, err)
+	require.Len(t, current, 1)
+	assert.Contains(t, current[0].Text, "revised project rule")
+	assert.NotContains(t, current[0].Text, "rule in the other directory")
+}
+
+func TestScopedStartupSameParentLink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	user := scopedFile(t, root, "user.md", "@a/link.md")
+	guide := scopedFile(t, root, "a/guide.md", "@local.md")
+	scopedFile(t, root, "a/local.md", "startup-only rule")
+	require.NoError(t, os.Symlink(guide, filepath.Join(root, "a/link.md")))
+	scopedFile(t, root, "AGENTS.md", "@a/guide.md")
+	files, err := instructions.Discover(root, []string{user}, instructions.Options{RootMarkers: []string{}})
+	require.NoError(t, err)
+	scope := instructions.Scope{Root: root}
+	prompt, _, _, err := instructions.AssembleForScope(files, 0, &scope)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(prompt, "startup-only rule"))
+	// Refresh must not read the user's same-directory expansion again.
+	require.NoError(t, os.Remove(guide))
+	current, err := scope.ForWorkspace(root)
+	require.NoError(t, err)
+	require.Len(t, current, 1)
+	assert.Contains(t, current[0].Text, "is included above")
+}

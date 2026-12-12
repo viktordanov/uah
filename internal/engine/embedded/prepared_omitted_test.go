@@ -38,7 +38,7 @@ func omittedProject(t *testing.T, e *env, alias bool) string {
 }
 
 func TestPatchRulesWorkspaceOmittedInCall(t *testing.T) {
-	for _, action := range []string{"host", "developer", "alias", "approved", "missing digest"} {
+	for _, action := range []string{"host", "developer", "alias", "over-budget alias", "approved", "missing digest"} {
 		t.Run(action, func(t *testing.T) {
 			first, second, third := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			request := sync.OnceFunc(func() { close(first) })
@@ -51,7 +51,11 @@ func TestPatchRulesWorkspaceOmittedInCall(t *testing.T) {
 			b, c := a, a
 			a.Gate, b.Gate, c.Gate = first, second, third
 			e := newEnv(t, a, b, c, fakellm.Reply{Text: "done"})
-			path := omittedProject(t, e, action == "alias")
+			path := omittedProject(t, e, action == "alias" || action == "over-budget alias")
+			if action == "over-budget alias" {
+				ruleFile(t, e.Workspace, "large.md", strings.Repeat("x", instructions.MaxIncludeBytes))
+				ruleFile(t, e.Workspace, "AGENTS.md", "@one/guide.md\n@large.md\n@two/guide.md")
+			}
 			change := func(version string) {
 				assert.NoError(t, os.WriteFile(path, []byte("hidden "+version), 0o600))
 			}
@@ -96,6 +100,14 @@ func TestPatchRulesWorkspaceOmittedInCall(t *testing.T) {
 			assert.True(t, strings.Contains(results[1], "apply_patch paused"))
 			assert.False(t, results[0] == results[1], "two revisions must have distinct notices")
 			assert.NotContains(t, results[2], "paused")
+			if action == "alias" {
+				// With room to expand both links, the second local policy
+				// must be visible at startup and after each change.
+				assert.Contains(t, req[0].System, "hidden original")
+				assert.Contains(t, results[0], "hidden second")
+				assert.Contains(t, results[1], "hidden third")
+				return
+			}
 			for _, r := range req {
 				text := r.System + strings.Join(r.DeveloperTexts, "") + strings.Join(r.ToolOutputs, "")
 				assert.False(t, strings.Contains(text, "hidden "))

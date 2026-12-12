@@ -353,7 +353,7 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 		// A patch refusal may have delivered the last readable rules
 		// in a tool result that the next summary can discard.
 		advice := "Keep the last known rules."
-		if s.lastProject.text == "" && !s.recoverProject(project.shown) {
+		if s.lastProject.text == "" && !s.recoverProject(project.shown, false) {
 			advice = "No verified copy of the workspace instructions is available."
 		}
 		known := s.known[contextprep.InstructionsTopic]

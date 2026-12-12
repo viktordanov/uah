@@ -73,7 +73,7 @@ type scopedSource struct {
 // read never follows a link at open. Only a selected instruction file
 // may refer to a plain file by one safe link. An @ include must name
 // an ordinary file directly.
-func (r *scopedReader) read(rel string, limit int, rule bool, skip func(string) bool) (scopedSource, error) {
+func (r *scopedReader) read(rel string, limit int, rule bool, skip func(includeIDs) bool) (scopedSource, error) {
 	if rule {
 		r.linked = ""
 	}
@@ -113,8 +113,15 @@ func (r *scopedReader) read(rel string, limit int, rule bool, skip func(string) 
 	}
 
 	r.identity = includeIdentity(current)
-	if skip != nil && skip(r.identity) {
-		return scopedSource{}, nil
+	if skip != nil {
+		// Use the pinned parent, never a second lookup by path.
+		parent, err := dir.Stat(".")
+		if err != nil {
+			return scopedSource{}, err
+		}
+		if skip(expansionIDs(r.identity, includeIdentity(parent))) {
+			return scopedSource{}, nil
+		}
 	}
 	if current.Size() > r.left {
 		return scopedSource{}, errRuleScan

@@ -136,21 +136,23 @@ func (x *includer) verifyHidden(refs []string, path string, depth int) error {
 // A duplicate can keep its display note while needing a separate check.
 // An alias in another directory can have different relative descendants.
 // A shorter route may bring more descendants within the depth limit.
-func (x *includer) covered(target, id string, depth int) bool {
+func (x *includer) covered(target string, id includeIDs, depth int) bool {
 	if own, frozen := x.reserved(target, id); own || frozen {
 		return true
 	}
 	if prior := x.verified[target]; prior != 0 && prior <= depth {
 		return true
 	}
-	if alias := x.files[id]; alias != "" && filepath.Dir(alias) == filepath.Dir(target) {
+	if local := x.files[id.local]; local != "" {
+		target = local
+	} else if alias := x.files[id.file]; alias != "" && filepath.Dir(alias) == filepath.Dir(target) {
 		target = alias
 	}
 
 	return x.seen[target] != 0 && x.seen[target] <= depth
 }
 
-func (x *includer) verifyDuplicate(target, id string, depth int) error {
+func (x *includer) verifyDuplicate(target string, id includeIDs, depth int) error {
 	if x.scoped == nil || depth > MaxIncludeDepth || x.covered(target, id, depth) {
 		return nil
 	}
@@ -162,11 +164,11 @@ func (x *includer) verifyDuplicate(target, id string, depth int) error {
 }
 
 func (x *includer) verifyOnly(target string, depth int) error {
-	if x.covered(target, "", depth) {
+	if x.covered(target, includeIDs{}, depth) {
 		return nil
 	}
 	truncated := x.scoped.truncated
-	src, err := x.read(target, 0, func(id string) bool { return x.covered(target, id, depth) })
+	src, err := x.read(target, 0, func(id includeIDs) bool { return x.covered(target, id, depth) })
 	x.scoped.truncated = truncated
 	if err != nil {
 		return err

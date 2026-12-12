@@ -23,8 +23,8 @@ const (
 // includer expands the @ lines of instruction files, as Claude Code expands
 // a CLAUDE.md's imports: a line that is only "@path" becomes the named
 // file's text, in place. A relative path is resolved against the including
-// file's directory, and "~/" against the home directory. Each file is
-// expanded once, so a loop ends. Startup annotates unreadable files in
+// file's directory, and "~/" against the home directory. Expand a file
+// with relative references once per parent. Startup notes unreadable files in
 // place. A scoped refresh must verify every file it tries to expand.
 type includer struct {
 	// scoped confines changing and nested project references and tracks their versions.
@@ -37,8 +37,8 @@ type includer struct {
 	seen map[string]int
 	// verified tracks verification-only visits within the current rule.
 	verified map[string]int
-	// First selected or expanded path to each physical file. Startup
-	// uses ordinary paths. Scoped reads use a verified open descriptor.
+	// First path to each physical file or directory-specific expansion.
+	// Selected rules own their file across all directories.
 	files map[string]string
 	spans []includeSpan // positions within one expansion
 	// room is what is left of MaxIncludeBytes.
@@ -81,6 +81,9 @@ func (x *includer) initialIncludes(root, workspace, path string, visible int) *i
 	for _, span := range x.spans {
 		if span.end > visible {
 			state.Room += span.cost
+			continue
+		}
+		if span.key == "" {
 			continue
 		}
 		if sum := localKey(span.key); sum != "" {
@@ -131,6 +134,36 @@ func includeIdentity(info fs.FileInfo) string {
 func startupIdentity(path string) string {
 	info, _ := os.Stat(path)
 	return includeIdentity(info)
+}
+
+// A hard-linked guide can resolve the same @ line to different files.
+// Aliases within one physical directory still share the whole expansion.
+type includeIDs struct {
+	file, local string
+}
+
+func expansionIDs(file, parent string) includeIDs {
+	ids := includeIDs{file: file}
+	if file != "" && parent != "" {
+		ids.local = file + parent
+	}
+
+	return ids
+}
+
+func (ids includeIDs) expansion(body string) string {
+	var fence includeFence
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSpace(line)
+		if fence.skip(line) {
+			continue
+		}
+		if ref, ok := includeRef(line); ok && !filepath.IsAbs(ref) && !strings.HasPrefix(ref, "~/") {
+			return ids.local
+		}
+	}
+
+	return ids.file
 }
 
 func (x *includer) rememberFile(name, id string) {
@@ -283,15 +316,31 @@ func (x *includer) label(ref, target string) string {
 	return target
 }
 
+// lookupKeys keeps a startup link's directory for nested references.
+// Selected files always own their section. Scoped includes reject links.
+func (x *includer) lookupKeys(target string) (local, resolved string) {
+	if x.scoped != nil {
+		return target, target
+	}
+	resolved = canonical(target)
+	if resolved == target || x.own[resolved] {
+		return resolved, resolved
+	}
+
+	parent := canonical(filepath.Dir(target))
+	if parent == filepath.Dir(resolved) {
+		return resolved, resolved
+	}
+
+	return filepath.Join(parent, filepath.Base(target)), resolved
+}
+
 // include is the text that replaces the @ line ref, which names target.
 func (x *includer) include(ref, target string, depth, at int) (string, []string, error) {
-	key := target
-	if x.scoped == nil {
-		key = canonical(target)
-	}
+	key, resolved := x.lookupKeys(target)
 	shown := x.label(ref, target)
-	if note := x.duplicate(ref, shown, key, ""); note != "" {
-		return note, nil, x.verifyDuplicate(target, "", depth)
+	if note := x.duplicate(ref, shown, key, includeIDs{}); note != "" {
+		return note, nil, x.verifyDuplicate(target, includeIDs{}, depth)
 	}
 	if depth > MaxIncludeDepth {
 		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, shown), nil, nil
@@ -310,8 +359,9 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 
 		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, shown), nil, nil
 	}
-	var id, note string
-	src, err := x.read(target, x.room, func(identity string) bool {
+	var id includeIDs
+	var note string
+	src, err := x.read(target, x.room, func(identity includeIDs) bool {
 		id = identity
 		note = x.duplicate(ref, shown, key, id)
 		return note != ""
@@ -325,20 +375,29 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 	if note != "" {
 		return note, nil, x.verifyDuplicate(target, id, depth)
 	}
-	x.rememberFile(key, id)
 	body := string(src.data)
 	truncated := x.scoped != nil && len(src.data) > x.room
 	if truncated {
 		body = instructionPrefix(body, x.room)
 	}
 	body = strings.TrimSpace(body)
-	x.seen[key] = depth
 	if len(body) > x.room {
 		body = cutAt(body, x.room)
 		truncated = true
 	}
 	if truncated {
 		body += fmt.Sprintf("\n(cut: the included files passed %d bytes; read %s for the rest)", MaxIncludeBytes, shown)
+	}
+	expansion := id.expansion(body)
+	if expansion == id.file {
+		key = resolved // no relative references depend on the link's directory
+	}
+	x.seen[key] = depth
+	x.rememberFile(key, expansion)
+	// A relative include through a startup link across directories
+	// cannot claim either the link or its target for scoped refresh.
+	if key != resolved {
+		key = ""
 	}
 	x.room -= len(body)
 	header := fmt.Sprintf("<include path=%q>\n", shown)
@@ -360,32 +419,33 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 
 // Selected rules own their sections. User sources belong exclusively
 // to the startup prompt, regardless of the verification route.
-func (x *includer) reserved(key, id string) (own, frozen bool) {
-	own = x.own[key] || x.own[x.files[id]]
+func (x *includer) reserved(key string, id includeIDs) (own, frozen bool) {
+	own = x.own[key] || x.own[x.files[id.file]]
 	if x.initial != nil {
 		sum := includeKey(key)
-		own = own || x.initial.Owner == sum || id != "" && x.initial.OwnerID == includeKey(id)
-		frozen = x.initial.Seen[sum] || id != "" && x.initial.Seen[includeKey(id)]
+		own = own || x.initial.Owner == sum || id.file != "" && x.initial.OwnerID == includeKey(id.file)
+		frozen = x.initial.Seen[sum] || id.file != "" && x.initial.Seen[includeKey(id.file)] ||
+			id.local != "" && x.initial.Seen[includeKey(id.local)]
 	}
 
 	return own, frozen
 }
 
-func (x *includer) duplicate(ref, shown, key, id string) string {
+func (x *includer) duplicate(ref, shown, key string, id includeIDs) string {
 	own, frozen := x.reserved(key, id)
 	if own {
 		return fmt.Sprintf("@%s (%s is an instruction file of its own)", ref, shown)
 	}
-	if frozen || x.seen[key] != 0 || x.seen[x.files[id]] != 0 {
+	if frozen || x.seen[key] != 0 || x.seen[x.files[id.file]] != 0 || x.seen[x.files[id.local]] != 0 {
 		return fmt.Sprintf("@%s (%s is included above)", ref, shown)
 	}
 
 	return ""
 }
 
-func (x *includer) read(target string, limit int, skip func(string) bool) (scopedSource, error) {
+func (x *includer) read(target string, limit int, skip func(includeIDs) bool) (scopedSource, error) {
 	if x.scoped == nil {
-		if skip(startupIdentity(target)) {
+		if skip(expansionIDs(startupIdentity(target), startupIdentity(filepath.Dir(target)))) {
 			return scopedSource{}, nil
 		}
 		data, err := os.ReadFile(target)
