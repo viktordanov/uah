@@ -201,10 +201,14 @@ func (s *State) openLink(l FileLink) []Effect {
 	return nil
 }
 
+func (s *State) needsLinks(it *Item) bool {
+	return s.linksOn() && it.Kind == KindAssistant && !it.Streaming && it.Text != "" && it.linked != it.Text
+}
+
 // noteLinks queues a finished message of the agent's whose words were not
 // looked at yet; Reduce asks for them after the event (resolveLinks).
 func (s *State) noteLinks(it *Item) {
-	if !s.linksOn() || it.Kind != KindAssistant || it.Streaming || it.Text == "" || it.linked == it.Text {
+	if !s.needsLinks(it) {
 		return
 	}
 	if !slices.Contains(s.unlinked, it.Key) {

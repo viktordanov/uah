@@ -265,3 +265,15 @@ func TestRewindMovesWhileInitialPagePending(t *testing.T) {
 	_, effects = apply(s, state.HistoryPrepended{Runs: all.Runs[:1]}, state.BacktrackSelect{})
 	assert.Contains(t, effects, state.EffRewind{ID: "m0"})
 }
+
+func TestHistoryPageErrorPreservesLoadedRewind(t *testing.T) {
+	all := savedRuns(2)
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[1:], OlderRuns: 1}, state.Submit{Text: "/rewind"})
+	require.NotNil(t, s.Backtrack)
+	before := s.Status
+	s, _ = apply(s, state.HistoryPrepended{Err: errors.New("background read failed")})
+	require.NotNil(t, s.Backtrack)
+	assert.Equal(t, before, s.Status)
+	_, effects := apply(s, state.BacktrackSelect{})
+	assert.Contains(t, effects, state.EffRewind{ID: "m1"})
+}

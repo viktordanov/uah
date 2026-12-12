@@ -77,7 +77,9 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		s.PendingScroll = 0
 		// Avoid claiming a complete search or letting enter apply the
 		// loaded edge instead of the earlier requested rewind target.
-		s.Find, s.Backtrack, s.Status = nil, nil, historyFailure
+		if s.Backtrack == nil || s.Backtrack.Earlier > 0 {
+			s.Find, s.Backtrack, s.Status = nil, nil, historyFailure
+		}
 		s.notice(session.LevelError, "Older messages unavailable. "+e.Err.Error())
 
 		return *s, nil
@@ -136,7 +138,11 @@ func (s *State) prependItems(older *State, more bool) {
 			s.seen = copyAgentTime(s.seen, older.seen, id)
 			s.stale = copyAgentTime(s.stale, older.stale, id)
 		}
-		s.noteLinks(it)
+		// Prefix keys are already unique and absent from the live tail.
+		// Avoid scanning the growing queue on every item of a full search.
+		if s.needsLinks(it) {
+			s.unlinked = append(s.unlinked, it.Key)
+		}
 		s.noteImages(it, true)
 		items = append(items, *it)
 	}
