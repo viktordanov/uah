@@ -289,8 +289,12 @@ The session owns the goal, so the translator is gated: its decision hands the ca
 5. **A refused refresh** (`invalid_grant`, a reused, expired, or revoked refresh token) is `codexauth.ErrLoginExpired`, "Your ChatGPT login expired; run `codex login`", and the model request answers 401, which the runner's client does not retry. No error contains a token.
 <!-- /memoria:section -->
 
-<!-- memoria:section id="jobs" files="embedded/shelltool.go embedded/mcptool.go embedded/mcpjobs.go embedded/mcpresource.go embedded/agenttool.go embedded/agentjobs.go embedded/patchjobs.go embedded/questiontool.go embedded/goaltool.go" -->
+<!-- memoria:section id="jobs" files="notification.go embedded/toolfacts.go embedded/toolhandoff.go embedded/shelltool.go embedded/mcptool.go embedded/mcpjobs.go embedded/mcpresource.go embedded/agenttool.go embedded/agentjobs.go embedded/patchjobs.go embedded/questiontool.go embedded/goaltool.go" -->
 ## Remote jobs
+
+`toolHistory` reads the rewind-filtered session log during `lastUsage`. The live store observer adds each new result. `toolfacts.go` matches a completed operation to its turn, call and job IDs. Background launches store the assigned shell ID and log in `shellHandle`. A wait or injected notification supplies the terminal state. Rewind returns the original input IDs with the held text so the session can distinguish those notifications from pasted copies. These share the launch job ID so the ledger counts a process once. A failed operation or a missing handle cannot establish a successful exit.
+
+The compactor matches these results to the original request before rewriting it. A skill and its pending turn stay together even when a tool result arrives between them. The 95% check discounts new items that joined a running summary, including late results. `toolhandoff.go` also supplies a child's new verified outcomes to its parent, excluding the fork's inherited history.
 
 A slow tool must not hold up the coordinator. MCP calls, the agent tools, and patches therefore run as the runner's remote jobs: the translator returns a remote job plan, and a `RemoteJobHandler` runs it on its own goroutine and reports `awaiting`, then the result, on its updates channel. The model keeps working meanwhile.
 

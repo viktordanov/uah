@@ -84,7 +84,9 @@ func elide(req Request, env Env) (Record, bool) {
 		return Record{}, false // the summary handles a mismatch
 	}
 	shape := env.Settings.Elision.ShapeFor(env.Model)
-	ids := env.Settings.Elision.ToHide(view, base.Hidden(), shape)
+	// Elision alone writes no new ledger. Until a summary covers them,
+	// preserve verified failures and edits in their original results.
+	ids := env.Settings.Elision.ToHide(view, req.keepResults(base.Hidden()), shape)
 	if len(ids) == 0 {
 		return Record{}, false
 	}
@@ -120,7 +122,7 @@ func summarize(ctx context.Context, req Request, env Env) (Record, error) {
 	}
 	rec.Keep, rec.Focus = env.Settings.KeepFor(env.Window), strings.TrimSpace(req.Focus)
 	carry(&rec, req)
-	rec.Ledger = LedgerWithin(req.Input[1+rec.Floor:1+rec.Covered], rec.Focus, env.Settings.ledgerTokens())
+	rec.Ledger = req.ledger(rec, env.Settings.ledgerTokens())
 	stats := measure(req, rec, StrategyLocal, env.Estimator())
 	stats.SummaryTokens, stats.Call = int64(ApproxTokens(summary.Text)), UsageOf(summary.Usage)
 	stats.LedgerTokens, stats.Elided = int64(ApproxTokens(rec.Ledger)), len(rec.Elided)+len(rec.Deleted)
@@ -186,7 +188,7 @@ func remote(ctx context.Context, req Request, env Env) (Record, error) {
 	}
 	rec.Remote, rec.Keep = item, env.Settings.RemoteKeepFor(env.Window)
 	carry(&rec, req)
-	rec.Ledger = LedgerWithin(req.Input[1+rec.Floor:1+rec.Covered], "", env.Settings.ledgerTokens())
+	rec.Ledger = req.ledger(rec, env.Settings.ledgerTokens())
 	stats := measure(req, rec, StrategyRemote, env.Estimator())
 	// The placeholder stands for the item, about as large as the call's output.
 	stats.After += RemoteItemExtra(rec, usage.OutputTokens)

@@ -1,0 +1,319 @@
+package embedded
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
+	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/session"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
+
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
+	uahsession "github.com/viktordanov/uah/internal/session"
+)
+
+// toolHistory follows the same rewind-filtered items as the context
+// builder. It holds small terminal facts, never whole tool payloads. The
+// startup pass in lastUsage seeds it, then the store observer adds to it.
+type toolHistory struct {
+	mu       sync.Mutex
+	calls    map[turnCall]toolStart
+	counts   map[string]int
+	launches map[shellKey]toolStart
+	notes    map[string]int
+	events   []toolEvent
+	seeded   int
+}
+
+func newToolHistory() *toolHistory {
+	return &toolHistory{
+		calls: map[turnCall]toolStart{}, counts: map[string]int{},
+		launches: map[shellKey]toolStart{}, notes: map[string]int{},
+	}
+}
+
+type turnCall struct {
+	turn session.TurnID
+	id   string
+}
+
+// marker identifies a tool call or a notification in the raw request.
+// The occurrence distinguishes reused call IDs and pasted notifications.
+type marker struct {
+	id, note string
+	n        int
+}
+
+type toolStart struct {
+	compaction.Outcome
+
+	at marker
+}
+
+func anchored(at marker, outcome compaction.Outcome) toolStart {
+	return toolStart{Outcome: outcome, at: at}
+}
+
+type shellKey struct{ id, log string }
+
+type toolEvent struct {
+	toolStart
+
+	end *engine.ShellEnd
+}
+
+func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	seq := uint64(item.Sequence)
+	switch d := item.Data.(type) {
+	case sessionstore.ModelResponse:
+		for _, it := range d.Response.Output {
+			if call, ok := it.Data.(llm.ToolCall); ok {
+				h.counts[call.CallID]++
+				at := marker{id: call.CallID, n: h.counts[call.CallID]}
+				h.calls[turnCall{d.TurnID, call.CallID}] = anchored(at, compaction.Outcome{CallID: call.CallID, Started: seq})
+			}
+		}
+	case sessionstore.ToolCallStatus:
+		h.status(d, seq)
+	case inbox.Input:
+		h.notification(d, seq)
+	}
+}
+
+// status requires a completed operation that the call actually waited
+// for. Rejections, interrupted jobs and older untyped histories say
+// nothing about the program's exit status.
+func (h *toolHistory) status(s sessionstore.ToolCallStatus, seq uint64) {
+	key := turnCall{s.TurnID, s.CallID}
+	start, ok := h.calls[key]
+	if !ok || seq <= start.Started {
+		return
+	}
+	if s.Status.Error != "" || len(s.Status.WaitingFor) == 0 {
+		delete(h.calls, key)
+
+		return
+	}
+	op, ok := completedOperation(s)
+	if !ok {
+		return
+	}
+	delete(h.calls, key)
+	start.JobID, start.Sequence = string(op.ID), seq
+	h.completed(start, op)
+}
+
+func completedOperation(s sessionstore.ToolCallStatus) (operation.Operation, bool) {
+	if len(s.Status.WaitingFor) != 1 || len(s.Operations) != 1 {
+		return operation.Operation{}, false
+	}
+	op := s.Operations[0]
+
+	return op, op.ID != "" && op.ID == s.Status.WaitingFor[0] && op.Status == operation.StatusCompleted
+}
+
+func (h *toolHistory) completed(start toolStart, op operation.Operation) {
+	switch op.Type {
+	case operation.TypeShell:
+		st, err := operation.DecodeShellState(op)
+		if err != nil || st.TerminalError != "" || st.Result == nil {
+			return
+		}
+		start.Directory, start.Command = st.Input.Directory, st.Input.Command
+		start.Exit = new(st.Result.ExitCode)
+		if *start.Exit != 0 {
+			start.Tail = compaction.FailureTail(cmp.Or(st.Result.Err, st.Result.Out))
+		}
+	case operation.TypeViewImage:
+		st, err := operation.DecodeViewImageState(op)
+		if err != nil || st.Result == nil || st.Result.Error != "" {
+			return
+		}
+		start.Read = st.Path
+	case operation.TypeSkillUse:
+		st, err := operation.DecodeSkillUse(op)
+		if err != nil || st.TerminalError != "" || st.Path == "" {
+			return
+		}
+		start.Skill = filepath.Base(filepath.Dir(st.Path))
+	case operation.TypeRemoteJob:
+		h.remote(start, op)
+
+		return
+	default:
+		return
+	}
+	h.events = append(h.events, toolEvent{toolStart: start})
+}
+
+func (h *toolHistory) remote(start toolStart, op operation.Operation) {
+	// Other jobs, notably MCP calls, may store large result bodies which
+	// are irrelevant to the ledger. Only matching plan types need decoding.
+	if !bytes.Contains(op.State, []byte(engine.PatchPlanType)) && !bytes.Contains(op.State, []byte(shellPlanType)) && !bytes.Contains(op.State, []byte(agentPlanType)) {
+		return
+	}
+	st, err := operation.DecodeRemoteJobState(op)
+	if err != nil || st.TerminalError != "" {
+		return
+	}
+	switch st.Plan.Type {
+	case engine.PatchPlanType:
+		var plan patchPlan
+		var handle engine.PatchHandle
+		if json.Unmarshal(st.Plan.Data, &plan) != nil || json.Unmarshal(st.Handle, &handle) != nil {
+			return
+		}
+		start.Directory = plan.Cwd
+		for _, file := range handle.Files {
+			start.Edits = append(start.Edits, compaction.FileChange{
+				Path: cmp.Or(file.MovePath, file.Path), Added: file.Added, Removed: file.Removed,
+				Created: file.Op == "add", Deleted: file.Op == "delete",
+			})
+		}
+		h.events = append(h.events, toolEvent{toolStart: start})
+	case shellPlanType:
+		var plan shellPlan
+		var handle shellHandle
+		if json.Unmarshal(st.Plan.Data, &plan) != nil || json.Unmarshal(st.Handle, &handle) != nil {
+			return
+		}
+		if plan.Op == shellOpStart && plan.CallID == start.CallID && handle.ID != "" && handle.Log != "" {
+			start.Directory, start.Command = plan.Directory, plan.Command
+			h.launches[shellKey{handle.ID, handle.Log}] = start
+		}
+		for _, end := range handle.Ends {
+			h.shellEnd(start, end)
+		}
+	case agentPlanType:
+		h.agentResult(start, st)
+	}
+}
+
+func (h *toolHistory) shellEnd(start toolStart, end engine.ShellEnd) {
+	if end.State != engine.ShellExited || end.ExitCode == nil {
+		return
+	}
+	end.Tail = compaction.FailureTail(end.Tail)
+	h.events = append(h.events, toolEvent{toolStart: start, end: &end})
+}
+
+func (h *toolHistory) notification(in inbox.Input, seq uint64) {
+	if (in.Kind != inbox.InputDeveloper && in.Kind != inbox.InputExternal) || !bytes.Contains(in.Payload, []byte("_notification")) {
+		return
+	}
+	var text string
+	if json.Unmarshal(in.Payload, &text) != nil || !isToolNote(text) {
+		return
+	}
+	m := noteMarker(h.notes, text)
+	if !strings.HasPrefix(string(in.ID), uahsession.InjectedIDPrefix) {
+		return
+	}
+	at := anchored(m, compaction.Outcome{Sequence: seq})
+	if end, ok := engine.ParseShellNotification(text); ok {
+		h.shellEnd(at, end)
+
+		return
+	}
+	h.childResults(at, engine.NotificationFacts(text))
+}
+
+func isToolNote(text string) bool {
+	return strings.HasPrefix(text, "<background_shell_notification>") || strings.HasPrefix(text, "<subagent_notification>")
+}
+
+// noteMarker avoids retaining an entire child answer just to match
+// the enclosing notification to a request item.
+func noteMarker(counts map[string]int, text string) marker {
+	sum := sha256.Sum256([]byte(text))
+	key := string(sum[:])
+	counts[key]++
+
+	return marker{note: key, n: counts[key]}
+}
+
+// resolved joins shell ends even when a short-lived shell exited before
+// its launch job completed. A wait and a notification share the launch
+// job ID, so the ledger counts this process only once.
+func (h *toolHistory) resolved(event toolEvent) (toolStart, bool) {
+	end := event.end
+	if end == nil {
+		return event.toolStart, true
+	}
+	start, ok := h.launches[shellKey{end.ID, end.Log}]
+	if !ok || start.Command != end.Command || start.Started >= event.Sequence {
+		return toolStart{}, false
+	}
+	start.Exit, start.Sequence = end.ExitCode, event.Sequence
+	if *start.Exit != 0 {
+		start.Tail = end.Tail
+	}
+
+	return start, true
+}
+
+type position struct{ call, result int }
+
+// positions matches the builder's raw input, before elision and orphan
+// detachment. A progress placeholder cannot anchor a terminal result
+// that arrived while this particular request was being compacted.
+func positions(input []llm.Item) map[marker]position {
+	found := map[marker]position{}
+	calls, notes := map[string]int{}, map[string]int{}
+	for i, it := range input {
+		switch d := it.Data.(type) {
+		case llm.ToolCall:
+			calls[d.CallID]++
+			found[marker{id: d.CallID, n: calls[d.CallID]}] = position{call: i}
+		case llm.ToolResult:
+			if len(d.Output) == 1 {
+				s := d.Output[0].Value
+				if s == contextbuilder.ToolCallRunningPayload || (strings.HasPrefix(s, "Still running after ") && strings.Contains(s, ". The call continues in the background, and its result arrives in a later turn.")) {
+					continue
+				}
+			}
+			key := marker{id: d.CallID, n: calls[d.CallID]}
+			if p, ok := found[key]; ok {
+				p.result = i
+				found[key] = p
+			}
+		case llm.Message:
+			if (d.Role == llm.RoleUser || d.Role == llm.RoleDeveloper) && isToolNote(d.Text) {
+				found[noteMarker(notes, d.Text)] = position{call: i, result: i}
+			}
+		}
+	}
+
+	return found
+}
+
+func (h *toolHistory) receipts(input []llm.Item) []compaction.Receipt {
+	if h == nil {
+		return nil
+	}
+	pos := positions(input)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []compaction.Receipt
+	for _, event := range h.events {
+		start, ok := h.resolved(event)
+		launch, end := pos[start.at], pos[event.at]
+		if !ok || launch.result == 0 || end.result == 0 {
+			continue
+		}
+		out = append(out, compaction.Receipt{Call: min(launch.call, end.call), Result: max(launch.result, end.result), Outcome: start.Outcome})
+	}
+
+	return out
+}

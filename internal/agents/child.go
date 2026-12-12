@@ -8,6 +8,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/session"
@@ -64,6 +65,9 @@ type child struct {
 	// a message sent while it works starts another run, and its status
 	// keeps every answer, not only the last.
 	answers []string
+	// outcomes are new commands and edits awaiting the parent's next
+	// notification or wait result. They survive a stop hook's continuation.
+	outcomes []compaction.Outcome
 	// asks ends the child's open approvals when it is interrupted or
 	// closed; cancel ends it and a new one follows.
 	asks   context.Context
@@ -275,6 +279,13 @@ func (m *Manager) watch(c *child) {
 		quiet.Reset(m.cfg.StallAfter)
 		m.mu.Lock()
 		c.active = time.Now()
+		if facts, ok := e.(engine.ChildOutcomes); ok {
+			if !c.review {
+				c.outcomes = boundFacts(append(c.outcomes, facts.Outcomes...), factsBudget)
+			}
+			m.mu.Unlock()
+			continue
+		}
 		c.trackWaits(e)
 		changed, check := m.observe(c, e)
 		c.record(e)
@@ -463,10 +474,11 @@ func (m *Manager) completionNote(c *child, current bool) string {
 		return ""
 	}
 	c.notified = c.gen
+	c.status.outcomes, c.outcomes = c.outcomes, nil
 	if c.waiters > 0 || c.waited >= c.gen {
 		return "" // a pending wait_agent returns this status, or one already did
 	}
-	note, err := engine.SubagentNotification(c.id, c.status)
+	note, err := engine.SubagentNotification(c.id, c.status, c.status.outcomes...)
 	if err != nil {
 		return ""
 	}

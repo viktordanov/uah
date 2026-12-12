@@ -63,7 +63,7 @@ func TestMeasure_ASummaryLosesWhatItDoesNotSay(t *testing.T) {
 	assert.Positive(t, r.CacheMiss)
 	assert.Positive(t, r.ByActor[eval.ActorSummary])
 
-	rec.Ledger = compaction.Ledger(c.Before[1:1+rec.Covered], "")
+	rec.Ledger = compaction.HistoricalLedger(c.Before[1:1+rec.Covered], "", 0)
 	after, _ = compaction.Apply(c.Before, rec)
 	r = eval.Measure(c, after)
 	assert.Equal(t, eval.Count{Found: 1, Total: 1}, r.Recall[eval.KindRead], "the ledger names it")

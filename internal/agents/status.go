@@ -2,9 +2,11 @@ package agents
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/viktordanov/uah-core/harness/operation"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 )
 
@@ -13,11 +15,32 @@ import (
 // the runner never cuts the JSON.
 const resultBudget = 36_000
 
+// factsBudget leaves room under the remote job cap for status keys,
+// JSON framing and the parent's wait result. Keep whole records, newest
+// first when needed. A partial command cannot prove a successful rerun.
+const factsBudget = 2_500
+
+func boundFacts(facts []compaction.Outcome, budget int) []compaction.Outcome {
+	var kept []compaction.Outcome
+	for _, fact := range slices.Backward(facts) {
+		b, err := json.Marshal(fact)
+		if err != nil || len(b)+1 > budget {
+			continue
+		}
+		kept = append(kept, fact)
+		budget -= len(b) + 1
+	}
+	slices.Reverse(kept)
+
+	return kept
+}
+
 // Status is a child's state; Message is a completed child's final answer
 // or an errored child's error.
 type Status struct {
-	State   string
-	Message string
+	State    string
+	Message  string
+	outcomes []compaction.Outcome
 }
 
 // Final reports whether the child has stopped working: wait returns it.
@@ -54,6 +77,12 @@ const toldNote = "(its final answer is in the <subagent_notification> you alread
 // its answer again. It holds m.mu.
 func (c *child) reported() Status {
 	s := c.status
+	if c.notified != c.gen {
+		s.outcomes = slices.Clone(c.outcomes)
+	}
+	if c.told == c.gen || c.waited == c.gen {
+		s.outcomes = nil
+	}
 	if !c.review && c.told > 0 && c.told == c.gen && s.State == engine.AgentCompleted && s.Message != "" {
 		s.Message = toldNote
 	}

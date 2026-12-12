@@ -1,0 +1,83 @@
+package embedded
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+
+	"github.com/viktordanov/uah-core/harness/operation"
+
+	"github.com/viktordanov/uah/internal/compaction"
+)
+
+// handoff excludes the fork's inherited history. A later wait for a
+// previously started job still counts as a new terminal event.
+func (h *toolHistory) handoff() []compaction.Outcome {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var outcomes []compaction.Outcome
+	seeded := 0
+	seen := map[string]bool{}
+	for i, event := range h.events {
+		start, ok := h.resolved(event)
+		if !ok || seen[start.JobID] {
+			continue
+		}
+		seen[start.JobID] = true
+		outcomes = append(outcomes, start.Outcome)
+		if i < h.seeded {
+			seeded++
+		}
+	}
+
+	return compaction.Handoff(outcomes, seeded)
+}
+
+func (h *toolHistory) agentResult(start toolStart, st operation.RemoteJobState) {
+	var plan agentPlan
+	if json.Unmarshal(st.Plan.Data, &plan) != nil || (plan.CallID != "" && plan.CallID != start.CallID) || st.ResultTruncated {
+		return
+	}
+	var result struct {
+		AgentID  string                          `json:"agent_id"`
+		Nickname string                          `json:"nickname"`
+		Facts    map[string][]compaction.Outcome `json:"tool_facts"`
+	}
+	if json.Unmarshal([]byte(st.TerminalResult), &result) != nil {
+		return
+	}
+	switch plan.Tool {
+	case "spawn_agent":
+		start.AgentID, start.Nickname = result.AgentID, result.Nickname
+	case "close_agent":
+		start.Closed = compaction.Argument(string(plan.Arguments), "target")
+	case "wait_agent", "wait":
+		h.childResults(start, result.Facts)
+
+		return
+	default:
+		return
+	}
+	h.events = append(h.events, toolEvent{toolStart: start})
+}
+
+// childResults anchors the handoff at its receipt in the parent's
+// history. A wait and a notification can carry the same child job.
+func (h *toolHistory) childResults(at toolStart, facts map[string][]compaction.Outcome) {
+	for _, id := range slices.Sorted(maps.Keys(facts)) {
+		for _, o := range facts[id] {
+			if id == "" || o.JobID == "" || o.CallID == "" || (o.Exit == nil && len(o.Edits) == 0) {
+				continue
+			}
+			if o.Exit != nil && *o.Exit == 0 {
+				if o.Resolves == "" {
+					continue
+				}
+				o.Resolves = id + "/" + o.Resolves
+			}
+			o.JobID = id + "/" + o.JobID
+			o.Started, o.Sequence = at.Sequence, at.Sequence
+			h.events = append(h.events, toolEvent{toolStart: anchored(at.at, o)})
+		}
+	}
+}

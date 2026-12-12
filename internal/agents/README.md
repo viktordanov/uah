@@ -83,7 +83,7 @@ The tools are Codex's v1 set (rust-v0.156.1), with its parameters, results, and 
 | --- | --- | --- |
 | `spawn_agent` | `message`, `agent_type?`, `fork_context?`, `model?`, `reasoning_effort?` | `{agent_id, nickname}` at once |
 | `send_input` | `target`, `message`, `interrupt?` | `{submission_id}` |
-| `wait_agent` | `targets`, `timeout_ms?` (default and most `max_wait`, one hour by default; at least 1 min) | `{status: {id: status}, timed_out, note?}` |
+| `wait_agent` | `targets`, `timeout_ms?` (default and most `max_wait`, one hour by default; at least 1 min) | `{status: {id: status}, timed_out, note?, tool_facts?}` |
 | `close_agent` | `target` | `{previous_status}` |
 | `resume_agent` | `id` | `{status}` |
 
@@ -92,6 +92,8 @@ The tools are Codex's v1 set (rust-v0.156.1), with its parameters, results, and 
 - **wait_agent** returns as soon as any listed child is in a final status, with every listed child that is final by then. An unknown ID is final as `not_found`. Without `timeout_ms` it waits `max_wait` (`Config.MaxWait`, one hour by default), the most it allows, and the least is a minute, or `max_wait` when it is shorter (Codex rust-v0.160.1: 30 s by default, 10 s to 1 h). `WaitTimeout` reads a call's timeout as `runWait` does, so the engine holds the call that long instead of waking the parent at its 5-minute wake hold; the schema and description show `max_wait`. A wait that times out adds a `note`: the agents are still working, nothing is wrong, wait again. The final messages share a budget of 36,000 characters, keeping each one's head and tail, so the result stays valid JSON under the runner's 40,000-character cap on a remote job's result.
 - **close_agent** closes the child and its descendants and returns the status it had before.
 - **resume_agent** reopens a closed child (see [Persistence and resume](#persistence-and-resume)).
+
+The parent receives a child's verified failures, successful reruns of earlier failures, and applied edits in `tool_facts` alongside the child's status. A waiting parent gets them in `wait_agent`. Otherwise they travel in the child's notification. They share a 2,500-byte budget for complete entries, newest first when space runs out. The [compaction ledger](../compaction/README.md#what-a-summary-keeps) deduplicates jobs, including a wait and a notification that crossed in flight.
 
 The descriptions differ from Codex's where the owner's sessions showed parents micromanaging their agents ([the design record](../../docs/design/subagents.md#round-4-leaving-agents-alone)): the guidance after delegating, `send_input`, and `wait_agent` say to do the parent's own part, then wait; that a finished agent's answer comes on its own; and to message a running agent only with new information from the user, an answer to its question, or to stop a clear failure, never for status or to hurry it. Codex's "Call wait_agent very sparingly", "do meaningful non-overlapping work immediately", and "Use interrupt=true to redirect work immediately" are gone.
 

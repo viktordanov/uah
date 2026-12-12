@@ -23,18 +23,13 @@ const (
 	toolAdvisor = "advisor"
 )
 
-// Facts are what a stretch of history established that later turns rely
-// on, read from its tool calls by rules, with no model: the files changed,
-// the commands that still fail, the files read, the skills loaded, and the
-// subagents still open. The state ledger lists them, and the offline
-// evaluation checks a compacted request for them.
+// Facts are the tool outcomes and mentions the state ledger carries.
 type Facts struct {
 	Changed []FileChange
 	Failing []FailedCommand
-	// Read are the paths the commands named and the images viewed, oldest
-	// first, without the changed files.
-	Read   []string
-	Skills []string
+	// Read requires a confirmed read. A shell argument alone is a mention.
+	Read, Mentioned []string
+	Skills          []string
 	// Agents are the subagents spawned and not closed: "id (nickname)".
 	Agents []string
 }
@@ -51,9 +46,10 @@ type FileChange struct {
 // FailedCommand is a Bash command whose last run failed: its exit code and
 // the end of its stderr (else of its output).
 type FailedCommand struct {
-	Command string
-	Exit    int
-	Tail    string
+	Directory string
+	Command   string
+	Exit      int
+	Tail      string
 }
 
 // pathLike finds file paths in a command: a/b.ext or a known source file
@@ -79,8 +75,10 @@ func PathsIn(command string) []string {
 // output of a command that failed.
 var exitLine = regexp.MustCompile(`(?m)^Exit code: (-?\d+)$`)
 
-// ExtractFacts reads the facts from items in order.
-func ExtractFacts(items []llm.Item) Facts {
+// HistoricalFacts reproduces the original text-only research heuristic.
+// Only the offline evaluation uses it, so historical scores remain
+// comparable. Live and resumed sessions use ExtractFacts with typed results.
+func HistoricalFacts(items []llm.Item) Facts {
 	x := factReader{calls: map[string]llm.ToolCall{}, failing: map[string]FailedCommand{}, changed: map[string]*FileChange{}, agents: map[string]string{}}
 	for _, item := range items {
 		switch d := item.Data.(type) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 )
 
@@ -127,9 +128,10 @@ type (
 		TimeoutMS *float64 `json:"timeout_ms"`
 	}
 	waitResult struct {
-		Status   map[string]Status `json:"status"`
-		TimedOut bool              `json:"timed_out"`
-		Note     string            `json:"note,omitempty"`
+		Status   map[string]Status               `json:"status"`
+		Facts    map[string][]compaction.Outcome `json:"tool_facts,omitempty"`
+		TimedOut bool                            `json:"timed_out"`
+		Note     string                          `json:"note,omitempty"`
 	}
 	closeArgs struct {
 		Target string `json:"target"`
@@ -217,6 +219,14 @@ func (m *Manager) WaitTimeout(tool string, args json.RawMessage) (time.Duration,
 // are fine.
 func newWaitResult(statuses map[string]Status, timedOut bool) waitResult {
 	res := waitResult{Status: bound(statuses), TimedOut: timedOut}
+	for id, status := range statuses {
+		if facts := boundFacts(status.outcomes, factsBudget/len(statuses)); len(facts) > 0 {
+			if res.Facts == nil {
+				res.Facts = map[string][]compaction.Outcome{}
+			}
+			res.Facts[id] = facts
+		}
+	}
 	if timedOut {
 		res.Note = waitNote
 	}

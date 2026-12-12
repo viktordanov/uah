@@ -49,6 +49,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	// A summary or a remote compaction that the estimate did not already
 	// find still full is measured by the next response; an elision only
 	// is not: a still-full one leads to a summary next time.
+	c.autoPrefix = max(compaction.Coverable(req.Input), rec.Covered)
 	c.measureAuto = trigger == compaction.TriggerAuto && warning == "" && (rec.Stats == nil || rec.Stats.Strategy != compaction.StrategyElide)
 	if warning != "" {
 		// Another compaction cannot shrink what stays: the system prompt,
@@ -113,7 +114,10 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	if strategy == nil {
 		strategy = compaction.Automatic{}
 	}
-	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
+	creq := compaction.Request{
+		Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start,
+		Receipts: c.history.receipts(req.Input),
+	}
 	env := c.env(req, opts, ask, latest)
 	rec, err := strategy.Compact(ctx, creq, env)
 	if err != nil {

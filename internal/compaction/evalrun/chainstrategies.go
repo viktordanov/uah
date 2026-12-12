@@ -150,7 +150,7 @@ func chainRemoteLive(ctx context.Context, history []llm.Item, prev *compaction.R
 	if env.Remote == nil {
 		return compaction.Record{}, 0, errors.New("the real remote compaction needs the provider's remote compaction")
 	}
-	req := compaction.Request{Input: history, Latest: prev, Trigger: compaction.TriggerAuto, Start: time.Now()}
+	req := compaction.Request{Historical: true, Input: history, Latest: prev, Trigger: compaction.TriggerAuto, Start: time.Now()}
 	var failed bytes.Buffer // Automatic logs why the remote call failed before it falls back
 	rec, err := compaction.Automatic{}.Compact(ctx, req, compaction.Env{
 		Window: env.Window, Limit: env.Limit, Remote: env.Remote(history, prev),
@@ -279,7 +279,7 @@ func summaryCovering(ctx context.Context, history []llm.Item, n int, prev *compa
 		rec.Deleted = compaction.StillElided(history[1+n:], prev.Deleted)
 	}
 	if ledger > 0 {
-		rec.Ledger = compaction.LedgerWithin(history[1+rec.Floor:1+n], "", ledger)
+		rec.Ledger = compaction.HistoricalLedger(history[1+rec.Floor:1+n], "", ledger)
 	}
 
 	return rec, call, nil

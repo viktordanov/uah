@@ -332,16 +332,13 @@ func (e Estimator) ElideToFit(items []llm.Item, budget int64) (out []llm.Item, i
 }
 
 // Stub is what the model sees in place of an elided output: the tool, its
-// command, the exit code, and the size.
+// command and the size. Its rendered output cannot prove an exit code.
 func Stub(call llm.ToolCall, r llm.ToolResult) llm.ToolResult {
 	what := call.Name
 	if cmd := Argument(call.Arguments, "command"); cmd != "" {
 		what += fmt.Sprintf(" %#q", clip(oneLine(cmd), 200))
 	} else if p := Argument(call.Arguments, "path"); p != "" {
 		what += " " + p
-	}
-	if m := exitLine.FindAllStringSubmatch(ResultText(r), -1); len(m) > 0 {
-		what += ", exit " + m[len(m)-1][1]
 	}
 	size := EstimateTokens([]llm.Item{{Type: llm.ItemToolResult, Data: r}})
 	text := fmt.Sprintf("[uah elided this output to save context: %s, %s tokens. Run it again if you need it.]", what, Commas(size))

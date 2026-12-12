@@ -62,6 +62,15 @@ type shellPlan struct {
 	TimeoutMS int64    `json:"timeout_ms,omitempty"`
 }
 
+// shellHandle persists the assigned shell ID at launch, and the typed
+// results returned by a wait or stop. TerminalResult remains the tool's
+// bounded, model-facing response.
+type shellHandle struct {
+	ID   string            `json:"shell_id,omitempty"`
+	Log  string            `json:"log,omitempty"`
+	Ends []engine.ShellEnd `json:"ends,omitempty"`
+}
+
 const (
 	shellOpStart = "start"
 	shellOpWait  = "wait"
@@ -376,7 +385,8 @@ func (j *shellJobs) run(ctx context.Context, op operation.Operation, state opera
 		return
 	}
 	op = *step.Operation
-	out, err := j.call(ctx, plan)
+	var handle shellHandle
+	out, err := j.call(ctx, plan, &handle)
 	switch {
 	case ctx.Err() != nil && j.ctx.Err() == nil && plan.Op != shellOpStart: // canceled by the coordinator; a started shell is reported
 		j.finish(operation.CancelRemoteJob(op))
@@ -384,11 +394,12 @@ func (j *shellJobs) run(ctx context.Context, op operation.Operation, state opera
 		j.finish(operation.FailRemoteJob(op, err))
 	default:
 		state.TerminalResult = out
+		state.Handle, _ = json.Marshal(handle) //nolint:errchkjson // only plain values
 		j.finish(operation.UpdateRemoteJob(op, state, operation.StatusCompleted))
 	}
 }
 
-func (j *shellJobs) call(ctx context.Context, plan shellPlan) (string, error) {
+func (j *shellJobs) call(ctx context.Context, plan shellPlan, handle *shellHandle) (string, error) {
 	switch plan.Op {
 	case shellOpStart:
 		if j.session == nil {
@@ -399,6 +410,8 @@ func (j *shellJobs) call(ctx context.Context, plan shellPlan) (string, error) {
 			return "", err
 		}
 
+		handle.ID, handle.Log = sh.id, sh.log
+
 		return fmt.Sprintf("Background shell %s started (process group %d). It runs on after this call; its output goes to %s, which you can read with tail or grep. "+
 			"You will get a <background_shell_notification> when it exits, so do not poll it; wait_shell waits for it and kill_shell stops it.", sh.id, sh.group, sh.log), nil
 	case shellOpWait:
@@ -406,6 +419,7 @@ func (j *shellJobs) call(ctx context.Context, plan shellPlan) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		handle.Ends = ends
 		data, err := json.Marshal(struct {
 			Shells   any  `json:"shells"`
 			TimedOut bool `json:"timed_out"`
@@ -420,6 +434,7 @@ func (j *shellJobs) call(ctx context.Context, plan shellPlan) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		handle.Ends = []engine.ShellEnd{end}
 		data, err := json.Marshal(end)
 
 		return string(data), err

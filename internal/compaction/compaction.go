@@ -181,8 +181,18 @@ func (r Record) matches(covered []llm.Item) error {
 // recording it; a skill a $mention loaded comes with its message.
 func Coverable(input []llm.Item) int {
 	n := len(input) - 1
-	for n > 0 && (IsUserMessage(input[n]) || isMentionedSkill(input[n]) || input[n].Type == llm.ItemConfigurationUpdate) {
-		n-- // the pending turn's messages, a skill its $mention loaded and an effort update among them
+	// A late tool result can follow or split the pending messages.
+	// Keep it with them, but still cover ordinary trailing results.
+	for i := n; i > 0; i-- {
+		item := input[i]
+		switch {
+		case IsUserMessage(item), isMentionedSkill(item), item.Type == llm.ItemConfigurationUpdate:
+			n = i - 1
+		case item.Type == llm.ItemToolResult:
+			continue
+		default:
+			return n
+		}
 	}
 
 	return max(n, 0)

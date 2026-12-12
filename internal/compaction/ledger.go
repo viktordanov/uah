@@ -47,11 +47,24 @@ func Ledger(covered []llm.Item, focus string) string {
 // LedgerWithin is the state ledger capped at about maxTokens: each
 // section's share of ledgerShareTokens scaled to it (LedgerMaxTokens when
 // maxTokens is not positive).
-func LedgerWithin(covered []llm.Item, focus string, maxTokens int) string {
+func LedgerWithin(covered []llm.Item, focus string, maxTokens int, outcomes ...Outcome) string {
 	if maxTokens <= 0 {
 		maxTokens = LedgerMaxTokens
 	}
-	f := ExtractFacts(covered)
+	// Reserve space for headings, omission counts and the frame.
+	return ledgerFor(ExtractFacts(covered, outcomes...), focus, max(1, min(maxTokens, LedgerMaxTokens)-128))
+}
+
+// HistoricalLedger keeps the original untyped scoring fixture available
+// to the compaction lab. It never supplies facts to a model run.
+func HistoricalLedger(covered []llm.Item, focus string, maxTokens int) string {
+	return ledgerFor(HistoricalFacts(covered), focus, maxTokens)
+}
+
+func ledgerFor(f Facts, focus string, maxTokens int) string {
+	if maxTokens <= 0 {
+		maxTokens = LedgerMaxTokens
+	}
 	var sections []string
 	add := func(title string, entries []string, budget int) {
 		if len(entries) > 0 {
@@ -60,7 +73,12 @@ func LedgerWithin(covered []llm.Item, focus string, maxTokens int) string {
 	}
 	add("Changed files (apply_patch)", byDirectory(changedEntries(f.Changed)), ledgerChangedBytes)
 	add("Failing commands (their last run failed)", failingEntries(f.Failing), ledgerFailingBytes)
-	add("Files read", byDirectory(f.Read), ledgerReadBytes)
+	paths := ledgerReadBytes
+	if len(f.Read) > 0 && len(f.Mentioned) > 0 {
+		paths /= 2
+	}
+	add("Files read", byDirectory(f.Read), paths)
+	add("Files mentioned", byDirectory(f.Mentioned), paths)
 	add("Skills loaded (SkillUse again for the body)", f.Skills, ledgerSkillsBytes)
 	add("Open subagents", f.Agents, ledgerAgentsBytes)
 	if focus = strings.TrimSpace(focus); focus != "" {
@@ -95,6 +113,9 @@ func failingEntries(failed []FailedCommand) []string {
 		entry := fmt.Sprintf("%#q exit %d", clip(oneLine(c.Command), 160), c.Exit)
 		if tail := clipStart(oneLine(c.Tail), ledgerTailBytes); tail != "" {
 			entry += ": " + tail
+		}
+		if c.Directory != "" {
+			entry += " (in " + clipStart(oneLine(c.Directory), 180) + ")"
 		}
 		out = append(out, entry)
 	}

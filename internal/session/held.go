@@ -3,6 +3,7 @@ package session
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,15 +27,19 @@ import (
 // session is the latest for --last.
 func (s *Session) saveHeld() {
 	var texts []string
-	for _, in := range slices.Concat(s.startHeld, s.held) {
+	var injected []int
+	for i, in := range slices.Concat(s.startHeld, s.held) {
 		texts = append(texts, in.Text)
+		if strings.HasPrefix(in.ID, InjectedIDPrefix) {
+			injected = append(injected, i)
+		}
 	}
-	if s.sessionsDir == "" || slices.Equal(texts, s.savedHeld) {
+	if s.sessionsDir == "" || (slices.Equal(texts, s.savedHeld) && slices.Equal(injected, s.savedInjected)) {
 		return
 	}
 	grew := len(texts) > len(s.savedHeld)
 	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Held = texts
+		sc.Held, sc.HeldInjected = texts, injected
 		if grew {
 			sc.LastActivity = time.Now().UTC()
 		}
@@ -42,7 +47,7 @@ func (s *Session) saveHeld() {
 		return true
 	})
 	if err == nil {
-		s.savedHeld = texts // else the next message, or the close, tries again
+		s.savedHeld, s.savedInjected = texts, injected // else the next message, or the close, tries again
 	}
 	s.warnIf(err)
 }
@@ -52,8 +57,9 @@ func (s *Session) saveHeld() {
 // a review's hand-over says so in a notice (heldRoom).
 func (s *Session) restoreHeld(sc Sidecar) {
 	note := ""
-	for _, text := range sc.Held {
-		s.held = append(s.held, core.UserInput{ID: uuid.NewString(), Text: text})
+	for i, text := range sc.Held {
+		_, injected := slices.BinarySearch(sc.HeldInjected, i)
+		s.held = append(s.held, heldInput(text, injected))
 		switch {
 		case codereview.IsInterrupted(text):
 			note = cmp.Or(note, reviewInterruptedNote)
@@ -61,10 +67,21 @@ func (s *Session) restoreHeld(sc Sidecar) {
 			note = reviewHeldNote
 		}
 	}
-	s.savedHeld = sc.Held
+	s.savedHeld, s.savedInjected = sc.Held, sc.HeldInjected
 	if note != "" {
 		s.emit(Notice{At: time.Now(), Level: LevelInfo, Message: note})
 	}
+}
+
+// heldInput gives a replayed input a fresh ID without changing its
+// origin. Older sidecars have no evidence of an injection.
+func heldInput(text string, injected bool) core.UserInput {
+	id := uuid.NewString()
+	if injected {
+		id = InjectedIDPrefix + id
+	}
+
+	return core.UserInput{ID: id, Text: text}
 }
 
 // reviewHeldNote and reviewInterruptedNote say, on resume, that a

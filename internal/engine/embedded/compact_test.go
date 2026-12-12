@@ -209,7 +209,7 @@ func TestEmbedded_TheSummaryCarriesTheStateLedger(t *testing.T) {
 	assert.True(t, strings.HasPrefix(summary, summaryText("SUMMARY")+"\n\n<uah_state_ledger>"), summary)
 	assert.Contains(t, summary, "Failing commands (their last run failed): `cat notes.md; echo boom >&2; exit 3` exit 3: ")
 	assert.Contains(t, summary, "boom")
-	assert.Contains(t, summary, "Files read: notes.md")
+	assert.Contains(t, summary, "Files mentioned: notes.md")
 	_, done := compactions(ev.all)
 	require.Len(t, done, 1)
 	assert.Positive(t, done[0].Stats.LedgerTokens)

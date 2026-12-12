@@ -233,6 +233,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
 	observerID := s.store.AddObserver(obs.observe)
+	historyID := s.store.AddObserver(comp.history.record)
 	prefetchID := s.store.AddObserver(prefetch.observe) // after obs, which writes the response first
 	coord := coordinator.New(coordinator.Dependencies{
 		ToolHeartbeatInterval: toolHeartbeatInterval,
@@ -248,7 +249,11 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		EffortUpdate:          sw.effortUpdate,
 		Continue:              continueWith(opts.Continue),
 	})
-	w.launch(runCtx, a, coord, obs, func() { s.store.RemoveObserver(prefetchID); s.store.RemoveObserver(observerID) })
+	w.launch(runCtx, a, coord, obs, func() {
+		s.store.RemoveObserver(prefetchID)
+		s.store.RemoveObserver(historyID)
+		s.store.RemoveObserver(observerID)
+	})
 
 	return a, nil
 }
@@ -297,7 +302,8 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 			slog.Int("lines", corrupt),
 		)
 	}
-	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id)
+	history := newToolHistory()
+	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id, history)
 	if err != nil {
 		return nil, err
 	}
@@ -314,8 +320,11 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		return cfg.BeforeCompact(ctx, string(s.id), t)
 	}
 
+	history.seeded = len(history.events)
+
 	return &compactor{
-		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
+		history: history,
+		ctx:     ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
 		record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}, nil
 }
@@ -410,6 +419,11 @@ func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordin
 		err := runCoordinator(ctx, coord)
 		a.llm.settle(5 * time.Second) // a canceled request ends promptly
 		detach()
+		if isSubagent(string(obs.sessionID)) && w.emit != nil {
+			if facts := a.compactor.history.handoff(); len(facts) != 0 {
+				w.emit(engine.ChildOutcomes{At: time.Now(), Outcomes: facts})
+			}
+		}
 		if oerr := obs.err(); oerr != nil {
 			err = oerr
 		}

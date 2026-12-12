@@ -374,7 +374,7 @@ The [review design](design/review.md) has Codex's behavior and the decisions.
 
 ### 3.8 Compaction and `/context`
 
-uah compacts automatically at 90% of the context window. It first replaces old tool outputs with short stubs, and summarizes only when that does not free enough; on openai and openai-codex the provider compacts. Each summary ends with a ledger of the files changed, the commands still failing, the files read, and the skills loaded, and the last five tool calls stay as they were.
+uah compacts automatically at 90% of the context window. It first replaces old tool outputs with short stubs, and summarizes only when that does not free enough; on openai and openai-codex the provider compacts. The state ledger keeps confirmed edits, failing commands, file reads and loaded skills. A file named in a shell command counts as a mention. Only a recorded exit status can establish a failure, and a successful rerun of the same command in the same directory clears it. The last five tool calls stay as they were.
 
 | Command | Does |
 | --- | --- |

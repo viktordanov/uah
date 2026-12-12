@@ -22,6 +22,10 @@ type Strategy interface {
 type Request struct {
 	// Input is the model request's history, the system message first.
 	Input []llm.Item
+	// Receipts are terminal operations aligned to Input. Historical
+	// enables the original output-text heuristic only for offline replay.
+	Receipts   []Receipt
+	Historical bool
 	// Latest is the session's latest compaction; nil when there is none or
 	// it no longer matches the history.
 	Latest  *Record
