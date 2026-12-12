@@ -131,6 +131,9 @@ type terminal struct {
 	entered   bool
 	// released is when the terminal was last taken back after Exec.
 	released time.Time
+	// testGraphics, when set, is what a headless terminal draws beyond
+	// text (Options.graphics), for tests.
+	testGraphics *GraphicsMsg
 }
 
 // fder is a file with a descriptor, such as *os.File.
@@ -139,7 +142,7 @@ type fder interface{ Fd() uintptr }
 func openTerminal(o Options) (*terminal, error) {
 	t := &terminal{
 		in: o.In, out: o.Out, env: o.Env, w: o.Width, h: o.Height, profile: o.Profile, syncInMux: o.SyncInMultiplexer,
-		input: make(chan Msg, 64), eofEnds: o.endOnEOF,
+		input: make(chan Msg, 64), eofEnds: o.endOnEOF, testGraphics: o.graphics,
 	}
 	if t.profile == colorprofile.Unknown {
 		t.profile = colorprofile.Detect(o.Out, o.Env)

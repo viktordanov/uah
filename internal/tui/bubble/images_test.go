@@ -66,9 +66,13 @@ func imageDepsIn(t *testing.T, mode approval.Mode) (bubble.Deps, *fakellm.Server
 
 	return bubble.Deps{
 		Open: func(ctx context.Context, id string) (*session.Session, []session.LoadedRun, error) {
-			s, err := session.Open(ctx, eng, session.Options{ID: id, Settings: settings, Interactive: true, Yolo: mode == approval.ModeYolo})
+			s, err := session.Open(ctx, eng, session.Options{ID: id, Resumed: id != "", Settings: settings, Interactive: true, Yolo: mode == approval.ModeYolo})
+			if err != nil || id == "" {
+				return s, nil, err
+			}
+			history, err := session.Load(env.StateDir, id)
 
-			return s, nil, err
+			return s, history, err
 		},
 		Sessions:  func() ([]session.Info, error) { return nil, nil },
 		Images:    &images.Store{Dir: images.DirIn(env.StateDir)},

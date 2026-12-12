@@ -47,6 +47,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 		return "", 0
 	}
 	c.styles.setLinks(s)
+	c.styles.setGraphics(s)
 	if len(s.Items) == 0 && len(c.entries) > 0 {
 		c.entries = map[string]cacheEntry{} // /clear, /new, or a reload: the old lines go
 	}
@@ -75,6 +76,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	bottom = append(bottom, panel...)
 	// The composer sits on the band, with a band row above and below.
 	bottom = append(bottom, "", c.styles.band("", f.Width))
+	bottom = append(bottom, c.styles.draftThumbs(s, f)...) // the draft's images
 	composerTop := len(bottom)
 	for l := range strings.SplitSeq(f.Composer, "\n") {
 		bottom = append(bottom, c.styles.band(l, f.Width))
@@ -126,10 +128,11 @@ func (c *Cache) agentsAndPanel(s state.State, f Frame, above int) (rows, panel [
 		rows = c.styles.agentsLine(s, f.Width, f.Draft)
 	}
 	for {
+		thumbs := len(c.styles.draftThumbs(s, f)) // none with a panel
 		pf := f
 		pf.Height -= len(rows) // the panel's room
 		panel = c.styles.panelLines(s, pf)
-		keep := strings.Count(f.Composer, "\n") + 1 + 2
+		keep := strings.Count(f.Composer, "\n") + 1 + 2 + thumbs
 		if panelShown(s) {
 			keep += len(panel) + 2
 		}

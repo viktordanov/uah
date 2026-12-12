@@ -18,7 +18,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
-| 169 | Show images in the transcript | building | Agent: build on `ledger/169-inline-images` |
+| 169 | Show images in the transcript | built | Owner: try it in iTerm2; decisions in [research.md](169-inline-images/research.md) |
 | 168 | Audio input | open | Not started |
 | 167 | GPT-6.3 Astra and Codex 0.177 | building | Agent: persistent mode and the new default on `ledger/167-persistent` |
 | 166 | Review with instructions, and a session to continue | built | Ships with the next release; `uah review -s` (D4) later |
@@ -122,6 +122,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Added; a build agent on `ledger/169-inline-images`.
+- 2026-12-12 · Built and merged into `feat/compaction-strategy` (1eafd601..1eaf5bf4): kitty placeholder cells drawn by uah's own renderer; thumbnails of pasted images above the prompt, as Codex's strip; previews under your sent messages, which Codex does not have (Decision 2, default keep). kitty, Ghostty and iTerm2 3.6+; text elsewhere. Codex reviews on gpt-6.3-astra at medium, 8 rounds and a clean final one. iTerm2 not checked by eye.
 
 ### 168 · Audio input
 

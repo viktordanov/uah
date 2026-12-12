@@ -24,7 +24,7 @@ func (c *Cache) selectWindow(s state.State, out []string, refs []state.TextPos) 
 		return
 	}
 	for j := pad; j < len(out); j++ {
-		if from, to, ok := s.SelectedCols(c.rows[j].Key, c.rows[j].Line); ok {
+		if from, to, ok := s.SelectedCols(c.rows[j].Key, c.rows[j].Line); ok && !isImageRow(out[j]) {
 			out[j] = c.styles.highlight(out[j], from, to, c.styles.selectOn)
 		}
 	}

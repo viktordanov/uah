@@ -52,6 +52,9 @@ type Options struct {
 	// endOnEOF makes a headless program end when its input ends, as one
 	// on a terminal does; for tests.
 	endOnEOF bool
+	// graphics makes a headless terminal draw images with this cell size;
+	// for tests.
+	graphics *GraphicsMsg
 }
 
 // Program runs a model on a terminal: one goroutine owns the model, takes
@@ -98,6 +101,14 @@ type Program struct {
 	// makes the next frame send the modes again after one did.
 	writeFails int
 	resend     bool
+	// graphics is what the terminal draws beyond text, when it shows
+	// images (graphicsOK); images are the images sent (graphics.go).
+	graphics   GraphicsMsg
+	graphicsOK bool
+	images     sentImages
+	// replay makes the next frame send the images again first: writing
+	// them after Exec failed.
+	replay bool
 }
 
 // NewProgram returns a program that runs model.
@@ -164,6 +175,7 @@ func (p *Program) Run(ctx context.Context) (final Model, err error) {
 		return p.model, err
 	}
 	w, h := t.size()
+	p.graphics, p.graphicsOK = t.graphics()
 	p.screen = NewScreen(w, h)
 	p.screen.keepBlanks = p.opts.KeepBlanks
 	if err := t.startInput(ctx); err != nil {
@@ -190,6 +202,9 @@ func (p *Program) Run(ctx context.Context) (final Model, err error) {
 // then draws or arms the timer.
 func (p *Program) loop(w, h int) error {
 	p.update(WindowSizeMsg{Width: w, Height: h})
+	if p.graphicsOK {
+		p.update(p.graphics)
+	}
 	p.exec(p.model.Init())
 	var (
 		frame <-chan time.Time
@@ -293,6 +308,10 @@ func (p *Program) handle(msg Msg) {
 		p.term.onModeReport(msg, p.screen)
 	case setClipboardMsg:
 		_ = p.term.write(oscClipboard(string(msg)))
+	case ImageMsg:
+		p.putImage(msg)
+	case dropImagesMsg:
+		p.dropImages(msg)
 	case execMsg:
 		p.runExec(msg)
 	case inputEndMsg:
@@ -351,11 +370,11 @@ func (p *Program) exec(cmd Cmd) {
 
 func (p *Program) resize() {
 	w, h, ok := p.term.newSize()
-	if !ok {
-		return
+	if ok {
+		p.screen.Resize(w, h)
+		p.update(WindowSizeMsg{Width: w, Height: h})
 	}
-	p.screen.Resize(w, h)
-	p.update(WindowSizeMsg{Width: w, Height: h})
+	p.regraph() // a new font size may keep the grid and change the cell
 }
 
 // runExec runs a program with the terminal released: the input stops, the
@@ -396,6 +415,9 @@ func (p *Program) runExec(msg execMsg) {
 
 		return
 	}
+	// The images went with the alt screen when it was released. If they
+	// fail to write, the next frame sends them again, before its cells.
+	p.replay = p.term.write(p.images.replay()) != nil
 	// The terminal may have been resized while it was released, so its
 	// size is read again; the SIGWINCH still queued then finds no change.
 	p.resize()
@@ -476,6 +498,7 @@ func (p *Program) restore() string {
 	if p.cursorColor != "" {
 		b.WriteString(cursorColor(""))
 	}
+	b.WriteString(p.images.deletes())
 
 	return b.String()
 }
@@ -487,6 +510,9 @@ func (p *Program) draw() {
 	p.last = p.clock.Now()
 	v := p.model.View()
 	var pre strings.Builder
+	if p.replay {
+		pre.WriteString(p.images.replay())
+	}
 	if p.resend {
 		p.resend = false
 		p.mouse, p.title, p.cursorStyle, p.cursorColor = !v.Mouse, "\x00", -1, "\x00"
@@ -537,7 +563,7 @@ func (p *Program) draw() {
 
 		return
 	}
-	p.writeFails = 0
+	p.writeFails, p.replay = 0, false
 	p.status = status
 }
 

@@ -202,6 +202,9 @@ type State struct {
 	// are not looked up yet (links.go).
 	pressed  *FileLink
 	unlinked []string
+	// Graphics is whether the terminal draws images, and the images of
+	// your messages it shows (graphics.go).
+	Graphics Graphics
 	// waiting is a clicked link that opens unless a second click comes
 	// (LinkTimer with linkSeq).
 	waiting *FileLink

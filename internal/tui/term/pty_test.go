@@ -130,6 +130,7 @@ type ptyModel struct {
 	keys  []string
 	paste string
 	exec  string
+	cell  string // the cell's size, once the terminal reports images
 }
 
 // execDoneMsg is the exec callback's message.
@@ -143,6 +144,8 @@ func (m ptyModel) Update(msg term.Msg) (term.Model, term.Cmd) {
 		m.w, m.h = msg.Width, msg.Height
 	case term.PasteMsg:
 		m.paste = msg.Content
+	case term.GraphicsMsg:
+		m.cell = fmt.Sprintf("cell %dx%d", msg.CellWidth, msg.CellHeight)
 	case execDoneMsg:
 		m.exec = "done"
 		if msg.err != nil {
@@ -175,6 +178,9 @@ func (m ptyModel) View() term.View {
 		"keys " + strings.Join(m.keys, ","),
 		"paste " + m.paste,
 		"exec " + m.exec,
+	}
+	if m.cell != "" {
+		lines = append(lines, m.cell)
 	}
 	for len(lines) < m.h-1 {
 		lines = append(lines, "")
@@ -227,11 +233,20 @@ type ptyRun struct {
 
 func startPty(t *testing.T, cols, rows int) *ptyRun {
 	t.Helper()
+
+	return startPtyWith(t, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
+}
+
+// startPtyWith starts the child at the size given, in pixels too, with
+// env after its own.
+func startPtyWith(t *testing.T, size *pty.Winsize, env ...string) *ptyRun {
+	t.Helper()
+	cols, rows := int(size.Cols), int(size.Rows)
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Skipf("no pty: %v", err)
 	}
-	require.NoError(t, pty.Setsize(master, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)}))
+	require.NoError(t, pty.Setsize(master, size))
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -241,6 +256,7 @@ func startPty(t *testing.T, cols, rows int) *ptyRun {
 	// exits.
 	r.cmd.Env = append(childEnviron(), childEnv+"=wrap", dirEnv+"="+r.dir, "TERM=xterm-256color",
 		"GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+	r.cmd.Env = append(r.cmd.Env, env...)
 	r.cmd.Stdin, r.cmd.Stdout, r.cmd.Stderr = slave, slave, slave
 	r.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	require.NoError(t, r.cmd.Start())
@@ -279,7 +295,8 @@ func childEnviron() []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "TERM", "TERM_PROGRAM", "COLORTERM", "NO_COLOR", "SSH_TTY", "TMUX", "GORACE", childEnv, dirEnv:
+		case "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM", "NO_COLOR", "SSH_TTY", "TMUX", "STY", "ZELLIJ",
+			"LC_TERMINAL", "LC_TERMINAL_VERSION", "KITTY_WINDOW_ID", "GORACE", childEnv, dirEnv:
 			continue
 		}
 		env = append(env, kv)
@@ -470,6 +487,20 @@ func TestPtyResize(t *testing.T) {
 	r.waitScreen(100, 30, "", "", "")
 	r.resize(60, 15)
 	r.waitScreen(60, 15, "", "", "")
+
+	r.send("q")
+	assert.Equal(t, 0, r.wait())
+	r.assertRestored()
+}
+
+// In a terminal that draws images, the model hears the cell's size, and
+// again when it changes with the grid kept, as a font size change does.
+func TestPtyCellSize(t *testing.T) {
+	t.Parallel()
+	r := startPtyWith(t, &pty.Winsize{Rows: 24, Cols: 80, X: 800, Y: 480}, "TERM=xterm-kitty", "COLORTERM=truecolor")
+	r.waitFor("the cell", func() bool { return len(r.rows()) > 5 && r.rows()[5] == "cell 10x20" })
+	require.NoError(t, pty.Setsize(r.master, &pty.Winsize{Rows: 24, Cols: 80, X: 1600, Y: 960}))
+	r.waitFor("the new cell", func() bool { return r.rows()[5] == "cell 20x40" })
 
 	r.send("q")
 	assert.Equal(t, 0, r.wait())

@@ -22,7 +22,7 @@ func (c *Cache) markMatches(s state.State, out []string) {
 	shown := f.Key()
 	query := []rune(strings.ToLower(f.Query))
 	for j, ref := range c.rows {
-		if ref.Key == "" || !slices.Contains(f.Keys, ref.Key) {
+		if ref.Key == "" || !slices.Contains(f.Keys, ref.Key) || isImageRow(out[j]) {
 			continue
 		}
 		on := c.styles.tintOn

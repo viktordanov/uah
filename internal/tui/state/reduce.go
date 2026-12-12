@@ -30,6 +30,10 @@ func Reduce(s State, ev any) (State, []Effect) {
 	if len(s.unlinked) > 0 {
 		effects = append(effects, s.resolveLinks()...)
 	}
+	s.noteThumbs()
+	if g := s.Graphics; len(g.dropped) > 0 || len(g.queued) > 0 && !g.sending {
+		effects = append(effects, s.showImages()...)
+	}
 
 	return s, append(effects, recorded...)
 }
@@ -37,6 +41,9 @@ func Reduce(s State, ev any) (State, []Effect) {
 func reduce(s State, ev any) (State, []Effect) {
 	if s.index == nil {
 		s.index = map[string]int{}
+	}
+	if s.onGraphics(ev) {
+		return s, nil
 	}
 	if effects, ok := s.onFirst(ev); ok {
 		return s, effects
@@ -371,12 +378,14 @@ func (s *State) put(it Item) {
 		it.Version = s.Items[i].Version + 1
 		s.Items[i] = it
 		s.noteLinks(&s.Items[i])
+		s.noteImages(&s.Items[i], false)
 
 		return
 	}
 	s.index[it.Key] = len(s.Items)
 	s.Items = append(s.Items, it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
+	s.noteImages(&s.Items[len(s.Items)-1], true)
 }
 
 // update changes the item with key in place and reports whether it exists.
@@ -388,6 +397,7 @@ func (s *State) update(key string, fn func(*Item)) bool {
 	fn(&s.Items[i])
 	s.Items[i].Version++
 	s.noteLinks(&s.Items[i])
+	s.noteImages(&s.Items[i], false)
 
 	return true
 }
@@ -409,4 +419,5 @@ func (s *State) resetTranscript() {
 	s.Items, s.index, s.agentIDs, s.Totals, s.Scroll, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, 0, nil, 0
 	s.shells = nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
+	s.forgetImages()
 }

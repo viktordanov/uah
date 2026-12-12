@@ -232,12 +232,21 @@ type harness struct {
 
 func startHarness(t *testing.T, m counter, before ...Msg) *harness {
 	t.Helper()
+
+	return startHarnessWith(t, m, func(*Options) {}, before...)
+}
+
+// startHarnessWith is startHarness with the options changed by set.
+func startHarnessWith(t *testing.T, m counter, set func(*Options), before ...Msg) *harness {
+	t.Helper()
 	h := &harness{t: t, clock: newFakeClock(), log: newEvents(), out: &output{}, done: make(chan error, 1)}
 	m.log = h.log
 	inR, inW := io.Pipe()
 	h.in = inW
-	h.p = NewProgram(m, Options{In: inR, Out: h.out, Width: 20, Height: 4, Env: []string{"TERM=xterm-256color"},
-		Profile: colorprofile.TrueColor, StatusApp: "uah", clock: h.clock})
+	opts := Options{In: inR, Out: h.out, Width: 20, Height: 4, Env: []string{"TERM=xterm-256color"},
+		Profile: colorprofile.TrueColor, StatusApp: "uah", clock: h.clock}
+	set(&opts)
+	h.p = NewProgram(m, opts)
 	for _, msg := range before {
 		h.p.Send(msg)
 	}
