@@ -119,10 +119,17 @@ const Tool = "Bash"`))
 	write(t, filepath.Join(f.root, "internal/registration.go"), []byte(`package wire
 import (
  tools "github.com/viktordanov/uah/internal"
- "github.com/viktordanov/uah-core/harness/llm"
+ msg "github.com/viktordanov/uah-core/harness/llm"
+ reg "github.com/viktordanov/uah-core/harness/tool"
 )
-type registry struct{}
-func (registry) StaticDefinitions() llm.Tool { return llm.Tool{Name: tools.Tool} }
+type registry struct{ reg.Registry; offered bool }
+func (r registry) StaticDefinitions() []reg.Definition {
+ list := r.Registry.StaticDefinitions()
+ if r.offered {
+  list = append(list, reg.Definition{Tool: msg.Tool{Name: tools.Tool}})
+ }
+ return list
+}
 `))
 	write(t, filepath.Join(f.root, "internal/bundled.json"), []byte(`{"models":[{"slug":"sol","context_window":10}]}`))
 	f.m.Assets = []asset{

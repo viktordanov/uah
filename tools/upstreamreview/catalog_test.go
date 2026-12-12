@@ -219,3 +219,53 @@ func TestUpstreamIndependentModelOmissions(t *testing.T) {
 	require.Equal(t, change{Field: "nova.context_window", Base: missing, Candidate: "20", Local: missing, Decision: "preserve local omission"}, e.Changes[1])
 	require.Equal(t, change{Field: "nova.support_verbosity", Base: missing, Candidate: missing, Local: "false", Decision: "retain local value"}, e.Changes[2])
 }
+
+func TestUpstreamAmbiguousBundle(t *testing.T) {
+	base := []byte(`{"models":[{"slug":"sol","context_window":10}]}`)
+	next := []byte(`{"models":[{"slug":"sol","context_window":20}]}`)
+	a := asset{Fields: []string{"context_window"}}
+	for _, test := range []struct{ name, local string }{
+		{"window", `{"models":[{"slug":"sol","context_window":10,"CONTEXT_WINDOW":30}]}`},
+		{"root", `{"models":[{"slug":"sol"}],"MODELS":[{"slug":"hidden"}]}`},
+		{"slug", `{"models":[{"slug":"sol","ſLUG":"hidden"}]}`},
+		{"nested effort", `{"models":[{"slug":"sol","supported_reasoning_levels":[{"effort":"high","EFFORT":"hidden"}]}]}`},
+		{"nested tier", `{"models":[{"slug":"sol","service_tiers":[{"Id":"hidden","id":"priority"}]}]}`},
+		{"nested budget", `{"models":[{"slug":"sol","model_messages":{"persistent_turn_budget":{"budget_seconds":10,"BUDGET_SECONDS":30}}}]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			local := []byte(test.local)
+			if test.name == "window" {
+				loaded, err := models.ParseCodex(local)
+				require.NoError(t, err)
+				require.Equal(t, int64(30), loaded[0].ContextWindow)
+				f := newFixture(t)
+				f.m.Assets = f.m.Assets[3:]
+				f.next[modelFile] = next
+				write(t, filepath.Join(f.root, "internal/bundled.json"), local)
+				f.pin(t)
+				require.Contains(t, f.invoke(t, 2, "--json"), "local: invalid or ambiguous bundled model metadata")
+			}
+			var e entry
+			err := a.catalog(&e, base, next, local)
+			require.ErrorContains(t, err, "local:")
+			require.NotContains(t, err.Error(), "hidden")
+			require.Empty(t, e.Changes)
+		})
+	}
+}
+
+func TestUpstreamSingleBundleAliases(t *testing.T) {
+	a := asset{Fields: []string{"context_window", effortField, tiersField}}
+	base := []byte(`{"models":[{"slug":"sol","context_window":10,"supported_reasoning_levels":[{"effort":"low"}],"service_tiers":[{"id":"base"}]}]}`)
+	next := []byte(`{"models":[{"slug":"sol","context_window":20,"supported_reasoning_levels":[{"effort":"high"}],"service_tiers":[{"id":"fast"}]}]}`)
+	local := []byte(`{"MODELS":[{"ſlug":"sol","CONTEXT_WINDOW":30,"contextwindow":10,"context-window":10,"SUPPORTED_REASONING_LEVELS":[{"EFFORT":"medium","Description":"Mid"}],"SERVICE_TIERS":[{"Id":"priority","provider":"hidden"}]}]}`)
+	var e entry
+	require.NoError(t, a.catalog(&e, base, next, local))
+	require.Len(t, e.Issues, 3)
+	require.Len(t, e.Changes, 3)
+	for i, want := range []string{"30", `[{"description":"Mid","effort":"medium"}]`, `[{"id":"priority"}]`} {
+		require.Equal(t, "conflict", e.Issues[i].Code)
+		require.Equal(t, want, e.Changes[i].Local)
+	}
+	require.NotContains(t, string(encode(t, e)), "hidden")
+}

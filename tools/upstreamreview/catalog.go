@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/viktordanov/uah/internal/models"
 )
 
 // Only review metadata uah already consumes. Never dump a provider export,
@@ -62,20 +64,68 @@ func rawNumbers(dec *jsontext.Decoder, dst *any) error {
 	return errors.ErrUnsupported // use the strict decoder with this concrete type
 }
 
-func parseCatalog(b []byte) (catalog, error) {
+// Runtime decoding accepts case variants of the tagged names, but
+// distinguishes underscores and hyphens. Check every typed field for
+// duplicate spellings before projecting single aliases into the map.
+// Keep the original JSON values to distinguish omission, null and zero.
+func canonicalBundle(data []byte, root object, fields []string) error {
+	if _, err := models.ParseCodexExport(data); err != nil {
+		// A decoder error could include unapproved model content.
+		return errors.New("invalid or ambiguous bundled model metadata")
+	}
+	canonicalKeys(root, "models")
+	rows, _ := root["models"].([]any)
+	for _, row := range rows {
+		m, _ := row.(object)
+		canonicalKeys(m, "slug")
+		canonicalKeys(m, fields...)
+		for _, field := range []string{effortField, tiersField} {
+			list, _ := m[field].([]any)
+			for _, el := range list {
+				entry, _ := el.(object)
+				canonicalKeys(entry, listKeys(field)...)
+			}
+		}
+	}
+
+	return nil
+}
+
+func canonicalKeys(m object, keys ...string) {
+	for _, key := range keys {
+		if _, ok := m[key]; ok {
+			continue
+		}
+		for alias, v := range m {
+			if strings.EqualFold(alias, key) {
+				m[key] = v
+				delete(m, alias)
+				break
+			}
+		}
+	}
+}
+
+// Upstream selectors are exact. Only the local bundle uses runtime aliases.
+func parseCatalog(b []byte, bundledFields []string) (catalog, error) {
 	c := catalog{models: map[string]object{}, fields: map[string]bool{}}
 	var root object
 	if err := jsonv2.Unmarshal(b, &root, jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(rawNumbers))); err != nil {
 		return c, fmt.Errorf("decode catalog: %w", err)
 	}
+	if bundledFields != nil {
+		if err := canonicalBundle(b, root, bundledFields); err != nil {
+			return c, err
+		}
+	}
 	for k := range root {
 		c.fields[fieldName(k)] = true
 	}
-	models, ok := root["models"].([]any)
-	if !ok || len(models) == 0 {
+	rows, ok := root["models"].([]any)
+	if !ok || len(rows) == 0 {
 		return c, errors.New("expected a nonempty models array")
 	}
-	for _, v := range models {
+	for _, v := range rows {
 		m, _ := v.(object)
 		slug, _ := m["slug"].(string)
 		if !identifier.MatchString(slug) || c.models[slug] != nil {
@@ -111,7 +161,7 @@ func (c catalog) noteFields(m object) {
 }
 
 func template(data []byte, slug string) ([]byte, error) {
-	c, err := parseCatalog(data)
+	c, err := parseCatalog(data, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -125,15 +175,15 @@ func template(data []byte, slug string) ([]byte, error) {
 }
 
 func (a asset) catalog(e *entry, base, candidate, local []byte) error {
-	before, err := parseCatalog(base)
+	before, err := parseCatalog(base, nil)
 	if err != nil {
 		return fmt.Errorf("base: %w", err)
 	}
-	after, err := parseCatalog(candidate)
+	after, err := parseCatalog(candidate, nil)
 	if err != nil {
 		return fmt.Errorf("candidate: %w", err)
 	}
-	here, err := parseCatalog(local)
+	here, err := parseCatalog(local, a.Fields)
 	if err != nil {
 		return fmt.Errorf("local: %w", err)
 	}
@@ -186,6 +236,14 @@ const (
 	invalid       = "<invalid>"
 )
 
+func listKeys(field string) []string {
+	if field == tiersField {
+		return []string{"id"} // the only field in the bundled service tier
+	}
+
+	return []string{"effort", "description"}
+}
+
 // Only expose the selected metadata. New nested keys are reported by name
 // through noteFields, never serialized along with their unapproved values.
 func projectList(field string, value any) ([]any, bool) {
@@ -208,10 +266,7 @@ func projectList(field string, value any) ([]any, bool) {
 		if !ok {
 			return nil, false
 		}
-		allowed := []string{"effort", "description"}
-		if field == tiersField {
-			allowed = []string{"id"} // the only field in the bundled service tier
-		}
+		allowed := listKeys(field)
 		projected := object{}
 		for _, k := range allowed {
 			if x, present := item[k]; present {

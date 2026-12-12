@@ -7,13 +7,18 @@ import (
 	"go/token"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/viktordanov/uah-core/harness/tool"
 )
 
-const coreBash = "github.com/viktordanov/uah-core/harness/tool#BashName"
+const (
+	toolPkg     = "github.com/viktordanov/uah-core/harness/tool"
+	coreBash    = toolPkg + "#BashName"
+	definitions = "StaticDefinitions"
+)
 
 // Resolve local names from constant declarations and the corresponding
 // registry entries. Diagnostics, comments and test fixtures do not count.
@@ -108,56 +113,125 @@ func importedName(f *ast.File, pkg string) string {
 	return ""
 }
 
-func isSelector(expr ast.Expr, pkg, name string) bool {
-	sel, ok := expr.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != name {
-		return false
-	}
-	id, ok := sel.X.(*ast.Ident)
-	return ok && id.Name == pkg
-}
-
+// Only recognize the two registration paths in the embedded engine. A
+// different builder, filter or control flow needs review before we can
+// certify it. Finding a matching literal elsewhere proves nothing.
 func registration(f *ast.File, pkg, name string, builtin bool) bool {
-	qualifier := importedName(f, pkg)
-	if qualifier == "" {
-		return false
-	}
-	fnName := "StaticDefinitions"
+	fnName := definitions
 	if builtin {
 		fnName = "toolNames"
 	}
-	llm := importedName(f, "github.com/viktordanov/uah-core/harness/llm")
-	count := 0
+	var target *ast.FuncDecl
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != fnName || fn.Body == nil {
+		if !ok || fn.Name.Name != fnName {
 			continue
 		}
-		for node := range ast.Preorder(fn.Body) {
-			lit, ok := node.(*ast.CompositeLit)
-			if !ok {
-				continue
-			}
-			if builtin && isEnabled(lit, qualifier, name) || !builtin && isDefinition(lit, llm, qualifier, name) {
-				count++
-			}
+		if target != nil {
+			return false
 		}
+		target = fn
 	}
+	if target == nil || target.Body == nil || target.Type.Results.NumFields() != 1 || len(target.Type.Results.List[0].Names) != 0 {
+		return false
+	}
+	p, ok := registrationPath(target.Body.List)
+	if !ok {
+		return false
+	}
+	elem := sliceElement(target.Type.Results.List[0].Type)
+	tools := importedName(f, toolPkg)
+	if builtin {
+		return target.Recv == nil && matches(elem, "string") && p.enables(target.Type.Params, tools, name, importedName(f, "slices"))
+	}
+	llm := importedName(f, "github.com/viktordanov/uah-core/harness/llm")
 
-	return count == 1
+	return target.Type.Params.NumFields() == 0 && matches(elem, tools, "Definition") &&
+		p.defines(parameter(target.Recv, 0), tools, llm, importedName(f, pkg), name)
 }
 
-func isEnabled(lit *ast.CompositeLit, pkg, name string) bool {
-	slice, ok := lit.Type.(*ast.ArrayType)
-	if !ok || slice.Len != nil {
-		return false
+// Both paths initialize a slice, conditionally append to that same slice,
+// and return it (possibly filtered). A shadowing := inside the branch
+// would leave the original slice unchanged.
+type listPath struct {
+	list                         string
+	initial, guard, item, result ast.Expr
+}
+
+func registrationPath(body []ast.Stmt) (listPath, bool) {
+	if len(body) != 3 {
+		return listPath{}, false
 	}
-	id, ok := slice.Elt.(*ast.Ident)
-	if !ok || id.Name != "string" {
-		return false
+	list, initial := assignment(body[0], token.DEFINE)
+	branch, ok := body[1].(*ast.IfStmt)
+	if list == "" || !ok || branch.Init != nil || branch.Else != nil || len(branch.Body.List) != 1 {
+		return listPath{}, false
 	}
-	for _, el := range lit.Elts {
-		if isSelector(el, pkg, name) {
+	dst, expr := assignment(branch.Body.List[0], token.ASSIGN)
+	call, ok := expr.(*ast.CallExpr)
+	if dst != list || !ok || !matches(call.Fun, "append") || len(call.Args) != 2 || call.Ellipsis.IsValid() || !matches(call.Args[0], list) {
+		return listPath{}, false
+	}
+
+	return listPath{list, initial, branch.Cond, call.Args[1], returned(body[2])}, true
+}
+
+func assignment(stmt ast.Stmt, op token.Token) (string, ast.Expr) {
+	a, ok := stmt.(*ast.AssignStmt)
+	if !ok || a.Tok != op || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+		return "", nil
+	}
+	id, ok := a.Lhs[0].(*ast.Ident)
+	if !ok {
+		return "", nil
+	}
+
+	return id.Name, a.Rhs[0]
+}
+
+func returned(stmt ast.Stmt) ast.Expr {
+	if r, ok := stmt.(*ast.ReturnStmt); ok && len(r.Results) == 1 {
+		return r.Results[0]
+	}
+
+	return nil
+}
+
+func parameter(params *ast.FieldList, i int) string {
+	if params == nil || i >= len(params.List) || len(params.List[i].Names) != 1 {
+		return ""
+	}
+
+	return params.List[i].Names[0].Name
+}
+
+func sliceElement(expr ast.Expr) ast.Expr {
+	if s, ok := expr.(*ast.ArrayType); ok && s.Len == nil {
+		return s.Elt
+	}
+
+	return nil
+}
+
+// Match an identifier or an entire selector chain, including the qualifier.
+func matches(expr ast.Expr, root string, fields ...string) bool {
+	for _, field := range slices.Backward(fields) {
+		sel, ok := expr.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != field {
+			return false
+		}
+		expr = sel.X
+	}
+	id, ok := expr.(*ast.Ident)
+
+	return ok && root != "_" && id.Name == root
+}
+
+// A selector on a receiver, parameter or local binding can have the
+// same spelling as a package constant. Reject ambiguous bindings.
+func shadows(locals []string, imports ...string) bool {
+	for _, name := range locals {
+		if slices.Contains(imports, name) {
 			return true
 		}
 	}
@@ -165,20 +239,78 @@ func isEnabled(lit *ast.CompositeLit, pkg, name string) bool {
 	return false
 }
 
-func isDefinition(lit *ast.CompositeLit, llm, pkg, name string) bool {
-	if !isSelector(lit.Type, llm, "Tool") {
+func (p listPath) enables(params *ast.FieldList, tools, name, lists string) bool {
+	req, skills := parameter(params, 0), parameter(params, 1)
+	if params.NumFields() != 2 || shadows([]string{req, skills, p.list}, tools, lists, "append") {
 		return false
 	}
+	lit, ok := p.initial.(*ast.CompositeLit)
+	if !ok || !matches(sliceElement(lit.Type), "string") ||
+		!matches(p.guard, skills) || !matches(p.item, tools, "SkillUseName") {
+		return false
+	}
+	count := 0
+	for _, el := range lit.Elts {
+		if matches(el, tools, name) {
+			count++
+		}
+	}
+
+	return count == 1 && p.filteredBy(req, lists)
+}
+
+// The only supported deletion is the request's disallow list. Neither
+// excluded names nor a closure that always removes Bash should count.
+func (p listPath) filteredBy(req, lists string) bool {
+	filter, ok := p.result.(*ast.CallExpr)
+	if !ok || !matches(filter.Fun, lists, "DeleteFunc") || len(filter.Args) != 2 || !matches(filter.Args[0], p.list) {
+		return false
+	}
+	predicate, ok := filter.Args[1].(*ast.FuncLit)
+	if !ok || predicate.Type.Params.NumFields() != 1 || len(predicate.Body.List) != 1 {
+		return false
+	}
+	key := parameter(predicate.Type.Params, 0)
+	contains, ok := returned(predicate.Body.List[0]).(*ast.CallExpr)
+
+	return ok && key != req && key != lists && matches(contains.Fun, lists, "Contains") && len(contains.Args) == 2 &&
+		matches(contains.Args[0], req, "DisallowedTools") && matches(contains.Args[1], key)
+}
+
+func (p listPath) defines(receiver, tools, llm, pkg, name string) bool {
+	if shadows([]string{receiver, p.list}, tools, llm, pkg, "append") {
+		return false
+	}
+	base, ok := p.initial.(*ast.CallExpr)
+	if !ok || len(base.Args) != 0 || !matches(base.Fun, receiver, "Registry", definitions) || !matches(p.result, p.list) {
+		return false
+	}
+	if !matches(p.guard, receiver, "offered") && !matches(p.guard, receiver, "t", "offered") {
+		return false
+	}
+	message := literalField(p.item, tools, "Definition", "Tool")
+
+	return matches(literalField(message, llm, "Tool", "Name"), pkg, name)
+}
+
+func literalField(expr ast.Expr, pkg, typ, field string) ast.Expr {
+	lit, ok := expr.(*ast.CompositeLit)
+	if !ok || !matches(lit.Type, pkg, typ) {
+		return nil
+	}
+	var found ast.Expr
 	for _, el := range lit.Elts {
 		kv, ok := el.(*ast.KeyValueExpr)
 		if !ok {
-			continue
+			return nil
 		}
-		id, ok := kv.Key.(*ast.Ident)
-		if ok && id.Name == "Name" && isSelector(kv.Value, pkg, name) {
-			return true
+		if matches(kv.Key, field) {
+			if found != nil {
+				return nil
+			}
+			found = kv.Value
 		}
 	}
 
-	return false
+	return found
 }

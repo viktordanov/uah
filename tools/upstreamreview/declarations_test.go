@@ -85,3 +85,71 @@ func TestUpstreamQuestionDeclarationDrift(t *testing.T) {
 		})
 	}
 }
+
+func TestUpstreamReturnedRegistrations(t *testing.T) {
+	const enabled = `package wire
+import (
+ lists "slices"
+ "github.com/viktordanov/uagent/core"
+ builtin "github.com/viktordanov/uah-core/harness/tool"
+)
+func toolNames(input core.Request, skills bool) []string {
+ enabled := []string{builtin.BashName, builtin.ViewImageName}
+ if skills {
+  enabled = append(enabled, builtin.SkillUseName)
+ }
+ return lists.DeleteFunc(enabled, func(key string) bool { return lists.Contains(input.DisallowedTools, key) })
+}`
+	for _, test := range []struct {
+		name     string
+		builtin  bool
+		from, to string
+	}{
+		{"enabled aliases", true, "", ""},
+		{"registry aliases", false, "", ""},
+		{"exclusion list", true, "enabled := []string{builtin.BashName, builtin.ViewImageName}", `excluded := []string{builtin.BashName}
+ input.DisallowedTools = append(input.DisallowedTools, excluded...)
+ enabled := []string{builtin.ViewImageName}`},
+		{"filtered away", true, "input.DisallowedTools", "[]string{builtin.BashName}"},
+		{"different result", true, "DeleteFunc(enabled,", "DeleteFunc([]string{builtin.ViewImageName},"},
+		{"duplicate enabled", true, "builtin.ViewImageName", "builtin.BashName"},
+		{"discarded declaration", false, "list = append", "_ = append"},
+		{"shadowed result", false, "list = append(list, reg.Definition{Tool: msg.Tool{Name: tools.Tool}})", "list := append(list, reg.Definition{Tool: msg.Tool{Name: tools.Tool}}); _ = list"},
+		{"unreachable", false, "if r.offered", "if false"},
+		{"other slice", false, "return list", "return r.Registry.StaticDefinitions()"},
+		{"overwritten", false, "return list", "list = nil; return list"},
+		{"nested literal", false, "msg.Tool{Name: tools.Tool}", `func() msg.Tool { _ = msg.Tool{Name: tools.Tool}; return msg.Tool{} }()`},
+		{"wrong package", false, "uah-core/harness/tool", "uah/internal/tool"},
+		{"shadowed package", false, `type registry struct{ reg.Registry; offered bool }
+func (r registry) StaticDefinitions() []reg.Definition {
+ list := r.Registry.StaticDefinitions()
+ if r.offered`, `const copied = tools.Tool
+type registry struct{ reg.Registry; offered bool; Tool string }
+func (tools registry) StaticDefinitions() []reg.Definition {
+ list := tools.Registry.StaticDefinitions()
+ if tools.offered`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.m.Assets = f.m.Assets[2:3]
+			a := &f.m.Assets[0]
+			path := filepath.Join(f.root, a.Registration)
+			source := string(read(t, path))
+			if test.builtin {
+				a.LocalSymbol = coreBash
+				source = enabled
+			}
+			if test.from == "" {
+				write(t, path, []byte(source))
+				require.Equal(t, unchanged, f.review(t, 0).Queue[0].Status)
+				return
+			}
+			require.Equal(t, 1, strings.Count(source, test.from))
+			write(t, path, []byte(strings.Replace(source, test.from, test.to, 1)))
+			e := f.review(t, 1).Queue[0]
+			require.Equal(t, blocked, e.Status)
+			require.Equal(t, "adaptation", e.Issues[0].Code)
+			require.Contains(t, e.Issues[0].Detail, "missing registration")
+		})
+	}
+}
