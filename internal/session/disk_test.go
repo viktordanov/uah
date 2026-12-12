@@ -150,6 +150,14 @@ func TestDiskUsageOwnedCache(t *testing.T) {
 	check(true)
 	diskWrite(t, dir, ".uah-cache-id", uuid.NewString()+"\n")
 	check(false)
+
+	removal, err := session.PlanRemoval(root, "abc")
+	require.NoError(t, err)
+	assert.Contains(t, removal.Paths, filepath.Join(root, manifest))
+	require.NoError(t, removal.Remove())
+	after, err := session.DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	assert.Empty(t, after.Sessions, "no orphaned ownership records")
 }
 
 func TestDiskUsageLinksAndSpecialFiles(t *testing.T) {
@@ -356,4 +364,29 @@ func TestDiskUsageOrphanScratchMtime(t *testing.T) {
 		assert.Equal(t, recent, row.LastActivity, row.ID)
 		assert.Zero(t, row.Bytes)
 	}
+}
+
+func TestDiskUsageImportedNames(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const id = "project_1.v2"
+	const parent = "old_project.1"
+	n := diskWrite(t, root, "sessions/"+id+".session.jsonl", `{"type":"item","data":{"Item":{"RecordedAt":"2021-01-01T00:00:00Z"}}}`+"\n")
+	n += diskWrite(t, root, "sessions/"+id+".uah.json", `{"parent":"old_project.1"}`)
+	n += diskWrite(t, root, "sessions/"+id+".lock", "")
+	runs := diskWrite(t, root, "runs/test/summary.json", `{"session_id":"project_1.v2"}`)
+	scratch := diskWrite(t, root, "sessions/operations/"+id+"/tmp/file", "bytes")
+	other := diskWrite(t, root, "sessions/bad\nID.uah.json", "{}")
+	shared := diskWrite(t, root, "runs/other/request.json", `{"session_id":"../bad"}`)
+	got, err := session.DiskUsage(t.Context(), root)
+	require.NoError(t, err)
+	require.Len(t, got.Sessions, 1)
+	row := got.Sessions[0]
+	assert.Equal(t, id, row.ID)
+	assert.Equal(t, parent, row.Parent)
+	assert.Equal(t, n, row.Bytes.Transcript)
+	assert.Equal(t, runs, row.Bytes.Runs)
+	assert.Equal(t, scratch, row.Bytes.Scratch)
+	assert.Equal(t, other+shared, got.Shared.Total)
+	assert.Equal(t, "project週", session.ShortID("project週一"))
 }

@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/viktordanov/uagent/harness"
 )
@@ -146,7 +147,12 @@ func (d *diskScan) report(now time.Time) DiskReport {
 	return out
 }
 
-var diskSessionID = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+// Imported histories can have IDs outside the runner's alphabet.
+// Accept one printable filename component, never a path or a control.
+func diskSessionID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\") && utf8.ValidString(id) &&
+		strings.TrimSpace(id) == id && strings.IndexFunc(id, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
 
 func (d *diskScan) row(id string, modified time.Time) *SessionDisk {
 	r := d.rows[id]
@@ -167,9 +173,8 @@ func (d *diskScan) session(ctx context.Context, e diskFile) error {
 			return d.operations(ctx, e.dir, op)
 		})
 	}
-	id, ext, ok := strings.Cut(e.Name(), ".")
-	suffix := "." + ext
-	if e.IsDir() || !ok || !diskSessionID.MatchString(id) || !sessionSuffix(suffix) {
+	id, suffix := diskSessionFile(e.Name())
+	if e.IsDir() || !diskSessionID(id) {
 		return d.other(ctx, e)
 	}
 	row := d.row(id, e.ModTime())
@@ -178,7 +183,7 @@ func (d *diskScan) session(ctx context.Context, e diskFile) error {
 	case sidecarSuffix:
 		var sc Sidecar
 		if readDiskJSON(e.dir, e.Name(), &sc) {
-			if diskSessionID.MatchString(sc.Parent) {
+			if diskSessionID(sc.Parent) {
 				row.Parent = sc.Parent
 			}
 			row.sidecar, row.created = sc.LastActivity, sc.Created
@@ -196,8 +201,18 @@ func (d *diskScan) session(ctx context.Context, e diskFile) error {
 	return nil
 }
 
-func sessionSuffix(suffix string) bool {
-	return suffix == ".lock" || suffix == cacheRecordSuffix || slices.Contains(sessionFiles, suffix)
+// Only remove the known suffix. An imported ID can itself contain dots.
+func diskSessionFile(name string) (string, string) {
+	for _, suffix := range sessionFiles {
+		if id, ok := strings.CutSuffix(name, suffix); ok {
+			return id, suffix
+		}
+	}
+	if id, ok := strings.CutSuffix(name, ".lock"); ok {
+		return id, ".lock"
+	}
+
+	return "", ""
 }
 
 func (d *diskScan) other(ctx context.Context, e diskFile) error {
@@ -244,7 +259,7 @@ func diskRunSession(dir *os.File) (string, time.Time) {
 		Started   time.Time `json:"started_at"`
 		WallMS    int64     `json:"wall_ms"`
 	}
-	if readDiskJSON(dir, harness.SummaryFile, &meta) && diskSessionID.MatchString(meta.SessionID) {
+	if readDiskJSON(dir, harness.SummaryFile, &meta) && diskSessionID(meta.SessionID) {
 		if meta.Started.IsZero() {
 			return meta.SessionID, time.Time{}
 		}
@@ -254,7 +269,7 @@ func diskRunSession(dir *os.File) (string, time.Time) {
 	var req struct {
 		SessionID string `json:"session_id"`
 	}
-	if readDiskJSON(dir, harness.RequestFile, &req) && diskSessionID.MatchString(req.SessionID) {
+	if readDiskJSON(dir, harness.RequestFile, &req) && diskSessionID(req.SessionID) {
 		return req.SessionID, time.Time{}
 	}
 

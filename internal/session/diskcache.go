@@ -41,7 +41,7 @@ func (r *SessionDisk) noteModified(mtime time.Time) {
 }
 
 func (d *diskScan) operations(ctx context.Context, sessions *os.File, op diskFile) error {
-	if !op.IsDir() || !diskSessionID.MatchString(op.Name()) {
+	if !op.IsDir() || !diskSessionID(op.Name()) {
 		return d.other(ctx, op)
 	}
 	row := d.row(op.Name(), op.ModTime())
