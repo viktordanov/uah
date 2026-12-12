@@ -149,6 +149,9 @@ func (m *ReviewMap) collect(ctx context.Context, head string) error {
 		if err := scan.untracked(ctx, sum); err != nil {
 			return err
 		}
+		if m.Problem == "" && !cleanSubmodules(ctx, m.root) {
+			m.Problem = "a submodule has local changes or could not be verified"
+		}
 	}
 	copy(m.digest[:], sum.Sum(nil))
 

@@ -14,9 +14,7 @@ import (
 // reviewGit bounds the data retained from Git before parsing the map.
 // Returning a write error also closes the pipe on an oversized diff.
 func reviewGit(ctx context.Context, root string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append(safeConfig, args...)...)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_DIFF_OPTS=")
+	cmd := reviewCommand(ctx, root, args...)
 	var out reviewBuffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
@@ -24,6 +22,14 @@ func reviewGit(ctx context.Context, root string, args ...string) (string, error)
 	}
 
 	return out.buf.String(), nil
+}
+
+func reviewCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append(safeConfig, args...)...)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_DIFF_OPTS=")
+
+	return cmd
 }
 
 type reviewBuffer struct{ buf bytes.Buffer }
@@ -80,8 +86,7 @@ func reviewCommitBase(ctx context.Context, root, commit string) (string, error) 
 	return emptyTree(ctx, root)
 }
 
-// Use the same filter overrides and presentation for every review view.
-func reviewDiffArgs(ctx context.Context, root string) ([]string, error) {
+func reviewFilters(ctx context.Context, root string) ([]string, error) {
 	// A work-tree diff can invoke a clean or process filter even with
 	// --no-ext-diff and --no-textconv. Disable every configured driver.
 	keys, err := reviewGit(ctx, root, "config", "--name-only", "--null", "--list")
@@ -99,6 +104,15 @@ func reviewDiffArgs(ctx context.Context, root string) ([]string, error) {
 		case strings.HasSuffix(key, ".required"):
 			args = append(args, "-c", key+"=false")
 		}
+	}
+
+	return args, nil
+}
+
+func reviewDiffArgs(ctx context.Context, root string) ([]string, error) {
+	args, err := reviewFilters(ctx, root)
+	if err != nil {
+		return nil, err
 	}
 	// Keep presentation settings out of both the line map and its digest.
 	// Allow inexact renames for as many files as the map can hold.
