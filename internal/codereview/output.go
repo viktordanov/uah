@@ -132,6 +132,10 @@ func Parse(text string) Output {
 			return out
 		}
 		if recovered, ok := recoverReview(raw); ok {
+			if len(recovered.Findings) == 0 && strings.TrimSpace(recovered.OverallExplanation) == "" {
+				recovered.OverallExplanation = text
+			}
+
 			return recovered
 		}
 	}

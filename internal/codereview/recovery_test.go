@@ -111,3 +111,21 @@ func TestReviewRecoveryWrongTypes(t *testing.T) {
 		assert.Contains(t, got.Text(), "[P3] Name it")
 	}
 }
+
+func TestReviewRecoveryWithoutDisplayableContent(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		`{"findings":"The parser drops the final record"}`,
+		"Reviewer reply:\n" + `{"findings":[{"title":"Missing records","priority":"high"}],"overall_explanation":"  "}` + "\nEnd of reply.",
+		`{"overall_explanation":"Issue one","overall_explanation":"Issue two"}`,
+	} {
+		got := (codereview.Scope{}).Assess(t.Context(), text)
+		require.Equal(t, codereview.Incomplete, got.Validity)
+		require.Equal(t, text, got.RawResponse)
+		require.Equal(t, text, got.OverallExplanation)
+		assert.Empty(t, got.Findings)
+		assert.Contains(t, got.Text(), "incomplete review")
+		assert.Contains(t, got.Text(), text)
+		assert.Contains(t, codereview.ExitMessage(got, false), text)
+	}
+}
