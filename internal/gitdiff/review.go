@@ -55,10 +55,15 @@ func CaptureReview(ctx context.Context, dir string, target ReviewTarget) (*Revie
 		return nil, err
 	}
 	if m.Base == "" {
-		m.Problem = "no merge base for this review"
-		if m.Commit != "" {
+		switch {
+		case m.Commit != "":
 			m.Problem = "the commit's first parent is unavailable"
+		case m.target.Branch != "":
+			m.Problem = "no merge base for this review"
+		default:
+			m.Problem = "could not verify the Git HEAD commit"
 		}
+
 		return m, nil
 	}
 	if err := m.collect(ctx, head); err != nil {
@@ -80,14 +85,20 @@ func (m *ReviewMap) resolve(ctx context.Context) (string, error) {
 
 		return "", err
 	}
-	head, _ := git(ctx, m.root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	head, err := reviewGit(ctx, m.root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil {
+		if m.target.Branch == "" && reviewUnborn(ctx, m.root) {
+			m.Base, err = emptyTree(ctx, m.root)
+
+			return "", err
+		}
+
+		return "", ctx.Err() // leave the scope unverified
+	}
 	head = strings.TrimSpace(head)
-	switch {
-	case m.target.Branch != "":
+	if m.target.Branch != "" {
 		m.Base, err = MergeBase(ctx, m.root, m.target.Branch)
-	case head == "":
-		m.Base, err = emptyTree(ctx, m.root)
-	default:
+	} else {
 		m.Base = head
 	}
 

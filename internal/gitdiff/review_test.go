@@ -81,6 +81,8 @@ func TestReviewMapUnbornAndMovedRefs(t *testing.T) {
 	r.git("add", "x.go")
 	r.write("new.go", "new\n")
 	first := snapshot(t, r.dir, gitdiff.ReviewTarget{})
+	assert.Equal(t, r.git("hash-object", "-t", "tree", os.DevNull), first.Base)
+	assert.True(t, first.Unchanged(t.Context()), "an unborn branch has a verifiable empty base")
 	assert.True(t, first.Overlaps(filepath.Join(r.dir, "x.go"), 1, 1))
 	assert.True(t, first.Overlaps(filepath.Join(r.dir, "new.go"), 1, 1))
 	r.commit("initial")
@@ -288,4 +290,48 @@ func TestReviewMapRenameLimit(t *testing.T) {
 	r.git("config", "diff.renameLimit", "1")
 	r.git("config", "diff.renames", "false")
 	assert.True(t, got.Unchanged(t.Context()), "low user limits must not turn a rename into a whole-file addition")
+}
+
+func TestReviewMapUnresolvedHEAD(t *testing.T) {
+	for _, broken := range []string{"attached missing", "detached missing", "packed missing", "damaged commit", "malformed branch", "dangling branch", "blob", "tree", "non-branch"} {
+		t.Run(broken, func(t *testing.T) {
+			t.Setenv("GIT_DEFAULT_REF_FORMAT", "files")
+			r := newRepo(t)
+			r.write("file", "tracked\n")
+			head := r.commit("base")
+			r.write("file", "tracked\nmodified\n")
+			const branch = ".git/refs/heads/main"
+			switch broken {
+			case "attached missing", "detached missing", "packed missing":
+				switch broken {
+				case "detached missing":
+					r.git("checkout", "-q", "--detach")
+				case "packed missing":
+					r.git("pack-refs", "--all", "--prune")
+				}
+				// Leave HEAD and the index intact. Only its commit object is missing.
+				require.NoError(t, os.Remove(filepath.Join(r.dir, ".git", "objects", head[:2], head[2:])))
+			case "damaged commit":
+				path := filepath.Join(".git", "objects", head[:2], head[2:])
+				require.NoError(t, os.Remove(filepath.Join(r.dir, path)))
+				r.write(path, "corrupt loose object")
+			case "malformed branch":
+				r.write(branch, "not-an-object-id\n")
+			case "dangling branch":
+				r.write(branch, "ref: refs/heads/absent\n")
+			case "blob":
+				r.write(branch, r.git("rev-parse", "HEAD:file")+"\n")
+			case "tree":
+				r.write(".git/HEAD", r.git("rev-parse", "HEAD^{tree}")+"\n")
+			case "non-branch":
+				r.git("symbolic-ref", "HEAD", "refs/remotes/origin/absent")
+			}
+			m, err := gitdiff.CaptureReview(t.Context(), r.dir, gitdiff.ReviewTarget{})
+			require.NoError(t, err)
+			require.Contains(t, m.Problem, "HEAD")
+			assert.Empty(t, m.Base)
+			assert.False(t, m.Overlaps(filepath.Join(r.dir, "file"), 1, 1))
+			assert.False(t, m.Unchanged(t.Context()), "two failed lookups cannot verify a review")
+		})
+	}
 }

@@ -35,6 +35,26 @@ func (b *reviewBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
+// A missing object, a broken ref and an unborn branch can all fail
+// rev-parse. Only an absent local branch permits an empty-tree diff.
+// Inspect the immediate target so a dangling symbolic branch fails closed.
+func reviewUnborn(ctx context.Context, root string) bool {
+	ref, err := reviewGit(ctx, root, "symbolic-ref", "--quiet", "--no-recurse", "HEAD")
+	ref = strings.TrimSuffix(ref, "\n")
+	if err != nil || !strings.HasPrefix(ref, "refs/heads/") {
+		return false
+	}
+	if _, err := reviewGit(ctx, root, "check-ref-format", ref); err != nil {
+		return false
+	}
+	// --exists checks the ref independently of its object. Only status
+	// 2 means absent. Lookup errors and unsupported Git versions do not.
+	_, err = reviewGit(ctx, root, "show-ref", "--exists", ref)
+	exit, ok := errors.AsType[*exec.ExitError](err)
+
+	return ok && exit.ExitCode() == 2
+}
+
 // A shallow boundary hides parents from rev-list. Only a commit object
 // without a parent header represents a root commit. For merges use the
 // first parent, even if a different parent also happens to be available.
