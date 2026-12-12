@@ -138,6 +138,7 @@ type Model struct {
 	// the composer's width leaves out (fitComposer).
 	inset int
 
+	links    linkQueue
 	pages    historyPages
 	sess     *session.Session
 	gen      int // increases with each session; stale events are dropped
@@ -165,7 +166,7 @@ type Model struct {
 	// findGen is the newest transcript search's generation, so a stale
 	// one stops early (find.go).
 	findGen *atomic.Int64
-	// transcriptGen lets a background resolver abandon a replaced transcript.
+	// transcriptGen lets a delayed file preview skip a replaced transcript.
 	transcriptGen *atomic.Int64
 	// pointer is where the mouse is while a drag selects text, and
 	// edgeTicking says the drag's edge scroll waits for its tick (mouse.go).
@@ -286,6 +287,9 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 		}
 		nm.fitComposer()
 		nm = nm.anchor()
+		if links := nm.requestLinks(); links != nil {
+			cmd = term.Batch(cmd, links)
+		}
 		if page := nm.requestHistory(); page != nil {
 			cmd = term.Batch(cmd, page)
 		}
@@ -369,7 +373,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited, state.UsageLoaded, state.CacheLoaded, state.Copied,
 		state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found, state.ContinueFind:
 		return m.dispatch(msg)
-	case peekResult, state.LinksResolved, state.PeekLoaded, state.FileOpened, state.LinkTimer:
+	case linkResult, peekResult, state.PeekLoaded, state.FileOpened, state.LinkTimer:
 		return m.onLinkResult(msg)
 	}
 
@@ -432,6 +436,10 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 	var cmds []term.Cmd
 	for _, e := range effects {
 		switch e := e.(type) {
+		case state.EffResolveLinks:
+			cmds = append(cmds, m.queueLinks(e))
+
+			continue
 		case state.EffSetDraft:
 			m.composer.SetValue(e.Text)
 			m.composer.CursorEnd()

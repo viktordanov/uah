@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/viktordanov/uagent/core"
@@ -57,15 +58,14 @@ type HistoryPage struct {
 }
 
 // HistoryCursor snapshots run order and compactions at open. It holds no
-// database, open files or decoded events. Fetching an earlier page never
-// includes runs started in the meantime, even if their timestamps tie.
+// database, open files or decoded run transcripts. Earlier pages exclude
+// runs started in the meantime, even if their timestamps tie.
 type HistoryCursor struct {
 	stateDir, id string
 	dirs         []string
 	prefix       []RunStats // cumulative indexed totals through each directory
-	records      []compaction.Record
+	compactions  compactionIndex
 	next         *harness.RunRecord // one summary reserved for an earlier compaction
-	until        *time.Time         // earliest start already visited, exclusive (zero is valid)
 	before       uint64             // boundary for converted history
 	prior        bool               // an imported run is still deferred
 	priorContext int64              // usage after the last imported fork and reset
@@ -128,7 +128,7 @@ func RecentRuns(ctx context.Context, stateDir, id string, dirs []string, count i
 			if err != nil {
 				return HistoryPage{}, err
 			}
-			cursor := HistoryCursor{stateDir: stateDir, id: id, dirs: dirs, records: records}
+			cursor := HistoryCursor{stateDir: stateDir, id: id, dirs: dirs, compactions: indexCompactions(records)}
 			// A sequence bound may never appear. A stat also handles a
 			// huge or incomplete last line without reading it on startup.
 			if file, err := os.Stat(filepath.Join(dir, id+sessionFileSuffix)); err == nil && file.Mode().IsRegular() {
@@ -165,10 +165,10 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 			return HistoryPage{}, err
 		}
 		c.dirs, c.next = c.dirs[:start], nil
-		var first time.Time
+		earlier := 0
 		if start > 0 && len(runs) > 0 {
-			first = earliestStart(runs)
-			if err := c.reserveEarlier(ctx, first); err != nil {
+			earlier, err = c.reserveEarlier(ctx, earliestStart(runs))
+			if err != nil {
 				return HistoryPage{}, err
 			}
 			start = len(c.dirs)
@@ -186,19 +186,11 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 
 			continue
 		}
-		// The newest run starting at or before a compaction owns it.
-		// Earlier records land on the oldest row only on the final page.
-		for _, r := range c.records {
-			if start > 0 && r.At.Before(first) || !c.beforeNewer(r.At) {
-				continue
-			}
-			place(runs, engine.Compacted{At: r.At, Trigger: r.Trigger, Summary: r.Summary, Stats: r.Stats})
+		if err := c.compactions.placePage(ctx, runs, earlier); err != nil {
+			return HistoryPage{}, err
 		}
 		page := HistoryPage{Runs: runs}
 		if start > 0 {
-			if c.beforeNewer(first) {
-				c.until = &first
-			}
 			c.before = priorBoundary(ctx, runs, c.before)
 			if err := ctx.Err(); err != nil {
 				return HistoryPage{}, err
@@ -228,34 +220,72 @@ func earliestStart(runs []LoadedRun) time.Time {
 	return first
 }
 
-// A compaction at the boundary belongs to the newer page.
-func (c *HistoryCursor) beforeNewer(at time.Time) bool {
-	return c.until == nil || at.Before(*c.until)
+// Keep only the fields needed for display. The log can also contain
+// long lists of elided tool calls. The time index holds log positions,
+// so we can replay even an out-of-order page in the original log order.
+type compactionIndex struct {
+	events []engine.Compacted
+	byTime []int // only records still unassigned to a page
+}
+
+func indexCompactions(records []compaction.Record) compactionIndex {
+	idx := compactionIndex{events: make([]engine.Compacted, len(records)), byTime: make([]int, len(records))}
+	for i := range records {
+		idx.events[i], idx.byTime[i] = savedCompaction(&records[i]), i
+	}
+	slices.SortFunc(idx.byTime, func(i, j int) int {
+		return idx.events[i].At.Compare(idx.events[j].At)
+	})
+
+	return idx
 }
 
 // An earlier compaction needs a run to carry it. Before promising a
 // previous page, skip unusable summaries and retain the first readable
 // one for that page. Its events stay deferred. If none remain, this is
 // the oldest page, so imported history and place handle it as in Load.
-func (c *HistoryCursor) reserveEarlier(ctx context.Context, first time.Time) error {
-	for _, r := range c.records {
-		if !r.At.Before(first) || !c.beforeNewer(r.At) {
-			continue
+func (c *HistoryCursor) reserveEarlier(ctx context.Context, first time.Time) (int, error) {
+	// All records tied at the earliest start belong to this newer page.
+	n, _ := slices.BinarySearchFunc(c.compactions.byTime, first, func(i int, at time.Time) int {
+		return c.compactions.events[i].At.Compare(at)
+	})
+	if n == 0 {
+		return 0, nil
+	}
+	for len(c.dirs) > 0 {
+		if err := ctx.Err(); err != nil {
+			return 0, err
 		}
-		for len(c.dirs) > 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			last := len(c.dirs) - 1
-			if record, ok := loadRecord(c.dirs[last]); ok && record.Result.Request.SessionID == c.id {
-				c.next = &record
+		last := len(c.dirs) - 1
+		if record, ok := loadRecord(c.dirs[last]); ok && record.Result.Request.SessionID == c.id {
+			c.next = &record
 
-				return nil
-			}
-			c.dirs = c.dirs[:last]
+			return n, nil
 		}
+		c.dirs = c.dirs[:last]
+	}
 
-		break
+	return 0, nil
+}
+
+// Previous operates on a copy of the cursor. Reslicing this copy is
+// safe, but sorting a shared suffix would break retries and other reads.
+func (idx *compactionIndex) placePage(ctx context.Context, runs []LoadedRun, earlier int) error {
+	page := idx.byTime[earlier:]
+	if !slices.IsSorted(page) {
+		page = slices.Clone(page)
+		slices.Sort(page)
+	}
+	for _, i := range page {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		place(runs, idx.events[i])
+	}
+	if earlier == 0 {
+		*idx = compactionIndex{}
+	} else {
+		idx.byTime = idx.byTime[:earlier:earlier]
 	}
 
 	return nil

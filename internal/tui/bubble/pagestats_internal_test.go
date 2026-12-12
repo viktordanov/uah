@@ -341,6 +341,12 @@ func TestPagedImportedContextMeter(t *testing.T) {
 // singleMessagePages returns the latest run and a real cursor over the rest.
 func singleMessagePages(t *testing.T, id string, count int) session.HistoryPage {
 	t.Helper()
+
+	return messagePages(t, id, count, false)
+}
+
+func messagePages(t *testing.T, id string, count int, answers bool) session.HistoryPage {
+	t.Helper()
 	root := t.TempDir()
 	var dirs []string
 	for i := range count {
@@ -351,7 +357,14 @@ func singleMessagePages(t *testing.T, id string, count int) session.HistoryPage 
 		data, err := json.Marshal(dto)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
-		row := fmt.Sprintf(`{"Sequence":%d,"RecordedAt":"2026-10-17T10:00:00Z","Kind":"input","Data":{"ID":"m%d","Kind":"external","Payload":"needle %d"}}`+"\n", i+1, i, i)
+		seq := i + 1
+		if answers {
+			seq += i
+		}
+		row := fmt.Sprintf(`{"Sequence":%d,"RecordedAt":"2026-10-17T10:00:00Z","Kind":"input","Data":{"ID":"m%d","Kind":"external","Payload":"needle %d"}}`+"\n", seq, i, i)
+		if answers && i < count-1 {
+			row += fmt.Sprintf(`{"Sequence":%d,"RecordedAt":"2026-10-17T10:00:01Z","Kind":"model_response","Data":{"Response":{"Stop":"complete","Output":[{"Type":"message","Data":{"Role":"assistant","Text":%q,"Phase":"final_answer"}}]}}}`+"\n", seq+1, linkText)
+		}
 		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.EventsFile), []byte(row), 0o600))
 	}
 	page, err := session.RecentRuns(t.Context(), root, id, dirs, 1)
@@ -445,10 +458,11 @@ func TestPageLinksExtractedOffUpdate(t *testing.T) {
 	msg := ask.Messages[0]
 	assert.Nil(t, msg.Words, "the reducer handed off the text without parsing it")
 	assert.Equal(t, text, msg.Text)
-	cmd, ok := m.runLinks(ask)
-	require.True(t, ok)
-	s, _ = state.Reduce(s, cmd())
-	got, ok := s.Item(msg.Key)
+	m.st = s
+	cmd := term.Batch(m.apply(effects)...)
+	require.NotNil(t, cmd)
+	pageUpdate(m, cmd())
+	got, ok := m.st.Item(msg.Key)
 	require.True(t, ok)
 	require.Len(t, got.Links, 1)
 	assert.Equal(t, state.FileLink{Path: filepath.Join(root, "here.go"), Line: 1}, got.Links["here.go:1"])

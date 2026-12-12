@@ -73,15 +73,12 @@ func (p *HistoryPage) contextHint(ctx context.Context) (index int, used int64) {
 
 // Zero is a valid timestamp for both a saved reset and its events.
 func (c *HistoryCursor) lastReset() *time.Time {
-	var reset *time.Time
-	for i := range c.records {
-		at := &c.records[i].At
-		if reset == nil || at.After(*reset) {
-			reset = at
-		}
+	order := c.compactions.byTime
+	if len(order) == 0 {
+		return nil
 	}
 
-	return reset
+	return &c.compactions.events[order[len(order)-1]].At
 }
 
 // probeMetadata bounds startup reads even if a file grows after Stat.

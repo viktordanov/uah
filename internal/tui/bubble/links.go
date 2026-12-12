@@ -52,11 +52,14 @@ type peekResult struct {
 }
 
 func (m Model) onLinkResult(msg term.Msg) (term.Model, term.Cmd) {
-	if preview, ok := msg.(peekResult); ok {
-		if preview.owner != m.st.Peek {
+	switch result := msg.(type) {
+	case linkResult:
+		return m.onLinksResolved(result)
+	case peekResult:
+		if result.owner != m.st.Peek {
 			return m, nil
 		}
-		msg = preview.loaded
+		msg = result.loaded
 	}
 
 	return m.now().dispatch(msg) // a toast starts now, not at the last tick
@@ -67,18 +70,6 @@ func (m Model) runLinks(e state.Effect) (term.Cmd, bool) {
 	switch e := e.(type) {
 	case state.EffLinkTimer:
 		return term.Tick(e.After, func(time.Time) term.Msg { return state.LinkTimer{Seq: e.Seq} }), true
-	case state.EffResolveLinks:
-		ctx, active := m.ctx, m.transcriptGen
-		stale := func() bool { return ctx.Err() != nil || active.Load() != e.Generation }
-
-		return func() term.Msg {
-			out := resolveLinks(e, stale)
-			if stale() {
-				return nil
-			}
-
-			return out
-		}, true
 	case state.EffPeekFile:
 		styles, rows := m.cache.Styles(), render.PeekRows(m.w, m.h)
 		owner, gen := m.st.Peek, m.st.TranscriptGen
@@ -104,7 +95,7 @@ func (m Model) runLinks(e state.Effect) (term.Cmd, bool) {
 // the workspace.
 func resolveLinks(e state.EffResolveLinks, stale func() bool) state.LinksResolved {
 	out := state.LinksResolved{Generation: e.Generation}
-	if stale() {
+	if len(e.Messages) == 0 || stale() {
 		return out
 	}
 	root, err := filepath.EvalSymlinks(e.Workspace)
