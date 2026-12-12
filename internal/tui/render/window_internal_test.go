@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -131,14 +132,17 @@ func TestHeightRefinementIsNotNewActivity(t *testing.T) {
 	}
 	report()
 	before := s.Scroll
-	// A search visits a large diff below the pin and fills in its
+	// A search visits a visible answer below the pin and fills in its
 	// measured height. Canceling search restores the same window.
-	i := len(s.Items) / 2
+	i := s.Order("msg:m50") + 1
 	it := &s.Items[i]
+	require.Equal(t, state.KindAssistant, it.Kind)
 	c.recordHeight(&s, i, itemHeight{rows: 100, version: it.Version, measured: true})
 	report()
 	require.Greater(t, s.Scroll, before)
 	assert.False(t, s.NewBelow)
+	// A same-size edit that wraps differently is genuine output.
+	it.Text = strings.ReplaceAll(it.Text, " ", "\n")
 	it.Version++
 	c.recordHeight(&s, i, itemHeight{rows: 150, version: it.Version, measured: true})
 	report()

@@ -13,6 +13,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/codereview"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -87,17 +88,29 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 		v := viewport{s: &s, c: c, w: f.Width, drawn: make(map[int][]string)}
 		lines := v.lines(i)
 		rows := len(lines) - 1 - (c.bottom.Line - firstPosition(c.bottom.Key, lines))
-		want := state.TailVersion{Items: len(s.Items) - i}
+		want := state.TailVersion{Items: 1, AnchorRows: rows}
 		if i >= 0 {
-			want.Versions = s.Items[i].Version
+			want.AnchorVersion = s.Items[i].ActivityVersion()
 		}
 		for j := i + 1; j < len(s.Items); j++ {
 			it := &s.Items[j]
 			h := v.height(j)
 			rows += h
-			want.Versions += it.Version
-			if h > 0 && it.MergedInto == "" {
-				want.Output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
+			if h > 0 {
+				want.Items++
+				if it.Kind == state.KindAssistant || it.Kind == state.KindReasoning {
+					want.Versions += it.ActivityVersion()
+				}
+				if it.ShowsCompletion(s.Details) {
+					want.Completions++
+				}
+				want.Output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Note)
+				if s.Details && it.Kind == state.KindAgent {
+					want.Output += len(it.Sub)
+				}
+				if it.Kind == state.KindAgent && it.Detail == engine.AgentErrored && it.Agent != nil {
+					want.Output += len(it.Agent.Message)
+				}
 				if it.Kind == state.KindShell {
 					want.Output += max(it.ShellBytes, len(it.Detail))
 				}
@@ -361,6 +374,8 @@ func TestPinnedMergedSkillsHaveNoCompactHeight(t *testing.T) {
 }
 
 func TestPinnedAcrossExactTail(t *testing.T) {
+	image := images.Join("", []images.Image{{Label: "[Image #1]", Ref: strings.Repeat("a", 64) + ".png", Width: 300, Height: 200}})
+	require.Empty(t, images.Display(image))
 	for _, tc := range []struct {
 		name  string
 		event core.Event
@@ -368,6 +383,14 @@ func TestPinnedAcrossExactTail(t *testing.T) {
 	}{
 		{"answer", core.AssistantMessage{Text: "new output", Final: true}, true},
 		{"tool", core.ToolCalled{CallID: "build", Name: "Bash", Label: "build"}, true},
+		{"finish", core.RunFinished{Result: core.Result{Request: core.Request{RunID: "active"}, Status: core.StatusOK}}, true},
+		{"empty answer", core.AssistantMessage{Final: true}, true},
+		{"image only", core.UserMessage{ID: "photo", Text: image}, true},
+		{"empty notice", session.Notice{Level: session.LevelInfo}, true},
+		{"new review", session.ReviewStarted{ID: "review", Hint: "changes"}, true},
+		{"new running child", engine.AgentUpdated{ID: "child", State: engine.AgentRunning}, false},
+		{"debug", session.Notice{Level: state.LevelDebug, Message: "internal"}, false},
+		{"reasoning", core.ReasoningSummary{Text: "hidden"}, false},
 		{"hidden", core.TurnStarted{Turn: 22}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkPinnedThreshold(t, tc.event, tc.want) })
@@ -377,6 +400,7 @@ func TestPinnedAcrossExactTail(t *testing.T) {
 func checkPinnedThreshold(t *testing.T, event core.Event, want bool) {
 	t.Helper()
 	s := longTranscript(32)
+	s, _ = state.Reduce(s, core.RunStarted{RunID: "active", At: s.Now})
 	s, _ = state.Reduce(s, core.UserMessage{ID: "pin", Text: "anchor"})
 	s, _ = state.Reduce(s, session.ShellStarted{ID: "job", Command: "build", At: s.Now})
 	s, _ = state.Reduce(s, session.ShellOutput{ID: "job", Text: strings.Repeat("extra line\n", 32), At: s.Now})
@@ -397,7 +421,9 @@ func checkPinnedThreshold(t *testing.T, event core.Event, want bool) {
 	s, _ = state.Reduce(s, event)
 	report()
 	require.Equal(t, pin, s.Anchor)
-	require.LessOrEqual(t, s.Scroll, before, "live shell must shrink at the estimate threshold")
+	require.Equal(t, exactTailItems+1, len(s.Items)-s.Order(s.Anchor.Key)-1)
+	require.Less(t, s.Scroll, before, "live shell must shrink at the estimate threshold")
+	t.Logf("%T reduced the distance from %d to %d rows, activity=%v", event, before, s.Scroll, s.NewBelow)
 	assert.Equal(t, want, s.NewBelow)
 	s.NewBelow = false
 	report()

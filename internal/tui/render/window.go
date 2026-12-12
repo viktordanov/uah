@@ -148,14 +148,20 @@ func (v *viewport) below(p rowPoint) int {
 	var tail tailSum
 	if len(v.s.Items)-p.item-1 <= exactTailItems {
 		for i := p.item + 1; i < len(v.s.Items); i++ {
-			tail.include(&v.s.Items[i], v.exactHeight(i))
+			tail.include(v.s, &v.s.Items[i], v.exactHeight(i))
 		}
 	} else {
 		tail = v.tailBelow(p.item + 1)
 	}
-	v.c.anchorTail = state.TailVersion{Items: len(v.s.Items) - p.item, Versions: tail.versions, Output: tail.output}
+	v.c.anchorTail = state.TailVersion{
+		Items:       tail.items + 1, // include the anchor (or banner)
+		Versions:    tail.versions,
+		Output:      tail.output,
+		Completions: tail.completions,
+		AnchorRows:  rows,
+	}
 	if p.item >= 0 {
-		v.c.anchorTail.Versions += v.s.Items[p.item].ActivityVersion()
+		v.c.anchorTail.AnchorVersion = v.s.Items[p.item].ActivityVersion()
 	}
 
 	return rows + tail.rows

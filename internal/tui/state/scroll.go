@@ -9,9 +9,15 @@ package state
 // (Anchored), so Scroll tracks the distance below it. A drag that selects
 // text pins the window too, so the text under the mouse holds still.
 
-// TailVersion identifies changes to the items at and below an anchor
-// independently of the row estimates stored by the renderer.
-type TailVersion struct{ Items, Versions, Output int }
+// TailVersion counts visible items including the anchor, revisions of
+// mutable text, and output and completions below it. An empty value
+// denotes a report without activity counters.
+type TailVersion struct {
+	Items, Versions, Output, Completions int
+	// The anchor's own remaining rows are exact. A status change on
+	// that item must not turn a height change elsewhere into activity.
+	AnchorRows, AnchorVersion int
+}
 
 // Anchored reports the window the last frame drew while pinned: At is the
 // transcript line on its bottom row, Scroll the estimated rows below it, and Width
@@ -73,14 +79,10 @@ func (s *State) anchored(e Anchored) {
 		return
 	}
 	l := layout{width: e.Width, height: e.Height, details: s.Details, reasoning: s.ShowReasoning}
-	changed := e.Tail.Items == 0 || e.Tail != s.anchorTail
-	// New text and patch results can arrive without changing the
-	// estimated height, or while another row shrinks.
-	grew := e.Scroll > s.Scroll || (s.anchorTail.Items > 0 && e.Tail.Output > s.anchorTail.Output)
-	s.anchorTail = e.Tail
-	if changed && s.Anchor.Key != "" && e.At == s.Anchor && l == s.anchorLayout && grew {
+	if s.Anchor.Key != "" && l == s.anchorLayout && s.newOutput(e) {
 		s.NewBelow = true
 	}
+	s.anchorTail = e.Tail
 	if s.moveLines > 0 && e.PastTop > 0 {
 		// A short transcript can also leave empty rows above its first
 		// item. Carry only the requested movement, including earlier
@@ -98,6 +100,38 @@ func (s *State) anchored(e Anchored) {
 	}
 	s.Anchor, s.Scroll, s.anchorLayout = e.At, e.Scroll, l
 	s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, 0, 0
+}
+
+// newOutput compares like-for-like counts. A live row switching to an
+// estimate can shrink the distance even as a visible item arrives. A
+// run ending can also discard a much larger unfinished answer.
+func (s *State) newOutput(e Anchored) bool {
+	before, now := s.anchorTail, e.Tail
+	if before.Items == 0 || now.Items == 0 {
+		return e.At == s.Anchor && e.Scroll > s.Scroll
+	}
+	if e.At == s.Anchor {
+		return now.Items > before.Items || now.Output > before.Output || now.Completions > before.Completions ||
+			(now.Versions > before.Versions && e.Scroll > s.Scroll) ||
+			(now.AnchorVersion > before.AnchorVersion && now.AnchorRows > before.AnchorRows)
+	}
+	if e.PastTop == 0 {
+		return false
+	}
+	// At the top, a disappearing progress panel can uncover extra
+	// rows. Compare completions below the previous bottom row, adding
+	// back only those crossed by the expansion of this window.
+	from, to := s.Order(s.Anchor.Key), s.Order(e.At.Key)
+	if from < -1 || to < from || (from == to && e.At.Line <= s.Anchor.Line) {
+		return false
+	}
+	for i := from + 1; i <= to; i++ {
+		if s.Items[i].ShowsCompletion(s.Details) {
+			now.Completions++
+		}
+	}
+
+	return now.Completions > before.Completions
 }
 
 func (s *State) clearPendingScroll() {

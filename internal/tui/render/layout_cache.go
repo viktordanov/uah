@@ -187,34 +187,38 @@ func (v *viewport) height(i int) int {
 	return n
 }
 
-func (v *viewport) estimate(it *state.Item) int {
+// transcriptVisible determines whether an item has a row in this mode.
+// Use the same rule for estimates and activity so learning an exact height
+// cannot be mistaken for an entry appearing or disappearing.
+func transcriptVisible(s *state.State, it *state.Item) bool {
 	switch it.Kind {
 	case state.KindRun, state.KindTurn:
-		if !v.s.Details {
-			return 0
-		}
+		return s.Details
 	case state.KindFinish:
-		if v.s.Details {
-			return 0
-		}
-
-		return 2
+		return !s.Details
+	case state.KindContext:
+		return it.Context != nil && it.Context.Window > 0
+	case state.KindReview:
+		return it.Review != nil
 	case state.KindReasoning:
-		if !v.s.ShowReasoning {
-			return 0
-		}
+		return s.ShowReasoning
 	case state.KindNotice:
-		if !v.s.Details && it.Level == state.LevelDebug {
-			return 0
-		}
+		return s.Details || it.Level != state.LevelDebug
 	case state.KindTool:
-		if !v.s.Details && it.MergedInto != "" {
-			return 0
-		}
+		return s.Details || it.MergedInto == "" || len(it.Diff) > 0
 	case state.KindAgent:
-		if !v.s.Details && it.Detail == engine.AgentRunning {
-			return 0
-		}
+		return s.Details || it.Detail != engine.AgentRunning
+	}
+
+	return true
+}
+
+func (v *viewport) estimate(it *state.Item) int {
+	if !transcriptVisible(v.s, it) {
+		return 0
+	}
+	if it.Kind == state.KindFinish {
+		return 2
 	}
 	n := 1 + strings.Count(it.Text, "\n") + len(it.Text)/max(1, v.w-2)
 	if it.Kind == state.KindUser {

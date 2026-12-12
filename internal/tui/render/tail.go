@@ -1,6 +1,9 @@
 package render
 
-import "github.com/viktordanov/uah/internal/tui/state"
+import (
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/tui/state"
+)
 
 // Interior blocks have stable offsets across prepends. The two edges
 // stay cheap to count directly as the anchor moves or the tail grows.
@@ -10,10 +13,12 @@ const tailBlockSize = 64
 // to the block boundary even for negative offsets.
 func blockStart(offset int) int { return offset &^ (tailBlockSize - 1) }
 
-type tailSum struct{ rows, versions, output int }
+type tailSum struct{ rows, items, versions, output, completions int }
 
 func (s *tailSum) add(other tailSum) {
 	s.rows += other.rows
+	s.items += other.items
+	s.completions += other.completions
 	s.versions += other.versions
 	s.output += other.output
 }
@@ -32,6 +37,8 @@ func (t *tailCache) remove(at int) {
 	old := t.blocks[at]
 	delete(t.blocks, at)
 	t.total.rows -= old.rows
+	t.total.items -= old.items
+	t.total.completions -= old.completions
 	t.total.versions -= old.versions
 	t.total.output -= old.output
 }
@@ -92,33 +99,49 @@ func (v *viewport) tailBelow(start int) tailSum {
 func (v *viewport) countTail(start, end int) tailSum {
 	var sum tailSum
 	for i := start; i < end; i++ {
-		sum.include(&v.s.Items[i], v.height(i))
+		sum.include(v.s, &v.s.Items[i], v.height(i))
 	}
 
 	return sum
 }
 
-func (sum *tailSum) include(it *state.Item, h int) {
+func (sum *tailSum) include(s *state.State, it *state.Item, h int) {
 	sum.rows += h
-	sum.versions += it.ActivityVersion()
-	if h > 0 && it.MergedInto == "" {
-		// Refining the row count does not add content.
-		sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
-		switch it.Kind {
-		case state.KindShell:
-			sum.output += max(it.ShellBytes, len(it.Detail))
-		case state.KindTool:
-			sum.output += len(it.Name) // a new call can have no text
-			// A failed call can supply its reason in Detail alone.
-			// Keep its contribution if a separate ErrorLine follows.
-			if it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
-				sum.output += len(it.Detail)
-			}
-		case state.KindReview:
-			// A review changes only on progress or completion. Its
-			// version keeps growing as steps change in place, reach
-			// the cap or give way to a shorter verdict.
-			sum.output += it.ActivityVersion()
+	if !transcriptVisible(s, it) {
+		return
+	}
+	// One visible entry counts even when it has no text, such as a
+	// run end or an image-only message. Its line count is immaterial.
+	sum.items++
+	if it.ShowsCompletion(s.Details) {
+		sum.completions++
+	}
+	sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Note)
+	switch it.Kind {
+	case state.KindAssistant, state.KindReasoning:
+		// A replacement of the same size can wrap differently.
+		// Exclude status-only edits to other kinds of item.
+		sum.versions += it.ActivityVersion()
+	case state.KindAgent:
+		if s.Details {
+			sum.output += len(it.Sub)
 		}
+		if it.Detail == engine.AgentErrored && it.Agent != nil {
+			sum.output += len(it.Agent.Message)
+		}
+	case state.KindShell:
+		sum.output += max(it.ShellBytes, len(it.Detail))
+	case state.KindTool:
+		sum.output += len(it.Name) // a new call can have no text
+		// A failed call can supply its reason in Detail alone.
+		// Keep its contribution if a separate ErrorLine follows.
+		if it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
+			sum.output += len(it.Detail)
+		}
+	case state.KindReview:
+		// A review changes only on progress or completion. Its
+		// version keeps growing as steps change in place, reach
+		// the cap or give way to a shorter verdict.
+		sum.output += it.ActivityVersion()
 	}
 }

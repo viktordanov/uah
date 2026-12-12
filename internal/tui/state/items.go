@@ -153,6 +153,27 @@ type Item struct {
 	Review *Review
 }
 
+// ShowsCompletion identifies visible end markers, including commands
+// and child agents that finish in place. A tool status alone adds no
+// output. In detailed mode a run updates its divider, with no end row.
+func (it *Item) ShowsCompletion(details bool) bool {
+	switch it.Kind {
+	case KindFinish:
+		return !details
+	case KindShell:
+		return it.Tool == ToolOK || it.Tool == ToolFailed || it.Tool == ToolStopped
+	case KindAgent:
+		switch it.Detail {
+		case engine.AgentCompleted, engine.AgentInterrupted, engine.AgentErrored, engine.AgentShutdown, engine.AgentNotFound:
+			return true
+		}
+	case KindReview:
+		return it.Review != nil && !it.Review.Running
+	}
+
+	return false
+}
+
 // Live reports whether an item changes with time (spinners, elapsed times)
 // and must not be served from a cache.
 func (it Item) Live() bool {
