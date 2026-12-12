@@ -1,8 +1,10 @@
 # 169 · Show images in the transcript: research
 
-Researched at 1eaf9e79 (`feat/compaction-strategy`) on 2026-12-12. Codex at rust-v0.177.3 (commit 58a34cde); its image files did not change from rust-v0.176.0 (131c5624), where #66189 shipped. Paths below are under `codex-rs/tui/src/`. iTerm2 at v3.6.9 (c30dfc51, 2026-03-10) and its nightlies to 2026-12-11.
+Researched at 1eaf9e79 (`feat/compaction-strategy`) on 2026-12-12. Codex at rust-v0.177.3 (commit 58a34cde); its image files did not change from rust-v0.176.0 (131c5624), where #66189 shipped. The composer's thumbnails and the places images show were read at rust-v0.177.1 (68bee04c) by a helper agent, and checked here at `transcript_view/layout.rs:508-540` and `transcript_image/composer.rs`. Paths below are under `codex-rs/tui/src/`. iTerm2 at v3.6.9 (c30dfc51, 2026-03-10) and its nightlies to 2026-12-11.
 
 ## Summary
+
+The owner asked for "the image visualization Codex now seems to be doing when you paste an image". In Codex that is a strip of 6×3-cell thumbnails of the pasted images, above the draft in the composer. uah now draws that strip, and also shows your sent images under your messages in the transcript, which Codex does not do (Decision 2).
 
 Codex draws images with the kitty graphics protocol, or with sixel where kitty's protocol is missing. It finds the terminal from its environment and gets the cell's size from the window size ioctl. Each frame, it places the visible part of each image as a cropped image at the cursor, and deletes and redraws an image when that part changes. uah's line renderer scrolls rows with scroll regions and erases rows before it writes them, so it builds on the part of the protocol that Codex uses only inside tmux: virtual placements drawn with Unicode placeholder cells. The image is sent once. Its cells are text that the renderer moves, clips and erases like any other text. Kitty, Ghostty and iTerm2 3.6 and later draw these cells. Every other terminal, and tmux, keeps today's `[Image #N]` text.
 
@@ -16,7 +18,7 @@ Codex draws images with the kitty graphics protocol, or with sixel where kitty's
 
 There is no halfblock fallback and no iTerm2 OSC 1337.
 
-**Detection.** Codex reads only the environment and never queries the terminal (`terminal_capabilities/images.rs:82-171`):
+**Detection.** Codex reads the environment (`terminal_capabilities/images.rs:82-171`). It sends a kitty graphics query only for `TERM_PROGRAM=herdr` outside a multiplexer (`terminal_capabilities.rs:168-171`):
 
 1. tmux turns it off (`:83`), unless Codex runs fullscreen with `allow-passthrough`. Zellij turns it off too (`:87`).
 2. `KITTY_WINDOW_ID` and WezTerm's variables select Kitty (`:116-121`).
@@ -30,7 +32,21 @@ There is no halfblock fallback and no iTerm2 OSC 1337.
 - **An inline image** is at most 768 pixels wide when its ratio is 2:1 or more, 480 for any other landscape image, and 400 for the rest. It is at most 400 pixels high, or 6 rows in fullscreen tmux. It is never wider than the columns available (`transcript_image.rs:148-161`).
 - **The cells.** The pixels are padded with transparency to whole cells, because kitty stretches an image to the cells it is placed in (`:282-295`). The cells are columns = ⌈w/cell⌉ and rows = ⌈h/cell⌉.
 
-**Where images show.** In the transcript view (`transcript_view.rs:536-575`) and, since #66189, in the pager. A message's image labels are swapped for previews in the drawn rows, and the text is kept for copy and find (`transcript_view/text_images.rs:1`, `PreviewKind::Inline` at `:61`). This covers your pasted images, local Markdown images in replies (#64254), and tool and generated images. Codex asks only for the images in view (`request_visible_images`, `transcript_view.rs:536`), and loads them in the background (#65079).
+**The composer's thumbnails** (`transcript_image/composer.rs`, at rust-v0.177.1). Codex shows them inline and fullscreen, wherever it has a protocol:
+
+- Each image attached to the draft shows as a tile of 6×3 cells (`:26-28`, "square with typical 8 × 16 pixel cells"), one cell apart. The tiles are in the order the draft names them (`:112-125`).
+- The strip sits inside the composer's block, above the draft, with a blank row between (`height`, `:77-88`; `bottom_pane/chat_composer/composer_layout.rs:178-185`).
+- Tiles that do not fit are counted: "+N" (`:161-163`, `visible_thumbnails` at `:220-230`).
+- A tile not loaded yet shows its `[Image #N]` label (`:153-158`).
+- The tile is the image fitted inside a one-pixel edge, on the message background. The edge is the background blended 45% toward white or black (`make_tile`, `:180-215`). A tile larger than 384×160 pixels is drawn at a fraction of that size (`tile_size`, `:168-178`).
+- In inline mode the tiles are erased before history rows go into the scrollback (`tui.rs:1588-1601`).
+
+**Where images show in the transcript.** Only in the fullscreen transcript (`display.fullscreen_transcript`, the alternate screen, Rich mode):
+
+- `view_image` results and generated images (`image_path`, `transcript_view/layout.rs:508-534`);
+- local images in the agent's Markdown, whose labels are swapped for previews (`AgentMarkdownCell`, `layout.rs:535-540`, `transcript_view/text_images.rs:34-75`).
+
+Your sent message shows its `[Image #N]` text only: no preview is drawn in a user message's cell. #66189 passes the transcript view's placements to the ctrl+t pager. Outside Dot rooms, nothing turns them on there (the helper's reading; not checked here). Codex asks only for the images in view (`request_visible_images`, `transcript_view.rs:536`), and loads them in the background (#65079).
 
 **Redraws.** After each frame, Codex compares the image placements with the frame before (`custom_terminal.rs:405-540`):
 
@@ -55,6 +71,10 @@ Before this item, at 1eaf9e79:
 
 Done on the branch (see Branch, checks, and reviews below), with this design:
 
+0. **The composer's thumbnails, as Codex's.** Each image attached to the draft (`State.Attached`) whose label the draft still has shows above the draft. It is a tile of 6×3 cells, in the draft's order, one cell apart, with "+N" for those that do not fit and a band row before the draft (`render/thumbs.go`). A tile is an image of its own, made of the same placeholder cells as the transcript's previews (item 1), with its own ID (`state/thumbs.go`). It is asked for ahead of the transcript's images, and deleted once the draft no longer has its image, as after a send.
+   - The tile is the image fitted inside a one-pixel edge (`images.Store.Thumbnail`). Codex fills it with the message background; uah leaves it clear, so the band shows through whatever the theme, and the edge is a see-through grey.
+   - Until the terminal has a tile, the tile shows its label, as Codex's.
+   - uah draws the full screen on the alternate screen, with no scrollback to write into, so Codex's erase before history rows go into the scrollback has no counterpart.
 1. **Kitty Unicode placeholders, in every supported terminal.** An image is sent once (`a=T,f=100,U=1,C=1,c,r,q=2`, chunked, through `kitty.EncodeGraphics`) as a virtual placement. Each image row in the transcript is then `U+10EEEE` plus a row and a column diacritic per cell, in the foreground colour `38;2;R;G;B`, which carries the image's 24-bit ID.
    - **Every cell carries both diacritics.** A cut by the window edge, the pill, a toast or the peek overlay then never leaves a cell that relies on the cell before it.
    - **The rows are ordinary lines.** The screen's scroll, span and erase logic needs no change. A partly visible image shows its visible cells, and nothing is redrawn on a scroll.
@@ -112,7 +132,7 @@ Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79,
 All are Open, with the default taken.
 
 1. **Where the image goes.** Codex swaps a label for its preview inside the text. Default: under the message text, which leaves the text and its wrapping unchanged.
-2. **Which images.** Default: your messages only. Images in tool results (`view_image`), MCP results and Markdown replies, which Codex also shows, are not shown.
+2. **Which images in the transcript.** Codex shows `view_image` results, generated images and the Markdown's local images, and not your sent images. Default: your sent images only, under your message, beyond what Codex does. The owner's ask was the pasted image, so this is uah's own choice. `view_image` and Markdown images are left for later. To match Codex exactly, turn off the transcript previews and keep the thumbnails.
 3. **Terminals without placeholders.** WezTerm, foot, Windows Terminal and Konsole would need Codex's per-frame crop and redraw, or sixel. Default: text only. WezTerm lacks placeholders as far as checked; not verified.
 4. **tmux.** Placeholders are text, so tmux moves them with the pane. The transmission still needs `allow-passthrough on` and DCS wrapping, as in Codex's fullscreen tmux mode. Default: off, as the owner expects.
 5. **When images are sent.** Default: every image in the transcript as soon as it appears, including a resumed session's images. Codex sends only the images in view. A session with many large images sends them all once at start.
@@ -134,7 +154,12 @@ All are Open, with the default taken.
   - dropped images deleted once, and not sent again after an editor;
   - in a real pty (`TestPtyCellSize`), the cell's size from the ioctl, and again after a pixel change that keeps the grid;
   - uah's frames with an image, streamed and scrolled through `Screen` into the x/vt emulator, every cell checked in all optimization variants, and the placeholder cells checked after each frame.
-- **images** (`preview_test.go`): the sizes, the padding, and the refusal of references outside the store.
+- **images** (`preview_test.go`): the sizes, the padding, the thumbnail's tile (its size per cell, edge, and centred image), and the refusal of references outside the store.
+- **thumbnails** (`state/thumbs_test.go`, `render/thumbs_test.go`, `bubble/graphics_test.go`):
+  - a thumbnail per attached image, asked for one at a time, its own ID beside the transcript's;
+  - dropped on send;
+  - the strip: three tile rows and a band row above the draft, in the draft's order, a label for a tile not shown yet, "+1" at 20 cells, and nothing without graphics;
+  - through the shell: ctrl+v sending a 6×3 tile first, shown four rows above the draft, and deleted after the send.
 - **state** (`graphics_test.go`):
   - IDs given once per image, from a random base, within 24 bits and never 0;
   - history noted before the report;
@@ -162,8 +187,8 @@ All are Open, with the default taken.
   - a resumed session's image sent from its history;
   - `/new` deleting the old session's image.
 - **Manual.** The pixels cannot be seen in a test. Build the branch (`go build -o uah-169 ./cmd/uah` in the worktree), then in kitty, Ghostty, and iTerm2 3.6 or later, and once inside tmux, with your own home (a reply needs the login):
-  1. Run `./uah-169` in a scratch folder, copy a screenshot, press ctrl+v, type a question, and press enter.
-  2. Check the image shows under the message.
+  1. Run `./uah-169` in a scratch folder, copy a screenshot, and press ctrl+v. Check a small tile of it shows above the prompt; paste two more and narrow the window to see "+N".
+  2. Type a question and press enter. Check the tile goes and the image shows under the message.
   3. Scroll it half off the top with the wheel; the visible half shows.
   4. Resize the window narrower; the image shrinks.
   5. Press ctrl+g, quit the editor, and check the image is back.
