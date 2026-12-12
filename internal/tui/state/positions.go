@@ -1,0 +1,161 @@
+package state
+
+// itemPositions stores offsets from the first row of the initial page.
+// An earlier page gets negative offsets. Only the origin changes for
+// existing rows, so no existing key needs reindexing at a page boundary.
+type itemPositions struct {
+	first int
+	keys  map[string]int
+	edits *itemEdits
+}
+
+func (p *itemPositions) at(key string) (int, bool) {
+	offset, ok := p.keys[key]
+	if !ok {
+		return 0, false
+	}
+
+	return offset - p.first, true
+}
+
+func (p *itemPositions) set(key string, i int) {
+	if p.keys == nil {
+		p.keys = make(map[string]int)
+		p.edits = new(itemEdits)
+	}
+	p.keys[key] = p.first + i
+}
+
+// frontSpace is the unused prefix of a slice. Both ends can grow:
+// older pages use this prefix, live events append at the other end.
+// The reducer owns both slices and only exposes the populated rows.
+type frontSpace[T any] []T
+
+func (head *frontSpace[T]) prepend(rows, earlier []T, more bool) []T {
+	n := len(earlier)
+	if n == 0 {
+		if !more {
+			*head = nil
+		}
+
+		return rows
+	}
+	if len(*head) < n {
+		// Grow geometrically while there are more pages to read.
+		// Leave room for live appends without another immediate copy.
+		spare := 0
+		if more {
+			spare = max(n, len(rows)/2)
+		}
+		size := spare + n + len(rows)
+		all := make([]T, size, size+max(8, len(rows)/16))
+		copy(all[spare+n:], rows)
+		*head = all[:spare+n]
+	}
+	start := len(*head) - n
+	out := (*head)[start : len(*head)+len(rows)]
+	copy(out, earlier)
+	*head = (*head)[:start]
+	if start == 0 || !more {
+		*head = nil
+	}
+
+	return out
+}
+
+func (head *frontSpace[T]) push(rows []T, next T) []T {
+	n := len(*head)
+	if n == 0 || len(rows) < cap(rows) {
+		return append(rows, next)
+	}
+	// A growing append must carry the unused prefix with it.
+	all := (*head)[:n+len(rows)]
+	all = append(all, next)
+	*head = all[:n]
+
+	return all[n:]
+}
+
+func (s *State) resetItems() {
+	s.Items, s.itemHead, s.index = nil, nil, itemPositions{}
+	s.runningShells = 0
+	s.agentIDs, s.agentHead, s.streaming = nil, nil, nil
+	s.TranscriptGen++
+	s.pressed, s.waiting, s.unlinked, s.Peek = nil, nil, nil, nil
+	s.Selection, s.click = nil, clicks{}
+}
+
+// ItemOffset is an item's position relative to the original page. Unlike
+// a slice index it remains stable when history is prepended.
+func (s *State) ItemOffset(i int) int { return s.index.first + i }
+
+// A short journal lets each renderer observe edits to distant rows
+// without copying the transcript. Consecutive deltas to one item share
+// one slot. Appends and prepends need no entries, as offsets stay stable.
+type itemEdits struct {
+	last, dropped int
+	recent        [64]struct{ revision, offset int }
+}
+
+// ItemCursor is a renderer's last observation of a transcript's edits.
+type ItemCursor struct {
+	log      *itemEdits
+	revision int
+}
+
+// ActivityVersion counts transcript edits without late presentation
+// changes, such as a file link resolving or an image becoming visible.
+func (it *Item) ActivityVersion() int { return it.Version - it.redraws }
+
+// redrawn invalidates the item's styling without reporting new output.
+func (s *State) redrawn(i int) {
+	s.Items[i].redraws++
+	s.edited(i)
+}
+
+// edited advances both the per-item version and the change journal.
+// Call it after direct changes to an existing row, as update does.
+func (s *State) edited(i int) {
+	s.Items[i].Version++
+	s.noteRewindRow(&s.Items[i])
+	log := s.index.edits
+	if log == nil {
+		return // directly supplied items have no journal
+	}
+	offset := s.ItemOffset(i)
+	last := log.recent[log.last]
+	if last.revision > 0 && last.offset != offset {
+		log.last = (log.last + 1) % len(log.recent)
+		log.dropped = log.recent[log.last].revision
+	}
+	log.recent[log.last].revision = last.revision + 1
+	log.recent[log.last].offset = offset
+}
+
+// ItemEdits visits edits affecting layout or activity since the previous
+// read, newest first. A replacement invalidates even the styled lines, since
+// keys and versions can recur. A missed edit invalidates only aggregates.
+// The cursor advances in either case so each renderer can resume tracking.
+func (s *State) ItemEdits(cursor *ItemCursor, visit func(offset int)) (replaced, complete bool) {
+	log := s.index.edits
+	before := *cursor
+	*cursor = ItemCursor{log: log}
+	if log != nil {
+		cursor.revision = log.recent[log.last].revision
+	}
+	if before.log != log {
+		return true, false
+	}
+	if log == nil || before.revision < log.dropped {
+		return false, false
+	}
+	for n := range len(log.recent) {
+		edit := log.recent[(log.last-n+len(log.recent))%len(log.recent)]
+		if edit.revision <= before.revision {
+			break
+		}
+		visit(edit.offset)
+	}
+
+	return false, true
+}

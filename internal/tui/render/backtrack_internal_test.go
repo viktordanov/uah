@@ -50,6 +50,7 @@ func TestBacktrackKeepsTheCache(t *testing.T) {
 		selecting, _ = state.Reduce(selecting, ev)
 	}
 	c := NewCache(Amber)
+	frame(s, c) // warm the bottom, outside the selected window
 	frame(selecting, c)
 	before := map[string][]string{}
 	for k, e := range c.entries {

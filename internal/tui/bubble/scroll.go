@@ -12,14 +12,22 @@ func (m Model) anchor() Model {
 	if m.st.ViewShown() { // else the session's transcript shows: render/screen.go
 		st = *m.st.View.St
 	}
-	if m.st.Mode != state.ModeChat || m.st.Backtrack != nil || m.st.Find != nil || !st.Pinned() || m.w <= 0 || m.h <= 0 {
+	if !m.st.CanScrollTranscript() {
+		m.pointer.dragged = false // an outstanding tick cannot resume a hidden drag on exit
+
+		return m
+	}
+	if !st.Pinned() || m.w <= 0 || m.h <= 0 {
 		return m
 	}
 	m.View()
-	at, scroll := m.cache.Anchor()
 	// Reported even when unchanged, since the report also records the
 	// layout it was drawn in (a resize may change no line below).
-	m.st, _ = state.Reduce(m.st, state.Anchored{At: at, Scroll: scroll, Width: m.w})
+	report := m.cache.AnchorReport(m.w, m.h)
+	// Use this frame's edge: a held pointer can move back inside, or
+	// the transcript can grow above it, before the next page arrives.
+	report.LeftTopEdge = m.pointer.dragged && m.cache.Edge(m.pointer.y) >= 0
+	m.st, _ = state.Reduce(m.st, report)
 
 	return m
 }

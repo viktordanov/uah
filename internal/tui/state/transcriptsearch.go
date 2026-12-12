@@ -30,7 +30,10 @@ type TranscriptSearch struct {
 	At   int
 	// Searching is true while a search for the query is under way.
 	Searching bool
-	gen       int
+	// The journal is replaced when a stream reset or rewind moves or
+	// removes items. Prepends change first. Edits and appends do neither.
+	positions *itemEdits
+	first     int
 }
 
 // Key is the item the search shows, or "" for none.
@@ -82,6 +85,15 @@ type (
 
 func (EffFindInTranscript) effect() {}
 
+// ContinueFind returns ownership of a partial snapshot to the reducer on
+// the next update. No worker holds a reference to mutable transcript rows.
+type ContinueFind struct {
+	gen, next, end int
+	docs           []SearchDoc
+}
+
+func (ContinueFind) effect() {}
+
 // SearchDoc is an item's text, as a search sees it.
 type SearchDoc struct {
 	Key, Text string
@@ -96,12 +108,14 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 
 		return s.find(), true
 	}
+	switch e := ev.(type) {
+	case ContinueFind:
+		return s.resumeFind(e.gen, &e, nil), true
+	case Found:
+		return s.resumeFind(e.Gen, nil, e.Keys), true
+	}
 	f := s.Find
 	if f == nil {
-		if _, ok := ev.(Found); ok {
-			return nil, true // a search that was closed
-		}
-
 		return nil, false
 	}
 	switch e := ev.(type) {
@@ -140,11 +154,6 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 		s.Find, s.Backtrack, s.Status = nil, nil, ""
 
 		return nil, true
-	case Found:
-		if e.Gen != f.gen {
-			return nil, true
-		}
-		f.Keys, f.Searching, f.At = e.Keys, false, len(e.Keys)-1
 	case Esc:
 		s.leaveFind()
 
@@ -160,20 +169,54 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 // find starts a search for the query, which makes any earlier one stale.
 func (s *State) find() []Effect {
 	f := s.Find
-	f.gen++
+	s.findGen++
 	f.Keys, f.At, f.Searching = nil, -1, f.Query != ""
 	s.Status = s.findHint()
-	if f.Query == "" {
+	if f.Query == "" || s.OlderRuns > 0 { // wait for the full transcript before claiming a match count
 		return nil
 	}
-	var docs []SearchDoc
-	for _, it := range s.Items {
+
+	f.positions, f.first = s.index.edits, s.index.first
+
+	return s.findDocs(ContinueFind{gen: s.findGen, end: len(s.Items)})
+}
+
+// resumeFind checks the snapshot both between collection steps and when
+// the worker returns the matches. A closed or replaced search stays closed.
+func (s *State) resumeFind(gen int, step *ContinueFind, keys []string) []Effect {
+	f := s.Find
+	if f == nil || !f.Searching || gen != s.findGen || s.OlderRuns > 0 {
+		return nil
+	}
+	if f.positions != s.index.edits || f.first != s.index.first {
+		return s.find()
+	}
+	if step != nil {
+		return s.findDocs(*step)
+	}
+	f.Keys, f.Searching, f.At = keys, false, len(keys)-1
+	s.Status = s.findHint()
+
+	return nil
+}
+
+// Bound the work on a keypress or page delivery, even for an import
+// comprising one very large run. A live append cannot prolong the scan.
+func (s *State) findDocs(step ContinueFind) []Effect {
+	const batch = 512
+	step.end = min(step.end, len(s.Items))
+	stop := min(step.end, step.next+batch)
+	for ; step.next < stop; step.next++ {
+		it := &s.Items[step.next]
 		if (it.Kind == KindUser || it.Kind == KindAssistant) && it.Text != "" {
-			docs = append(docs, SearchDoc{Key: it.Key, Text: it.Text})
+			step.docs = append(step.docs, SearchDoc{Key: it.Key, Text: it.Text})
 		}
 	}
+	if step.next < step.end {
+		return []Effect{step}
+	}
 
-	return []Effect{EffFindInTranscript{Gen: f.gen, Query: f.Query, Docs: docs}}
+	return []Effect{EffFindInTranscript{Gen: step.gen, Query: s.Find.Query, Docs: step.docs}}
 }
 
 // leaveFind closes the search and goes back to choosing a message to
@@ -182,7 +225,7 @@ func (s *State) find() []Effect {
 func (s *State) leaveFind() {
 	key := s.Find.Key()
 	s.Find, s.Status = nil, ""
-	if !s.canBacktrack() || len(s.rewindTargets()) == 0 {
+	if !s.canBacktrack() || (s.OlderRuns == 0 && len(s.rewindTargets()) == 0) {
 		s.Backtrack = nil
 
 		return

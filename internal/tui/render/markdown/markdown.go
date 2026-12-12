@@ -104,19 +104,22 @@ func (r *Renderer) SetLinks(on bool) {
 type doc struct {
 	width       int
 	first, rest string
-	stable      string
-	lines       []string
-	text        string
-	out         []string
-	streaming   bool
+	// Own the growing source. A substring could otherwise pin a much
+	// larger message or an earlier copy of the streaming answer.
+	source    strings.Builder
+	stable    int // byte offset of the unfinished block
+	cost      int
+	lines     []string
+	out       []string
+	streaming bool
 	// preview holds one growing code block while this text streams.
 	preview codePreview
 }
 
 // Render draws text at width w. The first line starts with first and the
-// others with rest (both already styled and of equal width). Only the text
-// after the finished blocks of the same document drawn before is parsed,
-// so a text that grows costs its last block, not the whole.
+// others with rest (both already styled and of equal width). A cached
+// document that grows needs only the blocks after its stable prefix
+// parsed again.
 func (r *Renderer) Render(text string, w int, first, rest string) []string {
 	return r.render(text, w, first, rest, false)
 }
@@ -132,56 +135,60 @@ func (r *Renderer) render(text string, w int, first, rest string, streaming bool
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d := r.find(text, max(w-ansi.StringWidth(rest), 10), first, rest)
-	if d.out == nil || d.text != text || d.streaming != streaming {
+	if d.out == nil || d.source.String() != text || d.streaming != streaming {
 		d.streaming = streaming
 		d.preview.used = false
-		d.out, d.text = r.update(d, text), text
+		d.out = r.update(d, text)
 		if !d.preview.used {
 			d.preview = codePreview{} // the fence closed or the answer ended
 		}
+		if len(text) > maxDocumentBytes {
+			return d.out
+		}
+		d.source.WriteString(text[d.source.Len():])
+		d.cost = d.layoutCost()
 	}
+	out := slices.Clone(d.out)
+	r.keep(d)
 
-	return slices.Clone(d.out)
+	return out
 }
 
-// find returns the kept document text continues, or a new one. A document
-// whose last text text does not extend is forked, so two texts that share
-// finished blocks do not take turns overwriting one document.
+// find takes the document continued by text out of the cache. If only
+// the finished blocks match, fork their layout so two growing answers
+// can share a prefix without overwriting each other.
 func (r *Renderer) find(text string, w int, first, rest string) *doc {
 	best := -1
 	for i, d := range r.docs {
-		if d.width == w && d.first == first && d.rest == rest && strings.HasPrefix(text, d.stable) &&
-			(best < 0 || len(d.stable) > len(r.docs[best].stable)) {
+		if d.width == w && d.first == first && d.rest == rest && strings.HasPrefix(text, d.source.String()[:d.stable]) &&
+			(best < 0 || d.stable > r.docs[best].stable) {
 			best = i
 		}
 	}
-	var d *doc
-	switch {
-	case best < 0:
-		d = &doc{width: w, first: first, rest: rest}
-	case strings.HasPrefix(text, r.docs[best].text):
-		d = r.docs[best]
+	if best < 0 {
+		return &doc{width: w, first: strings.Clone(first), rest: strings.Clone(rest)}
+	}
+	d := r.docs[best]
+	if strings.HasPrefix(text, d.source.String()) {
 		r.docs = slices.Delete(r.docs, best, best+1)
-	default:
-		b := r.docs[best]
-		d = &doc{width: w, first: first, rest: rest, stable: b.stable, lines: slices.Clip(b.lines)}
-	}
-	if len(r.docs) >= maxDocs {
-		r.docs = r.docs[:maxDocs-1]
-	}
-	r.docs = slices.Insert(r.docs, 0, d)
 
-	return d
+		return d
+	}
+
+	// Fork the line slice too. A clipped slice can retain rows appended
+	// by the other document long after that document was evicted.
+	return &doc{width: w, first: d.first, rest: d.rest, stable: d.stable, lines: slices.Clone(d.lines)}
 }
 
 // update draws text for d: it parses the text after d's finished blocks,
 // keeps every top-level block but the last as finished, and draws the last.
 func (r *Renderer) update(d *doc, text string) []string {
-	src := []byte(text[len(d.stable):])
+	src := []byte(text[d.stable:])
 	blocks, refs := r.parse(src)
 	if refs {
 		// A link reference definition changes links in other blocks, as
-		// in Codex: draw the whole text and keep nothing.
+		// in Codex: draw the whole text and keep no stable prefix.
+		d.stable, d.lines = 0, nil
 		src = []byte(text)
 		blocks, _ = r.parse(src)
 
@@ -190,7 +197,7 @@ func (r *Renderer) update(d *doc, text string) []string {
 	if n := len(blocks); n > 1 {
 		if start := lineStart(src, blocks[n-1].Pos()); start > 0 {
 			d.lines = r.join(d, d.lines, src, blocks[:n-1])
-			d.stable = text[:len(d.stable)+start]
+			d.stable += start
 			blocks = blocks[n-1:]
 		}
 	}

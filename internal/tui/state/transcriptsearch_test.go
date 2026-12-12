@@ -121,3 +121,28 @@ func TestFind_Stay(t *testing.T) {
 	assert.False(t, bottom.Pinned())
 	assert.Empty(t, bottom.Anchor.Key)
 }
+
+func TestFind_ReopenedRejectsLateResult(t *testing.T) {
+	for _, name := range []string{"loaded", "pending page"} {
+		t.Run(name, func(t *testing.T) {
+			s, first := apply(talked(t), state.FindOpen{Query: "answer"})
+			late := found(t, first)
+			require.NotEmpty(t, late.Keys)
+			s, _ = apply(s, state.FindEsc{})
+			if name == "pending page" {
+				s.OlderRuns = 1
+			}
+			s, next := apply(s, state.FindOpen{Query: "third"})
+			s, _ = apply(s, late)
+			require.True(t, s.Find.Searching, "the canceled query must not satisfy the new search")
+			require.Empty(t, s.Find.Keys)
+			if s.OlderRuns > 0 {
+				require.Empty(t, next)
+				s, next = apply(s, state.HistoryPrepended{Runs: savedRuns(1).Runs})
+			}
+			s, _ = apply(s, found(t, next))
+			require.False(t, s.Find.Searching)
+			assert.Len(t, s.Find.Keys, 1)
+		})
+	}
+}

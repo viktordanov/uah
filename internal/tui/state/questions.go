@@ -146,7 +146,7 @@ func (s *State) askQuestions(e session.QuestionsAsked) {
 		q.Notes[i] = make([]string, len(question.Options))
 	}
 	s.Questions = append(s.Questions, q)
-	s.Scroll = 0
+	s.toBottom()
 }
 
 // onPrompts takes the session's approvals and questions as they come and

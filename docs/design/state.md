@@ -96,6 +96,8 @@ Two rules keep the index honest:
 
 ## Design of the index
 
+The TUI snapshots the ordered run paths and summary statistics in one query when resuming an indexed session. Schema version 3 adds turns, tool calls, peak parallelism, tool busy time and overlap with the model. The first open rebuilds an older index once from the source files. Its in-memory cursor uses those paths to read event files in pages of 32 runs. A new run cannot shift this cursor. The database can close as soon as the first page returns. The [TUI design](tui.md#scrolling-back) describes how scrolling and search use these pages.
+
 - **Driver:** `modernc.org/sqlite`, pure Go, so builds need no cgo. WAL mode, so several `uah` processes can read while one writes.
 - **Tables:**
 

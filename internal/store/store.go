@@ -27,9 +27,9 @@ import (
 )
 
 // schemaVersion changes when the tables or what goes in them do; an index
-// with another version is rebuilt. Version 2 records the runs' tokens,
-// which version 1 recorded as 0.
-const schemaVersion = "2"
+// with another version is rebuilt. Version 3 adds the session counters
+// needed before the TUI decodes older runs. Version 2 added tokens.
+const schemaVersion = "3"
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS runs (
 	workspace     TEXT NOT NULL,
 	prompt        TEXT NOT NULL,
 	tokens        TEXT NOT NULL,
+	turns         INTEGER NOT NULL,
+	tool_calls    INTEGER NOT NULL,
+	max_parallel  INTEGER NOT NULL,
+	overlap_ns    INTEGER NOT NULL,
+	tool_busy_ns  INTEGER NOT NULL,
 	summary_mtime INTEGER NOT NULL,
 	summary_size  INTEGER NOT NULL
 );
@@ -200,7 +205,8 @@ func indexRun(ctx context.Context, tx *sql.Tx, dir string, stamp stat) error {
 	if saved, err := harness.LoadRequest(dir); err == nil {
 		req.Prompt, req.Messages = saved.Prompt, saved.Messages
 	}
-	tokens, err := json.Marshal(session.SummaryTokens(dto))
+	stats := session.SummaryStats(dto)
+	tokens, err := json.Marshal(stats.Tokens)
 	if err != nil {
 		return fmt.Errorf("failed to encode tokens: %w", err)
 	}
@@ -209,9 +215,11 @@ func indexRun(ctx context.Context, tx *sql.Tx, dir string, stamp stat) error {
 		return err
 	}
 	prompt := promptText(req)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		runID, req.SessionID, dir, r.StartedAt.UnixNano(), int64(r.Wall), string(r.Status),
-		req.Provider, req.Model, req.Effort, req.Workspace, prompt, string(tokens), stamp.mtime, stamp.size); err != nil {
+		req.Provider, req.Model, req.Effort, req.Workspace, prompt, string(tokens),
+		stats.Turns, stats.ToolCalls, stats.MaxParallelTools, int64(stats.ToolModelOverlap), int64(stats.ToolBusyTime),
+		stamp.mtime, stamp.size); err != nil {
 		return fmt.Errorf("failed to index run %s: %w", runID, err)
 	}
 	for _, text := range []string{prompt, r.Answer} {
