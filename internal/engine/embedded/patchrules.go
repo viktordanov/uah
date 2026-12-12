@@ -243,10 +243,9 @@ func (c *patchRuleCheck) verify(targets patch.Targets) error {
 }
 
 type ruleUpdate struct {
-	text, version   string
-	source          string // identity of the typed refusal, until superseded
-	workspaceDigest string // approval only, independent of the model-visible version
-	empty           bool
+	text, version string
+	source        string // identity of the typed refusal, until superseded
+	empty         bool
 }
 
 type ruleUpdates []ruleUpdate
@@ -257,7 +256,7 @@ func (u ruleUpdates) digest() string {
 		// Creating an empty directory introduces no new instruction.
 		// Changes to or from a real file still change this digest.
 		if !r.empty {
-			sums.WriteString(fingerprint(r.version + r.workspaceDigest))
+			sums.WriteString(fingerprint(r.version))
 		}
 	}
 
@@ -265,7 +264,7 @@ func (u ruleUpdates) digest() string {
 }
 
 func (s ruleSource) patchUpdates(targets patch.Targets) (ruleUpdates, error) {
-	project, _, digest, err := s.workspaceSections(nil)
+	project, err := s.workspaceText()
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +280,7 @@ func (s ruleSource) patchUpdates(targets patch.Targets) (ruleUpdates, error) {
 		return nil, err
 	}
 	workspace := contextprep.Update(contextprep.InstructionsTopic, project)
-	updates := ruleUpdates{{text: workspace, version: fingerprint(workspace), workspaceDigest: digest}}
+	updates := ruleUpdates{{text: workspace, version: fingerprint(workspace)}}
 	for _, rule := range nested {
 		text := directoryUpdate(rule)
 		updates = append(updates, ruleUpdate{text: text, version: directoryVersion(rule, text), empty: rule.File == ""})

@@ -217,7 +217,7 @@ func TestPatchRulesWorkspaceHiddenPolicy(t *testing.T) {
 	write("large.md", strings.Repeat("x", instructions.MaxIncludeBytes))
 	write("policy.md", "first hidden policy")
 	source := ruleSource{Project: instructions.Scope{Root: root}, Workspace: root}
-	before, err := source.workspaceText()
+	before, firstDisplay, err := source.workspaceSections(nil)
 	require.NoError(t, err)
 	require.NotContains(t, before, "first hidden policy")
 	guard := patchRules{source: source, baseline: fingerprint(contextprep.Update(contextprep.InstructionsTopic, before)), input: func() []llm.Item { return nil }}
@@ -231,11 +231,45 @@ func TestPatchRulesWorkspaceHiddenPolicy(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &approved))
 	require.NoError(t, approved.verify(targets))
 	write("policy.md", "other hidden policy")
-	after, err := source.workspaceText()
+	after, secondDisplay, err := source.workspaceSections(nil)
 	require.NoError(t, err)
-	require.Equal(t, before, after)
+	require.Equal(t, firstDisplay, secondDisplay)
+	require.NotEqual(t, before, after)
+	_, reason = guard.check(targets)
+	require.Contains(t, reason, reviewRules)
 	require.ErrorContains(t, approved.verify(targets), "Instructions changed")
 	_, err = applyPatch(patchPlan{Cwd: root, Patch: "*** Begin Patch\n*** Add File: new.go\n+new\n*** End Patch", Targets: targets, Rules: &approved})
 	require.ErrorContains(t, err, "Instructions changed")
 	require.NoFileExists(t, target)
+}
+
+func TestPatchRulesWorkspaceLegacyVersion(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "AGENTS.md")
+	require.NoError(t, os.WriteFile(path, []byte("project policy"), 0o600))
+	source := ruleSource{Project: instructions.Scope{Root: root}, Workspace: root}
+	_, display, err := source.workspaceSections(nil)
+	require.NoError(t, err)
+	legacy := currentFiles + display
+	topic := contextprep.InstructionsTopic
+	req := core.Request{SystemPrompt: instructions.HostPrompt("custom", display, "")}
+	facts := contextprep.Facts{InstructionFiles: []string{path}}
+	s := &preparedState{source: &source, opened: true, known: map[string]string{topic: fingerprint(legacy + "\x00")}}
+	project := s.project(req, facts)
+	assert.False(t, project.inPrompt)
+	assert.Empty(t, s.baseline)
+	updates := s.projectChange(nil, project)
+	require.Len(t, updates, 1)
+	assert.Empty(t, s.projectChange(nil, s.project(req, facts)))
+	displayed := contextprep.Update(topic, legacy)
+	gate := patchRules{prepared: s, source: source, input: func() []llm.Item {
+		return []llm.Item{{Data: llm.Message{Role: llm.RoleDeveloper, Text: displayed}}}
+	}}
+	targets := patch.Targets{"new.go": filepath.Join(root, "new.go")}
+	_, notice := gate.check(targets)
+	require.Contains(t, notice, reviewRules)
+	displayed = updates[0].Text
+	check, reason := gate.check(targets)
+	require.NotNil(t, check, reason)
 }

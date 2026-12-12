@@ -133,22 +133,23 @@ func (cfg *Config) hostPrompt(prompt string) bool {
 // instructions from outside the project stay in the system prompt. No
 // changing @ reference can bring a file from outside the trusted root.
 func (s ruleSource) workspaceText() (string, error) {
-	project, _, _, err := s.workspaceSections(nil)
+	project, _, err := s.workspaceSections(nil)
 
 	return project, err
 }
 
 // Compare using startup's section names, retaining canonical paths
 // for checks and fingerprints. Never rewrite a rule's own text.
-// The third result binds patch approvals to the complete sources read
-// for these sections, including verified but undisplayed includes.
-func (s ruleSource) workspaceSections(files []string) (string, string, string, error) {
+// Stamp the canonical update, including one carried by a patch refusal,
+// with the complete source version. Equal omission notices can refer to
+// different verified bytes. Keep the startup display separate.
+func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 	if s.UnverifiedChain {
-		return "", "", "", errors.New("the resolved workspace has different project ancestors than the startup path")
+		return "", "", errors.New("the resolved workspace has different project ancestors than the startup path")
 	}
 	rules, err := s.Project.ForWorkspace(s.Workspace)
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	var versions strings.Builder
 	var sections, display []string
@@ -172,7 +173,7 @@ func (s ruleSource) workspaceSections(files []string) (string, string, string, e
 		}
 	}
 	if len(sections) == 0 {
-		return noFiles, "", "", nil
+		return noFiles, "", nil
 	}
 
 	canonical := strings.Join(sections, "\n\n")
@@ -181,7 +182,7 @@ func (s ruleSource) workspaceSections(files []string) (string, string, string, e
 		shown = strings.Join(display, "\n\n")
 	}
 
-	return currentFiles + canonical, shown, fingerprint(versions.String()), nil
+	return currentFiles + "Project source version " + fingerprint(versions.String()) + ".\n" + canonical, shown, nil
 }
 
 // taskPaths leaves out developer notes, skill bodies, images and MCP
@@ -296,7 +297,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 		}
 	}
 	version := func(text string) string { return fingerprint(text + "\x00" + strings.TrimSpace(user)) }
-	project, display, _, err := s.source.workspaceSections(f.InstructionFiles)
+	project, display, err := s.source.workspaceSections(f.InstructionFiles)
 	if err != nil {
 		// A patch fingerprints its rendered update. Bind the last
 		// trusted body to this prompt before making it durable, so
@@ -309,12 +310,16 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 
 		return projectRules{err: err, shown: loaded}
 	}
-	inPrompt := display == loaded
+	// Startup has not read omitted bytes. The first successful submit
+	// establishes their version. Thereafter an unchanged omission notice
+	// cannot vouch for a different or unknown version, even on a clear.
+	sum := version(project)
+	inPrompt := display == loaded && (!s.opened || s.known[contextprep.InstructionsTopic] == sum)
 	if s.baseline == "" && inPrompt {
 		s.baseline = fingerprint(contextprep.Update(contextprep.InstructionsTopic, project))
 	}
 
-	return projectRules{text: project, version: version(project), inPrompt: inPrompt, shown: loaded}
+	return projectRules{text: project, version: sum, inPrompt: inPrompt, shown: loaded}
 }
 
 var omittedRulesVersion = fingerprint("omitted")
