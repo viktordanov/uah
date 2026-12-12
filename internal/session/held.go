@@ -99,7 +99,7 @@ const NoDiscoveryPrefix = "uah-no-discovery-"
 
 // DiscoverPaths reports whether this user input can name task rules.
 func DiscoverPaths(id string) bool {
-	return !IsReportID(id) && !strings.HasPrefix(id, NoDiscoveryPrefix)
+	return !IsReportID(id) && !strings.HasPrefix(id, goalRecordPrefix) && !strings.HasPrefix(id, NoDiscoveryPrefix)
 }
 
 // heldPrefix identifies origins that survive a rewind or reopen.
@@ -110,9 +110,15 @@ func heldPrefix(id string) string {
 	if strings.HasPrefix(id, reportIDPrefix) {
 		return reportIDPrefix
 	}
+	if strings.HasPrefix(id, goalRecordPrefix) {
+		return goalRecordPrefix
+	}
 	prefix := ""
 	if rest, ok := strings.CutPrefix(id, NoDiscoveryPrefix); ok {
 		prefix, id = NoDiscoveryPrefix, rest
+	}
+	if strings.HasPrefix(id, goalTurnPrefix) {
+		return prefix + goalTurnPrefix
 	}
 	if tail, ok := strings.CutPrefix(id, submittedPrefix); ok {
 		if field, _, found := strings.Cut(tail, "-"); found {

@@ -27,6 +27,16 @@ func replaySubmission(in inbox.Input, remaining int) (string, int) {
 	if remaining <= 0 || in.Kind != inbox.InputExternal || !session.DiscoverPaths(id) {
 		return "", 0
 	}
+	if session.IsGoalTurn(id) {
+		// A template surrounds the task. Its first line and byte count
+		// say nothing about the objective's cost.
+		var text string
+		if len(raw) > maxReplayProbe || json.Unmarshal(raw, &text) != nil {
+			return "", 0
+		}
+
+		return fitSubmission(mcp.SubmissionText(session.TaskText(id, text)), len(text), remaining)
+	}
 	// Neither a JSON escape nor a line boundary occurs in these bytes.
 	// An oversized first line cannot yield a shorter nonempty task.
 	remaining = min(remaining, replayTaskBytes)

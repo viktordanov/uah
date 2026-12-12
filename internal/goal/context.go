@@ -62,6 +62,30 @@ func Continuation(g Goal) string {
 	return wrap(sourceGoal, render(text, g, "unbounded"))
 }
 
+// ContinuationObjective extracts the original task from a continuation
+// issued by the session. The caller must establish the message's origin
+// from its ID. Never treat a pasted wrapper as a generated message.
+func ContinuationObjective(text string) string {
+	if kind, _ := Parse(text); kind != KindContinuation {
+		return ""
+	}
+	_, rest, ok := strings.Cut(text, "\n<objective>\n")
+	if !ok {
+		return ""
+	}
+	escaped, _, ok := strings.Cut(rest, "\n</objective>\n")
+	if !ok || len(escaped) > len("&amp;")*MaxObjectiveChars {
+		return ""
+	}
+	// Reverse escapeXML once. Literal entity spellings are user data.
+	task := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(escaped)
+	if _, err := CheckObjective(task); err != nil || escapeXML(task) != escaped {
+		return ""
+	}
+
+	return task
+}
+
 // BudgetLimit tells the model mid-run that the goal reached its budget and
 // to wrap up.
 func BudgetLimit(g Goal) string { return wrap(sourceGoal, render(budgetLimitTemplate, g, "")) }

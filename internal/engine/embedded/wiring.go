@@ -255,7 +255,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		Operations:            operations,
 		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),
 		EffortUpdate:          sw.effortUpdate,
-		Continue:              continueWith(opts.Continue),
+		Continue:              w.continueWith(req, opts.Continue),
 	})
 	w.launch(runCtx, a, coord, obs, func() {
 		s.store.RemoveObserver(prefetchID)
@@ -272,7 +272,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 
 // continueWith is the coordinator's Continue: the message the session
 // keeps the run going with, as an inbox input (nil without one).
-func continueWith(next func(context.Context) *core.UserInput) func(context.Context) []inbox.Input {
+func (w *wiring) continueWith(req core.Request, next func(context.Context) *engine.Continuation) func(context.Context) []inbox.Input {
 	if next == nil {
 		return nil
 	}
@@ -282,12 +282,30 @@ func continueWith(next func(context.Context) *core.UserInput) func(context.Conte
 		if in == nil {
 			return nil
 		}
-		input, err := messageInput(*in)
-		if err != nil {
+		// A continuation can share a run with the previous response.
+		// Refresh the objective's rules here too. Existing skill messages
+		// stay in history and do not need to be injected on every turn.
+		messages := []core.UserInput{in.Input}
+		var batch liveBatch
+		if s := w.prepared; s != nil && s.source != nil {
+			batch = w.prepare(ctx, req, s.liveDraft(), messages, false)
+		}
+		if ctx.Err() != nil || !in.Accept() {
 			return nil
 		}
+		if batch.commit != nil {
+			messages = batch.commit()
+		}
+		inputs := make([]inbox.Input, 0, len(messages))
+		for _, m := range messages {
+			input, err := messageInput(m)
+			if err != nil {
+				return nil
+			}
+			inputs = append(inputs, input)
+		}
 
-		return []inbox.Input{input}
+		return inputs
 	}
 }
 

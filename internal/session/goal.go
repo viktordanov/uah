@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
 )
 
@@ -175,7 +177,11 @@ type (
 		name, arguments string
 	}
 	// cmdGoalNext asks for the continuation that keeps the live run going.
-	cmdGoalNext struct{}
+	cmdGoalNext   struct{}
+	cmdGoalAccept struct {
+		before goal.Goal
+		input  core.UserInput
+	}
 )
 
 // openGoal restores the goal the sidecar keeps.
@@ -328,9 +334,38 @@ func (s *Session) clearGoal(user bool) *goal.Goal {
 	return g
 }
 
+// A user_goal record documents a change for the model and reviewer.
+// Only a continuation names current work. Both travel with the user role.
+const (
+	goalTurnPrefix   = "uah-goal-turn-"
+	goalRecordPrefix = "uah-goal-record-"
+)
+
+func goalTurn(g goal.Goal) core.UserInput {
+	return core.UserInput{ID: goalTurnPrefix + uuid.NewString(), Text: goal.Continuation(g)}
+}
+
+// IsGoalTurn reports whether the session generated an automatic turn.
+func IsGoalTurn(id string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(id, NoDiscoveryPrefix), goalTurnPrefix)
+}
+
+// TaskText is the part of an input that can select instructions, skills
+// and servers. Keep the original goal records for the auto-reviewer.
+func TaskText(id, text string) string {
+	switch {
+	case IsGoalTurn(id):
+		return goal.ContinuationObjective(text)
+	case strings.HasPrefix(id, goalRecordPrefix):
+		return ""
+	default:
+		return UserText(id, text)
+	}
+}
+
 // hold gives the agent a goal message with the next run, as Inject does.
 func (s *Session) hold(text string) {
-	s.held = append(s.held, core.UserInput{ID: uuid.NewString(), Text: text})
+	s.held = append(s.held, core.UserInput{ID: goalRecordPrefix + uuid.NewString(), Text: text})
 }
 
 // changeGoal saves the goal and reports the change.
@@ -392,7 +427,7 @@ func (s *Session) continueGoal() bool {
 	g.Continuations++
 	s.changeGoal(g, GoalUsage, "")
 	s.emit(GoalContinued{At: time.Now(), Goal: *g})
-	s.startRun([]core.UserInput{{ID: uuid.NewString(), Text: goal.Continuation(*g)}})
+	s.startRun([]core.UserInput{goalTurn(*g)})
 	s.goal.run = &goalRun{id: g.ID, automatic: true, since: time.Now()}
 
 	return true
@@ -541,12 +576,12 @@ func (s *Session) accountGoalTime() {
 
 // continueFunc is what runs ask for a message that keeps them going; nil
 // without goals.
-func (s *Session) continueFunc() func(context.Context) *core.UserInput {
+func (s *Session) continueFunc() func(context.Context) *engine.Continuation {
 	if !s.goal.enabled {
 		return nil
 	}
 
-	return func(ctx context.Context) *core.UserInput {
+	return func(ctx context.Context) *engine.Continuation {
 		in, err := goalNext(ctx, s)
 		if err != nil {
 			return nil
@@ -556,7 +591,7 @@ func (s *Session) continueFunc() func(context.Context) *core.UserInput {
 	}
 }
 
-func goalNext(ctx context.Context, s *Session) (*core.UserInput, error) {
+func goalNext(ctx context.Context, s *Session) (*engine.Continuation, error) {
 	reply := make(chan reply, 1)
 	select {
 	case s.in <- request{cmd: cmdGoalNext{}, reply: reply}:
@@ -567,7 +602,7 @@ func goalNext(ctx context.Context, s *Session) (*core.UserInput, error) {
 	}
 	select {
 	case r := <-reply:
-		in, _ := r.value.(*core.UserInput)
+		in, _ := r.value.(*engine.Continuation)
 
 		return in, r.err
 	case <-ctx.Done():
@@ -582,7 +617,7 @@ func goalNext(ctx context.Context, s *Session) (*core.UserInput, error) {
 // TurnsPerRun goal turns with its first; nil lets the run end. The turn that ended
 // goes through the guards first. Messages that wait for the run's end, a
 // stop, or a close end it instead.
-func (s *Session) continueInRun() *core.UserInput {
+func (s *Session) continueInRun() *engine.Continuation {
 	g, r := s.goal.g, s.goal.run
 	if !s.goal.enabled || g == nil || r == nil || r.id != g.ID || g.Status != goal.StatusActive ||
 		s.state != StateRunning || s.closeReply != nil || s.pendingGoalInput() ||
@@ -591,20 +626,35 @@ func (s *Session) continueInRun() *core.UserInput {
 	}
 	s.accountGoalTime()
 	s.endGoalTurn(r, false)
+	s.goal.run = nil // the previous turn has been counted, even if preparation stops
 	if g.Status != goal.StatusActive || g.OutOfContinuations() {
-		s.goal.run = nil // the run ends, and continueGoal stops a goal out of continuations
-
 		return nil
+	}
+	next := *g
+	next.Continuations++
+	c := cmdGoalAccept{before: *g, input: goalTurn(next)}
+
+	return &engine.Continuation{Input: c.input, Accept: func() bool {
+		ok, _ := call[bool](s, c)
+		return ok
+	}}
+}
+
+// Accept only the objective and usage we prepared. The session loop
+// remains free to handle a clear, pause, edit, interrupt or newer input.
+func (s *Session) acceptGoalTurn(c cmdGoalAccept) bool {
+	g := s.goal.g
+	if g == nil || *g != c.before || s.state != StateRunning || s.pendingGoalInput() {
+		return false
 	}
 	s.goal.inRun++
 	g.Continuations++
 	s.changeGoal(g, GoalUsage, "")
 	s.emit(GoalContinued{At: time.Now(), Goal: *g})
-	in := core.UserInput{ID: uuid.NewString(), Text: goal.Continuation(*g)}
-	s.markSent([]core.UserInput{in})
+	s.markSent([]core.UserInput{c.input})
 	s.goal.run = &goalRun{id: g.ID, automatic: true, since: time.Now()}
 
-	return &in
+	return true
 }
 
 // pauseGoalForInterrupt pauses an active goal when the user interrupts,

@@ -141,7 +141,7 @@ type Options struct {
 	// Continue is asked, when the run is about to end, for a message that
 	// keeps it going instead, such as the goal's next continuation (nil, or
 	// a nil message: the run ends).
-	Continue func(ctx context.Context) *core.UserInput
+	Continue func(ctx context.Context) *Continuation
 	// Settings are the session's settings now, with the changes made while
 	// the run is live, all from one change (nil: the run's, as it started).
 	// Subagents inherit these model settings and the run's applied mode.
@@ -152,6 +152,14 @@ type Options struct {
 	// repository that a patch or an escalated command writes to, and a
 	// directory the user allows in an approval (nil: none, and none added).
 	Grants *sandbox.Grants
+}
+
+// Continuation proposes an input for the same run. After reading any
+// instructions and before delivering it, call Accept once. A newer
+// submission or changed goal can retire it while those reads are in flight.
+type Continuation struct {
+	Input  core.UserInput
+	Accept func() bool
 }
 
 // LiveSettings are the settings a session can change while a run is live.

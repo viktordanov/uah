@@ -190,6 +190,8 @@ func (s *Session) handle(cmd any) (any, error) {
 		return s.onGoalTool(c)
 	case cmdGoalNext:
 		return s.continueInRun(), nil
+	case cmdGoalAccept:
+		return s.acceptGoalTurn(c), nil
 	}
 
 	return nil, fmt.Errorf("unknown session command %T", cmd)

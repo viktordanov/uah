@@ -1,0 +1,240 @@
+package embedded_test
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/goal"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// A goal and a status change both use the user role. Only the objective
+// can name a directory. Check both kinds of continuation and a new file
+// after reopening, when discovery can only use the journal.
+func TestPreparedContextGoalPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		turns   int
+		enabled bool
+	}{{"new run", 1, true}, {"same run", 3, true}, {"disabled", 3, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			gate := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(gate) })
+			defer finish()
+			e := newEnv(t, fakellm.Reply{Text: "first", Gate: gate}, fakellm.Reply{Text: "next"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "same"})
+			for _, name := range []string{"goal", "user_goal", "complete", "blocked", "active", "a&amp;b"} {
+				ruleFile(t, e.Workspace, name+"/AGENTS.md", "UNRELATED TEMPLATE RULE "+name)
+			}
+			ruleFile(t, e.Workspace, "a&b/AGENTS.md", "RULE BEFORE NEXT TURN")
+			cfg := preparedConfig(e)
+			cfg.ContextPreparation = tc.enabled
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+				Interactive: true, Settings: settings,
+				Goals: goal.Settings{TurnsPerRun: tc.turns, MaxContinuations: 2},
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			const objective = "check a&b/main.go and later/main.go"
+			_, err = s.SetGoal(objective)
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			ruleFile(t, e.Workspace, "a&b/AGENTS.md", "UPDATED BEFORE NEXT TURN")
+			finish()
+			ev.idle()
+			g, ok := s.Goal()
+			require.True(t, ok)
+			require.Equal(t, 2, g.Continuations)
+			require.Equal(t, goal.StatusBudgetLimited, g.Status)
+			var users []core.UserMessage
+			for _, event := range ev.all {
+				if m, ok := event.(core.UserMessage); ok {
+					users = append(users, m)
+				}
+			}
+			require.Len(t, users, 3)
+			require.Equal(t, goal.UserSet(objective, ""), users[0].Text)
+			for i, m := range users[1:] {
+				kind, _ := goal.Parse(m.Text)
+				require.Equal(t, goal.KindContinuation, kind, "turn %d", i)
+				require.Contains(t, m.Text, "a&amp;b/main.go")
+			}
+			id := s.ID()
+			require.NoError(t, s.Close())
+			ruleFile(t, e.Workspace, "later/AGENTS.md", "DISCOVERED ON RESTART")
+			cfg.ContextPreparation = true
+			resumed, events := preparedSession(t, cfg, settings, id)
+			send(t, resumed, events, "resume")
+			send(t, resumed, events, "again")
+			req := e.llm.Requests()
+			require.Len(t, req, 4)
+			for i, r := range req {
+				text := strings.Join(r.DeveloperTexts, "\n")
+				assert.NotContains(t, text, "UNRELATED TEMPLATE RULE", "request %d", i)
+				if !tc.enabled {
+					assert.NotContains(t, text, "DISCOVERED ON RESTART")
+					assert.NotContains(t, text, "UPDATED BEFORE NEXT TURN")
+					continue
+				}
+				assert.Contains(t, text, "RULE BEFORE NEXT TURN")
+				assert.Equal(t, i >= 1, strings.Contains(text, "UPDATED BEFORE NEXT TURN"), "request %d", i)
+				assert.Equal(t, i >= 2, strings.Contains(text, "DISCOVERED ON RESTART"), "request %d", i)
+			}
+			assert.Equal(t, req[2].DeveloperTexts, req[3].DeveloperTexts)
+		})
+	}
+}
+
+// The new objective is supplied by the session, while its user_goal
+// record waits for the next run. Do not rely on that record for paths.
+func TestPreparedContextGoalEdit(t *testing.T) {
+	gate := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(gate) })
+	defer finish()
+	e := newEnv(t, fakellm.Reply{Text: "before", Gate: gate}, fakellm.Reply{Text: "after"}, fakellm.Reply{Text: "after restart"})
+	for _, dir := range []string{"goal", "user_goal", "active", "paused", "complete", "blocked"} {
+		ruleFile(t, e.Workspace, dir+"/AGENTS.md", "UNRELATED TEMPLATE RULE "+dir)
+	}
+	ruleFile(t, e.Workspace, "changed/AGENTS.md", "EDITED OBJECTIVE RULE")
+	cfg := preparedConfig(e)
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	opts := session.Options{
+		Interactive: true, Settings: settings,
+		Goals:       goal.Settings{TurnsPerRun: 3, MaxContinuations: 2},
+		SessionsDir: filepath.Join(e.StateDir, "sessions"),
+	}
+	s, err := session.Open(t.Context(), embedded.New(cfg), opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	_, err = s.SetGoal("work on this")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	_, err = s.EditGoal("update changed/main.go")
+	require.NoError(t, err)
+	finish()
+	ev.idle()
+	opts.ID, opts.Resumed = s.ID(), true
+	require.NoError(t, s.Close())
+	again, err := session.Open(t.Context(), embedded.New(cfg), opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = again.Close() })
+	send(t, again, &events{t: t, s: again}, "next")
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	for i, r := range req {
+		text := strings.Join(r.DeveloperTexts, "\n")
+		require.NotContains(t, text, "UNRELATED TEMPLATE RULE")
+		require.Equal(t, i > 0, strings.Contains(text, "EDITED OBJECTIVE RULE"), "request %d", i)
+	}
+	require.Contains(t, req[2].UserTexts, goal.UserSet("update changed/main.go", ""))
+}
+
+// A new goal turn can be preparing while the user interrupts the
+// session or sends an ordinary steer. The session loop must stay live.
+func TestPreparedContextGoalInterrupt(t *testing.T) {
+	for _, action := range []string{"interrupt", "pause", "edit", "steer", "clear"} {
+		t.Run(action, func(t *testing.T) {
+			gate := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(gate) })
+			defer finish()
+			ok := fakellm.Reply{Text: "ok"}
+			e := newEnv(t, fakellm.Reply{Text: "first", Gate: gate}, ok, ok, ok)
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "OBJECTIVE TASK RULE")
+			ruleFile(t, e.Workspace, "user/AGENTS.md", "STEER TASK RULE")
+			ruleFile(t, e.Workspace, "complete/AGENTS.md", "UNRELATED TEMPLATE RULE")
+			cfg, arm, wait, release := gatedProbe(t, e)
+			defer release()
+			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+				Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace), Goals: goal.Settings{TurnsPerRun: 4, MaxContinuations: 2},
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			_, err = s.SetGoal("read api/goal.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			arm()
+			finish()
+			wait()
+			require.Len(t, e.llm.Requests(), 1)
+			switch action {
+			case "interrupt":
+				require.NoError(t, s.Interrupt())
+			case "pause":
+				_, err = s.PauseGoal()
+				require.NoError(t, err)
+			case "edit":
+				_, err = s.EditGoal("update user/current.go")
+				require.NoError(t, err)
+			case "steer", "clear":
+				if action == "clear" {
+					require.NoError(t, s.Clear())
+				}
+				in, err := s.SteerNow("read user/current.go")
+				require.NoError(t, err)
+				ev.until("steer sent", func(event core.Event) bool {
+					sent, ok := event.(session.InputSent)
+					return ok && slices.Contains(sent.IDs, in.ID)
+				})
+			}
+			release()
+			ev.idle()
+			req := e.llm.Requests()
+			if action == "interrupt" || action == "pause" {
+				g, exists := s.Goal()
+				require.True(t, exists)
+				require.Equal(t, goal.StatusPaused, g.Status)
+				require.Equal(t, 1, g.Continuations)
+				require.Len(t, req, 1)
+				return
+			}
+			if action == "edit" {
+				require.Len(t, req, 2)
+				require.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "STEER TASK RULE")
+				users := req[1].UserTexts
+				require.NotEmpty(t, users)
+				require.Equal(t, "update user/current.go", goal.ContinuationObjective(users[len(users)-1]))
+				g, exists := s.Goal()
+				require.True(t, exists)
+				require.Equal(t, 2, g.Continuations)
+				return
+			}
+			if action == "steer" {
+				require.Len(t, req, 3)
+				require.Len(t, req[1].UserTexts, 3)
+				require.Len(t, req[2].UserTexts, 4)
+			} else {
+				require.Len(t, req, 2)
+			}
+			require.Contains(t, req[1].UserTexts, "read user/current.go")
+			text := strings.Join(req[1].DeveloperTexts, "\n")
+			require.Contains(t, text, "STEER TASK RULE")
+			require.NotContains(t, text, "UNRELATED TEMPLATE RULE")
+			if action == "clear" {
+				require.Equal(t, []string{"read user/current.go"}, req[1].UserTexts)
+				_, exists := s.Goal()
+				require.False(t, exists)
+				require.NotContains(t, text, "OBJECTIVE TASK RULE")
+				id := s.ID()
+				require.NoError(t, s.Close())
+				resumed, events := preparedSession(t, cfg, e.settings().WithMode(approval.ModeWorkspace), id)
+				send(t, resumed, events, "follow up")
+				text = strings.Join(e.llm.Requests()[2].DeveloperTexts, "\n")
+				require.Contains(t, text, "STEER TASK RULE")
+				require.NotContains(t, text, "OBJECTIVE TASK RULE")
+			}
+		})
+	}
+}

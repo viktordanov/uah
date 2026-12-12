@@ -22,7 +22,7 @@ func requestWords(req core.Request, servers []string) [][]string {
 	var groups [][]string
 	for _, msg := range req.Messages {
 		if msg.Role != core.RoleDeveloper && !session.IsReportID(msg.ID) {
-			groups = append(groups, submissionWords(session.UserText(msg.ID, msg.Text), servers))
+			groups = append(groups, submissionWords(session.TaskText(msg.ID, msg.Text), servers))
 		}
 	}
 
