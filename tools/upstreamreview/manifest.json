@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "source": "https://github.com/openai/codex",
+  "license": "Apache-2.0",
+  "base": {
+    "tag": "rust-v0.159.1",
+    "commit": "8e68a98ef03cdde76d2e6800791ebdf1b3b95b24"
+  },
+  "candidate": {
+    "tag": "rust-v0.177.1",
+    "commit": "68bee04c62461278e97c4b88a9b04770aaa8539b"
+  },
+  "files": [
+    {
+      "path": "LICENSE",
+      "base_sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+      "candidate_sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"
+    },
+    {
+      "path": "NOTICE",
+      "base_sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+      "candidate_sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915"
+    },
+    {
+      "path": "codex-rs/models-manager/models.json",
+      "base_sha256": "fd219bd9f061278275f528939f82f54d2eb97df4b25c23b022adbe48813d920b",
+      "candidate_sha256": "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068"
+    },
+    {
+      "path": "codex-rs/prompts/templates/review/rubric.md",
+      "base_sha256": "ec60e7f36a1d1c2679ce095c0205ecc56f7dd8fb57707a13ef362072390f219f",
+      "candidate_sha256": "ec60e7f36a1d1c2679ce095c0205ecc56f7dd8fb57707a13ef362072390f219f"
+    },
+    {
+      "path": "codex-rs/core/assets/tools/apply_patch.lark",
+      "base_sha256": "d6367f4826ed608c424b0a308f3d6163527df63c22513d089b91863552f8bfeb",
+      "candidate_sha256": "d6367f4826ed608c424b0a308f3d6163527df63c22513d089b91863552f8bfeb"
+    },
+    {
+      "path": "codex-rs/core/src/tools/handlers/apply_patch_spec.rs",
+      "base_sha256": "d024ebb925f64bcc34420d4db8376798c8e8bc4518e220bce47a7ebee44a345f",
+      "candidate_sha256": "d024ebb925f64bcc34420d4db8376798c8e8bc4518e220bce47a7ebee44a345f"
+    },
+    {
+      "path": "codex-rs/core/src/tools/handlers/request_user_input_spec.rs",
+      "base_sha256": "86ef5b005211ea6cc14c5a99821357a4484cccbb4756c911bbeba3913315d16f",
+      "candidate_sha256": "21c8fa5db1f4317803276cb29b7f1cec34442ac0cf1a910db926e83aed1477f0"
+    },
+    {
+      "path": "codex-rs/core/src/tools/handlers/shell_spec.rs",
+      "base_sha256": "da7cffc9d6d82bc08b537fec6bddf3cd1906a05ba4ab193ecd50325ae3744e04",
+      "candidate_sha256": "b007d3988674ae2d6dc5b37eef2ab010ce323bf5c86bb74afa9e3219b078a0d9"
+    }
+  ],
+  "assets": [
+    {
+      "id": "base-instructions",
+      "kind": "prompt",
+      "path": "codex-rs/models-manager/models.json",
+      "selector": "gpt-6.1-sol",
+      "reference": "internal/instructions/codex_prompt.md",
+      "local": "internal/instructions/default_prompt.md",
+      "local_sha256": "505a50e49b4136dd451f9c6eea07f41f99d49b649ba6f1b660c8fa7f47909a43",
+      "adaptation": "Retain uah identity, Bash and SkillUse, final-message questions and terminal visuals. Exclude Codex Apps and Plugins. Run P7 before any adoption.",
+      "keep": [
+        "You are uah, a coding agent in the user's terminal.",
+        "Bash",
+        "SkillUse",
+        "in the `final` channel"
+      ],
+      "omit": [
+        "functions.exec",
+        "exec_command",
+        "request_user_input_async",
+        "skills.list",
+        "# Apps",
+        "# Plugins",
+        "Mermaid"
+      ],
+      "watch": [
+        "# Apps (Connectors)",
+        "# Plugins and Apps",
+        "## How to use plugins",
+        "## Decision Boundary",
+        "skills.list",
+        "ALL_TOOLS"
+      ],
+      "wire_test": "internal/instructions/default_prompt_test.go#TestDefaultPrompt"
+    },
+    {
+      "id": "review-rubric",
+      "kind": "rubric",
+      "path": "codex-rs/prompts/templates/review/rubric.md",
+      "local": "internal/codereview/prompts/rubric.md",
+      "local_sha256": "ec60e7f36a1d1c2679ce095c0205ecc56f7dd8fb57707a13ef362072390f219f",
+      "adaptation": "Keep the verbatim rubric and uah review validity and continuation policies.",
+      "wire_test": "internal/codereview/codereview_test.go#TestInstructions_IsCodexsRubric"
+    },
+    {
+      "id": "patch-grammar",
+      "kind": "grammar",
+      "path": "codex-rs/core/assets/tools/apply_patch.lark",
+      "local": "internal/patch/apply_patch.lark",
+      "local_sha256": "d6367f4826ed608c424b0a308f3d6163527df63c22513d089b91863552f8bfeb",
+      "adaptation": "Keep the freeform Lark grammar without environment IDs.",
+      "wire_test": "internal/patch/tool_test.go#TestTool_GrammarIsCodexs"
+    },
+    {
+      "id": "patch-tool",
+      "kind": "tool",
+      "path": "codex-rs/core/src/tools/handlers/apply_patch_spec.rs",
+      "selector": "name: \"apply_patch\".to_string(),",
+      "upstream_name": "apply_patch",
+      "local_name": "apply_patch",
+      "local": "internal/patch/tool.go",
+      "adaptation": "Preserve freeform calls and replay of older function calls.",
+      "keep": [
+        "const ToolName = \"apply_patch\"",
+        "FREEFORM",
+        "go:embed apply_patch.lark"
+      ],
+      "watch": [
+        "syntax: \"lark\"",
+        "r#type: \"grammar\"",
+        "include_environment_id",
+        "FREEFORM"
+      ],
+      "wire_test": "internal/engine/embedded/patch_tool_test.go#TestPatch_IsCodexsCustomTool"
+    },
+    {
+      "id": "shell-tool",
+      "kind": "tool",
+      "path": "codex-rs/core/src/tools/handlers/shell_spec.rs",
+      "selector": "name: \"exec_command\".to_string(),",
+      "upstream_name": "exec_command",
+      "local_name": "Bash",
+      "local": "internal/engine/embedded/tools.go",
+      "adaptation": "Keep Bash and uah permission checks. Review shell arguments and namespacing separately.",
+      "keep": [
+        "translators.Bash"
+      ],
+      "watch": [
+        "name: \"write_stdin\".to_string(),",
+        "ToolSpec::Function(ResponsesApiTool {",
+        "ResponsesApiNamespace {",
+        "PERMISSIONS_NAMESPACE",
+        "strict: false",
+        "ExecCommandHandlerOptions"
+      ],
+      "wire_test": "internal/engine/embedded/embedded_test.go#TestEmbedded_RunsToolsAndAnswers"
+    },
+    {
+      "id": "question-tool",
+      "kind": "tool",
+      "path": "codex-rs/core/src/tools/handlers/request_user_input_spec.rs",
+      "selector": "pub const REQUEST_USER_INPUT_TOOL_NAME: &str = \"request_user_input\";",
+      "upstream_name": "request_user_input",
+      "local_name": "request_user_input",
+      "local": "internal/engine/embedded/questiontool.go",
+      "adaptation": "Retain the blocking root-only question tool and uah option previews. Review new namespaces and async capabilities.",
+      "keep": [
+        "engine.QuestionToolName",
+        "questionSchema",
+        "preview",
+        "request_user_input can only be used by the root thread"
+      ],
+      "watch": [
+        "ToolSpec::Function(ResponsesApiTool {",
+        "message_user_spec(ResponsesApiTool {",
+        "\"request_user_input_async\"",
+        "\"send_message_to_user_async\"",
+        "strict: false"
+      ],
+      "wire_test": "internal/engine/embedded/question_test.go#TestQuestions_Offered"
+    },
+    {
+      "id": "model-metadata",
+      "kind": "catalog",
+      "path": "codex-rs/models-manager/models.json",
+      "local": "internal/models/bundled.json",
+      "adaptation": "Compare approved metadata only. The model generator owns catalog updates, provider overrides and default-model decisions.",
+      "fields": [
+        "context_window",
+        "max_context_window",
+        "default_reasoning_level",
+        "supported_reasoning_levels",
+        "minimal_client_version",
+        "supports_reasoning_effort_updates",
+        "service_tiers",
+        "support_verbosity",
+        "default_verbosity",
+        "apply_patch_tool_type",
+        "visibility"
+      ]
+    }
+  ]
+}
