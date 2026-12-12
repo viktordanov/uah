@@ -26,7 +26,7 @@ diff -ru "$scratch/preview-a" "$scratch/preview-b"
 
 Review all four output files before using the [release runbook](../../docs/releasing-packages.md).
 
-- `notes.md` groups commit subjects and omits internal chores, tests and documentation, including changes scoped to `test` or `tests`. Changes to prompts embedded from Markdown under `internal/` can still appear. Edit the bullets to explain what changed for users. Keep the final compare link.
+- `notes.md` groups commit subjects and omits internal chores, tests and documentation, including changes scoped to `test` or `tests`. The draft selects commits that touch `cmd/`, `internal/`, `go.mod` or `go.sum`, excluding test files, test data and READMEs. A change to an embedded Markdown prompt still qualifies, even when the commit also changes maintenance tools. Edit the bullets to explain what changed for users. Keep the final compare link.
 - `Formula/uah.rb` and `uah.rb.diff` show the same update. The patch is relative to the tap root. An already current formula produces an empty patch.
 - `PKGBUILD` uses the two Linux hashes. A new upstream version resets `pkgrel` to `1`. For an existing version the release number stays unchanged.
 

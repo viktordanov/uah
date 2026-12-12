@@ -65,9 +65,7 @@ func readRelease(ctx context.Context, dir, tag string) (release, error) {
 	if prev == "" {
 		return release{}, fmt.Errorf("no earlier stable release tag in %s's local history", tag)
 	}
-	subjects, err := git(ctx, dir, "log", "--no-merges", "--no-notes", "--reverse", "--format=%s", "refs/tags/"+prev+".."+commit,
-		"--", ":(top,glob)**", ":(top,exclude,glob)**/*_test.go", ":(top,exclude,glob)**/testdata/**", ":(top,exclude,glob)**/README.md",
-		":(top,exclude,glob)*.md", ":(top,exclude)docs/", ":(top,exclude)memoria.lock")
+	subjects, err := releaseSubjects(ctx, dir, "refs/tags/"+prev+".."+commit)
 	if err != nil {
 		return release{}, err
 	}
@@ -81,6 +79,14 @@ func readRelease(ctx context.Context, dir, tag string) (release, error) {
 	}
 
 	return r, nil
+}
+
+// Limit the draft to commits that touch the binary, its embedded
+// assets or dependencies. A mixed commit still has a shipped path.
+func releaseSubjects(ctx context.Context, dir, revisions string) ([]byte, error) {
+	return git(ctx, dir, "log", "--no-merges", "--no-notes", "--reverse", "--format=%s", revisions,
+		"--", ":(top)cmd/", ":(top)internal/", ":(top)go.mod", ":(top)go.sum",
+		":(top,exclude,glob)**/*_test.go", ":(top,exclude,glob)**/testdata/**", ":(top,exclude,glob)**/README.md")
 }
 
 func previousTag(tag string, ancestors []string) string {
