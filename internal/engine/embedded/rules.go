@@ -72,21 +72,47 @@ func (cfg *Config) hostPrompt(prompt string) bool {
 // instructions from outside the project stay in the system prompt. No
 // changing @ reference can bring a file from outside the trusted root.
 func (s ruleSource) workspaceText() (string, error) {
+	project, _, err := s.workspaceSections(nil)
+
+	return project, err
+}
+
+// Compare using startup's section names, retaining canonical paths
+// for checks and fingerprints. Never rewrite a rule's own text.
+func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 	rules, err := s.Project.ForPaths([]string{s.Workspace}, true)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	var sections []string
+	var sections, display []string
+	names := make(map[string]string)
+	for _, file := range files {
+		if canonical := s.discoveryPath(file); canonical != file {
+			names[canonical] = file
+		}
+	}
 	for _, rule := range rules {
 		if rule.File != "" {
 			sections = append(sections, ruleText(rule))
+			if name := names[rule.File]; name != "" {
+				rule.File = name
+				display = append(display, ruleText(rule))
+			} else if len(names) > 0 {
+				display = append(display, sections[len(sections)-1])
+			}
 		}
 	}
 	if len(sections) == 0 {
-		return noFiles, nil
+		return noFiles, "", nil
 	}
 
-	return currentFiles + strings.Join(sections, "\n\n"), nil
+	canonical := strings.Join(sections, "\n\n")
+	shown := canonical
+	if len(display) > 0 {
+		shown = strings.Join(display, "\n\n")
+	}
+
+	return currentFiles + canonical, shown, nil
 }
 
 // taskPaths leaves out developer notes, skill bodies, images and MCP
@@ -161,7 +187,18 @@ type projectRules struct {
 
 // Setup named each file by its discovery path. Classify that name
 // without following a link whose target may have changed outside the root.
+func (s ruleSource) discoveryPath(file string) string {
+	for _, root := range [][2]string{{s.alias, s.Workspace}, {s.projectAlias, s.Project.Root}} {
+		if rel, err := filepath.Rel(root[0], file); root[0] != "" && err == nil && filepath.IsLocal(rel) {
+			return filepath.Join(root[1], rel)
+		}
+	}
+
+	return file
+}
+
 func (s ruleSource) projectFile(file string) bool {
+	file = s.discoveryPath(file)
 	for _, root := range []string{s.Project.Root, s.projectAlias} {
 		if rel, err := filepath.Rel(root, file); root != "" && err == nil && filepath.IsLocal(rel) {
 			return true
@@ -192,7 +229,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 		}
 	}
 	version := func(text string) string { return fingerprint(text + "\x00" + strings.TrimSpace(user)) }
-	project, err := s.source.workspaceText()
+	project, display, err := s.source.workspaceSections(f.InstructionFiles)
 	if err != nil {
 		// A patch fingerprints its rendered update. Bind the last
 		// trusted body to this prompt before making it durable, so
@@ -205,7 +242,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 
 		return projectRules{err: err}
 	}
-	inPrompt := (project == noFiles && loaded == "") || strings.TrimPrefix(project, currentFiles) == loaded
+	inPrompt := display == loaded
 	if s.baseline == "" && inPrompt {
 		s.baseline = fingerprint(contextprep.Update(contextprep.InstructionsTopic, project))
 	}

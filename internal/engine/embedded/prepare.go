@@ -49,7 +49,9 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		text := contextprep.Prepare(ctx, f, w.modules(req).Adapters()...)
 		corrections = append(corrections, contextMessage(cmp.Or(text, contextprep.Empty), workspace, permissions, version))
 		s.opened = true
-		s.paths = nil
+		// A pending steer survives the clear. Recheck its named paths
+		// from scratch, discarding changes for unrelated earlier tasks.
+		s.paths = s.pending.paths()
 		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
 		s.delivered = nil
 		s.patchDirectories = nil

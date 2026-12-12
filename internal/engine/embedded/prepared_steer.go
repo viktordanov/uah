@@ -4,6 +4,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/session"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -59,4 +64,64 @@ func (s *preparedState) acceptSteer(state permissionState, paths []string, messa
 		}
 	}
 	s.rememberPaths(paths)
+	if len(paths) > 0 {
+		for _, in := range messages {
+			if in.Role != core.RoleDeveloper {
+				s.pending.add(in.ID, paths)
+				break
+			}
+		}
+	}
+}
+
+// Keep only accepted, unanswered steer paths. A clear can be prepared
+// before delivery reaches the store, or during a previous turn's reply.
+// Store callbacks must not wait behind a running preparation probe.
+type pendingScopes struct {
+	mu    sync.Mutex
+	tasks []pendingScope
+}
+
+type pendingScope struct {
+	id       string
+	paths    []string
+	recorded bool
+}
+
+func (p *pendingScopes) add(id string, paths []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tasks = append(p.tasks, pendingScope{id: id, paths: paths})
+	p.tasks = p.tasks[max(0, len(p.tasks)-128):]
+}
+
+func (p *pendingScopes) observe(_ session.ID, item sessionstore.Item) {
+	if item.Kind != sessionstore.ItemInput && item.Kind != sessionstore.ItemModelResponse {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if item.Kind == sessionstore.ItemModelResponse {
+		p.tasks = slices.DeleteFunc(p.tasks, func(t pendingScope) bool { return t.recorded })
+	} else if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
+		for i, t := range p.tasks {
+			if t.id == string(in.ID) {
+				p.tasks[i].recorded = true
+			}
+		}
+	}
+}
+
+func (p *pendingScopes) paths() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var paths []string
+	for _, t := range slices.Backward(p.tasks) {
+		paths = append(paths, t.paths...)
+		if len(paths) >= 128 {
+			break
+		}
+	}
+
+	return paths[:min(len(paths), 128)]
 }

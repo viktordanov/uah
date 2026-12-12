@@ -47,10 +47,11 @@ func contextMessage(text string, fingerprints ...string) core.UserInput {
 // workspace baseline lets the patch gate verify rules already in the
 // host prompt before any correction was needed.
 type preparedState struct {
-	mu     sync.Mutex
-	opened bool
-	modes  preparedModes
-	known  map[string]string
+	mu      sync.Mutex
+	opened  bool
+	modes   preparedModes
+	pending pendingScopes
+	known   map[string]string
 	// Retain the last trusted project correction separately from the
 	// active scope cache. A clear can need it if a refresh fails.
 	lastProject ruleUpdate
