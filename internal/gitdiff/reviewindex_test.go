@@ -127,7 +127,7 @@ func TestReviewMapIndexConflicts(t *testing.T) {
 
 func TestReviewMapIndexSharedLimits(t *testing.T) {
 	t.Run("distinct paths", func(t *testing.T) {
-		r := newRepo(t)
+		r := repoWithEmptyBase(t)
 		for i := range 200 {
 			r.write(fmt.Sprintf("%03d", i), "one\n")
 		}
@@ -142,7 +142,7 @@ func TestReviewMapIndexSharedLimits(t *testing.T) {
 		assert.Contains(t, partial.Problem, "limits")
 	})
 	t.Run("hunks per path", func(t *testing.T) {
-		r := newRepo(t)
+		r := repoWithEmptyBase(t)
 		r.write("extra", strings.Repeat("line\n", 1001))
 		r.git("add", "--", "extra")
 		require.NoError(t, os.Remove(filepath.Join(r.dir, "extra")))
@@ -169,7 +169,7 @@ func TestReviewMapIndexSkipsFilters(t *testing.T) {
 }
 
 func TestReviewMapUntrackedLinkSharesByteLimit(t *testing.T) {
-	r := newRepo(t)
+	r := repoWithEmptyBase(t)
 	data := strings.Repeat("x", 512<<10)
 	for i := range 16 {
 		r.write(fmt.Sprintf("%02d", i), data)

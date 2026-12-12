@@ -55,7 +55,8 @@ func Root(ctx context.Context, dir string) (string, error) {
 		return "", ErrNotRepo
 	}
 
-	return strings.TrimSpace(out), nil
+	// Whitespace, including a newline, can be part of the checkout name.
+	return strings.TrimSuffix(out, "\n"), nil
 }
 
 // hasHead reports whether the repository has a commit yet.

@@ -1,8 +1,10 @@
 package gitdiff_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -75,16 +77,45 @@ func TestReviewMapTargets(t *testing.T) {
 	assert.True(t, commit.Unchanged(t.Context()), "a fixed commit ignores work tree updates")
 }
 
+// Probe a known absent ref independently. Only an unsupported option
+// permits the older Git behavior. Other Git failures fail the test.
+func supportsRefExists(t *testing.T, dir string) bool {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", "show-ref", "--exists", "refs/heads/main")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.CombinedOutput()
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	require.True(t, ok, "checking absent main: %v, %s", err, out)
+	if exit.ExitCode() == 129 {
+		require.Contains(t, string(out), "unknown option")
+		require.Contains(t, string(out), "exists")
+
+		return false
+	}
+	require.Equal(t, 2, exit.ExitCode(), string(out))
+
+	return true
+}
+
 func TestReviewMapUnbornAndMovedRefs(t *testing.T) {
 	r := newRepo(t)
 	r.write("x.go", "old\n")
 	r.git("add", "x.go")
 	r.write("new.go", "new\n")
-	first := snapshot(t, r.dir, gitdiff.ReviewTarget{})
-	assert.Equal(t, r.git("hash-object", "-t", "tree", os.DevNull), first.Base)
-	assert.True(t, first.Unchanged(t.Context()), "an unborn branch has a verifiable empty base")
-	assert.True(t, first.Overlaps(filepath.Join(r.dir, "x.go"), 1, 1))
-	assert.True(t, first.Overlaps(filepath.Join(r.dir, "new.go"), 1, 1))
+	first, err := gitdiff.CaptureReview(t.Context(), r.dir, gitdiff.ReviewTarget{})
+	require.NoError(t, err)
+	if supportsRefExists(t, r.dir) {
+		require.Empty(t, first.Problem)
+		assert.Equal(t, r.git("hash-object", "-t", "tree", os.DevNull), first.Base)
+		assert.True(t, first.Unchanged(t.Context()), "an unborn branch has a verifiable empty base")
+		assert.True(t, first.Overlaps(filepath.Join(r.dir, "x.go"), 1, 1))
+		assert.True(t, first.Overlaps(filepath.Join(r.dir, "new.go"), 1, 1))
+	} else {
+		assert.Contains(t, first.Problem, "HEAD")
+		assert.Empty(t, first.Base)
+		assert.False(t, first.Unchanged(t.Context()))
+	}
 	r.commit("initial")
 	assert.False(t, first.Unchanged(t.Context()))
 	old := snapshot(t, r.dir, gitdiff.ReviewTarget{Commit: "HEAD"})
@@ -96,8 +127,17 @@ func TestReviewMapUnbornAndMovedRefs(t *testing.T) {
 	assert.False(t, old.Unchanged(t.Context()), "the commit reference moved")
 }
 
-func TestReviewMapBounds(t *testing.T) {
+// Map limits must be tested even on Git versions without show-ref --exists.
+func repoWithEmptyBase(t *testing.T) *repo {
+	t.Helper()
 	r := newRepo(t)
+	r.git("commit", "-q", "--allow-empty", "-m", "root")
+
+	return r
+}
+
+func TestReviewMapBounds(t *testing.T) {
+	r := repoWithEmptyBase(t)
 	for i := range 210 {
 		r.write(fmt.Sprintf("%03d-%s", i, strings.Repeat("x", 130)), "secret body")
 	}
@@ -202,7 +242,7 @@ func TestReviewMapRootAndMergeFirstParent(t *testing.T) {
 
 func TestReviewMapTrackedLineLimit(t *testing.T) {
 	t.Run("one hunk", func(t *testing.T) {
-		r := newRepo(t)
+		r := repoWithEmptyBase(t)
 		r.write("a", "kept\n")
 		r.write("b", strings.Repeat("line\n", 2000))
 		r.git("add", "a", "b")
@@ -332,6 +372,34 @@ func TestReviewMapUnresolvedHEAD(t *testing.T) {
 			assert.Empty(t, m.Base)
 			assert.False(t, m.Overlaps(filepath.Join(r.dir, "file"), 1, 1))
 			assert.False(t, m.Unchanged(t.Context()), "two failed lookups cannot verify a review")
+		})
+	}
+}
+
+func TestReviewMapRootTrailingWhitespace(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	sibling := newRepoAt(t, filepath.Join(parent, "project"))
+	sibling.write("other", "base\n")
+	sibling.commit("base")
+	sibling.write("other", "foreign\n")
+	for name, suffix := range map[string]string{"space": " ", "tab": "\t", "newline": "\n"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRepoAt(t, sibling.dir+suffix)
+			r.write("nested/file", "before\n")
+			r.commit("base")
+			r.write("nested/file", "after\n")
+			sub := filepath.Join(r.dir, "nested")
+			root, err := gitdiff.Root(t.Context(), sub)
+			require.NoError(t, err)
+			require.Equal(t, r.dir, root)
+			m := snapshot(t, sub, gitdiff.ReviewTarget{})
+			assert.True(t, m.Overlaps(filepath.Join(sub, "file"), 1, 1))
+			assert.False(t, m.Overlaps(filepath.Join(sibling.dir, "other"), 1, 1))
+			sibling.write("other", "foreign "+name+"\n")
+			assert.True(t, m.Unchanged(t.Context()))
+			r.write("nested/file", "changed\n")
+			assert.False(t, m.Unchanged(t.Context()))
 		})
 	}
 }
