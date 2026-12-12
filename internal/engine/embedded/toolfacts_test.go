@@ -211,3 +211,31 @@ func TestEmbedded_ToolFactsLateDuringAutomaticSummary(t *testing.T) {
 	assert.Contains(t, got, "LateResult")
 	assert.Contains(t, got, "` exit 5")
 }
+
+func TestEmbedded_ToolFactsEditAcrossWorkspaces(t *testing.T) {
+	e := newEnv(t,
+		fakellm.Reply{Calls: []fakellm.Call{{Name: "apply_patch", Custom: true, Args: "*** Begin Patch\n*** Add File: src/main.go\n+one\n*** End Patch"}}},
+		fakellm.Reply{Text: "patched"}, fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "done"},
+		fakellm.Reply{Commands: []string{"cat src/main.go"}}, fakellm.Reply{Text: "read"},
+		fakellm.Reply{Text: "summary"}, fakellm.Reply{Text: "done"},
+	)
+	s, ev := e.open(t, e.compacting(0), "")
+	ask(t, s, ev, "patch")
+	require.NoError(t, s.Compact())
+	ask(t, s, ev, "first")
+	edited := filepath.Join(e.Workspace, "src/main.go")
+	assert.Contains(t, latestLedger(t, e, s.ID()), edited+" (new, +1)")
+	id := s.ID()
+	require.NoError(t, s.Close())
+	e.Workspace = t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(e.Workspace, "src"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "src/main.go"), []byte("other"), 0o600))
+	s, ev = e.open(t, e.compacting(0), id)
+	ask(t, s, ev, "look in the new workspace")
+	assert.Contains(t, latestLedger(t, e, id), edited+" (new, +1)", "the saved ledger must work before another compaction")
+	require.NoError(t, s.Compact())
+	ask(t, s, ev, "second")
+	got := latestLedger(t, e, id)
+	assert.Contains(t, got, edited+" (new, +1)")
+	assert.Contains(t, got, "Files mentioned: src/main.go")
+}

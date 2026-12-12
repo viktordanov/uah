@@ -374,11 +374,11 @@ func (m *Manager) prepareWait(ctx context.Context, parentID string, ids []string
 	}()
 	for {
 		m.mu.Lock()
-		result, found := m.finalStatuses(ctx, parentID, ids)
+		statuses, deliveries := m.finalStatuses(parentID, ids)
 		changed := m.changed
 		m.mu.Unlock()
-		if found {
-			return result, nil
+		if len(statuses) > 0 {
+			return m.fitWait(ctx, statuses, deliveries)
 		}
 		if err := ctx.Err(); err != nil {
 			return waitResult{}, fmt.Errorf("the wait stopped: %w", err)
@@ -393,15 +393,16 @@ func (m *Manager) prepareWait(ctx context.Context, parentID string, ids []string
 	}
 }
 
-// Fit the result before reserving any notification. Holding the manager
-// lock keeps a follow-up from changing the generation between these steps.
-// Even a result too large to return a single status ends the wait.
-func (m *Manager) finalStatuses(ctx context.Context, parentID string, ids []string) (waitResult, bool) {
-	if ctx.Err() != nil {
-		return waitResult{}, false
-	}
+// Snapshot each final generation once under m.mu. Reserve even a batch
+// that might not fit so a concurrent wake cannot lose the previous
+// notification or deliver it twice while the wait is encoding.
+func (m *Manager) finalStatuses(parentID string, ids []string) (map[string]Status, map[string]*waitDelivery) {
+	deliveries := map[string]*waitDelivery{}
 	out := map[string]Status{}
 	for _, id := range ids {
+		if _, seen := out[id]; seen {
+			continue
+		}
 		c, ok := m.find(parentID, id)
 		switch {
 		case !ok:
@@ -410,31 +411,40 @@ func (m *Manager) finalStatuses(ctx context.Context, parentID string, ids []stri
 			// The next change says whether the note reached the live run.
 		case c.status.Final():
 			out[id] = c.reported()
-		}
-	}
-	if len(out) == 0 {
-		return waitResult{}, false
-	}
-	result := newWaitResult(out, false)
-	// Fitting a large status can race a cancellation. A canceled wait
-	// must leave each completed generation available to leaveWait.
-	if ctx.Err() != nil {
-		return waitResult{}, false
-	}
-	for id, status := range result.Status {
-		// A status can fit without its batch. Keep that generation's
-		// notification available even if new work precedes a retry.
-		if len(status.outcomes) != len(result.Facts[id]) {
-			continue
-		}
-		if c, ok := m.find(parentID, id); ok {
-			if delivery := c.reserveDelivery(); delivery != nil {
-				result.pending = append(result.pending, delivery)
+			if d := c.reserveDelivery(); d != nil {
+				deliveries[id] = d
 			}
 		}
 	}
 
-	return result, true
+	return out, deliveries
+}
+
+// Encode without m.mu. Return omitted generations immediately and let
+// the coordinator settle only complete results. finishWait checks the
+// frozen child and generation, even after a replacement or a wake.
+func (m *Manager) fitWait(ctx context.Context, statuses map[string]Status, deliveries map[string]*waitDelivery) (waitResult, error) {
+	var result waitResult
+	if ctx.Err() == nil {
+		result = newWaitResult(statuses, false)
+	}
+	err := ctx.Err()
+	var dropped []*waitDelivery
+	for id, d := range deliveries {
+		if status, ok := result.Status[id]; err == nil && ok && len(status.outcomes) == len(result.Facts[id]) {
+			result.pending = append(result.pending, d)
+		} else {
+			dropped = append(dropped, d)
+		}
+	}
+	if len(dropped) > 0 {
+		m.finishWait(dropped, false)
+	}
+	if err != nil {
+		return waitResult{}, fmt.Errorf("the wait stopped: %w", err)
+	}
+
+	return result, nil
 }
 
 // closeAgent closes a child and its descendants and returns its status

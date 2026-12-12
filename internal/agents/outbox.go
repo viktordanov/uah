@@ -139,8 +139,8 @@ func (m *Manager) leaveWait(c *child) {
 	}
 }
 
-// advance starts a generation under the manager lock. Even a waiter still
-// present can no longer return the displaced answer. Deliver it now.
+// advance starts a generation under the manager lock. Deliver the old
+// answer now unless a wait already reserved it.
 func (m *Manager) advance(c *child) {
 	m.flushNote(c)
 	c.delivery = nil // an in-flight receipt owns its frozen generation

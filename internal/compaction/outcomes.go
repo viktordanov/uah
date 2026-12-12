@@ -1,7 +1,6 @@
 package compaction
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -68,7 +67,6 @@ func extractFacts(items []llm.Item, outcomes []Outcome, skillAt map[string]int) 
 	agents := map[string]string{}
 	readPaths := map[string]bool{}
 	uncertain := map[string]bool{}
-	roots := map[string]bool{}
 	for _, o := range outcomes {
 		if o.CallID == "" || o.JobID == "" || seen[o.JobID] {
 			continue
@@ -78,7 +76,8 @@ func extractFacts(items []llm.Item, outcomes []Outcome, skillAt map[string]int) 
 			f.Failing = append(f.Failing, FailedCommand{Command: o.Command, Directory: o.Directory, Exit: *o.Exit, Tail: o.Tail})
 		}
 		for _, edit := range o.Edits {
-			roots[o.Directory] = true
+			// A saved ledger can be reused after a workspace change
+			// before the next compaction. Preserve the approved target.
 			edit.Path = patch.Resolve(o.Directory, edit.Path)
 			if o.FromChild || edit.Uncertain {
 				uncertain[edit.Path] = true
@@ -104,7 +103,7 @@ func extractFacts(items []llm.Item, outcomes []Outcome, skillAt map[string]int) 
 		}
 	}
 	f.Skills = orderedSkills(items, loads)
-	f.displayEdits(roots, uncertain)
+	f.markUncertain(uncertain)
 	f.Mentioned = slices.DeleteFunc(f.Mentioned, func(p string) bool {
 		return readPaths[p] || slices.ContainsFunc(f.Changed, func(c FileChange) bool { return c.Path == p })
 	})
@@ -136,22 +135,10 @@ func (f *Facts) mentions(items []llm.Item) []skillLoad {
 
 // Reports from different runs can arrive in either order. Count
 // observed changes, but never infer final state from a child wait.
-func (f *Facts) displayEdits(roots, uncertain map[string]bool) {
+func (f *Facts) markUncertain(uncertain map[string]bool) {
 	for i, change := range f.Changed {
 		if uncertain[change.Path] {
 			f.Changed[i].Created, f.Changed[i].Deleted = false, false
-		}
-	}
-	// A shared workspace permits short display paths. Keep full
-	// identities when a child edits a different workspace.
-	if len(roots) != 1 {
-		return
-	}
-	for root := range roots {
-		for i, change := range f.Changed {
-			if rel, err := filepath.Rel(root, change.Path); err == nil && filepath.IsLocal(rel) {
-				f.Changed[i].Path = rel
-			}
 		}
 	}
 }

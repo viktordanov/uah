@@ -226,7 +226,7 @@ func TestExtractFacts_PatchTargets(t *testing.T) {
 	parent := compaction.Outcome{CallID: "p", JobID: "p", Directory: "/work", Edits: []compaction.FileChange{{Path: "x.go", Created: true, Added: 2}}}
 	child := compaction.Outcome{CallID: "c", JobID: "c", Directory: "/work", FromChild: true, Edits: []compaction.FileChange{{Path: "./x.go", Deleted: true, Removed: 2}}}
 	got := compaction.ExtractFacts(nil, parent, child).Changed
-	require.Equal(t, []compaction.FileChange{{Path: "x.go", Added: 2, Removed: 2}}, got)
+	require.Equal(t, []compaction.FileChange{{Path: "/work/x.go", Added: 2, Removed: 2}}, got)
 	child.Directory = "/another"
 	child.Edits[0].Path = "x.go"
 	got = compaction.ExtractFacts(nil, parent, child).Changed

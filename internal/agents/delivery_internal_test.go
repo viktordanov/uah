@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -96,6 +98,75 @@ func TestWaitDelivery(t *testing.T) {
 				if c.gen > 1 {
 					require.NotEqual(t, c.gen, c.waited)
 				}
+			})
+		})
+	}
+}
+
+func TestWaitWakeDuringFit(t *testing.T) {
+	for _, outcome := range []string{"complete", "oversize", "canceled"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := New(Config{})
+				c := newChild("child", "owner", "", "Ada")
+				defer c.cancel()
+				c.s, c.gen, c.waiters = &session.Session{}, 1, 1
+				m.children[c.id] = c
+				var notes []string
+				m.parents[c.parent] = engine.AgentParent{Inject: func(text string) (func(), bool) {
+					notes = append(notes, text)
+					return nil, true
+				}}
+				c.status = Status{State: engine.AgentCompleted, Message: "original"}
+				c.outcomes = []compaction.Outcome{{CallID: "c", JobID: "j", Command: "build", Exit: new(2)}}
+				m.notify(c)
+				ids := []string{c.id, c.id}
+				if outcome == "oversize" {
+					ids = append(ids, strings.Repeat("\\", 40001))
+				}
+				m.mu.Lock()
+				statuses, reservations := m.finalStatuses(c.parent, ids)
+				m.mu.Unlock()
+				require.Equal(t, 1, reservations[c.id].pending)
+				// Process another wake after snapshot and before encoding.
+				m.mu.Lock()
+				m.observe(c, core.RunStarted{})
+				c.status = Status{State: engine.AgentCompleted, Message: "next"}
+				m.notifyLocked(c)
+				m.mu.Unlock()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if outcome == "canceled" {
+					cancel()
+				}
+				result, err := m.fitWait(ctx, statuses, reservations)
+				if outcome == "canceled" {
+					require.ErrorIs(t, err, context.Canceled)
+				} else {
+					require.NoError(t, err)
+				}
+				if outcome == "complete" {
+					require.Equal(t, "original", result.Status[c.id].Message)
+					require.Equal(t, "j", result.Facts[c.id][0].JobID)
+					m.finishWait(result.pending, true)
+				} else {
+					require.Empty(t, result.pending)
+				}
+				synctest.Wait()
+				require.Zero(t, reservations[c.id].pending)
+				require.Zero(t, c.waited)
+				require.True(t, c.deferredNote)
+				if outcome == "complete" {
+					require.Empty(t, notes)
+				} else {
+					require.Len(t, notes, 1)
+					require.Contains(t, notes[0], "original")
+				}
+				m.mu.Lock()
+				m.leaveWait(c)
+				m.mu.Unlock()
+				synctest.Wait()
+				require.Contains(t, notes[len(notes)-1], "next")
 			})
 		})
 	}
