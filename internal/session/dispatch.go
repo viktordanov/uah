@@ -204,6 +204,14 @@ func (s *Session) setLive(prev, next, run Settings) Settings {
 	return took
 }
 
+// InterruptOnce requests a graceful stop, even if a watchdog's first
+// request already reached a run whose start event was still in flight.
+func (s *Session) InterruptOnce() error {
+	_, err := call[struct{}](s, cmdInterrupt{gentle: true})
+
+	return err
+}
+
 // interruptLive stops the live run, or the run that is starting.
 func (s *Session) interruptLive() {
 	s.declinePending(true) // a run waiting for the user cannot stop

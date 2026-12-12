@@ -53,11 +53,13 @@ func branchRepo(t *testing.T, dir string) string {
 func TestReviewCommand(t *testing.T) {
 	t.Parallel()
 	llm := fakellm.New(t)
-	llm.Route("Review the code changes against the base branch 'main'",
-		fakellm.Reply{Commands: []string{"echo looked"}}, fakellm.Reply{Text: reviewAnswer},
-		fakellm.Reply{Commands: []string{"echo again"}}, fakellm.Reply{Text: reviewAnswer},
-	)
 	e, env := modelEnv(t, llm)
+	path := filepath.Join(e.Workspace, "a.go")
+	answer := strings.NewReplacer("/w/a.go", path, `"end":4`, `"end":3`).Replace(reviewAnswer)
+	llm.Route("Review the code changes against the base branch 'main'",
+		fakellm.Reply{Commands: []string{"echo looked"}}, fakellm.Reply{Text: answer},
+		fakellm.Reply{Commands: []string{"echo again"}}, fakellm.Reply{Text: answer},
+	)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -68,10 +70,10 @@ func TestReviewCommand(t *testing.T) {
 
 	require.Equal(t, 0, res.code, res.stderr)
 	assert.Regexp(t, `^REVIEW  changes against 'main'\n        1 finding \(1 P1\) · ✗ patch is incorrect · confidence 70% · [0-9]+s · \S+ xhigh · [0-9.]+k? tokens\n\n`+
-		`One bug\.\n\nP1  Check the error  80%\n    /w/a\.go:3-4\n    It is dropped\.\n$`, res.stdout, "plain text, not a terminal")
+		`One bug\.\n\nP1  Check the error  80%\n    a\.go:3\n    It is dropped\.\n$`, res.stdout, "plain text, not a terminal")
 	data, err := os.ReadFile(out)
 	require.NoError(t, err)
-	assert.Equal(t, "One bug.\n\nReview comment:\n\n- [P1] Check the error — /w/a.go:3-4\n  It is dropped.", string(data), "-o writes Codex's text")
+	assert.Equal(t, "One bug.\n\nReview comment:\n\n- [P1] Check the error — "+path+":3-3\n  It is dropped.", string(data), "-o writes Codex's text")
 	assert.Contains(t, res.stderr, "uah review · changes against 'main' · ")
 	assert.Contains(t, res.stderr, "→ RAN     echo looked", "the reviewer's steps, shaped")
 	assert.Regexp(t, `review: 1 finding \(1 P1\) · ✗ patch is incorrect · confidence 70% · [0-9.]+s · \S+, effort xhigh · [0-9,]+ in \([0-9,]+ cached\) · [0-9,]+ out tokens`, res.stderr)
@@ -122,9 +124,10 @@ func TestReviewCommandInstructions(t *testing.T) {
 	assert.Contains(t, res.stderr, "uah review · changes against 'main': focus on the parser · ")
 	req := lastRequest(t, llm)
 	require.NotEmpty(t, req.UserTexts)
-	assert.Equal(t, "Review the code changes against the base branch 'main'. The merge base commit for this comparison is "+base+
-		". Run `git diff "+base+"` to inspect the changes relative to main. Provide prioritized, actionable findings.\n\n"+
-		"Additional review instructions from the user:\nfocus on the parser", req.UserTexts[0])
+	assert.Contains(t, req.UserTexts[0], "Review the code changes against the base branch 'main'. The merge base commit for this comparison is "+base+
+		". Run `git diff "+base+"` to inspect the changes relative to main. Provide prioritized, actionable findings.\n\n")
+	assert.Contains(t, req.UserTexts[0], `"a.go" +2-3`)
+	assert.True(t, strings.HasSuffix(req.UserTexts[0], "Additional review instructions from the user:\nfocus on the parser"))
 	var doc struct{ Target, Instructions string }
 	require.NoError(t, json.Unmarshal([]byte(res.stdout), &doc), res.stdout)
 	assert.Equal(t, "changes against 'main'", doc.Target)

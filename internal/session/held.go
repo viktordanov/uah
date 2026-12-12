@@ -3,6 +3,7 @@ package session
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,16 +26,24 @@ import (
 // start holds them again. Keeping new ones counts as activity, so the
 // session is the latest for --last.
 func (s *Session) saveHeld() {
-	var texts []string
+	if s.sessionsDir == "" {
+		return
+	}
+	var texts, ids []string
 	for _, in := range slices.Concat(s.startHeld, s.held) {
 		texts = append(texts, in.Text)
+		id := ""
+		if heldPrefix(in.ID) != "" {
+			id = in.ID
+		}
+		ids = append(ids, id)
 	}
-	if s.sessionsDir == "" || slices.Equal(texts, s.savedHeld) {
+	if slices.Equal(texts, s.savedHeld) && slices.Equal(ids, s.savedHeldIDs) {
 		return
 	}
 	grew := len(texts) > len(s.savedHeld)
 	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Held = texts
+		sc.Held, sc.HeldIDs = texts, ids
 		if grew {
 			sc.LastActivity = time.Now().UTC()
 		}
@@ -42,7 +51,7 @@ func (s *Session) saveHeld() {
 		return true
 	})
 	if err == nil {
-		s.savedHeld = texts // else the next message, or the close, tries again
+		s.savedHeld, s.savedHeldIDs = texts, ids // else the next message, or the close, tries again
 	}
 	s.warnIf(err)
 }
@@ -52,8 +61,13 @@ func (s *Session) saveHeld() {
 // a review's hand-over says so in a notice (heldRoom).
 func (s *Session) restoreHeld(sc Sidecar) {
 	note := ""
-	for _, text := range sc.Held {
-		s.held = append(s.held, core.UserInput{ID: uuid.NewString(), Text: text})
+	ids := sc.heldIDs()
+	for i, text := range sc.Held {
+		id := ids[i]
+		if id == "" {
+			id = uuid.NewString()
+		}
+		s.held = append(s.held, core.UserInput{ID: id, Text: text})
 		switch {
 		case codereview.IsInterrupted(text):
 			note = cmp.Or(note, reviewInterruptedNote)
@@ -61,10 +75,53 @@ func (s *Session) restoreHeld(sc Sidecar) {
 			note = reviewHeldNote
 		}
 	}
-	s.savedHeld = sc.Held
+	s.savedHeld, s.savedHeldIDs = sc.Held, sc.HeldIDs
 	if note != "" {
 		s.emit(Notice{At: time.Now(), Level: LevelInfo, Message: note})
 	}
+}
+
+// heldPrefix identifies origins that survive a rewind or reopen.
+func heldPrefix(id string) string {
+	if strings.HasPrefix(id, InjectedIDPrefix) {
+		return InjectedIDPrefix
+	}
+
+	return ""
+}
+
+// Rewind replays a cut message as new work. Reopening the session keeps
+// that new identity until the message reaches a run that started.
+func replayHeld(in core.UserInput) core.UserInput {
+	return core.UserInput{ID: heldPrefix(in.ID) + uuid.NewString(), Text: in.Text}
+}
+
+// A partial parallel array cannot bind IDs to messages. Reject both
+// occurrences of a repeated ID, even when their text is identical.
+func (sc Sidecar) heldIDs() []string {
+	ids := make([]string, len(sc.Held))
+	if len(sc.HeldIDs) != len(ids) {
+		return ids
+	}
+	first := make(map[string]int)
+	for i, id := range sc.HeldIDs {
+		prefix := heldPrefix(id)
+		if prefix == "" {
+			continue
+		}
+		u, err := uuid.Parse(id[len(prefix):])
+		if err != nil || prefix+u.String() != id {
+			continue
+		}
+		if j, seen := first[id]; seen {
+			ids[j] = ""
+			continue
+		}
+		first[id] = i
+		ids[i] = id
+	}
+
+	return ids
 }
 
 // reviewHeldNote and reviewInterruptedNote say, on resume, that a

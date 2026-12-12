@@ -181,8 +181,18 @@ func (r Record) matches(covered []llm.Item) error {
 // recording it; a skill a $mention loaded comes with its message.
 func Coverable(input []llm.Item) int {
 	n := len(input) - 1
-	for n > 0 && (IsUserMessage(input[n]) || isMentionedSkill(input[n]) || input[n].Type == llm.ItemConfigurationUpdate) {
-		n-- // the pending turn's messages, a skill its $mention loaded and an effort update among them
+	// A late tool result can follow or split the pending messages.
+	// Keep it with them, but still cover ordinary trailing results.
+	for i := n; i > 0; i-- {
+		item := input[i]
+		switch {
+		case IsUserMessage(item), isMentionedSkill(item), item.Type == llm.ItemConfigurationUpdate:
+			n = i - 1
+		case item.Type == llm.ItemToolResult:
+			continue
+		default:
+			return n
+		}
 	}
 
 	return max(n, 0)
@@ -218,6 +228,12 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 // becomes a user-role note, so no output lacks its call. A record that
 // covers nothing only elides and deletes.
 func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
+	return rec.uniqueElisions(input).apply(input)
+}
+
+// apply rewrites the input with elisions already resolved against the
+// complete request. The input may be just its covered prefix.
+func (rec Record) apply(input []llm.Item) ([]llm.Item, error) {
 	if rec.Covered <= 0 || len(input) == 0 {
 		return Delete(Elide(input, rec.Elided), rec.Deleted), nil
 	}

@@ -189,7 +189,10 @@ func newReviewStyles(t render.Theme) reviewStyles {
 func (o *reviewOutput) print(w io.Writer) {
 	st := newReviewStyles(render.Amber)
 	r := o.finished.Output
-	head := []string{st.bold.Render(r.Counts())}
+	head := []string{st.bold.Render(r.Headline())}
+	if reason := r.ValidityReason; reason != "" {
+		head = append(head, st.warn.Render(reason))
+	}
 	switch v, correct := r.Verdict(); {
 	case correct > 0:
 		head = append(head, st.ok.Render(v))

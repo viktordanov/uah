@@ -2,22 +2,47 @@ package agents
 
 import (
 	"encoding/json"
+	"slices"
+	"unicode/utf8"
 
 	"github.com/viktordanov/uah-core/harness/operation"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 )
 
-// resultBudget bounds the final messages in one tool result, in
-// characters, below the runner's cap on a remote job's result (40,000), so
-// the runner never cuts the JSON.
+// resultBudget bounds the unescaped messages before measuring the
+// complete wait result against the runner's limit.
 const resultBudget = 36_000
+
+// factsBudget leaves room under the remote job cap for status keys,
+// JSON framing and the parent's wait result. Keep whole records, newest
+// first when needed. A partial command cannot prove a successful rerun.
+const factsBudget = 2_500
+
+func boundFacts(facts []compaction.Outcome, budget int) []compaction.Outcome {
+	var kept []compaction.Outcome
+	for _, fact := range slices.Backward(facts) {
+		b, err := json.Marshal(fact)
+		if err != nil || len(b)+1 > budget {
+			// Keep a chronological suffix. Skipping a large delete and
+			// forwarding an older create would misrepresent this child.
+			break
+		}
+		kept = append(kept, fact)
+		budget -= len(b) + 1
+	}
+	slices.Reverse(kept)
+
+	return kept
+}
 
 // Status is a child's state; Message is a completed child's final answer
 // or an errored child's error.
 type Status struct {
-	State   string
-	Message string
+	State    string
+	Message  string
+	outcomes []compaction.Outcome
 }
 
 // Final reports whether the child has stopped working: wait returns it.
@@ -54,6 +79,14 @@ const toldNote = "(its final answer is in the <subagent_notification> you alread
 // its answer again. It holds m.mu.
 func (c *child) reported() Status {
 	s := c.status
+	if c.notified != c.gen {
+		s.outcomes = slices.Clone(c.outcomes)
+	}
+	// A retry can recover a batch omitted from an earlier wait.
+	// A live notification already delivered the complete batch.
+	if c.told == c.gen {
+		s.outcomes = nil
+	}
 	if !c.review && c.told > 0 && c.told == c.gen && s.State == engine.AgentCompleted && s.Message != "" {
 		s.Message = toldNote
 	}
@@ -61,13 +94,59 @@ func (c *child) reported() Status {
 	return s
 }
 
-// bound shares resultBudget among the statuses' messages, keeping the head
-// and the tail of a long one, as the runner bounds tool output.
-func bound(statuses map[string]Status) map[string]Status {
+// shareFacts sends each child's already bounded batch in full or leaves
+// it for a notification or retry. A suffix could put a delete before its create
+// once the parent deduplicates jobs from successive waits.
+func (res *waitResult) shareFacts(statuses map[string]Status) {
+	var ids []string
+	for id, status := range statuses {
+		if len(status.outcomes) > 0 {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	slices.Sort(ids)
+	res.Facts = make(map[string][]compaction.Outcome)
+	budget := factsBudget
+	for _, id := range ids {
+		facts := statuses[id].outcomes
+		b, err := json.Marshal(facts)
+		// Match boundFacts: charge one separator per entry. The array
+		// adds two brackets but has one fewer separator than entries.
+		size := len(b) - 1
+		if err != nil || size > budget {
+			res.Note = "Some tool facts did not fit. Request fewer agent IDs to see their facts."
+			continue
+		}
+		res.Facts[id] = slices.Clone(facts)
+		budget -= size
+	}
+}
+
+// fit accounts for escaping, keys, status wrappers and the complete
+// facts. Keep the facts intact and shorten the messages when needed.
+// The runner counts characters in the encoded result, including escapes.
+func (res waitResult) fit(statuses map[string]Status) waitResult {
+	// Never turn a nonempty answer into a null completion. Accepting
+	// that status would withdraw the notification with the real answer.
+	for limit := resultBudget / max(1, len(statuses)); limit > 0; limit /= 2 {
+		res.Status = bound(statuses, limit)
+		data, err := json.Marshal(res)
+		if err == nil && utf8.RuneCount(data) <= operation.DefaultMaxOutputLength {
+			return res
+		}
+	}
+
+	return waitResult{Status: map[string]Status{}, Note: "The wait result is too large. Request fewer or shorter agent IDs."}
+}
+
+// bound retains the head and tail of each long message within its share.
+func bound(statuses map[string]Status, limit int) map[string]Status {
 	if len(statuses) == 0 {
 		return statuses
 	}
-	limit := resultBudget / len(statuses)
 	out := make(map[string]Status, len(statuses))
 	for id, s := range statuses {
 		s.Message, _ = operation.BoundOutput(s.Message, limit)

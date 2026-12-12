@@ -22,6 +22,13 @@ type Strategy interface {
 type Request struct {
 	// Input is the model request's history, the system message first.
 	Input []llm.Item
+	// Receipts are terminal operations aligned to Input. Historical
+	// enables the original output-text heuristic only for offline replay.
+	Receipts   []Receipt
+	Historical bool
+	// Outstanding lists calls that could still produce a result when
+	// Input was built. A progress update cannot close one of these calls.
+	Outstanding []string
 	// Latest is the session's latest compaction; nil when there is none or
 	// it no longer matches the history.
 	Latest  *Record
@@ -32,6 +39,18 @@ type Request struct {
 	// and Start when it started (Stats.Duration).
 	Used  int64
 	Start time.Time
+}
+
+// withUniqueElisions resolves saved IDs before any step splits the
+// input. A newer call in the retained tail can restore a whole response
+// in the summary prefix. Do not carry that ID onto the newer call.
+func (r Request) withUniqueElisions() Request {
+	if r.Latest != nil && (len(r.Latest.Elided) > 0 || len(r.Latest.Deleted) > 0) {
+		resolved := r.Latest.uniqueElisions(r.Input)
+		r.Latest = &resolved
+	}
+
+	return r
 }
 
 // Env is what a strategy can use: the model's window and the automatic
@@ -115,7 +134,7 @@ func (r Request) view(covered int) []llm.Item {
 	if r.Latest == nil {
 		return items
 	}
-	if out, err := Apply(items, *r.Latest); err == nil {
+	if out, err := r.Latest.apply(items); err == nil {
 		return out
 	}
 

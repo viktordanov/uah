@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/session"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/engine"
 )
@@ -23,10 +25,11 @@ type agentJobs struct {
 
 	mu      sync.Mutex
 	cancels map[operation.ID]context.CancelFunc
+	pending map[operation.ID]func(bool)
 }
 
 func newAgentJobs(ctx context.Context, agents engine.Subagents, parentID string) *agentJobs {
-	return &agentJobs{ctx: ctx, agents: agents, parentID: parentID, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}}
+	return &agentJobs{ctx: ctx, agents: agents, parentID: parentID, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}, pending: map[operation.ID]func(bool){}}
 }
 
 func (*agentJobs) RemoteJobPlanType() operation.RemoteJobPlanType       { return agentPlanType }
@@ -82,24 +85,91 @@ func (j *agentJobs) run(ctx context.Context, op operation.Operation, state opera
 		return
 	}
 	op = *step.Operation
-	out, err := j.call(ctx, plan)
+	out, err := j.call(ctx, op.ID, plan)
+	if ctx.Err() == nil && err == nil {
+		state.TerminalResult = out
+		step, err = operation.UpdateRemoteJob(op, state, operation.StatusCompleted)
+		if err == nil && step.Operation != nil && ctx.Err() == nil {
+			select {
+			case j.updates <- *step.Operation:
+				return // wait for the coordinator's recorded terminal status
+			case <-ctx.Done():
+			}
+		}
+	}
+	if finish := j.takeWait(op.ID); finish != nil {
+		finish(false)
+	}
 	switch {
-	case ctx.Err() != nil && j.ctx.Err() == nil: // canceled by the coordinator
-		j.finish(operation.CancelRemoteJob(op))
+	case ctx.Err() != nil:
+		if j.ctx.Err() == nil {
+			j.finish(operation.CancelRemoteJob(op))
+		}
 	case err != nil:
 		j.finish(operation.FailRemoteJob(op, err))
-	default:
-		state.TerminalResult = out
-		j.finish(operation.UpdateRemoteJob(op, state, operation.StatusCompleted))
 	}
 }
 
-func (j *agentJobs) call(ctx context.Context, plan agentPlan) (string, error) {
+func (j *agentJobs) call(ctx context.Context, id operation.ID, plan agentPlan) (string, error) {
 	if j.agents == nil {
 		return "", errors.New("subagents are not enabled")
 	}
+	call := engine.AgentCall{ParentID: j.parentID, CallID: plan.CallID, Tool: plan.Tool, Args: plan.Arguments}
+	call.OnDelivery = func(finish func(bool)) {
+		j.mu.Lock()
+		closed := j.pending == nil
+		if !closed {
+			j.pending[id] = finish
+		}
+		j.mu.Unlock()
+		if closed {
+			finish(false)
+		}
+	}
 
-	return j.agents.Call(ctx, engine.AgentCall{ParentID: j.parentID, CallID: plan.CallID, Tool: plan.Tool, Args: plan.Arguments}) // the subagents' errors are for the model
+	return j.agents.Call(ctx, call) // the subagents' errors are for the model
+}
+
+// RemoteJobUpdates goes through a forwarding goroutine. Sending there
+// cannot establish whether the coordinator actually accepted the result.
+func (j *agentJobs) observe(id session.ID, item sessionstore.Item) {
+	status, ok := item.Data.(sessionstore.ToolCallStatus)
+	if !ok || string(id) != j.parentID {
+		return
+	}
+	for _, op := range status.Operations {
+		if op.Type != operation.TypeRemoteJob || !terminal(op.Status) {
+			continue
+		}
+		finish := j.takeWait(op.ID)
+		if finish == nil {
+			continue
+		}
+		_, complete := completedOperation(status)
+		state, err := operation.DecodeRemoteJobState(op)
+		finish(complete && status.Status.Error == "" && err == nil && !state.ResultTruncated && state.TerminalError == "")
+	}
+}
+
+func (j *agentJobs) takeWait(id operation.ID) func(bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	finish := j.pending[id]
+	delete(j.pending, id)
+
+	return finish
+}
+
+// The run ended before it persisted these results. The parent's outbox
+// can still deliver each unconsumed generation.
+func (j *agentJobs) releaseWaits() {
+	j.mu.Lock()
+	pending := j.pending
+	j.pending = nil
+	j.mu.Unlock()
+	for _, finish := range pending {
+		finish(false)
+	}
 }
 
 // finish sends a step's operation; a step that cannot be built was already

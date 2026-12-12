@@ -8,6 +8,11 @@ import (
 	"github.com/viktordanov/uagent/core"
 )
 
+// InjectedIDPrefix identifies a notification in the session log even
+// when it woke an idle session and so used the user's role. A pasted
+// notification has an ordinary input ID.
+const InjectedIDPrefix = "uah-injected-"
+
 // evDo is work for the loop goroutine from another goroutine.
 type evDo func()
 
@@ -26,7 +31,7 @@ type evDo func()
 // is held. Live says it went into a run. It waits for the session's loop,
 // so it is never called from the loop.
 func (s *Session) Inject(text string) (withdraw func(), live bool) {
-	id := uuid.NewString()
+	id := InjectedIDPrefix + uuid.NewString()
 	reply := make(chan bool, 1)
 	s.post(evDo(func() { reply <- s.onInject(id, text) }))
 	select {

@@ -23,9 +23,19 @@ func WaitResult(statuses map[string]Status, timedOut bool) string {
 	return string(data)
 }
 
+// A direct test wait accepts the result synchronously.
+func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (waitResult, error) {
+	res, err := m.prepareWait(ctx, parentID, ids, timeout)
+	m.finishWait(res.pending, err == nil)
+	res.pending = nil
+	return res, err
+}
+
 // Wait is wait_agent without its one-minute minimum, for tests.
 func (m *Manager) Wait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (map[string]Status, bool, error) {
-	return m.wait(ctx, parentID, ids, timeout)
+	res, err := m.wait(ctx, parentID, ids, timeout)
+
+	return res.Status, res.TimedOut, err
 }
 
 // ChildOptions are the session options a default child of the parent's

@@ -302,7 +302,7 @@ func (s *State) endReview(e session.ReviewFinished) {
 	case e.Err != "":
 		s.ended = failed("review failed: " + e.Err)
 	default:
-		msg := "Review: " + e.Output.Counts()
+		msg := "Review: " + e.Output.Headline()
 		if verdict, _ := e.Output.Verdict(); verdict != "" {
 			msg += " · " + strings.TrimLeft(verdict, "✓✗ ")
 		}

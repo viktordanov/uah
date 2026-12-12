@@ -156,7 +156,7 @@ func recentFiles(items []llm.Item, n int) []string {
 		var paths []string
 		switch c.Name {
 		case "apply_patch":
-			for _, f := range compaction.ExtractFacts([]llm.Item{item}).Changed {
+			for _, f := range compaction.HistoricalFacts([]llm.Item{item}).Changed {
 				paths = append(paths, f.Path)
 			}
 		case toolBash:

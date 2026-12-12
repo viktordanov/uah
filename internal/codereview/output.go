@@ -1,7 +1,9 @@
 package codereview
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -10,6 +12,11 @@ import (
 // findings, a verdict ("patch is correct" or "patch is incorrect"), its
 // explanation, and the reviewer's confidence.
 type Output struct {
+	// These are set by Scope.Assess, never supplied by the reviewer.
+	Validity       Validity `json:"-"`
+	ValidityReason string   `json:"-"`
+	RawResponse    string   `json:"-"`
+
 	Findings               []Finding `json:"findings"`
 	OverallCorrectness     string    `json:"overall_correctness"`
 	OverallExplanation     string    `json:"overall_explanation"`
@@ -17,7 +24,10 @@ type Output struct {
 
 	// scored is whether the answer had overall_confidence_score, so a 0
 	// it wrote counts and one left out does not.
-	scored bool
+	scored     bool
+	unexpected bool
+	// A display-only recovery can never verify the answer.
+	recoveryReason string
 }
 
 // Finding is one issue: a title (which the rubric starts with "[P1]"), a
@@ -31,17 +41,34 @@ type Finding struct {
 	CodeLocation    Location `json:"code_location"`
 
 	// scored is whether the finding had confidence_score.
-	scored bool
+	scored     bool
+	unexpected bool
+}
+
+// Decode the rubric's exact, case-sensitive names. On an unexpected
+// member, retain the canonical fields for display while marking the
+// answer incomplete. In particular, "Findings" cannot replace "findings".
+func reviewFields[T any](data []byte, dst *T) (bool, error) {
+	err := json.Unmarshal(data, dst, json.RejectUnknownMembers(true))
+	if !errors.Is(err, json.ErrUnknownName) {
+		return false, err
+	}
+	var zero T
+	*dst = zero
+
+	return true, json.Unmarshal(data, dst)
 }
 
 // UnmarshalJSON reads a finding and notes whether it had a confidence.
 func (f *Finding) UnmarshalJSON(data []byte) error {
 	type plain Finding
 	var p plain
-	if err := json.Unmarshal(data, &p); err != nil {
-		return err //nolint:wrapcheck // the caller's own decoding error
+	unexpected, err := reviewFields(data, &p)
+	if err != nil {
+		return err
 	}
 	*f = Finding(p)
+	f.unexpected = unexpected
 	f.scored = has(data, "confidence_score")
 
 	return nil
@@ -52,10 +79,12 @@ func (f *Finding) UnmarshalJSON(data []byte) error {
 func (o *Output) UnmarshalJSON(data []byte) error {
 	type plain Output
 	var p plain
-	if err := json.Unmarshal(data, &p); err != nil {
-		return err //nolint:wrapcheck // the caller's own decoding error
+	unexpected, err := reviewFields(data, &p)
+	if err != nil {
+		return err
 	}
 	*o = Output(p)
+	o.unexpected = unexpected
 	o.scored = has(data, "overall_confidence_score")
 
 	return nil
@@ -63,7 +92,7 @@ func (o *Output) UnmarshalJSON(data []byte) error {
 
 // has reports whether a JSON object has key with a value other than null.
 func has(data []byte, key string) bool {
-	var fields map[string]json.RawMessage
+	var fields map[string]jsontext.Value
 	if json.Unmarshal(data, &fields) != nil {
 		return false
 	}
@@ -95,15 +124,39 @@ const FallbackMessage = "Reviewer failed to output a response."
 func Parse(text string) Output {
 	var out Output
 	if json.Unmarshal([]byte(text), &out) == nil {
-		return out
+		return out.withFeedback(text)
 	}
 	if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
-		if json.Unmarshal([]byte(text[i:j+1]), &out) == nil {
-			return out
+		raw := []byte(text[i : j+1])
+		if (i != 0 || j+1 != len(text)) && json.Unmarshal(raw, &out) == nil {
+			return out.withFeedback(text)
+		}
+		if recovered, ok := recoverReview(raw); ok {
+			return recovered.withFeedback(text)
 		}
 	}
 
 	return Output{OverallExplanation: text}
+}
+
+// Preserve otherwise lost commentary for display. Unknown field names
+// never become canonical findings or count towards a valid review.
+func (o Output) withFeedback(text string) Output {
+	if strings.TrimSpace(Clean(o.OverallExplanation)) != "" {
+		return o
+	}
+	fallback := o.unexpected || o.recoveryReason != ""
+	for _, f := range o.Findings {
+		if strings.TrimSpace(Clean(f.Heading())) != "" || strings.TrimSpace(Clean(f.Body)) != "" {
+			return o
+		}
+		fallback = fallback || f.unexpected
+	}
+	if fallback {
+		o.OverallExplanation = text
+	}
+
+	return o
 }
 
 // Location is "path:start-end", Codex's form.
@@ -118,6 +171,9 @@ func (f Finding) Location() string {
 // or FallbackMessage when both are empty.
 func (o Output) Text() string {
 	var sections []string
+	if warning := o.Warning(); warning != "" {
+		sections = append(sections, warning)
+	}
 	if e := strings.TrimSpace(o.OverallExplanation); e != "" {
 		sections = append(sections, e)
 	}
@@ -161,6 +217,10 @@ func ExitMessage(o Output, interrupted bool) string {
 	results := strings.TrimSpace(o.OverallExplanation)
 	if len(o.Findings) > 0 {
 		results += "\n" + findingsBlock(o.Findings)
+	}
+
+	if warning := o.Warning(); warning != "" {
+		results = warning + "\n\n" + results
 	}
 
 	return strings.Replace(exitSuccess, "{{results}}", results, 1)
