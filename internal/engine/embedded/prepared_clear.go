@@ -92,6 +92,57 @@ func replacementID(batch []core.UserInput) string {
 	return ""
 }
 
+func restoredBoundary(items []sessionstore.Item, cuts compaction.Cuts) (boundary clearBoundary) {
+	for _, item := range items {
+		if !cuts.Hides(uint64(item.Sequence)) {
+			boundary.advance(item)
+		}
+	}
+
+	return boundary
+}
+
+func resetBaseline(clearing bool, recovery *liveClear) bool {
+	return clearing && recovery == nil
+}
+
+// A crash can strand unanswered tasks on either side of the marker.
+// Restore the original cut and let normal preparation refresh the
+// surviving baseline. A response consumes the pending tasks.
+func recoverClear(items []sessionstore.Item, cuts compaction.Cuts, id string) *liveClear {
+	if id == "" {
+		return nil
+	}
+	var before clearBoundary
+	var pending *liveClear
+	for _, item := range items {
+		if cuts.Hides(uint64(item.Sequence)) {
+			continue
+		}
+		in, ok := item.Data.(inbox.Input)
+		switch {
+		case item.Kind == sessionstore.ItemModelResponse:
+			before.unanswered, before.anchor, pending = 0, "", nil
+		case ok && in.Kind == inbox.InputExternal:
+			if before.unanswered == 0 {
+				before.anchor = before.stable
+			}
+			before.unanswered++
+		case ok && in.Kind == inbox.InputDeveloper && string(in.ID) == id:
+			if before.unanswered == 0 {
+				before.anchor = before.stable
+			}
+			pending = &liveClear{before: before}
+		}
+		before.advance(item)
+	}
+	if before.unanswered == 0 {
+		return nil
+	}
+
+	return pending
+}
+
 func pendingClear(items []sessionstore.Item, cuts compaction.Cuts, records []compaction.Record) string {
 	var response bool
 	for _, item := range slices.Backward(items) {

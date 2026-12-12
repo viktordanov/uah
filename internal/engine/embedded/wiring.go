@@ -339,8 +339,8 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	history.seedBefore(s.early)
 	history.workspace = w.l.Request.Workspace
 	c := &compactor{
-		history: history,
-		ctx:     ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
+		history: history, clear: s.recovery,
+		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
 		record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, clearID: s.clearID, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}
 	if w.prepared != nil {

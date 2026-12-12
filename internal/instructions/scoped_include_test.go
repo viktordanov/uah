@@ -125,3 +125,30 @@ func TestScopedIncludeHardLinks(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(text, "is included above"))
 	}
 }
+
+func TestScopedIncludeAfterDisplayLimit(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{instructions.MaxIncludeBytes, instructions.MaxIncludeBytes + 1} {
+		root := t.TempDir()
+		scope := instructions.Scope{Root: root}
+		scopedFile(t, root, "api/AGENTS.md", "@large.md\n@policy.md")
+		scopedFile(t, root, "api/large.md", strings.Repeat("x", n))
+		paths := []string{filepath.Join(root, "api/file.go")}
+		_, err := scope.ForPatch(paths)
+		assert.Error(t, err)
+		scopedFile(t, root, "api/policy.md", "first hidden policy")
+		before, err := scope.ForPatch(paths)
+		require.NoError(t, err)
+		require.Len(t, before, 1)
+		require.NotContains(t, before[0].Text, "first hidden policy")
+		scopedFile(t, root, "api/policy.md", "other hidden policy")
+		after, err := scope.ForPatch(paths)
+		require.NoError(t, err)
+		require.Len(t, after, 1)
+		require.Equal(t, before[0].Text, after[0].Text)
+		assert.NotEqual(t, before[0].Version, after[0].Version)
+		scopedFile(t, root, "api/policy.md", "\xff")
+		_, err = scope.ForPatch(paths)
+		assert.Error(t, err)
+	}
+}

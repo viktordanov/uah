@@ -302,6 +302,18 @@ func (x *includer) include(ref, target string, depth, at int) (string, []string,
 		return fmt.Sprintf("@%s (not included: includes nest deeper than %d; read %s if you need it)", ref, MaxIncludeDepth, shown), nil, nil
 	}
 	if x.room <= 0 {
+		// Exhaustion only limits the displayed text. A scoped patch
+		// must still bind the named file to its approval digest.
+		if x.scoped != nil {
+			// A zero-byte verification read must not change the outer
+			// rule's display truncation flag.
+			truncated := x.scoped.truncated
+			defer func() { x.scoped.truncated = truncated }()
+			if _, err := x.read(target, func(id string) bool { return x.duplicate(ref, shown, key, id) != "" }); err != nil {
+				return "", nil, err
+			}
+		}
+
 		return fmt.Sprintf("@%s (not included: the included files passed %d bytes; read %s when you need it)", ref, MaxIncludeBytes, shown), nil, nil
 	}
 	var id, note string
@@ -379,7 +391,7 @@ func (x *includer) read(target string, skip func(string) bool) ([]byte, error) {
 		return nil, fs.ErrPermission
 	}
 
-	return x.scoped.read(rel, min(x.room, MaxIncludeBytes), false, skip)
+	return x.scoped.read(rel, max(0, min(x.room, MaxIncludeBytes)), false, skip)
 }
 
 // includeRef is the path of an @ line: a line that is "@" and a path with

@@ -36,6 +36,7 @@ type runStore struct {
 	resetContext func() string
 	clearID      string
 	boundary     clearBoundary
+	recovery     *liveClear
 	// early includes retried notifications persisted by a failed startup.
 	early []sessionstore.Item
 }
@@ -78,20 +79,22 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	var resetContext func() string
 	var boundary clearBoundary
 	clearID := pendingClear(log.items, cuts, records)
+	var recovery *liveClear
+	if !clearing {
+		recovery = recoverClear(log.items, cuts, clearID)
+	}
 	clearing = clearing || clearID != ""
 	if w.e.cfg.ContextPreparation {
-		for _, item := range log.items {
-			if !cuts.Hides(uint64(item.Sequence)) {
-				boundary.advance(item)
-			}
-		}
+		boundary = restoredBoundary(log.items, cuts)
 		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
 		if len(records) > 0 && len(cuts) == 0 {
 			w.prepared.confirmNotices(records[len(records)-1])
 		}
 		w.prepared.source = w.ruleSource(req)
-		messages = w.prepare(ctx, req, w.prepared, messages, clearing).messages
-		clearID = replacementID(messages)
+		messages = w.prepare(ctx, req, w.prepared, messages, resetBaseline(clearing, recovery)).messages
+		if recovery == nil {
+			clearID = replacementID(messages)
+		}
 	} else {
 		resetContext = trackContextBoundary(log, cuts)
 		if !clearing {
@@ -124,7 +127,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary, clearID: clearID}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary, clearID: clearID, recovery: recovery}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the

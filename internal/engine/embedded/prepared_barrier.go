@@ -274,7 +274,11 @@ func (g *liveClear) present(history []llm.Item) int {
 }
 
 func (c *compactor) clearRequest(req *compaction.Request, g *liveClear) {
-	if c.resetContext != nil {
+	if g != nil && len(g.notes) == 0 {
+		// A recovered marker is already in the coordinator's history.
+		req.Input = g.prefix(req.Input)
+		req.ResetContext = g.before.anchor
+	} else if c.resetContext != nil {
 		req.ResetContext = c.resetContext()
 	} else if g != nil && g.before.unanswered > 0 {
 		req.Input = g.prefix(req.Input)
