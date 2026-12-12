@@ -125,12 +125,14 @@ func (s *scope) commandTimeout() time.Duration {
 }
 
 // mcpTools are the MCP tools the scope offers.
-func (s *scope) mcpTools(tools []mcp.Tool) []mcp.Tool {
+func (s *scope) mcpTools(tools []mcp.Tool, policy mcpPolicy) []mcp.Tool {
 	if s == nil || s.Tools == nil {
 		return tools
 	}
 
-	return slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool { return !toolpolicy.Match(s.Tools, t.Name, t.Server) })
+	return slices.DeleteFunc(slices.Clone(tools), func(t mcp.Tool) bool {
+		return policy.shared[mcp.Sanitize(t.Server)] || !toolpolicy.Match(s.Tools, t.Name, t.Server)
+	})
 }
 
 // mcpApprovals binds role approvals to this run's raw identities. A

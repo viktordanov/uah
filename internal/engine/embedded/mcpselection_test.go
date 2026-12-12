@@ -21,6 +21,7 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/toolbridge"
 	"github.com/viktordanov/uah/testing/fakellm"
+	"github.com/viktordanov/uah/testing/harnesstest"
 )
 
 // namedServer offers exactly one tool, optionally delaying discovery.
@@ -130,4 +131,58 @@ func testWaitsForExposedTool(t *testing.T, raw, name string, cfg mcp.ServerConfi
 			require.Zero(t, countKind[session.Notice](ev.all))
 		})
 	}
+}
+
+func TestEmbedded_MCPScopedResourceUsesRawServer(t *testing.T) {
+	server := harnesstest.MCPServer(t)
+	for _, tools := range [][]string{{mcp.ReadResourceTool}, {mcp.ReadResourceTool, "mcp__a_b__echo"}} {
+		t.Run(strings.Join(tools, "-"), func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
+				call(mcp.ReadResourceTool, `{"server":"a.b","uri":"test://greeting"}`),
+			}}, fakellm.Reply{Text: "done"})
+			m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+				"a-b": {Command: server}, "a.b": {Command: server},
+			}, mcp.Options{Workspace: e.Workspace})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = m.Close() })
+			eng := e.withMCP(m, nil)
+			s, ev := e.open(t, eng, "")
+			eng.SetScope(s.ID(), engine.Scope{Tools: tools})
+			_, err = s.Submit("read @a.b:test://greeting")
+			require.NoError(t, err)
+			require.Equal(t, "done", ev.finished().Answer)
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 2)
+			require.Contains(t, reqs[0].Tools, mcp.ReadResourceTool)
+			require.NotContains(t, reqs[0].Tools, "mcp__a_b__echo")
+			require.Contains(t, reqs[1].ToolOutputs[0], "hello from the resource")
+		})
+	}
+}
+
+func TestEmbedded_MCPWaitsForCollision(t *testing.T) {
+	tools := mcp.Qualify([]mcp.Tool{{Server: "a-b", Tool: "echo"}, {Server: "a.b", Tool: "echo"}})
+	name := tools[1].Name
+	require.NotEqual(t, "mcp__a_b__echo", name)
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call(name, "{}")}}, fakellm.Reply{Text: "done"})
+	cfg := func(result string, delay time.Duration) mcp.ServerConfig {
+		return mcp.ServerConfig{
+			EnabledTools: []string{"echo"}, DefaultToolsApprovalMode: mcp.ApprovalApprove,
+			URL: namedServer(t, "echo", result, func() { time.Sleep(delay) }),
+		}
+	}
+	m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+		"a-b": cfg("first", 600*time.Millisecond), "a.b": cfg("second", 410*time.Millisecond),
+	}, mcp.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = m.Close() })
+	s, ev := e.open(t, e.withMCP(m, nil), "")
+	_, err = s.Submit("Call " + name)
+	require.NoError(t, err)
+	require.Equal(t, "done", ev.finished().Answer)
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	require.Contains(t, reqs[0].Tools, name)
+	require.Contains(t, reqs[1].ToolOutputs[0], "second")
+	require.Zero(t, countKind[session.Notice](ev.all))
 }

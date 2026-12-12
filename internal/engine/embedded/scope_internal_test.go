@@ -20,13 +20,13 @@ func TestScope_Tools(t *testing.T) {
 	assert.Equal(t, []string{"ViewImage", "SkillUse", "apply_patch", "request_user_input", "wait_shell", "kill_shell", "advisor"}, s.disallow(nil))
 	tools := []mcp.Tool{{Name: "mcp__docs__search"}, {Name: "mcp__gh__issue"}, {Name: "mcp__db__query"}, {Name: "mcp__db__drop"}, {Name: "mcp__docsx__a"}}
 	var names []string
-	for _, tl := range s.mcpTools(tools) {
+	for _, tl := range s.mcpTools(tools, mcpPolicy{}) {
 		names = append(names, tl.Name)
 	}
 	assert.Equal(t, []string{"mcp__docs__search", "mcp__gh__issue", "mcp__db__query"}, names)
 	assert.Len(t, tools, 5, "the engine's list is not changed")
 
-	assert.Empty(t, newScope(engine.Scope{Tools: []string{}}).mcpTools(tools), "an empty list offers nothing")
+	assert.Empty(t, newScope(engine.Scope{Tools: []string{}}).mcpTools(tools, mcpPolicy{}), "an empty list offers nothing")
 }
 
 func TestScope_Approves(t *testing.T) {

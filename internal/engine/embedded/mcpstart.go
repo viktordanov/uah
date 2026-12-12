@@ -103,7 +103,12 @@ func (s mcpSelection) server(server string, whole bool) (visible, named bool) {
 		return false, false
 	}
 	if (s.policy.Restricted() || scoped) && s.shared[mcp.Sanitize(server)] {
-		if s.warn != nil && s.policy.Restricted() {
+		// Resource arguments name the raw server, even if a role cannot
+		// safely identify any qualified tool from this server.
+		if !s.policy.Restricted() {
+			return resources, false
+		}
+		if s.warn != nil {
 			s.warn(fmt.Sprintf("tool policy: left out %s%s__* (server %q): %s", mcp.Prefix, mcp.Sanitize(server), server, ambiguousMCPServer))
 		}
 
@@ -200,7 +205,11 @@ func (s mcpSelection) requested(server string, words []string) bool {
 func (s mcpSelection) requestedTool(server, prefix, word string) bool {
 	if s.configured != nil {
 		return slices.ContainsFunc(s.configured, func(t mcp.Tool) bool {
-			return (word == t.Name || word == prefix+t.Tool) && s.allows(t)
+			// All possible owners of the plain name must settle. If
+			// only the suffixed tool connects, it gets the plain name.
+			collision := !s.policy.Restricted() && mcp.CollisionOf(word, exposed(t)) && !s.uniqueServer(t)
+
+			return (word == t.Name || word == prefix+t.Tool || collision) && s.allows(t)
 		})
 	}
 	if raw, ok := strings.CutPrefix(word, prefix); ok {

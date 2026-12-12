@@ -35,6 +35,19 @@ func Sanitize(name string) string {
 	return b.String()
 }
 
+// CollisionOf reports whether name could be the suffixed form of base.
+// Before discovery the hash owner is unknown. All tools competing for
+// that base can affect which of them receives a suffix.
+func CollisionOf(name, base string) bool {
+	head := base[:min(len(base), MaxNameLength-hashLength-1)]
+	if len(name) != len(head)+hashLength+1 || !strings.HasPrefix(name, head+"_") {
+		return false
+	}
+	_, err := hex.DecodeString(name[len(head)+1:])
+
+	return err == nil
+}
+
 // ShortenedServer reports whether a qualified name could have lost part
 // of this server's prefix. Only discovery can confirm the raw tool.
 func ShortenedServer(name, server string) bool {

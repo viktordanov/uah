@@ -72,7 +72,7 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	gate := w.mcpGate(approvals, never)
 	gate.approved = scope.mcpApprovals(mp, catalog.Tools)
 	resources := len(catalog.Ready) > 0
-	allowed := scope.mcpTools(mp.tools(catalog.Tools))
+	allowed := scope.mcpTools(mp.tools(catalog.Tools), mp)
 	if policy.Restricted() {
 		gate.servers = mp.allowsServer
 		w.opAllowed = operationAllowed(policy, allowed, mp.allowsServer)
