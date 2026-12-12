@@ -20,7 +20,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 169 | Show images in the transcript | built | Owner: try it in iTerm2; decisions in [research.md](169-inline-images/research.md) |
 | 168 | Audio input | open | Not started |
-| 167 | GPT-6.3 Astra and Codex 0.177 | building | Agent: persistent mode and the new default on `ledger/167-persistent` |
+| 167 | GPT-6.3 Astra and Codex 0.177 | built | Ships with the next release; Open in [persistent-mode.md](../design/persistent-mode.md) |
 | 166 | Review with instructions, and a session to continue | built | Ships with the next release; `uah review -s` (D4) later |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
@@ -141,6 +141,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-12 · Added; a build agent on `ledger/167-gpt-6-3`.
 - 2026-12-12 · Built and merged into `feat/compaction-strategy` (1eaff8b2..1eafa2de): uah asks as Codex 0.177.1, so the login lists gpt-6.3-astra; the bundled list is the live one with 6.3 first; a `gpt-6.3` profile row from E1; `persistent` is read but never offered or sent. Real calls correct: tools, remote compaction mid-turn, an image. Open for the owner: the default model (A kept), persistent mode, audio.
 - 2026-12-12 · Owner: make gpt-6.3-astra the default (B), and build persistent mode before the release; no work on ultra; audio becomes 168. Reviews with the Codex CLI on gpt-6.3-astra, effort medium.
+- 2026-12-12 · Built and merged (1eaf05b4..1eaffe6b): gpt-6.3-astra is the openai-codex default; Codex's persistent mode at effort `persistent` (effort `disabled` on the wire, the mode's instructions adapted to uah's tools, a 24-hour deadline renewed every 12 hours), kept through compaction, resume and rewind; subagents, the reviewer and the advisor run at the model's default. A settings change made while a run starts waits for the next run, and the notice says what waits. Real calls through a recording proxy correct. Codex reviews: 5 rounds and 3 by the lead, the last clean.
 
 ### 166 · Review with instructions, and a session to continue
 

@@ -15,6 +15,9 @@ No ledger item is open here. B1 was closed as model behavior (see 164's `b1-live
 
 Small fixes waiting. Fix them directly; remove a line when it is fixed.
 
+- **A child spawned by a live run gets a permission mode that waits for the next run at once** (found by 167, 2026-12-12; older than 167): `internal/agents/manager.go` reads `live.Mode`, so after a read-only to workspace switch made while the run started, a new subagent can write while its parent still waits. Give children the mode the run took.
+- **`TestLoopSetsMouseAndTitleAndRestoresThem` is flaky** under load (a 5 s wait; seen twice, 2026-12-03 and 2026-12-12).
+
 - **The new-setting notice names a setting the user already set** (seen 2026-12-03 with `[questions] subagents = true` in the config): it should skip keys the user file sets.
 - **A question that appears while the user types takes the next Enter or digit as its answer** (main and subagent questions alike); it could wait until the composer is empty.
 - **A ctrl+g editor result can land in a question's answer** (review P2, 2026-12-03), and **a parked draft loses its cursor and undo** (P3).
