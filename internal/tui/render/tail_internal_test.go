@@ -11,6 +11,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uagent/harness"
 
+	"github.com/viktordanov/uah/internal/codereview"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
@@ -99,6 +100,9 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 				want.Output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
 				if it.Kind == state.KindShell {
 					want.Output += max(it.ShellBytes, len(it.Detail))
+				}
+				if it.Kind == state.KindReview {
+					want.Output += it.Version
 				}
 			}
 		}
@@ -210,4 +214,58 @@ func TestPinnedShellActivity(t *testing.T) {
 			require.True(t, s.NewBelow)
 		})
 	}
+}
+
+// Review progress changes in place, even when the oldest step falls
+// off the list. Neither the steps nor the findings need rendering here.
+func TestPinnedReviewActivity(t *testing.T) {
+	s := longTranscript(240)
+	s, _ = state.Reduce(s, session.ReviewStarted{ID: "test", Hint: "changes", At: s.Now})
+	const key = "review:test"
+	// Move the review into a cached interior block.
+	for i := range 90 {
+		s, _ = state.Reduce(s, core.UserMessage{At: s.Now, ID: fmt.Sprintf("after-%d", i), Text: "later"})
+	}
+	c := NewCache(Amber)
+	s = scrolledTo(s, c, "top")
+	report := func() {
+		frame(s, c)
+		s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+	}
+	report()
+	require.False(t, s.NewBelow)
+	pin := s.Anchor
+	activity := func(e core.Event) session.ReviewActivity {
+		return session.ReviewActivity{ID: "test", At: s.Now, Event: e}
+	}
+	check := func(e any) {
+		t.Helper()
+		before := c.anchorTail.Output
+		s, _ = state.Reduce(s, e)
+		report()
+		assert.Equal(t, pin, s.Anchor)
+		assert.True(t, s.NewBelow, "missing activity for %T", e)
+		assert.Greater(t, c.anchorTail.Output, before)
+		assert.NotContains(t, c.entries, key)
+		s.NewBelow = false
+		report()
+		assert.False(t, s.NewBelow, "no new event")
+	}
+	check(activity(core.ToolCalled{CallID: "first", Name: "Bash", Label: "pwd"}))
+	check(activity(core.ToolStarted{CallID: "first", OpID: "first", At: s.Now}))
+	check(activity(core.ToolFinished{CallID: "first", OpID: "first", OK: true}))
+	check(activity(core.ModelResponded{Usage: core.Tokens{InputTokens: 527}}))
+	for i := range 100 {
+		s, _ = state.Reduce(s, activity(core.ToolCalled{CallID: fmt.Sprint(i), Name: "Bash", Label: "pwd"}))
+	}
+	report()
+	s.NewBelow = false
+	steps := func() int { return len(s.Items[s.Order(key)].Review.Steps) }
+	require.Equal(t, 100, steps())
+	check(activity(core.ToolCalled{CallID: "extra", Name: "Bash", Label: "pwd"}))
+	require.Equal(t, 100, steps())
+	check(session.ReviewFinished{ID: "test", At: s.Now, Output: codereview.Output{
+		Findings:           []codereview.Finding{{Title: "one", Body: "first issue"}, {Title: "two", Body: "second issue"}},
+		OverallExplanation: "two findings",
+	}})
 }

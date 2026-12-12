@@ -99,8 +99,14 @@ func (v *viewport) countTail(start, end int) tailSum {
 		if h > 0 && it.MergedInto == "" {
 			// Learning a more precise row count does not add content.
 			sum.output += len(it.Text) + len(it.Diff) + len(it.Result) + len(it.ErrorLine) + len(it.Answers) + len(it.Sub) + len(it.Note)
-			if it.Kind == state.KindShell {
+			switch it.Kind {
+			case state.KindShell:
 				sum.output += max(it.ShellBytes, len(it.Detail))
+			case state.KindReview:
+				// A review changes only on progress or completion. Its
+				// version keeps growing as steps change in place, reach
+				// the cap or give way to a shorter verdict.
+				sum.output += it.Version
 			}
 		}
 	}

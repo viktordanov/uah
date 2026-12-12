@@ -86,16 +86,18 @@ type clicks struct {
 func (s *State) onSelection(ev any) (effects []Effect, ok bool) {
 	switch e := ev.(type) {
 	case MousePress:
+		s.stopEdgeScroll()
 		s.press(e)
 	case MouseDrag:
 		if sel := s.Selection; sel != nil && sel.Dragging {
 			sel.Head, sel.moved = e.At, sel.moved || e.At != sel.Anchor
 		}
 	case MouseRelease:
-		s.PendingScroll = 0 // stop a delayed page from moving a completed drag
+		s.stopEdgeScroll()
 
 		return s.release(), true
 	case ClearSelection:
+		s.stopEdgeScroll()
 		s.Selection = nil
 	case Copied:
 		s.ShowToast(copiedText(e.Lines), e.At)
@@ -103,8 +105,10 @@ func (s *State) onSelection(ev any) (effects []Effect, ok bool) {
 		if s.Selection == nil {
 			return nil, false
 		}
+		s.stopEdgeScroll()
 		s.Selection = nil
 	case DraftChanged, Submit, Steer, ToggleDetails:
+		s.stopEdgeScroll()
 		s.Selection = nil
 
 		return nil, false

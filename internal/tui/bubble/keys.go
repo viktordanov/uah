@@ -367,23 +367,27 @@ func (m Model) scrollKey(key string) (term.Model, term.Cmd) {
 }
 
 func (m Model) scroll(lines int) (term.Model, term.Cmd) {
+	return m.scrollStep(state.ScrollBy{Lines: lines})
+}
+
+func (m Model) scrollStep(move state.ScrollBy) (term.Model, term.Cmd) {
 	// With more history, let the renderer walk the whole step. Its
 	// anchor report includes any rows past the loaded edge.
-	if lines > 0 && (m.st.ViewShown() || m.st.OlderRuns == 0) {
+	if move.Lines > 0 && (m.st.ViewShown() || m.st.OlderRuns == 0) {
 		m.View() // refresh the limit after a burst of wheel events
 		scrolled := m.st.Scroll
 		if m.st.ViewShown() {
 			scrolled = m.st.View.St.Scroll
 		}
 		if limit := m.cache.MaxScroll(); limit >= 0 {
-			lines = max(min(lines, limit-scrolled), 0)
+			move.Lines = max(min(move.Lines, limit-scrolled), 0)
 		}
 	}
-	if lines == 0 {
+	if move.Lines == 0 {
 		return m, nil
 	}
 
-	return m.dispatch(state.ScrollBy{Lines: lines})
+	return m.dispatch(move)
 }
 
 // menuIntent maps a key to a menu intent while the menu is open, or nil.

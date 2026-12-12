@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -303,6 +304,110 @@ func TestPageArrivalDuringPress(t *testing.T) {
 			assert.False(t, m.edgeTicking)
 			pageUpdate(m, term.MouseReleaseMsg{X: 4, Y: 15, Button: term.MouseLeft})
 			require.Nil(t, m.st.Selection)
+		})
+	}
+}
+
+// An edge timer belongs to the drag. Page and wheel steps still belong
+// to the user if a click or a selection finishes during a disk read.
+func TestPageReleaseKeepsExplicitMovement(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		clicks                  int
+		drag, edge, wheel, pgup bool
+	}{
+		{"click", 1, false, false, false, true},
+		{"double click", 2, false, false, false, true},
+		{"triple click", 3, false, false, true, false},
+		{"ordinary drag", 1, true, false, false, true},
+		{"edge only", 1, true, true, false, false},
+		{"mixed", 1, true, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, older := pageWindow(t, 20)
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+			m.View()
+			limit := m.cache.MaxScroll()
+			m.st, _ = state.Reduce(m.st, state.ScrollToBottom{})
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: limit})
+			*m = m.anchor()
+			now := m.st.Now
+			m.deps.Now = func() time.Time { return now } // double and triple clicks use one clock tick
+			want := 0
+			if tc.pgup {
+				pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+				want += m.h / 2
+			}
+			if tc.wheel && !tc.drag {
+				pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+				want += wheelLines
+			}
+			for i := range tc.clicks {
+				pageUpdate(m, term.MouseClickMsg{X: 4, Y: 10, Button: term.MouseLeft})
+				require.NotNil(t, m.st.Selection)
+				if i > 0 {
+					require.NotEqual(t, m.st.Selection.Anchor, m.st.Selection.Head)
+				}
+				if tc.drag {
+					y := 8
+					if tc.edge {
+						y = 0
+					}
+					pageUpdate(m, term.MouseMotionMsg{X: 5, Y: y, Button: term.MouseLeft})
+					if tc.edge {
+						pageUpdate(m, edgeMsg{})
+						require.Equal(t, want+1, m.st.PendingScroll)
+					}
+					if tc.wheel {
+						pageUpdate(m, term.MouseWheelMsg{X: 5, Y: 8, Button: term.MouseWheelUp})
+						want += wheelLines
+					}
+				}
+				pageUpdate(m, term.MouseReleaseMsg{X: 5, Y: 8, Button: term.MouseLeft})
+				assert.Equal(t, want, m.st.PendingScroll)
+			}
+			pageUpdate(m, older)
+			assert.Equal(t, limit+want, m.st.Scroll)
+			assert.Zero(t, m.st.PendingScroll)
+		})
+	}
+}
+
+// The first page may be shorter than the keyboard movement while the
+// pointer is still held. Retiring the drag's timer must preserve the
+// unspent part of that key step even if the pointer reversed direction.
+func TestPageReleaseAfterShortPage(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reverse=%t", reverse), func(t *testing.T) {
+			m, older := pageWindow(t, 20)
+			m.st.OlderRuns = 2
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+			m.View()
+			limit := m.cache.MaxScroll()
+			m.st, _ = state.Reduce(m.st, state.ScrollToBottom{})
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: limit})
+			*m = m.anchor()
+			pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+			pageUpdate(m, term.MouseClickMsg{X: 4, Y: 10, Button: term.MouseLeft})
+			pageUpdate(m, term.MouseMotionMsg{X: 4, Y: -2, Button: term.MouseLeft})
+			pageUpdate(m, edgeMsg{})
+			require.Equal(t, 23, m.st.PendingScroll)
+			m.st, _ = state.Reduce(m.st, state.HistoryPrepended{Runs: []session.LoadedRun{pagedRun("middle", 2)}, Remaining: 1})
+			*m = m.anchor()
+			walked := m.st.Scroll - limit
+			require.Positive(t, walked)
+			require.Less(t, walked, 20)
+			require.Equal(t, 23-walked, m.st.PendingScroll)
+			if reverse {
+				pageUpdate(m, term.MouseMotionMsg{X: 4, Y: m.h, Button: term.MouseLeft})
+				pageUpdate(m, edgeMsg{})
+			}
+			pageUpdate(m, term.MouseReleaseMsg{X: 4, Y: 0, Button: term.MouseLeft})
+			require.Equal(t, 20-walked, m.st.PendingScroll)
+			before := m.st.Scroll
+			pageUpdate(m, older)
+			assert.Equal(t, before+20-walked, m.st.Scroll)
+			assert.Zero(t, m.st.PendingScroll)
 		})
 	}
 }

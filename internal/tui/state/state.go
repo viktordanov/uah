@@ -137,8 +137,10 @@ type State struct {
 	OlderRuns int
 	// PendingScroll counts outstanding rows across page reads and frames.
 	PendingScroll int
+	pendingEdge   int     // subset requested by a held drag's edge timer
 	moveFrom      TextPos // last pinned row while a relative scroll awaits a frame
 	moveLines     int
+	moveEdge      int // edge timer's part of the unreported movement
 	Picker        Picker
 	Menu          Menu
 	Now           time.Time
@@ -272,7 +274,10 @@ type (
 	// ToggleDetails switches between the compact and the detailed view.
 	ToggleDetails struct{}
 	// ScrollBy scrolls the transcript; positive is up.
-	ScrollBy struct{ Lines int }
+	ScrollBy struct {
+		Lines int
+		Edge  bool // a drag's edge timer, never a wheel or key
+	}
 	// ScrollToBottom follows new output again.
 	ScrollToBottom struct{}
 	// StepEffort lowers (-1) or raises (+1) the effort.

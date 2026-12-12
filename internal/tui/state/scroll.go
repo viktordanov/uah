@@ -33,13 +33,17 @@ type ContinueScroll struct{}
 
 func (s *State) continueScroll() {
 	if s.Backtrack != nil || s.Find != nil || s.ViewShown() || s.Mode != ModeChat {
-		s.PendingScroll = 0
+		s.clearPendingScroll()
 
 		return
 	}
 	if step := min(s.PendingScroll, max(1, s.anchorLayout.height)); step > 0 {
+		// Spend explicit input first. The edge timer's contribution
+		// remains cancellable even when this step spans another page.
+		edge := max(0, step-(s.PendingScroll-s.pendingEdge))
 		s.PendingScroll -= step
-		s.scrollBy(step)
+		s.pendingEdge -= edge
+		s.scrollBy(step, edge)
 	}
 }
 
@@ -79,21 +83,35 @@ func (s *State) anchored(e Anchored) {
 		// item. Carry only the requested movement, including earlier
 		// steps queued while this page was being read.
 		if s.OlderRuns > 0 {
-			s.PendingScroll += min(s.moveLines, e.PastTop)
+			missed := min(s.moveLines, e.PastTop)
+			s.PendingScroll += missed
+			s.pendingEdge += min(s.moveEdge, missed)
 		} else {
-			s.PendingScroll = 0
+			s.clearPendingScroll()
 		}
 	}
 	s.Anchor, s.Scroll, s.anchorLayout = e.At, e.Scroll, l
-	s.moveFrom, s.moveLines = TextPos{}, 0
+	s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, 0, 0
+}
+
+func (s *State) clearPendingScroll() {
+	s.PendingScroll, s.pendingEdge = 0, 0
+}
+
+// A selection can finish while unrelated wheel or key steps are still
+// waiting for a page. Only the edge timer stops with the drag.
+func (s *State) stopEdgeScroll() {
+	s.PendingScroll -= s.pendingEdge
+	s.pendingEdge = 0
 }
 
 // toBottom cancels movement even if the last page already fit in the
 // window or a drag still pins the transcript. A late read can add history
 // but cannot scroll away from a newly sent message.
 func (s *State) toBottom() {
-	s.Scroll, s.PendingScroll, s.NewBelow = 0, 0, false
-	s.Anchor, s.moveFrom, s.moveLines = TextPos{}, TextPos{}, 0
+	s.clearPendingScroll()
+	s.Scroll, s.NewBelow = 0, false
+	s.Anchor, s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, TextPos{}, 0, 0
 }
 
 // follow drops the anchor and the new-output pill once the window follows
@@ -101,7 +119,7 @@ func (s *State) toBottom() {
 func (s *State) follow() {
 	if !s.Pinned() {
 		s.Anchor, s.NewBelow = TextPos{}, false
-		s.moveFrom, s.moveLines = TextPos{}, 0
+		s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, 0, 0
 	}
 }
 
@@ -116,13 +134,17 @@ func (s State) ScrollStart() (TextPos, int) {
 	return s.moveFrom, s.moveLines
 }
 
-func (s *State) scrollBy(n int) {
+func (s *State) scrollBy(n, edge int) {
 	if s.Anchor.Key != "" {
-		s.moveFrom, s.moveLines = s.Anchor, 0
+		s.moveFrom, s.moveLines, s.moveEdge = s.Anchor, 0, 0
 	}
-	if n < 0 {
-		s.PendingScroll = 0
+	if edge < 0 {
+		// Reversing a held drag cancels its own upward movement.
+		s.stopEdgeScroll()
+	} else if n < 0 {
+		s.clearPendingScroll()
 	}
 	s.moveLines += n
+	s.moveEdge = min(max(s.moveLines, 0), s.moveEdge+max(0, edge))
 	s.Scroll, s.Anchor = max(0, s.Scroll+n), TextPos{}
 }

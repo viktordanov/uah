@@ -82,7 +82,7 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		return *s, nil
 	}
 	if e.Err != nil {
-		s.PendingScroll = 0
+		s.clearPendingScroll()
 		// Avoid claiming a complete search or letting enter apply the
 		// loaded edge instead of the earlier requested rewind target.
 		if s.Backtrack == nil || s.Backtrack.Earlier > 0 {

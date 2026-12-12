@@ -264,7 +264,11 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 	case ToggleDetails:
 		s.Details = !s.Details
 	case ScrollBy:
-		s.scrollBy(e.Lines)
+		edge := 0
+		if e.Edge {
+			edge = e.Lines
+		}
+		s.scrollBy(e.Lines, edge)
 	case ScrollToBottom:
 		s.toBottom()
 	case ContinueScroll:

@@ -139,8 +139,8 @@ func (m Model) edgeScroll() (term.Model, term.Cmd) {
 	}
 	lines := -max(min(edge, edgeMaxLines), -edgeMaxLines) // up is positive
 	before := m.st.Scroll
-	model, cmd := m.scroll(lines)
-	m = model.(Model) //nolint:forcetypeassert // scroll returns a Model
+	model, cmd := m.scrollStep(state.ScrollBy{Lines: lines, Edge: true})
+	m = model.(Model) //nolint:forcetypeassert // scrollStep returns a Model
 	if m.st.OlderRuns > 0 && lines > 0 {
 		m = m.anchor() // compare actual movement after the page edge clamped the step
 	} else {
