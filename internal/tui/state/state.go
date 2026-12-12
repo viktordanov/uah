@@ -175,6 +175,8 @@ type State struct {
 	// Shell is shell mode: enter runs the composer's line as a command
 	// (shell.go).
 	Shell bool
+	// runningShells counts running user commands in the transcript.
+	runningShells int
 	// Keys is what enter, tab, and ctrl+enter do in this terminal
 	// (sendkeys.go).
 	Keys Keys

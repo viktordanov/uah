@@ -268,6 +268,11 @@ func (m Model) onTerminalReport(msg term.Msg) (term.Model, term.Cmd) {
 }
 
 func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
+	// File links only change styling. The next terminal frame paints
+	// them without an extra pinned draw, draft comparison or clock check.
+	if result, ok := msg.(linkResult); ok {
+		return m.onLinksResolved(result)
+	}
 	edits := mayEditDraft(msg)
 	var draft string
 	if edits {
@@ -373,7 +378,7 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited, state.UsageLoaded, state.CacheLoaded, state.Copied,
 		state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found, state.ContinueFind:
 		return m.dispatch(msg)
-	case linkResult, peekResult, state.PeekLoaded, state.FileOpened, state.LinkTimer:
+	case peekResult, state.PeekLoaded, state.FileOpened, state.LinkTimer:
 		return m.onLinkResult(msg)
 	}
 

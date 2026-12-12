@@ -56,7 +56,7 @@ func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	out, row := screen(st, c.view, inner)
 	top := 1 + inset // the band, under the frame's top edge
 	c.maxScroll, c.bottom, c.scrolled = c.view.maxScroll, c.view.bottom, c.view.scrolled
-	c.anchorTail = c.view.anchorTail
+	c.pastTop, c.anchorTail = c.view.pastTop, c.view.anchorTail
 	c.pill, c.top = c.view.pill, c.view.top+top // the agent view takes no selection
 	if c.pill.row >= 0 {
 		c.pill.from, c.pill.to = c.pill.from+inset, c.pill.to+inset

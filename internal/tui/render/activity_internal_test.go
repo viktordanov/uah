@@ -124,6 +124,37 @@ func TestPinnedTopChildCompletion(t *testing.T) {
 	assert.True(t, s.NewBelow, "the child completion still lies below the expanded window")
 }
 
+// A viewed agent has its own progress panels and pinned window. The
+// previous main frame's clamped distance must not leak into its report.
+func TestPinnedTopAgentViewCompletion(t *testing.T) {
+	s := longTranscript(4)
+	c := NewCache(Amber)
+	frame(s, c)
+	require.Zero(t, c.PastTop())
+
+	s, _ = state.Reduce(s, state.AgentViewOpened{ID: "child", Nickname: "Ada"})
+	*s.View.St = longTranscript(80)
+	s, _ = state.Reduce(s, state.AgentEvents{ID: "child", Events: []core.Event{
+		core.RunStarted{RunID: "active", At: s.Now},
+		engine.AgentUpdated{ID: "nested", Nickname: "Dan", State: engine.AgentRunning, Started: s.Now},
+	}})
+	s = scrolledTo(s, c, "top")
+	reportPinned(&s, c)
+	st := s.View.St
+	st.NewBelow = false
+	pin := st.Anchor
+	s, _ = state.Reduce(s, state.AgentEvents{ID: "child", Events: []core.Event{
+		engine.AgentUpdated{ID: "nested", State: engine.AgentCompleted, Started: s.Now, At: s.Now},
+	}})
+	reportPinned(&s, c)
+	require.Positive(t, c.view.pastTop, "the nested progress panel freed rows")
+	assert.Equal(t, c.view.pastTop, c.AnchorReport(100, 40).PastTop)
+	assert.NotEqual(t, pin, st.Anchor)
+	assert.True(t, st.NewBelow)
+	assert.False(t, s.NewBelow)
+	assert.Contains(t, frame(s, c), "New activity")
+}
+
 func TestTailVisibilityMatchesRendering(t *testing.T) {
 	items := []state.Item{
 		{Kind: state.KindRun}, {Kind: state.KindTurn}, {Kind: state.KindFinish},

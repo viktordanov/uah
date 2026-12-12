@@ -184,6 +184,7 @@ func (s *State) prependItems(older *State, more bool) int {
 		if s.needsLinks(it) {
 			s.unlinked = append(s.unlinked, it.Key)
 		}
+		s.countRunningShell(it, 1)
 		// Replaying a reference cannot put a missing image back in the store.
 		s.noteImages(it, false)
 		items = append(items, *it)

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
 
@@ -60,6 +61,8 @@ func TestPageSearchSerializesLinks(t *testing.T) {
 		read = msg.(olderMsg)
 	}
 	require.Len(t, m.st.Find.Keys, count)
+	var cursor state.ItemCursor
+	m.st.ItemEdits(&cursor, func(int) {})
 	for reply := delayed.(linkResult); ; {
 		require.LessOrEqual(t, len(reply.links.Messages), linkBatchSize)
 		cmd := update(reply)
@@ -70,6 +73,8 @@ func TestPageSearchSerializesLinks(t *testing.T) {
 	}
 	require.Nil(t, m.links.active)
 	require.Nil(t, m.links.keys)
+	_, complete := m.st.ItemEdits(&cursor, func(int) { t.Error("a file link changed the row layout") })
+	require.True(t, complete, "a burst of link replies must not exhaust the layout journal")
 	resolved := 0
 	for _, item := range m.st.Items {
 		if item.Text == linkText {
@@ -163,4 +168,57 @@ func TestPageLinksOffCancelsAndResumes(t *testing.T) {
 	}
 	require.Nil(t, m.links.keys)
 	require.Contains(t, m.st.Items[m.st.Order(key)].Links, "same.go:1")
+}
+
+// Use the footer's window lookup to observe an unintended pinned redraw.
+// Empty and nonempty replies must leave the clock and draft alone, even
+// while an entirely different transcript is on screen.
+func TestPageLinksKeepPinnedView(t *testing.T) {
+	for _, view := range []string{"main", "agent"} {
+		t.Run(view, func(t *testing.T) {
+			m, first := largeLinkPage(t, linkWorkspace(t), "No candidate here")
+			shown := &m.st
+			if view == "agent" {
+				var events []core.Event
+				for i := range 50 {
+					events = append(events, core.AssistantMessage{Text: fmt.Sprint("agent answer ", i), Final: true})
+				}
+				m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "child", Nickname: "Ada", Events: events})
+				shown = m.st.View.St
+			}
+			draws := 0
+			shown.ContextUsed = 1
+			shown.Windows = func(string) (int64, bool) { draws++; return 100, true }
+			m.composer.SetValue("draft in progress")
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 30})
+			*m = m.anchor()
+			require.True(t, shown.Pinned())
+			require.Positive(t, draws)
+			pin, drawsBefore := shown.Anchor, draws
+			m.composer.Placeholder = "held placeholder"
+			m.ticking = view == "agent"
+			for cmd := first; cmd != nil; {
+				next, step := m.Update(cmd())
+				*m, cmd = next.(Model), step
+				assert.Equal(t, drawsBefore, draws, "link replies should wait for the next terminal frame")
+				assert.Equal(t, "held placeholder", m.composer.Placeholder)
+				assert.Equal(t, "draft in progress", m.composer.Value())
+				assert.Equal(t, view == "agent", m.ticking)
+				assert.Equal(t, pin, shown.Anchor)
+				assert.False(t, shown.NewBelow)
+			}
+			m.View()
+			require.Greater(t, draws, drawsBefore)
+			require.Nil(t, m.links.active)
+			require.Nil(t, m.links.keys)
+			last := 0
+			for i := range m.st.Items {
+				if m.st.Items[i].Text == linkText {
+					require.Contains(t, m.st.Items[i].Links, "same.go:1")
+					last++
+				}
+			}
+			require.Equal(t, 1, last)
+		})
+	}
 }

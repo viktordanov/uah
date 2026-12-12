@@ -122,5 +122,12 @@ func (m Model) onLinksResolved(msg linkResult) (term.Model, term.Cmd) {
 		q.keys = nil
 	}
 
-	return m.dispatch(msg.links)
+	var effects []state.Effect
+	if len(msg.links.Messages) > 0 {
+		m.st, effects = state.Reduce(m.st, msg.links)
+	}
+	cmds := m.apply(effects)
+	cmds = append(cmds, m.requestLinks())
+
+	return m, term.Batch(cmds...)
 }

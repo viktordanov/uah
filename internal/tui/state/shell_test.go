@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 	uaharness "github.com/viktordanov/uagent/harness"
 
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/internal/usershell"
@@ -132,4 +133,31 @@ func TestReduce_ShellCommandResumed(t *testing.T) {
 	assert.Equal(t, state.ToolOK, it.Tool)
 	assert.Equal(t, 1500*time.Millisecond, it.Duration)
 	assert.Equal(t, state.InputDelivered, it.Input)
+}
+
+// Shell status is checked by the clock and on every terminal frame.
+// Replacements, cuts and prepends must preserve the count of live rows.
+func TestReduce_RunningShellCount(t *testing.T) {
+	s := opened()
+	s.OlderRuns = 1
+	check := func(want bool, events ...any) {
+		t.Helper()
+		s, _ = apply(s, events...)
+		require.Equal(t, want, s.ShellRunning())
+		require.Equal(t, want, s.ProgramStatus()[0].State == state.StatusWorking)
+	}
+	first := session.ShellStarted{ID: "one", Command: "build"}
+	second := session.ShellStarted{ID: "two", Command: "test"}
+	check(true, first, first, session.ShellOutput{ID: "one", Text: "progress"})
+	check(true, core.UserMessage{ID: "cut", Text: "cut here"}, second)
+	check(true, state.HistoryPrepended{Runs: savedRuns(1).Runs})
+	check(true, engine.Rewound{MessageID: "cut"})
+	check(false, session.ShellFinished{ID: "one"})
+	check(false, session.ShellFinished{ID: "two"})
+	check(true, first, second, session.ShellFinished{ID: "one"})
+	check(false, core.DeveloperMessage{ID: "two", Text: "a replacement"})
+	check(true, first)
+	check(false, state.Submit{Text: "/clear"})
+	check(true, second)
+	check(false, state.HistoryLoaded{SessionID: "new"})
 }

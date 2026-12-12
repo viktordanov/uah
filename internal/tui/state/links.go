@@ -285,8 +285,12 @@ func (s *State) linksResolved(e LinksResolved) {
 		if !ok || s.Items[i].Text != m.Text || len(m.Links) == 0 {
 			continue
 		}
-		s.Items[i].Links = m.Links
-		s.redrawn(i)
+		// OSC 8 changes only the styling. Refresh cached lines without
+		// filling the row layout journal or changing the activity count.
+		it := &s.Items[i]
+		it.Links = m.Links
+		it.Version++
+		it.redraws++
 	}
 }
 

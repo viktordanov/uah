@@ -346,7 +346,9 @@ func (s *State) expireConfirmations() {
 
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
+	s.countRunningShell(&it, 1)
 	if i, ok := s.index.at(it.Key); ok {
+		s.countRunningShell(&s.Items[i], -1)
 		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
 		s.Items[i] = it
 		s.edited(i)
@@ -368,7 +370,9 @@ func (s *State) update(key string, fn func(*Item)) bool {
 	if !ok {
 		return false
 	}
+	s.countRunningShell(&s.Items[i], -1)
 	fn(&s.Items[i])
+	s.countRunningShell(&s.Items[i], 1)
 	s.edited(i)
 	s.noteLinks(&s.Items[i])
 	s.noteImages(&s.Items[i], false)

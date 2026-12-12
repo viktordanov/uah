@@ -225,6 +225,7 @@ func (s *State) onRewound(e engine.Rewound) {
 		return
 	}
 	for _, it := range s.Items[i:] {
+		s.countRunningShell(&it, -1)
 		delete(s.index.keys, it.Key)
 	}
 	clear(s.Items[i:])

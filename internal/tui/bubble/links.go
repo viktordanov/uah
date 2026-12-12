@@ -52,10 +52,7 @@ type peekResult struct {
 }
 
 func (m Model) onLinkResult(msg term.Msg) (term.Model, term.Cmd) {
-	switch result := msg.(type) {
-	case linkResult:
-		return m.onLinksResolved(result)
-	case peekResult:
+	if result, ok := msg.(peekResult); ok {
 		if result.owner != m.st.Peek {
 			return m, nil
 		}

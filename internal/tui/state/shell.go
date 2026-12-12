@@ -1,7 +1,6 @@
 package state
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/viktordanov/uagent/core"
@@ -138,14 +137,14 @@ func (s *State) shellMessage(e core.UserMessage) bool {
 	return true
 }
 
+// Keep the clock and terminal status checks independent of transcript
+// length, including on idle frames as older history and links arrive.
+func (s *State) countRunningShell(it *Item, delta int) {
+	if it.Kind == KindShell && it.Tool == ToolRunning {
+		s.runningShells += delta
+	}
+}
+
 // ShellRunning reports whether a command the user typed is running, so
 // esc esc can stop it and the clock ticks.
-func (s State) ShellRunning() bool {
-	for _, it := range slices.Backward(s.Items) {
-		if it.Kind == KindShell && it.Tool == ToolRunning {
-			return true
-		}
-	}
-
-	return false
-}
+func (s State) ShellRunning() bool { return s.runningShells > 0 }

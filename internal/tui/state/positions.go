@@ -78,6 +78,7 @@ func (head *frontSpace[T]) push(rows []T, next T) []T {
 
 func (s *State) resetItems() {
 	s.Items, s.itemHead, s.index = nil, nil, itemPositions{}
+	s.runningShells = 0
 	s.agentIDs, s.agentHead, s.streaming = nil, nil, nil
 	s.TranscriptGen++
 	s.pressed, s.waiting, s.unlinked, s.Peek = nil, nil, nil, nil
@@ -131,8 +132,8 @@ func (s *State) edited(i int) {
 	log.recent[log.last].offset = offset
 }
 
-// ItemEdits visits the offsets edited since the cursor was last read,
-// newest first. A replacement invalidates even the styled lines, since
+// ItemEdits visits edits affecting layout or activity since the previous
+// read, newest first. A replacement invalidates even the styled lines, since
 // keys and versions can recur. A missed edit invalidates only aggregates.
 // The cursor advances in either case so each renderer can resume tracking.
 func (s *State) ItemEdits(cursor *ItemCursor, visit func(offset int)) (replaced, complete bool) {
