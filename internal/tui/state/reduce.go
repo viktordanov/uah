@@ -8,7 +8,6 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
-	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/session"
 )
@@ -207,36 +206,6 @@ func (s *State) finishRun(r core.Result) {
 	s.endRun(r)
 }
 
-// loadHistory rebuilds the transcript from saved runs.
-func (s *State) loadHistory(h HistoryLoaded) {
-	s.resetTranscript()
-	s.SessionID = h.SessionID
-	for _, run := range h.Runs {
-		res := run.Record.Result
-		s.loadedWorkspace = res.Request.Workspace
-		s.onRunEvent(core.RunStarted{At: res.StartedAt, RunID: res.Request.RunID, SessionID: res.Request.SessionID})
-		var rewinds []core.Event // after the run, as they happened
-		for _, e := range run.Events {
-			if _, ok := e.(engine.Rewound); ok {
-				rewinds = append(rewinds, e)
-			} else if !s.onEngineEvent(e) {
-				s.onRunEvent(e)
-			}
-		}
-		if run.Record.Complete {
-			s.onRunEvent(core.RunFinished{At: res.StartedAt.Add(res.Wall), Result: res})
-		} else {
-			s.finishRun(core.Result{Request: res.Request, Status: core.StatusRunning})
-		}
-		for _, e := range rewinds {
-			s.onEngineEvent(e)
-		}
-	}
-	s.Live = nil
-	s.settleLoaded() // a saved run's end and its subagents' are not news
-	s.runErr, s.pending, s.unread = "", nil, nil
-}
-
 func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispatch switch over a closed set; see docs/documentation/architecture.md
 	switch e := ev.(type) {
 	case Submit:
@@ -299,9 +268,10 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 	case ToggleDetails:
 		s.Details = !s.Details
 	case ScrollBy:
-		s.Scroll, s.Anchor = max(0, s.Scroll+e.Lines), TextPos{} // the shell reports the new window
+		s.scrollBy(e.Lines)
 	case ScrollToBottom:
 		s.Scroll, s.Anchor = 0, TextPos{} // also during a drag, which keeps the window pinned
+		s.moveFrom, s.moveLines = TextPos{}, 0
 	case Anchored:
 		s.anchored(e)
 	case StepEffort:
@@ -356,6 +326,8 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		}
 	case HistoryLoaded:
 		s.loadHistory(e)
+	case HistoryPrepended:
+		return s.prependHistory(e)
 	case Failed:
 		s.notice(session.LevelError, e.Err.Error())
 		s.Quitting = false
@@ -417,6 +389,7 @@ func (s *State) nextKey(prefix string) string {
 
 func (s *State) resetTranscript() {
 	s.Items, s.index, s.agentIDs, s.Totals, s.Scroll, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, 0, nil, 0
+	s.OlderRuns = 0
 	s.shells = nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()

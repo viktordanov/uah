@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -180,6 +181,14 @@ func firstPrompt(req core.Request) string {
 // Load finds the session's runs by reading every run summary in stateDir;
 // store.Load finds them in the index and calls LoadRuns.
 func Load(stateDir, id string) ([]LoadedRun, error) {
+	return LoadContext(context.Background(), stateDir, id)
+}
+
+// LoadContext is Load with cancellation between runs.
+func LoadContext(ctx context.Context, stateDir, id string) ([]LoadedRun, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	records, err := harness.New(harness.Config{StateDir: stateDir}).Runs()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load session: %w", err)
@@ -191,16 +200,38 @@ func Load(stateDir, id string) ([]LoadedRun, error) {
 		}
 	}
 
-	return LoadRuns(stateDir, id, dirs)
+	return LoadRunsContext(ctx, stateDir, id, dirs)
 }
 
 // LoadRuns is Load of the session's run directories, in start order. A
 // directory without a readable summary of the session is left out, as
 // Load's scan leaves it out.
 func LoadRuns(stateDir, id string, dirs []string) ([]LoadedRun, error) {
-	var runs []LoadedRun
+	return LoadRunsContext(context.Background(), stateDir, id, dirs)
+}
+
+// LoadRunsContext is LoadRuns with cancellation between runs.
+func LoadRunsContext(ctx context.Context, stateDir, id string, dirs []string) ([]LoadedRun, error) {
 	br := bufio.NewReaderSize(nil, 1<<20) // one buffer for every run's events file
+	runs, err := readRuns(ctx, br, id, dirs)
+	if err != nil {
+		return nil, err
+	}
+	runs = withPrior(br, stateDir, id, runs)
+	runs, err = withCompactions(stateDir, id, runs)
+	if err != nil {
+		return nil, err
+	}
+
+	return withRewinds(stateDir, id, runs)
+}
+
+func readRuns(ctx context.Context, br *bufio.Reader, id string, dirs []string) ([]LoadedRun, error) {
+	var runs []LoadedRun
 	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		r, ok := loadRecord(dir)
 		if !ok || r.Result.Request.SessionID != id {
 			continue
@@ -212,13 +243,7 @@ func LoadRuns(stateDir, id string, dirs []string) ([]LoadedRun, error) {
 		runs = append(runs, LoadedRun{Record: r, Events: events})
 	}
 
-	runs = withPrior(br, stateDir, id, runs)
-	runs, err := withCompactions(stateDir, id, runs)
-	if err != nil {
-		return nil, err
-	}
-
-	return withRewinds(stateDir, id, runs)
+	return runs, nil
 }
 
 // InDir keeps the sessions whose workspace is dir.

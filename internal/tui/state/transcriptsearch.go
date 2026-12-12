@@ -163,7 +163,7 @@ func (s *State) find() []Effect {
 	f.gen++
 	f.Keys, f.At, f.Searching = nil, -1, f.Query != ""
 	s.Status = s.findHint()
-	if f.Query == "" {
+	if f.Query == "" || s.OlderRuns > 0 { // wait for the full transcript before claiming a match count
 		return nil
 	}
 	var docs []SearchDoc

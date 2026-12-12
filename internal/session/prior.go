@@ -28,19 +28,28 @@ import (
 // runner's own fork. The history is an addition: a session file that does
 // not read leaves the runs as they are.
 func withPrior(br *bufio.Reader, stateDir, id string, runs []LoadedRun) []LoadedRun {
+	return withPriorBefore(br, stateDir, id, runs, 0)
+}
+
+// priorBoundary carries the first item's sequence across page boundaries.
+// A whole page can consist of runs which failed before writing an item.
+func priorBoundary(runs []LoadedRun, later uint64) uint64 {
+	for _, r := range runs {
+		if first, ok := firstSequence(r.Record.Dir); ok {
+			return first
+		}
+	}
+
+	return later
+}
+
+func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, later uint64) []LoadedRun {
 	if subagent(stateDir, id) {
 		return runs
 	}
-	before := uint64(0) // read every item
-	for _, r := range runs {
-		if first, ok := firstSequence(r.Record.Dir); ok { // a run that failed before its first item has none
-			if first <= 1 {
-				return runs
-			}
-			before = first
-
-			break
-		}
+	before := priorBoundary(runs, later)
+	if before == 1 {
+		return runs
 	}
 	limit := 0
 	if before > 0 {

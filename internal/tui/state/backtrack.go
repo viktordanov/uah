@@ -22,6 +22,8 @@ import (
 // message's item.
 type Backtrack struct {
 	Key string
+	// Earlier holds pending steps beyond the oldest loaded target.
+	Earlier int
 }
 
 type (
@@ -59,7 +61,7 @@ func (s *State) onBacktrack(ev any) (effects []Effect, ok bool) {
 	}
 	if s.escArmed.IsZero() || s.Now.Sub(s.escArmed) >= confirmWindow {
 		s.escArmed, s.Status = s.Now, ""
-		if len(s.rewindTargets()) > 0 {
+		if s.OlderRuns > 0 || len(s.rewindTargets()) > 0 {
 			s.Status = backtrackPrimed
 		}
 
@@ -108,6 +110,12 @@ func (s *State) canBacktrack() bool {
 func (s *State) startBacktrack() {
 	targets := s.rewindTargets()
 	if len(targets) == 0 {
+		if s.OlderRuns > 0 {
+			s.Backtrack, s.Status = &Backtrack{Earlier: 1}, "Loading earlier messages…"
+
+			return
+		}
+		s.Backtrack, s.Status = nil, ""
 		s.notice(session.LevelInfo, noBacktrack)
 
 		return
@@ -129,12 +137,23 @@ func (s *State) rewindTargets() []int {
 }
 
 func (s *State) moveBacktrack(delta int) {
+	if s.Backtrack.Key == "" {
+		return
+	}
+	delta -= s.Backtrack.Earlier
+	s.Backtrack.Earlier = 0
 	targets := s.rewindTargets()
 	at := slices.IndexFunc(targets, func(i int) bool { return s.Items[i].Key == s.Backtrack.Key })
 	if at < 0 {
 		s.Backtrack, s.Status = nil, ""
 
 		return
+	}
+	if at+delta < 0 && s.OlderRuns > 0 {
+		s.Backtrack.Earlier = -(at + delta)
+		s.Status = "Loading earlier messages…"
+	} else {
+		s.Status = backtrackHint
 	}
 	at = min(max(at+delta, 0), len(targets)-1)
 	s.Backtrack.Key = s.Items[targets[at]].Key
@@ -143,6 +162,9 @@ func (s *State) moveBacktrack(delta int) {
 // selectBacktrack asks the session to go back and puts the message, with
 // its images, in the composer, as Codex reopens the prompt for editing.
 func (s *State) selectBacktrack() []Effect {
+	if s.Backtrack.Earlier > 0 {
+		return nil
+	} // the requested target is still being read
 	it, ok := s.Item(s.Backtrack.Key)
 	s.Backtrack, s.Status = nil, ""
 	if !ok {

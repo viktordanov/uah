@@ -37,6 +37,8 @@ type Deps struct {
 	// Open opens a session: "" starts a new one, otherwise it resumes that ID.
 	// It returns the saved runs of a resumed session.
 	Open func(ctx context.Context, id string) (*session.Session, []session.LoadedRun, error)
+	// OpenPaged takes precedence when a saved transcript can be read in pages.
+	OpenPaged func(ctx context.Context, id string) (*session.Session, session.HistoryPage, error)
 	// Sessions lists sessions for the picker.
 	Sessions func() ([]session.Info, error)
 	// Models lists the provider's models for /model (optional). It may call
@@ -136,6 +138,7 @@ type Model struct {
 	// the composer's width leaves out (fitComposer).
 	inset int
 
+	pages    historyPages
 	sess     *session.Session
 	gen      int // increases with each session; stale events are dropped
 	ticking  bool
@@ -179,6 +182,8 @@ type (
 	openedMsg        struct {
 		sess    *session.Session
 		history []session.LoadedRun
+		older   *session.HistoryCursor
+		tokens  core.Tokens
 	}
 	withdrawnMsg struct{ text string }
 	quitMsg      struct{}
@@ -268,7 +273,11 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 			nm.st, _ = state.Reduce(nm.st, state.TakeIn{})
 		}
 		nm.fitComposer()
-		next = nm.anchor()
+		nm = nm.anchor()
+		if page := nm.requestHistory(); page != nil {
+			cmd = term.Batch(cmd, page)
+		}
+		next = nm
 	}
 
 	return next, cmd
@@ -329,6 +338,8 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		return m, nil
 	case openedMsg:
 		return m.onOpened(msg)
+	case olderMsg:
+		return m.onOlder(msg)
 	case agentOpenedMsg, agentEventsMsg, agentWatchEndedMsg:
 		return m.onAgentMsg(msg)
 	case withdrawnMsg, state.ImageAttached, state.ImageFailed:
@@ -343,9 +354,8 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 
 		return m, term.Quit
 	case state.Failed, state.SessionsLoaded, state.ActivityLoaded, state.FilesLoaded, state.SkillsLoaded, state.MCPListed, state.ContextShown, state.AdvisorShown,
-		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited:
-		return m.dispatch(msg)
-	case state.UsageLoaded, state.CacheLoaded, state.Copied, state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found:
+		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited, state.UsageLoaded, state.CacheLoaded, state.Copied,
+		state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found:
 		return m.dispatch(msg)
 	case state.LinksResolved, state.PeekLoaded, state.FileOpened, state.LinkTimer:
 		return m.now().dispatch(msg) // a toast starts now, not at the last tick
@@ -357,13 +367,14 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 	m.gen++
 	m.stopWatch()
+	m.pages.reset(msg.older)
 	m.sess, m.opened = msg.sess, true
 	m.st.Priority = msg.sess.Priority()
 	m.st.Yolo = msg.sess.Yolo()
 	var cmds []term.Cmd
 	if len(msg.history) > 0 {
 		var effects []state.Effect
-		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history})
+		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history, OlderRuns: msg.older.Len(), OlderTokens: msg.tokens})
 		for _, e := range effects {
 			switch e.(type) {
 			case state.EffResolveLinks, state.EffShowImage, state.EffDropImages: // the loaded messages' file links and images

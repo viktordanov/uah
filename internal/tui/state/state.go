@@ -120,7 +120,7 @@ type State struct {
 	// Details shows turns, run dividers, and token totals; the default is a
 	// compact, Codex-like view.
 	Details bool
-	Scroll  int // lines scrolled up from the bottom
+	Scroll  int // rows below the window, estimated for distant items
 	// Anchor, while the window is pinned (scrolled up, or a selection
 	// being dragged), is the transcript line on its bottom row; the
 	// renderer keeps that line there as the transcript grows below it or
@@ -134,9 +134,13 @@ type State struct {
 	// anchorLayout is the layout Anchor was reported in, so a resize or a
 	// change of view does not count as new output.
 	anchorLayout layout
-	Picker       Picker
-	Menu         Menu
-	Now          time.Time
+	// OlderRuns counts retained run references outside the loaded transcript.
+	OlderRuns int
+	moveFrom  TextPos // last pinned row while a relative scroll awaits a frame
+	moveLines int
+	Picker    Picker
+	Menu      Menu
+	Now       time.Time
 	// Windows finds a model's context window in the session's model
 	// catalog, for the footer's "N% context left" (nil: the default
 	// window). The shell sets it; the reducer only calls it.
@@ -279,8 +283,10 @@ type (
 	Tick struct{ Now time.Time }
 	// HistoryLoaded fills the transcript of a resumed session before it opens.
 	HistoryLoaded struct {
-		SessionID string
-		Runs      []session.LoadedRun
+		SessionID   string
+		Runs        []session.LoadedRun
+		OlderRuns   int
+		OlderTokens core.Tokens
 	}
 	// SessionsLoaded fills the picker. Local holds the current directory's
 	// sessions; All shows every session from the start.

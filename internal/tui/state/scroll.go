@@ -6,11 +6,11 @@ package state
 // output came ("New activity · ↓ Back to bottom") until it follows the
 // bottom again. The renderer finds Anchor, the line on the window's bottom
 // row, and draws the window from it; the shell reports the window it drew
-// (Anchored), so Scroll stays the lines below it. A drag that selects
+// (Anchored), so Scroll tracks the distance below it. A drag that selects
 // text pins the window too, so the text under the mouse holds still.
 
 // Anchored reports the window the last frame drew while pinned: At is the
-// transcript line on its bottom row, Scroll the lines below it, and Width
+// transcript line on its bottom row, Scroll the estimated rows below it, and Width
 // the window's width.
 type Anchored struct {
 	At     TextPos
@@ -42,6 +42,7 @@ func (s *State) anchored(e Anchored) {
 		s.NewBelow = true
 	}
 	s.Anchor, s.Scroll, s.anchorLayout = e.At, e.Scroll, l
+	s.moveFrom, s.moveLines = TextPos{}, 0
 }
 
 // follow drops the anchor and the new-output pill once the window follows
@@ -49,5 +50,27 @@ func (s *State) anchored(e Anchored) {
 func (s *State) follow() {
 	if !s.Pinned() {
 		s.Anchor, s.NewBelow = TextPos{}, false
+		s.moveFrom, s.moveLines = TextPos{}, 0
 	}
+}
+
+// ScrollStart is the last pinned row and the number of rows to move up
+// from it. Distant items may have only estimated heights. Moving from the
+// last frame keeps a wheel step exactly one row even then.
+func (s State) ScrollStart() (TextPos, int) {
+	if s.Anchor.Key != "" {
+		return s.Anchor, 0
+	}
+
+	return s.moveFrom, s.moveLines
+}
+
+func (s *State) scrollBy(n int) {
+	if s.Anchor.Key != "" {
+		s.moveFrom, s.moveLines = s.Anchor, 0
+	}
+	if s.moveFrom.Key != "" {
+		s.moveLines += n
+	}
+	s.Scroll, s.Anchor = max(0, s.Scroll+n), TextPos{}
 }

@@ -47,7 +47,7 @@ Each scenario builds its session in a fresh scratch home, measures one block, an
 
 | Scenario | Per size | Block | Its own measurements |
 | --- | --- | --- | --- |
-| `load` | yes | Resume the session as `uah resume` does (index already built) and send one message, to the first request and the end of the run | `open_ms`, `first_request_ms` (message to the request's arrival at the fake model), `session_syncs`, `history_ms` (`session.Load`, the TUI's transcript, outside the block), `index_ms` (building the SQLite index, outside the block) |
+| `load` | yes | Resume the session as `uah resume` does (index already built) and send one message, to the first request and the end of the run | `open_ms`, `first_request_ms` (message to the request's arrival at the fake model), `session_syncs`, `history_ms` (`session.Load`, a full replay outside the block), `index_ms` (building the SQLite index, outside the block) |
 | `tui` | yes | Start the TUI on the session; wait for the first frame of the resumed transcript; page up 20 times, then down 20 times | `first_frame_ms` (the view after the TUI takes the opened session), `first_paint_ms` (the renderer's first write after it), `scroll_p50_ms`, `scroll_p95_ms`, `scroll_max_ms` (a key to its view, each key sent a frame after the last, as a key after a pause, which `term` draws at once), `view_*_ms` (the model's View), `term_kb` |
 | `turn` | yes | Resume the session and run the workload turn headless; the session closes before goroutines and connections are counted | `turn_ms`, `first_request_ms`, `events`, `events_per_s`, `records_appended` (records the turn added to the session file), `session_syncs` (the syncs of session files), `requests`, `request_mb` |
 | `spawn` | yes | Resume the session; the model spawns one child, waits, and finishes | `child_first_request_ms` (the parent's reply to the child's first request, once the fake model has read it; see `server_ms`) |
@@ -59,6 +59,8 @@ Each scenario builds its session in a fresh scratch home, measures one block, an
 | `leak` | no | Open the session, run a turn with one command, close it; five times | `goroutines_left`, `conns_after` |
 
 The workload turn ([workload.go](perf/workload.go)) is what one user turn of a coding session sends uah: four model responses with reasoning summaries and streamed commentary, six shell commands that read Go-like source (4 to 24 kB) and a 64 kB test log, one `apply_patch`, and a final answer in Markdown. The fake model answers at once, so a turn's time is uah's: the engine, the sandboxed commands, the session file, and the run record.
+
+The TUI uses the same indexed `store.Recent` reader as the CLI. It starts with 32 runs and requests earlier events when scrolling reaches the loaded edge. The separate `load` scenario still measures a full replay so that cost remains visible.
 
 The TUI runs at 120×40 in true color. Its input never comes; the harness sends keys as messages, and a probe around the model counts each Update and times each View. The terminal counts the bytes and writes the renderer sends and drops them.
 <!-- /memoria:section -->

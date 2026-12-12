@@ -89,6 +89,7 @@ func (s *State) onEngineEvent(ev core.Event) bool {
 // session instead.
 func cmdClear(s *State, _ string) []Effect {
 	s.Items, s.index, s.agentIDs, s.Scroll, s.ContextUsed = nil, map[string]int{}, nil, 0, 0
+	s.OlderRuns = 0
 	s.forgetImages()
 	s.notice(session.LevelInfo, "Context cleared: the agent starts fresh in this session. The session keeps its history; /new starts a new session")
 

@@ -135,6 +135,8 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		return m.scrollKey(msg.String())
 	case "end":
 		if draft == "" {
+			m.pages.pending = 0
+
 			return m.dispatch(state.ScrollToBottom{})
 		}
 	case keyAltLeft, "alt+right", keyAltB, "alt+f":
@@ -375,8 +377,15 @@ func (m Model) scroll(lines int) (term.Model, term.Cmd) {
 			scrolled = m.st.View.St.Scroll
 		}
 		if limit := m.cache.MaxScroll(); limit >= 0 {
-			lines = max(min(lines, limit-scrolled), 0)
+			allowed := max(min(lines, limit-scrolled), 0)
+			if !m.st.ViewShown() && m.st.OlderRuns > 0 {
+				// Keep the part of a step past the loaded edge for the next page.
+				m.pages.pending = min(m.h, m.pages.pending+lines-allowed)
+			}
+			lines = allowed
 		}
+	} else {
+		m.pages.pending = 0
 	}
 	if lines == 0 {
 		return m, nil

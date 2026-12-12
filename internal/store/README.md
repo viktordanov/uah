@@ -21,7 +21,8 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 | Function | Used by |
 | --- | --- |
 | `List` | `uah sessions`, `uah resume`, the TUI picker, `--last`, shell completion. Falls back to the file scan |
-| `Load` | A resumed TUI, an agent view, `uah sessions show`, and the TUI's prompt cache stats: `session.LoadRuns` of the session's runs (`runs_by_session`), so only their summaries are read. Falls back to `session.Load`'s file scan |
+| `Recent` | Resuming the TUI. A single query snapshots run order and the token totals for older runs. Only the newest 32 runs need event decoding at open. The cursor holds no database connection. A saved rewind or unavailable index uses full replay |
+| `Load` | An agent view, `uah sessions show`, and the TUI's prompt cache stats. Reads the session's own summaries and events in start order. Falls back to the file scan |
 | `SearchIn` | `uah sessions --search`. Each word is quoted, so user text is never FTS syntax |
 | `ActivityIn` | `/status`'s 12-week heatmap |
 | `TokensIn` | `uah stats`: every run's start, model, workspace, and tokens, oldest first |

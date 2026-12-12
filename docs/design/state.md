@@ -96,6 +96,8 @@ Two rules keep the index honest:
 
 ## Design of the index
 
+The TUI snapshots the ordered run paths and older token totals in one query when resuming an indexed session. Its in-memory cursor uses those paths to read event files in pages of 32 runs. A new run cannot shift this cursor. The database can close as soon as the first page returns. The [TUI design](tui.md#scrolling-back) describes how scrolling and search use these pages.
+
 - **Driver:** `modernc.org/sqlite`, pure Go, so builds need no cgo. WAL mode, so several `uah` processes can read while one writes.
 - **Tables:**
 

@@ -2,6 +2,7 @@ package render
 
 import (
 	"cmp"
+	"container/list"
 	"fmt"
 	"strconv"
 	"strings"
@@ -18,8 +19,13 @@ import (
 // Cache keeps the rendered lines of finished items per width.
 type Cache struct {
 	// styles are the theme's styles the frames draw with.
-	styles  *Styles
-	entries map[string]cacheEntry
+	styles      *Styles
+	entries     map[string]cacheEntry
+	order       list.List // most recently drawn first
+	layoutBytes int
+	heights     map[string]itemHeight
+	layout      layoutKey
+	itemCount   int // a transcript cut can retire old height records
 	// maxScroll is how far the last frame could scroll up, or -1 when the
 	// frame did not reach the first item (the limit is not known yet).
 	maxScroll int
@@ -50,6 +56,8 @@ type cacheEntry struct {
 	images                uint64 // state.Graphics.Gen: the image IDs the lines name
 	reasoning, details    bool
 	lines                 []string
+	elem                  *list.Element
+	cost                  int
 }
 
 // NewCache is a render cache that draws with the theme's styles. A new
@@ -72,13 +80,15 @@ func (c *Cache) lines(it *state.Item, width int, now time.Time, v view) []string
 		return c.styles.itemLines(*it, width, now, v)
 	}
 	if e, ok := c.entries[it.Key]; ok && e.version == it.Version && e.width == width && e.reasoning == v.reasoning && e.details == v.details && e.links == c.styles.linkGen && e.images == c.styles.graphics.Gen {
+		c.order.MoveToFront(e.elem)
+
 		return e.lines
 	}
 	lines := c.styles.itemLines(*it, width, now, v)
-	c.entries[it.Key] = cacheEntry{
+	c.keep(it.Key, cacheEntry{
 		version: it.Version, width: width, reasoning: v.reasoning, details: v.details, links: c.styles.linkGen,
 		images: c.styles.graphics.Gen, lines: lines,
-	}
+	})
 
 	return lines
 }

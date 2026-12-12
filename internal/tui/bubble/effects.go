@@ -284,6 +284,14 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 // open opens a session and reports it with its history.
 func (m Model) open(id string) term.Cmd {
 	return func() term.Msg {
+		if open := m.deps.OpenPaged; open != nil {
+			s, page, err := open(m.ctx, id)
+			if err != nil {
+				return state.Failed{Err: fmt.Errorf("failed to open session: %w", err)}
+			}
+
+			return openedMsg{sess: s, history: page.Runs, older: page.Older, tokens: page.OlderTokens}
+		}
 		s, history, err := m.deps.Open(m.ctx, id)
 		if err != nil {
 			return state.Failed{Err: fmt.Errorf("failed to open session: %w", err)}

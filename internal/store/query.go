@@ -181,15 +181,15 @@ func List(ctx context.Context, stateDir string) ([]session.Info, error) {
 func Load(ctx context.Context, stateDir, id string) ([]session.LoadedRun, error) {
 	ix, err := Open(ctx, stateDir)
 	if err != nil {
-		return session.Load(stateDir, id)
+		return session.LoadContext(ctx, stateDir, id)
 	}
 	defer ix.Close()
 	dirs, err := ix.runDirs(ctx, id)
 	if err != nil {
-		return session.Load(stateDir, id)
+		return session.LoadContext(ctx, stateDir, id)
 	}
 
-	return session.LoadRuns(stateDir, id, dirs)
+	return session.LoadRunsContext(ctx, stateDir, id, dirs)
 }
 
 // runDirs are the session's run directories in start order.
@@ -209,6 +209,64 @@ func (ix *Index) runDirs(ctx context.Context, id string) ([]string, error) {
 	}
 
 	return dirs, rows.Err()
+}
+
+// Recent loads the newest run events for the TUI and a cursor for older
+// pages. An unavailable index keeps the existing full file-scan fallback.
+func Recent(ctx context.Context, stateDir, id string, count int) (session.HistoryPage, error) {
+	ix, err := Open(ctx, stateDir)
+	if err == nil {
+		defer ix.Close()
+		dirs, tokens, err := ix.historyDirs(ctx, id)
+		if err == nil {
+			page, err := session.RecentRuns(ctx, stateDir, id, dirs, count)
+			if err != nil {
+				return page, err
+			}
+			// Previous skips wholly unreadable pages. Only the prefix
+			// still held by the cursor belongs in the deferred total.
+			for _, raw := range tokens[:page.Older.Len()] {
+				if err := ctx.Err(); err != nil {
+					return session.HistoryPage{}, err
+				}
+				var t core.Tokens
+				if raw != "" && json.Unmarshal([]byte(raw), &t) == nil {
+					page.OlderTokens = page.OlderTokens.Add(t)
+				}
+			}
+
+			return page, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return session.HistoryPage{}, err
+	}
+	runs, err := session.LoadContext(ctx, stateDir, id)
+
+	return session.HistoryPage{Runs: runs}, err
+}
+
+// historyDirs snapshots directories and their encoded totals in the same
+// order as runDirs. Keep a slot for running rows, which have no final total.
+// The event reader determines the page boundary before any token decoding.
+func (ix *Index) historyDirs(ctx context.Context, id string) ([]string, []string, error) {
+	rows, err := ix.db.QueryContext(ctx, `SELECT run_id, CASE WHEN status = ? THEN '' ELSE tokens END
+		FROM runs WHERE session_id = ? ORDER BY started_ns, run_id`, string(core.StatusRunning), id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read the index: %w", err)
+	}
+	defer rows.Close()
+	var dirs, tokens []string
+	for rows.Next() {
+		var runID, raw string
+		if err := rows.Scan(&runID, &raw); err != nil {
+			return nil, nil, fmt.Errorf("failed to read the index: %w", err)
+		}
+		dirs = append(dirs, filepath.Join(ix.stateDir, "runs", runID))
+		tokens = append(tokens, raw)
+	}
+
+	return dirs, tokens, rows.Err()
 }
 
 // Forget deletes the index rows of the sessions, after their run records

@@ -50,6 +50,8 @@ func (m Model) onMouse(msg term.Msg) (term.Model, term.Cmd) {
 		return m.edgeScroll()
 	}
 	if click, ok := msg.(term.MouseClickMsg); ok && click.Button == term.MouseLeft && m.st.Mode == state.ModeChat && m.cache.OnPill(click.X, click.Y) {
+		m.pages.pending = 0
+
 		return m.dispatch(state.ScrollToBottom{}) // also in the agent view
 	}
 	if m.st.Mode != state.ModeChat || m.st.View != nil {
@@ -80,6 +82,8 @@ func (m Model) onMouse(msg term.Msg) (term.Model, term.Cmd) {
 		if m.st.Selection == nil {
 			return m, nil
 		}
+
+		m.pages.pending = 0 // a delayed read must not move a released drag
 
 		return m.dispatch(state.MouseRelease{})
 	}

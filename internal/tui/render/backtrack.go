@@ -1,7 +1,6 @@
 package render
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/viktordanov/uah/internal/tui/state"
@@ -31,16 +30,6 @@ func (c *Cache) spacedLines(s *state.State, i, w int) (lines []string, blank boo
 	lines = c.ownLines(s, i, w)
 
 	return lines, len(lines) > 0 && lines[0] != "" && c.spaced(s, i, w, lines)
-}
-
-// transcriptLen is len(transcriptLines(s, i, w)).
-func (c *Cache) transcriptLen(s *state.State, i, w int) int {
-	lines, blank := c.spacedLines(s, i, w)
-	if blank {
-		return len(lines) + 1
-	}
-
-	return len(lines)
 }
 
 // spaced reports whether item i, drawn as lines, needs a blank line above
@@ -92,38 +81,12 @@ func focusKey(s state.State) string {
 	return ""
 }
 
-// backtrackScroll is how far the transcript scrolls up so the focused
-// item (focusKey) shows a third of the way down the window, or its top
-// when it is taller; ok is false when nothing is focused.
-func backtrackScroll(s state.State, c *Cache, w, height int) (scroll int, ok bool) {
-	key := focusKey(s)
-	if key == "" {
-		return 0, false
-	}
-	below := 0
-	for i := range slices.Backward(s.Items) {
-		n := c.transcriptLen(&s, i, w)
-		if s.Items[i].Key != key {
-			below += n
-
-			continue
-		}
-		room := height - min(height/3, max(height-n, 0))
-
-		return max(below+n-room, 0), true
-	}
-
-	return 0, false
-}
-
 // fade dims the window's lines outside the selected message while going
 // back, so the message stands out. The selected message is lines [from,
-// from+n) of the transcript, and the window starts at its line start. The
-// cache keeps the items' own lines; fading draws over copies each frame, so
-// entering or leaving the selection renders nothing again.
-func (st *Styles) fade(window []string, start, from, n int) {
+// from+n) of the window. Fading the copies leaves cached items intact.
+func (st *Styles) fade(window []string, from, n int) {
 	for j, l := range window {
-		if k := start + j; l != "" && (k < from || k >= from+n) && !isImageRow(l) {
+		if l != "" && (j < from || j >= from+n) && !isImageRow(l) {
 			window[j] = st.faded(l)
 		}
 	}

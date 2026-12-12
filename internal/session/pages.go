@@ -1,0 +1,115 @@
+package session
+
+import (
+	"bufio"
+	"context"
+	"path/filepath"
+	"time"
+
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
+)
+
+// HistoryPage contains an ordered suffix of a resumed transcript. Older is
+// nil at its beginning. OlderTokens counts the indexed tokens outside the
+// first page so exiting before scrolling still reports the session total.
+type HistoryPage struct {
+	Runs        []LoadedRun
+	Older       *HistoryCursor
+	OlderTokens core.Tokens
+}
+
+// HistoryCursor snapshots run order and compactions at open. It holds no
+// database, open files or decoded events. Fetching an earlier page never
+// includes runs started in the meantime, even if their timestamps tie.
+type HistoryCursor struct {
+	stateDir, id string
+	dirs         []string
+	records      []compaction.Record
+	until        time.Time // start of the first newer run, exclusive
+	before       uint64    // boundary for converted history
+}
+
+// Len is the number of unvisited indexed runs.
+func (c *HistoryCursor) Len() int {
+	if c == nil {
+		return 0
+	}
+
+	return len(c.dirs)
+}
+
+// RecentRuns reads the newest count run directories, supplied in start
+// order. Rewinds can cut across any page boundary, so histories with
+// saved cuts use the canonical full replay before exposing any rows.
+func RecentRuns(ctx context.Context, stateDir, id string, dirs []string, count int) (HistoryPage, error) {
+	if err := ctx.Err(); err != nil {
+		return HistoryPage{}, err
+	}
+	dir := filepath.Join(stateDir, "sessions")
+	if count > 0 && len(dirs) > count {
+		cuts, err := compaction.OpenRewinds(dir, id).Records()
+		if err != nil {
+			return HistoryPage{}, err
+		}
+		if len(cuts) == 0 {
+			records, _, err := compaction.OpenLog(dir, id).Records()
+			if err != nil {
+				return HistoryPage{}, err
+			}
+			cursor := HistoryCursor{stateDir: stateDir, id: id, dirs: dirs, records: records}
+
+			return cursor.Previous(ctx, count)
+		}
+	}
+	runs, err := LoadRunsContext(ctx, stateDir, id, dirs)
+
+	return HistoryPage{Runs: runs}, err
+}
+
+// Previous reads at most count directories (all remaining if count is
+// zero). It can be retried on error. Keep paging past a wholly unreadable
+// set of summaries, as the full reader skips each such run.
+func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, error) {
+	br := bufio.NewReaderSize(nil, 1<<20)
+	for {
+		start := 0
+		if count > 0 {
+			start = max(0, len(c.dirs)-count)
+		}
+		runs, err := readRuns(ctx, br, c.id, c.dirs[start:])
+		if err != nil {
+			return HistoryPage{}, err
+		}
+		c.dirs = c.dirs[:start]
+		if start == 0 {
+			runs = withPriorBefore(br, c.stateDir, c.id, runs, c.before)
+		}
+		if len(runs) == 0 {
+			if start == 0 {
+				return HistoryPage{}, nil
+			}
+
+			continue
+		}
+		// The newest run starting at or before a compaction owns it.
+		// Earlier records land on the oldest row only on the final page.
+		first := runs[0].Record.Result.StartedAt
+		for _, r := range c.records {
+			if start > 0 && r.At.Before(first) || !c.until.IsZero() && !r.At.Before(c.until) {
+				continue
+			}
+			place(runs, engine.Compacted{At: r.At, Trigger: r.Trigger, Summary: r.Summary, Stats: r.Stats})
+		}
+		page := HistoryPage{Runs: runs}
+		if start > 0 {
+			c.until = first
+			c.before = priorBoundary(runs, c.before)
+			page.Older = &c
+		}
+
+		return page, nil
+	}
+}
