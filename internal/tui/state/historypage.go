@@ -59,6 +59,8 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	if s.OlderRuns == 0 {
 		return *s, nil
 	}
+	pending := s.PendingScroll
+	s.PendingScroll = 0
 	if e.Err != nil {
 		// Avoid claiming a complete search or letting enter apply the
 		// loaded edge instead of the earlier requested rewind target.
@@ -84,6 +86,11 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	s.Totals.Overlap += older.Totals.Overlap
 	s.Totals.ToolBusy += older.Totals.ToolBusy
 	s.OlderRuns = e.Remaining
+	if pending > 0 && s.Backtrack == nil && s.Find == nil && !s.ViewShown() {
+		// Move from the pinned row before follow can drop it. The next
+		// frame may still need part of this step from another page.
+		s.scrollBy(pending)
+	}
 	if b := s.Backtrack; b != nil && b.Earlier > 0 {
 		if b.Key == "" {
 			s.startBacktrack()

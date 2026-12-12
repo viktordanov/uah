@@ -170,7 +170,7 @@ func (s *State) selectBacktrack() []Effect {
 	if !ok {
 		return nil
 	}
-	s.Scroll = 0
+	s.toBottom()
 	draft, _ := s.onImages(DraftRestored{Text: cmp.Or(it.Raw, it.Text)})
 
 	return append([]Effect{EffRewind{ID: strings.TrimPrefix(it.Key, "msg:")}}, draft...)
@@ -196,6 +196,6 @@ func (s *State) onRewound(e engine.Rewound) {
 
 		return !kept
 	})
-	s.Scroll = 0
+	s.toBottom()
 	s.notice(LevelDebug, "went back to before a message; what followed left the context and stays in the session file")
 }

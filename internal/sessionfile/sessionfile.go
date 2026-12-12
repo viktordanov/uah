@@ -100,7 +100,15 @@ func Read(path string, after uint64, limit int) (Header, Page, error) {
 		return Header{}, Page{}, fmt.Errorf("failed to open the session file: %w", err)
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 1<<16)
+
+	return ReadFrom(f, after, limit)
+}
+
+// ReadFrom applies Read's cursor and commit rules to a stream. A reader
+// limited to an earlier file size excludes both later appends and any
+// record whose terminating newline was missing at that boundary.
+func ReadFrom(src io.Reader, after uint64, limit int) (Header, Page, error) {
+	r := bufio.NewReaderSize(src, 1<<16)
 	var h Header
 	page := Page{Next: after}
 	for n := 0; ; n++ {

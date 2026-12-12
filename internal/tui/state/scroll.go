@@ -16,6 +16,9 @@ type Anchored struct {
 	At     TextPos
 	Scroll int
 	Width  int
+	// PastTop counts rows the frame could not walk before the first
+	// loaded row. Only the part requested by a scroll can carry over.
+	PastTop, Height int
 }
 
 // layout is what a window's lines depend on besides the items: a resize,
@@ -25,10 +28,10 @@ type layout struct {
 	details, reasoning bool
 }
 
-// Pinned reports whether the window holds its text in place: scrolled up,
-// or while a drag selects text.
+// Pinned reports whether the window holds its text in place while
+// scrolled up, waiting for older rows or selecting text with a drag.
 func (s State) Pinned() bool {
-	return s.Scroll > 0 || (s.Selection != nil && s.Selection.Dragging && s.Selection.moved)
+	return s.Scroll > 0 || s.PendingScroll > 0 || (s.Selection != nil && s.Selection.Dragging && s.Selection.moved)
 }
 
 // anchored takes the window the shell drew. More lines below the same
@@ -41,8 +44,21 @@ func (s *State) anchored(e Anchored) {
 	if s.Anchor.Key != "" && e.At == s.Anchor && l == s.anchorLayout && e.Scroll > s.Scroll {
 		s.NewBelow = true
 	}
+	if s.OlderRuns > 0 && s.moveLines > 0 && e.PastTop > 0 {
+		// A short transcript can also leave empty rows above its first
+		// item. Never turn those into extra user-requested movement.
+		s.PendingScroll = min(e.Height, s.PendingScroll+min(s.moveLines, e.PastTop))
+	}
 	s.Anchor, s.Scroll, s.anchorLayout = e.At, e.Scroll, l
 	s.moveFrom, s.moveLines = TextPos{}, 0
+}
+
+// toBottom cancels movement even if the last page already fit in the
+// window or a drag still pins the transcript. A late read can add history
+// but cannot scroll away from a newly sent message.
+func (s *State) toBottom() {
+	s.Scroll, s.PendingScroll, s.NewBelow = 0, 0, false
+	s.Anchor, s.moveFrom, s.moveLines = TextPos{}, TextPos{}, 0
 }
 
 // follow drops the anchor and the new-output pill once the window follows
@@ -69,8 +85,9 @@ func (s *State) scrollBy(n int) {
 	if s.Anchor.Key != "" {
 		s.moveFrom, s.moveLines = s.Anchor, 0
 	}
-	if s.moveFrom.Key != "" {
-		s.moveLines += n
+	if n < 0 {
+		s.PendingScroll = 0
 	}
+	s.moveLines += n
 	s.Scroll, s.Anchor = max(0, s.Scroll+n), TextPos{}
 }

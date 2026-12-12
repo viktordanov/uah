@@ -136,11 +136,13 @@ type State struct {
 	anchorLayout layout
 	// OlderRuns counts retained run references outside the loaded transcript.
 	OlderRuns int
-	moveFrom  TextPos // last pinned row while a relative scroll awaits a frame
-	moveLines int
-	Picker    Picker
-	Menu      Menu
-	Now       time.Time
+	// PendingScroll is the part of an upward step waiting for older rows.
+	PendingScroll int
+	moveFrom      TextPos // last pinned row while a relative scroll awaits a frame
+	moveLines     int
+	Picker        Picker
+	Menu          Menu
+	Now           time.Time
 	// Windows finds a model's context window in the session's model
 	// catalog, for the footer's "N% context left" (nil: the default
 	// window). The shell sets it; the reducer only calls it.

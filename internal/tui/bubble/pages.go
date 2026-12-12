@@ -13,10 +13,9 @@ import (
 const HistoryPageSize = 32
 
 type historyPages struct {
-	older   *session.HistoryCursor
-	active  *pageRequest
-	retry   bool // an explicit user action can retry a failed page
-	pending int  // rows requested before the loaded beginning
+	older  *session.HistoryCursor
+	active *pageRequest
+	retry  bool // an explicit user action can retry a failed page
 }
 
 func (p *historyPages) reset(older *session.HistoryCursor) {
@@ -65,7 +64,7 @@ func (m *Model) requestHistory() term.Cmd {
 	case m.st.Backtrack != nil && m.st.Backtrack.Earlier > 0:
 	case m.st.Backtrack != nil || m.st.Find != nil:
 		return nil
-	case m.pages.pending > 0:
+	case m.st.PendingScroll > 0:
 	case m.pages.retry || m.st.Scroll == 0 || m.cache.MaxScroll() < 0:
 		return nil
 	}
@@ -92,30 +91,18 @@ func (m Model) onOlder(msg olderMsg) (term.Model, term.Cmd) {
 
 		return m.dispatch(state.HistoryPrepended{Err: msg.err})
 	}
-	pending := m.pages.pending
+	drag := m.st.PendingScroll > 0 && m.st.Selection != nil && m.st.Selection.Dragging &&
+		m.st.Backtrack == nil && m.st.Find == nil && !m.st.ViewShown()
 	m.pages.reset(msg.page.Older)
 	next, cmd := m.dispatch(state.HistoryPrepended{Runs: msg.page.Runs, Remaining: msg.page.Older.Len()})
-	if pending > 0 && m.st.Backtrack == nil && m.st.Find == nil && !m.st.ViewShown() {
-		if nm, ok := next.(Model); ok {
-			moved, step := nm.scrollAfterPage(pending)
+	if nm, ok := next.(Model); ok && drag {
+		// A held drag may have stopped its edge timer at the previous
+		// page. Resume it with the same pointer and the new rows.
+		nm.View()
+		moved, step := nm.drag(nm.pointer.x, nm.pointer.y)
 
-			return moved, term.Batch(cmd, step)
-		}
+		return moved, term.Batch(cmd, step)
 	}
 
 	return next, cmd
-}
-
-// A held drag may have stopped its edge timer at the previous page's
-// boundary. Resume it with the same pointer and the newly visible rows.
-func (m Model) scrollAfterPage(lines int) (term.Model, term.Cmd) {
-	moved, step := m.dispatch(state.ScrollBy{Lines: lines})
-	nm, ok := moved.(Model)
-	if !ok || nm.st.Selection == nil || !nm.st.Selection.Dragging {
-		return moved, step
-	}
-	nm.View()
-	next, drag := nm.drag(nm.pointer.x, nm.pointer.y)
-
-	return next, term.Batch(step, drag)
 }

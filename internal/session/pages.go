@@ -3,6 +3,7 @@ package session
 import (
 	"bufio"
 	"context"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -30,6 +31,7 @@ type HistoryCursor struct {
 	records      []compaction.Record
 	until        time.Time // start of the first newer run, exclusive
 	before       uint64    // boundary for converted history
+	priorBytes   int64     // file size at resume, even when every run was eventless
 }
 
 // Len is the number of unvisited indexed runs.
@@ -60,6 +62,11 @@ func RecentRuns(ctx context.Context, stateDir, id string, dirs []string, count i
 				return HistoryPage{}, err
 			}
 			cursor := HistoryCursor{stateDir: stateDir, id: id, dirs: dirs, records: records}
+			// A sequence bound may never appear. A stat also handles a
+			// huge or incomplete last line without reading it on startup.
+			if file, err := os.Stat(filepath.Join(dir, id+sessionFileSuffix)); err == nil && file.Mode().IsRegular() {
+				cursor.priorBytes = file.Size()
+			}
 
 			return cursor.Previous(ctx, count)
 		}
@@ -85,7 +92,7 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 		}
 		c.dirs = c.dirs[:start]
 		if start == 0 {
-			runs = withPriorBefore(br, c.stateDir, c.id, runs, c.before)
+			runs = withPriorBefore(br, c.stateDir, c.id, runs, c.before, c.priorBytes)
 		}
 		if len(runs) == 0 {
 			if start == 0 {

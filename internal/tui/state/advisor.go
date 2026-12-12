@@ -100,7 +100,7 @@ func (s *State) askAdvisor(question string) EffAdvisor {
 	if question != "" {
 		text = "Call the advisor now for a second opinion on this: " + question + "\nThen go on with its advice in mind."
 	}
-	s.Scroll = 0
+	s.toBottom()
 
 	e := EffAdvisor{Ask: true, Text: s.withImages(text)}
 	if s.steering != nil && (s.Busy || s.Live != nil) {

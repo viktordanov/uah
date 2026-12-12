@@ -60,3 +60,68 @@ func TestRecentRunsPreservesImportedHistoryAndForkBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestRecentRunsSnapshotEventlessHistory(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"absent", "empty", "imported", "partial"} {
+		t.Run(name, func(t *testing.T) {
+			state := t.TempDir()
+			const id = "eventless"
+			var dirs []string
+			for i := range 3 {
+				dir := t.TempDir()
+				dirs = append(dirs, dir)
+				summary, err := json.Marshal(stream.SummaryDTO{RunID: fmt.Sprintf("run-%d", i), SessionID: id, StartedAt: time.Unix(int64(i)+1, 0)})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), summary, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, harness.EventsFile), nil, 0o600))
+			}
+			path := filepath.Join(state, "sessions", id+sessionFileSuffix)
+			var want []string
+			switch name {
+			case "empty":
+				sessionFile(t, state, id)
+			case "imported", "partial":
+				sessionFile(t, state, id, "msg")
+				want = []string{"message 1"}
+			}
+			appendToLog := func(text string) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+				require.NoError(t, err)
+				_, err = f.WriteString(text)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+			const late = `{"type":"item","data":{"Item":{"Sequence":2,"RecordedAt":"2025-03-01T10:00:02Z","Kind":"input","Data":{"ID":"live","Kind":"external","Payload":"new after resume"}}}}`
+			if name == "partial" {
+				appendToLog(late) // an item is committed only by its newline
+			}
+			page, err := RecentRuns(t.Context(), state, id, dirs, 1)
+			require.NoError(t, err)
+			require.Equal(t, 2, page.Older.Len())
+			switch name {
+			case "absent":
+				sessionFile(t, state, id, "msg")
+			case "partial":
+				appendToLog("\n")
+			default:
+				appendToLog(late + "\n")
+			}
+			for _, count := range []int{1, 0} {
+				read := page
+				for read.Older != nil {
+					read, err = read.Older.Previous(t.Context(), count)
+					require.NoError(t, err)
+				}
+				var got []string
+				for _, run := range read.Runs {
+					if run.IsPrior() {
+						got = append(got, messages(run)...)
+					}
+				}
+				assert.Equal(t, want, got, "page size %d", count)
+			}
+		})
+	}
+}

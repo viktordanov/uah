@@ -92,6 +92,8 @@ func (s *State) onSelection(ev any) (effects []Effect, ok bool) {
 			sel.Head, sel.moved = e.At, sel.moved || e.At != sel.Anchor
 		}
 	case MouseRelease:
+		s.PendingScroll = 0 // stop a delayed page from moving a completed drag
+
 		return s.release(), true
 	case ClearSelection:
 		s.Selection = nil

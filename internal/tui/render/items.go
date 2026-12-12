@@ -29,6 +29,7 @@ type Cache struct {
 	// maxScroll is how far the last frame could scroll up, or -1 when the
 	// frame did not reach the first item (the limit is not known yet).
 	maxScroll int
+	pastTop   int
 	// view caches the items of the agent view, viewID's.
 	view    *Cache
 	viewID  string
@@ -50,6 +51,10 @@ type Cache struct {
 // MaxScroll is how far the last frame's transcript could scroll up, or -1
 // when unknown.
 func (c *Cache) MaxScroll() int { return c.maxScroll }
+
+// PastTop counts the rows clamped at the loaded beginning on the last
+// frame. Unlike Scroll, it never depends on estimated item heights.
+func (c *Cache) PastTop() int { return c.pastTop }
 
 type cacheEntry struct {
 	version, width, links int

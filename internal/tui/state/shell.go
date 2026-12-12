@@ -86,7 +86,8 @@ func (s *State) runShell(text string) ([]Effect, bool) {
 	if command == "" {
 		return nil, true
 	}
-	s.Shell, s.Scroll = false, 0
+	s.Shell = false
+	s.toBottom()
 	s.Attached = nil // a command carries no images
 
 	return []Effect{EffShell{Command: command}}, true

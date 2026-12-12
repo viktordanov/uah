@@ -135,8 +135,6 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		return m.scrollKey(msg.String())
 	case "end":
 		if draft == "" {
-			m.pages.pending = 0
-
 			return m.dispatch(state.ScrollToBottom{})
 		}
 	case keyAltLeft, "alt+right", keyAltB, "alt+f":
@@ -352,7 +350,6 @@ func (m Model) onWheel(msg term.MouseWheelMsg) (term.Model, term.Cmd) {
 	return model, cmd
 }
 
-// scroll moves the transcript, stopping at its first line.
 // scrollKey scrolls the transcript shown: half a window for pgup and
 // pgdown, a line for shift+↑ and shift+↓.
 func (m Model) scrollKey(key string) (term.Model, term.Cmd) {
@@ -370,22 +367,17 @@ func (m Model) scrollKey(key string) (term.Model, term.Cmd) {
 }
 
 func (m Model) scroll(lines int) (term.Model, term.Cmd) {
-	if lines > 0 {
-		m.View() // refresh the limit: frames can lag behind a burst of wheel events
+	// With more history, let the renderer walk the whole step. Its
+	// anchor report includes any rows past the loaded edge.
+	if lines > 0 && (m.st.ViewShown() || m.st.OlderRuns == 0) {
+		m.View() // refresh the limit after a burst of wheel events
 		scrolled := m.st.Scroll
 		if m.st.ViewShown() {
 			scrolled = m.st.View.St.Scroll
 		}
 		if limit := m.cache.MaxScroll(); limit >= 0 {
-			allowed := max(min(lines, limit-scrolled), 0)
-			if !m.st.ViewShown() && m.st.OlderRuns > 0 {
-				// Keep the part of a step past the loaded edge for the next page.
-				m.pages.pending = min(m.h, m.pages.pending+lines-allowed)
-			}
-			lines = allowed
+			lines = max(min(lines, limit-scrolled), 0)
 		}
-	} else {
-		m.pages.pending = 0
 	}
 	if lines == 0 {
 		return m, nil

@@ -1,0 +1,150 @@
+package bubble
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uagent/harness"
+
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/tui/state"
+	"github.com/viktordanov/uah/internal/tui/term"
+)
+
+func pagedRun(id string, count int) session.LoadedRun {
+	run := session.LoadedRun{Record: harness.RunRecord{Complete: true, Result: core.Result{
+		Request: core.Request{RunID: id, SessionID: "page"}, Status: core.StatusOK,
+	}}}
+	for i := range count {
+		key := fmt.Sprintf("%s-%02d", id, i)
+		run.Events = append(run.Events, core.UserMessage{ID: key, Text: key})
+	}
+
+	return run
+}
+
+// Hold one real update-loop response until after the next key or drag.
+// The fake-runner test covers the asynchronous read and session switch.
+func pageWindow(t *testing.T, count int) (*Model, olderMsg) {
+	t.Helper()
+	m := New(t.Context(), Deps{Mouse: true})
+	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{pagedRun("tail", count)}, OlderRuns: 1})
+	next, _ := m.Update(term.WindowSizeMsg{Width: 100, Height: 40})
+	m = next.(Model)
+	_, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	m.pages.active = &pageRequest{cancel: cancel}
+	page := session.HistoryPage{Runs: []session.LoadedRun{pagedRun("older", 20)}}
+
+	return &m, olderMsg{request: m.pages.active, gen: m.gen, page: page}
+}
+
+func pageUpdate(m *Model, msg term.Msg) {
+	next, _ := m.Update(msg)
+	*m = next.(Model)
+}
+
+func TestPageBoundaryPreservesStepAndDrag(t *testing.T) {
+	for _, action := range []string{"page", "drag", "wheel"} {
+		t.Run(action, func(t *testing.T) {
+			m, older := pageWindow(t, 20)
+			// Start exactly two rows below the loaded edge. The current
+			// frame cannot know the limit until it walks those two rows.
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+			m.View()
+			limit := m.cache.MaxScroll()
+			require.Greater(t, limit, 2)
+			m.st, _ = state.Reduce(m.st, state.ScrollToBottom{})
+			m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: limit - 2})
+			*m = m.anchor()
+			require.Equal(t, -1, m.cache.MaxScroll())
+			first, _, ok := m.cache.At(0, 0, true)
+			require.True(t, ok)
+
+			var anchor state.TextPos
+			if action == "drag" {
+				pageUpdate(m, term.MouseClickMsg{X: 4, Y: 15, Button: term.MouseLeft})
+				pageUpdate(m, term.MouseMotionMsg{X: 5, Y: 3, Button: term.MouseLeft})
+				require.NotNil(t, m.st.Selection)
+				anchor = m.st.Selection.Anchor
+			}
+			step := 20
+			if action == "wheel" {
+				step = 3
+				pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+			} else {
+				pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+			}
+			require.Equal(t, step-2, m.st.PendingScroll)
+			require.Equal(t, limit, m.st.Scroll)
+			pageUpdate(m, older)
+			require.Zero(t, m.st.PendingScroll)
+			at, _, ok := m.cache.At(0, step, true)
+			require.True(t, ok)
+			assert.Equal(t, first, at, "the previous top row moved by the full step")
+			if action == "drag" {
+				require.NotNil(t, m.st.Selection)
+				assert.Equal(t, anchor, m.st.Selection.Anchor)
+				head, _, ok := m.cache.At(5, 3, true)
+				require.True(t, ok)
+				assert.Equal(t, head, m.st.Selection.Head)
+				assert.Contains(t, head.Key, "older")
+			}
+		})
+	}
+}
+
+func TestPageMovementCanceledAtBottom(t *testing.T) {
+	for _, action := range []string{"submit", "steer", "end", "down"} {
+		t.Run(action, func(t *testing.T) {
+			m, older := pageWindow(t, 1)
+			pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+			require.Zero(t, m.st.Scroll, "the recent page fits in one frame")
+			require.Equal(t, 20, m.st.PendingScroll, "padding is not extra movement")
+			require.True(t, m.st.Pinned())
+			switch action {
+			case "submit":
+				m.composer.SetValue("follow this message")
+				pageUpdate(m, term.KeyPressMsg{Code: term.KeyEnter})
+			case "steer":
+				next, _ := m.dispatch(state.Steer{Text: "follow the new direction"})
+				*m = next.(Model)
+			case "end":
+				pageUpdate(m, term.KeyPressMsg{Code: term.KeyEnd})
+			case "down":
+				pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelDown})
+			}
+			require.Zero(t, m.st.PendingScroll)
+			pageUpdate(m, older)
+			require.Zero(t, m.st.OlderRuns, "the older rows still loaded")
+			assert.False(t, m.st.Pinned())
+			assert.Empty(t, m.st.Anchor)
+		})
+	}
+}
+
+func TestPageBoundaryWithOneTranscriptRow(t *testing.T) {
+	m, older := pageWindow(t, 90)
+	m.composer.SetValue(strings.Repeat("draft\n", 7) + "draft")
+	pageUpdate(m, term.WindowSizeMsg{Width: 100, Height: 13})
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+	m.View()
+	top, distance := m.cache.Anchor()
+	require.Positive(t, distance)
+	require.Equal(t, "msg:tail-00", top.Key)
+	require.Zero(t, top.Line, "the composer leaves one visible transcript row")
+	m.st, _ = state.Reduce(m.st, state.Anchored{At: top, Scroll: distance, Width: m.w})
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: -2})
+	*m = m.anchor()
+	require.Equal(t, -1, m.cache.MaxScroll())
+	pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+	require.Equal(t, 4, m.st.PendingScroll, "a six-row step must walk real rows")
+	pageUpdate(m, older)
+	assert.Zero(t, m.st.PendingScroll)
+	assert.Contains(t, m.st.Anchor.Key, "older")
+}

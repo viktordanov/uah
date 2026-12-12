@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +29,7 @@ import (
 // runner's own fork. The history is an addition: a session file that does
 // not read leaves the runs as they are.
 func withPrior(br *bufio.Reader, stateDir, id string, runs []LoadedRun) []LoadedRun {
-	return withPriorBefore(br, stateDir, id, runs, 0)
+	return withPriorBefore(br, stateDir, id, runs, 0, -1)
 }
 
 // priorBoundary carries the first item's sequence across page boundaries.
@@ -43,8 +44,10 @@ func priorBoundary(runs []LoadedRun, later uint64) uint64 {
 	return later
 }
 
-func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, later uint64) []LoadedRun {
-	if subagent(stateDir, id) {
+// A negative size reads the current file during eager replay. A paged
+// replay must not include bytes written since the cursor was opened.
+func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, later uint64, size int64) []LoadedRun {
+	if size == 0 || subagent(stateDir, id) {
 		return runs
 	}
 	before := priorBoundary(runs, later)
@@ -55,7 +58,16 @@ func withPriorBefore(br *bufio.Reader, stateDir, id string, runs []LoadedRun, la
 	if before > 0 {
 		limit = int(before - 1)
 	}
-	h, page, err := sessionfile.Read(filepath.Join(stateDir, "sessions", id+sessionFileSuffix), sessionfile.BeforeFirst, limit)
+	f, err := os.Open(filepath.Join(stateDir, "sessions", id+sessionFileSuffix))
+	if err != nil {
+		return runs
+	}
+	defer f.Close()
+	var src io.Reader = f
+	if size >= 0 {
+		src = io.LimitReader(f, size)
+	}
+	h, page, err := sessionfile.ReadFrom(src, sessionfile.BeforeFirst, limit)
 	if err != nil {
 		return runs // no file, or one this version does not read: the runs are the transcript, as before
 	}

@@ -216,13 +216,13 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		if _, _, ok := commandLine(text); ok {
 			return s.command(text)
 		}
-		s.Scroll = 0
+		s.toBottom()
 
 		return *s, []Effect{EffSubmit{Text: s.withImages(text)}}
 	case Steer:
 		text := strings.TrimSpace(e.Text)
 		if text == "" && len(s.Queue) > 0 {
-			s.Scroll = 0
+			s.toBottom()
 
 			return *s, []Effect{EffSteerQueued{}} // an empty composer sends the queue now
 		}
@@ -233,7 +233,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 
 			return next, effects
 		}
-		s.Scroll = 0
+		s.toBottom()
 
 		return *s, []Effect{EffSteer{Text: s.withImages(text), When: e.When}}
 	case Esc:
@@ -270,8 +270,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 	case ScrollBy:
 		s.scrollBy(e.Lines)
 	case ScrollToBottom:
-		s.Scroll, s.Anchor = 0, TextPos{} // also during a drag, which keeps the window pinned
-		s.moveFrom, s.moveLines = TextPos{}, 0
+		s.toBottom()
 	case Anchored:
 		s.anchored(e)
 	case StepEffort:
@@ -388,7 +387,8 @@ func (s *State) nextKey(prefix string) string {
 }
 
 func (s *State) resetTranscript() {
-	s.Items, s.index, s.agentIDs, s.Totals, s.Scroll, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, 0, nil, 0
+	s.Items, s.index, s.agentIDs, s.Totals, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, nil, 0
+	s.toBottom()
 	s.OlderRuns = 0
 	s.shells = nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil

@@ -16,11 +16,13 @@ type rowPoint struct{ item, line int }
 const exactTailItems = 64
 
 type viewport struct {
-	s     *state.State
-	c     *Cache
-	w, h  int
-	head  []string
-	drawn map[int][]string
+	s       *state.State
+	c       *Cache
+	w, h    int
+	head    []string
+	drawn   map[int][]string
+	pastTop int
+	exact   int // walk a whole key step even if the composer leaves few transcript rows
 }
 
 func (v *viewport) lines(i int) []string {
@@ -63,6 +65,9 @@ func (v *viewport) seek(i, dir int) rowPoint {
 
 // move walks actual rows, clamping at either edge.
 func (v *viewport) move(p rowPoint, n int) rowPoint {
+	if p.item == -2 && n < 0 {
+		v.pastTop -= n // no visible rows
+	}
 	for p.item >= -1 && n != 0 {
 		dir, left := 1, len(v.lines(p.item))-p.line-1
 		if n < 0 {
@@ -76,6 +81,12 @@ func (v *viewport) move(p rowPoint, n int) rowPoint {
 		p.line += left * dir
 		next := v.seek(p.item+dir, dir)
 		if next.item == -2 {
+			if dir < 0 {
+				// Include any excess while locating the endpoint as well
+				// as while filling the window above it.
+				v.pastTop += -n - left
+			}
+
 			return p
 		}
 		p = next
@@ -97,7 +108,7 @@ func (v *viewport) endpoint() rowPoint {
 		}
 	}
 	at, delta := v.s.ScrollStart()
-	if at.Key != "" && v.s.Pinned() && delta <= 4*v.h && delta >= -4*v.h {
+	if at.Key != "" && v.s.Pinned() && delta <= v.exact && delta >= -v.exact {
 		if i := v.s.Order(at.Key); i >= -1 {
 			p := v.seek(i, -1)
 			switch p.item {
@@ -111,7 +122,7 @@ func (v *viewport) endpoint() rowPoint {
 		}
 	}
 	i, remaining := len(v.s.Items)-1, v.s.Scroll
-	if len(v.s.Items) > exactTailItems && remaining > 4*v.h {
+	if len(v.s.Items) > exactTailItems && remaining > v.exact {
 		for ; i >= 0 && remaining > 2*v.h; i-- {
 			n := v.height(i)
 			if n > remaining {
@@ -157,8 +168,9 @@ func (v *viewport) atTop(p rowPoint) bool {
 // transcript returns exactly height lines and remembers the source row
 // of each. Walking back from the target and then forward also fills a
 // window whose target was too close to the beginning.
-func transcript(s state.State, c *Cache, w, height int, head []string) []string {
-	v := viewport{s: &s, c: c, w: w, h: height, head: head, drawn: make(map[int][]string)}
+func transcript(s state.State, c *Cache, frame Frame, height int, head []string) []string {
+	w := frame.Width
+	v := viewport{s: &s, c: c, w: w, h: height, head: head, drawn: make(map[int][]string), exact: max(4*height, frame.Height)}
 	first := v.move(v.endpoint(), 1-height)
 	out := make([]string, 0, height)
 	refs := make([]state.TextPos, 0, height)
@@ -195,9 +207,9 @@ func transcript(s state.State, c *Cache, w, height int, head []string) []string 
 		out = append(make([]string, pad, height), out...)
 	}
 	c.scrolled, c.bottom = v.below(last), state.TextPos{}
-	c.maxScroll = -1
+	c.maxScroll, c.pastTop = -1, 0
 	if v.atTop(first) {
-		c.maxScroll = c.scrolled
+		c.maxScroll, c.pastTop = c.scrolled, v.pastTop
 	}
 	if len(refs) > 0 {
 		c.bottom = refs[len(refs)-1]
