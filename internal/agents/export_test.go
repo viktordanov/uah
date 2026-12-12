@@ -81,3 +81,27 @@ func NestedQuestions(ask engine.AskUser) (rex engine.AskUser, interruptAda func(
 
 	return m.questionsFor(r, m.parents["ada-id"]), interrupt
 }
+
+// CheckStallWhileAsking advances a waiting child's quiet interval and fires
+// the real stall callback. The caller has seen the question or approval
+// and keeps it open until this check returns.
+func (m *Manager) CheckStallWhileAsking() bool {
+	m.mu.Lock()
+	var waiting *child
+	for _, c := range m.children {
+		if c.asking > 0 && c.status.State == engine.AgentRunning && c.s != nil {
+			waiting = c
+			c.active = time.Now().Add(-3 * m.cfg.StallAfter)
+			break
+		}
+	}
+	m.mu.Unlock()
+	if waiting == nil {
+		return false
+	}
+	m.stall(waiting)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return waiting.status.State == engine.AgentRunning
+}
