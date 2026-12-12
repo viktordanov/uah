@@ -105,3 +105,49 @@ func TestPruneCachesTrimBeforeFirstUnlink(t *testing.T) {
 		})
 	}
 }
+
+// The first payload and cache root can both remain unchanged while
+// another process trims a later output in a different bucket.
+func TestPruneCachesTrimSelectedBeforeFirstUnlink(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"over limit alone", "retained bytes", "truncate later"} {
+		t.Run(name, func(t *testing.T) {
+			f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+			later := cacheData(t, f.dir, "def")
+			require.Less(t, f.payload, later)
+			require.NotEqual(t, filepath.Dir(f.payload), filepath.Dir(later))
+			limit := int64(3)
+			if name == "retained bytes" {
+				other := cacheSession(t, f.state, "pinned", "", time.Hour)
+				cacheWrite(t, filepath.Join(other.dir, cachePin), "")
+				limit += 3
+			}
+			sessions, idx := f.index(t)
+			require.NoError(t, lockCachePrune(sessions))
+			var out CachePrune
+			require.NoError(t, out.discover(t.Context(), sessions, idx))
+			i := slices.IndexFunc(out.Caches, func(c CacheItem) bool { return c.Session == f.id })
+			require.GreaterOrEqual(t, i, 0)
+			c := &out.Caches[i]
+			require.Equal(t, int64(6), c.Bytes)
+			// A single hash block reaches its digest check on step three.
+			ctx := &duringFirstCacheFile{Context: t.Context(), candidate: c, remaining: 3}
+			ctx.change = func() {
+				require.FileExists(t, f.payload)
+				if name == "truncate later" {
+					require.NoError(t, os.Truncate(later, 0))
+				} else {
+					require.NoError(t, os.Remove(later))
+				}
+			}
+			err := out.apply(ctx, sessions, idx, CachePolicy{Delete: true, Budget: &limit}, time.Now())
+			require.Zero(t, ctx.remaining)
+			assert.ErrorContains(t, err, "cannot determine cache budget")
+			assert.Equal(t, skipCache, c.Action)
+			assert.Zero(t, out.Selected)
+			assert.Zero(t, out.Removed)
+			assert.Zero(t, out.OverBudget)
+			assert.FileExists(t, f.payload)
+		})
+	}
+}

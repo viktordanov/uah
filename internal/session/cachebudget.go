@@ -157,7 +157,7 @@ func (b *cacheBudget) preview(ctx context.Context, sessions *os.File, idx cacheI
 // justify evicting this cache. Go can trim a pinned or busy cache without
 // touching its root. A candidate over the limit needs no other cache.
 func (b *cacheBudget) confirm(ctx context.Context, sessions *os.File, idx cacheIndex, candidate *CacheItem) error {
-	if b == nil || candidate.Bytes > b.limit {
+	if b == nil {
 		return nil
 	}
 	need := b.limit - candidate.Bytes
@@ -166,7 +166,7 @@ func (b *cacheBudget) confirm(ctx context.Context, sessions *os.File, idx cacheI
 			return err
 		}
 		if need < 0 {
-			return nil
+			break
 		}
 		other := &b.caches[i]
 		if other == candidate || !other.retained() || other.Bytes == 0 {
@@ -182,7 +182,10 @@ func (b *cacheBudget) confirm(ctx context.Context, sessions *os.File, idx cacheI
 		return fmt.Errorf("cannot determine cache budget: %s, rerun to measure again", cacheChanged)
 	}
 
-	return nil
+	// A later payload in another bucket can disappear while hashing
+	// the first one, without changing its parent or the root stamp.
+	// Verify the selected cache last, even if it alone exceeded the limit.
+	return b.remeasure(ctx, sessions, idx, candidate)
 }
 
 func (b *cacheBudget) remeasure(ctx context.Context, sessions *os.File, idx cacheIndex, c *CacheItem) error {
