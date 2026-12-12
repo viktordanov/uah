@@ -129,3 +129,45 @@ func TestPruneCachesInPlaceRegistrationChange(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCachesUnreadableCompetingClaim(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file read permissions")
+	}
+	for _, scenario := range []string{"same key", "same directory"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+			store, err := openCacheSessions(f.sessions)
+			require.NoError(t, err)
+			defer store.Close()
+			claim, err := readCacheRecord(store, f.id)
+			require.NoError(t, err)
+			claim.SessionID = "hidden"
+			if scenario == "same key" {
+				claim.Caches[0].Inode++
+			} else {
+				claim.Caches[0].ID = "00000000-0000-4000-8000-000000000001"
+			}
+			require.True(t, claim.valid(claim.SessionID))
+			require.NoError(t, saveCacheRecord(store, claim))
+			path := filepath.Join(f.sessions, claim.SessionID+cacheRecordSuffix)
+			require.NoDirExists(t, filepath.Join(f.sessions, "operations", claim.SessionID))
+			require.NoError(t, os.Chmod(path, 0))
+			t.Cleanup(func() { require.NoError(t, os.Chmod(path, 0o600)) })
+			for _, del := range []bool{false, true} {
+				for _, p := range []CachePolicy{{Delete: del, OlderThan: time.Minute}, {Delete: del, Budget: new(int64)}} {
+					out, err := PruneCaches(t.Context(), f.state, p)
+					assert.ErrorContains(t, err, "hidden.caches.json")
+					assert.Zero(t, out.Selected)
+					assert.Zero(t, out.Removed)
+					assert.FileExists(t, f.payload)
+				}
+			}
+			require.NoError(t, os.Chmod(path, 0o600))
+			assert.Zero(t, f.deleteAll(t).Removed, "the now readable competing claim still prevents cleanup")
+			cacheWrite(t, path, "{}")
+			assert.Equal(t, int64(3), f.deleteAll(t).Removed, "a malformed record makes no claim")
+		})
+	}
+}

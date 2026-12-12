@@ -81,6 +81,10 @@ func PruneCaches(ctx context.Context, stateDir string, policy CachePolicy) (Cach
 	}
 	index, err := indexCaches(ctx, sessions)
 	if err != nil {
+		if policy.Budget != nil {
+			return out, fmt.Errorf("cannot determine cache budget: %w", err)
+		}
+
 		return out, fmt.Errorf("index cache owners: %w", err)
 	}
 	if err := out.discover(ctx, sessions, index); err != nil {

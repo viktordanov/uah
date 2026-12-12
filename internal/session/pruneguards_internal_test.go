@@ -115,7 +115,13 @@ func TestPruneCachesUnreadableMatchingMarker(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, int64(3), report.Selected)
 			}
-			if unmeasured {
+			if name == "unreadable record" {
+				preview, err := PruneCaches(t.Context(), f.state, CachePolicy{OlderThan: time.Minute})
+				require.ErrorContains(t, err, "cannot verify unique ownership")
+				assert.Zero(t, preview.Selected)
+				require.NoError(t, os.Chmod(marker, 0o600))
+				assert.Equal(t, int64(6), f.deleteAll(t).Removed)
+			} else if unmeasured {
 				preview := f.prune(t, CachePolicy{OlderThan: time.Minute})
 				require.Len(t, preview.Caches, 2)
 				for _, item := range preview.Caches {

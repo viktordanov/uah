@@ -187,11 +187,6 @@ func (t *cacheTree) subdir(ctx context.Context, parent *os.File, info fs.FileInf
 	case bucket == "" && lowerHex(name, 2):
 		bucket = name
 	case executableKey == "" && bucket != "" && goEntry(bucket, name) && strings.HasSuffix(name, "-d"):
-		// On a cache hit Go marks the directory containing the executable.
-		// The file inside can retain its original build time.
-		if info.ModTime().After(t.newest) {
-			t.newest = info.ModTime()
-		}
 		executableKey = name
 	default:
 		t.reason = unsafeCache
@@ -206,7 +201,17 @@ func (t *cacheTree) subdir(ctx context.Context, parent *os.File, info fs.FileInf
 		return errDiskReplacement
 	}
 
-	return t.visit(ctx, dir, bucket, executableKey)
+	before := t.files
+	if err := t.visit(ctx, dir, bucket, executableKey); err != nil {
+		return err
+	}
+	// A Go hit touches the program's directory. Unlinking the program
+	// also touches it, so an empty directory cannot prove recent use.
+	if executableKey != "" && t.files > before && info.ModTime().After(t.newest) {
+		t.newest = info.ModTime()
+	}
+
+	return nil
 }
 
 // Check the entire candidate before deleting its first file. Data keys

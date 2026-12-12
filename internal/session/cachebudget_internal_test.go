@@ -235,13 +235,20 @@ func TestPruneCachesUnreadablePathAndRecord(t *testing.T) {
 				assert.Zero(t, report.Removed)
 				assert.FileExists(t, keep.payload)
 			}
-			preview := hidden.prune(t, CachePolicy{OlderThan: time.Minute})
+			preview, err := PruneCaches(t.Context(), hidden.state, CachePolicy{OlderThan: time.Minute})
+			require.ErrorContains(t, err, "cannot verify unique ownership")
+			assert.Zero(t, preview.Selected)
+			assert.FileExists(t, keep.payload)
+			// Once the record is readable, an inaccessible cache only
+			// blocks itself in an age-based pass.
+			require.NoError(t, os.Chmod(record, 0o600))
+			preview = hidden.prune(t, CachePolicy{OlderThan: time.Minute})
 			require.Len(t, preview.Caches, 2)
 			require.Equal(t, hidden.id, preview.Caches[0].Session)
 			assert.True(t, preview.Caches[0].Incomplete)
 			assert.Equal(t, skipCache, preview.Caches[0].Action)
 			assert.Equal(t, cacheUnmeasured, preview.Caches[0].Reason)
-			assert.Equal(t, int64(3), preview.Selected, "age-only selection remains independent")
+			assert.Equal(t, int64(3), preview.Selected)
 		})
 	}
 }

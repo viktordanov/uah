@@ -163,3 +163,31 @@ func TestPruneCachesRechecksAfterLastHashBlock(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCachesRetryAfterRemovingExecutable(t *testing.T) {
+	t.Parallel()
+	f, program := executableCache(t)
+	later := cacheData(t, f.dir, "def")
+	require.Less(t, program, later)
+	old := time.Now().Add(-time.Hour)
+	for _, path := range []string{program, filepath.Dir(program), later} {
+		require.NoError(t, os.Chtimes(path, old, old))
+	}
+	policy := CachePolicy{Delete: true, OlderThan: 30 * time.Minute}
+	base, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := afterCacheUnlink{Context: base, first: program, change: cancel}
+	interrupted, err := PruneCaches(ctx, f.state, policy)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, int64(3), interrupted.Removed)
+	require.NoFileExists(t, program)
+	require.FileExists(t, later)
+	info, err := os.Stat(filepath.Dir(program))
+	require.NoError(t, err)
+	require.True(t, info.ModTime().After(old))
+	preview := f.prune(t, CachePolicy{OlderThan: policy.OlderThan})
+	assert.Equal(t, int64(3), preview.Selected)
+	assert.Equal(t, int64(3), f.prune(t, policy).Removed)
+	assert.NoFileExists(t, later)
+	assert.DirExists(t, filepath.Dir(program))
+}

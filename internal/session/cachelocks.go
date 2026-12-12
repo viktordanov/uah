@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -72,16 +73,26 @@ func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 			continue
 		}
 		stamp, err := recordStamp(sessions, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
-			return idx, err
+			return idx, fmt.Errorf("stat %s: %w", name, err)
 		}
 		idx.records[name] = stamp
-		if record, err := readCacheRecord(sessions, id); err == nil {
-			idx.entries[id] = record.Caches
-			for _, entry := range record.Caches {
-				idx.ids[entry.ID]++
-				idx.dirs[diskIdentity{entry.Device, entry.Inode}]++
-			}
+		record, err := readCacheRecord(sessions, id)
+		if absentCachePath(err) || errors.Is(err, fs.ErrInvalid) {
+			continue
+		}
+		if err != nil {
+			// Even an owner with no operations directory can claim a
+			// different cache's UUID or inode. No deletion is safe.
+			return idx, fmt.Errorf("cannot verify unique ownership from %s: %w", name, err)
+		}
+		idx.entries[id] = record.Caches
+		for _, entry := range record.Caches {
+			idx.ids[entry.ID]++
+			idx.dirs[diskIdentity{entry.Device, entry.Inode}]++
 		}
 	}
 
