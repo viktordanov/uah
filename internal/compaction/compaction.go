@@ -115,6 +115,9 @@ type Record struct {
 	// Ledger is the state ledger uah generated from the covered items
 	// (Ledger), sent after the summary.
 	Ledger string `json:"ledger,omitempty"`
+	// Notices refer to verified refusals in the covered input. They
+	// contain frame lengths and digests, never a copy of the rules.
+	Notices []PatchNotice `json:"patch_notices,omitempty"`
 	// Pin, when positive, keeps the covered user messages oldest first
 	// (Pinned) up to this many tokens, instead of Codex's newest first
 	// (Kept, Keep): the hybrid strategy's pinned user words.
@@ -269,7 +272,8 @@ func (rec Record) apply(input []llm.Item) ([]llm.Item, error) {
 			tail = LiveClearTail(tail)
 		}
 	}
-	developer := developerAfter(covered, contextFloor)
+	developer := rec.developers(covered, contextFloor)
+	tail = rec.AfterDevelopers(developer, tail)
 	kept := rec.kept(covered[floor:])
 	out := make([]llm.Item, 0, 2+len(developer)+len(kept)+len(tail))
 	out = append(out, input[0])

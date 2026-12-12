@@ -134,7 +134,7 @@ func (t patchTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	}
 	checked, reason := t.gate.rules.check(targets)
 	if reason != "" {
-		return t.gate.rules.refusal(reason)
+		return t.gate.rules.refusal(call.CallID, reason)
 	}
 	granted, approved, reason := t.gate.check(ctx, paths, targets, call.Arguments)
 	if reason != "" {

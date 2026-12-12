@@ -155,6 +155,9 @@ func (s *preparedState) recordPatch(rule ruleUpdate, index int) {
 	rule.text, rule.version = strings.Clone(rule.text), strings.Clone(rule.version)
 	s.recordUpdate(rule.text, rule.version, index)
 	topic := contextprep.Topic(rule.text)
+	if _, ok := s.directoryRules[topic]; ok {
+		s.directoryRules[topic] = rule
+	}
 	s.known[topic] = refreshRequired
 }
 
@@ -240,6 +243,10 @@ func patchNotices(before []sessionstore.Item, status sessionstore.ToolCallStatus
 		for _, item := range r.Response.Output {
 			if call, ok := item.Data.(llm.ToolCall); ok && call.Name == patch.ToolName && call.CallID == status.CallID {
 				_, updates := decodeNotice(status.Status.Error)
+				source := patchSource(status.CallID, status.Status.Error)
+				for i := range updates {
+					updates[i].source = source
+				}
 
 				return updates
 			}

@@ -42,6 +42,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		return
 	}
 	warning := c.stillFull(req.Input, req.Tools, rec, trigger)
+	c.prepared.confirmNotices(rec)
 	c.mu.Lock()
 	c.job = nil
 	c.record, c.stale, c.used = &rec, false, 0
@@ -116,6 +117,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	}
 	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
 	creq.Receipts = c.history.receipts(req.Input, ask.boundary)
+	creq.Notices = c.history.patchResults(req.Input, ask.boundary)
 	creq.Outstanding = ask.boundary.outstanding()
 	if ask.trigger == compaction.TriggerClear {
 		c.clearRequest(&creq, ask.clear)

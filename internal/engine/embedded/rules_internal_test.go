@@ -64,6 +64,22 @@ func TestPatchRulesMatchedNotices(t *testing.T) {
 				items[1].Sequence = 3
 				items = []sessionstore.Item{items[0], {Sequence: 2, Kind: sessionstore.ItemInput, Data: in}, items[1]}
 			}
+			// A compaction sees only typed refusals present at its turn.
+			h := newToolHistory()
+			before := h.atTurn()
+			for _, item := range items {
+				if !cuts.Hides(uint64(item.Sequence)) {
+					h.record("", item)
+				}
+			}
+			wire := []llm.Item{{}, reply.Response.Output[0], {Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "p"}}}
+			assert.Empty(t, h.patchResults(wire, before))
+			notices := h.patchResults(wire, h.atTurn())
+			if kind == "matched" || kind == "withdrawn" {
+				assert.Len(t, notices, 1) // the projection enforces withdrawal
+			} else {
+				assert.Empty(t, notices)
+			}
 			s := replayPrepared(items, cuts)
 			got := s.projectChange(nil, projectRules{err: os.ErrPermission})
 			if kind == "matched" {
@@ -89,7 +105,7 @@ func TestPatchRulesBoundedPendingNotices(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "AGENTS.md"), []byte(strings.Repeat(dir, 24000)), 0o600))
 		_, notice := g.check(patch.Targets{dir + "/file": filepath.Join(root, dir, "file")})
 		require.Contains(t, notice, reviewRules)
-		g.refusal(notice)(nil)
+		g.refusal("p", notice)(nil)
 	}
 	require.Len(t, s.directoryRules, 2)
 	assert.NotContains(t, s.directoryRules, contextprep.DirectoryPrefix+filepath.Join(root, "a"))
@@ -124,7 +140,7 @@ func TestPreparedContextLiveEviction(t *testing.T) {
 				g := patchRules{prepared: &s, source: source, input: func() []llm.Item { return nil }}
 				_, note := g.check(patch.Targets{"c/main.go": filepath.Join(root, "c/main.go")})
 				require.Contains(t, note, reviewRules)
-				g.refusal(note)(nil)
+				g.refusal("p", note)(nil)
 			} else {
 				task("c")
 			}

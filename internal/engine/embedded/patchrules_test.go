@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
@@ -331,6 +332,61 @@ func TestPatchRulesNewEmptyDirectory(t *testing.T) {
 				assert.Contains(t, strings.Join(e.llm.Requests()[1].ToolOutputs, "\n"), "Instructions changed")
 			} else {
 				assert.Equal(t, "package api\n", readFile(t, file))
+			}
+		})
+	}
+}
+
+func TestPatchRulesCompactBeforeRetry(t *testing.T) {
+	for _, trigger := range []string{"manual", "auto"} {
+		t.Run(trigger, func(t *testing.T) {
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			next := applyPatch(apiPatch)[0]
+			initial := next
+			initial.Gate = gate
+			if trigger == "auto" {
+				initial.InputTokens = 9500
+			}
+			e := newEnv(t, initial, fakellm.Reply{Text: "summary without rules"}, next, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "second summary"}, fakellm.Reply{Text: "again"})
+			cfg := preparedConfig(e)
+			if trigger == "auto" {
+				cfg.Compaction, cfg.ContextWindow = compaction.Settings{Percent: 90}, 10000
+			}
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "obsolete API rules")
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := preparedSession(t, cfg, settings, "")
+			_, err := s.Submit("add api/new.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "new API rules")
+			ruleFile(t, e.Workspace, "AGENTS.md", "current workspace rules")
+			if trigger == "manual" {
+				require.NoError(t, s.Compact())
+			}
+			release()
+			ev.finished()
+			ev.idle()
+			id := s.ID()
+			require.NoError(t, s.Close())
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 4)
+			assert.Contains(t, strings.Join(reqs[0].DeveloperTexts, "\n"), "obsolete API rules")
+			require.Contains(t, strings.Join(reqs[1].ToolOutputs, "\n"), "new API rules")
+			require.Contains(t, reqs[2].UserTexts, summaryText("summary without rules"))
+			assert.Empty(t, reqs[2].ToolOutputs)
+			assert.FileExists(t, filepath.Join(e.Workspace, "api/new.go"))
+			s, ev = preparedSession(t, cfg, settings, id)
+			require.NoError(t, s.Compact())
+			send(t, s, ev, "continue")
+			requests := e.llm.Requests()
+			require.Len(t, requests, 6)
+			for _, i := range []int{2, 3, 5} {
+				notes := strings.Join(requests[i].DeveloperTexts, "\n")
+				assert.NotContains(t, notes, "obsolete API rules", "request %d", i)
+				assert.Equal(t, 1, strings.Count(notes, "new API rules"), "request %d", i)
+				assert.Equal(t, 1, strings.Count(notes, "current workspace rules"), "request %d", i)
 			}
 		})
 	}

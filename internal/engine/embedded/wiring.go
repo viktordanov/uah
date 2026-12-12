@@ -346,6 +346,7 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	if w.prepared != nil {
 		c.boundary = s.boundary
 		c.scopes = &w.prepared.pending
+		c.prepared = w.prepared
 		// The startup batch may already be durable or still waiting behind
 		// a restored operation. Observe its actual inputs exactly once.
 		for _, item := range s.early {

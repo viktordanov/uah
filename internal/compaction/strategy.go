@@ -24,6 +24,7 @@ type Request struct {
 	Input []llm.Item
 	// Receipts are terminal operations aligned to Input. Historical
 	// enables the original output-text heuristic only for offline replay.
+	Notices    []PatchNotice // verified apply_patch results aligned to Input
 	Receipts   []Receipt
 	Historical bool
 	// Outstanding lists calls that could still produce a result when
@@ -127,6 +128,11 @@ func carry(rec *Record, req Request) {
 		rec.ResetContext = req.Latest.ResetContext
 		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
 		rec.Deleted = StillElided(req.Input[1+rec.Covered:], req.Latest.Deleted)
+	}
+	for _, note := range req.Notices {
+		if note.Call > rec.Floor && note.Result <= rec.Covered && len(note.rules(req.Input[1:])) != 0 {
+			rec.Notices = append(rec.Notices, note)
+		}
 	}
 }
 

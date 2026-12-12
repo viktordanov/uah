@@ -143,17 +143,19 @@ func patchRefusal(status tool.CallStatus, ops []operation.Operation) bool {
 
 // A prefetch can be discarded. Only record a refusal when the
 // coordinator takes this call's decision, as replay does for its status.
-func (g *patchRules) refusal(reason string) submit {
+func (g *patchRules) refusal(callID, reason string) submit {
 	status := tool.ErrorStatus(reason, 0)
 	if !patchRefusal(status, nil) {
 		return refuse(status)
 	}
 	_, updates := decodeNotice(status.Error)
+	source := patchSource(callID, status.Error)
 
 	return func(tool.Context) tool.CallStatus {
 		g.prepared.mu.Lock()
 		defer g.prepared.mu.Unlock()
 		for _, update := range updates {
+			update.source = source
 			g.prepared.recordPatch(update, 0)
 		}
 
@@ -242,6 +244,7 @@ func (c *patchRuleCheck) verify(targets patch.Targets) error {
 
 type ruleUpdate struct {
 	text, version string
+	source        string // identity of the typed refusal, until superseded
 	empty         bool
 }
 

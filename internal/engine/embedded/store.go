@@ -83,6 +83,9 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 			}
 		}
 		w.prepared = replayPrepared(afterContextReset(log.items, cuts, records), cuts)
+		if len(records) > 0 && len(cuts) == 0 {
+			w.prepared.confirmNotices(records[len(records)-1])
+		}
 		w.prepared.source = w.ruleSource(req)
 		messages = w.prepare(ctx, req, w.prepared, messages, clearing).messages
 	} else {

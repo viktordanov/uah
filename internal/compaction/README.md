@@ -21,10 +21,12 @@ This package holds everything about compaction that does not depend on the engin
 12. [Extension points](#extension-points)
 <!-- /memoria:section -->
 
-<!-- memoria:section id="rewrite" files="compaction.go keep.go elide.go elisionids.go" -->
+<!-- memoria:section id="rewrite" files="compaction.go keep.go elide.go elisionids.go patchnotices.go" -->
 ## The request rewrite
 
 The runner's context builder produces every model request: the system message, then the history in order. The builder is append-only after each turn, so the first items of a request stay the same on every later request and after a resume, where only their tool outputs may be rendered differently (see [Persistence and resume](#persistence-and-resume)). A compaction `Record` covers the first `Covered` items after the system message. New user messages, their mentioned skills, effort changes and task rules stay together after the summary. Rewinding that task leaves the record valid. A summary also keeps the last tool calls (`CoverableKeeping`, five by default).
+
+When a patch stops for revised instructions, the matching tool result can be the only copy of the newer rules. `patchnotices.go` restores the verified updates in order with the covered developer messages. The record stores positions, lengths and digests. Both the call and result must be covered after the clear. A withdrawal or newer baseline cancels outstanding older notices. Elision keeps the result until a summary covers it. The original items still determine the hash and the number covered. The projection omits an identical leading task rule if the pending submit prepared it just before the summary made it durable.
 
 `Apply` rewrites a request with a record:
 

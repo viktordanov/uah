@@ -58,7 +58,8 @@ type compactor struct {
 	// when nil.
 	strategy compaction.Strategy
 	// history aligns typed operation results with the raw request.
-	history *toolHistory
+	history  *toolHistory
+	prepared *preparedState
 	// remote compacts into the provider's encrypted item (compactremote.go).
 	remote bool
 	// before runs as each compaction starts; an error cancels it. It is where
