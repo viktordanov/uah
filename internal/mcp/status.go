@@ -61,7 +61,7 @@ func (c ServerConfig) Target() string {
 // are named as if the others fail.
 func (m *Manager) Status() []ServerStatus {
 	m.Start()
-	m.relogin() // a server that now has a login shows as starting, then ready
+	m.relogin(nil)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -72,16 +72,7 @@ func (m *Manager) Status() []ServerStatus {
 // failed, and reports them. It reports nothing when ctx ends or the manager
 // closes first; a closed manager never starts its servers again.
 func (m *Manager) Started(ctx context.Context) []ServerStatus {
-	m.Start() //nolint:contextcheck // servers outlive the caller's context
-	m.mu.Lock()
-	done, closed := m.done, m.closed
-	m.mu.Unlock()
-	if closed {
-		return nil
-	}
-	select {
-	case <-done:
-	case <-ctx.Done():
+	if err := waitFor(ctx, m.start(nil)); err != nil {
 		return nil
 	}
 	m.mu.Lock()
@@ -95,10 +86,7 @@ func (m *Manager) Started(ctx context.Context) []ServerStatus {
 
 // status reports each server; the caller holds m.mu.
 func (m *Manager) status() []ServerStatus {
-	tools := m.tools
-	if tools == nil {
-		tools = m.qualify()
-	}
+	tools := m.definitions()
 	prompts := m.prompts()
 	out := make([]ServerStatus, 0, len(m.servers))
 	for _, name := range slices.Sorted(maps.Keys(m.servers)) {
@@ -137,7 +125,7 @@ func (s *server) authStatus() AuthStatus {
 		return AuthBearerToken
 	case s.state == StateNeedsLogin:
 		return AuthNotLoggedIn
-	case s.auth != nil && s.auth.loggedIn():
+	case s.state != StateStarting && s.auth != nil && s.auth.loggedIn():
 		return AuthOAuth
 	}
 

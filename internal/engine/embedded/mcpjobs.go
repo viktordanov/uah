@@ -20,13 +20,14 @@ type mcpJobs struct {
 	ctx     context.Context
 	manager *mcp.Manager // nil when no servers are configured
 	updates chan operation.Operation
+	ready   []string
 
 	mu      sync.Mutex
 	cancels map[operation.ID]context.CancelFunc
 }
 
-func newMCPJobs(ctx context.Context, manager *mcp.Manager) *mcpJobs {
-	return &mcpJobs{ctx: ctx, manager: manager, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}}
+func newMCPJobs(ctx context.Context, manager *mcp.Manager, ready []string) *mcpJobs {
+	return &mcpJobs{ctx: ctx, manager: manager, ready: ready, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}}
 }
 
 func (*mcpJobs) RemoteJobPlanType() operation.RemoteJobPlanType       { return mcpPlanType }
@@ -88,7 +89,7 @@ func (j *mcpJobs) run(ctx context.Context, op operation.Operation, state operati
 		return
 	}
 	if plan.Op != "" {
-		text, err := resourceJob(ctx, j.manager, plan)
+		text, err := resourceJob(ctx, j.manager, plan, j.ready)
 		switch {
 		case ctx.Err() != nil && j.ctx.Err() == nil: // canceled by the coordinator
 			j.finish(operation.CancelRemoteJob(op))

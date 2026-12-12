@@ -84,6 +84,7 @@ type bridgeState struct {
 	manager   *mcp.Manager
 	tools     []mcp.Tool
 	resources []string
+	ready     []string
 	servers   func(string) bool
 	gate      mcpGate
 	hooks     *hooks.Runner
@@ -445,7 +446,7 @@ func callResource(ctx context.Context, s bridgeState, name string, args []byte) 
 	if s.servers != nil && (plan.Server == "" || !s.servers(plan.Server)) {
 		return toolbridge.Response{Error: "name an MCP server that the tool policy allows as a whole (mcp__<server>__*); for this server, " + toolpolicy.Refused}
 	}
-	text, err := resourceJob(ctx, s.manager, plan)
+	text, err := resourceJob(ctx, s.manager, plan, s.ready)
 	if err != nil {
 		return toolbridge.Response{Error: err.Error()}
 	}
@@ -514,7 +515,7 @@ func (br *bridge) approve(ctx context.Context, s bridgeState, t mcp.Tool, args s
 	if cmd == "" {
 		return s.gate.check(ctx, t, args)
 	}
-	key := cmd + "\x00" + t.Name
+	key := cmd + "\x00" + t.Server + "\x00" + t.Tool
 	br.mu.Lock()
 	if len(br.approvals) > maxApprovals {
 		br.approvals = nil

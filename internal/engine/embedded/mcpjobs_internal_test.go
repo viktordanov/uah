@@ -13,7 +13,7 @@ import (
 
 // A call found awaiting after a restart fails instead of running twice.
 func TestMCPJobs_InterruptedCallIsNotRepeated(t *testing.T) {
-	jobs := newMCPJobs(t.Context(), nil)
+	jobs := newMCPJobs(t.Context(), nil, nil)
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
 		Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(`{"server":"s","tool":"t","arguments":{}}`),
 	})

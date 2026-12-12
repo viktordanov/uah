@@ -167,9 +167,9 @@ func TestLoginElsewhereReconnects(t *testing.T) {
 	assert.Empty(t, tools, "nothing changed: no reconnect")
 
 	login(t, cfg, store)
-	tools, err = m.Tools(context.Background())
+	catalog, err := m.RunCatalog(t.Context(), map[string]bool{"remote": true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"mcp__remote__whoami"}, names(tools), "the next run reconnects first")
+	assert.Equal(t, []string{"mcp__remote__whoami"}, names(catalog.Tools), "the next run reconnects first")
 	st := m.Status()[0]
 	assert.Equal(t, mcp.StateReady, st.State, st.Error)
 	assert.Equal(t, mcp.AuthOAuth, st.Auth)

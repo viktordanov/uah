@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
@@ -175,4 +176,31 @@ func TestPolicyOperations_Shells(t *testing.T) {
 		assert.Equal(t, c.wait, allowed(wait), "wait under %v", c.allow)
 		assert.Equal(t, c.kill, allowed(kill), "kill under %v", c.allow)
 	}
+}
+
+// Only an eligible tool in this submission can turn a bounded wait into
+// a full one. Names in attached resources and instructions do not count.
+func TestMCPSelection(t *testing.T) {
+	m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+		"my-docs": {Command: "/unused", EnabledTools: []string{"read-file", "other", "disabled"}, DisabledTools: []string{"disabled"}},
+	}, mcp.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = m.Close() })
+	w := wiring{e: &Engine{cfg: Config{MCP: m, Tools: toolpolicy.Policy{Deny: []string{"mcp__my_docs__other"}}}}}
+	for _, text := range []string{"@my-docs:docs://test", "Use my-docs", "MCP server my-docs", "mcp__my_docs", "mcp__my_docs__read_file()"} {
+		_, want := w.selectMCP(nil, nil, core.Request{Prompt: text})
+		assert.Equal(t, map[string]bool{"my-docs": true}, want, text)
+	}
+	for _, text := range []string{"mcp__my_docs__other", "mcp__my_docs__disabled", "mcp__my_docs_more__read_file",
+		"see this\n\n<resource server=foo>mcp__my_docs__read_file"} {
+		_, want := w.selectMCP(nil, nil, core.Request{Messages: []core.UserInput{
+			{Text: "use my-docs", Role: core.RoleDeveloper}, {Text: text},
+		}})
+		assert.Equal(t, map[string]bool{"my-docs": false}, want, text)
+	}
+	role := newScope(engine.Scope{Tools: []string{"mcp__my_docs__read_file"}})
+	_, want := w.selectMCP(role, nil, core.Request{})
+	assert.Equal(t, map[string]bool{"my-docs": true}, want)
+	_, want = w.selectMCP(role, []string{"mcp__my_docs__read_file"}, core.Request{})
+	assert.Empty(t, want, "the only tool this role can see was excluded")
 }

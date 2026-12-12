@@ -160,7 +160,7 @@ func (t mcpTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 // decides, as a sandbox escalation does, at most until ctx ends.
 func (g mcpGate) check(ctx context.Context, t mcp.Tool, args string) string {
 	if g.m != nil {
-		if mode, ok := g.m.ToolApproval(t.Name); ok {
+		if mode, ok := g.m.ToolApproval(t); ok {
 			t.Approval = mode // "don't ask again" applies at once
 		}
 	}
@@ -181,12 +181,12 @@ func (g mcpGate) check(ctx context.Context, t mcp.Tool, args string) string {
 	if g.m != nil {
 		p.MCPTool = t.Name
 	}
-	answer, settled := approval.AskUnless(ctx, g.ask, p, g.changes, func() bool { return g.alwaysAllowed(t.Name) })
+	answer, settled := approval.AskUnless(ctx, g.ask, p, g.changes, func() bool { return g.alwaysAllowed(t) })
 	if settled {
 		return ""
 	}
 	if answer == approval.ApproveTool && g.m != nil {
-		if err := g.m.AlwaysAllow(t.Name); err != nil && g.warn != nil {
+		if err := g.m.AlwaysAllow(t); err != nil && g.warn != nil {
 			g.warn(err.Error())
 		}
 		g.changes.Notify()
@@ -202,11 +202,11 @@ func (g mcpGate) check(ctx context.Context, t mcp.Tool, args string) string {
 }
 
 // alwaysAllowed reports whether "don't ask again" has allowed the tool.
-func (g mcpGate) alwaysAllowed(name string) bool {
+func (g mcpGate) alwaysAllowed(t mcp.Tool) bool {
 	if g.m == nil {
 		return false
 	}
-	mode, ok := g.m.ToolApproval(name)
+	mode, ok := g.m.ToolApproval(t)
 
 	return ok && mode == mcp.ApprovalApprove
 }
