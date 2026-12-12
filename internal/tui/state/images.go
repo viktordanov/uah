@@ -59,6 +59,7 @@ func (s *State) onImages(ev any) (effects []Effect, ok bool) {
 		img := e.Image
 		img.Label = images.Label(s.nextImage())
 		s.Attached = append(s.Attached, img)
+		s.retryThumb(img.Ref)
 
 		return []Effect{EffInsertText{Text: img.Label + " "}}, true
 	case ImageFailed:

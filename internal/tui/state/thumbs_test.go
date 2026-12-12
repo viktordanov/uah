@@ -39,3 +39,18 @@ func TestThumbnailOfAnAttachedImage(t *testing.T) {
 	_, ok = s.Graphics.Thumb(stored("a").Ref)
 	assert.False(t, ok)
 }
+
+// A thumbnail that could not be sent is asked for again when the image is
+// attached afresh, not on other events.
+func TestThumbnailAskedAgainWhenPastedAgain(t *testing.T) {
+	s, effects := apply(opened(), state.GraphicsReported{Base: 40}, state.ImageAttached{Image: stored("a")})
+	require.Len(t, shows(effects), 1)
+	s, _ = apply(s, state.ImageNotShown{Ref: stored("a").Ref, Thumb: true, ID: 40, Err: assert.AnError})
+	s, effects = apply(s, state.ImagesRefit{})
+	assert.Empty(t, shows(effects), "a refit leaves a failed one out")
+
+	s, effects = apply(s, state.ImageAttached{Image: stored("a")})
+	assert.Equal(t, []state.ImageToShow{{Ref: stored("a").Ref, Thumb: true, ID: 40, Width: 4, Height: 3}}, shows(effects))
+	_, ok := s.Graphics.Thumb(stored("a").Ref)
+	assert.False(t, ok, "not before the answer")
+}

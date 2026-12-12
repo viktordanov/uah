@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/tui/state"
 )
 
 // The composer's thumbnails: in a terminal that draws images, the images
@@ -20,6 +21,17 @@ import (
 
 // thumbGap is the cells between two tiles.
 const thumbGap = 1
+
+// draftThumbs are the strip of the draft's images, or nil while an
+// approval or the questions show: their panel needs the rows, and its
+// details must not be cut for the strip.
+func (st *Styles) draftThumbs(s state.State, f Frame) []string {
+	if panelShown(s) {
+		return nil
+	}
+
+	return st.thumbLines(s.Attached, f.Draft, f.Width)
+}
 
 // thumbLines are the composer's thumbnail rows and the band row under
 // them, for the images attached to the draft whose labels it still has;

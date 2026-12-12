@@ -122,6 +122,9 @@ Built on `ledger/169-inline-images` from `feat/compaction-strategy` at 1eaf9e79,
   - **Round 3** found 2, both fixed:
     - a cached message could name a forgotten ID after a session was loaded again;
     - text with U+10EEEE was taken for an image row.
+  - **Round 6** found 2, both fixed:
+    - the strip could push an approval's details off a short screen, so it now hides while an approval or the questions show (as Codex drops its strip when the rows are short). This replaces round 5's change to the panel's room;
+    - a thumbnail that failed was not asked for again when the image was pasted again.
   - **The lead's review of 1eafa247** found 1, fixed: a retry after a failed refit kept the image's old cells, so it counted as shown before the answer, and at the old size was never sent again.
   - **Round 5**, on the composer's thumbnails, which the lead asked for after round 4, found 3:
     - fixed: an agent's view (ctrl+o) drew no thumbnails, since it draws the agent's state; it now takes the session's draft images;
@@ -165,7 +168,7 @@ All are Open, with the default taken.
   - dropped on send;
   - the strip: three tile rows and a band row above the draft, in the draft's order, a label for a tile not shown yet, "+1" at 20 cells, and nothing without graphics;
   - through the shell: ctrl+v sending a 6×3 tile first, shown four rows above the draft, and deleted after the send;
-  - the strip in an agent's view, and the questions' panel with the strip as without it, four rows taller.
+  - the strip in an agent's view, the strip hidden while the questions show, and a failed thumbnail asked for again on a new paste.
 - **state** (`graphics_test.go`):
   - IDs given once per image, from a random base, within 24 bits and never 0;
   - history noted before the report;

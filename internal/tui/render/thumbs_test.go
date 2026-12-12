@@ -70,25 +70,15 @@ func TestThumbnailsCountWhatDoesNotFit(t *testing.T) {
 	assert.Equal(t, "", lines[row-2], "only the band row above the composer, as before")
 }
 
-// The questions' panel makes room for the draft's images: four rows
-// taller, the screen with the strip is the screen without it, the strip
-// aside, so the panel shortens as on a screen four rows shorter.
-func TestThumbnailsLeaveTheQuestionsRoom(t *testing.T) {
+// While the questions or an approval show, the strip gives their panel
+// its rows: the screen is the one without images in the draft.
+func TestThumbnailsGiveWayToAPanel(t *testing.T) {
 	without := apply(previewing(t), state.GraphicsReported{Base: imgID})
 	with := apply(previewing(t), state.GraphicsReported{Base: imgID}, state.ImageAttached{Image: attached("a", 0)})
-	draw := func(s state.State, h int) ([]string, int) {
-		out, row := render.Screen(s, render.NewCache(render.Amber), render.Frame{
-			Width: 70, Height: h, Composer: "λ [Image #1]", ComposerHeight: 1, Draft: "[Image #1]",
-		})
-
-		return strings.Split(ansi.Strip(out), "\n"), row
-	}
-	for h := 20; h <= 34; h++ {
-		plain, _ := draw(without, h)
-		strip, row := draw(with, h+4)
-		require.Positive(t, row)
-		assert.Contains(t, strip[row-4], "[Image", "height %d: the tile's label", h)
-		strip = append(strip[:row-4:row-4], strip[row:]...)
+	for h := 16; h <= 34; h += 3 {
+		f := render.Frame{Width: 70, Height: h, Composer: "λ [Image #1]", ComposerHeight: 1, Draft: "[Image #1]"}
+		plain, _ := render.Screen(without, render.NewCache(render.Amber), f)
+		strip, _ := render.Screen(with, render.NewCache(render.Amber), f)
 		assert.Equal(t, plain, strip, "height %d", h)
 	}
 }

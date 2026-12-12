@@ -35,6 +35,18 @@ func splitKey(key string) (ref string, thumb bool) {
 // whether the terminal shows it.
 func (g Graphics) Thumb(ref string) (ShownImage, bool) { return g.Image(thumbPrefix + ref) }
 
+// retryThumb asks again for the thumbnail of an image attached afresh if
+// it could not be sent: attaching it put its file back in the store under
+// the same reference. It is not shown until the answer.
+func (s *State) retryThumb(ref string) {
+	g := &s.Graphics
+	key := thumbPrefix + ref
+	if img, ok := g.images[key]; ok && img.Failed {
+		g.images[key] = ShownImage{ID: img.ID, Width: img.Width, Height: img.Height}
+		g.queued = append([]string{key}, slices.DeleteFunc(g.queued, func(k string) bool { return k == key })...)
+	}
+}
+
 // noteThumbs gives each image attached to the draft a thumbnail, asked for
 // before the images queued, and forgets the thumbnails of images the
 // draft no longer has.
