@@ -150,16 +150,22 @@ const (
 	noFiles      = "No project instruction files currently apply at the workspace. Subdirectories can have their own rules."
 )
 
+type projectRules struct {
+	text, version string
+	inPrompt      bool
+	err           error
+}
+
 // project combines the current trusted files with the user portion of
 // the host prompt, which only setup loads. A reopened session may have a
 // different user file even when its project files are identical.
-func (s *preparedState) project(req core.Request, f contextprep.Facts) (string, string, bool) {
+func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRules {
 	if s.source == nil {
-		return "", fingerprint("omitted"), true
+		return projectRules{version: fingerprint("omitted"), inPrompt: true}
 	}
 	project, err := s.source.workspaceText()
 	if err != nil {
-		project = "Could not refresh the workspace instructions: " + err.Error()
+		return projectRules{err: err}
 	}
 	_, host, _ := strings.Cut(req.SystemPrompt, instructions.ProjectHeader)
 	if i := strings.LastIndex(host, "\n<environment_context>"); i >= 0 {
@@ -179,7 +185,32 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) (string, 
 		s.baseline = fingerprint(contextprep.Update(contextprep.InstructionsTopic, project))
 	}
 
-	return project, fingerprint(project + "\x00" + strings.TrimSpace(user)), inPrompt
+	return projectRules{text: project, version: fingerprint(project + "\x00" + strings.TrimSpace(user)), inPrompt: inPrompt}
+}
+
+// A failed refresh must not supersede the last readable instructions.
+func (s *preparedState) projectChange(out []core.UserInput, project projectRules) []core.UserInput {
+	topic := contextprep.ProjectCheckTopic
+	if project.err != nil {
+		text := contextprep.Update(topic, "Could not refresh the workspace instructions. Keep the last known rules. "+project.err.Error())
+
+		return s.change(out, topic, fingerprint(text), text)
+	}
+	if s.known[topic] != "" {
+		text := contextprep.Update(topic, "The workspace instructions were checked successfully.")
+		out = s.change(out, topic, fingerprint(text), text)
+	}
+
+	return s.change(out, contextprep.InstructionsTopic, project.version, contextprep.Update(contextprep.InstructionsTopic, project.text))
+}
+
+// remember keeps the live fingerprints aligned with the rules that
+// compaction would preserve. A new task can still select an evicted rule.
+func (s *preparedState) remember(text string) {
+	for _, topic := range s.recent.Add(text, 0) {
+		delete(s.known, topic)
+		s.paths = nil
+	}
 }
 
 // pathRules refreshes rules already loaded and adds those of explicit
@@ -191,28 +222,29 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	scope := s.source.Project
 	scope.Root = s.source.Workspace
 	current, currentErr := scope.Refresh(paths, nil)
-	previous := make(map[string]bool)
-	for topic := range s.recent.Indices() {
-		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok {
-			previous[dir] = true
-		}
-	}
 	active := make(map[string]bool)
 	for _, rule := range current {
 		active[rule.Directory] = true
-		delete(previous, rule.Directory)
 		out = s.directoryChange(out, rule)
 	}
-	historyPaths := s.source.localPaths(s.paths)
-	s.paths = slices.Concat(paths, historyPaths)
-	s.paths = s.paths[:min(len(s.paths), 128)]
-	history, historyErr := scope.Refresh(historyPaths, slices.Sorted(maps.Keys(previous)))
+	previous := make(map[string]bool)
+	for topic := range s.recent.Indices() {
+		if dir, ok := strings.CutPrefix(topic, contextprep.DirectoryPrefix); ok && !active[dir] {
+			previous[dir] = true
+		}
+	}
+	history, historyErr := scope.Refresh(s.source.localPaths(s.paths), slices.Sorted(maps.Keys(previous)))
 	for _, rule := range history {
+		if previous[rule.Directory] && s.known[contextprep.DirectoryPrefix+rule.Directory] == "" {
+			continue // an earlier change evicted it
+		}
 		if !active[rule.Directory] {
 			out = s.directoryChange(out, rule)
 		}
 	}
 
+	s.paths = slices.Concat(paths, s.paths)
+	s.paths = s.paths[:min(len(s.paths), 128)]
 	topic := contextprep.InstructionCheckTopic
 	if currentErr == nil && historyErr == nil && s.known[topic] == "" {
 		return out
@@ -234,7 +266,7 @@ func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.
 		return out
 	}
 
-	s.recent.Add(text, 0)
+	s.remember(text)
 
 	return s.change(out, topic, version, text)
 }

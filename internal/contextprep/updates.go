@@ -15,6 +15,7 @@ const (
 	SandboxTopic          = "permissions"
 	InstructionsTopic     = "workspace instructions"
 	InstructionCheckTopic = "task instruction check"
+	ProjectCheckTopic     = "project instruction check"
 	DirectoryPrefix       = "instructions under "
 	updateOpen            = "<context_update topic="
 	updateClose           = "</context_update>"
@@ -40,7 +41,7 @@ func Topic(text string) string {
 		return ""
 	}
 	switch topic {
-	case WorkspaceTopic, SandboxTopic, InstructionsTopic, InstructionCheckTopic:
+	case WorkspaceTopic, SandboxTopic, InstructionsTopic, InstructionCheckTopic, ProjectCheckTopic:
 		return topic
 	}
 	if strings.HasPrefix(topic, DirectoryPrefix) {
@@ -83,18 +84,19 @@ type pathUpdate struct {
 	size  int
 }
 
-// Add records a recognized update.
-func (r *Recent) Add(text string, index int) {
+// Add records a recognized update and returns any evicted topics.
+// Live runs use the same eviction boundary as replay.
+func (r *Recent) Add(text string, index int) []string {
 	topic := Topic(text)
 	if topic == "" {
-		return
+		return nil
 	}
 	if r.indices == nil {
 		r.indices = make(map[string]int)
 	}
 	r.indices[topic] = index
 	if !strings.HasPrefix(topic, DirectoryPrefix) {
-		return
+		return nil
 	}
 	for i, old := range r.paths {
 		if old.topic == topic {
@@ -105,12 +107,16 @@ func (r *Recent) Add(text string, index int) {
 	}
 	r.paths = append(r.paths, pathUpdate{topic, len(text)})
 	r.bytes += len(text)
+	var dropped []string
 	for len(r.paths) > 1 && (r.bytes > 4*MaxBytes || len(r.paths) > 128) {
 		r.afterDrop = index + 1
+		dropped = append(dropped, r.paths[0].topic)
 		delete(r.indices, r.paths[0].topic)
 		r.bytes -= r.paths[0].size
 		r.paths = r.paths[1:]
 	}
+
+	return dropped
 }
 
 // AfterDrop is the first index following the last eviction, or zero.

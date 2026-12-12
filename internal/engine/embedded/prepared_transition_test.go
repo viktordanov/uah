@@ -235,3 +235,33 @@ func TestPreparedContextAliasAndBadSibling(t *testing.T) {
 	assert.Contains(t, last, "no read errors")
 	assert.Equal(t, 1, strings.Count(last, "instructions are not UTF-8"))
 }
+
+func TestPreparedContextUnreadableProjectSurvivesCompaction(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"}, fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "after compact"}, fakellm.Reply{Text: "recovered"}, fakellm.Reply{Text: "stable"})
+	root := ruleFile(t, e.Workspace, "AGENTS.md", "original root")
+	cfg := preparedConfig(e)
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	settings.SystemPrompt = instructions.HostPrompt("custom base", "## "+root+"\n\noriginal root", "")
+	cfg.HostPrompt = settings.SystemPrompt
+	cfg.InstructionFiles = []string{root}
+	s, ev := preparedSession(t, cfg, settings, "")
+	send(t, s, ev, "start")
+	ruleFile(t, e.Workspace, "AGENTS.md", "updated root")
+	send(t, s, ev, "continue")
+	ruleFile(t, e.Workspace, "AGENTS.md", "\xff")
+	send(t, s, ev, "continue")
+	require.NoError(t, s.Compact())
+	send(t, s, ev, "continue after compact")
+	ruleFile(t, e.Workspace, "AGENTS.md", "updated root")
+	send(t, s, ev, "recovered")
+	send(t, s, ev, "unchanged")
+	req := e.llm.Requests()
+	require.Len(t, req, 7)
+	for _, i := range []int{2, 4, 5} {
+		text := strings.Join(req[i].DeveloperTexts, "\n")
+		assert.Contains(t, text, "updated root")
+		assert.Equal(t, 1, strings.Count(text, "Could not refresh the workspace instructions"))
+	}
+	assert.Contains(t, strings.Join(req[5].DeveloperTexts, "\n"), "checked successfully")
+	assert.Equal(t, req[5].DeveloperTexts, req[6].DeveloperTexts)
+}

@@ -28,8 +28,9 @@ func TaskPaths(text string) []string {
 		}
 		word := text[at[0]:at[1]]
 		text = text[at[1]:]
-		word = strings.TrimLeft(word, ",;:()[]{}<>\"'`!?")
-		word = strings.TrimRight(word, ".,;:()[]{}<>\"'`!?")
+		word = strings.TrimLeft(word, ",;:{}<>\"'`!?")
+		word = strings.TrimRight(word, ".,;:{}<>\"'`!?")
+		word = linkText(word)
 		p, mention := strings.CutPrefix(word, "@")
 		if p == "" || (!mention && !strings.ContainsRune(p, '/')) ||
 			strings.Contains(p, "://") || strings.ContainsAny(p, "$~*?\\") {
@@ -50,10 +51,36 @@ func TaskPaths(text string) []string {
 	return paths
 }
 
+// Strip the outer brackets of a link label, keeping route segments
+// such as [locale]/users/[id] intact.
+func linkText(word string) string {
+	if !strings.HasPrefix(word, "[") || !strings.HasSuffix(word, "]") {
+		return word
+	}
+	depth := 0
+	for i, c := range word {
+		switch c {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 && i < len(word)-1 {
+				return word
+			}
+		}
+	}
+	if depth == 0 {
+		return word[1 : len(word)-1]
+	}
+
+	return word
+}
+
 var (
 	// The unquoted alternative consumes an apostrophe inside a word.
 	// Only a quote at a word boundary can delimit a path with spaces.
-	pathWord       = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|[^\\s`\"<>\\[\\](),;]+")
+	// Parenthesized route groups end with a slash, unlike a link.
+	pathWord       = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|(?:[^\\s`\"<>(),;]|\\([^()\\s]+\\)/)+")
 	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
 )
 

@@ -125,6 +125,12 @@ func TestContextPreparation_Sandbox(t *testing.T) {
 // with the note naming its own $TMPDIR, after the copied items, and a
 // later run does not repeat it.
 func TestContextPreparation_ForkNoteSurvivesANewEngine(t *testing.T) {
+	t.Run("preparation on", func(t *testing.T) { checkForkNote(t, true) })
+	t.Run("preparation off", func(t *testing.T) { checkForkNote(t, false) })
+}
+
+func checkForkNote(t *testing.T, prepare bool) {
+	t.Helper()
 	e := newEnv(t,
 		fakellm.Reply{Commands: []string{"echo parent"}}, fakellm.Reply{Text: "parent done"},
 		fakellm.Reply{Text: "fork one"}, fakellm.Reply{Text: "fork two"},
@@ -147,6 +153,7 @@ func TestContextPreparation_ForkNoteSurvivesANewEngine(t *testing.T) {
 	call := e.llm.Requests()[1].CallIDs[0]
 	require.NoError(t, embedded.New(cfg).Fork(t.Context(), parent.ID(), "fork-1", call))
 
+	cfg.ContextPreparation = prepare
 	fork, err := session.Open(t.Context(), embedded.New(cfg), session.Options{ID: "fork-1", Resumed: true, Settings: e.settings().WithMode(approval.ModeReadOnly)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = fork.Close() })

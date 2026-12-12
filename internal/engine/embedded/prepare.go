@@ -34,22 +34,22 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 	f := w.facts(req, mode.Sandbox()) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
 	f.Checkout = &checkout
 	permissions := w.permissionFingerprint(req, mode, f)
-	project, files, inPrompt := s.project(req, f)
+	project := s.project(req, f)
 	var corrections []core.UserInput
 	if !s.opened || reset {
 		text := contextprep.Prepare(ctx, f, w.modules(req).Adapters()...)
 		if text != "" {
-			corrections = append(corrections, contextMessage(text, workspace, permissions, files))
+			corrections = append(corrections, contextMessage(text, workspace, permissions, project.version))
 		}
 		s.opened = true
 		s.paths = nil
 		s.recent = contextprep.Recent{}
 		s.known = map[string]string{
-			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: files,
+			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: project.version,
 		}
 		// The system prompt stays fixed within an engine. If a project
 		// file has changed since setup, a clear still needs its correction.
-		if !inPrompt {
+		if !project.inPrompt {
 			delete(s.known, contextprep.InstructionsTopic)
 		}
 	}
@@ -58,7 +58,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, messages []core.
 		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, mode, f))
 	}
 	if s.source != nil {
-		corrections = s.change(corrections, contextprep.InstructionsTopic, files, contextprep.Update(contextprep.InstructionsTopic, project))
+		corrections = s.projectChange(corrections, project)
 		corrections = s.pathRules(corrections, messages)
 	}
 
@@ -144,7 +144,7 @@ func (w *wiring) forkNote(req core.Request, messages []core.UserInput) string {
 // doneForkNote removes a fork's note once the store has recorded the run's
 // messages with it.
 func (w *wiring) doneForkNote(req core.Request, s runStore) {
-	if w.prepared != nil && len(s.early) > 0 {
+	if len(s.early) > 0 {
 		_ = os.Remove(forkTempPath(w.l.SessionsDir, req.SessionID))
 	}
 }

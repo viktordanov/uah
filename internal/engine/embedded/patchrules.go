@@ -130,7 +130,7 @@ func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {
 		_, updates := decodeNotice(response.String())
 		g.prepared.mu.Lock()
 		for _, update := range updates {
-			g.prepared.recent.Add(update.text, 0)
+			g.prepared.remember(update.text)
 			g.prepared.known[contextprep.Topic(update.text)] = refreshAfterPatch
 		}
 		g.prepared.mu.Unlock()
@@ -226,7 +226,11 @@ type ruleUpdates []ruleUpdate
 func (u ruleUpdates) digest() string {
 	var sums strings.Builder
 	for _, r := range u {
-		sums.WriteString(fingerprint(r.version))
+		// Creating an empty directory introduces no new instruction.
+		// Changes to or from a real file still change this digest.
+		if !r.empty {
+			sums.WriteString(fingerprint(r.version))
+		}
 	}
 
 	return fingerprint(sums.String())

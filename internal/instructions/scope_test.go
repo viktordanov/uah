@@ -239,3 +239,9 @@ func TestScopePartialTaskAndStrictPatch(t *testing.T) {
 	require.Len(t, rules, 2)
 	assert.Equal(t, "UI", rules[1].Text, "refusing an oversized file spends no bytes on it")
 }
+
+func TestTaskPathsDynamicRoutes(t *testing.T) {
+	t.Parallel()
+	got := instructions.TaskPaths("edit app/users/[id]/page.tsx, [lang]/home, app/[...slug], [locale]/(admin)/[id], [app/[id]/index], and [docs/guide.md](docs/guide.md#L1)")
+	assert.Equal(t, []string{"app/users/[id]/page.tsx", "[lang]/home", "app/[...slug]", "[locale]/(admin)/[id]", "app/[id]/index", "docs/guide.md"}, got)
+}

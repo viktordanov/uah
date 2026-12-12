@@ -305,3 +305,33 @@ func TestPreparedContextInvalidCandidate(t *testing.T) {
 	assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "API policy")
 	assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "new API rules")
 }
+
+func TestPatchRulesNewEmptyDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rule bool
+	}{{"empty directory", false}, {"new rule", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, applyPatch(apiPatch)...)
+			dir := filepath.Join(e.Workspace, "api")
+			var once sync.Once
+			embedded.BeforePatchWrite(t, func() {
+				once.Do(func() {
+					assert.NoError(t, os.MkdirAll(dir, 0700))
+					if tc.rule {
+						assert.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("apply new rule"), 0600))
+					}
+				})
+			})
+			s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+			send(t, s, ev, "add a file")
+			file := filepath.Join(dir, "new.go")
+			if tc.rule {
+				assert.NoFileExists(t, file)
+				assert.Contains(t, strings.Join(e.llm.Requests()[1].ToolOutputs, "\n"), "Instructions changed")
+			} else {
+				assert.Equal(t, "package api\n", readFile(t, file))
+			}
+		})
+	}
+}

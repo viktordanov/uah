@@ -70,9 +70,11 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		w.prepared = replayPrepared(log.items, cuts)
 		w.prepared.source = w.ruleSource(req)
 		messages = w.prepare(ctx, req, messages, clearing)
-		if note := w.forkNote(req, messages); note != "" && !clearing {
-			messages = append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
-		}
+	}
+	// A fork can inherit a prepared parent even when preparation is
+	// disabled in the child's settings.
+	if note := w.forkNote(req, messages); note != "" && !clearing {
+		messages = append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
 	}
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
