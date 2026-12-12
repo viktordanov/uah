@@ -1,7 +1,6 @@
 package embedded
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -95,9 +94,8 @@ type shell struct {
 	groupGone bool
 
 	// waiters counts the wait_shell calls waiting on it, and told is set
-	// once the agent heard of its end, or is being told; consumed once a
-	// wait_shell returned its end, and withdraw takes back a notification
-	// still held.
+	// once the agent heard of its end, or is being told. Only a recorded
+	// wait receipt sets consumed and takes back a held notification.
 	waiters  int
 	told     bool
 	consumed bool
@@ -363,104 +361,6 @@ func (s *shells) owns(sessionID string, group int) bool {
 	}
 
 	return false
-}
-
-// wait_shell: waitFor returns the named shells' ends once one of them has
-// ended, or the timeout passes, and marks the ends it returns as told,
-// taking back their notifications if they are still held. A canceled wait
-// returns ctx's error and takes nothing: the call's result never reaches
-// the agent, so the notifications must.
-func (s *shells) waitFor(ctx context.Context, timeout time.Duration, sessionID string, ids []string) ([]engine.ShellEnd, bool, error) {
-	if len(ids) == 0 {
-		return nil, false, errors.New("shell_ids must name at least one shell")
-	}
-	list := make([]*shell, 0, len(ids))
-	for _, id := range ids {
-		sh, err := s.find(sessionID, id)
-		if err != nil {
-			return nil, false, err
-		}
-		list = append(list, sh)
-	}
-	s.mu.Lock()
-	for _, sh := range list {
-		sh.waiters++
-	}
-	s.mu.Unlock()
-	ended := make(chan struct{}, len(list))
-	stop := make(chan struct{})
-	defer close(stop)
-	for _, sh := range list {
-		go func() {
-			select {
-			case <-sh.done:
-				ended <- struct{}{}
-			case <-stop:
-			}
-		}()
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	timedOut := false
-	select {
-	case <-ended:
-	case <-timer.C:
-		timedOut = true
-	case <-ctx.Done():
-	}
-	if err := ctx.Err(); err != nil {
-		// Checked whatever woke the wait: a canceled call's result never
-		// reaches the agent, so the ends stay the notifications'.
-		s.releaseWait(list)
-
-		return nil, false, err
-	}
-	// The waiters go under the lock that reads the ends: a shell that
-	// ends after this is not in the result, and so gets its notification.
-	s.mu.Lock()
-	out := make([]engine.ShellEnd, 0, len(list))
-	var withdraws []func()
-	for _, sh := range list {
-		sh.waiters--
-		out = append(out, sh.end())
-		select {
-		case <-sh.done:
-			sh.told, sh.consumed = true, true
-			if sh.withdraw != nil {
-				withdraws = append(withdraws, sh.withdraw)
-				sh.withdraw = nil
-			}
-		default:
-		}
-	}
-	s.mu.Unlock()
-	for _, w := range withdraws {
-		w()
-	}
-
-	return out, timedOut, nil
-}
-
-// releaseWait ends a canceled wait on the shells: it takes no end, and
-// sends an end it held back.
-func (s *shells) releaseWait(list []*shell) {
-	var untold []*shell
-	s.mu.Lock()
-	for _, sh := range list {
-		sh.waiters--
-		select {
-		case <-sh.done:
-			if sh.waiters == 0 && !sh.told {
-				sh.told = true
-				untold = append(untold, sh)
-			}
-		default:
-		}
-	}
-	s.mu.Unlock()
-	for _, sh := range untold {
-		s.tell(sh)
-	}
 }
 
 // stop ends a shell's process group, SIGTERM and then SIGKILL, and waits

@@ -48,7 +48,7 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 		e: b.e, l: l, getenv: b.e.cfg.Getenv, emit: start.emit, notify: start.opts.Notify, ask: start.opts.Ask,
 		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
 		tier: start.opts.ServiceTier, adaptive: start.opts.AdaptiveEffort, settings: start.opts.Settings,
-		mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants,
+		subagent: start.opts.Subagent, mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants,
 	}
 	b.e.runs.started()
 	a, err := w.start(ctx, start.opts)
@@ -70,10 +70,11 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 // Each step that opens a resource adds its closer; once the coordinator
 // starts, its goroutine owns them.
 type wiring struct {
-	e      *Engine
-	l      harness.Launch
-	getenv func(string) string
-	emit   func(core.Event)
+	subagent bool
+	e        *Engine
+	l        harness.Launch
+	getenv   func(string) string
+	emit     func(core.Event)
 	// notify reaches the session after the run ends (nil: emit only).
 	notify func(core.Event)
 	ask    approval.Ask
@@ -209,7 +210,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
-	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id)), newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
+	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
+	shellCalls := newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells"))
+	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
 	first := compaction.Trigger("")
 	switch {
 	case opts.Clear:
@@ -235,6 +238,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
 	observerID := s.store.AddObserver(obs.observe)
+	historyID := s.store.AddObserver(comp.history.record)
+	deliveryID := s.store.AddObserver(agentCalls.observe)
+	shellDeliveryID := s.store.AddObserver(shellCalls.observe)
 	prefetchID := s.store.AddObserver(prefetch.observe) // after obs, which writes the response first
 	coord := coordinator.New(coordinator.Dependencies{
 		ToolHeartbeatInterval: toolHeartbeatInterval,
@@ -250,7 +256,15 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		EffortUpdate:          sw.effortUpdate,
 		Continue:              continueWith(opts.Continue),
 	})
-	w.launch(runCtx, a, coord, obs, func() { s.store.RemoveObserver(prefetchID); s.store.RemoveObserver(observerID) })
+	w.launch(runCtx, a, coord, obs, func() {
+		s.store.RemoveObserver(prefetchID)
+		s.store.RemoveObserver(shellDeliveryID)
+		shellCalls.releaseWaits()
+		s.store.RemoveObserver(deliveryID)
+		agentCalls.releaseWaits()
+		s.store.RemoveObserver(historyID)
+		s.store.RemoveObserver(observerID)
+	})
 
 	return a, nil
 }
@@ -299,7 +313,8 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 			slog.Int("lines", corrupt),
 		)
 	}
-	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id)
+	history := newToolHistory()
+	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id, history)
 	if err != nil {
 		return nil, err
 	}
@@ -316,8 +331,13 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		return cfg.BeforeCompact(ctx, string(s.id), t)
 	}
 
+	history.seedBefore(s.early)
+	// Prior sessions may have used another workspace.
+	history.workspace = w.l.Request.Workspace
+
 	return &compactor{
-		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
+		history: history,
+		ctx:     ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
 		record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}, nil
 }
@@ -412,6 +432,11 @@ func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordin
 		err := runCoordinator(ctx, coord)
 		a.llm.settle(5 * time.Second) // a canceled request ends promptly
 		detach()
+		if (w.subagent || isSubagent(string(obs.sessionID))) && w.emit != nil {
+			if facts := a.compactor.history.handoff(); len(facts) != 0 {
+				w.emit(engine.ChildOutcomes{At: time.Now(), Outcomes: facts})
+			}
+		}
 		if oerr := obs.err(); oerr != nil {
 			err = oerr
 		}

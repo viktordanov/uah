@@ -50,8 +50,8 @@ func (m *Manager) checkStop(c *child, check stopCheck) {
 		m.mu.Lock()
 	}
 	c.status, c.stopStreak = check.status, 0
+	m.notifyLocked(c)
 	m.mu.Unlock()
-	m.notify(c)
 }
 
 // stopInput is the SubagentStop payload, Claude Code's: the parent's

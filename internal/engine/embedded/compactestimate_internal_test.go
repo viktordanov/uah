@@ -56,3 +56,44 @@ func TestCompactor_EstimatesReasoningByItsTokens(t *testing.T) {
 	assert.Equal(t, int64(500+1)+compaction.ToolTokens(other), c.estimatorLocked(other).InUse(view, 0), "other tools are estimated")
 	assert.Equal(t, int64(1_600+1), c.estimatorLocked(tools).InUse(append(view, sys), 1_600), "a reported total has the tools already")
 }
+
+func TestCompactor_RestoredOutputsInvalidateEarlierUsage(t *testing.T) {
+	t.Parallel()
+	sw, err := newSwitcher("gpt-6-astra", variant{}, 1, func(variant) (Client, error) { return reasoningClient{}, nil })
+	require.NoError(t, err)
+	call := func(id string) llm.Item {
+		return llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: id, Name: "Bash", Arguments: "{}"}}
+	}
+	result := func(id, text string) llm.Item {
+		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}}
+	}
+	sys := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}
+	large := strings.Repeat("x", 64000)
+	for _, prior := range []compaction.Record{
+		{Elided: []string{"reused"}},
+		{Deleted: []string{"reused", "sibling"}},
+	} {
+		c := &compactor{next: sw, record: &prior, used: 500, window: 32000, settings: compaction.Settings{Percent: 90, TokenLimit: 10000}}
+		input := []llm.Item{sys, call("reused"), result("reused", large)}
+		if len(prior.Deleted) > 0 {
+			// Restoring the sibling alone takes this view over the limit.
+			input = []llm.Item{sys, call("sibling"), call("reused"), result("sibling", large), result("reused", "old")}
+		}
+		input = append(input, call("other"), result("other", "ok"))
+		_, _, due := c.dueLocked(input, nil)
+		require.False(t, due)
+		require.Equal(t, int64(500), c.used)
+		input = append(input, call("reused"), result("reused", "new"))
+		trigger, used, due := c.dueLocked(input, nil)
+		assert.True(t, due)
+		assert.Equal(t, compaction.TriggerAuto, trigger)
+		assert.Equal(t, c.estimatorLocked(nil).Request(input), used)
+		assert.Zero(t, c.used, "retain the invalidation through a failed or canceled request")
+		assert.NotEmpty(t, prior.Hidden(), "a rewind can make the saved record unambiguous again")
+		_, _, due = c.dueLocked(input, nil)
+		assert.True(t, due)
+		c.used = 999 // a response has now measured the restored view
+		_, _, due = c.dueLocked(input, nil)
+		assert.False(t, due, "respect newer usage for an unchanged view")
+	}
+}

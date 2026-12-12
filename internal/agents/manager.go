@@ -458,11 +458,14 @@ func (m *Manager) Close() error {
 	m.mu.Lock()
 	var open []*child
 	for _, c := range m.children {
-		if !c.closed {
-			c.closed = true
-			c.cancelAsks()
-			open = append(open, c)
+		if c.closed {
+			continue
 		}
+		m.flushNote(c)
+		c.closed = true
+		c.releaseStall()
+		c.cancelAsks()
+		open = append(open, c)
 	}
 	m.mu.Unlock()
 	var errs []error

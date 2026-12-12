@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/google/uuid"
-
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -49,8 +47,8 @@ func (s *Session) onRewind(id string) error {
 	// What went to the agent with the message goes again with the next one,
 	// before anything held since.
 	again := make([]core.UserInput, 0, len(held)+len(s.held))
-	for _, text := range held {
-		again = append(again, core.UserInput{ID: uuid.NewString(), Text: text})
+	for _, input := range held {
+		again = append(again, replayHeld(input))
 	}
 	s.held = append(again, s.held...)
 	s.rewoundPersistent()

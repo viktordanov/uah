@@ -9,6 +9,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // requestWords reads only this submission, without developer instructions
@@ -20,7 +21,7 @@ func requestWords(req core.Request, servers []string) [][]string {
 	}
 	var groups [][]string
 	for _, msg := range req.Messages {
-		if msg.Role != core.RoleDeveloper {
+		if msg.Role != core.RoleDeveloper && !strings.HasPrefix(msg.ID, session.InjectedIDPrefix) {
 			groups = append(groups, submissionWords(msg.Text, servers))
 		}
 	}

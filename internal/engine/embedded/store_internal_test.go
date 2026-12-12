@@ -42,9 +42,9 @@ func TestLogStore_PagesAsTheFile(t *testing.T) {
 			assert.Equal(t, want, got, "after %d, limit %d", after, limit)
 		}
 	}
-	wantUsage, wantReasoned, wantTools, wantKnown, err := lastUsage(t.Context(), file, id)
+	wantUsage, wantReasoned, wantTools, wantKnown, err := lastUsage(t.Context(), file, id, newToolHistory())
 	require.NoError(t, err)
-	gotUsage, gotReasoned, gotTools, gotKnown, err := lastUsage(t.Context(), snap, id)
+	gotUsage, gotReasoned, gotTools, gotKnown, err := lastUsage(t.Context(), snap, id, newToolHistory())
 	require.NoError(t, err)
 	assert.Equal(t, wantUsage, gotUsage)
 	assert.Equal(t, wantReasoned, gotReasoned)

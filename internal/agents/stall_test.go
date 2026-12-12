@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -117,4 +118,31 @@ func TestAgents_LongWaitIsNotWoken(t *testing.T) {
 	assert.Contains(t, answers(e), `{"completed":"worked"}`)
 	assert.NotContains(t, answers(e), "Still running")
 	assert.Len(t, e.llm.Requests(), 4, "three of the parent's and the child's one")
+}
+
+// The first interrupt reaches an idle session. A pending submission can
+// complete after the deadline, so the subsequent RunStarted must stop too.
+func TestAgents_StalledChildStartsAfterInterrupt(t *testing.T) {
+	e := newEnv(t, agents.Config{StallAfter: 350 * time.Millisecond},
+		fakellm.Reply{Calls: []fakellm.Call{call("spawn_agent", `{"message":"CHILD-LATE task"}`)}},
+		callWith("wait_agent", `{"targets":["ID"]}`),
+		fakellm.Reply{Text: "heard"})
+	hung := make(chan struct{})
+	e.llm.Route("CHILD-LATE", fakellm.Reply{Gate: hung, Text: "never"})
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	e.mgr.BeforeSubmit(func(string) { <-gate })
+	s, ev := e.open(t, false)
+	defer close(hung)
+	defer release()
+	_, err := s.Submit("delegate")
+	require.NoError(t, err)
+	id := ev.agentState(engine.AgentRunning).ID
+	require.Eventually(t, func() bool { return e.mgr.StallInterrupted(id) }, 3*time.Second, 5*time.Millisecond)
+	deadline := e.mgr.StallDeadline(id)
+	require.NotNil(t, deadline)
+	deadline()
+	release()
+	require.Eventually(t, func() bool { return e.mgr.StallDeadline(id) == nil }, 3*time.Second, 5*time.Millisecond, "stalled child must drain even after its late start")
+	require.Equal(t, "heard", ev.finished().Answer)
 }

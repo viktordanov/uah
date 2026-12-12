@@ -145,7 +145,7 @@ func Measure(c Case, after []llm.Item) Result {
 	r.CacheMiss = CacheMiss(c.Before, after, c.Estimate)
 	covered := c.Before[min(1, len(c.Before)) : 1+compaction.Coverable(c.Before)]
 	text := visibleText(after[min(1, len(after)):]) // the system prompt keeps what it always has
-	r.Recall = recall(compaction.ExtractFacts(covered), c.Focus, text)
+	r.Recall = recall(compaction.HistoricalFacts(covered), c.Focus, text)
 	r.UserKept = userKept(covered, after)
 	r.SkillsKept = skillsKept(covered, after)
 	r.FirstUser = firstUserKept(covered, after)

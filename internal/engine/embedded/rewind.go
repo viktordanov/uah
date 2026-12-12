@@ -15,6 +15,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
+	"github.com/viktordanov/uagent/core"
+
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
@@ -36,7 +38,7 @@ var (
 // recorded in the session's rewind log, and every later run's store leaves
 // them out (cutStore), so the context builder rebuilds the history without
 // them. The session file keeps them. The session must be idle.
-func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engine.Rewound, []string, error) {
+func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engine.Rewound, []core.UserInput, error) {
 	dir := e.sessionsDir()
 	base, err := localfile.New(dir)
 	if err != nil {
@@ -62,7 +64,7 @@ func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engin
 		return engine.Rewound{}, nil, err
 	}
 	dropped := externalInputs(items[from:])
-	e.last.rewind(sessionID, len(dropped), dropped[0], cut.Tokens)
+	e.last.rewind(sessionID, len(dropped), dropped[0].Text, cut.Tokens)
 
 	return engine.Rewound{At: cut.At, MessageID: messageID, Tokens: cut.Tokens}, held, nil
 }
@@ -71,8 +73,8 @@ func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engin
 // the first of the inputs just before it, which reached the agent with it.
 // A developer message before them stays, such as the prepared context a
 // rewind to the first message would otherwise drop.
-// held are the texts of those earlier inputs.
-func rewindPoint(items []sessionstore.Item, messageID string) (from int, held []string, err error) {
+// held includes the input IDs so a rewind preserves notification origin.
+func rewindPoint(items []sessionstore.Item, messageID string) (from int, held []core.UserInput, err error) {
 	at := slices.IndexFunc(items, func(it sessionstore.Item) bool {
 		in, ok := it.Data.(inbox.Input)
 
@@ -125,9 +127,9 @@ func callsWithoutStatus(items []sessionstore.Item) bool {
 	return len(open) > 0
 }
 
-// externalInputs are the texts of the messages among the items, in order.
-func externalInputs(items []sessionstore.Item) []string {
-	var out []string
+// externalInputs are the user-role inputs among the items, in order.
+func externalInputs(items []sessionstore.Item) []core.UserInput {
+	var out []core.UserInput
 	for _, it := range items {
 		in, ok := it.Data.(inbox.Input)
 		if !ok || in.Kind != inbox.InputExternal {
@@ -135,7 +137,7 @@ func externalInputs(items []sessionstore.Item) []string {
 		}
 		var text string
 		if json.Unmarshal(in.Payload, &text) == nil {
-			out = append(out, text)
+			out = append(out, core.UserInput{ID: string(in.ID), Text: text})
 		}
 	}
 
