@@ -37,7 +37,7 @@ func (s *preparedState) steerDraft() *preparedState {
 
 	return &preparedState{
 		opened: s.opened, source: s.source, baseline: s.baseline, lastProject: s.lastProject,
-		known: maps.Clone(s.known), patchDirectories: maps.Clone(s.patchDirectories),
+		known: maps.Clone(s.known), directoryRules: maps.Clone(s.directoryRules),
 		draft: &steerChanges{base: s}, paths: slices.Clone(s.paths), recent: s.recent.Clone(),
 	}
 }

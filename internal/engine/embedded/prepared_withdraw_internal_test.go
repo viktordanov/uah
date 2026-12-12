@@ -42,6 +42,6 @@ func TestPreparedWithdrawCompleted(t *testing.T) {
 	require.NotNil(t, batch.commit)
 	batch.commit()
 	assert.Equal(t, []string{"api/two.go"}, state.paths)
-	assert.Equal(t, refreshAfterPatch, state.known[topic])
+	assert.Equal(t, refreshRequired, state.known[topic])
 	assert.NotEmpty(t, state.known[contextprep.DirectoryPrefix+filepath.Join(root, "api")])
 }

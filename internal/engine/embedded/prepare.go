@@ -59,10 +59,12 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		}
 		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
 		s.delivered = nil
-		s.patchDirectories = nil
+		prior := s.directoryRules
+		s.directoryRules = nil
 		s.known = map[string]string{
 			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: version,
 		}
+		s.carryPendingDirectories(prior)
 	}
 	corrections = s.change(corrections, contextprep.WorkspaceTopic, workspace, contextprep.Update(contextprep.WorkspaceTopic, checkout.Correction()))
 	if permissions != s.known[contextprep.SandboxTopic] {

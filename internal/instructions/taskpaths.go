@@ -29,8 +29,13 @@ func TaskPaths(text string) []string {
 		word := text[at[0]:at[1]]
 		text = text[at[1]:]
 		word = strings.TrimLeft(word, ",;:{}<>\"'`!?")
-		word = strings.TrimRight(word, ".,;:{}<>\"'`!?")
-		word = linkText(word)
+		// Keep a final traversal component through punctuation cleanup.
+		// Otherwise "api/.." would select api rather than being rejected.
+		clean := strings.TrimRight(word, ".,;:{}<>\"'`!?")
+		if strings.HasSuffix(clean, "/") && strings.HasPrefix(word[len(clean):], "..") {
+			continue
+		}
+		word = linkText(clean)
 		p, mention := strings.CutPrefix(word, "@")
 		if p == "" || (!mention && !strings.ContainsRune(p, '/')) ||
 			strings.Contains(p, "://") || strings.ContainsAny(p, "$~*?\\") {

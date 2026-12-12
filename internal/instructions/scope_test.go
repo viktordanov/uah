@@ -23,6 +23,17 @@ func TestTaskPaths(t *testing.T) {
 	assert.Equal(t, []string{"api/main.go", "pkg/with spaces/new.go", "docs/intro.md", "./src/a.c"}, instructions.TaskPaths(text))
 }
 
+func TestTaskPathsFinalTraversal(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		"api/..", "`api/..`", "@api/..", "read 'api/..' now", "inspect \"api/..\".",
+		"api/..!", "api/..:3.", "api/../", "api/.git/..", "api/.., api/...?", "[api/..](api/..)",
+	} {
+		assert.Empty(t, instructions.TaskPaths(text), text)
+	}
+	assert.Equal(t, []string{"api/main.go", "docs/"}, instructions.TaskPaths("see api/main.go. Also docs/."))
+}
+
 func TestTaskPathsRepeatedMentions(t *testing.T) {
 	t.Parallel()
 	text := strings.Repeat("api/main.go:123 ", 50) + "also check docs/guide.md"

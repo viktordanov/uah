@@ -238,7 +238,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 		// A patch fingerprints its rendered update. Bind the last
 		// trusted body to this prompt before making it durable, so
 		// restoring the same file needs only a recovery notice.
-		if s.known[contextprep.InstructionsTopic] == refreshAfterPatch {
+		if s.known[contextprep.InstructionsTopic] == refreshRequired {
 			if body, ok := contextprep.ProjectBody(s.lastProject.text); ok {
 				s.lastProject.version = version(body)
 			}
@@ -279,7 +279,7 @@ func (s *preparedState) projectChange(out []core.UserInput, project projectRules
 		// A patch refusal may have delivered the last readable rules
 		// in a tool result that the next summary can discard.
 		known := s.known[contextprep.InstructionsTopic]
-		if last := s.lastProject; last.text != "" && (known == "" || known == refreshAfterPatch) {
+		if last := s.lastProject; last.text != "" && (known == "" || known == refreshRequired) {
 			out = s.change(out, contextprep.InstructionsTopic, last.version, last.text)
 		}
 		text := contextprep.Update(topic, "Could not refresh the workspace instructions. Keep the last known rules. "+project.err.Error())
@@ -378,7 +378,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	}
 
 	if currentErr != nil || historyErr != nil {
-		out = s.restorePatchDirectories(out)
+		out = s.restoreDirectories(out)
 	}
 	s.rememberPaths(paths)
 	topic := contextprep.InstructionCheckTopic
@@ -402,14 +402,42 @@ func (s *preparedState) rememberPaths(paths []string) {
 	s.paths = s.paths[:min(len(s.paths), 128)]
 }
 
-// A successful lookup, including a confirmed absence, already replaced
-// its notice through directoryChange. Carry only the unresolved notices.
-func (s *preparedState) restorePatchDirectories(out []core.UserInput) []core.UserInput {
-	for _, topic := range slices.Sorted(maps.Keys(s.patchDirectories)) {
-		if s.known[topic] != refreshAfterPatch {
+// A live clear keeps only scopes on accepted, unanswered tasks. Identify
+// them by the same workspace paths as discovery, without consulting the
+// filesystem that just became unavailable. The refresh will replace a
+// readable rule or a confirmed deletion before sending anything.
+func (s *preparedState) carryPendingDirectories(prior map[string]ruleUpdate) {
+	if s.source == nil || len(s.paths) == 0 || len(prior) == 0 {
+		return
+	}
+	for _, topic := range slices.Sorted(maps.Keys(prior)) {
+		dir := strings.TrimPrefix(topic, contextprep.DirectoryPrefix)
+		rule := prior[topic]
+		if rule.text == directoryUpdate(instructions.Rule{Directory: dir}) {
 			continue
 		}
-		rule := s.patchDirectories[topic]
+		for _, path := range s.paths {
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(s.source.Workspace, path)
+			}
+			if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+				s.recordUpdate(rule.text, rule.version, 0)
+				s.known[topic] = refreshRequired
+
+				break
+			}
+		}
+	}
+}
+
+// A successful lookup, including a confirmed absence, already replaced
+// its notice through directoryChange. Carry only the unresolved notices.
+func (s *preparedState) restoreDirectories(out []core.UserInput) []core.UserInput {
+	for _, topic := range slices.Sorted(maps.Keys(s.directoryRules)) {
+		if s.known[topic] != refreshRequired {
+			continue
+		}
+		rule := s.directoryRules[topic]
 		s.recordUpdate(rule.text, rule.version, 0)
 		out = s.change(out, topic, rule.version, rule.text)
 	}
@@ -429,7 +457,7 @@ func (s *preparedState) directoryChange(out []core.UserInput, rule instructions.
 		return out
 	}
 
-	s.remember(text)
+	s.recordUpdate(text, version, 0)
 
 	return s.change(out, topic, version, text)
 }

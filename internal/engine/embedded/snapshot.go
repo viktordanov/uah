@@ -58,9 +58,9 @@ type preparedState struct {
 	// Retain the last trusted project correction separately from the
 	// active scope cache. A clear can need it if a refresh fails.
 	lastProject ruleUpdate
-	// Only the latest complete refusal for each active directory.
-	// An unreadable refresh may need to promote it before compaction.
-	patchDirectories map[string]ruleUpdate
+	// Recent bounds the text held for each active directory. It can
+	// survive a failed refresh during a clear or after a patch refusal.
+	directoryRules map[string]ruleUpdate
 	// A compacted prefix can omit an older rule while an uncompacted
 	// request still includes it. Keep only a directory hash, until a
 	// removal or a fresh baseline cancels that earlier instruction.
@@ -133,7 +133,7 @@ func (s *preparedState) replayBaseline(id string, tagged bool) {
 	s.opened = true
 	clear(s.known)
 	clear(s.delivered)
-	clear(s.patchDirectories)
+	clear(s.directoryRules)
 	fields := strings.Split(id, ":")
 	valid := tagged && len(fields) == 4
 	s.recent = contextprep.NewRecent(valid && fields[3] == omittedRulesVersion)
@@ -155,13 +155,7 @@ func (s *preparedState) recordPatch(rule ruleUpdate, index int) {
 	rule.text, rule.version = strings.Clone(rule.text), strings.Clone(rule.version)
 	s.recordUpdate(rule.text, rule.version, index)
 	topic := contextprep.Topic(rule.text)
-	s.known[topic] = refreshAfterPatch
-	if strings.HasPrefix(topic, contextprep.DirectoryPrefix) {
-		if s.patchDirectories == nil {
-			s.patchDirectories = make(map[string]ruleUpdate)
-		}
-		s.patchDirectories[topic] = rule
-	}
+	s.known[topic] = refreshRequired
 }
 
 // recordUpdate is shared by replay and live inputs. Keep the expensive
@@ -169,7 +163,12 @@ func (s *preparedState) recordPatch(rule ruleUpdate, index int) {
 // alone can tell whether a later absence needs an explicit correction.
 func (s *preparedState) recordUpdate(text, version string, index int) {
 	topic := contextprep.Topic(text)
-	delete(s.patchDirectories, topic)
+	if strings.HasPrefix(topic, contextprep.DirectoryPrefix) {
+		if s.directoryRules == nil {
+			s.directoryRules = make(map[string]ruleUpdate)
+		}
+		s.directoryRules[topic] = ruleUpdate{text: text, version: version}
+	}
 	if text == contextprep.WithdrawRules() {
 		clear(s.delivered)
 		s.paths = nil
@@ -195,7 +194,7 @@ func (s *preparedState) recordUpdate(text, version string, index int) {
 	}
 	for _, topic := range s.recent.Add(text, index) {
 		delete(s.known, topic)
-		delete(s.patchDirectories, topic)
+		delete(s.directoryRules, topic)
 		s.paths = nil
 	}
 }
@@ -213,15 +212,14 @@ func (s *preparedState) deliveredRule(dir string) bool {
 	return ok
 }
 
-// A patch refusal is temporary evidence in a tool result. Reconcile
-// its topics once into durable developer messages on the next submit,
-// even if an earlier rule has since come back into force.
-const refreshAfterPatch = "refresh after patch"
+// A patch refusal or an instruction carried across a live clear must
+// be rechecked and published once as a durable developer message.
+const refreshRequired = "refresh required"
 
 func storedVersion(item sessionstore.Item) string {
 	in, ok := item.Data.(inbox.Input)
 	if !ok {
-		return refreshAfterPatch
+		return refreshRequired
 	}
 	id := string(in.ID)
 

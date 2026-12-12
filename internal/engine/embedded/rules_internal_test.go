@@ -91,15 +91,15 @@ func TestPatchRulesBoundedPendingNotices(t *testing.T) {
 		require.Contains(t, notice, reviewRules)
 		g.refusal(notice)(nil)
 	}
-	require.Len(t, s.patchDirectories, 2)
-	assert.NotContains(t, s.patchDirectories, contextprep.DirectoryPrefix+filepath.Join(root, "a"))
-	for topic := range s.patchDirectories {
+	require.Len(t, s.directoryRules, 2)
+	assert.NotContains(t, s.directoryRules, contextprep.DirectoryPrefix+filepath.Join(root, "a"))
+	for topic := range s.directoryRules {
 		assert.Contains(t, s.recent.Indices(), topic)
 	}
 	require.Len(t, s.withdrawRules(nil), 1)
 	assert.Empty(t, s.lastProject.text)
-	assert.Empty(t, s.patchDirectories)
-	assert.Empty(t, s.restorePatchDirectories(nil))
+	assert.Empty(t, s.directoryRules)
+	assert.Empty(t, s.restoreDirectories(nil))
 }
 
 // A live steer reuses preparedState after compaction. Exercise both

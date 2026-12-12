@@ -22,7 +22,7 @@ import (
 )
 
 func TestPreparedContextLiveClearTask(t *testing.T) {
-	for _, action := range []string{"unchanged", "updated", "removed", "created on resume"} {
+	for _, action := range []string{"unchanged", "updated", "removed", "created on resume", "unreadable", "unreadable then removed"} {
 		t.Run(action, func(t *testing.T) {
 			response := make(chan struct{})
 			finish := sync.OnceFunc(func() { close(response) })
@@ -57,6 +57,8 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 			switch action {
 			case "updated":
 				ruleFile(t, e.Workspace, "api/AGENTS.md", "replacement policy")
+			case "unreadable", "unreadable then removed":
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "\xff")
 			case "removed":
 				require.NoError(t, os.Remove(path))
 			}
@@ -68,6 +70,9 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 			if action == "created on resume" {
 				ruleFile(t, e.Workspace, "api/AGENTS.md", "new guidance")
 			}
+			if action == "unreadable then removed" {
+				require.NoError(t, os.Remove(path))
+			}
 			s, ev = preparedSession(t, cfg, settings, id)
 			send(t, s, ev, "again")
 			req := e.llm.Requests()
@@ -77,10 +82,15 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 				assert.NotContains(t, strings.Join(req[1].DeveloperTexts, "\n"), "new guidance")
 				assert.Contains(t, strings.Join(req[2].DeveloperTexts, "\n"), "new guidance")
 			}
+			if strings.HasPrefix(action, "unreadable") {
+				assert.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "Could not check task instructions")
+				last := strings.Join(req[2].DeveloperTexts, "\n")
+				assert.Equal(t, action == "unreadable then removed", strings.Contains(last, "no longer applies"))
+			}
 			for _, r := range req[1:] {
 				notes := strings.Join(r.DeveloperTexts, "\n")
 				assert.NotContains(t, notes, "obsolete policy")
-				assert.Equal(t, action == "unchanged", strings.Count(notes, "original policy") == 1)
+				assert.Equal(t, action == "unchanged" || strings.HasPrefix(action, "unreadable"), strings.Count(notes, "original policy") == 1)
 				assert.Equal(t, action == "updated", strings.Count(notes, "replacement policy") == 1)
 				assert.LessOrEqual(t, strings.Count(notes, "policy"), 1)
 			}
