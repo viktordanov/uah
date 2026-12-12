@@ -171,3 +171,40 @@ func TestPreparedContextLiveModeBuiltTurn(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(strings.Join(r.DeveloperTexts, "\n"), "Current permission mode: read-only."))
 	}
 }
+
+func TestPreparedContextClearDuringPermissionProbe(t *testing.T) {
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	e := newEnv(t, waitingTool(gate), fakellm.Reply{Text: "done"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "obsolete scope")
+	cfg, arm, wait, resume := gatedProbe(t, e)
+	defer resume()
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := openInteractivePrepared(t, cfg, settings)
+	_, err := s.Submit("read api/old.go")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	applied, err := s.SetSettings(settings.WithMode(approval.ModeReadOnly))
+	require.NoError(t, err)
+	require.Equal(t, session.AppliedLive, applied)
+	arm()
+	release()
+	wait()
+	require.NoError(t, s.Clear())
+	require.Len(t, e.llm.Requests(), 1)
+	resume()
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	ev.idle()
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	require.NotContains(t, reqs[1].UserTexts, "read api/old.go")
+	require.Empty(t, reqs[1].ToolOutputs)
+	notes := strings.Join(reqs[1].DeveloperTexts, "\n")
+	require.NotContains(t, notes, "obsolete scope")
+	require.Len(t, reqs[1].DeveloperTexts, 1)
+	require.NotContains(t, notes, "Sandbox: workspace-write")
+	if strings.Contains(strings.Join(reqs[0].DeveloperTexts, "\n"), "Sandbox: workspace-write") {
+		require.Contains(t, notes, "Sandbox: read-only")
+	}
+}

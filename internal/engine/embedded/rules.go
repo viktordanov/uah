@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,8 +79,33 @@ func changedChain(root, workspace, resolved string) bool {
 		return false
 	}
 
-	return !filepath.IsLocal(resolved) || (original == ".") != (resolved == ".") ||
-		filepath.Dir(original) != filepath.Dir(resolved)
+	if !filepath.IsLocal(resolved) || (original == ".") != (resolved == ".") {
+		return true
+	}
+	left, right := filepath.Dir(original), filepath.Dir(resolved)
+	if left == right {
+		return false
+	}
+	// Filesystem spelling can differ in case or Unicode normalization.
+	// Compare every differing level under the same open project root.
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return true
+	}
+	defer dir.Close()
+	for left != right {
+		if left == "." || right == "." {
+			return true
+		}
+		a, errA := dir.Stat(left)
+		b, errB := dir.Stat(right)
+		if errA != nil || errB != nil || !os.SameFile(a, b) {
+			return true
+		}
+		left, right = filepath.Dir(left), filepath.Dir(right)
+	}
+
+	return false
 }
 
 // canonicalPath uses the same spelling for patch targets and scope

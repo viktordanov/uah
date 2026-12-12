@@ -185,7 +185,7 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 	if v.ultra || v.persistent {
 		req.Model.ReasoningEffort = "" // the client's extension sends the effort
 	}
-	if s.permissions != nil {
+	if s.permissions != nil && ctx.Value(permissionsPreparedKey{}) == nil {
 		req = s.permissions(ctx, req)
 	}
 	if s.images != nil {

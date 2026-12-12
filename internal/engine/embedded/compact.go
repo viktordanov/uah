@@ -169,11 +169,10 @@ func (c *compactor) stop() error {
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
 	history := req.Input
-	ctx, view, err := c.beginResponse(ctx, req, opts)
+	ctx, req, err := c.beginResponse(ctx, req, opts)
 	if err != nil {
 		return llm.Response{}, err
 	}
-	req.Input = view
 	defer c.endResponse()
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {

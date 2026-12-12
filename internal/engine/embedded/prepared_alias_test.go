@@ -151,3 +151,23 @@ func TestPreparedDivergentChain(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedSameAncestorSpelling(t *testing.T) {
+	root := t.TempDir()
+	api := filepath.Join(root, "src", "api")
+	require.NoError(t, os.MkdirAll(api, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "src", "AGENTS.md"), []byte("trusted ancestor"), 0600))
+	alias := filepath.Join(root, "SRC", "api")
+	if _, err := os.Stat(alias); err != nil {
+		// Give case-sensitive volumes the same parent identity.
+		require.NoError(t, os.Symlink("src", filepath.Join(root, "SRC")))
+	}
+	w := wiring{e: New(Config{ContextPreparation: true, InstructionScope: instructions.Scope{Root: root}.Bind(alias)})}
+	source := w.ruleSource(core.Request{Workspace: alias})
+	require.NotNil(t, source)
+	text, err := source.workspaceText()
+	require.NoError(t, err)
+	require.Contains(t, text, "trusted ancestor")
+	require.False(t, changedChain(root, alias, "src/api"))
+	require.True(t, changedChain(root, alias, "other/api"))
+}

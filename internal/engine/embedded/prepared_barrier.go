@@ -151,22 +151,32 @@ func (c *compactor) clearingLocked() bool {
 	return c.pending == compaction.TriggerClear || c.job != nil && c.job.clear != nil
 }
 
+type permissionsPreparedKey struct{}
+
 // Recheck a clear under the same lock that starts the provider response.
 // A reservation can arrive while applying a prior summary or checking its
 // size. Retry from the coordinator's original history and unpinned effort.
-func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm.RequestOptions) (context.Context, []llm.Item, error) {
+func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm.RequestOptions) (context.Context, llm.Request, error) {
 	for {
 		fresh, err := c.awaitCompaction(ctx, req, opts)
 		if err != nil {
-			return ctx, nil, err
+			return ctx, llm.Request{}, err
 		}
 		pinned, view := c.applyPinned(ctx, req.Input)
 		view = includeFresh(view, fresh)
 		err = c.overflow(view, req.Tools)
+		candidate := req
+		candidate.Input = view
+		// Sandbox probes and module checks may block. A clear accepted
+		// meanwhile must discard this candidate before it reaches the provider.
+		if err == nil && c.next != nil && c.next.permissions != nil {
+			candidate = c.next.permissions(pinned, candidate)
+			pinned = context.WithValue(pinned, permissionsPreparedKey{}, true)
+		}
 
 		retry, err := c.claimResponse(ctx, err)
 		if !retry {
-			return pinned, view, err
+			return pinned, candidate, err
 		}
 	}
 }
