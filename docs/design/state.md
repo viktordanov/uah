@@ -48,13 +48,18 @@ The runner's `localfile` store opens the session file, appends a record, and syn
 
 | Record | Synced | Why |
 | --- | --- | --- |
-| An operation state that is not terminal | Before the call returns | It is the write-ahead point of the operation's next step. For a command, these are `process` (written after the start, so a resume does not start it again), `process` with the process group and its leader's start (the harness kills the groups of operations that are still running, once it has checked that the leader is the recorded process), and `read_out` (the exit code; after it, a resume reads the output again) |
-| A tool status that ends an operation other than a command | Before the call returns | It has the result. Without it, a resume from the state before reports the call as interrupted (a patch, an MCP call, or an agent call is never repeated) and the result is lost. A command needs no such sync: its exit code is in `read_out` |
-| A model response with no tool call | Before the call returns | It ends the turn |
-| Any other record: inputs, turns, responses with tool calls, other tool statuses, terminal states | With the next sync, or 100 ms after it is written | A resume that does not have it repeats nothing that the synced records show as started. Without a call's first tool status, a resume runs the call. The call starts after that status, and its next state is synced; the runner starts an operation before it saves that state, so a crash between the two runs it again, with or without this policy. Without a command's terminal state, a resume continues from `read_out` and reads the output again |
+| Initial `Ready` status of a shell or remote job | Before dispatch | The coordinator records the batch first. The first call syncs the journal for the batch. A sync error prevents dispatch |
+| A nonterminal operation state | Before the save returns | A command records `process`, its process group and leader start, then `read_out` with its exit code. Recovery can stop the matching group or read captured output |
+| A final tool status for a non-command operation | Before the save returns | Keeps its result so an interrupted call can finish without repeating a patch, MCP call or agent action |
+| A model response with no tool call | Before the save returns | Ends the turn |
+| Other inputs, turns, responses, statuses and terminal states | At the next sync or within 100 ms | A command that has reached `read_out` already has its exit code on disk |
 | Everything | When the run ends | |
 
-A sync covers every record written before it, so callers that wait for one share it. A turn of the performance harness syncs 21 times instead of 51, and takes 382 ms instead of 495 ms (small session); a resumed session sends its first request after 8 ms instead of 28 ms. Tests: `TestLogStore_WritesAsLocalfile` writes a recorded session through both stores and compares the files; `TestEmbedded_ResumesAfterACrashAtEachSync` cuts the file after each sync of a run, resumes it, and checks that the command never runs again, that the model gets the whole output when the exit code was synced, and that no process group is left to kill.
+An unfinished shell or remote job may have taken effect before its first update reached the journal. Both checkpoint and full replay treat an ambiguous `Ready` record as an unknown outcome. This can skip a call that never actually started. Recovery keeps a completed result, a saved goal or question reply, and any command output available after `read_out`. A patch that was awaiting its result may already have changed files. Inspect them before retrying.
+
+This guarantee starts at dispatch. Hooks, grants and interactive choices can happen before the first status. Older journals may lack a durable first status if the system lost power. A call with no translated operation can still be translated.
+
+One sync covers earlier writes. The original grouping change reduced a six-command and one-patch turn from 51 syncs to 21, before the dispatch check. `TestLogStore_WritesAsLocalfile` compares the files byte for byte. `TestEmbedded_ResumesAfterACrashAtEachSync` reopens a one-command journal at each sync. The recovery tests also cut it after the first status, after success and across rewind. They use a disposable counter to detect a repeated command.
 
 There is no database. Listing sessions reads every `summary.json` and the first `request.json` of each session: the cost grows with the number of runs, and there is no search.
 

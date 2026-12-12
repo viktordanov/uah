@@ -21,9 +21,9 @@ import (
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
-// Locate the actual durable tool status written before the terminal
-// operation marker. Simulate process loss at that exact journal boundary.
-func terminalBoundary(t *testing.T, log []byte) int {
+// Locate a tool status before its next operation marker. Simulate
+// process loss at that exact journal boundary.
+func statusBoundary(t *testing.T, log []byte, want operation.Status) int {
 	t.Helper()
 	n := 0
 	for line := range bytes.SplitSeq(log, []byte{'\n'}) {
@@ -38,11 +38,11 @@ func terminalBoundary(t *testing.T, log []byte) int {
 		}
 		require.NoError(t, json.Unmarshal(line, &record))
 		n += len(line) + 1
-		if record.Data.Item.Kind == sessionstore.ItemToolCallStatus && len(record.Data.Operations) > 0 && record.Data.Operations[0].Status == operation.StatusCompleted {
+		if record.Data.Item.Kind == sessionstore.ItemToolCallStatus && len(record.Data.Operations) > 0 && record.Data.Operations[0].Status == want {
 			return n
 		}
 	}
-	t.Fatal("missing terminal tool status")
+	t.Fatalf("missing %s tool status", want)
 	return 0
 }
 
@@ -58,7 +58,7 @@ func TestCheckpointCrashAfterPersistingACommandResult(t *testing.T) {
 	path := filepath.Join(e.StateDir, "sessions", id+".session.jsonl")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
-	n := terminalBoundary(t, raw)
+	n := statusBoundary(t, raw, operation.StatusCompleted)
 	require.True(t, bytes.HasPrefix(raw[n:], []byte(`{"type":"operation"`)))
 	var first fakellm.Request
 	for _, extra := range []int{0, 14} {
