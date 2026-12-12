@@ -53,6 +53,7 @@ type CacheItem struct {
 const (
 	skipCache       = "skip"
 	managedCache    = "managed"
+	unmanagedCache  = "unmanaged"
 	legacyCache     = "legacy"
 	cacheUnverified = "ownership could not be verified"
 	cacheChanged    = "cache or activity changed during the scan"
@@ -161,7 +162,7 @@ func (out *CachePrune) discover(ctx context.Context, sessions *os.File, index ca
 func (out *CachePrune) collect(ctx context.Context, sessions *os.File, index cacheIndex, id string, temp *os.File, scratch string) {
 	rel := filepath.Join("sessions", "operations", id, scratch)
 	out.collectLegacy(ctx, id, temp, rel)
-	item := CacheItem{Session: id, Path: filepath.Join(rel, cacheRoot, goCacheName), Kind: "unmanaged", Action: skipCache, Reason: cacheUnverified}
+	item := CacheItem{Session: id, Path: filepath.Join(rel, cacheRoot, goCacheName), Kind: unmanagedCache, Action: skipCache, Reason: cacheUnverified}
 	root, err := openDiskChild(temp, cacheRoot, true)
 	if err == nil {
 		defer root.Close()
@@ -212,15 +213,30 @@ func (out *CachePrune) unreadable(sessions *os.File, id, scratch string, err err
 		return false
 	}
 	record, err := readCacheRecord(sessions, id)
+	if absentCachePath(err) || errors.Is(err, fs.ErrInvalid) {
+		return false // no valid registration
+	}
 	if err != nil {
-		return false
+		// Neither the tree nor its record could be read. An inaccessible
+		// session directory can hide either scratch path, so name only
+		// the part we actually know.
+		path := filepath.Join("sessions", "operations", id)
+		if scratch != "" {
+			path = filepath.Join(path, scratch, cacheRoot, goCacheName)
+		}
+		out.Caches = append(out.Caches, CacheItem{
+			Session: id, Path: path, Kind: unmanagedCache, Action: skipCache,
+			Reason: cacheUnmeasured, Incomplete: true,
+		})
+
+		return true
 	}
 	before := len(out.Caches)
 	for _, entry := range record.Caches {
 		if scratch == "" || entry.Scratch == scratch {
 			out.Caches = append(out.Caches, CacheItem{
 				Session: id, Path: filepath.Join("sessions", "operations", id, entry.Scratch, cacheRoot, goCacheName),
-				Kind: "unmanaged", Action: skipCache, Reason: cacheUnmeasured, Incomplete: true,
+				Kind: unmanagedCache, Action: skipCache, Reason: cacheUnmeasured, Incomplete: true,
 			})
 		}
 	}
@@ -261,49 +277,7 @@ func (c *CacheItem) inspect(ctx context.Context, sessions, dir *os.File, idx cac
 	}
 }
 
-func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIndex, policy CachePolicy, at time.Time) error {
-	remaining := out.Managed
-	if policy.Budget != nil {
-		for _, c := range out.Caches {
-			if c.Incomplete && c.Kind != legacyCache {
-				return fmt.Errorf("cannot determine cache budget: %s in %s", cacheUnmeasured, c.Path)
-			}
-		}
-		defer func() { out.OverBudget = max(remaining-*policy.Budget, 0) }()
-	}
-	for i := range out.Caches {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		c := &out.Caches[i]
-		switch {
-		case c.Reason != "":
-			continue
-		case policy.OlderThan > 0 && !c.LastUsed.Before(at.Add(-policy.OlderThan)):
-			c.Action, c.Reason = "keep", "too recent"
-		case policy.Budget != nil && remaining <= *policy.Budget:
-			c.Action, c.Reason = "keep", "within budget"
-		default:
-			err := c.recheck(ctx, sessions, idx, policy.Delete)
-			out.Removed += c.Removed
-			if c.Reason == "" || c.Action == "interrupted" {
-				out.Selected += c.Bytes
-				if policy.Delete {
-					remaining -= c.Removed
-				} else {
-					remaining -= c.Bytes
-				}
-			}
-			if err != nil {
-				return fmt.Errorf("cleaning cache for %s: %w", c.Session, err)
-			}
-		}
-	}
-
-	return ctx.Err()
-}
-
-func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheIndex, remove bool) error {
+func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheIndex, remove bool, budget *cacheBudget) error {
 	locks, reason := idx.lockFamily(sessions, c.Session)
 	defer locks.close()
 	c.Reason = cmp.Or(reason, cacheChanged)
@@ -331,7 +305,13 @@ func (c *CacheItem) recheck(ctx context.Context, sessions *os.File, idx cacheInd
 		c.Reason = tree.reason
 		return nil
 	}
-	if c.snapshot != tree.cacheSnapshot || !tree.intact(dir) || !c.stillOwned(sessions.Name(), idx, locks.files) {
+	if c.snapshot != tree.cacheSnapshot {
+		return nil
+	}
+	if err := budget.confirm(ctx, sessions, idx, c); err != nil {
+		return err
+	}
+	if !tree.intact(dir) || !c.stillOwned(sessions.Name(), idx, locks.files) {
 		return nil
 	}
 	c.Action, c.Reason = "would delete", ""

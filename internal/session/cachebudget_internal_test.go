@@ -3,7 +3,9 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,4 +121,165 @@ func TestPruneCachesRechecksPrivateBucket(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrPermission)
 	assert.Zero(t, n)
 	assert.FileExists(t, f.payload)
+}
+
+// Move a real trim into the gap between discovery and the first action.
+// The original count is six bytes, the actual remainder is already three.
+// A protected cache still contributes to the total used by other sessions.
+func TestPruneCachesBudgetAfterTrim(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"oldest", "reopened", "became active", "already active", "recent", "pinned"} {
+		t.Run(scenario, func(t *testing.T) {
+			age := 4 * time.Hour
+			if scenario == "recent" {
+				age = time.Hour
+			}
+			trimmed := cacheSession(t, t.TempDir(), "trimmed", "", age)
+			keep := cacheSession(t, trimmed.state, "keep", "", 3*time.Hour)
+			start := func() cacheUse {
+				use, err := beginCacheUse(trimmed.sessions, trimmed.id, "")
+				require.NoError(t, err)
+				return use
+			}
+			switch scenario {
+			case "already active":
+				defer start().close()
+			case "pinned":
+				cacheWrite(t, filepath.Join(trimmed.dir, cachePin), "")
+			}
+			sessions, idx := trimmed.index(t)
+			require.NoError(t, lockCacheDeletion(sessions))
+			var out CachePrune
+			require.NoError(t, out.discover(t.Context(), sessions, idx))
+			require.Equal(t, int64(6), out.Managed)
+			slices.SortFunc(out.Caches, func(a, b CacheItem) int { return a.LastUsed.Compare(b.LastUsed) })
+			switch scenario {
+			case "reopened":
+				start().close()
+			case "became active":
+				defer start().close()
+			}
+			require.NoError(t, os.Remove(trimmed.payload))
+			for _, del := range []bool{false, true} {
+				plan := CachePolicy{Delete: del, Budget: new(int64(3)), OlderThan: 2 * time.Hour}
+				report := out
+				report.Caches = slices.Clone(out.Caches)
+				err := report.apply(t.Context(), sessions, idx, plan, time.Now())
+				assert.Zero(t, report.Removed)
+				assert.Zero(t, report.Selected)
+				assert.Zero(t, report.OverBudget, "no exact overage after a trim")
+				assert.FileExists(t, keep.payload)
+				require.ErrorContains(t, err, "cannot determine cache budget")
+			}
+			// An age-only pass does not depend on the trimmed cache's size.
+			require.NoError(t, out.apply(t.Context(), sessions, idx, CachePolicy{Delete: true, OlderThan: 2 * time.Hour}, time.Now()))
+			assert.Equal(t, int64(3), out.Removed)
+			assert.NoFileExists(t, keep.payload)
+		})
+	}
+}
+
+func TestPruneCachesTrimDuringBudgetDeletion(t *testing.T) {
+	t.Parallel()
+	cold := cacheSession(t, t.TempDir(), "first", "", 3*time.Hour)
+	trimmed := cacheSession(t, cold.state, "second", "", 2*time.Hour)
+	warm := cacheSession(t, cold.state, "third", "", time.Hour)
+	ctx := afterCacheUnlink{Context: t.Context(), first: cold.payload}
+	ctx.change = sync.OnceFunc(func() { require.NoError(t, os.Remove(trimmed.payload)) })
+	report, err := PruneCaches(ctx, cold.state, CachePolicy{Delete: true, Budget: new(int64(3))})
+	assert.Equal(t, int64(3), report.Removed)
+	assert.Equal(t, int64(3), report.Selected)
+	assert.Zero(t, report.OverBudget)
+	assert.FileExists(t, warm.payload)
+	require.ErrorContains(t, err, "cannot determine cache budget")
+	assert.Zero(t, cold.prune(t, CachePolicy{Delete: true, Budget: new(int64(3))}).Removed, "a fresh pass can take the lock")
+}
+
+func TestPruneCachesUnreadablePathAndRecord(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory read permissions")
+	}
+	for _, where := range []string{"session", "scratch", "root", "cache", "absent record", "invalid record"} {
+		t.Run(where, func(t *testing.T) {
+			hidden := cacheSession(t, t.TempDir(), "hidden", "", time.Hour)
+			keep := cacheSession(t, hidden.state, "keep", "", 2*time.Hour)
+			path := TempDir(hidden.sessions, hidden.id)
+			switch where {
+			case "session":
+				path = filepath.Dir(path)
+			case "root":
+				path = filepath.Dir(hidden.dir)
+			case "cache":
+				path = hidden.dir
+			}
+			record := filepath.Join(hidden.sessions, hidden.id+cacheRecordSuffix)
+			switch where {
+			case "absent record":
+				require.NoError(t, os.Remove(record))
+			case "invalid record":
+				cacheWrite(t, record, "{}")
+			default:
+				require.NoError(t, os.Chmod(record, 0))
+				t.Cleanup(func() { require.NoError(t, os.Chmod(record, 0o600)) })
+			}
+			require.NoError(t, os.Chmod(path, 0))
+			t.Cleanup(func() { require.NoError(t, os.Chmod(path, 0o700)) })
+			if where == "absent record" || where == "invalid record" {
+				assert.Equal(t, int64(3), hidden.deleteAll(t).Removed)
+				return
+			}
+			for _, del := range []bool{false, true} {
+				report, err := PruneCaches(t.Context(), hidden.state, CachePolicy{Delete: del, Budget: new(int64)})
+				assert.ErrorContains(t, err, "cannot determine cache budget")
+				assert.Zero(t, report.Removed)
+				assert.FileExists(t, keep.payload)
+			}
+			preview := hidden.prune(t, CachePolicy{OlderThan: time.Minute})
+			require.Len(t, preview.Caches, 2)
+			require.Equal(t, hidden.id, preview.Caches[0].Session)
+			assert.True(t, preview.Caches[0].Incomplete)
+			assert.Equal(t, skipCache, preview.Caches[0].Action)
+			assert.Equal(t, cacheUnmeasured, preview.Caches[0].Reason)
+			assert.Equal(t, int64(3), preview.Selected, "age-only selection remains independent")
+		})
+	}
+}
+
+// Changed activity must protect the observed cache without preventing
+// independent eviction when its payload count can still be established.
+func TestPruneCachesBudgetStableProtectedBytes(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"pin", "open", "reopen", "history"} {
+		t.Run(change, func(t *testing.T) {
+			protected := cacheSession(t, t.TempDir(), "protected", "", 3*time.Hour)
+			eligible := cacheSession(t, protected.state, "eligible", "", 2*time.Hour)
+			sessions, idx := protected.index(t)
+			require.NoError(t, lockCacheDeletion(sessions))
+			var out CachePrune
+			require.NoError(t, out.discover(t.Context(), sessions, idx))
+			slices.SortFunc(out.Caches, func(a, b CacheItem) int { return a.LastUsed.Compare(b.LastUsed) })
+			switch change {
+			case "pin":
+				cacheWrite(t, filepath.Join(protected.dir, cachePin), "")
+			case "history":
+				now := time.Now()
+				require.NoError(t, os.Chtimes(filepath.Join(protected.sessions, protected.id+sessionFileSuffix), now, now))
+			default:
+				use, err := beginCacheUse(protected.sessions, protected.id, "")
+				require.NoError(t, err)
+				if change == "open" {
+					defer use.close()
+				} else {
+					use.close()
+				}
+			}
+			require.NoError(t, out.apply(t.Context(), sessions, idx, CachePolicy{Delete: true, Budget: new(int64(3))}, time.Now()))
+			require.Equal(t, int64(3), out.Removed)
+			require.Equal(t, skipCache, out.Caches[0].Action)
+			require.NotEmpty(t, out.Caches[0].Reason)
+			assert.FileExists(t, protected.payload)
+			assert.NoFileExists(t, eligible.payload)
+		})
+	}
 }
