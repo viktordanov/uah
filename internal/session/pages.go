@@ -20,6 +20,10 @@ type RunStats struct {
 	Turns, ToolCalls, MaxParallel int
 	Tokens                        core.Tokens
 	Overlap, ToolBusy             time.Duration
+
+	// ContextHint belongs only to a deferred prefix. It is not a total
+	// and Merge deliberately does not combine it with live counters.
+	ContextHint int64
 }
 
 // Add includes one finished run. Parallelism is a peak across runs.
@@ -76,11 +80,13 @@ func (c *HistoryCursor) Len() int {
 // opening, in the same order as RecentRuns. A prefix sum also records
 // the peak parallelism up to that point. Each subsequent page can drop
 // the visited suffix, including skipped rows, without a second query.
+// A page that cannot set the context meter also probes older responses.
 func (p *HistoryPage) IndexStats(ctx context.Context, stats func(i int) core.Stats) error {
 	n := p.Older.Len()
 	if n == 0 {
 		return nil
 	}
+	source, hint := p.contextHint(ctx)
 	prefix := make([]RunStats, n)
 	var total RunStats
 	for i := range n {
@@ -88,6 +94,9 @@ func (p *HistoryPage) IndexStats(ctx context.Context, stats func(i int) core.Sta
 			return err
 		}
 		total.Add(stats(i))
+		if i == source {
+			total.ContextHint = hint
+		}
 		prefix[i] = total
 	}
 	p.Older.prefix = prefix

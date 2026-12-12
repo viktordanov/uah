@@ -53,6 +53,11 @@ func (s *State) loadHistory(h HistoryLoaded) {
 // change any counter, including a peak that cannot be subtracted.
 func (s *State) withDeferred(remaining int, stats session.RunStats) {
 	s.OlderRuns = remaining
+	// A hint lasts only while that run is deferred. Actual replay,
+	// including a reset to zero, or a live update always takes priority.
+	if !s.contextSet {
+		s.ContextUsed = stats.ContextHint
+	}
 	if remaining == 0 {
 		s.replayed = nil
 

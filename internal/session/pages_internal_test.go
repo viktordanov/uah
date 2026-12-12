@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -214,4 +215,26 @@ func TestRecentRunsReservesSummaryWithoutReadingEarlierEvents(t *testing.T) {
 	first, err := page.Older.Previous(t.Context(), 1)
 	require.NoError(t, err)
 	require.Equal(t, full, append(first.Runs, page.Runs...))
+}
+
+func TestHistoryContextProbeBounds(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, harness.EventsFile)
+	line := []byte(`{"Kind":"model_\u0072esponse","Data":{"Response":{"Usage":{"InputTokens":51}}}}` + "\n")
+	require.NoError(t, os.WriteFile(path, line, 0o600))
+	buf := make([]byte, 64<<10)
+	got, ok := runContext(t.Context(), buf, dir, time.Time{})
+	require.True(t, ok)
+	require.EqualValues(t, 51, got)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, ok = runContext(ctx, buf, dir, time.Time{})
+	require.False(t, ok)
+
+	// A sparse oversized record after the success invalidates a hint.
+	// A partial probe cannot certify that this was the latest response.
+	require.NoError(t, os.Truncate(path, int64(len(line))+diskRecordLimit+1))
+	got, ok = runContext(t.Context(), buf, dir, time.Time{})
+	assert.False(t, ok)
+	assert.Zero(t, got)
 }

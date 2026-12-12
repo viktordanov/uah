@@ -30,7 +30,7 @@ func (s *State) setContextUsed(used int64) {
 
 // noteUsage records the context a response used.
 func (s *State) noteUsage(e core.ModelResponded) {
-	if used := e.Usage.InputTokens + e.Usage.OutputTokens; e.Failure == "" && used > 0 {
+	if used := session.ResponseContext(e); used > 0 {
 		s.setContextUsed(used)
 	}
 }
