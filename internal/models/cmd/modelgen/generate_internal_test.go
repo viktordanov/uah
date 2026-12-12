@@ -100,6 +100,8 @@ func TestLimitedAccountAndInvalidSources(t *testing.T) {
 		strings.Replace(limited, `"priority"`, `"new_semantics":true,"priority"`, 1),
 		strings.Replace(limited, "openai-codex", "openai", 1),
 		strings.Replace(limited, `"only"`, `""`, 1),
+		strings.Replace(limited, `"only"`, `"only "`, 1),
+		strings.Replace(limited, `"only"`, `"\tonly"`, 1),
 		strings.Replace(exportList, `"new"`, `"shared"`, 1),
 	} {
 		_, _, err := combine(io.Discard, []byte(stableList), []byte(bad), []byte(priorList))

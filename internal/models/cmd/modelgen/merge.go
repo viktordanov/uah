@@ -65,7 +65,7 @@ func selectModels(log io.Writer, provider, stable, prior []models.Model) ([]mode
 	for _, src := range sources {
 		seen := map[string]bool{}
 		for _, m := range src.list {
-			if strings.TrimSpace(m.ID) == "" || seen[m.ID] || m.ContextWindow < 0 {
+			if m.ID == "" || strings.TrimSpace(m.ID) != m.ID || seen[m.ID] || m.ContextWindow < 0 {
 				return nil, nil, fmt.Errorf("%s: duplicate or invalid metadata for %q", src.name, m.ID)
 			}
 			seen[m.ID] = true

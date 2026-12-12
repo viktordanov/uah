@@ -180,6 +180,10 @@ func retainedHash(list []models.Model, fixture []expectation) (string, error) {
 // Compare the runtime metadata export. An empty plan, tier or effort
 // list and an omitted one describe the same catalog entry.
 func checkRoundTrip(list []models.Model, encoded []byte) error {
+	// This output also becomes a strict input to the next generation.
+	if _, err := models.ParseCodexExport(encoded); err != nil {
+		return err
+	}
 	parsed, err := models.ParseCodex(encoded)
 	if err != nil {
 		return err
