@@ -374,11 +374,14 @@ func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeo
 	}()
 	for {
 		m.mu.Lock()
-		result, found := m.finalStatuses(parentID, ids)
+		result, found := m.finalStatuses(ctx, parentID, ids)
 		changed := m.changed
 		m.mu.Unlock()
 		if found {
 			return result, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return waitResult{}, fmt.Errorf("the wait stopped: %w", err)
 		}
 		select {
 		case <-changed:
@@ -393,7 +396,10 @@ func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeo
 // Fit the result before consuming any notification. Holding the manager
 // lock keeps a follow-up from changing the generation between these steps.
 // Even a result too large to return a single status ends the wait.
-func (m *Manager) finalStatuses(parentID string, ids []string) (waitResult, bool) {
+func (m *Manager) finalStatuses(ctx context.Context, parentID string, ids []string) (waitResult, bool) {
+	if ctx.Err() != nil {
+		return waitResult{}, false
+	}
 	out := map[string]Status{}
 	for _, id := range ids {
 		c, ok := m.find(parentID, id)
@@ -410,6 +416,11 @@ func (m *Manager) finalStatuses(parentID string, ids []string) (waitResult, bool
 		return waitResult{}, false
 	}
 	result := newWaitResult(out, false)
+	// Fitting a large status can race a cancellation. A canceled wait
+	// must leave each completed generation available to leaveWait.
+	if ctx.Err() != nil {
+		return waitResult{}, false
+	}
 	for id := range result.Status {
 		if c, ok := m.find(parentID, id); ok {
 			if w := c.unhold(); w != nil {

@@ -61,7 +61,7 @@ type toolStart struct {
 
 	at marker
 	// Unverified until the matching typed operation succeeds.
-	skillName, imagePath string
+	imagePath string
 }
 
 func anchored(at marker, outcome compaction.Outcome) toolStart {
@@ -97,10 +97,7 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 			at := marker{id: call.CallID, n: h.counts[call.CallID]}
 			h.checkOverlap(at)
 			start := anchored(at, compaction.Outcome{CallID: call.CallID, Started: seq})
-			switch call.Name {
-			case tool.SkillUseName:
-				start.skillName = compaction.Argument(call.Arguments, "name")
-			case tool.ViewImageName:
+			if call.Name == tool.ViewImageName {
 				start.imagePath = compaction.Argument(call.Arguments, "path")
 			}
 			h.calls[turnCall{d.TurnID, call.CallID}] = start
@@ -192,12 +189,13 @@ func (h *toolHistory) completed(start toolStart, op operation.Operation) {
 		start.Read, start.ReadAs = st.Path, start.imagePath
 	case operation.TypeSkillUse:
 		st, err := operation.DecodeSkillUse(op)
-		if err != nil || st.TerminalError != "" || st.Path == "" || start.skillName == "" {
+		if err != nil || st.TerminalError != "" || st.Path == "" {
 			return
 		}
-		// SkillUse resolves the registered name, which can differ from
-		// the directory containing the file.
-		start.Skill = start.skillName
+		start.Skill = loadedSkillName(st.Content)
+		if start.Skill == "" {
+			return
+		}
 	case operation.TypeRemoteJob:
 		h.remote(start, op)
 

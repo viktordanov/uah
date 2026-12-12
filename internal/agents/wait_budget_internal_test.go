@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -69,6 +70,12 @@ func TestWaitRetriesChildFacts(t *testing.T) {
 		require.NoError(t, err)
 		return result
 	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := m.wait(canceled, "owner", []string{"a"}, time.Second)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, m.children["a"].waited, "a canceled wait cannot consume a notification")
+	require.Zero(t, m.children["a"].waiters)
 	got := wait("b", strings.Repeat("\\", 40001))
 	require.Contains(t, got.Note, "fewer")
 	require.Empty(t, got.Status)

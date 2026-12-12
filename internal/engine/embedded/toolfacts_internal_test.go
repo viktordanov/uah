@@ -146,8 +146,12 @@ func TestToolFacts_ConfirmedCallMetadata(t *testing.T) {
 		}
 		h.record("session", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "turn", Response: llm.Response{Output: calls}}})
 		require.Empty(t, h.events, "requests alone are not facts")
+		// A PreToolUse hook changed the requested review to triage.
+		// Neither the call nor the folder names the loaded skill.
+		skill, err := json.Marshal(operation.SkillUseState{Path: "/project/alpha/SKILL.md", Content: []byte("---\nname: triage\ndescription: Report bugs\n---\nbody")})
+		require.NoError(t, err)
 		results := []operation.Operation{
-			{ID: "skill", Type: operation.TypeSkillUse, Version: operation.VersionSkillUse, State: []byte(`{"Path":"/project/alpha/SKILL.md"}`)},
+			{ID: "skill", Type: operation.TypeSkillUse, Version: operation.VersionSkillUse, State: skill},
 			{ID: "image", Type: operation.TypeViewImage, Version: operation.VersionViewImage, State: []byte(`{"Path":"/project/assets/logo.png","Config":{"MaxSize":1,"MaxWidth":1,"MaxHeight":1},"Result":{}}`)},
 		}
 		for i, op := range results {
@@ -171,7 +175,7 @@ func TestToolFacts_ConfirmedCallMetadata(t *testing.T) {
 			assert.Equal(t, []string{"assets/logo.png"}, f.Mentioned)
 			continue
 		}
-		assert.Equal(t, []string{"review"}, f.Skills)
+		assert.Equal(t, []string{"triage"}, f.Skills)
 		assert.Equal(t, []string{"/project/assets/logo.png"}, f.Read)
 		assert.Empty(t, f.Mentioned)
 	}
@@ -237,5 +241,16 @@ func TestToolFacts_SeparateChildWaitsCannotDateEdits(t *testing.T) {
 		// The child's own evidence still records its actual operation.
 		assert.True(t, create.Edits[0].Created)
 		assert.True(t, remove.Edits[0].Deleted)
+	}
+}
+
+func TestToolFacts_MissingSkillIdentity(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{"", "name: guessed", "---\nname: open", "---\nname: x\nname: y\n---", "---\nname: \n---"} {
+		opState, err := json.Marshal(operation.SkillUseState{Path: "/example/alpha/SKILL.md", Content: []byte(body)})
+		require.NoError(t, err)
+		h := newToolHistory()
+		h.completed(toolStart{}, operation.Operation{ID: "op", Status: operation.StatusCompleted, Type: operation.TypeSkillUse, Version: operation.VersionSkillUse, State: opState})
+		assert.Empty(t, h.events)
 	}
 }
