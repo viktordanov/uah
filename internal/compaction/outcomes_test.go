@@ -100,3 +100,73 @@ func TestAutomatic_KeepResolvingRerun(t *testing.T) {
 		assert.Equal(t, input[:6], after[:6])
 	}
 }
+
+func TestIndependentFailuresSurviveLinkedReruns(t *testing.T) {
+	t.Parallel()
+	fail := func(id string, at uint64) compaction.Outcome {
+		return compaction.Outcome{CallID: id, JobID: id, Started: at - 1, Sequence: at, Directory: "/work", Command: "build", Exit: new(1), Tail: id}
+	}
+	parent, child := fail("parent", 2), fail("child", 4)
+	rerun := compaction.Outcome{CallID: "retry", JobID: "retry", Started: 5, Sequence: 6, Directory: "/work", Command: "build", Exit: new(0), Resolves: child.JobID}
+	for _, test := range []struct {
+		name, target, kept string
+	}{
+		{"late child resolves itself", "child", "parent"},
+		{"child resolves an inherited job", "parent", "child"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pass := rerun
+			pass.Resolves = test.target
+			outcomes := []compaction.Outcome{parent, child, child, pass, pass}
+			facts := compaction.ExtractFacts(nil, outcomes...)
+			require.Len(t, facts.Failing, 1)
+			assert.Equal(t, test.kept, facts.Failing[0].Tail)
+			out := compaction.Handoff(outcomes, 0)
+			require.Len(t, out, 1)
+			assert.Equal(t, test.kept, out[0].JobID)
+			assert.Equal(t, []compaction.Outcome{pass}, compaction.Handoff(outcomes, 3))
+		})
+	}
+	assert.Len(t, compaction.ExtractFacts(nil, parent, child).Failing, 2)
+	assert.Empty(t, compaction.Handoff([]compaction.Outcome{parent, child, rerun}, 1), "only a new child job was resolved")
+
+	// The confirmed rerun began after the first failure but before
+	// the second. Its own later failure must not hide that resolution.
+	rerun.Started, rerun.Resolves = 3, ""
+	newer := fail("newer", 8)
+	outcomes := []compaction.Outcome{parent, child, rerun, newer}
+	unresolved := compaction.ExtractFacts(nil, outcomes...).Failing
+	require.Len(t, unresolved, 2)
+	assert.Equal(t, "child", unresolved[0].Tail)
+	assert.Equal(t, "newer", unresolved[1].Tail)
+	rerun.Resolves = parent.JobID
+	assert.Equal(t, []compaction.Outcome{child, rerun, newer}, compaction.Handoff(outcomes, 1))
+}
+
+func TestHandoffResolvesOnlyVerifiedJobs(t *testing.T) {
+	t.Parallel()
+	a := compaction.Outcome{CallID: "a", JobID: "a", Started: 1, Sequence: 2, Directory: "/work", Command: "build", Exit: new(1), Tail: "first"}
+	b, c := a, a
+	b.CallID, b.JobID, b.Started, b.Sequence, b.Tail = "b", "b", 3, 4, "second"
+	c.CallID, c.JobID, c.Started, c.Sequence, c.Tail = "c", "c", 5, 6, "third"
+	rerun := compaction.Outcome{CallID: "pass", JobID: "pass", Started: 7, Sequence: 8, Directory: "/work", Command: "build", Exit: new(0)}
+	all := []compaction.Outcome{a, b, c, rerun}
+	assert.Empty(t, compaction.ExtractFacts(nil, all...).Failing)
+	out := compaction.Handoff(all, 2)
+	require.Len(t, out, 1)
+	assert.Equal(t, "a", out[0].Resolves)
+	assert.Equal(t, []string{"b"}, out[0].AlsoResolves)
+	assert.Empty(t, rerun.Resolves)
+	// The parent knows about another job with the same command,
+	// independent of the child's successful run.
+	got := compaction.ExtractFacts(nil, a, b, c, out[0]).Failing
+	require.Len(t, got, 1)
+	assert.Equal(t, "third", got[0].Tail)
+	// A second handoff can forward a strict subset of the links.
+	one := compaction.Handoff([]compaction.Outcome{b, a, out[0]}, 1)
+	require.Len(t, one, 1)
+	assert.Equal(t, "b", one[0].Resolves)
+	assert.Empty(t, one[0].AlsoResolves)
+	out[0].Directory = "/other"
+	assert.Len(t, compaction.ExtractFacts(nil, a, b, out[0]).Failing, 2)
+}

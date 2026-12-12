@@ -13,9 +13,11 @@ import (
 type Outcome struct {
 	CallID string `json:"call_id"`
 	JobID  string `json:"job_id"`
-	// Resolves binds a child success to the failure that preceded it.
+	// A child binds a success to the failures it actually resolved.
 	// Its arrival in the parent cannot date the start of the command.
-	Resolves  string       `json:"resolves,omitempty"`
+	Resolves     string   `json:"resolves,omitempty"`
+	AlsoResolves []string `json:"also_resolves,omitempty"`
+
 	Started   uint64       `json:"started"`
 	Sequence  uint64       `json:"sequence"`
 	Directory string       `json:"directory,omitempty"`
@@ -64,7 +66,7 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 		}
 	}
 	seen := map[string]bool{}
-	commands := latestCommands(outcomes)
+	commands := foldCommands(outcomes)
 	agents := map[string]string{}
 	readPaths := map[string]bool{}
 	for _, o := range outcomes {
@@ -72,7 +74,7 @@ func ExtractFacts(items []llm.Item, outcomes ...Outcome) Facts {
 			continue
 		}
 		seen[o.JobID] = true
-		if o.Exit != nil && *o.Exit != 0 && commands[o.command()].JobID == o.JobID {
+		if commands.failed(o) {
 			f.Failing = append(f.Failing, FailedCommand{Command: o.Command, Directory: o.Directory, Exit: *o.Exit, Tail: o.Tail})
 		}
 		for _, edit := range o.Edits {
@@ -105,59 +107,92 @@ type commandKey struct{ dir, command string }
 
 func (o Outcome) command() commandKey { return commandKey{o.Directory, o.Command} }
 
+// Two jobs can fail independently even with identical arguments. The
+// command and directory narrow the candidates, the job ID distinguishes
+// them. Keep only the times needed to prove that a rerun came later.
+type failedJob struct{ started, sequence uint64 }
+
 type commandHistory struct {
-	latest map[commandKey]Outcome
-	seen   map[string]bool
+	pending    map[commandKey]map[string]failedJob
+	resolvedBy map[string]string // failed job ID to the first successful rerun
+	seen       map[string]bool
 }
 
 func newCommandHistory() commandHistory {
-	return commandHistory{latest: map[commandKey]Outcome{}, seen: map[string]bool{}}
+	return commandHistory{
+		pending:    map[commandKey]map[string]failedJob{},
+		resolvedBy: map[string]string{},
+		seen:       map[string]bool{},
+	}
 }
 
-func latestCommands(outcomes []Outcome) map[commandKey]Outcome {
-	history := newCommandHistory()
+func foldCommands(outcomes []Outcome) commandHistory {
+	h := newCommandHistory()
 	for _, o := range outcomes {
-		history.add(o)
+		h.add(o)
 	}
 
-	return history.latest
+	return h
+}
+
+func (h commandHistory) failed(o Outcome) bool {
+	_, ok := h.pending[o.command()][o.JobID]
+
+	return ok
 }
 
 // add returns true only for the first successful rerun that resolves
 // an outstanding failure. Elision and summaries use the same test.
 func (h commandHistory) add(o Outcome) bool {
-	if o.Exit == nil || o.JobID == "" || o.CallID == "" || h.seen[o.JobID] || strings.TrimSpace(o.Command) == "" {
+	if o.JobID == "" || o.CallID == "" || h.seen[o.JobID] {
 		return false
 	}
 	h.seen[o.JobID] = true
+	if o.Exit == nil || strings.TrimSpace(o.Command) == "" {
+		return false
+	}
 	key := o.command()
 	if *o.Exit != 0 {
-		h.latest[key] = o
+		if h.pending[key] == nil {
+			h.pending[key] = map[string]failedJob{}
+		}
+		h.pending[key][o.JobID] = failedJob{o.Started, o.Sequence}
 
 		return false
 	}
-	previous, ok := h.latest[key]
-	if !ok || *previous.Exit == 0 || !o.resolves(previous) {
-		return false
-	}
-	h.latest[key] = o
 
-	return true
+	return h.resolve(o, h.pending[key])
 }
 
-func (o Outcome) resolves(previous Outcome) bool {
-	if o.Directory == "" || previous.Sequence == 0 || o.Sequence < o.Started {
+func (h commandHistory) resolve(o Outcome, pending map[string]failedJob) bool {
+	if len(pending) == 0 || o.Directory == "" || o.Sequence < o.Started {
 		return false
 	}
+	before := len(pending)
+	resolve := func(id string) {
+		f := pending[id]
+		// The child's own Handoff already verified the order when both
+		// jobs appear together in one wait result or notification.
+		sameBatch := o.Resolves != "" && f.sequence == o.Sequence && f.started == f.sequence && o.Started == o.Sequence
+		if f.sequence == 0 || (o.Started <= f.sequence && !sameBatch) {
+			return
+		}
+		delete(pending, id)
+		h.resolvedBy[id] = o.JobID
+	}
 	if o.Resolves != "" {
-		// The child's own Handoff already verified the order. Both
-		// records may have arrived in a single wait or notification.
-		sameBatch := previous.Sequence == o.Sequence && previous.Started == previous.Sequence && o.Started == o.Sequence
-
-		return o.Resolves == previous.JobID && (o.Started > previous.Sequence || sameBatch)
+		resolve(o.Resolves)
+		for _, id := range o.AlsoResolves {
+			resolve(id)
+		}
+	} else if len(o.AlsoResolves) == 0 {
+		// A local rerun has a known start relative to every failure.
+		for id := range pending {
+			resolve(id)
+		}
 	}
 
-	return o.Started > previous.Sequence
+	return len(pending) < before
 }
 
 func (f *Facts) edit(change FileChange) {
@@ -178,23 +213,30 @@ func (f *Facts) edit(change FileChange) {
 // reruns that resolve a failure inherited from an earlier run. A routine
 // successful command need not be repeated in the parent's input.
 func Handoff(outcomes []Outcome, seeded int) []Outcome {
-	latest, prior := latestCommands(outcomes), latestCommands(outcomes[:seeded])
+	h := foldCommands(outcomes)
+	links := map[string][]string{}
+	seen := map[string]bool{}
 	var out []Outcome
-	for _, o := range outcomes[seeded:] {
-		key := o.command()
-		earlier, known := prior[key]
-		if len(o.Edits) > 0 {
-			out = append(out, o)
+	for i, o := range outcomes {
+		if o.CallID == "" || o.JobID == "" || seen[o.JobID] {
 			continue
 		}
-		if o.Exit == nil || latest[key].JobID != o.JobID {
-			continue
-		}
-		if *o.Exit == 0 {
-			if !known || *earlier.Exit == 0 {
-				continue
+		seen[o.JobID] = true
+		if i < seeded {
+			// Link only failures the parent could already know about.
+			// Source order also makes multi-job handoffs deterministic.
+			if rerun := h.resolvedBy[o.JobID]; rerun != "" {
+				links[rerun] = append(links[rerun], o.JobID)
 			}
-			o.Resolves = earlier.JobID
+			continue
+		}
+		if ids := links[o.JobID]; len(ids) > 0 {
+			o.Resolves, o.AlsoResolves = ids[0], nil
+			if len(ids) > 1 {
+				o.AlsoResolves = ids[1:]
+			}
+		} else if len(o.Edits) == 0 && !h.failed(o) {
+			continue
 		}
 		out = append(out, o)
 	}

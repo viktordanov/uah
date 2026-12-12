@@ -82,3 +82,34 @@ func TestWaitRetriesChildFacts(t *testing.T) {
 	m.children["a"].told = 1
 	assert.Empty(t, wait("a").Facts, "a confirmed notification already contained the facts")
 }
+
+func TestWaitRetriesWholeEditHistory(t *testing.T) {
+	t.Parallel()
+	// The first child leaves room for the second child's deletion
+	// alone. Sending that first would reverse the edits on a retry.
+	busy := compaction.Outcome{CallID: "busy", JobID: "busy", Command: "build " + strings.Repeat("p", 1760), Directory: "/work", Exit: new(1), Tail: strings.Repeat("x", 240)}
+	path := strings.Repeat("x", 75) + ".go"
+	edits := []compaction.Outcome{
+		{CallID: "create", JobID: "create", Started: 1, Sequence: 2, Edits: []compaction.FileChange{{Path: path, Created: true, Added: 4}}},
+		{CallID: "delete", JobID: "delete", Started: 3, Sequence: 4, Edits: []compaction.FileChange{{Path: path, Deleted: true, Removed: 4}}},
+	}
+	other := compaction.Outcome{CallID: "other", JobID: "other", Command: "test", Exit: new(1)}
+	statuses := map[string]Status{
+		"a": {State: engine.AgentCompleted, outcomes: []compaction.Outcome{busy}},
+		"b": {State: engine.AgentCompleted, outcomes: edits},
+		"c": {State: engine.AgentCompleted, outcomes: []compaction.Outcome{other}},
+	}
+	require.Equal(t, []compaction.Outcome{busy, edits[1]}, boundFacts([]compaction.Outcome{busy, edits[1]}, factsBudget))
+	got := newWaitResult(statuses, false)
+	require.Contains(t, got.Note, "fewer")
+	require.Contains(t, got.Facts, "a")
+	assert.NotContains(t, got.Facts, "b")
+	assert.Contains(t, got.Facts, "c", "continue fitting other complete batches")
+	retry := newWaitResult(map[string]Status{"b": statuses["b"]}, false)
+	require.Empty(t, retry.Note)
+	require.Equal(t, edits, retry.Facts["b"])
+	out := append(got.Facts["b"], retry.Facts["b"]...)
+	out = append(out, retry.Facts["b"]...)
+	changes := compaction.ExtractFacts(nil, out...).Changed
+	require.Equal(t, []compaction.FileChange{{Path: path, Deleted: true, Added: 4, Removed: 4}}, changes)
+}

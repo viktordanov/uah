@@ -43,7 +43,7 @@ type FileChange struct {
 	Created, Deleted bool
 }
 
-// FailedCommand is a Bash command whose last run failed: its exit code and
+// FailedCommand is an unresolved Bash failure, with its exit code and
 // the end of its stderr (else of its output).
 type FailedCommand struct {
 	Directory string

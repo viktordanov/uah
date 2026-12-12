@@ -93,10 +93,9 @@ func (c *child) reported() Status {
 	return s
 }
 
-// shareFacts visits the newest record of each child first, in stable
-// ID order, then each preceding record. A short or empty status leaves
-// room for another child's facts. Keep records intact and restore their
-// order before handing them to the parent.
+// shareFacts sends each child's already bounded batch in full or leaves
+// it for a retry. A suffix alone could put a delete before its create
+// once the parent deduplicates jobs from successive waits.
 func (res *waitResult) shareFacts(statuses map[string]Status) {
 	var ids []string
 	for id, status := range statuses {
@@ -110,26 +109,18 @@ func (res *waitResult) shareFacts(statuses map[string]Status) {
 	slices.Sort(ids)
 	res.Facts = make(map[string][]compaction.Outcome)
 	budget := factsBudget
-	for depth := 1; len(ids) > 0; depth++ {
-		active := ids[:0]
-		for _, id := range ids {
-			all := statuses[id].outcomes
-			if len(all) > depth {
-				active = append(active, id)
-			}
-			fact := all[len(all)-depth]
-			b, err := json.Marshal(fact)
-			if err != nil || len(b)+1 > budget {
-				res.Note = "Some tool facts did not fit. Request fewer agent IDs to see their facts."
-				continue
-			}
-			res.Facts[id] = append(res.Facts[id], fact)
-			budget -= len(b) + 1
+	for _, id := range ids {
+		facts := statuses[id].outcomes
+		b, err := json.Marshal(facts)
+		// Match boundFacts: charge one separator per entry. The array
+		// adds two brackets but has one fewer separator than entries.
+		size := len(b) - 1
+		if err != nil || size > budget {
+			res.Note = "Some tool facts did not fit. Request fewer agent IDs to see their facts."
+			continue
 		}
-		ids = active
-	}
-	for _, facts := range res.Facts {
-		slices.Reverse(facts)
+		res.Facts[id] = slices.Clone(facts)
+		budget -= size
 	}
 }
 

@@ -52,16 +52,16 @@ func LedgerWithin(covered []llm.Item, focus string, maxTokens int, outcomes ...O
 		maxTokens = LedgerMaxTokens
 	}
 	// Reserve space for headings, omission counts and the frame.
-	return ledgerFor(ExtractFacts(covered, outcomes...), focus, max(1, min(maxTokens, LedgerMaxTokens)-128))
+	return ledgerFor(ExtractFacts(covered, outcomes...), focus, max(1, min(maxTokens, LedgerMaxTokens)-128), "Failing commands (unresolved jobs)")
 }
 
 // HistoricalLedger keeps the original untyped scoring fixture available
 // to the compaction lab. It never supplies facts to a model run.
 func HistoricalLedger(covered []llm.Item, focus string, maxTokens int) string {
-	return ledgerFor(HistoricalFacts(covered), focus, maxTokens)
+	return ledgerFor(HistoricalFacts(covered), focus, maxTokens, "Failing commands (their last run failed)")
 }
 
-func ledgerFor(f Facts, focus string, maxTokens int) string {
+func ledgerFor(f Facts, focus string, maxTokens int, failureTitle string) string {
 	if maxTokens <= 0 {
 		maxTokens = LedgerMaxTokens
 	}
@@ -72,7 +72,7 @@ func ledgerFor(f Facts, focus string, maxTokens int) string {
 		}
 	}
 	add("Changed files (apply_patch)", byDirectory(changedEntries(f.Changed)), ledgerChangedBytes)
-	add("Failing commands (their last run failed)", failingEntries(f.Failing), ledgerFailingBytes)
+	add(failureTitle, failingEntries(f.Failing), ledgerFailingBytes)
 	paths := ledgerReadBytes
 	if len(f.Read) > 0 && len(f.Mentioned) > 0 {
 		paths /= 2

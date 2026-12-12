@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -85,7 +86,7 @@ func TestToolFacts_ChildResolutionIdentity(t *testing.T) {
 	success := compaction.Outcome{CallID: "again", JobID: "job-2", Started: 3, Sequence: 4, Directory: "/tmp/work", Command: "build", Exit: new(0)}
 	linked := compaction.Handoff([]compaction.Outcome{failure, success}, 1)
 	require.Len(t, linked, 1)
-	for _, test := range []string{"same batch", "inherited", "two waits", "unrelated parent failure"} {
+	for _, test := range []string{"same batch", "inherited", "two waits", "unrelated parent failure", "earlier parent failure"} {
 		t.Run(test, func(t *testing.T) {
 			h := newToolHistory()
 			add := func(seq uint64, out ...compaction.Outcome) {
@@ -100,6 +101,11 @@ func TestToolFacts_ChildResolutionIdentity(t *testing.T) {
 					h.events = append(h.events, toolEvent{toolStart: toolStart{Outcome: later}})
 				}
 				add(8, linked...)
+			case "earlier parent failure":
+				older := failure
+				older.JobID = "unrelated"
+				h.events = append(h.events, toolEvent{toolStart: toolStart{Outcome: older}})
+				add(8, failure, linked[0])
 			case "same batch":
 				add(8, failure, linked[0])
 			case "two waits":
@@ -108,7 +114,10 @@ func TestToolFacts_ChildResolutionIdentity(t *testing.T) {
 			}
 			add(10, linked...) // a duplicate notification
 			outcomes := h.handoff()
-			if test == "unrelated parent failure" {
+			if test == "earlier parent failure" {
+				require.Len(t, outcomes, 1)
+				assert.Equal(t, "unrelated", outcomes[0].JobID)
+			} else if test == "unrelated parent failure" {
 				require.Len(t, outcomes, 1)
 				assert.Equal(t, "other", outcomes[0].JobID)
 			} else {
@@ -174,4 +183,27 @@ func TestToolFacts_TruncatedSuccessfulClose(t *testing.T) {
 	require.Equal(t, "child", h.events[0].Closed)
 	spawn := compaction.Outcome{CallID: "spawn", JobID: "child-start", AgentID: "child", Nickname: "scribe"}
 	require.Empty(t, compaction.ExtractFacts(nil, spawn, h.events[0].Outcome).Agents)
+}
+
+func TestToolFacts_MultiJobResolutionInNotification(t *testing.T) {
+	t.Parallel()
+	fail := func(id string, seq uint64) compaction.Outcome {
+		return compaction.Outcome{CallID: id, JobID: id, Started: seq - 1, Sequence: seq, Command: "build", Directory: "/work", Exit: new(1)}
+	}
+	a, b := fail("first", 2), fail("second", 4)
+	pass := compaction.Outcome{CallID: "pass", JobID: "pass", Started: 5, Sequence: 6, Command: "build", Directory: "/work", Exit: new(0)}
+	linked := compaction.Handoff([]compaction.Outcome{a, b, pass}, 2)
+	require.Len(t, linked, 1)
+	// A continuation completed before the child's notification. The
+	// same batch carries both failed jobs and their confirming rerun.
+	text, err := engine.SubagentNotification("child", json.RawMessage(`"completed"`), a, b, linked[0])
+	require.NoError(t, err)
+	h := newToolHistory()
+	unrelated := fail("parent", 8)
+	h.events = append(h.events, toolEvent{toolStart: toolStart{Outcome: unrelated}})
+	injected := input(t, uahsession.InjectedIDPrefix+"done", text)
+	injected.Sequence = 9
+	h.record("s", injected)
+	require.Len(t, h.events, 4)
+	assert.Equal(t, []compaction.Outcome{unrelated}, h.handoff())
 }
