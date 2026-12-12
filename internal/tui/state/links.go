@@ -235,7 +235,7 @@ func (s *State) resolveLinks() []Effect {
 	s.unlinked = nil
 	var msgs []LinkWords
 	for _, key := range keys {
-		i, ok := s.index[key]
+		i, ok := s.index.at(key)
 		if !ok {
 			continue
 		}
@@ -256,7 +256,7 @@ func (s *State) resolveLinks() []Effect {
 // the one they were found in.
 func (s *State) linksResolved(e LinksResolved) {
 	for _, m := range e.Messages {
-		i, ok := s.index[m.Key]
+		i, ok := s.index.at(m.Key)
 		if !ok || s.Items[i].Text != m.Text || len(m.Links) == 0 {
 			continue
 		}

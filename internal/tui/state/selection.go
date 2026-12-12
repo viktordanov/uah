@@ -208,7 +208,7 @@ func (s State) Order(key string) int {
 	if key == BannerKey {
 		return -1
 	}
-	if i, ok := s.index[key]; ok {
+	if i, ok := s.index.at(key); ok {
 		return i
 	}
 

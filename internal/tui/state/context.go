@@ -94,7 +94,7 @@ func (s *State) onEngineEvent(ev core.Event) bool {
 // clears, and the agent's next request starts fresh. /new starts a new
 // session instead.
 func cmdClear(s *State, _ string) []Effect {
-	s.Items, s.index, s.agentIDs = nil, map[string]int{}, nil
+	s.resetItems()
 	s.setContextUsed(0)
 	s.toBottom()
 	s.OlderRuns, s.replayed = 0, nil

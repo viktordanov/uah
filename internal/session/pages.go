@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uagent/harness"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
@@ -56,9 +57,10 @@ type HistoryCursor struct {
 	dirs         []string
 	prefix       []RunStats // cumulative indexed totals through each directory
 	records      []compaction.Record
-	until        time.Time // start of the first newer run, exclusive
-	before       uint64    // boundary for converted history
-	priorBytes   int64     // file size at resume, even when every run was eventless
+	next         *harness.RunRecord // one summary reserved for an earlier compaction
+	until        time.Time          // start of the first newer run, exclusive
+	before       uint64             // boundary for converted history
+	priorBytes   int64              // file size at resume, even when every run was eventless
 }
 
 // Len is the number of unvisited indexed runs.
@@ -127,9 +129,9 @@ func RecentRuns(ctx context.Context, stateDir, id string, dirs []string, count i
 	return HistoryPage{Runs: runs}, err
 }
 
-// Previous reads at most count directories (all remaining if count is
-// zero). It can be retried on error. Keep paging past a wholly unreadable
-// set of summaries, as the full reader skips each such run.
+// Previous reads events from at most count directories (all remaining if
+// count is zero). It can be retried on error. Keep paging past a wholly
+// unreadable set of summaries, as the full reader skips each such run.
 func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, error) {
 	br := bufio.NewReaderSize(nil, 1<<20)
 	for {
@@ -137,11 +139,17 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 		if count > 0 {
 			start = max(0, len(c.dirs)-count)
 		}
-		runs, err := readRuns(ctx, br, c.id, c.dirs[start:])
+		runs, err := readRuns(ctx, br, c.id, c.dirs[start:], c.next)
 		if err != nil {
 			return HistoryPage{}, err
 		}
-		c.dirs = c.dirs[:start]
+		c.dirs, c.next = c.dirs[:start], nil
+		if start > 0 && len(runs) > 0 {
+			if err := c.reserveEarlier(ctx, runs[0].Record.Result.StartedAt); err != nil {
+				return HistoryPage{}, err
+			}
+			start = len(c.dirs)
+		}
 		if start == 0 {
 			runs = withPriorBefore(br, c.stateDir, c.id, runs, c.before, c.priorBytes)
 		}
@@ -174,4 +182,32 @@ func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, er
 
 		return page, nil
 	}
+}
+
+// An earlier compaction needs a run to carry it. Before promising a
+// previous page, skip unusable summaries and retain the first readable
+// one for that page. Its events stay deferred. If none remain, this is
+// the oldest page, so imported history and place handle it as in Load.
+func (c *HistoryCursor) reserveEarlier(ctx context.Context, first time.Time) error {
+	for _, r := range c.records {
+		if !r.At.Before(first) || !c.until.IsZero() && !r.At.Before(c.until) {
+			continue
+		}
+		for len(c.dirs) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			last := len(c.dirs) - 1
+			if record, ok := loadRecord(c.dirs[last]); ok && record.Result.Request.SessionID == c.id {
+				c.next = &record
+
+				return nil
+			}
+			c.dirs = c.dirs[:last]
+		}
+
+		break
+	}
+
+	return nil
 }

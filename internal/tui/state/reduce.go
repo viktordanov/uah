@@ -38,9 +38,6 @@ func Reduce(s State, ev any) (State, []Effect) {
 }
 
 func reduce(s State, ev any) (State, []Effect) {
-	if s.index == nil {
-		s.index = map[string]int{}
-	}
 	if s.onGraphics(ev) {
 		return s, nil
 	}
@@ -184,7 +181,7 @@ func (s *State) finishRun(r core.Result) {
 	// The run's calls and turns come after its own item, and an earlier
 	// run's were stopped when it ended, so a replay of many runs scans each
 	// run's items once; with no item for the run, it scans them all.
-	for i := s.index["run:"+r.Request.RunID]; i < len(s.Items); i++ {
+	for i, _ := s.index.at("run:" + r.Request.RunID); i < len(s.Items); i++ {
 		it := &s.Items[i]
 		if it.Kind == KindTool && (it.Tool == ToolRunning || it.Tool == ToolCalled) {
 			it.Tool, it.Detail = ToolStopped, "stopped"
@@ -346,7 +343,7 @@ func (s *State) expireConfirmations() {
 
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
-	if i, ok := s.index[it.Key]; ok {
+	if i, ok := s.index.at(it.Key); ok {
 		it.Version = s.Items[i].Version + 1
 		s.Items[i] = it
 		s.noteLinks(&s.Items[i])
@@ -354,15 +351,15 @@ func (s *State) put(it Item) {
 
 		return
 	}
-	s.index[it.Key] = len(s.Items)
-	s.Items = append(s.Items, it)
+	s.index.set(it.Key, len(s.Items))
+	s.Items = s.itemHead.push(s.Items, it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
 	s.noteImages(&s.Items[len(s.Items)-1], true)
 }
 
 // update changes the item with key in place and reports whether it exists.
 func (s *State) update(key string, fn func(*Item)) bool {
-	i, ok := s.index[key]
+	i, ok := s.index.at(key)
 	if !ok {
 		return false
 	}
@@ -388,7 +385,8 @@ func (s *State) nextKey(prefix string) string {
 }
 
 func (s *State) resetTranscript() {
-	s.Items, s.index, s.agentIDs, s.Totals, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, nil, 0
+	s.resetItems()
+	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
 	s.toBottom()
 	s.OlderRuns, s.replayed, s.contextSet = 0, nil, false
 	s.shells = nil // the session's own; switching stops the old session's

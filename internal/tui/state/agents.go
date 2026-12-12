@@ -42,7 +42,7 @@ func (s *State) onAgentUpdated(e engine.AgentUpdated) {
 	it := Item{Kind: KindAgent, Key: key, Name: e.Nickname, Label: e.Role, Text: e.ID}
 	set(&it)
 	s.put(it)
-	s.agentIDs = append(s.agentIDs, e.ID)
+	s.agentIDs = s.agentHead.push(s.agentIDs, e.ID)
 	s.labelSpawn(e)
 }
 

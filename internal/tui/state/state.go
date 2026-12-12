@@ -86,8 +86,9 @@ type State struct {
 	// at, for tool lines drawn before the session opens (toolcalls.go).
 	loadedWorkspace string
 
-	Items []Item
-	index map[string]int
+	Items    []Item
+	index    itemPositions
+	itemHead frontSpace[Item]
 	// streaming are the items the model is still writing, oldest first
 	// (stream.go).
 	streaming []streamed
@@ -146,7 +147,8 @@ type State struct {
 	Windows compaction.WindowLookup
 	// agentIDs are the subagents' IDs in the order they started, so lookups
 	// of the agents do not walk the whole transcript (Agents).
-	agentIDs []string
+	agentIDs  []string
+	agentHead frontSpace[string]
 	// shells are the session's background shells, each as its latest
 	// update, in the order they started (shells.go).
 	shells []engine.ShellUpdated
@@ -241,7 +243,7 @@ type State struct {
 
 // New returns an empty state.
 func New(now time.Time) State {
-	return State{index: map[string]int{}, Now: now}
+	return State{Now: now}
 }
 
 // steerWhen is when a Steer's message reaches the working agent, by key:
@@ -333,7 +335,7 @@ func (p Picker) Filtered() []session.Info {
 
 // Item returns the item with key, if any.
 func (s State) Item(key string) (Item, bool) {
-	i, ok := s.index[key]
+	i, ok := s.index.at(key)
 	if !ok {
 		return Item{}, false
 	}

@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -151,5 +152,96 @@ func TestHistoryPagePreservesHomeAndRunWorkspace(t *testing.T) {
 		state.HistoryPrepended{Runs: all.Runs[:1]})
 	for _, key := range []string{"call:recent", "call:old"} {
 		assert.Equal(t, "file.go, ~/notes.md", cmdparse.Summary{Parts: item(t, s, key).Parts}.Text())
+	}
+}
+
+func TestHistoryPageAmortizesPrependAndKeepsPositions(t *testing.T) {
+	const n = 64
+	all := savedRuns(n)
+	for i := range all.Runs {
+		all.Runs[i].Events = append(all.Runs[i].Events, engine.AgentUpdated{ID: fmt.Sprint(i), State: engine.AgentCompleted})
+	}
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[n-1:], OlderRuns: n - 1})
+	moves := 0
+	for i := n - 2; i >= 0; i-- {
+		last := &s.Items[len(s.Items)-1]
+		s, _ = apply(s, state.HistoryPrepended{Runs: all.Runs[i : i+1], Remaining: i})
+		if last != &s.Items[len(s.Items)-1] {
+			moves++
+		}
+	}
+	t.Logf("%d live-tail moves for %d page prepends", moves, n-1)
+	assert.Less(t, moves, n/4, "the live tail moved on every page")
+	agents := s.Agents()
+	require.Len(t, agents, n)
+	for i, agent := range agents {
+		require.Equal(t, fmt.Sprint(i), agent.Agent.ID)
+	}
+	s, _ = apply(s, core.RunStarted{RunID: "next"}, engine.TextDelta{ItemID: "draft", Text: "discard me"},
+		engine.AgentUpdated{ID: "last", State: engine.AgentRunning}, engine.StreamReset{},
+		engine.AgentUpdated{ID: "0", State: engine.AgentErrored}, core.RunFinished{Result: core.Result{Request: core.Request{RunID: "next"}}})
+	assert.Equal(t, engine.AgentErrored, s.Agents()[0].Detail)
+	assert.Equal(t, "last", s.Agents()[n].Agent.ID)
+	for i, it := range s.Items {
+		require.Equal(t, i, s.Order(it.Key))
+		got, ok := s.Item(it.Key)
+		require.True(t, ok)
+		require.Equal(t, it.Key, got.Key)
+	}
+	s, _ = apply(s, engine.Rewound{MessageID: "m32"})
+	assert.Len(t, s.Agents(), 32)
+	assert.Equal(t, -2, s.Order("msg:m32"))
+	require.Positive(t, s.Order("msg:m31"))
+	s, _ = apply(s, state.Submit{Text: "/clear"}, core.UserMessage{ID: "fresh", Text: "new"})
+	assert.Empty(t, s.Agents())
+	assert.Equal(t, "msg:fresh", s.Items[s.Order("msg:fresh")].Key)
+}
+
+func TestHistoryPageAfterLiveGrowth(t *testing.T) {
+	h := savedRuns(3)
+	for i := range h.Runs {
+		h.Runs[i].Events = append(h.Runs[i].Events, engine.AgentUpdated{ID: fmt.Sprint(i), State: engine.AgentCompleted})
+	}
+	// The same agent appears in two pages. Keep the more recent update.
+	h.Runs[0].Events = append(h.Runs[0].Events, engine.AgentUpdated{ID: "2", State: engine.AgentErrored})
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs[2:], OlderRuns: 2},
+		state.HistoryPrepended{Runs: h.Runs[1:2], Remaining: 1}, core.RunStarted{RunID: "active"})
+	// Force both the transcript and agent list to outgrow tail capacity.
+	for i := range 80 {
+		s, _ = apply(s, engine.AgentUpdated{ID: fmt.Sprintf("live-%d", i), State: engine.AgentRunning})
+	}
+	s, _ = apply(s, engine.TextDelta{ItemID: "draft", Text: "discard me"}, core.UserMessage{ID: "kept", Text: "still here"},
+		engine.StreamReset{}, core.AssistantMessage{Text: "file.go", Final: true})
+	last := &s.Items[len(s.Items)-1]
+	key := last.Key
+	s, _ = apply(s, state.HistoryPrepended{Runs: h.Runs[:1]},
+		state.LinksResolved{Messages: []state.ResolvedLinks{{Key: key, Text: "file.go", Links: map[string]state.FileLink{"file.go": {Path: "/w/file.go"}}}}})
+	require.Same(t, last, &s.Items[len(s.Items)-1], "a tail append lost the space reserved for the next page")
+	assert.Equal(t, "/w/file.go", last.Links["file.go"].Path)
+	assert.Equal(t, "still here", item(t, s, "msg:kept").Text)
+	agents := s.Agents()
+	require.Len(t, agents, 83)
+	require.Equal(t, "0", agents[0].Agent.ID)
+	require.Equal(t, "2", agents[2].Agent.ID)
+	require.Equal(t, engine.AgentCompleted, agents[2].Detail)
+	require.Equal(t, "live-79", agents[82].Agent.ID)
+	for i, it := range s.Items {
+		require.Equal(t, i, s.Order(it.Key))
+	}
+}
+
+func BenchmarkHistoryPagePrepend(b *testing.B) {
+	const pageSize = 32
+	for _, n := range []int{256, 1024} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			h := savedRuns(n)
+			b.ReportAllocs()
+			for b.Loop() {
+				s, _ := state.Reduce(opened(), state.HistoryLoaded{SessionID: h.SessionID, Runs: h.Runs[n-pageSize:], OlderRuns: n - pageSize})
+				for end := n - pageSize; end > 0; end -= pageSize {
+					s, _ = state.Reduce(s, state.HistoryPrepended{Runs: h.Runs[end-pageSize : end], Remaining: end - pageSize})
+				}
+			}
+		})
 	}
 }

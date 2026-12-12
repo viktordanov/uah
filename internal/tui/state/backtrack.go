@@ -181,18 +181,19 @@ func (s *State) selectBacktrack() []Effect {
 // reverted turn.
 func (s *State) onRewound(e engine.Rewound) {
 	s.setContextUsed(e.Tokens)
-	i, ok := s.index["msg:"+e.MessageID]
+	i, ok := s.index.at("msg:" + e.MessageID)
 	if !ok {
 		return
 	}
 	for _, it := range s.Items[i:] {
-		delete(s.index, it.Key)
+		delete(s.index.keys, it.Key)
 	}
+	clear(s.Items[i:])
 	s.Items = s.Items[:i]
 	s.forgetImages()
 	s.streaming = nil // a rewind needs an idle session, so none is left; none may outlive its item
 	s.agentIDs = slices.DeleteFunc(s.agentIDs, func(id string) bool {
-		_, kept := s.index["agent:"+id]
+		_, kept := s.index.at("agent:" + id)
 
 		return !kept
 	})

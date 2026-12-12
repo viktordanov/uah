@@ -61,7 +61,7 @@ func (s *State) agentCallLabel(label string) string {
 
 // agentName is a subagent's nickname, else its short ID.
 func (s *State) agentName(id string) string {
-	if i, ok := s.index["agent:"+id]; ok && s.Items[i].Name != "" {
+	if i, ok := s.index.at("agent:" + id); ok && s.Items[i].Name != "" {
 		return s.Items[i].Name
 	}
 

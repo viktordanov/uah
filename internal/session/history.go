@@ -225,7 +225,7 @@ func LoadRuns(stateDir, id string, dirs []string) ([]LoadedRun, error) {
 // LoadRunsContext is LoadRuns with cancellation between runs.
 func LoadRunsContext(ctx context.Context, stateDir, id string, dirs []string) ([]LoadedRun, error) {
 	br := bufio.NewReaderSize(nil, 1<<20) // one buffer for every run's events file
-	runs, err := readRuns(ctx, br, id, dirs)
+	runs, err := readRuns(ctx, br, id, dirs, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -238,14 +238,22 @@ func LoadRunsContext(ctx context.Context, stateDir, id string, dirs []string) ([
 	return withRewinds(stateDir, id, runs)
 }
 
-func readRuns(ctx context.Context, br *bufio.Reader, id string, dirs []string) ([]LoadedRun, error) {
+func readRuns(ctx context.Context, br *bufio.Reader, id string, dirs []string, next *harness.RunRecord) ([]LoadedRun, error) {
 	var runs []LoadedRun
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		r, ok := loadRecord(dir)
-		if !ok || r.Result.Request.SessionID != id {
+		if next != nil && next.Dir == dir {
+			// A partial rewrite can use the reserved summary. A directory
+			// now identifying a different run cannot supply its events.
+			if !ok {
+				r = *next
+			} else if r.Result.Request.SessionID != id || r.Result.Request.RunID != next.Result.Request.RunID {
+				return nil, fmt.Errorf("saved run %s changed during replay", next.Result.Request.RunID)
+			}
+		} else if !ok || r.Result.Request.SessionID != id {
 			continue
 		}
 		events, err := loadEvents(br, r.Dir)

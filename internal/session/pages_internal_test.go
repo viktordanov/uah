@@ -13,6 +13,8 @@ import (
 
 	"github.com/viktordanov/uagent/harness"
 	"github.com/viktordanov/uagent/stream"
+
+	"github.com/viktordanov/uah/internal/compaction"
 )
 
 // The earliest page can hold only an empty failed run. The first actual
@@ -124,4 +126,92 @@ func TestRecentRunsSnapshotEventlessHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecentRunsPreservesCompactionsAcrossUnreadableOldestPages(t *testing.T) {
+	for _, name := range []string{"absent", "imported", "fork", "empty"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			const id = "partial"
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o700))
+			switch name {
+			case "imported":
+				sessionFile(t, root, id, "msg", "msg")
+			case "fork":
+				sessionFile(t, root, id, "msg", "fork")
+			case "empty":
+				sessionFile(t, root, id)
+			}
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			var dirs []string
+			for i := range 7 {
+				dir := runFrom(t, 3).Record.Dir
+				dirs = append(dirs, dir)
+				data := []byte("{")
+				if i >= 4 {
+					var err error
+					data, err = json.Marshal(stream.SummaryDTO{RunID: fmt.Sprint(i), SessionID: id, StartedAt: start.Add(time.Duration(i) * time.Hour)})
+					require.NoError(t, err)
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+			}
+			log := compaction.OpenLog(filepath.Join(root, "sessions"), id)
+			for i, h := range []int{-1, 2, 4, 6} {
+				require.NoError(t, log.Append(compaction.Record{At: start.Add(time.Duration(h) * time.Hour), Trigger: compaction.TriggerClear, Covered: i + 1, Hash: "snapshot", Summary: fmt.Sprint(i)}))
+			}
+			full, err := LoadRuns(root, id, dirs)
+			require.NoError(t, err)
+			require.Equal(t, name == "imported", full[0].IsPrior())
+			for _, size := range []int{1, 2, 3} {
+				page, err := RecentRuns(t.Context(), root, id, dirs, size)
+				require.NoError(t, err)
+				got := page.Runs
+				for page.Older != nil {
+					page, err = page.Older.Previous(t.Context(), size)
+					require.NoError(t, err)
+					got = append(page.Runs, got...)
+				}
+				require.Equal(t, full, got, "page size %d", size)
+			}
+		})
+	}
+}
+
+func TestRecentRunsReservesSummaryWithoutReadingEarlierEvents(t *testing.T) {
+	root := t.TempDir()
+	const id = "snapshot"
+	sessionFile(t, root, id)
+	var dirs []string
+	for i := range 2 {
+		dir := runFrom(t, 1).Record.Dir
+		dirs = append(dirs, dir)
+		data, err := json.Marshal(stream.SummaryDTO{RunID: fmt.Sprint(i), SessionID: id, StartedAt: time.Unix(int64(i)+5, 0)})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, harness.SummaryFile), data, 0o600))
+	}
+	log := compaction.OpenLog(filepath.Join(root, "sessions"), id)
+	require.NoError(t, log.Append(compaction.Record{At: time.Unix(1, 0), Covered: 1, Trigger: compaction.TriggerClear, Hash: "snapshot"}))
+	full, err := LoadRuns(root, id, dirs)
+	require.NoError(t, err)
+	events := filepath.Join(dirs[0], harness.EventsFile)
+	require.NoError(t, os.Rename(events, events+".away"))
+	page, err := RecentRuns(t.Context(), root, id, dirs, 1)
+	require.NoError(t, err)
+	require.Equal(t, 1, page.Older.Len())
+	// Never read a different session's events under the reserved row.
+	summary := filepath.Join(dirs[0], harness.SummaryFile)
+	replaced, err := json.Marshal(stream.SummaryDTO{RunID: "0", SessionID: "unrelated"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(summary, replaced, 0o600))
+	_, err = page.Older.Previous(t.Context(), 1)
+	require.ErrorContains(t, err, "changed during replay")
+	// A partial rewrite after reserving the summary cannot lose its
+	// compaction. Event failures remain retryable on the same cursor.
+	require.NoError(t, os.WriteFile(summary, []byte("{"), 0o600))
+	_, err = page.Older.Previous(t.Context(), 1)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, os.Rename(events+".away", events))
+	first, err := page.Older.Previous(t.Context(), 1)
+	require.NoError(t, err)
+	require.Equal(t, full, append(first.Runs, page.Runs...))
 }

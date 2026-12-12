@@ -90,7 +90,7 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	older.nextNoticeN = s.nextNoticeN
 	older.loadHistory(HistoryLoaded{SessionID: s.SessionID, Runs: e.Runs})
 	s.nextNoticeN = older.nextNoticeN
-	s.prependItems(&older)
+	s.prependItems(&older, e.Remaining > 0)
 	if !s.contextSet && older.contextSet {
 		s.setContextUsed(older.ContextUsed)
 	}
@@ -118,12 +118,12 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	return *s, nil
 }
 
-func (s *State) prependItems(older *State) {
-	items := make([]Item, 0, len(older.Items)+len(s.Items))
+func (s *State) prependItems(older *State, more bool) {
+	items := older.Items[:0]
 	var ids []string
 	for i := range older.Items {
 		it := &older.Items[i]
-		if _, exists := s.index[it.Key]; exists {
+		if _, exists := s.index.at(it.Key); exists {
 			continue // an item in both pages keeps the newer update
 		}
 		if it.Agent != nil {
@@ -136,12 +136,11 @@ func (s *State) prependItems(older *State) {
 		s.noteImages(it, true)
 		items = append(items, *it)
 	}
-	s.Items = append(items, s.Items...)
-	if len(ids) > 0 {
-		s.agentIDs = append(ids, s.agentIDs...)
-	}
-	for i := range s.Items {
-		s.index[s.Items[i].Key] = i
+	s.Items = s.itemHead.prepend(s.Items, items, more)
+	s.agentIDs = s.agentHead.prepend(s.agentIDs, ids, more)
+	s.index.first -= len(items)
+	for i := range items {
+		s.index.set(items[i].Key, i)
 	}
 }
 
