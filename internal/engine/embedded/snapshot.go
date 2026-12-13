@@ -100,10 +100,10 @@ func (s *preparedState) changedWorkspace(root string) bool {
 // second read is needed. A pre-fingerprint session gets one conservative
 // correction for each applicable topic.
 func replayPrepared(items []sessionstore.Item, cuts compaction.Cuts) *preparedState {
-	return replayWithClear(items, cuts, nil, nil)
+	return replayWithClear(items, cuts, nil, nil, nil)
 }
 
-func replayWithClear(items []sessionstore.Item, cuts compaction.Cuts, source *ruleSource, recovery *liveClear) *preparedState {
+func replayWithClear(items []sessionstore.Item, cuts compaction.Cuts, source *ruleSource, recovery *liveClear, cached taskIndex) *preparedState {
 	state := &preparedState{known: make(map[string]string), source: source}
 	updates := &state.recent
 	var tasks discoveryTasks
@@ -169,7 +169,7 @@ func replayWithClear(items []sessionstore.Item, cuts compaction.Cuts, source *ru
 	}
 
 	if state.opened && !updates.Omitted() {
-		tasks.restorePaths(state, items, max(pathsFrom, updates.AfterDrop()), held)
+		tasks.restorePaths(state, items, max(pathsFrom, updates.AfterDrop()), held, cached)
 	}
 
 	return state

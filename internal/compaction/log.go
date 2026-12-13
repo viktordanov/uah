@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Log is a session's compactions, one JSON line each, in
@@ -30,16 +31,64 @@ func (l Log) Path() string { return l.path }
 // write cut short by a crash, an edit) is skipped and counted in corrupt,
 // so one bad line does not stop the session from resuming.
 func (l Log) Records() (records []Record, corrupt int, err error) {
-	return readLines(l.path, "compaction", func(rec Record) bool {
-		firstClear := rec.Covered == 0 && rec.Trigger == TriggerClear && rec.ClearID != "" && !rec.At.IsZero()
-		return (rec.Covered > 0 || firstClear) && rec.Hash != "" || len(rec.Elided) > 0 || len(rec.Deleted) > 0
-	})
+	return readLines(l.path, "compaction", validRecord)
+}
+
+func validRecord(rec Record) bool {
+	firstClear := rec.Covered == 0 && rec.Trigger == TriggerClear && rec.ClearID != "" && !rec.At.IsZero()
+	return rec.validRange() && ((rec.Covered > 0 || firstClear) && rec.Hash != "" || len(rec.Elided) > 0 || len(rec.Deleted) > 0)
+}
+
+// LogSnapshot binds checkpoint validation and decoding to the same bytes.
+type LogSnapshot []byte
+
+// Snapshot reads at most limit bytes. Large regular logs can still be
+// replayed with Records. Never wait for a pipe or follow a replaced link.
+func (l Log) Snapshot(limit int64) (LogSnapshot, error) {
+	f, info, err := openLogFile(l.path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info.Size() <= 0 || info.Size() > limit {
+		return nil, errors.New("compaction log outside checkpoint size limit")
+	}
+	data := make(LogSnapshot, info.Size())
+	if _, err := io.ReadFull(f, data); err != nil {
+		return nil, err
+	}
+	after, err := os.Lstat(l.path)
+	if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) || data[len(data)-1] != '\n' {
+		return nil, errors.New("incomplete or changed compaction log")
+	}
+
+	return data, nil
+}
+
+// Records parses a snapshot with the same rules as ordinary replay.
+func (s LogSnapshot) Records() ([]Record, int, error) {
+	return decodeLines(bytes.NewReader(s), "compaction", validRecord)
+}
+
+func openLogFile(path string) (*os.File, os.FileInfo, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+
+		return nil, nil, errors.New("expected a regular log file")
+	}
+
+	return f, info, nil
 }
 
 // readLines reads the JSON-lines file at path, skipping and counting the
 // lines that do not decode or that valid rejects. A missing file is empty.
 func readLines[T any](path, what string, valid func(T) bool) (out []T, corrupt int, err error) {
-	f, err := os.Open(path)
+	f, _, err := openLogFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, 0, nil
 	}
@@ -47,7 +96,12 @@ func readLines[T any](path, what string, valid func(T) bool) (out []T, corrupt i
 		return nil, 0, fmt.Errorf("failed to open the %s log: %w", what, err)
 	}
 	defer f.Close()
-	r := bufio.NewReader(f)
+
+	return decodeLines(f, what, valid)
+}
+
+func decodeLines[T any](src io.Reader, what string, valid func(T) bool) (out []T, corrupt int, err error) {
+	r := bufio.NewReader(src)
 	for {
 		line, rerr := r.ReadBytes('\n')
 		if line = bytes.TrimSpace(line); len(line) > 0 {

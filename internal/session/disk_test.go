@@ -36,6 +36,7 @@ func TestDiskUsageCategories(t *testing.T) {
 	stamp := time.Now().UTC().Truncate(time.Second).Add(-48 * time.Hour)
 	history := add("sessions/root.uah.json", fmt.Sprintf(`{"last_activity":%q}`, stamp.Format(time.RFC3339)))
 	history += add("sessions/root.compaction.jsonl", "summary")
+	history += add("sessions/root.checkpoint.json", "checkpoint")
 	history += add("sessions/root.session.jsonl", "saved transcript")
 	runs := add("runs/a/summary.json", `{"session_id":"root","started_at":"2020-01-02T03:04:05Z"}`)
 	runs += add("runs/a/events.jsonl", "events")

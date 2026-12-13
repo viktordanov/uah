@@ -15,6 +15,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -46,9 +47,11 @@ const stillFullPercent = 95
 // next request waits for the same job instead of starting over. An
 // interrupt or the run's end cancels the job.
 type compactor struct {
-	ctx  context.Context
-	next *switcher
-	log  compaction.Log
+	ctx    context.Context
+	next   *switcher
+	log    compaction.Log
+	source replaySource
+	anchor *resumeAnchor
 	// resetContext is set for clears that cannot produce a new baseline.
 	resetContext func() string
 	clearID      string // startup baseline, superseded by a live clear
@@ -223,7 +226,7 @@ func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
 
 // startOrJoinLocked returns the job in progress, or a new one when a
 // compaction is due. A reserved clear's developer inputs are recorded.
-func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, boundary toolBoundary) *compactionJob {
+func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, boundary toolBoundary, cursor localfile.Cursor) *compactionJob {
 	if c.job != nil {
 		return c.job
 	}
@@ -240,7 +243,7 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 	}
 	clearID := c.pendingClearID
 	c.job, c.clear, c.pendingClearID = job, nil, ""
-	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, clearID: clearID, boundary: boundary})
+	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, clearID: clearID, boundary: boundary, cursor: cursor, history: c.history})
 
 	return job
 }
@@ -250,16 +253,17 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 // a history that stays large after compacting does not compact on every
 // request. It holds c.mu.
 func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Trigger, int64, bool) {
+	input = c.expandLocked(input)
 	c.settleLocked(input)
 	covered, view, last := 0, input, c.used
 	if c.record != nil && !c.stale {
-		if out, current, err := compaction.ApplyCurrent(input, c.record); err == nil {
-			if current != c.record {
-				// Restored outputs precede the last response. Its token
-				// total no longer covers the input, even on a retry.
-				c.record, c.used, last = current, 0, 0
+		prior := c.record
+		if out, n, err := c.projectLocked(input); err == nil {
+			if prior != c.record {
+				// Usage measured before the restored results is stale.
+				last = 0
 			}
-			covered, view = current.Covered, out
+			covered, view = n, out
 		} else {
 			c.stale = true
 		}
@@ -285,6 +289,8 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 // compactionAsk is one compaction to run: why, the user's focus for a
 // /compact, and the context in use when it was due.
 type compactionAsk struct {
+	cursor   localfile.Cursor
+	history  *toolHistory
 	boundary toolBoundary
 	clear    *liveClear
 	clearID  string
@@ -366,17 +372,17 @@ func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.
 // did not apply).
 func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item) {
 	c.mu.Lock()
+	input = c.expandLocked(input)
 	c.settleLocked(input)
-	rec := c.record
-	c.mu.Unlock()
-	if rec == nil {
+	if c.record == nil {
+		c.mu.Unlock()
 		return input, nil
 	}
-	out, err := compaction.Apply(input, *rec)
+	out, n, err := c.projectLocked(input)
 	if err == nil {
-		return out, input[1 : 1+rec.Covered]
+		c.mu.Unlock()
+		return out, input[1 : 1+n]
 	}
-	c.mu.Lock()
 	again := c.job != nil
 	c.stale = true
 	c.mu.Unlock()

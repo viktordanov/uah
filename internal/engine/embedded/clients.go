@@ -83,6 +83,7 @@ func codexHTTPClient(ts *transports, login *codexauth.Login, baseURL string, tur
 func newClient(hc *http.Client, c ClientConfig, config responsesapi.Config) (remoteAdapter, error) {
 	remote := primitives.NewRemoteClientWithHTTPClient(hc)
 	config.MaxAttempts = &c.MaxAttempts
+	config.InputCache = c.inputs
 	config.Extensions = maps.Clone(config.Extensions)
 	if config.Extensions == nil {
 		config.Extensions = map[string]jsontext.Value{}

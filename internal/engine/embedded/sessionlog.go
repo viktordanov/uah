@@ -1,20 +1,19 @@
 package embedded
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 	"uuid"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
-	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
@@ -53,7 +52,8 @@ func SessionSyncs() int64 { return sessionSyncs.Load() }
 //   - a tool status that ends an operation other than a command, whose
 //     result a resume from the state before would not have (a command's
 //     exit code is in read_out);
-//   - a model response with no tool call, which ends the turn.
+//   - a model response, which either ends the turn or can start
+//     pre-tool hooks as soon as the observers receive it.
 //
 // Any other record is synced with the next of those, within syncWindow,
 // or at Close. A caller that needs a sync while another runs waits for
@@ -79,6 +79,7 @@ type logStore struct {
 	f         *os.File
 	size      int64 // the bytes written
 	head      logHead
+	prefix    *restoredPrefix
 	observers map[sessionstore.ObserverID]sessionstore.Observer
 	order     []sessionstore.ObserverID
 	timer     *time.Timer
@@ -123,9 +124,7 @@ func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn
 }
 
 func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r sessionstore.ModelResponse) error {
-	endsTurn := !slices.ContainsFunc(r.Response.Output, func(o llm.Item) bool { return o.Type == llm.ItemToolCall })
-
-	return l.append(ctx, id, sessionstore.ItemModelResponse, r, nil, endsTurn, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemModelResponse, r, nil, true, func(h *logHead) error {
 		if !h.turns[r.TurnID] || h.responded[r.TurnID] {
 			return fmt.Errorf("append model response for turn %q: %w", r.TurnID, fs.ErrInvalid)
 		}
@@ -228,50 +227,13 @@ func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHea
 	if err == nil && !durable && l.timer == nil {
 		l.timer = time.AfterFunc(syncWindow, func() { _ = l.sync() })
 	}
+	f, want := l.f, l.size
 	l.mu.Unlock()
 	if err == nil && durable {
-		err = l.sync()
+		err = l.syncThrough(f, want)
 	}
 
 	return err
-}
-
-// open opens the file for the first write, after the head of its records
-// and a record a crash left incomplete, which localfile's reader ignores.
-func (l *logStore) open(ctx context.Context, id session.ID) error {
-	switch {
-	case id != l.id:
-		return fmt.Errorf("session %q is not the run's %q: %w", id, l.id, fs.ErrInvalid)
-	case l.err != nil:
-		return l.err
-	case l.closed:
-		return errLogClosed
-	case l.f != nil:
-		return nil
-	}
-	items, err := allItems(ctx, l.Store, id)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(l.path, os.O_RDWR|os.O_APPEND, 0)
-	if err != nil {
-		return fmt.Errorf("failed to open the session file: %w", err)
-	}
-	size, err := committedSize(f)
-	if err == nil {
-		err = f.Truncate(size)
-	}
-	if err != nil {
-		_ = f.Close()
-
-		return fmt.Errorf("failed to open the session file: %w", err)
-	}
-	l.f, l.size, l.head, l.items = f, size, newLogHead(items), items
-	l.syncMu.Lock()
-	l.synced = size
-	l.syncMu.Unlock()
-
-	return nil
 }
 
 // Items serves the run's session from the items read at the start, until
@@ -288,32 +250,15 @@ func (l *logStore) Items(ctx context.Context, id session.ID, after sessionstore.
 		return l.Store.Items(ctx, id, after, limit) // localfile's errors pass through
 	}
 	l.served = true
-	rest := l.items[min(after, sessionstore.Sequence(len(l.items))):] // item i has sequence i+1
+	// A checkpoint supplies sparse metadata followed by contiguous tail items.
+	start := sort.Search(len(l.items), func(i int) bool { return l.items[i].Sequence > after })
+	rest := l.items[start:]
 	n := min(limit, len(rest))
-
-	return sessionstore.Page{Items: append([]sessionstore.Item(nil), rest[:n]...), NextAfter: after + sessionstore.Sequence(n), More: n < len(rest)}, nil
-}
-
-// committedSize is the size of the file up to its last line end.
-func committedSize(f *os.File) (int64, error) {
-	st, err := f.Stat()
-	if err != nil {
-		return 0, err // the caller wraps it
-	}
-	buf := make([]byte, 4096)
-	for end := st.Size(); end > 0; {
-		start := max(0, end-int64(len(buf)))
-		n, err := f.ReadAt(buf[:end-start], start)
-		if err != nil {
-			return 0, err
-		}
-		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
-			return start + int64(i) + 1, nil
-		}
-		end = start
+	if n > 0 {
+		after = rest[n-1].Sequence
 	}
 
-	return 0, nil
+	return sessionstore.Page{Items: append([]sessionstore.Item(nil), rest[:n]...), NextAfter: after, More: n < len(rest)}, nil
 }
 
 // sync makes every record written so far durable, unless a sync that
@@ -325,12 +270,21 @@ func (l *logStore) sync() error {
 	if err != nil || f == nil {
 		return err
 	}
+
+	return l.syncThrough(f, want)
+}
+
+// A timer or another writer can finish a sync while we wait. Check both
+// its error and the durable offset under the lock: a later successful
+// fsync cannot repair an earlier writeback failure.
+func (l *logStore) syncThrough(f *os.File, want int64) error {
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
-	if l.synced >= want {
-		return nil
-	}
 	l.mu.Lock()
+	if err := l.err; err != nil || l.synced >= want {
+		l.mu.Unlock()
+		return err
+	}
 	upto := l.size
 	if l.timer != nil {
 		l.timer.Stop()
@@ -385,6 +339,11 @@ type logHead struct {
 func newLogHead(items []sessionstore.Item) logHead {
 	h := logHead{turns: map[session.TurnID]bool{}}
 	h.reset()
+	h.addItems(items)
+	return h
+}
+
+func (h *logHead) addItems(items []sessionstore.Item) {
 	for _, it := range items {
 		h.seq = it.Sequence
 		switch d := it.Data.(type) {
@@ -400,8 +359,6 @@ func newLogHead(items []sessionstore.Item) logHead {
 			h.reset()
 		}
 	}
-
-	return h
 }
 
 // reset leaves the turns so far to the parent, as a fork does.

@@ -43,7 +43,14 @@ func TestTaskResourceMentions(t *testing.T) {
 	var d discoveryTasks
 	in := submittedInput(t, "task", text)
 	d.observe(0, in)
-	d.restorePaths(s, []sessionstore.Item{{Kind: sessionstore.ItemInput, Data: in}}, 0, recoveredScopes{})
+	items := []sessionstore.Item{{Sequence: 1, Kind: sessionstore.ItemInput, Data: in}}
+	d.restorePaths(s, items, 0, recoveredScopes{}, nil)
+	require.Equal(t, want, s.paths)
+	recent, err := indexTasks(items, source.servers...)
+	require.NoError(t, err)
+	saved := resumeData{Recent: recent}
+	saved.keepMetadata(items, nil)
+	d.restorePaths(s, saved.Metadata, 0, recoveredScopes{}, recent)
 	require.Equal(t, want, s.paths)
 }
 
@@ -142,7 +149,7 @@ func TestPreparedContextReplayTaskBudget(t *testing.T) {
 			d.observe(i, in)
 		}
 		s := &preparedState{}
-		d.restorePaths(s, items, 0, recoveredScopes{})
+		d.restorePaths(s, items, 0, recoveredScopes{}, nil)
 
 		return s.paths
 	}

@@ -22,7 +22,6 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
-	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
 var _ engine.Forker = (*Engine)(nil)
@@ -44,43 +43,35 @@ func (e *Engine) Fork(ctx context.Context, parentID, childID, callID string) err
 	if err != nil {
 		return fmt.Errorf("failed to open the session store: %w", err)
 	}
-	parent, err := withCuts(store, dir, parentID)
-	if err != nil {
-		return err
-	}
-	items, err := allItems(ctx, parent, session.ID(parentID))
-	if err != nil {
-		return err
-	}
-	cut, at, err := forkPoint(items, callID)
-	if err != nil {
-		return err
-	}
-	if _, err := store.Create(ctx, session.ID(childID)); err != nil {
-		return fmt.Errorf("failed to create session %q: %w", childID, err)
-	}
-	path := filepath.Join(dir, childID+".session.jsonl")
-	if err := replay(path, items[:cut]); err != nil {
-		_ = os.Remove(path)
-
-		return err
-	}
-	if err := copyCompactions(dir, parentID, childID, at); err != nil {
-		return err
-	}
-	if err := copyUpdatesRejected(dir, parentID, childID); err != nil {
-		return err
-	}
-	if err := copySearches(dir, parentID, childID); err != nil {
-		return err
-	}
-	if temp := uahsession.TempDir(dir, parentID); namesPath(items[:cut], temp) {
-		if err := os.WriteFile(forkTempPath(dir, childID), []byte(temp), 0o600); err != nil {
-			return fmt.Errorf("failed to note the fork's $TMPDIR: %w", err)
+	history, ok := boundedFork(ctx, store, dir, parentID, callID)
+	if !ok {
+		history, err = fullFork(ctx, store, dir, parentID, callID)
+		if err != nil {
+			return err
 		}
 	}
 
-	return nil
+	return createFork(ctx, history, dir, parentID, childID)
+}
+
+func fullFork(ctx context.Context, store *localfile.Store, dir, parentID, callID string) (forkHistory, error) {
+	parent, err := withCuts(store, dir, parentID)
+	if err != nil {
+		return forkHistory{}, err
+	}
+	items, err := allItems(ctx, parent, session.ID(parentID))
+	if err != nil {
+		return forkHistory{}, err
+	}
+	cut, at, err := forkPoint(items, callID)
+	if err != nil {
+		return forkHistory{}, err
+	}
+	if callsWithoutStatus(items[:cut]) {
+		return forkHistory{}, errors.New("cannot fork with an untranslated tool call")
+	}
+
+	return forkHistory{items: items[:cut], at: at}, nil
 }
 
 // forkTempPath is sessions/<id>.forktmp: the parent's $TMPDIR, which the
@@ -225,8 +216,7 @@ func replay(path string, items []sessionstore.Item) error {
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err == nil {
-		_, err = f.Write(out)
-		err = errors.Join(err, f.Sync(), f.Close())
+		err = writeSyncClose(f, out)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to copy the parent's history: %w", err)
@@ -269,12 +259,12 @@ func finalOperation(s operation.Status) bool {
 
 // copyCompactions gives the child the parent's compactions recorded before
 // at, so the child's requests are compacted as the parent's request was.
-func copyCompactions(dir, parentID, childID string, at time.Time) error {
+func copyCompactions(dir, parentID, stage, childID string, at time.Time) error {
 	records, _, err := compaction.OpenLog(dir, parentID).Records()
 	if err != nil {
 		return err
 	}
-	child := compaction.OpenLog(dir, childID)
+	child := compaction.OpenLog(stage, childID)
 	for _, rec := range records {
 		if rec.At.After(at) {
 			break

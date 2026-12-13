@@ -78,18 +78,27 @@ func openSearchLog(dir, sessionID string) (*searchLog, error) {
 	}
 }
 
+func encodeSearches(records []searchRecord) ([]byte, error) {
+	var buf bytes.Buffer
+	for _, rec := range records {
+		line, err := json.Marshal(rec)
+		if err != nil {
+			return nil, fmt.Errorf("failed to encode a web search: %w", err)
+		}
+		buf.Write(append(line, '\n'))
+	}
+
+	return buf.Bytes(), nil
+}
+
 // add appends records to the file and to the log.
 func (l *searchLog) add(records []searchRecord) error {
 	if len(records) == 0 {
 		return nil
 	}
-	var buf bytes.Buffer
-	for _, rec := range records {
-		line, err := json.Marshal(rec)
-		if err != nil {
-			return fmt.Errorf("failed to encode a web search: %w", err)
-		}
-		buf.Write(append(line, '\n'))
+	data, err := encodeSearches(records)
+	if err != nil {
+		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -97,7 +106,7 @@ func (l *searchLog) add(records []searchRecord) error {
 	if err != nil {
 		return fmt.Errorf("failed to open the web search log: %w", err)
 	}
-	_, err = f.Write(buf.Bytes())
+	_, err = f.Write(data)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -123,17 +132,20 @@ func (l *searchLog) snapshot() []searchRecord {
 
 // copySearches gives a forked child its parent's searches: its history
 // holds the parent's items, so the anchors are there.
-func copySearches(dir, parentID, childID string) error {
+func copySearches(dir, parentID, stage, childID string) error {
 	parent, err := openSearchLog(dir, parentID)
 	if err != nil {
 		return err
 	}
-	child, err := openSearchLog(dir, childID)
-	if err != nil {
+	data, err := encodeSearches(parent.snapshot())
+	if err != nil || len(data) == 0 {
 		return err
 	}
+	if err := writeForkMetadata(searchLogPath(stage, childID), data); err != nil {
+		return fmt.Errorf("failed to copy the web search log: %w", err)
+	}
 
-	return child.add(parent.snapshot())
+	return nil
 }
 
 // apply returns body with the recorded searches inserted next to their

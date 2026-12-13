@@ -143,7 +143,7 @@ func idleClear(items []sessionstore.Item, i int, id string) bool {
 	if strings.HasPrefix(name, idleBaseline) {
 		return true
 	}
-	if i == 0 || clearRequestID(id) != "" {
+	if i == 0 || items[i-1].Sequence+1 != items[i].Sequence || clearRequestID(id) != "" {
 		return false
 	}
 	in, ok := items[i-1].Data.(inbox.Input)

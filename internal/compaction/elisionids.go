@@ -63,13 +63,22 @@ func ApplyCurrent(input []llm.Item, saved *Record) ([]llm.Item, *Record, error) 
 	if saved == nil {
 		return input, nil, nil
 	}
-	current := saved.uniqueElisions(input)
-	if len(current.Elided) != len(saved.Elided) || len(current.Deleted) != len(saved.Deleted) {
-		saved = &current
-	}
-	view, err := current.apply(input)
+	saved = saved.Current(input)
+	view, err := saved.apply(input)
 
 	return view, saved, err
+}
+
+// Current resolves elisions against raw calls, without changing the saved
+// record. A checkpoint may supply the raw tail alone only when no covered
+// call carries an elided or deleted ID.
+func (saved *Record) Current(input []llm.Item) *Record {
+	current := saved.uniqueElisions(input)
+	if len(current.Elided) != len(saved.Elided) || len(current.Deleted) != len(saved.Deleted) {
+		return &current
+	}
+
+	return saved
 }
 
 func set(values []string) map[string]bool {

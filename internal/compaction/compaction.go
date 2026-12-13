@@ -18,6 +18,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -230,7 +231,11 @@ func NewRecord(input []llm.Item, summary string, trigger Trigger, model string, 
 // NewRecordCovering covers the first covered items after input's system
 // message with the summary (see CoverableKeeping).
 func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Trigger, model string, at time.Time) (Record, error) {
-	items := input[min(1, len(input)) : 1+covered]
+	start := min(1, len(input))
+	if covered < 0 || covered > len(input)-start {
+		return Record{}, ErrMismatch
+	}
+	items := input[start : start+covered]
 	hash, err := Hash(items)
 	if err != nil {
 		return Record{}, err
@@ -241,6 +246,12 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 	}
 
 	return Record{Covered: covered, Shape: shape, Hash: hash, Summary: summary, Trigger: trigger, Model: model, At: at}, nil
+}
+
+// A covered range starts after the system item. Its end must fit in
+// an int even before a particular history is available to check it.
+func (r Record) validRange() bool {
+	return r.Covered >= 0 && r.Covered < math.MaxInt && r.Floor >= 0 && r.Floor <= r.Covered
 }
 
 // Apply rewrites input, whose first item is the system message, with the
@@ -258,25 +269,23 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 // apply rewrites the input with elisions already resolved against the
 // complete request. The input may be just its covered prefix.
 func (rec Record) apply(input []llm.Item) ([]llm.Item, error) {
-	if rec.Covered <= 0 || len(input) == 0 {
+	if !rec.validRange() {
+		return nil, fmt.Errorf("%w: invalid coverage %d or floor %d", ErrMismatch, rec.Covered, rec.Floor)
+	}
+	if rec.Covered == 0 {
 		return Delete(Elide(input, rec.Elided), rec.Deleted), nil
 	}
-	if len(input) < 1+rec.Covered {
+	if rec.Covered >= len(input) {
 		return nil, fmt.Errorf("%w: it covers %d items, the history has %d", ErrMismatch, rec.Covered, len(input)-1)
 	}
 	covered, tail := input[1:1+rec.Covered], input[1+rec.Covered:]
 	if err := rec.matches(covered); err != nil {
 		return nil, err
 	}
-	floor := min(rec.Floor, len(covered))
+	floor := rec.Floor
 	contextFloor := 0
 	if rec.ResetContext != "" {
 		contextFloor = floor
-		// Elision changes the trigger but leaves the clear's boundary
-		// in place. Only a summary advances past this pending batch.
-		if rec.Floor == rec.Covered {
-			tail = LiveClearTail(tail)
-		}
 	}
 	developer := rec.developers(covered, contextFloor)
 	tail = rec.AfterDevelopers(developer, tail)
@@ -289,7 +298,21 @@ func (rec Record) apply(input []llm.Item) ([]llm.Item, error) {
 		out = append(out, rec.summaryItems()...)
 	}
 
-	return append(out, detachOrphans(Delete(Elide(tail, rec.Elided), rec.Deleted))...), nil
+	return append(out, rec.projectTail(tail)...), nil
+}
+
+// ProjectTail applies the rules for the items after a validated covered
+// prefix. A recovered prefix and a complete replay share these rules.
+func ProjectTail(tail []llm.Item, rec Record) []llm.Item {
+	return rec.uniqueElisions(tail).projectTail(tail)
+}
+
+func (rec Record) projectTail(tail []llm.Item) []llm.Item {
+	// Elision can change the trigger without advancing the clear boundary.
+	if rec.ResetContext != "" && rec.Floor == rec.Covered {
+		tail = LiveClearTail(tail)
+	}
+	return detachOrphans(Delete(Elide(tail, rec.Elided), rec.Deleted))
 }
 
 // kept are the covered user messages the record keeps: Pinned when it

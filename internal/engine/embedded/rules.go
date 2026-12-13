@@ -67,12 +67,15 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 		project.DisplayRoot = alias
 	}
 
-	source := &ruleSource{Project: project, Workspace: workspace, UnverifiedChain: unverified, alias: alias, projectAlias: projectAlias}
-	if cfg.MCP != nil {
-		source.servers = cfg.MCP.Names()
+	return &ruleSource{Project: project, Workspace: workspace, UnverifiedChain: unverified, alias: alias, projectAlias: projectAlias, servers: cfg.taskServers()}
+}
+
+func (cfg *Config) taskServers() []string {
+	if cfg.MCP == nil {
+		return nil
 	}
 
-	return source
+	return cfg.MCP.Names()
 }
 
 // Startup reads each ancestor in the spelling supplied by the caller.

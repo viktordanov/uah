@@ -52,12 +52,21 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 // model sees, with no summary and no model call. The session file keeps
 // them.
 func clearAll(req Request) (Record, error) {
+	covered := coverable(req.Input, req.ResetContext == "")
+	// A projected child may inherit only user messages and settings.
+	// A matched summary or earlier clear separates them from pending input.
+	if old := req.Latest; old != nil && old.validRange() &&
+		old.Covered > covered && old.Covered < len(req.Input) &&
+		old.matches(req.Input[1:1+old.Covered]) == nil {
+		covered = old.Covered
+	}
 	// A named clear before the first task still needs a durable receipt.
 	// Otherwise a lost sidecar acknowledgement could drop later tasks.
-	if len(req.Input) == 0 || req.ClearID == "" && coverable(req.Input, req.ResetContext == "") == 0 {
+	if len(req.Input) == 0 || req.ClearID == "" && covered == 0 {
 		return Record{}, ErrNothingToCompact
 	}
-	rec, err := newClear(req.Input, time.Now().UTC(), req.ResetContext)
+	rec, err := NewRecordCovering(req.Input, covered, "", TriggerClear, "", time.Now().UTC())
+	rec.Floor, rec.ResetContext = covered, req.ResetContext
 	if err != nil {
 		return Record{}, err
 	}

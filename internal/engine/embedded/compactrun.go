@@ -28,7 +28,12 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		started.ClearID = ask.clearID
 	}
 	c.emit(started)
-	rec, err := c.compact(ctx, req, opts, ask)
+	var rec compaction.Record
+	input, err := c.historyForSummary(ctx, req.Input, &ask)
+	if err == nil {
+		req.Input = input
+		rec, err = c.compact(ctx, req, opts, ask)
+	}
 	// An unnamed clear before the first task needs no receipt.
 	if trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact) {
 		c.mu.Lock()
@@ -60,6 +65,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 
 		return
 	}
+	c.savePrefix(ctx, ask.cursor)
 	warning, prefix := c.stillFull(req.Input, req.Tools, rec, trigger)
 	c.prepared.confirmNotices(rec)
 	c.mu.Lock()
@@ -142,8 +148,8 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		strategy = compaction.Automatic{}
 	}
 	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
-	creq.Receipts = c.history.receipts(req.Input, ask.boundary)
-	creq.Notices = c.history.patchResults(req.Input, ask.boundary)
+	creq.Receipts = ask.history.receipts(req.Input, ask.boundary)
+	creq.Notices = ask.history.patchResults(req.Input, ask.boundary)
 	creq.Outstanding = ask.boundary.outstanding()
 	if ask.trigger == compaction.TriggerClear {
 		creq.ClearID = ask.clearID

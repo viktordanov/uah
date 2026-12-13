@@ -8,6 +8,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -362,6 +363,7 @@ func includeFresh(view []llm.Item, fresh []core.UserInput) []llm.Item {
 func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts llm.RequestOptions) ([]core.UserInput, error) {
 	// The coordinator cancels an older request before recording a new turn.
 	// Check cancellation after capturing the turn boundary, before starting work.
+	cursor, _ := ctx.Value(requestCursor{}).(localfile.Cursor)
 	boundary := c.history.boundary()
 	for {
 		c.mu.Lock()
@@ -385,7 +387,7 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			c.mu.Unlock()
 			return nil, err
 		}
-		job := c.startOrJoinLocked(req, opts, boundary) //nolint:contextcheck // the job deliberately outlives the request
+		job := c.startOrJoinLocked(req, opts, boundary, cursor) //nolint:contextcheck // the job deliberately outlives the request
 		c.mu.Unlock()
 		if job == nil {
 			return nil, nil
@@ -402,6 +404,10 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 		}
 		c.mu.Lock()
 		again, failure := c.clearingLocked(), c.clearErr
+		history := req.Input
+		if job.clear != nil {
+			history = c.expandLocked(history)
+		}
 		c.mu.Unlock()
 		if again {
 			continue
@@ -410,7 +416,7 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			return nil, failure
 		}
 		if g := job.clear; g != nil {
-			return g.notes[g.present(req.Input):], nil
+			return g.notes[g.present(history):], nil
 		}
 
 		return nil, nil

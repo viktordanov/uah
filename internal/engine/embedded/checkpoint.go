@@ -15,9 +15,9 @@ import (
 // carry its output up to three times.
 // See docs/design/state.md.
 //
-// It drops the shell phases a resume repeats harmlessly: the creates (a
-// resume from ready creates the paths again, or uses them) and the reads
-// after read_out (a resume from read_out reads both files again). It keeps
+// It drops the create steps and the reads after read_out. A resume
+// reports an uncertain Ready command as unknown. From read_out it
+// can safely read both files again. It keeps
 // process, the write-ahead point before the command starts, and read_out,
 // which holds the exit code. Other versions of the shell pass through.
 //
@@ -37,7 +37,7 @@ type checkpointStore struct {
 	held []operation.Operation
 }
 
-// skippedShellPhases are the shell phases a resume repeats harmlessly
+// skippedShellPhases need no separate durable record
 // (operation/shell.go, runner v0.2.0).
 var skippedShellPhases = []operation.ShellPhase{
 	operation.ShellPhaseCreateDirectory, operation.ShellPhaseCreateOut, operation.ShellPhaseCreateErr,

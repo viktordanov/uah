@@ -84,6 +84,18 @@ func TestPatchRulesMatchedNotices(t *testing.T) {
 			}
 			s := replayPrepared(items, cuts)
 			got := s.projectChange(nil, projectRules{err: os.ErrPermission})
+			// A checkpoint drops most tool replies. A real refusal must
+			// still have its matching call, and no other text can replace it.
+			if kind != "rewound" {
+				var saved resumeData
+				saved.keepMetadata(items, nil)
+				restored := replayPrepared(saved.Metadata, nil)
+				replayed := restored.projectChange(nil, projectRules{err: os.ErrPermission})
+				require.Len(t, replayed, len(got))
+				for i, in := range got {
+					require.Equal(t, in.Text, replayed[i].Text)
+				}
+			}
 			if kind == "matched" {
 				require.Len(t, got, 2)
 				assert.Contains(t, got[0].Text, "current")

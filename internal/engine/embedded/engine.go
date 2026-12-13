@@ -20,6 +20,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
@@ -189,6 +190,8 @@ type Engine struct {
 	cacheKeys, scopes, advisors, advisorRuns, advisorUses sync.Map
 	// transports are the model clients' connections, shared by every run.
 	transports transports
+	// inputs keeps one bounded request prefix across run-scoped clients.
+	inputs responsesapi.InputCache
 	// sockets are the sessions' Responses WebSockets, by session and base
 	// URL (socket.go).
 	sockets sync.Map
@@ -206,6 +209,7 @@ type Engine struct {
 // (engine.Forgetter), and its Responses WebSocket, and stops its
 // background shells.
 func (e *Engine) Forget(sessionID string) {
+	e.inputs.Clear()
 	e.shells.forget(sessionID)
 	e.bridges.forget(sessionID)
 	e.transcripts.Delete(sessionID)
@@ -240,7 +244,8 @@ func New(cfg Config) *Engine {
 	}
 	e := &Engine{cfg: cfg, models: catalog}
 	if cfg.ReturnMemory {
-		e.runs.free, e.runs.delay = debug.FreeOSMemory, releaseDelay
+		e.runs.delay = releaseDelay
+		e.runs.free = func() { e.inputs.Clear(); debug.FreeOSMemory() }
 	}
 	e.h = harness.New(harness.Config{
 		Backend: backend{e}, StateDir: cfg.StateDir, Logger: cfg.Logger, Getenv: cfg.Getenv,
@@ -278,6 +283,7 @@ func (e *Engine) StartMCP(ctx context.Context) []mcp.ServerStatus {
 // Close stops the background shells, the subagents, and the MCP servers;
 // a later run starts the servers again.
 func (e *Engine) Close() error {
+	e.inputs.Clear()
 	e.shells.close()
 	e.bridges.close()
 	var errs []error

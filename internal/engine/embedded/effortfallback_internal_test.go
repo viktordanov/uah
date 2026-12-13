@@ -51,10 +51,10 @@ func TestUpdatesRejected_Fork(t *testing.T) {
 	off, err := updatesRejected(dir, "parent")
 	require.NoError(t, err)
 	assert.False(t, off)
-	require.NoError(t, copyUpdatesRejected(dir, "parent", "none"), "nothing to copy")
+	require.NoError(t, copyUpdatesRejected(dir, "parent", dir, "none"), "nothing to copy")
 
 	require.NoError(t, saveUpdatesRejected(dir, "parent", engine.EffortUpdatesOff{At: time.Now(), Err: "rejected"}))
-	require.NoError(t, copyUpdatesRejected(dir, "parent", "child"))
+	require.NoError(t, copyUpdatesRejected(dir, "parent", dir, "child"))
 
 	for _, id := range []string{"parent", "child"} {
 		off, err := updatesRejected(dir, id)

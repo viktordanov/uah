@@ -120,7 +120,7 @@ func (d *discoveryTasks) baseline(items []sessionstore.Item, id string, next int
 // A directory need not have contained instructions when first mentioned.
 // Recheck earlier enabled tasks across a pause, still respecting clears,
 // withdrawals, evictions and the byte limit.
-func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Item, first int, held recoveredScopes) {
+func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Item, first int, held recoveredScopes, cached taskIndex) {
 	if held.prior == nil {
 		first = max(first, d.provisional)
 	}
@@ -144,9 +144,8 @@ func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Ite
 			break
 		}
 		in, _ := items[i].Data.(inbox.Input)
-		text, used := replaySubmission(in, remaining, servers...)
+		names, used := cached.paths(items[i], remaining, servers)
 		remaining -= used
-		names := instructions.TaskPaths(text)
 		names = names[:min(len(names), 128-len(paths))]
 		start := len(paths)
 		paths = append(paths, names...)

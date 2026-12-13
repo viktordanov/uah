@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
@@ -22,9 +23,8 @@ import (
 // of a run with one command, the session resumes; the command never runs
 // again; the model gets its whole output once the exit code was synced,
 // and an error for the call before; and no operation is left that the
-// harness would take as running. The file is synced at each operation
-// state that is not terminal, at the turn's end, and at the run's end,
-// not at each record.
+// harness would take as running. The file is synced before translation,
+// before dispatch, at each nonterminal operation state and at run end.
 func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 	syncs := embedded.WatchSyncs(t)
 	const cmd = `echo ran >> ran.txt; seq 1 40000; seq 1 40000 | sed s/^/e/ >&2`
@@ -46,16 +46,17 @@ func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 	require.NoError(t, err)
 	header := int64(strings.IndexByte(string(full), '\n') + 1)
 	durable := slices.Compact(append([]int64{header}, syncs(id+".session.jsonl")...))
+	ready := int64(statusBoundary(t, full, operation.StatusReady))
 	var needed []int64 // the ends of the records the policy syncs at
 	end := int64(0)
 	for line := range strings.Lines(string(full)) {
 		end += int64(len(line))
 		state := strings.HasPrefix(line, `{"type":"operation"`) && strings.Contains(line, `"Status":"awaiting"`)
-		if state || strings.Contains(line, `"Kind":"model_response"`) && !strings.Contains(line, `"Type":"tool_call"`) {
+		if end == ready || state || strings.Contains(line, `"Kind":"model_response"`) {
 			needed = append(needed, end)
 		}
 	}
-	require.Len(t, needed, 4, "process, its group, read_out, and the answer")
+	require.Len(t, needed, 6, "tool call, ready, process, its group, read_out, and the answer")
 	for _, n := range needed {
 		assert.Contains(t, durable, n)
 	}
@@ -89,6 +90,9 @@ func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 			case strings.Contains(prefix, `"type":"operation"`):
 				require.NotEmpty(t, got)
 				assert.Contains(t, got[len(got)-1], "shell execution", "the call failed: its outcome is unknown")
+			case size == ready || strings.Contains(prefix, `"Type":"tool_call"`):
+				require.Len(t, got, 1)
+				assert.Contains(t, got[0], "outcome is unknown")
 			default:
 				assert.Empty(t, got, "the call was lost with the model's response")
 			}

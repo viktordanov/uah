@@ -186,13 +186,13 @@ func saveUpdatesRejected(dir, sessionID string, e engine.EffortUpdatesOff) error
 
 // copyUpdatesRejected gives a fork its parent's file, so it does not send
 // the updates the backend rejected.
-func copyUpdatesRejected(dir, parentID, childID string) error {
+func copyUpdatesRejected(dir, parentID, stage, childID string) error {
 	data, err := os.ReadFile(effortUpdatesPath(dir, parentID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err == nil {
-		err = os.WriteFile(effortUpdatesPath(dir, childID), data, 0o600)
+		err = writeForkMetadata(effortUpdatesPath(stage, childID), data)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to copy the session's effort updates: %w", err)

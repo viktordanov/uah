@@ -204,6 +204,11 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	prefetch := newPrefetcher(approvals, registry, s.id, w.e.transcript(req.SessionID).note)
 	registry = prefetch.wrap(registry)
+	if s.prefix != nil {
+		if err := s.prefix.renderActive(runCtx, registry); err != nil {
+			return nil, err
+		}
+	}
 	sw.permissions = w.permissionRequest(req)
 	sw.images = w.e.pastedImages
 	sw.stream, sw.text, sw.diag, sw.logger = w.emit, opts.Stream, w.l.Stderr, w.e.cfg.Logger
@@ -214,15 +219,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
 	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
 	shellCalls := newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells"))
-	operations := w.commands.wrap(withPolicyOperations(operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor), w.opAllowed))
-	first := compaction.Trigger("")
-	switch {
-	case s.clearing:
-		first = compaction.TriggerClear
-	case opts.Compact:
-		first = compaction.TriggerManual
-	}
-	comp, err := w.compactor(runCtx, s, sw, first, opts.CompactFocus)
+	manager := operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor)
+	operations := durableDispatch{Manager: w.commands.wrap(withPolicyOperations(manager, w.opAllowed)), log: s.log}
+	comp, err := w.compactor(runCtx, s, sw, initialCompaction(opts, s.clearing), opts.CompactFocus)
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +233,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	a.compactor, a.mode, a.stopApprovals = comp, w.mode, stopApprovals
+	comp.source = replaySource{log: s.log, tools: registry, servers: w.e.cfg.taskServers()}
 	a.prepare = w.liveInput(req)
 
 	builder := newContextBuilder(registry, model, req)
@@ -251,6 +251,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		SessionID:             s.id,
 		Inbox:                 a.inputs,
 		Restored:              s.restored,
+		Recovery:              s.recovery(),
+		UnrecordedCallError:   errUnknownOutcome.Error(),
+		RequestContext:        s.log.bindCursor,
 		Sessions:              s.store,
 		ContextBuilder:        builder,
 		LLM:                   comp,
@@ -325,8 +328,27 @@ func (w *wiring) continueWith(interrupt context.Context, req core.Request, next 
 	}
 }
 
-// Read the compaction log once, before preparing this run's inputs.
-func (w *wiring) compactions(ctx context.Context, id string) ([]compaction.Record, error) {
+func initialCompaction(opts engine.Options, clearing bool) compaction.Trigger {
+	if clearing {
+		return compaction.TriggerClear
+	}
+	if opts.Compact {
+		return compaction.TriggerManual
+	}
+
+	return ""
+}
+
+// Decode the compaction log once, before preparing this run's inputs.
+func (w *wiring) compactions(ctx context.Context, id string, prefix *restoredPrefix) ([]compaction.Record, error) {
+	// A projected history must be paired with the same summary.
+	if prefix != nil {
+		if prefix.key == "" {
+			return nil, compaction.ErrMismatch
+		}
+		records, _, err := summaryRecords(w.l.SessionsDir, id, prefix.key)
+		return records, err
+	}
 	log := compaction.OpenLog(w.l.SessionsDir, id)
 	records, corrupt, err := log.Records()
 	if err != nil {
@@ -347,6 +369,12 @@ func (w *wiring) compactions(ctx context.Context, id string) ([]compaction.Recor
 // compaction lives until the run ends.
 func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first compaction.Trigger, focus string) (*compactor, error) {
 	log := compaction.OpenLog(w.l.SessionsDir, string(s.id))
+	// Preparation needed the decoded records at store open. Recheck
+	// their digest after startup work, just before relying on the
+	// projected history. A changed summary or a rewind invalidates it.
+	if p := s.prefix; p != nil && (p.key == "" || p.key != summaryKey(w.l.SessionsDir, string(s.id))) {
+		return nil, compaction.ErrMismatch
+	}
 	records := s.records
 	var rec *compaction.Record
 	if n := len(records); n > 0 {
@@ -356,6 +384,13 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id, history)
 	if err != nil {
 		return nil, err
+	}
+	if s.prefix != nil {
+		for id, n := range s.prefix.Reasoned {
+			if _, seen := reasoned[id]; !seen {
+				reasoned[id] = n
+			}
+		}
 	}
 	emit := w.emit
 	if emit == nil {
@@ -373,9 +408,9 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	history.seedBefore(s.early)
 	history.workspace = w.l.Request.Workspace
 	c := &compactor{
-		history: history, clear: s.recovery,
+		history: history, clear: s.recoveredClear,
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
-		record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, clearID: s.clearID, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
+		anchor: s.anchor(), record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, clearID: s.clearID, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary
@@ -407,6 +442,9 @@ func (w *wiring) effortUpdates(ctx context.Context, sw *switcher, s runStore, re
 	items, err := allItems(ctx, s.store, s.id)
 	if err != nil {
 		return err
+	}
+	if p := s.prefix; p != nil {
+		sw.adaptive.restoreRouting(&p.resumeData)
 	}
 	sw.base = cmp.Or(firstEffort(items), reasoningEffort(req.Effort))
 	sw.updates = func(model string) bool { return w.e.models.EffortUpdates(req.Provider, model) }
