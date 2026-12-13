@@ -1,6 +1,6 @@
 # View of the ledger: compaction
 
-Started 2026-12-02, last updated 2026-12-12. [Ledger](LEDGER.md) holds intent and progress. [Bugs](BUGS-VIEW.md) holds the bug reports.
+Started 2026-12-02, last updated 2026-12-13. [Ledger](LEDGER.md) holds intent and progress. [Bugs](BUGS-VIEW.md) holds the bug reports.
 
 Marks: `[done]` finished · `[run]` an agent is working now · `[wait]` waits for the owner · `[next]` can start · `[later]` depends on something unfinished.
 
@@ -61,7 +61,7 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 | # | Item | Mark | Next |
 |---|---|---|---|
 | 173 | Verified tool outcomes | `[done]` | Local merge 62e52239 keeps late results and resolves failures by job ID |
-| P3 | [Checkpoint resume](P3-checkpoint-resume/README.md) | `[run]` | `ledger/P3-checkpoint-resume` compares full and checkpoint replay after integration |
+| P3 | [Checkpoint resume](P3-checkpoint-resume/README.md) | `[wait]` | `ledger/P3-checkpoint-resume` needs owner releases of uah-core and uagent |
 
 ## Order (from Claude)
 
