@@ -6,7 +6,9 @@ Publish any changed libraries and test uah against their release tags. Push `mai
 
 Confirm the approved versions and starting commits. For each repository set `version` without the leading `v`, `tag="v$version"` and `notes` to its notes file. Use an empty scratch directory `S` outside the checkout.
 
-Stop on a failed check. Never move a published tag. A fix needs a new, approved patch release.
+Stop and report a failed check. If a test fails before tagging, get approval for the fix, repeat the local checks and push the corrected commit to `main` for fresh CI. Rerun a hosted job only once and only for a documented infrastructure failure.
+
+Never move a published tag. A code fix after tagging needs an approved patch release.
 
 Before each Memoria command and commit, move untracked documentation folders such as `docs/assets/showcase/` to scratch. Restore them on exit.
 
