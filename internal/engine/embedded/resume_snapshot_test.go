@@ -124,7 +124,7 @@ func TestCheckpointDescriptorMustMatchValidatedSession(t *testing.T) {
 func TestCheckpointMissingSummaryIsMismatch(t *testing.T) {
 	c := &compactor{anchor: &resumeAnchor{}}
 	input := []llm.Item{{}}
-	_, err := c.historyForSummary(t.Context(), input)
+	_, err := c.historyForSummary(t.Context(), input, &compactionAsk{})
 	require.ErrorIs(t, err, compaction.ErrMismatch)
 	_, _, err = c.projectLocked(input)
 	require.ErrorIs(t, err, compaction.ErrMismatch)

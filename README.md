@@ -35,8 +35,8 @@ Contents:
 
 ## Features
 
-- **[Context preparation](#context-preparation):** every new session starts with one developer message of facts about its shell, sandbox, git state, and loaded instruction files, built from Markdown modules you can extend.
-- **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [check disk usage](docs/guide.md#54-list-search-and-delete-sessions) (`uah sessions du`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
+- **[Context preparation](#context-preparation):** Markdown modules supply the session’s shell, sandbox, Git and instruction facts. uah appends corrections as the work changes.
+- **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [check disk usage](docs/guide.md#54-list-search-and-delete-sessions) (`uah sessions du`), preview disposable build outputs (`uah sessions prune --caches`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
 - **[Subagents](docs/guide.md#33-subagents-and-agent-files):** Codex's multi-agent tools (`spawn_agent`, `send_input`, `wait_agent`), run in parallel in the background, with roles from Markdown or TOML agent files, per-subagent model and effort, and `fork_context`.
 - **[Goals](docs/guide.md#32-goals):** `/goal <objective>` continues the agent until it marks the goal complete with `update_goal`, up to 16 goal turns in one run, within a token budget, a cap on continuations, and no-progress guards.
 - **[Persistent mode](docs/guide.md#21-model-and-effort):** `-e persistent` or `/effort persistent` on gpt-6.3-astra runs Codex's persistent mode: Codex's instructions to keep working until the task is done and a 24-hour deadline for each run, renewed every 12 hours, kept through compaction and resume.
@@ -46,7 +46,7 @@ Contents:
 - **[Sandbox and approvals](docs/guide.md#41-permission-modes):** Seatbelt on macOS and bubblewrap on Linux; read-only, workspace, auto, and yolo modes on shift+tab; [command rules](docs/guide.md#42-command-rules) as Starlark `prefix_rule` entries; an auto-reviewer that decides escalations in auto mode.
 - **[Compaction](docs/guide.md#38-compaction-and-context):** the provider's own on OpenAI providers, else a summary with a state ledger of changed files, failing commands, and loaded skills, after old tool outputs are elided first; `/context` shows what fills the window.
 - **[Hooks](docs/guide.md#13-hooks):** Claude Code's contract (JSON on stdin, exit 2 blocks) for ten events, from `SessionStart` to `PermissionRequest`; project hooks run only after `uah hooks trust`.
-- **[Headless](docs/guide.md#6-headless-uah-exec):** `uah exec` with JSONL events, `-o` for the final answer, `--ephemeral`, and a tool policy (`--tools`, `--deny-tools`); [`uah review`](docs/guide.md#37-diff-and-review) runs `/review`'s read-only reviewer, with your instructions for any target, and leaves a session that `uah exec -s` continues with the findings.
+- **[Headless](docs/guide.md#6-headless-uah-exec):** `uah exec` with JSONL events, `-o` for the final answer, `--ephemeral`, and a tool policy (`--tools`, `--deny-tools`); [`uah review`](docs/guide.md#37-diff-and-review) runs `/review`'s read-only reviewer, with your instructions for any target, and leaves a session that `uah exec -s` continues with the findings. Use `--strict` to flag incomplete or unverified answers in CI.
 - **[Program status](docs/guide.md#57-status-for-the-terminal):** the TUI reports idle, working, blocked on an approval, a question, or a login, done, or failed, and each subagent's, as OSC 7501, for a terminal or a tool hosting it to show in a tab or a session list.
 - **[Usage](docs/guide.md#23-plan-usage):** the ChatGPT plan's rate limits in the footer and `uah usage`, how much of each session's input the prompt cache served, and [`uah stats`](docs/guide.md#58-token-statistics): every session's tokens by day, week, month, model, workspace, or source.
 
@@ -56,7 +56,7 @@ Contents:
 
 ---
 
-<!-- memoria:section id="usage" files="cmd/uah/main.go cmd/uah/models.go cmd/uah/run.go cmd/uah/review.go cmd/uah/reviewtext.go cmd/uah/resume.go cmd/uah/sessions.go cmd/uah/sessionsdu.go cmd/uah/sessionsrm.go internal/app/sessionid.go cmd/uah/tui.go cmd/uah/tuiconfig.go cmd/uah/print.go cmd/uah/completion.go cmd/uah/doctor.go internal/app/doctor.go internal/app/doctorchecks.go cmd/uah/flags.go cmd/uah/prompts.go internal/images/images.go internal/images/store.go internal/images/paths.go internal/images/clipboard/clipboard.go internal/images/clipboard/macos.go internal/images/clipboard/linux.go internal/images/clipboard/write.go internal/app/usershell.go internal/usershell/usershell.go internal/usershell/record.go internal/usershell/capture.go cmd/uah/usage.go internal/app/planusage.go cmd/uah/exit.go internal/codereview/codereview.go internal/codereview/output.go internal/codereview/display.go internal/gitdiff/diff.go internal/gitdiff/refs.go internal/history/history.go internal/history/recorder.go" -->
+<!-- memoria:section id="usage" files="cmd/uah/main.go cmd/uah/models.go cmd/uah/run.go cmd/uah/review.go cmd/uah/reviewjson.go cmd/uah/reviewtext.go cmd/uah/resume.go cmd/uah/sessions.go cmd/uah/sessionsdu.go cmd/uah/sessionsprune.go cmd/uah/sessionsrm.go internal/app/sessionid.go cmd/uah/tui.go cmd/uah/tuiconfig.go cmd/uah/print.go cmd/uah/completion.go cmd/uah/doctor.go internal/app/doctor.go internal/app/doctorchecks.go cmd/uah/flags.go cmd/uah/prompts.go internal/images/images.go internal/images/store.go internal/images/paths.go internal/images/clipboard/clipboard.go internal/images/clipboard/macos.go internal/images/clipboard/linux.go internal/images/clipboard/write.go internal/app/usershell.go internal/usershell/usershell.go internal/usershell/record.go internal/usershell/capture.go cmd/uah/usage.go internal/app/planusage.go cmd/uah/exit.go internal/codereview/codereview.go internal/codereview/output.go internal/codereview/recovery.go internal/codereview/display.go internal/codereview/validity.go internal/gitdiff/diff.go internal/gitdiff/refs.go internal/gitdiff/review.go internal/gitdiff/reviewgit.go internal/gitdiff/reviewmodules.go internal/gitdiff/reviewlines.go internal/history/history.go internal/history/recorder.go" -->
 ## Where to start
 
 - **Trying uah for the first time:** [Get started](#get-started), then the [keys](#keys).
@@ -163,10 +163,12 @@ uah keeps everything of its own in `~/.uah`, not `~/.codex`; the [configuration]
 
 ---
 
-<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go" -->
+<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go internal/app/context.go internal/systemskills/skills/uah-customization/SKILL.md" -->
 ## Context preparation
 
 Every new session, a subagent's included, starts with one message of facts the model would otherwise learn by failing: which shell runs its commands and which constructs break there (fish, zsh, macOS's bash 3.2, BSD flags), what the sandbox lets it write and where its private `$TMPDIR` is, the git branch and status, which AGENTS.md and CLAUDE.md files are already loaded, and how to size command output. In the agent benchmark, v1.8.0 took 13% less wall time and ran 39% fewer failed commands than v1.7.5, which had no such message.
+
+On submit, resume or fork, uah appends corrections when the Git checkout, applied permissions or project instructions change. Earlier messages stay in place. The context preview and the session list only additional writable roots the sandbox accepts. Moving the session to another workspace retires the old directory rules. If the project or workspace directory is replaced while a run is live, a patch must wait until uah can verify the instructions again. A task naming `api/main.go` also gets the rules in `api/`. If a patch introduces a target with unseen rules, `apply_patch` returns them for review before writing.
 
 The text comes from Markdown modules with front matter that says when each applies. Add your own in `~/.uah/prompts/context.d/`, share a project's in `.uah/context.d/`, or turn on a library module (`go`, `python-venv`, `node`, `rust`, `docker`, `git-lfs`) with `[context] modules = ["go"]`. `uah context` shows which modules apply in a workspace and why:
 
@@ -255,11 +257,14 @@ This repository's own [.uah/config.toml](.uah/config.toml) is a working project 
 
 ---
 
-<!-- memoria:section id="development" files="scripts/memoria-pin .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
+<!-- memoria:section id="development" files="AGENTS.md scripts/memoria-pin .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
 ## Development
+
+Start with the [agent index](AGENTS.md), [trace a turn through the modules](docs/agents/modules.md) or [make and verify a change](docs/agents/changes.md).
 
 Tests need no model or tokens: the engine runs against `testing/fakellm`, a scripted Responses API, and session and TUI tests also run on uagent's fake runner through `harnesstest.RunnerEngine`, a test-only engine. One test drives the real `uah-core-runner` and the embedded engine with the same script and requires the same events; `go test -short` skips it. Tests never read your `~/.uah` or `~/.codex`: each package that could runs through `harnesstest.IsolatedMain`, which gives it a temporary `UAH_HOME`, `HOME`, and `CODEX_HOME`. Tests that need real repositories make them with `harnesstest.Git`, which reads no user or system git configuration.
 
+<!-- memoria:export id="development-commands" -->
 ```sh
 go run ./cmd/uah --version   # build and run
 go test -race ./...          # unit and end-to-end tests
@@ -267,6 +272,7 @@ go test -race -short ./...   # the same without the slow ones (backoff waits, bu
 golangci-lint run ./...      # lint (golangci-lint v2.15.0)
 scripts/memoria-pin check    # check docs with the CI version of Memoria (Python 3)
 ```
+<!-- /memoria:export -->
 
 The title image is [docs/assets/title.html](docs/assets/title.html), drawn in the TUI's colors and captured with headless Chrome: `chrome --headless=new --force-device-scale-factor=2 --default-background-color=00000000 --window-size=1130,1400 --screenshot=uah.png title.html`, then `magick uah.png -trim +repage uah.png`.
 
@@ -301,7 +307,7 @@ Each part of uah is documented next to its code:
 | [Engine](internal/engine/README.md) | uah-core run in process, and what varies by provider and model |
 | [Patches](internal/patch/README.md) | `apply_patch`, its format, and its diffs |
 | [Instructions](internal/instructions/README.md) | AGENTS.md discovery, the system prompt, and skills |
-| [Context preparation](internal/contextprep/README.md) | The message every new session starts with |
+| [Context preparation](internal/contextprep/README.md) | Opening facts and later corrections |
 | [Sandbox](internal/sandbox/README.md) | Seatbelt and bubblewrap profiles |
 | [Approvals](internal/approval/README.md), [rules](internal/rules/README.md), [auto-review](internal/review/README.md) | Who decides that a command runs, and in what order |
 | [Hooks](internal/hooks/README.md) | Every hook event and its payload |

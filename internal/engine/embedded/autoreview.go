@@ -18,6 +18,7 @@ import (
 	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/review"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // keepEntries is how many of the session's latest transcript entries the
@@ -55,6 +56,10 @@ func (t *transcript) observe(e core.Event) {
 	defer t.mu.Unlock()
 	switch v := e.(type) {
 	case core.UserMessage:
+		v.Text = session.UserText(v.ID, v.Text)
+		if v.Text == "" {
+			return
+		}
 		if contextprep.IsPrepared(v.Text) {
 			return // uah's, not the user's, in a session from before the developer role
 		}

@@ -158,6 +158,7 @@ func TestTUI_EditTheDraftInTheEditor(t *testing.T) {
 
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("• an image")
+	dr.waitIdle()
 	reqs := llm.Requests()
 	require.Len(t, reqs, 1)
 	assert.Equal(t, []string{want}, reqs[0].UserTexts)

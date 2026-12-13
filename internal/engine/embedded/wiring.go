@@ -48,7 +48,7 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 		e: b.e, l: l, getenv: b.e.cfg.Getenv, emit: start.emit, notify: start.opts.Notify, ask: start.opts.Ask,
 		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
 		tier: start.opts.ServiceTier, adaptive: start.opts.AdaptiveEffort, settings: start.opts.Settings,
-		mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants,
+		subagent: start.opts.Subagent, mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants, cacheLease: start.opts.CacheLease,
 	}
 	b.e.runs.started()
 	a, err := w.start(ctx, start.opts)
@@ -70,10 +70,11 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 // Each step that opens a resource adds its closer; once the coordinator
 // starts, its goroutine owns them.
 type wiring struct {
-	e      *Engine
-	l      harness.Launch
-	getenv func(string) string
-	emit   func(core.Event)
+	subagent bool
+	e        *Engine
+	l        harness.Launch
+	getenv   func(string) string
+	emit     func(core.Event)
 	// notify reaches the session after the run ends (nil: emit only).
 	notify func(core.Event)
 	ask    approval.Ask
@@ -98,12 +99,14 @@ type wiring struct {
 	settings func() engine.LiveSettings
 	// mode is the run's permission mode, which Run.SetMode changes.
 	mode *modeCell
+	// prepared holds the effective developer messages at the last submit.
+	prepared *preparedState
 	// grants are the session's grants (engine.Options.Grants), whose
 	// directories each command's and patch's policy adds (policy).
-	grants *sandbox.Grants
-	// bashTools, when set, keeps Bash's definition in each model request
-	// in step with the mode.
-	bashTools func([]llm.Tool) []llm.Tool
+	grants     *sandbox.Grants
+	cacheLease session.GoCacheLease
+	// bash, when set, is the definition before the mode-specific notes.
+	bash *llm.Tool
 	// opAllowed, under a tool policy, reports whether an operation the
 	// coordinator adds may run (policyOperations).
 	opAllowed func(operation.Operation) bool
@@ -163,7 +166,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if req.SessionID == "" {
 		req.SessionID = uuid.NewString() // as openStore would, so the prepared context knows it
 	}
-	messages = w.prepared(ctx, req, w.withMentions(req, messages))
+	messages = w.withMentions(req, messages)
 	model, sw, err := w.client(req, opts)
 	if err != nil {
 		return nil, err
@@ -178,7 +181,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	} else if sc != nil && len(sc.Approve) > 0 {
 		w.ask = sc.ask(w.ask, w.mode.get) // before the auto-reviewer, as a rule would be
 	}
-	s, err := w.openStore(ctx, req, messages)
+	s, err := w.openStore(ctx, req, messages, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -190,8 +193,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// The run stops through the inbox; the harness cancels only after the grace period.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w.closers = append(w.closers, closer{close: func() error { cancel(); return nil }})
-	// An interrupt ends the approvals at once: the coordinator waits for
-	// them before it reads the stop.
+	// Cancel approval and goal preparation directly on interrupt.
+	// The coordinator cannot read the inbox stop while waiting for them.
 	approvals, stopApprovals := context.WithCancel(runCtx)
 	w.closers = append(w.closers, closer{close: func() error { stopApprovals(); return nil }})
 
@@ -206,7 +209,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 			return nil, err
 		}
 	}
-	sw.tools = w.bashTools
+	sw.permissions = w.permissionRequest(req)
 	sw.images = w.e.pastedImages
 	sw.stream, sw.text, sw.diag, sw.logger = w.emit, opts.Stream, w.l.Stderr, w.e.cfg.Logger
 	sw.adaptive.steps = session.AdaptiveSteps(opts.AdaptiveEffort)
@@ -214,20 +217,24 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		return nil, err
 	}
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
-	manager := operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id)), newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells")), newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor)
+	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
+	shellCalls := newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells"))
+	manager := operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor)
 	operations := durableDispatch{Manager: w.commands.wrap(withPolicyOperations(manager, w.opAllowed)), log: s.log}
-	comp, err := w.compactor(runCtx, s, sw, initialCompaction(opts), opts.CompactFocus)
+	comp, err := w.compactor(runCtx, s, sw, initialCompaction(opts, s.clearing), opts.CompactFocus)
 	if err != nil {
 		return nil, err
 	}
+	// A newer journaled marker can outlive a stale sidecar.
+	comp.pendingClearID = cmp.Or(clearRequestID(s.clearID), opts.ClearID)
 	w.closers = append(w.closers, closer{close: comp.stop})
-	a, err := newAgent(runCtx, cancel, sw, s.restored, req.Effort, messages, s.early != nil)
+	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
 		return nil, err
 	}
 	a.compactor, a.mode, a.stopApprovals = comp, w.mode, stopApprovals
-	comp.source = replaySource{log: s.log, tools: registry}
-	a.mentioned = func(in core.UserInput) []core.UserInput { return w.withMentions(req, []core.UserInput{in}) }
+	comp.source = replaySource{log: s.log, tools: registry, servers: w.e.cfg.taskServers()}
+	a.prepare = w.liveInput(req)
 
 	builder := newContextBuilder(registry, model, req)
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
@@ -235,6 +242,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
 	observerID := s.store.AddObserver(obs.observe)
+	historyID := s.store.AddObserver(comp.history.record)
+	deliveryID := s.store.AddObserver(agentCalls.observe)
+	shellDeliveryID := s.store.AddObserver(shellCalls.observe)
 	prefetchID := s.store.AddObserver(prefetch.observe) // after obs, which writes the response first
 	coord := coordinator.New(coordinator.Dependencies{
 		ToolHeartbeatInterval: toolHeartbeatInterval,
@@ -251,36 +261,75 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		Operations:            operations,
 		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),
 		EffortUpdate:          sw.effortUpdate,
-		Continue:              continueWith(opts.Continue),
+		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})
-	w.launch(runCtx, a, coord, obs, func() { s.store.RemoveObserver(prefetchID); s.store.RemoveObserver(observerID) })
+	w.launch(runCtx, a, coord, obs, func() {
+		s.store.RemoveObserver(prefetchID)
+		s.store.RemoveObserver(shellDeliveryID)
+		shellCalls.releaseWaits()
+		s.store.RemoveObserver(deliveryID)
+		agentCalls.releaseWaits()
+		s.store.RemoveObserver(historyID)
+		s.store.RemoveObserver(observerID)
+	})
 
 	return a, nil
 }
 
 // continueWith is the coordinator's Continue: the message the session
 // keeps the run going with, as an inbox input (nil without one).
-func continueWith(next func(context.Context) *core.UserInput) func(context.Context) []inbox.Input {
+func (w *wiring) continueWith(interrupt context.Context, req core.Request, next func(context.Context) *engine.Continuation) func(context.Context) []inbox.Input {
 	if next == nil {
 		return nil
 	}
 
 	return func(ctx context.Context) []inbox.Input {
+		if interrupt.Err() != nil {
+			return nil
+		}
 		in := next(ctx)
 		if in == nil {
 			return nil
 		}
-		input, err := messageInput(*in)
-		if err != nil {
+		// Goal edits can introduce new skills even when context
+		// preparation is off. Use the same worker as a live steer.
+		// Only this coordinator can accept a completed draft.
+		probe, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ready := make(chan liveBatch, 1)
+		go func() {
+			ready <- w.liveInput(req)(probe, &in.Input, "")
+		}()
+		var batch liveBatch
+		select {
+		case batch = <-ready:
+		case <-interrupt.Done():
+			return nil
+		case <-ctx.Done():
 			return nil
 		}
+		if interrupt.Err() != nil || ctx.Err() != nil || !in.Accept() {
+			return nil
+		}
+		messages := batch.messages
+		if batch.commit != nil {
+			messages = batch.commit()
+		}
+		inputs := make([]inbox.Input, 0, len(messages))
+		for _, m := range messages {
+			input, err := messageInput(m)
+			if err != nil {
+				return nil
+			}
+			inputs = append(inputs, input)
+		}
 
-		return []inbox.Input{input}
+		return inputs
 	}
 }
 
-func initialCompaction(opts engine.Options) compaction.Trigger {
-	if opts.Clear {
+func initialCompaction(opts engine.Options, clearing bool) compaction.Trigger {
+	if clearing {
 		return compaction.TriggerClear
 	}
 	if opts.Compact {
@@ -290,18 +339,20 @@ func initialCompaction(opts engine.Options) compaction.Trigger {
 	return ""
 }
 
-// compactor wraps the switcher with the session's compactions and seeds the
-// context in use from the session's last response. ctx is the run's: a
-// compaction lives until the run ends.
-func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first compaction.Trigger, focus string) (*compactor, error) {
-	log := compaction.OpenLog(w.l.SessionsDir, string(s.id))
-	records, corrupt, cuts, err := s.compactionState(log, w.l.SessionsDir)
+// Decode the compaction log once, before preparing this run's inputs.
+func (w *wiring) compactions(ctx context.Context, id string, prefix *restoredPrefix) ([]compaction.Record, error) {
+	// A projected history must be paired with the same summary.
+	if prefix != nil {
+		if prefix.key == "" {
+			return nil, compaction.ErrMismatch
+		}
+		records, _, err := summaryRecords(w.l.SessionsDir, id, prefix.key)
+		return records, err
+	}
+	log := compaction.OpenLog(w.l.SessionsDir, id)
+	records, corrupt, err := log.Records()
 	if err != nil {
 		return nil, err
-	}
-	var rec *compaction.Record
-	if n := len(records); n > 0 {
-		rec, records = &records[n-1], records[:n-1]
 	}
 	if corrupt > 0 && w.e.cfg.Logger != nil {
 		w.e.cfg.Logger.WarnContext(ctx, "skipped unreadable lines in the compaction log",
@@ -309,7 +360,28 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 			slog.Int("lines", corrupt),
 		)
 	}
-	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id)
+
+	return records, nil
+}
+
+// compactor wraps the switcher with the session's compactions and seeds the
+// context in use from the session's last response. ctx is the run's: a
+// compaction lives until the run ends.
+func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first compaction.Trigger, focus string) (*compactor, error) {
+	log := compaction.OpenLog(w.l.SessionsDir, string(s.id))
+	// Preparation needed the decoded records at store open. Recheck
+	// their digest after startup work, just before relying on the
+	// projected history. A changed summary or a rewind invalidates it.
+	if p := s.prefix; p != nil && (p.key == "" || p.key != summaryKey(w.l.SessionsDir, string(s.id))) {
+		return nil, compaction.ErrMismatch
+	}
+	records := s.records
+	var rec *compaction.Record
+	if n := len(records); n > 0 {
+		rec, records = &records[n-1], records[:n-1]
+	}
+	history := newToolHistory()
+	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id, history)
 	if err != nil {
 		return nil, err
 	}
@@ -333,10 +405,26 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		return cfg.BeforeCompact(ctx, string(s.id), t)
 	}
 
-	return &compactor{
+	history.seedBefore(s.early)
+	history.workspace = w.l.Request.Workspace
+	c := &compactor{
+		history: history, clear: s.recoveredClear,
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
-		anchor: s.anchor(), record: rec, older: records, cuts: cuts, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
-	}, nil
+		anchor: s.anchor(), record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, clearID: s.clearID, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
+	}
+	if w.prepared != nil {
+		c.boundary = s.boundary
+		c.scopes = &w.prepared.pending
+		c.prepared = w.prepared
+		// Replay already counted retried notifications. Keep them in
+		// early for delivery and handoff, and count only new inputs here.
+		for _, item := range s.early[s.borrowed:] {
+			c.recordLiveInput(s.id, item)
+		}
+		s.store.AddObserver(c.recordLiveInput)
+	}
+
+	return c, nil
 }
 
 // effortUpdates turns effort updates on for the run when they are on and
@@ -375,7 +463,7 @@ func (w *wiring) remoteCompaction() bool {
 
 // newAgent opens the inbox and submits the initial settings and messages,
 // unless openStore recorded them (recorded).
-func newAgent(ctx context.Context, cancel context.CancelFunc, sw *switcher, restored sessionstore.ResumeState, effort string, messages []core.UserInput, recorded bool) (*agent, error) {
+func (w *wiring) newAgent(ctx context.Context, cancel context.CancelFunc, sw *switcher, restored sessionstore.ResumeState, effort string, messages []core.UserInput, recorded bool) (*agent, error) {
 	inputs, err := inbox.New(ctx, restored.ExternalInputIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the inbox: %w", err)
@@ -385,7 +473,11 @@ func newAgent(ctx context.Context, cancel context.CancelFunc, sw *switcher, rest
 		return nil, err
 	}
 	if !recorded {
-		if err := a.SetEffort(effort); err != nil {
+		settings, err := w.openingSettings(effort)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.submit(settings); err != nil {
 			return nil, err
 		}
 		for _, m := range messages {
@@ -432,6 +524,11 @@ func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordin
 		err := runCoordinator(ctx, coord)
 		a.llm.settle(5 * time.Second) // a canceled request ends promptly
 		detach()
+		if (w.subagent || isSubagent(string(obs.sessionID))) && w.emit != nil {
+			if facts := a.compactor.history.handoff(); len(facts) != 0 {
+				w.emit(engine.ChildOutcomes{At: time.Now(), Outcomes: facts})
+			}
+		}
 		if oerr := obs.err(); oerr != nil {
 			err = oerr
 		}

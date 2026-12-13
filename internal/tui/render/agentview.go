@@ -39,7 +39,7 @@ func FrameInset(s state.State, w, h int) int {
 func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	v := s.View
 	if c.view == nil || c.viewID != v.ID || c.viewGen != v.Gen {
-		c.view, c.viewID, c.viewGen = &Cache{styles: c.styles, entries: map[string]cacheEntry{}, maxScroll: -1}, v.ID, v.Gen
+		c.view, c.viewID, c.viewGen = &Cache{parent: c, styles: c.styles, entries: map[string]cacheEntry{}, maxScroll: -1}, v.ID, v.Gen
 	}
 	inset := FrameInset(s, f.Width, f.Height)
 	inner := f
@@ -56,6 +56,7 @@ func agentScreen(s state.State, c *Cache, f Frame) (string, int) {
 	out, row := screen(st, c.view, inner)
 	top := 1 + inset // the band, under the frame's top edge
 	c.maxScroll, c.bottom, c.scrolled = c.view.maxScroll, c.view.bottom, c.view.scrolled
+	c.pastTop, c.anchorTail = c.view.pastTop, c.view.anchorTail
 	c.pill, c.top = c.view.pill, c.view.top+top // the agent view takes no selection
 	if c.pill.row >= 0 {
 		c.pill.from, c.pill.to = c.pill.from+inset, c.pill.to+inset

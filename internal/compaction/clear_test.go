@@ -1,6 +1,7 @@
 package compaction_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/persistent"
 )
 
 func TestClear_DropsEverythingBeforeIt(t *testing.T) {
@@ -20,6 +23,41 @@ func TestClear_DropsEverythingBeforeIt(t *testing.T) {
 	got, err := compaction.Apply(history, rec)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"system: sys", "user: new"}, texts(got), "no user message and no summary from before the clear")
+}
+
+func TestClear_PreparationOffKeepsPersistentMode(t *testing.T) {
+	mode := persistent.ModeMessage("Keep checking.", false)
+	history := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleDeveloper, mode),
+		msg(llm.RoleDeveloper, contextprep.Open+"\nold\n"+contextprep.Close),
+		msg(llm.RoleDeveloper, contextprep.Update(contextprep.SandboxTopic, "previous mode")),
+		msg(llm.RoleUser, "before"), msg(llm.RoleAssistant, "done"),
+		msg(llm.RoleDeveloper, contextprep.Update(contextprep.DirectoryPrefix+"api", "stale")),
+		msg(llm.RoleUser, "after"),
+	}
+	rec, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: history, Trigger: compaction.TriggerClear, ResetContext: "developer:id",
+	}, compaction.Env{})
+	require.NoError(t, err)
+	got, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"system: sys", "developer: " + mode, "user: after"}, texts(got))
+}
+
+func TestClear_PendingRulesAndSkillStayWithTask(t *testing.T) {
+	history := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "before"), msg(llm.RoleAssistant, "done"),
+		msg(llm.RoleDeveloper, contextprep.Open+"\ncurrent\n"+contextprep.Close),
+		msg(llm.RoleDeveloper, "<skill>\n<name>deploy</name>\n</skill>"),
+		msg(llm.RoleDeveloper, contextprep.Update(contextprep.DirectoryPrefix+"api", "current")),
+		msg(llm.RoleUser, "$deploy api/main.go"),
+	}
+	assert.Equal(t, 3, compaction.Coverable(history))
+	rec, err := compaction.NewClear(history, time.Now())
+	require.NoError(t, err)
+	got, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	assert.Equal(t, history[3:], got[1:])
 }
 
 func TestClear_ALaterCompactionKeepsOnlyMessagesAfterIt(t *testing.T) {
@@ -65,5 +103,53 @@ func TestClear_RepeatProjectedHistory(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, texts(view), "user: inherited")
 		require.Contains(t, texts(view), "user: pending")
+	}
+}
+
+func TestClear_PendingInstructionsStaySupersededAfterElision(t *testing.T) {
+	t.Parallel()
+	history := []llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "before"), msg(llm.RoleAssistant, "done")}
+	clear, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: history, Trigger: compaction.TriggerClear, ResetContext: "response:before",
+	}, compaction.Env{})
+	require.NoError(t, err)
+	obsolete := msg(llm.RoleDeveloper, contextprep.Update(contextprep.DirectoryPrefix+"api", "obsolete policy"))
+	steer := msg(llm.RoleUser, "read api/item.go")
+	fresh := msg(llm.RoleDeveloper, contextprep.Open+"\nnew baseline\n"+contextprep.Close)
+	later := append(history, obsolete, steer, fresh)
+	later = append(later, calls(14, func(int) int { return 500 })...)
+	later = append(later, msg(llm.RoleUser, "continue"))
+	check := func(view []llm.Item) {
+		t.Helper()
+		require.NotContains(t, view, obsolete)
+		require.Contains(t, view, steer)
+		require.Contains(t, view, fresh)
+	}
+	before, err := compaction.Apply(later, clear)
+	require.NoError(t, err)
+	check(before)
+	for _, shape := range []compaction.ElideShape{compaction.ShapeStub, compaction.ShapeDelete} {
+		env := compaction.Env{Window: 100_000, Limit: 50_000, Settings: compaction.Settings{Elision: compaction.DefaultElision}}
+		env.Settings.Elision.Shape = shape
+		req := compaction.Request{Input: later, Latest: &clear, Trigger: compaction.TriggerAuto, Start: time.Now()}
+		r, err := (compaction.Automatic{}).Compact(t.Context(), req, env)
+		require.NoError(t, err)
+		require.Equal(t, compaction.StrategyElide, r.Stats.Strategy)
+		require.Equal(t, compaction.TriggerAuto, r.Trigger)
+		require.Equal(t, clear.Covered, r.Covered)
+		view, err := compaction.Apply(later, r)
+		require.NoError(t, err)
+		check(view)
+		require.Equal(t, view[1:], compaction.ProjectTail(later[1+r.Covered:], r))
+		req.Latest, req.Trigger = &r, compaction.TriggerManual
+		env.Summarize = func(_ context.Context, view []llm.Item) (compaction.Summary, error) {
+			check(view)
+			return compaction.Summary{Text: "summary"}, nil
+		}
+		summary, err := (compaction.Automatic{}).Compact(t.Context(), req, env)
+		require.NoError(t, err)
+		after, err := compaction.Apply(later, summary)
+		require.NoError(t, err)
+		check(after)
 	}
 }

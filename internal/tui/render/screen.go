@@ -3,9 +3,7 @@ package render
 import (
 	"cmp"
 	"fmt"
-	"math"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -42,15 +40,26 @@ func Screen(s state.State, c *Cache, f Frame) (string, int) {
 	return strings.Join(c.styles.overlayPeek(strings.Split(out, "\n"), s, f.Width, f.Height), "\n"), row
 }
 
+// ForgetWindow retires the last frame's hit targets. A click can arrive
+// between replacing the transcript and drawing its first frame.
+func (c *Cache) ForgetWindow() {
+	c.rows, c.window, c.pill = nil, nil, cells{row: -1}
+	if c.view != nil {
+		c.view.rows, c.view.window = nil, nil
+	}
+}
+
 func screen(s state.State, c *Cache, f Frame) (string, int) {
+	c.ForgetWindow()
 	if f.Width <= 0 || f.Height <= 0 {
 		return "", 0
 	}
+	if c.view != nil && s.View == nil {
+		c.view, c.viewID, c.viewGen = nil, "", 0
+	}
 	c.styles.setLinks(s)
 	c.styles.setGraphics(s)
-	if len(s.Items) == 0 && len(c.entries) > 0 {
-		c.entries = map[string]cacheEntry{} // /clear, /new, or a reload: the old lines go
-	}
+	c.prepareLayout(&s, f.Width)
 	if s.Mode == state.ModePicker {
 		return c.styles.picker(s, f), -1
 	}
@@ -85,10 +94,10 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 
 	height := max(f.Height-len(top)-len(bottom), 1)
 	var head []string
-	if !s.Details && s.SessionID != "" {
+	if !s.Details && s.SessionID != "" && s.OlderRuns == 0 {
 		head = c.styles.banner(s, f.Version, f.Width)
 	}
-	body := transcript(s, c, f.Width, height, head)
+	body := transcript(s, c, f, height, head)
 	lines := make([]string, 0, f.Height)
 	lines = append(lines, top...)
 	lines = append(lines, body...)
@@ -156,193 +165,6 @@ func fitAgentsLine(rows []string, room int) []string {
 	}
 
 	return rows
-}
-
-// transcript returns exactly height lines ending at the scroll position,
-// rendering items from the bottom up and stopping once the window is full.
-// head, when the whole transcript fits above the scroll position, comes
-// first: the banner. Only the window's lines are copied; the items below
-// it are counted.
-func transcript(s state.State, c *Cache, w, height int, head []string) []string {
-	if scroll, ok := backtrackScroll(s, c, w, height); ok {
-		s.Scroll = scroll
-	}
-	d := c.gather(s, w, height)
-	total := d.count // the transcript's lines: head's, then the items'
-	c.maxScroll = -1
-	if d.whole {
-		if n := len(head); n > 0 && head[n-1] == "" && d.count > 0 && d.first == "" {
-			head = head[:n-1] // one blank line between the banner and an item that starts with one
-		}
-		total += len(head)
-		c.maxScroll = max(total-height, 0)
-		if n := len(head); d.banner >= 0 && n > 0 {
-			d.scroll = total - 1 - min(d.banner, n-1) // anchored in the banner
-		}
-	} else {
-		head = nil
-	}
-	end := total - min(d.scroll, max(total-height, 0))
-	start := max(end-height, 0)
-	window, refs := c.windowLines(s, w, d, head, total, start, end)
-	out := make([]string, 0, height)
-	for range height - len(window) {
-		out = append(out, "")
-	}
-	for _, l := range window {
-		out = append(out, ansi.Truncate(l, w, ""))
-	}
-	switch {
-	case s.Find != nil:
-		c.styles.fade(out[height-len(window):], start, 0, 0)
-	case s.Backtrack != nil:
-		c.styles.fade(out[height-len(window):], start, total-d.under-d.selected, d.selected)
-	}
-	c.scrolled, c.bottom = total-end, state.TextPos{}
-	if len(refs) > 0 {
-		c.bottom = refs[len(refs)-1]
-	}
-	c.selectWindow(s, out, refs)
-	c.markMatches(s, out)
-	c.notes(s, out, w)
-
-	return out
-}
-
-// gathered are the items a window draws, from the bottom up.
-type gathered struct {
-	rev  [][]string // the lines of the items in the window, bottom item first
-	keys []string   // each of rev's items
-	// count is the lines of the items walked, scroll how many of them lie
-	// below the window, and below the lines of the walked items under rev's,
-	// which are counted, not kept. whole says every item was walked, and
-	// first is the top one's first line.
-	count, scroll, below int
-	whole                bool
-	first                string
-	// banner is the anchor's line when it is in the banner, else -1.
-	banner int
-	// under and selected place the message selected to go back to: the
-	// lines under it and its own.
-	under, selected int
-}
-
-// gather walks the items from the bottom up until the window is full,
-// keeping the lines of the items in it. A pinned window ends at its anchor
-// (state/scroll.go): the lines below the anchor are the scroll, however
-// many arrived since.
-func (c *Cache) gather(s state.State, w, height int) gathered {
-	anchor := -2 // the anchor's item, or -2 for none
-	if focusKey(s) == "" && s.Anchor.Key != "" && s.Pinned() {
-		anchor = s.Order(s.Anchor.Key)
-	}
-	d := gathered{scroll: s.Scroll, under: -1, banner: -1}
-	need := height + d.scroll
-	if anchor == -1 {
-		d.banner = s.Anchor.Line
-	}
-	if anchor >= -1 {
-		need = math.MaxInt // until the anchor is found, the banner after every item
-	}
-	i := len(s.Items) - 1
-	for ; i >= 0 && d.count < need; i-- {
-		own, blank := c.spacedLines(&s, i, w)
-		n := len(own)
-		if blank {
-			n++
-		}
-		if n == 0 {
-			continue
-		}
-		if i <= anchor {
-			// The anchor's line; an item the view does not draw anchors at
-			// the end of the drawn item above it.
-			line := n - 1
-			if i == anchor {
-				line = min(s.Anchor.Line, line)
-			}
-			d.scroll, anchor = d.count+n-1-line, -2
-			need = d.scroll + height
-		}
-		if s.Backtrack != nil && s.Items[i].Key == s.Backtrack.Key {
-			d.under, d.selected = d.count, n
-		}
-		d.first = ""
-		if !blank {
-			d.first = own[0]
-		}
-		if anchor >= -1 || d.count+n <= d.scroll {
-			d.below += n // under the window, or under the anchor not found yet
-		} else {
-			d.rev, d.keys = append(d.rev, withBlank(own, blank)), append(d.keys, s.Items[i].Key)
-		}
-		d.count += n
-	}
-	d.whole = i < 0
-
-	return d
-}
-
-// windowLines are the transcript's lines [start, end) and the line each one is,
-// in a transcript of total lines that starts with head. They are the
-// gathered items' lines, unless the window moved down from the scroll (a
-// transcript shorter than the scroll, an anchor in the banner, or one not
-// found): then the items are walked again for it.
-func (c *Cache) windowLines(s state.State, w int, d gathered, head []string, total, start, end int) ([]string, []state.TextPos) {
-	kept := linesIn(d.rev)
-	if end > len(head) && (total-end < d.below || max(start, len(head)) < total-d.below-kept) {
-		d.rev, d.keys, d.below = c.itemsIn(s, w, total-end, total-start)
-		kept = linesIn(d.rev)
-	}
-	lines := make([]string, 0, end-start)
-	refs := make([]state.TextPos, 0, end-start)
-	for l := start; l < min(end, len(head)); l++ {
-		lines = append(lines, head[l])
-		refs = append(refs, state.TextPos{Key: state.BannerKey, Line: l})
-	}
-	at := total - d.below - kept // the transcript line rev's top item starts on
-	for j, item := range slices.Backward(d.rev) {
-		for l := max(start-at, 0); l < min(end-at, len(item)); l++ {
-			lines = append(lines, item[l])
-			refs = append(refs, state.TextPos{Key: d.keys[j], Line: l})
-		}
-		at += len(item)
-	}
-
-	return lines, refs
-}
-
-// itemsIn are the lines, bottom item first, and the keys of the items with
-// lines in [from, to) counted from the transcript's bottom, and the lines
-// of the items below them.
-func (c *Cache) itemsIn(s state.State, w, from, to int) (rev [][]string, keys []string, below int) {
-	count := 0
-	for i := len(s.Items) - 1; i >= 0 && count < to; i-- {
-		own, blank := c.spacedLines(&s, i, w)
-		n := len(own)
-		if blank {
-			n++
-		}
-		switch {
-		case n == 0:
-		case count+n <= from:
-			below += n
-		default:
-			rev, keys = append(rev, withBlank(own, blank)), append(keys, s.Items[i].Key)
-		}
-		count += n
-	}
-
-	return rev, keys, below
-}
-
-func linesIn(items [][]string) int {
-	n := 0
-	for _, lines := range items {
-		n += len(lines)
-	}
-
-	return n
 }
 
 func (st *Styles) headerLine(s state.State, w int) string {
@@ -546,7 +368,7 @@ func (st *Styles) compactFooter(s state.State, w int) string {
 	}
 	left := line(full)
 	hint := compactHint(s)
-	if s.Scroll > 0 {
+	if s.Scroll > 0 && s.CanScrollTranscript() {
 		hint = "scrolled up · end returns "
 	}
 	if s.Shell {

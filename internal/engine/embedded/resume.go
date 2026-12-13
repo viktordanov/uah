@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uagent/harness"
@@ -24,12 +26,13 @@ import (
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/patch"
 )
 
 // A checkpoint is disposable. The session, compactions (including any
 // ledger and provider item), goals and image files keep their normal
 // owners. Bind the projected input to the exact durable compaction log.
-const resumeVersion = "uah-2:"
+const resumeVersion = "uah-6:"
 
 type resumeData struct {
 	Recovery coordinator.Recovery
@@ -40,6 +43,8 @@ type resumeData struct {
 	Metadata []sessionstore.Item
 	Reasoned compaction.Reasoned
 	Fork     *forkProjection
+	Recent   taskIndex
+	Servers  string // digest of the names that could select resources instead of task paths
 	Active   activeRecords
 }
 
@@ -99,9 +104,15 @@ func summaryRecords(dir, id, expected string) ([]compaction.Record, string, erro
 
 // PrepareCheckpoint runs under the harness session lock. Both the
 // operation scan and the coordinator fall back on any validation failure.
-func (backend) PrepareCheckpoint(ctx context.Context, req core.Request, dir string) harness.Checkpoint {
+func (b backend) PrepareCheckpoint(ctx context.Context, req core.Request, dir string) harness.Checkpoint {
+	// A child must know which terminal facts it inherited even if it
+	// never compacts again. Restore its observer from the entire log.
+	start, _ := ctx.Value(startKey{}).(startValue)
+	if start.opts.Subagent || isSubagent(req.SessionID) {
+		return harness.Checkpoint{}
+	}
 	seed := readPrefix(ctx, dir, req.SessionID)
-	if seed == nil {
+	if seed == nil || seed.Servers != taskServerKey(b.e.cfg.taskServers()) {
 		return harness.Checkpoint{}
 	}
 	cp := seed.Checkpoint
@@ -155,8 +166,9 @@ func (l *logStore) bindCursor(ctx context.Context, id session.TurnID) context.Co
 // replaySource also reopens the authoritative prefix when a later
 // compaction needs to choose a new boundary.
 type replaySource struct {
-	log   *logStore
-	tools tool.Registry
+	log     *logStore
+	tools   tool.Registry
+	servers []string
 }
 
 func (s replaySource) reconstruct(ctx context.Context, items []sessionstore.Item) (*coordinator.Recovery, error) {
@@ -176,10 +188,11 @@ func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 		if err != nil {
 			return nil, err
 		}
-		data, err := prepareResume(recovery, *rec, items)
+		data, err := prepareResume(recovery, *rec, items, s.servers...)
 		if err != nil {
 			return nil, err
 		}
+		data.keepMetadata(items, records)
 		data.Fork = s.makeForkProjection(ctx, data, *rec, items)
 		if err := s.indexActive(ctx, &data, items); err != nil {
 			return nil, err
@@ -193,11 +206,20 @@ func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 	})
 }
 
-func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items []sessionstore.Item) (resumeData, error) {
+func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items []sessionstore.Item, servers ...string) (resumeData, error) {
 	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) {
 		return resumeData{}, compaction.ErrMismatch
 	}
 	covered := recovery.Input[:rec.Covered]
+	// Projecting a covered call with a hidden ID would make its next
+	// reuse invisible to the tail's elision and usage checks.
+	if hidden := rec.Hidden(); len(hidden) > 0 {
+		for _, it := range covered {
+			if call, ok := it.Data.(llm.ToolCall); ok && slices.Contains(hidden, call.CallID) {
+				return resumeData{}, compaction.ErrMismatch
+			}
+		}
+	}
 	// Apply only the covered part. Tail elision, deletion and orphaned
 	// output handling still run together with all future messages.
 	view, err := compaction.Apply(append([]llm.Item{{}}, covered...), rec)
@@ -213,58 +235,142 @@ func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items 
 	data.Prefix = len(input)
 	input = append(input, recovery.Input[rec.Covered:]...)
 	data.Recovery.Input = input
-	data.keepMetadata(items)
+	data.Servers = taskServerKey(servers)
+	data.Recent, err = indexTasks(items, servers...)
+	if err != nil {
+		return resumeData{}, err
+	}
 
 	return data, nil
 }
 
-// keepMetadata preserves inbox identities for prepared context, the first
-// effort and the last token counts needed before the coordinator starts.
-// Large response outputs and operation payloads stay in the log.
-func (d *resumeData) keepMetadata(items []sessionstore.Item) {
-	developers := map[string]int{}
-	for _, item := range d.Recovery.Input {
-		if msg, ok := item.Data.(llm.Message); ok && msg.Role == llm.RoleDeveloper {
-			developers[msg.Text] = -1
+func resetBoundaries(records []compaction.Record) map[string]bool {
+	boundaries := map[string]bool{}
+	for _, rec := range records {
+		if rec.ResetContext != "" {
+			boundaries[rec.ResetContext] = true
 		}
 	}
+
+	return boundaries
+}
+
+func startsActiveClear(id inbox.ID) bool {
+	return strings.HasPrefix(string(id), preparedID+liveBaseline+activeBaseline) ||
+		strings.HasPrefix(string(id), preparedID+clearBaseline+liveBaseline+activeBaseline)
+}
+
+// keepDeveloperUpdate retains the evidence for a clear and reports
+// whether the next response must also be kept.
+func keepDeveloperUpdate(keep map[int]bool, items []sessionstore.Item, i, last int, id inbox.ID) bool {
+	keep[i] = true
+	// Older idle markers rely on the adjacent opening settings.
+	if i > 0 && clearRequestID(string(id)) == "" && idleClear(items, i, string(id)) {
+		keep[i-1] = true
+	}
+	// A clear while the provider was responding needs the answers
+	// on either side to decide whether a steer superseded it.
+	if startsActiveClear(id) {
+		keep[last] = true
+		return true
+	}
+
+	return false
+}
+
+// Keep the exact identities and order of prepared updates, refused
+// patches and clears. Repeating the same developer text after an
+// eviction can have a different meaning. The final turn ends the range
+// where a retry is allowed to borrow a previously recorded wake.
+func (d *resumeData) keepMetadata(items []sessionstore.Item, records []compaction.Record) {
+	boundaries := resetBoundaries(records)
+	var tasks discoveryTasks
+	var activeClear bool
 	first, last, tools := -1, -1, -1
-	for i, it := range items {
-		switch value := it.Data.(type) {
+	turn, answered := -1, -1
+	keep := map[int]bool{len(items) - 1: true}
+	for i, item := range items {
+		switch v := item.Data.(type) {
+		case session.Turn:
+			turn = i
 		case inbox.Input:
-			switch value.Kind {
-			case inbox.InputControl:
+			// A report or a submission with discovery disabled can still
+			// supersede the response that would finish an active clear.
+			if v.Kind == inbox.InputExternal && activeClear {
+				keep[i] = true
+			}
+			if v.Kind == inbox.InputDeveloper && keepDeveloperUpdate(keep, items, i, last, v.ID) {
+				activeClear = true
+			}
+			if v.Kind == inbox.InputControl {
+				disabled := tasks.disabled
+				tasks.observe(i, v)
+				if tasks.disabled != disabled || projectArchiveControl(v) {
+					keep[i] = true
+				}
 				if first < 0 && firstEffort(items[i:i+1]) != "" {
 					first = i
 				}
-			case inbox.InputDeveloper:
-				var text string
-				if json.Unmarshal(value.Payload, &text) == nil {
-					if _, ok := developers[text]; ok {
-						developers[text] = i
-					}
-				}
+			}
+		case sessionstore.ToolCallStatus:
+			if patchRefusal(v.Status, v.Operations) {
+				keep[i] = true
 			}
 		case sessionstore.ModelResponse:
-			last = i
-			d.Reasoned.Add(value.Response.Output, value.Response.Usage)
-			if _, known := compaction.ReportedToolTokens(value.Response.Usage); known {
+			last, answered = i, turn
+			d.Reasoned.Add(v.Response.Output, v.Response.Usage)
+			if _, known := compaction.ReportedToolTokens(v.Response.Usage); known {
 				tools = i
+			}
+			if activeClear || boundaries[contextBoundary(item)] || slices.ContainsFunc(v.Response.Output, isPatchCall) {
+				keep[i] = true
+				activeClear = false
 			}
 		}
 	}
-	keep := map[int]bool{first: true, last: true, tools: true}
-	for _, i := range developers {
-		keep[i] = true
-	}
+	keep[first], keep[last], keep[tools] = true, true, true
+	// pendingClear needs the turn before the last answer as well as
+	// the final requesting turn. The two need not be adjacent.
+	keep[answered] = true
+	d.appendMetadata(items, keep, last)
+}
+
+func (d *resumeData) appendMetadata(items []sessionstore.Item, keep map[int]bool, last int) {
 	for i, item := range items {
-		if !keep[i] {
+		// Clear recovery needs every surviving input ID, even when its
+		// attached text is ineligible for instruction discovery.
+		if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
+			if _, indexed := d.Recent[item.Sequence]; !indexed && i <= last && !keep[i] {
+				continue
+			}
+
+			item.Data = inbox.Input{Kind: in.Kind, ID: in.ID}
+		} else if !keep[i] {
 			continue
 		}
 		if r, ok := item.Data.(sessionstore.ModelResponse); ok {
-			r.Response = llm.Response{Usage: r.Response.Usage}
+			r.Response = metadataResponse(r.Response)
 			item.Data = r
 		}
 		d.Metadata = append(d.Metadata, item)
 	}
+}
+
+func isPatchCall(item llm.Item) bool {
+	call, ok := item.Data.(llm.ToolCall)
+	return ok && call.Name == patch.ToolName
+}
+
+// Replay needs the refusal's matching call, never its original patch body.
+func metadataResponse(r llm.Response) llm.Response {
+	out := llm.Response{Usage: r.Usage}
+	for _, item := range r.Output {
+		if isPatchCall(item) {
+			call, _ := item.Data.(llm.ToolCall)
+			item.Data = llm.ToolCall{CallID: call.CallID, Name: call.Name}
+			out.Output = append(out.Output, item)
+		}
+	}
+
+	return out
 }

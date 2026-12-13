@@ -12,14 +12,15 @@ var errDiskLine = errors.New("invalid or uncommitted transcript line")
 
 // The streaming JSON decoder skips unknown values one token at a time,
 // but even SkipValue buffers a whole string or number. Shorten those
-// scalars before decoding. Leave structure, names and the two small
-// strings we need to encoding/json, regardless of field order.
+// scalars before decoding. Leave structure, names and the short metadata
+// strings to encoding/json, regardless of field order.
 type diskLineReader struct {
 	ctx          context.Context
 	src          *io.SectionReader
 	remaining    int64
 	buf, pending []byte
 	failure      error
+	document     bool // sidecars can span lines and need no final newline
 
 	fragment                []byte
 	escaped, clipped, space bool
@@ -48,13 +49,13 @@ func (r *diskLineReader) Read(p []byte) (int, error) {
 		r.remaining -= int64(n)
 		// The file may have been truncated since the reverse scan.
 		// Require the very same line boundary before trusting the fields.
-		if r.remaining == 0 {
+		if !r.document && r.remaining == 0 {
 			if r.buf[n-1] != '\n' {
 				return 0, errDiskLine
 			}
 			n--
 		}
-		if bytes.IndexByte(r.buf[:n], '\n') >= 0 {
+		if !r.document && bytes.IndexByte(r.buf[:n], '\n') >= 0 {
 			return 0, errDiskLine
 		}
 		r.pending, err = r.shorten(r.buf[:n])
@@ -92,7 +93,7 @@ func (r *diskLineReader) shorten(b []byte) ([]byte, error) {
 		} else {
 			r.digits = 0
 		}
-		space := c == ' ' || c == '\t' || c == '\r'
+		space := c == ' ' || c == '\t' || c == '\r' || c == '\n'
 		if space && r.space {
 			continue
 		}

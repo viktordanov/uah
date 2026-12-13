@@ -20,6 +20,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 )
 
 // runStore is the session a run records to.
@@ -27,13 +28,22 @@ import (
 // fewer operation records (checkpointStore), and reads the file once for
 // the run's start and syncs it in groups (logStore).
 type runStore struct {
-	store    sessionstore.Store
-	log      *logStore
-	prefix   *restoredPrefix
-	id       session.ID
-	restored sessionstore.ResumeState
-	// early are the items openStore recorded, for the run's observer.
-	early []sessionstore.Item
+	store          sessionstore.Store
+	log            *logStore
+	prefix         *restoredPrefix
+	id             session.ID
+	restored       sessionstore.ResumeState
+	messages       []core.UserInput
+	records        []compaction.Record
+	cuts           compaction.Cuts
+	resetContext   func() string
+	clearing       bool
+	clearID        string
+	boundary       clearBoundary
+	recoveredClear *liveClear
+	// early includes retried notifications persisted by a failed startup.
+	early    []sessionstore.Item
+	borrowed int // leading notifications already counted in boundary
 }
 
 // openStore opens the session store and the requested session. The run's
@@ -45,7 +55,7 @@ type runStore struct {
 // messages go through the inbox, so the model is asked once its result is
 // in. The run's output goes to runs/<id>/events.jsonl only: the runner's
 // copy in logs/<time>.jsonl was byte for byte the same, and nothing read it.
-func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput) (runStore, error) {
+func (w *wiring) openStore(ctx context.Context, req core.Request, messages []core.UserInput, opts engine.Options) (runStore, error) {
 	store, err := localfile.New(w.l.SessionsDir)
 	if err != nil {
 		return runStore{}, fmt.Errorf("failed to open the session store: %w", err)
@@ -70,23 +80,87 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		return runStore{}, err
 	}
 
+	records, err := w.compactions(ctx, string(id), prefix)
+	if err != nil {
+		return runStore{}, err
+	}
+	var cuts compaction.Cuts
+	if c, ok := cut.(*cutStore); ok {
+		cuts = c.cuts
+	}
+	if err := log.open(ctx, id); err != nil {
+		return runStore{}, err
+	}
+	state := runStore{store: ck, log: log, prefix: prefix, id: id, restored: restored, records: records, cuts: cuts}
+	messages = w.startupMessages(ctx, req, &state, messages, opts)
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
-		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) { early = append(early, it) })
-		err = recordInputs(ctx, log, id, messages, req.Effort) // the first append reads the file for the run
+		early, messages, err = retryWakes(ctx, cut, id, restored.ExternalInputIDs, messages)
+		if err != nil {
+			return runStore{}, err
+		}
+		state.borrowed = len(early)
+		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) {
+			early = append(early, it)
+		})
+		err = w.recordInputs(ctx, log, id, messages, req.Effort)
 		log.RemoveObserver(first)
 		if err != nil {
 			return runStore{}, err
 		}
 	}
 
-	return runStore{store: ck, id: id, restored: restored, early: early, log: log, prefix: prefix}, nil
+	state.early, state.messages = early, messages
+
+	return state, nil
+}
+
+// Prepare the startup batch from either the verified replay metadata or
+// the full history. Both routes use the same cuts and summary records.
+func (w *wiring) startupMessages(ctx context.Context, req core.Request, state *runStore, messages []core.UserInput, opts engine.Options) []core.UserInput {
+	log, cuts, records := state.log, state.cuts, state.records
+	state.clearID, state.clearing = pendingClear(log.items, cuts, records, opts)
+	state.recoveredClear, state.boundary = restoredBoundary(log.items, cuts, state.clearID, w.e.cfg.ContextPreparation || state.clearing)
+	if w.e.cfg.ContextPreparation {
+		w.prepared = replayWithClear(afterContextReset(log.items, cuts, records), cuts, w.ruleSource(req), state.recoveredClear, state.prefix.taskIndex())
+		if len(records) > 0 && len(cuts) == 0 {
+			w.prepared.confirmNotices(records[len(records)-1])
+		}
+		var request string
+		if resetBaseline(state.clearing, state.recoveredClear) {
+			// A fresh idle clear deliberately discards all prior tasks.
+			request = ensureClearID(opts.ClearID)
+			state.boundary.unanswered, state.boundary.anchor = 0, ""
+			w.prepared.pending.tasks, w.prepared.recovered = nil, nil
+		}
+		messages = w.prepare(ctx, req, w.prepared, messages, request).messages
+		if state.recoveredClear == nil {
+			state.clearID = replacementID(messages)
+		}
+	} else {
+		state.resetContext = trackContextBoundary(log, cuts)
+		if !resetBaseline(state.clearing, state.recoveredClear) {
+			prior := replayPrepared(afterContextReset(log.items, cuts, records), cuts)
+			if w.e.cfg.retirePrior(req, prior) {
+				messages = append(prior.withdrawRules(nil), messages...)
+			}
+		} else {
+			messages, state.clearID = state.boundary.separateIdle(messages, opts.ClearID)
+		}
+	}
+	// A fork can inherit a prepared parent even when preparation is
+	// disabled in the child's settings.
+	if note := w.forkNote(req, messages); note != "" && !state.clearing {
+		messages = append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
+	}
+
+	return messages
 }
 
 // recordInputs puts the run's effort and messages in the session, as the
 // inbox would.
-func recordInputs(ctx context.Context, store sessionstore.Store, id session.ID, messages []core.UserInput, effort string) error {
-	control, err := controlInput(inbox.ControlMessage{Mode: inbox.UpdateSettings, Parameters: inbox.Settings{ReasoningEffort: reasoningEffort(effort)}})
+func (w *wiring) recordInputs(ctx context.Context, store sessionstore.Store, id session.ID, messages []core.UserInput, effort string) error {
+	control, err := w.openingSettings(effort)
 	inputs := []inbox.Input{control}
 	for _, m := range messages {
 		in, merr := messageInput(m)

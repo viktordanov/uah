@@ -14,6 +14,8 @@ import (
 type Facts struct {
 	// Workspace is the session's working directory.
 	Workspace string
+	// Checkout, when supplied, is the same checkout used for change detection.
+	Checkout *Checkout
 	// InstructionFiles are the instruction files (AGENTS.md) the system
 	// prompt holds, in order.
 	InstructionFiles []string
@@ -65,6 +67,8 @@ type Sandbox struct {
 	Network bool
 	// TempDir is the session's private writable temporary directory, or "".
 	TempDir string
+	// WritableRoots are additional roots active under workspace-write.
+	WritableRoots []string
 }
 
 // Adapter contributes one block of the prepared context.

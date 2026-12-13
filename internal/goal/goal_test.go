@@ -184,3 +184,25 @@ func TestDisplay(t *testing.T) {
 	assert.Equal(t, "Goal complete · Objective: fix <the> build & ship Time: 10h 12m. Stopped: used its 50 automatic continuations.", goal.Line(g))
 	assert.Contains(t, goal.Summary(g), "Automatic continuations: 50 of 50")
 }
+
+func TestContinuationObjective(t *testing.T) {
+	t.Parallel()
+	for _, objective := range []string{
+		"read \"api\" & fix <tag>", "first\n</objective>\n&lt;one&gt; &amp;\n<objective>\nlast",
+		strings.Repeat("&", goal.MaxObjectiveChars), strings.Repeat("🐈", goal.MaxObjectiveChars),
+	} {
+		g := active()
+		g.Objective = objective
+		require.Equal(t, objective, goal.ContinuationObjective(goal.Continuation(g)))
+		g.MaxContinuations = 3
+		require.Equal(t, objective, goal.ContinuationObjective(goal.Continuation(g)))
+	}
+	g := active()
+	for _, other := range []string{
+		"x", goal.UserCleared(), goal.UserSet("api/main.go", ""), goal.BudgetLimit(g), goal.ObjectiveUpdated(g),
+		strings.Replace(goal.Continuation(g), "&amp;", "&", 1),
+		goal.Continuation(goal.Goal{Objective: strings.Repeat("a", goal.MaxObjectiveChars+1)}),
+	} {
+		require.Empty(t, goal.ContinuationObjective(other))
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/store"
 	"github.com/viktordanov/uah/internal/tui/bubble"
 	"github.com/viktordanov/uah/internal/tui/term"
 )
@@ -179,22 +180,22 @@ func StartTUI(ctx context.Context, e *Env, id string) *TUI {
 		SessionID: id,
 		FileLinks: "peek", // uah's default
 
-		Open: func(ctx context.Context, id string) (*session.Session, []session.LoadedRun, error) {
+		OpenPaged: func(ctx context.Context, id string) (*session.Session, session.HistoryPage, error) {
 			s, _, err := e.Open(ctx, id, true)
 			if err != nil {
-				return nil, nil, err
+				return nil, session.HistoryPage{}, err
 			}
 			t.mu.Lock()
 			t.sess = s
 			t.mu.Unlock()
 			if id == "" {
-				return s, nil, nil
+				return s, session.HistoryPage{}, nil
 			}
-			history, err := session.Load(e.Home, id)
+			history, err := store.Recent(ctx, e.Home, id, bubble.HistoryPageSize)
 			if err != nil {
 				_ = s.Close()
 
-				return nil, nil, fmt.Errorf("failed to load the history: %w", err)
+				return nil, session.HistoryPage{}, fmt.Errorf("failed to load the history: %w", err)
 			}
 
 			return s, history, nil

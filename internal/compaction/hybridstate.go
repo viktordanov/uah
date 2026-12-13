@@ -221,7 +221,7 @@ func LoadedSkills(items []llm.Item) []LoadedSkill {
 // ReloadSkillTokens each at most. shellChanged, when set, gives the files
 // a Bash command writes. "" when there is none of it.
 func HybridState(covered []llm.Item, focus string, skillTokens int, shellChanged func(string) []string) string {
-	f := ExtractFacts(covered)
+	f := HistoricalFacts(covered)
 	var sections []string
 	add := func(title string, entries []string, budget int) {
 		if len(entries) > 0 {

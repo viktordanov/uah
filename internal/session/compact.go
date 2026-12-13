@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -51,23 +52,32 @@ func (s *Session) Clear() error {
 }
 
 func (s *Session) onClear() {
-	s.clearPending = true
+	s.clearPending, s.clearID = true, uuid.NewString()
 	s.clearGoal(false) // as Codex's /clear starts a thread without one
-	if s.state == StateRunning && s.run != nil {
-		_ = s.run.Clear() // a run that ended already leaves it to the next
+	if s.state == StateRunning && s.run != nil && !s.prepareLive(nil) {
+		_ = s.run.Clear(s.clearID) // a run that ended already leaves it to the next
 	}
 }
 
-// noteCompaction clears a pending /compact or /clear once the engine starts
-// it, so a request that a run could not serve moves on to the next run.
+// A manual summary is consumed when it starts. A clear stays pending
+// across failures, including a failure to append its record.
 func (s *Session) noteCompaction(e core.Event) {
-	v, ok := e.(engine.CompactionStarted)
-	switch {
-	case !ok:
-	case v.Trigger == compaction.TriggerManual:
-		s.compactPending, s.compactFocus = false, ""
-	case v.Trigger == compaction.TriggerClear:
-		s.clearPending = false
+	switch v := e.(type) {
+	case engine.CompactionStarted:
+		if v.Trigger == compaction.TriggerManual {
+			s.compactPending, s.compactFocus = false, ""
+		}
+	case engine.Compacted:
+		if v.Trigger == compaction.TriggerClear && v.Err == "" && !v.Interrupted {
+			s.acceptClear(v.ClearID)
+		}
+	}
+}
+
+// A newer /clear can arrive while a previous one starts.
+func (s *Session) acceptClear(id string) {
+	if id == "" || s.clearID == "" || id == s.clearID {
+		s.clearPending, s.clearID = false, ""
 	}
 }
 
@@ -83,11 +93,15 @@ func withCompactions(stateDir, id string, runs []LoadedRun) ([]LoadedRun, error)
 	if err != nil {
 		return nil, err
 	}
-	for _, rec := range records {
-		place(runs, engine.Compacted{At: rec.At, Trigger: rec.Trigger, Summary: rec.Summary, Stats: rec.Stats})
+	for i := range records {
+		place(runs, savedCompaction(&records[i]))
 	}
 
 	return runs, nil
+}
+
+func savedCompaction(rec *compaction.Record) engine.Compacted {
+	return engine.Compacted{At: rec.At, Trigger: rec.Trigger, Summary: rec.Summary, Stats: rec.Stats}
 }
 
 // place adds an event to the run it happened in, the last one that started

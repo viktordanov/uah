@@ -20,12 +20,12 @@ import (
 )
 
 // setForOthers are the variables uah sets for the commands it runs: the
-// hooks', which uah does not read, and the tool bridge's token, which only
+// hooks and cache path, which uah does not read, and the bridge token that only
 // `uah tool` reads, inside a session's commands, never a user.
-var setForOthers = []string{"UAH_HOOK_EVENT", "UAH_PROJECT_DIR", "UAH_TOOL_TOKEN"}
+var setForOthers = []string{"UAH_HOOK_EVENT", "UAH_PROJECT_DIR", "UAH_TOOL_TOKEN", "UAH_GO_CACHE"}
 
 // TestVariables: every uah or runner variable the product code names is in
-// home.Variables (or is UAH_HOME, or one uah sets for hooks), and every
+// home.Variables (or is UAH_HOME, or one uah sets for commands), and every
 // listed variable is named in the product code. home.go, where the list is
 // declared, does not count as reading it: other files name a variable by
 // its string or by home's constant for it, and home.Warnings reads the

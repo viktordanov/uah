@@ -35,8 +35,8 @@ func SelectedText(s state.State, c *Cache, f Frame) (string, int) {
 	for i, it := range s.Items {
 		started = started || it.Key == start.Key
 		if started {
-			lines := c.transcriptLines(&s, i, f.Width)
-			add(it.Key, gutter(it), lines, len(lines) > len(c.ownLines(&s, i, f.Width)))
+			lines, blank := c.spacedLines(&s, i, f.Width)
+			add(it.Key, gutter(it), withBlank(lines, blank), blank)
 		}
 		if it.Key == end.Key {
 			break
@@ -147,11 +147,12 @@ func (cp *copier) add(key string, gutter int, lines []string, spaced bool) {
 		}
 	}
 	defer flush()
+	base := firstPosition(key, lines)
 	for l, line := range lines {
 		if l == 0 && spaced && len(cp.out) > 0 && cp.out[len(cp.out)-1] == "" {
 			continue // the blank line above an item that stands apart, after one the copy has
 		}
-		from, to, ok := cp.s.SelectedCols(key, l)
+		from, to, ok := cp.s.SelectedCols(key, base+l)
 		if !ok || imageRowOrAfter(lines, l) {
 			continue // an image has no text, nor has the band row after it
 		}

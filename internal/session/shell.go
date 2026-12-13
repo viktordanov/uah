@@ -91,7 +91,7 @@ func (s *Session) RunShell(ctx context.Context, command string) (usershell.Resul
 // onShell starts a command: the session's interrupt stops it, and so does
 // closing the session.
 func (s *Session) onShell(c cmdShell) shellStart {
-	id := uuid.NewString()
+	id := reportIDPrefix + uuid.NewString()
 	s.shells[id] = c.cancel
 	s.emit(ShellStarted{At: time.Now(), ID: id, Command: c.command})
 

@@ -60,8 +60,8 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 
 | # | Item | Mark | Next |
 |---|---|---|---|
-| 173 | Verified tool outcomes | `[run]` | `ledger/173-tool-facts` carries typed results over the summary boundary |
-| P3 | Checkpoint resume | `[run]` | `ledger/P3-checkpoint-resume` verifies recovery and reconstruction on local library branches |
+| 173 | Verified tool outcomes | `[done]` | Local merge 62e52239 keeps late results and resolves failures by job ID |
+| P3 | [Checkpoint resume](P3-checkpoint-resume/README.md) | `[run]` | `ledger/P3-checkpoint-resume` compares full and checkpoint replay after integration |
 
 ## Order (from Claude)
 

@@ -28,6 +28,7 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/engine/codexauth"
 	"github.com/viktordanov/uah/internal/hooks"
+	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/models"
 	"github.com/viktordanov/uah/internal/review"
@@ -92,6 +93,11 @@ type Config struct {
 	// InstructionFiles are the instruction files in the host prompt, in
 	// order, so /context can list them.
 	InstructionFiles []string
+	// InstructionScope fixes the trusted project root and configured
+	// fallback names at setup. HostPrompt distinguishes the original
+	// prompt (including a child's role suffix) from a replacement.
+	InstructionScope instructions.Scope
+	HostPrompt       string
 	// InstructionsOff is true when loading instruction files is turned off
 	// (--no-instructions, or instructions.enabled = false), so context
 	// preparation does not take the empty InstructionFiles for a workspace
@@ -217,6 +223,9 @@ func (e *Engine) Forget(sessionID string) {
 }
 
 func New(cfg Config) *Engine {
+	if cfg.ContextPreparation && cfg.Sandbox != nil && cfg.Sandbox.Workspace != "" {
+		cfg.InstructionScope = cfg.InstructionScope.Bind(cfg.Sandbox.Workspace)
+	}
 	if cfg.Getenv == nil {
 		cfg.Getenv = os.Getenv
 	}
@@ -324,7 +333,12 @@ func (e *Engine) Start(ctx context.Context, req core.Request, opts engine.Option
 		return nil, fmt.Errorf("unexpected process %T", r.Process())
 	}
 
-	return &run{run: r, agent: a, subagents: e.cfg.Subagents, sessionID: req.SessionID}, nil
+	live := &run{run: r, agent: a, subagents: e.cfg.Subagents, sessionID: req.SessionID}
+	if e.cfg.ContextPreparation {
+		return preparedRun{live}, nil
+	}
+
+	return live, nil
 }
 
 // transcript is the session's auto-review transcript.
@@ -359,7 +373,31 @@ func (r *run) SetServiceTier(tier string) error { return r.agent.SetServiceTier(
 func (r *run) SetAdaptiveEffort(v string) error { return r.agent.SetAdaptiveEffort(v) }
 func (r *run) SetMode(m approval.Mode) error    { return r.agent.SetMode(m) }
 func (r *run) Compact(focus string) error       { return r.agent.Compact(focus) }
-func (r *run) Clear() error                     { return r.agent.Clear() }
+func (r *run) Clear(id string) error            { return r.agent.Clear(id) }
+
+// Only runs with context preparation enabled need asynchronous delivery.
+type preparedRun struct{ *run }
+
+// Direct callers bypass the session's asynchronous reservation.
+func (r preparedRun) Clear(id string) error {
+	r.ReserveClear()
+
+	return r.run.Clear(id)
+}
+
+func (r preparedRun) ReserveClear() { r.agent.compactor.reserveClear() }
+
+func (r preparedRun) ReserveAfterTool(batch []core.UserInput) bool {
+	return r.agent.compactor.reserveAfterTool(batch)
+}
+
+func (r preparedRun) WithdrawAfterTool(id string) {
+	r.agent.compactor.withdrawAfterTool(id)
+}
+
+func (r preparedRun) PrepareLive(ctx context.Context, in *core.UserInput, clearID string) func() error {
+	return r.agent.prepareLive(ctx, in, clearID)
+}
 
 // Interrupt stops the run and its session's subagents' live runs, as the
 // user expects of an interrupt.

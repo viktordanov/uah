@@ -632,7 +632,7 @@ Context preparation starts each new session with one developer message built fro
 
 | Key | Type | Default | Flag, env | Merge | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `context_preparation` | bool | true | `--no-context-preparation`, `UAH_CONTEXT_PREPARATION` (`on` or `off`) | override, can unset | Start each new session, subagents' included, with one developer message of [prepared context](../internal/contextprep/README.md) before the first user message: git's state and tracked files, the instruction files (said to be all of them), how to size Bash output, the shell's and OS's traps, and the sandbox. Resumed and forked sessions get none. Off, nothing is added; the agent benchmark turns it off to compare |
+| `context_preparation` | bool | true | `--no-context-preparation`, `UAH_CONTEXT_PREPARATION` (`on` or `off`) | override, can unset | Send [prepared context](context-preparation.md) before the first task, including in subagents. On submit, resume or fork, append changes to the checkout, permissions and workspace instructions. With instruction loading enabled, check rules for explicit task paths and patch targets. Off disables these additions and checks |
 | `[context]` `modules` | list of strings | `[]` | none | override, can unset | The ids of [context modules](#57-context-modules) to turn on that ship turned off: the library's `go`, `python-venv`, `node`, `rust`, `docker`, and `git-lfs`, or a user's or project's module with `enabled: false` |
 
 The prepared context's text is in Markdown modules, each with front matter that says when it applies; the [context preparation guide](context-preparation.md) explains the format, the library, and recipes, and the [implementation reference](../internal/contextprep/README.md#modules) the code. uah ships the built-in blocks' modules and a library of modules that are off until `[context] modules` names them.
@@ -815,7 +815,7 @@ developer_instructions = "Review the diff you are given. List only real bugs, ea
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `review_model` | string | the session's current model, as Codex | override | The model `/review` runs its reviewer on, on the session's provider, with the session's effort ([the review design](design/review.md)) |
+| `review_model` | string | the session's current model, as Codex | override | The model `/review` runs its reviewer on, on the session's provider. If that model lists supported efforts and the inherited effort is missing, uah uses its default or the first supported subagent effort ([the review design](design/review.md)) |
 | `review_time_limit` | duration | none | override | How long one `/review` or `uah review` may run. When it runs out, the reviewer's commands stop and it gets one last turn, with no tools, to answer with what it has; the review says "stopped at the time limit". `0` is no limit |
 | `review_token_limit` | integer | none | override, can unset | The input and output tokens one review's model responses may use, cached input included; when they run out, the same as the time limit ("stopped at the token limit"). `0` is no limit |
 | `review_command_timeout` | duration | `10m` | override | How long one of the reviewer's commands may run before it is stopped, as an interrupt stops it; its result says so. `0` is no limit |
@@ -951,6 +951,7 @@ The variables uah reads, with the flag and key each one matches; a variable with
 | `CODEX_HOME` | none | none | Codex's directory (`~/.codex`) for `AGENTS.md` and skills |
 | `BROWSER` | none | none | The program `uah mcp login` opens the authorization URL with, instead of the system's opener |
 
+- **Inside Bash commands.** uah supplies `UAH_GO_CACHE` after applying the shell environment policy. To opt in to a [disposable Go build cache](guide.md#54-list-search-and-delete-sessions), write `GOCACHE="$UAH_GO_CACHE"` directly in the command. Each session and its auto-reviewer have separate paths. The cache budget applies only when you run `uah sessions prune --caches` with `--budget`.
 - **Removed variables:** `UAGENT_CONFIG` and `UAGENT_STATE_DIR` are no longer read. When either is set, uah prints a line naming its replacement, and `uah doctor` warns.
 
 <sub>[↑ Back to top](#configuration-reference)</sub>

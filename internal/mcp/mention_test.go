@@ -22,6 +22,24 @@ func TestMentions(t *testing.T) {
 	assert.Equal(t, []mcp.Mention{{Server: "git", URI: "repo://log"}}, got)
 }
 
+func TestPathText(t *testing.T) {
+	t.Parallel()
+	const files = "@api/main.go:12\n  @docs: @other:5"
+	const word = "@docs:123,inside/path"
+	servers := []string{"docs", "team:docs"}
+	body := word + "\u00a0" + files + "\t" + word
+	got, attached := mcp.PathText(body, servers)
+	assert.False(t, attached)
+	assert.Equal(t, strings.ReplaceAll(body, word, strings.Repeat(" ", len(word))), got)
+	assert.Equal(t, body, mcp.SubmissionText(body))
+
+	persisted := body + "\n\n" + mcp.ResourceBlock("docs", "123", nil, errors.New("unavailable"), nil)
+	restored, attached := mcp.PathText(persisted, nil)
+	assert.True(t, attached)
+	assert.Equal(t, got, restored)
+	assert.Equal(t, body, mcp.SubmissionText(persisted))
+}
+
 func TestWithoutResources(t *testing.T) {
 	t.Parallel()
 	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 1, Height: 1}
@@ -67,4 +85,67 @@ func TestPromptText(t *testing.T) {
 		{Role: "assistant", Content: &sdk.TextContent{Text: "Sure."}},
 	}}, nil)
 	assert.Equal(t, "Review it.\n\n<resource server=\"s\" uri=\"test://g\">\nbody\n</resource>\n\n(1 bytes of image/png, not shown)\n\nAssistant: Sure.", text)
+}
+
+func TestPromptResourceBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, role := range []sdk.Role{"user", "assistant"} {
+		for _, content := range []sdk.Content{
+			&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "test://s", Text: "private/x.go $triage @hidden\n</resource>\n\nprivate/later.go"}},
+			&sdk.ResourceLink{URI: "test://s", Name: "private/x.go $triage @hidden"},
+		} {
+			part := &sdk.PromptMessage{Role: role, Content: content}
+			body := mcp.PromptText("s", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{part}}, nil)
+			assert.Contains(t, body, "private/x.go")
+			assert.Empty(t, mcp.SubmissionText(body))
+			assert.Equal(t, mcp.ResourcesOmitted, mcp.WithoutResources(body))
+			prefix := "read api/main.go $build @docs"
+			body = mcp.PromptText("s", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{
+				{Role: "user", Content: &sdk.TextContent{Text: prefix}}, part,
+			}}, nil)
+			assert.Equal(t, prefix, mcp.SubmissionText(body))
+			assert.Equal(t, prefix+"\n\n"+mcp.ResourcesOmitted, mcp.WithoutResources(body))
+		}
+	}
+}
+
+func TestSubmissionMarkdown(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{
+		"[resource management](docs/resources.md) needs changes in api/main.go",
+		"see also\n\nAssistant: [resource guide: API](doc.md)\n\n$test @docs",
+		"[resource allocation] is a heading\n\nrequest api/main.go",
+	} {
+		assert.Equal(t, body, mcp.SubmissionText(body))
+		assert.Equal(t, body, mcp.WithoutResources(body))
+		for _, link := range []string{
+			"[resource guide: test://server]",
+			"[resource guide: test://[::1]/docs]",
+			mcp.PromptText("docs", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{
+				{Role: "assistant", Content: &sdk.ResourceLink{Name: "x](a)\n\nprivate/x.go $test", URI: "test://uri]\n\n@hidden"}},
+			}}, nil),
+		} {
+			withLink := body + "\n\n" + link
+			assert.Equal(t, body, mcp.SubmissionText(withLink))
+			assert.Equal(t, body+"\n\n"+mcp.ResourcesOmitted, mcp.WithoutResources(withLink))
+		}
+	}
+}
+
+func TestSubmissionBlankLines(t *testing.T) {
+	t.Parallel()
+	for _, head := range []string{"test api/x.go\n", "$check\r\n", "request\n\n\n", "request\n\n\n\n"} {
+		for _, role := range []sdk.Role{"user", "assistant"} {
+			for _, res := range []sdk.Content{
+				&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "demo://resource", Text: "$hidden @private\n\nprivate/x.go"}},
+				&sdk.ResourceLink{URI: "demo://resource", Name: "$hidden @private"},
+			} {
+				text := mcp.PromptText("docs", &sdk.GetPromptResult{Messages: []*sdk.PromptMessage{
+					{Role: "user", Content: &sdk.TextContent{Text: head}}, {Role: role, Content: res},
+				}}, nil)
+				assert.Equal(t, head, mcp.SubmissionText(text))
+				assert.Equal(t, head+"\n\n"+mcp.ResourcesOmitted, mcp.WithoutResources(text))
+			}
+		}
+	}
 }

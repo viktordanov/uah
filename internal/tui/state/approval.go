@@ -56,7 +56,7 @@ func (s *State) requestApproval(e session.ApprovalRequested) {
 		ID: e.ID, Command: e.Command, Justification: e.Justification, Escalation: e.Escalation, Prefix: e.ProposedPrefix,
 		MCPTool: e.MCPTool, GrantRoot: e.GrantRoot, Since: e.At,
 	})
-	s.Scroll = 0
+	s.toBottom()
 }
 
 // resolveApproval closes the approval and records the answer in the

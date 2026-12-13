@@ -2,6 +2,7 @@ package render
 
 import (
 	"cmp"
+	"container/list"
 	"fmt"
 	"strconv"
 	"strings"
@@ -18,12 +19,19 @@ import (
 // Cache keeps the rendered lines of finished items per width.
 type Cache struct {
 	// styles are the theme's styles the frames draw with.
-	styles  *Styles
-	entries map[string]cacheEntry
-	// maxScroll is how far the last frame could scroll up, or -1 when the
-	// frame did not reach the first item (the limit is not known yet).
+	styles      *Styles
+	entries     map[string]cacheEntry
+	order       list.List // most recently drawn first
+	layoutBytes int
+	heights     map[string]itemHeight
+	layout      layoutKey
+	itemCount   int // a transcript cut can retire old height records
+	// maxScroll is the estimated distance at the loaded top, or -1
+	// when the last frame did not reach the first visible row.
 	maxScroll int
-	// view caches the items of the agent view, viewID's.
+	pastTop   int
+	// The session and its agent view share one layout budget.
+	parent  *Cache
 	view    *Cache
 	viewID  string
 	viewGen int
@@ -36,20 +44,30 @@ type Cache struct {
 	// the lines below it, which the shell reports back while the window is
 	// pinned (Anchor); pill is where the new-output pill was drawn
 	// (overlay.go).
-	bottom   state.TextPos
-	scrolled int
-	pill     cells
+	bottom     state.TextPos
+	scrolled   int
+	anchorTail state.TailVersion
+	tail       tailCache
+	itemCursor state.ItemCursor
+	pill       cells
 }
 
-// MaxScroll is how far the last frame's transcript could scroll up, or -1
-// when unknown.
+// MaxScroll returns -1 unless the first loaded row is visible. At the
+// top it returns the estimated distance below the frame, which can
+// change independently of movement. Use Anchor for the actual row.
 func (c *Cache) MaxScroll() int { return c.maxScroll }
+
+// PastTop counts the rows clamped at the loaded beginning on the last
+// frame. Unlike Scroll, it never depends on estimated item heights.
+func (c *Cache) PastTop() int { return c.pastTop }
 
 type cacheEntry struct {
 	version, width, links int
 	images                uint64 // state.Graphics.Gen: the image IDs the lines name
 	reasoning, details    bool
 	lines                 []string
+	elem                  *list.Element
+	cost                  int
 }
 
 // NewCache is a render cache that draws with the theme's styles. A new
@@ -69,16 +87,21 @@ type view struct {
 // lines returns an item's lines, from the cache when the item is not live.
 func (c *Cache) lines(it *state.Item, width int, now time.Time, v view) []string {
 	if it.Live() {
-		return c.styles.itemLines(*it, width, now, v)
+		lines := c.styles.itemLines(*it, width, now, v)
+		c.makeRoom(0)
+
+		return lines
 	}
 	if e, ok := c.entries[it.Key]; ok && e.version == it.Version && e.width == width && e.reasoning == v.reasoning && e.details == v.details && e.links == c.styles.linkGen && e.images == c.styles.graphics.Gen {
+		c.order.MoveToFront(e.elem)
+
 		return e.lines
 	}
 	lines := c.styles.itemLines(*it, width, now, v)
-	c.entries[it.Key] = cacheEntry{
+	c.keep(it.Key, cacheEntry{
 		version: it.Version, width: width, reasoning: v.reasoning, details: v.details, links: c.styles.linkGen,
 		images: c.styles.graphics.Gen, lines: lines,
-	}
+	})
 
 	return lines
 }

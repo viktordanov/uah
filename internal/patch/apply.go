@@ -24,6 +24,8 @@ type Change struct {
 	Path, MovePath string
 	Abs, MoveAbs   string
 	Old, New       string
+	// SourceRemoved is true only after a move unlinked the original.
+	SourceRemoved bool
 }
 
 // Resolve makes a patch path absolute against cwd.
@@ -140,8 +142,8 @@ func writeAll(fsys files, changes []Change) error {
 	if err != nil {
 		return err
 	}
-	for _, c := range changes {
-		if err := write(fsys, c); err != nil {
+	for i := range changes {
+		if err := write(fsys, &changes[i]); err != nil {
 			return errors.Join(err, restore(fsys, before))
 		}
 	}
@@ -211,7 +213,8 @@ func restore(fsys files, before []original) error {
 	return errors.Join(errs...)
 }
 
-func write(fsys files, c Change) error {
+func write(fsys files, c *Change) error {
+	c.SourceRemoved = false
 	switch c.Op {
 	case Add:
 		return writeFile(fsys, c.Abs, c.New, 0o644)
@@ -236,6 +239,7 @@ func write(fsys files, c Change) error {
 		if err := fsys.remove(c.Abs); err != nil {
 			return fmt.Errorf("Failed to remove original %s: %w", c.Abs, err) //nolint:staticcheck // Codex's message
 		}
+		c.SourceRemoved = true
 	}
 
 	return nil

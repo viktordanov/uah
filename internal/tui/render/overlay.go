@@ -38,7 +38,7 @@ func (c *Cache) notes(s state.State, out []string, w int) {
 		return
 	}
 	toastRow := len(out) - 1
-	if s.NewBelow && s.Scroll > 0 && (s.Selection == nil || !s.Selection.Dragging) {
+	if s.NewBelow && s.Scroll > 0 && s.CanScrollTranscript() && (s.Selection == nil || !s.Selection.Dragging) {
 		if label := fitting(pillLabels, w-2); label != "" {
 			row, at := len(out)-1, (w-ansi.StringWidth(label))/2
 			out[row] = c.styles.Note(out[row], label, at)
@@ -105,5 +105,11 @@ func (c *Cache) OnPill(x, y int) bool {
 }
 
 // Anchor is the transcript line on the bottom row of the last frame's
-// window and how many lines lay below it, for state.Anchored.
+// window and the estimated lines below it, for state.Anchored.
 func (c *Cache) Anchor() (at state.TextPos, scroll int) { return c.bottom, c.scrolled }
+
+// AnchorReport includes the version of the distant tail so measuring
+// an offscreen item during search cannot mimic new output.
+func (c *Cache) AnchorReport(width, height int) state.Anchored {
+	return state.Anchored{At: c.bottom, Scroll: c.scrolled, Width: width, Height: height, PastTop: c.pastTop, Tail: c.anchorTail}
+}

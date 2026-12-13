@@ -61,7 +61,7 @@ func chainProduction(rules compaction.Elision, ledger int) CompactorFunc {
 		}
 		var local int64
 		settings := compaction.Settings{Percent: compaction.DefaultAutoPercent, Elision: rules, KeepCalls: compaction.DefaultKeepCalls, Remote: true, LedgerTokens: ledger}
-		rec, err := compaction.Automatic{}.Compact(ctx, compaction.Request{Input: history, Latest: prev, Trigger: compaction.TriggerAuto, Start: time.Now()}, compaction.Env{
+		rec, err := compaction.Automatic{}.Compact(ctx, compaction.Request{Historical: true, Input: history, Latest: prev, Trigger: compaction.TriggerAuto, Start: time.Now()}, compaction.Env{
 			Window: env.Window, Limit: env.Limit, Settings: settings, Model: env.Estimate.Model, Remote: env.Remote(history, prev),
 			Reasoned: env.Estimate.Reasoned, Tools: env.Estimate.Tools,
 			Summarize: func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/viktordanov/uagent/harness"
 
 	"github.com/viktordanov/uah/internal/engine"
@@ -19,7 +21,7 @@ var ErrNoSession = errors.New("no such session")
 
 // sessionFiles are the files next to the runner's session file that belong
 // to a session, by suffix after its ID.
-var sessionFiles = []string{".session.jsonl", ".uah.json", ".checkpoint.json", ".compaction.jsonl", ".rewind.jsonl", ".websearch.jsonl", ".effortupdates.json", ".agent.json", ".forktmp", engine.AdvisorLogSuffix, cacheRecordSuffix}
+var sessionFiles = []string{".session.jsonl", ".uah.json", ".checkpoint.json", ".compaction.jsonl", ".rewind.jsonl", ".websearch.jsonl", ".effortupdates.json", ".agent.json", ".forktmp", engine.AdvisorLogSuffix, cacheRecordSuffix, cacheLeaseSuffix}
 
 // Removal is what deleting a session removes: the session and its
 // subagents (IDs, the session first), and their files and run records
@@ -68,10 +70,9 @@ func PlanRemoval(stateDir, id string) (Removal, error) {
 	return r, nil
 }
 
-// Lock takes the session lock of each session that has one, as a run does,
-// so no run starts while the files go. A lock another run holds is
-// harness.ErrSessionBusy unless force is set, which skips it. unlock
-// releases them.
+// Lock holds existing run locks and cache leases until unlock. An open
+// session may still have background work between runs. A busy lock returns
+// harness.ErrSessionBusy unless force is set, which skips that lock.
 func (r Removal) Lock(force bool) (unlock func(), err error) {
 	var unlocks []func() error
 	unlock = func() {
@@ -90,6 +91,32 @@ func (r Removal) Lock(force bool) (unlock func(), err error) {
 			return nil, err
 		}
 		unlocks = append(unlocks, u)
+	}
+
+	sessions, err := os.Open(filepath.Join(r.stateDir, "sessions"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return unlock, nil // only run records remain
+	}
+	if err != nil {
+		unlock()
+		return nil, fmt.Errorf("open sessions for removal: %w", err)
+	}
+	defer sessions.Close()
+	// A session with no run yet can have a lease but no runner lock.
+	for _, id := range r.IDs {
+		file, err := lockCacheFile(sessions, id+cacheLeaseSuffix)
+		if errors.Is(err, fs.ErrNotExist) || force && errors.Is(err, unix.EWOULDBLOCK) {
+			continue
+		}
+		if err != nil {
+			unlock()
+			if errors.Is(err, unix.EWOULDBLOCK) {
+				return nil, fmt.Errorf("%w: %s has an active cache lease", harness.ErrSessionBusy, id)
+			}
+
+			return nil, fmt.Errorf("lock cache lease for %s: %w", id, err)
+		}
+		unlocks = append(unlocks, file.Close)
 	}
 
 	return unlock, nil

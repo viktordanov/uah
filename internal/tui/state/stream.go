@@ -63,7 +63,7 @@ func (s *State) finalKey(kind Kind, prefix string) string {
 			continue
 		}
 		s.streaming = slices.Delete(s.streaming, i, i+1)
-		if _, ok := s.index[x.key]; ok {
+		if _, ok := s.index.at(x.key); ok {
 			return x.key
 		}
 
@@ -78,21 +78,29 @@ func (s *State) dropStreamed() {
 	if len(s.streaming) == 0 {
 		return
 	}
-	drop := make(map[string]bool, len(s.streaming))
+	// Only the suffix starting at the first discarded item moves.
+	// Keep any front space reserved for older history.
+	first := len(s.Items)
 	for _, x := range s.streaming {
-		drop[x.key] = true
+		if i, ok := s.index.at(x.key); ok {
+			first = min(first, i)
+			delete(s.index.keys, x.key)
+		}
 	}
 	s.streaming = nil
-	items := make([]Item, 0, len(s.Items))
-	index := make(map[string]int, len(s.Items))
-	for _, it := range s.Items {
-		if drop[it.Key] {
+	dst := first
+	for i := first; i < len(s.Items); i++ {
+		key := s.Items[i].Key
+		if _, ok := s.index.at(key); !ok {
 			continue
 		}
-		index[it.Key] = len(items)
-		items = append(items, it)
+		s.Items[dst] = s.Items[i]
+		s.index.set(key, dst)
+		dst++
 	}
-	s.Items, s.index = items, index
+	clear(s.Items[dst:])
+	s.Items = s.Items[:dst]
+	s.index.edits = new(itemEdits) // offsets in the discarded suffix can be reused
 }
 
 // Writing reports whether the model is writing an answer now, for the

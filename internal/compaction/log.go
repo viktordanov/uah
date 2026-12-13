@@ -35,7 +35,8 @@ func (l Log) Records() (records []Record, corrupt int, err error) {
 }
 
 func validRecord(rec Record) bool {
-	return rec.validRange() && (rec.Covered > 0 && rec.Hash != "" || len(rec.Elided) > 0 || len(rec.Deleted) > 0)
+	firstClear := rec.Covered == 0 && rec.Trigger == TriggerClear && rec.ClearID != "" && !rec.At.IsZero()
+	return rec.validRange() && ((rec.Covered > 0 || firstClear) && rec.Hash != "" || len(rec.Elided) > 0 || len(rec.Deleted) > 0)
 }
 
 // LogSnapshot binds checkpoint validation and decoding to the same bytes.

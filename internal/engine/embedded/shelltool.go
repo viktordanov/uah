@@ -316,10 +316,11 @@ type shellJobs struct {
 
 	mu      sync.Mutex
 	cancels map[operation.ID]context.CancelFunc
+	pending map[operation.ID]shellDelivery
 }
 
 func newShellJobs(ctx context.Context, s *shells, session *sessionShells, sessionID, logDir string) *shellJobs {
-	return &shellJobs{ctx: ctx, shells: s, session: session, sessionID: sessionID, logDir: logDir, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}}
+	return &shellJobs{ctx: ctx, shells: s, session: session, sessionID: sessionID, logDir: logDir, updates: make(chan operation.Operation), cancels: map[operation.ID]context.CancelFunc{}, pending: map[operation.ID]shellDelivery{}}
 }
 
 func (*shellJobs) RemoteJobPlanType() operation.RemoteJobPlanType       { return shellPlanType }
@@ -360,6 +361,10 @@ func (j *shellJobs) CancelRemoteJob(id operation.ID, _ string) error {
 	if cancel != nil {
 		cancel()
 	}
+	// A forwarded completion can still lose to a coordinator cancellation.
+	if d := j.takeWait(id); len(d.held) > 0 {
+		j.shells.releaseWait(d.held, nil)
+	}
 
 	return nil
 }
@@ -372,11 +377,19 @@ func (j *shellJobs) run(ctx context.Context, op operation.Operation, state opera
 		j.mu.Unlock()
 	}()
 	step, err := operation.UpdateRemoteJob(op, state, operation.StatusAwaiting)
-	if err != nil || !j.send(*step.Operation) {
+	if err != nil {
 		return
 	}
 	op = *step.Operation
-	out, err := j.call(ctx, plan)
+	if plan.Op == shellOpWait {
+		j.runWait(ctx, op, state, plan)
+		return
+	}
+	if !j.send(op) {
+		return
+	}
+	var handle shellHandle
+	out, err := j.call(plan, &handle)
 	switch {
 	case ctx.Err() != nil && j.ctx.Err() == nil && plan.Op != shellOpStart: // canceled by the coordinator; a started shell is reported
 		j.finish(operation.CancelRemoteJob(op))
@@ -384,11 +397,12 @@ func (j *shellJobs) run(ctx context.Context, op operation.Operation, state opera
 		j.finish(operation.FailRemoteJob(op, err))
 	default:
 		state.TerminalResult = out
+		state.Handle = handle.encoded()
 		j.finish(operation.UpdateRemoteJob(op, state, operation.StatusCompleted))
 	}
 }
 
-func (j *shellJobs) call(ctx context.Context, plan shellPlan) (string, error) {
+func (j *shellJobs) call(plan shellPlan, handle *shellHandle) (string, error) {
 	switch plan.Op {
 	case shellOpStart:
 		if j.session == nil {
@@ -399,19 +413,10 @@ func (j *shellJobs) call(ctx context.Context, plan shellPlan) (string, error) {
 			return "", err
 		}
 
+		handle.ID, handle.Log = sh.id, sh.log
+
 		return fmt.Sprintf("Background shell %s started (process group %d). It runs on after this call; its output goes to %s, which you can read with tail or grep. "+
 			"You will get a <background_shell_notification> when it exits, so do not poll it; wait_shell waits for it and kill_shell stops it.", sh.id, sh.group, sh.log), nil
-	case shellOpWait:
-		ends, timedOut, err := j.shells.waitFor(ctx, time.Duration(plan.TimeoutMS)*time.Millisecond, j.sessionID, plan.IDs)
-		if err != nil {
-			return "", err
-		}
-		data, err := json.Marshal(struct {
-			Shells   any  `json:"shells"`
-			TimedOut bool `json:"timed_out"`
-		}{ends, timedOut})
-
-		return string(data), err
 	case shellOpKill:
 		if len(plan.IDs) != 1 {
 			return "", errors.New("kill_shell names one shell")
@@ -420,6 +425,7 @@ func (j *shellJobs) call(ctx context.Context, plan shellPlan) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		handle.Exits = shellExits([]engine.ShellEnd{end})
 		data, err := json.Marshal(end)
 
 		return string(data), err

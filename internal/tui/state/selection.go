@@ -80,20 +80,30 @@ type clicks struct {
 	n    int
 }
 
+// CanSelectTranscript reports whether the main transcript takes mouse
+// presses, motion and releases. Search and rewind still show its rows.
+func (s State) CanSelectTranscript() bool {
+	return s.Mode == ModeChat && s.Peek == nil && s.View == nil
+}
+
 // onSelection handles the mouse's intents; ok is false for other events.
 // Esc clears a selection and does nothing else; typing, sending, and
 // changing the view clear it and go on.
 func (s *State) onSelection(ev any) (effects []Effect, ok bool) {
 	switch e := ev.(type) {
 	case MousePress:
+		s.stopEdgeScroll()
 		s.press(e)
 	case MouseDrag:
 		if sel := s.Selection; sel != nil && sel.Dragging {
 			sel.Head, sel.moved = e.At, sel.moved || e.At != sel.Anchor
 		}
 	case MouseRelease:
+		s.stopEdgeScroll()
+
 		return s.release(), true
 	case ClearSelection:
+		s.stopEdgeScroll()
 		s.Selection = nil
 	case Copied:
 		s.ShowToast(copiedText(e.Lines), e.At)
@@ -101,8 +111,10 @@ func (s *State) onSelection(ev any) (effects []Effect, ok bool) {
 		if s.Selection == nil {
 			return nil, false
 		}
+		s.stopEdgeScroll()
 		s.Selection = nil
 	case DraftChanged, Submit, Steer, ToggleDetails:
+		s.stopEdgeScroll()
 		s.Selection = nil
 
 		return nil, false
@@ -206,7 +218,7 @@ func (s State) Order(key string) int {
 	if key == BannerKey {
 		return -1
 	}
-	if i, ok := s.index[key]; ok {
+	if i, ok := s.index.at(key); ok {
 		return i
 	}
 

@@ -31,7 +31,10 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
 	opts := engine.Options{
-		ServiceTier: s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus, Clear: s.clearPending,
+		CacheLease:  s.cacheLease,
+		Subagent:    s.subagent,
+		ServiceTier: s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
+		Clear: s.clearPending, ClearID: s.clearID, ClearApplied: func(id string) { s.post(evDo(func() { s.acceptClear(id) })) },
 		Ask: s.askFunc(false), AskAnytime: s.askFunc(true), AskUser: s.askUserFunc(false), AskUserAnytime: s.askUserFunc(true), Notify: s.notify, Inject: s.Inject, Stream: s.stream,
 		Goal: s.goalToolFunc(), Continue: s.continueFunc(), Settings: s.liveSettings, Grants: s.grants,
 	}
@@ -101,13 +104,9 @@ func (s *Session) onStarted(m evStarted) bool {
 	steers := s.startSteers
 	s.startSteers = nil
 	for _, in := range steers {
-		if err := s.run.Send(in); err != nil {
+		if !s.sendSteer(in) {
 			s.queue = append(s.queue, in)
-
-			continue
 		}
-		s.markSent([]core.UserInput{in})
-		s.live = append(s.live, in)
 	}
 	if s.interruptWhenStarted || s.closeReply != nil {
 		s.interruptWhenStarted = false
@@ -147,6 +146,7 @@ func (s *Session) onRunEvent(e core.Event) {
 
 // onEnded handles the end of a run and reports whether the session closed.
 func (s *Session) onEnded(m evEnded) bool {
+	s.cancelPreparations()
 	s.run = nil
 	s.endPersistentRun()
 	// The run never read them: the next one takes them up, as held

@@ -8,6 +8,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 )
 
 // WatchCheckpointRestores tracks actual coordinator launches instead of
@@ -40,7 +41,7 @@ func RecheckCheckpoint(t *testing.T, eng *Engine, id string, mutate func()) erro
 	w.l.SessionsDir = eng.sessionsDir()
 	w.l.Checkpoint = readPrefix(t.Context(), w.l.SessionsDir, id)
 	t.Cleanup(func() { require.NoError(t, w.cleanup()) })
-	s, err := w.openStore(t.Context(), core.Request{SessionID: id}, nil)
+	s, err := w.openStore(t.Context(), core.Request{SessionID: id}, nil, engine.Options{})
 	require.NoError(t, err)
 	require.NotNil(t, s.prefix)
 	mutate()

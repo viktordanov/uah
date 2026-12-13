@@ -118,7 +118,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		CopyText:   clipboard.SystemWriter().WriteText,
 		// ctrl+g refuses a draft directory these roots expose.
 		WritableRoots: st.Sandbox.WritableRoots,
-		Open: func(ctx context.Context, id string) (*session.Session, []session.LoadedRun, error) {
+		OpenPaged: func(ctx context.Context, id string) (*session.Session, session.HistoryPage, error) {
 			in := inputs(cmd)
 			in.SessionRef, in.NewSessionID, in.Interactive = id, "", true
 			if id == "" {
@@ -126,7 +126,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 			}
 			setup, err := setupWith(ctx, in, logFile)
 			if err != nil {
-				return nil, nil, err
+				return nil, session.HistoryPage{}, err
 			}
 			setup.Options.Source, setup.Options.Interactive, setup.Options.Stream = session.SourceTUI, true, true
 			setup.Options.Notices = append(setup.Options.Notices, startupNotes()...) // the first session shows them
@@ -134,18 +134,18 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 			setup.Options.Infos = append(setup.Options.Infos, infos...)
 			s, err := session.Open(context.WithoutCancel(ctx), setup.Engine, setup.Options)
 			if err != nil {
-				return nil, nil, err
+				return nil, session.HistoryPage{}, err
 			}
 			if !setup.Options.Resumed {
 				seen()
 
-				return s, nil, nil
+				return s, session.HistoryPage{}, nil
 			}
-			history, err := store.Load(ctx, setup.StateDir, s.ID())
+			history, err := store.Recent(ctx, setup.StateDir, s.ID(), bubble.HistoryPageSize)
 			if err != nil {
 				_ = s.Close()
 
-				return nil, nil, err
+				return nil, session.HistoryPage{}, err
 			}
 
 			seen()

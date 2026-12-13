@@ -21,9 +21,9 @@ import (
 // prefix and the original item numbering in durable compaction records.
 // Protected by compactor.mu. raw is loaded only for a later compaction.
 type resumeAnchor struct {
-	visible, prefix int
-	through         sessionstore.Sequence
-	raw             []llm.Item
+	visible, prefix  int
+	through, startup sessionstore.Sequence
+	raw              []llm.Item
 }
 
 func (s runStore) recovery() *coordinator.Recovery {
@@ -34,32 +34,16 @@ func (s runStore) recovery() *coordinator.Recovery {
 	return &seed
 }
 
-// A projected history cannot be paired with a different compaction
-// record. After opening the store, fail the run rather than mixing a
-// stale prefix with full replay. A new open can recover from the log.
-func (s runStore) compactionState(log compaction.Log, dir string) ([]compaction.Record, int, compaction.Cuts, error) {
-	if s.prefix != nil {
-		if s.prefix.key == "" {
-			return nil, 0, nil, compaction.ErrMismatch
-		}
-		records, _, err := summaryRecords(dir, string(s.id), s.prefix.key)
-
-		return records, 0, nil, err
-	}
-	records, corrupt, err := log.Records()
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	cuts, err := compaction.OpenRewinds(dir, string(s.id)).Records()
-
-	return records, corrupt, cuts, err
-}
-
 func (s runStore) anchor() *resumeAnchor {
 	if s.prefix == nil {
 		return nil
 	}
-	return &resumeAnchor{visible: s.prefix.Visible, prefix: s.prefix.Prefix, through: s.prefix.Cursor.Sequence}
+	startup := s.prefix.Cursor.Sequence
+	if tail := s.prefix.Tail; len(tail) > 0 {
+		startup = tail[len(tail)-1].Sequence
+	}
+
+	return &resumeAnchor{visible: s.prefix.Visible, prefix: s.prefix.Prefix, through: s.prefix.Cursor.Sequence, startup: startup}
 }
 
 func (p *restoredPrefix) head() logHead {
@@ -106,7 +90,7 @@ func (w *wiring) resumeSession(ctx context.Context, store *localfile.Store, requ
 	p, _ := w.l.Checkpoint.(*restoredPrefix)
 	w.l.Checkpoint = nil
 	dir := w.l.SessionsDir
-	if p != nil && p.Resume.Snapshot.Session.ID == session.ID(requested) && p.Current(filepath.Join(dir, requested+".session.jsonl")) && p.key == summaryKey(dir, requested) && p.readActive(ctx, store) == nil {
+	if p != nil && !w.subagent && !isSubagent(requested) && p.Resume.Snapshot.Session.ID == session.ID(requested) && p.Current(filepath.Join(dir, requested+".session.jsonl")) && p.key == summaryKey(dir, requested) && p.readActive(ctx, store) == nil {
 		return session.ID(requested), p.Resume, p, nil
 	}
 	id, state, err := openSession(ctx, store, requested)
@@ -129,17 +113,32 @@ func (c *compactor) projectLocked(input []llm.Item) ([]llm.Item, int, error) {
 	if c.record == nil {
 		return nil, 0, compaction.ErrMismatch
 	}
-	rec := *c.record
+	rec := c.record
 	if a := c.anchor; a != nil && a.raw == nil {
 		if len(input) < 1+a.prefix {
 			return nil, 0, compaction.ErrMismatch
 		}
-		view := slices.Concat(input[:1+a.visible], compaction.ProjectTail(input[1+a.prefix:], rec))
+		tail := input[1+a.prefix:]
+		c.useProjection(rec.Current(tail))
+		tail = c.record.AfterDevelopers(input[1:1+a.visible], tail)
+		view := slices.Concat(input[:1+a.visible], compaction.ProjectTail(tail, *c.record))
+
 		return view, a.prefix, nil
 	}
-	out, err := compaction.Apply(input, rec)
+	out, current, err := compaction.ApplyCurrent(input, rec)
+	if err == nil {
+		c.useProjection(current)
+	}
 
 	return out, rec.Covered, err
+}
+
+// Restoring a reused call invalidates the last measured token total,
+// including retries before the next response.
+func (c *compactor) useProjection(current *compaction.Record) {
+	if c.record != current {
+		c.record, c.used = current, 0
+	}
 }
 
 func (c *compactor) expandLocked(input []llm.Item) []llm.Item {
@@ -149,24 +148,23 @@ func (c *compactor) expandLocked(input []llm.Item) []llm.Item {
 	return input
 }
 
-// A later compaction must see exactly the same covered items, calls and
-// boundaries as a full replay. Reconstruct them from the log once, with
-// the current tools. Do not recast a summary as historical user input.
-func (c *compactor) historyForSummary(ctx context.Context, input []llm.Item) ([]llm.Item, error) {
+// A later compaction must see the original covered items and typed
+// results. Recover the raw prefix once. Rebuild the receipts through
+// each requesting turn only, excluding any later status or steer.
+func (c *compactor) historyForSummary(ctx context.Context, input []llm.Item, ask *compactionAsk) ([]llm.Item, error) {
 	c.mu.Lock()
 	a := c.anchor
-	if a != nil && (c.record == nil || c.record.Covered <= 0 || a.prefix < 0 || len(input) <= a.prefix || c.source.log == nil) {
+	if a == nil {
 		c.mu.Unlock()
-
+		return input, nil
+	}
+	if c.record == nil || c.record.Covered <= 0 || a.prefix < 0 || len(input) <= a.prefix || c.source.log == nil {
+		c.mu.Unlock()
 		return nil, compaction.ErrMismatch
 	}
-	if a == nil || a.raw != nil {
-		out := c.expandLocked(input)
-		c.mu.Unlock()
-		return out, nil
-	}
-	rec := *c.record
+	rec, expand := *c.record, a.raw == nil
 	c.mu.Unlock()
+
 	source := c.source
 	store, err := localfile.New(filepath.Dir(source.log.path))
 	if err != nil {
@@ -176,19 +174,44 @@ func (c *compactor) historyForSummary(ctx context.Context, input []llm.Item) ([]
 	if err != nil {
 		return nil, err
 	}
-	if sessionstore.Sequence(len(items)) < a.through {
-		return nil, compaction.ErrMismatch
-	}
-	seed, err := source.reconstruct(ctx, items[:a.through])
-	if err != nil {
+	if err := a.restoreFacts(items, ask); err != nil {
 		return nil, err
 	}
-	if _, err := compaction.Apply(append([]llm.Item{input[0]}, seed.Input...), rec); err != nil {
-		return nil, fmt.Errorf("replay saved summary: %w", err)
+	if expand {
+		seed, err := source.reconstruct(ctx, items[:a.through])
+		if err != nil {
+			return nil, err
+		}
+		if _, err := compaction.Apply(append([]llm.Item{input[0]}, seed.Input...), rec); err != nil {
+			return nil, fmt.Errorf("replay saved summary: %w", err)
+		}
+		c.mu.Lock()
+		a.raw = seed.Input[:rec.Covered]
+		c.mu.Unlock()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	a.raw = seed.Input[:rec.Covered]
 
 	return c.expandLocked(input), nil
+}
+
+func (a *resumeAnchor) restoreFacts(items []sessionstore.Item, ask *compactionAsk) error {
+	end := ask.cursor.Sequence
+	if end == 0 || end < a.through || end > sessionstore.Sequence(len(items)) {
+		return compaction.ErrMismatch
+	}
+	if turn, ok := items[end-1].Data.(session.Turn); !ok || turn.ID != ask.cursor.TurnID {
+		return compaction.ErrMismatch
+	}
+	history := newToolHistory()
+	for _, item := range items[:end] {
+		if item.Sequence > a.startup && ask.history != nil {
+			// A historical image request may have used a different root.
+			history.workspace = ask.history.workspace
+		}
+		history.record("", item)
+	}
+	ask.history, ask.boundary = history, history.boundary()
+
+	return nil
 }

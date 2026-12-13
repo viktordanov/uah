@@ -14,6 +14,10 @@ import (
 const (
 	Open  = "<context_preparation>"
 	Close = "</context_preparation>"
+
+	// Empty records a baseline with no applicable blocks. It resets replay
+	// and compaction like a rendered block but stays out of model requests.
+	Empty = Open + "\n" + Close
 )
 
 // Size caps: each adapter's block, unless it says otherwise (Limited), and

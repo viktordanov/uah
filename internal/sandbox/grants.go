@@ -146,6 +146,18 @@ func (g *Grants) List() []Grant {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.pruneLocked()
+	out := make([]Grant, 0, len(g.grants))
+	for _, gr := range g.grants {
+		out = append(out, gr.Grant)
+	}
+
+	return out
+}
+
+// A directory that disappeared or was replaced must never lead a
+// command elsewhere. Each snapshot drops those grants under the lock.
+func (g *Grants) pruneLocked() {
 	kept := g.grants[:0]
 	for _, gr := range g.grants {
 		if _, ok := sameDir(gr.Path, gr.dir); ok {
@@ -157,24 +169,30 @@ func (g *Grants) List() []Grant {
 		g.version++
 	}
 	g.grants = kept
-	out := make([]Grant, 0, len(kept))
-	for _, gr := range kept {
-		out = append(out, gr.Grant)
-	}
-
-	return out
 }
 
-// Roots returns the granted directories. A grant whose directory is gone,
-// or was replaced by another directory or a symlink since, is dropped
-// first, so it never leads the sandbox elsewhere.
+// Roots returns the granted directories that still hold.
 func (g *Grants) Roots() []string {
+	roots, _ := g.RootsVersion()
+
+	return roots
+}
+
+// RootsVersion returns the granted directories and the version that
+// describes exactly that list, even if a second agent also adds grants.
+func (g *Grants) RootsVersion() ([]string, uint64) {
+	if g == nil {
+		return nil, 0
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pruneLocked()
 	var roots []string
-	for _, gr := range g.List() {
+	for _, gr := range g.grants {
 		roots = append(roots, gr.Path)
 	}
 
-	return roots
+	return roots, g.version
 }
 
 // Version changes whenever a grant is added or dropped, so a sandboxing
@@ -184,9 +202,9 @@ func (g *Grants) Version() uint64 {
 	if g == nil {
 		return 0
 	}
-	g.List()
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.pruneLocked()
 
 	return g.version
 }

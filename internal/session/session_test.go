@@ -154,7 +154,7 @@ func (r *fakeRun) SetMode(m approval.Mode) error {
 	return nil
 }
 func (r *fakeRun) Compact(string) error { return errNotLive }
-func (r *fakeRun) Clear() error         { return errNotLive }
+func (r *fakeRun) Clear(string) error   { return errNotLive }
 func (r *fakeRun) Kill()                { r.killed.Store(true); r.finish(core.StatusInterrupted) }
 
 func (r *fakeRun) Interrupt() {
@@ -332,6 +332,8 @@ func TestSession_SecondInterruptKills(t *testing.T) {
 
 	require.NoError(t, h.s.Interrupt())
 	assert.False(t, run.killed.Load(), "the first interrupt is graceful")
+	require.NoError(t, h.s.InterruptOnce())
+	assert.False(t, run.killed.Load(), "a watchdog retry cannot turn a graceful stop into a kill")
 	require.NoError(t, h.s.Interrupt())
 	h.until(isType[core.RunFinished])
 

@@ -113,6 +113,10 @@ func applyPatch(plan patchPlan) ([]patch.Change, error) {
 		return nil, err // Codex's message
 	}
 
+	if err := plan.Rules.verify(targets); err != nil {
+		return nil, err
+	}
+
 	return changes, targets.Write(changes) // Codex's message
 }
 

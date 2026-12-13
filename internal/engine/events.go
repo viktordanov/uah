@@ -15,16 +15,21 @@ import (
 type CompactionStarted struct {
 	At      time.Time
 	Trigger compaction.Trigger
+	// ClearID identifies a prepared clear when several are in flight.
+	ClearID string
 	// Tokens is the context in use that the last response reported.
 	Tokens int64
 }
 
 // Compacted means a compaction finished. Err is empty on success; on failure
-// the request went out uncompacted. Interrupted means the user's interrupt
+// a summary may fall back to the original input, but a failed clear
+// stops the request. Interrupted means the user's interrupt
 // or the run's end stopped it (Err says so too). Warning, on success, is
 // what the user should know, such as a context still above the automatic
 // limit.
 type Compacted struct {
+	// ClearID identifies the clear acknowledged by this result.
+	ClearID     string
 	At          time.Time
 	Trigger     compaction.Trigger
 	Summary     string

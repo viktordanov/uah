@@ -54,6 +54,8 @@ The files and commands that extend uah: instructions, skills, MCP servers, hooks
 
 Instruction files are `AGENTS.md` at the repository root or in any directory below it; `project_doc_fallback_filenames = ["CLAUDE.md"]` reads `CLAUDE.md` too. Skills are `<name>/SKILL.md` folders in `.agents/skills/`, in `~/.uah/skills/` for every workspace, or in `$CODEX_HOME/skills`. `/context` shows how much of the context window they take.
 
+- **Instructions for a file.** Name a path such as `api/main.go` in the task. With [context preparation](context-preparation.md) enabled, uah checks that path’s ancestor directories in the workspace before sending the task. The nearest rule takes precedence. A changed rule appears on the next submit, including after a resume or fork.
+- **Editing a new target.** If `apply_patch` finds a rule the model has yet to see, it returns the rule and leaves the files untouched. The model can then submit a new patch. This check covers both ends of a move. When editing through the shell, check the instructions yourself. Use `--no-instructions` to skip automatic instruction loading.
 - **Naming a skill:** type `$` in the composer for a menu of the skills, each by its display name with its description; tab or enter fills in `$name `. Sending a message with `$name` loads the skill's `SKILL.md` before the message, so the model has it without a `SkillUse` call. `[tui] skill_mentions = false` turns off the menu and the loading.
 - **uah's own skill,** `uah-customization`, explains context preparation and uah's other customization points (prompts, hooks, skills, the advisor, and the configuration layers), so you can ask the agent how uah works, how to extend it, or how to turn on a feature such as the advisor. uah writes it to `~/.uah/skills/.system/` and rewrites it on update; a skill of the same name in any skill folder replaces it.
 
@@ -284,7 +286,7 @@ Review only; do not edit files. List each finding with its file and line.
 - **Model and effort:** a subagent runs on the parent's provider. Ask for another model or effort ("use a subagent on gpt-6-luna with low effort"), set `model`, `effort`, and `fast: true` in its agent file, or set defaults in `[agents]`. See [agent files](configuration.md#82-agent-role-files).
 - **Forking:** ask for a forked subagent ("fork a subagent to write the tests for what we just discussed") to hand it the conversation so far through `fork_context`.
 - **Watching:** `/agents <name>`, or alt+← and alt+→ on an empty composer (with a draft they move by a word), shows a subagent's transcript, and what you type goes to it. An accent frame goes around the screen while you are in a subagent's view, and its first row names the agent (`AGENT VIEW · Ada`) and the keys that go back. ctrl+o returns to the main view from any subagent's view. While subagents run, the top of the main view shows them as a breadcrumb, each with how long it has run (`main › Ada 1m 12s · Rex asks you`); ctrl+o opens the one that asks you something, and alt+→ or alt+← opens the first or the last agent's view. `uah sessions show subagent-1a2b3c4d` prints a finished one's transcript.
-- **Results:** when a subagent finishes or is interrupted, the main agent gets its final answer: at its next model request while it works; when it is idle, the answer starts a turn of its own, unless you stopped the last turn with esc esc, in which case it waits for your next message. The main agent is told to leave a running subagent alone and wait for it, and to message it only with something new from you, an answer to its question, or to stop a clear failure.
+- **Results:** when a subagent finishes or is interrupted, the main agent gets its final answer: at its next model request while it works; when it is idle, the answer starts a turn of its own, unless you stopped the last turn with esc esc, in which case it waits for your next message. When an answer includes verified tool results, a wait keeps each subagent's batch together so edits stay in order. If the batches exceed the shared budget, the main agent can retry with fewer subagents. The main agent is told to leave a running subagent alone and wait for it, and to message it only with something new from you, an answer to its question, or to stop a clear failure.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 
@@ -341,14 +343,14 @@ The [web search design](design/web-search.md) compares it with Codex.
 
 1. Type `/review ` and pick a target in the menu: `uncommitted`, `branch` (then a base branch), or `commit` (then one of the last 100 commits). Or type instructions: `/review check the error handling`. Instructions can also follow a target, and the reviewer then follows them for that target: `/review branch main focus on the auth changes`, `/review commit 1a2b3c4 check it against plan.md`, `/review uncommitted only the Go files`.
 2. While it works, the `REVIEW` line shows the reviewer's model and effort, its steps, the tokens so far, and the time, with its latest commands under it, and `waiting on: …` for a command that has run a minute or more; ctrl+t shows every step. Esc esc stops it.
-3. When it is done, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
+3. An incomplete or unverified review carries a warning. When the answer passes the checks, the line under it counts the findings by priority and gives the verdict and the reviewer's confidence. The findings follow, sorted by priority and then confidence, each with its priority, confidence, file and lines, and explanation. A finding under 50% confidence is dim.
 4. Send your next message: it takes the findings to the agent, so "fix the P1" works. If you quit first, the findings wait in the session: resume it and send a message.
 
 - **What the reviewer can do:** run commands in the read-only sandbox, without network, and view images, nothing else; it never asks for approval. The review ends at its first answer, and any command it left running stops.
 - **The agent** sees the reviewer as one of its agents, marked as started by you, and leaves it alone unless you ask it to act on it.
 - **Settings:** `review_model` picks the reviewer's model (default: the session's). One of the reviewer's commands may run 10 minutes (`review_command_timeout`). `review_time_limit` and `review_token_limit`, off by default, bound the whole review: the reviewer then answers with what it has, and the review says "stopped at the time limit".
 
-`uah review` runs the same review without the TUI. It prints the reviewer's steps on stderr and the review on stdout as the TUI shows it, in color on a terminal, and exits 0 when the reviewer answers, whatever it finds:
+`uah review` runs the same review without the TUI. It prints the reviewer's steps on stderr and the review on stdout as the TUI shows it, in color on a terminal, and by default exits 0 when the reviewer answers, whatever it finds.
 
 ```sh
 uah review --base main                    # the changes against main
@@ -357,9 +359,14 @@ uah review --commit 1a2b3c4               # one commit (--title adds its title t
 uah review "check the error handling"     # custom instructions; - reads them from stdin
 uah review --base main "focus on the auth changes"   # a target with your instructions
 uah review --uncommitted - < acceptance.md           # the same, the instructions from stdin
-uah review --base main --json             # one JSON line: findings, verdict, model, effort, tokens
+uah review --base main --json             # one JSON line with the answer, validity and verdict
+uah review --base main --strict --json    # exit 3 for incomplete or unverified reviews
 uah review --base main -o REVIEW.md       # also write the review to a file, in Codex's text
 ```
+
+For CI, check three things in `--json`. A `status` of `ok` means the reviewer answered. A `validity` of `valid` means the required fields were present and each finding cited a changed line in the selected Git scope. Check `overall_correctness` separately. A valid review that finds a bug still exits 0.
+
+A missing, unexpected or miscapitalized field, malformed answer, bad location or review limit gives `incomplete`. Custom instructions without a Git target, a partial change map, unresolved index entries in a working tree review or a scope that changed during review give `unverified`. An uncommitted review can cite a staged change even if the working tree undoes it. A failed or interrupted run gives `unavailable`. Inspect `validity_reason` and `raw_response` for details. The review keeps the findings and any warning, including in the `-o` file.
 
 The findings stay in a session for the agent. The last line on stderr names it, and `--json` has it as `session_id` (with the reviewer's own as `reviewer_session_id`):
 
@@ -375,7 +382,7 @@ The [review design](design/review.md) has Codex's behavior and the decisions.
 
 ### 3.8 Compaction and `/context`
 
-uah compacts automatically at 90% of the context window. It first replaces old tool outputs with short stubs, and summarizes only when that does not free enough; on openai and openai-codex the provider compacts. Each summary ends with a ledger of the files changed, the commands still failing, the files read, and the skills loaded, and the last five tool calls stay as they were.
+uah compacts automatically at 90% of the context window. It first replaces old tool outputs with short stubs, and summarizes only when that does not free enough; on openai and openai-codex the provider compacts. The state ledger keeps confirmed edits, failing commands, file reads and loaded skills. A file named in a shell command counts as a mention. Only a recorded exit status can establish a failure. A successful rerun of the same command in the same directory clears failures that ended before it started. A subagent's result clears only the jobs it verified, so a delayed answer leaves independent failures visible. The last five tool calls stay as they were.
 
 | Command | Does |
 | --- | --- |
@@ -592,13 +599,19 @@ uah sessions --search "flaky parser"   # sessions whose prompts or answers conta
 uah sessions show 3f2a                 # the transcript and the prompt cache line (--json)
 uah sessions --json -C ~/src/app --since 2026-09-29T08:00:00Z   # a directory's sessions active since then
 uah sessions du                        # disk usage by session, largest first (--bytes, --json)
+uah sessions prune --caches --older-than 14d --dry-run  # preview eligible build outputs
 uah sessions rm 3f2a                   # delete a session with its runs and subagents (--dry-run, --json)
 ```
 
 - **`uah sessions du`** reads the session, run and image directories without modifying them or opening the index. It lists all sessions and subagents, with the age of their last recorded activity. Use `--bytes` for exact file lengths or `--json` for full IDs and age in seconds.
   - History includes session metadata. Run records, tool logs and images have separate columns. Shared includes images used by multiple sessions, files with no known owner and hard links counted once. The scan skips symlinks. It counts large files even when a metadata record or transcript line exceeds the 8 MiB limit for attribution.
   - Managed caches have matching ownership records. Legacy counts directories called `go-build` directly under session scratch. Other scratch has its own column. Scratch stays outside `max_disk`. These sizes measure file lengths and do not predict how much space deletion would free.
-- **`uah sessions rm`** removes the session's files, its tool output, its run records, its rows in the index, and the same for each subagent it started. It refuses while a run holds the session's lock; `--force` removes the session anyway.
+- **`uah sessions prune --caches`** previews disposable Go build outputs across all sessions. The default cutoff is 14 days idle. Run the same command with `--delete` in place of `--dry-run` to remove eligible files. Each invocation checks ownership and use again. If a registration cannot be read, preview and deletion both stop before selecting any cache, even without `--budget`. Only one cache preview or deletion can run per state directory. If another is in progress, retry after it finishes. Use `--json` for individual paths, skip reasons and byte counts.
+  - **Opt in during a build.** Write `GOCACHE="$UAH_GO_CACHE" go build ./...` directly in a Bash command. uah registers a private cache before starting that command. If the session could not retain its cache lease at startup, managed caching stays off until you reopen the session. If registration is interrupted, retry the command. uah leaves existing directories and the normal Go cache setting alone. A path used only inside a script can stay unmanaged.
+  - **Limit the total.** With `--budget 1G` alone, the preview selects whole caches of any age, oldest first, until at most 1 GiB of managed outputs would remain. Add `--older-than 14d` to protect newer caches. Protected outputs count toward the budget, including those in group-writable directories. The report shows any remaining excess. If uah cannot measure a registered cache or read its ownership marker, `--budget` stops the command before deletion. If a recheck or interrupted deletion leaves the total uncertain, the command returns an error, reports the bytes already removed and omits the uncertain overage. An interrupted deletion still produces a report if the only file removed was empty. Rerun the preview to measure again. This budget is independent of `max_disk`.
+  - **Keep a cache.** Put a `.pin` file in the cache root. Do this before starting a program that can detach and keep using that cache after uah closes. uah skips active sessions and their busy relatives, links, unverified files and legacy scratch. Only verified Go build outputs are eligible. The directory, marker, session history and other scratch remain. After an interruption, repeat the preview to see what remains.
+  - **Partial measurements.** An unreadable legacy folder stays outside the managed budget. The report flags incomplete sizes. In JSON, `incomplete` is true, `bytes` is a lower bound and `last_used` is omitted.
+- **`uah sessions rm`** removes the session's files, its tool output, its run records, its rows in the index, and the same for each subagent it started. It refuses while the session or a child holds a run lock or cache lease, including between turns. Close open sessions first. `--force` overrides the check and can disrupt background jobs.
 - **For programs:** each session's sidecar, `~/.uah/sessions/<id>.uah.json`, has its `workspace`, its `first_prompt` (200 characters), its `last_activity`, and its `last_sequence`, so a program can find a session and see that it changed from that file alone. `last_sequence` is the `Sequence` of the last item in the [session file](../internal/sessionfile/README.md) when the last turn ended.
 - **A session another program wrote**, such as a conversation converted from another harness into a [session file](../internal/sessionfile/README.md#history-another-program-wrote), is listed, shown, and resumed like any other, with 0 runs until uah runs it; `--search` finds it once it has a run.
 - **A session that never ran** has a sidecar and no session file: `uah sessions` lists it with 0 runs and no first prompt, and it resumes under its ID ([a session that never ran](../internal/sessionfile/README.md#a-session-that-never-ran)).

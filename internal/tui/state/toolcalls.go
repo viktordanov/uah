@@ -82,7 +82,11 @@ func (s *State) joinSkill(it *Item) {
 	}
 	prev := s.Items[len(s.Items)-1]
 	if prev.MergedInto != "" {
-		prev = s.Items[s.index[prev.MergedInto]]
+		i, ok := s.index.at(prev.MergedInto)
+		if !ok {
+			return
+		}
+		prev = s.Items[i]
 	}
 	if prev.Kind != KindTool || prev.Name != toolSkill || prev.Tool == ToolFailed || prev.Tool == ToolStopped {
 		return
@@ -99,7 +103,7 @@ func (s *State) joinSkill(it *Item) {
 // unmerge gives a joined call that failed its own line again, so the
 // failure shows.
 func (s *State) unmerge(key string) {
-	i, ok := s.index[key]
+	i, ok := s.index.at(key)
 	if !ok || s.Items[i].MergedInto == "" {
 		return
 	}

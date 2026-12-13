@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"io/fs"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -79,15 +80,20 @@ type ContextReporter interface {
 type Rewinder interface {
 	// Rewind makes the session's next model request end just before the
 	// message messageID, and records the cut next to the session, which
-	// keeps every item. The session must be idle. held are the texts that
+	// keeps every item. The session must be idle. held are the inputs that
 	// went to the agent in the same batch before the message (a subagent's
 	// notification, a shell command's record, an earlier queued message):
 	// the cut drops them too, so they go again with the next message.
-	Rewind(ctx context.Context, sessionID, messageID string) (ev Rewound, held []string, err error)
+	Rewind(ctx context.Context, sessionID, messageID string) (ev Rewound, held []core.UserInput, err error)
 }
 
 // Options are run settings that core.Request does not carry.
 type Options struct {
+	// CacheLease reports the session's open cache lease. Nil disables
+	// managed caches. The engine cannot close or replace the lease.
+	CacheLease func() (fs.FileInfo, error)
+	// Subagent includes resumed children whose IDs predate the child prefix.
+	Subagent bool
 	// ServiceTier is empty for standard, priority, or ultrafast.
 	ServiceTier string
 	// AdaptiveEffort is "1-step" or "2-steps": a follow-up request after
@@ -106,6 +112,10 @@ type Options struct {
 	// Clear drops the context before the run's first model request, as
 	// /clear does.
 	Clear bool
+	// ClearID links a pending clear to its journaled baseline. ClearApplied
+	// acknowledges an already committed clear after a crash.
+	ClearID      string
+	ClearApplied func(id string)
 	// Ask asks the user to approve a command; nil means no one can, as in
 	// a headless run.
 	Ask approval.Ask
@@ -139,10 +149,10 @@ type Options struct {
 	// Continue is asked, when the run is about to end, for a message that
 	// keeps it going instead, such as the goal's next continuation (nil, or
 	// a nil message: the run ends).
-	Continue func(ctx context.Context) *core.UserInput
+	Continue func(ctx context.Context) *Continuation
 	// Settings are the session's settings now, with the changes made while
 	// the run is live, all from one change (nil: the run's, as it started).
-	// The subagents a run spawns start with them.
+	// Subagents inherit these model settings and the run's applied mode.
 	Settings func() LiveSettings
 	// Grants are the directories the session made writable: writable
 	// roots for patches and sandboxed commands, from the next command
@@ -150,6 +160,14 @@ type Options struct {
 	// repository that a patch or an escalated command writes to, and a
 	// directory the user allows in an approval (nil: none, and none added).
 	Grants *sandbox.Grants
+}
+
+// Continuation proposes an input for the same run. After reading any
+// instructions and before delivering it, call Accept once. A newer
+// submission or changed goal can retire it while those reads are in flight.
+type Continuation struct {
+	Input  core.UserInput
+	Accept func() bool
 }
 
 // LiveSettings are the settings a session can change while a run is live.
@@ -182,6 +200,23 @@ type Forgetter interface {
 	Forget(sessionID string)
 }
 
+// LivePreparer is an optional run capability for steers and clears
+// requiring filesystem or subprocess work. PrepareLive runs off the
+// session loop. Its returned function submits the prepared batch in
+// order on the loop, unless the run stopped first. A nil input is Clear,
+// with the session's request ID. A steer has an empty clearID.
+type LivePreparer interface {
+	// ReserveClear holds the next model request until the corresponding
+	// prepared baseline arrives. Called synchronously before a nil input.
+	ReserveClear()
+	// ReserveAfterTool holds the next provider call for all inputs in
+	// the batch. False leaves them queued if a response already started.
+	ReserveAfterTool(batch []core.UserInput) bool
+	// WithdrawAfterTool releases only an unsent input's reservation.
+	WithdrawAfterTool(id string)
+	PrepareLive(ctx context.Context, input *core.UserInput, clearID string) (deliver func() error)
+}
+
 // Run is a started run. A method that changes the live run returns an
 // error when the run can no longer take the change, such as after it
 // stopped; the session then applies it from the next run.
@@ -205,8 +240,9 @@ type Run interface {
 	// the summary focused on focus when it is not empty.
 	Compact(focus string) error
 	// Clear drops the context before the next model request: the model
-	// starts fresh in the same session.
-	Clear() error
+	// starts fresh in the same session. Echo the request ID on success
+	// so an older job cannot acknowledge a newer clear.
+	Clear(id string) error
 	// Interrupt stops the run gracefully.
 	Interrupt()
 	// Kill stops the run at once.

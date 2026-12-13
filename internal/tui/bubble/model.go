@@ -37,6 +37,8 @@ type Deps struct {
 	// Open opens a session: "" starts a new one, otherwise it resumes that ID.
 	// It returns the saved runs of a resumed session.
 	Open func(ctx context.Context, id string) (*session.Session, []session.LoadedRun, error)
+	// OpenPaged takes precedence when a saved transcript can be read in pages.
+	OpenPaged func(ctx context.Context, id string) (*session.Session, session.HistoryPage, error)
 	// Sessions lists sessions for the picker.
 	Sessions func() ([]session.Info, error)
 	// Models lists the provider's models for /model (optional). It may call
@@ -136,6 +138,8 @@ type Model struct {
 	// the composer's width leaves out (fitComposer).
 	inset int
 
+	links    linkQueue
+	pages    historyPages
 	sess     *session.Session
 	gen      int // increases with each session; stale events are dropped
 	ticking  bool
@@ -162,9 +166,14 @@ type Model struct {
 	// findGen is the newest transcript search's generation, so a stale
 	// one stops early (find.go).
 	findGen *atomic.Int64
+	// transcriptGen lets a delayed file preview skip a replaced transcript.
+	transcriptGen *atomic.Int64
 	// pointer is where the mouse is while a drag selects text, and
 	// edgeTicking says the drag's edge scroll waits for its tick (mouse.go).
-	pointer     struct{ x, y int }
+	pointer struct {
+		x, y    int
+		dragged bool // motion or wheel movement since this press
+	}
 	edgeTicking bool
 }
 
@@ -179,6 +188,8 @@ type (
 	openedMsg        struct {
 		sess    *session.Session
 		history []session.LoadedRun
+		older   *session.HistoryCursor
+		stats   session.RunStats
 	}
 	withdrawnMsg struct{ text string }
 	quitMsg      struct{}
@@ -200,7 +211,7 @@ func New(ctx context.Context, deps Deps) Model {
 	m := Model{
 		ctx: ctx, deps: deps, st: st,
 		cache: render.NewCache(render.Amber), theme: render.Amber, composer: newComposer(render.NewStyles(render.Amber)),
-		calls: &calls{}, findGen: &atomic.Int64{},
+		calls: &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
 	}
 	if deps.History != nil {
 		m.prompts = history.NewRecorder(*deps.History)
@@ -257,6 +268,11 @@ func (m Model) onTerminalReport(msg term.Msg) (term.Model, term.Cmd) {
 }
 
 func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
+	// File links only change styling. The next terminal frame paints
+	// them without an extra pinned draw, draft comparison or clock check.
+	if result, ok := msg.(linkResult); ok {
+		return m.onLinksResolved(result)
+	}
 	edits := mayEditDraft(msg)
 	var draft string
 	if edits {
@@ -267,8 +283,22 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 		if edits && nm.composer.Value() != draft { // a key, a paste, a recalled prompt, the editor
 			nm.st, _ = state.Reduce(nm.st, state.TakeIn{})
 		}
+		if m.st.Find != nil && (nm.st.Find == nil || !nm.st.Find.Searching) {
+			nm.findGen.Store(0)
+		}
+		if nm.transcriptGen != nil && nm.transcriptGen.Load() != nm.st.TranscriptGen {
+			nm.transcriptGen.Store(nm.st.TranscriptGen)
+			nm.cache.ForgetWindow()
+		}
 		nm.fitComposer()
-		next = nm.anchor()
+		nm = nm.anchor()
+		if links := nm.requestLinks(); links != nil {
+			cmd = term.Batch(cmd, links)
+		}
+		if page := nm.requestHistory(); page != nil {
+			cmd = term.Batch(cmd, page)
+		}
+		next = nm
 	}
 
 	return next, cmd
@@ -281,7 +311,7 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 // costs a copy for each comparison.
 func mayEditDraft(msg term.Msg) bool {
 	switch msg.(type) {
-	case eventsMsg, tickMsg, agentEventsMsg, term.MouseMotionMsg, term.MouseWheelMsg, edgeMsg, term.WindowSizeMsg, term.GraphicsMsg, imageSentMsg:
+	case eventsMsg, tickMsg, *scrollStepMsg, agentEventsMsg, term.MouseMotionMsg, term.MouseWheelMsg, edgeMsg, term.WindowSizeMsg, term.GraphicsMsg, imageSentMsg:
 		return false
 	}
 
@@ -329,6 +359,8 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 		return m, nil
 	case openedMsg:
 		return m.onOpened(msg)
+	case olderMsg, *scrollStepMsg:
+		return m.onHistory(msg)
 	case agentOpenedMsg, agentEventsMsg, agentWatchEndedMsg:
 		return m.onAgentMsg(msg)
 	case withdrawnMsg, state.ImageAttached, state.ImageFailed:
@@ -343,12 +375,11 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 
 		return m, term.Quit
 	case state.Failed, state.SessionsLoaded, state.ActivityLoaded, state.FilesLoaded, state.SkillsLoaded, state.MCPListed, state.ContextShown, state.AdvisorShown,
-		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited:
+		state.ModelsLoaded, state.ConfigLoaded, state.ConfigSaved, state.DraftEdited, state.UsageLoaded, state.CacheLoaded, state.Copied,
+		state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found, state.ContinueFind:
 		return m.dispatch(msg)
-	case state.UsageLoaded, state.CacheLoaded, state.Copied, state.DiffShown, state.ReviewTargetsLoaded, state.PromptsLoaded, state.Found:
-		return m.dispatch(msg)
-	case state.LinksResolved, state.PeekLoaded, state.FileOpened, state.LinkTimer:
-		return m.now().dispatch(msg) // a toast starts now, not at the last tick
+	case peekResult, state.PeekLoaded, state.FileOpened, state.LinkTimer:
+		return m.onLinkResult(msg)
 	}
 
 	return m, nil
@@ -357,16 +388,20 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 	m.gen++
 	m.stopWatch()
+	m.pages.reset(msg.older)
 	m.sess, m.opened = msg.sess, true
 	m.st.Priority = msg.sess.Priority()
 	m.st.Yolo = msg.sess.Yolo()
 	var cmds []term.Cmd
-	if len(msg.history) > 0 {
+	// SessionOpened is still in the event stream. No lookup can use
+	// the previous workspace in the meantime, even on a reopen.
+	m.st.Settings.Workspace = ""
+	if len(msg.history) > 0 || m.st.SessionID != "" {
 		var effects []state.Effect
-		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history})
+		m.st, effects = state.Reduce(m.st, state.HistoryLoaded{SessionID: msg.sess.ID(), Runs: msg.history, OlderRuns: msg.older.Len(), OlderStats: msg.stats})
 		for _, e := range effects {
 			switch e.(type) {
-			case state.EffResolveLinks, state.EffShowImage, state.EffDropImages: // the loaded messages' file links and images
+			case state.EffShowImage, state.EffDropImages:
 				cmds = append(cmds, m.run(e))
 			}
 		}
@@ -406,6 +441,10 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 	var cmds []term.Cmd
 	for _, e := range effects {
 		switch e := e.(type) {
+		case state.EffResolveLinks:
+			cmds = append(cmds, m.queueLinks(e))
+
+			continue
 		case state.EffSetDraft:
 			m.composer.SetValue(e.Text)
 			m.composer.CursorEnd()
@@ -427,8 +466,8 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 			m.watchIntent = m.viewIntent
 
 			continue
-		case state.EffViewAgent:
-			m.viewIntent++ // the latest request wins (onAgentOpened)
+		case state.EffViewAgent, state.EffClear:
+			m.viewIntent++ // a clear also calls off a view still opening
 		}
 		if a, ok := e.(state.EffAdvisor); ok && m.previewsAdvisor(a) {
 			cmds = append(cmds, m.advisorBeforeSession(a))

@@ -1,12 +1,13 @@
 package contextprep
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Workspace's limits: each git command's time, the status lines, and the
@@ -27,7 +28,12 @@ func (Workspace) Name() string { return keyWorkspace }
 
 // Prepare gathers the block with read-only git commands.
 func (Workspace) Prepare(ctx context.Context, f Facts) string {
-	st := gitState(ctx, f.Workspace)
+	checkout := f.Checkout
+	if checkout == nil {
+		current := CurrentCheckout(ctx, f.Workspace)
+		checkout = &current
+	}
+	st := gitState(ctx, f.Workspace, checkout.Branch)
 	if st == "" {
 		return ""
 	}
@@ -39,11 +45,94 @@ func (Workspace) Prepare(ctx context.Context, f Facts) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// Checkout identifies a workspace and its Git checkout. An attached
+// branch stays the same as commits are made, while a detached checkout
+// identifies the revision. The Git directory distinguishes worktrees.
+type Checkout struct {
+	Workspace, Root, GitDir, Branch string
+}
+
+// CurrentCheckout reads the small part of Git state that can invalidate
+// the prepared context without repeating the status or file listing.
+func CurrentCheckout(ctx context.Context, workspace string) Checkout {
+	c := Checkout{Workspace: workspace}
+	if workspace == "" {
+		return c
+	}
+	// One command on an ordinary branch. On an unborn branch rev-parse
+	// still prints both paths before failing to resolve HEAD.
+	out, err := git(ctx, workspace, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--symbolic-full-name", "HEAD")
+	// Git reference names cannot contain newlines. Both paths can.
+	out = strings.TrimSuffix(out, "\n")
+	end := strings.LastIndexByte(out, '\n')
+	if end < 0 {
+		return c
+	}
+	root, dir := checkoutPaths(ctx, workspace, out[:end])
+	if root == "" || dir == "" {
+		return c
+	}
+	c.Root, c.GitDir = root, dir
+	ref := out[end+1:]
+	switch {
+	case err != nil:
+		branch, _ := git(ctx, workspace, "branch", "--show-current")
+		c.Branch = strings.TrimSuffix(branch, "\n")
+	case ref == "HEAD":
+		rev, _ := git(ctx, workspace, "rev-parse", "--short", "HEAD")
+		c.Branch = strings.TrimSpace("(detached) " + strings.TrimSpace(rev))
+	default:
+		c.Branch = strings.TrimPrefix(ref, "refs/heads/")
+	}
+
+	return c
+}
+
+// Git prints both paths verbatim. If the separator is ambiguous, ask
+// for the root alone. Its final newline includes the separator, so even
+// a root ending in a newline has an exact prefix in the original output.
+func checkoutPaths(ctx context.Context, workspace, paths string) (string, string) {
+	root, dir, _ := strings.Cut(paths, "\n")
+	if !strings.Contains(dir, "\n") {
+		return root, dir
+	}
+	line, err := git(ctx, workspace, "rev-parse", "--show-toplevel")
+	if err != nil || !strings.HasSuffix(line, "\n") {
+		return "", ""
+	}
+	dir, ok := strings.CutPrefix(paths, line)
+	if !ok {
+		return "", ""
+	}
+
+	return strings.TrimSuffix(line, "\n"), dir
+}
+
+// Git names can contain arbitrary bytes. Keep them intact in the
+// checkout fingerprint, and escape invalid UTF-8 only for model text.
+func gitText(name string) string {
+	if utf8.ValidString(name) {
+		return name
+	}
+
+	return strconv.Quote(name)
+}
+
+// Correction describes the current checkout without repeating the opening
+// status and listing.
+func (c Checkout) Correction() string {
+	text := fmt.Sprintf("Working directory: %q\n", c.Workspace)
+	if c.Branch == "" {
+		return text + "Git checkout unavailable. Disregard the earlier Git snapshot."
+	}
+
+	return text + fmt.Sprintf("Git worktree: %q\nGit branch: %s\nDisregard the earlier status and file listing.", c.Root, gitText(c.Branch))
+}
+
 // gitState is the branch and the short status, or "" outside a git
 // repository.
-func gitState(ctx context.Context, workspace string) string {
-	branch, err := git(ctx, workspace, "branch", "--show-current")
-	if err != nil {
+func gitState(ctx context.Context, workspace, branch string) string {
+	if branch == "" {
 		return ""
 	}
 	status, err := git(ctx, workspace, "status", "--short")
@@ -58,7 +147,11 @@ func gitState(ctx context.Context, workspace string) string {
 		lines = append(lines[:statusLines], fmt.Sprintf("(%d more)", len(lines)-statusLines))
 	}
 
-	return "Git branch: " + cmp.Or(strings.TrimSpace(branch), "(detached)") + "\ngit status --short:\n" + strings.Join(lines, "\n")
+	for i := range lines {
+		lines[i] = gitText(lines[i])
+	}
+
+	return "Git branch: " + gitText(branch) + "\ngit status --short:\n" + strings.Join(lines, "\n")
 }
 
 // listing summarizes the files git tracks: each top directory with its
@@ -87,9 +180,9 @@ func listing(ctx context.Context, workspace string, limit int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Files (git ls-files: %d in all):", len(files))
 	for i, top := range order {
-		line := "\n" + top
+		line := "\n" + gitText(top)
 		if strings.HasSuffix(top, "/") {
-			line = fmt.Sprintf("\n%s (%d files)", top, counts[top])
+			line = fmt.Sprintf("%s (%d files)", line, counts[top])
 		}
 		if i == listingEntries || b.Len()+len(line) > limit {
 			fmt.Fprintf(&b, "\n(%d more entries)", len(order)-i)
@@ -109,7 +202,7 @@ func git(ctx context.Context, workspace string, args ...string) (string, error) 
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", workspace, "--no-optional-locks"}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("failed to run git %s: %w", args[0], err)
+		return string(out), fmt.Errorf("failed to run git %s: %w", args[0], err)
 	}
 
 	return string(out), nil

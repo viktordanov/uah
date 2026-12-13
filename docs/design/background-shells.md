@@ -56,7 +56,7 @@ uah's `Bash` never blocks a turn, but a command cannot outlive the run that star
 ### Hearing that it ended
 
 - **A notice when it exits.** `<background_shell_notification>` with the shell ID, the command, the exit code, how long it ran, and the last lines of the log. It goes through `Session.Inject`, as a subagent's notice does: into a live run as a developer message, which cancels no request; with no run, it starts one (as built; the plan held it for the next message).
-- **`wait_shell` to wait for one.** As `wait_agent` does for a child: it blocks until one of the named shells exits or the wait ends (`max_wait`, one hour by default, at most; see below), returns its notice, and withdraws the held copy. Nothing sleeps or ticks; the wait is on the exit.
+- **`wait_shell` to wait for one.** As `wait_agent` does for a child: it blocks until one of the named shells exits or the wait ends (`max_wait`, one hour by default, at most; see below), and returns the status of each requested shell. For a terminal exit the held copy is withdrawn once the session records the matching wait and exit evidence. A canceled or interrupted wait and an exit omitted from the bounded handle leave the notification available.
 
 ### Waiting on a long job
 

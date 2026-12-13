@@ -14,6 +14,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
 // forkProjection lists original session items, in the order to copy to an
@@ -57,6 +58,9 @@ func (s replaySource) makeForkProjection(ctx context.Context, d resumeData, rec 
 	if !ok {
 		return nil
 	}
+	if !canProjectHistory(items[:start], selected) {
+		return nil
+	}
 	selected = append(selected, items[start:]...)
 	if !selfContained(selected) {
 		return nil
@@ -80,6 +84,48 @@ func (s replaySource) makeForkProjection(ctx context.Context, d resumeData, rec 
 	}
 
 	return plan
+}
+
+// Today's request can be identical even when a later clear, replay or
+// child result would differ. Keep the whole history for pending jobs,
+// earlier reports, failures (including resolved ones) or any change in
+// the ordered context inputs. Plain successful shell output can go.
+func canProjectHistory(original, kept []sessionstore.Item) bool {
+	h := newToolHistory()
+	for _, item := range original {
+		if status, ok := item.Data.(sessionstore.ToolCallStatus); ok && patchRefusal(status.Status, status.Operations) {
+			return false
+		}
+		h.record("", item)
+	}
+	if len(h.calls) != 0 || len(h.launches) != 0 || len(h.overlap) != 0 {
+		return false
+	}
+	for _, event := range h.events {
+		if event.FromChild || event.Exit == nil || *event.Exit != 0 {
+			return false
+		}
+	}
+
+	return slices.Equal(forkContextIDs(original), forkContextIDs(kept))
+}
+
+func forkContextIDs(items []sessionstore.Item) []inbox.ID {
+	var ids []inbox.ID
+	var tasks discoveryTasks
+	for i, item := range items {
+		in, ok := item.Data.(inbox.Input)
+		if !ok {
+			continue
+		}
+		disabled, count := tasks.disabled, tasks.count
+		tasks.observe(i, in)
+		if in.Kind == inbox.InputDeveloper || projectArchiveControl(in) || disabled != tasks.disabled || count != tasks.count || uahsession.IsReportID(string(in.ID)) {
+			ids = append(ids, in.ID)
+		}
+	}
+
+	return ids
 }
 
 // A kept-call window starts at a model response. With no kept calls it
@@ -175,7 +221,7 @@ func selectForkItems(items []sessionstore.Item, kept []llm.Item, effort llm.Reas
 			}
 		case inbox.Input:
 			if value.Kind == inbox.InputControl {
-				if len(selected) == 0 && firstEffort(items[i:i+1]) != "" {
+				if len(selected) == 0 && (projectArchiveControl(value) || firstEffort(items[i:i+1]) != "") {
 					selected = append(selected, it)
 				}
 				continue
@@ -189,18 +235,9 @@ func selectForkItems(items []sessionstore.Item, kept []llm.Item, effort llm.Reas
 			}
 		}
 	}
-	messages := make([]sessionstore.Item, len(kept))
-	for i, it := range slices.Backward(kept) {
-		msg, _ := it.Data.(llm.Message)
-		matches := wanted[msg]
-		if len(matches) == 0 {
-			return nil, false
-		}
-		messages[i] = matches[len(matches)-1]
-		if messages[i].Sequence >= turn.Sequence {
-			return nil, false // no original turn separating this message from the tail
-		}
-		wanted[msg] = matches[:len(matches)-1]
+	messages, ok := matchForkMessages(kept, wanted, turn.Sequence)
+	if !ok {
+		return nil, false
 	}
 	selected = append(selected, messages...)
 	if baseline.Sequence != 0 {
@@ -211,6 +248,26 @@ func selectForkItems(items []sessionstore.Item, kept []llm.Item, effort llm.Reas
 	}
 
 	return selected, true
+}
+
+// A summary keeps the last occurrence of each repeated message. Match
+// backwards so equal messages retain their distinct original input IDs.
+func matchForkMessages(kept []llm.Item, wanted map[llm.Message][]sessionstore.Item, before sessionstore.Sequence) ([]sessionstore.Item, bool) {
+	messages := make([]sessionstore.Item, len(kept))
+	for i, it := range slices.Backward(kept) {
+		msg, _ := it.Data.(llm.Message)
+		matches := wanted[msg]
+		if len(matches) == 0 {
+			return nil, false
+		}
+		messages[i] = matches[len(matches)-1]
+		if messages[i].Sequence >= before {
+			return nil, false // no original turn separating this message from the tail
+		}
+		wanted[msg] = matches[:len(matches)-1]
+	}
+
+	return messages, true
 }
 
 // selfContained rules out late statuses or responses for a dropped turn.

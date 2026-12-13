@@ -13,7 +13,7 @@ func TestAgentFiles(t *testing.T) {
 	got := contextprep.AgentFiles{}.Prepare(t.Context(), contextprep.Facts{InstructionFiles: []string{"/home/u/.codex/AGENTS.md", "/repo/AGENTS.md"}})
 	assert.Equal(t, "Instruction files in the system prompt, in order (their @ lines are expanded in place):\n"+
 		"- /home/u/.codex/AGENTS.md\n- /repo/AGENTS.md\n"+
-		"These are all of the session's instruction files: there is no need to search for more AGENTS.md or CLAUDE.md files.", got)
+		"Subdirectories can have more specific rules. Before editing, check the instructions for each target whose rules are not already supplied.", got)
 
 	none := contextprep.AgentFiles{}.Prepare(t.Context(), contextprep.Facts{})
 	assert.Contains(t, none, "No instruction files (AGENTS.md) were loaded")

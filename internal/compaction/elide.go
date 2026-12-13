@@ -9,8 +9,8 @@ import (
 
 // Elision replaces old tool outputs with short stubs before a summary is
 // needed. Tool outputs are most of a long context (72% in the owner's
-// sessions), and old ones are rarely read again. A stubbed output stays a
-// stub on every later request, so the prompt cache holds after the pass.
+// sessions), and old ones are rarely read again. A stub stays in place on
+// later requests unless another call reuses its ID.
 type Elision struct {
 	// AfterCalls elides an output once this many tool calls came after
 	// its call; 0 turns elision off.
@@ -332,7 +332,7 @@ func (e Estimator) ElideToFit(items []llm.Item, budget int64) (out []llm.Item, i
 }
 
 // Stub is what the model sees in place of an elided output: the tool, its
-// command, the exit code, and the size.
+// command and the size. Its rendered output cannot prove an exit code.
 func Stub(call llm.ToolCall, r llm.ToolResult) llm.ToolResult {
 	what := call.Name
 	if cmd := Argument(call.Arguments, "command"); cmd != "" {
@@ -340,71 +340,8 @@ func Stub(call llm.ToolCall, r llm.ToolResult) llm.ToolResult {
 	} else if p := Argument(call.Arguments, "path"); p != "" {
 		what += " " + p
 	}
-	if m := exitLine.FindAllStringSubmatch(ResultText(r), -1); len(m) > 0 {
-		what += ", exit " + m[len(m)-1][1]
-	}
 	size := EstimateTokens([]llm.Item{{Type: llm.ItemToolResult, Data: r}})
 	text := fmt.Sprintf("[uah elided this output to save context: %s, %s tokens. Run it again if you need it.]", what, Commas(size))
 
 	return llm.ToolResult{CallID: r.CallID, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}
-}
-
-func set(values []string) map[string]bool {
-	m := make(map[string]bool, len(values))
-	for _, v := range values {
-		m[v] = true
-	}
-
-	return m
-}
-
-// union is a followed by the values of b it lacks.
-func union(a, b []string) []string {
-	out := slices.Clone(a)
-	have := set(a)
-	for _, v := range b {
-		if !have[v] {
-			have[v] = true
-			out = append(out, v)
-		}
-	}
-
-	return out
-}
-
-// WithElided is rec with ids elided too: an elision pass keeps the
-// summary the record has and adds stubs.
-func (r Record) WithElided(ids []string) Record {
-	r.Elided = union(r.Elided, ids)
-
-	return r
-}
-
-// WithHidden is rec with the outputs of ids hidden in shape: as stubs
-// (Elided), or deleted with their calls (Deleted).
-func (r Record) WithHidden(ids []string, shape ElideShape) Record {
-	if shape == ShapeDelete {
-		r.Deleted = union(r.Deleted, ids)
-
-		return r
-	}
-
-	return r.WithElided(ids)
-}
-
-// Hidden are the calls whose outputs the record stubs or deletes.
-func (r Record) Hidden() []string { return union(r.Elided, r.Deleted) }
-
-// StillElided are the ids whose outputs are among items: what a new
-// summary keeps of the elisions before it, since it covers the rest.
-func StillElided(items []llm.Item, ids []string) []string {
-	have := set(ids)
-	var out []string
-	for _, item := range items {
-		if r, ok := item.Data.(llm.ToolResult); ok && have[r.CallID] {
-			out = append(out, r.CallID)
-		}
-	}
-
-	return out
 }

@@ -22,16 +22,40 @@ type Strategy interface {
 type Request struct {
 	// Input is the model request's history, the system message first.
 	Input []llm.Item
+	// Receipts are terminal operations aligned to Input. Historical
+	// enables the original output-text heuristic only for offline replay.
+	Notices    []PatchNotice // verified apply_patch results aligned to Input
+	Receipts   []Receipt
+	Historical bool
+	// Outstanding lists calls that could still produce a result when
+	// Input was built. A progress update cannot close one of these calls.
+	Outstanding []string
 	// Latest is the session's latest compaction; nil when there is none or
 	// it no longer matches the history.
 	Latest  *Record
 	Trigger Trigger
+	// ClearID ties a durable clear to the pending session request.
+	ClearID string
+	// ResetContext is the durable boundary for a clear with preparation off.
+	ResetContext string
 	// Focus is what a /compact asked the summary to focus on.
 	Focus string
 	// Used is the context in use when the compaction was due (Stats.Before),
 	// and Start when it started (Stats.Duration).
 	Used  int64
 	Start time.Time
+}
+
+// withUniqueElisions resolves saved IDs before any step splits the
+// input. A newer call in the retained tail can restore a whole response
+// in the summary prefix. Do not carry that ID onto the newer call.
+func (r Request) withUniqueElisions() Request {
+	if r.Latest != nil && (len(r.Latest.Elided) > 0 || len(r.Latest.Deleted) > 0) {
+		resolved := r.Latest.uniqueElisions(r.Input)
+		r.Latest = &resolved
+	}
+
+	return r
 }
 
 // Env is what a strategy can use: the model's window and the automatic
@@ -103,8 +127,16 @@ func measure(req Request, rec Record, method Method, est Estimator) Stats {
 func carry(rec *Record, req Request) {
 	if req.Latest != nil {
 		rec.Floor = min(req.Latest.Floor, rec.Covered)
+		rec.ResetContext = req.Latest.ResetContext
+		rec.ClearID = req.Latest.ClearID
+		rec.ClearBaseline = req.Latest.ClearBaseline
 		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
 		rec.Deleted = StillElided(req.Input[1+rec.Covered:], req.Latest.Deleted)
+	}
+	for _, note := range req.Notices {
+		if note.Call > rec.Floor && note.Result <= rec.Covered && len(note.rules(req.Input[1:])) != 0 {
+			rec.Notices = append(rec.Notices, note)
+		}
 	}
 }
 
@@ -112,12 +144,11 @@ func carry(rec *Record, req Request) {
 // with the latest compaction applied, or as they are when there is none.
 func (r Request) view(covered int) []llm.Item {
 	items := r.Input[:1+covered]
-	if r.Latest == nil {
-		return items
-	}
-	if out, err := Apply(items, *r.Latest); err == nil {
-		return out
+	if r.Latest != nil {
+		if out, err := r.Latest.apply(items); err == nil {
+			items = out
+		}
 	}
 
-	return items
+	return ProjectGoalSkills(items)
 }

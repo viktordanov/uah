@@ -145,6 +145,9 @@ func (o Output) Counts() string {
 // incorrect", or another answer as it is; correct is +1, -1, or 0 for
 // neither.
 func (o Output) Verdict() (text string, correct int) {
+	if o.Warning() != "" {
+		return "", 0
+	}
 	switch v := strings.TrimSpace(o.OverallCorrectness); v {
 	case VerdictCorrect:
 		return "✓ " + v, 1
