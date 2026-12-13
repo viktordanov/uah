@@ -180,7 +180,7 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 		}
 		pinned, view := c.applyPinned(ctx, req.Input)
 		base := req
-		base.Input = includeFresh(view, fresh)
+		base.Input = compaction.ProjectGoalSkills(includeFresh(view, fresh))
 		candidate := base
 		permissions := c.next != nil && c.next.permissions != nil
 		if permissions {

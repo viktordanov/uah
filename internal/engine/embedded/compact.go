@@ -270,7 +270,7 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 		// again instead of overflowing the window.
 		last = 0
 	}
-	used := c.estimatorLocked(tools).InUse(view, last)
+	used := c.estimatorLocked(tools).InUse(compaction.ProjectGoalSkills(view), last)
 	if c.pending != "" {
 		return c.pending, used, true
 	}

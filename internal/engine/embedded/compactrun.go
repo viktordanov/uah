@@ -109,6 +109,7 @@ func (c *compactor) stillFull(input []llm.Item, tools []llm.Tool, rec compaction
 	est := c.estimatorLocked(tools)
 	est.Reasoned = maps.Clone(est.Reasoned)
 	c.mu.Unlock()
+	view = compaction.ProjectGoalSkills(view)
 	kept := est.Request(view)
 	if kept*100 < limit*stillFullPercent {
 		return "", len(view)

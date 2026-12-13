@@ -371,3 +371,87 @@ func TestGoalContinuationSkillMentions(t *testing.T) {
 		})
 	}
 }
+
+// The previous request contains the skill. A summary before the next
+// goal turn removes it from the covered history, so the pending version
+// must remain available until the request is projected.
+func TestGoalSkillAfterSummary(t *testing.T) {
+	for _, kind := range []string{"manual", "automatic"} {
+		t.Run(kind, func(t *testing.T) {
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			e := newEnv(t, fakellm.Reply{Text: "first", InputTokens: 250_000, Gate: gate},
+				fakellm.Reply{Text: "SUMMARY"}, fakellm.Reply{Text: "next"})
+			writeSkill(t, filepath.Join(e.Workspace, ".agents", "skills"), "triage", "Current skill instructions")
+			cfg := preparedConfig(e)
+			if kind == "automatic" {
+				cfg.Compaction.Percent = 90
+			}
+			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+				Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace),
+				Goals: goal.Settings{TurnsPerRun: 3, MaxContinuations: 2},
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			_, err = s.SetGoal("use $triage")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			if kind == "manual" {
+				require.NoError(t, s.Compact())
+			}
+			release()
+			ev.idle()
+			req := e.llm.Requests()
+			require.Len(t, req, 3)
+			_, done := compactions(ev.all)
+			require.Len(t, done, 1)
+			require.Empty(t, done[0].Err)
+			require.Contains(t, strings.Join(req[2].UserTexts, "\n"), "SUMMARY")
+			for _, i := range []int{0, 2} {
+				require.Equal(t, 1, strings.Count(strings.Join(req[i].DeveloperTexts, "\n"), "Current skill instructions"), "request %d", i)
+			}
+		})
+	}
+}
+
+func TestGoalSkillReversion(t *testing.T) {
+	one, two := make(chan struct{}), make(chan struct{})
+	first, second := sync.OnceFunc(func() { close(one) }), sync.OnceFunc(func() { close(two) })
+	defer first()
+	defer second()
+	ok := fakellm.Reply{Text: "done"}
+	e := newEnv(t, fakellm.Reply{Text: "first", Gate: one}, fakellm.Reply{Text: "second", Gate: two}, ok)
+	root := filepath.Join(e.Workspace, ".agents", "skills")
+	writeSkill(t, root, "triage", "First version")
+	s, err := session.Open(t.Context(), embedded.New(preparedConfig(e)), session.Options{
+		Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace),
+		Goals: goal.Settings{TurnsPerRun: 4, MaxContinuations: 3},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	_, err = s.SetGoal("use $triage")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	writeSkill(t, root, "triage", "Second version")
+	first()
+	waitSeen(t, e.llm, 2)
+	writeSkill(t, root, "triage", "First version")
+	second()
+	ev.idle()
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	for i, want := range [][]string{{"First"}, {"First", "Second"}, {"First", "Second", "First"}} {
+		var got []string
+		for _, body := range req[i].DeveloperTexts {
+			if strings.Contains(body, "<name>triage</name>") {
+				_, description, _ := strings.Cut(body, "description: ")
+				name, _, _ := strings.Cut(description, " ")
+				got = append(got, name)
+			}
+		}
+		assert.Equal(t, want, got, "request %d", i)
+	}
+}

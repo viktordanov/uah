@@ -136,9 +136,6 @@ func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInp
 			return w.prepare(ctx, req, w.prepared.liveDraft(), nil, ensureClearID(clearID))
 		}
 		messages := w.withMentions(req, []core.UserInput{*in})
-		if len(messages) > 1 && session.IsGoalTurn(in.ID) {
-			messages = w.e.last.newMentions(req.SessionID, messages)
-		}
 		if w.prepared != nil && in.Role != core.RoleDeveloper {
 			return w.prepare(ctx, req, w.prepared.liveDraft(), messages, "")
 		}

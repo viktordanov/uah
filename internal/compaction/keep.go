@@ -73,6 +73,58 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 	return picked
 }
 
+// ProjectGoalSkills removes a repeated skill only after compaction has
+// determined what the model can still see. Preserve the journal and the
+// positions used to hash it. A summary can remove the prior copy, and a
+// later version of the same skill can supersede an earlier identical one.
+func ProjectGoalSkills(input []llm.Item) []llm.Item {
+	var latest map[string]string
+	var out []llm.Item
+	var repeated []int
+	start := 0
+	for i, item := range input {
+		m, ok := item.Data.(llm.Message)
+		if ok && item.Type == llm.ItemMessage && m.Role == llm.RoleDeveloper {
+			if name := mentionedSkill(m); name != "" {
+				if latest == nil {
+					latest = make(map[string]string)
+				}
+				if latest[name] == m.Text {
+					repeated = append(repeated, i)
+				}
+				latest[name] = m.Text
+
+				continue
+			}
+			if len(repeated) > 0 && contextprep.IsTaskUpdate(m.Text) {
+				continue
+			}
+		}
+		if len(repeated) == 0 || item.Type == llm.ItemConfigurationUpdate {
+			continue
+		}
+		// The wrapper can only suppress an identical, still visible
+		// developer body. It cannot authorize loading any skill.
+		if IsUserMessage(item) {
+			if kind, _ := goal.Parse(m.Text); kind == goal.KindContinuation {
+				if out == nil {
+					out = make([]llm.Item, 0, len(input)-len(repeated))
+				}
+				for _, index := range repeated {
+					out = append(out, input[start:index]...)
+					start = index + 1
+				}
+			}
+		}
+		repeated = repeated[:0]
+	}
+	if start == 0 {
+		return input
+	}
+
+	return append(out, input[start:]...)
+}
+
 // Developer is the developer messages among covered that a compaction
 // keeps whole: the harness's own context, as Codex keeps its initial
 // context. That is the prepared context since the last clear, the latest

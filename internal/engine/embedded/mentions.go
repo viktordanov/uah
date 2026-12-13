@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/viktordanov/uagent/core"
-	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/mcp"
@@ -46,25 +45,6 @@ func (w *wiring) withMentions(req core.Request, messages []core.UserInput) []cor
 	}
 
 	return out
-}
-
-// A continued goal repeats the objective. Reuse an identical skill
-// only if the previous model request still contained its full text.
-// A newly named or edited skill must precede the next goal input.
-func (l *lastRequests) newMentions(sessionID string, messages []core.UserInput) []core.UserInput {
-	l.mu.Lock()
-	input := l.sessions[sessionID].req.Input
-	l.mu.Unlock()
-	visible := make(map[string]bool)
-	for _, item := range input {
-		if m, ok := item.Data.(llm.Message); ok && m.Role == llm.RoleDeveloper && strings.HasPrefix(m.Text, "<skill>\n") {
-			visible[m.Text] = true
-		}
-	}
-
-	return slices.DeleteFunc(messages, func(m core.UserInput) bool {
-		return m.Role == core.RoleDeveloper && visible[m.Text]
-	})
 }
 
 // mentionable reports whether the run may load a skill: skills and their

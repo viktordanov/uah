@@ -144,12 +144,11 @@ func carry(rec *Record, req Request) {
 // with the latest compaction applied, or as they are when there is none.
 func (r Request) view(covered int) []llm.Item {
 	items := r.Input[:1+covered]
-	if r.Latest == nil {
-		return items
-	}
-	if out, err := r.Latest.apply(items); err == nil {
-		return out
+	if r.Latest != nil {
+		if out, err := r.Latest.apply(items); err == nil {
+			items = out
+		}
 	}
 
-	return items
+	return ProjectGoalSkills(items)
 }
