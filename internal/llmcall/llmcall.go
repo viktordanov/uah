@@ -9,10 +9,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
 )
 
 // DefaultTimeout bounds a call whose Request sets no timeout.
@@ -81,7 +84,7 @@ func Call(ctx context.Context, adapter llm.Adapter, req Request) (Result, error)
 		Input: input, Tools: req.Tools,
 	}, llm.RequestOptions{CacheKey: req.CacheKey})
 	if err != nil {
-		if overflow(err.Error()) {
+		if overflowError(err) {
 			return Result{}, fmt.Errorf("failed to call the model: %w: %w", ErrContextWindow, err)
 		}
 
@@ -107,9 +110,34 @@ func Call(ctx context.Context, adapter llm.Adapter, req Request) (Result, error)
 	return res, nil
 }
 
+const llamaOverflowType = "exceed_context_size_error"
+
+// The Responses adapter keeps the error type separate from its text.
+func overflowError(err error) bool {
+	if e, ok := errors.AsType[*responsesapi.APIError](err); ok && strings.EqualFold(e.Type, llamaOverflowType) {
+		return true
+	}
+
+	return overflow(err.Error())
+}
+
 // overflowSigns are how providers report an input over the window: the
-// Responses API's code, and the wording of OpenAI-compatible servers.
-var overflowSigns = []string{"context_length_exceeded", "maximum context length", "context window", "prompt is too long"}
+// Responses API's code, and the wording of OpenAI-compatible servers
+// (including llama.cpp / llamAmpere).
+var overflowSigns = []string{
+	"context_length_exceeded",
+	llamaOverflowType,
+	"exceeds the available context size",
+	"maximum context length",
+	"context window",
+	"prompt is too long",
+}
+
+var (
+	llamaOverflowRe = regexp.MustCompile(`(?i)request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)`)
+	promptTokensRe  = regexp.MustCompile(`"n_prompt_tokens"\s*:\s*([1-9]\d*)\s*(?:[,}]|$)`)
+	ctxTokensRe     = regexp.MustCompile(`"n_ctx"\s*:\s*([1-9]\d*)\s*(?:[,}]|$)`)
+)
 
 // overflow reports whether a provider's error text says the input did not
 // fit the context window.
@@ -122,6 +150,49 @@ func overflow(text string) bool {
 	}
 
 	return false
+}
+
+// NextBudget caps a retry at three quarters of the last history estimate.
+// When the server reports both counts, aim for 80% of its window if that
+// needs a larger reduction. The counts cover the full request, so the
+// caller still limits how many times it retries.
+func NextBudget(estimated int64, err error) int64 {
+	if estimated <= 0 {
+		return 0
+	}
+	fallback := max(int64(float64(estimated)*0.75), 1)
+	if err == nil {
+		return fallback
+	}
+	prompt, window := overflowCounts(err.Error())
+	if window <= 0 || prompt <= window {
+		return fallback
+	}
+	// Take the ratio first so large counts cannot overflow an integer product.
+	ratio := float64(window) / float64(prompt)
+	scaled := int64(float64(estimated) * 0.8 * ratio)
+
+	return min(fallback, max(scaled, 1))
+}
+
+func overflowCounts(text string) (prompt, window int64) {
+	if m := llamaOverflowRe.FindStringSubmatch(text); m != nil {
+		return tokenCount(m[1]), tokenCount(m[2])
+	}
+	if mp, mc := promptTokensRe.FindStringSubmatch(text), ctxTokensRe.FindStringSubmatch(text); mp != nil && mc != nil {
+		return tokenCount(mp[1]), tokenCount(mc[1])
+	}
+
+	return 0, 0
+}
+
+func tokenCount(s string) int64 {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+
+	return n
 }
 
 // Text joins the assistant messages of a response.

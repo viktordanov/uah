@@ -2,6 +2,7 @@ package llmcall_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -101,4 +102,55 @@ func TestCall_Deadline(t *testing.T) {
 	_, err = llmcall.Call(context.Background(), d, llmcall.Request{Timeout: time.Second, NoDeadline: true})
 	require.NoError(t, err)
 	assert.False(t, d.set, "NoDeadline sets none")
+}
+
+func TestCall_OverflowLlamaCPP(t *testing.T) {
+	body := `{"error":{"code":400,"message":"request (288800 tokens) exceeds the available context size (102400 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":288800,"n_ctx":102400}}`
+	srv := fakellm.New(t,
+		fakellm.Reply{Fail: 400, FailBody: body},
+		fakellm.Reply{Fail: 400, FailCode: "context_length_exceeded"},
+	)
+
+	_, err := llmcall.Call(context.Background(), client(t, srv), llmcall.Request{
+		Model: "gpt-test", Input: []llm.Item{llmcall.Message(llm.RoleUser, "hi")},
+	})
+	require.ErrorIs(t, err, llmcall.ErrContextWindow)
+	// 96000 * 102400 * 8 / (288800 * 10) = 27231 < 72000 (96000 * 3 / 4)
+	assert.Equal(t, int64(27231), llmcall.NextBudget(96_000, err))
+
+	_, genericErr := llmcall.Call(context.Background(), client(t, srv), llmcall.Request{
+		Model: "gpt-test", Input: []llm.Item{llmcall.Message(llm.RoleUser, "hi")},
+	})
+	require.ErrorIs(t, genericErr, llmcall.ErrContextWindow)
+	assert.Equal(t, int64(72_000), llmcall.NextBudget(96_000, genericErr))
+}
+
+func TestCall_OverflowTypeWithoutCounts(t *testing.T) {
+	srv := fakellm.New(t, fakellm.Reply{Fail: 400, FailBody: `{"error":{"message":"input too large","type":"exceed_context_size_error"}}`})
+	_, err := llmcall.Call(t.Context(), client(t, srv), llmcall.Request{
+		Model: "gpt-test", Input: []llm.Item{llmcall.Message(llm.RoleUser, "hi")},
+	})
+	require.ErrorIs(t, err, llmcall.ErrContextWindow)
+	assert.Equal(t, int64(72_000), llmcall.NextBudget(96_000, err))
+}
+
+func TestNextBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		detail string
+		want   int64
+	}{
+		{"message only", "request (200 tokens) exceeds the available context size (100 tokens)", 38_400},
+		{"counts only", `{"n_ctx": 100, "n_prompt_tokens": 200}`, 38_400},
+		{"small overflow", `{"n_ctx": 99, "n_prompt_tokens": 100}`, 72_000},
+		{"missing count", `{"n_ctx": 100}`, 72_000},
+		{"inconsistent", `{"n_ctx": 100, "n_prompt_tokens": 90}`, 72_000},
+		{"invalid number", `{"n_ctx": 1.5, "n_prompt_tokens": 200}`, 72_000},
+		{"out of range", `{"n_ctx": 100, "n_prompt_tokens": 999999999999999999999}`, 72_000},
+		{"large counts", `{"n_ctx": 1000000000000000, "n_prompt_tokens": 2000000000000000}`, 38_400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, llmcall.NextBudget(96_000, errors.New(tc.detail)))
+		})
+	}
 }

@@ -302,9 +302,19 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
 
+### Release v1.22.2
+
+13 December 2026 · [Mark Wotton’s PR #14](https://github.com/viktordanov/uah/pull/14) lets summaries and the advisor retry oversized requests on llama.cpp. uah recognizes an overflow reported only by error type and ignores malformed or out-of-range token counts. In the regression test, a 288,800-token request against a 102,400-token window cut the estimated history budget from 96,000 to 27,231 tokens. With no usable counts the budget fell to 72,000.
+
+| Release | Commit | Main | Tag |
+| --- | --- | --- | --- |
+| [uah v1.22.2](https://github.com/viktordanov/uah/releases/tag/v1.22.2) | [`1eaf825cacc2`](https://github.com/viktordanov/uah/commit/1eaf825cacc2994bc1b558ae56d7473498515c1e) | [CI 49151774574](https://github.com/viktordanov/uah/actions/runs/49151774574) · [Memoria 49151774569](https://github.com/viktordanov/uah/actions/runs/49151774569) | [Assets 49152409645](https://github.com/viktordanov/uah/actions/runs/49152409645) · [Memoria 49152409642](https://github.com/viktordanov/uah/actions/runs/49152409642) |
+
+All four workflows passed on the first attempt. The Go proxy resolved the tag to the tested commit. All four archives passed SHA-256 verification. The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eafa668b509f787b13dd4466541b94166e2e40e) passed strict audit, upgrade and test. The x86_64 Arch build passed. The AUR files for 1.22.2-1 were staged on `minima` for the maintainer to sign.
+
 ### Release v1.22.1
 
-13 December 2026 · All four workflows passed on the first attempt. The Go proxy resolved the tag to the tested commit. All four archives passed SHA-256 verification. The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eaf937aa730a609c453f3d26e660e05e5527f83) passed strict audit, upgrade and test. The x86_64 Arch build passed. The two AUR files for 1.22.1-1 replaced the staged 1.22.0 update and were left for the maintainer to sign.
+13 December 2026 · All four workflows passed on the first attempt. The Go proxy resolved the tag to the tested commit. All four archives passed SHA-256 verification. The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eaf937aa730a609c453f3d26e660e05e5527f83) passed strict audit, upgrade and test. The x86_64 Arch build passed. The maintainer signed and pushed 1.22.1-1 (`1eaf8a7b`), which superseded the staged 1.22.0 update.
 
 | Release | Commit | Main | Tag |
 | --- | --- | --- | --- |

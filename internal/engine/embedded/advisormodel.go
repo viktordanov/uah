@@ -180,7 +180,7 @@ func (m advisorModel) advise(ctx context.Context, t advisorTranscript) (advice, 
 		if !errors.Is(err, llmcall.ErrContextWindow) || attempt == advisorRetries || len(history) <= 1 {
 			return out, err // the job reports it as the reason
 		}
-		budget = compaction.EstimateTokens(history) * 3 / 4
+		budget = llmcall.NextBudget(compaction.EstimateTokens(history), err)
 	}
 }
 
