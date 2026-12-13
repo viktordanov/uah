@@ -17,7 +17,7 @@ const (
 	schemaType = "type"
 )
 
-func bashWithEscalation(t llm.Tool, p sandbox.Policy) llm.Tool {
+func bashWithEscalation(t llm.Tool, p permissionView) llm.Tool {
 	params := maps.Clone(t.Parameters)
 	props, _ := params["properties"].(map[string]any)
 	props = maps.Clone(props)
@@ -56,7 +56,7 @@ const noNetworkNote = " A command that needs the network, localhost included, fa
 	"so run it with require_escalated from the first try."
 
 // sandboxNote tells the model what its commands may do.
-func sandboxNote(p sandbox.Policy) string {
+func sandboxNote(p permissionView) string {
 	network, offline := "network access", ""
 	if !p.Network {
 		network, offline = "no network access", noNetworkNote
@@ -66,9 +66,9 @@ func sandboxNote(p sandbox.Policy) string {
 		return "Commands run in a read-only sandbox: they can read files and write only $TMPDIR, with " + network + "." + offline
 	case sandbox.WorkspaceWrite:
 		where := "the workspace and temporary directories"
-		if len(p.WritableRoots) > 0 {
-			// The configured writable_roots and the session's grants.
-			where = "the workspace, temporary directories, and " + strings.Join(p.WritableRoots, ", ")
+		if len(p.additional) > 0 {
+			// Only configured roots and grants admitted by the current layout.
+			where = "the workspace, temporary directories, and " + strings.Join(p.additional, ", ")
 		}
 
 		return "Commands run in a sandbox: they can read any file, write only " + where + " " +

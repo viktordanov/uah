@@ -16,7 +16,9 @@ The full guide is `docs/context-preparation.md` in the uah repository (github.co
 
 ## Context preparation
 
-When a new session starts (a main session or a subagent, not a resumed or forked one), uah sends one developer message, `<context_preparation>`, before the first user message. Its blocks, in order: `environment` (shell and OS traps), `sandbox` (what commands may write, `$TMPDIR`), `workspace` (git branch, status, tracked files; code, not modules), `agent files` (the instruction files, said to be all of them, or the ones the system prompt leaves out), `harness` (sizing Bash output, and scripting MCP calls with `uah tool` where commands can), then one block per extra module that applies, titled with its id. A block is cut at 4 KiB and the message at 16 KiB. Which modules apply is decided once, at session start: a change to a module reaches new sessions only. Turn it off with `context_preparation = false`, `--no-context-preparation`, or `UAH_CONTEXT_PREPARATION=off`.
+Every new main session or subagent starts with `<context_preparation>` before the first user message. The blocks cover `environment` (shell and OS), `sandbox` (write access and `$TMPDIR`), `workspace` (Git branch, status and tracked files), `agent files` (workspace instructions), `harness` (Bash output and `uah tool`), then applicable extra modules. A block gets 4 KiB and the opening message gets 16 KiB. A clear rebuilds the snapshot.
+
+On submit, resume and fork, `<context_update>` messages correct changed checkout, permission and project instruction facts. Use the latest correction for each topic. Instructions for a named directory apply only there and below it. Check uncovered targets for closer rules. If `apply_patch` returns rules and pauses, review them before submitting a fresh patch. The paused call wrote nothing. Turn off preparation with `context_preparation = false`, `--no-context-preparation`, or `UAH_CONTEXT_PREPARATION=off`. Turning off instructions also disables directory rule discovery.
 
 Where modules come from:
 

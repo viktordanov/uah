@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/viktordanov/uagent/core"
-
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
@@ -47,13 +45,9 @@ type Live struct {
 
 // Totals add up the session's finished runs.
 type Totals struct {
-	Runs        int
-	Turns       int
-	ToolCalls   int
-	MaxParallel int
-	Tokens      core.Tokens
-	Overlap     time.Duration
-	ToolBusy    time.Duration
+	session.RunStats
+
+	Runs int
 }
 
 // Picker is the session list. Like Codex, it shows the sessions of the
@@ -92,8 +86,9 @@ type State struct {
 	// at, for tool lines drawn before the session opens (toolcalls.go).
 	loadedWorkspace string
 
-	Items []Item
-	index map[string]int
+	Items    []Item
+	index    itemPositions
+	itemHead frontSpace[Item]
 	// streaming are the items the model is still writing, oldest first
 	// (stream.go).
 	streaming []streamed
@@ -111,8 +106,11 @@ type State struct {
 	Live      *Live
 	Busy      bool // from a message sent until the session is idle
 	Totals    Totals
+	// replayed excludes indexed estimates for directories still deferred.
+	replayed *Totals
 	// ContextUsed is the tokens the last response used (0: unknown).
 	ContextUsed int64
+	contextSet  bool // this suffix contains usage or an explicit reset
 	// Usage is the subscription's usage, for /status and the footer (usage.go).
 	Usage Usage
 
@@ -120,7 +118,7 @@ type State struct {
 	// Details shows turns, run dividers, and token totals; the default is a
 	// compact, Codex-like view.
 	Details bool
-	Scroll  int // lines scrolled up from the bottom
+	Scroll  int // rows below the window, estimated for distant items
 	// Anchor, while the window is pinned (scrolled up, or a selection
 	// being dragged), is the transcript line on its bottom row; the
 	// renderer keeps that line there as the transcript grows below it or
@@ -134,16 +132,29 @@ type State struct {
 	// anchorLayout is the layout Anchor was reported in, so a resize or a
 	// change of view does not count as new output.
 	anchorLayout layout
-	Picker       Picker
-	Menu         Menu
-	Now          time.Time
+	anchorTail   TailVersion
+	// OlderRuns counts retained run references outside the loaded transcript.
+	OlderRuns int
+	// RefillAfterRewind requests an earlier page after a cut leaves no
+	// visible rows. Unlike PendingScroll it requests no movement.
+	RefillAfterRewind bool
+	// PendingScroll counts outstanding rows across page reads and frames.
+	PendingScroll int
+	pendingEdge   int     // subset requested by a held drag's edge timer
+	moveFrom      TextPos // last pinned row while a relative scroll awaits a frame
+	moveLines     int
+	moveEdge      int // edge timer's part of the unreported movement
+	Picker        Picker
+	Menu          Menu
+	Now           time.Time
 	// Windows finds a model's context window in the session's model
 	// catalog, for the footer's "N% context left" (nil: the default
 	// window). The shell sets it; the reducer only calls it.
 	Windows compaction.WindowLookup
 	// agentIDs are the subagents' IDs in the order they started, so lookups
 	// of the agents do not walk the whole transcript (Agents).
-	agentIDs []string
+	agentIDs  []string
+	agentHead frontSpace[string]
 	// shells are the session's background shells, each as its latest
 	// update, in the order they started (shells.go).
 	shells []engine.ShellUpdated
@@ -164,6 +175,8 @@ type State struct {
 	// Shell is shell mode: enter runs the composer's line as a command
 	// (shell.go).
 	Shell bool
+	// runningShells counts running user commands in the transcript.
+	runningShells int
 	// Keys is what enter, tab, and ctrl+enter do in this terminal
 	// (sendkeys.go).
 	Keys Keys
@@ -179,7 +192,8 @@ type State struct {
 	Backtrack *Backtrack
 	// Find, when set, is an open search of the transcript
 	// (transcriptsearch.go).
-	Find *TranscriptSearch
+	Find    *TranscriptSearch
+	findGen int // outlives each search to reject results after close and reopen
 	// History is the prompt history ↑ and ctrl+r recall (history.go).
 	History PromptHistory
 	// Selection, when set, is transcript text selected with the mouse
@@ -202,6 +216,9 @@ type State struct {
 	// are not looked up yet (links.go).
 	pressed  *FileLink
 	unlinked []string
+	// TranscriptGen changes whenever the transcript is replaced, even
+	// for a clear or a reopen of the same session and workspace.
+	TranscriptGen int64
 	// Graphics is whether the terminal draws images, and the images of
 	// your messages it shows (graphics.go).
 	Graphics Graphics
@@ -220,6 +237,7 @@ type State struct {
 	quitArmed   time.Time
 	Quitting    bool
 	nextNoticeN int
+	replayPage  int // private namespace for keys generated during background replay
 
 	// ended is how the last run ended, until the user types; runErr is
 	// the live run's first error; seen is, by subagent, the update that
@@ -238,7 +256,7 @@ type State struct {
 
 // New returns an empty state.
 func New(now time.Time) State {
-	return State{index: map[string]int{}, Now: now}
+	return State{Now: now}
 }
 
 // steerWhen is when a Steer's message reaches the working agent, by key:
@@ -265,7 +283,10 @@ type (
 	// ToggleDetails switches between the compact and the detailed view.
 	ToggleDetails struct{}
 	// ScrollBy scrolls the transcript; positive is up.
-	ScrollBy struct{ Lines int }
+	ScrollBy struct {
+		Lines int
+		Edge  bool // a drag's edge timer, never a wheel or key
+	}
 	// ScrollToBottom follows new output again.
 	ScrollToBottom struct{}
 	// StepEffort lowers (-1) or raises (+1) the effort.
@@ -279,8 +300,10 @@ type (
 	Tick struct{ Now time.Time }
 	// HistoryLoaded fills the transcript of a resumed session before it opens.
 	HistoryLoaded struct {
-		SessionID string
-		Runs      []session.LoadedRun
+		SessionID  string
+		Runs       []session.LoadedRun
+		OlderRuns  int
+		OlderStats session.RunStats
 	}
 	// SessionsLoaded fills the picker. Local holds the current directory's
 	// sessions; All shows every session from the start.
@@ -328,7 +351,7 @@ func (p Picker) Filtered() []session.Info {
 
 // Item returns the item with key, if any.
 func (s State) Item(key string) (Item, bool) {
-	i, ok := s.index[key]
+	i, ok := s.index.at(key)
 	if !ok {
 		return Item{}, false
 	}

@@ -94,16 +94,15 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
-	var text string
-	if r.Instructions {
-		if opts.Instructions, text, err = loadInstructions(in.Workspace, cfg); err != nil {
-			return Result{}, err
-		}
+	rules, err := sessionInstructions(in.Workspace, cfg, r.Instructions)
+	if err != nil {
+		return Result{}, err
 	}
+	opts.Instructions = rules.loaded
 	// The date is fixed when the session opens, so every request of the
 	// session sends the same system message and hits the prompt cache.
 	env := instructions.LocalEnvironment(in.Workspace, RealShell(), time.Now(), os.Getenv)
-	r.Settings.SystemPrompt = instructions.HostPrompt(questionText(base, r), text, env.String())
+	r.Settings.SystemPrompt = instructions.HostPrompt(questionText(base, r), rules.text, env.String())
 	catalog := NewModels(stateDir, r.Settings, os.Getenv)
 	if err := loadCatalog(ctx, &r, catalog); err != nil {
 		return Result{}, err
@@ -140,7 +139,7 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 		return Result{}, err
 	}
 	subagents := newAgents(r, cfg, in.Workspace, &opts, catalog)
-	eng := newEngine(r, runDir, sandboxDir, logger, parts{servers: servers, approver: approver, subagents: subagents, models: catalog, context: ContextSettings(in.ConfigPath, cfg), askUser: in.Interactive && r.RequestUserInput}, &opts)
+	eng := newEngine(r, runDir, sandboxDir, logger, parts{servers: servers, approver: approver, subagents: subagents, models: catalog, context: ContextSettings(in.ConfigPath, cfg), scope: rules.scope, askUser: in.Interactive && r.RequestUserInput}, &opts)
 	subagents.Bind(eng, opts) // children open exactly as this session does
 	opts.Shell = userShell(r, cfg, sandboxDir, approver)
 
@@ -180,6 +179,7 @@ type parts struct {
 	subagents *agents.Manager
 	models    *models.Manager
 	context   contextprep.Settings
+	scope     instructions.Scope
 	// askUser offers request_user_input (Inputs.Interactive).
 	askUser bool
 }
@@ -192,6 +192,7 @@ func newEngine(r Resolved, stateDir, sandboxDir string, logger *slog.Logger, p p
 		Sandbox: &r.Sandbox, SandboxDir: sandboxDir, Env: r.Env, MCP: p.servers, Approver: p.approver, Models: p.models,
 		ContextPreparation: r.ContextPreparation, ContextModules: p.context, EffortUpdates: r.EffortUpdates,
 		AutoReview: r.ApprovalsReviewer == review.ReviewerAuto, Review: r.Review, WebSearch: r.WebSearch == WebSearchLive, Verbosity: r.Verbosity,
+		InstructionScope: p.scope, HostPrompt: r.Settings.SystemPrompt,
 		InstructionFiles: instructionFiles(opts.Instructions), InstructionsOff: !r.Instructions, MaxWait: r.MaxWait,
 		Compaction: r.Compaction, ContextWindow: r.Settings.ContextWindow, StreamIdleTimeout: r.StreamIdle, ResponsesWebSocket: r.WebSocket,
 		BeforeCompact: preCompactHook(opts.Hooks, r.Settings), Subagents: p.subagents, AskUser: p.askUser,
@@ -349,39 +350,6 @@ func readModelInstructions(cfg config.Config) (string, error) {
 	}
 
 	return readPrompt("model_instructions_file", cfg.ModelInstructionsFile)
-}
-
-// loadInstructions discovers and assembles instruction files, returning the
-// event to report and the assembled files ("" when there are none).
-func loadInstructions(workspace string, cfg config.Config) (*session.InstructionsLoaded, string, error) {
-	fallbacks, markers, maxBytes := cfg.InstructionOptions()
-	codexHome := os.Getenv("CODEX_HOME")
-	if codexHome == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			codexHome = filepath.Join(home, ".codex")
-		}
-	}
-	userFiles := []string{filepath.Join(config.Dir(), "AGENTS.md")}
-	if codexHome != "" {
-		userFiles = append(userFiles, filepath.Join(codexHome, "AGENTS.md"))
-	}
-	files, err := instructions.Discover(workspace, userFiles, instructions.Options{FallbackFilenames: fallbacks, RootMarkers: markers})
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to find instructions: %w", err)
-	}
-	if len(files) == 0 {
-		return nil, "", nil
-	}
-	text, used, truncated, err := instructions.Assemble(files, maxBytes)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to read instructions: %w", err)
-	}
-	paths := make([]string, 0, len(used))
-	for _, f := range used {
-		paths = append(paths, f.Path)
-	}
-
-	return &session.InstructionsLoaded{Files: paths, Bytes: len(text), Truncated: truncated}, text, nil
 }
 
 func loadCatalog(ctx context.Context, r *Resolved, catalog *models.Manager) error {

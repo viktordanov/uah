@@ -10,6 +10,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
@@ -98,6 +99,7 @@ func TestMCPRequestBoundaries(t *testing.T) {
 		{"different requests", []core.UserInput{{Text: "explain how to use"}, {Text: "docs on disk"}}, nil},
 		{"separate labels", []core.UserInput{{Text: "look at docs"}, {Text: "MCP startup"}}, nil},
 		{"combine", []core.UserInput{{Text: "use other"}, {Text: "docs"}}, []string{"docs", "other"}},
+		{"skip injected", []core.UserInput{{ID: session.InjectedIDPrefix + "job", Text: "use other"}, {Text: "docs"}}, []string{"docs"}},
 		{"skip developer", []core.UserInput{{Role: core.RoleDeveloper, Text: "use other"}, {Text: "docs"}}, []string{"docs"}},
 	} {
 		groups := requestWords(core.Request{Messages: tc.messages}, servers)

@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
+
+	"github.com/viktordanov/uah/internal/contextprep"
 )
 
 var (
@@ -81,12 +83,23 @@ type Record struct {
 	// Floor is how many of the covered items a /clear dropped: they are
 	// left out entirely, with none of their user messages kept. A clear's
 	// Floor is its Covered; a later compaction carries the floor forward.
-	Floor   int       `json:"floor,omitempty"`
-	Hash    string    `json:"hash"`
-	Summary string    `json:"summary"`
-	Trigger Trigger   `json:"trigger"`
-	Model   string    `json:"model,omitempty"`
-	At      time.Time `json:"at"`
+	Floor int `json:"floor,omitempty"`
+	// ResetContext identifies the last item before a clear that did not
+	// create a fresh prepared context. The floor then drops the prepared
+	// context too. Its stable ID lets a reopen or fork skip the same
+	// preparation history, even after rewinds renumber the copied items.
+	ResetContext string `json:"reset_context,omitempty"`
+	// ClearID acknowledges the session request even when preparation
+	// is disabled and there is no replacement baseline.
+	ClearID string `json:"clear_id,omitempty"`
+	// ClearBaseline acknowledges the replacement developer input once
+	// the corresponding clear has made it to the compaction log.
+	ClearBaseline string    `json:"clear_baseline,omitempty"`
+	Hash          string    `json:"hash"`
+	Summary       string    `json:"summary"`
+	Trigger       Trigger   `json:"trigger"`
+	Model         string    `json:"model,omitempty"`
+	At            time.Time `json:"at"`
 	// Keep is the cap on kept user messages in tokens (0: Codex's 20,000),
 	// saved with the record so what the model sees stays the same when the
 	// setting changes later.
@@ -108,6 +121,9 @@ type Record struct {
 	// Ledger is the state ledger uah generated from the covered items
 	// (Ledger), sent after the summary.
 	Ledger string `json:"ledger,omitempty"`
+	// Notices refer to verified refusals in the covered input. They
+	// contain frame lengths and digests, never a copy of the rules.
+	Notices []PatchNotice `json:"patch_notices,omitempty"`
 	// Pin, when positive, keeps the covered user messages oldest first
 	// (Pinned) up to this many tokens, instead of Codex's newest first
 	// (Kept, Keep): the hybrid strategy's pinned user words.
@@ -178,11 +194,29 @@ func (r Record) matches(covered []llm.Item) error {
 // Coverable is how many items after input's system message a compaction
 // covers: all of them except the user and developer messages at the end,
 // which are new input that goes after the summary, as Codex compacts before
-// recording it; a skill a $mention loaded comes with its message.
+// recording it. Mentioned skills and task rules come with the message.
+// Rewinding it must not invalidate an earlier compaction or clear.
 func Coverable(input []llm.Item) int {
+	return coverable(input, true)
+}
+
+func coverable(input []llm.Item, keepTaskRules bool) int {
 	n := len(input) - 1
-	for n > 0 && (IsUserMessage(input[n]) || isMentionedSkill(input[n]) || input[n].Type == llm.ItemConfigurationUpdate) {
-		n-- // the pending turn's messages, a skill its $mention loaded and an effort update among them
+	// A late tool result can follow or split the pending messages.
+	// Keep it with them, but still cover ordinary trailing results.
+	for i := n; i > 0; i-- {
+		item := input[i]
+		m, ok := item.Data.(llm.Message)
+		switch {
+		case IsUserMessage(item), isMentionedSkill(item), item.Type == llm.ItemConfigurationUpdate:
+			n = i - 1
+		case keepTaskRules && ok && m.Role == llm.RoleDeveloper && contextprep.IsTaskUpdate(m.Text):
+			n = i - 1
+		case item.Type == llm.ItemToolResult:
+			continue
+		default:
+			return n
+		}
 	}
 
 	return max(n, 0)
@@ -218,6 +252,12 @@ func NewRecordCovering(input []llm.Item, covered int, summary string, trigger Tr
 // becomes a user-role note, so no output lacks its call. A record that
 // covers nothing only elides and deletes.
 func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
+	return rec.uniqueElisions(input).apply(input)
+}
+
+// apply rewrites the input with elisions already resolved against the
+// complete request. The input may be just its covered prefix.
+func (rec Record) apply(input []llm.Item) ([]llm.Item, error) {
 	if rec.Covered <= 0 || len(input) == 0 {
 		return Delete(Elide(input, rec.Elided), rec.Deleted), nil
 	}
@@ -228,8 +268,19 @@ func Apply(input []llm.Item, rec Record) ([]llm.Item, error) {
 	if err := rec.matches(covered); err != nil {
 		return nil, err
 	}
-	developer := Developer(covered)
-	kept := rec.kept(covered[min(rec.Floor, len(covered)):])
+	floor := min(rec.Floor, len(covered))
+	contextFloor := 0
+	if rec.ResetContext != "" {
+		contextFloor = floor
+		// Elision changes the trigger but leaves the clear's boundary
+		// in place. Only a summary advances past this pending batch.
+		if rec.Floor == rec.Covered {
+			tail = LiveClearTail(tail)
+		}
+	}
+	developer := rec.developers(covered, contextFloor)
+	tail = rec.AfterDevelopers(developer, tail)
+	kept := rec.kept(covered[floor:])
 	out := make([]llm.Item, 0, 2+len(developer)+len(kept)+len(tail))
 	out = append(out, input[0])
 	out = append(out, developer...)
@@ -318,8 +369,15 @@ func (r Record) SummaryText() string {
 
 // NewClear is a /clear over input: every coverable item is dropped.
 func NewClear(input []llm.Item, at time.Time) (Record, error) {
-	rec, err := NewRecord(input, "", TriggerClear, "", at)
-	rec.Floor = rec.Covered
+	return newClear(input, at, "")
+}
+
+func newClear(input []llm.Item, at time.Time, resetContext string) (Record, error) {
+	// With preparation off even a trailing update from an interrupted
+	// submit belongs to the old context.
+	n := coverable(input, resetContext == "")
+	rec, err := NewRecordCovering(input, n, "", TriggerClear, "", at)
+	rec.Floor, rec.ResetContext = rec.Covered, resetContext
 
 	return rec, err
 }

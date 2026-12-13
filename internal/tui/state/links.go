@@ -1,7 +1,6 @@
 package state
 
 import (
-	"cmp"
 	"path"
 	"regexp"
 	"slices"
@@ -70,6 +69,7 @@ type (
 	// regular file in the workspace (Home for ~); the answer is
 	// LinksResolved.
 	EffResolveLinks struct {
+		Generation      int64
 		Workspace, Home string
 		Messages        []LinkWords
 	}
@@ -81,7 +81,10 @@ type (
 	}
 	// LinksResolved are the words that name files, per message: Links
 	// maps a word, as LinkWord gives it, to its file.
-	LinksResolved struct{ Messages []ResolvedLinks }
+	LinksResolved struct {
+		Generation int64
+		Messages   []ResolvedLinks
+	}
 	// ResolvedLinks are one message's links, for the text they were found
 	// in.
 	ResolvedLinks struct {
@@ -94,6 +97,16 @@ func (EffLinkTimer) effect()    {}
 func (EffEditFile) effect()     {}
 func (EffOpenFile) effect()     {}
 func (EffResolveLinks) effect() {}
+
+// Candidates returns the words to resolve. Deferred pages send only
+// immutable text, leaving Markdown scanning to the resolution command.
+func (m LinkWords) Candidates() []string {
+	if m.Words != nil {
+		return m.Words
+	}
+
+	return linkWords(m.Text)
+}
 
 // Printable is text with its control characters as U+FFFD, so a path or
 // an error that names one cannot send the terminal a command.
@@ -201,10 +214,14 @@ func (s *State) openLink(l FileLink) []Effect {
 	return nil
 }
 
+func (s *State) needsLinks(it *Item) bool {
+	return s.linksOn() && it.Kind == KindAssistant && !it.Streaming && it.Text != "" && it.linked != it.Text
+}
+
 // noteLinks queues a finished message of the agent's whose words were not
 // looked at yet; Reduce asks for them after the event (resolveLinks).
 func (s *State) noteLinks(it *Item) {
-	if !s.linksOn() || it.Kind != KindAssistant || it.Streaming || it.Text == "" || it.linked == it.Text {
+	if !s.needsLinks(it) {
 		return
 	}
 	if !slices.Contains(s.unlinked, it.Key) {
@@ -223,11 +240,12 @@ func (s *State) relinkAll() {
 // maxLinkWords is how many words of one message are looked up.
 const maxLinkWords = 64
 
-// resolveLinks asks for the queued messages' words; nil when none has a
-// word that may name a file, or before the workspace is known, which keeps
-// them queued.
+// resolveLinks asks for the queued messages' words. A missing workspace
+// leaves them queued. Negative item offsets belong to prepended pages.
 func (s *State) resolveLinks() []Effect {
-	workspace := cmp.Or(s.Settings.Workspace, s.loadedWorkspace)
+	// A historical run's workspace is useful for shortening tool labels.
+	// Resolve links only in the active session's workspace, once known.
+	workspace := s.Settings.Workspace
 	if workspace == "" {
 		return nil
 	}
@@ -235,12 +253,17 @@ func (s *State) resolveLinks() []Effect {
 	s.unlinked = nil
 	var msgs []LinkWords
 	for _, key := range keys {
-		i, ok := s.index[key]
+		i, ok := s.index.at(key)
 		if !ok {
 			continue
 		}
 		it := &s.Items[i]
 		it.linked = it.Text // asked once per text
+		if s.ItemOffset(i) < 0 {
+			msgs = append(msgs, LinkWords{Key: key, Text: it.Text})
+
+			continue
+		}
 		if words := linkWords(it.Text); len(words) > 0 {
 			msgs = append(msgs, LinkWords{Key: key, Text: it.Text, Words: words})
 		}
@@ -249,19 +272,25 @@ func (s *State) resolveLinks() []Effect {
 		return nil
 	}
 
-	return []Effect{EffResolveLinks{Workspace: workspace, Home: s.Home, Messages: msgs}}
+	return []Effect{EffResolveLinks{Generation: s.TranscriptGen, Workspace: workspace, Home: s.Home, Messages: msgs}}
 }
 
-// linksResolved puts each message's links on it, when its text is still
-// the one they were found in.
+// Keys and text can recur verbatim on a new session's older pages.
 func (s *State) linksResolved(e LinksResolved) {
+	if e.Generation != s.TranscriptGen {
+		return
+	}
 	for _, m := range e.Messages {
-		i, ok := s.index[m.Key]
+		i, ok := s.index.at(m.Key)
 		if !ok || s.Items[i].Text != m.Text || len(m.Links) == 0 {
 			continue
 		}
-		s.Items[i].Links = m.Links
-		s.Items[i].Version++
+		// OSC 8 changes only the styling. Refresh cached lines without
+		// filling the row layout journal or changing the activity count.
+		it := &s.Items[i]
+		it.Links = m.Links
+		it.Version++
+		it.redraws++
 	}
 }
 

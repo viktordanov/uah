@@ -1,6 +1,8 @@
 package embedded
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"os"
 	"path/filepath"
@@ -126,4 +128,32 @@ func discoverSkills(workspace string, getenv func(string) string) ([]tool.Skill,
 	}
 
 	return skills, errs
+}
+
+// loadedSkillName reads the same top-level name line as the runner's
+// skill discovery from the bytes it actually read. A PreToolUse hook
+// may have replaced the requested name and the directory can differ.
+// With missing, ambiguous or incomplete metadata, omit the receipt.
+func loadedSkillName(body []byte) string {
+	lines := bufio.NewScanner(bytes.NewReader(body))
+	if !lines.Scan() || strings.TrimSpace(lines.Text()) != "---" {
+		return ""
+	}
+	var name string
+	var seen bool
+	for lines.Scan() {
+		line := lines.Text()
+		if strings.TrimSpace(line) == "---" {
+			return name
+		}
+		if value, ok := strings.CutPrefix(line, "name:"); ok {
+			if seen {
+				return ""
+			}
+			seen = true
+			name = strings.TrimSpace(value)
+		}
+	}
+
+	return ""
 }

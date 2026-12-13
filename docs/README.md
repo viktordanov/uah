@@ -65,7 +65,7 @@ Reference:
 
 1. [Using uah](guide.md): one task guide per feature, grouped by area: setup (AGENTS.md and skills, MCP servers, hooks, prompts, `/config`, the shell), models and requests (model and effort, adaptive effort, plan usage, retries), working in a session (questions, goals, subagents, images, shell mode, web search, `/diff` and `/review`, compaction, background shells, scripted tool calls, the advisor and setting up `claude -p` as one), permissions, sessions and history, and headless `uah exec` (events, exit codes, tool policy).
 2. [Configuration](configuration.md): every configuration key with its type, default, flag, and merge rule; the home `~/.uah` and its files, the configuration layers, the precedence, and complete examples.
-3. [Context preparation](context-preparation.md): the message every new session starts with, its blocks, the module format and when a module applies, placeholders, where modules come from, the library, security, the commands, recipes, and troubleshooting.
+3. [Context preparation](context-preparation.md): the opening message, updates to permissions and project rules, path checks before a patch, the module format and when a module applies, placeholders, where modules come from, the library, security, the commands, recipes, and troubleshooting.
 
 Work:
 
@@ -74,6 +74,7 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md) covers the earlier fixes, verified tool outcomes (173) and checkpoint resume (P3).
+6. [P3 verification](ledger/P3-checkpoint-resume/README.md) records the checkpoint and replay measurements.
 
 Maintenance:
 

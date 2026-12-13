@@ -27,9 +27,12 @@ func (p Policy) CanWriteResolved(path string) bool {
 	}
 	l := p.layout()
 	path, ok := l.sp.spell(path)
-	if !ok {
-		return false
-	}
+
+	return ok && l.canWrite(path)
+}
+
+// canWrite checks a path already spelled in this layout.
+func (l layout) canWrite(path string) bool {
 	inside := false
 	for _, r := range l.roots {
 		if within(path, r.root) {

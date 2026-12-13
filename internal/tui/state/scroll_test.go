@@ -41,7 +41,9 @@ func TestScroll_NewOutputBelow(t *testing.T) {
 	s, _ = apply(s, state.ScrollBy{Lines: 2}, state.Anchored{At: bottom, Scroll: 2, Width: 80}, state.Anchored{At: bottom, Scroll: 4, Width: 80})
 	require.True(t, s.NewBelow)
 	s, _ = apply(s, state.ScrollBy{Lines: -10})
-	assert.False(t, s.NewBelow, "scrolling down to the bottom clears it too")
+	assert.True(t, s.Pinned(), "the reported distance might underestimate the tail")
+	s, _ = apply(s, state.Anchored{At: at(keys[2], 0, 0), Scroll: 0, Width: 80})
+	assert.False(t, s.NewBelow, "reaching the actual bottom clears it too")
 	s, _ = apply(s, state.Anchored{At: bottom, Scroll: 7, Width: 80})
 	assert.Zero(t, s.Scroll, "a following window takes no report")
 }

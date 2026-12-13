@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/goal"
 )
 
@@ -103,4 +104,39 @@ func TestApply_ALateToolOutputBecomesANote(t *testing.T) {
 	got, err := compaction.Apply(append(history, image), rec)
 	require.NoError(t, err)
 	assert.Equal(t, "user: Output of the earlier tool call a, which the summary covers:\ndone\n[image omitted]", texts(got)[3])
+}
+
+func TestProjectGoalSkills(t *testing.T) {
+	skill := func(name, text string) llm.Item {
+		return msg(llm.RoleDeveloper, "<skill>\n<name>"+name+"</name>\n<path>project</path>\n"+text+"\n</skill>")
+	}
+	first, changed, other := skill("a", "initial"), skill("a", "replacement"), skill("b", "other")
+	turn := msg(llm.RoleUser, goal.Continuation(goal.Goal{Objective: "use $a and $b"}))
+	ordinary := msg(llm.RoleUser, "use $a")
+	rule := msg(llm.RoleDeveloper, contextprep.Update(contextprep.DirectoryPrefix+"api", "current"))
+	prior := []llm.Item{first, other, turn, msg(llm.RoleAssistant, "done")}
+	for _, test := range []struct {
+		name      string
+		raw, want []llm.Item
+	}{
+		{"repeated", []llm.Item{first, other, rule, turn}, []llm.Item{rule, turn}},
+		{"one changed", []llm.Item{changed, other, turn}, []llm.Item{changed, turn}},
+		{"reverted", []llm.Item{changed, turn, first, turn, first, turn}, []llm.Item{changed, turn, first, turn, turn}},
+		{"user mention", []llm.Item{first, ordinary}, []llm.Item{first, ordinary}},
+		{"new request", []llm.Item{first, ordinary, first, turn}, []llm.Item{first, ordinary, turn}},
+		{"summary removed both", []llm.Item{first, other, turn}, []llm.Item{first, other, turn}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			prefix := prior
+			if test.name == "summary removed both" {
+				prefix = []llm.Item{compaction.SummaryMessage("summary")}
+			}
+			raw := append(append([]llm.Item{}, prefix...), test.raw...)
+			original := append([]llm.Item{}, raw...)
+			got := compaction.ProjectGoalSkills(raw)
+			assert.Equal(t, append(append([]llm.Item{}, prefix...), test.want...), got)
+			assert.Equal(t, original, raw, "the covered input must be immutable")
+			assert.Equal(t, got, compaction.ProjectGoalSkills(got))
+		})
+	}
 }

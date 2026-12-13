@@ -1,0 +1,124 @@
+package embedded_test
+
+import (
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uagent/core"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/goal"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// A clear holds the next turn open until the session sees ToolFinished.
+// Then hold the first of two after-tool inputs while that clear completes.
+// No provider response may begin in the gap, or between the two inputs.
+func TestPreparedContextAfterToolBatch(t *testing.T) {
+	for _, action := range []string{"release", "interrupt", "withdraw first", "withdraw last", "withdraw both"} {
+		t.Run(action, func(t *testing.T) {
+			response := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(response) })
+			defer finish()
+			e := newEnv(t, waitingTool(response), fakellm.Reply{Text: "done"})
+			cfg, armClear, waitClear, resumeClear := gatedProbe(t, e)
+			defer resumeClear()
+			armInput, waitInput, resumeInput := gateProbe(t, &cfg)
+			defer resumeInput()
+			s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+			_, err := s.Submit("old")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			ev.until("first turn", isA[core.TurnStarted])
+			armClear()
+			require.NoError(t, s.Clear())
+			waitClear()
+			var ids []string
+			for _, text := range []string{"first", "second"} {
+				in, err := s.Send(text, session.SendAfterTool)
+				require.NoError(t, err)
+				ids = append(ids, in.ID)
+			}
+			finish()
+			ev.until("tool-result turn", isA[core.TurnStarted])
+			armInput()
+			resumeClear()
+			waitInput()
+			ev.until("clear completed", isA[engine.Compacted])
+			require.Len(t, e.llm.Requests(), 1)
+			var want []string
+			for i, text := range []string{"first", "second"} {
+				if action == "withdraw both" || i == 0 && action == "withdraw first" || i == 1 && action == "withdraw last" {
+					taken, err := s.Withdraw(ids[i])
+					require.NoError(t, err)
+					require.True(t, taken)
+					continue
+				}
+				want = append(want, text)
+			}
+			if action == "interrupt" {
+				require.NoError(t, s.Interrupt())
+				assert.Equal(t, core.StatusInterrupted, ev.finished().Status)
+				ev.idle()
+				resumeInput()
+				send(t, s, ev, "next")
+				want = append(want, "next")
+			} else {
+				resumeInput()
+				assert.Equal(t, core.StatusOK, ev.finished().Status)
+				ev.idle()
+			}
+			req := e.llm.Requests()
+			require.Len(t, req, 2, "no provider response was cut off")
+			assert.Equal(t, want, req[1].UserTexts)
+			assert.Empty(t, req[1].ToolOutputs)
+			assert.Len(t, req[1].DeveloperTexts, 1)
+		})
+	}
+}
+
+func TestPreparedContextGoalWaitsForSteer(t *testing.T) {
+	first, second := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(first) })
+	defer finish()
+	defer close(second)
+	e := newEnv(t, fakellm.Reply{Text: "step one", Gate: first}, fakellm.Reply{Text: "step two", Gate: second})
+	cfg, arm, wait, resume := gatedProbe(t, e)
+	defer resume()
+	s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{
+		Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace),
+		Goals: goal.Settings{TurnsPerRun: 4, MaxContinuations: 4},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	_, err = s.SetGoal("finish the work")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	arm()
+	_, err = s.SteerNow("start with tests")
+	require.NoError(t, err)
+	wait()
+	finish()
+	// The first run must end, leaving the unsent steer for the next run
+	// without spending another automatic continuation.
+	waitSeen(t, e.llm, 2)
+	g, ok := s.Goal()
+	require.True(t, ok)
+	assert.Equal(t, 1, g.Continuations)
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	require.NotEmpty(t, req[1].UserTexts)
+	assert.Equal(t, "start with tests", req[1].UserTexts[len(req[1].UserTexts)-1])
+	resume()
+	require.NoError(t, s.Interrupt())
+	assert.Equal(t, core.StatusOK, ev.finished().Status)
+	assert.Equal(t, core.StatusInterrupted, ev.finished().Status)
+	ev.idle()
+}

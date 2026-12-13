@@ -1,0 +1,236 @@
+package render
+
+import (
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/viktordanov/uah/internal/tui/state"
+)
+
+// A window is addressed by item and row, never by laying out all later
+// items. Item -1 is the banner and -2 is past either end. drawn lasts
+// one frame so the two walks over the visible rows share even live lines.
+type rowPoint struct{ item, line int }
+
+// Keep small transcripts and the last few scroll steps exact. A wheel
+// step near the bottom can then follow the tail as soon as it reaches it.
+const exactTailItems = 64
+
+type viewport struct {
+	s       *state.State
+	c       *Cache
+	w, h    int
+	head    []string
+	drawn   map[int][]string
+	pastTop int
+	exact   int // walk a whole key step even if the composer leaves few transcript rows
+}
+
+func (v *viewport) lines(i int) []string {
+	if lines, ok := v.drawn[i]; ok {
+		return lines
+	}
+	lines := v.head
+	if i >= 0 {
+		lines = v.c.transcriptLines(v.s, i, v.w)
+	} else if n := len(lines); n > 0 && lines[n-1] == "" {
+		// One blank line between the banner and the first item.
+		if p := v.seek(0, 1); p.item >= 0 && v.lines(p.item)[0] == "" {
+			lines = lines[:n-1]
+		}
+	}
+	v.drawn[i] = lines
+
+	return lines
+}
+
+// seek finds the first visible row from item i in the given direction.
+func (v *viewport) seek(i, dir int) rowPoint {
+	for ; i >= -1 && i < len(v.s.Items); i += dir {
+		n := len(v.lines(i))
+		if n > 0 {
+			if dir > 0 {
+				return rowPoint{i, 0}
+			}
+
+			return rowPoint{i, n - 1}
+		}
+	}
+
+	return rowPoint{item: -2}
+}
+
+// move walks actual rows, clamping at either edge.
+func (v *viewport) move(p rowPoint, n int) rowPoint {
+	if p.item == -2 && n < 0 {
+		v.pastTop -= n // no visible rows
+	}
+	for p.item >= -1 && n != 0 {
+		dir, left := 1, len(v.lines(p.item))-p.line-1
+		if n < 0 {
+			dir, left = -1, p.line
+		}
+		if n*dir <= left {
+			p.line += n
+
+			return p
+		}
+		p.line += left * dir
+		next := v.seek(p.item+dir, dir)
+		if next.item == -2 {
+			if dir < 0 {
+				// Include any excess while locating the endpoint as well
+				// as while filling the window above it.
+				v.pastTop += -n - left
+			}
+
+			return p
+		}
+		p = next
+		n -= (left + 1) * dir
+	}
+
+	return p
+}
+
+// End jumps, focused items and pinned bottom rows need no estimates. For
+// a distant absolute scroll, skip whole items by height and lay out only
+// the last few screenfuls. Keep short transcripts exact.
+func (v *viewport) endpoint() rowPoint {
+	if key := focusKey(*v.s); key != "" {
+		if i := v.s.Order(key); i >= 0 && len(v.lines(i)) > 0 {
+			room := v.h - min(v.h/3, max(v.h-len(v.lines(i)), 0))
+
+			return v.move(rowPoint{item: i}, room-1)
+		}
+	}
+	at, delta := v.s.ScrollStart()
+	// A negative delta always walks down from the anchor. Only an
+	// upward jump can be absolute. End uses ScrollToBottom directly.
+	if at.Key != "" && v.s.Pinned() && delta <= v.exact {
+		if i := v.s.Order(at.Key); i >= -1 {
+			p := v.seek(i, -1)
+			switch p.item {
+			case i:
+				base := firstPosition(at.Key, v.lines(i))
+				p.line = min(max(0, at.Line-base), p.line)
+			case -2:
+				p = v.seek(-1, 1)
+			}
+
+			return v.move(p, -delta)
+		}
+	}
+	i, remaining := len(v.s.Items)-1, v.s.Scroll
+	if len(v.s.Items) > exactTailItems && remaining > v.exact {
+		for ; i >= 0 && remaining > 2*v.h; i-- {
+			n := v.height(i)
+			if n > remaining {
+				break
+			}
+			remaining -= n
+		}
+		if i < 0 {
+			return v.seek(-1, 1)
+		}
+	}
+
+	return v.move(v.seek(i, -1), -remaining)
+}
+
+func (v *viewport) below(p rowPoint) int {
+	v.c.anchorTail = state.TailVersion{}
+	if p.item == -2 {
+		return 0
+	}
+	rows := len(v.lines(p.item)) - 1 - p.line
+	// The row count can shrink when a live item changes from measured
+	// to estimated. Keep the same activity counters on both sides.
+	var tail tailSum
+	if len(v.s.Items)-p.item-1 <= exactTailItems {
+		for i := p.item + 1; i < len(v.s.Items); i++ {
+			tail.include(v.s, &v.s.Items[i], v.exactHeight(i))
+		}
+	} else {
+		tail = v.tailBelow(p.item + 1)
+	}
+	v.c.anchorTail = state.TailVersion{
+		Items:       tail.items + 1, // include the anchor (or banner)
+		Versions:    tail.versions,
+		Output:      tail.output,
+		Completions: tail.completions,
+		AnchorRows:  rows,
+	}
+	if p.item >= 0 {
+		v.c.anchorTail.AnchorVersion = v.s.Items[p.item].ActivityVersion()
+	}
+
+	return rows + tail.rows
+}
+
+func (v *viewport) atTop(p rowPoint) bool {
+	if p.item == -2 {
+		return true
+	}
+	if p.line != 0 {
+		return false
+	}
+
+	return p.item == -1 || (len(v.head) == 0 && v.seek(p.item-1, -1).item == -2)
+}
+
+// transcript returns exactly height lines and remembers the source row
+// of each. Walking back from the target and then forward also fills a
+// window whose target was too close to the beginning.
+func transcript(s state.State, c *Cache, frame Frame, height int, head []string) []string {
+	w := frame.Width
+	v := viewport{s: &s, c: c, w: w, h: height, head: head, drawn: make(map[int][]string), exact: max(4*height, frame.Height)}
+	first := v.move(v.endpoint(), 1-height)
+	out := make([]string, 0, height)
+	refs := make([]state.TextPos, 0, height)
+	last := first
+	from, selected := 0, 0
+	for p := first; p.item >= -1 && len(out) < height; {
+		key := state.BannerKey
+		if p.item >= 0 {
+			key = s.Items[p.item].Key
+		}
+		lines := v.lines(p.item)
+		base := firstPosition(key, lines)
+		for ; p.line < len(lines) && len(out) < height; p.line++ {
+			if s.Backtrack != nil && key == s.Backtrack.Key {
+				if selected == 0 {
+					from = len(out)
+				}
+				selected++
+			}
+			out = append(out, ansi.Truncate(lines[p.line], w, ""))
+			refs = append(refs, state.TextPos{Key: key, Line: base + p.line})
+			last = p
+		}
+		if len(out) == height {
+			break
+		}
+		p = v.seek(p.item+1, 1)
+	}
+	if s.Find != nil {
+		c.styles.fade(out, 0, 0)
+	} else if s.Backtrack != nil {
+		c.styles.fade(out, from, selected)
+	}
+	if pad := height - len(out); pad > 0 {
+		out = append(make([]string, pad, height), out...)
+	}
+	c.scrolled, c.bottom = v.below(last), state.TextPos{}
+	c.maxScroll, c.pastTop = -1, 0
+	if v.atTop(first) {
+		c.maxScroll, c.pastTop = c.scrolled, v.pastTop
+	}
+	if len(refs) > 0 {
+		c.bottom = refs[len(refs)-1]
+	}
+	c.selectWindow(s, out, refs)
+	c.markMatches(s, out)
+	c.notes(s, out, w)
+
+	return out
+}

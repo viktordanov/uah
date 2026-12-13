@@ -3,6 +3,7 @@ package embedded
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -15,18 +16,36 @@ import (
 )
 
 // run summarizes the history as the model would see it, records the
-// compaction, and reports it. On failure the request goes out uncompacted.
+// compaction, and reports it. A summary failure can keep the old
+// history. A failed clear must never forward it to the provider.
 func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request, opts llm.RequestOptions, ask compactionAsk) {
 	defer close(job.done)
 	defer job.cancel()
 	trigger := ask.trigger
-	c.emit(engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used})
+	started := engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used}
+	if trigger == compaction.TriggerClear {
+		ask.clearID = cmp.Or(ask.clearID, clearRequestID(c.clearBaseline(ask.clear)))
+		started.ClearID = ask.clearID
+	}
+	c.emit(started)
 	rec, err := c.compact(ctx, req, opts, ask)
+	// An unnamed clear before the first task needs no receipt.
+	if trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact) {
+		c.mu.Lock()
+		c.job, c.clearErr = nil, nil
+		c.mu.Unlock()
+		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID})
+
+		return
+	}
 	interrupted := err != nil && ctx.Err() != nil
 	job.interrupted = interrupted
 	if err != nil {
 		c.mu.Lock()
 		c.job = nil
+		if trigger == compaction.TriggerClear {
+			c.clearErr = fmt.Errorf("could not save /clear, no request sent: %w", err)
+		}
 		if trigger == compaction.TriggerAuto && !interrupted {
 			c.autoFailures++
 		}
@@ -37,19 +56,24 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		if interrupted {
 			err = fmt.Errorf("interrupted: %w", err)
 		}
-		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, Err: err.Error(), Interrupted: interrupted})
+		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Err: err.Error(), Interrupted: interrupted})
 
 		return
 	}
-	warning := c.stillFull(req.Input, req.Tools, rec, trigger)
+	warning, prefix := c.stillFull(req.Input, req.Tools, rec, trigger)
+	c.prepared.confirmNotices(rec)
 	c.mu.Lock()
 	c.job = nil
+	if trigger == compaction.TriggerClear {
+		c.clearErr = nil
+	}
 	c.record, c.stale, c.used = &rec, false, 0
 	c.autoFailures, c.failed = 0, nil
 	// A summary or a remote compaction that the estimate did not already
 	// find still full is measured by the next response; an elision only
 	// is not: a still-full one leads to a summary next time.
-	c.measureAuto = trigger == compaction.TriggerAuto && warning == "" && (rec.Stats == nil || rec.Stats.Strategy != compaction.StrategyElide)
+	c.autoPrefix = prefix
+	c.measureAuto = prefix > 0 && warning == "" && (rec.Stats == nil || rec.Stats.Strategy != compaction.StrategyElide)
 	if warning != "" {
 		// Another compaction cannot shrink what stays: the system prompt,
 		// the kept user messages, and a summary.
@@ -60,35 +84,39 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		c.logger.LogAttrs(ctx, slog.LevelInfo, "compacted the context",
 			append([]slog.Attr{slog.String("trigger", string(trigger))}, rec.Stats.Attrs()...)...)
 	}
-	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, Summary: rec.Summary, Warning: warning, Stats: rec.Stats})
+	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Summary: rec.Summary, Warning: warning, Stats: rec.Stats})
 }
 
 // stillFull warns when an automatic compaction left the context at or
 // near the automatic limit: without the warning, and the stop that goes
-// with it, every later request would compact again.
-func (c *compactor) stillFull(input []llm.Item, tools []llm.Tool, rec compaction.Record, trigger compaction.Trigger) string {
+// with it, every later request would compact again. Its second result
+// is the length of the retained prefix in the rewritten request.
+func (c *compactor) stillFull(input []llm.Item, tools []llm.Tool, rec compaction.Record, trigger compaction.Trigger) (string, int) {
 	limit := c.autoLimit()
 	if trigger != compaction.TriggerAuto || limit == 0 {
-		return ""
+		return "", 0
 	}
-	view, err := compaction.Apply(input, rec)
+	// Project the job's non-pending history, including any calls kept
+	// verbatim. Pending items contain no calls and cannot change the
+	// projection of this prefix. A promoted refusal can remove a pending
+	// correction, so counting backwards from the end would lose a summary.
+	end := len(input) - pendingCount(input, rec.Covered)
+	view, err := compaction.Apply(input[:end], rec)
 	if err != nil {
-		return ""
+		return "", 0
 	}
-	// What the compaction kept: the view less the pending messages, such
-	// as a skill a $mention loaded, which the next compaction covers; calls
-	// kept verbatim (compact_keep_recent_calls) count.
 	c.mu.Lock()
 	est := c.estimatorLocked(tools)
 	est.Reasoned = maps.Clone(est.Reasoned)
 	c.mu.Unlock()
-	kept := est.Request(view) - tailOf(view, pendingCount(input, rec.Covered))
+	view = compaction.ProjectGoalSkills(view)
+	kept := est.Request(view)
 	if kept*100 < limit*stillFullPercent {
-		return ""
+		return "", len(view)
 	}
 
 	return fmt.Sprintf("the context is still about %d tokens after compacting, near the automatic limit of %d; "+
-		"automatic compaction stops for this run (/compact still works)", kept, limit)
+		"automatic compaction stops for this run (/compact still works)", kept, limit), len(view)
 }
 
 // compact makes the next record with the compactor's strategy and saves
@@ -114,10 +142,24 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		strategy = compaction.Automatic{}
 	}
 	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
+	creq.Receipts = c.history.receipts(req.Input, ask.boundary)
+	creq.Notices = c.history.patchResults(req.Input, ask.boundary)
+	creq.Outstanding = ask.boundary.outstanding()
+	if ask.trigger == compaction.TriggerClear {
+		creq.ClearID = ask.clearID
+		c.clearRequest(&creq, ask.clear)
+	}
 	env := c.env(req, opts, ask, latest)
 	rec, err := strategy.Compact(ctx, creq, env)
 	if err != nil {
 		return compaction.Record{}, err
+	}
+	if ask.trigger == compaction.TriggerClear {
+		// A newer live request can reuse a recovered cut. Acknowledge
+		// both the new request and the marker that supplied the cut.
+		if id := c.clearBaseline(ask.clear); ask.clear.recovered() || clearRequestID(id) == ask.clearID {
+			rec.ClearBaseline = id
+		}
 	}
 	err = c.log.Append(rec)
 	if err != nil && env.Remote != nil && rec.Stats != nil && rec.Stats.Strategy == compaction.StrategyRemote && ctx.Err() == nil {
@@ -138,6 +180,14 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	}
 
 	return rec, nil
+}
+
+func (c *compactor) clearBaseline(g *liveClear) string {
+	if g != nil && len(g.notes) > 0 {
+		return g.notes[0].ID
+	}
+
+	return c.clearID
 }
 
 // latest is a copy of the session's latest compaction, nil when there is
@@ -202,17 +252,14 @@ func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus str
 	}
 }
 
-// tailOf is the estimate of the last n items of a compacted request, the
-// ones a compaction left uncovered (Apply keeps them, one for one).
-func tailOf(view []llm.Item, n int) int64 {
-	n = min(max(n, 0), len(view))
-
-	return compaction.EstimateTokens(view[len(view)-n:])
+// pendingTokens counts only what survived in the projected tail, including
+// any later messages and results that joined the running job.
+func pendingTokens(view []llm.Item, prefix int) int64 {
+	return compaction.EstimateTokens(view[min(prefix, len(view)):])
 }
 
-// pendingCount is how many items at the end of input are the pending
-// turn's messages, which a compaction covering covered items leaves as they
-// are.
+// pendingCount identifies the pending suffix of the raw job input.
+// It can have a different length after applying the record.
 func pendingCount(input []llm.Item, covered int) int {
 	return max(len(input)-1-max(compaction.Coverable(input), covered), 0)
 }

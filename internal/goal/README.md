@@ -41,6 +41,8 @@ Every text is Codex's (`codex-rs/ext/goal/templates/goals/` and `core/src/contex
 | `ObjectiveUpdated` | `prompts/objective_updated.md`, the new objective in `<untrusted_objective>` | To the live run when the user edits the objective |
 | `UserSet`, `UserCleared` | `<codex_internal_context source="user_goal">` with `User set the goal: "<objective as JSON>"`, `User set goal status: "paused".`, or `User cleared the goal.`; an objective over 700 bytes is recorded as omitted | With the next run, after the user's change |
 
+For a turn identified by the session as an automatic continuation, `ContinuationObjective` recovers the bounded objective and reverses the XML escaping once. Literal entity spellings and quoted closing tags survive. A missing delimiter, invalid escape or oversized objective yields no task. The message text alone cannot establish its origin.
+
 The prompt files are Codex's, byte for byte, with Codex's `{{ name }}` placeholders, which `render` fills in one pass. `Parse` tells the five apart (`KindContinuation`, `KindBudgetLimit`, `KindObjectiveUpdated`, `KindUser`, `KindNone`) from the wrapper and the first line, so the TUI, `uah sessions show`, compaction, and the auto-reviewer know them in a live and a resumed session.
 <!-- /memoria:section -->
 

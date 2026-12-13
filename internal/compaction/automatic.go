@@ -25,6 +25,7 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 	if req.Trigger == TriggerClear {
 		return clearAll(req)
 	}
+	req = req.withUniqueElisions()
 	if req.Trigger == TriggerAuto {
 		if rec, ok := elide(req, env); ok {
 			return rec, nil
@@ -51,13 +52,16 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 // model sees, with no summary and no model call. The session file keeps
 // them.
 func clearAll(req Request) (Record, error) {
-	if Coverable(req.Input) == 0 {
+	// A named clear before the first task still needs a durable receipt.
+	// Otherwise a lost sidecar acknowledgement could drop later tasks.
+	if len(req.Input) == 0 || req.ClearID == "" && coverable(req.Input, req.ResetContext == "") == 0 {
 		return Record{}, ErrNothingToCompact
 	}
-	rec, err := NewClear(req.Input, time.Now().UTC())
+	rec, err := newClear(req.Input, time.Now().UTC(), req.ResetContext)
 	if err != nil {
 		return Record{}, err
 	}
+	rec.ClearID = req.ClearID
 	stats := measure(req, rec, StrategyClear, Estimator{})
 	rec.Stats = &stats
 
@@ -79,12 +83,14 @@ func elide(req Request, env Env) (Record, bool) {
 	if req.Latest != nil {
 		base = *req.Latest
 	}
-	view, err := Apply(req.Input, base)
+	view, err := base.apply(req.Input)
 	if err != nil {
 		return Record{}, false // the summary handles a mismatch
 	}
 	shape := env.Settings.Elision.ShapeFor(env.Model)
-	ids := env.Settings.Elision.ToHide(view, base.Hidden(), shape)
+	// A stored ID also hides every later result from that call. Keep
+	// outstanding calls and evidence still awaiting a summary.
+	ids := env.Settings.Elision.ToHide(view, req.keepResults(base.Hidden()), shape)
 	if len(ids) == 0 {
 		return Record{}, false
 	}
@@ -120,7 +126,7 @@ func summarize(ctx context.Context, req Request, env Env) (Record, error) {
 	}
 	rec.Keep, rec.Focus = env.Settings.KeepFor(env.Window), strings.TrimSpace(req.Focus)
 	carry(&rec, req)
-	rec.Ledger = LedgerWithin(req.Input[1+rec.Floor:1+rec.Covered], rec.Focus, env.Settings.ledgerTokens())
+	rec.Ledger = req.ledger(rec, env.Settings.ledgerTokens())
 	stats := measure(req, rec, StrategyLocal, env.Estimator())
 	stats.SummaryTokens, stats.Call = int64(ApproxTokens(summary.Text)), UsageOf(summary.Usage)
 	stats.LedgerTokens, stats.Elided = int64(ApproxTokens(rec.Ledger)), len(rec.Elided)+len(rec.Deleted)
@@ -186,7 +192,7 @@ func remote(ctx context.Context, req Request, env Env) (Record, error) {
 	}
 	rec.Remote, rec.Keep = item, env.Settings.RemoteKeepFor(env.Window)
 	carry(&rec, req)
-	rec.Ledger = LedgerWithin(req.Input[1+rec.Floor:1+rec.Covered], "", env.Settings.ledgerTokens())
+	rec.Ledger = req.ledger(rec, env.Settings.ledgerTokens())
 	stats := measure(req, rec, StrategyRemote, env.Estimator())
 	// The placeholder stands for the item, about as large as the call's output.
 	stats.After += RemoteItemExtra(rec, usage.OutputTokens)

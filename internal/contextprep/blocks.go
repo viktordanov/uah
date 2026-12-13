@@ -64,8 +64,8 @@ type (
 	// SandboxNotes is the "sandbox" block: what sandboxed commands may
 	// write, the session's $TMPDIR, and what the sandbox blocks.
 	SandboxNotes struct{ Modules *Modules }
-	// AgentFiles is the "agent files" block: the instruction files, said
-	// to be all of them, or the ones the system prompt leaves out.
+	// AgentFiles is the "agent files" block: the workspace instructions
+	// the system prompt holds or deliberately leaves out.
 	AgentFiles struct{ Modules *Modules }
 	// Harness is the "harness" block: how to use uah's tools well.
 	Harness struct{ Modules *Modules }
@@ -90,7 +90,50 @@ func (a Environment) Prepare(ctx context.Context, f Facts) string {
 
 // Prepare implements Adapter.
 func (a SandboxNotes) Prepare(ctx context.Context, f Facts) string {
-	return orBuiltin(a.Modules).block(ctx, a.Name(), f)
+	text := orBuiltin(a.Modules).block(ctx, a.Name(), f)
+	if text == "" {
+		return "" // no sandbox guidance requested
+	}
+
+	return f.Sandbox.withRoots(text)
+}
+
+// Never truncate a quoted path into a different apparent grant. Bound
+// work on the list as well as output, including escaping, before joining.
+func (s Sandbox) withRoots(text string) string {
+	if s.Mode != "workspace-write" || len(s.WritableRoots) == 0 {
+		return cut(text, MaxAdapterBytes)
+	}
+	const (
+		start   = "\nAdditional writable roots: ["
+		end     = "]."
+		omitted = "\nAdditional writable roots omitted to fit the sandbox guidance."
+	)
+	room := MaxAdapterBytes - len(text) - len(start) - len(end)
+	var roots strings.Builder
+	for i, root := range s.WritableRoots {
+		if i != 0 {
+			roots.WriteByte(' ')
+		}
+		if len(root) > room-roots.Len() {
+			return cut(text, MaxAdapterBytes-len(omitted)) + omitted
+		}
+		roots.WriteString(strconv.Quote(root))
+		if roots.Len() > room {
+			return cut(text, MaxAdapterBytes-len(omitted)) + omitted
+		}
+	}
+
+	return text + start + roots.String() + end
+}
+
+// Correction replaces the earlier guidance as a whole. A session
+// that started without a sandbox has no previous scratch or process
+// notes to rely on. Respect the same module replacements as at startup.
+func (a SandboxNotes) Correction(ctx context.Context, f Facts) string {
+	text := orBuiltin(a.Modules).block(ctx, a.Name(), f)
+
+	return f.Sandbox.withRoots(text)
 }
 
 // Prepare implements Adapter.

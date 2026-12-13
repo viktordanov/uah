@@ -2,6 +2,7 @@ package compaction
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -72,10 +73,62 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 	return picked
 }
 
+// ProjectGoalSkills removes a repeated skill only after compaction has
+// determined what the model can still see. Preserve the journal and the
+// positions used to hash it. A summary can remove the prior copy, and a
+// later version of the same skill can supersede an earlier identical one.
+func ProjectGoalSkills(input []llm.Item) []llm.Item {
+	var latest map[string]string
+	var out []llm.Item
+	var repeated []int
+	start := 0
+	for i, item := range input {
+		m, ok := item.Data.(llm.Message)
+		if ok && item.Type == llm.ItemMessage && m.Role == llm.RoleDeveloper {
+			if name := mentionedSkill(m); name != "" {
+				if latest == nil {
+					latest = make(map[string]string)
+				}
+				if latest[name] == m.Text {
+					repeated = append(repeated, i)
+				}
+				latest[name] = m.Text
+
+				continue
+			}
+			if len(repeated) > 0 && contextprep.IsTaskUpdate(m.Text) {
+				continue
+			}
+		}
+		if len(repeated) == 0 || item.Type == llm.ItemConfigurationUpdate {
+			continue
+		}
+		// The wrapper can only suppress an identical, still visible
+		// developer body. It cannot authorize loading any skill.
+		if IsUserMessage(item) {
+			if kind, _ := goal.Parse(m.Text); kind == goal.KindContinuation {
+				if out == nil {
+					out = make([]llm.Item, 0, len(input)-len(repeated))
+				}
+				for _, index := range repeated {
+					out = append(out, input[start:index]...)
+					start = index + 1
+				}
+			}
+		}
+		repeated = repeated[:0]
+	}
+	if start == 0 {
+		return input
+	}
+
+	return append(out, input[start:]...)
+}
+
 // Developer is the developer messages among covered that a compaction
 // keeps whole: the harness's own context, as Codex keeps its initial
-// context. That is the session's first prepared context (internal/contextprep)
-// and a fork's last note on its $TMPDIR (ForkNotePrefix), one of each,
+// context. That is the prepared context since the last clear, the latest
+// corrections to it, and a fork's last note on its $TMPDIR (ForkNotePrefix),
 // and persistent mode's messages as a fresh context renders them
 // (persistent.Kept): its instructions while it is on, and the last
 // budget with the last deadline. Every other developer message, such as a subagent's or a background
@@ -84,7 +137,14 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 // kept whole, they piled up over a long run until a compaction freed
 // nothing and the session compacted after every command.
 func Developer(covered []llm.Item) []llm.Item {
+	return developerAfter(covered, 0)
+}
+
+// Persistent mode is independent of context preparation. Its settings
+// survive a clear even when the previous prepared context does not.
+func developerAfter(covered []llm.Item, floor int) []llm.Item {
 	prepared, fork := -1, -1
+	var updates contextprep.Recent
 	var texts []string
 	for i, item := range covered {
 		m, ok := item.Data.(llm.Message)
@@ -92,15 +152,25 @@ func Developer(covered []llm.Item) []llm.Item {
 			continue
 		}
 		texts = append(texts, m.Text)
+		if i < floor {
+			continue
+		}
 		switch {
-		case prepared < 0 && contextprep.IsPrepared(m.Text):
-			prepared = i
+		case contextprep.IsPrepared(m.Text):
+			prepared, fork, updates = i, -1, contextprep.Recent{}
+			if m.Text == contextprep.Empty {
+				prepared = -1
+			}
 		case strings.HasPrefix(m.Text, ForkNotePrefix):
 			fork = i
+		default:
+			updates.Add(m.Text, i)
 		}
 	}
 	var out []llm.Item
-	for _, i := range []int{prepared, fork} {
+	indices := append(slices.Collect(maps.Values(updates.Indices())), prepared, fork)
+	slices.Sort(indices)
+	for _, i := range indices {
 		if i >= 0 {
 			out = append(out, covered[i])
 		}

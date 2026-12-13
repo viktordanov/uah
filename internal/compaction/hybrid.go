@@ -109,6 +109,7 @@ func (h Hybrid) Compact(ctx context.Context, req Request, env Env) (Record, erro
 	if req.Trigger == TriggerClear {
 		return clearAll(req)
 	}
+	req = req.withUniqueElisions()
 	env.Settings.KeepCalls = h.keepCalls()
 	covered := coverage(req, env)
 	if covered == 0 {

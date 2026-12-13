@@ -1,7 +1,6 @@
 package state
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/viktordanov/uagent/core"
@@ -62,6 +61,7 @@ func (s *State) onShell(ev any) (effects []Effect, ok bool) {
 		s.put(Item{Kind: KindShell, Key: "msg:" + e.ID, Text: e.Command, Tool: ToolRunning, Started: e.At})
 	case session.ShellOutput:
 		s.update("msg:"+e.ID, func(it *Item) {
+			it.ShellBytes += len(e.Text)
 			it.Detail += e.Text
 			if over := len(it.Detail) - shellOutputKeep; over > 0 {
 				it.Detail = strings.ToValidUTF8(it.Detail[over:], "")
@@ -86,7 +86,8 @@ func (s *State) runShell(text string) ([]Effect, bool) {
 	if command == "" {
 		return nil, true
 	}
-	s.Shell, s.Scroll = false, 0
+	s.Shell = false
+	s.toBottom()
 	s.Attached = nil // a command carries no images
 
 	return []Effect{EffShell{Command: command}}, true
@@ -99,7 +100,7 @@ func (s *State) finishShell(e session.ShellFinished) {
 		Started: e.At.Add(-r.Duration), Duration: r.Duration, Input: InputQueued, Label: r.Refused,
 	}
 	if old, ok := s.Item(it.Key); ok {
-		it.Started = old.Started
+		it.Started, it.ShellBytes = old.Started, old.ShellBytes
 	}
 	switch {
 	case r.Refused != "":
@@ -136,14 +137,14 @@ func (s *State) shellMessage(e core.UserMessage) bool {
 	return true
 }
 
+// Keep the clock and terminal status checks independent of transcript
+// length, including on idle frames as older history and links arrive.
+func (s *State) countRunningShell(it *Item, delta int) {
+	if it.Kind == KindShell && it.Tool == ToolRunning {
+		s.runningShells += delta
+	}
+}
+
 // ShellRunning reports whether a command the user typed is running, so
 // esc esc can stop it and the clock ticks.
-func (s State) ShellRunning() bool {
-	for _, it := range slices.Backward(s.Items) {
-		if it.Kind == KindShell && it.Tool == ToolRunning {
-			return true
-		}
-	}
-
-	return false
-}
+func (s State) ShellRunning() bool { return s.runningShells > 0 }

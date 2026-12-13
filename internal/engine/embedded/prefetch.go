@@ -9,6 +9,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
+
+	"github.com/viktordanov/uah/internal/patch"
 )
 
 // The coordinator translates the calls of a model response one at a time
@@ -158,7 +160,7 @@ func (r prefetchRegistry) Resolve(name string) (tool.Translator, bool) {
 }
 
 // prefetched waits for the call's decision, or decides it now when none
-// was started, such as for a call a resumed session left untranslated.
+// was started, except for a patch without evidence of a current request.
 type prefetched struct {
 	gatedTranslator
 
@@ -168,6 +170,13 @@ type prefetched struct {
 func (t prefetched) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStatus {
 	d, ok := t.p.take(call)
 	if !ok {
+		// Only an exact decision from this run's response observer ties a
+		// patch to its model input. A restored call predates the new host
+		// prompt. Stop before hooks or approvals can act on its behalf.
+		if call.Name == patch.ToolName {
+			return tool.ErrorStatus("apply_patch paused. Check the current files and instructions before submitting a fresh patch. The earlier call has no matching decision in this run.", 0)
+		}
+
 		return t.gatedTranslator.Translate(ctx, call)
 	}
 	<-d.done

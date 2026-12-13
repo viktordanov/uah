@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,21 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 )
 
+// replayReader checks cancellation on every buffer refill, including
+// while ReadBytes is assembling a single large record.
+type replayReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r replayReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	return r.src.Read(p)
+}
+
 // loadEvents reads a run's events, as harness.LoadEvents does, and adds
 // the diff of each applied apply_patch call as engine.PatchApplied, the
 // output of each failed command and finished MCP call as
@@ -23,27 +39,30 @@ import (
 // transcript shows them. They come from the call's finished operation in
 // the same file, the item the live engine read them from, so the file is
 // read once. br is reset to the file, so runs share its buffer.
-func loadEvents(br *bufio.Reader, runDir string) ([]core.Event, error) {
+func loadEvents(ctx context.Context, br *bufio.Reader, runDir string) ([]core.Event, error) {
 	f, err := os.Open(filepath.Join(runDir, harness.EventsFile))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open events: %w", err)
 	}
 	defer f.Close()
-	br.Reset(f)
+	br.Reset(replayReader{ctx, f})
 
-	return decodeEvents(br)
+	return decodeEvents(ctx, br)
 }
 
 // decodeEvents decodes item lines, as a run's events file holds them, with
 // each applied patch's diff, failed call's output, and answered question
 // after its call.
-func decodeEvents(br *bufio.Reader) ([]core.Event, error) {
+func decodeEvents(ctx context.Context, br *bufio.Reader) ([]core.Event, error) {
 	decoder := harness.NewDecoder()
 	var events []core.Event
 	var calls []callEvent
 	patched, output, answered := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for {
 		line, err := br.ReadBytes('\n')
+		if canceled := ctx.Err(); canceled != nil {
+			return nil, canceled
+		}
 		events = append(events, decoder.Decode(line)...)
 		if p, ok := engine.PatchFromItem(line); ok && !patched[p.CallID] {
 			patched[p.CallID] = true
@@ -65,6 +84,9 @@ func decodeEvents(br *bufio.Reader) ([]core.Event, error) {
 		}
 	}
 	for _, c := range calls {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		events = insertAfterCall(events, c)
 	}
 

@@ -279,7 +279,7 @@ func baseReference(name string, history []llm.Item, point int, tailTokens int64)
 		}
 		ref.UserTexts = append(ref.UserTexts, t)
 	}
-	facts := compaction.ExtractFacts(history[1:point])
+	facts := compaction.HistoricalFacts(history[1:point])
 	for _, c := range facts.Changed {
 		ref.Changed = appendNewPath(ref.Changed, c.Path)
 	}
@@ -290,7 +290,7 @@ func baseReference(name string, history []llm.Item, point int, tailTokens int64)
 			}
 		}
 	}
-	tail := compaction.ExtractFacts(history[1+tailStart(history[1:point], tailTokens) : point])
+	tail := compaction.HistoricalFacts(history[1+tailStart(history[1:point], tailTokens) : point])
 	for _, f := range tail.Failing {
 		if !searchMiss(f.Command, f.Exit) {
 			ref.Failing = append(ref.Failing, fmt.Sprintf("%s (exit %d)", clip(f.Command, 300), f.Exit))

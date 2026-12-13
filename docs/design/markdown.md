@@ -57,11 +57,13 @@ A message is a sequence of top-level blocks: goldmark's document children. Once 
 1. `Render(text, width, first, rest)` looks for a kept document with the same width and prefixes whose stable source is a prefix of `text` (a byte comparison; at most 16 are kept, least recently used first out). A kept document whose last text `text` does not continue is copied, not changed, so two messages that start alike do not overwrite each other's blocks.
 2. It parses only `text` after the stable prefix. Every top-level block but the last is finished: it renders once and joins the stable lines, and the stable prefix grows to the start of the last block's line.
 3. The last block renders every time. Stable lines and the last block's lines, with one blank line between blocks, are the result.
-4. The same text again returns the kept result.
+4. The same text again returns the kept result if the renderer still has the full layout.
 
 The key of a finished block is therefore its source position in a document with the same stable text, the width, and the prefixes; the theme is the renderer itself, since each `render.Styles` (one per theme) owns one. A width change finds no kept document and renders the whole text once at the new width, then continues incrementally. Rendering from scratch and rendering incrementally produce the same lines by construction; a test checks it for every prefix of several documents.
 
-The streaming lane needs no new call: `markdownLines` keeps its signature and calls `Renderer.Render`. An item whose text grows re-renders its last block only, whatever the item cache does.
+The assistant view calls `RenderStreaming` while text arrives. It calls `Render` on completion even when the last delta already contained the entire answer.
+
+The [transcript layout budget](tui.md#performance-rules) includes up to 1.5 MiB for recent Markdown documents. Each document owns its source, finished lines, the latest layout and any open code preview. If a streaming document crosses that limit, the renderer first drops its full layout so the next update can reuse the finished blocks and preview. If those also exceed the limit, the renderer returns the lines for this draw and starts fresh next time.
 
 Unlike Codex, uah does not hold back the half line: the streaming lane decides what text to pass, and the renderer is exact for whatever it gets. A half-typed `**bold` shows as text until its closing `**` arrives.
 
@@ -77,11 +79,11 @@ GFM tables render as Codex draws them, with the width budget from the terminal:
 
 ## Highlighting
 
-- chroma, as before. A lexer is looked up once per language name and kept (`lexers.Get` walks the registry; `lexers.Analyse`, which ran every analyser for a fence without a language, is gone). A fence without a language, or with an unknown one, is plain code in the code color, as in Codex.
-- Highlighted lines are cached per renderer by language and code text (the whole code string is the map key, so there are no hash collisions), up to 256 blocks, oldest out first. The cache is per theme because the renderer is.
-- While a fence is still open, its last line is usually incomplete. The complete lines are highlighted as one unit (a cache hit until the next newline) and the partial line on its own, so a delta inside a code block costs one short line, not the whole block. A closed fence ends with a newline, so it is one unit.
+- chroma, as before. The renderer caches up to 64 lexer lookups with language names of at most 256 bytes (`lexers.Get` walks the registry; `lexers.Analyse`, which ran every analyser for a fence without a language, is gone). A fence without a language, or with an unknown one, is plain code in the code color, as in Codex.
+- Highlighted lines are cached per renderer by language and code text (the whole code string is the map key, so there are no hash collisions), up to 256 blocks, oldest out first. Each renderer reserves at most 512 KiB for highlights and lexer keys together. Within the transcript budget, any unused bytes remain available to other layouts.
+- An open fence previews plain code in the code color. A cached preview reuses complete rows and redraws only the new lines and any partial line. Closing the fence or finishing the answer highlights the full block once.
 - Codex's limits apply: code over 512 KB or 10,000 lines, or with a line over 4 KiB, is not highlighted.
-- Code is never wrapped; the band truncates it at the width, as before.
+- Long lines wrap on the band. Row tags preserve the piece number and width so copying can reconstruct the original line.
 
 ## The look
 
@@ -121,7 +123,7 @@ Gates:
 
 ## As built
 
-Package `internal/tui/render/markdown`: `markdown.go` (the `Renderer`, its kept documents, and the block split), `blocks.go` (paragraphs, headings, lists, HTML, and wrapping), `quote.go` (quotes and alerts), `code.go` (code blocks, their labels, and diff tints), `inline.go`, `table.go` (after Codex; see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)), and `highlight.go`. `render.Styles` builds one `Renderer` from the theme, and `markdownLines` calls it. The streaming lane's call site does not change.
+Package `internal/tui/render/markdown`: `markdown.go` (the `Renderer`, its kept documents, and the block split), `cache.go` (layout and code retention), `blocks.go` (paragraphs, headings, lists, HTML, and wrapping), `quote.go` (quotes and alerts), `code.go` (code blocks, their labels, and diff tints), `inline.go`, `table.go` (after Codex; see [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)), and `highlight.go`. `render.Styles` builds one `Renderer` from the theme, and `markdownLines` calls it. The streaming lane's call site does not change.
 
 Numbers from `go test -run '^$' -bench Markdown -benchmem ./internal/tui/render`, same fixture, width 100, Apple M4 Max:
 

@@ -22,10 +22,16 @@ func (s State) ContextLeft() (percent int, ok bool) {
 	return compaction.PercentLeft(s.ContextUsed, window), true
 }
 
+// A zero from a compaction or rewind prevents an older page from
+// restoring usage that no longer describes the current context.
+func (s *State) setContextUsed(used int64) {
+	s.ContextUsed, s.contextSet = used, true
+}
+
 // noteUsage records the context a response used.
 func (s *State) noteUsage(e core.ModelResponded) {
-	if used := e.Usage.InputTokens + e.Usage.OutputTokens; e.Failure == "" && used > 0 {
-		s.ContextUsed = used
+	if used := session.ResponseContext(e); used > 0 {
+		s.setContextUsed(used)
 	}
 }
 
@@ -88,7 +94,10 @@ func (s *State) onEngineEvent(ev core.Event) bool {
 // clears, and the agent's next request starts fresh. /new starts a new
 // session instead.
 func cmdClear(s *State, _ string) []Effect {
-	s.Items, s.index, s.agentIDs, s.Scroll, s.ContextUsed = nil, map[string]int{}, nil, 0, 0
+	s.resetItems()
+	s.setContextUsed(0)
+	s.toBottom()
+	s.OlderRuns, s.replayed = 0, nil
 	s.forgetImages()
 	s.notice(session.LevelInfo, "Context cleared: the agent starts fresh in this session. The session keeps its history; /new starts a new session")
 
@@ -113,7 +122,7 @@ func (s *State) onCompacted(e engine.Compacted) {
 
 		return
 	}
-	s.ContextUsed = 0
+	s.setContextUsed(0)
 	if e.Stats != nil && e.Stats.Strategy == compaction.StrategyElide {
 		s.notice(session.LevelInfo, fmt.Sprintf("Old tool outputs elided to save context (%d in all)", e.Stats.Elided))
 

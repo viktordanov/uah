@@ -3,6 +3,8 @@ package session
 import (
 	"cmp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,16 +27,24 @@ import (
 // start holds them again. Keeping new ones counts as activity, so the
 // session is the latest for --last.
 func (s *Session) saveHeld() {
-	var texts []string
+	if s.sessionsDir == "" {
+		return
+	}
+	var texts, ids []string
 	for _, in := range slices.Concat(s.startHeld, s.held) {
 		texts = append(texts, in.Text)
+		id := ""
+		if heldPrefix(in.ID) != "" {
+			id = in.ID
+		}
+		ids = append(ids, id)
 	}
-	if s.sessionsDir == "" || slices.Equal(texts, s.savedHeld) {
+	if slices.Equal(texts, s.savedHeld) && slices.Equal(ids, s.savedHeldIDs) {
 		return
 	}
 	grew := len(texts) > len(s.savedHeld)
 	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Held = texts
+		sc.Held, sc.HeldIDs = texts, ids
 		if grew {
 			sc.LastActivity = time.Now().UTC()
 		}
@@ -42,7 +52,7 @@ func (s *Session) saveHeld() {
 		return true
 	})
 	if err == nil {
-		s.savedHeld = texts // else the next message, or the close, tries again
+		s.savedHeld, s.savedHeldIDs = texts, ids // else the next message, or the close, tries again
 	}
 	s.warnIf(err)
 }
@@ -52,8 +62,13 @@ func (s *Session) saveHeld() {
 // a review's hand-over says so in a notice (heldRoom).
 func (s *Session) restoreHeld(sc Sidecar) {
 	note := ""
-	for _, text := range sc.Held {
-		s.held = append(s.held, core.UserInput{ID: uuid.NewString(), Text: text})
+	ids := sc.heldIDs()
+	for i, text := range sc.Held {
+		id := ids[i]
+		if id == "" {
+			id = uuid.NewString()
+		}
+		s.held = append(s.held, core.UserInput{ID: id, Text: text})
 		switch {
 		case codereview.IsInterrupted(text):
 			note = cmp.Or(note, reviewInterruptedNote)
@@ -61,10 +76,93 @@ func (s *Session) restoreHeld(sc Sidecar) {
 			note = reviewHeldNote
 		}
 	}
-	s.savedHeld = sc.Held
+	s.savedHeld, s.savedHeldIDs = sc.Held, sc.HeldIDs
 	if note != "" {
 		s.emit(Notice{At: time.Now(), Level: LevelInfo, Message: note})
 	}
+}
+
+// Shell records and review handoffs can contain arbitrary output. They
+// do not carry the typed tool evidence of an injected notification.
+const reportIDPrefix = "uah-report-"
+
+// IsReportID distinguishes a notification or captured output from a
+// task, even when both were delivered with the same role and text.
+func IsReportID(id string) bool {
+	return strings.HasPrefix(id, InjectedIDPrefix) || strings.HasPrefix(id, reportIDPrefix)
+}
+
+// NoDiscoveryPrefix keeps the original opt-out when a rewind detaches
+// a held task from the control message that governed its first delivery.
+// It remains a user submission, including any hook boundary.
+const NoDiscoveryPrefix = "uah-no-discovery-"
+
+// DiscoverPaths reports whether this user input can name task rules.
+func DiscoverPaths(id string) bool {
+	return !IsReportID(id) && !strings.HasPrefix(id, goalRecordPrefix) && !strings.HasPrefix(id, NoDiscoveryPrefix)
+}
+
+// heldPrefix identifies origins that survive a rewind or reopen.
+func heldPrefix(id string) string {
+	if strings.HasPrefix(id, InjectedIDPrefix) {
+		return InjectedIDPrefix
+	}
+	if strings.HasPrefix(id, reportIDPrefix) {
+		return reportIDPrefix
+	}
+	if strings.HasPrefix(id, goalRecordPrefix) {
+		return goalRecordPrefix
+	}
+	prefix := ""
+	if rest, ok := strings.CutPrefix(id, NoDiscoveryPrefix); ok {
+		prefix, id = NoDiscoveryPrefix, rest
+	}
+	if strings.HasPrefix(id, goalTurnPrefix) {
+		return prefix + goalTurnPrefix
+	}
+	if tail, ok := strings.CutPrefix(id, submittedPrefix); ok {
+		if field, _, found := strings.Cut(tail, "-"); found {
+			if n, err := strconv.Atoi(field); err == nil && n > 0 && strconv.Itoa(n) == field {
+				return prefix + submittedPrefix + field + "-"
+			}
+		}
+	}
+
+	return prefix
+}
+
+// Rewind replays a cut message as new work. Reopening the session keeps
+// that new identity until the message reaches a run that started.
+func replayHeld(in core.UserInput) core.UserInput {
+	return core.UserInput{ID: heldPrefix(in.ID) + uuid.NewString(), Text: in.Text}
+}
+
+// A partial parallel array cannot bind IDs to messages. Reject both
+// occurrences of a repeated ID, even when their text is identical.
+func (sc Sidecar) heldIDs() []string {
+	ids := make([]string, len(sc.Held))
+	if len(sc.HeldIDs) != len(ids) {
+		return ids
+	}
+	first := make(map[string]int)
+	for i, id := range sc.HeldIDs {
+		prefix := heldPrefix(id)
+		if prefix == "" {
+			continue
+		}
+		u, err := uuid.Parse(id[len(prefix):])
+		if err != nil || prefix+u.String() != id {
+			continue
+		}
+		if j, seen := first[id]; seen {
+			ids[j] = ""
+			continue
+		}
+		first[id] = i
+		ids[i] = id
+	}
+
+	return ids
 }
 
 // reviewHeldNote and reviewInterruptedNote say, on resume, that a
@@ -81,4 +179,61 @@ func heldRoom(sc Sidecar) int {
 	}
 
 	return 0
+}
+
+// The inbox keeps IDs across a steer, replay and rewind. Record the
+// length before a hook can append to the message. Keep the provider's
+// text unchanged, including the original blank lines and any images.
+const submittedPrefix = "uah-submitted-"
+
+func inputID(text string, n int, hooks bool) string {
+	id := uuid.NewString()
+	switch {
+	case !validBoundary(text, n) || n == 0:
+		return reportIDPrefix + id
+	case hooks || n != len(text):
+		return submittedPrefix + strconv.Itoa(n) + "-" + id
+	default:
+		return id
+	}
+}
+
+func validBoundary(text string, n int) bool {
+	return n == 0 || n == len(text) || n > 0 && n < len(text) && strings.HasPrefix(text[n:], "\n\n")
+}
+
+// UserText returns only the original submission. Attached hook output,
+// notifications and captured commands must never select a skill, an
+// instruction source or a server, or serve as evidence of user consent.
+func UserText(id, text string) string {
+	n, limited := SubmissionBytes(id)
+	if !limited {
+		return text
+	}
+	if !validBoundary(text, n) {
+		return ""
+	}
+
+	return text[:n]
+}
+
+// SubmissionBytes reports whether an input ID limits the user portion.
+// A report or malformed boundary has no user bytes. The count alone is
+// not proof of the separator. Validate it against the text with UserText.
+func SubmissionBytes(id string) (int, bool) {
+	id = strings.TrimPrefix(id, NoDiscoveryPrefix)
+	if IsReportID(id) {
+		return 0, true
+	}
+	tail, ok := strings.CutPrefix(id, submittedPrefix)
+	if !ok {
+		return 0, false
+	}
+	field, _, found := strings.Cut(tail, "-")
+	n, err := strconv.Atoi(field)
+	if !found || err != nil || n < 0 {
+		return 0, true
+	}
+
+	return n, true
 }

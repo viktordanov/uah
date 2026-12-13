@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 	uaharness "github.com/viktordanov/uagent/harness"
 
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/session"
@@ -84,6 +85,7 @@ func TestPrintTranscript_Prepared(t *testing.T) {
 		Events: []core.Event{
 			core.DeveloperMessage{At: at, ID: "p1", Text: text},
 			core.UserMessage{At: at, ID: "p0", Text: text},
+			core.DeveloperMessage{At: at, ID: "empty", Text: contextprep.Empty},
 			core.DeveloperMessage{At: at, ID: "d1", Text: "more"},
 			core.UserMessage{At: at, ID: "m1", Text: "fix the build"},
 		},

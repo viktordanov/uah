@@ -8,7 +8,6 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
-	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/session"
 )
@@ -39,9 +38,6 @@ func Reduce(s State, ev any) (State, []Effect) {
 }
 
 func reduce(s State, ev any) (State, []Effect) {
-	if s.index == nil {
-		s.index = map[string]int{}
-	}
 	if s.onGraphics(ev) {
 		return s, nil
 	}
@@ -109,7 +105,6 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 	case session.SessionOpened:
 		if e.ID != s.SessionID {
 			s.resetTranscript()
-			s.View = nil
 		}
 		s.AskerView = ""
 		s.SessionID, s.Resumed, s.Engine, s.Settings = e.ID, e.Resumed, e.Engine, e.Settings
@@ -185,56 +180,25 @@ func (s *State) finishRun(r core.Result) {
 	// The run's calls and turns come after its own item, and an earlier
 	// run's were stopped when it ended, so a replay of many runs scans each
 	// run's items once; with no item for the run, it scans them all.
-	for i := s.index["run:"+r.Request.RunID]; i < len(s.Items); i++ {
+	for i, _ := s.index.at("run:" + r.Request.RunID); i < len(s.Items); i++ {
 		it := &s.Items[i]
 		if it.Kind == KindTool && (it.Tool == ToolRunning || it.Tool == ToolCalled) {
 			it.Tool, it.Detail = ToolStopped, "stopped"
-			it.Version++
+			s.edited(i)
 		}
 		if it.Kind == KindTurn && it.Pending {
 			it.Pending = false
-			it.Version++
+			s.edited(i)
 		}
 	}
 	s.Totals.Runs++
-	s.Totals.Turns += r.Stats.Turns
-	s.Totals.ToolCalls += r.Stats.ToolCalls
-	s.Totals.MaxParallel = max(s.Totals.MaxParallel, r.Stats.MaxParallelTools)
-	s.Totals.Tokens = s.Totals.Tokens.Add(r.Stats.Tokens)
-	s.Totals.Overlap += r.Stats.ToolModelOverlap
-	s.Totals.ToolBusy += r.Stats.ToolBusyTime
-	s.Live = nil
-	s.endRun(r)
-}
-
-// loadHistory rebuilds the transcript from saved runs.
-func (s *State) loadHistory(h HistoryLoaded) {
-	s.resetTranscript()
-	s.SessionID = h.SessionID
-	for _, run := range h.Runs {
-		res := run.Record.Result
-		s.loadedWorkspace = res.Request.Workspace
-		s.onRunEvent(core.RunStarted{At: res.StartedAt, RunID: res.Request.RunID, SessionID: res.Request.SessionID})
-		var rewinds []core.Event // after the run, as they happened
-		for _, e := range run.Events {
-			if _, ok := e.(engine.Rewound); ok {
-				rewinds = append(rewinds, e)
-			} else if !s.onEngineEvent(e) {
-				s.onRunEvent(e)
-			}
-		}
-		if run.Record.Complete {
-			s.onRunEvent(core.RunFinished{At: res.StartedAt.Add(res.Wall), Result: res})
-		} else {
-			s.finishRun(core.Result{Request: res.Request, Status: core.StatusRunning})
-		}
-		for _, e := range rewinds {
-			s.onEngineEvent(e)
-		}
+	s.Totals.Add(r.Stats)
+	if s.replayed != nil {
+		s.replayed.Runs++
+		s.replayed.Add(r.Stats)
 	}
 	s.Live = nil
-	s.settleLoaded() // a saved run's end and its subagents' are not news
-	s.runErr, s.pending, s.unread = "", nil, nil
+	s.endRun(r)
 }
 
 func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispatch switch over a closed set; see docs/documentation/architecture.md
@@ -247,13 +211,13 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		if _, _, ok := commandLine(text); ok {
 			return s.command(text)
 		}
-		s.Scroll = 0
+		s.toBottom()
 
 		return *s, []Effect{EffSubmit{Text: s.withImages(text)}}
 	case Steer:
 		text := strings.TrimSpace(e.Text)
 		if text == "" && len(s.Queue) > 0 {
-			s.Scroll = 0
+			s.toBottom()
 
 			return *s, []Effect{EffSteerQueued{}} // an empty composer sends the queue now
 		}
@@ -264,7 +228,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 
 			return next, effects
 		}
-		s.Scroll = 0
+		s.toBottom()
 
 		return *s, []Effect{EffSteer{Text: s.withImages(text), When: e.When}}
 	case Esc:
@@ -299,9 +263,15 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 	case ToggleDetails:
 		s.Details = !s.Details
 	case ScrollBy:
-		s.Scroll, s.Anchor = max(0, s.Scroll+e.Lines), TextPos{} // the shell reports the new window
+		edge := 0
+		if e.Edge {
+			edge = e.Lines
+		}
+		s.scrollBy(e.Lines, edge)
 	case ScrollToBottom:
-		s.Scroll, s.Anchor = 0, TextPos{} // also during a drag, which keeps the window pinned
+		s.toBottom()
+	case ContinueScroll:
+		s.continueScroll()
 	case Anchored:
 		s.anchored(e)
 	case StepEffort:
@@ -356,6 +326,8 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		}
 	case HistoryLoaded:
 		s.loadHistory(e)
+	case HistoryPrepended:
+		return s.prependHistory(e)
 	case Failed:
 		s.notice(session.LevelError, e.Err.Error())
 		s.Quitting = false
@@ -374,28 +346,34 @@ func (s *State) expireConfirmations() {
 
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
-	if i, ok := s.index[it.Key]; ok {
-		it.Version = s.Items[i].Version + 1
+	s.countRunningShell(&it, 1)
+	if i, ok := s.index.at(it.Key); ok {
+		s.countRunningShell(&s.Items[i], -1)
+		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
 		s.Items[i] = it
+		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)
 
 		return
 	}
-	s.index[it.Key] = len(s.Items)
-	s.Items = append(s.Items, it)
+	s.index.set(it.Key, len(s.Items))
+	s.Items = s.itemHead.push(s.Items, it)
+	s.noteRewindRow(&it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
 	s.noteImages(&s.Items[len(s.Items)-1], true)
 }
 
 // update changes the item with key in place and reports whether it exists.
 func (s *State) update(key string, fn func(*Item)) bool {
-	i, ok := s.index[key]
+	i, ok := s.index.at(key)
 	if !ok {
 		return false
 	}
+	s.countRunningShell(&s.Items[i], -1)
 	fn(&s.Items[i])
-	s.Items[i].Version++
+	s.countRunningShell(&s.Items[i], 1)
+	s.edited(i)
 	s.noteLinks(&s.Items[i])
 	s.noteImages(&s.Items[i], false)
 
@@ -411,12 +389,22 @@ func (s *State) notice(level, text string) {
 
 func (s *State) nextKey(prefix string) string {
 	s.nextNoticeN++
+	if s.replayPage != 0 {
+		return fmt.Sprintf("%s:page%d:%d", prefix, s.replayPage, s.nextNoticeN)
+	}
 
 	return fmt.Sprintf("%s:%d", prefix, s.nextNoticeN)
 }
 
 func (s *State) resetTranscript() {
-	s.Items, s.index, s.agentIDs, s.Totals, s.Scroll, s.Files, s.ContextUsed = nil, map[string]int{}, nil, Totals{}, 0, nil, 0
+	if s.Find != nil || s.Backtrack != nil {
+		s.Find, s.Backtrack, s.Status = nil, nil, ""
+	}
+	s.View, s.loadedWorkspace = nil, ""
+	s.resetItems()
+	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
+	s.toBottom()
+	s.OlderRuns, s.replayed, s.contextSet = 0, nil, false
 	s.shells = nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()

@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -119,4 +121,49 @@ func scrolledTo(s state.State, c *Cache, at string) state.State {
 	s, _ = state.Reduce(s, state.Anchored{At: pos, Scroll: scroll, Width: 100})
 
 	return s
+}
+
+func TestHeightRefinementIsNotNewActivity(t *testing.T) {
+	c := NewCache(Amber)
+	s := scrolledTo(longTranscript(100), c, "top")
+	report := func() {
+		frame(s, c)
+		s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+	}
+	report()
+	before := s.Scroll
+	// A search visits a visible answer below the pin and fills in its
+	// measured height. Canceling search restores the same window.
+	i := s.Order("msg:m50") + 1
+	it := &s.Items[i]
+	require.Equal(t, state.KindAssistant, it.Kind)
+	c.recordHeight(&s, i, itemHeight{rows: 100, version: it.Version, measured: true})
+	report()
+	require.Greater(t, s.Scroll, before)
+	assert.False(t, s.NewBelow)
+	// A same-size edit that wraps differently is genuine output.
+	it.Text = strings.ReplaceAll(it.Text, " ", "\n")
+	it.Version++
+	c.recordHeight(&s, i, itemHeight{rows: 150, version: it.Version, measured: true})
+	report()
+	assert.True(t, s.NewBelow)
+}
+
+func TestDistantPatchWithUnchangedEstimate(t *testing.T) {
+	c := NewCache(Amber)
+	s := longTranscript(100)
+	i := len(s.Items) - 1
+	s.Items[i] = state.Item{Kind: state.KindTool, Key: s.Items[i].Key, Name: "apply_patch", Tool: state.ToolRunning}
+	s = scrolledTo(s, c, "top")
+	report := func() {
+		frame(s, c)
+		s, _ = state.Reduce(s, c.AnchorReport(100, 0))
+	}
+	report()
+	require.False(t, s.NewBelow)
+	it := &s.Items[i]
+	it.Diff = []patch.FileDiff{{Op: "add", Path: "a", Added: 2, Hunks: []patch.DiffHunk{{Lines: []patch.DiffLine{{Kind: "+", New: 1, Text: "hello"}, {Kind: "+", New: 2, Text: "world"}}}}}}
+	it.Version++
+	report()
+	require.True(t, s.NewBelow)
 }

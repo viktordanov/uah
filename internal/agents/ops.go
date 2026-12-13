@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/session"
@@ -56,7 +57,7 @@ func (m *Manager) spawn(ctx context.Context, call engine.AgentCall, a spawnArgs)
 	if note := m.firstNote(c); note != "" {
 		message += "\n\n" + note
 	}
-	if _, err := m.submit(c, message, session.SendAfterRun); err != nil {
+	if _, err := m.submitWithContext(c, message, len(a.Message), session.SendAfterRun); err != nil {
 		m.discard(c)
 
 		return spawnResult{}, err
@@ -304,6 +305,8 @@ func (m *Manager) send(parentID, id, message string, interrupt bool) (string, er
 	closed := ok && (c.closed || c.ending)
 	if ok && interrupt {
 		c.cancelAsks()
+		// The watchdog has already requested this interruption.
+		interrupt = c.stopping == nil
 	}
 	if ok {
 		c.stopStreak = 0
@@ -346,10 +349,10 @@ func (m *Manager) send(parentID, id, message string, interrupt bool) (string, er
 	return m.submit(c, message, when)
 }
 
-// wait returns when any of the children reaches a final status, with every
+// prepareWait returns when any of the children reaches a final status, with every
 // final one's status, or when the timeout passes. An unknown child is
 // final as not_found.
-func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (map[string]Status, bool, error) {
+func (m *Manager) prepareWait(ctx context.Context, parentID string, ids []string, timeout time.Duration) (waitResult, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	// The same children are counted down as up, even if resume_agent
@@ -366,73 +369,137 @@ func (m *Manager) wait(ctx context.Context, parentID string, ids []string, timeo
 	defer func() {
 		m.mu.Lock()
 		for _, c := range watched {
-			c.waiters--
+			m.leaveWait(c)
 		}
 		m.mu.Unlock()
 	}()
 	for {
 		m.mu.Lock()
-		out := map[string]Status{}
-		for _, id := range ids {
-			c, ok := m.find(parentID, id)
-			switch {
-			case !ok:
-				out[id] = Status{State: engine.AgentNotFound}
-			case c.status.Final() && c.noting == c.gen && c.noting > 0:
-				// Its notification is on its way: the next change says
-				// whether it reached the live run.
-			case c.status.Final():
-				out[id] = c.reported()
-				if w := c.unhold(); w != nil {
-					m.outboxOf(parentID).push(w) // it waits on the parent's session
-				}
-			}
-		}
+		statuses, deliveries := m.finalStatuses(parentID, ids)
 		changed := m.changed
 		m.mu.Unlock()
-		if len(out) > 0 {
-			return out, false, nil
+		if len(statuses) > 0 {
+			return m.fitWait(ctx, statuses, deliveries)
+		}
+		if err := ctx.Err(); err != nil {
+			return waitResult{}, fmt.Errorf("the wait stopped: %w", err)
 		}
 		select {
 		case <-changed:
 		case <-timer.C:
-			return map[string]Status{}, true, nil
+			return newWaitResult(map[string]Status{}, true), nil
 		case <-ctx.Done():
-			return nil, false, fmt.Errorf("the wait stopped: %w", ctx.Err())
+			return waitResult{}, fmt.Errorf("the wait stopped: %w", ctx.Err())
 		}
 	}
 }
 
+// Snapshot each final generation once under m.mu. Reserve even a batch
+// that might not fit so a concurrent wake cannot lose the previous
+// notification or deliver it twice while the wait is encoding.
+func (m *Manager) finalStatuses(parentID string, ids []string) (map[string]Status, map[string]*waitDelivery) {
+	deliveries := map[string]*waitDelivery{}
+	out := map[string]Status{}
+	for _, id := range ids {
+		if _, seen := out[id]; seen {
+			continue
+		}
+		c, ok := m.find(parentID, id)
+		switch {
+		case !ok:
+			out[id] = Status{State: engine.AgentNotFound}
+		case c.status.Final() && c.noting == c.gen && c.noting > 0:
+			// The next change says whether the note reached the live run.
+		case c.status.Final():
+			out[id] = c.reported()
+			if d := c.reserveDelivery(); d != nil {
+				deliveries[id] = d
+			}
+		}
+	}
+
+	return out, deliveries
+}
+
+// Encode without m.mu. Return omitted generations immediately and let
+// the coordinator settle only complete results. finishWait checks the
+// frozen child and generation, even after a replacement or a wake.
+func (m *Manager) fitWait(ctx context.Context, statuses map[string]Status, deliveries map[string]*waitDelivery) (waitResult, error) {
+	var result waitResult
+	if ctx.Err() == nil {
+		result = newWaitResult(statuses, false)
+	}
+	err := ctx.Err()
+	var dropped []*waitDelivery
+	for id, d := range deliveries {
+		if status, ok := result.Status[id]; err == nil && ok && len(status.outcomes) == len(result.Facts[id]) {
+			result.pending = append(result.pending, d)
+		} else {
+			dropped = append(dropped, d)
+		}
+	}
+	if len(dropped) > 0 {
+		m.finishWait(dropped, false)
+	}
+	if err != nil {
+		return waitResult{}, fmt.Errorf("the wait stopped: %w", err)
+	}
+
+	return result, nil
+}
+
 // closeAgent closes a child and its descendants and returns its status
 // before it closed.
-func (m *Manager) closeAgent(parentID, id string) (Status, error) {
+func (m *Manager) closeAgent(parentID, id string) (closeResult, error) {
 	m.mu.Lock()
 	c, ok := m.find(parentID, id)
-	var prev Status
+	var result closeResult
 	if ok {
-		prev = c.status
+		result.PreviousStatus = c.status
 	}
 	m.mu.Unlock()
 	if !ok {
-		return Status{State: engine.AgentNotFound}, m.notFound(parentID, id)
+		return closeResult{}, m.notFound(parentID, id)
 	}
 	if c.review {
 		m.stopReviewer(c) // the review ends as interrupted and closes it
-
-		return prev, nil
+		return result, nil
 	}
-	m.closeTree(c)
+	drains := make(map[string]chan []compaction.Outcome)
+	m.stopTree(c, drains)
+	// Session.Close ends the stream. Its watcher may still be folding
+	// the last buffered events. Never wait for it under the manager lock.
+	for id, done := range drains {
+		if facts := <-done; len(facts) != 0 {
+			if result.Facts == nil {
+				result.Facts = make(map[string][]compaction.Outcome)
+			}
+			result.Facts[id] = facts
+		}
+	}
 
-	return prev, nil
+	return result, nil
 }
 
-// closeTree closes a child and its open descendants, which stop counting
-// toward the limit at once; their watchers mark them shut down.
-func (m *Manager) closeTree(c *child) {
+func (m *Manager) closeTree(c *child) { m.stopTree(c, nil) }
+
+// stopTree shuts down the child and its open descendants. Only an
+// explicit close asks for their unreported terminal operations.
+func (m *Manager) stopTree(c *child, drains map[string]chan []compaction.Outcome) {
 	m.mu.Lock()
+	if c.closed || m.children[c.id] != c {
+		m.mu.Unlock()
+		return
+	}
 	tree := m.subtree(c)
 	for _, k := range tree {
+		m.flushNote(k)
+		if drains != nil && k.s != nil && !k.review {
+			k.drain = make(chan []compaction.Outcome, 1)
+			drains[k.id] = k.drain
+		}
 		k.closed = true
+		k.releaseStall()
 		k.cancelAsks()
 	}
 	m.mu.Unlock()

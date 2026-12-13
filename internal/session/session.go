@@ -71,7 +71,8 @@ type Options struct {
 	// Interactive means a user answers approvals (ApprovalRequested and
 	// Resolve). Otherwise commands that need approval are denied. An
 	// interactive session also connects the engine's MCP servers as it
-	// opens (MCPStarted).
+	// opens (MCPStarted). Live steers and clears return on acceptance
+	// so a serial UI can still interrupt pending context preparation.
 	Interactive bool
 	// Parent is the spawning session of a subagent, recorded in the sidecar.
 	Parent string
@@ -142,6 +143,8 @@ type Session struct {
 	// live are messages sent into a running run, in order; the ones it had
 	// not read when it ended go out again with the next run.
 	live []core.UserInput
+	// preparing holds the live steers and clears awaiting context.
+	preparing liveInputs
 	// startSteers are steers made while a run was starting.
 	startSteers          []core.UserInput
 	run                  engine.Run
@@ -152,8 +155,9 @@ type Session struct {
 	compactPending bool
 	// compactFocus is what the pending /compact asked the summary to focus on.
 	compactFocus string
-	// clearPending is a /clear the engine has not started yet.
+	// clearPending is a /clear the engine has not confirmed yet.
 	clearPending bool
+	clearID      string // empty for an older sidecar
 	// held are injected messages waiting for the next run (Inject).
 	held []core.UserInput
 	// wake are the held injected messages that should start a run
@@ -201,10 +205,14 @@ type Session struct {
 	// message yet; the first run records it.
 	firstPromptPending bool
 	// afterTool marks the queued SendAfterTool messages; modelBusy, a model request under way.
-	afterTool  map[string]bool
-	modelBusy  bool
-	savedQueue []string // what the sidecar keeps as Queued
-	savedHeld  []string // what the sidecar keeps as Held
+	afterTool       map[string]bool
+	modelBusy       bool
+	savedQueue      []string // what the sidecar keeps as Queued
+	savedQueueBytes []int    // matching original submission lengths
+	savedClear      bool     // last clear_pending written with the queue
+	savedClearID    string
+	savedHeld       []string // what the sidecar keeps as Held
+	savedHeldIDs    []string // matching notification IDs in HeldIDs
 	// goal is the session's goal and its accounting (goal.go).
 	goal goalState
 	// grants are the directories the session made writable (grants.go);
@@ -451,6 +459,7 @@ func (s *Session) Close() error {
 
 func (s *Session) closeResources() error {
 	err := s.close()
+	s.preparing.workers.Wait()
 	if f, ok := s.eng.(engine.Forgetter); ok {
 		f.Forget(s.id)
 	}
@@ -483,9 +492,15 @@ func (s *Session) close() error {
 // Send sends a message: it starts a run when idle, and while a run is live
 // it reaches the agent when says.
 func (s *Session) Send(text string, when When) (core.UserInput, error) {
+	return s.SendWithContext(text, len(text), when)
+}
+
+// SendWithContext preserves the length of the original request when a
+// child note follows it. A zero length identifies a hook continuation.
+func (s *Session) SendWithContext(text string, userBytes int, when When) (core.UserInput, error) {
 	if strings.TrimSpace(text) == "" {
 		return core.UserInput{}, errors.New("the message is empty")
 	}
 
-	return call[core.UserInput](s, cmdSubmit{text: text, when: when})
+	return call[core.UserInput](s, cmdSubmit{text: text, when: when, userBytes: userBytes})
 }

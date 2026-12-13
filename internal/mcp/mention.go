@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,18 +31,7 @@ const mentionTrim = ".,;:!?)]}'\""
 func Mentions(text string, servers []string) []Mention {
 	var out []Mention
 	for word := range strings.FieldsSeq(text) {
-		rest, ok := strings.CutPrefix(word, "@")
-		if !ok {
-			continue
-		}
-		// A colon can also be part of a configured server name.
-		// Prefer the longest matching name before the URI.
-		var m Mention
-		for _, server := range servers {
-			if uri, found := strings.CutPrefix(rest, server+":"); found && len(server) > len(m.Server) {
-				m = Mention{Server: server, URI: strings.TrimRight(uri, mentionTrim)}
-			}
-		}
+		m := resourceMention(word, servers)
 		if m.URI == "" {
 			continue
 		}
@@ -51,6 +41,24 @@ func Mentions(text string, servers []string) []Mention {
 	}
 
 	return out
+}
+
+func resourceMention(word string, servers []string) Mention {
+	rest, ok := strings.CutPrefix(word, "@")
+	if !ok {
+		return Mention{}
+	}
+	// A colon can also be part of a configured server name.
+	// Prefer the longest matching name before the URI.
+	var m Mention
+	for _, server := range servers {
+		tail, found := strings.CutPrefix(rest, server)
+		if found && len(server) > len(m.Server) && strings.HasPrefix(tail, ":") {
+			m = Mention{Server: server, URI: strings.TrimRight(tail[1:], mentionTrim)}
+		}
+	}
+
+	return m
 }
 
 // Blob is binary content for the message.
@@ -108,17 +116,95 @@ func blobText(b Blob, attach Attach) string {
 	return fmt.Sprintf("(%d bytes of %s, not shown)", len(b.Data), cmp.Or(b.MIMEType, "binary content"))
 }
 
-// resourcesStart starts the resource blocks a message gets after its
-// text when it names resources (the TUI's withResources).
-const resourcesStart = "\n\n<resource server="
+// beforeResources recognizes the TUI's appended resources and the
+// embedded blocks and links in PromptText, including a first message
+// or an assistant message. A server controls the entire resource and
+// can include a closing tag, so never resume scanning after a marker.
+func beforeResources(body string) (string, bool) {
+	if !strings.Contains(body, "resource ") {
+		return body, false
+	}
+	for rest := body; ; {
+		part, more, ok := strings.Cut(rest, "\n\n")
+		// A message ending in a newline overlaps the first byte
+		// of the separator. Keep that newline in the submission.
+		leading := len(part) - len(strings.TrimLeft(part, "\n"))
+		part = strings.TrimPrefix(part[leading:], "Assistant: ")
+		if strings.HasPrefix(part, "<resource server=") || legacyResourceLink(part) {
+			return body[:max(0, len(body)-len(rest)+leading-2)], true
+		}
+		if !ok {
+			return body, false
+		}
+		rest = more
+	}
+}
+
+// Older prompts wrote an entire paragraph as [resource name: URI].
+// A Markdown link or an ordinary bracketed label may also start this way.
+func legacyResourceLink(part string) bool {
+	name, ok := strings.CutPrefix(part, "[resource ")
+	if !ok || !strings.HasSuffix(name, "]") {
+		return false
+	}
+	// URI hosts can be IPv6 literals in square brackets.
+	return strings.Contains(name, ": ") && !strings.Contains(name, "](") && !strings.Contains(name, "][")
+}
 
 // SubmissionText keeps the user's words, including resource mentions,
 // without appended resource contents, generated notices or image tags.
 func SubmissionText(text string) string {
 	body, _ := images.Split(text)
-	words, _, _ := strings.Cut(body, resourcesStart)
+	words, _ := beforeResources(body)
 
 	return words
+}
+
+// PathText masks recognized resource mentions before a task scanner can
+// interpret their URIs as filenames or line numbers. Keep the byte count
+// for replay budgets. A true result flag means a partial replay probe has
+// reached a resource boundary and can stop decoding the message.
+func PathText(text string, servers []string) (string, bool) {
+	body, _ := images.Split(text)
+	words, attached := beforeResources(body)
+	if !strings.Contains(words, "@") || !strings.Contains(words, ":") {
+		return words, attached
+	}
+	// An attachment can outlive its server configuration. Trust only
+	// the initial generated header. The body can forge later headers.
+	if attached {
+		if attr, ok := strings.CutPrefix(body[len(words):], "\n\n<resource server="); ok {
+			quoted, err := strconv.QuotedPrefix(attr)
+			if err != nil {
+				attached = false // a probe may have split the server name
+			} else if name, err := strconv.Unquote(quoted); err == nil && !slices.Contains(servers, name) {
+				servers = append(slices.Clip(servers), name)
+			}
+		}
+	}
+	if len(servers) == 0 {
+		return words, attached
+	}
+	var masked []byte
+	end := 0
+	for word := range strings.FieldsSeq(words) {
+		start := end + strings.Index(words[end:], word)
+		end = start + len(word)
+		if resourceMention(word, servers).URI == "" {
+			continue
+		}
+		if masked == nil {
+			masked = []byte(words)
+		}
+		for i := start; i < end; i++ {
+			masked[i] = ' '
+		}
+	}
+	if masked == nil {
+		return words, attached
+	}
+
+	return string(masked), attached
 }
 
 // ResourcesOmitted stands for a message's resource blocks in
@@ -131,12 +217,16 @@ const ResourcesOmitted = "[MCP resources attached, not shown]"
 // stay; a text the user typed with such a block in it is cut there too.
 func WithoutResources(text string) string {
 	body, imgs := images.Split(text)
-	words, _, ok := strings.Cut(body, resourcesStart)
+	words, ok := beforeResources(body)
 	if !ok {
 		return text
 	}
 
-	return images.Join(words+"\n\n"+ResourcesOmitted, imgs)
+	if words != "" {
+		words += "\n\n"
+	}
+
+	return images.Join(words+ResourcesOmitted, imgs)
 }
 
 // PromptText turns a prompt's messages into one user message, as Claude
@@ -158,7 +248,9 @@ func PromptText(server string, r *sdk.GetPromptResult, attach Attach) string {
 		case *sdk.AudioContent:
 			text = blobText(Blob{MIMEType: c.MIMEType, Data: c.Data}, nil)
 		case *sdk.ResourceLink:
-			text = fmt.Sprintf("[resource %s: %s]", c.Name, c.URI)
+			// Quote both fields so even newlines or a fake link in a name
+			// cannot obscure the resource boundary.
+			text = fmt.Sprintf("<resource server=%q uri=%q name=%q></resource>", server, c.URI, c.Name)
 		case *sdk.EmbeddedResource:
 			if c.Resource == nil {
 				continue

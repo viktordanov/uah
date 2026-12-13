@@ -8,6 +8,8 @@ Update, 2026-09-30: the sidecar also keeps the session's unsent messages, `queue
 
 Update, 2026-12-04: the sidecar also keeps the messages held for the next run, `held` (a `/review`'s findings, a `!` command's record, a goal note), so a session closed before its next message, such as `uah review`'s, loses none; resuming holds them again, and a session with `held` counts as used for `--last` and `--session-id` (ledger item 166; see [sessions](../../internal/session/README.md#messages-queue-steer-interrupt)).
 
+On 13 December 2026 the session sidecar gained `clear_pending` and an optional `clear_id`. An accepted `/clear` survives closing during preparation, with or without queued messages. The replacement developer message carries the same request ID. On restart a matching journal entry restores unanswered input, and a matching completed compaction retires a stale request. A newer clear supersedes the older request. An idle clear discards earlier input. Older sidecars and journal entries remain readable without request IDs. See [settings and compaction](../../internal/session/README.md#settings-and-compaction).
+
 Update, 2026-10-01: the embedded engine writes the session file itself, in the runner's format, and syncs it in groups, not after each record (ledger item 88; see [syncing the session file](#syncing-the-session-file)).
 
 Status: built, 2026-09-24. The sidecar (with `source`) and the index (`internal/store`, `<state>/uah.db`) are implemented. As built, the index has no `sessions` table: sessions are folded from the `runs` rows at query time, the same way the file scan folds them, and a test checks the two agree. Listing falls back to the file scan when the index cannot be opened. `/status` draws a 12-week activity heatmap from it, and `uah sessions --search` uses its full-text table.
@@ -95,6 +97,8 @@ Two rules keep the index honest:
 2. The index notices runs that `uagent` or another `uah` wrote without it. On start, uah lists `runs/` (names only, which is cheap) and reads just the runs it has not indexed or whose `summary.json` changed since.
 
 ## Design of the index
+
+The TUI snapshots the ordered run paths and summary statistics in one query when resuming an indexed session. Schema version 3 adds turns, tool calls, peak parallelism, tool busy time and overlap with the model. The first open rebuilds an older index once from the source files. Its in-memory cursor uses those paths to read event files in pages of 32 runs. A new run cannot shift this cursor. The database can close as soon as the first page returns. The [TUI design](tui.md#scrolling-back) describes how scrolling and search use these pages.
 
 - **Driver:** `modernc.org/sqlite`, pure Go, so builds need no cgo. WAL mode, so several `uah` processes can read while one writes.
 - **Tables:**

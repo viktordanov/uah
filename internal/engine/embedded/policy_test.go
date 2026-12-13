@@ -32,6 +32,9 @@ func hookLog(t *testing.T, workspace, log string) *hooks.Runner {
 	runner, err := hooks.New([]hooks.Hook{
 		{Event: hooks.PreToolUse, Source: hooks.SourceUser, Command: record + `; echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'`},
 		{Event: hooks.PostToolUse, Source: hooks.SourceUser, Command: record},
+		// Stop runs on the same worker after PostToolUse. Idle then
+		// confirms that every observer has finished writing the log.
+		{Event: hooks.Stop, Source: hooks.SourceUser, Command: "true"},
 	}, nil, workspace)
 	require.NoError(t, err)
 
@@ -92,6 +95,7 @@ func TestEmbedded_ToolPolicy(t *testing.T) {
 	assert.Contains(t, strings.Join(outputs, "\n"), `tool "ViewImage" is not available`)
 	assert.Contains(t, strings.Join(outputs, "\n"), `tool "made_up" is not available`)
 	assert.NoFileExists(t, marker, "the refused patch never ran")
+	ev.idle()
 	data, err := os.ReadFile(log)
 	require.NoError(t, err)
 	assert.Equal(t, 2, strings.Count(string(data), `"hook_event_name":"PreToolUse"`), "the hooks ran for the two allowed calls only")
