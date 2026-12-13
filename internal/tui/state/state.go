@@ -105,6 +105,9 @@ type State struct {
 	AskerView string
 	Live      *Live
 	Busy      bool // from a message sent until the session is idle
+	// Finishing keeps the last frame of a busy run from looking like a
+	// new start while the session saves its result and checks the queue.
+	Finishing bool
 	Totals    Totals
 	// replayed excludes indexed estimates for directories still deferred.
 	replayed *Totals

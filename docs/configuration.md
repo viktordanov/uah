@@ -929,10 +929,10 @@ Use **Group tool calls** and **Pin prompt** in `/config` to change the compact v
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `group_tool_calls` | bool | true | override, can unset | Show consecutive successful foreground commands as one row and each applied edit as a file summary with line counts. Click the triangle or summary to expand or collapse it. |
+| `group_tool_calls` | bool | true | override, can unset | Group consecutive foreground commands on one row and show each applied edit as a file summary with line counts. Click the triangle or summary to expand or collapse it. |
 | `pin_prompt` | bool | true | override, can unset | Keep the first line of your prompt at the top after it scrolls out of view. Scroll back to the message to see the original. |
 
-Running and failed commands, approval notes and questions stay visible. A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
+The row shows the current command beside the completed count. `+2` means two more commands are in flight. Expand the row to watch all of them. Failures, stopped commands, approval notes and questions stay visible. A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
 
 To keep individual calls and let prompts scroll away, set both options to false.
 

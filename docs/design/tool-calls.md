@@ -14,7 +14,7 @@ How the TUI draws a tool call, and why. Ledger item 75; the [TUI README](../../i
 
 ## Compact transcript in v1.22.1
 
-The column design below still draws single commands and expanded groups. The [compact transcript](../guide.md#59-compact-transcript) now folds consecutive successful foreground commands into a clickable count. A successful edit keeps its path or file count and line totals visible. Expanding it reveals the full diff. Failures, running calls and approval notes keep their own rows. Ctrl+T shows the detailed transcript.
+The column design below still draws single commands and expanded groups. The [compact transcript](../guide.md#59-compact-transcript) groups consecutive foreground commands as soon as they arrive. One row shows the completed count, the current command and the number of other calls in flight. Click it to see each command with its own status and timer. Failures, stopped commands and approval notes keep their own rows. A successful edit keeps its path or file count and line totals visible. Expanding it reveals the full diff. Ctrl+T shows the detailed transcript.
 
 The reducer keeps each tool item intact so links, selection and history replay work on the original rows. The renderer pins a one-line preview of the relevant prompt until its first line comes back into view. Both choices are independent in [configuration](../configuration.md#113-compact-transcript-transcript).
 

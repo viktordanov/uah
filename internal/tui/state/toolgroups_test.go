@@ -36,14 +36,20 @@ func groupFor(t *testing.T, s *state.State, id int) *state.ToolGroup {
 func TestToolGroupsParallelCompletions(t *testing.T) {
 	for _, order := range [][]int{{1, 2, 3, 4, 5}, {5, 4, 3, 2, 1}, {5, 4, 1, 2, 3}, {4, 3, 2, 5, 1}} {
 		s := startCommands(5)
-		for _, i := range order {
-			require.Nil(t, groupFor(t, &s, i), "a running call stays visible")
+		for step, i := range order {
+			g := groupFor(t, &s, i)
+			require.NotNil(t, g)
+			assert.Equal(t, len(order)-step, g.Active())
+			require.NotNil(t, s.ActiveCommand(g))
+			assert.Equal(t, state.ToolRunning, s.ActiveCommand(g).Tool)
 			s = fold(s, finishCommand(i))
 		}
 		g := groupFor(t, &s, 1)
 		require.NotNil(t, g)
 		assert.Equal(t, "call:1", g.First)
 		assert.Equal(t, "call:5", g.Last)
+		assert.Zero(t, g.Active())
+		assert.Nil(t, s.ActiveCommand(g))
 		assert.Equal(t, 5, g.Count)
 		for i := 1; i <= 5; i++ {
 			assert.Same(t, g, groupFor(t, &s, i))
@@ -58,6 +64,37 @@ func TestToolGroupsParallelCompletions(t *testing.T) {
 		s = fold(s, state.ToggleToolGroup{Key: "call:3"})
 		assert.True(t, groupFor(t, &s, 3).Expanded, "a click away from the head is ignored")
 	}
+}
+
+func TestToolGroupWaitingAndInterrupted(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{RunID: "r"}, called("1", "Bash", "date"), called("2", "Bash", "pwd"))
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, "call:1", s.ActiveCommand(g).Key)
+	s = fold(s, core.ToolStarted{CallID: "2"})
+	assert.Equal(t, "call:2", s.ActiveCommand(g).Key)
+	s = fold(s, finishCommand(2), finishCommand(1), called("3", "Bash", "git status"), called("4", "Bash", "git diff"),
+		core.ToolStarted{CallID: "3"}, core.RunFinished{Result: core.Result{Request: core.Request{RunID: "r"}, Status: core.StatusInterrupted}})
+	require.Equal(t, 2, groupFor(t, &s, 1).Count)
+	assert.Zero(t, groupFor(t, &s, 2).Active())
+	for i := 3; i <= 4; i++ {
+		assert.Nil(t, groupFor(t, &s, i))
+		assert.Equal(t, state.ToolStopped, item(t, s, fmt.Sprintf("call:%d", i)).Tool)
+	}
+}
+
+func TestToolGroupFailureWhileOpen(t *testing.T) {
+	s := fold(startCommands(5), state.ToggleToolGroup{Key: "call:1"}, finishCommand(2), core.ToolFinished{CallID: "3", Detail: "exit 2"})
+	assert.Nil(t, groupFor(t, &s, 3))
+	left, right := groupFor(t, &s, 1), groupFor(t, &s, 5)
+	require.NotNil(t, left)
+	require.NotNil(t, right)
+	assert.True(t, left.Expanded && right.Expanded)
+	assert.Equal(t, 1, left.Active())
+	assert.Equal(t, 2, right.Active())
+	s = fold(s, state.ToggleToolGroup{Key: "call:4"})
+	assert.Equal(t, "call:4", s.ActiveCommand(right).Key)
+	assert.True(t, left.Expanded)
 }
 
 func TestToolGroupsLateNotesAndFailures(t *testing.T) {

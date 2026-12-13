@@ -18,7 +18,8 @@ func groupStart(s *state.State, i int) int {
 	return i
 }
 
-func (st *Styles) groupLines(it state.Item, g *state.ToolGroup, w int, now time.Time) []string {
+func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []string {
+	g := v.group
 	arrow := "  ▶ "
 	if g.Expanded {
 		arrow = "  ▼ "
@@ -26,8 +27,10 @@ func (st *Styles) groupLines(it state.Item, g *state.ToolGroup, w int, now time.
 	var line string
 	if len(it.Diff) > 0 {
 		line = st.dim.Render(arrow) + st.diffSummary(it.Diff)
+	} else if v.active != nil {
+		line = st.inlineCommand(arrow, g, *v.active, w, now)
 	} else {
-		line = st.dim.Render(fmt.Sprintf("%sRan %d commands", arrow, g.Count))
+		line = st.dim.Render(arrow + commandCount(g))
 	}
 	out := []string{ansi.Truncate(line, w, "…")}
 	if !g.Expanded {
@@ -38,6 +41,43 @@ func (st *Styles) groupLines(it state.Item, g *state.ToolGroup, w int, now time.
 	}
 
 	return append(out, st.compactToolLines(it, w, now)...)
+}
+
+func commandCount(g *state.ToolGroup) string {
+	done := g.Count - g.Active()
+	if done == 0 {
+		return "Running " + plural(g.Count, "command")
+	}
+	label := "Ran " + plural(done, "command")
+	if g.Active() > 0 {
+		label += fmt.Sprintf(" · %d running", g.Active())
+	}
+
+	return label
+}
+
+// Reserve room for the parallel count before shortening the command.
+// In a narrow window the current action takes priority over past work.
+func (st *Styles) inlineCommand(arrow string, g *state.ToolGroup, it state.Item, w int, now time.Time) string {
+	var tail string
+	if n := g.Active() - 1; n > 0 {
+		tail = st.accent.Render(fmt.Sprintf(" +%d", n))
+	}
+	spinner := st.accent.Render(spin(now) + " ")
+	room := w - ansi.StringWidth(arrow+spinner+tail)
+	if done := g.Count - g.Active(); done > 0 {
+		label := "Ran " + plural(done, "command") + " · "
+		if width := ansi.StringWidth(label); room-width >= 12 {
+			arrow += label
+			room -= width
+		}
+	}
+	body := st.parts(toolParts(it))
+	if it.Verb != "" {
+		body = st.accent.Render(it.Verb+" ") + body
+	}
+
+	return st.dim.Render(arrow) + spinner + ansi.Truncate(body, max(0, room), "…") + tail
 }
 
 // ToolGroupAt recognizes the visible header only. Indent, trailing
@@ -75,7 +115,10 @@ func (c *Cache) ToolGroupAt(s *state.State, x, y int) (state.ToggleToolGroup, bo
 		// At the bottom a stationary header would reveal no content. Let
 		// it rise enough for the start of the group to come into view.
 		show := min(5, max(1, len(c.rows)/3))
-		if len(s.Items[i].Diff) == 0 {
+		if g.Active() > 0 {
+			// Let all the parallel rows come into view when they fit.
+			show = min(g.Count, max(1, len(c.rows)-1))
+		} else if len(s.Items[i].Diff) == 0 {
 			show = min(show, g.Count)
 		}
 		below = max(below, show)
