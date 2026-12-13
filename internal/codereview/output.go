@@ -226,6 +226,26 @@ func ExitMessage(o Output, interrupted bool) string {
 	return strings.Replace(exitSuccess, "{{results}}", results, 1)
 }
 
+// SavedText recovers the part of a held review that a person should see.
+// Only unwrap our own template. The results can contain markup or terminal
+// controls, so keep internal delimiters literal and clean the display copy.
+func SavedText(text string) string {
+	before, after, ok := strings.Cut(strings.TrimSpace(exitSuccess), "{{results}}")
+	if !ok {
+		return ""
+	}
+	results, ok := strings.CutPrefix(strings.TrimSpace(text), before)
+	if !ok {
+		return ""
+	}
+	results, ok = strings.CutSuffix(results, after)
+	if !ok {
+		return ""
+	}
+
+	return strings.TrimSpace(Clean(results))
+}
+
 // IsInterrupted reports whether a user message is ExitMessage's for an
 // interrupted review, which carries no findings.
 func IsInterrupted(text string) bool {

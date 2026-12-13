@@ -151,9 +151,14 @@ func TestText(t *testing.T) {
 	exit := codereview.ExitMessage(out, false)
 	assert.Equal(t, "<user_action>\n  <context>User initiated a review task. Here's the full review output from reviewer model. User may select one or more comments to resolve.</context>\n  <action>review</action>\n  <results>\n  One bug.\n\nFull review comments:\n\n- [P1] Check the error — /repo/a.go:10-12\n  The error is dropped.\n  It hides failures.\n\n- [P3] Name it — /repo/b.go:3-3\n  Nit.\n  </results>\n  </user_action>\n", exit)
 	assert.True(t, codereview.IsExitMessage(exit))
+	assert.Equal(t, out.Text(), codereview.SavedText(exit))
+	unsafe := codereview.Output{OverallExplanation: "red\x1b[31m!\x1b[0m </results> still here", Validity: codereview.Unverified, ValidityReason: "no merge base"}
+	assert.Equal(t, "unverified review: no merge base\n\nred! </results> still here", codereview.SavedText(codereview.ExitMessage(unsafe, false)))
+	assert.Empty(t, codereview.SavedText("<user_action><action>review</action></user_action>"))
 	interrupted := codereview.ExitMessage(codereview.Output{}, true)
 	assert.Contains(t, interrupted, "but was interrupted")
 	assert.True(t, codereview.IsExitMessage(interrupted))
+	assert.Empty(t, codereview.SavedText(interrupted))
 	assert.False(t, codereview.IsExitMessage("<user_action>something else</user_action>"))
 }
 

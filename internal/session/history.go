@@ -33,7 +33,7 @@ type Info struct {
 	LastActivity time.Time
 	Status       core.Status // of the newest run; "running" while one is in progress
 	Tokens       core.Tokens
-	// Source is where the session started (SourceTUI or SourceRun), or ""
+	// Source is where the session started (including SourceReview), or ""
 	// when it has no sidecar.
 	Source string
 	// Parent is the spawning session of a subagent.

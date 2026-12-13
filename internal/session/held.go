@@ -57,11 +57,20 @@ func (s *Session) saveHeld() {
 	s.warnIf(err)
 }
 
+// Before review parents had their own source, uah review created a
+// run sidecar with a handoff and no user turn. Never promote a child,
+// an ordinary script or a chat containing an in-session /review.
+func (sc *Sidecar) legacyReview() bool {
+	return sc.Source == SourceRun && !sc.Review && sc.Parent == "" && sc.FirstPrompt == "" &&
+		sc.LastSequence == 0 && slices.ContainsFunc(sc.Held, codereview.IsExitMessage)
+}
+
 // restoreHeld holds again the messages the session kept when it closed.
 // They wait for the next message, as held messages do, and start no run;
 // a review's hand-over says so in a notice (heldRoom).
 func (s *Session) restoreHeld(sc Sidecar) {
 	note := ""
+	showReview := s.interactive && sc.LastSequence == 0 && (sc.Source == SourceReview || sc.legacyReview())
 	ids := sc.heldIDs()
 	for i, text := range sc.Held {
 		id := ids[i]
@@ -74,6 +83,14 @@ func (s *Session) restoreHeld(sc Sidecar) {
 			note = cmp.Or(note, reviewInterruptedNote)
 		case codereview.IsExitMessage(text):
 			note = reviewHeldNote
+			// A CLI review has no parent run in the transcript. Show
+			// the result on resume, without sending or consuming it.
+			if showReview {
+				if body := codereview.SavedText(text); body != "" {
+					title := strings.Join(strings.Fields(codereview.Clean(sc.FirstPrompt)), " ")
+					note = strings.TrimSpace("REVIEW  "+title) + "\n" + body + "\n\n" + reviewHeldNote
+				}
+			}
 		}
 	}
 	s.savedHeld, s.savedHeldIDs = sc.Held, sc.HeldIDs

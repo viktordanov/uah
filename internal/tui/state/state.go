@@ -5,6 +5,7 @@
 package state
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -53,11 +54,13 @@ type Totals struct {
 // Picker is the session list. Like Codex, it shows the sessions of the
 // current directory unless All is set.
 type Picker struct {
-	Local    []session.Info // sessions whose workspace is the current directory
-	Sessions []session.Info // every session
-	All      bool
-	Filter   string
-	Selected int
+	Local          []session.Info // sessions whose workspace is the current directory
+	Sessions       []session.Info // every session
+	All            bool
+	Reviews        bool // show CLI review parents instead of chats
+	Filter         string
+	Selected       int
+	chats, reviews []session.Info
 }
 
 // State is everything the TUI shows.
@@ -323,6 +326,8 @@ type (
 	}
 	// PickerToggleAll switches between this directory and all sessions.
 	PickerToggleAll struct{}
+	// PickerCategory selects chats (left) or review parents (right).
+	PickerCategory struct{ Reviews bool }
 	// PickerMove moves the picker selection.
 	PickerMove struct{ Delta int }
 	// PickerType edits the picker filter; Backspace is Text "\b".
@@ -335,11 +340,46 @@ type (
 	Failed struct{ Err error }
 )
 
-// Filtered returns the picker sessions in scope that match the filter.
-func (p Picker) Filtered() []session.Info {
+// scope partitions only on load or Tab, keeping the ordering from the
+// session list. A newly opened picker starts on the newest item's tab.
+func (p *Picker) scope(all, opening bool) {
+	p.All, p.Selected = all, 0
 	list := p.Local
-	if p.All {
+	if all {
 		list = p.Sessions
+	}
+	// Reuse the common chat-only list, even for a large history.
+	first := slices.IndexFunc(list, func(in session.Info) bool { return in.Source == session.SourceReview })
+	if first < 0 {
+		p.chats, p.reviews, p.Reviews = list, nil, false
+
+		return
+	}
+	p.chats = make([]session.Info, first, len(list)-1)
+	copy(p.chats, list)
+	p.reviews = nil
+	for _, in := range list[first:] {
+		if in.Source == session.SourceReview {
+			p.reviews = append(p.reviews, in)
+		} else {
+			p.chats = append(p.chats, in)
+		}
+	}
+	if opening || len(p.chats) == 0 {
+		p.Reviews = first == 0
+	}
+}
+
+// Counts returns category sizes for the selected directory scope.
+func (p Picker) Counts() (chats, reviews int) {
+	return len(p.chats), len(p.reviews)
+}
+
+// Filtered returns the picker sessions in the active category that match the filter.
+func (p Picker) Filtered() []session.Info {
+	list := p.chats
+	if p.Reviews {
+		list = p.reviews
 	}
 	if p.Filter == "" {
 		return list

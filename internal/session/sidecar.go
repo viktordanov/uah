@@ -23,6 +23,7 @@ import (
 const (
 	SourceTUI      = "tui"
 	SourceRun      = "run"
+	SourceReview   = "review" // the main session holding a CLI review, never its reviewer
 	SourceSubagent = "subagent"
 )
 
@@ -154,8 +155,8 @@ func writeSidecar(sessionsDir, id string, sc Sidecar) error {
 }
 
 // Interactive drops sessions started by `uah exec`, as Codex's picker drops
-// `codex exec` sessions, and subagents. Sessions with no sidecar (older
-// ones, or uagent's) stay.
+// `codex exec` sessions, and subagents. Review parents and sessions
+// with no sidecar (older ones, or uagent's) stay.
 func Interactive(infos []Info) []Info {
 	out := make([]Info, 0, len(infos))
 	for _, in := range infos {

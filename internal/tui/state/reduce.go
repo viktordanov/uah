@@ -298,9 +298,14 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 	case MCPListed:
 		s.showMCP(e)
 	case SessionsLoaded:
-		s.Mode, s.Picker = ModePicker, Picker{Sessions: e.Sessions, Local: e.Local, All: e.All}
+		s.Mode, s.Picker = ModePicker, Picker{Sessions: e.Sessions, Local: e.Local}
+		s.Picker.scope(e.All, true)
 	case PickerToggleAll:
-		s.Picker.All, s.Picker.Selected = !s.Picker.All, 0
+		s.Picker.scope(!s.Picker.All, false)
+	case PickerCategory:
+		if len(s.Picker.reviews) > 0 && s.Picker.Reviews != e.Reviews {
+			s.Picker.Reviews, s.Picker.Selected = e.Reviews, 0
+		}
 	case PickerMove:
 		n := len(s.Picker.Filtered())
 		if n > 0 {

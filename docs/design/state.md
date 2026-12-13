@@ -36,7 +36,7 @@ Everything lives under uagent's state directory (`~/.local/state/unreal-agent`),
 | `runs/<run-id>/events.jsonl` | uagent | The runner's stdout, byte for byte | Run record; the harness rebuilds transcripts from these |
 | `runs/<run-id>/summary.json` | uagent | Status (`running` until the run ends), settings, statistics, answer | Run record; history lists read these |
 | `runs/<run-id>/stderr.log` | uagent | The runner's stderr | Diagnostics |
-| `sessions/<id>.uah.json` | uah | Where the session started: `{"source":"tui"}` or `"run"`, or `"subagent"` with its `parent` | Hides `uah run` sessions and subagents from the resume picker, as Codex hides `codex exec` sessions; puts subagents under their parent in `uah sessions` |
+| `sessions/<id>.uah.json` | uah | Where the session started, recorded as `tui`, `run`, `review` or `subagent` with its `parent` | Shows `uah review` parents under Reviews, hides `uah exec` sessions and subagents from the picker, and puts subagents under their parent in `uah sessions` |
 | `sessions/<id>.agent.json` | uah (subagents) | A subagent's nickname, role, and spawn overrides | `resume_agent` restores them; see [subagents](subagents.md) |
 | `sessions/<id>.compaction.jsonl` | uah (embedded engine) | One line per compaction: the builder items it covers, their SHA-256, and the summary | Replays compaction on resume; see [compaction](compaction.md) |
 | `sessions/<id>.websearch.jsonl` | uah (embedded engine) | One line per hosted web search the runner dropped: the item and the output item it came before | Puts the search back into later requests; see [web search](web-search.md) |

@@ -28,6 +28,7 @@ func resumeCommand() *cli.Command {
 		Usage:     "resume a session (picker by default; --last continues the most recent)",
 		ArgsUsage: "[session id or prefix] [prompt]",
 		Description: "Without an ID, opens the session picker for the current directory.\n" +
+			"Use the left and right arrows to switch between chats and saved reviews.\n" +
 			"--last continues this directory's most recent session. --all includes every directory.",
 		Flags: append(sessionFlags(),
 			&cli.BoolFlag{Name: "last", Usage: "continue the most recent session without the picker"},

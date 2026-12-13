@@ -67,8 +67,8 @@ func reviewCommand() *cli.Command {
 			"still find bugs. Check overall_correctness for the verdict.\n" +
 			"\n" +
 			"The review stays in a session for the main agent, which gets the findings with your next\n" +
-			"message: the last line on stderr names it, and uah exec -s <id> \"fix the findings\" (or\n" +
-			"uah exec --last) continues it.",
+			"message. Open it with uah resume <id> or choose Reviews in uah resume. Scripts can\n" +
+			"continue it with uah exec -s <id> or uah exec --last.",
 		Flags:        flags,
 		OnUsageError: onUsageError,
 		Action:       reviewAction,
@@ -92,7 +92,8 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return exitError(err)
 	}
-	st.Options.Source = session.SourceRun
+	st.Options.Source = session.SourceReview
+	st.Options.FirstPrompt = strings.Join(strings.Fields(codereview.Clean(target.Hint())), " ")
 	// The session gets its own context: Ctrl+C stops the review, which
 	// then reports itself interrupted.
 	s, err := session.Open(context.WithoutCancel(ctx), st.Engine, st.Options)
@@ -252,13 +253,8 @@ func (o *reviewOutput) finish(lastMessage string) error {
 	f := o.finished
 	if o.progress != nil {
 		o.progress.say("review: " + o.summary())
-		switch {
-		case o.held && f.Interrupted:
-			// The agent gets only that the review was interrupted.
+		if o.held {
 			o.progress.say(fmt.Sprintf("session %s · continue: uah resume%s %s", o.sessionID, o.stateDir, o.sessionID))
-		case o.held:
-			// The findings wait in the session.
-			o.progress.say(fmt.Sprintf("session %s · continue: uah exec%s -s %s \"fix the findings\"", o.sessionID, o.stateDir, o.sessionID))
 		}
 	}
 	text := ""
@@ -348,7 +344,7 @@ func (o *reviewOutput) kept(sessionsDir, id, stateDir string) {
 }
 
 // stateDirArg is " --state-dir <dir>" when the command's state directory
-// is not the one a plain uah exec in the same environment would use, for
+// is not the one a plain uah resume in the same environment would use, for
 // the command that continues the review, and "" otherwise.
 func stateDirArg(cmd *cli.Command) string {
 	dir := cmd.String("state-dir")
