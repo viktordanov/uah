@@ -117,6 +117,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-13 | 184 | [Steady transcript](../guide.md#59-compact-transcript) | Expand live parallel commands. Answers stay in place when work finishes. Tested 1eaf2fb0 on `ledger/184-steady-transcript` (local merge e998f532). |
 | 2026-12-13 | 183 | [Compact transcript](../guide.md#59-compact-transcript) | Click to expand commands and edits, pin the current prompt, or press Ctrl+T for all details. Tested 1eaf50a9 on `ledger/183-compact-transcript` at four terminal sizes (local merge 61de5d9e). The v1.22.1 preview awaits the owner’s UI check before publishing. |
 | 2026-12-13 | P3 | Keep resume flat in long sessions | [Checkpoint resume](../design/state.md#checkpoint-resume) cut time to the first request from 213.78 to 40.93 ms. The owner accepted the result above the 40 ms target. Released in [v1.22.0](#release-v1220) (pins 1eafedcf, merge 51ac15b2). |
 | 2026-12-13 | 179 | Reclaim managed caches | Preview inactive caches and recheck ownership and budget before explicit removal (local merge dcf92f67, `ledger/179-cache-reclaim`) |
