@@ -111,3 +111,18 @@ func TestTaskPathsURLPunctuation(t *testing.T) {
 	}
 	assert.Equal(t, []string{"api/main.go", "docs/page.md"}, instructions.TaskPaths("api/main.go,docs/page.md"))
 }
+
+func TestTaskPathsFileMention(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"_dir/file_", "dir/name.", "space here/\"file'" + "\x60", "dir/\\name", "my $release/ @docs:uri", "app/(admin)/[id]"} {
+		text := instructions.FileMention(path)
+		require.Equal(t, []string{path}, instructions.TaskPaths("see "+text))
+		require.NotContains(t, text, "$release")
+		require.NotContains(t, text, "@docs:")
+	}
+	for _, path := range []string{"../other/file", ".git/config", "folder/\nfile"} {
+		require.Empty(t, instructions.TaskPaths(instructions.FileMention(path)))
+	}
+	require.Equal(t, "src/main.go", instructions.FileMention("src/main.go"))
+	require.Equal(t, "main.go", instructions.FileMention("main.go"))
+}

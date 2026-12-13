@@ -307,3 +307,67 @@ func TestPreparedContextGoalCheckout(t *testing.T) {
 		})
 	}
 }
+
+// A live goal edit can introduce a skill after the opening batch. The
+// third request still needs the skill, but only one copy in the history.
+func TestGoalContinuationSkillMentions(t *testing.T) {
+	for _, kind := range []string{"edited", "set during run", "without preparation", "mentions off", "already visible"} {
+		t.Run(kind, func(t *testing.T) {
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			ok := fakellm.Reply{Text: "done"}
+			e := newEnv(t, fakellm.Reply{Text: "first", Gate: gate}, ok, ok, ok)
+			root := filepath.Join(e.Workspace, ".agents", "skills")
+			writeSkill(t, root, "release", "Follow the release checklist")
+			writeSkill(t, root, "triage", "Follow the triage checklist")
+			cfg := preparedConfig(e)
+			cfg.ContextPreparation = kind != "without preparation"
+			cfg.NoSkillMentions = kind == "mentions off"
+			opts := session.Options{
+				Interactive: true, Settings: e.settings().WithMode(approval.ModeWorkspace),
+				Goals: goal.Settings{TurnsPerRun: 4, MaxContinuations: 3},
+			}
+			s, err := session.Open(t.Context(), embedded.New(cfg), opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			const task = "do $triage and $release with $release"
+			switch kind {
+			case "already visible":
+				_, err = s.SetGoal(task)
+			case "set during run":
+				_, err = s.Submit("start")
+			default:
+				_, err = s.SetGoal("do $triage")
+			}
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			switch kind {
+			case "set during run":
+				_, err = s.SetGoal(task)
+			case "already visible":
+			default:
+				_, err = s.EditGoal(task)
+			}
+			require.NoError(t, err)
+			release()
+			ev.idle()
+			reqs := e.llm.Requests()
+			if kind == "set during run" {
+				require.Len(t, reqs, 4)
+			} else {
+				require.Len(t, reqs, 3)
+			}
+			for i, req := range reqs {
+				for _, skill := range []string{"triage", "release"} {
+					want := 1
+					if cfg.NoSkillMentions || i == 0 && (kind == "set during run" || skill == "release" && kind != "already visible") {
+						want = 0
+					}
+					assert.Equal(t, want, strings.Count(strings.Join(req.DeveloperTexts, "\n"), "<name>"+skill+"</name>"), "%s on turn %d", skill, i)
+				}
+			}
+		})
+	}
+}

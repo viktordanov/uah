@@ -287,31 +287,27 @@ func (w *wiring) continueWith(interrupt context.Context, req core.Request, next 
 		if in == nil {
 			return nil
 		}
-		// A continuation can share a run with the previous response.
-		// Checkout and permissions can change even when instruction
-		// discovery is off. Existing skill messages stay in history.
-		messages := []core.UserInput{in.Input}
+		// Goal edits can introduce new skills even when context
+		// preparation is off. Use the same worker as a live steer.
+		// Only this coordinator can accept a completed draft.
+		probe, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ready := make(chan liveBatch, 1)
+		go func() {
+			ready <- w.liveInput(req)(probe, &in.Input, "")
+		}()
 		var batch liveBatch
-		if s := w.prepared; s != nil {
-			// A filesystem call can outlive cancellation. Only this
-			// coordinator can accept a continuation or publish its draft.
-			probe, cancel := context.WithCancel(ctx)
-			defer cancel()
-			ready := make(chan liveBatch, 1)
-			go func() {
-				ready <- w.prepare(probe, req, s.liveDraft(), messages, "")
-			}()
-			select {
-			case batch = <-ready:
-			case <-interrupt.Done():
-				return nil
-			case <-ctx.Done():
-				return nil
-			}
+		select {
+		case batch = <-ready:
+		case <-interrupt.Done():
+			return nil
+		case <-ctx.Done():
+			return nil
 		}
 		if interrupt.Err() != nil || ctx.Err() != nil || !in.Accept() {
 			return nil
 		}
+		messages := batch.messages
 		if batch.commit != nil {
 			messages = batch.commit()
 		}

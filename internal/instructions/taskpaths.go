@@ -3,9 +3,28 @@ package instructions
 import (
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
+
+// FileMention formats one file chosen in the composer. Simple names
+// stay readable. Use an explicit quoted mention when punctuation could
+// split the path or change its interpretation. Only that form decodes
+// escapes, so ordinary quoted paths keep literal backslashes.
+func FileMention(path string) string {
+	if strings.HasSuffix(path, ".") || strings.HasPrefix(path, "_") && strings.HasSuffix(path, "_") || strings.ContainsFunc(path, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-", r)
+	}) {
+		// A picked file must not ask for a skill or an MCP resource.
+		quoted := strings.ReplaceAll(strconv.Quote(path), "$", `\u0024`)
+		quoted = strings.ReplaceAll(quoted, "@", `\u0040`)
+
+		return "@" + quoted
+	}
+
+	return path
+}
 
 // TaskPaths extracts explicit path mentions only. No directory search or
 // shell interpretation: an unquoted word must include a slash or start
@@ -48,6 +67,14 @@ func TaskPaths(text string) []string {
 // Quoted paths are literal. A trailing exclamation point, a line-like
 // suffix or square brackets can distinguish two different directories.
 func taskWord(word string) string {
+	if strings.HasPrefix(word, "@\"") {
+		path, err := strconv.Unquote(word[1:])
+		if err != nil {
+			return ""
+		}
+
+		return path
+	}
 	last := len(word) - 1
 	quoted := last > 0 && strings.ContainsRune("\"'`", rune(word[0])) && word[last] == word[0]
 	if quoted {
@@ -145,7 +172,7 @@ const urlWord = "[^\\s`\"<>(),;]+://[^\\s`\"<>]*"
 var (
 	// The unquoted alternative consumes an apostrophe inside a word.
 	// Only a quote at a word boundary can delimit a path with spaces.
-	pathWord = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|" + urlWord + "|(?:" +
+	pathWord = regexp.MustCompile(`@"(?:[^"\\\n]|\\.)+"|` + "`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|" + urlWord + "|(?:" +
 		"[/@]" + routeGroup + "|" + routeGroup + "/(?:" + routeGroup + ")?|[^\\s`\"<>(),;])+")
 	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
 )
