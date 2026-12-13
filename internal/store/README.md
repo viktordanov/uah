@@ -14,9 +14,9 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 ## How it works
 
 1. `Open` creates `uah.db` in WAL mode, so several uah processes can share it, and drops and recreates the tables when the schema version changed.
-2. `Reconcile` lists `runs/` and compares each `summary.json`'s modification time and size with the indexed values. It reads only runs that are new or changed and deletes rows for runs that are gone. A summary that does not parse yet is read again next time.
+2. `Reconcile` lists `runs/` and compares each `summary.json`'s modification time and size with the indexed values. It reads only runs that are new or changed and deletes rows for runs that are gone. A summary that does not parse yet is read again next time. When replacing a run, the index checks whether the primary-key delete removed a row before deleting its full-text messages. This avoids scanning all earlier messages for every new run during a rebuild.
 3. Each `runs` row records settings, status, timing, usage and the prompt. `session.SummaryStats` restores the fields omitted by `stream.SummaryFromDTO`. Schema version 2 added tokens. Version 3 adds turns, tool calls, peak parallelism, tool busy time and overlap with the model. The first open after the upgrade rebuilds older indexes from the run files once. It leaves the original files unchanged. The prompt and the answer also go into the `messages` FTS5 table.
-4. Queries fold the rows into one `session.Info` per session, the same way `session.Sessions` folds the files, and add what the sidecar records (`ApplySidecar`): the source, the parent, the saved settings, and the last item's `last_sequence` and `last_activity`.
+4. Queries fold the rows into one `session.Info` per session, the same way `session.Sessions` folds the files, and add what the sidecar records (`ApplySidecar`): the source, the parent, the review title when applicable, the saved settings, and the last item's `last_sequence` and `last_activity`.
 
 | Function | Used by |
 | --- | --- |
@@ -30,5 +30,5 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 
 `CopyIndex` copies an index into another state directory for the one-time move to `~/.uah` (`internal/home/migrate`). SQLite writes a consistent snapshot with `VACUUM INTO`, so another uah may hold it open; the old directory is only read (opened immutable when no WAL exists, so no `-wal` or `-shm` file appears next to it). The copy's `dir` column is repointed at the new `runs/`.
 
-No code writes to the index except `Reconcile` and `Forget`, which only deletes, so runs written by `uagent` or by another uah process appear on the next open. `TestIndexMatchesTheFiles` requires the index and the file scan to return the same sessions, and `TestLoadMatchesTheScan` the same runs of one session; `BenchmarkLoadSession` compares the two on 2,000 runs. `TestRecentSummaryStatsRebuildAndFileFallback` checks the one-time rebuild, read-only source files and the full replay fallback.
+No code writes to the index except `Reconcile` and `Forget`, which only deletes, so runs written by `uagent` or by another uah process appear on the next open. `TestIndexMatchesTheFiles` requires the index and the file scan to return the same sessions, and `TestLoadMatchesTheScan` the same runs of one session; `BenchmarkLoadSession` compares the two on 2,000 runs. `BenchmarkRebuildIndex` times a cold open at the same size. `TestReconcileReplacesSearchText` checks that changed and deleted runs leave no stale search results. `TestRecentSummaryStatsRebuildAndFileFallback` checks the one-time rebuild, read-only source files and the full replay fallback.
 <!-- /memoria:section -->

@@ -65,7 +65,7 @@ type Options struct {
 	// Infos are shown after the notices as information, not warnings, such
 	// as the settings new since the user last ran uah.
 	Infos []string
-	// Source (SourceTUI or SourceRun) is recorded in a new session's sidecar
+	// Source (including SourceReview) is recorded in a new session's sidecar
 	// in SessionsDir when set.
 	Source string
 	// Interactive means a user answers approvals (ApprovalRequested and
@@ -92,8 +92,8 @@ type Options struct {
 	// Stream asks the engine for the model's text as it arrives
 	// (engine.TextDelta), for a TUI or `uah exec --json`.
 	Stream bool
-	// FirstPrompt is a resumed session's first message, from its runs, for
-	// a sidecar from before uah kept it.
+	// FirstPrompt supplies the target for a new CLI review or the first
+	// message from a resumed session whose sidecar predates this field.
 	FirstPrompt string
 	// Yolo allows yolo mode (--yolo): without it, SetSettings refuses the
 	// mode.

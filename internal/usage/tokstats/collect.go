@@ -181,7 +181,9 @@ func sourceOf(sc session.Sidecar) string {
 	switch {
 	case sc.Review:
 		return SourceReview
-	case sc.Source == session.SourceRun:
+	case sc.Source == session.SourceRun || sc.Source == session.SourceReview:
+		// CLI follow-ups stay in exec totals. Only the read-only
+		// child above supplies the reviewer's tokens.
 		return SourceExec
 	case sc.Source == "":
 		return SourceUnknown

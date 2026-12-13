@@ -26,6 +26,13 @@ import (
 // the next message takes them to the agent, shown as the hand-over note
 // (ledger item 166).
 func TestTUI_ReviewFindingsSurviveARestart(t *testing.T) {
+	for _, source := range []string{session.SourceTUI, session.SourceRun, session.SourceReview} {
+		t.Run(source, func(t *testing.T) { checkRestoredReview(t, source) })
+	}
+}
+
+func checkRestoredReview(t *testing.T, source string) {
+	t.Helper()
 	llm := fakellm.New(t, fakellm.Reply{Text: "on it"})
 	env := harnesstest.NewEnv(t)
 	getenv := func(key string) string {
@@ -62,6 +69,10 @@ func TestTUI_ReviewFindingsSurviveARestart(t *testing.T) {
 	require.NoError(t, err)
 	var sc map[string]any
 	require.NoError(t, json.Unmarshal(data, &sc))
+	sc["source"] = source // pre-1.22.1 CLI parents used SourceRun
+	if source == session.SourceReview {
+		sc["first_prompt"] = "changes against 'main'"
+	}
 	sc["held"] = []string{handOver}
 	data, err = json.Marshal(sc)
 	require.NoError(t, err)
@@ -70,6 +81,16 @@ func TestTUI_ReviewFindingsSurviveARestart(t *testing.T) {
 	deps.SessionID = id
 	d = start(t, deps)
 	d.waitFor("the review's findings go to the agent with the next message")
+	if source == session.SourceTUI {
+		assert.NotContains(t, d.view(), "[P1] Check the error", "in-session reviews already have their own transcript item")
+	} else {
+		d.waitFor("[P1] Check the error")
+		if source == session.SourceReview {
+			d.waitFor("REVIEW  changes against 'main'")
+		}
+	}
+	assert.NotContains(t, d.view(), "<user_action>")
+	assert.Empty(t, llm.Requests(), "inspecting a saved review starts no model request")
 	d.waitIdle()
 	d.typeText("fix the P1")
 	d.key(term.KeyEnter, 0)

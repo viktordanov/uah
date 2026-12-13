@@ -451,28 +451,44 @@ func (st *Styles) picker(s state.State, f Frame) string {
 		scope = "all directories · tab: this directory"
 	}
 	lines := []string{st.header.Render(ansi.Truncate(fmt.Sprintf(" Resume a session · %s · filter: %s▏", scope, s.Picker.Filter)+strings.Repeat(" ", f.Width), f.Width, ""))}
+	chats, reviews := s.Picker.Counts()
+	if reviews > 0 {
+		chat, review := fmt.Sprintf("Chats %d", chats), fmt.Sprintf("Reviews %d", reviews)
+		if s.Picker.Reviews {
+			review = st.accent.Render("› " + review)
+		} else {
+			chat = st.accent.Render("› " + chat)
+		}
+		line := " " + chat + "    " + review + st.dim.Render("    ← → switch")
+		lines = append(lines, ansi.Truncate(line, f.Width, "…"))
+	}
 	list := s.Picker.Filtered()
 	if len(list) == 0 {
 		empty := "  no sessions match"
-		if !s.Picker.All && s.Picker.Filter == "" {
+		if reviews > 0 && !s.Picker.Reviews && chats == 0 {
+			empty = "  no chats here · → shows reviews"
+		} else if !s.Picker.All && s.Picker.Filter == "" {
 			empty = "  no sessions in this directory · tab shows all · esc starts a new one"
 		}
-		lines = append(lines, "", st.dim.Render(ansi.Truncate(empty, f.Width, "…")))
+		if f.Height > len(lines)+2 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, st.dim.Render(ansi.Truncate(empty, f.Width, "…")))
 	}
-	room := f.Height - 3
+	// Keep the selection visible before reserving space for the footer.
+	room := max(1, f.Height-len(lines)-2)
 	start := max(0, min(s.Picker.Selected-room/2, len(list)-room))
 	for i := start; i < len(list) && i < start+room; i++ {
 		in := list[i]
-		row := fmt.Sprintf(" %s  %-9s %7s  %-11s %-12s ", session.ShortID(in.ID), age(s.Now, in.LastActivity), plural(in.Runs, "run"), in.Status, in.Model)
-		if s.Picker.All {
-			row += fmt.Sprintf("%-24s ", ansi.Truncate(home(s.Home, in.Workspace), 24, "…"))
-		}
-		row += oneLine(in.FirstPrompt)
+		row := pickerRow(s, in)
 		row = ansi.Truncate(row, f.Width, "…")
 		if i == s.Picker.Selected {
 			row = st.selected.Render(row + strings.Repeat(" ", max(f.Width-ansi.StringWidth(row), 0)))
 		}
 		lines = append(lines, row)
+	}
+	if len(lines) >= f.Height {
+		return strings.Join(lines[len(lines)-f.Height:], "\n")
 	}
 	for len(lines) < f.Height-1 {
 		lines = append(lines, "")
@@ -480,6 +496,21 @@ func (st *Styles) picker(s state.State, f Frame) string {
 	lines = append(lines, st.dim.Render(ansi.Truncate(" type to filter · ↑↓ choose · enter resume · tab this directory/all · esc back", f.Width, "…")))
 
 	return strings.Join(lines, "\n")
+}
+
+func pickerRow(s state.State, in session.Info) string {
+	prefix := fmt.Sprintf(" %s  %-9s ", session.ShortID(in.ID), age(s.Now, in.LastActivity))
+	workspace := ""
+	if s.Picker.All {
+		workspace = fmt.Sprintf("%-24s ", ansi.Truncate(home(s.Home, in.Workspace), 24, "…"))
+	}
+	if in.Source == session.SourceReview {
+		// Put the target first. A review awaiting its first reply has
+		// neither a main run count nor a main run status to show.
+		return strings.TrimRight(prefix+oneLine(in.FirstPrompt)+"  "+workspace+in.Model, " ")
+	}
+
+	return prefix + fmt.Sprintf("%7s  %-11s %-12s ", plural(in.Runs, "run"), in.Status, in.Model) + workspace + oneLine(in.FirstPrompt)
 }
 
 func plural(n int, noun string) string {

@@ -47,6 +47,14 @@ func savedOf(s Settings) Saved {
 // before uah kept them) keeps its newest run's.
 func (in *Info) ApplySidecar(sc Sidecar) {
 	in.Source, in.Parent, in.LastSequence, in.Tools, in.Held = sc.Source, sc.Parent, sc.LastSequence, sc.Tools, len(sc.Held) > 0
+	if sc.legacyReview() {
+		in.Source = SourceReview
+	}
+	if in.Source == SourceReview {
+		// The first run's prompt includes a private handoff. Keep the
+		// review target as its title even after the first follow-up.
+		in.FirstPrompt = cmp.Or(sc.FirstPrompt, "Saved review")
+	}
 	if sc.LastActivity.After(in.LastActivity) {
 		in.LastActivity = sc.LastActivity
 	}

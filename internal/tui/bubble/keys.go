@@ -15,6 +15,8 @@ const (
 	keyCtrlC     = "ctrl+c"
 	keyDown      = "down"
 	keyUp        = "up"
+	keyLeft      = "left"
+	keyRight     = "right"
 	keyCtrlP     = "ctrl+p"
 	keyBackspace = "backspace"
 	keyAltLeft   = "alt+left"
@@ -258,9 +260,9 @@ func questionIntent(key, draft string, typing bool) any {
 // does what it does.
 func backtrackIntent(key string) any {
 	switch key {
-	case keyUp, "left", "k":
+	case keyUp, keyLeft, "k":
 		return state.BacktrackMove{Delta: -1}
-	case keyDown, "right", "j":
+	case keyDown, keyRight, "j":
 		return state.BacktrackMove{Delta: 1}
 	case keyEnter:
 		return state.BacktrackSelect{}
@@ -295,7 +297,7 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 }
 
 func (m Model) onPickerKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
-	switch msg.String() {
+	switch key := msg.String(); key {
 	case keyUp, keyCtrlP:
 		return m.dispatch(state.PickerMove{Delta: -1})
 	case keyDown, keyCtrlN:
@@ -314,6 +316,8 @@ func (m Model) onPickerKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 		return m.dispatch(state.PickerType{Text: "\b"})
 	case "tab":
 		return m.dispatch(state.PickerToggleAll{})
+	case keyLeft, keyRight:
+		return m.dispatch(state.PickerCategory{Reviews: key == keyRight})
 	}
 	if msg.Text != "" {
 		return m.dispatch(state.PickerType{Text: msg.Text})
@@ -419,11 +423,11 @@ func (m Model) onConfigKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 		return m.dispatch(state.ConfigEnter{})
 	case keyEsc, keyCtrlC:
 		return m.dispatch(state.ConfigEsc{})
-	case "left":
+	case keyLeft:
 		if !editing {
 			return m.dispatch(state.ConfigChange{Delta: -1})
 		}
-	case "right":
+	case keyRight:
 		if !editing {
 			return m.dispatch(state.ConfigChange{Delta: 1})
 		}

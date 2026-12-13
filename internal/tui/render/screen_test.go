@@ -176,6 +176,38 @@ func TestScreen_HomeFromState(t *testing.T) {
 	assert.Contains(t, screen(s, ""), "/workspace/proj")
 }
 
+func TestPickerNewestReview(t *testing.T) {
+	infos := []session.Info{
+		{ID: "review01", Source: session.SourceReview, FirstPrompt: "changes against 'main'", LastActivity: t0},
+		{ID: "chat0001", Source: session.SourceTUI, FirstPrompt: "trace the request", LastActivity: t0.Add(-time.Hour)},
+	}
+	s := apply(base(), state.SessionsLoaded{Sessions: infos, Local: infos[:1]})
+	draw := func(h int) string {
+		t.Helper()
+		out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 58, Height: h})
+		assert.Equal(t, h, 1+strings.Count(out, "\n"))
+		for _, line := range strings.Split(out, "\n") {
+			assert.LessOrEqual(t, ansi.StringWidth(line), 58)
+		}
+
+		return ansi.Strip(out)
+	}
+	for _, h := range []int{1, 2, 3, 4, 5, 16} {
+		got := draw(h)
+		if h > 1 {
+			assert.Contains(t, got, "› Reviews 1")
+		}
+		assert.Contains(t, got, "changes against 'main'")
+		assert.NotContains(t, got, "0 runs")
+	}
+	s = apply(s, state.PickerCategory{})
+	assert.Contains(t, draw(4), "no chats here")
+	s = apply(s, state.PickerToggleAll{})
+	assert.Contains(t, draw(4), "› Chats 1")
+	s = apply(s, state.PickerCategory{Reviews: true}, state.PickerToggleAll{})
+	assert.Contains(t, draw(4), "review01")
+}
+
 // The session picker fits a narrow terminal: its empty state and its key
 // line are cut to the width, since the terminal does not wrap.
 func TestPickerFitsTheWidth(t *testing.T) {

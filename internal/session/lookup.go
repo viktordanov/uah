@@ -22,8 +22,14 @@ const FirstPromptMax = 200
 // uah kept them, its first message (Options.FirstPrompt).
 func (s *Session) noteOpened(firstPrompt string) {
 	s.noteLast(func(sc *Sidecar) bool {
+		// Remember a pre-1.22.1 review's origin on open, before a
+		// follow-up consumes the handoff that identifies it.
+		legacy := sc.legacyReview()
+		if legacy {
+			sc.Source = SourceReview
+		}
 		if sc.FirstPrompt != "" || firstPrompt == "" {
-			return false
+			return legacy
 		}
 		sc.FirstPrompt = cutPrompt(firstPrompt)
 

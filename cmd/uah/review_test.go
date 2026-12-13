@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -139,6 +140,31 @@ func TestReviewCommandInstructions(t *testing.T) {
 	assert.True(t, strings.HasSuffix(lastRequest(t, llm).UserTexts[0], "Additional review instructions from the user:\nskip the docs\nand the tests"))
 }
 
+// A newly initialized repository has a main branch name but no merge
+// base. Its unverified result still belongs to the interactive parent.
+func TestReviewCommandEmptyRepository(t *testing.T) {
+	t.Parallel()
+	llm := fakellm.New(t, fakellm.Reply{Text: reviewClean})
+	e, env := modelEnv(t, llm)
+	initRepo := exec.Command("git", "init", "-q", "-b", "main", e.Workspace)
+	output, err := initRepo.CombinedOutput()
+	require.NoError(t, err, string(output))
+	res := uahWith(t, env, "", "review", "-C", e.Workspace, "--base", "main", "--model", "gpt-6.2-sol", "--effort", "max", "--adaptive-effort", "off")
+	require.Equal(t, 0, res.code, res.stderr)
+	assert.Contains(t, res.stderr, "no merge base for this review")
+	assert.NotContains(t, res.stderr, "fix the findings")
+	parents, err := session.WithHistory(e.StateDir, nil)
+	require.NoError(t, err)
+	visible := session.Interactive(parents)
+	require.Len(t, visible, 1)
+	parent := visible[0]
+	assert.Equal(t, session.SourceReview, parent.Source)
+	assert.Equal(t, "changes against 'main'", parent.FirstPrompt)
+	assert.True(t, parent.Held)
+	assert.Contains(t, res.stderr, "continue: uah resume "+parent.ID)
+	assert.Len(t, llm.Requests(), 1)
+}
+
 // TestReviewCommandFailedNamesNoReviewer: a review that fails before its
 // reviewer opens (no repository for --base) names no reviewer session and
 // offers nothing to continue.
@@ -205,9 +231,24 @@ func TestReviewCommandContinues(t *testing.T) {
 	res := uahWith(t, env, "", "review", "-C", e.Workspace, "--base", "main", "focus on A")
 
 	require.Equal(t, 0, res.code, res.stderr)
-	m := regexp.MustCompile(`session (\S+) · continue: uah exec -s (\S+) "fix the findings"\n$`).FindStringSubmatch(res.stderr)
+	m := regexp.MustCompile(`session (\S+) · continue: uah resume (\S+)\n$`).FindStringSubmatch(res.stderr)
 	require.NotNil(t, m, res.stderr)
 	assert.Equal(t, m[1], m[2])
+	picker := func() session.Info {
+		t.Helper()
+		infos, err := session.Sessions(e.StateDir)
+		require.NoError(t, err)
+		infos, err = session.WithHistory(e.StateDir, infos)
+		require.NoError(t, err)
+		list := session.Interactive(infos)
+		require.Len(t, list, 1, "the parent alone belongs in the picker")
+		assert.Equal(t, m[1], list[0].ID)
+		assert.Equal(t, "review", list[0].Source)
+		assert.Equal(t, "changes against 'main': focus on A", list[0].FirstPrompt)
+
+		return list[0]
+	}
+	assert.True(t, picker().Held)
 	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "-s", m[1], "fix the findings")
 	require.Equal(t, 0, res.code, res.stderr)
 	req := lastRequest(t, llm)
@@ -215,6 +256,7 @@ func TestReviewCommandContinues(t *testing.T) {
 	assert.Contains(t, req.UserTexts[0], "User initiated a review task")
 	assert.Contains(t, req.UserTexts[0], "Check the error")
 	assert.Equal(t, "fix the findings", req.UserTexts[1])
+	assert.False(t, picker().Held, "the review keeps its title after the first follow-up")
 
 	res = uahWith(t, env, "", "review", "-C", e.Workspace, "--json", "-q", "--base", "main")
 
@@ -245,7 +287,7 @@ func TestReviewCommandContinues(t *testing.T) {
 	other := t.TempDir()
 	res = uahWith(t, env, "", "review", "-C", e.Workspace, "--state-dir", other, "--base", "main")
 	require.Equal(t, 0, res.code, res.stderr)
-	m = regexp.MustCompile(`continue: uah exec --state-dir (\S+) -s (\S+) "fix the findings"\n$`).FindStringSubmatch(res.stderr)
+	m = regexp.MustCompile(`continue: uah resume --state-dir (\S+) (\S+)\n$`).FindStringSubmatch(res.stderr)
 	require.NotNil(t, m, "another state directory is named: %s", res.stderr)
 	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "--state-dir", m[1], "-s", m[2], "fix the findings")
 	require.Equal(t, 0, res.code, res.stderr)

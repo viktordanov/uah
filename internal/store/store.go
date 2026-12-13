@@ -235,10 +235,22 @@ func indexRun(ctx context.Context, tx *sql.Tx, dir string, stamp stat) error {
 }
 
 func deleteRun(ctx context.Context, tx *sql.Tx, runID string) error {
-	for _, q := range []string{`DELETE FROM runs WHERE run_id = ?`, `DELETE FROM messages WHERE run_id = ?`} {
-		if _, err := tx.ExecContext(ctx, q, runID); err != nil {
-			return fmt.Errorf("failed to update the index: %w", err)
-		}
+	// runs has a primary key on run_id. The full-text table does not.
+	// An entirely new run has no messages to replace. Scanning every
+	// earlier message for each new run made a cold rebuild quadratic.
+	deleted, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE run_id = ?`, runID)
+	if err != nil {
+		return fmt.Errorf("failed to remove the indexed run: %w", err)
+	}
+	n, err := deleted.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to count removed runs: %w", err)
+	}
+	if n == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE run_id = ?`, runID); err != nil {
+		return fmt.Errorf("failed to remove the indexed messages: %w", err)
 	}
 
 	return nil

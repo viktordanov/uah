@@ -369,13 +369,15 @@ For CI, check three things in `--json`. A `status` of `ok` means the reviewer an
 
 A missing, unexpected or miscapitalized field, malformed answer, bad location or review limit gives `incomplete`. Custom instructions without a Git target, a partial change map, unresolved index entries in a working tree review or a scope that changed during review give `unverified`. An uncommitted review can cite a staged change even if the working tree undoes it. A failed or interrupted run gives `unavailable`. Inspect `validity_reason` and `raw_response` for details. The review keeps the findings and any warning, including in the `-o` file.
 
-The findings stay in a session for the agent. The last line on stderr names it, and `--json` has it as `session_id` (with the reviewer's own as `reviewer_session_id`):
+A saved review opens in a session with the main agent. The last line on stderr gives the command to reopen it.
 
 ```
-session 3f2a91c0-… · continue: uah exec -s 3f2a91c0-… "fix the findings"
+session 3f2a91c0-… · continue: uah resume 3f2a91c0-…
 ```
 
-`uah exec -s <id> "fix the findings"`, or `uah exec --last "fix the findings"` in the same directory, continues that session: the findings go to the agent with your message. The reviewer's own session cannot be resumed, since it would no longer be read-only; `--ephemeral` keeps no session to continue.
+You can also open **Reviews** in `uah resume`. Read the result before deciding what to ask. Opening it makes no model request. The findings go to the main agent with your next message.
+
+Scripts can use `uah exec -s <id> "fix the findings"` or `uah exec --last "fix the findings"` in the same directory. In `--json`, use `session_id` for the main session. The read-only reviewer's own `reviewer_session_id` cannot be resumed. `--ephemeral` keeps no session to continue.
 
 The [review design](design/review.md) has Codex's behavior and the decisions.
 
@@ -552,12 +554,13 @@ Sessions are kept on disk under `~/.uah/sessions`, so you can resume, rewind, se
 
 ```sh
 uah resume              # pick one of this directory's sessions (--all: any directory)
-uah resume --last       # this directory's most recent session
+uah resume --last       # this directory's most recent chat or saved review
 uah --session 3f2a      # a session by ID or unique prefix
 ```
 
 - **On quit**, the TUI prints the session's token usage and the command that continues it, `uah resume <id>` on its own line; on a terminal it uses the TUI's colors.
-- **In the TUI**, ctrl+s opens the picker and ctrl+n (or `/new`) starts a new session with a fresh ID. The picker hides sessions from `uah exec` and subagents.
+- **In the TUI**, ctrl+s opens the picker and ctrl+n (or `/new`) starts a new session with a fresh ID. The picker hides ordinary `uah exec` sessions and subagents.
+- **Saved reviews** appear under **Reviews** alongside **Chats**. The picker opens on the newest session's tab. Use ← and → to switch tabs, type to filter, and press Tab to include other directories. A review from an older version may appear as **Saved review** if it has no recorded target.
 - **Choosing a new session's ID:** `uah --session-id <uuid>` or `uah exec --session-id <uuid>`, as Claude Code's `--session-id`. The ID must be a UUID that no session has used; `--session-id` never resumes. A session that opened and never ran, such as a launch stopped before its first message, has no history, so `--session-id` takes its ID again and `uah resume <id>` resumes it.
 
 <sub>[↑ Back to top](#using-uah)</sub>
