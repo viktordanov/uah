@@ -21,13 +21,39 @@ func (m Model) onPointer(msg term.Msg) (term.Model, term.Cmd) {
 		m = m.cancelLink()
 	}
 	if m.st.Peek != nil {
+		m.pointer.group = ""
 		return m.onPeekMouse(msg)
+	}
+	if group, clicked := m.groupClick(msg); clicked {
+		return m.dispatch(group)
 	}
 	if wheel, ok := msg.(term.MouseWheelMsg); ok {
 		return m.onWheel(wheel)
 	}
 
 	return m.onMouse(msg)
+}
+
+// A press still starts ordinary text selection. Toggle only on release
+// over the same header, with no drag or intervening scroll.
+func (m *Model) groupClick(msg term.Msg) (state.ToggleToolGroup, bool) {
+	key := m.pointer.group
+	m.pointer.group = ""
+	switch e := msg.(type) {
+	case term.MouseClickMsg:
+		if e.Button == term.MouseLeft {
+			if group, ok := m.cache.ToolGroupAt(&m.st, e.X, e.Y); ok {
+				m.pointer.group = group.Key
+			}
+		}
+	case term.MouseReleaseMsg:
+		if key != "" && e.Button == term.MouseLeft && (m.st.Selection != nil || m.st.ViewShown()) {
+			group, ok := m.cache.ToolGroupAt(&m.st, e.X, e.Y)
+			return group, ok && key == group.Key
+		}
+	}
+
+	return state.ToggleToolGroup{}, false
 }
 
 // cancelLink drops a clicked link still waiting out the double click's

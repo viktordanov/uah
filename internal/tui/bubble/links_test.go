@@ -27,6 +27,8 @@ func readA(t *testing.T, d bubble.Deps, mode, text string) *driver {
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("• hello")
 	dr.waitIdle()
+	dr.clickAt(dr.at("▶ Ran 2 commands"))
+	dr.waitFor("READ           a.txt")
 	ws := dr.m.(bubble.Model).Workspace()
 	require.NoError(t, os.WriteFile(filepath.Join(ws, "a.txt"), []byte(text), 0o600))
 

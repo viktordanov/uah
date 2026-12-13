@@ -1,5 +1,7 @@
 package state
 
+import "slices"
+
 // itemPositions stores offsets from the first row of the initial page.
 // An earlier page gets negative offsets. Only the origin changes for
 // existing rows, so no existing key needs reindexing at a page boundary.
@@ -7,6 +9,10 @@ type itemPositions struct {
 	first int
 	keys  map[string]int
 	edits *itemEdits
+	// User messages and run ends delimit the prompt for a row. Their
+	// offsets stay sorted across page prepends.
+	prompts    []int
+	promptHead frontSpace[int]
 }
 
 func (p *itemPositions) at(key string) (int, bool) {
@@ -24,6 +30,40 @@ func (p *itemPositions) set(key string, i int) {
 		p.edits = new(itemEdits)
 	}
 	p.keys[key] = p.first + i
+}
+
+func (p *itemPositions) appendItem(it *Item, i int) {
+	p.set(it.Key, i)
+	if it.promptBoundary() {
+		p.prompts = p.promptHead.push(p.prompts, p.first+i)
+	}
+}
+
+// cut retires the offsets in the suffix before any can be reused.
+func (p *itemPositions) cut(i int) {
+	n, _ := slices.BinarySearch(p.prompts, p.first+i)
+	p.prompts = p.prompts[:n]
+	p.edits = new(itemEdits)
+}
+
+func (it *Item) promptBoundary() bool { return it.Kind == KindUser || it.Kind == KindFinish }
+
+// PromptAt finds the current run's prompt at or before i without scanning past
+// the tool calls and answers of a long turn on each streaming frame.
+func (s *State) PromptAt(i int) *Item {
+	if i < 0 || i >= len(s.Items) {
+		return nil
+	}
+	n, _ := slices.BinarySearch(s.index.prompts, s.ItemOffset(i)+1)
+	if n == 0 {
+		return nil
+	}
+	it := &s.Items[s.index.prompts[n-1]-s.index.first]
+	if it.Kind != KindUser {
+		return nil
+	}
+
+	return it
 }
 
 // frontSpace is the unused prefix of a slice. Both ends can grow:

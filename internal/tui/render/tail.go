@@ -113,6 +113,11 @@ func (sum *tailSum) include(s *state.State, it *state.Item, h int) {
 	// One visible entry counts even when it has no text, such as a
 	// run end or an image-only message. Its line count is immaterial.
 	sum.items++
+	// A new command also counts when it changes only the number on a
+	// collapsed header below the window.
+	if g := s.ToolGroup(it); g != nil && !g.Expanded {
+		sum.items += g.Count - 1
+	}
 	if it.ShowsCompletion(s.Details) {
 		sum.completions++
 	}

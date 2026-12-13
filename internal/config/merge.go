@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 
@@ -25,6 +26,8 @@ func merge(base, over Config) Config {
 	set(&base.ModelVerbosity, over.ModelVerbosity)
 	mergeSpeed(&base, over)
 	base.TUI = mergeTUI(base.TUI, over.TUI)
+	base.Transcript.GroupToolCalls = cmp.Or(over.Transcript.GroupToolCalls, base.Transcript.GroupToolCalls)
+	base.Transcript.PinPrompt = cmp.Or(over.Transcript.PinPrompt, base.Transcript.PinPrompt)
 	set(&base.History.Persistence, over.History.Persistence)
 	if over.History.MaxBytes != nil {
 		base.History.MaxBytes = over.History.MaxBytes

@@ -25,6 +25,13 @@ func WrapTag(piece, cells int) string {
 // WrapParam names WrapTag's parameter.
 const WrapParam = "uah-wrap"
 
+// LiteralCode wraps plain text with the same continuation marks and
+// selection metadata as fenced code. The caller supplies terminal-safe
+// text with tabs expanded. No Markdown parsing or highlighting runs.
+func (r *Renderer) LiteralCode(text string, w int) []string {
+	return r.codeRows(nil, "", text, w, strings.Split(text, "\n"))
+}
+
 // codeBlock draws code on the band, highlighted, with the fence's language
 // dim at the right end of its first line. A line longer than the width
 // wraps at the cell that ends it, losing no character, and each piece

@@ -187,8 +187,7 @@ func (s *State) commitTyped() []Effect {
 // save writes the value, shows it at once, and applies it to the running
 // session where that works live: the model, effort, fast mode, adaptive
 // effort, and permission mode through the session (as /model, /effort,
-// /fast, /adaptive, and shift+tab do), the details view, the mouse, and
-// file links in the TUI.
+// /fast, /adaptive, and shift+tab do), and display settings in the TUI.
 func (s *State) save(key string, value any) []Effect {
 	p := s.Config
 	p.Values[key] = ConfigValue{Value: valueText(value), Source: SourceUser}
@@ -214,6 +213,10 @@ func (s *State) save(key string, value any) []Effect {
 		next = next.WithMode(approval.Mode(mode))
 	case keyDetails:
 		s.Details, _ = value.(bool)
+	case keyToolGroups:
+		s.NoToolGroups = value == false
+	case keyPinPrompt:
+		s.NoPromptPin = value == false
 	case keyMouse:
 		s.Mouse, _ = value.(bool)
 	case keyFileLinks:
@@ -271,7 +274,7 @@ func (s *State) configSaved(e ConfigSaved) []Effect {
 // appliesWhen says when a saved key takes effect.
 func appliesWhen(key string, fastLive bool) string {
 	switch {
-	case key == keyDetails || key == keyMouse || key == keyFileLinks || key == keyAgentLimit:
+	case slices.Contains([]string{keyDetails, keyToolGroups, keyPinPrompt, keyMouse, keyFileLinks, keyAgentLimit}, key):
 		return "applies now"
 	case key == keyFast && !fastLive:
 		return "applies to new sessions on a provider with fast mode"

@@ -72,6 +72,8 @@ shell_environment_policy.exclude                  []                            
 shell_environment_policy.include_only             []                            default
 shell_environment_policy.set                      {}                            default
 agents.max_concurrent_threads_per_session         6                             default
+transcript.group_tool_calls                       true                          default
+transcript.pin_prompt                             true                          default
 tui.details                                       false                         default
 tui.mouse                                         true                          default
 tui.title                                         true                          default

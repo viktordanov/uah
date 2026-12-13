@@ -43,6 +43,7 @@ func TestColdJumpAndResizeLayOutOnlyTheWindow(t *testing.T) {
 
 func TestPinnedScrollUsesExactRowsWhileEstimatesChange(t *testing.T) {
 	s := longTranscript(400)
+	s.NoPromptPin = true // compare every underlying row, including the first
 	c := NewCache(Amber)
 	s = scrolledTo(s, c, "middle")
 	frame(s, c)

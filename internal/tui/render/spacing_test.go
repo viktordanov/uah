@@ -59,7 +59,9 @@ func spacedRun(t *testing.T) state.State {
 	)
 	evs = append(evs, ran("r5", "ls")...)
 
-	return apply(base(), evs...)
+	s := apply(base(), evs...)
+	s.NoToolGroups = true // spacing of the individual calls and preview diff
+	return s
 }
 
 // transcriptOf is a frame's lines from the banner's end to the working

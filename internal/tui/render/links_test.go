@@ -110,7 +110,7 @@ func TestLinks_ToolLines(t *testing.T) {
 // TestLinks_PatchAndDiffHeaders: a patch's file headers and /diff's link
 // to each file's first changed line; a deleted file is no link.
 func TestLinks_PatchAndDiffHeaders(t *testing.T) {
-	s := linksOn(patchedRun(t))
+	s := linksOn(apply(patchedRun(t), state.ToggleToolGroup{Key: "call:p1", Below: 24}))
 	for _, w := range []int{120, 60, 40} {
 		found := linksShown(t, s, w, 30)
 		got, ok := linkTo(found, ws+"/pkg/foo/foo.go")

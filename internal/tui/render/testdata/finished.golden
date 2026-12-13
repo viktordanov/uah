@@ -1,5 +1,6 @@
 
 
+
 ╭────────────────────────────────────────────────╮
 │ λ uah                                          │
 │                                                │
@@ -11,8 +12,7 @@
 λ Run `ls` and `cat a.txt`, then reply with the file contents.
 
 
-  LIST           .
-  READ           a.txt
+  ▶ Ran 2 commands
 
 • hello
 

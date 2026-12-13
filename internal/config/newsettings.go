@@ -86,6 +86,14 @@ var NewSettings = []NewSetting{{
 	Ask:      "How do I let subagents ask me questions?",
 	Anchor:   "84-subagent-questions-questions",
 	Examples: []Example{{Title: "Let subagents ask you", TOML: "[questions]\nsubagents = true\n"}},
+}, {
+	Key:        "transcript",
+	Introduced: []string{"transcript", "transcript.group_tool_calls", "transcript.pin_prompt"},
+	Summary:    "The compact view groups completed commands, folds edits and keeps the first line of your prompt in view. Click a summary to expand it or press ctrl+t for details.",
+	Note:       "Both settings are on by default. Change either one in /config.",
+	Ask:        "How do I change the compact transcript?",
+	Anchor:     "113-compact-transcript-transcript",
+	Examples:   []Example{{Title: "Keep individual calls and let prompts scroll away", TOML: "[transcript]\ngroup_tool_calls = false\npin_prompt = false\n"}},
 }}
 
 // claudeAdvisor is the claude -p advisor of docs/configuration.md, with the

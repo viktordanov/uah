@@ -58,6 +58,8 @@ type Deps struct {
 	AllSessions bool
 	// Details starts in the detailed view: turns, run dividers, and tokens.
 	Details bool
+	// NoToolGroups and NoPromptPin disable compact transcript features.
+	NoToolGroups, NoPromptPin bool
 	// Mouse reports the mouse, so the wheel scrolls and a drag selects
 	// transcript text; off, the terminal selects text and its wheel sends
 	// ↑ and ↓.
@@ -172,7 +174,8 @@ type Model struct {
 	// edgeTicking says the drag's edge scroll waits for its tick (mouse.go).
 	pointer struct {
 		x, y    int
-		dragged bool // motion or wheel movement since this press
+		dragged bool   // motion or wheel movement since this press
+		group   string // group header under the left press, until a drag or release
 	}
 	edgeTicking bool
 }
@@ -204,6 +207,7 @@ func New(ctx context.Context, deps Deps) Model {
 
 	st := state.New(deps.Now())
 	st.Details, st.Mouse, st.Title, st.Windows = deps.Details, deps.Mouse, deps.Title, deps.Windows
+	st.NoToolGroups, st.NoPromptPin = deps.NoToolGroups, deps.NoPromptPin
 	st.Home, _ = os.UserHomeDir()
 	st.Host, _ = os.Hostname()
 	st.FileLinks, st.NoSkillMentions = deps.FileLinks, deps.NoSkillMentions

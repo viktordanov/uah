@@ -192,8 +192,18 @@ func (s *State) prependItems(older *State, more bool) int {
 	s.Items = s.itemHead.prepend(s.Items, items, more)
 	s.agentIDs = s.agentHead.prepend(s.agentIDs, ids, more)
 	s.index.first -= len(items)
+	var prompts []int
 	for i := range items {
 		s.index.set(items[i].Key, i)
+		if items[i].promptBoundary() {
+			prompts = append(prompts, s.ItemOffset(i))
+		}
+	}
+	s.index.prompts = s.index.promptHead.prepend(s.index.prompts, prompts, more)
+	if len(items) != len(older.Items) {
+		// A duplicate call kept its newer position. Re-form only the
+		// prepended groups, whose head or count may have changed.
+		s.rebuildGroups(0, len(items), false)
 	}
 
 	return len(items)

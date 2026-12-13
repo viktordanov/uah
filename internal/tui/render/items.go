@@ -25,6 +25,7 @@ type Cache struct {
 	layoutBytes int
 	heights     map[string]itemHeight
 	layout      layoutKey
+	pin         promptPin
 	itemCount   int // a transcript cut can retire old height records
 	// maxScroll is the estimated distance at the loaded top, or -1
 	// when the last frame did not reach the first visible row.
@@ -62,12 +63,12 @@ func (c *Cache) MaxScroll() int { return c.maxScroll }
 func (c *Cache) PastTop() int { return c.pastTop }
 
 type cacheEntry struct {
-	version, width, links int
-	images                uint64 // state.Graphics.Gen: the image IDs the lines name
-	reasoning, details    bool
-	lines                 []string
-	elem                  *list.Element
-	cost                  int
+	version, width, links       int
+	images                      uint64 // state.Graphics.Gen: the image IDs the lines name
+	reasoning, details, grouped bool
+	lines                       []string
+	elem                        *list.Element
+	cost                        int
 }
 
 // NewCache is a render cache that draws with the theme's styles. A new
@@ -82,6 +83,7 @@ func (c *Cache) Styles() *Styles { return c.styles }
 // view is how items are drawn: the compact default or the detailed view.
 type view struct {
 	reasoning, details bool
+	group              *state.ToolGroup
 }
 
 // lines returns an item's lines, from the cache when the item is not live.
@@ -92,14 +94,14 @@ func (c *Cache) lines(it *state.Item, width int, now time.Time, v view) []string
 
 		return lines
 	}
-	if e, ok := c.entries[it.Key]; ok && e.version == it.Version && e.width == width && e.reasoning == v.reasoning && e.details == v.details && e.links == c.styles.linkGen && e.images == c.styles.graphics.Gen {
+	if e, ok := c.entries[it.Key]; ok && e.version == it.Version && e.width == width && e.reasoning == v.reasoning && e.details == v.details && e.grouped == (v.group != nil) && e.links == c.styles.linkGen && e.images == c.styles.graphics.Gen {
 		c.order.MoveToFront(e.elem)
 
 		return e.lines
 	}
 	lines := c.styles.itemLines(*it, width, now, v)
 	c.keep(it.Key, cacheEntry{
-		version: it.Version, width: width, reasoning: v.reasoning, details: v.details, links: c.styles.linkGen,
+		version: it.Version, width: width, reasoning: v.reasoning, details: v.details, grouped: v.group != nil, links: c.styles.linkGen,
 		images: c.styles.graphics.Gen, lines: lines,
 	})
 
@@ -107,6 +109,9 @@ func (c *Cache) lines(it *state.Item, width int, now time.Time, v view) []string
 }
 
 func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []string { //nolint:gocyclo // a dispatch switch over a closed set; see docs/documentation/architecture.md
+	if v.group != nil {
+		return st.groupLines(it, v.group, w, now)
+	}
 	if !v.details {
 		if lines, ok := st.compactLines(it, w, now); ok {
 			return lines
@@ -138,7 +143,7 @@ func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []strin
 			return append([]string{st.toolLine(it, w, now), diffIndent + st.diffSummary(it.Diff)}, st.diffBlock(it.Diff, w, 0)...)
 		}
 
-		return append([]string{st.toolLine(it, w, now)}, st.detailedNotes(it, w)...)
+		return append(st.callLines(it, w, now), st.detailedNotes(it, w)...)
 	case state.KindAgent:
 		lines := st.agentLines(it, w, now)
 		if v.details {
@@ -212,7 +217,7 @@ func runRule(it state.Item, w int, now time.Time) string {
 	return ansi.Truncate(text, w, "")
 }
 
-func (st *Styles) toolLine(it state.Item, w int, now time.Time) string {
+func (st *Styles) toolHeader(it state.Item, now time.Time) (string, string) {
 	var mark, detail string
 	switch it.Tool {
 	case state.ToolCalled:
@@ -226,11 +231,39 @@ func (st *Styles) toolLine(it state.Item, w int, now time.Time) string {
 	case state.ToolStopped:
 		mark, detail = st.warn.Render("■"), st.warn.Render("stopped")
 	}
-	head := fmt.Sprintf("  %s %s  ", mark, st.tool.Render(it.Name))
+
+	return fmt.Sprintf("  %s %s  ", mark, st.tool.Render(it.Name)), detail
+}
+
+// callLines keeps the whole command in details. Long scripts and
+// heredocs get the terminal width under their status, with newlines and
+// indentation intact. A child agent's compact activity list still uses
+// the single-line form.
+func (st *Styles) callLines(it state.Item, w int, now time.Time) []string {
+	if it.Command == "" {
+		return []string{st.toolLine(it, w, now)}
+	}
+	head, detail := st.toolHeader(it, now)
+	command := untab(it.DisplayCommand())
+	if !strings.Contains(command, "\n") && ansi.StringWidth(head)+ansi.StringWidth(command)+2+ansi.StringWidth(detail) <= w {
+		return []string{head + command + "  " + detail}
+	}
+	lines := []string{head + detail}
+	// The code block supplies one padding column. Add the other to
+	// align the command with the status mark and its copy gutter.
+	for _, line := range st.markdown.LiteralCode(command, max(1, w-1)) {
+		lines = append(lines, " "+line)
+	}
+
+	return lines
+}
+
+func (st *Styles) toolLine(it state.Item, w int, now time.Time) string {
+	head, detail := st.toolHeader(it, now)
 	room := w - ansi.StringWidth(head) - ansi.StringWidth(detail) - 2
 	label := it.Label
 	if it.Command != "" {
-		label = oneLine(untab(it.Command)) // whole, where the runner's label stops at 120 characters
+		label = oneLine(untab(it.DisplayCommand()))
 	}
 
 	return head + ansi.Truncate(label, max(room, 8), "…") + "  " + detail

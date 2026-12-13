@@ -143,10 +143,11 @@ type Config struct {
 	// Codex's AGENTS.md keys: fallback file names after AGENTS.md (none by
 	// default), project root markers (nil: .git; empty: no walking up), and
 	// the size cap (the same as [instructions] max_bytes).
-	ProjectDocFallbackFilenames []string  `toml:"project_doc_fallback_filenames"`
-	ProjectRootMarkers          *[]string `toml:"project_root_markers"`
-	ProjectDocMaxBytes          int       `toml:"project_doc_max_bytes"`
-	TUI                         TUI       `toml:"tui"`
+	ProjectDocFallbackFilenames []string   `toml:"project_doc_fallback_filenames"`
+	ProjectRootMarkers          *[]string  `toml:"project_root_markers"`
+	ProjectDocMaxBytes          int        `toml:"project_doc_max_bytes"`
+	TUI                         TUI        `toml:"tui"`
+	Transcript                  Transcript `toml:"transcript"`
 	// History is the prompt history file, with Codex's [history] keys.
 	History History `toml:"history"`
 	// Hooks are keyed by event name: [[hooks.PreToolUse]].

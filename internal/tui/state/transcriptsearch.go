@@ -146,7 +146,7 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 	case FindStay:
 		s.Find, s.Backtrack, s.Status = nil, nil, ""
 		s.Anchor, s.Scroll, s.NewBelow = e.At, e.Scroll, false
-		s.anchorLayout = layout{width: e.Width, details: s.Details, reasoning: s.ShowReasoning}
+		s.anchorLayout = layout{width: e.Width, details: s.Details, reasoning: s.ShowReasoning, noGroups: s.NoToolGroups}
 		s.follow()
 
 		return nil, true

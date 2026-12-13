@@ -62,10 +62,10 @@ func (c *Cache) forget(key string, e cacheEntry) {
 }
 
 type layoutKey struct {
-	session            string
-	width, links       int
-	images             uint64
-	details, reasoning bool
+	session                      string
+	width, links                 int
+	images                       uint64
+	details, reasoning, noGroups bool
 }
 
 // An estimate never supplies an exact row count. Measured items retain
@@ -85,7 +85,7 @@ func (h itemHeight) total() int {
 }
 
 func (c *Cache) layoutFor(s *state.State, width int) layoutKey {
-	return layoutKey{s.SessionID, width, c.styles.linkGen, c.styles.graphics.Gen, s.Details, s.ShowReasoning}
+	return layoutKey{s.SessionID, width, c.styles.linkGen, c.styles.graphics.Gen, s.Details, s.ShowReasoning, s.NoToolGroups}
 }
 
 // Row counts are independent of the styled-line LRU. A width or mode
@@ -107,6 +107,7 @@ func (c *Cache) prepareLayout(s *state.State, width int) {
 		c.layoutBytes = 0
 	}
 	c.layout = key
+	c.pin = promptPin{}
 	c.heights = map[string]itemHeight{}
 }
 
@@ -136,6 +137,9 @@ func (c *Cache) measure(s *state.State, i, width int, lines []string) itemHeight
 	h := itemHeight{version: heightVersion(it), rows: len(lines), measured: true}
 	if h.rows > 0 {
 		h.firstBlank, h.lastBlank, h.apart = lines[0] == "", lines[h.rows-1] == "", apart(it, lines)
+		if g := s.ToolGroup(it); g != nil {
+			h.apart = g.Expanded && len(it.Diff) > 0
+		}
 	}
 	if c.canMeasure(s, it, width) {
 		c.recordHeight(s, i, h)

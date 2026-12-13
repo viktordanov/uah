@@ -88,6 +88,7 @@ func (s *State) dropStreamed() {
 		}
 	}
 	s.streaming = nil
+	s.index.cut(first)
 	dst := first
 	for i := first; i < len(s.Items); i++ {
 		key := s.Items[i].Key
@@ -95,12 +96,11 @@ func (s *State) dropStreamed() {
 			continue
 		}
 		s.Items[dst] = s.Items[i]
-		s.index.set(key, dst)
+		s.index.appendItem(&s.Items[dst], dst)
 		dst++
 	}
 	clear(s.Items[dst:])
 	s.Items = s.Items[:dst]
-	s.index.edits = new(itemEdits) // offsets in the discarded suffix can be reused
 }
 
 // Writing reports whether the model is writing an answer now, for the

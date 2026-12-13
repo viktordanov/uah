@@ -69,7 +69,8 @@ func TestTUI_NewLinesAfterALongPaste(t *testing.T) {
 	screen := dr.view()
 	assert.Len(t, strings.Split(screen, "\n"), 30, "the screen keeps its height")
 	assert.Equal(t, 13, strings.Count(screen, "pasted "), "15 rows show: 13 pasted lines and the 2 typed")
-	assert.NotContains(t, screen, "λ", "the λ scrolled away with the draft's first line")
+	assert.Contains(t, screen, "λ tall", "the prompt stays pinned above the answer")
+	assert.NotContains(t, screen, "λ pasted", "the draft's first line scrolled away")
 
 	answerRow := dr.rowOf("row 40")
 	require.GreaterOrEqual(t, answerRow, 0)

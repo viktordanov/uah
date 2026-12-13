@@ -38,6 +38,7 @@ Task guides for uah, one section per task, grouped by area. Each section says wh
    - [5.6 File links and the terminal title](#56-file-links-and-the-terminal-title)
    - [5.7 Status for the terminal](#57-status-for-the-terminal)
    - [5.8 Token statistics](#58-token-statistics)
+   - [5.9 Compact transcript](#59-compact-transcript)
 6. [Headless: `uah exec`](#6-headless-uah-exec)
    - [6.1 Running it](#61-running-it)
    - [6.2 JSON events](#62-json-events)
@@ -127,7 +128,7 @@ uah context --show         # lists the context modules for this workspace and pr
 
 ### 1.5 `/config` and `uah config`
 
-`/config` in the TUI changes the basic settings: compaction, the model and effort, fast mode, adaptive effort, the permission mode, the number of open subagents, web search, the details view, the mouse, and file links, each with the value the open session uses and its source: its workspace's project file, and the model, effort, fast mode, adaptive effort, and permission mode it keeps (`session`). ↑↓ choose, enter or space changes, esc closes.
+Open `/config` to see which settings the session uses and where each comes from. Choose a row with ↑ or ↓, press Enter or Space to change it and Esc to close. You can change compaction, the model and effort, fast mode, adaptive effort, permissions, the number of open subagents, web search, transcript grouping and pinning, the details view, the mouse and file links.
 
 - **Saving:** each change is saved to your user file, keeping its comments, and applies to the running session where it can; compaction settings apply from the next session.
 - **Precedence:** a flag, a configuration layer, or a trusted project file that sets the same key still wins, and `/config` says so.
@@ -702,6 +703,20 @@ uah stats --json                           # exact counts for scripts
 - **The rows:** runs, sessions, total, the cache share, and a bar of the total against the largest row, with today, this week, or this month marked. `--wide` adds input, cached input, output, and reasoning: cached input is part of input and reasoning part of output; total is the input not served from the cache plus the output, as the exit summary counts it.
 - **The summary:** all time under the last 7 days; per active day, the median, mean, and 90th percentile; the streak up to today; the tokens per run and per session; the largest models and workspaces (by their last path element, the temporary ones together, such as benchmarks').
 - **Days** are local and weeks start on Monday. A run counts on the day it started. Auto-review calls are not recorded yet, so they are missing ([design](design/token-stats.md#gaps)).
+
+<sub>[↑ Back to top](#using-uah)</sub>
+
+### 5.9 Compact transcript
+
+When a reply fills the terminal, the first line of your prompt stays at the top. Scroll up to read the original message. The pinned line disappears when you reach it.
+
+- Click **▶ Ran 5 commands** to see those five commands. Click **▼** to fold them again. A single command, a running tool, a failure or an approval note stays visible.
+- Click the triangle beside an edit such as **▶ Edited agenda.go (+4 -1)** to read the entire diff. Clicking a linked file name still opens the file.
+- Press **Ctrl+T** or type `/details` to see all calls and diffs together, including on a terminal with mouse reporting off. Return to compact view the same way. Groups you opened stay open.
+
+In `/config` turn off **Group tool calls** to keep individual commands and short diff previews, or **Pin prompt** to let your prompt scroll away. Both start on and take effect immediately. See [the configuration reference](configuration.md#113-compact-transcript-transcript) to set either one in a file.
+
+These controls change the display only. [Context compaction](#38-compaction-and-context) controls what the model receives.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 
