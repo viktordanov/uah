@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
@@ -187,23 +188,33 @@ func publishFork(stage, dir, childID string) error {
 	return nil
 }
 
+// The session is published last, so retract it first. Stop on any
+// failure. Recovery can retry cleanup, but a visible child must keep
+// its summary even if its public name has been replaced.
 func rollbackFork(stage, dir string, names []string) error {
-	var failures []error
 	for _, name := range slices.Backward(names) {
 		path := filepath.Join(dir, name)
-		source, err := os.Lstat(filepath.Join(stage, name))
-		if err != nil {
-			failures = append(failures, err)
+		target, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		target, err := os.Lstat(path)
-		if err == nil && os.SameFile(source, target) {
-			err = os.Remove(path)
+		if err != nil {
+			return err
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			failures = append(failures, err)
+		source, err := os.Lstat(filepath.Join(stage, name))
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(source, target) {
+			if strings.HasSuffix(name, ".session.jsonl") {
+				return fmt.Errorf("cannot retract replaced session %q: %w", name, fs.ErrExist)
+			}
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 	}
 
-	return errors.Join(failures...)
+	return nil
 }

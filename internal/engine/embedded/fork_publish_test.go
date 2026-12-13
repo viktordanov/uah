@@ -107,3 +107,54 @@ func TestCheckpointForkAuxiliaryMetadata(t *testing.T) {
 	require.FileExists(t, compaction.OpenLog(dir, child).Path())
 	require.FileExists(t, filepath.Join(dir, child+".session.jsonl"))
 }
+
+func TestCheckpointForkRollback(t *testing.T) {
+	for _, mode := range []string{"published", "already gone", "missing proof", "replacement", "unlink denied"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			stage := interruptedFork(t, dir, "child", ".compaction.jsonl", ".forktmp", ".session.jsonl")
+			const log = "child.session.jsonl"
+			path := filepath.Join(dir, log)
+			switch mode {
+			case "already gone":
+				require.NoError(t, os.Remove(path))
+			case "missing proof":
+				require.NoError(t, os.Remove(filepath.Join(stage, log)))
+			case "replacement":
+				require.NoError(t, os.Remove(path))
+				require.NoError(t, os.WriteFile(path, []byte("other session"), 0o600))
+			case "unlink denied":
+				if os.Geteuid() == 0 {
+					t.Skip("root bypasses directory write permissions")
+				}
+				require.NoError(t, os.Chmod(dir, 0o500))
+			}
+			err := rollbackFork(stage, dir, []string{"child.compaction.jsonl", "child.forktmp", log})
+			if mode == "unlink denied" {
+				require.NoError(t, os.Chmod(dir, 0o700))
+				require.ErrorIs(t, err, fs.ErrPermission)
+				require.NotContains(t, err.Error(), "child.compaction.jsonl", "stop at the session")
+			}
+			// Run the same recovery used when the publisher returns.
+			slot, openErr := os.Open(stage)
+			require.NoError(t, openErr)
+			defer slot.Close()
+			require.NoError(t, recoverFork(slot, dir))
+			summary := compaction.OpenLog(dir, "child")
+			if mode == "published" || mode == "already gone" {
+				require.NoError(t, err)
+				require.NoFileExists(t, path)
+				require.NoFileExists(t, summary.Path())
+				require.NoFileExists(t, filepath.Join(dir, "child.forktmp"))
+				return
+			}
+			require.FileExists(t, path)
+			require.FileExists(t, filepath.Join(dir, "child.forktmp"))
+			records, _, readErr := summary.Records()
+			require.NoError(t, readErr)
+			require.Len(t, records, 1)
+			require.Equal(t, "old", records[0].Summary)
+			require.Error(t, err)
+		})
+	}
+}
