@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // FileMention formats one file chosen in the composer. Simple names
@@ -190,7 +191,9 @@ func allowedPath(p string) bool {
 func eligiblePrefix(p string) string { return pathPrefix(p, true) }
 
 func pathPrefix(p string, checkProtected bool) string {
-	if len(p) > maxPathBytes || strings.ContainsFunc(p, unicode.IsControl) {
+	// Quoted byte escapes can produce invalid UTF-8 even when the
+	// submitted text is valid. Paths become part of the model input.
+	if len(p) > maxPathBytes || !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl) {
 		return ""
 	}
 	prefix := p

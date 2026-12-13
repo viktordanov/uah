@@ -126,3 +126,13 @@ func TestTaskPathsFileMention(t *testing.T) {
 	require.Equal(t, "src/main.go", instructions.FileMention("src/main.go"))
 	require.Equal(t, "main.go", instructions.FileMention("main.go"))
 }
+
+func TestTaskPathsUTF8(t *testing.T) {
+	t.Parallel()
+	// A well-formed submission can still mention invalid bytes via
+	// quoted escapes. Keep the neighboring names, including UTF-8 bytes.
+	text := `@"\xff/main.go" @"\303\251/main.go" @"src/\xc3" docs/help.md`
+	require.Equal(t, []string{"é/main.go", "docs/help.md"}, instructions.TaskPaths(text))
+	require.Empty(t, instructions.TaskPaths("bad\xff/main.go"))
+	require.Empty(t, instructions.TaskPaths(instructions.FileMention("bad\xff/main.go")))
+}
