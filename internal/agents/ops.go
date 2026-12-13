@@ -510,11 +510,13 @@ func (m *Manager) stopTree(c *child, drains map[string]chan []compaction.Outcome
 	}
 }
 
-// discard closes a child that failed to start and removes its sidecar and
-// agent record, so resume_agent and uah sessions do not offer a child that
-// never ran.
+// discard removes the sidecar, agent record and new lease of a child
+// that never ran so it stays out of resume and disk usage reports.
 func (m *Manager) discard(c *child) {
 	m.closeTree(c)
+	if s := c.session(m); s != nil {
+		s.DiscardSubagentLease()
+	}
 	dir := m.template().SessionsDir
 	_ = session.RemoveSidecar(dir, c.id)
 	_ = os.Remove(recordPath(dir, c.id))

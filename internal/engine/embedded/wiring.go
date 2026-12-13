@@ -48,7 +48,7 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 		e: b.e, l: l, getenv: b.e.cfg.Getenv, emit: start.emit, notify: start.opts.Notify, ask: start.opts.Ask,
 		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
 		tier: start.opts.ServiceTier, adaptive: start.opts.AdaptiveEffort, settings: start.opts.Settings,
-		subagent: start.opts.Subagent, mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants,
+		subagent: start.opts.Subagent, mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants, cacheLease: start.opts.CacheLease,
 	}
 	b.e.runs.started()
 	a, err := w.start(ctx, start.opts)
@@ -103,7 +103,8 @@ type wiring struct {
 	prepared *preparedState
 	// grants are the session's grants (engine.Options.Grants), whose
 	// directories each command's and patch's policy adds (policy).
-	grants *sandbox.Grants
+	grants     *sandbox.Grants
+	cacheLease session.GoCacheLease
 	// bash, when set, is the definition before the mode-specific notes.
 	bash *llm.Tool
 	// opAllowed, under a tool policy, reports whether an operation the

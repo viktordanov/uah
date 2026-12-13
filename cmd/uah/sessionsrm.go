@@ -24,12 +24,12 @@ func sessionsRmCommand(stateDir cli.Flag) *cli.Command {
 		Usage:     "delete a session with its runs and subagents",
 		ArgsUsage: "<id or unique prefix>",
 		Description: "Removes the session's files in sessions/, its tool output, its run records, its rows\n" +
-			"in the index, and the same for each subagent it started. It refuses while a run holds\n" +
-			"the session's lock; --force removes it anyway.",
+			"in the index, and the same for each subagent it started. It refuses while a run or an open\n" +
+			"session holds a lock. Use --force to override this check.",
 		Flags: []cli.Flag{
 			stateDir,
 			&cli.BoolFlag{Name: flagJSON, Usage: "print the removed paths as JSON"},
-			&cli.BoolFlag{Name: "force", Usage: "remove the session even while a run holds its lock"},
+			&cli.BoolFlag{Name: "force", Usage: "remove the session even while a run lock or cache lease is held"},
 			&cli.BoolFlag{Name: flagDryRun, Usage: "print what would be removed, and remove nothing"},
 		},
 		OnUsageError: onUsageError,

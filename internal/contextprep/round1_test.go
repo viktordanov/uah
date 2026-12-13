@@ -41,8 +41,8 @@ func (b fixedBlock) Prepare(context.Context, contextprep.Facts) string { return 
 
 // TestDefaultsMatchRound1: with the built-in modules alone, each block, and
 // the whole prepared message, is byte for byte what round 1's code wrote,
-// for each shell, OS, and sandbox mode recorded, apart from the two
-// superseded statements about nested rules. Keep the fixture historical.
+// for each recorded shell, OS and sandbox mode. Keep the historical
+// fixture and adjust only the nested rule and Go cache guidance.
 func TestDefaultsMatchRound1(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile("testdata/round1.json")
@@ -57,6 +57,10 @@ func TestDefaultsMatchRound1(t *testing.T) {
 	}
 	byName := map[string][]round1Case{}
 	for _, c := range cases {
+		if c.Name == "sandbox" {
+			c.Text = strings.Replace(c.Text, "put temporary files there, and point a tool cache that cannot be written elsewhere at it, such as GOCACHE=$TMPDIR/go-build.",
+				`use it for temporary files. To opt in to a disposable Go build cache, write GOCACHE="$UAH_GO_CACHE" directly in the Bash command.`, 1)
+		}
 		if c.Name == "agent files" {
 			c.Text = strings.ReplaceAll(c.Text, "These are all of the session's instruction files: there is no need to search for more AGENTS.md or CLAUDE.md files.", "Subdirectories can have more specific rules. Before editing, check the instructions for each target whose rules are not already supplied.")
 			c.Text = strings.ReplaceAll(c.Text, "No instruction files (AGENTS.md) were loaded for this session, so there are none to search for.", "No instruction files (AGENTS.md) were loaded for the workspace. Subdirectories can have more specific rules. Before editing, check the instructions for each target whose rules are not already supplied.")

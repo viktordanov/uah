@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"io/fs"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -88,6 +89,9 @@ type Rewinder interface {
 
 // Options are run settings that core.Request does not carry.
 type Options struct {
+	// CacheLease reports the session's open cache lease. Nil disables
+	// managed caches. The engine cannot close or replace the lease.
+	CacheLease func() (fs.FileInfo, error)
 	// Subagent includes resumed children whose IDs predate the child prefix.
 	Subagent bool
 	// ServiceTier is empty for standard, priority, or ultrafast.

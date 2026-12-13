@@ -56,7 +56,7 @@ func sessionsCommand(stateDir cli.Flag) *cli.Command {
 		Flags:        []cli.Flag{stateDir, jsonFlag, all, workspace, search, since},
 		OnUsageError: onUsageError,
 		Action:       listSessions,
-		Commands: []*cli.Command{sessionsDUCommand(stateDir, jsonFlag), sessionsRmCommand(stateDir), {
+		Commands: []*cli.Command{sessionsDUCommand(stateDir, jsonFlag), sessionsPruneCommand(stateDir, jsonFlag), sessionsRmCommand(stateDir), {
 			Name:         subShow,
 			Usage:        "print a session's transcript",
 			ArgsUsage:    "<id or unique prefix>",

@@ -2,12 +2,14 @@ package main_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/viktordanov/uagent/harness"
 
@@ -37,6 +39,17 @@ func TestSessionsRm(t *testing.T) {
 	assert.Equal(t, 1, busy.code)
 	assert.Contains(t, busy.stderr, "--force removes it anyway")
 	require.NoError(t, unlock())
+
+	lease, err := os.Open(filepath.Join(e.StateDir, "sessions", id+".cache-use"))
+	require.NoError(t, err)
+	defer lease.Close()
+	require.NoError(t, unix.Flock(int(lease.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+	busy = uahWith(t, env, "", "sessions", "rm", "--dry-run", id)
+	assert.Equal(t, 1, busy.code)
+	assert.Contains(t, busy.stderr, "--force removes it anyway")
+	forced := uahWith(t, env, "", "sessions", "rm", "--dry-run", "--force", id)
+	require.Equal(t, 0, forced.code, forced.stderr)
+	require.NoError(t, unix.Flock(int(lease.Fd()), unix.LOCK_UN))
 
 	rm := uahWith(t, env, "", "sessions", "rm", "--json", id)
 	require.Equal(t, 0, rm.code, rm.stderr)

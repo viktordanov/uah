@@ -60,9 +60,9 @@ func newApp() *cli.Command {
 		Flags:  sessionFlagsAt(stateDir),
 		Action: tuiAction,
 		Before: func(ctx context.Context, root *cli.Command) (context.Context, error) {
-			// Inspect the parsed subcommand so flags can go before du too.
-			// Migrating the old home would make this read-only scan write.
-			if args := root.Command("sessions").Args(); args != nil && args.First() == subDU {
+			// Parse flags before sessions and its subcommand. Disk scans and
+			// targeted cache cleanup must never migrate state at startup.
+			if args := root.Command("sessions").Args(); args != nil && (args.First() == subDU || args.First() == subPrune) {
 				return ctx, nil
 			}
 

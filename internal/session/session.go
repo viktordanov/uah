@@ -4,12 +4,15 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -186,7 +189,10 @@ type Session struct {
 	// its ID, as when the user resumes a child directly).
 	subagent bool
 	// sessionsDir holds the sidecar the settings are saved in ("": none).
-	sessionsDir string
+	sessionsDir  string
+	cacheLease   GoCacheLease
+	createdLease fs.FileInfo
+	shutdown     func() error
 	// shell runs the user's commands; shells stops each running one by ID.
 	shell  *usershell.Runner
 	shells map[string]context.CancelFunc
@@ -242,6 +248,10 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 	if opts.SessionsDir != "" {
 		sc, _, scErr = ReadSidecar(opts.SessionsDir, id)
 	}
+	use, err := beginCacheUse(opts.SessionsDir, id, cmp.Or(opts.Parent, sc.Parent))
+	if err != nil {
+		return nil, fmt.Errorf("failed to open session: %w", err)
+	}
 	runCtx, stop := context.WithCancel(ctx)
 	s := &Session{
 		id: id, eng: eng, priority: eng.Priority(), yolo: opts.Yolo,
@@ -251,10 +261,18 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
 		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]openQuestions{}, askOverride: opts.Ask, policy: opts.Tools,
 		askUserOverride: opts.AskUser, subagent: opts.Parent != "" || opts.Source == SourceSubagent || strings.HasPrefix(id, SubagentIDPrefix),
-		sessionsDir: opts.SessionsDir, shell: opts.Shell, shells: map[string]context.CancelFunc{},
+		sessionsDir: opts.SessionsDir, cacheLease: use.managed(id), shell: opts.Shell, shells: map[string]context.CancelFunc{},
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",
 	}
+	s.createdLease = use.newChildLease(id, &opts)
+	// Every caller must wait for the same engine shutdown. Forget can
+	// remove a group from the map before it finishes stopping its shells.
+	s.shutdown = sync.OnceValue(func() error {
+		defer use.close()
+
+		return s.closeResources()
+	})
 	settled, persistentNote := s.settlePersistent(opts.Settings, opts.Persistent)
 	opts.Settings, s.settings = settled, settled
 	s.openPersistent(opts.Persistent, sc, opts.InheritsPersistent)
@@ -434,8 +452,12 @@ func (s *Session) AdvisorState() (engine.AdvisorState, bool) {
 
 // Close interrupts a live run, waits for it to end, and closes Events. It
 // then closes the engine when it holds resources between runs, such as MCP
-// servers.
+// servers. Concurrent and later calls wait for the same result.
 func (s *Session) Close() error {
+	return s.shutdown()
+}
+
+func (s *Session) closeResources() error {
 	err := s.close()
 	s.preparing.workers.Wait()
 	if f, ok := s.eng.(engine.Forgetter); ok {

@@ -31,6 +31,7 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
 	opts := engine.Options{
+		CacheLease:  s.cacheLease,
 		Subagent:    s.subagent,
 		ServiceTier: s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
 		Clear: s.clearPending, ClearID: s.clearID, ClearApplied: func(id string) { s.post(evDo(func() { s.acceptClear(id) })) },

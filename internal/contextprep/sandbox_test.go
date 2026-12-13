@@ -23,7 +23,7 @@ const sandboxTemp = "/state/sessions/operations/s1/tmp"
 func TestSandboxNotesPrepare(t *testing.T) {
 	t.Parallel()
 	scratch := "$TMPDIR (" + sandboxTemp + ") is this session's private scratch directory, writable in every mode: " +
-		"put temporary files there, and point a tool cache that cannot be written elsewhere at it, such as GOCACHE=$TMPDIR/go-build."
+		"use it for temporary files. To opt in to a disposable Go build cache, write GOCACHE=\"$UAH_GO_CACHE\" directly in the Bash command."
 	ps := "ps and pgrep fail in the sandbox (lsof works); request escalation to list processes."
 	sockets := "Local sockets count as network: docker and other clients of a daemon's socket fail in the sandbox, " +
 		"so request escalation for them from the first try."

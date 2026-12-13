@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/tool"
@@ -40,6 +41,7 @@ func (w *wiring) reviewCommands(req core.Request) review.Runner {
 		Mode: sandbox.ReadOnly, Workspace: req.Workspace,
 		TempDir: uahsession.ReviewTempDir(w.l.SessionsDir, req.SessionID),
 	}
+	p.SetEnv = map[string]string{uahsession.GoCacheEnv: w.cacheLease.Path(w.l.SessionsDir, req.SessionID, p.TempDir)}
 	shell, err := sandbox.Shell(w.e.cfg.SandboxDir, p, w.e.cfg.Env, reviewShell)
 	if err != nil {
 		if !errors.Is(err, sandbox.ErrUnavailable) {
@@ -51,6 +53,10 @@ func (w *wiring) reviewCommands(req core.Request) review.Runner {
 	workspace := req.Workspace
 
 	return func(ctx context.Context, command, workdir string) (string, int, error) {
+		if err := w.cacheLease.PrepareGoCache(w.l.SessionsDir, req.SessionID, uahsession.ReviewTempDirName, command); err != nil {
+			return "", -1, err
+		}
+
 		return runReviewCommand(ctx, shell, command, resolveDir(workspace, workdir))
 	}
 }
@@ -74,6 +80,11 @@ func runReviewCommand(ctx context.Context, shell, command, dir string) (string, 
 	cmd.Dir = dir
 	out := &capped{max: maxReviewOutput}
 	cmd.Stdout, cmd.Stderr = out, out
+	// A foreground build can outlive a canceled /bin/sh and keep using
+	// the review cache. Signal only this command's group from Cancel,
+	// never by a saved group ID after Run returns.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {
