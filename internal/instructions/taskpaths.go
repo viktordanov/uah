@@ -68,11 +68,14 @@ func taskWord(word string) string {
 		}
 		word = locationSuffix.ReplaceAllString(path, "")
 	}
-	if strings.Contains(word, "://") || !quoted && strings.ContainsAny(word, "$~*\\") {
-		return ""
-	}
+	// Quoted paths are local names. For example, fixtures/http://x
+	// can name a directory under fixtures/http: on Unix. The normal
+	// traversal, protected-name and workspace checks still apply.
 	if quoted {
 		return word
+	}
+	if strings.Contains(word, "://") || strings.ContainsAny(word, "$~*\\") {
+		return ""
 	}
 	path, mention := strings.CutPrefix(word, "@")
 	if !mention && !strings.ContainsRune(path, '/') {

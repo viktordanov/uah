@@ -65,3 +65,23 @@ func TestTaskPathsTerminalRouteGroup(t *testing.T) {
 	assert.Equal(t, []string{"(admin)"}, instructions.TaskPaths("@(admin)"))
 	assert.Empty(t, instructions.TaskPaths("https://example.test/app/(admin) app/(admin)/../other app/(*)"))
 }
+
+func TestTaskPathsQuotedDoubleSlash(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "fixtures/http:/example/AGENTS.md", "local fixture")
+	scopedFile(t, root, "fixtures/http:/example/file.json", "{}")
+	const path = "fixtures/http://example/file.json"
+	for _, quote := range []string{"\"", "'", "\x60"} {
+		paths := instructions.TaskPaths("inspect " + quote + path + quote)
+		require.Equal(t, []string{path}, paths)
+		rules, err := (instructions.Scope{Root: root}).ForPaths(paths)
+		require.NoError(t, err)
+		require.Len(t, rules, 3)
+		assert.Empty(t, rules[0].File)
+		assert.Empty(t, rules[1].File)
+		assert.Equal(t, "local fixture", rules[2].Text)
+	}
+	assert.Empty(t, instructions.TaskPaths("ignore https://example/file.json "+path))
+	assert.Empty(t, instructions.TaskPaths("ignore 'fixtures/http://example/../escape' '.git/http://example/x'"))
+}

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Workspace's limits: each git command's time, the status lines, and the
@@ -68,7 +70,7 @@ func CurrentCheckout(ctx context.Context, workspace string) Checkout {
 	switch {
 	case err != nil:
 		branch, _ := git(ctx, workspace, "branch", "--show-current")
-		c.Branch = strings.TrimSpace(branch)
+		c.Branch = strings.TrimSuffix(branch, "\n")
 	case parts[2] == "HEAD":
 		rev, _ := git(ctx, workspace, "rev-parse", "--short", "HEAD")
 		c.Branch = strings.TrimSpace("(detached) " + strings.TrimSpace(rev))
@@ -79,6 +81,16 @@ func CurrentCheckout(ctx context.Context, workspace string) Checkout {
 	return c
 }
 
+// Git names can contain arbitrary bytes. Keep them intact in the
+// checkout fingerprint, and escape invalid UTF-8 only for model text.
+func gitText(name string) string {
+	if utf8.ValidString(name) {
+		return name
+	}
+
+	return strconv.Quote(name)
+}
+
 // Correction describes the current checkout without repeating the opening
 // status and listing.
 func (c Checkout) Correction() string {
@@ -87,7 +99,7 @@ func (c Checkout) Correction() string {
 		return text + "Git checkout unavailable. Disregard the earlier Git snapshot."
 	}
 
-	return text + fmt.Sprintf("Git worktree: %q\nGit branch: %s\nDisregard the earlier status and file listing.", c.Root, c.Branch)
+	return text + fmt.Sprintf("Git worktree: %q\nGit branch: %s\nDisregard the earlier status and file listing.", c.Root, gitText(c.Branch))
 }
 
 // gitState is the branch and the short status, or "" outside a git
@@ -108,7 +120,11 @@ func gitState(ctx context.Context, workspace, branch string) string {
 		lines = append(lines[:statusLines], fmt.Sprintf("(%d more)", len(lines)-statusLines))
 	}
 
-	return "Git branch: " + branch + "\ngit status --short:\n" + strings.Join(lines, "\n")
+	for i := range lines {
+		lines[i] = gitText(lines[i])
+	}
+
+	return "Git branch: " + gitText(branch) + "\ngit status --short:\n" + strings.Join(lines, "\n")
 }
 
 // listing summarizes the files git tracks: each top directory with its
@@ -137,9 +153,9 @@ func listing(ctx context.Context, workspace string, limit int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Files (git ls-files: %d in all):", len(files))
 	for i, top := range order {
-		line := "\n" + top
+		line := "\n" + gitText(top)
 		if strings.HasSuffix(top, "/") {
-			line = fmt.Sprintf("\n%s (%d files)", top, counts[top])
+			line = fmt.Sprintf("%s (%d files)", line, counts[top])
 		}
 		if i == listingEntries || b.Len()+len(line) > limit {
 			fmt.Fprintf(&b, "\n(%d more entries)", len(order)-i)

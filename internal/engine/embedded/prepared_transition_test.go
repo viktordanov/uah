@@ -287,3 +287,28 @@ func TestPreparedTerminalRouteGroup(t *testing.T) {
 		assert.NotContains(t, prompt, "unrelated instruction")
 	}
 }
+
+func TestPreparedCheckoutBranchBytes(t *testing.T) {
+	ok := fakellm.Reply{Text: "ok"}
+	e := newEnv(t, ok, ok, ok, ok)
+	gitIn(t, e.Workspace, "init", "-q", "-b", "start")
+	ruleFile(t, e.Workspace, "fixtures/http:/example/AGENTS.md", "local fixture rule")
+	s, ev := preparedSession(t, preparedConfig(e), e.settings().WithMode(approval.ModeWorkspace), "")
+	send(t, s, ev, "first")
+	for _, name := range []string{"bytes-\xff", "bytes-\xfe"} {
+		// An unborn branch needs only the symbolic ref in HEAD.
+		gitIn(t, e.Workspace, "symbolic-ref", "HEAD", "refs/heads/"+name)
+		require.Equal(t, name, contextprep.CurrentCheckout(t.Context(), e.Workspace).Branch)
+		send(t, s, ev, "inspect 'fixtures/http://example/file.json'")
+	}
+	send(t, s, ev, "unchanged")
+	req := e.llm.Requests()
+	require.Equal(t, 4, len(req))
+	first := strings.Join(req[1].DeveloperTexts, "\n")
+	second := strings.Join(req[2].DeveloperTexts, "\n")
+	assert.Contains(t, first, "bytes-\\xff")
+	assert.NotContains(t, first, "bytes-\\xfe")
+	assert.Contains(t, second, "bytes-\\xfe")
+	assert.Equal(t, 1, strings.Count(second, "local fixture rule"))
+	assert.Equal(t, req[2].DeveloperTexts, req[3].DeveloperTexts)
+}

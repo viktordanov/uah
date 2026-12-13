@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,5 +99,27 @@ func TestRecentFailedReenable(t *testing.T) {
 		assert.True(t, r.Omitted())
 		r.Add(contextprep.Update(topic, "enabled again"), 9)
 		assert.Equal(t, 10, r.AfterDrop(), topic)
+	}
+}
+
+func TestCheckoutBranchBytes(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root := t.TempDir()
+	output, err := exec.CommandContext(t.Context(), "git", "-C", root, "init", "-q").CombinedOutput()
+	require.NoError(t, err, string(output))
+	for _, name := range []string{"feature/\xff", "feature/\xfe", "feature/пример"} {
+		c := contextprep.Checkout{Workspace: root, Root: root, Branch: name}
+		start := (contextprep.Workspace{}).Prepare(t.Context(), contextprep.Facts{Workspace: root, Checkout: &c})
+		for _, text := range []string{start, c.Correction()} {
+			assert.True(t, utf8.ValidString(text))
+			if utf8.ValidString(name) {
+				assert.Contains(t, text, "Git branch: "+name)
+			} else {
+				assert.Contains(t, text, "feature/\\x")
+			}
+		}
 	}
 }
