@@ -161,20 +161,24 @@ func linkText(word string) string {
 	return word
 }
 
+// Match unicode.IsSpace in an unquoted word. POSIX space covers
+// ASCII, U+0085 is NEL, and category Z includes all other separators.
+const pathSpace = `[:space:]\x{85}\p{Z}`
+
 // A slash or @ can introduce a route group even at the end of a
 // path. A leading group needs a slash after it. Neither form joins
 // a Markdown label to the parenthesized destination that follows it.
-const routeGroup = "\\([^()/\\s`\"<>,;]+\\)"
+const routeGroup = "\\([^()/" + pathSpace + "`\"<>,;]+\\)"
 
 // Consume an unquoted URL before splitting ordinary path lists.
 // Commas, semicolons and parentheses can all belong to the URL.
-const urlWord = "[^\\s`\"<>(),;]+://[^\\s`\"<>]*"
+const urlWord = "[^" + pathSpace + "`\"<>(),;]+://[^" + pathSpace + "`\"<>]*"
 
 var (
 	// The unquoted alternative consumes an apostrophe inside a word.
 	// Only a quote at a word boundary can delimit a path with spaces.
 	pathWord = regexp.MustCompile(`@"(?:[^"\\\n]|\\.)+"|` + "`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|" + urlWord + "|(?:" +
-		"[/@]" + routeGroup + "|" + routeGroup + "/(?:" + routeGroup + ")?|[^\\s`\"<>(),;])+")
+		"[/@]" + routeGroup + "|" + routeGroup + "/(?:" + routeGroup + ")?|[^" + pathSpace + "`\"<>(),;])+")
 	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
 )
 

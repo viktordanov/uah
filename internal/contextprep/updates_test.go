@@ -1,7 +1,9 @@
 package contextprep_test
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -48,7 +50,19 @@ func TestCheckoutDistinguishesDetachedCommits(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
-	workspace := t.TempDir()
+	for _, name := range []string{"ordinary", "work\ntree\n"} {
+		t.Run(name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			workspace := filepath.Join(root, name)
+			require.NoError(t, os.Mkdir(workspace, 0o700))
+			checkCheckout(t, workspace)
+		})
+	}
+}
+
+func checkCheckout(t *testing.T, workspace string) {
+	t.Helper()
 	run := func(args ...string) {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", workspace, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"}, args...)...).CombinedOutput()
@@ -57,6 +71,8 @@ func TestCheckoutDistinguishesDetachedCommits(t *testing.T) {
 	run("init", "-q", "-b", "main")
 	unborn := contextprep.CurrentCheckout(t.Context(), workspace)
 	assert.Equal(t, "main", unborn.Branch)
+	assert.Equal(t, workspace, unborn.Root)
+	assert.Equal(t, filepath.Join(workspace, ".git"), unborn.GitDir)
 	run("commit", "-q", "--allow-empty", "-m", "first")
 	assert.Equal(t, unborn, contextprep.CurrentCheckout(t.Context(), workspace), "an ordinary commit on the same branch adds nothing")
 	run("checkout", "-q", "--detach", "HEAD")

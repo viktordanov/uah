@@ -62,23 +62,50 @@ func CurrentCheckout(ctx context.Context, workspace string) Checkout {
 	// One command on an ordinary branch. On an unborn branch rev-parse
 	// still prints both paths before failing to resolve HEAD.
 	out, err := git(ctx, workspace, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--symbolic-full-name", "HEAD")
-	parts := strings.SplitN(strings.TrimSuffix(out, "\n"), "\n", 3)
-	if len(parts) != 3 {
+	// Git reference names cannot contain newlines. Both paths can.
+	out = strings.TrimSuffix(out, "\n")
+	end := strings.LastIndexByte(out, '\n')
+	if end < 0 {
 		return c
 	}
-	c.Root, c.GitDir = parts[0], parts[1]
+	root, dir := checkoutPaths(ctx, workspace, out[:end])
+	if root == "" || dir == "" {
+		return c
+	}
+	c.Root, c.GitDir = root, dir
+	ref := out[end+1:]
 	switch {
 	case err != nil:
 		branch, _ := git(ctx, workspace, "branch", "--show-current")
 		c.Branch = strings.TrimSuffix(branch, "\n")
-	case parts[2] == "HEAD":
+	case ref == "HEAD":
 		rev, _ := git(ctx, workspace, "rev-parse", "--short", "HEAD")
 		c.Branch = strings.TrimSpace("(detached) " + strings.TrimSpace(rev))
 	default:
-		c.Branch = strings.TrimPrefix(parts[2], "refs/heads/")
+		c.Branch = strings.TrimPrefix(ref, "refs/heads/")
 	}
 
 	return c
+}
+
+// Git prints both paths verbatim. If the separator is ambiguous, ask
+// for the root alone. Its final newline includes the separator, so even
+// a root ending in a newline has an exact prefix in the original output.
+func checkoutPaths(ctx context.Context, workspace, paths string) (string, string) {
+	root, dir, _ := strings.Cut(paths, "\n")
+	if !strings.Contains(dir, "\n") {
+		return root, dir
+	}
+	line, err := git(ctx, workspace, "rev-parse", "--show-toplevel")
+	if err != nil || !strings.HasSuffix(line, "\n") {
+		return "", ""
+	}
+	dir, ok := strings.CutPrefix(paths, line)
+	if !ok {
+		return "", ""
+	}
+
+	return strings.TrimSuffix(line, "\n"), dir
 }
 
 // Git names can contain arbitrary bytes. Keep them intact in the

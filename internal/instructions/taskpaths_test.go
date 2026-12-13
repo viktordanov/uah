@@ -136,3 +136,15 @@ func TestTaskPathsUTF8(t *testing.T) {
 	require.Empty(t, instructions.TaskPaths("bad\xff/main.go"))
 	require.Empty(t, instructions.TaskPaths(instructions.FileMention("bad\xff/main.go")))
 }
+
+func TestTaskPathsUnicodeSpace(t *testing.T) {
+	t.Parallel()
+	for _, space := range []string{"\u00a0", "\u2003", "\u2028", "\u2029", "\u3000", "\u0085", "\v"} {
+		text := "edit" + space + "api/main.go" + space + "https://example.test/a" + space + "app/(admin)" + space + "docs/help.md"
+		assert.Equal(t, []string{"api/main.go", "app/(admin)", "docs/help.md"}, instructions.TaskPaths(text), "%q", space)
+	}
+	const path = "my\u00a0package/main.go"
+	for _, quoted := range []string{"\"" + path + "\"", instructions.FileMention(path)} {
+		assert.Equal(t, []string{path}, instructions.TaskPaths("see\u2009"+quoted))
+	}
+}
