@@ -211,6 +211,64 @@ func TestPruneCachesConservative(t *testing.T) {
 	}
 }
 
+// No runner lock is held between turns. An idle child can still have
+// a background job using its cache when a parent removal is requested.
+func TestRemovalLocksExistingLeases(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	parent := cacheSession(t, state, "parent", "", time.Hour)
+	child := cacheSession(t, state, "subagent-child", parent.id, time.Hour)
+	plan, err := PlanRemoval(state, parent.id)
+	require.NoError(t, err)
+	require.Contains(t, plan.IDs, child.id)
+	use, err := beginCacheUse(child.sessions, child.id, "")
+	require.NoError(t, err)
+	require.NotNil(t, use.managed(child.id))
+	closeChild := sync.OnceFunc(use.close)
+	defer closeChild()
+	unlock, err := plan.Lock(false)
+	if unlock != nil {
+		unlock()
+	}
+	require.ErrorIs(t, err, harness.ErrSessionBusy)
+	require.FileExists(t, child.payload)
+	unlock, err = plan.Lock(true)
+	require.NoError(t, err)
+	unlock()
+	closeChild()
+
+	unlock, err = plan.Lock(false)
+	require.NoError(t, err)
+	defer unlock()
+	for _, id := range plan.IDs {
+		next, err := beginCacheUse(parent.sessions, id, "")
+		next.close()
+		require.ErrorIs(t, err, errCacheBusy)
+	}
+}
+
+func TestPruneCachesInterruptedEmptyEntry(t *testing.T) {
+	t.Parallel()
+	f := cacheSession(t, t.TempDir(), "one", "", time.Hour)
+	require.NoError(t, os.Remove(f.payload))
+	empty := cacheData(t, f.dir, "")
+	next := cacheData(t, f.dir, "5")
+	require.Less(t, empty, next) // the walk orders entries by hash
+	base, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := afterCacheUnlink{Context: base, first: empty, change: cancel}
+	var budget int64
+	report, err := PruneCaches(ctx, f.state, CachePolicy{Delete: true, Budget: &budget})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NoFileExists(t, empty)
+	require.FileExists(t, next)
+	require.Zero(t, report.Removed)
+	require.Len(t, report.Caches, 1)
+	require.Equal(t, "interrupted", report.Caches[0].Action)
+	require.True(t, report.AttemptedDeletion())
+	require.False(t, f.prune(t, CachePolicy{Budget: &budget}).AttemptedDeletion())
+}
+
 func TestPruneCachesBusyFamily(t *testing.T) {
 	t.Parallel()
 	f := cacheSession(t, t.TempDir(), "parent", "", 48*time.Hour)

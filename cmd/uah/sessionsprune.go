@@ -52,7 +52,7 @@ func sessionsPrune(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	report, err := session.PruneCaches(ctx, cmd.String("state-dir"), policy)
-	if err != nil && report.Removed == 0 {
+	if err != nil && !report.AttemptedDeletion() {
 		return err
 	}
 	if cmd.Bool(flagJSON) {

@@ -33,6 +33,14 @@ type CachePrune struct {
 	Caches     []CacheItem `json:"caches"`
 }
 
+// AttemptedDeletion reports whether cleanup reached removal for any cache.
+// An interruption can follow a successful unlink of a zero-byte entry.
+func (p CachePrune) AttemptedDeletion() bool {
+	return slices.ContainsFunc(p.Caches, func(c CacheItem) bool {
+		return c.Action == cacheDeleted || c.Action == cacheInterrupted
+	})
+}
+
 // CacheItem identifies one exact scratch directory under sessions/.
 // Incomplete marks a lower bound on Bytes with no reliable LastUsed.
 type CacheItem struct {
@@ -51,13 +59,15 @@ type CacheItem struct {
 }
 
 const (
-	skipCache       = "skip"
-	managedCache    = "managed"
-	unmanagedCache  = "unmanaged"
-	legacyCache     = "legacy"
-	cacheUnverified = "ownership could not be verified"
-	cacheChanged    = "cache or activity changed during the scan"
-	cacheUnmeasured = "could not measure all cache payloads"
+	skipCache        = "skip"
+	cacheDeleted     = "deleted"
+	cacheInterrupted = "interrupted"
+	managedCache     = "managed"
+	unmanagedCache   = "unmanaged"
+	legacyCache      = "legacy"
+	cacheUnverified  = "ownership could not be verified"
+	cacheChanged     = "cache or activity changed during the scan"
+	cacheUnmeasured  = "could not measure all cache payloads"
 )
 
 // PruneCaches previews by default. It takes no writable index or metadata
@@ -354,9 +364,9 @@ func (c *CacheItem) remove(ctx context.Context, dir *os.File, tree *cacheTree, s
 
 		return budgetErr
 	}
-	c.Removed, c.Action = removed, "deleted"
+	c.Removed, c.Action = removed, cacheDeleted
 	if err != nil {
-		c.Action, c.Reason = "interrupted", "rerun to inspect the remaining cache entries"
+		c.Action, c.Reason = cacheInterrupted, "rerun to inspect the remaining cache entries"
 	}
 
 	return err

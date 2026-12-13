@@ -149,10 +149,25 @@ func cacheLockSuffixes() [2]string {
 	return [2]string{cacheLeaseSuffix, ".lock"}
 }
 
+// Pruning and whole-session removal share the same nonblocking lock.
+// Never create a lease for an old session or follow a replaced link.
+func lockCacheFile(sessions *os.File, name string) (*os.File, error) {
+	file, err := openDiskChild(sessions, name, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+
+	return file, nil
+}
+
 func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 	for _, suffix := range cacheLockSuffixes() {
 		name := id + suffix
-		file, err := openDiskChild(sessions, name, false)
+		file, err := lockCacheFile(sessions, name)
 		if id != owner && errors.Is(err, fs.ErrNotExist) {
 			l.guards[name] = cacheRecordStamp{}
 			continue // an older child or one that never started a run
@@ -161,9 +176,6 @@ func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 			return err
 		}
 		l.files = append(l.files, file)
-		if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-			return err
-		}
 		stamp, err := fileStamp(file)
 		if err != nil {
 			return err

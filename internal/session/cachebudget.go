@@ -77,7 +77,7 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 // partial deletion when an unlink was interrupted.
 func (out *CachePrune) account(c *CacheItem, remove bool) int64 {
 	out.Removed += c.Removed
-	if c.Reason != "" && c.Action != "interrupted" {
+	if c.Reason != "" && c.Action != cacheInterrupted {
 		return 0
 	}
 	out.Selected += c.Bytes
@@ -123,7 +123,7 @@ func (b *cacheBudget) checkTotals(ctx context.Context, sessions *os.File, idx ca
 }
 
 func (c *CacheItem) retained() bool {
-	return c.Kind == managedCache && c.Action != "deleted" && c.Action != "would delete"
+	return c.Kind == managedCache && c.Action != cacheDeleted && c.Action != "would delete"
 }
 
 // Keep counts of actions already taken and explain later skips.
