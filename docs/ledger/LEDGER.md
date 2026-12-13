@@ -117,7 +117,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
-| 2026-12-13 | P3 | Keep resume flat in long sessions | [Checkpoint resume](../design/state.md#checkpoint-resume) cut time to the first request from 213.78 to 40.93 ms. The owner accepted the result above the 40 ms target (pins 1eafedcf, merge 51ac15b2). |
+| 2026-12-13 | P3 | Keep resume flat in long sessions | [Checkpoint resume](../design/state.md#checkpoint-resume) cut time to the first request from 213.78 to 40.93 ms. The owner accepted the result above the 40 ms target. Released in [v1.22.0](#release-v1220) (pins 1eafedcf, merge 51ac15b2). |
 | 2026-12-13 | 179 | Reclaim managed caches | Preview inactive caches and recheck ownership and budget before explicit removal (local merge dcf92f67, `ledger/179-cache-reclaim`) |
 | 2026-12-13 | 170 | Keep prepared context current | Refresh scoped instructions and give children their parent’s applied permissions (local merge 295d6034, `ledger/170-prepared-context`) |
 | 2026-12-13 | 178 | Page scrollback | Page earlier runs on demand, search all runs and bound layout memory (local merge 1ba23e54, `ledger/178-scrollback-paging`) |
@@ -298,3 +298,17 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 3 | Sandbox phase 3: auto-review and the one-shot model call | `internal/review` on `codex-auto-review`, fail-closed; `internal/llmcall` (35c44973) |
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
+
+### Release v1.22.0
+
+13 December 2026 · All four uah archives passed SHA-256 verification. The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eafc13241b1803ccee2688520fef081ee8ca1dc) passed audit, upgrade and test. The x86_64 Arch build passed. Both package recipes matched the offline preview. The AUR changes were staged for signing.
+
+| Release | Commit | Main | Tag |
+| --- | --- | --- | --- |
+| [uah-core v0.12.0](https://github.com/viktordanov/uah-core/releases/tag/v0.12.0) | [`1eaf140963fc`](https://github.com/viktordanov/uah-core/commit/1eaf140963fc6d7f414c486927c36ccb86fc79c3) | [CI 49095066847](https://github.com/viktordanov/uah-core/actions/runs/49095066847) | [Release 49095272243](https://github.com/viktordanov/uah-core/actions/runs/49095272243) |
+| [uagent v0.10.0](https://github.com/viktordanov/uagent/releases/tag/v0.10.0) | [`1eaf7fe3347c`](https://github.com/viktordanov/uagent/commit/1eaf7fe3347c0c31319216f0e01b4df4176cfb03) | [CI 49095191202](https://github.com/viktordanov/uagent/actions/runs/49095191202) · [Memoria 49095191093](https://github.com/viktordanov/uagent/actions/runs/49095191093) | [Memoria 49095298668](https://github.com/viktordanov/uagent/actions/runs/49095298668) |
+| [uah v1.22.0](https://github.com/viktordanov/uah/releases/tag/v1.22.0) | [`1eafe685c3f8`](https://github.com/viktordanov/uah/commit/1eafe685c3f8c08ede519417acde4b76b6bed298) | [CI 49100283825](https://github.com/viktordanov/uah/actions/runs/49100283825) · [Memoria 49100283840](https://github.com/viktordanov/uah/actions/runs/49100283840) | [Assets 49100859963](https://github.com/viktordanov/uah/actions/runs/49100859963) · [Memoria 49100860028](https://github.com/viktordanov/uah/actions/runs/49100860028) |
+
+On `1eaf5d3b`, [agentbench 49098504454](https://github.com/viktordanov/uah/actions/runs/49098504454) and [Memoria 49098504512](https://github.com/viktordanov/uah/actions/runs/49098504512) passed. [CI 49098504483](https://github.com/viktordanov/uah/actions/runs/49098504483) failed because the shell wait test relied on long log paths. The test now fills the result with command text. Fresh CI passed on the tagged commit.
+
+On [10,002 records](../design/state.md#checkpoint-resume), checkpoint resume cut median time to the first request from 213.78 to 40.93 ms and first-turn allocations from 189.60 to 11.25 MiB. Before pinning, the same comparison measured 237.87 → 43.60 ms and 194.66 → 11.28 MiB. Both missed 40 ms. The two paths sent the same 226 inputs.
