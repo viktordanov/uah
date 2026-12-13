@@ -191,6 +191,14 @@ func restoredBoundary(items []sessionstore.Item, cuts compaction.Cuts, id string
 // A matching journaled clear takes precedence over the pending flag.
 // A different request supersedes it, even across close and reopen.
 func pendingClear(items []sessionstore.Item, cuts compaction.Cuts, records []compaction.Record, opts engine.Options) (string, bool) {
+	// This receipt also exists without a developer marker. A later
+	// uncommitted marker still needs recovery if the sidecar is stale.
+	if opts.ClearID != "" && slices.ContainsFunc(records, func(r compaction.Record) bool { return r.ClearID == opts.ClearID }) {
+		if opts.ClearApplied != nil {
+			opts.ClearApplied(opts.ClearID)
+		}
+		opts.ClearID, opts.Clear = "", false
+	}
 	id, answered := latestClear(items, cuts, opts.ClearID != "")
 	if id == "" || opts.ClearID != "" && opts.ClearID != clearRequestID(id) {
 		return "", opts.Clear

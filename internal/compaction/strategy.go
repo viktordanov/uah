@@ -34,6 +34,8 @@ type Request struct {
 	// it no longer matches the history.
 	Latest  *Record
 	Trigger Trigger
+	// ClearID ties a durable clear to the pending session request.
+	ClearID string
 	// ResetContext is the durable boundary for a clear with preparation off.
 	ResetContext string
 	// Focus is what a /compact asked the summary to focus on.
@@ -126,6 +128,7 @@ func carry(rec *Record, req Request) {
 	if req.Latest != nil {
 		rec.Floor = min(req.Latest.Floor, rec.Covered)
 		rec.ResetContext = req.Latest.ResetContext
+		rec.ClearID = req.Latest.ClearID
 		rec.ClearBaseline = req.Latest.ClearBaseline
 		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
 		rec.Deleted = StillElided(req.Input[1+rec.Covered:], req.Latest.Deleted)

@@ -31,7 +31,8 @@ func (l Log) Path() string { return l.path }
 // so one bad line does not stop the session from resuming.
 func (l Log) Records() (records []Record, corrupt int, err error) {
 	return readLines(l.path, "compaction", func(rec Record) bool {
-		return rec.Covered > 0 && rec.Hash != "" || len(rec.Elided) > 0 || len(rec.Deleted) > 0
+		firstClear := rec.Covered == 0 && rec.Trigger == TriggerClear && rec.ClearID != "" && !rec.At.IsZero()
+		return (rec.Covered > 0 || firstClear) && rec.Hash != "" || len(rec.Elided) > 0 || len(rec.Deleted) > 0
 	})
 }
 

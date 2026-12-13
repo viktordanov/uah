@@ -24,12 +24,12 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	trigger := ask.trigger
 	started := engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used}
 	if trigger == compaction.TriggerClear {
-		started.ClearID = cmp.Or(job.clearID, clearRequestID(c.clearBaseline(ask.clear)))
+		ask.clearID = cmp.Or(ask.clearID, clearRequestID(c.clearBaseline(ask.clear)))
+		started.ClearID = ask.clearID
 	}
 	c.emit(started)
 	rec, err := c.compact(ctx, req, opts, ask)
-	// A first submit can have only the pending user input. There is
-	// no prior conversation to discard and no record to append.
+	// An unnamed clear before the first task needs no receipt.
 	if trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact) {
 		c.mu.Lock()
 		c.job, c.clearErr = nil, nil
@@ -145,6 +145,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	creq.Notices = c.history.patchResults(req.Input, ask.boundary)
 	creq.Outstanding = ask.boundary.outstanding()
 	if ask.trigger == compaction.TriggerClear {
+		creq.ClearID = ask.clearID
 		c.clearRequest(&creq, ask.clear)
 	}
 	env := c.env(req, opts, ask, latest)
@@ -153,7 +154,10 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		return compaction.Record{}, err
 	}
 	if ask.trigger == compaction.TriggerClear {
-		rec.ClearBaseline = c.clearBaseline(ask.clear)
+		// An unprepared live request can supersede an opening marker.
+		if id := c.clearBaseline(ask.clear); clearRequestID(id) == ask.clearID {
+			rec.ClearBaseline = id
+		}
 	}
 	err = c.log.Append(rec)
 	if err != nil && env.Remote != nil && rec.Stats != nil && rec.Stats.Strategy == compaction.StrategyRemote && ctx.Err() == nil {

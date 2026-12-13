@@ -385,7 +385,8 @@ func TestPreparedContextClearSaveFailure(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, found)
 			assert.True(t, sc.ClearPending)
-			assert.NotEmpty(t, sc.ClearID)
+			require.NotEmpty(t, sc.ClearID)
+			request := sc.ClearID
 			require.NoError(t, os.Remove(log.Path()))
 			if kind != "live" {
 				s, ev = open(id)
@@ -410,6 +411,7 @@ func TestPreparedContextClearSaveFailure(t *testing.T) {
 			require.Zero(t, corrupt)
 			require.Len(t, records, 1)
 			require.Equal(t, compaction.TriggerClear, records[0].Trigger)
+			assert.Equal(t, request, records[0].ClearID)
 		})
 	}
 }
@@ -432,4 +434,67 @@ func TestPreparedContextClearBeforeFirstSubmit(t *testing.T) {
 	_, done = compactions(ev.all)
 	require.Empty(t, done)
 	require.Equal(t, []string{"first task", "second task"}, e.llm.Requests()[1].UserTexts)
+}
+
+// Crash after the compaction log is synced but before the sidecar is
+// updated. The next open must preserve every task since the clear, even
+// when the caller has changed its preparation setting in the meantime.
+func TestClearLostAcknowledgement(t *testing.T) {
+	for _, stage := range []string{"idle", "before first task", "enable preparation", "new request"} {
+		t.Run(stage, func(t *testing.T) {
+			ok := fakellm.Reply{Text: "ok"}
+			e := newEnv(t, ok, ok, ok, ok)
+			cfg := preparedConfig(e)
+			cfg.ContextPreparation = false
+			open := clearSession(t, e, cfg)
+			s, ev := open("")
+			id := s.ID()
+			if stage != "before first task" {
+				send(t, s, ev, "forget this")
+			}
+			require.NoError(t, s.Clear())
+			require.NoError(t, s.Close())
+			dir := filepath.Join(e.StateDir, "sessions")
+			path := filepath.Join(dir, id+".uah.json")
+			pending, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var sc session.Sidecar
+			require.NoError(t, json.Unmarshal(pending, &sc))
+			require.True(t, sc.ClearPending)
+			require.NotEmpty(t, sc.ClearID)
+
+			s, ev = open(id)
+			send(t, s, ev, "keep first")
+			send(t, s, ev, "keep second")
+			require.NoError(t, s.Close())
+			want := []string{"keep first", "keep second", "resume"}
+			prior := e.llm.Requests()
+			require.Equal(t, want[:2], prior[len(prior)-1].UserTexts)
+			if stage == "new request" {
+				sc.ClearID = "different"
+				pending, err = json.Marshal(sc)
+				require.NoError(t, err)
+				want = want[2:]
+			}
+			require.NoError(t, os.WriteFile(path, pending, 0o600))
+			cfg.ContextPreparation = stage == "enable preparation"
+			s, ev = clearSession(t, e, cfg)(id)
+			send(t, s, ev, "resume")
+			require.NoError(t, s.Close())
+			reqs := e.llm.Requests()
+			assert.Equal(t, want, reqs[len(reqs)-1].UserTexts)
+			_, done := compactions(ev.all)
+			if stage == "new request" {
+				require.Len(t, done, 1)
+				assert.Equal(t, sc.ClearID, done[0].ClearID)
+			} else {
+				assert.Empty(t, done)
+			}
+			after, found, err := session.ReadSidecar(dir, id)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.False(t, after.ClearPending)
+			assert.Empty(t, after.ClearID)
+		})
+	}
 }

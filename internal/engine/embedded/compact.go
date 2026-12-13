@@ -125,7 +125,6 @@ type compactor struct {
 
 type compactionJob struct {
 	clearing bool
-	clearID  string
 	clear    *liveClear
 	done     chan struct{}
 	cancel   context.CancelFunc
@@ -237,10 +236,11 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 	ctx, cancel := context.WithCancel(c.ctx)
 	job := &compactionJob{
 		done: make(chan struct{}), cancel: cancel, clear: c.clear,
-		clearing: trigger == compaction.TriggerClear, clearID: c.pendingClearID,
+		clearing: trigger == compaction.TriggerClear,
 	}
+	clearID := c.pendingClearID
 	c.job, c.clear, c.pendingClearID = job, nil, ""
-	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, boundary: boundary})
+	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, clearID: clearID, boundary: boundary})
 
 	return job
 }
@@ -287,6 +287,7 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 type compactionAsk struct {
 	boundary toolBoundary
 	clear    *liveClear
+	clearID  string
 	trigger  compaction.Trigger
 	focus    string
 	used     int64

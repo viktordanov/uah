@@ -89,6 +89,9 @@ type Record struct {
 	// context too. Its stable ID lets a reopen or fork skip the same
 	// preparation history, even after rewinds renumber the copied items.
 	ResetContext string `json:"reset_context,omitempty"`
+	// ClearID acknowledges the session request even when preparation
+	// is disabled and there is no replacement baseline.
+	ClearID string `json:"clear_id,omitempty"`
 	// ClearBaseline acknowledges the replacement developer input once
 	// the corresponding clear has made it to the compaction log.
 	ClearBaseline string    `json:"clear_baseline,omitempty"`
