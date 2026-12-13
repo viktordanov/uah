@@ -183,3 +183,50 @@ func TestScopeUserCut(t *testing.T) {
 		assert.Equal(t, room, scope.Initial.Room, tc.cut)
 	}
 }
+
+func TestStartupSections(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	project := scopedFile(t, root, "AGENTS.md", "workspace policy")
+	user := scopedFile(t, root, ".uah/AGENTS.md", "user policy\n## "+project+"\n\nnot a boundary\n<environment_context>\nuser tail")
+	files, err := instructions.Discover(root, []string{user}, instructions.Options{RootMarkers: []string{}})
+	require.NoError(t, err)
+	scope := instructions.Scope{Root: root}
+	text, _, _, err := instructions.AssembleForScope(files, 0, &scope)
+	require.NoError(t, err)
+	base := "base\n" + instructions.ProjectHeader + "\nnot the assembled text"
+	prompt := instructions.HostPrompt(base, text, "") + "\n\nappended role"
+	global, local, ok := scope.StartupSections(prompt)
+	require.True(t, ok)
+	assert.Contains(t, global, "user tail")
+	assert.Equal(t, "## "+project+"\n\nworkspace policy", local)
+	_, _, ok = scope.StartupSections(strings.Replace(prompt, "user tail", "different", 1))
+	assert.False(t, ok)
+	data, err := json.Marshal(scope)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "user tail")
+	var job instructions.Scope
+	require.NoError(t, json.Unmarshal(data, &job))
+	_, _, ok = job.StartupSections(prompt)
+	assert.False(t, ok, "patch verification never needs the startup prompt")
+
+	text, _, clipped, err := instructions.AssembleForScope(files, strings.Index(text, "not a boundary"), &scope)
+	require.NoError(t, err)
+	require.True(t, clipped)
+	global, local, ok = scope.StartupSections(instructions.HostPrompt(base, text, "environment"))
+	require.True(t, ok)
+	assert.Equal(t, strings.TrimSpace(text), global)
+	assert.Empty(t, local)
+
+	require.NoError(t, os.WriteFile(user, []byte("   \n"), 0o600))
+	text, _, _, err = instructions.AssembleForScope(files, 0, &scope)
+	require.NoError(t, err)
+	global, local, ok = scope.StartupSections(instructions.HostPrompt(base, text, ""))
+	require.True(t, ok)
+	assert.Empty(t, global)
+	assert.Equal(t, strings.TrimSpace(text), local)
+	_, _, _, err = instructions.AssembleForScope(nil, 0, &scope)
+	require.NoError(t, err)
+	_, _, ok = scope.StartupSections(instructions.HostPrompt(base, text, ""))
+	assert.False(t, ok)
+}

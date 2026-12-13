@@ -276,6 +276,29 @@ func (s ruleSource) projectFile(file string) bool {
 	return false
 }
 
+func (s ruleSource) promptSections(prompt string, files []string) (user, loaded string) {
+	if user, loaded, ok := s.Project.StartupSections(prompt); ok {
+		return user, loaded
+	}
+	// Embedders that supplied a host prompt without scoped assembly
+	// have only the discovery paths and section headings to go by.
+	_, host, _ := strings.Cut(prompt, instructions.ProjectHeader)
+	if i := strings.LastIndex(host, "\n<environment_context>"); i >= 0 {
+		host = host[:i]
+	}
+	user, loaded = host, ""
+	for _, file := range files {
+		if s.projectFile(file) {
+			if index := strings.Index(host, "## "+file+"\n"); index >= 0 {
+				user, loaded = host[:index], strings.TrimSpace(host[index:])
+			}
+			break
+		}
+	}
+
+	return user, loaded
+}
+
 // project combines the current trusted files with the user portion of
 // the host prompt, which only setup loads. A reopened session may have a
 // different user file even when its project files are identical.
@@ -283,19 +306,7 @@ func (s *preparedState) project(req core.Request, f contextprep.Facts) projectRu
 	if s.source == nil {
 		return projectRules{version: omittedRulesVersion, inPrompt: true}
 	}
-	_, host, _ := strings.Cut(req.SystemPrompt, instructions.ProjectHeader)
-	if i := strings.LastIndex(host, "\n<environment_context>"); i >= 0 {
-		host = host[:i]
-	}
-	user, loaded := host, ""
-	for _, file := range f.InstructionFiles {
-		if s.source.projectFile(file) {
-			if index := strings.Index(host, "## "+file+"\n"); index >= 0 {
-				user, loaded = host[:index], strings.TrimSpace(host[index:])
-			}
-			break
-		}
-	}
+	user, loaded := s.source.promptSections(req.SystemPrompt, f.InstructionFiles)
 	version := func(text string) string { return fingerprint(text + "\x00" + strings.TrimSpace(user)) }
 	project, display, err := s.source.workspaceSections(f.InstructionFiles)
 	if err != nil {

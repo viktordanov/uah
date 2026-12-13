@@ -2,6 +2,8 @@ package embedded
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/contextprep"
@@ -153,4 +156,53 @@ func TestPreparedModesGrantDuringProbe(t *testing.T) {
 	before := probes
 	require.Equal(t, first, send(t.Context(), llm.Request{}))
 	require.Equal(t, before, probes, "the first request must have rendered the final grant version")
+}
+
+func TestPreparedModesConfiguredRootDuringProbe(t *testing.T) {
+	t.Parallel()
+	root, home := t.TempDir(), t.TempDir()
+	first, second := sandbox.ResolvePath(t.TempDir()), sandbox.ResolvePath(t.TempDir())
+	link := filepath.Join(t.TempDir(), "writable")
+	require.NoError(t, os.Symlink(first, link))
+	var probes int
+	getenv := func(key string) string {
+		if key == "HOME" {
+			return home
+		}
+		if key == "SHELL" {
+			probes++
+			if probes == 1 {
+				require.NoError(t, os.Remove(link))
+				require.NoError(t, os.Symlink(second, link))
+			}
+			return "/bin/sh"
+		}
+
+		return ""
+	}
+	policy := &sandbox.Policy{Workspace: root, WritableRoots: []string{link}}
+	w := wiring{
+		e: New(Config{Getenv: getenv, Sandbox: policy}), getenv: getenv,
+		prepared: &preparedState{}, grants: sandbox.NewGrants(root, nil), mode: &modeCell{mode: approval.ModeWorkspace},
+		bash: &llm.Tool{Type: llm.ToolFunction, Name: tool.BashName, Description: "Shell", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}},
+	}
+	w.l.SessionsDir = t.TempDir()
+	w.prepared.modes.remember(permissionState{mode: approval.ModeReadOnly}, nil)
+	send := w.permissionRequest(core.Request{SessionID: "s", Workspace: root})
+	model := llm.Request{Tools: []llm.Tool{*w.bash}}
+	got := send(t.Context(), model)
+	require.Positive(t, probes)
+	require.Len(t, got.Input, 1)
+	assert.Contains(t, got.Tools[0].Description, second)
+	assert.NotContains(t, got.Tools[0].Description, first)
+	text := got.Input[0].Data.(llm.Message).Text
+	assert.NotContains(t, text, first)
+	if _, err := (sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: root}).Wrap([]string{"/bin/sh"}); err == nil {
+		assert.Contains(t, text, second)
+	}
+	before := probes
+	assert.Equal(t, got, send(t.Context(), model))
+	assert.Equal(t, before, probes)
+	assert.Equal(t, "Shell", model.Tools[0].Description)
+	assert.Empty(t, model.Input)
 }

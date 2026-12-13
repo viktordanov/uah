@@ -21,6 +21,9 @@ type Scope struct {
 	FallbackFilenames []string
 	MaxBytes          int
 	Initial           *initialIncludes `json:",omitempty"`
+	// Keep only the offsets and digest of the assembled prompt. This
+	// startup metadata never goes to the patch job.
+	startup startupBlocks
 	// DisplayRoot affects generated project include labels only, never reads.
 	DisplayRoot string      `json:",omitempty"`
 	Aliases     []RootAlias `json:",omitempty"`

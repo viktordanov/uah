@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
@@ -107,6 +108,65 @@ func TestPatchRulesWorkspaceChain(t *testing.T) {
 			assert.NotContains(t, update, "private descendant")
 			assert.Contains(t, strings.Join(req[2].ToolOutputs, "\n"), "updated while pending")
 			assert.NoFileExists(t, filepath.Join(e.Workspace, "api/new.go"))
+		})
+	}
+}
+
+func TestPreparedUserFileInsideProject(t *testing.T) {
+	for _, project := range []bool{false, true} {
+		name := "only user"
+		if project {
+			name = "user and project"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "same"}, fakellm.Reply{Text: "reopen"}, fakellm.Reply{Text: "again"})
+			root := e.Workspace
+			if project {
+				ruleFile(t, root, "AGENTS.md", "workspace policy")
+			}
+			user := ruleFile(t, root, ".codex/AGENTS.md", "first user instruction")
+			setup := func() embedded.Config {
+				t.Helper()
+				cfg := preparedConfig(e)
+				files, err := instructions.Discover(root, []string{user}, instructions.Options{})
+				require.NoError(t, err)
+				cfg.InstructionScope = instructions.Scope{Root: root}.Bind(root)
+				text, used, truncated, err := instructions.AssembleForScope(files, 0, &cfg.InstructionScope)
+				require.NoError(t, err)
+				require.False(t, truncated)
+				for _, file := range used {
+					cfg.InstructionFiles = append(cfg.InstructionFiles, file.Path)
+				}
+				cfg.HostPrompt = instructions.HostPrompt("custom", text, "")
+
+				return cfg
+			}
+			cfg := setup()
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			settings.SystemPrompt = cfg.HostPrompt
+			s, ev := preparedSession(t, cfg, settings, "")
+			send(t, s, ev, "first")
+			ruleFile(t, root, ".codex/AGENTS.md", "updated user instruction")
+			send(t, s, ev, "unchanged until next setup")
+			id := s.ID()
+			require.NoError(t, s.Close())
+			cfg = setup()
+			settings.SystemPrompt = cfg.HostPrompt
+			s, ev = preparedSession(t, cfg, settings, id)
+			send(t, s, ev, "after setup")
+			send(t, s, ev, "unchanged")
+
+			req := e.llm.Requests()
+			require.Len(t, req, 4)
+			assert.Len(t, req[0].DeveloperTexts, 1, "no initial correction")
+			assert.Equal(t, req[0].DeveloperTexts, req[1].DeveloperTexts)
+			assert.Contains(t, req[1].System, "first user instruction")
+			assert.Contains(t, req[2].System, "updated user instruction")
+			assert.Len(t, req[2].DeveloperTexts, len(req[1].DeveloperTexts)+1, "new user fingerprint")
+			assert.Equal(t, req[2].DeveloperTexts, req[3].DeveloperTexts)
+			for _, r := range req {
+				assert.NotContains(t, strings.Join(r.DeveloperTexts, "\n"), "user instruction")
+			}
 		})
 	}
 }

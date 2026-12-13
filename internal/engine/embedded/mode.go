@@ -164,18 +164,28 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 		for {
 			state, policy := w.permissions(req)
 			candidate := render(ctx, model, state, policy)
-			// Probes may have blocked while grants or settings changed.
+			// Even a configured link can move during a slow probe.
 			// Rebuild both Bash and guidance from the unmodified request.
-			if ctx.Err() != nil || w.permissionsCurrent(state) {
+			if ctx.Err() != nil || w.permissionsCurrent(req, state) {
 				return candidate
 			}
 		}
 	}
 }
 
-func (w *wiring) permissionsCurrent(state permissionState) bool {
-	if w.e.cfg.Sandbox != nil && state.mode.Sandbox() == sandbox.WorkspaceWrite && w.grants.Version() != state.grants {
-		return false
+func (w *wiring) permissionsCurrent(req core.Request, state permissionState) bool {
+	if p := w.e.cfg.Sandbox; p != nil && state.mode.Sandbox() == sandbox.WorkspaceWrite {
+		// Resolving a configured root or checking a grant against it
+		// can change the accepted set without a grant or mode change.
+		if len(p.WritableRoots) != 0 || state.grants != 0 {
+			if current, _ := w.permissions(req); current != state {
+				return false
+			}
+		}
+		// Root resolution itself can block. Check both versions last.
+		if w.grants.Version() != state.grants {
+			return false
+		}
 	}
 	_, revision := w.mode.snapshot()
 

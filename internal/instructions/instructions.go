@@ -166,12 +166,14 @@ func Assemble(files []File, maxBytes int) (text string, used []File, truncated b
 func AssembleForScope(files []File, maxBytes int, scope *Scope) (text string, used []File, truncated bool, err error) {
 	if scope != nil {
 		scope.Initial = nil
+		scope.startup = startupBlocks{}
 	}
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
 	x := newIncluder(files)
 	var b strings.Builder
+	var userBytes int
 	for _, f := range files {
 		data, err := os.ReadFile(f.Path)
 		if err != nil {
@@ -192,6 +194,9 @@ func AssembleForScope(files []File, maxBytes int, scope *Scope) (text string, us
 			continue // Codex skips blank files
 		}
 		block := fmt.Sprintf("## %s\n\n%s\n", f.Path, body)
+		if f.userWorkspace != "" {
+			userBytes = len(block)
+		}
 		if b.Len()+len(block) > maxBytes {
 			truncated = true
 			if b.Len() == 0 {
@@ -212,7 +217,39 @@ func AssembleForScope(files []File, maxBytes int, scope *Scope) (text string, us
 		used = append(used, f)
 	}
 
-	return b.String(), used, truncated, nil
+	text = b.String()
+	if scope != nil && text != "" {
+		// HostPrompt strips final newlines, even on a clipped block.
+		body := strings.TrimRight(text, "\n")
+		scope.startup = startupBlocks{size: len(body), user: min(userBytes, len(body)), digest: includeKey(body)}
+	}
+
+	return text, used, truncated, nil
+}
+
+type startupBlocks struct {
+	size, user int
+	digest     string
+}
+
+// StartupSections returns the user and project blocks assembled for this
+// scope, even when both were discovered under the project root. Match
+// the exact assembled text so headings in a custom base, the files or
+// appended role instructions cannot move the boundary.
+func (s Scope) StartupSections(prompt string) (user, project string, ok bool) {
+	b := s.startup
+	for b.size > 0 {
+		_, rest, found := strings.Cut(prompt, "\n"+ProjectHeader+"\n")
+		if !found || len(rest) < b.size {
+			break
+		}
+		if includeKey(rest[:b.size]) == b.digest {
+			return strings.TrimSpace(rest[:b.user]), strings.TrimSpace(rest[b.user:b.size]), true
+		}
+		prompt = rest
+	}
+
+	return "", "", false
 }
 
 // ProjectHeader starts the instructions part of the system prompt, after
