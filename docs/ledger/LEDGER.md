@@ -117,9 +117,9 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
-| 2026-12-13 | 185 | [Resume saved reviews](../guide.md#51-resume-a-session) | Open Reviews from the picker or by ID. With 7,200 synthetic runs, cold opens fell from 10.70s to 0.53s and 10.28s to 0.72s respectively. Tested 1eafae12 on `ledger/185-review-resume` (local merge 16266d95). |
-| 2026-12-13 | 184 | [Steady transcript](../guide.md#59-compact-transcript) | Expand live parallel commands. Answers stay in place when work finishes. Tested 1eaf2fb0 on `ledger/184-steady-transcript` (local merge e998f532). |
-| 2026-12-13 | 183 | [Compact transcript](../guide.md#59-compact-transcript) | Click to expand commands and edits, pin the current prompt, or press Ctrl+T for all details. Tested 1eaf50a9 on `ledger/183-compact-transcript` at four terminal sizes (local merge 61de5d9e). The v1.22.1 preview awaits the owner’s UI check before publishing. |
+| 2026-12-13 | 185 | [Resume saved reviews](../guide.md#51-resume-a-session) | Open a saved review from the picker or by ID. Released in [v1.22.1](#release-v1221) (1eafae12, merge 16266d95). |
+| 2026-12-13 | 184 | [Steady transcript](../guide.md#59-compact-transcript) | Expand live parallel commands. Answers stay in place when work finishes. Released in [v1.22.1](#release-v1221) (1eaf2fb0, merge e998f532). |
+| 2026-12-13 | 183 | [Compact transcript](../guide.md#59-compact-transcript) | Click to expand commands and edits, pin the current prompt, or press Ctrl+T for all details. Tested at four terminal sizes. Released in [v1.22.1](#release-v1221) (1eaf50a9, merge 61de5d9e). |
 | 2026-12-13 | P3 | Keep resume flat in long sessions | [Checkpoint resume](../design/state.md#checkpoint-resume) cut time to the first request from 213.78 to 40.93 ms. The owner accepted the result above the 40 ms target. Released in [v1.22.0](#release-v1220) (pins 1eafedcf, merge 51ac15b2). |
 | 2026-12-13 | 179 | Reclaim managed caches | Preview inactive caches and recheck ownership and budget before explicit removal (local merge dcf92f67, `ledger/179-cache-reclaim`) |
 | 2026-12-13 | 170 | Keep prepared context current | Refresh scoped instructions and give children their parent’s applied permissions (local merge 295d6034, `ledger/170-prepared-context`) |
@@ -301,6 +301,16 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 3 | Sandbox phase 3: auto-review and the one-shot model call | `internal/review` on `codex-auto-review`, fail-closed; `internal/llmcall` (35c44973) |
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
+
+### Release v1.22.1
+
+13 December 2026 · All four workflows passed on the first attempt. The Go proxy resolved the tag to the tested commit. All four archives passed SHA-256 verification. The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eaf937aa730a609c453f3d26e660e05e5527f83) passed strict audit, upgrade and test. The x86_64 Arch build passed. The two AUR files for 1.22.1-1 replaced the staged 1.22.0 update and were left for the maintainer to sign.
+
+| Release | Commit | Main | Tag |
+| --- | --- | --- | --- |
+| [uah v1.22.1](https://github.com/viktordanov/uah/releases/tag/v1.22.1) | [`1eaf7762f27a`](https://github.com/viktordanov/uah/commit/1eaf7762f27a8bda2134c9cd99499aa0bcb6f199) | [CI 49136924356](https://github.com/viktordanov/uah/actions/runs/49136924356) · [Memoria 49136924366](https://github.com/viktordanov/uah/actions/runs/49136924366) | [Assets 49137485930](https://github.com/viktordanov/uah/actions/runs/49137485930) · [Memoria 49137485945](https://github.com/viktordanov/uah/actions/runs/49137485945) |
+
+On 7,200 generated runs with a cold search index, the session picker opened in 0.53s instead of 10.70s. Opening a review by ID took 0.72s instead of 10.28s. In terminal tests, expanding a group showed seven parallel commands as they finished out of order. The reply stayed on the same row when the turn ended.
 
 ### Release v1.22.0
 
