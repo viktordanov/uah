@@ -48,16 +48,21 @@ Expect four successful checks: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `a
 
 ## 3. Build on Arch and hand off the signed AUR push
 
-Connect to the maintainer host and open the existing AUR checkout:
+Connect to the maintainer host and inspect the existing AUR checkout before pulling.
 
 ```sh
 ssh minima
 cd ~/Projects/Collaborative/AUR/aur-uah-bin
-git status --short --branch
-git pull --ff-only
+git status --short --branch --untracked-files=all
+git diff --cached
+git ls-remote origin refs/heads/master
 ```
 
-Start from a clean `master`. In `PKGBUILD`, set `pkgver` to the new version without `v`, reset `pkgrel=1` for a new upstream version, and replace `sha256sums_x86_64` and `sha256sums_aarch64` with the matching **Linux** archive hashes from step 1. The source URLs already interpolate `pkgver`.
+On a clean `master` with no unpublished commits, run `git pull --ff-only`. Stop if the pull fails.
+
+An earlier release may still be staged for signing. Compare `git rev-parse HEAD` with the remote SHA and check the entire diff. If the two commits match and the only changes are the previous release’s version and checksums in `PKGBUILD` and the corresponding `.SRCINFO`, save the staged patch outside the checkout. Run `git pull --ff-only` and build the new version in a clean temporary clone. After the build passes, verify the original checkout and index are unchanged, then copy back and stage just the two tested files. One signed push covers the update. Stop for any other local changes.
+
+In `PKGBUILD`, set `pkgver` to the new version without `v`, reset `pkgrel=1` for a new upstream version, and replace `sha256sums_x86_64` and `sha256sums_aarch64` with the matching **Linux** archive hashes from step 1. The source URLs already interpolate `pkgver`.
 
 ```sh
 makepkg --printsrcinfo > .SRCINFO
