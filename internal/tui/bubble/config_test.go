@@ -80,6 +80,40 @@ func TestTUI_ConfigSavesToTheUserFile(t *testing.T) {
 	assert.NotContains(t, dr.view(), "enter or space change", "esc closes the panel")
 }
 
+// Change each preference through /config with the real config reader
+// and writer. Rows from an already-finished turn must update immediately.
+func TestTUI_ConfigTranscript(t *testing.T) {
+	d := &withUserFile{Deps: deps(t, "simple.jsonl")}
+	configDeps(t, d)
+	dr := start(t, d.Deps)
+	dr.typeText("hi")
+	dr.key(term.KeyEnter, 0)
+	dr.waitFor("• hello")
+	dr.waitIdle()
+	dr.waitFor("▶ Ran 2 commands")
+	dr.typeText("/config")
+	dr.key(term.KeyEnter, 0)
+	dr.waitFor("Pin prompt")
+	for range 4 {
+		dr.key(term.KeyUp, 0)
+	}
+	dr.waitFor("› Group tool calls")
+	dr.key(term.KeySpace, 0)
+	dr.waitFor("saved transcript.group_tool_calls = false")
+	dr.key(term.KeyDown, 0)
+	dr.waitFor("› Pin prompt")
+	dr.key(term.KeySpace, 0)
+	dr.waitFor("saved transcript.pin_prompt = false")
+	dr.key(term.KeyEscape, 0)
+	dr.waitFor("READ           a.txt")
+	assert.NotContains(t, dr.view(), "Ran 2 commands")
+	data, err := os.ReadFile(d.path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "[transcript]")
+	assert.Contains(t, string(data), "group_tool_calls = false")
+	assert.Contains(t, string(data), "pin_prompt = false")
+}
+
 func TestTUI_ConfigUndoesAChangeThatBreaksTheStart(t *testing.T) {
 	d := &withUserFile{Deps: deps(t, "simple.jsonl")}
 	configDeps(t, d)

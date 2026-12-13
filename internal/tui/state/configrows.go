@@ -35,6 +35,8 @@ const (
 	keyFast         = "fast"
 	keyMode         = "permission_mode"
 	keyDetails      = "tui.details"
+	keyToolGroups   = "transcript.group_tool_calls"
+	keyPinPrompt    = "transcript.pin_prompt"
 	keyMouse        = "tui.mouse"
 	keyFileLinks    = "tui.file_links"
 	keyWebSearch    = "web_search"
@@ -86,6 +88,8 @@ var configKeys = []struct {
 	{keySubagentAsk, "Subagent questions", rowToggle, subagentAskHelp},
 	{keyWebSearch, "Web search", rowChoice, ""},
 	{keyDetails, "Details view", rowToggle, ""},
+	{keyToolGroups, "Group tool calls", rowToggle, "Fold completed commands and edits in compact view. Click a summary to expand it or press ctrl+t for all details."},
+	{keyPinPrompt, "Pin prompt", rowToggle, "Keep the first line of your prompt at the top when it scrolls out of compact view."},
 	{keyMouse, "Mouse", rowToggle, ""},
 	{keyFileLinks, "File links", rowChoice, fileLinksHelp},
 }

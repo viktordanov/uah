@@ -62,8 +62,8 @@ func (s *State) continueScroll() {
 // layout is what a window's lines depend on besides the items: a resize,
 // ctrl+t, or /reasoning draws the same items in more or fewer lines.
 type layout struct {
-	width, height      int
-	details, reasoning bool
+	width, height                int
+	details, reasoning, noGroups bool
 }
 
 // Pinned reports whether the window holds its text in place while
@@ -81,7 +81,7 @@ func (s *State) anchored(e Anchored) {
 	if !s.Pinned() {
 		return
 	}
-	l := layout{width: e.Width, height: e.Height, details: s.Details, reasoning: s.ShowReasoning}
+	l := layout{width: e.Width, height: e.Height, details: s.Details, reasoning: s.ShowReasoning, noGroups: s.NoToolGroups}
 	if s.Anchor.Key != "" && l == s.anchorLayout && s.newOutput(e) {
 		s.NewBelow = true
 	}

@@ -4,12 +4,19 @@ Status: built (ledger item 75). The package READMEs hold the current contract; t
 
 How the TUI draws a tool call, and why. Ledger item 75; the [TUI README](../../internal/tui/README.md#the-look) lists the parts and the code.
 
-1. [The problem](#the-problem)
-2. [The decision](#the-decision)
-3. [The classifier](#the-classifier)
-4. [The data](#the-data)
-5. [The detailed view](#the-detailed-view)
-6. [Limits](#limits)
+1. [Compact transcript in v1.22.1](#compact-transcript-in-v1221)
+2. [The problem](#the-problem)
+3. [The decision](#the-decision)
+4. [The classifier](#the-classifier)
+5. [The data](#the-data)
+6. [The detailed view](#the-detailed-view)
+7. [Limits](#limits)
+
+## Compact transcript in v1.22.1
+
+The column design below still draws single commands and expanded groups. The [compact transcript](../guide.md#59-compact-transcript) now folds consecutive successful foreground commands into a clickable count. A successful edit keeps its path or file count and line totals visible. Expanding it reveals the full diff. Failures, running calls and approval notes keep their own rows. Ctrl+T shows the detailed transcript.
+
+The reducer keeps each tool item intact so links, selection and history replay work on the original rows. The renderer pins a one-line preview of the relevant prompt until its first line comes back into view. Both choices are independent in [configuration](../configuration.md#113-compact-transcript-transcript).
 
 ## The problem
 

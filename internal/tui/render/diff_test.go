@@ -49,12 +49,16 @@ func patchedRun(t *testing.T) state.State {
 }
 
 func TestScreens_Diff(t *testing.T) {
-	golden(t, "patch", screen(patchedRun(t), ""))
+	s := patchedRun(t)
+	golden(t, "patch-compact", screen(s, ""))
+	s.NoToolGroups = true
+	golden(t, "patch", screen(s, ""))
 	golden(t, "patch-details", screen(apply(patchedRun(t), state.ToggleDetails{}), ""))
 }
 
 func TestDiff_TintsWholeLinesAndChangedWords(t *testing.T) {
-	out, _ := render.Screen(patchedRun(t), render.NewCache(render.Amber), render.Frame{Width: 100, Height: 40, Composer: "λ ", ComposerHeight: 1})
+	s := apply(patchedRun(t), state.ToggleToolGroup{Key: "call:p1"})
+	out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 100, Height: 40, Composer: "λ ", ComposerHeight: 1})
 	var removed, added string
 	for line := range strings.SplitSeq(out, "\n") {
 		switch plain := ansi.Strip(line); {

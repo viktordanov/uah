@@ -46,6 +46,14 @@ func (v *viewport) lines(i int) []string {
 // seek finds the first visible row from item i in the given direction.
 func (v *viewport) seek(i, dir int) rowPoint {
 	for ; i >= -1 && i < len(v.s.Items); i += dir {
+		if i >= 0 {
+			if dir < 0 {
+				i = groupStart(v.s, i)
+			} else if g := v.s.ToolGroup(&v.s.Items[i]); g != nil && !g.Expanded && g.First != v.s.Items[i].Key {
+				i = v.s.Order(g.Last)
+				continue
+			}
+		}
 		n := len(v.lines(i))
 		if n > 0 {
 			if dir > 0 {
@@ -227,6 +235,11 @@ func transcript(s state.State, c *Cache, frame Frame, height int, head []string)
 	}
 	if len(refs) > 0 {
 		c.bottom = refs[len(refs)-1]
+	}
+	if len(refs) == height && v.pinPrompt(first, out) {
+		// The pin replaces a row, not a row's identity. Leave it out of
+		// selection, links, highlights and image placement just like padding.
+		refs = refs[1:]
 	}
 	c.selectWindow(s, out, refs)
 	c.markMatches(s, out)

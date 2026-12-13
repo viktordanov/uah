@@ -123,7 +123,11 @@ func galleryTurn(t *testing.T) state.State {
 }
 
 func galleryScreen(s state.State, theme render.Theme) string {
-	out, _ := render.Screen(s, render.NewCache(theme), render.Frame{Width: 110, Height: 60, Composer: "λ ", ComposerHeight: 1})
+	height := 60
+	if s.Details {
+		height = 78
+	} // include the full commands, even the multiline script
+	out, _ := render.Screen(s, render.NewCache(theme), render.Frame{Width: 110, Height: height, Composer: "λ ", ComposerHeight: 1})
 
 	return out
 }
@@ -141,6 +145,8 @@ func plainScreen(out string) string {
 // The color goldens name the theme colors each line uses.
 func TestToolCalls(t *testing.T) {
 	s := galleryTurn(t)
+	golden(t, "tools-compact", plainScreen(galleryScreen(s, render.Amber)))
+	s.NoToolGroups = true // the column layout and its existing theme snapshots
 	golden(t, "tools", plainScreen(galleryScreen(s, render.Amber)))
 	golden(t, "tools-details", plainScreen(galleryScreen(apply(s, state.ToggleDetails{}), render.Amber)))
 	golden(t, "tools-colors", colorRoles(galleryScreen(s, render.Amber), render.Amber))
@@ -179,7 +185,9 @@ func colorRoles(out string, th render.Theme) string {
 // above and below it, one-line entries stay together, and no two blank
 // lines follow each other.
 func TestToolCalls_Spacing(t *testing.T) {
-	lines := transcriptOf(t, galleryTurn(t))
+	s := galleryTurn(t)
+	s.NoToolGroups = true
+	lines := transcriptOf(t, s)
 	text := strings.Join(lines, "\n")
 	for i := 1; i < len(lines); i++ {
 		assert.False(t, lines[i] == "" && lines[i-1] == "", "two blank lines at %d:\n%s", i, text)

@@ -118,7 +118,9 @@ type State struct {
 	// Details shows turns, run dividers, and token totals; the default is a
 	// compact, Codex-like view.
 	Details bool
-	Scroll  int // rows below the window, estimated for distant items
+	// NoToolGroups keeps individual calls. NoPromptPin lets a prompt scroll away.
+	NoToolGroups, NoPromptPin bool
+	Scroll                    int // rows below the window, estimated for distant items
 	// Anchor, while the window is pinned (scrolled up, or a selection
 	// being dragged), is the transcript line on its bottom row; the
 	// renderer keeps that line there as the transcript grows below it or

@@ -58,6 +58,7 @@ func (c *Cache) spaced(s *state.State, i, w int, h itemHeight) bool {
 		return false
 	}
 	for j := i - 1; j >= 0; j-- {
+		j = groupStart(s, j)
 		above, ok := c.measured(s, j, w)
 		if !ok {
 			above = c.measure(s, j, w, c.ownLines(s, j, w))
@@ -89,7 +90,15 @@ func (c *Cache) ownLines(s *state.State, i, w int) []string {
 		return append(marked, c.styles.imageLines(it.Raw, w)...)
 	}
 
-	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details})
+	g := s.ToolGroup(it)
+	if g != nil && g.First != it.Key {
+		if !g.Expanded {
+			return nil
+		}
+		g = nil // open groups show each remaining call on its usual line
+	}
+
+	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details, group: g})
 }
 
 // focusKey is the item the window holds still on: the search's match, or

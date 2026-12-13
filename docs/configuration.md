@@ -48,6 +48,7 @@ uah reads its configuration from TOML files and combines it with flags, the envi
 11. [TUI and prompt history](#11-tui-and-prompt-history)
     - [11.1 `[tui]`](#111-tui)
     - [11.2 Prompt history: `[history]`](#112-prompt-history-history)
+    - [11.3 Compact transcript `[transcript]`](#113-compact-transcript-transcript)
 12. [Environment variables](#12-environment-variables)
 13. [`uah config` and `/config`](#13-uah-config-and-config)
 14. [Examples](#14-examples)
@@ -922,6 +923,27 @@ How the TUI draws and handles the mouse, and the prompt history it recalls.
 
 <sub>[↑ Back to top](#configuration-reference)</sub>
 
+### 11.3 Compact transcript `[transcript]`
+
+Use **Group tool calls** and **Pin prompt** in `/config` to change the compact view immediately. Each setting works independently. Neither changes saved sessions or what the model sees.
+
+| Key | Type | Default | Merge | Meaning |
+| --- | --- | --- | --- | --- |
+| `group_tool_calls` | bool | true | override, can unset | Show consecutive successful foreground commands as one row and each applied edit as a file summary with line counts. Click the triangle or summary to expand or collapse it. |
+| `pin_prompt` | bool | true | override, can unset | Keep the first line of your prompt at the top after it scrolls out of view. Scroll back to the message to see the original. |
+
+Running and failed commands, approval notes and questions stay visible. A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
+
+To keep individual calls and let prompts scroll away, set both options to false.
+
+```toml
+[transcript]
+group_tool_calls = false
+pin_prompt = false
+```
+
+<sub>[↑ Back to top](#configuration-reference)</sub>
+
 ---
 
 ## 12. Environment variables
@@ -972,7 +994,7 @@ uah config --json | jq '.settings[] | select(.sources != ["default"])'
 - **Merged sources:** keys that append or OR list every file that set them in merge order, such as `user file + config.d/host.toml + project file`.
 - **JSON:** `--json` prints the same as JSON.
 - **Flags and the environment:** a flag equal to its environment variable's value is reported as `env`.
-- **`/config` in the TUI** shows the values and sources of the open session, as `uah config --session <id>` does, for the basic settings (auto-compact and its token limit, `compact_model`, `model`, `effort`, `fast`, `adaptive_effort`, `permission_mode`, `[agents] max_concurrent_threads_per_session`, `[tui] details`, `mouse`, and `file_links`) and changes them in the user file (`--config` or the default path). It edits one key in place and keeps the file's comments and formatting, with the editor `uah mcp add` uses; a change that would stop a session from starting is undone. The layers and the project file are never written, and a value one of them sets still wins over the change.
+- **`/config` in the TUI** shows the values and sources for the open session. It edits compaction, the model and effort, fast and adaptive modes, permissions, subagent limits and questions, web search, both `[transcript]` settings, `[tui] details`, `mouse` and `file_links`. It saves one key at a time in the user file, preserving comments and formatting. If a change would prevent a session from starting, uah undoes it. Layers and the project file still take precedence.
 
 <sub>[↑ Back to top](#configuration-reference)</sub>
 
@@ -1059,6 +1081,10 @@ file_links = "peek"                # or editor, open, off: what a click on a fil
 sync_in_multiplexer = false        # true: synchronized output inside tmux or screen too
 keep_blanks = false                # true: write a row's trailing blanks as spaces
 skill_mentions = true              # false: no menu of skill names after "$", and "$name" loads nothing
+
+[transcript]
+group_tool_calls = true             # click a command group or edit to expand it
+pin_prompt = true                   # keep the first line of an offscreen prompt in view
 
 [history]
 persistence = "save-all"           # or none: write no prompts to ~/.uah/history.jsonl

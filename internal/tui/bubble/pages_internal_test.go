@@ -253,7 +253,7 @@ func TestPageDownWalksFromAnchorPastTailEstimate(t *testing.T) {
 	for i := range 70 {
 		run.Events = append(run.Events, core.TurnStarted{Turn: i + 1})
 	}
-	m := New(t.Context(), Deps{})
+	m := New(t.Context(), Deps{NoToolGroups: true}) // a multiline patch, initially estimated as one row
 	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{run}})
 	pageUpdate(&m, term.WindowSizeMsg{Width: 100, Height: 16})
 	at := state.TextPos{Key: "msg:tail-19", Line: 3}

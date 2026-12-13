@@ -118,6 +118,7 @@ func (s State) agentNames() []string {
 // far with the reducer the session's transcript uses.
 func (s *State) openAgentView(e AgentViewOpened) {
 	st := New(s.Now)
+	st.NoToolGroups, st.NoPromptPin = s.NoToolGroups, s.NoPromptPin
 	st.SessionID = e.ID // the agent's session is open, even before it has runs
 	st.Priority, st.Yolo, st.Details, st.ShowReasoning, st.Windows, st.Keys = s.Priority, s.Yolo, s.Details, s.ShowReasoning, s.Windows, s.Keys
 	if len(e.History) > 0 {
@@ -173,7 +174,7 @@ func (s *State) onAgentView(ev any) ([]Effect, bool) {
 
 			return []Effect{EffAgentSend{ID: v.ID, Text: s.withImages(text), When: when}}, true
 		}
-	case ScrollBy, ScrollToBottom, Anchored:
+	case ScrollBy, ScrollToBottom, Anchored, ToggleToolGroup:
 		if !s.ViewShown() { // the session's screen, which a prompt shows over the view
 			return nil, false
 		}

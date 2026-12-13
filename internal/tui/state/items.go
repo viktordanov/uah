@@ -1,6 +1,7 @@
 package state
 
 import (
+	"strings"
 	"time"
 
 	"github.com/viktordanov/uah/internal/cmdparse"
@@ -133,6 +134,7 @@ type Item struct {
 	// of the call whose line shows this one.
 	Group      []string
 	MergedInto string
+	group      *ToolGroup // compact commands or a patch, independent of SkillUse
 
 	// KindContext
 	Context *contextusage.Usage
@@ -153,6 +155,58 @@ type Item struct {
 	Review *Review
 }
 
+// put appends an item, or replaces the item with the same key.
+func (s *State) put(it Item) {
+	s.countRunningShell(&it, 1)
+	if i, ok := s.index.at(it.Key); ok {
+		s.countRunningShell(&s.Items[i], -1)
+		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
+		prior := s.Items[i].group
+		s.Items[i] = it
+		s.syncGroup(i, prior)
+		s.edited(i)
+		s.noteLinks(&s.Items[i])
+		s.noteImages(&s.Items[i], false)
+
+		return
+	}
+	s.index.appendItem(&it, len(s.Items))
+	s.Items = s.itemHead.push(s.Items, it)
+	s.syncGroup(len(s.Items)-1, nil)
+	s.noteRewindRow(&it)
+	s.noteLinks(&s.Items[len(s.Items)-1])
+	s.noteImages(&s.Items[len(s.Items)-1], true)
+}
+
+// update changes the item with key in place and reports whether it exists.
+func (s *State) update(key string, fn func(*Item)) bool {
+	i, ok := s.index.at(key)
+	if !ok {
+		return false
+	}
+	s.countRunningShell(&s.Items[i], -1)
+	prior := s.Items[i].group
+	fn(&s.Items[i])
+	s.syncGroup(i, prior)
+	s.countRunningShell(&s.Items[i], 1)
+	s.edited(i)
+	s.noteLinks(&s.Items[i])
+	s.noteImages(&s.Items[i], false)
+
+	return true
+}
+
+// DisplayCommand removes terminal controls from the full command without
+// changing the original arguments or flattening scripts.
+func (it *Item) DisplayCommand() string { return displayText(it.Command) }
+
+// PromptLine returns just the first line of the prompt, safe for the
+// pinned row. Image tags have already been replaced in Text.
+func (it *Item) PromptLine() string {
+	line, _, _ := strings.Cut(strings.TrimSpace(it.Text), "\n")
+	return displayText(line)
+}
+
 // TranscriptVisible reports whether this mode shows the item. Rewinds,
 // height estimates and activity tracking must agree without drawing it.
 func (s *State) TranscriptVisible(it *Item) bool {
@@ -170,6 +224,9 @@ func (s *State) TranscriptVisible(it *Item) bool {
 	case KindNotice:
 		return s.Details || it.Level != LevelDebug
 	case KindTool:
+		if g := s.ToolGroup(it); g != nil {
+			return g.Expanded || g.First == it.Key
+		}
 		return s.Details || it.MergedInto == "" || len(it.Diff) > 0
 	case KindAgent:
 		return s.Details || it.Detail != engine.AgentRunning

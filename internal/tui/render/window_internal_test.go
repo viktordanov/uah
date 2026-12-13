@@ -45,6 +45,7 @@ func TestScrolledFrameFollowsTheWindow(t *testing.T) {
 // draws the top.
 func TestScrollMovesTheWindowByLines(t *testing.T) {
 	s := longTranscript(12)
+	s.NoPromptPin = true // TestPromptPinFollowsScroll checks the overlaid window
 	c := NewCache(Amber)
 	top := scrolledTo(s, c, "top")
 	limit := c.MaxScroll()

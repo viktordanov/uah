@@ -262,6 +262,8 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		return *s, []Effect{EffWithdraw{ID: last.ID, Text: last.Text}}
 	case ToggleDetails:
 		s.Details = !s.Details
+	case ToggleToolGroup:
+		s.toggleToolGroup(e)
 	case ScrollBy:
 		edge := 0
 		if e.Edge {
@@ -342,42 +344,6 @@ func (s *State) expireConfirmations() {
 			*at, s.Status = time.Time{}, ""
 		}
 	}
-}
-
-// put appends an item, or replaces the item with the same key.
-func (s *State) put(it Item) {
-	s.countRunningShell(&it, 1)
-	if i, ok := s.index.at(it.Key); ok {
-		s.countRunningShell(&s.Items[i], -1)
-		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
-		s.Items[i] = it
-		s.edited(i)
-		s.noteLinks(&s.Items[i])
-		s.noteImages(&s.Items[i], false)
-
-		return
-	}
-	s.index.set(it.Key, len(s.Items))
-	s.Items = s.itemHead.push(s.Items, it)
-	s.noteRewindRow(&it)
-	s.noteLinks(&s.Items[len(s.Items)-1])
-	s.noteImages(&s.Items[len(s.Items)-1], true)
-}
-
-// update changes the item with key in place and reports whether it exists.
-func (s *State) update(key string, fn func(*Item)) bool {
-	i, ok := s.index.at(key)
-	if !ok {
-		return false
-	}
-	s.countRunningShell(&s.Items[i], -1)
-	fn(&s.Items[i])
-	s.countRunningShell(&s.Items[i], 1)
-	s.edited(i)
-	s.noteLinks(&s.Items[i])
-	s.noteImages(&s.Items[i], false)
-
-	return true
 }
 
 // LevelDebug notices show only in the detailed view.

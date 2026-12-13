@@ -41,6 +41,7 @@ func pageBeginningWithEdit() state.State {
 	}
 	s, _ := state.Reduce(longTranscript(0), state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{run}, OlderRuns: 2})
 
+	s.NoToolGroups = true // exercise the original multiline diff at the page boundary
 	return s
 }
 

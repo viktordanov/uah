@@ -98,6 +98,8 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		Picker:          launch.picker,
 		AllSessions:     launch.all,
 		Details:         st.Config.TUI.Details,
+		NoToolGroups:    !st.Config.Transcript.GroupToolCallsOn(),
+		NoPromptPin:     !st.Config.Transcript.PinPromptOn(),
 		Mouse:           st.Config.TUI.MouseOn(),
 		Title:           st.Config.TUI.TitleOn(),
 		FileLinks:       st.Config.TUI.FileLinksMode(),
