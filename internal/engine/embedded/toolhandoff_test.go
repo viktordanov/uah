@@ -121,3 +121,58 @@ func deliveredWakes(events []core.Event) []string {
 	}
 	return ids
 }
+
+// A failed startup saved a notification after a completed turn. The
+// retry must still announce that notification once, but a live clear
+// before its answer must not reach back into the completed turn.
+func TestPreparedContextClearRetriedNotification(t *testing.T) {
+	gate := make(chan struct{})
+	defer close(gate)
+	ok := fakellm.Reply{Text: "done"}
+	e := newEnv(t, ok, fakellm.Reply{Text: "superseded", Gate: gate}, ok, ok)
+	dir := filepath.Join(e.StateDir, "sessions")
+	opts := session.Options{ID: session.NewSubagentID(), Source: session.SourceSubagent, Parent: "owner", SessionsDir: dir, Settings: e.settings()}
+	cfg := preparedConfig(e)
+	cfg.EffortUpdates = true
+	open := func() (*session.Session, *events) {
+		s, err := session.Open(t.Context(), embedded.New(cfg), opts)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+
+		return s, &events{t: t, s: s}
+	}
+	s, ev := open()
+	send(t, s, ev, "already answered")
+	blocker := filepath.Join(dir, s.ID()+".effortupdates.json")
+	require.NoError(t, os.Symlink(filepath.Base(blocker), blocker))
+	note, err := engine.SubagentNotification("nested", json.RawMessage(`"completed"`),
+		compaction.Outcome{JobID: "retry", CallID: "failed", Command: "check", Directory: e.Workspace, Exit: new(1)})
+	require.NoError(t, err)
+	_, live := s.Inject(note)
+	require.True(t, live)
+	ev.until("failed startup", func(event core.Event) bool {
+		notice, ok := event.(session.Notice)
+		return ok && notice.StartFailed
+	})
+	ev.idle()
+	require.NoError(t, os.Remove(blocker))
+	n := len(ev.all)
+	_, err = s.Submit("pending")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 2)
+	journalLiveClear(t, s, ev)
+	_, err = s.SteerNow("continue")
+	require.NoError(t, err)
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	ev.idle()
+	require.Len(t, deliveredWakes(ev.all[n:]), 1)
+	require.NoError(t, s.Close())
+	opts.Resumed = true
+	s, ev = open()
+	send(t, s, ev, "resumed")
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 4)
+	require.Equal(t, []string{"already answered", note, "pending"}, reqs[1].UserTexts)
+	require.Equal(t, []string{note, "pending", "continue"}, reqs[2].UserTexts)
+	require.Equal(t, []string{note, "pending", "continue", "resumed"}, reqs[3].UserTexts)
+}

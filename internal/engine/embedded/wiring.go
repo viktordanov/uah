@@ -380,9 +380,9 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		c.boundary = s.boundary
 		c.scopes = &w.prepared.pending
 		c.prepared = w.prepared
-		// The startup batch may already be durable or still waiting behind
-		// a restored operation. Observe its actual inputs exactly once.
-		for _, item := range s.early {
+		// Replay already counted retried notifications. Keep them in
+		// early for delivery and handoff, and count only new inputs here.
+		for _, item := range s.early[s.borrowed:] {
 			c.recordLiveInput(s.id, item)
 		}
 		s.store.AddObserver(c.recordLiveInput)

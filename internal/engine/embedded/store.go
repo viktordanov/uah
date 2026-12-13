@@ -40,7 +40,8 @@ type runStore struct {
 	boundary     clearBoundary
 	recovery     *liveClear
 	// early includes retried notifications persisted by a failed startup.
-	early []sessionstore.Item
+	early    []sessionstore.Item
+	borrowed int // leading notifications already counted in boundary
 }
 
 // openStore opens the session store and the requested session. The run's
@@ -114,11 +115,13 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 		messages = append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
 	}
 	var early []sessionstore.Item
+	var borrowed int
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {
 		early, messages, err = retryWakes(ctx, cut, id, restored.ExternalInputIDs, messages)
 		if err != nil {
 			return runStore{}, err
 		}
+		borrowed = len(early)
 		first := log.AddObserver(func(_ session.ID, it sessionstore.Item) {
 			early = append(early, it)
 		})
@@ -131,7 +134,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	ck := &checkpointStore{Store: cut}
 	w.closers = append(w.closers, closer{close: func() error { return ck.flush(context.WithoutCancel(ctx)) }, saves: true}) // after the coordinator
 
-	return runStore{store: ck, id: id, restored: restored, early: early, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary, clearing: clearing, clearID: clearID, recovery: recovery}, nil
+	return runStore{store: ck, id: id, restored: restored, early: early, borrowed: borrowed, messages: messages, records: records, cuts: cuts, resetContext: resetContext, boundary: boundary, clearing: clearing, clearID: clearID, recovery: recovery}, nil
 }
 
 // recordInputs puts the run's effort and messages in the session, as the
