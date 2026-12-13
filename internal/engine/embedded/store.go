@@ -80,7 +80,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	}
 	var resetContext func() string
 	clearID, clearing := pendingClear(log.items, cuts, records, opts)
-	recovery, boundary := restoredBoundary(log.items, cuts, clearID, w.e.cfg.ContextPreparation)
+	recovery, boundary := restoredBoundary(log.items, cuts, clearID, w.e.cfg.ContextPreparation || clearing)
 	if w.e.cfg.ContextPreparation {
 		w.prepared = replayWithClear(afterContextReset(log.items, cuts, records), cuts, w.ruleSource(req), recovery)
 		if len(records) > 0 && len(cuts) == 0 {
@@ -104,6 +104,8 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 			if w.e.cfg.retirePrior(req, prior) {
 				messages = append(prior.withdrawRules(nil), messages...)
 			}
+		} else {
+			messages, clearID = boundary.separateIdle(messages, opts.ClearID)
 		}
 	}
 	// A fork can inherit a prepared parent even when preparation is

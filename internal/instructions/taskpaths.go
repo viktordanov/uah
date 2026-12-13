@@ -138,10 +138,14 @@ func linkText(word string) string {
 // a Markdown label to the parenthesized destination that follows it.
 const routeGroup = "\\([^()/\\s`\"<>,;]+\\)"
 
+// Consume an unquoted URL before splitting ordinary path lists.
+// Commas, semicolons and parentheses can all belong to the URL.
+const urlWord = "[^\\s`\"<>(),;]+://[^\\s`\"<>]*"
+
 var (
 	// The unquoted alternative consumes an apostrophe inside a word.
 	// Only a quote at a word boundary can delimit a path with spaces.
-	pathWord = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|(?:" +
+	pathWord = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|" + urlWord + "|(?:" +
 		"[/@]" + routeGroup + "|" + routeGroup + "/(?:" + routeGroup + ")?|[^\\s`\"<>(),;])+")
 	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
 )

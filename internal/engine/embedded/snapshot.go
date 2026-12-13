@@ -186,7 +186,9 @@ func (s *preparedState) replayBaseline(id string, tagged bool) {
 			s.lastProject = ruleUpdate{}
 		}
 	}
-	s.opened = true
+	// An idle separator from a run without preparation carries no
+	// workspace facts. Re-enabling preparation needs a real baseline.
+	s.opened = !strings.HasPrefix(id, clearBaseline+idleBaseline+bareBaseline)
 	clear(s.known)
 	clear(s.delivered)
 	clear(s.directoryRules)

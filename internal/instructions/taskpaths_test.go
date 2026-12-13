@@ -85,3 +85,29 @@ func TestTaskPathsQuotedDoubleSlash(t *testing.T) {
 	assert.Empty(t, instructions.TaskPaths("ignore https://example/file.json "+path))
 	assert.Empty(t, instructions.TaskPaths("ignore 'fixtures/http://example/../escape' '.git/http://example/x'"))
 }
+
+func TestTaskPathsURLPunctuation(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "api/AGENTS.md", "unrelated rule")
+	scopedFile(t, root, "api/main.go", "source")
+	scopedFile(t, root, "docs/AGENTS.md", "requested rule")
+	for _, url := range []string{
+		"https://example.test/search;api/main.go",
+		"https://example.test/a,api/main.go",
+		"https://example.test/?q=read,api/main.go#L1",
+		"https://example.test/a(api/main.go)",
+		"[website](https://example.test/a;api/main.go)",
+		"<custom+ssh://example.test/path,api/main.go>",
+		"src=https://example.test/a,b;api/main.go",
+	} {
+		paths := instructions.TaskPaths("see " + url + " and edit docs/page.md")
+		assert.Equal(t, []string{"docs/page.md"}, paths, url)
+		rules, err := (instructions.Scope{Root: root}).ForPaths(paths)
+		require.NoError(t, err)
+		if assert.Len(t, rules, 1, url) {
+			assert.Equal(t, "requested rule", rules[0].Text)
+		}
+	}
+	assert.Equal(t, []string{"api/main.go", "docs/page.md"}, instructions.TaskPaths("api/main.go,docs/page.md"))
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 )
 
@@ -87,8 +88,23 @@ func afterContextReset(items []sessionstore.Item, cuts compaction.Cuts, records 
 const (
 	clearBaseline   = "clear-"
 	idleBaseline    = "idle-"
+	bareBaseline    = "bare-"
 	clearRequestTag = ".request-"
 )
+
+// Separate an interrupted task from the new user input on an idle
+// clear without preparation. The empty marker never reaches the model.
+// Its ID lets replay recover the same cut before any response arrives.
+func (b *clearBoundary) separateIdle(messages []core.UserInput, request string) ([]core.UserInput, string) {
+	if b.unanswered == 0 {
+		return messages, ""
+	}
+	in := contextMessage(contextprep.Empty)
+	in.ID = markClear(bareBaseline+strings.TrimPrefix(in.ID, preparedID), ensureClearID(request), true)
+	b.unanswered, b.anchor = 0, ""
+
+	return append([]core.UserInput{in}, messages...), in.ID
+}
 
 // Legacy pending requests and direct engine callers may omit the ID.
 func ensureClearID(id string) string {

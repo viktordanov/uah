@@ -498,3 +498,81 @@ func TestClearLostAcknowledgement(t *testing.T) {
 		})
 	}
 }
+
+// An idle clear discards the previous run's unanswered tasks. The
+// next task remains pending even if the clear itself needs recovery.
+func TestIdleClearInterruptedTaskWithoutPreparation(t *testing.T) {
+	for _, kind := range []string{"first task", "prior answer", "retry", "retry with preparation"} {
+		t.Run(kind, func(t *testing.T) {
+			gate := make(chan struct{})
+			defer close(gate)
+			ok := fakellm.Reply{Text: "done"}
+			replies := []fakellm.Reply{{Text: "canceled", Gate: gate}, {Text: "lost reply"}, ok}
+			prior := 0
+			if kind == "prior answer" {
+				replies = append([]fakellm.Reply{ok}, replies...)
+				prior++
+			}
+			e := newEnv(t, replies...)
+			cfg := preparedConfig(e)
+			cfg.ContextPreparation = false
+			open := clearSession(t, e, cfg)
+			s, ev := open("")
+			id := s.ID()
+			if prior != 0 {
+				send(t, s, ev, "prior answer")
+			}
+			_, err := s.Submit("interrupted task")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, prior+1)
+			ev.until("active turn", isA[core.TurnStarted])
+			require.NoError(t, s.Close())
+			s, _ = open(id)
+			require.NoError(t, s.Clear())
+			require.NoError(t, s.Close())
+
+			dir := filepath.Join(e.StateDir, "sessions")
+			base := filepath.Join(dir, id)
+			log := compaction.OpenLog(dir, id)
+			pending, err := os.ReadFile(base + ".uah.json")
+			require.NoError(t, err)
+			s, ev = open(id)
+			send(t, s, ev, "new task")
+			require.NoError(t, s.Close())
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, prior+2)
+			assert.Equal(t, []string{"new task"}, reqs[prior+1].UserTexts)
+			assert.Empty(t, reqs[prior+1].DeveloperTexts)
+			if strings.HasPrefix(kind, "retry") {
+				// Stop the journal after the new input, before the
+				// response or the compaction has become durable.
+				journal, err := os.ReadFile(base + ".session.jsonl")
+				require.NoError(t, err)
+				end := bytes.Index(journal, []byte("lost reply"))
+				require.Positive(t, end)
+				journal = journal[:bytes.LastIndexByte(journal[:end], '\n')+1]
+				require.Contains(t, string(journal), "new task")
+				require.NoError(t, os.WriteFile(base+".session.jsonl", journal, 0o600))
+				require.NoError(t, os.WriteFile(log.Path(), nil, 0o600))
+				require.NoError(t, os.WriteFile(base+".uah.json", pending, 0o600))
+				cfg.ContextPreparation = kind == "retry with preparation"
+			}
+			s, ev = clearSession(t, e, cfg)(id)
+			send(t, s, ev, "resume")
+			require.NoError(t, s.Close())
+			req := e.llm.Requests()
+			last := req[len(req)-1]
+			assert.Equal(t, []string{"new task", "resume"}, last.UserTexts)
+			if cfg.ContextPreparation {
+				require.NotEmpty(t, last.DeveloperTexts)
+			} else {
+				assert.Empty(t, last.DeveloperTexts)
+			}
+			records, bad, err := log.Records()
+			require.NoError(t, err)
+			require.Zero(t, bad)
+			require.Len(t, records, 1)
+			assert.Positive(t, records[0].Covered)
+		})
+	}
+}
