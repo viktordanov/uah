@@ -19,7 +19,7 @@ Design:
 1. [Harness design](design/harness.md) (historical): what the runner provided, what the harness added, the two engines it planned, and the scope accepted then.
 2. [TUI design](design/tui.md) (historical): the framework choice, architecture, screens, keys, and commands as first designed, and the move from Bubble Tea to uah's own terminal layer with its measurements, and how a window scrolled up holds its text while output arrives.
 3. [Implementation spec](design/implementation.md) (historical): the first plan of packages, files, types, and milestones; the [architecture rules](documentation/architecture.md) have today's packages.
-4. [State storage](design/state.md): what is stored where, and the plan for a rebuildable SQLite index.
+4. [State storage](design/state.md) covers the session files, [checkpoint recovery and measurements](design/state.md#checkpoint-resume) and the rebuildable SQLite index.
 5. [Sandboxing and approvals: research](design/sandbox-research.md) (historical): how Codex sandboxes and approves commands, and the options for uah.
 6. [Sandboxing and approvals: plan](design/sandbox.md): the decisions (Codex's defaults), how a command runs, the packages, the phases, the 1.8.4 hardening (the sandboxing scripts kept read-only, patches that never follow a symlink put in after the check, forbid rules first for every patch), and the auto-reviewer: what Codex's does, uah's review conversation with deltas and read-only commands, and its measurements.
 7. [Subagents](design/subagents.md): how Codex and Claude Code run subagents, the plan for uah, and why the main agent now leaves running subagents alone (the owner's sessions measured, the causes, and an A/B run).
@@ -74,7 +74,6 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md) covers the earlier fixes, verified tool outcomes (173) and checkpoint resume (P3).
-6. [P3 verification](ledger/P3-checkpoint-resume/README.md) records the checkpoint and replay measurements.
 
 Maintenance:
 

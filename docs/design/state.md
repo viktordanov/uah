@@ -46,6 +46,21 @@ Everything lives under uagent's state directory (`~/.local/state/unreal-agent`),
 | `logs/uah-tui.log` | uah | TUI diagnostics | Diagnostics |
 | `history.jsonl` (in the home, also with `--state-dir`) | uah (TUI) | One line per prompt sent, in Codex's format, private (0600) and capped by `[history] max_bytes` | ↑ and ctrl+r recall it; see [prompt history](prompt-history.md) |
 
+### Checkpoint resume
+
+After compaction the engine keeps the original session log and saves a [checkpoint](../../internal/engine/README.md#resuming-a-compacted-session) beside it. Reopening verifies the covered bytes and decodes the newer records. A rewind or a missing, stale or damaged checkpoint triggers full replay. Verification still reads the covered bytes, so a longer log can still take more time.
+
+A fork publishes its session log last. A retry reconciles any interrupted writes under a directory lock. A child that needs the original tool history keeps a full log.
+
+On 13 December 2026, five pairs of trials alternated between keeping and hiding the checkpoint on the same synthetic session. Each run used 10,002 records. A separate pair sent identical first requests with 226 input items.
+
+| Median from full replay to checkpoint resume | Submit to first request | First-turn allocations |
+| --- | ---: | ---: |
+| Local libraries (`1eafc6cc`) | 237.87 → 43.60 ms | 194.66 → 11.28 MiB |
+| uah-core v0.12.0 and uagent v0.10.0 (`1eafedcf`) | 213.78 → 40.93 ms | 189.60 → 11.25 MiB |
+
+Both runs beat the 50 MiB allocation target and missed the 40 ms time target. Each row used a fresh history. Compare the two paths within a row.
+
 ### Syncing the session file
 
 The runner's `localfile` store opens the session file, appends a record, and syncs it (`F_FULLFSYNC` on macOS) for each record: about 2 to 3 ms each, 51 times in a turn of six commands and a patch. uah's embedded engine writes the run's records itself (`logStore`, `internal/engine/embedded/sessionlog.go`). The lines are byte for byte the ones `localfile` writes, and reads still go to `localfile`. The next reader can see complete records as soon as the engine writes them. A crash can leave a partial last line. System failure can also lose writes after the last sync. The engine groups syncs around the following recovery boundaries.

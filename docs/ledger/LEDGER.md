@@ -11,7 +11,6 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | open | Not started |
-| P3 | Keep resume flat in long sessions | ready for review | Owner: review and release uah-core and uagent before merging |
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
@@ -58,19 +57,6 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
-
-### P3 · Keep resume flat in long sessions
-
-Folder: [P3-checkpoint-resume](P3-checkpoint-resume/README.md) · View: [Compaction](COMPACTION-VIEW.md)
-
-**Intent.** Resume reads the whole session file (real ones reach 84 MB). Start a fresh, compact session file at each compaction and keep the old one for history, with crash safety proven.
-
-**Progress.**
-- 2026-12-12 · Started `ledger/P3-checkpoint-resume` at 1eaf6681 with same-named local branches for uah-core v0.11.1 and uagent v0.9.2. The UAH worktree alone uses replacements.
-- 2026-12-12 · `1eaf425f` syncs before dispatch. Interrupting a command at Ready went from two executions to one across checkpoint, full replay and rewind. Treat ambiguous effects as unknown. The library branches remain local.
-- 2026-12-13 · `1eafa942` recovers staged forks and reads active outputs without reopening covered prompts. Local uah-core `1eaf140` and uagent `1eaf7fe` still need owner releases.
-- 2026-12-13 · `1eafc6cc` includes the integrated session changes and preserves the summary if fork rollback fails. The full race suite passed in 57 packages. See [measurements and remaining release steps](P3-checkpoint-resume/checks.md).
-- 2026-12-13 · Full replay and checkpoint sent matching requests. Median time to the first request fell from 237.87 to 43.60 ms, above the 40 ms target. The allocation targets passed. Release both libraries and verify again before merging.
 
 ### P4 · Measure the cost per command
 
@@ -131,6 +117,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-13 | P3 | Keep resume flat in long sessions | [Checkpoint resume](../design/state.md#checkpoint-resume) cut time to the first request from 213.78 to 40.93 ms. The owner accepted the result above the 40 ms target (pins 1eafedcf, merge 51ac15b2). |
 | 2026-12-13 | 179 | Reclaim managed caches | Preview inactive caches and recheck ownership and budget before explicit removal (local merge dcf92f67, `ledger/179-cache-reclaim`) |
 | 2026-12-13 | 170 | Keep prepared context current | Refresh scoped instructions and give children their parent’s applied permissions (local merge 295d6034, `ledger/170-prepared-context`) |
 | 2026-12-13 | 178 | Page scrollback | Page earlier runs on demand, search all runs and bound layout memory (local merge 1ba23e54, `ledger/178-scrollback-paging`) |

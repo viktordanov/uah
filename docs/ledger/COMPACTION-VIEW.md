@@ -58,10 +58,10 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 
 ## New work after 164
 
-| # | Item | Mark | Next |
+| # | Item | Mark | Outcome |
 |---|---|---|---|
 | 173 | Verified tool outcomes | `[done]` | Local merge 62e52239 keeps late results and resolves failures by job ID |
-| P3 | [Checkpoint resume](P3-checkpoint-resume/README.md) | `[wait]` | `ledger/P3-checkpoint-resume` needs owner releases of uah-core and uagent |
+| P3 | [Checkpoint resume](../design/state.md#checkpoint-resume) | `[done]` | Merge 51ac15b2 preserves the original log and recovers interrupted forks. Full replay and checkpoint resume sent the same 226 inputs. |
 
 ## Order (from Claude)
 
