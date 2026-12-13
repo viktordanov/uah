@@ -252,3 +252,65 @@ func TestPreparedContextFailedClearWaiters(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, []string{"pending"}, got[0].UserTexts)
 }
+
+// An interrupted idle clear left a marker before an unanswered user.
+// With preparation disabled a second live clear has no reservation.
+// Accept it between restoring the original cut and starting its job.
+func TestRecoveredClearSupersededWithoutPreparation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	before := clearBoundary{unanswered: 1}
+	batch, marker := before.separateIdle([]core.UserInput{{ID: "fresh", Text: "keep me"}}, "opening")
+	all := append([]core.UserInput{{ID: "old", Text: "drop me"}}, batch...)
+	var items []sessionstore.Item
+	history := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}}}
+	for _, in := range all {
+		input, err := messageInput(in)
+		require.NoError(t, err)
+		items = append(items, sessionstore.Item{Kind: sessionstore.ItemInput, Data: input})
+		role := llm.RoleUser
+		if in.Role == core.RoleDeveloper {
+			role = llm.RoleDeveloper
+		}
+		history = append(history, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: in.Text}})
+	}
+	recovery, _ := restoredBoundary(items, nil, marker, true)
+	require.NotNil(t, recovery)
+	var completed engine.Compacted
+	c := &compactor{
+		ctx: ctx, log: compaction.OpenLog(t.TempDir(), "s"), next: &switcher{model: "m"},
+		pending: compaction.TriggerClear, pendingClearID: "opening", clearID: marker, clear: recovery,
+		emit: func(ev core.Event) {
+			if result, ok := ev.(engine.Compacted); ok {
+				completed = result
+			}
+		},
+	}
+	r := &run{agent: &agent{ctx: ctx, compactor: c, prepare: (&wiring{}).liveInput(core.Request{})}}
+	require.NoError(t, r.Clear("newer"))
+	assert.Zero(t, recovery.preparing)
+	_, request, _, err := c.beginResponse(ctx, llm.Request{Input: history}, llm.RequestOptions{})
+	require.NoError(t, err)
+	c.endResponse()
+	assert.Equal(t, "newer", completed.ClearID)
+	assert.Empty(t, completed.Err)
+	assert.Equal(t, []llm.Item{history[0], history[3]}, request.Input)
+	records, bad, err := c.log.Records()
+	require.NoError(t, err)
+	require.Zero(t, bad)
+	require.Len(t, records, 1)
+	assert.Equal(t, "newer", records[0].ClearID)
+	assert.Equal(t, marker, records[0].ClearBaseline)
+	// Interrupt again before the response. Whether the sidecar has
+	// caught up or not, neither request should repeat on reopening.
+	for _, id := range []string{"", "opening", "newer"} {
+		var ack string
+		opts := engine.Options{Clear: id != "", ClearID: id, ClearApplied: func(v string) { ack = v }}
+		_, pending := pendingClear(items, nil, records, opts)
+		assert.False(t, pending, "sidecar %q", id)
+		assert.Equal(t, id, ack)
+	}
+	_, pending := pendingClear(items, nil, records, engine.Options{Clear: true, ClearID: "later"})
+	assert.True(t, pending)
+}

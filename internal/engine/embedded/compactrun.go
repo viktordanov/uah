@@ -155,8 +155,9 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		return compaction.Record{}, err
 	}
 	if ask.trigger == compaction.TriggerClear {
-		// An unprepared live request can supersede an opening marker.
-		if id := c.clearBaseline(ask.clear); clearRequestID(id) == ask.clearID {
+		// A newer live request can reuse a recovered cut. Acknowledge
+		// both the new request and the marker that supplied the cut.
+		if id := c.clearBaseline(ask.clear); ask.clear.recovered() || clearRequestID(id) == ask.clearID {
 			rec.ClearBaseline = id
 		}
 	}

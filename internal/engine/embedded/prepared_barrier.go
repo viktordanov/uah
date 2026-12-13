@@ -80,11 +80,12 @@ func (c *compactor) reserveClear() {
 }
 
 // Arm the observer before the first inbox submission can reach the store.
-// An unprepared run has no reservation.
+// An unprepared run can recover an older cut but has no reservation.
+// Leave its boundary in place and let the caller request the newer ID.
 func (c *compactor) expectClear(notes []core.UserInput) (reserved, superseded bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.clear == nil {
+	if c.clear == nil || c.clear.preparing == 0 {
 		return false, false
 	}
 	c.clear.preparing--
@@ -291,8 +292,11 @@ func (g *liveClear) present(history []llm.Item) int {
 	return min(max(n, 0), len(g.notes))
 }
 
+// Once a job starts, a cut without a new batch came from the journal.
+func (g *liveClear) recovered() bool { return g != nil && len(g.notes) == 0 }
+
 func (c *compactor) clearRequest(req *compaction.Request, g *liveClear) {
-	if g != nil && len(g.notes) == 0 {
+	if g.recovered() {
 		// A recovered marker is already in the coordinator's history.
 		req.Input = g.prefix(req.Input)
 		req.ResetContext = g.before.anchor
