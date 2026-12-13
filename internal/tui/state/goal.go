@@ -162,7 +162,7 @@ func (s *State) onGoalEvent(ev any) bool {
 		s.Goal = nil
 	case session.GoalContinued:
 		s.Goal = &GoalView{Goal: e.Goal, At: e.At}
-		s.Busy = true
+		s.Busy, s.Finishing = true, false
 	default:
 		return false
 	}

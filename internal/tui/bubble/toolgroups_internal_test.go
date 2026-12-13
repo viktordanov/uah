@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
@@ -82,6 +83,49 @@ func TestClickToolGroup(t *testing.T) {
 		groupCell(t, m, "▶ Added build.txt")
 		assert.NotContains(t, m.View().Content, "fixed build")
 	}
+}
+
+func TestClickLiveParallelGroup(t *testing.T) {
+	m := New(t.Context(), Deps{Mouse: true})
+	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 25})
+	now := time.Now()
+	emit := func(ev any) { m.st, _ = state.Reduce(m.st, ev) }
+	emit(core.RunStarted{At: now, RunID: "batch"})
+	for i := 1; i <= 7; i++ {
+		id := fmt.Sprint(i)
+		emit(core.ToolCalled{At: now, CallID: id, Name: "Bash", Label: "git show rev-" + id})
+		emit(core.ToolStarted{At: now, CallID: id})
+	}
+	emit(state.Tick{Now: now.Add(4 * time.Second)})
+	x, y := groupCell(t, &m, "▶ ")
+	groupCell(t, &m, "git show rev-1 +6")
+	groupClickAt(&m, x, y)
+	groupCell(t, &m, "▼ Running 7 commands")
+	check := func() {
+		t.Helper()
+		screen := ansi.Strip(m.View().Content)
+		for i := 1; i <= 7; i++ {
+			require.Equal(t, 1, strings.Count(screen, fmt.Sprintf("git show rev-%d", i)), "%s", screen)
+		}
+	}
+	check()
+	assert.Equal(t, 7, strings.Count(ansi.Strip(m.View().Content), "RUN "))
+	for i, id := range []string{"4", "1", "2", "7", "5", "3", "6"} {
+		emit(core.ToolFinished{At: now.Add(5 * time.Second), CallID: id, Name: "Bash", OK: true, Detail: "exit 0"})
+		check()
+		assert.Equal(t, 6-i, strings.Count(ansi.Strip(m.View().Content), "RUN "))
+		if i == 0 {
+			groupCell(t, &m, "▼ Ran 1 command · 6 running")
+			pageUpdate(&m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
+			check()
+			pageUpdate(&m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
+			groupCell(t, &m, "▼ Ran 1 command · 6 running")
+		}
+	}
+	x, y = groupCell(t, &m, "▼ Ran 7 commands")
+	groupClickAt(&m, x, y)
+	groupCell(t, &m, "▶ Ran 7 commands")
+	assert.NotContains(t, m.View().Content, "git show")
 }
 
 func TestGroupHeaderSelection(t *testing.T) {

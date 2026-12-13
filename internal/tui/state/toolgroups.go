@@ -1,8 +1,12 @@
 package state
 
-import "github.com/viktordanov/uah/internal/patch"
+import (
+	"slices"
 
-// ToolGroup is shared by adjacent completed commands, or by the header
+	"github.com/viktordanov/uah/internal/patch"
+)
+
+// ToolGroup is shared by adjacent foreground commands, or by the header
 // and diff of one edit. Keys remain stable when earlier history arrives.
 // Only the reducer edits a group. The underlying items keep their order,
 // output and IDs, so details can always show the original transcript.
@@ -11,6 +15,30 @@ type ToolGroup struct {
 	Count          int
 	Expanded       bool
 	spansReasoning bool
+	active         []string // unfinished calls in transcript order, even after history is prepended
+}
+
+// Active counts the commands that have yet to finish.
+func (g *ToolGroup) Active() int { return len(g.active) }
+
+// ActiveCommand prefers the first running command over a call waiting to
+// start. Expanded groups draw each call on its own row instead.
+func (s *State) ActiveCommand(g *ToolGroup) *Item {
+	if g == nil || g.Expanded {
+		return nil
+	}
+	var waiting *Item
+	for _, key := range g.active {
+		it := &s.Items[s.Order(key)]
+		if it.Tool == ToolRunning {
+			return it
+		}
+		if waiting == nil {
+			waiting = it
+		}
+	}
+
+	return waiting
 }
 
 // ToggleToolGroup is a click on the header identified by Key. Below is
@@ -34,14 +62,14 @@ func (s *State) ToolGroup(it *Item) *ToolGroup {
 }
 
 func (it *Item) groupable() bool {
-	if it.Kind != KindTool || it.Tool != ToolOK || it.Note != "" || it.ErrorLine != "" || it.Result != "" || len(it.Answers) > 0 {
+	if it.Kind != KindTool || it.Note != "" || it.ErrorLine != "" || it.Result != "" || len(it.Answers) > 0 {
 		return false
 	}
 	switch it.Name {
 	case toolBash:
-		return it.Verb != verbBackground && len(it.Diff) == 0
+		return (it.Tool == ToolOK || it.Tool == ToolCalled || it.Tool == ToolRunning) && it.Verb != verbBackground && len(it.Diff) == 0
 	case patch.ToolName:
-		return len(it.Diff) > 0
+		return it.Tool == ToolOK && len(it.Diff) > 0
 	}
 
 	return false
@@ -51,16 +79,39 @@ func (it *Item) groupable() bool {
 // split one batch. Only that batch needs to be rebuilt.
 func (s *State) syncGroup(i int, prior *ToolGroup) {
 	it := &s.Items[i]
-	if prior != nil {
-		if it.group == prior && it.groupable() {
-			return
+	if prior == nil {
+		if it.groupable() {
+			s.addToGroup(i, false)
 		}
-		s.rebuildGroups(s.Order(prior.First), s.Order(prior.Last)+1, prior.Expanded)
+
 		return
 	}
-	if it.groupable() {
-		s.addToGroup(i, false)
+	if it.group == prior && it.groupable() {
+		pos := slices.Index(prior.active, it.Key)
+		if it.Tool == ToolOK {
+			if pos >= 0 {
+				prior.active = slices.Delete(prior.active, pos, pos+1)
+				s.redrawn(s.Order(prior.First))
+			}
+
+			return
+		}
+		if pos >= 0 {
+			return // already tracked, e.g. a waiting command just started
+		}
 	}
+	s.rebuildGroups(s.Order(prior.First), s.Order(prior.Last)+1, prior.Expanded)
+}
+
+// A run can end with many commands in flight. Expose all the stopped
+// calls at once so the remaining successes need regrouping only once.
+func (s *State) stopCommands(g *ToolGroup) {
+	for _, key := range g.active {
+		i := s.Order(key)
+		s.Items[i].Tool, s.Items[i].Detail = ToolStopped, "stopped"
+		s.edited(i)
+	}
+	s.rebuildGroups(s.Order(g.First), s.Order(g.Last)+1, g.Expanded)
 }
 
 func (s *State) rebuildGroups(start, end int, expanded bool) {
@@ -82,6 +133,9 @@ func (s *State) addToGroup(i int, expanded bool) {
 	it.group = &ToolGroup{First: it.Key, Last: it.Key, Count: 1, Expanded: expanded}
 	if it.Name != toolBash {
 		return
+	}
+	if it.Tool != ToolOK {
+		it.group.active = []string{it.Key}
 	}
 	if left, reason := s.adjacentCommands(i, -1); left != nil {
 		s.joinCommands(left, it.group, reason)
@@ -118,6 +172,7 @@ func (s *State) joinCommands(left, right *ToolGroup, reason bool) {
 	joined := ToolGroup{
 		First: left.First, Last: right.Last, Count: left.Count + right.Count,
 		Expanded:       left.Expanded || right.Expanded,
+		active:         append(left.active, right.active...),
 		spansReasoning: reason || left.spansReasoning || right.spansReasoning,
 	}
 	keep, move := left, right

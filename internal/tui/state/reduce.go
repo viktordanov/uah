@@ -106,7 +106,7 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 		if e.ID != s.SessionID {
 			s.resetTranscript()
 		}
-		s.AskerView = ""
+		s.AskerView, s.Finishing = "", false
 		s.SessionID, s.Resumed, s.Engine, s.Settings = e.ID, e.Resumed, e.Engine, e.Settings
 		s.Queue, s.Live, s.Busy, s.Quitting, s.Approvals, s.Questions, s.Reviewing, s.Goal = nil, nil, false, false, nil, nil, "", nil
 	case session.InstructionsLoaded:
@@ -115,8 +115,9 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 		s.askQuestions(e)
 	case session.InputQueued:
 		s.Queue = append(s.Queue, Queued{ID: e.Input.ID, Text: e.Input.Text, AfterTool: e.AfterTool})
-		s.Busy = true
+		s.Busy, s.Finishing = true, false
 	case session.InputSent:
+		s.Finishing = false
 		s.notePending(e.IDs)
 		for _, id := range e.IDs {
 			i := slices.IndexFunc(s.Queue, func(q Queued) bool { return q.ID == id })
@@ -157,7 +158,7 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 			s.notice(session.LevelWarning, fmt.Sprintf("%s hook %s: %s", e.Event, e.Outcome, e.Reason))
 		}
 	case session.Idle:
-		s.Busy, s.Live, s.unread = false, nil, nil
+		s.Busy, s.Finishing, s.Live, s.unread = false, false, nil, nil
 	case session.Notice:
 		s.notice(e.Level, e.Message)
 		if e.StartFailed {
@@ -183,6 +184,10 @@ func (s *State) finishRun(r core.Result) {
 	for i, _ := s.index.at("run:" + r.Request.RunID); i < len(s.Items); i++ {
 		it := &s.Items[i]
 		if it.Kind == KindTool && (it.Tool == ToolRunning || it.Tool == ToolCalled) {
+			if it.group != nil {
+				s.stopCommands(it.group)
+				continue
+			}
 			it.Tool, it.Detail = ToolStopped, "stopped"
 			s.edited(i)
 		}
@@ -197,7 +202,7 @@ func (s *State) finishRun(r core.Result) {
 		s.replayed.Runs++
 		s.replayed.Add(r.Stats)
 	}
-	s.Live = nil
+	s.Live, s.Finishing = nil, s.Busy
 	s.endRun(r)
 }
 

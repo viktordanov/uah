@@ -98,7 +98,7 @@ func (c *Cache) ownLines(s *state.State, i, w int) []string {
 		g = nil // open groups show each remaining call on its usual line
 	}
 
-	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details, group: g})
+	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details, group: g, active: s.ActiveCommand(g)})
 }
 
 // focusKey is the item the window holds still on: the search's match, or

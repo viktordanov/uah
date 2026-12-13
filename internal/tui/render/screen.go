@@ -284,7 +284,9 @@ func (st *Styles) statusLine(s state.State, w int) string {
 	if wait, ok := s.AskerWait(); ok { // a subagent asks while the main agent is idle
 		return st.workingLine(s.Now, wait, wait.Since, w)
 	}
-	if s.Busy {
+	// The finish item already occupies the two rows used by the activity
+	// line. Do not draw a second pair between RunFinished and Idle.
+	if s.Busy && !s.Finishing {
 		return st.workingLine(s.Now, state.Wait{What: "Starting"}, time.Time{}, w)
 	}
 

@@ -84,11 +84,12 @@ func (c *Cache) Styles() *Styles { return c.styles }
 type view struct {
 	reasoning, details bool
 	group              *state.ToolGroup
+	active             *state.Item
 }
 
 // lines returns an item's lines, from the cache when the item is not live.
 func (c *Cache) lines(it *state.Item, width int, now time.Time, v view) []string {
-	if it.Live() {
+	if it.Live() || v.active != nil {
 		lines := c.styles.itemLines(*it, width, now, v)
 		c.makeRoom(0)
 
@@ -110,7 +111,7 @@ func (c *Cache) lines(it *state.Item, width int, now time.Time, v view) []string
 
 func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []string { //nolint:gocyclo // a dispatch switch over a closed set; see docs/documentation/architecture.md
 	if v.group != nil {
-		return st.groupLines(it, v.group, w, now)
+		return st.groupLines(it, v, w, now)
 	}
 	if !v.details {
 		if lines, ok := st.compactLines(it, w, now); ok {

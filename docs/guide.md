@@ -710,7 +710,8 @@ uah stats --json                           # exact counts for scripts
 
 When a reply fills the terminal, the first line of your prompt stays at the top. Scroll up to read the original message. The pinned line disappears when you reach it.
 
-- Click **▶ Ran 5 commands** to see those five commands. Click **▼** to fold them again. A single command, a running tool, a failure or an approval note stays visible.
+- The current command shares a row with the completed count. In **▶ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test.
+- Click the triangle to see every command, including parallel calls with their own timers. The group stays open as results arrive. Click **▼** to fold it again. Failures, stopped commands and approval notes keep their own rows.
 - Click the triangle beside an edit such as **▶ Edited agenda.go (+4 -1)** to read the entire diff. Clicking a linked file name still opens the file.
 - Press **Ctrl+T** or type `/details` to see all calls and diffs together, including on a terminal with mouse reporting off. Return to compact view the same way. Groups you opened stay open.
 
