@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -53,10 +54,13 @@ func TestShellHandleWaitNeedsReceipt(t *testing.T) {
 		return func() { delete(held, end.ID) }, false
 	}, nil)
 	const n = 125
+	// The commands alone must overflow the result limit even with short log paths.
+	command := "check " + strings.Repeat("x", operation.DefaultMaxOutputLength/n)
 	var ids []string
 	for i := 1; i <= n; i++ {
 		id := fmt.Sprintf("shell-%d", i)
 		sh := finishedShell(ss, dir, id)
+		sh.command = command
 		ids = append(ids, id, " "+id)
 		if i != n { // the last exit is still waiting for its first notification
 			sh.told = true
