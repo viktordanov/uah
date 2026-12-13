@@ -94,6 +94,20 @@ func (g *patchRules) visible() map[string]string {
 
 const reviewRules = "apply_patch paused. No files written. Review these current instructions before submitting a new patch."
 
+// Check the caller's spelling only for a new patch. Approved jobs use
+// their saved targets and recheck rules in the original workspace.
+func (g *patchRules) targetRoot(cwd string) (string, string) {
+	if g == nil {
+		return cwd, ""
+	}
+	scope, root := g.source.Project, g.source.Workspace
+	if !scope.MatchesWorkspace(cwd) || cwd != root && !scope.MatchesWorkspace(root) {
+		return "", "apply_patch could not check the instructions: instruction workspace changed since setup"
+	}
+
+	return root, ""
+}
+
 // check runs before asking for write permission. It binds a successful
 // check to the plan for one last comparison just before writing.
 func (g *patchRules) check(targets patch.Targets) (*patchRuleCheck, string) {

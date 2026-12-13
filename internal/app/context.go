@@ -152,14 +152,16 @@ func PreviewContext(ctx context.Context, in Inputs, getenv func(string) string) 
 	}
 	tmp := session.TempDir(filepath.Join(stateDir, "sessions"), "<session-id>")
 	policy := absPolicy(r.Sandbox, workspace)
+	// Preview the same protected script directory as Setup, including
+	// when a configured root is a link into that directory.
+	policy.ReadOnly = append(policy.ReadOnly, filepath.Join(stateDir, "sandbox"))
+	policy.TempDir = tmp
 	sub := main
 	sub.Subagent = true
 	if _, err := policy.Wrap([]string{main.Shell}); err == nil { //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 		if mode := sandbox.Mode(r.Settings.Sandbox); mode != sandbox.FullAccess && mode != "" {
 			main.Sandbox = contextprep.Sandbox{Mode: string(mode), Network: policy.Network && mode == sandbox.WorkspaceWrite, TempDir: tmp}
-			if mode == sandbox.WorkspaceWrite {
-				main.Sandbox.WritableRoots = policy.WritableRoots
-			}
+			main.Sandbox.WritableRoots = policy.AdditionalWritableRoots()
 		}
 		sub.Sandbox = contextprep.Sandbox{Mode: string(sandbox.ReadOnly), TempDir: tmp} // the read-only sandbox has no network
 	}

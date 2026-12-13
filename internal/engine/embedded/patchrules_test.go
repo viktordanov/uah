@@ -13,6 +13,7 @@ import (
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -138,6 +139,75 @@ func TestPatchRulesChangedAfterLimit(t *testing.T) {
 	require.Len(t, req, 2)
 	assert.Contains(t, strings.Join(req[0].DeveloperTexts, "\n"), "Truncated")
 	assert.Contains(t, strings.Join(req[1].ToolOutputs, "\n"), "Instructions changed")
+}
+
+func TestPatchRulesWorkspaceAlias(t *testing.T) {
+	for _, when := range []string{"unchanged", "retargeted", "missing", "moved", "approved"} {
+		t.Run(when, func(t *testing.T) {
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			replies := applyPatch(apiPatch)
+			replies[0].Gate = gate
+			e := newEnv(t, replies...)
+			alias := filepath.Join(t.TempDir(), "alias")
+			require.NoError(t, os.Symlink(e.Workspace, alias))
+			replacement := t.TempDir()
+			ruleFile(t, e.Workspace, "api/AGENTS.md", "original policy")
+			ruleFile(t, replacement, "api/AGENTS.md", "replacement policy")
+			cfg := preparedConfig(e)
+			settings := e.settings().WithMode(approval.ModeYolo)
+			settings.Workspace, cfg.Sandbox.Workspace = alias, alias
+			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{Settings: settings, Yolo: true})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			_, err = s.Submit("create api/new.go")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			retarget := func() {
+				assert.NoError(t, os.Remove(alias))
+				assert.NoError(t, os.Symlink(replacement, alias))
+			}
+			switch when {
+			case "retargeted":
+				retarget()
+			case "missing":
+				require.NoError(t, os.Remove(alias))
+			case "moved":
+				// The link still reaches the original directory, but its
+				// canonical path would now point into a different checkout.
+				moved := filepath.Join(filepath.Dir(e.Workspace), "moved")
+				require.NoError(t, os.Rename(e.Workspace, moved))
+				ruleFile(t, e.Workspace, "api/AGENTS.md", "replacement policy")
+				require.NoError(t, os.Remove(alias))
+				require.NoError(t, os.Symlink(moved, alias))
+			case "approved":
+				embedded.BeforePatchWrite(t, retarget)
+			}
+			release()
+			ev.finished()
+			req := e.llm.Requests()
+			require.Len(t, req, 2)
+			require.Len(t, req[1].ToolOutputs, 1)
+			output := req[1].ToolOutputs[0]
+			assert.NotContains(t, output, "replacement policy")
+			assert.NoFileExists(t, filepath.Join(replacement, "api/new.go"))
+			target := filepath.Join(e.Workspace, "api/new.go")
+			if when == "retargeted" || when == "missing" || when == "moved" {
+				assert.Contains(t, output, "workspace changed since setup")
+				assert.NoFileExists(t, target)
+				assert.NoFileExists(t, filepath.Join(alias, "api/new.go"))
+				return
+			}
+			assert.Equal(t, "package api\n", readFile(t, target))
+			if when == "approved" {
+				got, err := os.Readlink(alias)
+				require.NoError(t, err)
+				assert.Equal(t, replacement, got)
+			}
+		})
+	}
 }
 
 func TestPatchRulesCanonicalWorkspace(t *testing.T) {

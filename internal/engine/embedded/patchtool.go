@@ -122,7 +122,11 @@ func (t patchTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	hunks, err := patch.Parse(text)
 	var targets patch.Targets
 	if err == nil {
-		targets = patchTargets(t.gate.cwd, hunks)
+		root, reason := t.gate.rules.targetRoot(t.gate.cwd)
+		if reason != "" {
+			return refuse(tool.ErrorStatus(reason, 0))
+		}
+		targets = patchTargets(t.gate.cwd, root, hunks)
 		_, err = targets.Compute(t.gate.cwd, hunks)
 	}
 	if err != nil {
@@ -296,10 +300,18 @@ func (g patchGate) recheck(targets patch.Targets, approved []string) string {
 // (sandbox.Canonical), so two spellings of one file are one target, or
 // with its symlinks resolved when it does not spell, which the policy then
 // refuses.
-func patchTargets(cwd string, hunks []patch.Hunk) patch.Targets {
+func patchTargets(cwd, root string, hunks []patch.Hunk) patch.Targets {
 	targets := patch.Targets{}
 	for _, p := range patch.Paths(cwd, hunks) {
-		targets[p] = canonicalPath(p)
+		// Keep the patch's spelling as its key, but resolve workspace
+		// paths without following the checked alias a second time.
+		target := p
+		if cwd != root {
+			if rel, err := filepath.Rel(cwd, p); err == nil && filepath.IsLocal(rel) {
+				target = filepath.Join(root, rel)
+			}
+		}
+		targets[p] = canonicalPath(target)
 	}
 
 	return targets

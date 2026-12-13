@@ -100,3 +100,64 @@ func TestPreparedContextLiveGrant(t *testing.T) {
 		})
 	}
 }
+
+// A configured path can enter or leave a read-only tree during a run
+// without changing the mode, grant revision or configuration string.
+func TestPreparedContextEffectiveRoots(t *testing.T) {
+	skipWithoutSandbox(t)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	ok := fakellm.Reply{Text: "done"}
+	e := newEnv(t, waitingTool(gate), ok, ok, ok, ok, ok)
+	cfg := preparedConfig(e)
+	allowed, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	readOnly := t.TempDir()
+	blocked := filepath.Join(readOnly, "blocked")
+	require.NoError(t, os.Mkdir(blocked, 0o700))
+	link := filepath.Join(t.TempDir(), "extra-link")
+	require.NoError(t, os.Symlink(allowed, link))
+	cfg.Sandbox.ReadOnly = []string{readOnly}
+	cfg.Sandbox.WritableRoots = []string{link, blocked}
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	_, err = s.Submit("start")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(blocked, link))
+	release()
+	ev.finished()
+	ev.idle()
+	send(t, s, ev, "save change")
+	send(t, s, ev, "unchanged")
+	id := s.ID()
+	require.NoError(t, s.Close())
+
+	// Changing just a rejected candidate needs no extra correction.
+	cfg.Sandbox.WritableRoots = []string{link, filepath.Join(readOnly, "other-rejected")}
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "reopen")
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(allowed, link))
+	send(t, s, ev, "allowed again")
+
+	requests := e.llm.Requests()
+	require.Len(t, requests, 6)
+	for i, r := range requests {
+		want := i == 0 || i == 5
+		require.NotEmpty(t, r.DeveloperTexts)
+		latest := r.DeveloperTexts[len(r.DeveloperTexts)-1]
+		for _, v := range []string{toolDefs(r), latest} {
+			assert.False(t, strings.Contains(v, link), "alias on request %d", i)
+			assert.False(t, strings.Contains(v, readOnly), "read-only candidate on request %d", i)
+			assert.Equal(t, want, strings.Contains(v, allowed), "effective root on request %d", i)
+		}
+		if !want {
+			assert.Contains(t, latest, "No additional writable roots.")
+		}
+	}
+	assert.Equal(t, requests[2].DeveloperTexts, requests[3].DeveloperTexts)
+	assert.Equal(t, requests[3].DeveloperTexts, requests[4].DeveloperTexts)
+}

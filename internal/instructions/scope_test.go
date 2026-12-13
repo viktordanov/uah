@@ -715,3 +715,20 @@ func TestScopedRememberedAncestors(t *testing.T) {
 	require.Contains(t, checked, filepath.Dir(parent))
 	require.False(t, checked[filepath.Dir(parent)])
 }
+
+func TestScopeMatchesWorkspace(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "project")
+	var empty instructions.Scope
+	require.False(t, empty.MatchesWorkspace(path))
+	missing := empty.Bind(path)
+	require.False(t, missing.MatchesWorkspace(path))
+	require.NoError(t, os.Mkdir(path, 0o700))
+	require.False(t, missing.MatchesWorkspace(path))
+	bound := empty.Bind(path)
+	require.True(t, bound.MatchesWorkspace(path))
+	require.NoError(t, os.Rename(path, path+"-moved"))
+	require.NoError(t, os.Mkdir(path, 0o700))
+	require.False(t, bound.MatchesWorkspace(path))
+	require.True(t, bound.MatchesWorkspace(path+"-moved"))
+}

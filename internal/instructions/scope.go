@@ -59,12 +59,20 @@ func (s Scope) AtWorkspace(path string) Scope {
 	return s
 }
 
+const unavailableIdentity = "unavailable"
+
+// MatchesWorkspace checks a current spelling without rebinding the scope.
+// An unavailable identity, including on both sides, cannot establish a match.
+func (s Scope) MatchesWorkspace(path string) bool {
+	return s.WorkspaceID != "" && s.WorkspaceID != unavailableIdentity && s.WorkspaceID == directoryIdentity(path)
+}
+
 // Unknown identities fail closed. An empty field is reserved for an
 // unbound, one-shot lookup.
 func directoryIdentity(path string) string {
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() || includeIdentity(info) == "" {
-		return "unavailable"
+		return unavailableIdentity
 	}
 
 	return includeKey(includeIdentity(info))

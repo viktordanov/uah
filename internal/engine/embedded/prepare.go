@@ -36,7 +36,7 @@ func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState
 		return liveBatch{}
 	}
 	f.Checkout = &checkout
-	permissions := permissionFingerprint(state.mode, policy, f)
+	permissions := permissionFingerprint(state.mode, policy.ReadOnly, f)
 	var corrections []core.UserInput
 	if s.draft == nil && s.changedWorkspace(root) {
 		// Relative mentions from the old workspace must not cross a
@@ -147,13 +147,8 @@ func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInp
 // The fork's session-local $TMPDIR gets its own note. Persistent budgets
 // and deadlines have their own messages too. Neither invalidates the
 // sandbox fingerprint.
-func permissionFingerprint(mode approval.Mode, policy sandbox.Policy, f contextprep.Facts) string {
-	var roots []string
-	if policy.Mode == sandbox.WorkspaceWrite {
-		roots = policy.WritableRoots
-	}
-
-	return fingerprint(fmt.Sprintf("%q/%q/%t/%q/%q", mode, f.Sandbox.Mode, f.Sandbox.Network, roots, policy.ReadOnly))
+func permissionFingerprint(mode approval.Mode, readOnly []string, f contextprep.Facts) string {
+	return fingerprint(fmt.Sprintf("%q/%q/%t/%q/%q", mode, f.Sandbox.Mode, f.Sandbox.Network, f.Sandbox.WritableRoots, readOnly))
 }
 
 func (w *wiring) permissionUpdate(ctx context.Context, req core.Request, mode approval.Mode, f contextprep.Facts) string {
@@ -209,7 +204,7 @@ const forkTempNote = compaction.ForkNotePrefix + ", with a session of your own: 
 // the instruction files in its system prompt, or the ones its system
 // prompt leaves out, the shell its commands run in, and the sandbox of its
 // permission mode when it starts, with the session's private $TMPDIR.
-func (w *wiring) facts(req core.Request, p sandbox.Policy) contextprep.Facts {
+func (w *wiring) facts(req core.Request, p permissionView) contextprep.Facts {
 	f := contextprep.Facts{
 		Workspace: req.Workspace, GOOS: runtime.GOOS,
 		MaxOutputLength: operation.DefaultMaxOutputLength,
@@ -230,10 +225,7 @@ func (w *wiring) facts(req core.Request, p sandbox.Policy) contextprep.Facts {
 	if _, err := p.Wrap([]string{f.Shell}); err != nil {
 		return f // no sandbox on this system: commands ask instead
 	}
-	f.Sandbox = contextprep.Sandbox{Mode: string(p.Mode), Network: p.Network, TempDir: p.TempDir}
-	if p.Mode == sandbox.WorkspaceWrite {
-		f.Sandbox.WritableRoots = p.WritableRoots
-	}
+	f.Sandbox = contextprep.Sandbox{Mode: string(p.Mode), Network: p.Network, TempDir: p.TempDir, WritableRoots: p.additional}
 
 	return f
 }

@@ -87,3 +87,24 @@ func TestContextCheck(t *testing.T) {
 	_, err := os.Stat(filepath.Join(ws, "written"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestPreviewContextEffectiveRoots(t *testing.T) {
+	e, in := setupEnv(t)
+	if _, err := (sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: e.Workspace}).Wrap([]string{"/bin/sh"}); err != nil {
+		t.Skipf("no sandbox here: %v", err)
+	}
+	writeConfig(t, &in, "[sandbox_workspace_write]\nwritable_roots = [\"blocked\", \"cache\", \"cache-link\"]\n")
+	cache := filepath.Join(e.Workspace, "cache")
+	require.NoError(t, os.Mkdir(cache, 0o700))
+	require.NoError(t, os.Symlink(cache, filepath.Join(e.Workspace, "cache-link")))
+	protected := filepath.Join(in.StateDir, "sandbox", "scripts")
+	require.NoError(t, os.MkdirAll(protected, 0o700))
+	require.NoError(t, os.Symlink(protected, filepath.Join(e.Workspace, "blocked")))
+	p, err := app.PreviewContext(t.Context(), in, os.Getenv)
+	require.NoError(t, err)
+	root, err := filepath.EvalSymlinks(cache)
+	require.NoError(t, err)
+	assert.Contains(t, p.Main, "Additional writable roots: [\""+root+"\"].")
+	assert.NotContains(t, p.Main, protected)
+	assert.NotContains(t, p.Subagent, "Additional writable roots:")
+}

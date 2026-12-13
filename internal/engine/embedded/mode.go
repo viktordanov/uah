@@ -3,6 +3,7 @@ package embedded
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/viktordanov/uagent/core"
@@ -88,16 +89,28 @@ func (r sandboxRegistry) StaticDefinitions() []tool.Definition {
 	defs := r.Registry.StaticDefinitions()
 	for i, d := range defs {
 		if d.Tool.Name == tool.BashName {
-			defs[i].Tool = bashFor(d.Tool, r.policy())
+			defs[i].Tool = bashFor(d.Tool, describePolicy(r.policy()))
 		}
 	}
 
 	return defs
 }
 
+// Use one set of accepted additional roots for Bash and the developer
+// message. Keep the unmodified policy for availability and enforcement.
+type permissionView struct {
+	sandbox.Policy
+
+	additional []string
+}
+
+func describePolicy(p sandbox.Policy) permissionView {
+	return permissionView{Policy: p, additional: p.AdditionalWritableRoots()}
+}
+
 // permissions snapshots the applied mode and its policy together. The
 // grant version belongs to the exact root list used to build this policy.
-func (w *wiring) permissions(req core.Request) (permissionState, sandbox.Policy) {
+func (w *wiring) permissions(req core.Request) (permissionState, permissionView) {
 	var state permissionState
 	state.mode, state.revision = w.mode.snapshot()
 	var policy sandbox.Policy
@@ -105,7 +118,12 @@ func (w *wiring) permissions(req core.Request) (permissionState, sandbox.Policy)
 		policy, state.grants = w.policyVersion(req, state.mode.Sandbox())
 	}
 
-	return state, policy
+	view := describePolicy(policy)
+	if len(view.additional) != 0 {
+		state.roots = fingerprint(strings.Join(view.additional, "\x00"))
+	}
+
+	return state, view
 }
 
 // permissionRequest takes one mode snapshot for the Bash definition and
@@ -115,7 +133,7 @@ func (w *wiring) permissions(req core.Request) (permissionState, sandbox.Policy)
 // user input and any newer baseline or permission update. This position
 // stays stable through a sequence of tool results.
 func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.Request) llm.Request {
-	render := func(ctx context.Context, model llm.Request, state permissionState, policy sandbox.Policy) llm.Request {
+	render := func(ctx context.Context, model llm.Request, state permissionState, policy permissionView) llm.Request {
 		if w.bash != nil {
 			model.Tools = bashTools(model.Tools, *w.bash, policy)
 		}
@@ -188,12 +206,13 @@ type preparedModes struct {
 type permissionState struct {
 	mode             approval.Mode
 	revision, grants uint64
+	roots            string // a configured link can change without a new grant
 }
 
 // Returning to the policy already in the request needs no extra note.
 // The revision matters only when reusing an earlier live render.
 func (s permissionState) matches(other permissionState) bool {
-	return s.mode == other.mode && s.grants == other.grants
+	return s.mode == other.mode && s.grants == other.grants && s.roots == other.roots
 }
 
 type liveCorrection struct {
@@ -270,7 +289,7 @@ func (m *preparedModes) changed(state permissionState, input []llm.Item) bool {
 }
 
 // bashTools keeps the offered definition in step with the active policy.
-func bashTools(tools []llm.Tool, base llm.Tool, policy sandbox.Policy) []llm.Tool {
+func bashTools(tools []llm.Tool, base llm.Tool, policy permissionView) []llm.Tool {
 	for i, t := range tools {
 		if t.Name == tool.BashName {
 			out := slices.Clone(tools)
@@ -286,7 +305,7 @@ func bashTools(tools []llm.Tool, base llm.Tool, policy sandbox.Policy) []llm.Too
 // bashFor is Bash as the policy describes it: with the escalation
 // arguments and a note on the sandbox, or as the runner defines it in full
 // access.
-func bashFor(base llm.Tool, p sandbox.Policy) llm.Tool {
+func bashFor(base llm.Tool, p permissionView) llm.Tool {
 	if p.Mode == sandbox.FullAccess {
 		return base
 	}
