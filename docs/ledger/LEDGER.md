@@ -19,8 +19,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 170 | Keep prepared context current | in progress | Agent: verify ordinary interruptions and live clears with paged history |
-| 179 | Reclaim managed caches | in progress | Agent: integrate both changes, then check explicit deletion on disposable caches |
+| 179 | Reclaim managed caches | in progress | Agent: integrate prepared context and verify cache removal on disposable sessions only |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
 
@@ -126,16 +125,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Added.
 
-### 170 · Keep prepared context current
-
-**Intent.** Refresh changed worktree, branch, permissions and instruction facts on submit, resume and fork. Respect opt-outs and path scope, keep the prefix stable and give children the mode applied to their run.
-
-**Progress.**
-- 2026-12-12 · Started `ledger/170-prepared-context` from 1eafa35e.
-- 2026-12-12 · `1eafc14d` gives new children the permission mode applied to the parent run. The transition checks now pass.
-- 2026-12-13 · `1eafdded` ties a durable clear to its request. `1eaf143a` preserves unanswered tasks and applicable directory rules across an ordinary interruption and a later live clear. Fifteen variants passed.
-- 2026-12-13 · Integrate the latest ledger branch, rerun the replay checks and review the combined change.
-
 ### 179 · Reclaim managed caches
 
 **Intent.** Preview by default. Require explicit deletion, proof of ownership and inactivity, and preserve sessions, other scratch and shared caches. Exercise removal only on synthetic data.
@@ -143,8 +132,8 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Started `ledger/179-cache-reclaim` from 1e3a24cc after the read-only disk command passed all local checks. Legacy cache names alone never establish ownership.
 - 2026-12-12 · The first disposable run freed 73,603,694 bytes and resumed all three sessions. Open, default taken. Start with a 14-day preview when no age or budget is given. Require explicit deletion and skip legacy caches.
-- 2026-12-13 · `1eaf4e95` protects late executable use, changed files, active relatives and missing parents. `1eafe0c5` remeasures the selected cache before deletion. Standalone review passed.
-- 2026-12-13 · Use only synthetic data for removal and verify all three sessions reopen.
+- 2026-12-13 · `1eafe0c5` rechecks changed payloads and active sessions. Standalone review passed.
+- 2026-12-13 · The latest integration rehearsal combined recovery, paged history and cache ownership. Check explicit removal and reopen all three synthetic sessions.
 
 ## Done
 
@@ -152,6 +141,7 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-13 | 170 | Keep prepared context current | Refresh scoped instructions and give children their parent’s applied permissions (local merge 295d6034, `ledger/170-prepared-context`) |
 | 2026-12-13 | 178 | Page scrollback | Page earlier runs on demand, search all runs and bound layout memory (local merge 1ba23e54, `ledger/178-scrollback-paging`) |
 | 2026-12-12 | 173 | Keep verified tool outcomes | Preserved verified outcomes, late results and notification retries across summaries (local merge 62e52239, `ledger/173-tool-facts`) |
 | 2026-12-12 | 172 | Distinguish incomplete reviews | Flag incomplete and unverified reviews, preserve replies and offer strict exits (local merge acf0c8b3, `ledger/172-review-validity`) |
