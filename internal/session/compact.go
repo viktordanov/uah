@@ -55,20 +55,22 @@ func (s *Session) onClear() {
 	s.clearPending, s.clearID = true, uuid.NewString()
 	s.clearGoal(false) // as Codex's /clear starts a thread without one
 	if s.state == StateRunning && s.run != nil && !s.prepareLive(nil) {
-		_ = s.run.Clear() // a run that ended already leaves it to the next
+		_ = s.run.Clear(s.clearID) // a run that ended already leaves it to the next
 	}
 }
 
-// noteCompaction clears a pending /compact or /clear once the engine starts
-// it, so a request that a run could not serve moves on to the next run.
+// A manual summary is consumed when it starts. A clear stays pending
+// across failures, including a failure to append its record.
 func (s *Session) noteCompaction(e core.Event) {
-	v, ok := e.(engine.CompactionStarted)
-	switch {
-	case !ok:
-	case v.Trigger == compaction.TriggerManual:
-		s.compactPending, s.compactFocus = false, ""
-	case v.Trigger == compaction.TriggerClear:
-		s.acceptClear(v.ClearID)
+	switch v := e.(type) {
+	case engine.CompactionStarted:
+		if v.Trigger == compaction.TriggerManual {
+			s.compactPending, s.compactFocus = false, ""
+		}
+	case engine.Compacted:
+		if v.Trigger == compaction.TriggerClear && v.Err == "" && !v.Interrupted {
+			s.acceptClear(v.ClearID)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package embedded
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -167,5 +169,86 @@ func TestPreparedContextDirectClearReservesBeforePreparation(t *testing.T) {
 		return liveBatch{}
 	}
 	r := preparedRun{&run{agent: a}}
-	require.ErrorIs(t, r.Clear(), context.Canceled)
+	require.ErrorIs(t, r.Clear("request"), context.Canceled)
+}
+
+// A steer can cancel the first waiter without canceling the clear. A
+// replacement request must still fail closed after the original job exits.
+func TestPreparedContextFailedClearWaiters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	srv := fakellm.New(t, fakellm.Reply{Text: "fresh"})
+	client, err := newClient(remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
+		Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+	require.NoError(t, err)
+	log := compaction.OpenLog(t.TempDir(), "s")
+	require.NoError(t, os.Mkdir(log.Path(), 0o700))
+	began, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	events := make(chan engine.Compacted, 2)
+	c := &compactor{ctx: ctx, next: sw, log: log, emit: func(e core.Event) {
+		switch v := e.(type) {
+		case engine.CompactionStarted:
+			if v.ClearID == "first" {
+				close(began)
+				<-release
+			}
+		case engine.Compacted:
+			events <- v
+		}
+	}}
+	msg := func(role llm.Role, text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+	}
+	req := llm.Request{Model: llm.Model{ID: "m"}, Input: []llm.Item{
+		msg(llm.RoleSystem, "system"), msg(llm.RoleUser, "old"), msg(llm.RoleAssistant, "reply"), msg(llm.RoleUser, "pending"),
+	}}
+	c.requestCompaction(compaction.TriggerClear, "", "first")
+	old, stop := context.WithCancel(ctx)
+	defer stop()
+	request := make(chan error, 1)
+	go func() {
+		_, err := c.Respond(old, req, llm.RequestOptions{})
+		request <- err
+	}()
+	select {
+	case <-began:
+	case <-ctx.Done():
+		t.Fatal("clear did not start")
+	}
+	stop()
+	require.ErrorIs(t, <-request, context.Canceled)
+	resume()
+	select {
+	case event := <-events:
+		require.Equal(t, "first", event.ClearID)
+		require.NotEmpty(t, event.Err)
+	case <-ctx.Done():
+		t.Fatal("clear did not finish")
+	}
+	require.NoError(t, os.Remove(log.Path()))
+	// Fixing the log does not authorize an ordinary summary or a
+	// previously measured request to send pre-clear history.
+	c.requestCompaction(compaction.TriggerManual, "", "")
+	_, err = c.Respond(ctx, req, llm.RequestOptions{})
+	require.ErrorContains(t, err, "could not save /clear")
+	retry, err := c.claimResponse(ctx, func() error { return nil })
+	require.ErrorContains(t, err, "could not save /clear")
+	require.False(t, retry)
+	require.Empty(t, srv.Requests())
+
+	c.requestCompaction(compaction.TriggerClear, "", "next")
+	_, err = c.Respond(ctx, req, llm.RequestOptions{})
+	require.NoError(t, err)
+	event := <-events
+	require.Equal(t, "next", event.ClearID)
+	require.Empty(t, event.Err)
+	got := srv.Requests()
+	require.Len(t, got, 1)
+	require.Equal(t, []string{"pending"}, got[0].UserTexts)
 }

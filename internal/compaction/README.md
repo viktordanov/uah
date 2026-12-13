@@ -215,7 +215,7 @@ The TUI uses the last response's input plus output tokens as `used`. A compactio
 <!-- memoria:section id="failures" files="summary.go log.go" -->
 ## Failures
 
-A failed compaction never loses the request: it goes out uncompacted, and the engine reports the failure (`engine.Compacted` with `Err`). The exception is a request estimated to be over the model's window, which the provider can only refuse: it stops the run with the failure instead.
+The engine reports failures through `engine.Compacted` with `Err`. After a failed summary the request can still go out with the existing history if it fits the window. If `/clear` cannot save its record, the run stops before sending any of the old history. The clear remains pending for the next run.
 
 | Failure | What happens |
 | --- | --- |
@@ -227,6 +227,7 @@ A failed compaction never loses the request: it goes out uncompacted, and the en
 | Automatic compaction fails three times in a row | Automatic compaction stops for the rest of the run; `/compact` still works. |
 | An automatic compaction leaves the context above the limit | Reported as a warning (`engine.Compacted.Warning`); automatic compaction stops for the rest of the run. |
 | `experimental_compact_prompt_file` is missing or empty | The session does not start, as in Codex. |
+| Saving `/clear` fails | The waiting request and any replacement stop. The session keeps the clear pending until it succeeds. |
 | The user interrupts during the summary | The call is canceled, reported as interrupted, and no request goes out. |
 | A `PreCompact` hook blocks it | Reported as stopped; the request goes out uncompacted. |
 | The history does not match the saved record | Reported once; the full history is estimated, and compacted again when it is over the limit, else sent. |

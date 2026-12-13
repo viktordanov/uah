@@ -192,8 +192,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// The run stops through the inbox; the harness cancels only after the grace period.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w.closers = append(w.closers, closer{close: func() error { cancel(); return nil }})
-	// An interrupt ends the approvals at once: the coordinator waits for
-	// them before it reads the stop.
+	// Cancel approval and goal preparation directly on interrupt.
+	// The coordinator cannot read the inbox stop while waiting for them.
 	approvals, stopApprovals := context.WithCancel(runCtx)
 	w.closers = append(w.closers, closer{close: func() error { stopApprovals(); return nil }})
 
@@ -225,6 +225,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if err != nil {
 		return nil, err
 	}
+	comp.pendingClearID = opts.ClearID // a newer reservation supplies its own ID
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
@@ -255,7 +256,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		Operations:            operations,
 		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),
 		EffortUpdate:          sw.effortUpdate,
-		Continue:              w.continueWith(req, opts.Continue),
+		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})
 	w.launch(runCtx, a, coord, obs, func() {
 		s.store.RemoveObserver(prefetchID)
@@ -272,12 +273,15 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 
 // continueWith is the coordinator's Continue: the message the session
 // keeps the run going with, as an inbox input (nil without one).
-func (w *wiring) continueWith(req core.Request, next func(context.Context) *engine.Continuation) func(context.Context) []inbox.Input {
+func (w *wiring) continueWith(interrupt context.Context, req core.Request, next func(context.Context) *engine.Continuation) func(context.Context) []inbox.Input {
 	if next == nil {
 		return nil
 	}
 
 	return func(ctx context.Context) []inbox.Input {
+		if interrupt.Err() != nil {
+			return nil
+		}
 		in := next(ctx)
 		if in == nil {
 			return nil
@@ -288,9 +292,23 @@ func (w *wiring) continueWith(req core.Request, next func(context.Context) *engi
 		messages := []core.UserInput{in.Input}
 		var batch liveBatch
 		if s := w.prepared; s != nil {
-			batch = w.prepare(ctx, req, s.liveDraft(), messages, "")
+			// A filesystem call can outlive cancellation. Only this
+			// coordinator can accept a continuation or publish its draft.
+			probe, cancel := context.WithCancel(ctx)
+			defer cancel()
+			ready := make(chan liveBatch, 1)
+			go func() {
+				ready <- w.prepare(probe, req, s.liveDraft(), messages, "")
+			}()
+			select {
+			case batch = <-ready:
+			case <-interrupt.Done():
+				return nil
+			case <-ctx.Done():
+				return nil
+			}
 		}
-		if ctx.Err() != nil || !in.Accept() {
+		if interrupt.Err() != nil || ctx.Err() != nil || !in.Accept() {
 			return nil
 		}
 		if batch.commit != nil {

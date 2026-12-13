@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -338,4 +339,97 @@ func TestPreparedContextInterruptedIdleClear(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A failed append cannot release a request containing pre-clear messages.
+// The next run must still apply the clear, including after a reopen.
+func TestPreparedContextClearSaveFailure(t *testing.T) {
+	for _, kind := range []string{"live", "reopen", "preparation disabled"} {
+		t.Run(kind, func(t *testing.T) {
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			ok := fakellm.Reply{Text: "ok"}
+			e := newEnv(t, ok, waitingTool(gate), ok, ok, ok)
+			cfg := preparedConfig(e)
+			cfg.ContextPreparation = kind != "preparation disabled"
+			ruleFile(t, e.Workspace, "old/AGENTS.md", "obsolete scope")
+			open := clearSession(t, e, cfg)
+			s, ev := open("")
+			id := s.ID()
+			send(t, s, ev, "read old/item.go")
+			_, err := s.Submit("before clear")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 2)
+			dir := filepath.Join(e.StateDir, "sessions")
+			log := compaction.OpenLog(dir, id)
+			require.NoError(t, os.Mkdir(log.Path(), 0o700))
+			if cfg.ContextPreparation {
+				journalLiveClear(t, s, ev)
+			} else {
+				require.NoError(t, s.Clear())
+			}
+			release()
+			result := ev.finished()
+			ev.idle()
+			_, done := compactions(ev.all)
+			require.Len(t, done, 1)
+			require.Equal(t, compaction.TriggerClear, done[0].Trigger)
+			require.NotEmpty(t, done[0].Err)
+			assert.NotEqual(t, core.StatusOK, result.Status)
+			assert.Equal(t, 2, len(e.llm.Requests()), "no provider request after a failed clear")
+			if kind != "live" {
+				require.NoError(t, s.Close())
+			}
+			sc, found, err := session.ReadSidecar(dir, id)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.True(t, sc.ClearPending)
+			assert.NotEmpty(t, sc.ClearID)
+			require.NoError(t, os.Remove(log.Path()))
+			if kind != "live" {
+				s, ev = open(id)
+			}
+			send(t, s, ev, "after retry")
+			require.NoError(t, s.Close())
+			sc, found, err = session.ReadSidecar(dir, id)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.False(t, sc.ClearPending)
+			assert.Empty(t, sc.ClearID)
+			s, ev = open(id)
+			send(t, s, ev, "next")
+			requests := e.llm.Requests()
+			require.Len(t, requests, 4)
+			for i, r := range requests[2:] {
+				assert.Equal(t, []string{"after retry", "next"}[:i+1], r.UserTexts)
+				assert.NotContains(t, strings.Join(r.DeveloperTexts, "\n"), "obsolete scope")
+			}
+			records, corrupt, err := log.Records()
+			require.NoError(t, err)
+			require.Zero(t, corrupt)
+			require.Len(t, records, 1)
+			require.Equal(t, compaction.TriggerClear, records[0].Trigger)
+		})
+	}
+}
+
+func TestPreparedContextClearBeforeFirstSubmit(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "second"})
+	cfg := preparedConfig(e)
+	cfg.ContextPreparation = false
+	open := clearSession(t, e, cfg)
+	s, ev := open("")
+	id := s.ID()
+	require.NoError(t, s.Clear())
+	send(t, s, ev, "first task")
+	require.NoError(t, s.Close())
+	_, done := compactions(ev.all)
+	require.Len(t, done, 1)
+	require.Empty(t, done[0].Err)
+	s, ev = open(id)
+	send(t, s, ev, "second task")
+	_, done = compactions(ev.all)
+	require.Empty(t, done)
+	require.Equal(t, []string{"first task", "second task"}, e.llm.Requests()[1].UserTexts)
 }

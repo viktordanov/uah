@@ -3,6 +3,7 @@ package embedded
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -15,22 +16,36 @@ import (
 )
 
 // run summarizes the history as the model would see it, records the
-// compaction, and reports it. On failure the request goes out uncompacted.
+// compaction, and reports it. A summary failure can keep the old
+// history. A failed clear must never forward it to the provider.
 func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request, opts llm.RequestOptions, ask compactionAsk) {
 	defer close(job.done)
 	defer job.cancel()
 	trigger := ask.trigger
 	started := engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used}
 	if trigger == compaction.TriggerClear {
-		started.ClearID = clearRequestID(c.clearBaseline(ask.clear))
+		started.ClearID = cmp.Or(job.clearID, clearRequestID(c.clearBaseline(ask.clear)))
 	}
 	c.emit(started)
 	rec, err := c.compact(ctx, req, opts, ask)
+	// A first submit can have only the pending user input. There is
+	// no prior conversation to discard and no record to append.
+	if trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact) {
+		c.mu.Lock()
+		c.job, c.clearErr = nil, nil
+		c.mu.Unlock()
+		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID})
+
+		return
+	}
 	interrupted := err != nil && ctx.Err() != nil
 	job.interrupted = interrupted
 	if err != nil {
 		c.mu.Lock()
 		c.job = nil
+		if trigger == compaction.TriggerClear {
+			c.clearErr = fmt.Errorf("could not save /clear, no request sent: %w", err)
+		}
 		if trigger == compaction.TriggerAuto && !interrupted {
 			c.autoFailures++
 		}
@@ -41,7 +56,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		if interrupted {
 			err = fmt.Errorf("interrupted: %w", err)
 		}
-		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, Err: err.Error(), Interrupted: interrupted})
+		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Err: err.Error(), Interrupted: interrupted})
 
 		return
 	}
@@ -49,6 +64,9 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	c.prepared.confirmNotices(rec)
 	c.mu.Lock()
 	c.job = nil
+	if trigger == compaction.TriggerClear {
+		c.clearErr = nil
+	}
 	c.record, c.stale, c.used = &rec, false, 0
 	c.autoFailures, c.failed = 0, nil
 	// A summary or a remote compaction that the estimate did not already
@@ -66,7 +84,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		c.logger.LogAttrs(ctx, slog.LevelInfo, "compacted the context",
 			append([]slog.Attr{slog.String("trigger", string(trigger))}, rec.Stats.Attrs()...)...)
 	}
-	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, Summary: rec.Summary, Warning: warning, Stats: rec.Stats})
+	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Summary: rec.Summary, Warning: warning, Stats: rec.Stats})
 }
 
 // stillFull warns when an automatic compaction left the context at or

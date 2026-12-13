@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,7 +145,7 @@ func TestPreparedContextGoalEdit(t *testing.T) {
 // A new goal turn can be preparing while the user interrupts the
 // session or sends an ordinary steer. The session loop must stay live.
 func TestPreparedContextGoalInterrupt(t *testing.T) {
-	for _, action := range []string{"interrupt", "pause", "edit", "steer", "clear"} {
+	for _, action := range []string{"interrupt", "close", "pause", "edit", "steer", "clear"} {
 		t.Run(action, func(t *testing.T) {
 			gate := make(chan struct{})
 			finish := sync.OnceFunc(func() { close(gate) })
@@ -171,7 +172,24 @@ func TestPreparedContextGoalInterrupt(t *testing.T) {
 			require.Len(t, e.llm.Requests(), 1)
 			switch action {
 			case "interrupt":
+				// Release on a regression before the harness escalates to
+				// killing or abandoning the run.
+				guard := time.AfterFunc(5*time.Second, release)
+				defer guard.Stop()
 				require.NoError(t, s.Interrupt())
+				require.Equal(t, core.StatusInterrupted, ev.finished().Status, "stop before releasing the probe")
+				require.True(t, guard.Stop(), "interrupt waited on goal preparation")
+			case "close":
+				closed := make(chan error, 1)
+				go func() { closed <- s.Close() }()
+				select {
+				case err := <-closed:
+					require.NoError(t, err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("close waited on goal preparation")
+				}
+				require.Len(t, e.llm.Requests(), 1)
+				return
 			case "pause":
 				_, err = s.PauseGoal()
 				require.NoError(t, err)

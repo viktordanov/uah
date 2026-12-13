@@ -188,7 +188,7 @@ func TestSession_RestoresOriginalSubmission(t *testing.T) {
 
 // An idle clear needs no text to persist. Opening and closing, starting
 // a run and a manual compaction cannot consume the pending clear.
-func TestSession_ClearSurvivesReopenUntilStarted(t *testing.T) {
+func TestSession_ClearSurvivesReopenUntilCommitted(t *testing.T) {
 	dir := t.TempDir()
 	opts := session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceTUI}
 	eng := newFakeEngine(fakeCaps{})
@@ -208,7 +208,11 @@ func TestSession_ClearSurvivesReopenUntilStarted(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.NotEmpty(t, sc.ClearID)
-	for _, trigger := range []compaction.Trigger{compaction.TriggerManual, compaction.TriggerClear} {
+	for _, outcome := range []string{"manual", "failed", "interrupted", "started", "committed"} {
+		trigger := compaction.TriggerClear
+		if outcome == "manual" {
+			trigger = compaction.TriggerManual
+		}
 		h = open()
 		_, err := h.s.Submit("continue")
 		require.NoError(t, err)
@@ -217,6 +221,14 @@ func TestSession_ClearSurvivesReopenUntilStarted(t *testing.T) {
 		require.Equal(t, sc.ClearID, r.opts.ClearID)
 		r.sink(engine.CompactionStarted{At: time.Now(), Trigger: trigger, ClearID: r.opts.ClearID})
 		h.until(isType[engine.CompactionStarted])
+		if outcome != "started" {
+			done := engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: r.opts.ClearID, Interrupted: outcome == "interrupted"}
+			if outcome == "failed" {
+				done.Err = "save failed"
+			}
+			r.sink(done)
+			h.until(isType[engine.Compacted])
+		}
 		r.finish(core.StatusOK)
 		h.until(isType[session.Idle])
 		require.NoError(t, h.s.Close())
@@ -249,6 +261,8 @@ func TestSession_ClearIgnoresEarlierAcknowledgement(t *testing.T) {
 	r.opts.ClearApplied(first)
 	r.sink(engine.CompactionStarted{At: time.Now(), Trigger: compaction.TriggerClear, ClearID: first})
 	h.until(isType[engine.CompactionStarted])
+	r.sink(engine.Compacted{At: time.Now(), Trigger: compaction.TriggerClear, ClearID: first})
+	h.until(isType[engine.Compacted])
 	r.finish(core.StatusOK)
 	h.until(isType[session.Idle])
 	require.NoError(t, s.Close())

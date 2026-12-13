@@ -154,7 +154,7 @@ func (r *fakeRun) SetMode(m approval.Mode) error {
 	return nil
 }
 func (r *fakeRun) Compact(string) error { return errNotLive }
-func (r *fakeRun) Clear() error         { return errNotLive }
+func (r *fakeRun) Clear(string) error   { return errNotLive }
 func (r *fakeRun) Kill()                { r.killed.Store(true); r.finish(core.StatusInterrupted) }
 
 func (r *fakeRun) Interrupt() {

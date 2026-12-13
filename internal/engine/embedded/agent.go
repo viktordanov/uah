@@ -29,8 +29,8 @@ type agent struct {
 	// compactor, mode, and stopApprovals are set once the agent is wired.
 	compactor *compactor
 	mode      *modeCell
-	// stopApprovals ends the hooks and approvals in progress, which the
-	// coordinator waits for before it reads an interrupt.
+	// stopApprovals also releases the coordinator from a goal probe
+	// before it reads a graceful stop from the inbox.
 	stopApprovals context.CancelFunc
 	// prepare supplies skills and context corrections for a live input,
 	// or a fresh baseline for a clear (nil input).
@@ -78,11 +78,11 @@ func (a *agent) Send(in core.UserInput) error {
 }
 
 // Clear drops the context before the next model request (/clear).
-func (a *agent) Clear() error { return a.prepareLive(a.ctx, nil, "")() }
+func (a *agent) Clear(id string) error { return a.prepareLive(a.ctx, nil, id)() }
 
 // Preparing messages never submits them. A clear records the new
 // baseline first so it is durable on resume. The session retries a
-// clear next run if this one ends before compaction starts.
+// clear next run if this one ends before the record is saved.
 func (a *agent) prepareLive(ctx context.Context, in *core.UserInput, clearID string) func() error {
 	var batch liveBatch
 	if a.prepare != nil {
@@ -115,7 +115,7 @@ func (a *agent) prepareLive(ctx context.Context, in *core.UserInput, clearID str
 			return err
 		}
 		if in == nil && !reserved {
-			a.compactor.requestCompaction(compaction.TriggerClear, "")
+			a.compactor.requestCompaction(compaction.TriggerClear, "", clearID)
 		}
 
 		return nil
@@ -198,7 +198,7 @@ func (a *agent) Compact(focus string) error {
 		return errStopped
 	default:
 	}
-	a.compactor.requestCompaction(compaction.TriggerManual, focus)
+	a.compactor.requestCompaction(compaction.TriggerManual, focus, "")
 
 	return nil
 }

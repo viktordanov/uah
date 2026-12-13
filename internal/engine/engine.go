@@ -236,8 +236,9 @@ type Run interface {
 	// the summary focused on focus when it is not empty.
 	Compact(focus string) error
 	// Clear drops the context before the next model request: the model
-	// starts fresh in the same session.
-	Clear() error
+	// starts fresh in the same session. Echo the request ID on success
+	// so an older job cannot acknowledge a newer clear.
+	Clear(id string) error
 	// Interrupt stops the run gracefully.
 	Interrupt()
 	// Kill stops the run at once.

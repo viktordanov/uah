@@ -88,13 +88,15 @@ type compactor struct {
 	// pending is the compaction asked for, "" when none: manual (/compact)
 	// or clear (/clear), which wins over manual. focus is what a /compact
 	// asked the summary to focus on.
-	pending   compaction.Trigger
-	focus     string
-	boundary  clearBoundary
-	scopes    *pendingScopes
-	clear     *liveClear
-	afterTool afterToolDelivery
-	used      int64 // the last response's total tokens; 0 when unknown
+	pending        compaction.Trigger
+	pendingClearID string // session request without a prepared marker
+	clearErr       error  // never send old history after an unsuccessful clear
+	focus          string
+	boundary       clearBoundary
+	scopes         *pendingScopes
+	clear          *liveClear
+	afterTool      afterToolDelivery
+	used           int64 // the last response's total tokens; 0 when unknown
 	// reasoned are the reasoning tokens behind the session's reasoning
 	// items, from its responses, for the estimates (compaction.Estimator).
 	reasoned compaction.Reasoned
@@ -122,9 +124,11 @@ type compactor struct {
 }
 
 type compactionJob struct {
-	clear  *liveClear
-	done   chan struct{}
-	cancel context.CancelFunc
+	clearing bool
+	clearID  string
+	clear    *liveClear
+	done     chan struct{}
+	cancel   context.CancelFunc
 	// interrupted is set before done closes: the request that waited must
 	// not go out, since the run is stopping.
 	interrupted bool
@@ -136,11 +140,11 @@ var errTooLarge = errors.New("the context does not fit the model's window")
 
 // requestCompaction compacts (or clears) before the next model request;
 // focus is what the summary should focus on (manual only).
-func (c *compactor) requestCompaction(t compaction.Trigger, focus string) {
+func (c *compactor) requestCompaction(t compaction.Trigger, focus, clearID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.pending != compaction.TriggerClear {
-		c.pending, c.focus = t, focus
+	if t == compaction.TriggerClear || c.pending != compaction.TriggerClear {
+		c.pending, c.focus, c.pendingClearID = t, focus, clearID
 	}
 }
 
@@ -231,8 +235,11 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 	focus := c.focus
 	c.pending, c.focus = "", ""
 	ctx, cancel := context.WithCancel(c.ctx)
-	job := &compactionJob{done: make(chan struct{}), cancel: cancel, clear: c.clear}
-	c.job, c.clear = job, nil
+	job := &compactionJob{
+		done: make(chan struct{}), cancel: cancel, clear: c.clear,
+		clearing: trigger == compaction.TriggerClear, clearID: c.pendingClearID,
+	}
+	c.job, c.clear, c.pendingClearID = job, nil, ""
 	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, boundary: boundary})
 
 	return job

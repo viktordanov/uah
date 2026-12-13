@@ -367,16 +367,16 @@ func (r *run) SetServiceTier(tier string) error { return r.agent.SetServiceTier(
 func (r *run) SetAdaptiveEffort(v string) error { return r.agent.SetAdaptiveEffort(v) }
 func (r *run) SetMode(m approval.Mode) error    { return r.agent.SetMode(m) }
 func (r *run) Compact(focus string) error       { return r.agent.Compact(focus) }
-func (r *run) Clear() error                     { return r.agent.Clear() }
+func (r *run) Clear(id string) error            { return r.agent.Clear(id) }
 
 // Only runs with context preparation enabled need asynchronous delivery.
 type preparedRun struct{ *run }
 
 // Direct callers bypass the session's asynchronous reservation.
-func (r preparedRun) Clear() error {
+func (r preparedRun) Clear(id string) error {
 	r.ReserveClear()
 
-	return r.run.Clear()
+	return r.run.Clear(id)
 }
 
 func (r preparedRun) ReserveClear() { r.agent.compactor.reserveClear() }

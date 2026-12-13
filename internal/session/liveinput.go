@@ -118,7 +118,7 @@ func (s *Session) finishPreparation(run engine.LivePreparer, job *liveInput, del
 	if job.input != nil {
 		s.steerSent(*job.input)
 	} else {
-		s.clearPending = true // until the engine starts the clear
+		s.clearPending = true // until the engine confirms the clear
 	}
 	if job.reply != nil {
 		job.reply()

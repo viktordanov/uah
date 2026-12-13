@@ -152,7 +152,7 @@ type Session struct {
 	compactPending bool
 	// compactFocus is what the pending /compact asked the summary to focus on.
 	compactFocus string
-	// clearPending is a /clear the engine has not started yet.
+	// clearPending is a /clear the engine has not confirmed yet.
 	clearPending bool
 	clearID      string // empty for an older sidecar
 	// held are injected messages waiting for the next run (Inject).

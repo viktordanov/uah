@@ -76,7 +76,7 @@ func (c *compactor) reserveClear() {
 		c.clear = &liveClear{ready: make(chan struct{})}
 	}
 	c.clear.preparing++
-	c.pending, c.focus = compaction.TriggerClear, ""
+	c.pending, c.focus, c.pendingClearID = compaction.TriggerClear, "", ""
 }
 
 // Arm the observer before the first inbox submission can reach the store.
@@ -162,7 +162,7 @@ func (d *afterToolDelivery) record(item sessionstore.Item) {
 }
 
 func (c *compactor) clearingLocked() bool {
-	return c.pending == compaction.TriggerClear || c.job != nil && c.job.clear != nil
+	return c.pending == compaction.TriggerClear || c.job != nil && c.job.clearing
 }
 
 type permissionsPreparedKey struct{}
@@ -213,6 +213,10 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 		if c.clearingLocked() {
 			c.mu.Unlock()
 			return true, nil
+		}
+		if failure := c.clearErr; failure != nil {
+			c.mu.Unlock()
+			return false, failure
 		}
 		wait := c.afterTool.ready
 		if wait == nil {
@@ -371,6 +375,12 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			c.mu.Unlock()
 			return nil, err
 		}
+		// The original waiter may already have been canceled by a
+		// steer. Its replacement must observe the same failed clear.
+		if err := c.clearErr; err != nil && !c.clearingLocked() {
+			c.mu.Unlock()
+			return nil, err
+		}
 		job := c.startOrJoinLocked(req, opts, boundary) //nolint:contextcheck // the job deliberately outlives the request
 		c.mu.Unlock()
 		if job == nil {
@@ -387,10 +397,13 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			return nil, ctx.Err()
 		}
 		c.mu.Lock()
-		again := c.clearingLocked()
+		again, failure := c.clearingLocked(), c.clearErr
 		c.mu.Unlock()
 		if again {
 			continue
+		}
+		if failure != nil {
+			return nil, failure
 		}
 		if g := job.clear; g != nil {
 			return g.notes[g.present(req.Input):], nil
