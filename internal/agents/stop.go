@@ -44,7 +44,7 @@ func (m *Manager) checkStop(c *child, check stopCheck) {
 	if d.Block && reason != "" && c.stopStreak < maxStopContinuations {
 		c.stopStreak++
 		m.mu.Unlock()
-		if _, err := m.submit(c, reason, session.SendAfterRun); err == nil {
+		if _, err := m.submitWithContext(c, reason, 0, session.SendAfterRun); err == nil {
 			return
 		}
 		m.mu.Lock()

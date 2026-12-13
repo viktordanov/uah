@@ -369,6 +369,13 @@ func Handoff(outcomes []Outcome, seeded int) []Outcome {
 // the later wait that reports its exit are distinct calls.
 func (r Request) keepResults(skip []string) []string {
 	skip = append(skip, r.Outstanding...)
+	for _, notice := range r.Notices {
+		if notice.Call > 0 && notice.Call < len(r.Input) {
+			if call, ok := r.Input[notice.Call].Data.(llm.ToolCall); ok {
+				skip = append(skip, call.CallID)
+			}
+		}
+	}
 	for id := range repeatedCalls(r.Input) {
 		skip = append(skip, id)
 	}

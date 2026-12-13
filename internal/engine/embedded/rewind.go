@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,8 +19,10 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/images"
+	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
 var _ engine.Rewinder = (*Engine)(nil)
@@ -63,17 +66,17 @@ func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engin
 	if err := compaction.OpenRewinds(dir, sessionID).Append(cut); err != nil {
 		return engine.Rewound{}, nil, err
 	}
-	dropped := externalInputs(items[from:])
-	e.last.rewind(sessionID, len(dropped), dropped[0].Text, cut.Tokens)
+	dropped := externalInputs(items[from:], 0)
+	e.last.rewind(sessionID, len(dropped), dropped[0].Text, cut.Tokens, items[from:]...)
 
 	return engine.Rewound{At: cut.At, MessageID: messageID, Tokens: cut.Tokens}, held, nil
 }
 
 // rewindPoint finds where a rewind to the message cuts: at its input, or at
 // the first of the inputs just before it, which reached the agent with it.
-// A developer message before them stays, such as the prepared context a
-// rewind to the first message would otherwise drop.
-// held includes the input IDs so a rewind preserves notification origin.
+// Adjacent task rules go with the task. All other developer messages
+// stay, including the first baseline and a fork's scratch correction.
+// held includes input IDs to preserve notification origin.
 func rewindPoint(items []sessionstore.Item, messageID string) (from int, held []core.UserInput, err error) {
 	at := slices.IndexFunc(items, func(it sessionstore.Item) bool {
 		in, ok := it.Data.(inbox.Input)
@@ -84,23 +87,32 @@ func rewindPoint(items []sessionstore.Item, messageID string) (from int, held []
 		return 0, nil, errNotInContext
 	}
 	from = at
-	for from > 0 && items[from-1].Kind == sessionstore.ItemInput && !developer(items[from-1]) {
+	for from > 0 && items[from-1].Kind == sessionstore.ItemInput {
+		in, _ := items[from-1].Data.(inbox.Input)
+		if in.Kind == inbox.InputDeveloper && taskRule(in) == "" {
+			break
+		}
 		from--
 	}
 	if callsWithoutStatus(items[:from]) {
 		return 0, nil, errMidTool
 	}
-	held = externalInputs(items[from:at])
+	held = externalInputs(items[:at], from)
 
 	return from, held, nil
 }
 
-// developer reports whether the item is a developer message, the
-// harness's context, which a rewind keeps.
-func developer(item sessionstore.Item) bool {
-	in, ok := item.Data.(inbox.Input)
+// taskRule requires both a tagged ID and an exact update. An ordinary
+// developer message quoting an instruction is not part of the task.
+func taskRule(in inbox.Input) string {
+	if in.Kind == inbox.InputDeveloper && strings.HasPrefix(string(in.ID), preparedID) {
+		var text string
+		if json.Unmarshal(in.Payload, &text) == nil && contextprep.IsTaskUpdate(text) {
+			return text
+		}
+	}
 
-	return ok && in.Kind == inbox.InputDeveloper
+	return ""
 }
 
 // callsWithoutStatus reports whether a tool call among the items has no
@@ -127,17 +139,26 @@ func callsWithoutStatus(items []sessionstore.Item) bool {
 	return len(open) > 0
 }
 
-// externalInputs are the user-role inputs among the items, in order.
-func externalInputs(items []sessionstore.Item) []core.UserInput {
+// Carry the discovery mode in force at each external input. The
+// opening control may precede the cut, or be in the cut itself.
+func externalInputs(items []sessionstore.Item, from int) []core.UserInput {
+	var tasks discoveryTasks
 	var out []core.UserInput
-	for _, it := range items {
+	for i, it := range items {
 		in, ok := it.Data.(inbox.Input)
-		if !ok || in.Kind != inbox.InputExternal {
+		if ok && in.Kind == inbox.InputControl {
+			tasks.observe(i, in)
+		}
+		if i < from || !ok || in.Kind != inbox.InputExternal {
 			continue
 		}
 		var text string
 		if json.Unmarshal(in.Payload, &text) == nil {
-			out = append(out, core.UserInput{ID: string(in.ID), Text: text})
+			id := string(in.ID)
+			if tasks.disabled && uahsession.DiscoverPaths(id) {
+				id = uahsession.NoDiscoveryPrefix + id
+			}
+			out = append(out, core.UserInput{ID: id, Text: text})
 		}
 	}
 
@@ -228,7 +249,7 @@ func (c *cutStore) AppendTurn(ctx context.Context, id session.ID, turn session.T
 // the context the last response before them reported. A request that does
 // not end that way is forgotten, so /context never shows what the model no
 // longer sees.
-func (l *lastRequests) rewind(sessionID string, n int, first string, used int64) {
+func (l *lastRequests) rewind(sessionID string, n int, first string, used int64, dropped ...sessionstore.Item) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	last, ok := l.sessions[sessionID]
@@ -247,6 +268,26 @@ func (l *lastRequests) rewind(sessionID string, n int, first string, used int64)
 		delete(l.sessions, sessionID)
 
 		return
+	}
+	// The cached request has no message IDs. Trim only the exact scoped
+	// messages that the store cut just before the first user input.
+	var rules []string
+	for _, item := range dropped {
+		in, _ := item.Data.(inbox.Input)
+		if in.Kind == inbox.InputExternal {
+			break
+		}
+		if text := taskRule(in); text != "" {
+			rules = append(rules, text)
+		}
+	}
+	for _, rule := range slices.Backward(rules) {
+		if at == 0 || !sameText(last.req.Input[at-1], rule) {
+			delete(l.sessions, sessionID)
+
+			return
+		}
+		at--
 	}
 	last.req.Input, last.input, last.output = slices.Clone(last.req.Input[:at]), used, nil
 	l.sessions[sessionID] = last

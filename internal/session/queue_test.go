@@ -15,6 +15,8 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -142,4 +144,132 @@ func TestSession_RestoresAQueueLongerThanTheEventBuffer(t *testing.T) {
 	assert.True(t, slices.Equal(want, texts(run.req.Messages)), "they go out with the next message")
 	run.finish(core.StatusOK)
 	h.until(isType[session.Idle])
+}
+
+func TestSession_RestoresOriginalSubmission(t *testing.T) {
+	dir := t.TempDir()
+	eng := newFakeEngine(fakeCaps{LiveInput: true})
+	opts := session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceTUI}
+	s, err := session.Open(t.Context(), eng, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	h := &harness{t: t, eng: eng, s: s}
+	_, err = s.Submit("work")
+	require.NoError(t, err)
+	run := h.nextRun()
+	run.sink(core.TurnStarted{At: time.Now(), Turn: 1})
+	h.until(isType[core.TurnStarted])
+	const typed = "провери api/main.go"
+	const combined = typed + "\n\nprivate/key.go"
+	in, err := s.SendWithContext(combined, len(typed), session.SendAfterRun)
+	require.NoError(t, err)
+	_, err = s.Submit(combined)
+	require.NoError(t, err)
+	_, err = s.SendWithContext(combined, 0, session.SendAfterRun)
+	require.NoError(t, err)
+	queuedOnDisk(t, dir, s.ID(), combined, combined, combined)
+	require.NoError(t, s.Close())
+	opts.Resumed, opts.ID = true, s.ID()
+	resumed, err := session.Open(t.Context(), eng, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	h = &harness{t: t, eng: eng, s: resumed}
+	h.until(isType[session.Idle])
+	_, err = resumed.Submit("go")
+	require.NoError(t, err)
+	inputs := h.nextRun().req.Messages
+	require.Len(t, inputs, 4)
+	require.NotEqual(t, in.ID, inputs[0].ID)
+	for i, want := range []string{typed, combined, "", "go"} {
+		assert.Equal(t, want, session.UserText(inputs[i].ID, inputs[i].Text))
+	}
+	queuedOnDisk(t, dir, s.ID())
+}
+
+// An idle clear needs no text to persist. Opening and closing, starting
+// a run and a manual compaction cannot consume the pending clear.
+func TestSession_ClearSurvivesReopenUntilCommitted(t *testing.T) {
+	dir := t.TempDir()
+	opts := session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceTUI}
+	eng := newFakeEngine(fakeCaps{})
+	open := func() *harness {
+		t.Helper()
+		s, err := session.Open(t.Context(), eng, opts)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		opts.ID, opts.Resumed = s.ID(), true
+		return &harness{t: t, eng: eng, s: s}
+	}
+	h := open()
+	require.NoError(t, h.s.Clear())
+	require.NoError(t, h.s.Close())
+	require.NoError(t, open().s.Close())
+	sc, found, err := session.ReadSidecar(dir, opts.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEmpty(t, sc.ClearID)
+	for _, outcome := range []string{"manual", "failed", "interrupted", "started", "committed"} {
+		trigger := compaction.TriggerClear
+		if outcome == "manual" {
+			trigger = compaction.TriggerManual
+		}
+		h = open()
+		_, err := h.s.Submit("continue")
+		require.NoError(t, err)
+		r := h.nextRun()
+		require.True(t, r.opts.Clear)
+		require.Equal(t, sc.ClearID, r.opts.ClearID)
+		r.sink(engine.CompactionStarted{At: time.Now(), Trigger: trigger, ClearID: r.opts.ClearID})
+		h.until(isType[engine.CompactionStarted])
+		if outcome != "started" {
+			done := engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: r.opts.ClearID, Interrupted: outcome == "interrupted"}
+			if outcome == "failed" {
+				done.Err = "save failed"
+			}
+			r.sink(done)
+			h.until(isType[engine.Compacted])
+		}
+		r.finish(core.StatusOK)
+		h.until(isType[session.Idle])
+		require.NoError(t, h.s.Close())
+	}
+	h = open()
+	_, err = h.s.Submit("next")
+	require.NoError(t, err)
+	last := h.nextRun()
+	require.False(t, last.opts.Clear)
+	require.Empty(t, last.opts.ClearID)
+}
+
+// The prior run can acknowledge a durable clear after another request
+// has superseded it. Both the live event and the startup acknowledgement
+// must leave the new clear pending, even with no change to the queue.
+func TestSession_ClearIgnoresEarlierAcknowledgement(t *testing.T) {
+	dir := t.TempDir()
+	eng := newFakeEngine(fakeCaps{})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: settings(), SessionsDir: dir, Source: session.SourceTUI})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	h := &harness{t: t, eng: eng, s: s}
+	require.NoError(t, s.Clear())
+	_, err = s.Submit("continue")
+	require.NoError(t, err)
+	r := h.nextRun()
+	first := r.opts.ClearID
+	require.NotEmpty(t, first)
+	require.NoError(t, s.Clear())
+	r.opts.ClearApplied(first)
+	r.sink(engine.CompactionStarted{At: time.Now(), Trigger: compaction.TriggerClear, ClearID: first})
+	h.until(isType[engine.CompactionStarted])
+	r.sink(engine.Compacted{At: time.Now(), Trigger: compaction.TriggerClear, ClearID: first})
+	h.until(isType[engine.Compacted])
+	r.finish(core.StatusOK)
+	h.until(isType[session.Idle])
+	require.NoError(t, s.Close())
+	sc, found, err := session.ReadSidecar(dir, s.ID())
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, sc.ClearPending)
+	assert.NotEmpty(t, sc.ClearID)
+	assert.NotEqual(t, first, sc.ClearID)
 }

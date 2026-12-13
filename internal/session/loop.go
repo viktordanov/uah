@@ -13,8 +13,9 @@ import (
 // Commands and internal events handled by the loop.
 type (
 	cmdSubmit struct {
-		text string
-		when When
+		userBytes int
+		text      string
+		when      When
 	}
 	cmdInterrupt   struct{ gentle bool }
 	cmdSteerQueued struct{}
@@ -88,8 +89,7 @@ func (s *Session) loop() { //nolint:gocyclo // a dispatch switch over a closed s
 	for msg := range s.in {
 		switch m := msg.(type) {
 		case request:
-			value, err := s.handle(m.cmd)
-			m.reply <- reply{value: value, err: err}
+			s.handleRequest(m)
 		case cmdClose:
 			if s.run == nil && s.state != StateStarting {
 				s.sessionEnd(s.ctx)
@@ -190,6 +190,8 @@ func (s *Session) handle(cmd any) (any, error) {
 		return s.onGoalTool(c)
 	case cmdGoalNext:
 		return s.continueInRun(), nil
+	case cmdGoalAccept:
+		return s.acceptGoalTurn(c), nil
 	}
 
 	return nil, fmt.Errorf("unknown session command %T", cmd)

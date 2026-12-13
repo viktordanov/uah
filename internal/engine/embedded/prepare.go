@@ -1,20 +1,17 @@
 package embedded
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/google/uuid"
 
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/operation"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/instructions"
@@ -23,50 +20,173 @@ import (
 	"github.com/viktordanov/uah/internal/shellenv"
 )
 
-// Context preparation: a new session, a subagent's included, starts with
-// a developer message before its first user message, the prepared context
-// (internal/contextprep) that the adapters gather from the session's
-// facts. The system prompt stays the same, byte for byte, and the message
-// is recorded with the session, so the prompt cache holds. Resumed and
-// forked sessions get none: theirs is in their history. A fork's is its
-// parent's, which names the parent's $TMPDIR, so its first run gets a
-// developer message that names its own (forkNote), after the copied
-// history, so the request keeps the parent's prefix.
+// prepare leaves the system prompt and recorded prefix byte-for-byte
+// unchanged. A new session or /clear gets a baseline. At a submit,
+// including a resumed or forked session's, only changed facts follow.
+func (w *wiring) prepare(ctx context.Context, req core.Request, s *preparedState, messages []core.UserInput, clearID string) liveBatch {
+	reset := clearID != ""
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	checkout := contextprep.CurrentCheckout(ctx, req.Workspace)
+	root := s.workspaceKey(req.Workspace)
+	workspace := root + "." + fingerprint(fmt.Sprintf("%q", checkout))
+	state, policy := w.permissions(req)
+	f := w.facts(req, policy) //nolint:contextcheck,nolintlint // Linux probes bwrap with its own timeout.
+	if s.draft != nil && ctx.Err() != nil {
+		return liveBatch{}
+	}
+	f.Checkout = &checkout
+	permissions := permissionFingerprint(state.mode, policy.ReadOnly, f)
+	var corrections []core.UserInput
+	if s.draft == nil && s.changedWorkspace(root) {
+		// Relative mentions from the old workspace must not cross a
+		// later live clear just because their tasks are unanswered.
+		s.pending.tasks, s.recovered = nil, nil
+		// A new baseline supersedes the old topics but must never
+		// restore the last readable project from a different directory.
+		if reset {
+			s.lastProject = ruleUpdate{}
+		} else {
+			corrections = s.withdrawRules(corrections)
+		}
+	}
+	project := s.project(req, f)
+	var clearBase *preparedState
+	var deferred *deferredScopes
+	if !s.opened || reset {
+		// Only record what the baseline actually delivers. When the
+		// project has changed since setup, its own correction (and its
+		// fingerprint) may not be durable yet after an interruption.
+		var version string
+		if project.inPrompt {
+			version = project.version
+			s.lastProject = ruleUpdate{} // the prompt supplies the new baseline
+		}
+		text := contextprep.Prepare(ctx, f, w.modules(req).Adapters()...)
+		corrections = append(corrections, contextMessage(cmp.Or(text, contextprep.Empty), workspace, permissions, version))
+		s.opened = true
+		// A pending steer survives the clear. Recheck its named paths
+		// from scratch, discarding changes for unrelated earlier tasks.
+		var pending string
+		scopes := &s.pending
+		if reset && s.draft != nil {
+			// A clear builds a complete replacement on the worker, not
+			// just a delta. Only the live task queue keeps changing.
+			clearBase, s.draft = s.draft.base, nil
+			scopes = &clearBase.pending
+		}
+		s.paths, pending, deferred = scopes.paths(s.directoryRules)
+		if pending != "" {
+			// Keep only the first surviving input's digest in the opaque ID.
+			corrections[0].ID = preparedID + liveBaseline + pending + "." + strings.TrimPrefix(corrections[0].ID, preparedID)
+		}
+		if reset {
+			corrections[0].ID = markClear(corrections[0].ID, clearID, clearBase == nil)
+		}
+		s.archiveBaseline(corrections[0].ID, project)
+		s.recent = contextprep.NewRecent(version == omittedRulesVersion)
+		s.delivered = nil
+		prior := s.directoryRules
+		s.directoryRules = nil
+		s.known = map[string]string{
+			contextprep.WorkspaceTopic: workspace, contextprep.SandboxTopic: permissions, contextprep.InstructionsTopic: version,
+		}
+		s.carryPendingDirectories(prior)
+	}
+	corrections = s.change(corrections, contextprep.WorkspaceTopic, workspace, contextprep.Update(contextprep.WorkspaceTopic, checkout.Correction()))
+	if permissions != s.known[contextprep.SandboxTopic] {
+		corrections = s.change(corrections, contextprep.SandboxTopic, permissions, w.permissionUpdate(ctx, req, state.mode, f))
+	}
+	var out []core.UserInput
+	var retry *deferredSteer
+	if s.source != nil {
+		corrections = s.projectChange(corrections, project)
+		retry = s.afterClear(corrections, messages)
+		out = s.withTaskRules(corrections, messages)
+	} else {
+		out = append(s.withdrawRules(corrections), messages...)
+	}
+	batch := liveBatch{messages: out}
+	if clearBase != nil {
+		batch.commit = func() []core.UserInput {
+			clearBase.acceptClear(s, state, corrections, deferred)
 
-// prepared adds the prepared context, as a developer message, before the
-// messages of a new session, when context preparation is on, or a fork's
-// correction before the messages of its first run. req has the session's
-// ID.
-func (w *wiring) prepared(ctx context.Context, req core.Request, messages []core.UserInput) []core.UserInput {
-	if note := w.forkNote(req); note != "" {
-		return append([]core.UserInput{{ID: uuid.NewString(), Text: note, Role: core.RoleDeveloper}}, messages...)
-	}
-	if !w.e.cfg.ContextPreparation {
-		return messages
-	}
-	_, err := os.Stat(filepath.Join(w.l.SessionsDir, req.SessionID+".session.jsonl"))
-	if !errors.Is(err, fs.ErrNotExist) {
-		return messages // resumed or forked
-	}
-	text := contextprep.Prepare(ctx, w.facts(req), w.modules(req).Adapters()...) //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
-	if text == "" {
-		return messages
+			return out
+		}
+	} else if draft := s.draft; draft != nil {
+		batch.commit = func() []core.UserInput {
+			return draft.base.acceptSteer(state, draft.paths, out, retry)
+		}
+	} else {
+		s.modes.remember(state, corrections)
 	}
 
-	return append([]core.UserInput{{ID: uuid.NewString(), Text: text, Role: core.RoleDeveloper}}, messages...)
+	return batch
+}
+
+// liveInput handles a steer or a clear (nil input). Developer notices
+// never trigger Git probes, discovery or fresh context messages.
+func (w *wiring) liveInput(req core.Request) func(context.Context, *core.UserInput, string) liveBatch {
+	return func(ctx context.Context, in *core.UserInput, clearID string) liveBatch {
+		if in == nil {
+			if w.prepared == nil {
+				return liveBatch{}
+			}
+
+			return w.prepare(ctx, req, w.prepared.liveDraft(), nil, ensureClearID(clearID))
+		}
+		messages := w.withMentions(req, []core.UserInput{*in})
+		if w.prepared != nil && in.Role != core.RoleDeveloper {
+			return w.prepare(ctx, req, w.prepared.liveDraft(), messages, "")
+		}
+
+		return liveBatch{messages: messages}
+	}
+}
+
+// The fork's session-local $TMPDIR gets its own note. Persistent budgets
+// and deadlines have their own messages too. Neither invalidates the
+// sandbox fingerprint.
+func permissionFingerprint(mode approval.Mode, readOnly []string, f contextprep.Facts) string {
+	return fingerprint(fmt.Sprintf("%q/%q/%t/%q/%q", mode, f.Sandbox.Mode, f.Sandbox.Network, f.Sandbox.WritableRoots, readOnly))
+}
+
+func (w *wiring) permissionUpdate(ctx context.Context, req core.Request, mode approval.Mode, f contextprep.Facts) string {
+	text := fmt.Sprintf("Current permission mode: %s. This replaces the earlier sandbox guidance.", cmp.Or(mode, approval.ModeWorkspace))
+	if f.Sandbox.Mode != "" {
+		notes := contextprep.SandboxNotes{Modules: w.modules(req)}
+		text += "\n" + notes.Correction(ctx, f)
+		text += fmt.Sprintf("\nSandbox network access: %t.", f.Sandbox.Network)
+		if mode.Sandbox() == sandbox.WorkspaceWrite && len(f.Sandbox.WritableRoots) == 0 {
+			text += "\nNo additional writable roots."
+		}
+	} else if w.e.cfg.Sandbox != nil && mode.Sandbox() != sandbox.FullAccess {
+		text += "\nNo sandbox is available here. Commands require approval."
+	} else {
+		text += "\nCommands have no active sandbox."
+	}
+
+	return contextprep.Update(contextprep.SandboxTopic, text)
 }
 
 // forkNote is what a fork's first run is told of its own $TMPDIR, when
 // the history it copied names its parent's (Engine.Fork, forkTempPath);
 // "" otherwise. Once the run's store records it, the wiring removes the
 // file (doneForkNote), so a later run does not repeat it.
-func (w *wiring) forkNote(req core.Request) string {
+func (w *wiring) forkNote(req core.Request, messages []core.UserInput) string {
 	parent, err := os.ReadFile(forkTempPath(w.l.SessionsDir, req.SessionID))
 	if err != nil || w.e.cfg.Sandbox == nil {
 		return ""
 	}
 
-	return fmt.Sprintf(forkTempNote, session.TempDir(w.l.SessionsDir, req.SessionID), parent)
+	dir := session.TempDir(w.l.SessionsDir, req.SessionID)
+	for _, m := range messages {
+		if strings.HasPrefix(m.ID, preparedID) && m.Role == core.RoleDeveloper && contextprep.Topic(m.Text) == contextprep.SandboxTopic && strings.Contains(m.Text, dir) {
+			return fmt.Sprintf(compaction.ForkNotePrefix+". The new sandbox note gives your scratch directory. %s belongs to your parent.", parent)
+		}
+	}
+
+	return fmt.Sprintf(forkTempNote, dir, parent)
 }
 
 // doneForkNote removes a fork's note once the store has recorded the run's
@@ -84,7 +204,7 @@ const forkTempNote = compaction.ForkNotePrefix + ", with a session of your own: 
 // the instruction files in its system prompt, or the ones its system
 // prompt leaves out, the shell its commands run in, and the sandbox of its
 // permission mode when it starts, with the session's private $TMPDIR.
-func (w *wiring) facts(req core.Request) contextprep.Facts {
+func (w *wiring) facts(req core.Request, p permissionView) contextprep.Facts {
 	f := contextprep.Facts{
 		Workspace: req.Workspace, GOOS: runtime.GOOS,
 		MaxOutputLength: operation.DefaultMaxOutputLength,
@@ -92,23 +212,20 @@ func (w *wiring) facts(req core.Request) contextprep.Facts {
 		InstructionsOff: w.e.cfg.InstructionsOff,
 		ToolBridge:      w.offersBridge(w.e.scope(req.SessionID), policyDisallow(w.e.cfg.Tools, w.e.scope(req.SessionID).disallow(req.DisallowedTools))),
 	}.WithEnvironment(w.getenv, w.commandEnv())
-	if instructions.HasProject(req.SystemPrompt) {
-		f.InstructionFiles = w.e.cfg.InstructionFiles
-	} else {
-		f.OmittedInstructionFiles = w.e.cfg.InstructionFiles // a system prompt that replaces uah's: /review's
+	if !f.InstructionsOff {
+		if w.e.cfg.hostPrompt(req.SystemPrompt) && instructions.HasProject(req.SystemPrompt) {
+			f.InstructionFiles = w.e.cfg.InstructionFiles
+		} else {
+			f.OmittedInstructionFiles = w.e.cfg.InstructionFiles // a replacement prompt such as /review's
+		}
 	}
-	if w.e.cfg.Sandbox == nil {
-		return f
-	}
-	mode := w.mode.get().Sandbox()
-	p := w.policy(req, mode)
-	if mode == sandbox.FullAccess {
+	if w.e.cfg.Sandbox == nil || p.Mode == sandbox.FullAccess {
 		return f
 	}
 	if _, err := p.Wrap([]string{f.Shell}); err != nil {
 		return f // no sandbox on this system: commands ask instead
 	}
-	f.Sandbox = contextprep.Sandbox{Mode: string(mode), Network: p.Network, TempDir: p.TempDir}
+	f.Sandbox = contextprep.Sandbox{Mode: string(p.Mode), Network: p.Network, TempDir: p.TempDir, WritableRoots: p.additional}
 
 	return f
 }

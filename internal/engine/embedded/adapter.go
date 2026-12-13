@@ -15,6 +15,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 )
 
@@ -39,9 +40,9 @@ type switcher struct {
 	seen func(llm.Request, llm.Response, string, remoteItem)
 	// cacheKey, when set, replaces the session's ID as the prompt cache key.
 	cacheKey string
-	// tools, when set, rewrites each request's tools, such as Bash for the
-	// run's current permission mode.
-	tools func([]llm.Tool) []llm.Tool
+	// permissions, when set, keeps Bash and the prepared context in
+	// step with the run's current permission mode.
+	permissions func(context.Context, llm.Request) llm.Request
 	// images, when set, gives the model the images pasted into user
 	// messages (images.go).
 	images func(llm.Request) llm.Request
@@ -128,8 +129,24 @@ func (v variant) effortName(e llm.ReasoningEffort) string {
 	return string(e)
 }
 
+// Keep an empty baseline in the session history until replay and
+// compaction have seen it. Omit only this reserved developer message
+// from model calls, including the calls that summarize the history.
+func withoutEmptyPreparation(items []llm.Item) []llm.Item {
+	empty := func(item llm.Item) bool {
+		msg, ok := item.Data.(llm.Message)
+		return ok && item.Type == llm.ItemMessage && msg.Role == llm.RoleDeveloper && msg.Text == contextprep.Empty
+	}
+	if !slices.ContainsFunc(items, empty) {
+		return items
+	}
+
+	return slices.DeleteFunc(slices.Clone(items), empty)
+}
+
 // respond sends req; updates reports whether it carried effort updates.
 func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (resp llm.Response, updates bool, err error) {
+	req.Input = withoutEmptyPreparation(req.Input)
 	_, compacting := ctx.Value(remoteCallKey{}).(*remoteCall)
 	_, retry := ctx.Value(noUpdatesKey{}).(bool)
 	s.mu.Lock()
@@ -168,8 +185,8 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 	if v.ultra || v.persistent {
 		req.Model.ReasoningEffort = "" // the client's extension sends the effort
 	}
-	if s.tools != nil {
-		req.Tools = s.tools(req.Tools)
+	if s.permissions != nil && ctx.Value(permissionsPreparedKey{}) == nil {
+		req = s.permissions(ctx, req)
 	}
 	if s.images != nil {
 		req = s.images(req)
@@ -301,6 +318,7 @@ func (s *switcher) direct() llm.Adapter { return s.directKind(kindDirect) }
 
 func (s *switcher) directKind(kind string) llm.Adapter {
 	return adapterFunc(func(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
+		req.Input = withoutEmptyPreparation(req.Input)
 		s.mu.Lock()
 		v, model := s.variant, s.model
 		if req.Model.ID != "" && req.Model.ID != model && v.tier == "ultrafast" {

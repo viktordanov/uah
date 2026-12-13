@@ -35,7 +35,7 @@ Contents:
 
 ## Features
 
-- **[Context preparation](#context-preparation):** every new session starts with one developer message of facts about its shell, sandbox, git state, and loaded instruction files, built from Markdown modules you can extend.
+- **[Context preparation](#context-preparation):** Markdown modules supply the session’s shell, sandbox, Git and instruction facts. uah appends corrections as the work changes.
 - **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [check disk usage](docs/guide.md#54-list-search-and-delete-sessions) (`uah sessions du`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
 - **[Subagents](docs/guide.md#33-subagents-and-agent-files):** Codex's multi-agent tools (`spawn_agent`, `send_input`, `wait_agent`), run in parallel in the background, with roles from Markdown or TOML agent files, per-subagent model and effort, and `fork_context`.
 - **[Goals](docs/guide.md#32-goals):** `/goal <objective>` continues the agent until it marks the goal complete with `update_goal`, up to 16 goal turns in one run, within a token budget, a cap on continuations, and no-progress guards.
@@ -163,10 +163,12 @@ uah keeps everything of its own in `~/.uah`, not `~/.codex`; the [configuration]
 
 ---
 
-<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go" -->
+<!-- memoria:section id="context" files="cmd/uah/context.go cmd/uah/prompts.go internal/app/context.go internal/systemskills/skills/uah-customization/SKILL.md" -->
 ## Context preparation
 
 Every new session, a subagent's included, starts with one message of facts the model would otherwise learn by failing: which shell runs its commands and which constructs break there (fish, zsh, macOS's bash 3.2, BSD flags), what the sandbox lets it write and where its private `$TMPDIR` is, the git branch and status, which AGENTS.md and CLAUDE.md files are already loaded, and how to size command output. In the agent benchmark, v1.8.0 took 13% less wall time and ran 39% fewer failed commands than v1.7.5, which had no such message.
+
+On submit, resume or fork, uah appends corrections when the Git checkout, applied permissions or project instructions change. Earlier messages stay in place. The context preview and the session list only additional writable roots the sandbox accepts. Moving the session to another workspace retires the old directory rules. If the project or workspace directory is replaced while a run is live, a patch must wait until uah can verify the instructions again. A task naming `api/main.go` also gets the rules in `api/`. If a patch introduces a target with unseen rules, `apply_patch` returns them for review before writing.
 
 The text comes from Markdown modules with front matter that says when each applies. Add your own in `~/.uah/prompts/context.d/`, share a project's in `.uah/context.d/`, or turn on a library module (`go`, `python-venv`, `node`, `rust`, `docker`, `git-lfs`) with `[context] modules = ["go"]`. `uah context` shows which modules apply in a workspace and why:
 
@@ -301,7 +303,7 @@ Each part of uah is documented next to its code:
 | [Engine](internal/engine/README.md) | uah-core run in process, and what varies by provider and model |
 | [Patches](internal/patch/README.md) | `apply_patch`, its format, and its diffs |
 | [Instructions](internal/instructions/README.md) | AGENTS.md discovery, the system prompt, and skills |
-| [Context preparation](internal/contextprep/README.md) | The message every new session starts with |
+| [Context preparation](internal/contextprep/README.md) | Opening facts and later corrections |
 | [Sandbox](internal/sandbox/README.md) | Seatbelt and bubblewrap profiles |
 | [Approvals](internal/approval/README.md), [rules](internal/rules/README.md), [auto-review](internal/review/README.md) | Who decides that a command runs, and in what order |
 | [Hooks](internal/hooks/README.md) | Every hook event and its payload |

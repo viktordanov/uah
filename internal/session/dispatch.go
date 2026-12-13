@@ -4,22 +4,22 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/hooks"
 )
 
 // onSubmit accepts a message and sends it through its UserPromptSubmit hooks,
 // or dispatches it directly when there are none to wait for.
 func (s *Session) onSubmit(c cmdSubmit) core.UserInput {
-	input := core.UserInput{ID: uuid.NewString(), Text: c.text}
+	checking := s.hooks.jobs != nil && (s.hooks.runner.Has(hooks.UserPromptSubmit, "") || s.hooks.runner.Has(hooks.SessionStart, ""))
+	input := core.UserInput{ID: inputID(c.text, c.userBytes, checking), Text: c.text}
 	s.afterTool[input.ID] = c.when == SendAfterTool
 	s.emit(InputQueued{At: time.Now(), Input: input, AfterTool: s.afterTool[input.ID]})
 	s.hooks.stopStreak = 0
 	s.hooks.stopGen++ // a pending Stop hook no longer decides anything
-	if s.hooks.jobs != nil && (s.hooks.runner.Has(hooks.UserPromptSubmit, "") || s.hooks.runner.Has(hooks.SessionStart, "")) {
+	if checking {
 		// Through the worker even without UserPromptSubmit hooks, so the
 		// SessionStart context is ready and the order is kept.
 		s.hooks.checking = append(s.hooks.checking, pendingInput{input: input, steer: c.when == SendNow})
@@ -40,20 +40,19 @@ func (s *Session) onSubmit(c cmdSubmit) core.UserInput {
 	return input
 }
 
-// onWithdraw takes back a message that is waiting for its hooks or queued,
-// and reports whether it found one.
+// onWithdraw takes back a message until the loop sends it, including
+// while hooks or the live context worker are still preparing it.
 func (s *Session) onWithdraw(id string) bool {
 	if i := slices.IndexFunc(s.hooks.checking, func(p pendingInput) bool { return p.input.ID == id }); i >= 0 {
 		s.hooks.checking = slices.Delete(s.hooks.checking, i, i+1)
-		s.emit(InputWithdrawn{At: time.Now(), ID: id})
-
-		return true
+	} else if !s.withdrawPreparing(id) {
+		i := slices.IndexFunc(s.queue, func(in core.UserInput) bool { return in.ID == id })
+		if i < 0 {
+			return false
+		}
+		s.queue = slices.Delete(s.queue, i, i+1)
 	}
-	i := slices.IndexFunc(s.queue, func(in core.UserInput) bool { return in.ID == id })
-	if i < 0 {
-		return false
-	}
-	s.queue = slices.Delete(s.queue, i, i+1)
+	delete(s.afterTool, id)
 	s.emit(InputWithdrawn{At: time.Now(), ID: id})
 
 	return true
@@ -92,13 +91,8 @@ func (s *Session) dispatch(input core.UserInput, steer bool) {
 		s.queue = nil
 		s.startRun(inputs)
 	case StateRunning:
-		if steer {
-			if err := s.run.Send(input); err == nil {
-				s.markSent([]core.UserInput{input})
-				s.live = append(s.live, input)
-
-				return
-			}
+		if steer && s.sendSteer(input) {
+			return
 		}
 		s.queue = append(s.queue, input)
 		if steer {
@@ -128,6 +122,14 @@ func (s *Session) sendAfterTool() {
 		return
 	}
 	steer := slices.DeleteFunc(slices.Clone(s.queue), func(in core.UserInput) bool { return !s.afterTool[in.ID] })
+	if len(steer) == 0 {
+		return
+	}
+	// The coordinator may have started the next request before the
+	// session saw ToolFinished. Keep the whole batch queued in that case.
+	if run, ok := s.run.(engine.LivePreparer); ok && !run.ReserveAfterTool(steer) {
+		return
+	}
 	s.queue = slices.DeleteFunc(s.queue, func(in core.UserInput) bool { return s.afterTool[in.ID] })
 	for _, in := range steer {
 		delete(s.afterTool, in.ID)
@@ -217,6 +219,7 @@ func (s *Session) interruptLive() {
 	s.declinePending(true) // a run waiting for the user cannot stop
 	switch s.state {
 	case StateRunning:
+		s.cancelPreparations()
 		s.state = StateStopping
 		s.run.Interrupt()
 	case StateStarting:

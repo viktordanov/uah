@@ -6,6 +6,7 @@ import (
 	"github.com/sahilm/fuzzy"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/models"
 	"github.com/viktordanov/uah/internal/session"
@@ -186,7 +187,7 @@ func (s State) fileSuggestions(draft string, at int) []Suggestion {
 	}
 	out := make([]Suggestion, 0, len(paths))
 	for _, f := range paths {
-		out = append(out, Suggestion{Label: f, Draft: draft[:at] + f + " "})
+		out = append(out, Suggestion{Label: f, Draft: draft[:at] + instructions.FileMention(f) + " "})
 	}
 
 	return out

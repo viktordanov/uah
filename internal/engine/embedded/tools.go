@@ -209,7 +209,7 @@ func (w *wiring) withSandbox(registry tool.Registry, req core.Request) tool.Regi
 	policy := func() sandbox.Policy { return w.policy(req, w.mode.get().Sandbox()) }
 	for _, d := range registry.StaticDefinitions() {
 		if d.Tool.Name == tool.BashName {
-			w.bashTools = bashTools(d.Tool, policy)
+			w.bash = &d.Tool
 		}
 	}
 
@@ -238,18 +238,17 @@ func (w *wiring) withAgents(registry tool.Registry, req core.Request) tool.Regis
 	return withAgents(registry, offered, a.ToolNames(), req.DisallowedTools)
 }
 
-// parentSettings are the settings the run's children start with: the
-// session's as they are when a child starts, or, for a run without them,
-// the run's model, effort, service tier, and adaptive effort as it started
-// and its permission mode now.
+// parentSettings supplies the session's latest model settings, but only
+// the permission mode the running parent actually took. A change during
+// startup, or one for a different workspace, waits for the next run.
 func (w *wiring) parentSettings(req core.Request) func() engine.LiveSettings {
-	if w.settings != nil {
-		return w.settings
-	}
 	start := engine.LiveSettings{Model: req.Model, Effort: req.Effort, ServiceTier: w.tier, AdaptiveEffort: w.adaptive}
 
 	return func() engine.LiveSettings {
 		s := start
+		if w.settings != nil {
+			s = w.settings()
+		}
 		s.Mode = w.mode.get()
 
 		return s
@@ -295,6 +294,14 @@ func (w *wiring) mcpGate(ctx context.Context, never bool) mcpGate {
 // with its private temporary directory, the sandbox scripts read-only, and
 // the session's grants as more writable roots (withGrants).
 func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
+	p, _ := w.policyVersion(req, mode)
+
+	return p
+}
+
+// The live permission note and Bash need the same validated roots.
+func (w *wiring) policyVersion(req core.Request, mode sandbox.Mode) (sandbox.Policy, uint64) {
+	var version uint64
 	p := *w.e.cfg.Sandbox
 	p.Mode, p.Workspace = mode, req.Workspace
 	p.TempDir = uahsession.TempDir(w.l.SessionsDir, req.SessionID)
@@ -304,7 +311,9 @@ func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
 	}
 	switch mode {
 	case sandbox.WorkspaceWrite:
-		p = withGrants(p, w.grants.Roots())
+		roots, v := w.grants.RootsVersion()
+		version = v
+		p = withGrants(p, roots)
 	case sandbox.ReadOnly:
 		// network_access is [sandbox_workspace_write]'s, as in Codex,
 		// whose read-only sandbox has no network: a /review's reviewer
@@ -317,7 +326,7 @@ func (w *wiring) policy(req core.Request, mode sandbox.Mode) sandbox.Policy {
 		p.SetEnv = map[string]string{toolbridge.TokenVar: w.bridge.token}
 	}
 
-	return p
+	return p, version
 }
 
 // withGrants adds the granted directories to the policy's writable roots,

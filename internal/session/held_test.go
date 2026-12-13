@@ -70,6 +70,8 @@ func TestSession_KeepsHeldMessagesAcrossRestarts(t *testing.T) {
 	run := h.nextRun()
 	require.Len(t, run.req.Messages, 2)
 	assert.Equal(t, res.Text(), run.req.Messages[0].Text)
+	assert.True(t, session.IsReportID(run.req.Messages[0].ID))
+	assert.False(t, session.IsReportID(run.req.Messages[1].ID))
 	assert.Equal(t, "why?", run.req.Messages[1].Text)
 	run.sink(core.UserMessage{At: time.Now(), ID: run.req.Messages[0].ID, Text: res.Text()})
 	heldOnDisk(t, dir, resumed.ID())
@@ -201,5 +203,31 @@ func TestSession_HeldNotificationIDs(t *testing.T) {
 			run.finish(core.StatusOK)
 			h.until(isType[session.Idle])
 		})
+	}
+}
+
+func TestSubmissionBytes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id      string
+		n       int
+		limited bool
+		want    string
+	}{
+		{"ordinary", 0, false, "世\n\nhook"},
+		{"uah-submitted-3-id", 3, true, "世"},
+		{session.NoDiscoveryPrefix + "uah-submitted-3-id", 3, true, "世"},
+		{"uah-submitted-2-id", 2, true, ""},
+		{"uah-submitted-4-id", 4, true, ""},
+		{"uah-submitted-9-id", 9, true, "世\n\nhook"},
+		{"uah-submitted-20-id", 20, true, ""},
+		{"uah-submitted-9", 0, true, ""},
+		{"uah-submitted-NaN-id", 0, true, ""},
+		{"uah-report-id", 0, true, ""},
+	} {
+		n, limited := session.SubmissionBytes(tc.id)
+		assert.Equal(t, tc.n, n, tc.id)
+		assert.Equal(t, tc.limited, limited, tc.id)
+		assert.Equal(t, tc.want, session.UserText(tc.id, "世\n\nhook"), tc.id)
 	}
 }

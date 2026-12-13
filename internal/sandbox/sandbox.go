@@ -107,6 +107,25 @@ func (p Policy) Writable() []string {
 	return out
 }
 
+// AdditionalWritableRoots returns the configured and granted roots the
+// sandbox accepts in workspace-write mode, in their canonical spelling.
+// It leaves out implicit roots such as the workspace and scratch directory.
+// For display only: the original policy still governs each command.
+func (p Policy) AdditionalWritableRoots() []string {
+	if p.Mode != WorkspaceWrite || len(p.WritableRoots) == 0 {
+		return nil
+	}
+	l := p.layout()
+	var out []string
+	for _, r := range l.roots {
+		if r.additional && l.canWrite(r.root) {
+			out = append(out, r.root)
+		}
+	}
+
+	return out
+}
+
 // candidates are the roots the mode names, as given.
 func (p Policy) candidates() []string {
 	switch p.Mode {
@@ -141,9 +160,10 @@ type layout struct {
 // or because of it (protected, ReadOnly paths spelled under it included),
 // and its ReadOnly paths alone, which bubblewrap binds specially.
 type rootLayout struct {
-	root      string
-	protected []string
-	readOnly  []string
+	root       string
+	additional bool
+	protected  []string
+	readOnly   []string
 }
 
 // layout spells the policy. A ReadOnly path that does not spell might be
@@ -165,7 +185,7 @@ func (p Policy) layout() layout {
 	// paths do not spell: a root that holds one would otherwise open
 	// what they protect, so it is left out too.
 	var failed []string
-	for _, r := range p.candidates() {
+	for i, r := range p.candidates() {
 		if r == "" {
 			continue
 		}
@@ -175,10 +195,18 @@ func (p Policy) layout() layout {
 
 			continue
 		}
-		if slices.ContainsFunc(l.roots, func(have rootLayout) bool { return have.root == root }) || l.insideReadOnly(root) {
+		// candidates puts explicit roots between the workspace and
+		// temporary roots. An implicit root can also be named explicitly.
+		extra := p.Mode == WorkspaceWrite && i > 0 && i <= len(p.WritableRoots)
+		if j := slices.IndexFunc(l.roots, func(have rootLayout) bool { return have.root == root }); j >= 0 {
+			l.roots[j].additional = l.roots[j].additional && extra
+			continue
+		}
+		if l.insideReadOnly(root) {
 			continue
 		}
 		if rl, ok := l.rootLayout(root); ok {
+			rl.additional = extra
 			l.roots = append(l.roots, rl)
 		} else {
 			failed = append(failed, root)

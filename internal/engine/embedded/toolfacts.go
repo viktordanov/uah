@@ -35,6 +35,7 @@ type toolHistory struct {
 	overlap   map[marker]bool
 	launches  map[shellKey][]toolStart
 	notes     map[string]int
+	notices   []patchResult
 	events    []toolEvent
 	seeded    int
 	built     toolBoundary
@@ -65,6 +66,7 @@ type toolStart struct {
 	at marker
 	// Unverified until the matching typed operation succeeds.
 	imagePath string
+	patchCall bool
 }
 
 func anchored(at marker, outcome compaction.Outcome) toolStart {
@@ -100,6 +102,7 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 			at := marker{id: call.CallID, n: h.counts[call.CallID]}
 			h.checkOverlap(at)
 			start := anchored(at, compaction.Outcome{CallID: call.CallID, Started: seq})
+			start.patchCall = call.Name == patch.ToolName
 			if call.Name == tool.ViewImageName {
 				start.imagePath = compaction.Argument(call.Arguments, "path")
 			}
@@ -144,6 +147,10 @@ func (h *toolHistory) status(s sessionstore.ToolCallStatus, seq uint64) {
 		}
 	}
 	delete(h.calls, key)
+	if start.patchCall && patchRefusal(s.Status, s.Operations) {
+		h.recordNotice(start.at, s.Status.Error)
+		return
+	}
 	op, ok := completedOperation(s)
 	if s.Status.Error != "" || !ok {
 		return
@@ -334,14 +341,15 @@ func (h *toolHistory) resolved(event toolEvent) (toolStart, bool) {
 // dispatches the request. Freeze the event count and outstanding calls
 // there. Their state can change while a hook or a summary is running.
 type toolBoundary struct {
-	events int
-	open   []marker
+	notices int
+	events  int
+	open    []marker
 }
 
 // atTurn runs under the history lock. Never reuse the previous slice:
 // a compaction job can outlive the request that started it.
 func (h *toolHistory) atTurn() toolBoundary {
-	b := toolBoundary{events: len(h.events)}
+	b := toolBoundary{events: len(h.events), notices: len(h.notices)}
 	for _, call := range h.calls {
 		b.open = append(b.open, call.at)
 	}

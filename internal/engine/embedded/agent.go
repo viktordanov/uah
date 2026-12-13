@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -27,12 +29,12 @@ type agent struct {
 	// compactor, mode, and stopApprovals are set once the agent is wired.
 	compactor *compactor
 	mode      *modeCell
-	// stopApprovals ends the hooks and approvals in progress, which the
-	// coordinator waits for before it reads an interrupt.
+	// stopApprovals also releases the coordinator from a goal probe
+	// before it reads a graceful stop from the inbox.
 	stopApprovals context.CancelFunc
-	// mentioned is a message with the skills it mentions before it
-	// (withMentions).
-	mentioned func(core.UserInput) []core.UserInput
+	// prepare supplies skills and context corrections for a live input,
+	// or a fresh baseline for a clear (nil input).
+	prepare func(context.Context, *core.UserInput, string) liveBatch
 
 	interrupted atomic.Bool
 	stopOnce    sync.Once
@@ -72,10 +74,55 @@ func (a *agent) Kill()      { a.Terminate() }
 // Send delivers a message to the running agent, after the skills it
 // mentions.
 func (a *agent) Send(in core.UserInput) error {
-	messages := []core.UserInput{in}
-	if a.mentioned != nil {
-		messages = a.mentioned(in)
+	return a.prepareLive(a.ctx, &in, "")()
+}
+
+// Clear drops the context before the next model request (/clear).
+func (a *agent) Clear(id string) error { return a.prepareLive(a.ctx, nil, id)() }
+
+// Preparing messages never submits them. A clear records the new
+// baseline first so it is durable on resume. The session retries a
+// clear next run if this one ends before the record is saved.
+func (a *agent) prepareLive(ctx context.Context, in *core.UserInput, clearID string) func() error {
+	var batch liveBatch
+	if a.prepare != nil {
+		batch = a.prepare(ctx, in, clearID)
+	} else if in != nil {
+		batch.messages = []core.UserInput{*in}
 	}
+
+	return func() error {
+		select {
+		case <-a.done:
+			return errStopped
+		default:
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var reserved bool
+		if in == nil {
+			var superseded bool
+			reserved, superseded = a.compactor.expectClear(batch.messages)
+			if superseded {
+				return nil
+			}
+		}
+		if batch.commit != nil {
+			batch.messages = batch.commit()
+		}
+		if err := a.deliver(batch.messages); err != nil {
+			return err
+		}
+		if in == nil && !reserved {
+			a.compactor.requestCompaction(compaction.TriggerClear, "", clearID)
+		}
+
+		return nil
+	}
+}
+
+func (a *agent) deliver(messages []core.UserInput) error {
 	for _, m := range messages {
 		input, err := messageInput(m)
 		if err != nil {
@@ -92,6 +139,13 @@ func (a *agent) Send(in core.UserInput) error {
 // messageInput is a message as the inbox takes it: the user's, or a
 // developer message (core.RoleDeveloper) such as the prepared context.
 func messageInput(in core.UserInput) (inbox.Input, error) {
+	// The coordinator drops the inbox ID when it builds model input.
+	// Quote a lookalike while its origin is still known, so a notification
+	// cannot replace the genuine prepared baseline or a retained update.
+	if in.Role == core.RoleDeveloper && !strings.HasPrefix(in.ID, preparedID) &&
+		(contextprep.IsPrepared(in.Text) || contextprep.Topic(in.Text) != "") {
+		in.Text = "Quoted developer message\n" + in.Text
+	}
 	payload, err := json.Marshal(in.Text)
 	if err != nil {
 		return inbox.Input{}, fmt.Errorf("failed to encode message: %w", err)
@@ -144,19 +198,7 @@ func (a *agent) Compact(focus string) error {
 		return errStopped
 	default:
 	}
-	a.compactor.requestCompaction(compaction.TriggerManual, focus)
-
-	return nil
-}
-
-// Clear drops the context before the next model request (/clear).
-func (a *agent) Clear() error {
-	select {
-	case <-a.done:
-		return errStopped
-	default:
-	}
-	a.compactor.requestCompaction(compaction.TriggerClear, "")
+	a.compactor.requestCompaction(compaction.TriggerManual, focus, "")
 
 	return nil
 }

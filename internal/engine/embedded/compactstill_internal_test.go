@@ -1,6 +1,8 @@
 package embedded
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +13,9 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/patch"
 )
 
 // TestAfterAuto_StopsWhenCompactingFreedNothing: the first response after
@@ -53,10 +57,8 @@ func TestAfterAuto_StopsWhenCompactingFreedNothing(t *testing.T) {
 	assert.Nil(t, c.afterAutoLocked(243_800))
 }
 
-// TestTailOf_OnTheCompactedView: the tail is measured at the end of the
-// rewritten request, as many items as the history has after the covered,
-// however few the covered became.
-func TestTailOf_OnTheCompactedView(t *testing.T) {
+// The retained prefix can be much shorter than the covered history.
+func TestPendingTokensOnCompactedView(t *testing.T) {
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
 	}
@@ -72,7 +74,9 @@ func TestTailOf_OnTheCompactedView(t *testing.T) {
 	require.NoError(t, err)
 	require.Less(t, len(view), len(history))
 
-	tail := tailOf(view, len(history)-1-rec.Covered)
+	prefix, err := compaction.Apply(history[:1+rec.Covered], rec)
+	require.NoError(t, err)
+	tail := pendingTokens(view, len(prefix))
 	assert.Equal(t, compaction.EstimateTokens(history[len(history)-2:]), tail, "the skill and its message")
 }
 
@@ -89,4 +93,111 @@ func TestPendingCount(t *testing.T) {
 		msg(llm.RoleDeveloper, "<skill>\n<name>s</name>\n</skill>"), msg(llm.RoleUser, "$s now")}
 	assert.Equal(t, 2, pendingCount(input, 1), "keeping the last call: the call is kept, not pending")
 	assert.Equal(t, 0, pendingCount(input, 6), "a clear that covers it all")
+}
+
+// The summary promotes the receipt's policy, replacing the same pending
+// developer input. The original tail length would subtract the summary.
+func TestAutoCompactionPromotedNotice(t *testing.T) {
+	msg := func(role llm.Role, text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+	}
+	rule := contextprep.Update(contextprep.DirectoryPrefix+"api", "new policy")
+	text := "paused\n\n" + rule
+	n := compaction.PatchNotice{Call: 1, Result: 2, Source: "receipt", Sizes: []int{len(rule)}}
+	n.Hash = n.Digest(text)
+	input := []llm.Item{
+		msg(llm.RoleSystem, "system"),
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "p", Name: patch.ToolName}},
+		{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "p", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}},
+		msg(llm.RoleAssistant, "done"), msg(llm.RoleDeveloper, rule), msg(llm.RoleUser, "next"),
+	}
+	automatic := compaction.TriggerAuto
+	rec, err := compaction.NewRecord(input, strings.Repeat("x", 40_000), automatic, "m", time.Now())
+	require.NoError(t, err)
+	rec.Notices = []compaction.PatchNotice{n}
+	makeCompactor := func() *compactor {
+		t.Helper()
+		client := &scriptedClient{replies: []func() (llm.Response, error){func() (llm.Response, error) {
+			return llm.Response{Usage: llm.Usage{InputTokens: 9_900}}, nil
+		}}}
+		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+		require.NoError(t, err)
+
+		return &compactor{ctx: t.Context(), next: sw, window: 20_000, settings: compaction.Settings{Percent: 50}, emit: func(core.Event) {}}
+	}
+	c := makeCompactor()
+	warning, _ := c.stillFull(input, nil, rec, automatic)
+	assert.Contains(t, warning, "automatic compaction stops")
+	rec.Summary = strings.Repeat("x", 7_000)
+	for _, kind := range []string{"pending", "joins summary", "large late result", "changed policy"} {
+		t.Run(kind, func(t *testing.T) {
+			first, history := input, append([]llm.Item(nil), input...)
+			if kind == "joins summary" {
+				first = input[:1+rec.Covered]
+			}
+			if kind == "large late result" {
+				history = append(history, llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "late", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: strings.Repeat("x", 4_000)}}}})
+			}
+			if kind == "changed policy" {
+				history[4] = msg(llm.RoleDeveloper, contextprep.Update(contextprep.DirectoryPrefix+"api", "changed policy"))
+			}
+			c := makeCompactor()
+			warning, prefix := c.stillFull(first, nil, rec, automatic)
+			require.Empty(t, warning)
+			require.Equal(t, 3, prefix)
+			c.autoPrefix = prefix
+			c.record, c.measureAuto, c.settled = &rec, true, true
+			view, err := compaction.Apply(history, rec)
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(view), 4)
+			require.Equal(t, compaction.SummaryMessage(rec.SummaryText()), view[2])
+			_, err = c.Respond(t.Context(), llm.Request{Input: history}, llm.RequestOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, compaction.EstimateTokens(view[3:]), c.autoTail)
+			if kind == "large late result" {
+				assert.Zero(t, c.autoFailures)
+			} else {
+				assert.Equal(t, maxAutoFailures, c.autoFailures)
+			}
+		})
+	}
+}
+
+// A remote summary and ledger, followed by a verbatim call, all count
+// as retained. A fresh permission note before the call must not move
+// the result into the measured pending turn.
+func TestPendingTokensWithRemoteAndKeptCall(t *testing.T) {
+	msg := func(role llm.Role, text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+	}
+	input := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleAssistant, "done"),
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "a", Name: "Bash"}},
+		{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "a", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: strings.Repeat("x", 4_000)}}}},
+		msg(llm.RoleDeveloper, "<skill>\n<name>big</name>\n</skill>"), msg(llm.RoleUser, "$big now"),
+	}
+	rec, err := compaction.NewRecordCovering(input, 1, "", compaction.TriggerAuto, "m", time.Now())
+	require.NoError(t, err)
+	rec.Remote = []byte(`{"type":"compaction","encrypted_content":"opaque"}`)
+	rec.Ledger = "kept ledger"
+	client := &recordingClient{}
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+	require.NoError(t, err)
+	note := msg(llm.RoleDeveloper, "permission update")
+	sw.permissions = func(_ context.Context, req llm.Request) llm.Request {
+		req.Input = slices.Insert(slices.Clip(req.Input), 3, note)
+
+		return req
+	}
+	c := &compactor{ctx: t.Context(), next: sw, window: 20_000, settings: compaction.Settings{Percent: 50}, emit: func(core.Event) {}}
+	warning, prefix := c.stillFull(input, nil, rec, compaction.TriggerAuto)
+	require.Empty(t, warning)
+	require.Equal(t, 5, prefix)
+	c.record, c.measureAuto, c.settled, c.autoPrefix = &rec, true, true, prefix
+	_, err = c.Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
+	require.NoError(t, err)
+	require.Len(t, client.reqs, 1)
+	require.Len(t, client.reqs[0].Input, 8)
+	require.Equal(t, note, client.reqs[0].Input[3])
+	assert.Equal(t, compaction.EstimateTokens(input[4:]), c.autoTail)
 }

@@ -286,7 +286,9 @@ func printTranscript(w io.Writer, info session.Info, runs []session.LoadedRun) {
 		for _, e := range r.Events {
 			switch m := e.(type) {
 			case core.DeveloperMessage:
-				fmt.Fprintf(w, "  (%s, %d bytes)\n", developerLabel(m.Text), len(m.Text))
+				if m.Text != contextprep.Empty {
+					fmt.Fprintf(w, "  (%s, %d bytes)\n", developerLabel(m.Text), len(m.Text))
+				}
 			case core.UserMessage:
 				if contextprep.IsPrepared(m.Text) { // a session from before the developer role
 					fmt.Fprintf(w, "  (prepared context, %d bytes)\n", len(m.Text))

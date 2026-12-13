@@ -10,8 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
@@ -144,25 +142,51 @@ func (s *Session) saveSettings(settings Settings) {
 	}
 }
 
-// saveQueue keeps the unsent messages (queued, steers waiting for the run,
-// waiting for hooks) in the sidecar when they change; the loop calls it.
+// Save an unstarted clear with its unsent messages. A clear can be
+// accepted without any queued text or journaled replacement baseline.
 func (s *Session) saveQueue() {
-	var texts []string
-	for _, in := range slices.Concat(s.queue, s.startSteers) {
-		texts = append(texts, in.Text)
-	}
-	for _, p := range s.hooks.checking {
-		texts = append(texts, p.input.Text)
-	}
-	if s.sessionsDir == "" || slices.Equal(texts, s.savedQueue) {
+	if s.sessionsDir == "" {
 		return
 	}
-	s.savedQueue = texts
-	s.warnIf(updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Queued = texts
+	var texts []string
+	var sizes []int
+	limited := false
+	pending := s.clearPending
+	add := func(in core.UserInput) {
+		n := len(UserText(in.ID, in.Text))
+		limited = limited || n != len(in.Text)
+		texts = append(texts, in.Text)
+		sizes = append(sizes, n)
+	}
+	for _, job := range s.preparing.pending {
+		if job.input == nil {
+			// A previous clear can start while another is still waiting.
+			pending = true
+			continue
+		}
+		add(*job.input)
+	}
+	for _, in := range slices.Concat(s.queue, s.startSteers) {
+		add(in)
+	}
+	for _, p := range s.hooks.checking {
+		add(p.input)
+	}
+	if !limited {
+		sizes = nil
+	}
+	if pending == s.savedClear && s.clearID == s.savedClearID && slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) {
+		return
+	}
+	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
+		sc.Queued, sc.QueuedUserBytes, sc.ClearPending, sc.ClearID = texts, sizes, pending, s.clearID
 
 		return true
-	}))
+	})
+	if err == nil {
+		s.savedQueue, s.savedQueueBytes, s.savedClear, s.savedClearID = texts, sizes, pending, s.clearID
+	}
+	s.warnIf(err)
 }
 
 // restoreQueue queues again the messages the session kept when it closed
@@ -171,8 +195,20 @@ func (s *Session) saveQueue() {
 // so Open makes room for its events in the stream (queuedRoom).
 func (s *Session) restoreQueue(sc Sidecar, err error) {
 	s.warnIf(err)
-	for _, text := range sc.Queued {
-		in := core.UserInput{ID: uuid.NewString(), Text: text}
+	s.clearPending, s.savedClear = sc.ClearPending, sc.ClearPending
+	if sc.ClearPending {
+		s.clearID, s.savedClearID = sc.ClearID, sc.ClearID
+	}
+	s.savedQueueBytes = sc.QueuedUserBytes
+	for i, text := range sc.Queued {
+		n := len(text)
+		if len(sc.QueuedUserBytes) != 0 {
+			n = 0 // a damaged parallel array cannot establish authorship
+			if len(sc.QueuedUserBytes) == len(sc.Queued) {
+				n = sc.QueuedUserBytes[i]
+			}
+		}
+		in := core.UserInput{ID: inputID(text, n, false), Text: text}
 		s.queue = append(s.queue, in)
 		s.emit(InputQueued{At: time.Now(), Input: in})
 	}

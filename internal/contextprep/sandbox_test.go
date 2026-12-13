@@ -2,7 +2,10 @@ package contextprep_test
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 
@@ -48,14 +51,14 @@ func TestSandboxNotesPrepare(t *testing.T) {
 		},
 		{
 			name: "workspace-write on Linux",
-			f:    contextprep.Facts{GOOS: "linux", Shell: "/bin/bash", Sandbox: contextprep.Sandbox{Mode: "workspace-write", TempDir: sandboxTemp}},
+			f:    contextprep.Facts{GOOS: "linux", Shell: "/bin/bash", Sandbox: contextprep.Sandbox{Mode: "workspace-write", TempDir: sandboxTemp, WritableRoots: []string{"/extra", "/with spaces"}}},
 			want: "Sandbox: workspace-write. Commands can read any file and write the workspace, /tmp, and $TMPDIR; " +
-				".git, .uah, .agents, and .codex stay read-only.\n" + scratch,
+				".git, .uah, .agents, and .codex stay read-only.\n" + scratch + "\nAdditional writable roots: [\"/extra\" \"/with spaces\"].",
 		},
 		{
 			// A sandboxed session always has one; without, the $TMPDIR line has no value.
 			name: "read-only without a temp dir",
-			f:    contextprep.Facts{GOOS: "linux", Sandbox: contextprep.Sandbox{Mode: "read-only"}},
+			f:    contextprep.Facts{GOOS: "linux", Sandbox: contextprep.Sandbox{Mode: "read-only", WritableRoots: []string{"/extra"}}},
 			want: "Sandbox: read-only. Commands can read any file and write only $TMPDIR.",
 		},
 		{
@@ -68,6 +71,38 @@ func TestSandboxNotesPrepare(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, contextprep.SandboxNotes{}.Prepare(context.Background(), tc.f))
+			assert.Equal(t, tc.want, contextprep.SandboxNotes{}.Correction(t.Context(), tc.f))
 		})
 	}
+}
+
+func TestSandboxNotesCorrectionWithOverrides(t *testing.T) {
+	t.Parallel()
+	user := t.TempDir()
+	write(t, filepath.Join(user, "context", "sandbox", "tmpdir.md"), string(module("id: tmpdir\ndescription: custom cache\n", "Private files in {{tmpdir}}.")))
+	write(t, filepath.Join(user, "context", "sandbox", "processes.md"), string(module("id: processes\ndescription: hidden process listing\nenabled: false\n", "Private process note.")))
+	ms := contextprep.Load(contextprep.Sources{UserDir: user})
+	notes := contextprep.SandboxNotes{Modules: ms}
+	facts := contextprep.Facts{GOOS: "darwin", Sandbox: contextprep.Sandbox{Mode: "read-only", TempDir: sandboxTemp}}
+	text := notes.Correction(t.Context(), facts)
+	assert.Contains(t, text, "Private files in "+sandboxTemp)
+	assert.NotContains(t, text, "pgrep")
+	assert.NotContains(t, text, "Private process note.")
+	assert.Equal(t, notes.Prepare(t.Context(), facts), text)
+}
+
+func TestSandboxNotesBoundWritableRoots(t *testing.T) {
+	t.Parallel()
+	f := contextprep.Facts{Sandbox: contextprep.Sandbox{Mode: "workspace-write", WritableRoots: []string{"/short", "/" + strings.Repeat("重", contextprep.MaxAdapterBytes), "/must-not-fit"}}}
+	notes := contextprep.SandboxNotes{}
+	for _, text := range []string{notes.Correction(t.Context(), f), contextprep.Prepare(t.Context(), f, notes)} {
+		assert.True(t, utf8.ValidString(text))
+		assert.Contains(t, text, "workspace-write")
+		assert.Contains(t, text, "writable roots omitted")
+		assert.NotContains(t, text, "/must-not-fit")
+		assert.NotContains(t, text, "重", "never display half a root")
+	}
+	assert.LessOrEqual(t, len(notes.Correction(t.Context(), f)), contextprep.MaxAdapterBytes)
+	f.Sandbox.WritableRoots = []string{"/one", "/two"}
+	assert.Contains(t, notes.Correction(t.Context(), f), "Additional writable roots: [\"/one\" \"/two\"].")
 }

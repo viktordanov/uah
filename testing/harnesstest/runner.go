@@ -49,7 +49,7 @@ func (runnerRun) SetServiceTier(string) error    { return errNotLive }
 func (runnerRun) SetAdaptiveEffort(string) error { return errNotLive }
 func (runnerRun) SetMode(approval.Mode) error    { return errNotLive }
 func (runnerRun) Compact(string) error           { return errNotLive }
-func (runnerRun) Clear() error                   { return errNotLive }
+func (runnerRun) Clear(string) error             { return errNotLive }
 func (r runnerRun) Interrupt()                   { r.run.Interrupt() }
 func (r runnerRun) Kill()                        { r.run.Kill() }
 

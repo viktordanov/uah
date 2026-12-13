@@ -34,6 +34,7 @@ type patchPlan struct {
 	Cwd     string            `json:"cwd"`
 	Targets map[string]string `json:"targets,omitempty"`
 	Granted []string          `json:"granted,omitempty"`
+	Rules   *patchRuleCheck   `json:"rules,omitempty"`
 }
 
 // patchRegistry offers Codex's apply_patch tool, a custom tool whose input
@@ -82,7 +83,7 @@ func offersPatch(catalog *models.Manager, req core.Request) bool {
 // approver and ask that Bash escalations use (the ask lets the
 // auto-reviewer decide alone in auto mode).
 func (w *wiring) patchGate(ctx context.Context, req core.Request) patchGate {
-	g := patchGate{ctx: ctx, cwd: req.Workspace, approver: w.e.cfg.Approver, ask: w.ask, grants: w.grants}
+	g := patchGate{ctx: ctx, cwd: req.Workspace, approver: w.e.cfg.Approver, ask: w.ask, grants: w.grants, rules: w.patchRules(req.SessionID)}
 	if w.e.cfg.Sandbox != nil {
 		g.policy = func() sandbox.Policy { return w.policy(req, w.mode.get().Sandbox()) }
 	}
@@ -121,17 +122,29 @@ func (t patchTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	hunks, err := patch.Parse(text)
 	var targets patch.Targets
 	if err == nil {
-		targets = patchTargets(t.gate.cwd, hunks)
+		root, reason := t.gate.rules.targetRoot(t.gate.cwd)
+		if reason != "" {
+			return refuse(tool.ErrorStatus(reason, 0))
+		}
+		targets = patchTargets(t.gate.cwd, root, hunks)
 		_, err = targets.Compute(t.gate.cwd, hunks)
 	}
 	if err != nil {
 		return refuse(tool.ErrorStatus("apply_patch verification failed: "+err.Error(), 0))
 	}
-	granted, approved, reason := t.gate.check(ctx, hunks, targets, call.Arguments)
+	paths := patch.Paths(t.gate.cwd, hunks)
+	if reason := t.gate.forbidden(hunks, paths, targets); reason != "" {
+		return refuse(tool.ErrorStatus(reason, 0))
+	}
+	checked, reason := t.gate.rules.check(targets)
+	if reason != "" {
+		return t.gate.rules.refusal(call.CallID, reason)
+	}
+	granted, approved, reason := t.gate.check(ctx, paths, targets, call.Arguments)
 	if reason != "" {
 		return refuse(tool.ErrorStatus(reason, 0))
 	}
-	data, err := json.Marshal(patchPlan{Patch: text, Cwd: t.gate.cwd, Targets: targets, Granted: granted})
+	data, err := json.Marshal(patchPlan{Patch: text, Cwd: t.gate.cwd, Targets: targets, Granted: granted, Rules: checked})
 	if err != nil {
 		return refuse(tool.ErrorStatus(fmt.Sprintf("failed to encode the patch: %v", err), 0))
 	}
@@ -149,13 +162,17 @@ func (t patchTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	}
 }
 
-func (patchTranslator) TranslateResult(callID string, status tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
+func (t patchTranslator) TranslateResult(callID string, status tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
 	result := llm.ToolResult{CallID: callID}
 	text := func(s string) {
 		result.Output = append(result.Output, llm.ToolResultOutput{Kind: llm.ToolResultText, Value: s})
 	}
 	if status.Error != "" {
-		text(status.Error)
+		if patchRefusal(status, ops) {
+			text(t.gate.rules.notice(callID, status.Error))
+		} else {
+			text(status.Error)
+		}
 
 		return result, nil
 	}
@@ -209,6 +226,7 @@ type patchGate struct {
 	ask      approval.Ask
 	// grants are the session's grants (nil: none, and none added).
 	grants *sandbox.Grants
+	rules  *patchRules
 }
 
 // check returns the directories the patch made writable for the session
@@ -218,11 +236,7 @@ type patchGate struct {
 // for a symlink after the check fails the patch instead of leading it out
 // of the checked directories. check blocks while the user decides, at most
 // until ctx ends.
-func (g patchGate) check(ctx context.Context, hunks []patch.Hunk, targets patch.Targets, arguments string) (granted, approved []string, reason string) {
-	paths := patch.Paths(g.cwd, hunks)
-	if reason := g.forbidden(hunks, paths, targets); reason != "" {
-		return nil, nil, reason
-	}
+func (g patchGate) check(ctx context.Context, paths []string, targets patch.Targets, arguments string) (granted, approved []string, reason string) {
 	if g.policy == nil {
 		return nil, nil, ""
 	}
@@ -286,14 +300,18 @@ func (g patchGate) recheck(targets patch.Targets, approved []string) string {
 // (sandbox.Canonical), so two spellings of one file are one target, or
 // with its symlinks resolved when it does not spell, which the policy then
 // refuses.
-func patchTargets(cwd string, hunks []patch.Hunk) patch.Targets {
+func patchTargets(cwd, root string, hunks []patch.Hunk) patch.Targets {
 	targets := patch.Targets{}
 	for _, p := range patch.Paths(cwd, hunks) {
-		if target, ok := sandbox.Canonical(p); ok {
-			targets[p] = target
-		} else {
-			targets[p] = sandbox.ResolvePath(p)
+		// Keep the patch's spelling as its key, but resolve workspace
+		// paths without following the checked alias a second time.
+		target := p
+		if cwd != root {
+			if rel, err := filepath.Rel(cwd, p); err == nil && filepath.IsLocal(rel) {
+				target = filepath.Join(root, rel)
+			}
 		}
+		targets[p] = canonicalPath(target)
 	}
 
 	return targets

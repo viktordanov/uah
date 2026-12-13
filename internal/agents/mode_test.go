@@ -61,3 +61,42 @@ func TestAgents_ChildTakesTheParentsMode(t *testing.T) {
 	assert.Equal(t, approval.ModeReadOnly, child.Settings.Mode)
 	assert.Equal(t, "low", child.Settings.Effort, "the child's own effort, not the parent's")
 }
+
+// A workspace change has to wait for the next run. Its permission mode
+// must wait too, including for a child or fork of the current run.
+func TestAgents_PendingModeDoesNotReachAChild(t *testing.T) {
+	for _, fork := range []bool{false, true} {
+		gate := make(chan struct{})
+		args := `{"message":"CHILD-PENDING check"}`
+		if fork {
+			args = `{"message":"CHILD-PENDING check","fork_context":true}`
+		}
+		e := newEnv(t, agents.Config{},
+			fakellm.Reply{Gate: gate, Calls: []fakellm.Call{call("spawn_agent", args)}},
+			callWith("wait_agent", `{"targets":["ID"]}`),
+			fakellm.Reply{Text: "done"},
+		)
+		e.llm.Route("CHILD-PENDING", fakellm.Reply{Text: "checked"})
+		s, ev := e.open(t, false, e.sandboxed(t))
+		_, err := s.SetSettings(e.settings().WithMode(approval.ModeReadOnly))
+		require.NoError(t, err)
+		_, err = s.Submit("delegate")
+		require.NoError(t, err)
+		awaitRequests(t, e, "delegate", 1)
+		pending := e.settings().WithMode(approval.ModeWorkspace)
+		pending.Workspace = t.TempDir()
+		applied, err := s.SetSettings(pending)
+		close(gate)
+		require.NoError(t, err)
+		require.Equal(t, session.AppliedNextRun, applied)
+		require.Equal(t, "done", ev.finished().Answer)
+		child := requestWith(t, e, "CHILD-PENDING")
+		var defs strings.Builder
+		for _, d := range child.ToolDefs {
+			defs.Write(d)
+		}
+		assert.Contains(t, defs.String(), "Commands run in a read-only sandbox", "fork=%v", fork)
+		saved := childSaved(t, e, ids(lastParent(e))[0])
+		assert.Equal(t, approval.ModeReadOnly, saved.Mode, "fork=%v", fork)
+	}
+}

@@ -48,6 +48,9 @@ func TestHooks_UserPromptSubmit(t *testing.T) {
 	_, err = h.s.Submit("what day is it?")
 	require.NoError(t, err)
 	run := h.nextRun()
+	require.Len(t, run.req.Messages, 1)
+	input := run.req.Messages[0]
+	assert.Equal(t, "what day is it?", session.UserText(input.ID, input.Text))
 	assert.Equal(t, []string{"what day is it?\n\nToday is Tuesday."}, texts(run.req.Messages), "plain stdout is added as context")
 	ran := h.until(isType[session.HookRan]).(session.HookRan)
 	assert.Equal(t, "UserPromptSubmit", ran.Event)
@@ -80,6 +83,7 @@ func TestHooks_StopContinuesTheAgent(t *testing.T) {
 
 	next := h.nextRun()
 	assert.Equal(t, []string{"Now run the tests."}, texts(next.req.Messages))
+	assert.True(t, session.IsReportID(next.req.Messages[0].ID))
 	next.finish(core.StatusOK)
 	h.until(isType[session.Idle])
 	_, err = os.Stat(marker)

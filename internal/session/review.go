@@ -193,7 +193,7 @@ func (s *Session) onReview(c cmdReview) (reviewStart, error) {
 	if s.reviewStop != nil {
 		return reviewStart{}, errors.New("a review is already running")
 	}
-	id := uuid.NewString()
+	id := reportIDPrefix + uuid.NewString()
 	s.reviewStop, s.reviewerID = c.cancel, NewSubagentID()
 	settings := c.reviewer.ReviewSettings(s.settings)
 	s.emit(ReviewStarted{At: time.Now(), ID: id, Hint: c.hint, Model: settings.Model, Effort: settings.Effort, ReviewerID: s.reviewerID})

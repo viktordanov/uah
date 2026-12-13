@@ -66,6 +66,9 @@ func TestGrants_Add(t *testing.T) {
 	assert.Equal(t, []string{dir}, g.Roots())
 
 	var none *sandbox.Grants
+	roots, version := none.RootsVersion()
+	assert.Empty(t, roots)
+	assert.Zero(t, version)
 	assert.Empty(t, none.Roots())
 	assert.Zero(t, none.Version())
 	assert.False(t, none.Add(dir, sandbox.GrantApproved))
@@ -140,12 +143,17 @@ func TestGrants_Replaced(t *testing.T) {
 		require.NoError(t, os.Mkdir(dir, 0o755))
 		g := sandbox.NewGrants(base, nil)
 		require.True(t, g.Add(dir, sandbox.GrantApproved))
-		before := g.Version()
-		assert.Equal(t, []string{dir}, g.Roots(), name)
+		roots, before := g.RootsVersion()
+		assert.Equal(t, []string{dir}, roots, name)
+		assert.Equal(t, g.Version(), before)
 
 		replace(dir)
+		remaining, after := g.RootsVersion()
+		assert.Empty(t, remaining, name)
+		assert.Greater(t, after, before, name)
+		assert.Equal(t, after, g.Version())
 		assert.Empty(t, g.Roots(), name)
-		assert.Greater(t, g.Version(), before, name)
+		assert.Equal(t, []string{dir}, roots, "the old snapshot does not change")
 	}
 }
 
