@@ -26,6 +26,7 @@ type ruleSource struct {
 	// Keep the refusal through serialization to the patch job.
 	UnverifiedChain     bool `json:",omitempty"`
 	alias, projectAlias string
+	servers             []string // resource names for task discovery only
 }
 
 func (w *wiring) ruleSource(req core.Request) *ruleSource {
@@ -66,7 +67,12 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 		project.DisplayRoot = alias
 	}
 
-	return &ruleSource{Project: project, Workspace: workspace, UnverifiedChain: unverified, alias: alias, projectAlias: projectAlias}
+	source := &ruleSource{Project: project, Workspace: workspace, UnverifiedChain: unverified, alias: alias, projectAlias: projectAlias}
+	if cfg.MCP != nil {
+		source.servers = cfg.MCP.Names()
+	}
+
+	return source
 }
 
 // Startup reads each ancestor in the spelling supplied by the caller.
@@ -187,12 +193,14 @@ func (s ruleSource) workspaceSections(files []string) (string, string, error) {
 
 // taskPaths leaves out developer notes, skill bodies, images and MCP
 // resources, notifications and captured output. Only the user's explicit paths select nested directories.
-func taskPaths(m core.UserInput) []string {
+func taskPaths(m core.UserInput, servers ...string) []string {
 	if m.Role == core.RoleDeveloper || !session.DiscoverPaths(m.ID) {
 		return nil
 	}
 
-	return instructions.TaskPaths(mcp.SubmissionText(session.TaskText(m.ID, m.Text)))
+	text, _ := mcp.PathText(session.TaskText(m.ID, m.Text), servers)
+
+	return instructions.TaskPaths(text)
 }
 
 // localPaths accepts the spelling used to open the workspace. Convert
@@ -435,7 +443,7 @@ func (s *preparedState) pathRules(out, messages []core.UserInput) []core.UserInp
 	var paths []string
 	var pending []pendingScope
 	for _, m := range messages {
-		mentioned := s.source.localPaths(taskPaths(m))
+		mentioned := s.source.localPaths(taskPaths(m, s.source.servers...))
 		if s.draft == nil && len(mentioned) > 0 {
 			// A startup input can wait behind compaction before the
 			// provider sees it. A live steer registers only at acceptance.

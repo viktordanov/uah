@@ -133,6 +133,10 @@ func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Ite
 	if unanswered {
 		paths = make([]string, 0, 128)
 	}
+	var servers []string
+	if s.source != nil {
+		servers = s.source.servers
+	}
 	remaining := replayTaskBytes
 	for n := d.count - 1; n >= max(0, d.count-len(d.indices)) && len(paths) < 128; n-- {
 		i := d.indices[n%len(d.indices)]
@@ -140,7 +144,7 @@ func (d *discoveryTasks) restorePaths(s *preparedState, items []sessionstore.Ite
 			break
 		}
 		in, _ := items[i].Data.(inbox.Input)
-		text, used := replaySubmission(in, remaining)
+		text, used := replaySubmission(in, remaining, servers...)
 		remaining -= used
 		names := instructions.TaskPaths(text)
 		names = names[:min(len(names), 128-len(paths))]

@@ -429,6 +429,11 @@ func (s Scope) rule(reader *scopedReader, dir string, perFile, limit int) (Rule,
 	}
 	x := newIncluder(nil)
 	x.scoped = reader
+	// Nested rules start with their own full budget and expansion set.
+	// Only the startup user's file remains reserved by path and identity.
+	if initial := s.Initial; initial != nil {
+		x.initial = &initialIncludes{Owner: initial.Owner, OwnerID: initial.OwnerID}
+	}
 	f.own(x, s.Root)
 
 	return f.expand(x, limit)

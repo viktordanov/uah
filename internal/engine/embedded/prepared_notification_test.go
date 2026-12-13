@@ -155,6 +155,33 @@ func TestPreparedContextMCPResourcePaths(t *testing.T) {
 	}
 }
 
+func TestPreparedContextMCPMentionPaths(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "explicit"})
+	cfg := preparedConfig(e)
+	ruleFile(t, e.Workspace, "docs/AGENTS.md", "unrelated local rule")
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "requested local rule")
+	s, ev := preparedSession(t, cfg, e.settings(), "")
+	// A persisted resource survives even if its server is no longer configured.
+	prompt := "read @docs:123 and @api/main.go:12\n\n" + mcp.ResourceBlock("docs", "123", &sdk.ReadResourceResult{}, nil, nil)
+	send(t, s, ev, prompt)
+	id := s.ID()
+	require.NoError(t, s.Close())
+	ruleFile(t, e.Workspace, "docs/AGENTS.md", "updated local rule")
+	s, ev = preparedSession(t, cfg, e.settings(), id)
+	send(t, s, ev, "continue")
+	send(t, s, ev, "read docs/main.go")
+	requests := e.llm.Requests()
+	require.Len(t, requests, 3)
+	require.Contains(t, requests[0].UserTexts, prompt)
+	for _, r := range requests[:2] {
+		text := strings.Join(r.DeveloperTexts, "\n")
+		assert.NotContains(t, text, "unrelated local rule")
+		assert.NotContains(t, text, "updated local rule")
+		assert.Contains(t, text, "requested local rule")
+	}
+	assert.Contains(t, strings.Join(requests[2].DeveloperTexts, "\n"), "updated local rule")
+}
+
 func TestPreparedContextAbsoluteWorktreePaths(t *testing.T) {
 	e := newEnv(t, fakellm.Reply{Text: "received"}, fakellm.Reply{Text: "resumed"})
 	e.Workspace = filepath.Join(e.Workspace, ".codex", "worktrees", "project")

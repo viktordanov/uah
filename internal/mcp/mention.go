@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,18 +31,7 @@ const mentionTrim = ".,;:!?)]}'\""
 func Mentions(text string, servers []string) []Mention {
 	var out []Mention
 	for word := range strings.FieldsSeq(text) {
-		rest, ok := strings.CutPrefix(word, "@")
-		if !ok {
-			continue
-		}
-		// A colon can also be part of a configured server name.
-		// Prefer the longest matching name before the URI.
-		var m Mention
-		for _, server := range servers {
-			if uri, found := strings.CutPrefix(rest, server+":"); found && len(server) > len(m.Server) {
-				m = Mention{Server: server, URI: strings.TrimRight(uri, mentionTrim)}
-			}
-		}
+		m := resourceMention(word, servers)
 		if m.URI == "" {
 			continue
 		}
@@ -51,6 +41,24 @@ func Mentions(text string, servers []string) []Mention {
 	}
 
 	return out
+}
+
+func resourceMention(word string, servers []string) Mention {
+	rest, ok := strings.CutPrefix(word, "@")
+	if !ok {
+		return Mention{}
+	}
+	// A colon can also be part of a configured server name.
+	// Prefer the longest matching name before the URI.
+	var m Mention
+	for _, server := range servers {
+		tail, found := strings.CutPrefix(rest, server)
+		if found && len(server) > len(m.Server) && strings.HasPrefix(tail, ":") {
+			m = Mention{Server: server, URI: strings.TrimRight(tail[1:], mentionTrim)}
+		}
+	}
+
+	return m
 }
 
 // Blob is binary content for the message.
@@ -150,6 +158,53 @@ func SubmissionText(text string) string {
 	words, _ := beforeResources(body)
 
 	return words
+}
+
+// PathText masks recognized resource mentions before a task scanner can
+// interpret their URIs as filenames or line numbers. Keep the byte count
+// for replay budgets. A true result flag means a partial replay probe has
+// reached a resource boundary and can stop decoding the message.
+func PathText(text string, servers []string) (string, bool) {
+	body, _ := images.Split(text)
+	words, attached := beforeResources(body)
+	if !strings.Contains(words, "@") || !strings.Contains(words, ":") {
+		return words, attached
+	}
+	// An attachment can outlive its server configuration. Trust only
+	// the initial generated header. The body can forge later headers.
+	if attached {
+		if attr, ok := strings.CutPrefix(body[len(words):], "\n\n<resource server="); ok {
+			quoted, err := strconv.QuotedPrefix(attr)
+			if err != nil {
+				attached = false // a probe may have split the server name
+			} else if name, err := strconv.Unquote(quoted); err == nil && !slices.Contains(servers, name) {
+				servers = append(slices.Clip(servers), name)
+			}
+		}
+	}
+	if len(servers) == 0 {
+		return words, attached
+	}
+	var masked []byte
+	end := 0
+	for word := range strings.FieldsSeq(words) {
+		start := end + strings.Index(words[end:], word)
+		end = start + len(word)
+		if resourceMention(word, servers).URI == "" {
+			continue
+		}
+		if masked == nil {
+			masked = []byte(words)
+		}
+		for i := start; i < end; i++ {
+			masked[i] = ' '
+		}
+	}
+	if masked == nil {
+		return words, attached
+	}
+
+	return string(masked), attached
 }
 
 // ResourcesOmitted stands for a message's resource blocks in

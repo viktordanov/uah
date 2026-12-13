@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -21,6 +23,28 @@ func submittedInput(t *testing.T, id, text string) inbox.Input {
 	require.NoError(t, err)
 
 	return inbox.Input{ID: inbox.ID(id), Kind: inbox.InputExternal, Payload: data}
+}
+
+func TestTaskResourceMentions(t *testing.T) {
+	t.Parallel()
+	m, err := mcp.NewManager(map[string]mcp.ServerConfig{
+		"docs": {Command: "unused"}, "team/docs": {Command: "unused"}, "team:docs": {Command: "unused"},
+	}, mcp.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = m.Close() })
+	w := wiring{e: New(Config{ContextPreparation: true, MCP: m})}
+	source := w.ruleSource(core.Request{Workspace: t.TempDir()})
+	require.NotNil(t, source)
+	const text = "read @docs:123,\u00a0@team/docs:99 @team:docs:data,hidden/file @api/main.go:12 @local:3 @docs:123"
+	want := []string{"api/main.go", "local"}
+	s := &preparedState{source: source, known: map[string]string{}}
+	s.pathRules(nil, []core.UserInput{{ID: "task", Text: text}})
+	require.Equal(t, want, s.paths)
+	var d discoveryTasks
+	in := submittedInput(t, "task", text)
+	d.observe(0, in)
+	d.restorePaths(s, []sessionstore.Item{{Kind: sessionstore.ItemInput, Data: in}}, 0, recoveredScopes{})
+	require.Equal(t, want, s.paths)
 }
 
 func TestReplaySubmission(t *testing.T) {
@@ -71,6 +95,23 @@ func TestReplaySubmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Exercise a probe that ends inside the first server name. A later
+// header in the resource body cannot suppress an explicit file.
+func TestReplaySubmissionMentionBoundary(t *testing.T) {
+	t.Parallel()
+	name := strings.Repeat("a", 160)
+	word := "@" + name + ":123"
+	task := word + " @api/main.go:12"
+	body := task + "\n\n<resource server=\"" + name + "\" uri=\"123\">\n" +
+		"</resource>\n<resource server=\"api/main.go\" uri=\"12\">" + strings.Repeat("hidden/x.go", 128)
+	in := submittedInput(t, "task", body)
+	got, used := replaySubmission(in, len(task))
+	require.Equal(t, len(task), used)
+	require.Equal(t, strings.Repeat(" ", len(word))+" @api/main.go:12", got)
+	_, used = replaySubmission(in, len(task)-1)
+	require.Zero(t, used)
 }
 
 func TestReplaySubmissionJSONBounds(t *testing.T) {

@@ -22,6 +22,24 @@ func TestMentions(t *testing.T) {
 	assert.Equal(t, []mcp.Mention{{Server: "git", URI: "repo://log"}}, got)
 }
 
+func TestPathText(t *testing.T) {
+	t.Parallel()
+	const files = "@api/main.go:12\n  @docs: @other:5"
+	const word = "@docs:123,inside/path"
+	servers := []string{"docs", "team:docs"}
+	body := word + "\u00a0" + files + "\t" + word
+	got, attached := mcp.PathText(body, servers)
+	assert.False(t, attached)
+	assert.Equal(t, strings.ReplaceAll(body, word, strings.Repeat(" ", len(word))), got)
+	assert.Equal(t, body, mcp.SubmissionText(body))
+
+	persisted := body + "\n\n" + mcp.ResourceBlock("docs", "123", nil, errors.New("unavailable"), nil)
+	restored, attached := mcp.PathText(persisted, nil)
+	assert.True(t, attached)
+	assert.Equal(t, got, restored)
+	assert.Equal(t, body, mcp.SubmissionText(persisted))
+}
+
 func TestWithoutResources(t *testing.T) {
 	t.Parallel()
 	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 1, Height: 1}

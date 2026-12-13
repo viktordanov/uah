@@ -87,14 +87,21 @@ func TestScopeGlobalIncludes(t *testing.T) {
 	assert.NotContains(t, err.Error(), "included above")
 
 	// Task and patch scopes continue to stand on their own.
-	scopedFile(t, root, "api/AGENTS.md", "@../guide.md")
-	scopedFile(t, root, "api/db/AGENTS.md", "@../../guide.md")
+	// The user file stays fixed even after replacement or under a
+	// second name. Its included guide gets a fresh budget in each rule.
+	require.NoError(t, os.Rename(owner, filepath.Join(root, "alias.md")))
+	scopedFile(t, root, "alias.md", "changed original")
+	scopedFile(t, root, "owned.md", "changed replacement")
+	scopedFile(t, root, "api/AGENTS.md", "@../owned.md\n@../guide.md")
+	scopedFile(t, root, "api/db/AGENTS.md", "@../../alias.md\n@../../guide.md")
 	path := filepath.Join(root, "api/db/new.go")
 	nested, err := restored.ForPatch([]string{path})
 	require.NoError(t, err)
 	require.Len(t, nested, 2)
 	for _, rule := range nested {
 		assert.Contains(t, rule.Text, "shared")
+		assert.Contains(t, rule.Text, "instruction file of its own")
+		assert.NotContains(t, rule.Text, "changed")
 	}
 	refreshed, err := restored.Refresh([]string{path}, nil)
 	require.NoError(t, err)

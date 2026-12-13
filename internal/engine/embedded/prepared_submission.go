@@ -22,7 +22,7 @@ const maxReplayProbe = 6*replayTaskBytes + 256
 // replaySubmission charges only complete, decoded user text. A task
 // too large for the remaining budget leaves room for older short tasks.
 // Never parse a partial word, hook delimiter, resource link or image tag.
-func replaySubmission(in inbox.Input, remaining int) (string, int) {
+func replaySubmission(in inbox.Input, remaining int, servers ...string) (string, int) {
 	id, raw := string(in.ID), in.Payload
 	if remaining <= 0 || in.Kind != inbox.InputExternal || !session.DiscoverPaths(id) {
 		return "", 0
@@ -35,7 +35,9 @@ func replaySubmission(in inbox.Input, remaining int) (string, int) {
 			return "", 0
 		}
 
-		return fitSubmission(mcp.SubmissionText(session.TaskText(id, text)), len(text), remaining)
+		user, _ := mcp.PathText(session.TaskText(id, text), servers)
+
+		return fitSubmission(user, len(text), remaining)
 	}
 	// Neither a JSON escape nor a line boundary occurs in these bytes.
 	// An oversized first line cannot yield a shorter nonempty task.
@@ -54,14 +56,14 @@ func replaySubmission(in inbox.Input, remaining int) (string, int) {
 			return "", 0
 		}
 		if size == len(raw) || limited && len(prefix) >= bound+2 {
-			user := session.UserText(id, prefix)
-			return fitSubmission(mcp.SubmissionText(user), len(prefix), remaining)
+			user, _ := mcp.PathText(session.UserText(id, prefix), servers)
+			return fitSubmission(user, len(prefix), remaining)
 		}
 		if !limited {
 			// A partial final paragraph could end exactly at a closing
 			// bracket or image tag. Keep it open. Only an unambiguous
 			// earlier resource boundary can finish a partial probe.
-			if user := mcp.SubmissionText(prefix + "."); len(user) < len(prefix) {
+			if user, attached := mcp.PathText(prefix+".", servers); attached {
 				return fitSubmission(user, len(prefix), remaining)
 			}
 		}
