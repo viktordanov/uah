@@ -265,3 +265,25 @@ func TestPreparedContextUnreadableProjectSurvivesCompaction(t *testing.T) {
 	assert.Contains(t, strings.Join(req[5].DeveloperTexts, "\n"), "checked successfully")
 	assert.Equal(t, req[5].DeveloperTexts, req[6].DeveloperTexts)
 }
+
+func TestPreparedTerminalRouteGroup(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "second"})
+	ruleFile(t, e.Workspace, "app/(admin)/AGENTS.md", "apply admin instruction")
+	ruleFile(t, e.Workspace, "app/(other)/AGENTS.md", "unrelated instruction")
+	cfg := preparedConfig(e)
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	send(t, s, ev, "inspect app/(admin)")
+	id := s.ID()
+	require.NoError(t, s.Close())
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "check [same route](app/(admin))")
+
+	req := e.llm.Requests()
+	require.Len(t, req, 2)
+	for _, r := range req {
+		prompt := strings.Join(r.DeveloperTexts, "\n")
+		assert.Equal(t, 1, strings.Count(prompt, "apply admin instruction"))
+		assert.NotContains(t, prompt, "unrelated instruction")
+	}
+}

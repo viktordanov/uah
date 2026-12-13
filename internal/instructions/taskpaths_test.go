@@ -39,3 +39,29 @@ func TestTaskPathsQuestionPunctuation(t *testing.T) {
 		assert.Equal(t, []string{"api/pkg??"}, instructions.TaskPaths(quote+"api/pkg??"+quote+"?"))
 	}
 }
+
+func TestTaskPathsTerminalRouteGroup(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scopedFile(t, root, "app/AGENTS.md", "parent rule")
+	scopedFile(t, root, "app/(admin)/AGENTS.md", "admin rule")
+	scopedFile(t, root, "app/(other)/AGENTS.md", "unrelated rule")
+	for _, word := range []string{
+		"app/(admin)", "@app/(admin).", "(app/(admin))", "app/(admin):13:2",
+		"[route](app/(admin))", "[app/(admin)](app/(admin)#L3)", "**app/(admin)**",
+	} {
+		paths := instructions.TaskPaths("inspect " + word)
+		require.Equal(t, []string{"app/(admin)"}, paths, word)
+		rules, err := (instructions.Scope{Root: root}).ForPaths(paths)
+		require.NoError(t, err)
+		require.Len(t, rules, 2)
+		assert.Contains(t, rules[0].Text, "parent rule")
+		assert.Contains(t, rules[1].Text, "admin rule")
+	}
+	assert.Equal(t, []string{"app/(auth)/(admin)", "(group)/(nested)/x", "(group)/(nested)", "app/(admin)/page.tsx", "[id]/(public)"},
+		instructions.TaskPaths("app/(auth)/(admin), (group)/(nested)/x; (group)/(nested) app/(admin)/page.tsx [id]/(public)"))
+	assert.Equal(t, []string{"docs/page", "app/(admin)", "pkg/name"},
+		instructions.TaskPaths("[docs/page](app/(admin)) and [ordinary](pkg/name)"))
+	assert.Equal(t, []string{"(admin)"}, instructions.TaskPaths("@(admin)"))
+	assert.Empty(t, instructions.TaskPaths("https://example.test/app/(admin) app/(admin)/../other app/(*)"))
+}

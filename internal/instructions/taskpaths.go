@@ -130,11 +130,16 @@ func linkText(word string) string {
 	return word
 }
 
+// A slash or @ can introduce a route group even at the end of a
+// path. A leading group needs a slash after it. Neither form joins
+// a Markdown label to the parenthesized destination that follows it.
+const routeGroup = "\\([^()/\\s`\"<>,;]+\\)"
+
 var (
 	// The unquoted alternative consumes an apostrophe inside a word.
 	// Only a quote at a word boundary can delimit a path with spaces.
-	// Parenthesized route groups end with a slash, unlike a link.
-	pathWord       = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|(?:[^\\s`\"<>(),;]|\\([^()\\s]+\\)/)+")
+	pathWord = regexp.MustCompile("`[^`\\n]+`|\"[^\"\\n]+\"|'[^'\\n]+'|(?:" +
+		"[/@]" + routeGroup + "|" + routeGroup + "/(?:" + routeGroup + ")?|[^\\s`\"<>(),;])+")
 	locationSuffix = regexp.MustCompile(`(:[[:digit:]]+){1,2}$|#L[[:digit:]]+(-L?[[:digit:]]+)?$`)
 )
 
