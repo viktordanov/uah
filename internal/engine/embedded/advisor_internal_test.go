@@ -620,6 +620,32 @@ func TestSwitcher_Persistent(t *testing.T) {
 	assert.Equal(t, llm.ReasoningEffortHigh, plain.reqs[2].Model.ReasoningEffort)
 }
 
+func TestAdvisorModel_RetriesLlamaCPPOverflow(t *testing.T) {
+	client := &scriptedClient{replies: []func() (llm.Response, error){
+		func() (llm.Response, error) {
+			return llm.Response{Failure: &llm.Failure{
+				Code:    "exceed_context_size_error",
+				Message: "request (8000 tokens) exceeds the available context size (2000 tokens)",
+			}}, nil
+		},
+	}}
+	var history []llm.Item
+	for _, letter := range "abcdefghijklmnopqrst" {
+		history = append(history, advisorMessage(llm.RoleUser, strings.Repeat(string(letter), 400)))
+	}
+	m := advisorModel{adapter: client, model: "adv", window: 272_000}
+	got, err := m.advise(t.Context(), advisorTranscript{items: history})
+	require.NoError(t, err)
+	assert.Equal(t, "ok", got.text)
+	require.Len(t, client.reqs, 2)
+	first, retry := client.reqs[0].Input, client.reqs[1].Input
+	require.Len(t, first, 3+len(history))
+	require.Len(t, retry, 3+4)
+	assert.Equal(t, first[:2], retry[:2], "keep the instructions and quoted context")
+	assert.Equal(t, history[16:], retry[2:6], "keep the newest fifth of the history")
+	assert.Equal(t, first[len(first)-1], retry[len(retry)-1], "keep the request for advice")
+}
+
 // TestAdvisorModel_TooLarge: instructions that alone take the window send
 // nothing.
 func TestAdvisorModel_TooLarge(t *testing.T) {

@@ -66,6 +66,20 @@ func TestSummarize_RetriesWithLessOnAnOverflow(t *testing.T) {
 	assert.Len(t, reqs[1].UserTexts, 1+15, "the retry sends three quarters of the history")
 }
 
+func TestSummarize_RetriesOnLlamaCPPOverflow(t *testing.T) {
+	body := `{"error":{"code":400,"message":"request (288800 tokens) exceeds the available context size (102400 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":288800,"n_ctx":102400}}`
+	srv := fakellm.New(t, fakellm.Reply{Fail: 400, FailBody: body}, fakellm.Reply{Text: "S"})
+	got, err := compaction.Summarize(context.Background(), compaction.SummaryCall{
+		Adapter: client(t, srv), Model: "gpt-test", Window: 272_000,
+	}, longHistory(20))
+	require.NoError(t, err)
+	assert.Equal(t, "S", got.Text)
+	reqs := srv.Requests()
+	require.Len(t, reqs, 2)
+	assert.Len(t, reqs[0].UserTexts, 21)
+	assert.Less(t, len(reqs[1].UserTexts), 1+10, "proportional scaling shrinks well below 3/4 on 2.8x overflow")
+}
+
 func TestSummarize_Failures(t *testing.T) {
 	for name, reply := range map[string]fakellm.Reply{
 		"provider error": {Fail: 400, FailCode: "invalid_prompt"},

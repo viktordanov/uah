@@ -113,6 +113,6 @@ func Summarize(ctx context.Context, call SummaryCall, view []llm.Item) (Summary,
 		if !errors.Is(err, llmcall.ErrContextWindow) || attempt == overflowRetries || len(trimmed) <= 1 {
 			return Summary{}, fmt.Errorf("failed to summarize the context: %w", err)
 		}
-		budget = est.Tokens(trimmed) * 3 / 4
+		budget = llmcall.NextBudget(est.Tokens(trimmed), err)
 	}
 }
