@@ -62,7 +62,7 @@ func (st *Styles) approvalLines(a state.Approval, w int) []string {
 
 func (st *Styles) computerApproval(a state.Approval, w int) []string {
 	const title = "Allow computer use?"
-	inner := max(w-4, panelMin)
+	inner := max(w-4, 1)
 	command := a.Command
 	if id := a.ComputerAccess.ID; id != "" {
 		command = "App: " + id + "\n" + command
@@ -71,7 +71,7 @@ func (st *Styles) computerApproval(a state.Approval, w int) []string {
 	for line := range strings.SplitSeq(ansi.Hardwrap(command, inner, true), "\n") {
 		body = append(body, st.bold.Render(line))
 	}
-	for line := range strings.SplitSeq(ansi.Wordwrap(oneLine(a.Justification), inner, ""), "\n") {
+	for line := range strings.SplitSeq(ansi.Hardwrap(ansi.Wordwrap(oneLine(a.Justification), inner, ""), inner, true), "\n") {
 		body = append(body, st.italic.Render(line))
 	}
 	if a.Answered {
@@ -92,4 +92,29 @@ func (st *Styles) computerApproval(a state.Approval, w int) []string {
 	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
 
 	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc decline", w)
+}
+
+// ComputerApprovalFits also guards the approval keys. Never show just the
+// tail of an action with an active "allow" choice below it.
+func (c *Cache) ComputerApprovalFits(a state.Approval, w, h int) bool {
+	return w >= panelMin && len(c.styles.computerApproval(a, w)) <= h
+}
+
+// A short terminal gives up the composer and transcript before any part
+// of the action. If even that isn't enough, show the target and wait.
+func computerApprovalScreen(s state.State, panel []string, above int, f Frame) (string, bool) {
+	if a, ok := s.PendingApproval(); !ok || !a.ComputerUse {
+		return "", false
+	}
+	// Reserve the draft, its two band rows, a blank and the footer.
+	below := strings.Count(f.Composer, "\n") + 1 + 4
+	if f.Width >= panelMin && above+len(panel)+below <= f.Height {
+		return "", false
+	}
+	if f.Width < panelMin || len(panel) > f.Height {
+		prompt := ansi.Truncate("Enlarge to review · n to decline", f.Width, "…")
+		panel = append([]string{prompt}, panel[:min(len(panel), f.Height-1)]...)
+	}
+
+	return strings.Join(panel, "\n"), true
 }

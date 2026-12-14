@@ -75,6 +75,9 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	}
 	rows, panel := c.agentsAndPanel(s, f, len(top))
 	top, agents := append(top, rows...), len(rows)
+	if out, full := computerApprovalScreen(s, panel, len(top), f); full {
+		return out, -1
+	}
 	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
 	if !s.Details {
 		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)

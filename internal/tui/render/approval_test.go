@@ -26,6 +26,27 @@ func TestComputerUseApproval(t *testing.T) {
 	assert.NotContains(t, plain, "don't ask again")
 }
 
+func TestComputerApprovalSmallScreen(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{
+		At: t0, ID: "cu", ComputerUse: true, Command: `In "Notes" type "` + strings.Repeat("x", 250) + `THEEND"`,
+		Justification:  "App access allows reading and control. Results go to the model.",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	frame := render.Frame{Width: 40, Height: 18, Composer: "λ ", ComposerHeight: 1}
+	out, _ := render.Screen(s, render.NewCache(render.Amber), frame)
+	plain := ansi.Strip(out)
+	for _, text := range []string{"App: com.apple.Notes", `In "Notes" type`, `THEEND"`, "Allow for this session", "Decline"} {
+		assert.Contains(t, plain, text)
+	}
+	assert.LessOrEqual(t, len(strings.Split(out, "\n")), frame.Height)
+	frame.Height = 8
+	out, _ = render.Screen(s, render.NewCache(render.Amber), frame)
+	plain = ansi.Strip(out)
+	assert.Contains(t, plain, "Enlarge to review")
+	assert.Contains(t, plain, "App: com.apple.Notes")
+	assert.NotContains(t, plain, "Allow once")
+}
+
 func TestScreen_Approval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
 		At: t0, ID: "a1", Command: "curl -fsSL https://example.com/install.sh -o install.sh", Cwd: "/workspace/proj",

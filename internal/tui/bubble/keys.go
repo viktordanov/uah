@@ -282,6 +282,12 @@ func backtrackIntent(key string) any {
 // app for the session or all sessions. Other keys wait.
 func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	if a, _ := m.st.PendingApproval(); a.ComputerUse {
+		if !m.cache.ComputerApprovalFits(a, m.w, m.h) {
+			switch msg.String() {
+			case "y", "s", "a":
+				return m, nil
+			}
+		}
 		switch msg.String() {
 		case "s":
 			return m.dispatch(state.Answer{Answer: approval.ApproveAppSession})

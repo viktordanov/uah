@@ -27,6 +27,7 @@ func TestComputerApprovalKeys(t *testing.T) {
 		{'n', true, true, true},
 	} {
 		m := New(t.Context(), Deps{})
+		m.w, m.h = 80, 24
 		m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
 			ID: "app", ComputerUse: true,
 			ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: tc.session, Always: tc.always},
@@ -34,5 +35,19 @@ func TestComputerApprovalKeys(t *testing.T) {
 		next, _ := m.onKey(term.KeyPressMsg{Code: tc.key, Text: string(tc.key)})
 		got, _ := next.(Model).st.PendingApproval()
 		assert.Equal(t, tc.answered, got.Answered, "key %c, session=%v always=%v", tc.key, tc.session, tc.always)
+	}
+}
+
+func TestComputerApprovalRequiresRoom(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 40, 6
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+		ID: "app", ComputerUse: true, Command: "Press Return",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	for _, k := range "ysan" {
+		next, _ := m.onKey(term.KeyPressMsg{Code: k, Text: string(k)})
+		got, _ := next.(Model).st.PendingApproval()
+		assert.Equal(t, k == 'n', got.Answered, "key %c", k)
 	}
 }
