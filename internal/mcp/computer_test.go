@@ -51,6 +51,13 @@ func TestComputerProtocol(t *testing.T) {
 			return nil, err
 		}
 		assert.Equal(t, "accept", p.Action)
+		params.Meta["subtitle"] = "A new warning about this app"
+		p, err = r.Session.Elicit(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		assert.Equal(t, "decline", p.Action, "a different warning cannot reuse the previous confirmation")
+		delete(params.Meta, "subtitle")
 		params.Meta["tool_name"] = "start_audio_recording"
 		p, err = r.Session.Elicit(ctx, params)
 		if err != nil {

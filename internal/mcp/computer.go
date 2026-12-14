@@ -222,8 +222,10 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	}
 	// A screenshot can request both the initial app state and the image.
 	accept := &sdk.ElicitResult{Action: "accept", Content: map[string]any{}}
+	subtitle, _ := req.Params.Meta["subtitle"].(string)
+	target := observedApp{access: app, display: appDisplay(req.Params.Meta), warning: subtitle}
 	if call.approved.access.ID != "" {
-		if call.approved.access == app {
+		if call.approved == target {
 			return accept, nil
 		}
 		return decline, nil
@@ -232,8 +234,6 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	defer cancel()
 	stop := context.AfterFunc(call.ctx, cancel) //nolint:contextcheck // the SDK request and the initiating tool call can each be canceled
 	defer stop()
-	subtitle, _ := req.Params.Meta["subtitle"].(string)
-	target := observedApp{access: app, display: appDisplay(req.Params.Meta), warning: subtitle}
 	if call.inputTarget.access.ID != "" {
 		// Already approved before dispatch. Never transfer that answer
 		// to a different app or a changed permission form.
