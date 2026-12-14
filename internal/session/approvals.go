@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -239,14 +241,28 @@ func (s *Session) computerGrant(a approval.ComputerAccess) approval.Answer {
 	if a.Session && s.computerApps[a.ID] == grantRecord(a) {
 		return approval.ApproveAppSession
 	}
-	if a.Always {
-		data, err := os.ReadFile(filepath.Join(s.computerDir, a.ID+".allow"))
-		if err == nil && string(data) == grantRecord(a) {
-			return approval.ApproveAppAlways
-		}
+	if a.Always && s.computerDir != "" && matchesGrant(filepath.Join(s.computerDir, a.ID+".allow"), grantRecord(a)) {
+		return approval.ApproveAppAlways
 	}
 
 	return ""
+}
+
+// The session loop must never wait for a FIFO writer or allocate based on
+// the file size. Check the opened descriptor and reject trailing bytes.
+func matchesGrant(path, record string) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(record)) {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(record))+1))
+
+	return err == nil && string(data) == record
 }
 
 var computerID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$`)
