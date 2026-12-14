@@ -176,6 +176,17 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
 		Meta: c.metadata(),
 	})
+	call.mu.Lock()
+	app := call.approved
+	call.mu.Unlock()
+	// Even a failed screenshot or RPC can contain a partial tree. Do not
+	// convert any plugin content (including the first policy) without access.
+	if input.App != "" && app.access.ID == "" {
+		if err != nil || !result.IsError {
+			c.closed = true
+		}
+		return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
+	}
 	if err != nil {
 		c.closed = true
 		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
@@ -187,13 +198,6 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 	c.receivedResult = true
 	out := input.result(result)
-	call.mu.Lock()
-	app := call.approved
-	call.mu.Unlock()
-	if input.App != "" && app.access.ID == "" && !out.IsError {
-		c.closed = true
-		return Result{}, errors.New("desktop plugin did not request app access; stopped computer use, do not repeat the action")
-	}
 	if input.observes() && !out.IsError {
 		c.observed = input.observed(app, &out, policy)
 	} else if policy != "" {

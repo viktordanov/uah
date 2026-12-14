@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -461,4 +462,30 @@ func TestComputerQuoting(t *testing.T) {
 	_, code, err = input.prepare(json.RawMessage(`{"action":"key","app":"Vivaldi","text":"CMD+T"}`), observedApp{})
 	require.NoError(t, err)
 	assert.Contains(t, code[0], `pressKey("super+t")`)
+}
+
+func TestComputerUnapprovedError(t *testing.T) {
+	for _, rpc := range []bool{false, true} {
+		server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+		server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			if rpc {
+				return nil, errors.New("private RPC detail")
+			}
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "private tree"}, &sdk.ImageContent{Data: []byte("private picture"), MIMEType: "image/png"}}, StructuredContent: map[string]any{"private": "tree"}}, nil
+		})
+		client, peer := sdk.NewInMemoryTransports()
+		ss, err := server.Connect(t.Context(), peer, nil)
+		require.NoError(t, err)
+		c := NewComputer(t.Context(), "s", func(context.Context, approval.Prompt) approval.Answer { return approval.Decline }, nil)
+		c.launch = func() (*computerLaunch, error) {
+			return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
+		}
+		out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect_screenshot","app":"Notes"}`))
+		assert.Empty(t, out.Images)
+		assert.NotContains(t, out.Text, "private")
+		assert.ErrorContains(t, err, "not approved")
+		assert.Empty(t, c.observed)
+		_ = c.Close()
+		_ = ss.Close()
+	}
 }
