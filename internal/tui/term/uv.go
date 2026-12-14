@@ -147,14 +147,15 @@ type modeReportMsg struct {
 // timedInput tags each terminal read in the same FIFO as its decoded events.
 // Ultraviolet's sendBytes reads one block ahead. Between blocks, return one
 // empty read: its unbuffered handoff to StreamEvents completes only after
-// the previous block's events were sent. This keeps the next timestamp
-// behind those events without splitting paste or escape sequences.
+// the previous block's immediately decodable events were sent. A short
+// escape sequence can defer the rest until the decoder times out, so use
+// the earliest timestamp for reads within that window.
 type timedInput struct {
-	reader  io.Reader
-	events  chan<- uv.Event
-	at      time.Time
-	pending []byte
-	err     error
+	reader   io.Reader
+	events   chan<- uv.Event
+	at, last time.Time
+	pending  []byte
+	err      error
 }
 
 func (r *timedInput) Read(p []byte) (int, error) {
@@ -166,7 +167,11 @@ func (r *timedInput) Read(p []byte) (int, error) {
 		if n == 0 {
 			return n, err //nolint:wrapcheck // preserve the terminal error
 		}
-		r.at = time.Now()
+		now := time.Now()
+		if r.last.IsZero() || now.Sub(r.last) > uv.DefaultEscTimeout {
+			r.at = now
+		}
+		r.last = now
 		r.err = err
 		r.pending = append(r.pending[:0], p[:n]...)
 

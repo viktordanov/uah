@@ -91,6 +91,42 @@ func TestReadInputSeparateReads(t *testing.T) {
 	})
 }
 
+// Ultraviolet can defer a short escape sequence and everything following
+// it until its timeout, even across a second read and a prompt redraw.
+func TestReadInputDeferredEscape(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pr, pw := io.Pipe()
+		out := make(chan Msg, 8)
+		stop := make(chan struct{})
+		defer close(stop)
+		done := make(chan error, 1)
+		go func() { done <- readInput(t.Context(), pr, "xterm", out, stop) }()
+		_, err := io.WriteString(pw, "\x1bby")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(10 * time.Millisecond)
+		draw := time.Now()
+		time.Sleep(10 * time.Millisecond)
+		_, err = io.WriteString(pw, "x")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		_, err = io.WriteString(pw, "s")
+		require.NoError(t, err)
+		require.NoError(t, pw.Close())
+		require.NoError(t, <-done)
+		close(out)
+		keys := make(map[string]time.Time)
+		for msg := range out {
+			key := msg.(KeyPressMsg) //nolint:forcetypeassert // keys only
+			keys[key.String()] = key.ReceivedAt
+		}
+		require.Contains(t, keys, "y")
+		assert.True(t, keys["y"].Before(draw))
+		assert.True(t, keys["s"].After(draw), "new input after the timeout should work")
+	})
+}
+
 // The keys decoded before the input ends are delivered.
 func TestReadInputDeliversTheLastKeys(t *testing.T) {
 	out := make(chan Msg, 16)
