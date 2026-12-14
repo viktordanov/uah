@@ -30,6 +30,8 @@ type Computer struct {
 	receivedResult    bool
 	observed          observedApp
 	forget            atomic.Bool
+	consentMu         sync.Mutex
+	pendingConsent    context.CancelFunc
 	mu                sync.Mutex
 	closed            bool
 	client            *sdk.ClientSession
@@ -79,7 +81,12 @@ func NewComputer(run context.Context, sessionID string, confirm approval.Ask, ch
 // Don't block a clear behind an approval. Keep the reset visible to
 // pending writes until the next serialized call discards the old state.
 func (c *Computer) ForgetObservation() {
+	c.consentMu.Lock()
+	defer c.consentMu.Unlock()
 	c.forget.Store(true)
+	if c.pendingConsent != nil {
+		c.pendingConsent()
+	}
 }
 
 func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, error) {
@@ -227,17 +234,34 @@ func (c *Computer) authorize(ctx context.Context, input computerInput, call *com
 		call.inputTarget = c.observed
 		call.prompt = call.inputTarget.prompt(call.prompt)
 	}
-	if !c.consent(ctx, call.prompt) {
-		return errors.New("computer use not approved; stop and ask the user how to proceed")
-	}
+	approved := c.consent(ctx, call.prompt)
 	if c.forget.Load() {
 		return errors.New("desktop context changed during approval; inspect the app again")
+	}
+	if !approved {
+		return errors.New("computer use not approved; stop and ask the user how to proceed")
 	}
 
 	return nil
 }
 
 func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
+	// Serialize registration with resets, but never hold the lock while
+	// waiting for the user. Calls and their permission forms are serial.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c.consentMu.Lock()
+	if c.forget.Load() {
+		c.consentMu.Unlock()
+		return false
+	}
+	c.pendingConsent = cancel
+	c.consentMu.Unlock()
+	defer func() {
+		c.consentMu.Lock()
+		c.pendingConsent = nil
+		c.consentMu.Unlock()
+	}()
 	answer := c.confirm(ctx, p)
 	if ctx.Err() != nil || c.lifetime.Err() != nil {
 		return false

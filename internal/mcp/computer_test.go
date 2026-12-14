@@ -420,6 +420,35 @@ func TestComputerCanceledApproval(t *testing.T) {
 	require.NoError(t, c.Close())
 }
 
+func TestComputerResetWithdrawsConsent(t *testing.T) {
+	prompt := make(chan context.Context, 1)
+	c := NewComputer(t.Context(), "session", func(ctx context.Context, _ approval.Prompt) approval.Answer {
+		prompt <- ctx
+		<-ctx.Done()
+		return approval.ApproveAppAlways
+	}, nil)
+	defer c.Close()
+	c.observed = observedApp{name: "Notes", access: approval.ComputerAccess{ID: "com.apple.Notes", Always: true}}
+	c.launch = func() (*computerLaunch, error) { panic("expired consent must not dispatch") }
+	args := json.RawMessage(`{"action":"key","app":"Notes","text":"Return"}`)
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Call(t.Context(), args)
+		done <- err
+	}()
+	ctx := <-prompt
+	c.ForgetObservation()
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "inspect")
+	case <-time.After(time.Second):
+		t.Fatal("expired prompt still blocking the desktop")
+	}
+	_, err := c.Call(t.Context(), args)
+	require.ErrorContains(t, err, "inspect")
+}
+
 func TestComputerQuoting(t *testing.T) {
 	var input computerInput
 	prompt, code, err := input.prepare(json.RawMessage(`{"action":"type","app":"A\"B","text":"\"); bad();//\n${x}"}`), observedApp{})
