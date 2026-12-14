@@ -41,6 +41,36 @@ func TestComputerApprovalKeys(t *testing.T) {
 	}
 }
 
+func TestComputerApprovalBehindPicker(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 24
+	m.st.SessionID = "current"
+	m.st, _ = state.Reduce(m.st, state.SessionsLoaded{})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+		ID: "pending", ComputerUse: true, Command: "Read Notes",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	picker := m.View()
+	assert.NotContains(t, picker.Content, "Read Notes")
+	if picker.OnDraw != nil {
+		picker.OnDraw()
+	}
+	next, _ := m.onKey(term.KeyPressMsg{Code: term.KeyEsc})
+	m = next.(Model)
+	assert.Equal(t, state.ModeChat, m.st.Mode)
+	for _, k := range "ysa" {
+		next, _ = m.onKey(term.KeyPressMsg{Code: k, Text: string(k)})
+		a, _ := next.(Model).st.PendingApproval()
+		assert.False(t, a.Answered, "key %c arrived before the approval frame", k)
+	}
+	panel := m.View()
+	assert.Contains(t, panel.Content, "Read Notes")
+	panel.OnDraw()
+	next, _ = m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
+	a, _ := next.(Model).st.PendingApproval()
+	assert.True(t, a.Answered)
+}
+
 func TestComputerApprovalPages(t *testing.T) {
 	m := New(t.Context(), Deps{})
 	m.w, m.h = 48, 16
