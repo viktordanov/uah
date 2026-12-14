@@ -216,7 +216,11 @@ func (s *Session) onResolve(c cmdResolve) error {
 	if !ok {
 		return fmt.Errorf("no pending approval %q", c.id)
 	}
-	if c.answer == approval.ApproveAppSession || c.answer == approval.ApproveAppAlways {
+	if p.ctx != nil && p.ctx.Err() != nil {
+		// The user answer can reach the loop before the cancellation
+		// message. Never report approval for an expired request.
+		c.answer = approval.Decline
+	} else if c.answer == approval.ApproveAppSession || c.answer == approval.ApproveAppAlways {
 		c.answer = s.rememberComputer(p, c.answer)
 	}
 	s.answer(c.id, c.answer)
