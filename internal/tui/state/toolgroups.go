@@ -3,11 +3,12 @@ package state
 import (
 	"slices"
 
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/patch"
 )
 
-// ToolGroup is shared by adjacent foreground commands, or by the header
-// and diff of one edit. Keys remain stable when earlier history arrives.
+// ToolGroup is shared by adjacent foreground commands, adjacent desktop
+// actions, or the header and diff of one edit. Keys survive history loads.
 // Only the reducer edits a group. The underlying items keep their order,
 // output and IDs, so details can always show the original transcript.
 type ToolGroup struct {
@@ -66,7 +67,7 @@ func (it *Item) groupable() bool {
 		return false
 	}
 	switch it.Name {
-	case toolBash:
+	case toolBash, mcp.ComputerTool:
 		return (it.Tool == ToolOK || it.Tool == ToolCalled || it.Tool == ToolRunning) && it.Verb != verbBackground && len(it.Diff) == 0
 	case patch.ToolName:
 		return it.Tool == ToolOK && len(it.Diff) > 0
@@ -131,7 +132,7 @@ func (s *State) rebuildGroups(start, end int, expanded bool) {
 func (s *State) addToGroup(i int, expanded bool) {
 	it := &s.Items[i]
 	it.group = &ToolGroup{First: it.Key, Last: it.Key, Count: 1, Expanded: expanded}
-	if it.Name != toolBash {
+	if it.Name == patch.ToolName {
 		return
 	}
 	if it.Tool != ToolOK {
@@ -155,7 +156,7 @@ func (s *State) adjacentCommands(i, dir int) (*ToolGroup, bool) {
 		case it.Kind == KindTurn || (it.Kind == KindNotice && it.Level == LevelDebug):
 		case it.Kind == KindReasoning:
 			reason = true
-		case it.Kind == KindTool && it.Name == toolBash:
+		case it.Kind == KindTool && it.Name == s.Items[i].Name:
 			return it.group, reason
 		default:
 			return nil, false

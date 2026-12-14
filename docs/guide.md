@@ -749,11 +749,12 @@ uah stats --json                           # exact counts for scripts
 When a reply fills the terminal, the first line of your prompt stays at the top. Scroll up to read the original message. The pinned line disappears when you reach it.
 
 - The current command shares a row with the completed count. In **▶ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test.
+- Consecutive Computer Use calls share a separate row, such as **▶ Ran 3 desktop actions**. Click it to see each action.
 - Click the triangle to see every command, including parallel calls with their own timers. The group stays open as results arrive. Click **▼** to fold it again. Failures, stopped commands and approval notes keep their own rows.
 - Click the triangle beside an edit such as **▶ Edited agenda.go (+4 -1)** to read the entire diff. Clicking a linked file name still opens the file.
 - Press **Ctrl+T** or type `/details` to see all calls and diffs together, including on a terminal with mouse reporting off. Return to compact view the same way. Groups you opened stay open.
 
-In `/config` turn off **Group tool calls** to keep individual commands and short diff previews, or **Pin prompt** to let your prompt scroll away. Both start on and take effect immediately. See [the configuration reference](configuration.md#113-compact-transcript-transcript) to set either one in a file.
+In `/config` turn off **Group tool calls** to keep individual commands, desktop actions and short diff previews, or **Pin prompt** to let your prompt scroll away. Both start on and take effect immediately. See [the configuration reference](configuration.md#113-compact-transcript-transcript) to set either one in a file.
 
 These controls change the display only. [Context compaction](#38-compaction-and-context) controls what the model receives.
 

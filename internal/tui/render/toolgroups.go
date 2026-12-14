@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -30,7 +31,7 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	} else if v.active != nil {
 		line = st.inlineCommand(arrow, g, *v.active, w, now)
 	} else {
-		line = st.dim.Render(arrow + commandCount(g))
+		line = st.dim.Render(arrow + commandCount(g, it.Name))
 	}
 	out := []string{ansi.Truncate(line, w, "…")}
 	if !g.Expanded {
@@ -43,12 +44,20 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	return append(out, st.compactToolLines(it, w, now)...)
 }
 
-func commandCount(g *state.ToolGroup) string {
+func groupedCalls(n int, name string) string {
+	if name == mcp.ComputerTool {
+		return plural(n, "desktop action")
+	}
+
+	return plural(n, "command")
+}
+
+func commandCount(g *state.ToolGroup, name string) string {
 	done := g.Count - g.Active()
 	if done == 0 {
-		return "Running " + plural(g.Count, "command")
+		return "Running " + groupedCalls(g.Count, name)
 	}
-	label := "Ran " + plural(done, "command")
+	label := "Ran " + groupedCalls(done, name)
 	if g.Active() > 0 {
 		label += fmt.Sprintf(" · %d running", g.Active())
 	}
@@ -66,7 +75,7 @@ func (st *Styles) inlineCommand(arrow string, g *state.ToolGroup, it state.Item,
 	spinner := st.accent.Render(spin(now) + " ")
 	room := w - ansi.StringWidth(arrow+spinner+tail)
 	if done := g.Count - g.Active(); done > 0 {
-		label := "Ran " + plural(done, "command") + " · "
+		label := "Ran " + groupedCalls(done, it.Name) + " · "
 		if width := ansi.StringWidth(label); room-width >= 12 {
 			arrow += label
 			room -= width
