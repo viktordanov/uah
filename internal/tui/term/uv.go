@@ -153,43 +153,42 @@ type modeReportMsg struct {
 func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg, stop <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	events := make(chan uv.Event, 64)
+	events := make(chan uv.Event)
 	errc := make(chan error, 1)
-	go func() { errc <- uv.NewTerminalReader(r, termType).StreamEvents(ctx, events) }()
-	for {
+	go func() {
+		errc <- uv.NewTerminalReader(r, termType).StreamEvents(ctx, events)
+		close(events)
+	}()
+	// Keep taking events while a frame write blocks the terminal queue.
+	// Otherwise a whole burst could be timestamped after the new frame.
+	var pending []Msg
+	for events != nil || len(pending) > 0 {
+		var send chan<- Msg
+		var next Msg
+		if len(pending) > 0 {
+			send, next = out, pending[0]
+		}
 		select {
-		case ev := <-events:
-			if msg := stampInput(translate(ev)); msg != nil {
-				select {
-				case out <- msg:
-				case <-stop:
-					cancel()
-
-					return drop(events, errc)
-				}
+		case ev, ok := <-events:
+			if !ok {
+				events = nil
+			} else if msg := stampInput(translate(ev)); msg != nil {
+				pending = append(pending, msg)
 			}
+		case send <- next:
+			pending[0] = nil
+			pending = pending[1:]
 		case <-stop:
 			cancel()
-
-			return drop(events, errc)
-		case err := <-errc:
-			// The decoder sent what it had before it ended.
-			for {
-				select {
-				case ev := <-events:
-					if msg := stampInput(translate(ev)); msg != nil {
-						select {
-						case out <- msg:
-						case <-stop:
-							return err //nolint:wrapcheck // the reader's own error
-						}
-					}
-				default:
-					return err //nolint:wrapcheck // the reader's own error, wrapped by the caller
+			if events != nil {
+				for range events {
 				}
 			}
+			return <-errc //nolint:wrapcheck // the reader's own error
 		}
 	}
+
+	return <-errc //nolint:wrapcheck // the reader's own error, wrapped by the caller
 }
 
 // Timestamp at ingress, before a blocked screen write or a full queue
@@ -208,17 +207,6 @@ func stampInput(msg Msg) Msg {
 	}
 
 	return msg
-}
-
-// drop discards the decoder's events until it ends.
-func drop(events <-chan uv.Event, errc <-chan error) error {
-	for {
-		select {
-		case <-events:
-		case err := <-errc:
-			return err //nolint:wrapcheck // the reader's own error
-		}
-	}
 }
 
 // translate turns a decoded event into term's message, or nil for an event

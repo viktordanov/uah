@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -29,6 +30,32 @@ func TestReadInputStopsWithAFullQueue(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("readInput did not return after stop")
 	}
+}
+
+// A stalled frame fills the terminal queue. The final key was already in
+// the same read as the first, even if the decoder has not delivered it.
+func TestReadInputTimestampsBeforeBackpressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		out := make(chan Msg, 64)
+		stop := make(chan struct{})
+		defer close(stop)
+		done := make(chan error, 1)
+		burst := strings.Repeat("x", 65) + "y"
+		go func() { done <- readInput(t.Context(), strings.NewReader(burst), "xterm", out, stop) }()
+		synctest.Wait()
+		require.Len(t, out, cap(out))
+		time.Sleep(time.Second)
+		draw := time.Now()
+		time.Sleep(time.Second)
+		var last KeyPressMsg
+		for range burst {
+			last = (<-out).(KeyPressMsg) //nolint:forcetypeassert // keys only
+		}
+		require.NoError(t, <-done)
+		require.Equal(t, "y", last.String())
+		assert.False(t, last.ReceivedAt.IsZero())
+		assert.True(t, last.ReceivedAt.Before(draw), "queued y must not approve the new frame")
+	})
 }
 
 // The keys decoded before the input ends are delivered.
