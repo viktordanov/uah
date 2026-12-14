@@ -154,17 +154,11 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 
 	var policy string
-	if !c.receivedResult && len(result.Content) > 1 {
+	if !c.receivedResult {
 		policy = takeComputerPolicy(result)
 	}
 	c.receivedResult = true
 	out := convert(result)
-	if !out.IsError {
-		out.Text = input.stateText(out.Text)
-	}
-	if policy != "" {
-		out.Text = policy + "\n" + out.Text
-	}
 	call.mu.Lock()
 	app := call.approved
 	call.mu.Unlock()
@@ -173,9 +167,18 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		return Result{}, errors.New("desktop plugin did not request app access; stopped computer use, do not repeat the action")
 	}
 	if input.observes() && !out.IsError {
-		app.name = input.App
-		app.hasTree = input.Action != actionScreenshot && strings.TrimSpace(out.Text) != ""
-		c.observed = app
+		out.Text = input.stateText(out.Text)
+		if strings.TrimSpace(out.Text) == "" && len(out.Images) == 0 {
+			out.IsError = true
+			out.Text = "The desktop plugin returned no app state. Inspect or capture this app before sending input."
+		} else {
+			app.name = input.App
+			app.hasTree = input.Action != actionScreenshot && strings.TrimSpace(out.Text) != ""
+			c.observed = app
+		}
+	}
+	if policy != "" {
+		out.Text = policy + "\n" + out.Text
 	}
 	if out.IsError && strings.Contains(out.Text, "codex app-server exited before returning") {
 		// This is a service failure shared by all apps. Trying another

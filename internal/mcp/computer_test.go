@@ -20,6 +20,15 @@ import (
 // No launcher, desktop service, or macOS permissions are needed. Both
 // sides speak MCP, including the server's request during tools/call.
 func TestComputerProtocol(t *testing.T) {
+	testComputerProtocol(t, false)
+}
+
+func TestComputerManualOnly(t *testing.T) {
+	testComputerProtocol(t, true)
+}
+
+func testComputerProtocol(t *testing.T, manualOnly bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
@@ -67,10 +76,14 @@ func TestComputerProtocol(t *testing.T) {
 		if failCapture.Load() {
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "capture failed"}}}, nil
 		}
-		return &sdk.CallToolResult{Content: []sdk.Content{
+		reply := &sdk.CallToolResult{Content: []sdk.Content{
 			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Use `cua_repl` (JavaScript) for all UI actions.\n# Computer Use Confirmations Policy\nConfirm before sending."},
 			&sdk.TextContent{Text: "12"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")},
-		}}, nil
+		}}
+		if manualOnly {
+			reply.Content = reply.Content[:1]
+		}
+		return reply, nil
 	})
 	server.AddTool(&sdk.Tool{Name: "turn_ended", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		calls <- string(r.Params.Arguments)
@@ -98,6 +111,17 @@ func TestComputerProtocol(t *testing.T) {
 		}}, nil
 	}
 	defer c.Close()
+	if manualOnly {
+		r, err := c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator"}`))
+		require.NoError(t, err)
+		require.True(t, r.IsError)
+		require.Contains(t, r.Text, "Confirm before sending.")
+		require.NotContains(t, r.Text, "cua_repl")
+		require.Contains(t, r.Text, "no app state")
+		_, err = c.Call(ctx, json.RawMessage(`{"action":"key","app":"Calculator","text":"Return"}`))
+		require.ErrorContains(t, err, "inspect")
+		return
+	}
 	r, err := c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
 	require.Equal(t, "# Computer Use Confirmations Policy\nConfirm before sending.\n12", r.Text)
