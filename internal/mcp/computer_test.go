@@ -20,14 +20,16 @@ import (
 // No launcher, desktop service, or macOS permissions are needed. Both
 // sides speak MCP, including the server's request during tools/call.
 func TestComputerProtocol(t *testing.T) {
-	testComputerProtocol(t, false)
+	testComputerProtocol(t, "")
 }
 
-func TestComputerManualOnly(t *testing.T) {
-	testComputerProtocol(t, true)
+func TestComputerEmptyObservations(t *testing.T) {
+	for _, kind := range []string{"manual", "empty image", "structured"} {
+		t.Run(kind, func(t *testing.T) { testComputerProtocol(t, kind) })
+	}
 }
 
-func testComputerProtocol(t *testing.T, manualOnly bool) {
+func testComputerProtocol(t *testing.T, empty string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -80,8 +82,14 @@ func testComputerProtocol(t *testing.T, manualOnly bool) {
 			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Use `cua_repl` (JavaScript) for all UI actions.\n# Computer Use Confirmations Policy\nConfirm before sending."},
 			&sdk.TextContent{Text: "12"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")},
 		}}
-		if manualOnly {
+		if empty != "" {
 			reply.Content = reply.Content[:1]
+			switch empty {
+			case "empty image":
+				reply.Content = append(reply.Content, &sdk.ImageContent{MIMEType: "image/png", Data: []byte{}})
+			case "structured":
+				reply.StructuredContent = map[string]any{}
+			}
 		}
 		return reply, nil
 	})
@@ -111,8 +119,12 @@ func testComputerProtocol(t *testing.T, manualOnly bool) {
 		}}, nil
 	}
 	defer c.Close()
-	if manualOnly {
-		r, err := c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator"}`))
+	if empty != "" {
+		arg := json.RawMessage(`{"action":"inspect","app":"Calculator"}`)
+		if empty == "empty image" {
+			arg = json.RawMessage(`{"action":"screenshot","app":"Calculator"}`)
+		}
+		r, err := c.Call(ctx, arg)
 		require.NoError(t, err)
 		require.True(t, r.IsError)
 		require.Contains(t, r.Text, "Confirm before sending.")

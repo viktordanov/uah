@@ -158,7 +158,7 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		policy = takeComputerPolicy(result)
 	}
 	c.receivedResult = true
-	out := convert(result)
+	out := input.result(result)
 	call.mu.Lock()
 	app := call.approved
 	call.mu.Unlock()
@@ -167,7 +167,6 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		return Result{}, errors.New("desktop plugin did not request app access; stopped computer use, do not repeat the action")
 	}
 	if input.observes() && !out.IsError {
-		out.Text = input.stateText(out.Text)
 		if strings.TrimSpace(out.Text) == "" && len(out.Images) == 0 {
 			out.IsError = true
 			out.Text = "The desktop plugin returned no app state. Inspect or capture this app before sending input."
@@ -188,27 +187,6 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 
 	return out, nil
-}
-
-// The first result has the private JS manual and confirmation policy in
-// one block. Keep the whole block if its policy boundary ever changes.
-func takeComputerPolicy(result *sdk.CallToolResult) string {
-	const heading = "# Computer Use Confirmations Policy"
-	for i, item := range result.Content {
-		text, ok := item.(*sdk.TextContent)
-		if !ok || !strings.HasPrefix(text.Text, "## Computer Use\n\nControl native apps and browsers") ||
-			!strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
-			continue
-		}
-		result.Content = slices.Delete(result.Content, i, i+1)
-		if _, policy, ok := strings.Cut(text.Text, "\n"+heading); ok {
-			return heading + policy
-		}
-
-		return text.Text
-	}
-
-	return ""
 }
 
 func (a computerInput) writesText() bool {
