@@ -67,7 +67,7 @@ func TestReadInputTimestampsBeforeBackpressure(t *testing.T) {
 func TestReadInputSeparateReads(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pr, pw := io.Pipe()
-		out := make(chan Msg, 1)
+		out := make(chan Msg, 3)
 		stop := make(chan struct{})
 		defer close(stop)
 		done := make(chan error, 1)
@@ -94,21 +94,29 @@ func TestReadInputSeparateReads(t *testing.T) {
 // Ultraviolet can defer a short escape sequence and everything following
 // it until its timeout, even across a second read and a prompt redraw.
 func TestReadInputDeferredEscape(t *testing.T) {
+	t.Run("short interval", func(t *testing.T) { deferredEscape(t, "", 10*time.Millisecond) })
+	t.Run("stalled output", func(t *testing.T) { deferredEscape(t, strings.Repeat("a", 256), time.Second) })
+}
+
+func deferredEscape(t *testing.T, prefix string, delay time.Duration) {
 	synctest.Test(t, func(t *testing.T) {
 		pr, pw := io.Pipe()
-		out := make(chan Msg, 8)
+		out := make(chan Msg, 64)
 		stop := make(chan struct{})
 		defer close(stop)
 		done := make(chan error, 1)
 		go func() { done <- readInput(t.Context(), pr, "xterm", out, stop) }()
-		_, err := io.WriteString(pw, "\x1bby")
+		_, err := io.WriteString(pw, prefix+"\x1bby")
 		require.NoError(t, err)
 		synctest.Wait()
 		time.Sleep(10 * time.Millisecond)
 		draw := time.Now()
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(delay)
 		_, err = io.WriteString(pw, "x")
 		require.NoError(t, err)
+		for range prefix {
+			<-out
+		}
 		synctest.Wait()
 		time.Sleep(time.Second)
 		_, err = io.WriteString(pw, "s")

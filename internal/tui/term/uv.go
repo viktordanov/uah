@@ -147,15 +147,13 @@ type modeReportMsg struct {
 // timedInput tags each terminal read in the same FIFO as its decoded events.
 // Ultraviolet's sendBytes reads one block ahead. Between blocks, return one
 // empty read: its unbuffered handoff to StreamEvents completes only after
-// the previous block's immediately decodable events were sent. A short
-// escape sequence can defer the rest until the decoder times out, so use
-// the earliest timestamp for reads within that window.
+// the previous block's immediately decodable events were sent.
 type timedInput struct {
-	reader   io.Reader
-	events   chan<- uv.Event
-	at, last time.Time
-	pending  []byte
-	err      error
+	reader  io.Reader
+	events  chan<- uv.Event
+	at      time.Time
+	pending []byte
+	err     error
 }
 
 func (r *timedInput) Read(p []byte) (int, error) {
@@ -167,11 +165,7 @@ func (r *timedInput) Read(p []byte) (int, error) {
 		if n == 0 {
 			return n, err //nolint:wrapcheck // preserve the terminal error
 		}
-		now := time.Now()
-		if r.last.IsZero() || now.Sub(r.last) > uv.DefaultEscTimeout {
-			r.at = now
-		}
-		r.last = now
+		r.at = time.Now()
 		r.err = err
 		r.pending = append(r.pending[:0], p[:n]...)
 
@@ -200,18 +194,26 @@ func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg
 		errc <- uv.NewTerminalReader(input, termType).StreamEvents(ctx, events)
 		close(events)
 	}()
-	var at time.Time
+	var at, last time.Time
 	for ev := range events {
 		if ts, ok := ev.(time.Time); ok {
-			at = ts
+			// A short escape can defer subsequent keys. The decoder
+			// only starts its timeout after it finishes sending events,
+			// so require a quiet interval after both read and delivery.
+			if at.IsZero() || ts.Sub(last) > uv.DefaultEscTimeout {
+				at = ts
+			}
+			last = time.Now()
 			continue
 		}
 		msg := translate(ev)
 		if msg == nil {
+			last = time.Now()
 			continue
 		}
 		select {
 		case out <- stampAt(msg, at):
+			last = time.Now()
 		case <-stop:
 			cancel()
 			for range events {
