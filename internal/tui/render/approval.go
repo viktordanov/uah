@@ -3,6 +3,8 @@ package render
 import (
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -13,6 +15,8 @@ import (
 func (st *Styles) approvalLines(a state.Approval, w int) []string {
 	title := "Run this command?"
 	switch {
+	case a.ComputerUse:
+		return st.computerApproval(a, w)
 	case a.MCPTool != "":
 		title = "Call this MCP tool?"
 	case a.Escalation:
@@ -54,4 +58,38 @@ func (st *Styles) approvalLines(a state.Approval, w int) []string {
 	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
 
 	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc no", w)
+}
+
+func (st *Styles) computerApproval(a state.Approval, w int) []string {
+	const title = "Allow computer use?"
+	inner := max(w-4, panelMin)
+	command := a.Command
+	if id := a.ComputerAccess.ID; id != "" {
+		command = "App: " + id + "\n" + command
+	}
+	var body []string
+	for line := range strings.SplitSeq(ansi.Hardwrap(command, inner, true), "\n") {
+		body = append(body, st.bold.Render(line))
+	}
+	for line := range strings.SplitSeq(ansi.Wordwrap(oneLine(a.Justification), inner, ""), "\n") {
+		body = append(body, st.italic.Render(line))
+	}
+	if a.Answered {
+		return st.panel(title, st.warn.Bold(true), body, "answering…", w)
+	}
+	keys, labels := []string{"y"}, []string{"Allow once"}
+	hint := "y once"
+	if a.ComputerAccess.Session {
+		keys, labels = append(keys, "s"), append(labels, "Allow for this session")
+		hint += " · s session"
+	}
+	if a.ComputerAccess.Always {
+		keys, labels = append(keys, "a"), append(labels, "Allow for all sessions")
+		hint += " · a always"
+	}
+	keys, labels = append(keys, "n"), append(labels, "Decline")
+	body = append(body, "")
+	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
+
+	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc decline", w)
 }

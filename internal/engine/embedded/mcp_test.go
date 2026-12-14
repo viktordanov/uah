@@ -36,6 +36,64 @@ func (e *env) withMCP(m *mcp.Manager, runner *hooks.Runner) *embedded.Engine {
 
 func call(name, args string) fakellm.Call { return fakellm.Call{Name: name, Args: args} }
 
+func TestEmbedded_ComputerUseConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		mode    approval.Mode
+		policy  approval.Policy
+	}{
+		{"off", false, approval.ModeWorkspace, approval.OnRequest},
+		{"workspace", true, approval.ModeWorkspace, approval.OnRequest},
+		{"read only", true, approval.ModeReadOnly, approval.OnRequest},
+		{"auto", true, approval.ModeAuto, approval.OnRequest},
+		{"never", true, approval.ModeWorkspace, approval.Never},
+		{"yolo", true, approval.ModeYolo, approval.Never},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "stopped"})
+			runner, err := hooks.New([]hooks.Hook{{
+				Event: hooks.PermissionRequest, Source: hooks.SourceUser,
+				Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'`,
+			}}, nil, e.Workspace)
+			require.NoError(t, err)
+			eng := embedded.New(embedded.Config{
+				StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: tc.enabled,
+				Approver: approval.New(approval.Config{Policy: tc.policy}),
+			})
+			s, err := session.Open(t.Context(), eng, session.Options{
+				Settings: e.settings().WithMode(tc.mode), Yolo: tc.mode == approval.ModeYolo, Interactive: true, Hooks: runner,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			_, err = s.Submit("list Mac apps")
+			require.NoError(t, err)
+			if tc.enabled {
+				first := ev.until("desktop approval", func(e core.Event) bool {
+					return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e)
+				})
+				p, ok := first.(session.ApprovalRequested)
+				require.True(t, ok, "run ended without asking for desktop access")
+				require.True(t, p.ComputerUse)
+				require.Empty(t, p.MCPTool)
+				require.Contains(t, p.Command, "List Mac applications")
+				require.NoError(t, s.Resolve(p.ID, approval.Decline))
+			}
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 2)
+			if tc.enabled {
+				assert.Contains(t, reqs[0].Tools, "computer_use")
+				assert.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not approved")
+			} else {
+				assert.NotContains(t, reqs[0].Tools, "computer_use")
+				assert.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not available")
+			}
+		})
+	}
+}
+
 func TestEmbedded_MCPTools(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t,

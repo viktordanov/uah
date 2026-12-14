@@ -1,0 +1,327 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/approval"
+)
+
+// No launcher, desktop service, or macOS permissions are needed. Both
+// sides speak MCP, including the server's request during tools/call.
+func TestComputerProtocol(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	calls := make(chan string, 4)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		calls <- string(r.Params.Arguments)
+		tool := "get_app_state"
+		if strings.Contains(string(r.Params.Arguments), "click(7)") {
+			tool = "click"
+		}
+		params := &sdk.ElicitParams{
+			Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": tool,
+				"tool_params": map[string]any{"app": "com.apple.Calculator"}, "persist": []string{"session", "always"}},
+			Mode: "form", Message: "Allow Calculator?", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		}
+		p, err := r.Session.Elicit(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		if p.Action != "accept" {
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "declined"}}}, nil
+		}
+		assert.NotContains(t, p.Meta, "persist", "the plugin must keep consulting uah on every action")
+		p, err = r.Session.Elicit(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		assert.Equal(t, "accept", p.Action)
+		params.Meta["tool_name"] = "start_audio_recording"
+		p, err = r.Session.Elicit(ctx, params)
+		if err != nil {
+			return nil, err
+		}
+		assert.Equal(t, "decline", p.Action)
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "12"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")}}}, nil
+	})
+	server.AddTool(&sdk.Tool{Name: "turn_ended", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		calls <- string(r.Params.Arguments)
+		return &sdk.CallToolResult{Content: []sdk.Content{}}, nil
+	})
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, peer, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	var approvals atomic.Int32
+	c := NewComputer(ctx, "session", func(_ context.Context, p approval.Prompt) approval.Answer {
+		assert.Contains(t, p.Command, "Calculator")
+		assert.Equal(t, approval.ComputerAccess{ID: "com.apple.Calculator", Session: true, Always: true}, p.ComputerAccess)
+		if approvals.Add(1) == 1 {
+			return approval.Approve
+		}
+		return approval.Decline
+	}, nil)
+	var released []string
+	c.launch = func() (*computerLaunch, error) {
+		return &computerLaunch{transport: client, release: func(ctx context.Context, threadID, turnID string) error {
+			released = append(released, threadID, turnID)
+			return ctx.Err()
+		}}, nil
+	}
+	defer c.Close()
+	r, err := c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
+	require.NoError(t, err)
+	require.Equal(t, "12", r.Text)
+	require.Equal(t, []string{"data:image/png;base64,cG5n"}, r.Images)
+	assert.Contains(t, <-calls, "getScreenshot")
+	r, err = c.Call(ctx, json.RawMessage(`{"action":"click","app":"Calculator","element":7}`))
+	require.NoError(t, err)
+	assert.Contains(t, <-calls, "click(7)")
+	assert.True(t, r.IsError)
+	assert.Equal(t, "declined", r.Text)
+	require.NoError(t, c.Close())
+	require.NoError(t, c.Close())
+	assert.Equal(t, []string{"session", c.turnID}, released)
+	require.Len(t, calls, 1)
+	assert.JSONEq(t, `{"hook_event_name":"Stop","session_id":"session","turn_id":"`+c.turnID+`"}`, <-calls)
+	assert.EqualValues(t, 2, approvals.Load())
+}
+
+// An interrupted action can still be in flight when the run's closers
+// run. A failed REPL hook must not strand the native cursor.
+func TestComputerInterruptedCleanup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	run, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	started := make(chan sdk.Meta, 1)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		started <- r.Params.Meta
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	hook := make(chan string, 1)
+	server.AddTool(&sdk.Tool{Name: "turn_ended", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		hook <- string(r.Params.Arguments)
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{}}, nil
+	})
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, peer, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	c := NewComputer(run, "thread", func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }, nil)
+	var released []string
+	c.launch = func() (*computerLaunch, error) {
+		return &computerLaunch{transport: client, release: func(cleanup context.Context, thread, turn string) error {
+			assert.NoError(t, cleanup.Err())
+			_, ok := cleanup.Deadline()
+			assert.True(t, ok)
+			released = append(released, thread, turn)
+			return nil
+		}}, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Fixture"}`))
+		done <- err
+	}()
+	select {
+	case meta := <-started:
+		assert.Equal(t, map[string]any{"session_id": "thread", "thread_id": "thread", "turn_id": c.turnID}, meta["x-codex-turn-metadata"])
+	case <-ctx.Done():
+		t.Fatal("action did not start")
+	}
+	interrupt()
+	require.ErrorContains(t, c.Close(), "rejected turn cleanup")
+	require.Error(t, <-done)
+	require.NoError(t, ctx.Err())
+	require.Len(t, hook, 1)
+	assert.JSONEq(t, `{"hook_event_name":"Interrupt","session_id":"thread","turn_id":"`+c.turnID+`"}`, <-hook)
+	require.NoError(t, c.Close())
+	assert.Equal(t, []string{"thread", c.turnID}, released)
+}
+
+func TestComputerScopedResponses(t *testing.T) {
+	for _, tc := range []struct {
+		answer approval.Answer
+		scopes []any
+		want   string
+	}{
+		{approval.ApproveAppSession, []any{"session"}, "accept"},
+		{approval.ApproveAppAlways, []any{"session", "always"}, "accept"},
+		{approval.ApproveAppAlways, []any{"session"}, "decline"},
+	} {
+		c := NewComputer(t.Context(), "session", func(_ context.Context, p approval.Prompt) approval.Answer {
+			assert.Contains(t, p.Command, "Vivaldi")
+			return tc.answer
+		}, nil)
+		c.active.Store(&computerCall{ctx: t.Context(), action: actionInspect})
+		p := &sdk.ElicitParams{
+			Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+			Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": "get_app_state",
+				"tool_params": map[string]any{"app": "com.vivaldi.Vivaldi"}, "persist": tc.scopes,
+				"tool_params_display": []any{map[string]any{"name": "app", "value": "Vivaldi"}}},
+		}
+		res, err := c.elicit(t.Context(), &sdk.ElicitRequest{Params: p})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, res.Action)
+		assert.NotContains(t, res.Meta, "persist")
+	}
+}
+
+// On first use, the packaged runtime sends a separate block of setup
+// instructions after its error. The last line of that block used to be
+// shown as the failure and the same dead service prompted again.
+func TestComputerAppServerExit(t *testing.T) {
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{
+			&sdk.TextContent{Text: "Computer Use server error -10005: codex app-server exited before returning a response"},
+			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Avoid redundant confirmations"},
+		}}, nil
+	})
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), peer, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	asked := 0
+	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer {
+		asked++
+		return approval.Approve
+	}, nil)
+	c.launch = func() (*computerLaunch, error) { return &computerLaunch{transport: client}, nil }
+	defer c.Close()
+	r, err := c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
+	require.NoError(t, err)
+	require.True(t, r.IsError)
+	assert.Contains(t, r.Text, "codex app-server exited")
+	assert.Contains(t, r.Text, "ChatGPT")
+	assert.NotContains(t, r.Text, "redundant confirmations")
+	_, err = c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Vivaldi"}`))
+	require.Error(t, err)
+	assert.Equal(t, 1, asked)
+}
+
+func TestComputerBundledCLI(t *testing.T) {
+	d := t.TempDir()
+	root := filepath.Join(d, "ChatGPT.app", "Contents", "Resources", "cua_node")
+	bin := filepath.Join(filepath.Dir(root), "codex-cli", "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o700))
+	cli := filepath.Join(bin, "codex")
+	require.NoError(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 0\n"), 0o700))
+	notifier := root + "/lib/node_modules/@oai/sky/Codex Computer Use.app" + computerNotifier
+	require.NoError(t, os.MkdirAll(filepath.Dir(notifier), 0o700))
+	require.NoError(t, os.WriteFile(notifier, []byte(`#!/bin/sh
+test "$1" = turn-ended && test "$#" = 2 || exit 1
+printf '%s' "$2" > notification.json
+`), 0o700))
+	codex := filepath.Join(d, "user", ".codex")
+	service := filepath.Join(codex, "computer-use", "Codex Computer Use.app")
+	installed := service + computerNotifier
+	require.NoError(t, os.MkdirAll(filepath.Dir(installed), 0o700))
+	checkNotifier := func(want string) {
+		t.Helper()
+		path, err := computerNotifierPath(root, service, func(string) bool { return false })
+		require.NoError(t, err)
+		assert.Equal(t, want, path)
+	}
+	checkNotifier(notifier)
+	require.NoError(t, os.WriteFile(installed, []byte("different client"), 0o700))
+	checkNotifier(notifier)
+	binary, err := os.ReadFile(notifier)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(installed, binary, 0o700))
+	checkNotifier(installed)
+	path, err := computerNotifierPath(root, service, func(p string) bool { return p == installed })
+	require.NoError(t, err)
+	assert.Equal(t, notifier, path)
+	t.Setenv("CODEX_HOME", codex)
+	t.Setenv("CODEX_SQLITE_HOME", filepath.Join(d, "database"))
+	t.Setenv("NODE_OPTIONS", "do-not-inherit")
+	launch, err := bundledComputer(root, func(string) bool { return false })
+	require.NoError(t, err)
+	cmd := launch.transport.(*sdk.CommandTransport).Command
+	assert.Contains(t, cmd.Env, "CODEX_CLI_PATH="+cli)
+	assert.Contains(t, cmd.Env, "CODEX_SQLITE_HOME="+filepath.Join(d, "database"))
+	assert.Contains(t, cmd.Env, "PATH="+bin+":/usr/bin:/bin:/usr/sbin:/sbin")
+	assert.NotContains(t, cmd.Env, "NODE_OPTIONS=do-not-inherit")
+	require.NoError(t, launch.release(t.Context(), "fixture-thread", "fixture-turn"))
+	data, err := os.ReadFile(filepath.Join(root, "notification.json"))
+	require.NoError(t, err)
+	var msg map[string]any
+	require.NoError(t, json.Unmarshal(data, &msg))
+	assert.Equal(t, "agent-turn-complete", msg["type"])
+	assert.Equal(t, "fixture-thread", msg["thread-id"])
+	assert.Equal(t, "fixture-turn", msg["turn-id"])
+	assert.Empty(t, msg["input-messages"])
+	assert.Empty(t, msg["last-assistant-message"])
+	_, err = bundledComputer(root, func(p string) bool { return p == cli })
+	require.ErrorContains(t, err, "session can modify")
+	_, err = bundledComputer(root, func(p string) bool { return p == notifier })
+	require.ErrorContains(t, err, "session can modify")
+}
+
+func TestComputerRefusalBeforeLaunch(t *testing.T) {
+	var asked int
+	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)
+	c.launch = func() (*computerLaunch, error) { panic("must not start") }
+	for _, args := range []string{
+		`{"action":"list_apps"}`, `{"action":"js","code":"exit()"}`,
+		`{"action":"inspect","app":"./Fixture.app"}`, `{"action":"inspect","app":"file:///tmp/Fixture.app"}`,
+		`{"action":"click","app":"Notes","x":2}`, `{"action":"click","app":"Notes","x":1,"y":1,"element":2}`,
+	} {
+		_, err := c.Call(t.Context(), json.RawMessage(args))
+		require.Error(t, err)
+	}
+	res, err := c.elicit(t.Context(), &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: "No active request"}})
+	require.NoError(t, err)
+	assert.Equal(t, "decline", res.Action)
+	assert.Equal(t, 1, asked, "only the valid list_apps request should prompt")
+}
+
+func TestComputerCanceledApproval(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	c := NewComputer(t.Context(), "session", func(ctx context.Context, _ approval.Prompt) approval.Answer {
+		close(started)
+		<-ctx.Done()
+		return approval.Approve
+	}, nil)
+	c.launch = func() (*computerLaunch, error) { panic("must not start") }
+	done := make(chan error, 1)
+	args := json.RawMessage(`{"action":"list_apps"}`)
+	go func() { _, err := c.Call(ctx, args); done <- err }()
+	<-started
+	_, err := c.Call(ctx, args)
+	require.ErrorContains(t, err, "busy")
+	cancel()
+	require.ErrorContains(t, <-done, "not approved")
+	require.NoError(t, c.Close())
+}
+
+func TestComputerQuoting(t *testing.T) {
+	var input computerInput
+	prompt, code, err := input.prepare(json.RawMessage(`{"action":"type","app":"A\"B","text":"\"); bad();//\n${x}"}`))
+	require.NoError(t, err)
+	assert.Contains(t, code, `globalThis.uahName !== "A\"B"`)
+	assert.NotContains(t, code, "cua.getApp")
+	assert.True(t, strings.HasSuffix(code, `typeText("\"); bad();//\n${x}")`), code)
+	assert.NotContains(t, prompt, "\n")
+	_, code, err = input.prepare(json.RawMessage(`{"action":"key","app":"Vivaldi","text":"CMD+T"}`))
+	require.NoError(t, err)
+	assert.Contains(t, code, `pressKey("super+t")`)
+}

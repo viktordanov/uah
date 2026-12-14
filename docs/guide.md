@@ -26,6 +26,7 @@ Task guides for uah, one section per task, grouped by area. Each section says wh
    - [3.9 Background shells](#39-background-shells)
    - [3.10 Scripted tool calls](#310-scripted-tool-calls)
    - [3.11 The advisor](#311-the-advisor)
+   - [3.12 Computer use on macOS](#312-computer-use-on-macos)
 4. [Permissions](#4-permissions)
    - [4.1 Permission modes](#41-permission-modes)
    - [4.2 Command rules](#42-command-rules)
@@ -498,6 +499,34 @@ The [advisor design](design/advisor.md) has how Claude Code's advisor works and 
 5. Check it: `/advisor` shows `advisor: the command claude, which reads the transcript as text; ...`. Then ask "call the advisor once and tell me its first sentence". The call shows as `ADVISE advisor`, with the advice under it. A failed call shows why, and ctrl+t shows claude's stderr.
 
 Each call finds `claude` in `PATH` again and runs the file its link leads to then, such as `~/.local/share/claude/versions/<version>`, so a session that was open across a Claude Code update runs the new version on its next call.
+
+<sub>[↑ Back to top](#using-uah)</sub>
+
+---
+
+### 3.12 Computer use on macOS
+
+`uah --computer-use` lets the main agent inspect and interact with Mac applications through Codex's desktop runtime. This is experimental and depends on the version bundled with ChatGPT or Codex in `/Applications`. First open the desktop app, enable Computer Use, and complete its macOS permission prompts. Use a model that accepts images for screenshots.
+
+Start the TUI with your usual settings:
+
+```sh
+uah --computer-use
+```
+
+For a first check, open Calculator and ask: “Use computer_use to read Calculator's display. Don't press any buttons.” Check the app named in the approval and choose **y** to allow one action. Then try “Click 7 + 5 = and check the display again.” Decline a click to check that the display stays put.
+
+If `codex app-server exited` appears, open ChatGPT or Codex directly from Applications and leave it running with Computer Use enabled. If it was already running, quit and reopen it. Start a new turn with a read-only request to list apps. If that still fails, try the same request in the desktop app to check whether the failure is specific to uah.
+
+uah asks the Mac helper to release the app when the run finishes or you interrupt it. If the extra cursor stays visible, open the Computer Use menu in the Mac menu bar and choose **Stop Using** for that app. If it persists, quit the desktop app with **Command-Q** and reopen it. This can interrupt other Computer Use tasks.
+
+The tool can list apps, inspect an app's accessibility tree, take a screenshot, click an element or a point, type text, and press keys. The agent must inspect or capture the target app before sending input in each run. Listing applications is a separate one-time request. For a known app, ask the agent to inspect it directly. Screen contents and tool arguments can go to the model and into session history. Desktop actions run outside the shell sandbox.
+
+The approval shows the requested action and the app's macOS bundle ID. Choose **y** to allow one action, **s** to allow that app for this session, **a** to allow it in all sessions, or **n** or **Esc** to decline. The desktop plugin may disallow permanent access for some apps. A grant covers reading and controlling that app, including all tabs in a browser. Other apps need their own approval.
+
+Session access ends when you close the session. `/clear` clears context within that session. To revoke permanent access, remove the app's `.allow` file from `computer-permissions` in the uah state directory, for example `~/.uah/computer-permissions/com.vivaldi.Vivaldi.allow`. The next action checks again. These choices belong to uah and don't change Codex's own permissions. Sandboxed commands can't change these files, but commands running outside the sandbox, including in yolo mode, can.
+
+The flag applies to this TUI invocation only. `computer_use` must be allowed by the [tool policy](configuration.md#42-tool-names). Desktop approvals are separate from shell permissions: the same app choices apply in read-only, workspace, auto and yolo modes, including with `--ask never`. Scripts, subagents and `uah exec` don't get the tool. There is no MCP server to configure or separate API key for the controller.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 

@@ -27,6 +27,7 @@ func sessionFlags() []cli.Flag { return sessionFlagsAt(stateDirFlag()) }
 
 func sessionFlagsAt(stateDir cli.Flag) []cli.Flag {
 	return []cli.Flag{
+		&cli.BoolFlag{Name: "computer-use", Usage: "offer Codex desktop actions with per-app permissions (experimental, macOS TUI)"},
 		&cli.StringFlag{
 			Name: "provider", Usage: "LLM provider: " + strings.Join(session.Providers, ", "),
 			DefaultText: app.CodexProvider + ", or the resumed session's", Sources: cli.EnvVars(app.EnvProvider),
@@ -128,11 +129,10 @@ const flagNoContextPreparation = "no-context-preparation"
 // flagYolo is --yolo, Codex's --dangerously-bypass-approvals-and-sandbox.
 const flagYolo = "yolo"
 
-// setupFor sets up a session for ref ("" starts a new one) from the flags,
-// mapping usage errors to exitUsage.
+// setupFor validates the initial TUI session before opening the screen.
 func setupFor(ctx context.Context, cmd *cli.Command, logOutput io.Writer, ref string) (app.Result, error) {
 	in := inputs(cmd)
-	in.SessionRef = ref
+	in.SessionRef, in.Interactive = ref, true
 
 	return setupWith(ctx, in, logOutput)
 }
@@ -159,6 +159,7 @@ func exitError(err error) error {
 // inputs collects the session flags for app.Setup.
 func inputs(cmd *cli.Command) app.Inputs {
 	return app.Inputs{
+		ComputerUse:    cmd.Bool("computer-use"),
 		ConfigPath:     cmd.String(flagConfig),
 		StateDir:       cmd.String("state-dir"),
 		SessionRef:     cmd.String("session"),

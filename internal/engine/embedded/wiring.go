@@ -46,7 +46,7 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 	start, _ := ctx.Value(startKey{}).(startValue)
 	w := &wiring{
 		e: b.e, l: l, getenv: b.e.cfg.Getenv, emit: start.emit, notify: start.opts.Notify, ask: start.opts.Ask,
-		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
+		askHuman: start.opts.Ask, askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
 		tier: start.opts.ServiceTier, adaptive: start.opts.AdaptiveEffort, settings: start.opts.Settings,
 		subagent: start.opts.Subagent, mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants, cacheLease: start.opts.CacheLease,
 	}
@@ -78,6 +78,8 @@ type wiring struct {
 	// notify reaches the session after the run ends (nil: emit only).
 	notify func(core.Event)
 	ask    approval.Ask
+	// askHuman never delegates desktop access to the reviewer or scope rules.
+	askHuman approval.Ask
 	// askAnytime asks the user also after the run ends: subagents' approvals
 	// go to it, after their own auto-review.
 	askAnytime approval.Ask

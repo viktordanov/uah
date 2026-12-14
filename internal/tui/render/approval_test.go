@@ -7,9 +7,24 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
 )
+
+func TestComputerUseApproval(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{
+		At: t0, ID: "cu", ComputerUse: true, Command: `Type "a longer line of text that needs wrapping" in "Notes"`,
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	plain := ansi.Strip(screenAt(s, "", 40))
+	assert.Contains(t, plain, "Allow computer use?")
+	assert.Contains(t, plain, `"Notes"`)
+	for _, text := range []string{"App: com.apple.Notes", "Allow once", "Allow for this session", "Allow for all sessions", "Decline"} {
+		assert.Contains(t, plain, text)
+	}
+	assert.NotContains(t, plain, "don't ask again")
+}
 
 func TestScreen_Approval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{

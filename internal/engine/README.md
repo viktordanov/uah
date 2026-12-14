@@ -107,6 +107,7 @@ This audit (items 33 and 51 of the ledger) lists each behavior and the code that
 | Rules: `allow`, `forbidden`, `prompt` | `approval.Approver.Decide`, called in the Bash tool (`embedded/sandboxtool.go`) |
 | Escalation, approvals, auto-review, Auto mode | The approver, `embedded/autoreview.go`, and the session's ask; the review request's markers and no service tier, `embedded/reviewmarkers.go` |
 | MCP servers | `internal/mcp`, `embedded/mcpstart.go`, `embedded/mcpwords.go`, `embedded/mcptool.go` |
+| Mac computer use | `embedded/tools.go` offers `computer_use` only to the main interactive session with `--computer-use`. `embedded/mcpjobs.go` dispatches each action through the [private connection](../mcp/README.md#codex-desktop-connection) after the job is recorded. |
 | Subagents | `internal/agents`, `embedded/agenttool.go` |
 | Scripted tool calls (`uah tool` inside commands) | `embedded/bridge.go` ([the tool bridge](#the-tool-bridge)), `internal/toolbridge`, and `cmd/uah/tool.go`; the sandbox's `Sockets` and `BinDir` |
 | Background shells (Bash's `background`, `wait_shell`, `kill_shell`) | `embedded/shells.go` and `embedded/shelltool.go` ([background shells](#background-shells)); the TUI's `/ps` stops them through `internal/session` (`StopShell`) |
@@ -320,7 +321,7 @@ A slow tool must not hold up the coordinator. MCP calls, the agent tools, and pa
 
 | Plan type | Handler | Runs |
 | --- | --- | --- |
-| `uah.mcp_call` (version 1) | `mcpJobs` | One MCP tool call through `internal/mcp`, or with the plan's `op` set, one resource request (`resources/list`, `resources/templates/list`, `resources/read`) from Codex's resource tools, whose JSON is the result. Under a tool policy, the resource tools must name a server the policy allows as a whole (`mcpGate.servers`). A plan stored before `op` existed is a tool call |
+| `uah.mcp_call` (version 1) | `mcpJobs` | One MCP tool call through `internal/mcp`, a resource request (`resources/list`, `resources/templates/list`, `resources/read`), or a desktop action subject to app permissions (`op` `computer_use`). Under a tool policy, the resource tools must name a server the policy allows as a whole (`mcpGate.servers`). A plan stored before `op` existed is a tool call |
 | `uah.agent` (version 1) | `agentJobs` | Whatever tools `engine.Subagents.Attach` returned (Codex's `spawn_agent`, `send_input`, `resume_agent`, `wait_agent`, `close_agent`), each through `Subagents.Call`. The plan keeps the model's call ID, which `fork_context` needs |
 | `uah.apply_patch` (version 1) | `patchJobs` | One approved patch: it reads the files at the plan's approved targets, writes the changes there without following symlinks (a plan without targets fails), and completes with Codex's summary as the result and the diff (`engine.PatchHandle`) as the handle, which the session file keeps untruncated. |
 | `uah.goal` (version 1) | `goalJobs` | A goal tool call the session applied: the plan holds the tool and its result (`engine.GoalPlan`), and the job completes at once with the result. It has no side effect, so a job a restart left unfinished completes the same way |

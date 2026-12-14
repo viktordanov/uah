@@ -275,16 +275,7 @@ func operationAllowed(p toolpolicy.Policy, mcpAllowed []mcp.Tool, servers func(s
 			if json.Unmarshal(state.Plan.Data, &plan) != nil {
 				return false
 			}
-			switch plan.Op {
-			case "":
-				return identities[[2]string{plan.Server, plan.Tool}]
-			case opListResources:
-				return p.Allows(mcp.ListResourcesTool) && servers(plan.Server)
-			case opListTemplates:
-				return p.Allows(mcp.ListResourceTemplatesTool) && servers(plan.Server)
-			}
-
-			return p.Allows(mcp.ReadResourceTool) && servers(plan.Server)
+			return plan.allowed(p, identities, servers)
 		case agentPlanType:
 			var plan agentPlan
 			return json.Unmarshal(state.Plan.Data, &plan) == nil && p.Allows(plan.Tool)
@@ -298,6 +289,23 @@ func operationAllowed(p toolpolicy.Policy, mcpAllowed []mcp.Tool, servers func(s
 
 		return true
 	}
+}
+
+func (plan mcpPlan) allowed(p toolpolicy.Policy, identities map[[2]string]bool, servers func(string) bool) bool {
+	switch plan.Op {
+	case mcp.ComputerTool:
+		return p.Allows(mcp.ComputerTool)
+	case "":
+		return identities[[2]string{plan.Server, plan.Tool}]
+	case opListResources:
+		return p.Allows(mcp.ListResourcesTool) && servers(plan.Server)
+	case opListTemplates:
+		return p.Allows(mcp.ListResourceTemplatesTool) && servers(plan.Server)
+	case opReadResource:
+		return p.Allows(mcp.ReadResourceTool) && servers(plan.Server)
+	}
+
+	return false
 }
 
 // shellPlanAllowed reports whether the policy allows a background shell's

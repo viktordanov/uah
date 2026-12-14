@@ -43,7 +43,9 @@ var errStopped = errors.New("the run has stopped")
 
 // Config configures the engine.
 type Config struct {
-	StateDir string
+	// ComputerUse offers the private Codex desktop connection to the main TUI.
+	ComputerUse bool
+	StateDir    string
 	// MaxDisk stops a run when the tool output its session keeps, from all
 	// its runs, exceeds this many bytes (0 disables). The session's scratch
 	// directories (session.ScratchDirNames) do not count.

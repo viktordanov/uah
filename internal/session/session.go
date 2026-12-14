@@ -74,6 +74,8 @@ type Options struct {
 	// opens (MCPStarted). Live steers and clears return on acceptance
 	// so a serial UI can still interrupt pending context preparation.
 	Interactive bool
+	// ComputerDir stores per-app grants shared by explicit --computer-use sessions.
+	ComputerDir string
 	// Parent is the spawning session of a subagent, recorded in the sidecar.
 	Parent string
 	// Review marks a /review's reviewer in its sidecar: the user's, not
@@ -179,7 +181,9 @@ type Session struct {
 	// stream is Options.Stream, for each run.
 	stream bool
 	// approvals are the pending approvals' reply channels by ID.
-	approvals map[string]pending
+	approvals    map[string]pending
+	computerDir  string
+	computerApps map[string]bool
 	// questions are the pending questions by ID.
 	questions map[string]openQuestions
 	// askOverride is Options.Ask, askUserOverride Options.AskUser.
@@ -255,7 +259,8 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 	runCtx, stop := context.WithCancel(ctx)
 	s := &Session{
 		id: id, eng: eng, priority: eng.Priority(), yolo: opts.Yolo,
-		in: make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)),
+		computerDir: opts.ComputerDir,
+		in:          make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)),
 		ctx: runCtx, stop: stop, done: make(chan struct{}),
 		settings: opts.Settings, state: StateIdle, sent: map[string]bool{}, afterTool: map[string]bool{},
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},

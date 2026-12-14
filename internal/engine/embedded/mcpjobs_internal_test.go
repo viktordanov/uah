@@ -52,6 +52,7 @@ func TestMCPJobs_RequiresOfferedIdentity(t *testing.T) {
 		`{"server":"pending","tool":"echo","arguments":{}}`,
 		`{"server":"ready","tool":"hidden","arguments":{}}`,
 		`{"server":"ready","op":"resources/read","uri":"resource"}`,
+		`{"op":"computer_use","arguments":{"action":"list_apps"}}`,
 	} {
 		spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
 			Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(data),

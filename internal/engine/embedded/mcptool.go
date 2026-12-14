@@ -26,8 +26,8 @@ const (
 )
 
 // mcpPlan is the remote job's plan: which tool to call, with what, or
-// with Op set, a resource request. A plan stored before Op existed is a
-// tool call.
+// with Op set, a resource request or a desktop action. A plan stored
+// before Op existed is a tool call.
 type mcpPlan struct {
 	Server    string          `json:"server"`
 	Tool      string          `json:"tool,omitempty"`
@@ -48,6 +48,8 @@ type mcpOutputs struct {
 // is gone: the stored results need no server.
 type mcpRegistry struct {
 	tool.Registry
+
+	computer bool
 
 	tools []mcp.Tool
 	// resources offers Codex's resource tools.
@@ -86,12 +88,16 @@ func withMCP(r tool.Registry, run mcpRun, gate mcpGate) tool.Registry {
 		defs = slices.DeleteFunc(resourceTools(), func(d tool.Definition) bool { return !slices.Contains(run.resources, d.Tool.Name) })
 	}
 
-	return mcpRegistry{Registry: r, tools: run.tools, resources: defs, gate: gate}
+	return mcpRegistry{Registry: r, tools: run.tools, resources: defs, gate: gate, computer: run.computer != nil}
 }
 
 func (r mcpRegistry) StaticDefinitions() []tool.Definition {
 	defs := append(r.Registry.StaticDefinitions(), r.resources...)
-	for _, t := range r.tools {
+	tools := r.tools
+	if r.computer {
+		tools = append(slices.Clip(tools), mcp.ComputerDefinition())
+	}
+	for _, t := range tools {
 		description := t.Description
 		if description == "" {
 			description = fmt.Sprintf("The %s tool of the %s MCP server.", t.Tool, t.Server)
@@ -105,6 +111,9 @@ func (r mcpRegistry) StaticDefinitions() []tool.Definition {
 func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 	if t, ok := r.Registry.Resolve(name); ok {
 		return t, ok
+	}
+	if name == mcp.ComputerTool {
+		return mcpTranslator{name: name, computer: r.computer, gate: r.gate}, true
 	}
 	if mcp.IsResourceTool(name) {
 		// Offered or not, it resolves, so stored results still read.
@@ -125,9 +134,10 @@ func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 
 // mcpTranslator submits an MCP call as a remote job and reads its result.
 type mcpTranslator struct {
-	name string
-	tool *mcp.Tool // nil when no running server offers the name
-	gate mcpGate
+	computer bool
+	name     string
+	tool     *mcp.Tool // nil when no running server offers the name
+	gate     mcpGate
 }
 
 func (t mcpTranslator) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStatus {
@@ -136,7 +146,7 @@ func (t mcpTranslator) Translate(ctx tool.Context, call llm.ToolCall) tool.CallS
 
 // decide checks the arguments, and the call's approval under ctx.
 func (t mcpTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
-	if t.tool == nil {
+	if t.tool == nil && !t.computer {
 		return refuse(tool.ErrorStatus(fmt.Sprintf("tool %q is not available: no running MCP server offers it", t.name), 0))
 	}
 	args := bytes.TrimSpace([]byte(call.Arguments))
@@ -146,6 +156,10 @@ func (t mcpTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	// Checked before asking, so the user never approves a call that cannot run.
 	if !json.Valid(args) || args[0] != '{' {
 		return refuse(tool.ErrorStatus("the arguments must be a JSON object", 0))
+	}
+	if t.computer {
+		// Approval is part of the serial job, immediately before dispatch.
+		return submitMCP(mcpPlan{Op: mcp.ComputerTool, Arguments: args})
 	}
 	if reason := t.gate.check(ctx, *t.tool, string(args)); reason != "" {
 		return refuse(tool.ErrorStatus(reason, 0))

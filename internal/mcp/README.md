@@ -9,11 +9,12 @@ This package owns everything MCP that is not engine or UI wiring: the configurat
 
 1. [Lifecycle of a server](#lifecycle-of-a-server)
 2. [How a call flows](#how-a-call-flows)
-3. [Resources and prompts](#resources-and-prompts)
-4. [Approvals](#approvals)
-5. [Authorization](#authorization)
-6. [Configuration and Codex](#configuration-and-codex)
-7. [Extending](#extending)
+3. [Codex desktop connection](#codex-desktop-connection)
+4. [Resources and prompts](#resources-and-prompts)
+5. [Approvals](#approvals)
+6. [Authorization](#authorization)
+7. [Configuration and Codex](#configuration-and-codex)
+8. [Extending](#extending)
 
 Behavior follows Codex (openai/codex rust-v0.156.1) unless the runner (uah-core v0.9.1) forces a difference; the decisions and the validation are in [the MCP design record](../../docs/design/mcp.md).
 <!-- /memoria:section -->
@@ -42,6 +43,21 @@ A manager belongs to one engine, which `internal/app` builds for each session it
 5. `convert` turns the result into text and images, as Codex does: structured content replaces the content as JSON text, images become `data:` URLs, and `isError` fails the job with the text. The runner bounds the text (40,000 characters, head and tail) before the model sees it.
 
 A job that was still running when uah stopped fails as interrupted on resume instead of calling the tool twice.
+<!-- /memoria:section -->
+
+<!-- memoria:section id="computer" files="computer.go computer_action.go computer_launch.go" -->
+## Codex desktop connection
+
+The integration was checked with ChatGPT for macOS 26.1209.41427 and its `unified-computer-use` plugin 26.1120.50957. The runtime paths and permission forms belong to that desktop release and can change independently of the Codex CLI.
+
+`--computer-use` opts the main TUI into a private MCP connection on macOS. `computer_launch.go` starts the packaged `cua_repl` on the first call, with only the computer surface enabled. It keeps one connection per run, sends `turn_ended` on close, and never reconnects or retries actions. Only `computer_use` is offered, not the plugin's JavaScript console. `computer_action.go` translates a closed set of actions and quotes app names and text as JSON.
+
+The plugin gets the Codex CLI from the same application bundle, plus the Codex home and database location. The native service can run separately under macOS. If it reports an app-server exit, the connection stops accepting actions for that run, so a change of target won't prompt the user again.
+
+The REPL hook (`Stop` or `Interrupt`) and the native service have separate lifetimes. After a run attempts an app action, `Computer.Close` also calls `SkyComputerUseClient turn-ended` with that run's thread and turn IDs. It waits up to three seconds for this notification, even if the run was canceled or the REPL hook failed. The client installed alongside the running service is preferred when its bytes match the app bundle; otherwise uah uses the bundled client. Discovery alone doesn't start the notifier. `TestComputerInterruptedCleanup` checks cancellation and failure without interacting with the desktop.
+
+The embedded engine checks the tool policy. The plugin resolves the app before requesting permission. `computer.go` accepts only the expected app form for the active action and asks the session using its bundle ID. uah remembers grants and answers each plugin request for one action so hooks and revocation keep working. Listing apps asks once per call, before launch. A hook may deny but cannot approve for the user. The connection is outside `Manager`, so `/mcp`, `uah tool` and configured servers never see it. `TestComputerProtocol` uses an in-memory server, and `TestEmbedded_ComputerUseConsent` checks the session path without opening a desktop connection.
+
 <!-- /memoria:section -->
 
 <!-- memoria:section id="resources" files="resources.go prompts.go mention.go" -->

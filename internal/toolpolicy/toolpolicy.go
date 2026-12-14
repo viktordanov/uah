@@ -28,7 +28,7 @@ var Builtins = []string{
 	"wait_shell", "kill_shell",
 	goal.GetToolName, goal.CreateToolName, goal.UpdateToolName,
 	mcp.ListResourcesTool, mcp.ListResourceTemplatesTool, mcp.ReadResourceTool,
-	advisorTool,
+	advisorTool, mcp.ComputerTool,
 }
 
 // The names of the tools defined in packages that depend on this one.

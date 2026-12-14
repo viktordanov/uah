@@ -11,6 +11,15 @@ import (
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
+func TestApproval_ComputerUse(t *testing.T) {
+	s, _ := apply(state.New(t0), session.ApprovalRequested{At: t0, ID: "cu", ComputerUse: true,
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true}})
+	s, effects := apply(s, state.Answer{Answer: approval.ApproveAppAlways}, state.Answer{Answer: approval.ApproveAppSession})
+	assert.Equal(t, []state.Effect{state.EffResolve{ID: "cu", Answer: approval.ApproveAppSession}}, effects)
+	s, _ = apply(s, session.ApprovalResolved{At: t0, ID: "cu", Decision: approval.ApproveAppSession})
+	assert.Contains(t, s.Items[len(s.Items)-1].Text, "allowed for this session: com.apple.Notes")
+}
+
 func TestApproval(t *testing.T) {
 	opened := session.SessionOpened{At: t0, ID: "s1", Settings: settings()}
 	asked := session.ApprovalRequested{At: t0, ID: "a1", Command: "curl x", Escalation: true, ProposedPrefix: []string{"curl", "x"}}

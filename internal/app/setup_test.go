@@ -72,6 +72,21 @@ func TestSetup(t *testing.T) {
 	})
 }
 
+func TestSetup_ComputerUsePermissions(t *testing.T) {
+	_, in := setupEnv(t)
+	writeConfig(t, &in, "permission_mode = \"auto\"\napproval_policy = \"never\"\n")
+	in.ComputerUse = true
+	_, err := app.Setup(t.Context(), in, io.Discard)
+	require.ErrorContains(t, err, "interactive TUI")
+
+	// Stop at the tool policy so this exercises startup on any OS without
+	// needing the Mac runtime or launching a plugin.
+	in.Interactive = true
+	in.DenyTools = []string{"computer_use"}
+	_, err = app.Setup(t.Context(), in, io.Discard)
+	require.ErrorContains(t, err, "the tool policy disables computer_use")
+}
+
 // assertHostPrompt checks a session's system prompt without
 // model_instructions_file: uah's default base instructions, the
 // instruction files when there are any, and then Codex's
@@ -205,6 +220,8 @@ func TestSetup_SandboxScriptsStayInTheStateDir(t *testing.T) {
 	require.NotNil(t, res.Options.Shell)
 	assert.Equal(t, scripts, res.Options.Shell.Dir)
 	assert.Contains(t, res.Sandbox.ReadOnly, scripts)
+	assert.Empty(t, res.Options.ComputerDir)
+	assert.Contains(t, res.Sandbox.ReadOnly, filepath.Join(e.StateDir, "computer-permissions"))
 	ws := res.Sandbox
 	ws.Mode = sandbox.WorkspaceWrite
 	assert.False(t, ws.CanWrite(filepath.Join(scripts, "sh-0123")))

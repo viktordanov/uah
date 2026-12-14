@@ -103,10 +103,10 @@ A session's grants (`sandbox.Grants`, `grants.go`) are the directories it made w
 <!-- memoria:section id="approvals" files="approvals.go questions.go" -->
 ## Approvals
 
-The session gives each run an `approval.Ask` (`askFunc`), which the engine calls when a command or an MCP call needs approval. It chooses, in order:
+The session gives each run an `approval.Ask` (`askFunc`), which the engine calls when a command, patch, MCP call or desktop action needs approval. It chooses, in order:
 
 1. `Options.Ask`, when set. A subagent asks through its parent's session this way.
-2. PermissionRequest hooks, when configured. The prompt reaches them as a tool call: `tool_name` is `Bash` with the command, or the `mcp__` name with its arguments. "allow" approves and "deny" (or exit 2) declines. A hook that decides neither passes the prompt on.
+2. PermissionRequest hooks, when configured. The prompt reaches them as a tool call: `tool_name` is `Bash` with the command, the `mcp__` name with its arguments, or `computer_use` with the requested action. "allow" approves and "deny" (or exit 2) declines. For `computer_use`, "allow" still passes the request to the session. After hooks, the loop checks the app's bundle ID against session grants in memory and, if the plugin offers permanent access, the matching file under `Options.ComputerDir`. A miss asks the user. Only a scoped user answer can create a grant. Removing an `.allow` file revokes the permanent grant on the next action. A hook that decides neither passes the prompt on.
 3. The user, when the session is interactive (the TUI). The ask hands the prompt to the loop, which emits `ApprovalRequested` and waits for `Resolve` with the same ID. A patch's prompt can carry `GrantRoot`, a directory the user may allow writes to for the session (`approval.ApproveGrant`).
 4. Otherwise nil or a decline: no one can answer in `uah exec`.
 

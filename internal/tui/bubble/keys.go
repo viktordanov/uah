@@ -278,8 +278,17 @@ func backtrackIntent(key string) any {
 // onApprovalKey answers the approval overlay: y approves, s approves and
 // allows the proposed prefix, a approves and always allows the MCP tool,
 // w approves and allows writes to the offered directory for the session,
-// n, esc, and ctrl+c decline. Other keys wait.
+// n, esc, and ctrl+c decline. For a Mac app, s and a instead allow that
+// app for the session or all sessions. Other keys wait.
 func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
+	if a, _ := m.st.PendingApproval(); a.ComputerUse {
+		switch msg.String() {
+		case "s":
+			return m.dispatch(state.Answer{Answer: approval.ApproveAppSession})
+		case "a":
+			return m.dispatch(state.Answer{Answer: approval.ApproveAppAlways})
+		}
+	}
 	switch msg.String() {
 	case "y":
 		return m.dispatch(state.Answer{Answer: approval.Approve})
