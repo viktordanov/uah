@@ -27,6 +27,7 @@ type Computer struct {
 	lifetime          context.Context
 	stop              context.CancelFunc
 	usedApp           bool
+	observed          string // app binding whose last observation reached the model
 	mu                sync.Mutex
 	closed            bool
 	client            *sdk.ClientSession
@@ -66,6 +67,14 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	command, code, err := input.prepare(args)
 	if err != nil {
 		return Result{}, err
+	}
+	observing := input.Action == actionInspect || input.Action == actionScreenshot
+	if observing {
+		// getApp may bind successfully before a screenshot fails. Never
+		// authorize input from the REPL binding alone, even for the same app.
+		c.observed = ""
+	} else if input.App != "" && input.App != c.observed {
+		return Result{}, errors.New("inspect this app successfully in the current run before sending input")
 	}
 	prompt := approval.Prompt{Command: command, Input: args}
 	// Discovery has no target and the plugin doesn't elicit for it.
@@ -109,6 +118,9 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	if missing && !out.IsError {
 		c.closed = true
 		return Result{}, errors.New("desktop plugin did not request app access; stopped computer use, do not repeat the action")
+	}
+	if observing && !out.IsError {
+		c.observed = input.App
 	}
 	if out.IsError && strings.Contains(out.Text, "codex app-server exited before returning") {
 		// This is a service failure shared by all apps. Trying another

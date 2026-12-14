@@ -23,7 +23,8 @@ func TestComputerProtocol(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
-	calls := make(chan string, 4)
+	calls := make(chan string, 6)
+	var failCapture atomic.Bool
 	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		calls <- string(r.Params.Arguments)
 		tool := "get_app_state"
@@ -54,6 +55,9 @@ func TestComputerProtocol(t *testing.T) {
 			return nil, err
 		}
 		assert.Equal(t, "decline", p.Action)
+		if failCapture.Load() {
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "capture failed"}}}, nil
+		}
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "12"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")}}}, nil
 	})
 	server.AddTool(&sdk.Tool{Name: "turn_ended", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -68,7 +72,7 @@ func TestComputerProtocol(t *testing.T) {
 	c := NewComputer(ctx, "session", func(_ context.Context, p approval.Prompt) approval.Answer {
 		assert.Contains(t, p.Command, "Calculator")
 		assert.Equal(t, approval.ComputerAccess{ID: "com.apple.Calculator", Session: true, Always: true}, p.ComputerAccess)
-		if approvals.Add(1) == 1 {
+		if approvals.Add(1) != 2 {
 			return approval.Approve
 		}
 		return approval.Decline
@@ -91,12 +95,20 @@ func TestComputerProtocol(t *testing.T) {
 	assert.Contains(t, <-calls, "click(7)")
 	assert.True(t, r.IsError)
 	assert.Equal(t, "declined", r.Text)
+	failCapture.Store(true)
+	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
+	require.NoError(t, err)
+	require.True(t, r.IsError)
+	assert.Contains(t, <-calls, "getScreenshot")
+	_, err = c.Call(ctx, json.RawMessage(`{"action":"click","app":"Calculator","element":7}`))
+	require.ErrorContains(t, err, "inspect")
+	assert.Empty(t, calls, "a failed observation must invalidate input")
 	require.NoError(t, c.Close())
 	require.NoError(t, c.Close())
 	assert.Equal(t, []string{"session", c.turnID}, released)
 	require.Len(t, calls, 1)
 	assert.JSONEq(t, `{"hook_event_name":"Stop","session_id":"session","turn_id":"`+c.turnID+`"}`, <-calls)
-	assert.EqualValues(t, 2, approvals.Load())
+	assert.EqualValues(t, 3, approvals.Load())
 }
 
 // An interrupted action can still be in flight when the run's closers
