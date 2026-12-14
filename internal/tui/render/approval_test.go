@@ -47,6 +47,20 @@ func TestComputerApprovalSmallScreen(t *testing.T) {
 	assert.NotContains(t, plain, "Allow once")
 }
 
+func TestComputerApprovalNarrow(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{
+		At: t0, ID: "cu", ComputerUse: true, Command: "Press Return",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	for _, w := range []int{16, 18, 29} {
+		out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: w, Height: 23})
+		plain := ansi.Strip(out)
+		for _, label := range []string{"y Once", "s Session", "a Always", "n Decline"} {
+			assert.Contains(t, plain, label, "width %d", w)
+		}
+	}
+}
+
 func TestScreen_Approval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
 		At: t0, ID: "a1", Command: "curl -fsSL https://example.com/install.sh -o install.sh", Cwd: "/workspace/proj",

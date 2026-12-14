@@ -77,14 +77,20 @@ func (st *Styles) computerApproval(a state.Approval, w int) []string {
 	if a.Answered {
 		return st.panel(title, st.warn.Bold(true), body, "answering…", w)
 	}
-	keys, labels := []string{"y"}, []string{"Allow once"}
+	once, session, always := "Allow once", "Allow for this session", "Allow for all sessions"
+	// choiceRows reserves two cells for indentation and two for the key.
+	// Keep every scope distinct even at the minimum panel width.
+	if inner < 4+len(always) {
+		once, session, always = "Once", "Session", "Always"
+	}
+	keys, labels := []string{"y"}, []string{once}
 	hint := "y once"
 	if a.ComputerAccess.Session {
-		keys, labels = append(keys, "s"), append(labels, "Allow for this session")
+		keys, labels = append(keys, "s"), append(labels, session)
 		hint += " · s session"
 	}
 	if a.ComputerAccess.Always {
-		keys, labels = append(keys, "a"), append(labels, "Allow for all sessions")
+		keys, labels = append(keys, "a"), append(labels, always)
 		hint += " · a always"
 	}
 	keys, labels = append(keys, "n"), append(labels, "Decline")

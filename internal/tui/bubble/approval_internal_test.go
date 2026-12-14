@@ -27,7 +27,7 @@ func TestComputerApprovalKeys(t *testing.T) {
 		{'n', true, true, true},
 	} {
 		m := New(t.Context(), Deps{})
-		m.w, m.h = 80, 24
+		m.w, m.h = 18, 23
 		m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
 			ID: "app", ComputerUse: true,
 			ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: tc.session, Always: tc.always},
