@@ -17,6 +17,7 @@ import (
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/toolpolicy"
 	"github.com/viktordanov/uah/testing/fakellm"
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
@@ -398,18 +399,33 @@ func TestEmbedded_MCPBoundsOutputAndChecksArguments(t *testing.T) {
 }
 
 func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
-	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
-	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo ran > hook-ran`}}, nil, e.Workspace)
-	require.NoError(t, err)
-	s, err := session.Open(t.Context(), e.withMCP(nil, runner), session.Options{Settings: e.settings(), Hooks: runner})
-	require.NoError(t, err)
-	defer s.Close()
-	_, err = s.Submit("list apps")
-	require.NoError(t, err)
-	ev := &events{t: t, s: s}
-	require.Equal(t, core.StatusOK, ev.finished().Status)
-	reqs := e.llm.Requests()
-	require.Len(t, reqs, 2)
-	require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not available")
-	require.NoFileExists(t, filepath.Join(e.Workspace, "hook-ran"))
+	for _, mode := range []string{"plain", "server", "policy"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo ran > hook-ran`}}, nil, e.Workspace)
+			require.NoError(t, err)
+			cfg := embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, Hooks: runner}
+			if mode == "server" {
+				cfg.MCP = mcpManager(t, e, mcp.ServerConfig{Required: true})
+			}
+			if mode == "policy" {
+				cfg.Tools = toolpolicy.Policy{Allow: []string{"Bash"}}
+			}
+			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{Settings: e.settings(), Hooks: runner, Tools: cfg.Tools})
+			require.NoError(t, err)
+			defer s.Close()
+			_, err = s.Submit("list apps")
+			require.NoError(t, err)
+			ev := &events{t: t, s: s}
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 2)
+			if mode != "policy" {
+				require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not available")
+			} else {
+				require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "tool policy")
+			}
+			require.NoFileExists(t, filepath.Join(e.Workspace, "hook-ran"))
+		})
+	}
 }
