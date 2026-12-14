@@ -133,11 +133,12 @@ type Model struct {
 	st    state.State
 	cache *render.Cache
 	// theme is the cache's theme, for what uah prints after the TUI.
-	theme        render.Theme
-	composer     composer.Composer
-	w, h         int
-	approvalID   string
-	approvalPage int
+	theme         render.Theme
+	composer      composer.Composer
+	w, h          int
+	approvalID    string
+	approvalPage  int
+	drawnApproval *approvalFrame
 	// inset is the cells the agent view's frame takes on each side, which
 	// the composer's width leaves out (fitComposer).
 	inset int
@@ -217,7 +218,8 @@ func New(ctx context.Context, deps Deps) Model {
 	m := Model{
 		ctx: ctx, deps: deps, st: st,
 		cache: render.NewCache(render.Amber), theme: render.Amber, composer: newComposer(render.NewStyles(render.Amber)),
-		calls: &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
+		drawnApproval: &approvalFrame{},
+		calls:         &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
 	}
 	if deps.History != nil {
 		m.prompts = history.NewRecorder(*deps.History)
@@ -529,9 +531,22 @@ func (m Model) currentApprovalPage() int {
 	return 0
 }
 
+type approvalFrame struct {
+	id                  string
+	page, width, height int
+}
+
+func (m Model) approvalFrame(id string) approvalFrame {
+	return approvalFrame{id: id, page: m.currentApprovalPage(), width: m.w, height: m.h}
+}
+
 func (m Model) View() term.View {
 	content, composerRow := render.Screen(m.st, m.cache, m.frame())
 	v := term.NewView(content)
+	if a, ok := m.st.PendingApproval(); ok && a.ComputerUse && m.st.Peek == nil {
+		shown, frame := m.drawnApproval, m.approvalFrame(a.ID)
+		v.OnDraw = func() { *shown = frame }
+	}
 	// With the mouse reported, which is the default, wheel events scroll
 	// the transcript and a drag selects its text (mouse.go); the terminal's
 	// own selection needs its modifier (Option in iTerm2 and Terminal,

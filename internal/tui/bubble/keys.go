@@ -304,6 +304,11 @@ func (m Model) onComputerApprovalKey(a state.Approval, key string) (term.Model, 
 	if key == "n" || key == keyEsc || key == keyCtrlC {
 		return m.dispatch(state.Answer{Answer: approval.Decline})
 	}
+	// A burst of keys can be drained between frames. Do not let it
+	// skip pages or authorize a request that hasn't been displayed.
+	if m.drawnApproval == nil || *m.drawnApproval != m.approvalFrame(a.ID) {
+		return m, nil
+	}
 	page, last := m.currentApprovalPage(), m.cache.LastComputerPage(a, m.w, m.h)
 	switch {
 	case key == keyPgDown && page < last:

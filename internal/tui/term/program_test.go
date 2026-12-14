@@ -95,6 +95,7 @@ func (c *fakeClock) advance(d time.Duration) {
 // counter is a model that shows how many messages of type countMsg it got,
 // and logs every message and view.
 type counter struct {
+	onDraw func()
 	n      int
 	mouse  bool
 	title  string
@@ -137,6 +138,7 @@ func (m counter) Update(msg Msg) (Model, Cmd) {
 func (m counter) View() View {
 	m.log.view()
 	v := NewView(fmt.Sprintf("count %d\nsecond row", m.n))
+	v.OnDraw = m.onDraw
 	v.Cursor = NewCursor(2, 1)
 	v.Mouse, v.WindowTitle, v.Status = m.mouse, m.title, m.status
 
@@ -689,13 +691,14 @@ func TestFrameWriteErrors(t *testing.T) {
 	inR, inW := io.Pipe()
 	defer inW.Close()
 	log := newEvents()
-	p := NewProgram(counter{log: log}, Options{In: inR, Out: out, Width: 20, Height: 4, Profile: colorprofile.TrueColor, clock: clk})
+	var draws atomic.Int32
+	p := NewProgram(counter{log: log, onDraw: func() { draws.Add(1) }}, Options{In: inR, Out: out, Width: 20, Height: 4, Profile: colorprofile.TrueColor, clock: clk})
 	done := make(chan error, 1)
 	go func() {
 		_, err := p.Run(context.Background())
 		done <- err
 	}()
-	waitUntil(t, func() bool { return log.viewCount() == 1 })
+	waitUntil(t, func() bool { return draws.Load() == 1 })
 	out.fail.Store(true)
 	clk.advance(time.Second)
 	p.Send(countMsg{})
@@ -705,6 +708,8 @@ func TestFrameWriteErrors(t *testing.T) {
 	clk.advance(time.Second)
 	waitUntil(t, func() bool { return log.viewCount() == 3 })
 	waitUntil(t, func() bool { return len(out.String()) > before })
+	waitUntil(t, func() bool { return draws.Load() >= 2 })
+	assert.EqualValues(t, 2, draws.Load(), "only the initial frame and successful retry were displayed")
 	assert.Contains(t, out.String()[before:], "\x1b[2J", "the failed frame is drawn whole")
 
 	out.fail.Store(true)

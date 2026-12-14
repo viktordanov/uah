@@ -34,6 +34,7 @@ func TestComputerApprovalKeys(t *testing.T) {
 			ID: "app", ComputerUse: true,
 			ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: tc.session, Always: tc.always},
 		})
+		m.View().OnDraw()
 		next, _ := m.onKey(term.KeyPressMsg{Code: tc.key, Text: string(tc.key)})
 		got, _ := next.(Model).st.PendingApproval()
 		assert.Equal(t, tc.answered, got.Answered, "key %c, session=%v always=%v", tc.key, tc.session, tc.always)
@@ -48,7 +49,11 @@ func TestComputerApprovalPages(t *testing.T) {
 		Justification:  "Permission warning",
 		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
 	})
-	view := func() string { return ansi.Strip(m.View().Content) }
+	view := func() string {
+		v := m.View()
+		v.OnDraw()
+		return ansi.Strip(v.Content)
+	}
 	press := func(key rune) {
 		next, _ := m.onKey(term.KeyPressMsg{Code: key})
 		m = next.(Model)
@@ -57,16 +62,21 @@ func TestComputerApprovalPages(t *testing.T) {
 	assert.Contains(t, first, `In "Notes" type`)
 	assert.Contains(t, first, "PgDn")
 	assert.NotContains(t, first, "Allow once")
+	for range 6 {
+		press(term.KeyPgDown)
+	}
 	press('y')
 	a, _ := m.st.PendingApproval()
 	assert.False(t, a.Answered)
-	press(term.KeyPgDown)
 	assert.NotEqual(t, first, view())
 	press(term.KeyPgUp)
 	assert.Equal(t, first, view())
-	for i := 0; i < 8 && !strings.Contains(view(), "Allow once"); i++ {
-		press(term.KeyPgDown)
-	}
+	press(term.KeyPgDown)
+	view()
+	press(term.KeyPgDown)
+	press('y')
+	a, _ = m.st.PendingApproval()
+	assert.False(t, a.Answered, "the final page has not been drawn")
 	last := view()
 	assert.Contains(t, last, "com.apple.Notes")
 	assert.Contains(t, last, "Permission warning")
@@ -91,6 +101,7 @@ func TestComputerApprovalRequiresRoom(t *testing.T) {
 		ID: "app", ComputerUse: true, Command: "Press Return",
 		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
 	})
+	m.View().OnDraw()
 	for _, k := range "ysan" {
 		next, _ := m.onKey(term.KeyPressMsg{Code: k, Text: string(k)})
 		got, _ := next.(Model).st.PendingApproval()

@@ -546,6 +546,9 @@ func (p *Program) draw() {
 	frame := p.screen.Frame(strings.Split(v.Content, "\n"), v.Cursor)
 	if pre.Len() == 0 && frame == nil {
 		p.status = status
+		if v.OnDraw != nil {
+			v.OnDraw()
+		}
 
 		return
 	}
@@ -565,6 +568,9 @@ func (p *Program) draw() {
 	}
 	p.writeFails, p.replay = 0, false
 	p.status = status
+	if v.OnDraw != nil {
+		v.OnDraw()
+	}
 }
 
 // maxWriteFails is how many frames in a row may fail to write before the
