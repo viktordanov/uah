@@ -198,6 +198,12 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
 		Meta: c.metadata(),
 	})
+	// A startup failure can precede the app form. Recognize it before
+	// conversion, but return only a local constant, never a partial tree.
+	if err == nil && result.IsError && slices.ContainsFunc(result.Content, appServerExit) {
+		c.closed = true
+		return Result{IsError: true, Text: "codex app-server exited before returning a response. Open ChatGPT or Codex from Applications, check Computer Use is enabled, and retry in a new turn. If already open, restart the desktop app first. Do not retry this action automatically."}, nil
+	}
 	call.mu.Lock()
 	app := call.approved
 	call.mu.Unlock()
@@ -225,14 +231,13 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	} else if policy != "" {
 		out.Text = policy + "\n" + out.Text
 	}
-	if out.IsError && strings.Contains(out.Text, "codex app-server exited before returning") {
-		// This is a service failure shared by all apps. Trying another
-		// target would only produce more consent prompts in the same run.
-		c.closed = true
-		out.Text = "codex app-server exited before returning a response. Open ChatGPT or Codex from Applications, check Computer Use is enabled, and retry in a new turn. If already open, restart the desktop app first. Do not retry this action automatically."
-	}
 
 	return out, nil
+}
+
+func appServerExit(item sdk.Content) bool {
+	text, ok := item.(*sdk.TextContent)
+	return ok && strings.Contains(text.Text, "codex app-server exited before returning")
 }
 
 func (a computerInput) writesText() bool {

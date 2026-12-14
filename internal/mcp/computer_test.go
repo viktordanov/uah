@@ -276,33 +276,42 @@ func TestComputerScopedResponses(t *testing.T) {
 // instructions after its error. The last line of that block used to be
 // shown as the failure and the same dead service prompted again.
 func TestComputerAppServerExit(t *testing.T) {
-	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
-	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{
-			&sdk.TextContent{Text: "Computer Use server error -10005: codex app-server exited before returning a response"},
-			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Avoid redundant confirmations"},
-		}}, nil
-	})
-	client, peer := sdk.NewInMemoryTransports()
-	ss, err := server.Connect(t.Context(), peer, nil)
-	require.NoError(t, err)
-	defer ss.Close()
-	asked := 0
-	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer {
-		asked++
-		return approval.Approve
-	}, nil)
-	c.launch = func() (*computerLaunch, error) { return &computerLaunch{transport: client}, nil }
-	defer c.Close()
-	r, err := c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
-	require.NoError(t, err)
-	require.True(t, r.IsError)
-	assert.Contains(t, r.Text, "codex app-server exited")
-	assert.Contains(t, r.Text, "ChatGPT")
-	assert.NotContains(t, r.Text, "redundant confirmations")
-	_, err = c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Vivaldi"}`))
-	require.Error(t, err)
-	assert.Equal(t, 1, asked)
+	for _, tc := range []struct {
+		args string
+		asks int
+	}{{`{"action":"list_apps"}`, 1}, {`{"action":"inspect","app":"Notes"}`, 0}} {
+		t.Run(tc.args, func(t *testing.T) {
+			server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+			server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{
+					&sdk.TextContent{Text: "Computer Use server error -10005: codex app-server exited before returning a response"},
+					&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Avoid redundant confirmations"},
+				}}, nil
+			})
+			client, peer := sdk.NewInMemoryTransports()
+			ss, err := server.Connect(t.Context(), peer, nil)
+			require.NoError(t, err)
+			defer ss.Close()
+			asked := 0
+			c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer {
+				asked++
+				return approval.Approve
+			}, nil)
+			c.launch = func() (*computerLaunch, error) {
+				return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
+			}
+			defer c.Close()
+			r, err := c.Call(t.Context(), json.RawMessage(tc.args))
+			require.NoError(t, err)
+			require.True(t, r.IsError)
+			assert.Contains(t, r.Text, "codex app-server exited")
+			assert.Contains(t, r.Text, "ChatGPT")
+			assert.NotContains(t, r.Text, "redundant confirmations")
+			_, err = c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Vivaldi"}`))
+			require.Error(t, err)
+			assert.Equal(t, tc.asks, asked)
+		})
+	}
 }
 
 func TestComputerBundledCLI(t *testing.T) {
