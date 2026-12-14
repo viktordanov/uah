@@ -23,13 +23,14 @@ func TestComputerIndicBoundary(t *testing.T) {
 func TestComputerLongText(t *testing.T) {
 	const prefix = "👩🏽‍💻\r\nCafé, “hello” 你好! \"` ${x}"
 	for _, test := range []struct {
-		name string
-		text string
-		fail bool
+		name   string
+		text   string
+		failAt int
 	}{
-		{"paragraph", strings.Repeat(prefix, 16), false},
-		{"document", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), false},
-		{"partial", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), true},
+		{"paragraph", strings.Repeat(prefix, 16), 0},
+		{"single failure", "some text", 1},
+		{"document", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), 0},
+		{"partial", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
@@ -54,7 +55,7 @@ func TestComputerLongText(t *testing.T) {
 				}
 				assert.Equal(t, "accept", p.Action)
 				sent <- part
-				if test.fail && len(sent) == 2 {
+				if len(sent) == test.failAt {
 					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "timeoutReached"}}}, nil
 				}
 				return &sdk.CallToolResult{Content: []sdk.Content{}}, nil
@@ -81,11 +82,11 @@ func TestComputerLongText(t *testing.T) {
 			out, err := c.Call(t.Context(), args)
 			require.NoError(t, err)
 			assert.Equal(t, 1, asks)
-			if test.fail {
+			if test.failAt != 0 {
 				require.True(t, out.IsError)
 				assert.Contains(t, out.Text, "timeoutReached")
 				assert.Contains(t, out.Text, "do not repeat")
-				assert.Len(t, sent, 2)
+				assert.Len(t, sent, test.failAt)
 				_, err = c.Call(t.Context(), args)
 				require.ErrorContains(t, err, "inspect")
 				return

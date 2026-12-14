@@ -119,7 +119,8 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 		}
 		out, err = c.runStep(input, step, code)
 		if err != nil || out.IsError {
-			if len(steps) == 1 {
+			// Even a single native write may have typed part of its text.
+			if input.Action != actionType {
 				return out, err
 			}
 			c.observed = observedApp{}
