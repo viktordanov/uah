@@ -68,7 +68,7 @@ func TestComputerProtocol(t *testing.T) {
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "capture failed"}}}, nil
 		}
 		return &sdk.CallToolResult{Content: []sdk.Content{
-			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Use `cua_repl` (JavaScript) for all UI actions."},
+			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Use `cua_repl` (JavaScript) for all UI actions.\n# Computer Use Confirmations Policy\nConfirm before sending."},
 			&sdk.TextContent{Text: "12"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")},
 		}}, nil
 	})
@@ -100,7 +100,7 @@ func TestComputerProtocol(t *testing.T) {
 	defer c.Close()
 	r, err := c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
-	require.Equal(t, "12", r.Text)
+	require.Equal(t, "# Computer Use Confirmations Policy\nConfirm before sending.\n12", r.Text)
 	require.Equal(t, []string{"data:image/png;base64,cG5n"}, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
 	click := json.RawMessage(`{"action":"click","app":"Calculator","element":7}`)

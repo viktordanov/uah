@@ -152,22 +152,15 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
 	}
 
-	// The first result includes the private REPL manual in a separate
-	// block, sometimes after an error. It tells the model to batch JS
-	// calls, which this tool doesn't offer. Keep the actual app output.
+	var policy string
 	if !c.receivedResult && len(result.Content) > 1 {
-		i := slices.IndexFunc(result.Content, func(item sdk.Content) bool {
-			text, ok := item.(*sdk.TextContent)
-
-			return ok && strings.HasPrefix(text.Text, "## Computer Use\n\nControl native apps and browsers") &&
-				strings.Contains(text.Text, "Use `cua_repl` (JavaScript)")
-		})
-		if i >= 0 {
-			result.Content = slices.Delete(result.Content, i, i+1)
-		}
+		policy = takeComputerPolicy(result)
 	}
 	c.receivedResult = true
 	out := convert(result)
+	if policy != "" {
+		out.Text = policy + "\n" + out.Text
+	}
 	call.mu.Lock()
 	app := call.approved
 	call.mu.Unlock()
@@ -187,6 +180,27 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 
 	return out, nil
+}
+
+// The first result has the private JS manual and confirmation policy in
+// one block. Keep the whole block if its policy boundary ever changes.
+func takeComputerPolicy(result *sdk.CallToolResult) string {
+	const heading = "# Computer Use Confirmations Policy"
+	for i, item := range result.Content {
+		text, ok := item.(*sdk.TextContent)
+		if !ok || !strings.HasPrefix(text.Text, "## Computer Use\n\nControl native apps and browsers") ||
+			!strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
+			continue
+		}
+		result.Content = slices.Delete(result.Content, i, i+1)
+		if _, policy, ok := strings.Cut(text.Text, "\n"+heading); ok {
+			return heading + policy
+		}
+
+		return text.Text
+	}
+
+	return ""
 }
 
 func (a computerInput) writesText() bool {
