@@ -183,7 +183,7 @@ type Session struct {
 	// approvals are the pending approvals' reply channels by ID.
 	approvals    map[string]pending
 	computerDir  string
-	computerApps map[string]bool
+	computerApps map[string]string // bundle ID to the decision approved this session
 	// questions are the pending questions by ID.
 	questions map[string]openQuestions
 	// askOverride is Options.Ask, askUserOverride Options.AskUser.

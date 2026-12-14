@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,12 +227,12 @@ func (s *Session) onResolve(c cmdResolve) error {
 // The session loop owns the in-memory grants. Read durable decisions on
 // demand so removing a file revokes access even in an open session.
 func (s *Session) computerGrant(a approval.ComputerAccess) approval.Answer {
-	if a.Session && s.computerApps[a.ID] {
+	if a.Session && s.computerApps[a.ID] == grantRecord(a) {
 		return approval.ApproveAppSession
 	}
 	if a.Always {
 		data, err := os.ReadFile(filepath.Join(s.computerDir, a.ID+".allow"))
-		if err == nil && string(data) == a.ID+"\n" {
+		if err == nil && string(data) == grantRecord(a) {
 			return approval.ApproveAppAlways
 		}
 	}
@@ -241,22 +242,32 @@ func (s *Session) computerGrant(a approval.ComputerAccess) approval.Answer {
 
 var computerID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$`)
 
+// Do not write the warning text to disk. A changed or removed warning
+// requires a fresh decision; no-warning records keep their original format.
+func grantRecord(app approval.ComputerAccess) string {
+	if app.Warning == "" {
+		return app.ID + "\n"
+	}
+
+	return fmt.Sprintf("%s\n%x\n", app.ID, sha256.Sum256([]byte(app.Warning)))
+}
+
 func (s *Session) rememberComputer(p pending, answer approval.Answer) approval.Answer {
 	if p.ctx == nil || p.ctx.Err() != nil {
 		return approval.Decline
 	}
 	if answer == approval.ApproveAppSession && p.app.Session {
 		if s.computerApps == nil {
-			s.computerApps = make(map[string]bool)
+			s.computerApps = make(map[string]string)
 		}
-		s.computerApps[p.app.ID] = true
+		s.computerApps[p.app.ID] = grantRecord(p.app)
 
 		return answer
 	}
 	if answer != approval.ApproveAppAlways || !p.app.Always {
 		return approval.Decline
 	}
-	if err := saveComputerGrant(s.computerDir, p.app.ID); err != nil {
+	if err := saveComputerGrant(s.computerDir, p.app); err != nil {
 		s.emit(Notice{At: time.Now(), Level: LevelWarning, Message: "Could not save app access; allowing once: " + err.Error()})
 
 		return approval.Approve
@@ -266,7 +277,7 @@ func (s *Session) rememberComputer(p pending, answer approval.Answer) approval.A
 }
 
 // One file per app avoids lost updates across concurrent uah processes.
-func saveComputerGrant(dir, id string) error {
+func saveComputerGrant(dir string, app approval.ComputerAccess) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -275,12 +286,12 @@ func saveComputerGrant(dir, id string) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, writeErr := f.WriteString(id + "\n")
+	_, writeErr := f.WriteString(grantRecord(app))
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}
 
-	return os.Rename(f.Name(), filepath.Join(dir, id+".allow"))
+	return os.Rename(f.Name(), filepath.Join(dir, app.ID+".allow"))
 }
 
 // declinePending declines the pending approvals and cancels the pending

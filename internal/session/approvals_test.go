@@ -65,10 +65,19 @@ func TestSession_ComputerGrants(t *testing.T) {
 	decide(app, approval.Approve)
 	decide(app, approval.ApproveAppSession)
 	require.Equal(t, approval.ApproveAppSession, ask(ctx, prompt(app)))
+	warned := app
+	warned.Warning = "New warning"
+	decide(warned, approval.ApproveAppSession)
+	require.Equal(t, approval.ApproveAppSession, ask(ctx, prompt(warned)))
+	decide(app, approval.Decline)
+	other.Warning = "Existing warning"
 	decide(other, approval.ApproveAppAlways)
 	h, ask = start()
 	decide(app, approval.Decline)
 	require.Equal(t, approval.ApproveAppAlways, ask(ctx, prompt(other)))
+	warned = other
+	warned.Warning = "Changed warning"
+	decide(warned, approval.Decline)
 	restricted := other
 	restricted.Always = false
 	decide(restricted, approval.Decline)

@@ -46,8 +46,8 @@ type computerCall struct {
 // Only an observation can establish the identity used to approve input.
 // The name binds to the REPL handle; the ID and scopes come from the plugin.
 type observedApp struct {
-	name, display, warning string
-	access                 approval.ComputerAccess
+	name, display string
+	access        approval.ComputerAccess
 }
 
 func (a observedApp) prompt(p approval.Prompt) approval.Prompt {
@@ -56,8 +56,8 @@ func (a observedApp) prompt(p approval.Prompt) approval.Prompt {
 		p.Command = fmt.Sprintf("%q: %s", a.display, p.Command)
 	}
 	p.Justification = "App access allows reading and control. Results go to the model."
-	if a.warning != "" {
-		p.Justification += fmt.Sprintf(" %q", a.warning)
+	if a.access.Warning != "" {
+		p.Justification += fmt.Sprintf(" %q", a.access.Warning)
 	}
 
 	return p
@@ -222,8 +222,8 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	}
 	// A screenshot can request both the initial app state and the image.
 	accept := &sdk.ElicitResult{Action: "accept", Content: map[string]any{}}
-	subtitle, _ := req.Params.Meta["subtitle"].(string)
-	target := observedApp{access: app, display: appDisplay(req.Params.Meta), warning: subtitle}
+	app.Warning, _ = req.Params.Meta["subtitle"].(string)
+	target := observedApp{access: app, display: appDisplay(req.Params.Meta)}
 	if call.approved.access.ID != "" {
 		if call.approved == target {
 			return accept, nil
@@ -237,7 +237,7 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	if call.inputTarget.access.ID != "" {
 		// Already approved before dispatch. Never transfer that answer
 		// to a different app or a changed permission form.
-		if app != call.inputTarget.access || subtitle != call.inputTarget.warning {
+		if app != call.inputTarget.access {
 			return decline, nil
 		}
 	} else if !c.consent(ctx, target.prompt(call.prompt)) {

@@ -104,6 +104,7 @@ type Decision struct {
 type ComputerAccess struct {
 	ID              string
 	Session, Always bool
+	Warning         string // plugin warning shown when approving this app
 }
 
 // Prompt is what the user is asked.
