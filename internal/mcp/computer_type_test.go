@@ -13,6 +13,13 @@ import (
 	"github.com/viktordanov/uah/internal/approval"
 )
 
+func TestComputerIndicBoundary(t *testing.T) {
+	a := computerInput{App: "TextEdit", Text: strings.Repeat("x", 8186) + "क्ष"}
+	steps := a.typeSteps()
+	require.Len(t, steps, 2)
+	assert.Contains(t, steps[1], `typeText("क्ष")`)
+}
+
 func TestComputerLongText(t *testing.T) {
 	const prefix = "👩🏽‍💻\r\nCafé, “hello” 你好! \"` ${x}"
 	for _, test := range []struct {

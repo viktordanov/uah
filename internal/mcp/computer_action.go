@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/rivo/uniseg"
+	"github.com/clipperhouse/uax29/v2/graphemes"
 )
 
 // ComputerTool is a built-in backed by a private MCP connection. In
@@ -100,9 +100,9 @@ func (a computerInput) typeSteps() []string {
 	}
 	start := 0
 	if len(a.Text) > target {
-		g := uniseg.NewGraphemes(a.Text)
+		g := graphemes.FromString(a.Text)
 		for g.Next() {
-			from, end := g.Positions()
+			from, end := g.Start(), g.End()
 			if from > start && end-start > target {
 				add(a.Text[start:from])
 				start = from
