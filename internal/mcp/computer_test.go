@@ -343,7 +343,7 @@ printf '%s' "$2" > notification.json
 	t.Setenv("NODE_OPTIONS", "do-not-inherit")
 	launch, err := bundledComputer(root, func(string) bool { return false })
 	require.NoError(t, err)
-	cmd := launch.transport.(*sdk.CommandTransport).Command
+	cmd := launch.transport.(*computerProcess).cmd
 	assert.Contains(t, cmd.Env, "CODEX_CLI_PATH="+cli)
 	assert.Contains(t, cmd.Env, "CODEX_SQLITE_HOME="+filepath.Join(d, "database"))
 	assert.Contains(t, cmd.Env, "PATH="+bin+":/usr/bin:/bin:/usr/sbin:/sbin")

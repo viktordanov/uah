@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -85,13 +86,54 @@ type computerConnection struct{ sdk.Connection }
 func (c computerConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
 	// This deadline covers only handing bytes to the plugin, not execution
 	// or the time the user takes to approve. Close unblocks the pipe without
-	// needing the action lock and lets the SDK reap the plugin process.
+	// needing the action lock and reaps the private process group.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 
 	return c.Connection.Write(ctx, msg)
+}
+
+// The SDK's CommandTransport owns only the launcher. Keep the leader
+// unreaped until its group has been signaled, so the group ID cannot be
+// recycled while we shut down node_repl and the Codex CLI.
+type computerProcess struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+}
+
+func (p *computerProcess) Connect(ctx context.Context) (sdk.Connection, error) {
+	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdout, err := p.cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	p.stdin, err = p.cmd.StdinPipe()
+	if err != nil {
+		_ = stdout.Close()
+		return nil, err
+	}
+	if err := p.cmd.Start(); err != nil {
+		return nil, err
+	}
+	// IOTransport closes the writer exactly once. Wait closes stdout.
+	return (&sdk.IOTransport{Reader: io.NopCloser(stdout), Writer: p}).Connect(ctx)
+}
+
+func (p *computerProcess) Write(data []byte) (int, error) { return p.stdin.Write(data) }
+
+func (p *computerProcess) Close() error {
+	// Normal shutdown already sent turn_ended and the native notification.
+	// Kill before closing the pipes: a writer may be blocked on a full pipe.
+	err := syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		err = nil
+	}
+	_ = p.stdin.Close()
+	_ = p.cmd.Wait()
+
+	return err
 }
 
 func computerTransport(changeable func(string) bool) (*computerLaunch, error) {
@@ -199,7 +241,7 @@ func bundledComputer(root string, changeable func(string) bool) (*computerLaunch
 	if _, err := computerNotifierPath(root, "", changeable); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(root+"/bin/node", root+computerScript) //nolint:gosec,noctx // fixed bundle paths; CommandTransport owns the process
+	cmd := exec.Command(root+"/bin/node", root+computerScript) //nolint:gosec,noctx // fixed bundle paths; computerProcess owns the process
 	cmd.Dir = root
 	cmd.Env = []string{
 		"PATH=" + filepath.Dir(cli) + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home, "TMPDIR=" + os.TempDir(),
@@ -212,7 +254,7 @@ func bundledComputer(root string, changeable func(string) bool) (*computerLaunch
 	}
 
 	return &computerLaunch{
-		transport: &sdk.CommandTransport{Command: cmd, TerminateDuration: time.Second},
+		transport: &computerProcess{cmd: cmd},
 		release: func(ctx context.Context, threadID, turnID string) error {
 			notifier, err := computerNotifierPath(root, service, changeable)
 			if err != nil {

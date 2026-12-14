@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -59,4 +62,28 @@ func TestComputerShutdownDuringBlockedWrite(t *testing.T) {
 	}
 	require.Error(t, <-done)
 	require.Len(t, released, 1)
+}
+
+// The launcher and helper both ignore TERM. Only the helper holds the
+// witness pipe open. EOF proves that cleanup reached the descendant.
+func TestComputerRuntimeGroup(t *testing.T) {
+	witness, child, err := os.Pipe()
+	require.NoError(t, err)
+	defer witness.Close()
+	defer child.Close()
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", `trap '' TERM; (printf x >&3; exec sleep 15) & exec 3>&-; wait`)
+	cmd.ExtraFiles = []*os.File{child}
+	transport := &computerProcess{cmd: cmd}
+	conn, err := transport.Connect(t.Context())
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, child.Close())
+	require.NoError(t, witness.SetReadDeadline(time.Now().Add(5*time.Second)))
+	var one [1]byte
+	_, err = witness.Read(one[:])
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	_, err = witness.Read(one[:])
+	require.ErrorIs(t, err, io.EOF)
+	require.NotNil(t, cmd.ProcessState)
 }

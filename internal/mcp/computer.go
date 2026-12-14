@@ -426,7 +426,7 @@ func (c *Computer) Close() error {
 			err = errors.Join(err, fmt.Errorf("native computer use cleanup: %w", releaseErr))
 		}
 	}
-	// CommandTransport may need to terminate the REPL after both
+	// The private group can be terminated after both
 	// notifications succeeded. That isn't a failure to release the app.
 	_ = c.client.Close()
 	c.client = nil
