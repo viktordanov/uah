@@ -282,18 +282,7 @@ func backtrackIntent(key string) any {
 // app for the session or all sessions. Other keys wait.
 func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	if a, _ := m.st.PendingApproval(); a.ComputerUse {
-		if !m.cache.ComputerApprovalFits(a, m.w, m.h) {
-			switch msg.String() {
-			case "y", "s", "a":
-				return m, nil
-			}
-		}
-		switch msg.String() {
-		case "s":
-			return m.dispatch(state.Answer{Answer: approval.ApproveAppSession})
-		case "a":
-			return m.dispatch(state.Answer{Answer: approval.ApproveAppAlways})
-		}
+		return m.onComputerApprovalKey(a, msg.String())
 	}
 	switch msg.String() {
 	case "y":
@@ -306,6 +295,29 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 		return m.dispatch(state.Answer{Answer: approval.ApproveGrant})
 	case "n", keyEsc, keyCtrlC:
 		return m.dispatch(state.Answer{Answer: approval.Decline})
+	}
+
+	return m, nil
+}
+
+func (m Model) onComputerApprovalKey(a state.Approval, key string) (term.Model, term.Cmd) {
+	if key == "n" || key == keyEsc || key == keyCtrlC {
+		return m.dispatch(state.Answer{Answer: approval.Decline})
+	}
+	page, last := m.currentApprovalPage(), m.cache.LastComputerPage(a, m.w, m.h)
+	switch {
+	case key == keyPgDown && page < last:
+		m.approvalID, m.approvalPage = a.ID, page+1
+	case key == keyPgUp && page > 0:
+		m.approvalID, m.approvalPage = a.ID, page-1
+	case page != last:
+		return m, nil
+	case key == "y":
+		return m.dispatch(state.Answer{Answer: approval.Approve})
+	case key == "s":
+		return m.dispatch(state.Answer{Answer: approval.ApproveAppSession})
+	case key == "a":
+		return m.dispatch(state.Answer{Answer: approval.ApproveAppAlways})
 	}
 
 	return m, nil

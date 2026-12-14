@@ -524,6 +524,8 @@ The tool can list apps, inspect an app's accessibility tree, take a screenshot, 
 
 The approval shows the requested action and the app's macOS bundle ID. Choose **y** to allow one action, **s** to allow that app for this session, **a** to allow it in all sessions, or **n** or **Esc** to decline. The desktop plugin may disallow permanent access for some apps. A grant covers reading and controlling that app, including all tabs in a browser. Other apps need their own approval.
 
+Ask for a whole passage in one `type` action. uah splits long text into ordered writes under one approval. If the approval spans several pages, use **PgDn** and **PgUp** to read it. You can approve on the last page or decline on any page. If typing stops partway through, check what the app received before continuing.
+
 Session access ends when you close the session. `/clear` clears context within that session. To revoke permanent access, remove the app's `.allow` file from `computer-permissions` in the uah state directory, for example `~/.uah/computer-permissions/com.vivaldi.Vivaldi.allow`. The next action checks again. These choices belong to uah and don't change Codex's own permissions. Sandboxed commands can't change these files, but commands running outside the sandbox, including in yolo mode, can.
 
 The flag applies to this TUI invocation only. `computer_use` must be allowed by the [tool policy](configuration.md#42-tool-names). Desktop approvals are separate from shell permissions: the same app choices apply in read-only, workspace, auto and yolo modes, including with `--ask never`. Scripts, subagents and `uah exec` don't get the tool. There is no MCP server to configure or separate API key for the controller.

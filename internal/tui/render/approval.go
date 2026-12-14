@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -61,22 +62,68 @@ func (st *Styles) approvalLines(a state.Approval, w int) []string {
 }
 
 func (st *Styles) computerApproval(a state.Approval, w int) []string {
+	return st.computerPage(a, w, 0, 0).lines
+}
+
+type approvalPage struct {
+	lines []string
+	last  int
+}
+
+func (st *Styles) computerPage(a state.Approval, w, h, page int) approvalPage {
 	const title = "Allow computer use?"
 	inner := max(w-4, 1)
-	command := a.Command
-	if id := a.ComputerAccess.ID; id != "" {
-		command = "App: " + id + "\n" + command
-	}
 	var body []string
-	for line := range strings.SplitSeq(ansi.Hardwrap(command, inner, true), "\n") {
-		body = append(body, st.bold.Render(line))
+	if id := a.ComputerAccess.ID; id != "" {
+		for line := range strings.SplitSeq(ansi.Hardwrap("App: "+id, inner, true), "\n") {
+			body = append(body, st.bold.Render(line))
+		}
 	}
-	for line := range strings.SplitSeq(ansi.Hardwrap(ansi.Wordwrap(oneLine(a.Justification), inner, ""), inner, true), "\n") {
-		body = append(body, st.italic.Render(line))
+	// Reserve the frame, spacer and all choices on every page. Never
+	// reflow the text when enabling approval on the final page.
+	keys, labels, hint := computerChoices(a, inner)
+	available := h - 3 - len(keys) - len(body)
+	lines := strings.Split(ansi.Hardwrap(a.Command, inner, true), "\n")
+	why := strings.Split(ansi.Hardwrap(ansi.Wordwrap(oneLine(a.Justification), inner, ""), inner, true), "\n")
+	last := 0
+	if h > 0 && len(lines)+len(why) > available {
+		if available < 3 || w < panelMin {
+			last = -1
+		} else {
+			// Leave room for a page counter and navigation hint.
+			available--
+			last = (len(lines) + len(why) - 1) / available
+			page = min(max(page, 0), last)
+			body = append(body, st.dim.Render(fmt.Sprintf("PgUp/PgDn · %d/%d", page+1, last+1)))
+		}
+	}
+	start, end := 0, len(lines)+len(why)
+	if last > 0 {
+		start = page * available
+		end = min(start+available, end)
+	} else if last < 0 {
+		end = min(end, max(h, 0))
+	}
+	for i := start; i < end; i++ {
+		if i < len(lines) {
+			body = append(body, st.bold.Render(lines[i]))
+		} else {
+			body = append(body, st.italic.Render(why[i-len(lines)]))
+		}
+	}
+	if last < 0 || page < last {
+		return approvalPage{st.panel(title, st.warn.Bold(true), body, "PgDn · n decline", w), last}
 	}
 	if a.Answered {
-		return st.panel(title, st.warn.Bold(true), body, "answering…", w)
+		return approvalPage{st.panel(title, st.warn.Bold(true), body, "answering…", w), last}
 	}
+	body = append(body, "")
+	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
+
+	return approvalPage{st.panel(title, st.warn.Bold(true), body, hint+" · n or esc decline", w), last}
+}
+
+func computerChoices(a state.Approval, inner int) ([]string, []string, string) {
 	once, session, always := "Allow once", "Allow for this session", "Allow for all sessions"
 	// choiceRows reserves two cells for indentation and two for the key.
 	// Keep every scope distinct even at the minimum panel width.
@@ -94,30 +141,34 @@ func (st *Styles) computerApproval(a state.Approval, w int) []string {
 		hint += " · a always"
 	}
 	keys, labels = append(keys, "n"), append(labels, "Decline")
-	body = append(body, "")
-	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
 
-	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc decline", w)
+	return keys, labels, hint
 }
 
-// ComputerApprovalFits also guards the approval keys. Never show just the
-// tail of an action with an active "allow" choice below it.
-func (c *Cache) ComputerApprovalFits(a state.Approval, w, h int) bool {
-	return w >= panelMin && len(c.styles.computerApproval(a, w)) <= h
+// LastComputerPage is the first page where approval is allowed, or -1
+// if the terminal cannot show the target and controls together.
+func (c *Cache) LastComputerPage(a state.Approval, w, h int) int {
+	if w < panelMin || h < 1 {
+		return -1
+	}
+	return c.styles.computerPage(a, w, h, 0).last
 }
 
 // A short terminal gives up the composer and transcript before any part
 // of the action. If even that isn't enough, show the target and wait.
-func computerApprovalScreen(s state.State, panel []string, above int, f Frame) (string, bool) {
-	if a, ok := s.PendingApproval(); !ok || !a.ComputerUse {
+func (c *Cache) computerApprovalScreen(s state.State, above int, f Frame) (string, bool) {
+	a, ok := s.PendingApproval()
+	if !ok || !a.ComputerUse {
 		return "", false
 	}
+	p := c.styles.computerPage(a, f.Width, f.Height, f.ApprovalPage)
+	panel := p.lines
 	// Reserve the draft, its two band rows, a blank and the footer.
 	below := strings.Count(f.Composer, "\n") + 1 + 4
-	if f.Width >= panelMin && above+len(panel)+below <= f.Height {
+	if p.last == 0 && f.Width >= panelMin && above+len(panel)+below <= f.Height {
 		return "", false
 	}
-	if f.Width < panelMin || len(panel) > f.Height {
+	if p.last < 0 || f.Width < panelMin || len(panel) > f.Height {
 		prompt := ansi.Truncate("Enlarge to review · n to decline", f.Width, "…")
 		panel = append([]string{prompt}, panel[:min(len(panel), f.Height-1)]...)
 	}

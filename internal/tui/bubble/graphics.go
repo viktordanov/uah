@@ -37,6 +37,9 @@ type imageSentMsg struct{ result any }
 // cells.
 func (m Model) onSize(msg term.WindowSizeMsg) (term.Model, term.Cmd) {
 	resized := msg.Width != m.w
+	if resized || msg.Height != m.h {
+		m.approvalPage = 0
+	}
 	m.w, m.h = msg.Width, msg.Height
 	m.resizeComposer()
 	if resized && m.st.Graphics.On {

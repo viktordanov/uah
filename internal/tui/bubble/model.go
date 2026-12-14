@@ -133,9 +133,11 @@ type Model struct {
 	st    state.State
 	cache *render.Cache
 	// theme is the cache's theme, for what uah prints after the TUI.
-	theme    render.Theme
-	composer composer.Composer
-	w, h     int
+	theme        render.Theme
+	composer     composer.Composer
+	w, h         int
+	approvalID   string
+	approvalPage int
 	// inset is the cells the agent view's frame takes on each side, which
 	// the composer's width leaves out (fitComposer).
 	inset int
@@ -515,8 +517,16 @@ func (m *Model) afterChange() term.Cmd {
 // frame is what render.Screen draws around the state.
 func (m Model) frame() render.Frame {
 	return render.Frame{
-		Width: m.w, Height: m.h, Composer: m.composer.View(), ComposerHeight: m.composer.Height(), Draft: m.composer.Value(), Version: m.deps.Version,
+		ApprovalPage: m.currentApprovalPage(),
+		Width:        m.w, Height: m.h, Composer: m.composer.View(), ComposerHeight: m.composer.Height(), Draft: m.composer.Value(), Version: m.deps.Version,
 	}
+}
+
+func (m Model) currentApprovalPage() int {
+	if a, ok := m.st.PendingApproval(); ok && a.ID == m.approvalID {
+		return m.approvalPage
+	}
+	return 0
 }
 
 func (m Model) View() term.View {

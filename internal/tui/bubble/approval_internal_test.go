@@ -1,8 +1,10 @@
 package bubble
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/viktordanov/uah/internal/approval"
@@ -36,6 +38,50 @@ func TestComputerApprovalKeys(t *testing.T) {
 		got, _ := next.(Model).st.PendingApproval()
 		assert.Equal(t, tc.answered, got.Answered, "key %c, session=%v always=%v", tc.key, tc.session, tc.always)
 	}
+}
+
+func TestComputerApprovalPages(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 48, 16
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+		ID: "text", ComputerUse: true, Command: `In "Notes" type "` + strings.Repeat("x", 700) + `END"`,
+		Justification:  "Permission warning",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	view := func() string { return ansi.Strip(m.View().Content) }
+	press := func(key rune) {
+		next, _ := m.onKey(term.KeyPressMsg{Code: key})
+		m = next.(Model)
+	}
+	first := view()
+	assert.Contains(t, first, `In "Notes" type`)
+	assert.Contains(t, first, "PgDn")
+	assert.NotContains(t, first, "Allow once")
+	press('y')
+	a, _ := m.st.PendingApproval()
+	assert.False(t, a.Answered)
+	press(term.KeyPgDown)
+	assert.NotEqual(t, first, view())
+	press(term.KeyPgUp)
+	assert.Equal(t, first, view())
+	for i := 0; i < 8 && !strings.Contains(view(), "Allow once"); i++ {
+		press(term.KeyPgDown)
+	}
+	last := view()
+	assert.Contains(t, last, "com.apple.Notes")
+	assert.Contains(t, last, "Permission warning")
+	assert.Contains(t, last, "Allow once")
+	resized, _ := m.onSize(term.WindowSizeMsg{Width: 42, Height: 16})
+	smaller := resized.(Model)
+	assert.Contains(t, ansi.Strip(smaller.View().Content), `In "Notes" type`)
+	assert.NotContains(t, ansi.Strip(smaller.View().Content), "Allow once")
+	press('y')
+	a, _ = m.st.PendingApproval()
+	assert.True(t, a.Answered)
+	m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "text", Decision: approval.Approve})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "next", ComputerUse: true, Command: a.Command, ComputerAccess: a.ComputerAccess})
+	assert.Contains(t, view(), `In "Notes" type`)
+	assert.NotContains(t, view(), "Allow once")
 }
 
 func TestComputerApprovalRequiresRoom(t *testing.T) {

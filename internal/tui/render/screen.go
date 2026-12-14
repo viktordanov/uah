@@ -17,6 +17,7 @@ import (
 // Frame is what the shell provides for one screen.
 type Frame struct {
 	Width, Height int
+	ApprovalPage  int
 	// Composer is the text input's rendered view and ComposerHeight its lines.
 	Composer       string
 	ComposerHeight int
@@ -73,11 +74,11 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Details {
 		top = append(top, c.styles.headerLine(s, f.Width))
 	}
-	rows, panel := c.agentsAndPanel(s, f, len(top))
-	top, agents := append(top, rows...), len(rows)
-	if out, full := computerApprovalScreen(s, panel, len(top), f); full {
+	if out, full := c.computerApprovalScreen(s, len(top), f); full {
 		return out, -1
 	}
+	rows, panel := c.agentsAndPanel(s, f, len(top))
+	top, agents := append(top, rows...), len(rows)
 	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
 	if !s.Details {
 		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
