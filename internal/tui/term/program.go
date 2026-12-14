@@ -79,7 +79,9 @@ type Program struct {
 	// the last frame was drawn.
 	dirty bool
 	last  time.Time
-	quit  bool
+	// invalidate retires the displayed view when Exec gives up the screen.
+	invalidate func()
+	quit       bool
 	// What the terminal was last told.
 	mouse bool
 	title string
@@ -385,6 +387,10 @@ func (p *Program) resize() {
 // terminal or take it back ends the loop, which then restores what it
 // can.
 func (p *Program) runExec(msg execMsg) {
+	if p.invalidate != nil {
+		p.invalidate()
+		p.invalidate = nil
+	}
 	if err := p.term.release(p.restore()); err != nil {
 		p.fatal = fmt.Errorf("failed to release the terminal: %w", err)
 
@@ -509,6 +515,7 @@ func (p *Program) draw() {
 	p.dirty = false
 	p.last = p.clock.Now()
 	v := p.model.View()
+	p.invalidate = v.OnDrawFailed
 	var pre strings.Builder
 	if p.replay {
 		pre.WriteString(p.images.replay())

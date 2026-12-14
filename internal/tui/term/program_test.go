@@ -542,15 +542,19 @@ func (panicky) View() View { return NewView("") }
 // ctrl+g's editor runs with the terminal released, and the screen is
 // drawn whole after it.
 func TestLoopExecReleasesTheTerminal(t *testing.T) {
-	h := startHarness(t, counter{})
+	var visible atomic.Bool
+	h := startHarness(t, counter{onDraw: func() { visible.Store(true) }, onDrawFailed: func() { visible.Store(false) }})
 	h.waitFor("the first frame", func() bool { return h.log.viewCount() == 1 })
 	h.settle()
+	assert.True(t, visible.Load())
 	run := &fakeEditor{}
 	h.p.Send(cmdMsg{cmd: Exec(run, func(err error) Msg { return editedMsg{err} })})
 	h.waitFor("the callback", func() bool { return contains(h.log.all(), "update term.editedMsg") })
+	assert.False(t, visible.Load(), "the previous view must be invalid until the redraw")
 	h.clock.advance(time.Second)
 	h.waitFor("the redraw", func() bool { return h.log.viewCount() == 2 })
 	h.settle()
+	assert.True(t, visible.Load())
 	out := h.out.String()
 	i := strings.Index(out, "editor ran")
 	require.Positive(t, i)
