@@ -166,16 +166,21 @@ func (s *Session) ask(ctx context.Context, p approval.Prompt, anytime bool) appr
 	case a := <-reply:
 		return a
 	case <-ctx.Done():
-		answer := approval.Decline
-		if errors.Is(context.Cause(ctx), approval.ErrNowAllowed) {
-			answer = approval.Approve
-		}
+		answer := withdrawnAnswer(ctx)
 		s.post(cmdAskGone{id: id, answer: answer})
 
 		return answer
 	case <-s.done:
 		return approval.Decline
 	}
+}
+
+func withdrawnAnswer(ctx context.Context) approval.Answer {
+	if errors.Is(context.Cause(ctx), approval.ErrNowAllowed) {
+		return approval.Approve
+	}
+
+	return approval.Decline
 }
 
 // onAsk records a pending approval and shows it, or declines at once while
@@ -218,8 +223,8 @@ func (s *Session) onResolve(c cmdResolve) error {
 	}
 	if p.ctx != nil && p.ctx.Err() != nil {
 		// The user answer can reach the loop before the cancellation
-		// message. Never report approval for an expired request.
-		c.answer = approval.Decline
+		// message. Use the same decision regardless of arrival order.
+		c.answer = withdrawnAnswer(p.ctx)
 	} else if c.answer == approval.ApproveAppSession || c.answer == approval.ApproveAppAlways {
 		c.answer = s.rememberComputer(p, c.answer)
 	}
