@@ -101,7 +101,7 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 			return Result{}, err
 		}
 		client := sdk.NewClient(implementation, &sdk.ClientOptions{ElicitationHandler: c.elicit})
-		c.client, err = client.Connect(ctx, launch.transport, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+		c.client, err = client.Connect(ctx, launch, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 		if err != nil {
 			return Result{}, fmt.Errorf("start Codex computer use: %w", err)
 		}

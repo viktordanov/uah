@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -65,6 +66,32 @@ func CheckComputer() error {
 type computerLaunch struct {
 	transport sdk.Transport
 	release   func(context.Context, string, string) error
+}
+
+// Connect bounds writes on the private connection, including initialization
+// and the final hook. The SDK checks context before writing, but a full
+// stdin pipe can then block synchronously while Computer.Call holds its lock.
+func (l *computerLaunch) Connect(ctx context.Context) (sdk.Connection, error) {
+	conn, err := l.transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return computerConnection{conn}, nil
+}
+
+type computerConnection struct{ sdk.Connection }
+
+func (c computerConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
+	// This deadline covers only handing bytes to the plugin, not execution
+	// or the time the user takes to approve. Close unblocks the pipe without
+	// needing the action lock and lets the SDK reap the plugin process.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+
+	return c.Connection.Write(ctx, msg)
 }
 
 func computerTransport(changeable func(string) bool) (*computerLaunch, error) {

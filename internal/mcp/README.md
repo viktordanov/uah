@@ -52,7 +52,9 @@ The integration was checked with ChatGPT for macOS 26.1209.41427 and its `unifie
 
 `--computer-use` opts the main TUI into a private MCP connection on macOS. `computer_launch.go` starts the packaged `cua_repl` on the first call, with only the computer surface enabled. It keeps one connection per run, sends `turn_ended` on close, and never reconnects or retries actions. Only `computer_use` is offered, not the plugin's JavaScript console. `computer_action.go` translates a closed set of actions and quotes app names and text as JSON.
 
-One `type` action covers the entire text. uah asks once, then sends sequential writes of about 8 KiB, keeping grapheme clusters together. Each write must match the same approved app and warning. If a write fails, uah stops and reports possible partial input. It never retries the text or submits the remaining writes. A `key` action still takes a single chord.
+One `type` action covers the entire text. uah asks once, then sends sequential writes of about 8 KiB, keeping grapheme clusters together. Each write must match the same approved app and warning. If any write fails, even for short text, uah stops, reports possible partial input on the final error line and requires another inspection before accepting input. It never retries the text or submits the remaining writes. A `key` action still takes a single chord.
+
+The private connection closes if a pipe write is canceled or stalls for five seconds. This keeps a blocked write from holding up native cleanup. The write deadline does not limit how long an approval or the desktop action itself can take.
 
 The plugin gets the Codex CLI from the same application bundle, plus the Codex home and database location. The native service can run separately under macOS. If it reports an app-server exit, the connection stops accepting actions for that run, so a change of target won't prompt the user again.
 
