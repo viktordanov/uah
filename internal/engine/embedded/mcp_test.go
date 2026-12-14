@@ -2,6 +2,7 @@ package embedded_test
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -394,4 +395,21 @@ func TestEmbedded_MCPBoundsOutputAndChecksArguments(t *testing.T) {
 	require.Len(t, big, 1, "the result arrived, bounded")
 	assert.Less(t, len(big[0]), 60_000)
 	assert.Equal(t, 2, strings.Count(strings.Join(outputs, "\n"), "the arguments must be a JSON object"))
+}
+
+func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo ran > hook-ran`}}, nil, e.Workspace)
+	require.NoError(t, err)
+	s, err := session.Open(t.Context(), e.withMCP(nil, runner), session.Options{Settings: e.settings(), Hooks: runner})
+	require.NoError(t, err)
+	defer s.Close()
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	ev := &events{t: t, s: s}
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not available")
+	require.NoFileExists(t, filepath.Join(e.Workspace, "hook-ran"))
 }
