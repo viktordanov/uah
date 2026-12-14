@@ -56,7 +56,7 @@ func TestComputerLongText(t *testing.T) {
 				assert.Equal(t, "accept", p.Action)
 				sent <- part
 				if len(sent) == test.failAt {
-					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "timeoutReached"}}}, nil
+					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "timeoutReached\n    at plugin.js:12"}}}, nil
 				}
 				return &sdk.CallToolResult{Content: []sdk.Content{}}, nil
 			})
@@ -86,6 +86,9 @@ func TestComputerLongText(t *testing.T) {
 				require.True(t, out.IsError)
 				assert.Contains(t, out.Text, "timeoutReached")
 				assert.Contains(t, out.Text, "do not repeat")
+				// The TUI summarizes the last meaningful line.
+				lines := strings.Split(strings.TrimSpace(out.Text), "\n")
+				assert.Contains(t, lines[len(lines)-1], "partially entered")
 				assert.Len(t, sent, test.failAt)
 				_, err = c.Call(t.Context(), args)
 				require.ErrorContains(t, err, "inspect")

@@ -124,11 +124,13 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 				return out, err
 			}
 			c.observed = observedApp{}
-			note := fmt.Sprintf("Typing stopped at write %d of %d. Text may be partially entered; do not repeat it. Inspect the app before continuing. ", i+1, len(steps))
+			// Keep the warning on the last line: that is the error summary
+			// in the transcript, even if the plugin returned a stack trace.
+			note := fmt.Sprintf("Text may be partially entered; do not repeat it. Inspect before continuing (write %d of %d).", i+1, len(steps))
 			if err != nil {
-				return Result{}, fmt.Errorf("%s%w", note, err)
+				return Result{}, fmt.Errorf("%w\n%s", err, note)
 			}
-			out.Text = note + out.Text
+			out.Text += "\n" + note
 
 			return out, nil
 		}
