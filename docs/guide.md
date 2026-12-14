@@ -514,7 +514,7 @@ Start the TUI with your usual settings:
 uah --computer-use
 ```
 
-For a first check, open Calculator and ask: “Use computer_use to read Calculator's display. Don't press any buttons.” Check the app named in the approval and choose **y** to allow one action. Then try “Click 7 + 5 = and check the display again.” Decline a click to check that the display stays put.
+For a first check, open Calculator and ask: “Use computer_use to read Calculator's display. Don't press any buttons.” Check the app named in the approval and press **y**, then **Enter** to allow one action. Then try “Click 7 + 5 = and check the display again.” Decline a click to check that the display stays put.
 
 If `codex app-server exited` appears, open ChatGPT or Codex directly from Applications and leave it running with Computer Use enabled. If it was already running, quit and reopen it. Start a new turn with a read-only request to list apps. If that still fails, try the same request in the desktop app to check whether the failure is specific to uah.
 
@@ -526,7 +526,7 @@ The agent can also type, press shortcuts, select a specific occurrence of text, 
 
 Listing applications is a separate one-time request. For a known app, ask the agent to inspect it directly. Screen contents and tool arguments can go to the model and into session history. Desktop actions run outside the shell sandbox.
 
-The approval shows the requested action and the app's macOS bundle ID. Choose **y** to allow one action, **s** to allow that app for this session, **a** to allow it in all sessions, or **n** or **Esc** to decline. The desktop plugin may disallow permanent access for some apps. A grant covers reading and controlling that app, including all tabs in a browser. Other apps need their own approval.
+The approval shows the requested action and the app's macOS bundle ID. Choose **y** for one action, **s** for this session or **a** for all sessions. Check the highlighted choice, then press **Enter** separately to confirm. Holding a key cannot grant access. Press **n**, **Esc** or **Ctrl+C** to decline immediately. The desktop plugin may disallow permanent access for some apps. A grant covers reading and controlling that app, including all tabs in a browser. Other apps need their own approval.
 
 Ask for a whole passage in one `type` action. uah splits long text into ordered writes under one approval. If the approval spans several pages, use **PgDn** and **PgUp** to read it. You can approve on the last page or decline on any page. If typing stops partway through, check what the app received before continuing.
 
