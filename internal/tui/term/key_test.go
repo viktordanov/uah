@@ -43,10 +43,10 @@ func TestKeyNames(t *testing.T) {
 // A decoded event becomes term's message with the same fields.
 func TestTranslate(t *testing.T) {
 	k := uv.KeyPressEvent{Code: 'x', Mod: uv.ModCtrl | uv.ModShift}
-	assert.Equal(t, KeyPressMsg{Code: 'x', Mod: ModCtrl | ModShift}, translate(k))
-	assert.Equal(t, "ctrl+shift+x", translate(k).(KeyPressMsg).String()) //nolint:forcetypeassert // checked above
-	assert.Equal(t, MouseWheelMsg{X: 3, Y: 4, Button: MouseWheelDown}, translate(uv.MouseWheelEvent{X: 3, Y: 4, Button: uv.MouseWheelDown}))
-	assert.Equal(t, PasteMsg{Content: "hi"}, translate(uv.PasteEvent{Content: "hi"}))
-	assert.Equal(t, KeyboardEnhancementsMsg{Flags: 1}, translate(uv.KeyboardEnhancementsEvent{Flags: 1}))
-	assert.Nil(t, translate(uv.UnknownEvent("x")))
+	assert.Equal(t, KeyPressMsg{Code: 'x', Mod: ModCtrl | ModShift}, translate(k, k))
+	assert.Equal(t, "ctrl+shift+x", translate(k, k).(KeyPressMsg).String()) //nolint:forcetypeassert // checked above
+	assert.Equal(t, MouseWheelMsg{X: 3, Y: 4, Button: MouseWheelDown}, translate(uv.MouseWheelEvent{X: 3, Y: 4, Button: uv.MouseWheelDown}, uv.KeyPressEvent{}))
+	assert.Equal(t, PasteMsg{Content: "hi"}, translate(uv.PasteEvent{Content: "hi"}, uv.KeyPressEvent{}))
+	assert.Equal(t, KeyboardEnhancementsMsg{Flags: 1}, translate(uv.KeyboardEnhancementsEvent{Flags: 1}, uv.KeyPressEvent{}))
+	assert.Nil(t, translate(uv.UnknownEvent("x"), uv.KeyPressEvent{}))
 }

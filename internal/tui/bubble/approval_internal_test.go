@@ -98,6 +98,9 @@ func TestApprovalRequiresCurrentFrame(t *testing.T) {
 	assert.False(t, press(time.Time{}))
 	m.View().OnDraw()
 	draw := m.drawnApproval.since
+	next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y", ReceivedAt: draw.Add(time.Second), Ambiguous: true})
+	a, _ := next.(Model).st.PendingApproval()
+	assert.False(t, a.Answered, "a deferred key cannot borrow a later read's timestamp")
 	assert.False(t, press(draw.Add(-time.Nanosecond)))
 	assert.False(t, press(draw), "clock precision cannot establish which event came first")
 	m.View().OnDraw()

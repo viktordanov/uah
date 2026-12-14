@@ -156,6 +156,25 @@ type timedInput struct {
 	err     error
 }
 
+// A read is eligible for approval only when it independently decodes to
+// one complete key. StreamEvents can otherwise release a deferred key when
+// an unrelated read arrives. Never infer a decoder flush from a timeout.
+type inputRead struct {
+	at  time.Time
+	key uv.KeyPressEvent
+}
+
+func singleKey(b []byte) uv.KeyPressEvent {
+	var decoder uv.EventDecoder
+	n, event := decoder.Decode(b)
+	if n != len(b) {
+		return uv.KeyPressEvent{}
+	}
+	key, _ := event.(uv.KeyPressEvent)
+
+	return key
+}
+
 func (r *timedInput) Read(p []byte) (int, error) {
 	if len(r.pending) == 0 {
 		if r.err != nil {
@@ -171,7 +190,7 @@ func (r *timedInput) Read(p []byte) (int, error) {
 
 		return 0, nil
 	}
-	r.events <- r.at
+	r.events <- inputRead{at: r.at, key: singleKey(r.pending)}
 	n := copy(p, r.pending)
 	if n == len(r.pending) {
 		r.pending = r.pending[:0]
@@ -194,26 +213,21 @@ func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg
 		errc <- uv.NewTerminalReader(input, termType).StreamEvents(ctx, events)
 		close(events)
 	}()
-	var at, last time.Time
+	var read inputRead
 	for ev := range events {
-		if ts, ok := ev.(time.Time); ok {
-			// A short escape can defer subsequent keys. The decoder
-			// only starts its timeout after it finishes sending events,
-			// so require a quiet interval after both read and delivery.
-			if at.IsZero() || ts.Sub(last) > uv.DefaultEscTimeout {
-				at = ts
-			}
-			last = time.Now()
+		if marker, ok := ev.(inputRead); ok {
+			read = marker
 			continue
 		}
-		msg := translate(ev)
+		msg := translate(ev, read.key)
+		// A read can account for at most one event. Later events may
+		// include input held over from a previous escape sequence.
+		read.key = uv.KeyPressEvent{}
 		if msg == nil {
-			last = time.Now()
 			continue
 		}
 		select {
-		case out <- stampAt(msg, at):
-			last = time.Now()
+		case out <- stampAt(msg, read.at):
 		case <-stop:
 			cancel()
 			for range events {
@@ -250,10 +264,13 @@ func stampAt(msg Msg, at time.Time) Msg {
 
 // translate turns a decoded event into term's message, or nil for an event
 // uah does not read.
-func translate(e uv.Event) Msg {
+func translate(e uv.Event, single uv.KeyPressEvent) Msg {
 	switch e := e.(type) {
 	case uv.KeyPressEvent:
-		return KeyPressMsg(fromUV(uv.Key(e)))
+		key := KeyPressMsg(fromUV(uv.Key(e)))
+		key.Ambiguous = e != single
+
+		return key
 	case uv.KeyReleaseEvent:
 		return KeyReleaseMsg(fromUV(uv.Key(e)))
 	case uv.MouseClickEvent:
@@ -279,7 +296,7 @@ func translate(e uv.Event) Msg {
 	case uv.MultiEvent:
 		msgs := make(multiMsg, 0, len(e))
 		for _, ev := range e {
-			if m := translate(ev); m != nil {
+			if m := translate(ev, uv.KeyPressEvent{}); m != nil {
 				msgs = append(msgs, m)
 			}
 		}

@@ -22,6 +22,9 @@ type Key struct {
 	// ReceivedAt is set before queueing input, so it can be compared
 	// with the display time of a prompt. Synthetic keys may omit it.
 	ReceivedAt time.Time
+	// Ambiguous means a read cannot be attributed to this key alone.
+	// Such keys still type normally, but cannot authorize a prompt.
+	Ambiguous bool
 }
 
 // KeyPressMsg is a key pressed.

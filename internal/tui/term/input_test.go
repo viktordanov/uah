@@ -96,6 +96,7 @@ func TestReadInputSeparateReads(t *testing.T) {
 func TestReadInputDeferredEscape(t *testing.T) {
 	t.Run("short interval", func(t *testing.T) { deferredEscape(t, "", 10*time.Millisecond) })
 	t.Run("stalled output", func(t *testing.T) { deferredEscape(t, strings.Repeat("a", 256), time.Second) })
+	t.Run("timeout boundary after drain", func(t *testing.T) { deferredEscape(t, strings.Repeat("a", 256), 0) })
 }
 
 func deferredEscape(t *testing.T, prefix string, delay time.Duration) {
@@ -111,6 +112,14 @@ func deferredEscape(t *testing.T, prefix string, delay time.Duration) {
 		synctest.Wait()
 		time.Sleep(10 * time.Millisecond)
 		draw := time.Now()
+		if delay == 0 {
+			for range prefix {
+				<-out
+			}
+			prefix = ""
+			synctest.Wait()
+			delay = 50 * time.Millisecond
+		}
 		time.Sleep(delay)
 		_, err = io.WriteString(pw, "x")
 		require.NoError(t, err)
@@ -124,15 +133,42 @@ func deferredEscape(t *testing.T, prefix string, delay time.Duration) {
 		require.NoError(t, pw.Close())
 		require.NoError(t, <-done)
 		close(out)
-		keys := make(map[string]time.Time)
+		keys := make(map[string]KeyPressMsg)
 		for msg := range out {
 			key := msg.(KeyPressMsg) //nolint:forcetypeassert // keys only
-			keys[key.String()] = key.ReceivedAt
+			keys[key.String()] = key
 		}
 		require.Contains(t, keys, "y")
-		assert.True(t, keys["y"].Before(draw))
-		assert.True(t, keys["s"].After(draw), "new input after the timeout should work")
+		assert.True(t, keys["y"].Ambiguous, "deferred input must never authorize a prompt")
+		assert.False(t, keys["s"].Ambiguous)
+		assert.True(t, keys["s"].ReceivedAt.After(draw), "new input after the timeout should work")
 	})
+}
+
+func TestReadInputStandaloneKeys(t *testing.T) {
+	for _, tc := range []struct {
+		input, key string
+		ambiguous  bool
+	}{
+		{"y", "y", false},
+		{"\x1b[121u", "y", false},
+		{"\x1b[6~", "pgdown", false},
+		{"xy", "y", true},
+		{"yy", "y", true},
+	} {
+		out := make(chan Msg, 8)
+		require.NoError(t, readInput(t.Context(), strings.NewReader(tc.input), "xterm", out, make(chan struct{})))
+		close(out)
+		found := false
+		for msg := range out {
+			key := msg.(KeyPressMsg) //nolint:forcetypeassert // keys only
+			if key.String() == tc.key {
+				found = true
+				assert.Equal(t, tc.ambiguous, key.Ambiguous, "%q", tc.input)
+			}
+		}
+		assert.True(t, found, "%q", tc.input)
+	}
 }
 
 // The keys decoded before the input ends are delivered.
