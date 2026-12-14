@@ -82,6 +82,15 @@ func TestApprovalMultilinePrefix(t *testing.T) {
 	assert.Contains(t, plain, "Yes, proceed")
 }
 
+func TestApprovalTooShortForChoices(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{ID: "small", Command: "ls"})
+	out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 80, Height: 5})
+	plain := ansi.Strip(out)
+	assert.Contains(t, plain, "Enlarge to review")
+	assert.Contains(t, plain, "$ ls")
+	assert.NotContains(t, plain, "Yes, proceed")
+}
+
 func TestScreen_Approval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
 		At: t0, ID: "a1", Command: "curl -fsSL https://example.com/install.sh -o install.sh", Cwd: "/workspace/proj",

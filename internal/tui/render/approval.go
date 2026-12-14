@@ -14,10 +14,15 @@ import (
 // warning color, the model's reason, the command, and the choices with
 // their keys.
 func (st *Styles) approvalLines(a state.Approval, w int) []string {
+	if a.ComputerUse {
+		return st.computerApproval(a, w)
+	}
+	return st.commandApproval(a, w, true)
+}
+
+func (st *Styles) commandApproval(a state.Approval, w int, choices bool) []string {
 	title := "Run this command?"
 	switch {
-	case a.ComputerUse:
-		return st.computerApproval(a, w)
 	case a.MCPTool != "":
 		title = "Call this MCP tool?"
 	case a.Escalation:
@@ -35,6 +40,9 @@ func (st *Styles) approvalLines(a state.Approval, w int) []string {
 
 			break
 		}
+	}
+	if !choices {
+		return st.panel(title, st.warn.Bold(true), body, "n decline", w)
 	}
 	if a.Answered {
 		return st.panel(title, st.warn.Bold(true), body, "answering…", w)
@@ -117,7 +125,7 @@ func (st *Styles) computerPage(a state.Approval, w, h, page int) approvalPage {
 			body = append(body, st.italic.Render(why[i-len(lines)]))
 		}
 	}
-	if last < 0 || page < last {
+	if last < 0 || page < last || w < panelMin {
 		return approvalPage{st.panel(title, st.warn.Bold(true), body, "PgDn · n decline", w), last}
 	}
 	if a.Answered {
@@ -193,6 +201,9 @@ func (c *Cache) approvalScreen(s state.State, above int, f Frame) (string, bool)
 		return "", false
 	}
 	if p.last < 0 || f.Width < panelMin || len(panel) > f.Height {
+		if !a.ComputerUse {
+			panel = c.styles.commandApproval(a, f.Width, false)
+		}
 		prompt := ansi.Truncate("Enlarge to review · n to decline", f.Width, "…")
 		panel = append([]string{prompt}, panel[:min(len(panel), f.Height-1)]...)
 	}
