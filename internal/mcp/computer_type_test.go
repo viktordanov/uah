@@ -1,0 +1,108 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/approval"
+)
+
+func TestComputerLongText(t *testing.T) {
+	const prefix = "👩🏽‍💻\r\nCafé, “hello” 你好! \"` ${x}"
+	for _, test := range []struct {
+		name string
+		text string
+		fail bool
+	}{
+		{"paragraph", strings.Repeat(prefix, 16), false},
+		{"document", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), false},
+		{"partial", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+			sent := make(chan string, 8)
+			server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				var req struct{ Code string }
+				if err := json.Unmarshal(r.Params.Arguments, &req); err != nil {
+					return nil, err
+				}
+				_, quoted, ok := strings.Cut(req.Code, "await uahApp.typeText(")
+				assert.True(t, ok)
+				var part string
+				if err := json.Unmarshal([]byte(strings.TrimSuffix(quoted, ")")), &part); err != nil {
+					return nil, err
+				}
+				p, err := r.Session.Elicit(ctx, &sdk.ElicitParams{
+					Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": "type_text", "tool_params": map[string]any{"app": "com.apple.TextEdit"}},
+					Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+				})
+				if err != nil {
+					return nil, err
+				}
+				assert.Equal(t, "accept", p.Action)
+				sent <- part
+				if test.fail && len(sent) == 2 {
+					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "timeoutReached"}}}, nil
+				}
+				return &sdk.CallToolResult{Content: []sdk.Content{}}, nil
+			})
+			client, peer := sdk.NewInMemoryTransports()
+			ss, err := server.Connect(t.Context(), peer, nil)
+			require.NoError(t, err)
+			defer ss.Close()
+			asks := 0
+			c := NewComputer(t.Context(), "session", func(_ context.Context, p approval.Prompt) approval.Answer {
+				asks++
+				var input computerInput
+				require.NoError(t, json.Unmarshal(p.Input, &input))
+				assert.Equal(t, test.text, input.Text)
+				return approval.Approve
+			}, nil)
+			c.observed = observedApp{name: "TextEdit", access: approval.ComputerAccess{ID: "com.apple.TextEdit"}}
+			c.launch = func() (*computerLaunch, error) {
+				return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
+			}
+			defer c.Close()
+			args, err := json.Marshal(map[string]string{"action": "type", "app": "TextEdit", "text": test.text})
+			require.NoError(t, err)
+			out, err := c.Call(t.Context(), args)
+			require.NoError(t, err)
+			assert.Equal(t, 1, asks)
+			if test.fail {
+				require.True(t, out.IsError)
+				assert.Contains(t, out.Text, "timeoutReached")
+				assert.Contains(t, out.Text, "do not repeat")
+				assert.Len(t, sent, 2)
+				_, err = c.Call(t.Context(), args)
+				require.ErrorContains(t, err, "inspect")
+				return
+			}
+			require.False(t, out.IsError)
+			if test.name == "paragraph" {
+				assert.Len(t, sent, 1)
+			} else {
+				require.Len(t, sent, 3)
+			}
+			var full string
+			if test.name == "document" {
+				first := <-sent
+				assert.Equal(t, 8191, len(first))
+				full = first
+			}
+			for len(sent) > 0 {
+				part := <-sent
+				if len(full) == 8191 {
+					assert.True(t, strings.HasPrefix(part, prefix))
+				}
+				full += part
+			}
+			assert.Equal(t, test.text, full)
+		})
+	}
+}

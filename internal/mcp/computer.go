@@ -85,7 +85,7 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	stop := context.AfterFunc(c.lifetime, cancelCall) //nolint:contextcheck // the job and the enclosing run can each be canceled
 	defer stop()
 	var input computerInput
-	command, code, err := input.prepare(args)
+	command, steps, err := input.prepare(args)
 	if err != nil {
 		return Result{}, err
 	}
@@ -108,10 +108,38 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 		c.runtime = launch
 	}
 	c.usedApp = c.usedApp || input.App != ""
-	call.ctx = ctx
+	var out Result
+	for i, code := range steps {
+		// Each write must independently match the approved app. Never
+		// carry a plugin confirmation from one request to the next.
+		step := &computerCall{ctx: ctx, action: call.action, prompt: call.prompt, inputTarget: call.inputTarget}
+		if ctx.Err() != nil || c.lifetime.Err() != nil {
+			c.observed = observedApp{}
+			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
+		}
+		out, err = c.runStep(input, step, code)
+		if err != nil || out.IsError {
+			if len(steps) == 1 {
+				return out, err
+			}
+			c.observed = observedApp{}
+			note := fmt.Sprintf("Typing stopped at write %d of %d. Text may be partially entered; do not repeat it. Inspect the app before continuing. ", i+1, len(steps))
+			if err != nil {
+				return Result{}, fmt.Errorf("%s%w", note, err)
+			}
+			out.Text = note + out.Text
+
+			return out, nil
+		}
+	}
+
+	return out, nil
+}
+
+func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
 	c.active.Store(call)
 	defer c.active.Store(nil)
-	result, err := c.client.CallTool(ctx, &sdk.CallToolParams{
+	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
 		Meta: c.metadata(),
 	})
