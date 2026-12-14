@@ -85,6 +85,9 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 			require.Len(t, reqs, 2)
 			if tc.enabled {
 				schema := reqs[0].Tools["computer_use"]
+				// The confirmation rules must accompany the tool even in
+				// requests without a previous desktop result.
+				assert.Contains(t, toolDescription(t, reqs[0], "computer_use"), "even if preapproved")
 				for _, name := range []string{"inspect_screenshot", "drag", "scroll", "to_x", "pages", "duration_ms", "paste", "select_text", "set_value", "perform_secondary_action"} {
 					assert.Contains(t, schema, `"`+name+`"`)
 				}
