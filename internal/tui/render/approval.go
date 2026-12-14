@@ -72,7 +72,7 @@ func (st *Styles) commandApproval(a state.Approval, w int, choices bool) []strin
 // Keep each choice on one physical row without turning embedded
 // newlines in an argument or directory name into ordinary spaces.
 func approvalLabel(s string) string {
-	return strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(s)
+	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`).Replace(s)
 }
 
 func (st *Styles) computerApproval(a state.Approval, w int) []string {

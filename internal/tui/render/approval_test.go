@@ -71,7 +71,7 @@ func TestComputerPageCounterNarrow(t *testing.T) {
 
 func TestApprovalMultilinePrefix(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
-		ID: "multi", Command: "echo 'a\nb\nc'", Escalation: true, ProposedPrefix: []string{"echo", "a\nb\nc"},
+		ID: "multi", Command: "echo 'a\nb\nc'", Escalation: true, ProposedPrefix: []string{"echo", "a\nb\nc", `a\nb\nc`},
 	})
 	f := render.Frame{Width: 100, Height: 9}
 	out, _ := render.Screen(s, render.NewCache(render.Amber), f)
@@ -79,6 +79,7 @@ func TestApprovalMultilinePrefix(t *testing.T) {
 	assert.LessOrEqual(t, strings.Count(plain, "\n")+1, f.Height)
 	assert.Contains(t, plain, "Run outside the sandbox?")
 	assert.Contains(t, plain, "$ echo")
+	assert.Contains(t, plain, `echo a\nb\nc a\\nb\\nc`)
 	assert.Contains(t, plain, "Yes, proceed")
 }
 
