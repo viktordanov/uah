@@ -31,8 +31,22 @@ func TestComputerLongText(t *testing.T) {
 		{"single failure", "some text", 1},
 		{"document", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), 0},
 		{"partial", strings.Repeat("x", 8191) + prefix + strings.Repeat("y", 8192), 2},
+		{"clear during approval", strings.Repeat("x", 9000), 0},
+		{"clear after first write", strings.Repeat("x", 9000), 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			asks := 0
+			var c *Computer
+			c = NewComputer(t.Context(), "session", func(_ context.Context, p approval.Prompt) approval.Answer {
+				asks++
+				var input computerInput
+				require.NoError(t, json.Unmarshal(p.Input, &input))
+				assert.Equal(t, test.text, input.Text)
+				if test.name == "clear during approval" {
+					c.ForgetObservation()
+				}
+				return approval.Approve
+			}, nil)
 			server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
 			sent := make(chan string, 8)
 			server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -55,6 +69,9 @@ func TestComputerLongText(t *testing.T) {
 				}
 				assert.Equal(t, "accept", p.Action)
 				sent <- part
+				if test.name == "clear after first write" {
+					c.ForgetObservation()
+				}
 				if len(sent) == test.failAt {
 					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "timeoutReached\n    at plugin.js:12"}}}, nil
 				}
@@ -64,14 +81,6 @@ func TestComputerLongText(t *testing.T) {
 			ss, err := server.Connect(t.Context(), peer, nil)
 			require.NoError(t, err)
 			defer ss.Close()
-			asks := 0
-			c := NewComputer(t.Context(), "session", func(_ context.Context, p approval.Prompt) approval.Answer {
-				asks++
-				var input computerInput
-				require.NoError(t, json.Unmarshal(p.Input, &input))
-				assert.Equal(t, test.text, input.Text)
-				return approval.Approve
-			}, nil)
 			c.observed = observedApp{name: "TextEdit", access: approval.ComputerAccess{ID: "com.apple.TextEdit"}}
 			c.launch = func() (*computerLaunch, error) {
 				return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
@@ -80,8 +89,18 @@ func TestComputerLongText(t *testing.T) {
 			args, err := json.Marshal(map[string]string{"action": "type", "app": "TextEdit", "text": test.text})
 			require.NoError(t, err)
 			out, err := c.Call(t.Context(), args)
-			require.NoError(t, err)
 			assert.Equal(t, 1, asks)
+			if strings.HasPrefix(test.name, "clear ") {
+				require.ErrorContains(t, err, "inspect")
+				if test.name == "clear during approval" {
+					assert.Empty(t, sent)
+				} else {
+					assert.Len(t, sent, 1)
+					assert.Contains(t, err.Error(), "do not repeat")
+				}
+				return
+			}
+			require.NoError(t, err)
 			if test.failAt != 0 {
 				require.True(t, out.IsError)
 				assert.Contains(t, out.Text, "timeoutReached")

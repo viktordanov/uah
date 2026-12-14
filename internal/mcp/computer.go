@@ -76,8 +76,8 @@ func NewComputer(run context.Context, sessionID string, confirm approval.Ask, ch
 }
 
 // ForgetObservation is called when compaction replaces model history.
-// Don't block a clear behind an approval. Consume the reset under the
-// call lock so even an in-flight observation can't restore stale state.
+// Don't block a clear behind an approval. Keep the reset visible to
+// pending writes until the next serialized call discards the old state.
 func (c *Computer) ForgetObservation() {
 	c.forget.Store(true)
 }
@@ -108,17 +108,8 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if c.client == nil {
-		launch, err := c.launch()
-		if err != nil {
-			return Result{}, err
-		}
-		client := sdk.NewClient(implementation, &sdk.ClientOptions{ElicitationHandler: c.elicit})
-		c.client, err = client.Connect(ctx, launch, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
-		if err != nil {
-			return Result{}, fmt.Errorf("start Codex computer use: %w", err)
-		}
-		c.runtime = launch
+	if err := c.connect(ctx); err != nil {
+		return Result{}, err
 	}
 	c.usedApp = c.usedApp || input.App != ""
 	var out Result
@@ -126,7 +117,7 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 		// Each write must independently match the approved app. Never
 		// carry a plugin confirmation from one request to the next.
 		step := &computerCall{ctx: ctx, action: call.action, prompt: call.prompt, inputTarget: call.inputTarget}
-		if ctx.Err() != nil || c.lifetime.Err() != nil {
+		if ctx.Err() != nil || c.lifetime.Err() != nil || c.forget.Load() {
 			c.observed = observedApp{}
 			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
 		}
@@ -150,6 +141,25 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	}
 
 	return out, nil
+}
+
+func (c *Computer) connect(ctx context.Context) error {
+	if c.client != nil {
+		return nil
+	}
+
+	launch, err := c.launch()
+	if err != nil {
+		return err
+	}
+	client := sdk.NewClient(implementation, &sdk.ClientOptions{ElicitationHandler: c.elicit})
+	c.client, err = client.Connect(ctx, launch, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		return fmt.Errorf("start Codex computer use: %w", err)
+	}
+	c.runtime = launch
+
+	return nil
 }
 
 func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
@@ -220,6 +230,9 @@ func (c *Computer) authorize(ctx context.Context, input computerInput, call *com
 	if !c.consent(ctx, call.prompt) {
 		return errors.New("computer use not approved; stop and ask the user how to proceed")
 	}
+	if c.forget.Load() {
+		return errors.New("desktop context changed during approval; inspect the app again")
+	}
 
 	return nil
 }
@@ -270,7 +283,7 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	}
 	call.mu.Lock()
 	defer call.mu.Unlock()
-	if call.ctx.Err() != nil || ctx.Err() != nil || c.active.Load() != call {
+	if !c.current(ctx, call) {
 		return decline, nil
 	}
 	// A screenshot can request both the initial app state and the image.
@@ -298,12 +311,17 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	}
 	// Only uah remembers grants. Sending _meta.persist makes the runtime
 	// skip subsequent requests, bypassing hooks and mid-run revocation.
-	if ctx.Err() != nil || call.ctx.Err() != nil || c.active.Load() != call {
+	if !c.current(ctx, call) {
 		return decline, nil
 	}
 	call.approved = target
 
 	return accept, nil
+}
+
+// The plugin may ask again after dispatch, including once per write.
+func (c *Computer) current(ctx context.Context, call *computerCall) bool {
+	return ctx.Err() == nil && call.ctx.Err() == nil && c.active.Load() == call && !c.forget.Load()
 }
 
 // Show the resolved display name when the action uses an alias or bundle ID.
