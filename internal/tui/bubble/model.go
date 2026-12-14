@@ -544,13 +544,15 @@ func (m Model) View() term.View {
 	content, composerRow := render.Screen(m.st, m.cache, m.frame())
 	v := term.NewView(content)
 	if a, ok := m.st.PendingApproval(); ok && a.ComputerUse {
-		shown, frame := m.drawnApproval, approvalFrame{}
-		// The picker replaces the approval and a peek covers it. In
-		// either case wait for the panel to be drawn after dismissal.
+		// A partial overlay write may obscure the prompt even if OnDraw
+		// never fires. Only acknowledge a successfully drawn panel.
+		shown := m.drawnApproval
 		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" {
-			frame = m.approvalFrame(a.ID)
+			frame := m.approvalFrame(a.ID)
+			v.OnDraw = func() { *shown = frame }
+		} else {
+			*shown = approvalFrame{}
 		}
-		v.OnDraw = func() { *shown = frame }
 	}
 	// With the mouse reported, which is the default, wheel events scroll
 	// the transcript and a drag selects its text (mouse.go); the terminal's

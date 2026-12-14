@@ -42,17 +42,26 @@ func TestComputerApprovalKeys(t *testing.T) {
 }
 
 func TestComputerApprovalBehindPicker(t *testing.T) {
+	t.Run("hidden on arrival", func(t *testing.T) { testHiddenApproval(t, false) })
+	t.Run("overlay write failed", func(t *testing.T) { testHiddenApproval(t, true) })
+}
+
+func testHiddenApproval(t *testing.T, failedWrite bool) {
+	t.Helper()
 	m := New(t.Context(), Deps{})
 	m.w, m.h = 80, 24
 	m.st.SessionID = "current"
-	m.st, _ = state.Reduce(m.st, state.SessionsLoaded{})
 	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
 		ID: "pending", ComputerUse: true, Command: "Read Notes",
 		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
 	})
+	if failedWrite {
+		m.View().OnDraw()
+	}
+	m.st, _ = state.Reduce(m.st, state.SessionsLoaded{})
 	picker := m.View()
 	assert.NotContains(t, picker.Content, "Read Notes")
-	if picker.OnDraw != nil {
+	if !failedWrite && picker.OnDraw != nil {
 		picker.OnDraw()
 	}
 	next, _ := m.onKey(term.KeyPressMsg{Code: term.KeyEsc})
