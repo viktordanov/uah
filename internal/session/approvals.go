@@ -188,8 +188,13 @@ func (s *Session) onAsk(c cmdAsk) {
 	}
 	p := c.prompt
 	app := p.ComputerAccess
-	if !p.ComputerUse || !computerID.MatchString(app.ID) || !filepath.IsLocal(app.ID) {
+	if !p.ComputerUse || app.ID == "" {
 		app = approval.ComputerAccess{}
+	} else if !computerID.MatchString(app.ID) || !filepath.IsLocal(app.ID) {
+		// Never offer a one-time grant showing only the requested alias.
+		c.reply <- approval.Decline
+
+		return
 	}
 	app.Always = app.Always && s.computerDir != ""
 	if answer := s.computerGrant(app); answer != "" {

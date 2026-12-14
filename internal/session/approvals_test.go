@@ -58,6 +58,9 @@ func TestSession_ComputerGrants(t *testing.T) {
 		require.NoError(t, h.s.Resolve(req.ID, answer))
 		require.Equal(t, answer, <-result)
 	}
+	invalid := app
+	invalid.ID = "../Notes"
+	require.Equal(t, approval.Decline, ask(ctx, prompt(invalid)))
 	decide(app, approval.Decline)
 	decide(app, approval.Approve)
 	decide(app, approval.ApproveAppSession)
