@@ -60,6 +60,8 @@ func TestComputerMacActions(t *testing.T) {
 
 func TestComputerRejectsInvalidActions(t *testing.T) {
 	for _, args := range []string{
+		`"action":"click","element":1,"count":5,"duration_ms":30000`,
+		`"action":"click","element":1,"count":2147483647`,
 		`"action":"drag","x":1,"y":1,"to_y":0`, `"action":"drag","x":0,"y":0,"to_x":0,"to_y":-1`,
 		`"action":"click","element":1,"count":0`, `"action":"click","element":1,"button":"back"`, `"action":"click","element":1,"duration_ms":30001`,
 		`"action":"key","text":"a","duration_ms":-1`, `"action":"type","text":"x","duration_ms":1`,

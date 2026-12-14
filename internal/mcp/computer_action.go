@@ -211,6 +211,11 @@ func (a computerInput) pointer() (prompt, code string, err error) {
 }
 
 func (a computerInput) click(target any, at string) (prompt, code string, err error) {
+	// Reserve time for dispatch and intervals between clicks inside the
+	// two-minute action deadline. Both factors are bounded by the schema.
+	if a.Count*a.Duration > 90000 {
+		return "", "", errors.New("total click hold time cannot exceed 90 seconds")
+	}
 	prompt = fmt.Sprintf("Click %s in %q", at, a.App)
 	opts := map[string]any{}
 	if a.Button != "" {

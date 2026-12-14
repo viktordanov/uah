@@ -69,7 +69,7 @@ func computerFields() map[string]*jsonschema.Schema {
 		fieldElement: index(), "x": index(), "y": index(), "to_x": index(), "to_y": index(),
 		fieldDiff:     {Type: "boolean", Description: "For inspect or inspect_screenshot, allow changes since the last tree instead of a full tree."},
 		"button":      {Type: str, Enum: []any{"left", "right", "middle", "l", "r", "m"}},
-		"count":       {Type: integer, Minimum: new(1.0), Maximum: new(2147483647.0), Description: "Click count; 2 for double-click."},
+		"count":       {Type: integer, Minimum: new(1.0), Maximum: new(10.0), Description: "Click count; 2 for double-click. Total hold time cannot exceed 90 seconds."},
 		"modifiers":   {Type: str, MinLength: new(1), Description: "Chord held during click, e.g. shift or super+shift."},
 		fieldDuration: {Type: integer, Minimum: new(0.0), Maximum: new(30000.0), Description: "Hold time per click or key chord."},
 		"direction":   {Type: str, Enum: []any{"up", "down", "left", "right", "u", "d", "l", "r"}},
