@@ -22,14 +22,24 @@ func computerRuntime() (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", errors.New("computer use requires macOS")
 	}
-	for _, app := range []string{"ChatGPT", "Codex"} {
-		root := "/Applications/" + app + ".app/Contents/Resources/cua_node"
-		if computerFile(root+"/bin/node") && computerFile(root+"/bin/node_repl") && computerFile(root+computerScript) {
+	return selectComputerRuntime("/Applications/ChatGPT.app/Contents/Resources/cua_node",
+		"/Applications/Codex.app/Contents/Resources/cua_node")
+}
+
+// Check the whole bundle before selecting it. Never mix a plugin from one
+// installation with a CLI or a native notifier from another.
+func selectComputerRuntime(roots ...string) (string, error) {
+	for _, root := range roots {
+		if !computerExecutable(root+"/bin/node") || !computerExecutable(root+"/bin/node_repl") ||
+			!computerFile(root+computerScript) || !computerExecutable(root+bundledNotifier) {
+			continue
+		}
+		if _, err := computerCLI(root); err == nil {
 			return root, nil
 		}
 	}
 
-	return "", errors.New("install ChatGPT or Codex with the unified Computer Use plugin in /Applications")
+	return "", errors.New("install or update ChatGPT or Codex with the complete unified Computer Use runtime in /Applications")
 }
 
 const computerScript = "/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs"
@@ -37,6 +47,11 @@ const computerScript = "/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs"
 func computerFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+func computerExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }
 
 // CheckComputer checks the packaged launcher without starting the plugin.
@@ -66,7 +81,7 @@ func computerTransport(changeable func(string) bool) (*computerLaunch, error) {
 func computerCLI(root string) (string, error) {
 	dir := filepath.Dir(root)
 	for _, path := range []string{filepath.Join(dir, "codex-cli", "bin", "codex"), filepath.Join(dir, "codex")} {
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		if computerExecutable(path) {
 			return path, nil
 		}
 	}
@@ -74,16 +89,19 @@ func computerCLI(root string) (string, error) {
 	return "", errors.New("computer use cannot find the Codex CLI in the desktop app; update ChatGPT or Codex")
 }
 
-const computerNotifier = "/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+const (
+	computerNotifier = "/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+	bundledNotifier  = "/lib/node_modules/@oai/sky/Codex Computer Use.app" + computerNotifier
+)
 
 // The native client can locate its parent service by app path. Prefer the
 // installed copy only when it matches the trusted desktop bundle exactly.
 func computerNotifierPath(root, service string, changeable func(string) bool) (string, error) {
-	bundled := root + "/lib/node_modules/@oai/sky/Codex Computer Use.app" + computerNotifier
+	bundled := root + bundledNotifier
 	if changeable(bundled) {
 		return "", fmt.Errorf("computer use refused: the session can modify %s", bundled)
 	}
-	if info, err := os.Stat(bundled); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+	if !computerExecutable(bundled) {
 		return "", errors.New("computer use cannot find the native turn notifier; update ChatGPT or Codex")
 	}
 	installed := service + computerNotifier

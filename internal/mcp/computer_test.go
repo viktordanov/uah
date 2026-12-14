@@ -292,6 +292,36 @@ printf '%s' "$2" > notification.json
 	require.ErrorContains(t, err, "session can modify")
 }
 
+func TestComputerRuntimeFallback(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "ChatGPT", "cua_node"), filepath.Join(dir, "Codex", "cua_node")
+	put := func(path string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, nil, 0o700))
+	}
+	for _, root := range []string{first, second} {
+		put(root + "/bin/node")
+		put(root + "/bin/node_repl")
+		put(root + computerScript)
+	}
+	_, err := selectComputerRuntime(first, second)
+	require.Error(t, err)
+	put(filepath.Join(filepath.Dir(second), "codex"))
+	put(second + bundledNotifier)
+	check := func(want string) {
+		t.Helper()
+		got, err := selectComputerRuntime(first, second)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+	check(second)
+	put(filepath.Join(filepath.Dir(first), "codex"))
+	check(second)
+	put(first + bundledNotifier)
+	check(first)
+}
+
 func TestComputerRefusalBeforeLaunch(t *testing.T) {
 	var asked int
 	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)
