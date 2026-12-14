@@ -37,6 +37,17 @@ func TestComputerApprovalKeys(t *testing.T) {
 		})
 		m.View().OnDraw()
 		next, _ := m.onKey(term.KeyPressMsg{Code: tc.key, Text: string(tc.key)})
+		if tc.key != 'n' {
+			m = next.(Model)
+			pending, _ := m.st.PendingApproval()
+			assert.False(t, pending.Answered, "scope alone must not grant access")
+			// A second press of the same key can be an unmarked repeat.
+			m.View().OnDraw()
+			next, _ = m.onKey(term.KeyPressMsg{Code: tc.key, Text: string(tc.key)})
+			pending, _ = next.(Model).st.PendingApproval()
+			assert.False(t, pending.Answered)
+			next, _ = m.onKey(term.KeyPressMsg{Code: term.KeyEnter})
+		}
 		got, _ := next.(Model).st.PendingApproval()
 		assert.Equal(t, tc.answered, got.Answered, "key %c, session=%v always=%v", tc.key, tc.session, tc.always)
 	}
@@ -79,8 +90,7 @@ func testHiddenApproval(t *testing.T, failedWrite bool) {
 	assert.Contains(t, panel.Content, "Read Notes")
 	panel.OnDraw()
 	next, _ = m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
-	a, _ := next.(Model).st.PendingApproval()
-	assert.True(t, a.Answered)
+	confirmOnce(t, next.(Model))
 }
 
 func TestApprovalRequiresCurrentFrame(t *testing.T) {
@@ -129,8 +139,7 @@ func TestApprovalLayoutProbe(t *testing.T) {
 	m.View().OnDraw()
 	m.scrollStep(state.ScrollBy{Lines: 1})
 	next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
-	a, _ := next.(Model).st.PendingApproval()
-	assert.True(t, a.Answered)
+	confirmOnce(t, next.(Model))
 }
 
 func TestComputerApprovalFailedPanelDraw(t *testing.T) {
@@ -153,8 +162,7 @@ func TestComputerApprovalFailedPanelDraw(t *testing.T) {
 	}
 	m.View().OnDraw()
 	next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
-	a, _ := next.(Model).st.PendingApproval()
-	assert.True(t, a.Answered)
+	confirmOnce(t, next.(Model))
 }
 
 func TestComputerApprovalPages(t *testing.T) {
@@ -203,6 +211,8 @@ func TestComputerApprovalPages(t *testing.T) {
 	assert.NotContains(t, ansi.Strip(smaller.View().Content), "Allow once")
 	view() // redraw at the original size
 	press('y')
+	assert.Contains(t, view(), "Enter")
+	press(term.KeyEnter)
 	a, _ = m.st.PendingApproval()
 	assert.True(t, a.Answered)
 	m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "text", Decision: approval.Approve})
@@ -223,5 +233,47 @@ func TestComputerApprovalRequiresRoom(t *testing.T) {
 		next, _ := m.onKey(term.KeyPressMsg{Code: k, Text: string(k)})
 		got, _ := next.(Model).st.PendingApproval()
 		assert.Equal(t, k == 'n', got.Answered, "key %c", k)
+	}
+}
+
+func confirmOnce(t *testing.T, m Model) {
+	t.Helper()
+	a, _ := m.st.PendingApproval()
+	assert.False(t, a.Answered)
+	v := m.View()
+	assert.Contains(t, v.Content, "Enter")
+	v.OnDraw()
+	next, _ := m.onKey(term.KeyPressMsg{Code: term.KeyEnter})
+	a, _ = next.(Model).st.PendingApproval()
+	assert.True(t, a.Answered)
+}
+
+func TestComputerApprovalHeldKey(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 24
+	press := func(key rune, repeat bool) {
+		next, _ := m.onKey(term.KeyPressMsg{Code: key, IsRepeat: repeat})
+		m = next.(Model)
+	}
+	answered := func() bool { a, _ := m.st.PendingApproval(); return a.Answered }
+	for _, id := range []string{"first", "second"} {
+		m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: id, ComputerUse: true, ComputerAccess: approval.ComputerAccess{ID: "com.test", Always: true}})
+		m.View().OnDraw()
+		press('a', true)
+		m.View().OnDraw()
+		press(term.KeyEnter, false)
+		assert.False(t, answered(), "reported repeats must not select")
+		press('a', false)
+		press(term.KeyEnter, false)
+		assert.False(t, answered(), "confirmation has not been drawn")
+		v := m.View()
+		assert.Contains(t, ansi.Strip(v.Content), "Enter")
+		v.OnDraw()
+		press('a', false)
+		press(term.KeyEnter, true)
+		assert.False(t, answered())
+		press('n', false)
+		assert.True(t, answered())
+		m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: id, Decision: approval.Decline})
 	}
 }

@@ -278,8 +278,8 @@ func backtrackIntent(key string) any {
 // onApprovalKey answers the approval overlay: y approves, s approves and
 // allows the proposed prefix, a approves and always allows the MCP tool,
 // w approves and allows writes to the offered directory for the session,
-// n, esc, and ctrl+c decline. For a Mac app, s and a instead allow that
-// app for the session or all sessions. Other keys wait.
+// n, esc, and ctrl+c decline. For a Mac app, s and a instead
+// select session or permanent access. Enter confirms the selected scope.
 func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	a, _ := m.st.PendingApproval()
 	key := msg.String()
@@ -289,10 +289,13 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	// A burst of keys can be drained between frames. A key intended
 	// for a withdrawn prompt cannot authorize its unseen successor.
 	shown := m.drawnApproval
-	if msg.Ambiguous || shown == nil || shown.frame != m.approvalFrame(a.ID) || (!msg.ReceivedAt.IsZero() && !msg.ReceivedAt.After(shown.since)) {
+	if msg.Ambiguous || shown == nil || shown.frame != m.approvalFrame(a) || (!msg.ReceivedAt.IsZero() && !msg.ReceivedAt.After(shown.since)) {
 		return m, nil
 	}
 	if a.ComputerUse {
+		if msg.IsRepeat {
+			return m, nil
+		}
 		return m.onComputerApprovalKey(a, key)
 	}
 	switch key {
@@ -318,15 +321,21 @@ func (m Model) onComputerApprovalKey(a state.Approval, key string) (term.Model, 
 		m.approvalID, m.approvalPage = a.ID, page-1
 	case page != last:
 		return m, nil
+	case key == keyEnter && a.Selected != "":
+		return m.dispatch(state.Answer{Answer: a.Selected})
+	// Most terminals send held keys as fresh presses. Selection alone
+	// never grants access; Enter must follow a draw of the chosen scope.
 	case key == "y":
-		return m.dispatch(state.Answer{Answer: approval.Approve})
-	case key == "s":
-		return m.dispatch(state.Answer{Answer: approval.ApproveAppSession})
-	case key == "a":
-		return m.dispatch(state.Answer{Answer: approval.ApproveAppAlways})
+		return m.dispatch(state.SelectAccess{Scope: approval.Approve})
+	case key == "s" && a.ComputerAccess.Session:
+		return m.dispatch(state.SelectAccess{Scope: approval.ApproveAppSession})
+	case key == "a" && a.ComputerAccess.Always:
+		return m.dispatch(state.SelectAccess{Scope: approval.ApproveAppAlways})
+	case a.Selected == "":
+		return m, nil
 	}
 
-	return m, nil
+	return m.dispatch(state.SelectAccess{})
 }
 
 func (m Model) onPickerKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {

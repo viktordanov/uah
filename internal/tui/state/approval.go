@@ -15,7 +15,9 @@ import (
 // Approval is a command waiting for the user's approval. The first pending
 // one shows as the approval overlay.
 type Approval struct {
-	ComputerUse    bool
+	ComputerUse bool
+	// Selected is the desktop scope awaiting a distinct confirmation key.
+	Selected       approval.Answer
 	ComputerAccess approval.ComputerAccess
 	ID             string
 	Command        string
@@ -31,6 +33,15 @@ type Approval struct {
 	// Answered hides the choices once the answer is on its way.
 	Answered bool
 	Since    time.Time
+}
+
+// SelectAccess highlights a desktop choice without resolving the request.
+type SelectAccess struct{ Scope approval.Answer }
+
+func (s *State) selectAccess(e SelectAccess) {
+	if a, ok := s.PendingApproval(); ok && a.ComputerUse && !a.Answered {
+		s.Approvals[0].Selected = e.Scope
+	}
 }
 
 // Answer is the user's choice in the approval overlay.

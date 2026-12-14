@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -95,7 +96,7 @@ func (st *Styles) computerPage(a state.Approval, w, h, page int) approvalPage {
 	}
 	// Reserve the frame, spacer and all choices on every page. Never
 	// reflow the text when enabling approval on the final page.
-	keys, labels, hint := computerChoices(a, inner)
+	keys, labels, selected := computerChoices(a, inner)
 	available := h - 3 - len(keys) - len(body)
 	lines := strings.Split(ansi.Hardwrap(a.Command, inner, true), "\n")
 	why := strings.Split(ansi.Hardwrap(ansi.Wordwrap(oneLine(a.Justification), inner, ""), inner, true), "\n")
@@ -131,32 +132,43 @@ func (st *Styles) computerPage(a state.Approval, w, h, page int) approvalPage {
 	if a.Answered {
 		return approvalPage{st.panel(title, st.warn.Bold(true), body, "answering…", w), last}
 	}
+	hint := "Select, then Enter"
+	if inner < 20 {
+		hint = "Choose"
+	}
+	if selected >= 0 {
+		hint = "Enter to confirm"
+	}
 	body = append(body, "")
-	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
+	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), selected, inner)...)
 
 	return approvalPage{st.panel(title, st.warn.Bold(true), body, hint+" · n or esc decline", w), last}
 }
 
-func computerChoices(a state.Approval, inner int) ([]string, []string, string) {
+func computerChoices(a state.Approval, inner int) ([]string, []string, int) {
 	once, session, always := "Allow once", "Allow for this session", "Allow for all sessions"
-	// choiceRows reserves two cells for indentation and two for the key.
-	// Keep every scope distinct even at the minimum panel width.
 	if inner < 4+len(always) {
 		once, session, always = "Once", "Session", "Always"
 	}
-	keys, labels := []string{"y"}, []string{once}
-	hint := "y once"
+	selected := -1
+	var keys, labels []string
+	add := func(key, label string, scope approval.Answer) {
+		if a.Selected == scope {
+			selected = len(keys)
+		}
+		keys = append(keys, key)
+		labels = append(labels, label)
+	}
+	add("y", once, approval.Approve)
 	if a.ComputerAccess.Session {
-		keys, labels = append(keys, "s"), append(labels, session)
-		hint += " · s session"
+		add("s", session, approval.ApproveAppSession)
 	}
 	if a.ComputerAccess.Always {
-		keys, labels = append(keys, "a"), append(labels, always)
-		hint += " · a always"
+		add("a", always, approval.ApproveAppAlways)
 	}
-	keys, labels = append(keys, "n"), append(labels, "Decline")
+	add("n", "Decline", approval.Decline)
 
-	return keys, labels, hint
+	return keys, labels, selected
 }
 
 // LastComputerPage is the first page where approval is allowed, or -1

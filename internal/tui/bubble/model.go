@@ -13,6 +13,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/history"
 	"github.com/viktordanov/uah/internal/images"
@@ -537,12 +538,13 @@ type shownApproval struct {
 }
 
 type approvalFrame struct {
+	scope               approval.Answer
 	id                  string
 	page, width, height int
 }
 
-func (m Model) approvalFrame(id string) approvalFrame {
-	return approvalFrame{id: id, page: m.currentApprovalPage(), width: m.w, height: m.h}
+func (m Model) approvalFrame(a state.Approval) approvalFrame {
+	return approvalFrame{id: a.ID, scope: a.Selected, page: m.currentApprovalPage(), width: m.w, height: m.h}
 }
 
 func (m Model) View() term.View {
@@ -554,7 +556,7 @@ func (m Model) View() term.View {
 		shown := m.drawnApproval
 		frame := approvalFrame{}
 		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" && m.cache.ApprovalFits(a, m.w, m.h) {
-			frame = m.approvalFrame(a.ID)
+			frame = m.approvalFrame(a)
 		}
 		v.OnDraw = func() {
 			if shown.frame != frame {
