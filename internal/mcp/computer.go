@@ -158,6 +158,9 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 	c.receivedResult = true
 	out := convert(result)
+	if !out.IsError {
+		out.Text = input.stateText(out.Text)
+	}
 	if policy != "" {
 		out.Text = policy + "\n" + out.Text
 	}

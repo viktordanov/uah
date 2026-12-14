@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/google/uuid"
 )
 
 // ComputerTool is a built-in backed by a private MCP connection. In
@@ -14,6 +15,7 @@ import (
 const ComputerTool = "computer_use"
 
 type computerInput struct {
+	boundary               string
 	Action, App, Text      string
 	Element, X, Y          *int
 	ToX                    int `json:"to_x"`
@@ -40,6 +42,11 @@ func (a *computerInput) prepare(args json.RawMessage) (prompt string, steps []st
 	}
 	if a.Action == actionType {
 		return fmt.Sprintf("In %q type %q", a.App, a.Text), a.typeSteps(), nil
+	}
+	if a.Action == actionCombined {
+		// getApp emits an older tree on initial binding, concatenated with
+		// the next observation. Mark where the paired state starts.
+		a.boundary = uuid.NewString()
 	}
 	prompt, code, err := a.script()
 
@@ -88,10 +95,18 @@ func (a computerInput) observation() (prompt, code string) {
 	case actionInspect:
 		return fmt.Sprintf("Read %q", a.App), bind + "} else { await uahApp.getAXState(" + options + "); }"
 	case actionCombined:
-		return fmt.Sprintf("Read and capture %q", a.App), bind + "await uahApp.getScreenshot(); } else { await uahApp.getAXStateAndScreenshot(" + options + "); }"
+		return fmt.Sprintf("Read and capture %q", a.App), bind + fmt.Sprintf(`} await nodeRepl.write(%q,"cua.state"); await uahApp.getAXStateAndScreenshot(%s)`, a.boundary, options)
 	default:
 		return fmt.Sprintf("Read and capture %q", a.App), bind + "} await uahApp.getScreenshot()"
 	}
+}
+
+func (a computerInput) stateText(text string) string {
+	if a.boundary != "" {
+		_, text, _ = strings.Cut(text, a.boundary)
+	}
+
+	return text
 }
 
 // Only fixed method names reach this helper. Serialize every argument,

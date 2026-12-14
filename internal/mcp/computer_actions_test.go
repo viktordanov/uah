@@ -79,7 +79,10 @@ func TestComputerCombinedObservation(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, a.observes())
 	require.Len(t, steps, 1)
-	require.Contains(t, steps[0], "getScreenshot(); } else { await uahApp.getAXStateAndScreenshot")
+	require.Contains(t, steps[0], "getAXStateAndScreenshot")
+	require.NotContains(t, steps[0], "getScreenshot()")
+	require.NotEmpty(t, a.boundary)
+	require.Equal(t, "new tree", a.stateText("old tree"+a.boundary+"new tree"))
 }
 
 func TestComputerActionFields(t *testing.T) {
