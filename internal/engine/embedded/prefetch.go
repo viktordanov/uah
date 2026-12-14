@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/patch"
 )
 
@@ -96,7 +97,18 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	if len(calls) > 0 && p.note != nil {
 		p.note(calls)
 	}
+	// Jobs start on separate goroutines. Reject the entire desktop batch
+	// here, before any Translate can send Return ahead of a type action.
+	desktop := 0
 	for _, call := range calls {
+		if call.Name == mcp.ComputerTool {
+			desktop++
+		}
+	}
+	for _, call := range calls {
+		if call.Name == mcp.ComputerTool && desktop > 1 {
+			continue
+		}
 		t, ok := p.registry.Resolve(call.Name)
 		g, gated := t.(gatedTranslator)
 		if !ok || !gated {
@@ -175,6 +187,9 @@ func (t prefetched) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStat
 		// prompt. Stop before hooks or approvals can act on its behalf.
 		if call.Name == patch.ToolName {
 			return tool.ErrorStatus("apply_patch paused. Check the current files and instructions before submitting a fresh patch. The earlier call has no matching decision in this run.", 0)
+		}
+		if call.Name == mcp.ComputerTool {
+			return tool.ErrorStatus("No desktop action was sent. Submit one desktop action per response and wait for its result.", 0)
 		}
 
 		return t.gatedTranslator.Translate(ctx, call)

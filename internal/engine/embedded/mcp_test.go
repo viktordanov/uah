@@ -94,6 +94,27 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 	}
 }
 
+func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
+		call("computer_use", `{"action":"type","app":"Notes","text":"hello"}`),
+		call("computer_use", `{"action":"key","app":"Notes","text":"Return"}`),
+	}}, fakellm.Reply{Text: "stopped"})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("type and press return")
+	require.NoError(t, err)
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	require.Len(t, reqs[1].ToolOutputs, 2)
+	for _, out := range reqs[1].ToolOutputs {
+		assert.Contains(t, out, "one desktop action per response")
+	}
+}
+
 func TestEmbedded_MCPTools(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t,
