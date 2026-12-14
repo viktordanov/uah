@@ -27,7 +27,7 @@ type Computer struct {
 	lifetime          context.Context
 	stop              context.CancelFunc
 	usedApp           bool
-	observed          string // app binding whose last observation reached the model
+	observed          observedApp
 	mu                sync.Mutex
 	closed            bool
 	client            *sdk.ClientSession
@@ -35,11 +35,32 @@ type Computer struct {
 }
 
 type computerCall struct {
-	ctx      context.Context
-	action   string
-	prompt   approval.Prompt
-	mu       sync.Mutex
-	approved string
+	ctx         context.Context
+	action      string
+	prompt      approval.Prompt
+	inputTarget observedApp
+	mu          sync.Mutex
+	approved    observedApp
+}
+
+// Only an observation can establish the identity used to approve input.
+// The name binds to the REPL handle; the ID and scopes come from the plugin.
+type observedApp struct {
+	name, display, warning string
+	access                 approval.ComputerAccess
+}
+
+func (a observedApp) prompt(p approval.Prompt) approval.Prompt {
+	p.ComputerAccess = a.access
+	if a.display != "" && !strings.Contains(p.Command, fmt.Sprintf("%q", a.display)) {
+		p.Command = fmt.Sprintf("%q: %s", a.display, p.Command)
+	}
+	p.Justification = "App access allows reading and control. Results go to the model."
+	if a.warning != "" {
+		p.Justification += fmt.Sprintf(" %q", a.warning)
+	}
+
+	return p
 }
 
 func NewComputer(run context.Context, sessionID string, confirm approval.Ask, changeable func(string) bool) *Computer {
@@ -68,21 +89,9 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	if err != nil {
 		return Result{}, err
 	}
-	observing := input.Action == actionInspect || input.Action == actionScreenshot
-	if observing {
-		// getApp may bind successfully before a screenshot fails. Never
-		// authorize input from the REPL binding alone, even for the same app.
-		c.observed = ""
-	} else if input.App != "" && input.App != c.observed {
-		return Result{}, errors.New("inspect this app successfully in the current run before sending input")
-	}
-	prompt := approval.Prompt{Command: command, Input: args}
-	// Discovery has no target and the plugin doesn't elicit for it.
-	if input.App == "" {
-		prompt.Justification = "Share the Mac application list with the model."
-		if c.confirm(ctx, prompt) != approval.Approve || ctx.Err() != nil {
-			return Result{}, errors.New("computer use not approved; stop and ask the user how to proceed")
-		}
+	call := &computerCall{action: input.Action, prompt: approval.Prompt{Command: command, Input: args}}
+	if err := c.authorize(ctx, input, call); err != nil {
+		return Result{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -99,7 +108,7 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 		c.runtime = launch
 	}
 	c.usedApp = c.usedApp || input.App != ""
-	call := &computerCall{ctx: ctx, action: input.Action, prompt: prompt}
+	call.ctx = ctx
 	c.active.Store(call)
 	defer c.active.Store(nil)
 	result, err := c.client.CallTool(ctx, &sdk.CallToolParams{
@@ -113,14 +122,15 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 
 	out := convert(result)
 	call.mu.Lock()
-	missing := input.App != "" && call.approved == ""
+	app := call.approved
 	call.mu.Unlock()
-	if missing && !out.IsError {
+	if input.App != "" && app.access.ID == "" && !out.IsError {
 		c.closed = true
 		return Result{}, errors.New("desktop plugin did not request app access; stopped computer use, do not repeat the action")
 	}
-	if observing && !out.IsError {
-		c.observed = input.App
+	if input.observes() && !out.IsError {
+		app.name = input.App
+		c.observed = app
 	}
 	if out.IsError && strings.Contains(out.Text, "codex app-server exited before returning") {
 		// This is a service failure shared by all apps. Trying another
@@ -130,6 +140,44 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	}
 
 	return out, nil
+}
+
+func (a computerInput) observes() bool {
+	return a.Action == actionInspect || a.Action == actionScreenshot
+}
+
+// Inspect and screenshot resolve the app in the plugin. Input must have
+// consent before the executable request leaves uah, even if a future
+// plugin skips elicitation because it remembers an earlier decision.
+func (c *Computer) authorize(ctx context.Context, input computerInput, call *computerCall) error {
+	switch {
+	case input.observes():
+		// getApp may bind before a screenshot fails.
+		c.observed = observedApp{}
+		return nil
+	case input.App == "":
+		call.prompt.Justification = "Share the Mac application list with the model."
+	case input.App != c.observed.name || c.observed.access.ID == "":
+		return errors.New("inspect this app successfully in the current run before sending input")
+	default:
+		call.inputTarget = c.observed
+		call.prompt = call.inputTarget.prompt(call.prompt)
+	}
+	if !c.consent(ctx, call.prompt) {
+		return errors.New("computer use not approved; stop and ask the user how to proceed")
+	}
+
+	return nil
+}
+
+func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
+	answer := c.confirm(ctx, p)
+	if ctx.Err() != nil || c.lifetime.Err() != nil {
+		return false
+	}
+
+	return answer == approval.Approve || answer == approval.ApproveAppSession && p.ComputerAccess.Session ||
+		answer == approval.ApproveAppAlways && p.ComputerAccess.Always
 }
 
 func (c *Computer) metadata() sdk.Meta {
@@ -174,8 +222,8 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	}
 	// A screenshot can request both the initial app state and the image.
 	accept := &sdk.ElicitResult{Action: "accept", Content: map[string]any{}}
-	if call.approved != "" {
-		if call.approved == app.ID {
+	if call.approved.access.ID != "" {
+		if call.approved.access == app {
 			return accept, nil
 		}
 		return decline, nil
@@ -184,42 +232,40 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	defer cancel()
 	stop := context.AfterFunc(call.ctx, cancel) //nolint:contextcheck // the SDK request and the initiating tool call can each be canceled
 	defer stop()
-	p := call.prompt
-	p.ComputerAccess = app
-	p.Command = appCommand(p.Command, req.Params.Meta)
-	p.Justification = "App access allows reading and control. Results go to the model."
-	if subtitle, _ := req.Params.Meta["subtitle"].(string); subtitle != "" {
-		p.Justification += fmt.Sprintf(" %q", subtitle)
-	}
-	answer := c.confirm(ctx, p)
-	if ctx.Err() != nil || call.ctx.Err() != nil || c.active.Load() != call {
+	subtitle, _ := req.Params.Meta["subtitle"].(string)
+	target := observedApp{access: app, display: appDisplay(req.Params.Meta), warning: subtitle}
+	if call.inputTarget.access.ID != "" {
+		// Already approved before dispatch. Never transfer that answer
+		// to a different app or a changed permission form.
+		if app != call.inputTarget.access || subtitle != call.inputTarget.warning {
+			return decline, nil
+		}
+	} else if !c.consent(ctx, target.prompt(call.prompt)) {
 		return decline, nil
 	}
 	// Only uah remembers grants. Sending _meta.persist makes the runtime
 	// skip subsequent requests, bypassing hooks and mid-run revocation.
-	allowed := answer == approval.Approve || answer == approval.ApproveAppSession && app.Session ||
-		answer == approval.ApproveAppAlways && app.Always
-	if !allowed {
+	if ctx.Err() != nil || call.ctx.Err() != nil || c.active.Load() != call {
 		return decline, nil
 	}
-	call.approved = app.ID
+	call.approved = target
 
 	return accept, nil
 }
 
 // Show the resolved display name when the action uses an alias or bundle ID.
-func appCommand(command string, meta sdk.Meta) string {
+func appDisplay(meta sdk.Meta) string {
 	display, _ := meta["tool_params_display"].([]any)
 	if len(display) != 1 {
-		return command
+		return ""
 	}
 	field, _ := display[0].(map[string]any)
 	name, _ := field["value"].(string)
-	if field["name"] != "app" || name == "" || len(name) > 160 || strings.Contains(command, fmt.Sprintf("%q", name)) {
-		return command
+	if field["name"] != "app" || len(name) > 160 {
+		return ""
 	}
 
-	return fmt.Sprintf("%q: %s", name, command)
+	return name
 }
 
 func (c *Computer) Close() error {

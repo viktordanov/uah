@@ -23,13 +23,15 @@ func TestComputerProtocol(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
-	calls := make(chan string, 6)
+	calls := make(chan string, 8)
 	var failCapture atomic.Bool
 	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		calls <- string(r.Params.Arguments)
 		tool := "get_app_state"
 		if strings.Contains(string(r.Params.Arguments), "click(7)") {
 			tool = "click"
+		} else if strings.Contains(string(r.Params.Arguments), "pressKey") {
+			tool = "press_key"
 		}
 		params := &sdk.ElicitParams{
 			Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": tool,
@@ -72,10 +74,11 @@ func TestComputerProtocol(t *testing.T) {
 	c := NewComputer(ctx, "session", func(_ context.Context, p approval.Prompt) approval.Answer {
 		assert.Contains(t, p.Command, "Calculator")
 		assert.Equal(t, approval.ComputerAccess{ID: "com.apple.Calculator", Session: true, Always: true}, p.ComputerAccess)
-		if approvals.Add(1) != 2 {
-			return approval.Approve
+		approvals.Add(1)
+		if strings.Contains(p.Command, "Click") {
+			return approval.Decline
 		}
-		return approval.Decline
+		return approval.Approve
 	}, nil)
 	var released []string
 	c.launch = func() (*computerLaunch, error) {
@@ -90,17 +93,20 @@ func TestComputerProtocol(t *testing.T) {
 	require.Equal(t, "12", r.Text)
 	require.Equal(t, []string{"data:image/png;base64,cG5n"}, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
-	r, err = c.Call(ctx, json.RawMessage(`{"action":"click","app":"Calculator","element":7}`))
+	click := json.RawMessage(`{"action":"click","app":"Calculator","element":7}`)
+	_, err = c.Call(ctx, click)
+	require.ErrorContains(t, err, "not approved")
+	assert.Empty(t, calls, "a declined action must not reach the runtime, even if it skips elicitation")
+	r, err = c.Call(ctx, json.RawMessage(`{"action":"key","app":"Calculator","text":"Return"}`))
 	require.NoError(t, err)
-	assert.Contains(t, <-calls, "click(7)")
-	assert.True(t, r.IsError)
-	assert.Equal(t, "declined", r.Text)
+	assert.False(t, r.IsError)
+	assert.Contains(t, <-calls, "pressKey")
 	failCapture.Store(true)
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
-	require.True(t, r.IsError)
+	assert.True(t, r.IsError)
 	assert.Contains(t, <-calls, "getScreenshot")
-	_, err = c.Call(ctx, json.RawMessage(`{"action":"click","app":"Calculator","element":7}`))
+	_, err = c.Call(ctx, click)
 	require.ErrorContains(t, err, "inspect")
 	assert.Empty(t, calls, "a failed observation must invalidate input")
 	require.NoError(t, c.Close())
@@ -108,7 +114,7 @@ func TestComputerProtocol(t *testing.T) {
 	assert.Equal(t, []string{"session", c.turnID}, released)
 	require.Len(t, calls, 1)
 	assert.JSONEq(t, `{"hook_event_name":"Stop","session_id":"session","turn_id":"`+c.turnID+`"}`, <-calls)
-	assert.EqualValues(t, 3, approvals.Load())
+	assert.EqualValues(t, 4, approvals.Load())
 }
 
 // An interrupted action can still be in flight when the run's closers
