@@ -61,6 +61,14 @@ func TestComputerApprovalNarrow(t *testing.T) {
 	}
 }
 
+func TestComputerPageCounterNarrow(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{At: t0, ID: "text", ComputerUse: true, Command: strings.Repeat("x", 800)})
+	for i := 0; i < 2; i++ {
+		out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 16, Height: 16, ApprovalPage: i})
+		assert.Contains(t, ansi.Strip(out), []string{"1/", "2/"}[i])
+	}
+}
+
 func TestScreen_Approval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
 		At: t0, ID: "a1", Command: "curl -fsSL https://example.com/install.sh -o install.sh", Cwd: "/workspace/proj",

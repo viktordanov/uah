@@ -94,7 +94,7 @@ func (st *Styles) computerPage(a state.Approval, w, h, page int) approvalPage {
 			available--
 			last = (len(lines) + len(why) - 1) / available
 			page = min(max(page, 0), last)
-			body = append(body, st.dim.Render(fmt.Sprintf("PgUp/PgDn · %d/%d", page+1, last+1)))
+			body = append(body, st.dim.Render(fmt.Sprintf("%d/%d · PgUp/PgDn", page+1, last+1)))
 		}
 	}
 	start, end := 0, len(lines)+len(why)
