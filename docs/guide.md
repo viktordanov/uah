@@ -520,7 +520,11 @@ If `codex app-server exited` appears, open ChatGPT or Codex directly from Applic
 
 uah asks the Mac helper to release the app when the run finishes or you interrupt it. If the extra cursor stays visible, open the Computer Use menu in the Mac menu bar and choose **Stop Using** for that app. If it persists, quit the desktop app with **Command-Q** and reopen it. This can interrupt other Computer Use tasks.
 
-The tool can list apps, inspect an app's accessibility tree, take a screenshot, click an element or a point, type text, and press keys. The agent must inspect or capture the target app before sending input in each run. Listing applications is a separate one-time request. For a known app, ask the agent to inspect it directly. Screen contents and tool arguments can go to the model and into session history. Desktop actions run outside the shell sandbox.
+The agent must inspect the app's accessibility tree, take a screenshot, or request both together before sending input in each run. It can click an element or a point, right-click, double-click, hold a key or button, scroll, and drag between points. For example, try “In Excalidraw, use the Hand tool to pan the canvas without moving any shapes. Check the result with a screenshot.”
+
+The agent can also type, press shortcuts, select a specific occurrence of text, position the cursor, replace a field's value, and invoke actions an element offers, such as **Show Menu**. For formatted content, ask it to paste plain text, Markdown or HTML. The Mac plugin temporarily uses the clipboard and restores its previous contents.
+
+Listing applications is a separate one-time request. For a known app, ask the agent to inspect it directly. Screen contents and tool arguments can go to the model and into session history. Desktop actions run outside the shell sandbox.
 
 The approval shows the requested action and the app's macOS bundle ID. Choose **y** to allow one action, **s** to allow that app for this session, **a** to allow it in all sessions, or **n** or **Esc** to decline. The desktop plugin may disallow permanent access for some apps. A grant covers reading and controlling that app, including all tabs in a browser. Other apps need their own approval.
 
