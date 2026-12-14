@@ -33,6 +33,8 @@ type View struct {
 	// OnDraw runs on the event loop after this view has reached the
 	// terminal, including when it already matches the previous frame.
 	OnDraw func()
+	// OnDrawFailed runs when a partial write invalidates the displayed frame.
+	OnDrawFailed func()
 	// Content is the screen's lines, joined by "\n"; lines past the
 	// screen's height are dropped from the top. Each line must fit the
 	// width: with autowrap off, the cells past it overwrite the last

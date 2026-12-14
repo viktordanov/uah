@@ -557,6 +557,9 @@ func (p *Program) draw() {
 		// all and sends the modes again; frames that keep failing end
 		// the program.
 		p.screen.Invalidate()
+		if v.OnDrawFailed != nil {
+			v.OnDrawFailed()
+		}
 		p.resend, p.dirty = true, true
 		if p.writeFails++; p.writeFails >= maxWriteFails {
 			p.fatal = err

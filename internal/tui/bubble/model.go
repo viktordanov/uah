@@ -544,14 +544,15 @@ func (m Model) View() term.View {
 	content, composerRow := render.Screen(m.st, m.cache, m.frame())
 	v := term.NewView(content)
 	if a, ok := m.st.PendingApproval(); ok && a.ComputerUse {
-		// Even a redraw of the same panel can move it and fail partway.
-		// Only acknowledge the frame that actually reaches the terminal.
+		// View also measures layout (e.g. while scrolling). Only actual
+		// terminal draws change which approval the user has seen.
 		shown := m.drawnApproval
-		*shown = approvalFrame{}
+		frame := approvalFrame{}
 		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" {
-			frame := m.approvalFrame(a.ID)
-			v.OnDraw = func() { *shown = frame }
+			frame = m.approvalFrame(a.ID)
 		}
+		v.OnDraw = func() { *shown = frame }
+		v.OnDrawFailed = func() { *shown = approvalFrame{} }
 	}
 	// With the mouse reported, which is the default, wheel events scroll
 	// the transcript and a drag selects its text (mouse.go); the terminal's

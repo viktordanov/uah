@@ -61,7 +61,9 @@ func testHiddenApproval(t *testing.T, failedWrite bool) {
 	m.st, _ = state.Reduce(m.st, state.SessionsLoaded{})
 	picker := m.View()
 	assert.NotContains(t, picker.Content, "Read Notes")
-	if !failedWrite && picker.OnDraw != nil {
+	if failedWrite {
+		picker.OnDrawFailed()
+	} else {
 		picker.OnDraw()
 	}
 	next, _ := m.onKey(term.KeyPressMsg{Code: term.KeyEsc})
@@ -80,6 +82,17 @@ func testHiddenApproval(t *testing.T, failedWrite bool) {
 	assert.True(t, a.Answered)
 }
 
+func TestApprovalLayoutProbe(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 24
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "desktop", ComputerUse: true, Command: "Read Notes"})
+	m.View().OnDraw()
+	m.scrollStep(state.ScrollBy{Lines: 1})
+	next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
+	a, _ := next.(Model).st.PendingApproval()
+	assert.True(t, a.Answered)
+}
+
 func TestComputerApprovalFailedPanelDraw(t *testing.T) {
 	m := New(t.Context(), Deps{})
 	m.w, m.h = 80, 26
@@ -92,7 +105,7 @@ func TestComputerApprovalFailedPanelDraw(t *testing.T) {
 	m.composer.Paste(strings.Repeat("line\n", 9))
 	second := m.View()
 	assert.NotEqual(t, first.Content, second.Content)
-	// No OnDraw: only part of the frame reached the terminal.
+	second.OnDrawFailed() // only part of the frame reached the terminal.
 	for _, k := range "ysa" {
 		next, _ := m.onKey(term.KeyPressMsg{Code: k, Text: string(k)})
 		a, _ := next.(Model).st.PendingApproval()

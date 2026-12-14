@@ -95,13 +95,14 @@ func (c *fakeClock) advance(d time.Duration) {
 // counter is a model that shows how many messages of type countMsg it got,
 // and logs every message and view.
 type counter struct {
-	onDraw func()
-	n      int
-	mouse  bool
-	title  string
-	status []Status
-	log    *events
-	init   Cmd
+	onDraw       func()
+	onDrawFailed func()
+	n            int
+	mouse        bool
+	title        string
+	status       []Status
+	log          *events
+	init         Cmd
 }
 
 type countMsg struct{}
@@ -139,6 +140,7 @@ func (m counter) View() View {
 	m.log.view()
 	v := NewView(fmt.Sprintf("count %d\nsecond row", m.n))
 	v.OnDraw = m.onDraw
+	v.OnDrawFailed = m.onDrawFailed
 	v.Cursor = NewCursor(2, 1)
 	v.Mouse, v.WindowTitle, v.Status = m.mouse, m.title, m.status
 
@@ -691,8 +693,8 @@ func TestFrameWriteErrors(t *testing.T) {
 	inR, inW := io.Pipe()
 	defer inW.Close()
 	log := newEvents()
-	var draws atomic.Int32
-	p := NewProgram(counter{log: log, onDraw: func() { draws.Add(1) }}, Options{In: inR, Out: out, Width: 20, Height: 4, Profile: colorprofile.TrueColor, clock: clk})
+	var draws, failures atomic.Int32
+	p := NewProgram(counter{log: log, onDraw: func() { draws.Add(1) }, onDrawFailed: func() { failures.Add(1) }}, Options{In: inR, Out: out, Width: 20, Height: 4, Profile: colorprofile.TrueColor, clock: clk})
 	done := make(chan error, 1)
 	go func() {
 		_, err := p.Run(context.Background())
@@ -702,7 +704,7 @@ func TestFrameWriteErrors(t *testing.T) {
 	out.fail.Store(true)
 	clk.advance(time.Second)
 	p.Send(countMsg{})
-	waitUntil(t, func() bool { return log.viewCount() == 2 })
+	waitUntil(t, func() bool { return failures.Load() == 1 })
 	out.fail.Store(false)
 	before := len(out.String())
 	clk.advance(time.Second)
