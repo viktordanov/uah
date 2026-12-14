@@ -33,10 +33,13 @@ type computerInput struct {
 
 // Build both the human prompt and the program from the same parsed values.
 // Model strings are always JSON literals, never method names or source.
-func (a *computerInput) prepare(args json.RawMessage) (prompt string, steps []string, err error) {
+func (a *computerInput) prepare(args json.RawMessage, previous observedApp) (prompt string, steps []string, err error) {
 	if err := a.decode(args); err != nil {
 		return "", nil, fmt.Errorf("invalid computer_use arguments: %w", err)
 	}
+	// Screenshot-only reads advance the native diff baseline without
+	// delivering a tree. A new binding or failed observation resets it too.
+	a.Diff = a.Diff && previous.hasTree && previous.name == a.App
 	if a.Action == "list_apps" {
 		return "List Mac applications", []string{"await cua.listApps()"}, nil
 	}

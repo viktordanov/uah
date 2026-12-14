@@ -48,6 +48,7 @@ type computerCall struct {
 // The name binds to the REPL handle; the ID and scopes come from the plugin.
 type observedApp struct {
 	name, display string
+	hasTree       bool
 	access        approval.ComputerAccess
 }
 
@@ -86,7 +87,7 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	stop := context.AfterFunc(c.lifetime, cancelCall) //nolint:contextcheck // the job and the enclosing run can each be canceled
 	defer stop()
 	var input computerInput
-	command, steps, err := input.prepare(args)
+	command, steps, err := input.prepare(args, c.observed)
 	if err != nil {
 		return Result{}, err
 	}
@@ -173,6 +174,7 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 	if input.observes() && !out.IsError {
 		app.name = input.App
+		app.hasTree = input.Action != actionScreenshot && strings.TrimSpace(out.Text) != ""
 		c.observed = app
 	}
 	if out.IsError && strings.Contains(out.Text, "codex app-server exited before returning") {

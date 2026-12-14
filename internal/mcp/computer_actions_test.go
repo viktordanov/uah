@@ -26,7 +26,7 @@ func TestComputerMacActions(t *testing.T) {
 		t.Run(tc.tool, func(t *testing.T) {
 			args := json.RawMessage(`{"app":"Fixture",` + tc.args + `}`)
 			var a computerInput
-			prompt, steps, err := a.prepare(args)
+			prompt, steps, err := a.prepare(args, observedApp{})
 			require.NoError(t, err)
 			require.Len(t, steps, 1)
 			require.Contains(t, steps[0], tc.method)
@@ -68,14 +68,14 @@ func TestComputerRejectsInvalidActions(t *testing.T) {
 		`"action":"perform_secondary_action","element":1,"name":" "`, `"action":"paste","text":"hello","format":"rtf"`, `"action":"inspect","text":"ignored"`,
 	} {
 		var a computerInput
-		_, _, err := a.prepare(json.RawMessage(`{"app":"Fixture",` + args + `}`))
+		_, _, err := a.prepare(json.RawMessage(`{"app":"Fixture",`+args+`}`), observedApp{})
 		require.Error(t, err, args)
 	}
 }
 
 func TestComputerCombinedObservation(t *testing.T) {
 	var a computerInput
-	_, steps, err := a.prepare(json.RawMessage(`{"app":"Fixture","action":"inspect_screenshot"}`))
+	_, steps, err := a.prepare(json.RawMessage(`{"app":"Fixture","action":"inspect_screenshot"}`), observedApp{})
 	require.NoError(t, err)
 	require.True(t, a.observes())
 	require.Len(t, steps, 1)
@@ -98,5 +98,18 @@ func TestComputerActionFields(t *testing.T) {
 	}
 	for key := range fields {
 		require.True(t, used[key], "unused field %s", key)
+	}
+}
+
+func TestComputerDiffNeedsDeliveredTree(t *testing.T) {
+	for _, prior := range []observedApp{{}, {name: "Fixture"}, {name: "Other", hasTree: true}, {name: "Fixture", hasTree: true}} {
+		var a computerInput
+		_, code, err := a.prepare(json.RawMessage(`{"action":"inspect","app":"Fixture","diff":true}`), prior)
+		require.NoError(t, err)
+		if prior.name == "Fixture" && prior.hasTree {
+			require.Contains(t, code[0], "disableDiffing:false")
+		} else {
+			require.Contains(t, code[0], "disableDiffing:true")
+		}
 	}
 }

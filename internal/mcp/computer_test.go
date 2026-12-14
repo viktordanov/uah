@@ -374,14 +374,14 @@ func TestComputerCanceledApproval(t *testing.T) {
 
 func TestComputerQuoting(t *testing.T) {
 	var input computerInput
-	prompt, code, err := input.prepare(json.RawMessage(`{"action":"type","app":"A\"B","text":"\"); bad();//\n${x}"}`))
+	prompt, code, err := input.prepare(json.RawMessage(`{"action":"type","app":"A\"B","text":"\"); bad();//\n${x}"}`), observedApp{})
 	require.NoError(t, err)
 	require.Len(t, code, 1)
 	assert.Contains(t, code[0], `globalThis.uahName !== "A\"B"`)
 	assert.NotContains(t, code[0], "cua.getApp")
 	assert.True(t, strings.HasSuffix(code[0], `typeText("\"); bad();//\n${x}")`), code)
 	assert.NotContains(t, prompt, "\n")
-	_, code, err = input.prepare(json.RawMessage(`{"action":"key","app":"Vivaldi","text":"CMD+T"}`))
+	_, code, err = input.prepare(json.RawMessage(`{"action":"key","app":"Vivaldi","text":"CMD+T"}`), observedApp{})
 	require.NoError(t, err)
 	assert.Contains(t, code[0], `pressKey("super+t")`)
 }
