@@ -40,10 +40,13 @@ func TestReadInputTimestampsBeforeBackpressure(t *testing.T) {
 		stop := make(chan struct{})
 		defer close(stop)
 		done := make(chan error, 1)
-		burst := strings.Repeat("x", 65) + "y"
-		go func() { done <- readInput(t.Context(), strings.NewReader(burst), "xterm", out, stop) }()
+		burst := strings.Repeat("x", 4095) + "y"
+		next := strings.Repeat("s", 4096*8)
+		input := strings.NewReader(burst + next)
+		go func() { done <- readInput(t.Context(), input, "xterm", out, stop) }()
 		synctest.Wait()
 		require.Len(t, out, cap(out))
+		assert.Positive(t, input.Len(), "a stalled frame must apply backpressure")
 		time.Sleep(time.Second)
 		draw := time.Now()
 		time.Sleep(time.Second)
@@ -51,10 +54,40 @@ func TestReadInputTimestampsBeforeBackpressure(t *testing.T) {
 		for range burst {
 			last = (<-out).(KeyPressMsg) //nolint:forcetypeassert // keys only
 		}
-		require.NoError(t, <-done)
 		require.Equal(t, "y", last.String())
 		assert.False(t, last.ReceivedAt.IsZero())
 		assert.True(t, last.ReceivedAt.Before(draw), "queued y must not approve the new frame")
+		for range next {
+			<-out
+		}
+		require.NoError(t, <-done)
+	})
+}
+
+func TestReadInputSeparateReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pr, pw := io.Pipe()
+		out := make(chan Msg, 1)
+		stop := make(chan struct{})
+		defer close(stop)
+		done := make(chan error, 1)
+		go func() { done <- readInput(t.Context(), pr, "xterm", out, stop) }()
+		first := time.Now()
+		_, err := io.WriteString(pw, "xxx")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		second := time.Now()
+		_, err = io.WriteString(pw, "y")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		require.NoError(t, pw.Close())
+		for _, want := range []time.Time{first, first, first, second} {
+			key := (<-out).(KeyPressMsg) //nolint:forcetypeassert // keys only
+			assert.Equal(t, want, key.ReceivedAt)
+		}
+		require.NoError(t, <-done)
 	})
 }
 

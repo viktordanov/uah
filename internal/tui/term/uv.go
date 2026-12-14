@@ -144,46 +144,74 @@ type modeReportMsg struct {
 	value ansi.ModeSetting
 }
 
-// readInput decodes the terminal's input from r and sends each event, as a
-// Msg, until r ends or fails, ctx ends, or stop is closed. termType is $TERM, which
-// picks the decoder's legacy key table. When r ends, the events decoded
-// before it are sent first. After stop, the decoder's events are dropped
-// until it ends, so it never blocks on a full queue and the caller can
-// wait for it after cancelling r.
+// timedInput tags each terminal read in the same FIFO as its decoded events.
+// Ultraviolet's sendBytes reads one block ahead. Between blocks, return one
+// empty read: its unbuffered handoff to StreamEvents completes only after
+// the previous block's events were sent. This keeps the next timestamp
+// behind those events without splitting paste or escape sequences.
+type timedInput struct {
+	reader  io.Reader
+	events  chan<- uv.Event
+	at      time.Time
+	pending []byte
+	err     error
+}
+
+func (r *timedInput) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		if r.err != nil {
+			return 0, r.err
+		}
+		n, err := r.reader.Read(p)
+		if n == 0 {
+			return n, err //nolint:wrapcheck // preserve the terminal error
+		}
+		r.at = time.Now()
+		r.err = err
+		r.pending = append(r.pending[:0], p[:n]...)
+
+		return 0, nil
+	}
+	r.events <- r.at
+	n := copy(p, r.pending)
+	if n == len(r.pending) {
+		r.pending = r.pending[:0]
+	} else {
+		r.pending = r.pending[n:]
+	}
+
+	return n, nil
+}
+
+// readInput delivers the keys before EOF, and drains the decoder on stop
+// so closing a full terminal queue cannot hang shutdown.
 func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg, stop <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	events := make(chan uv.Event)
+	events := make(chan uv.Event, 64)
 	errc := make(chan error, 1)
 	go func() {
-		errc <- uv.NewTerminalReader(r, termType).StreamEvents(ctx, events)
+		input := &timedInput{reader: r, events: events}
+		errc <- uv.NewTerminalReader(input, termType).StreamEvents(ctx, events)
 		close(events)
 	}()
-	// Keep taking events while a frame write blocks the terminal queue.
-	// Otherwise a whole burst could be timestamped after the new frame.
-	var pending []Msg
-	for events != nil || len(pending) > 0 {
-		var send chan<- Msg
-		var next Msg
-		if len(pending) > 0 {
-			send, next = out, pending[0]
+	var at time.Time
+	for ev := range events {
+		if ts, ok := ev.(time.Time); ok {
+			at = ts
+			continue
+		}
+		msg := translate(ev)
+		if msg == nil {
+			continue
 		}
 		select {
-		case ev, ok := <-events:
-			if !ok {
-				events = nil
-			} else if msg := stampInput(translate(ev)); msg != nil {
-				pending = append(pending, msg)
-			}
-		case send <- next:
-			pending[0] = nil
-			pending = pending[1:]
+		case out <- stampAt(msg, at):
 		case <-stop:
 			cancel()
-			if events != nil {
-				for range events {
-				}
+			for range events {
 			}
+
 			return <-errc //nolint:wrapcheck // the reader's own error
 		}
 	}
@@ -191,18 +219,22 @@ func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg
 	return <-errc //nolint:wrapcheck // the reader's own error, wrapped by the caller
 }
 
-// Timestamp at ingress, before a blocked screen write or a full queue
-// can delay delivery to the event loop.
-func stampInput(msg Msg) Msg {
+func stampInput(msg Msg) Msg { return stampAt(msg, time.Time{}) }
+
+func stampAt(msg Msg, at time.Time) Msg {
 	switch v := msg.(type) {
 	case KeyPressMsg:
 		if v.ReceivedAt.IsZero() {
-			v.ReceivedAt = time.Now()
+			if at.IsZero() {
+				at = time.Now()
+			}
+			v.ReceivedAt = at
 		}
+
 		return v
 	case multiMsg:
 		for i, part := range v {
-			v[i] = stampInput(part)
+			v[i] = stampAt(part, at)
 		}
 	}
 
