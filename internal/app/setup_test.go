@@ -221,7 +221,9 @@ func TestSetup_SandboxScriptsStayInTheStateDir(t *testing.T) {
 	assert.Equal(t, scripts, res.Options.Shell.Dir)
 	assert.Contains(t, res.Sandbox.ReadOnly, scripts)
 	assert.Empty(t, res.Options.ComputerDir)
-	assert.Contains(t, res.Sandbox.ReadOnly, filepath.Join(e.StateDir, "computer-permissions"))
+	physical, err := filepath.EvalSymlinks(e.StateDir)
+	require.NoError(t, err)
+	assert.Contains(t, res.Sandbox.ReadOnly, filepath.Join(physical, "computer-permissions"))
 	ws := res.Sandbox
 	ws.Mode = sandbox.WorkspaceWrite
 	assert.False(t, ws.CanWrite(filepath.Join(scripts, "sh-0123")))
