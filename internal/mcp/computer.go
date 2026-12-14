@@ -29,6 +29,7 @@ type Computer struct {
 	usedApp           bool
 	receivedResult    bool
 	observed          observedApp
+	forget            atomic.Bool
 	mu                sync.Mutex
 	closed            bool
 	client            *sdk.ClientSession
@@ -74,11 +75,21 @@ func NewComputer(run context.Context, sessionID string, confirm approval.Ask, ch
 	}
 }
 
+// ForgetObservation is called when compaction replaces model history.
+// Don't block a clear behind an approval. Consume the reset under the
+// call lock so even an in-flight observation can't restore stale state.
+func (c *Computer) ForgetObservation() {
+	c.forget.Store(true)
+}
+
 func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, error) {
 	if !c.mu.TryLock() {
 		return Result{}, errors.New("computer use is busy; issue one action at a time")
 	}
 	defer c.mu.Unlock()
+	if c.forget.Swap(false) {
+		c.observed = observedApp{}
+	}
 	if c.closed || c.confirm == nil || ctx.Err() != nil || c.lifetime.Err() != nil {
 		return Result{}, errors.New("computer use stopped")
 	}

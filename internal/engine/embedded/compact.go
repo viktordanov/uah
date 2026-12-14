@@ -54,8 +54,10 @@ type compactor struct {
 	anchor *resumeAnchor
 	// resetContext is set for clears that cannot produce a new baseline.
 	resetContext func() string
-	clearID      string // startup baseline, superseded by a live clear
-	emit         func(core.Event)
+	// forgetDesktop invalidates app state from discarded tool results.
+	forgetDesktop func()
+	clearID       string // startup baseline, superseded by a live clear
+	emit          func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger
 	// strategy decides what each compaction does; compaction.Automatic

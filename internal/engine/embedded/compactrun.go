@@ -34,8 +34,13 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		req.Input = input
 		rec, err = c.compact(ctx, req, opts, ask)
 	}
-	// An unnamed clear before the first task needs no receipt.
-	if trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact) {
+	// Invalidate before publishing completion, including an unnamed
+	// clear before the first task, which needs no receipt.
+	emptyClear := trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact)
+	if (err == nil || emptyClear) && c.forgetDesktop != nil {
+		c.forgetDesktop()
+	}
+	if emptyClear {
 		c.mu.Lock()
 		c.job, c.clearErr = nil, nil
 		c.mu.Unlock()
@@ -43,25 +48,9 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 
 		return
 	}
-	interrupted := err != nil && ctx.Err() != nil
-	job.interrupted = interrupted
 	if err != nil {
-		c.mu.Lock()
-		c.job = nil
-		if trigger == compaction.TriggerClear {
-			c.clearErr = fmt.Errorf("could not save /clear, no request sent: %w", err)
-		}
-		if trigger == compaction.TriggerAuto && !interrupted {
-			c.autoFailures++
-		}
-		if !interrupted {
-			c.failed = err
-		}
-		c.mu.Unlock()
-		if interrupted {
-			err = fmt.Errorf("interrupted: %w", err)
-		}
-		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Err: err.Error(), Interrupted: interrupted})
+		job.interrupted = ctx.Err() != nil
+		c.compactionFailed(started, err, job.interrupted)
 
 		return
 	}
@@ -91,6 +80,26 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 			append([]slog.Attr{slog.String("trigger", string(trigger))}, rec.Stats.Attrs()...)...)
 	}
 	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Summary: rec.Summary, Warning: warning, Stats: rec.Stats})
+}
+
+func (c *compactor) compactionFailed(started engine.CompactionStarted, err error, interrupted bool) {
+	trigger := started.Trigger
+	c.mu.Lock()
+	c.job = nil
+	if trigger == compaction.TriggerClear {
+		c.clearErr = fmt.Errorf("could not save /clear, no request sent: %w", err)
+	}
+	if trigger == compaction.TriggerAuto && !interrupted {
+		c.autoFailures++
+	}
+	if !interrupted {
+		c.failed = err
+	}
+	c.mu.Unlock()
+	if interrupted {
+		err = fmt.Errorf("interrupted: %w", err)
+	}
+	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Err: err.Error(), Interrupted: interrupted})
 }
 
 // stillFull warns when an automatic compaction left the context at or

@@ -148,6 +148,18 @@ func testComputerProtocol(t *testing.T, empty string) {
 	assert.False(t, r.IsError)
 	assert.Contains(t, r.Text, "## Computer Use", "later responses are app data")
 	assert.Contains(t, <-calls, "pressKey")
+	r, err = c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator"}`))
+	require.NoError(t, err)
+	require.False(t, r.IsError)
+	<-calls
+	c.ForgetObservation()
+	_, err = c.Call(ctx, click)
+	require.ErrorContains(t, err, "inspect")
+	assert.Empty(t, calls)
+	r, err = c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator","diff":true}`))
+	require.NoError(t, err)
+	require.False(t, r.IsError)
+	assert.Contains(t, <-calls, "disableDiffing:true")
 	failCapture.Store(true)
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
@@ -161,7 +173,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	assert.Equal(t, []string{"session", c.turnID}, released)
 	require.Len(t, calls, 1)
 	assert.JSONEq(t, `{"hook_event_name":"Stop","session_id":"session","turn_id":"`+c.turnID+`"}`, <-calls)
-	assert.EqualValues(t, 4, approvals.Load())
+	assert.EqualValues(t, 6, approvals.Load())
 }
 
 // An interrupted action can still be in flight when the run's closers

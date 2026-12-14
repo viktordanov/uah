@@ -57,6 +57,30 @@ func TestAfterAuto_StopsWhenCompactingFreedNothing(t *testing.T) {
 	assert.Nil(t, c.afterAutoLocked(243_800))
 }
 
+func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
+	require.NoError(t, err)
+	forgotten, completed := false, false
+	c := compactor{
+		ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"),
+		forgetDesktop: func() { forgotten = true },
+		emit: func(e core.Event) {
+			if done, ok := e.(engine.Compacted); ok {
+				assert.Empty(t, done.Err)
+				assert.True(t, forgotten)
+				completed = true
+			}
+		},
+	}
+	job := &compactionJob{done: make(chan struct{}), cancel: func() {}}
+	req := llm.Request{Input: []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "read the app"}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "read"}},
+	}}
+	c.run(t.Context(), job, req, llm.RequestOptions{}, compactionAsk{trigger: compaction.TriggerClear, history: newToolHistory()})
+	require.True(t, completed)
+}
+
 // The retained prefix can be much shorter than the covered history.
 func TestPendingTokensOnCompactedView(t *testing.T) {
 	msg := func(role llm.Role, text string) llm.Item {
