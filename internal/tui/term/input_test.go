@@ -38,7 +38,9 @@ func TestReadInputDeliversTheLastKeys(t *testing.T) {
 	require.NoError(t, err)
 	var got []string
 	for len(out) > 0 {
-		got = append(got, (<-out).(KeyPressMsg).String()) //nolint:forcetypeassert // keys only
+		key := (<-out).(KeyPressMsg) //nolint:forcetypeassert // keys only
+		require.False(t, key.ReceivedAt.IsZero())
+		got = append(got, key.String())
 	}
 	assert.Equal(t, []string{"a", "b", "c"}, got)
 }

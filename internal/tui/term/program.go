@@ -139,7 +139,7 @@ func Run(ctx context.Context, model Model, opts Options) (Model, error) {
 // nothing once the program ended.
 func (p *Program) Send(msg Msg) {
 	select {
-	case p.msgs <- msg:
+	case p.msgs <- stampInput(msg):
 	case <-p.done:
 	}
 }
@@ -362,7 +362,7 @@ func (p *Program) exec(cmd Cmd) {
 			return
 		}
 		select {
-		case p.msgs <- msg:
+		case p.msgs <- stampInput(msg):
 		case <-p.done:
 		}
 	}()

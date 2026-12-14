@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -158,7 +159,7 @@ func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg
 	for {
 		select {
 		case ev := <-events:
-			if msg := translate(ev); msg != nil {
+			if msg := stampInput(translate(ev)); msg != nil {
 				select {
 				case out <- msg:
 				case <-stop:
@@ -176,7 +177,7 @@ func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg
 			for {
 				select {
 				case ev := <-events:
-					if msg := translate(ev); msg != nil {
+					if msg := stampInput(translate(ev)); msg != nil {
 						select {
 						case out <- msg:
 						case <-stop:
@@ -189,6 +190,24 @@ func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg
 			}
 		}
 	}
+}
+
+// Timestamp at ingress, before a blocked screen write or a full queue
+// can delay delivery to the event loop.
+func stampInput(msg Msg) Msg {
+	switch v := msg.(type) {
+	case KeyPressMsg:
+		if v.ReceivedAt.IsZero() {
+			v.ReceivedAt = time.Now()
+		}
+		return v
+	case multiMsg:
+		for i, part := range v {
+			v[i] = stampInput(part)
+		}
+	}
+
+	return msg
 }
 
 // drop discards the decoder's events until it ends.

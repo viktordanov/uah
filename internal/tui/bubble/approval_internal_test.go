@@ -3,6 +3,7 @@ package bubble
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
@@ -95,8 +96,17 @@ func TestApprovalRequiresCurrentFrame(t *testing.T) {
 		return a.Answered
 	}
 	assert.False(t, press())
+	frame := m.View()
+	queued := term.KeyPressMsg{Code: 'y', Text: "y", ReceivedAt: time.Now()}
+	frame.OnDraw()
+	next, _ := m.onKey(queued)
+	a, _ := next.(Model).st.PendingApproval()
+	assert.False(t, a.Answered, "key arrived while the replacement was being written")
+	queued.ReceivedAt = time.Now()
 	m.View().OnDraw()
-	assert.True(t, press())
+	next, _ = m.onKey(queued)
+	a, _ = next.(Model).st.PendingApproval()
+	assert.True(t, a.Answered, "redrawing the same prompt must not discard a valid key")
 }
 
 func TestShortCommandApproval(t *testing.T) {

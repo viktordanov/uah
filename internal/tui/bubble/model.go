@@ -138,7 +138,7 @@ type Model struct {
 	w, h          int
 	approvalID    string
 	approvalPage  int
-	drawnApproval *approvalFrame
+	drawnApproval *shownApproval
 	// inset is the cells the agent view's frame takes on each side, which
 	// the composer's width leaves out (fitComposer).
 	inset int
@@ -218,7 +218,7 @@ func New(ctx context.Context, deps Deps) Model {
 	m := Model{
 		ctx: ctx, deps: deps, st: st,
 		cache: render.NewCache(render.Amber), theme: render.Amber, composer: newComposer(render.NewStyles(render.Amber)),
-		drawnApproval: &approvalFrame{},
+		drawnApproval: &shownApproval{},
 		calls:         &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
 	}
 	if deps.History != nil {
@@ -531,6 +531,11 @@ func (m Model) currentApprovalPage() int {
 	return 0
 }
 
+type shownApproval struct {
+	frame approvalFrame
+	since time.Time
+}
+
 type approvalFrame struct {
 	id                  string
 	page, width, height int
@@ -551,8 +556,12 @@ func (m Model) View() term.View {
 		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" && m.cache.ApprovalFits(a, m.w, m.h) {
 			frame = m.approvalFrame(a.ID)
 		}
-		v.OnDraw = func() { *shown = frame }
-		v.OnDrawFailed = func() { *shown = approvalFrame{} }
+		v.OnDraw = func() {
+			if shown.frame != frame {
+				*shown = shownApproval{frame: frame, since: time.Now()}
+			}
+		}
+		v.OnDrawFailed = func() { *shown = shownApproval{} }
 	}
 	// With the mouse reported, which is the default, wheel events scroll
 	// the transcript and a drag selects its text (mouse.go); the terminal's
