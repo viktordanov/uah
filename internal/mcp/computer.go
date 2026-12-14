@@ -167,16 +167,8 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		return Result{}, errors.New("desktop plugin did not request app access; stopped computer use, do not repeat the action")
 	}
 	if input.observes() && !out.IsError {
-		if strings.TrimSpace(out.Text) == "" && len(out.Images) == 0 {
-			out.IsError = true
-			out.Text = "The desktop plugin returned no app state. Inspect or capture this app before sending input."
-		} else {
-			app.name = input.App
-			app.hasTree = input.Action != actionScreenshot && strings.TrimSpace(out.Text) != ""
-			c.observed = app
-		}
-	}
-	if policy != "" {
+		c.observed = input.observed(app, &out, policy)
+	} else if policy != "" {
 		out.Text = policy + "\n" + out.Text
 	}
 	if out.IsError && strings.Contains(out.Text, "codex app-server exited before returning") {

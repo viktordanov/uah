@@ -3,10 +3,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/operation"
 
 	"github.com/viktordanov/uah/internal/approval"
 )
@@ -113,5 +115,15 @@ func TestComputerDiffNeedsDeliveredTree(t *testing.T) {
 		} else {
 			require.Contains(t, code[0], "disableDiffing:true")
 		}
+	}
+}
+
+func TestComputerTruncatedBaseline(t *testing.T) {
+	a := computerInput{Action: actionInspect, App: "Fixture"}
+	for _, size := range []int{100, operation.DefaultMaxOutputLength - 1, operation.DefaultMaxOutputLength + 1} {
+		out := Result{Text: strings.Repeat("界", size)}
+		app := a.observed(observedApp{}, &out, "policy")
+		_, truncated := operation.BoundOutput(out.Text, operation.DefaultMaxOutputLength)
+		require.Equal(t, !truncated, app.hasTree)
 	}
 }

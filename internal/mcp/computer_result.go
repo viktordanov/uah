@@ -3,8 +3,10 @@ package mcp
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/viktordanov/uah-core/harness/operation"
 )
 
 // Only the Mac binding's displayed state and image count as observations.
@@ -49,4 +51,24 @@ func takeComputerPolicy(result *sdk.CallToolResult) string {
 	}
 
 	return ""
+}
+
+// Remote jobs bound the final text, including the confirmation policy.
+// A partial tree is not a baseline for incremental accessibility updates.
+func (a computerInput) observed(app observedApp, out *Result, policy string) observedApp {
+	tree := strings.TrimSpace(out.Text) != ""
+	if !tree && len(out.Images) == 0 {
+		out.IsError = true
+		out.Text = "The desktop plugin returned no app state. Inspect or capture this app before sending input."
+	}
+	if policy != "" {
+		out.Text = policy + "\n" + out.Text
+	}
+	if out.IsError {
+		return observedApp{}
+	}
+	app.name = a.App
+	app.hasTree = tree && utf8.RuneCountInString(out.Text) <= operation.DefaultMaxOutputLength
+
+	return app
 }
