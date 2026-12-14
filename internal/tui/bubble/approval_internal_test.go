@@ -90,23 +90,18 @@ func TestApprovalRequiresCurrentFrame(t *testing.T) {
 	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "other", Command: "ls"})
 	m.View().OnDraw()
 	m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "desktop", Decision: approval.Decline})
-	press := func() bool {
-		next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
+	press := func(at time.Time) bool {
+		next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y", ReceivedAt: at})
 		a, _ := next.(Model).st.PendingApproval()
 		return a.Answered
 	}
-	assert.False(t, press())
-	frame := m.View()
-	queued := term.KeyPressMsg{Code: 'y', Text: "y", ReceivedAt: time.Now()}
-	frame.OnDraw()
-	next, _ := m.onKey(queued)
-	a, _ := next.(Model).st.PendingApproval()
-	assert.False(t, a.Answered, "key arrived while the replacement was being written")
-	queued.ReceivedAt = time.Now()
+	assert.False(t, press(time.Time{}))
 	m.View().OnDraw()
-	next, _ = m.onKey(queued)
-	a, _ = next.(Model).st.PendingApproval()
-	assert.True(t, a.Answered, "redrawing the same prompt must not discard a valid key")
+	draw := m.drawnApproval.since
+	assert.False(t, press(draw.Add(-time.Nanosecond)))
+	assert.False(t, press(draw), "clock precision cannot establish which event came first")
+	m.View().OnDraw()
+	assert.True(t, press(draw.Add(time.Nanosecond)), "redrawing the same prompt must not discard a valid key")
 }
 
 func TestShortCommandApproval(t *testing.T) {

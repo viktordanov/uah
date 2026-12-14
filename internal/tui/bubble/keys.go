@@ -289,7 +289,7 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	// A burst of keys can be drained between frames. A key intended
 	// for a withdrawn prompt cannot authorize its unseen successor.
 	shown := m.drawnApproval
-	if shown == nil || shown.frame != m.approvalFrame(a.ID) || (!msg.ReceivedAt.IsZero() && msg.ReceivedAt.Before(shown.since)) {
+	if shown == nil || shown.frame != m.approvalFrame(a.ID) || (!msg.ReceivedAt.IsZero() && !msg.ReceivedAt.After(shown.since)) {
 		return m, nil
 	}
 	if a.ComputerUse {
