@@ -84,7 +84,10 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 			reqs := e.llm.Requests()
 			require.Len(t, reqs, 2)
 			if tc.enabled {
-				assert.Contains(t, reqs[0].Tools, "computer_use")
+				schema := reqs[0].Tools["computer_use"]
+				for _, name := range []string{"inspect_screenshot", "drag", "scroll", "to_x", "pages", "duration_ms", "paste", "select_text", "set_value", "perform_secondary_action"} {
+					assert.Contains(t, schema, `"`+name+`"`)
+				}
 				assert.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not approved")
 			} else {
 				assert.NotContains(t, reqs[0].Tools, "computer_use")

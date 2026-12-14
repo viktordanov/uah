@@ -120,7 +120,7 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 		out, err = c.runStep(input, step, code)
 		if err != nil || out.IsError {
 			// Even a single native write may have typed part of its text.
-			if input.Action != actionType {
+			if !input.writesText() {
 				return out, err
 			}
 			c.observed = observedApp{}
@@ -173,8 +173,12 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	return out, nil
 }
 
+func (a computerInput) writesText() bool {
+	return a.Action == actionType || a.Action == actionPaste || a.Action == actionSet
+}
+
 func (a computerInput) observes() bool {
-	return a.Action == actionInspect || a.Action == actionScreenshot
+	return computerActions[a.Action].permission == readApp
 }
 
 // Inspect and screenshot resolve the app in the plugin. Input must have
@@ -218,9 +222,8 @@ func (c *Computer) metadata() sdk.Meta {
 // Match only the packaged plugin's app permission form, never a generic
 // confirmation, audio request, URL or form asking for user data.
 func appPermission(action string, p *sdk.ElicitParams) approval.ComputerAccess {
-	tools := map[string]string{actionInspect: "get_app_state", actionScreenshot: "get_app_state", actionClick: "click", actionType: "type_text", actionKey: "press_key"}
-	tool, ok := tools[action]
-	if !ok || p == nil || p.URL != "" || p.Mode != "form" || p.Meta["connector_id"] != "computer-use" ||
+	tool := computerActions[action].permission
+	if tool == "" || p == nil || p.URL != "" || p.Mode != "form" || p.Meta["connector_id"] != "computer-use" ||
 		p.Meta["codex_approval_kind"] != "mcp_tool_call" || p.Meta["tool_name"] != tool {
 		return approval.ComputerAccess{}
 	}
