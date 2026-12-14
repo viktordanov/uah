@@ -257,6 +257,17 @@ func TestComputerScopedResponses(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, res.Action)
 		assert.NotContains(t, res.Meta, "persist")
+		// The lifetime is already canceled but the asynchronous callback
+		// that cancels the initiating RPC hasn't run yet.
+		c.stop()
+		res, err = c.elicit(t.Context(), &sdk.ElicitRequest{Params: p})
+		require.NoError(t, err)
+		assert.Equal(t, "decline", res.Action, "a stopped run cannot repeat an acceptance")
+		call := c.active.Load()
+		call.inputTarget, call.approved = call.approved, observedApp{}
+		res, err = c.elicit(t.Context(), &sdk.ElicitRequest{Params: p})
+		require.NoError(t, err)
+		assert.Equal(t, "decline", res.Action, "a stopped run cannot use an input preapproval")
 	}
 }
 

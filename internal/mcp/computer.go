@@ -349,7 +349,7 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 
 // The plugin may ask again after dispatch, including once per write.
 func (c *Computer) current(ctx context.Context, call *computerCall) bool {
-	return ctx.Err() == nil && call.ctx.Err() == nil && c.active.Load() == call && !c.forget.Load()
+	return c.lifetime.Err() == nil && ctx.Err() == nil && call.ctx.Err() == nil && c.active.Load() == call && !c.forget.Load()
 }
 
 // Show the resolved display name when the action uses an alias or bundle ID.
