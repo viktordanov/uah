@@ -105,6 +105,11 @@ func (a computerInput) observation() (prompt, code string) {
 }
 
 func (a computerInput) stateText(text string) string {
+	if a.Action == actionScreenshot {
+		// getApp may have emitted a tree before getScreenshot took
+		// a different snapshot. Only the image is current.
+		return ""
+	}
 	if a.boundary != "" {
 		_, text, _ = strings.Cut(text, a.boundary)
 	}

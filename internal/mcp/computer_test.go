@@ -124,7 +124,7 @@ func testComputerProtocol(t *testing.T, manualOnly bool) {
 	}
 	r, err := c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
-	require.Equal(t, "# Computer Use Confirmations Policy\nConfirm before sending.\n12", r.Text)
+	require.Equal(t, "# Computer Use Confirmations Policy\nConfirm before sending.\n", r.Text, "no stale element IDs from getApp")
 	require.Equal(t, []string{"data:image/png;base64,cG5n"}, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
 	click := json.RawMessage(`{"action":"click","app":"Calculator","element":7}`)
