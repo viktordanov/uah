@@ -42,7 +42,7 @@ func (st *Styles) approvalLines(a state.Approval, w int) []string {
 	keys, labels := []string{"y"}, []string{"Yes, proceed"}
 	hint := "y yes"
 	if len(a.Prefix) > 0 {
-		keys, labels = append(keys, "s"), append(labels, "Yes, and don't ask again for commands that start with `"+strings.Join(a.Prefix, " ")+"`")
+		keys, labels = append(keys, "s"), append(labels, "Yes, and don't ask again for commands that start with `"+approvalLabel(strings.Join(a.Prefix, " "))+"`")
 		hint += " · s always for the prefix"
 	}
 	if a.MCPTool != "" {
@@ -51,7 +51,7 @@ func (st *Styles) approvalLines(a state.Approval, w int) []string {
 		hint += " · a always for the tool"
 	}
 	if a.GrantRoot != "" {
-		keys, labels = append(keys, "w"), append(labels, "Yes, and allow writes to "+a.GrantRoot+" for this session")
+		keys, labels = append(keys, "w"), append(labels, "Yes, and allow writes to "+approvalLabel(a.GrantRoot)+" for this session")
 		hint += " · w allow the directory"
 	}
 	keys, labels = append(keys, "n"), append(labels, "No, and tell the agent what to do differently")
@@ -59,6 +59,12 @@ func (st *Styles) approvalLines(a state.Approval, w int) []string {
 	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
 
 	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc no", w)
+}
+
+// Keep each choice on one physical row without turning embedded
+// newlines in an argument or directory name into ordinary spaces.
+func approvalLabel(s string) string {
+	return strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(s)
 }
 
 func (st *Styles) computerApproval(a state.Approval, w int) []string {
