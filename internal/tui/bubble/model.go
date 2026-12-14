@@ -543,7 +543,7 @@ func (m Model) approvalFrame(id string) approvalFrame {
 func (m Model) View() term.View {
 	content, composerRow := render.Screen(m.st, m.cache, m.frame())
 	v := term.NewView(content)
-	if a, ok := m.st.PendingApproval(); ok && a.ComputerUse {
+	if a, ok := m.st.PendingApproval(); ok {
 		// View also measures layout (e.g. while scrolling). Only actual
 		// terminal draws change which approval the user has seen.
 		shown := m.drawnApproval

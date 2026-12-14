@@ -281,10 +281,20 @@ func backtrackIntent(key string) any {
 // n, esc, and ctrl+c decline. For a Mac app, s and a instead allow that
 // app for the session or all sessions. Other keys wait.
 func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
-	if a, _ := m.st.PendingApproval(); a.ComputerUse {
-		return m.onComputerApprovalKey(a, msg.String())
+	a, _ := m.st.PendingApproval()
+	key := msg.String()
+	if key == "n" || key == keyEsc || key == keyCtrlC {
+		return m.dispatch(state.Answer{Answer: approval.Decline})
 	}
-	switch msg.String() {
+	// A burst of keys can be drained between frames. A key intended
+	// for a withdrawn prompt cannot authorize its unseen successor.
+	if m.drawnApproval == nil || *m.drawnApproval != m.approvalFrame(a.ID) {
+		return m, nil
+	}
+	if a.ComputerUse {
+		return m.onComputerApprovalKey(a, key)
+	}
+	switch key {
 	case "y":
 		return m.dispatch(state.Answer{Answer: approval.Approve})
 	case "s", "p":
@@ -293,22 +303,12 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 		return m.dispatch(state.Answer{Answer: approval.ApproveTool})
 	case "w":
 		return m.dispatch(state.Answer{Answer: approval.ApproveGrant})
-	case "n", keyEsc, keyCtrlC:
-		return m.dispatch(state.Answer{Answer: approval.Decline})
 	}
 
 	return m, nil
 }
 
 func (m Model) onComputerApprovalKey(a state.Approval, key string) (term.Model, term.Cmd) {
-	if key == "n" || key == keyEsc || key == keyCtrlC {
-		return m.dispatch(state.Answer{Answer: approval.Decline})
-	}
-	// A burst of keys can be drained between frames. Do not let it
-	// skip pages or authorize a request that hasn't been displayed.
-	if m.drawnApproval == nil || *m.drawnApproval != m.approvalFrame(a.ID) {
-		return m, nil
-	}
 	page, last := m.currentApprovalPage(), m.cache.LastComputerPage(a, m.w, m.h)
 	switch {
 	case key == keyPgDown && page < last:

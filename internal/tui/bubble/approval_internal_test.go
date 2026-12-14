@@ -82,6 +82,23 @@ func testHiddenApproval(t *testing.T, failedWrite bool) {
 	assert.True(t, a.Answered)
 }
 
+func TestApprovalRequiresCurrentFrame(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 24
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "desktop", ComputerUse: true, Command: "Read Notes"})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "other", Command: "ls"})
+	m.View().OnDraw()
+	m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "desktop", Decision: approval.Decline})
+	press := func() bool {
+		next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
+		a, _ := next.(Model).st.PendingApproval()
+		return a.Answered
+	}
+	assert.False(t, press())
+	m.View().OnDraw()
+	assert.True(t, press())
+}
+
 func TestApprovalLayoutProbe(t *testing.T) {
 	m := New(t.Context(), Deps{})
 	m.w, m.h = 80, 24
