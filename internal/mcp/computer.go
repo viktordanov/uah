@@ -38,7 +38,29 @@ type Computer struct {
 	active            atomic.Pointer[computerCall]
 }
 
+// One runtime budget covers startup and all the writes in an action.
+// Elicitations run serially under the active call's lock.
+type computerBudget struct {
+	timer    *time.Timer
+	deadline time.Time
+}
+
+func newComputerBudget(cancel context.CancelFunc) *computerBudget {
+	const limit = 2 * time.Minute
+	return &computerBudget{deadline: time.Now().Add(limit), timer: time.AfterFunc(limit, cancel)}
+}
+
+func (b *computerBudget) pause() func() {
+	if b == nil || !b.timer.Stop() {
+		return func() {}
+	}
+	left := time.Until(b.deadline)
+
+	return func() { b.deadline = time.Now().Add(left); b.timer.Reset(left) }
+}
+
 type computerCall struct {
+	budget      *computerBudget
 	ctx         context.Context
 	action      string
 	prompt      approval.Prompt
@@ -113,8 +135,8 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	if err := c.authorize(ctx, input, call); err != nil {
 		return Result{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
+	budget := newComputerBudget(cancelCall)
+	defer budget.timer.Stop()
 	if err := c.connect(ctx); err != nil {
 		return Result{}, err
 	}
@@ -123,7 +145,7 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	for i, code := range steps {
 		// Each write must independently match the approved app. Never
 		// carry a plugin confirmation from one request to the next.
-		step := &computerCall{ctx: ctx, action: call.action, prompt: call.prompt, inputTarget: call.inputTarget}
+		step := &computerCall{budget: budget, ctx: ctx, action: call.action, prompt: call.prompt, inputTarget: call.inputTarget}
 		if ctx.Err() != nil || c.lifetime.Err() != nil || c.forget.Load() {
 			c.observed = observedApp{}
 			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
@@ -334,8 +356,13 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 		if app != call.inputTarget.access {
 			return decline, nil
 		}
-	} else if !c.consent(ctx, target.prompt(call.prompt)) {
-		return decline, nil
+	} else {
+		resume := call.budget.pause()
+		allowed := c.consent(ctx, target.prompt(call.prompt))
+		resume()
+		if !allowed {
+			return decline, nil
+		}
 	}
 	// Only uah remembers grants. Sending _meta.persist makes the runtime
 	// skip subsequent requests, bypassing hooks and mid-run revocation.

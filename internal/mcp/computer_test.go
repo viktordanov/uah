@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -499,4 +500,30 @@ func TestComputerUnapprovedError(t *testing.T) {
 		_ = c.Close()
 		_ = ss.Close()
 	}
+}
+
+func TestComputerObservationWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := NewComputer(ctx, "s", func(ctx context.Context, _ approval.Prompt) approval.Answer {
+			time.Sleep(3 * time.Minute)
+			assert.NoError(t, ctx.Err())
+			return approval.Approve
+		}, nil)
+		defer c.stop()
+		budget := newComputerBudget(cancel)
+		defer budget.timer.Stop()
+		call := &computerCall{ctx: ctx, action: actionInspect, budget: budget}
+		c.active.Store(call)
+		time.Sleep(time.Minute)
+		p := &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": "get_app_state", "tool_params": map[string]any{"app": "com.apple.Notes"}}}
+		res, err := c.elicit(ctx, &sdk.ElicitRequest{Params: p})
+		require.NoError(t, err)
+		require.Equal(t, "accept", res.Action)
+		time.Sleep(59 * time.Second)
+		require.NoError(t, ctx.Err())
+		time.Sleep(2 * time.Second)
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+	})
 }
