@@ -80,6 +80,30 @@ func testHiddenApproval(t *testing.T, failedWrite bool) {
 	assert.True(t, a.Answered)
 }
 
+func TestComputerApprovalFailedPanelDraw(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 26
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+		ID: "pending", ComputerUse: true, Command: "Press Return",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	first := m.View()
+	first.OnDraw()
+	m.composer.Paste(strings.Repeat("line\n", 9))
+	second := m.View()
+	assert.NotEqual(t, first.Content, second.Content)
+	// No OnDraw: only part of the frame reached the terminal.
+	for _, k := range "ysa" {
+		next, _ := m.onKey(term.KeyPressMsg{Code: k, Text: string(k)})
+		a, _ := next.(Model).st.PendingApproval()
+		assert.False(t, a.Answered)
+	}
+	m.View().OnDraw()
+	next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
+	a, _ := next.(Model).st.PendingApproval()
+	assert.True(t, a.Answered)
+}
+
 func TestComputerApprovalPages(t *testing.T) {
 	m := New(t.Context(), Deps{})
 	m.w, m.h = 48, 16
@@ -124,6 +148,7 @@ func TestComputerApprovalPages(t *testing.T) {
 	smaller := resized.(Model)
 	assert.Contains(t, ansi.Strip(smaller.View().Content), `In "Notes" type`)
 	assert.NotContains(t, ansi.Strip(smaller.View().Content), "Allow once")
+	view() // redraw at the original size
 	press('y')
 	a, _ = m.st.PendingApproval()
 	assert.True(t, a.Answered)

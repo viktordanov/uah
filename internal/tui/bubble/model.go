@@ -544,14 +544,13 @@ func (m Model) View() term.View {
 	content, composerRow := render.Screen(m.st, m.cache, m.frame())
 	v := term.NewView(content)
 	if a, ok := m.st.PendingApproval(); ok && a.ComputerUse {
-		// A partial overlay write may obscure the prompt even if OnDraw
-		// never fires. Only acknowledge a successfully drawn panel.
+		// Even a redraw of the same panel can move it and fail partway.
+		// Only acknowledge the frame that actually reaches the terminal.
 		shown := m.drawnApproval
+		*shown = approvalFrame{}
 		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" {
 			frame := m.approvalFrame(a.ID)
 			v.OnDraw = func() { *shown = frame }
-		} else {
-			*shown = approvalFrame{}
 		}
 	}
 	// With the mouse reported, which is the default, wheel events scroll
