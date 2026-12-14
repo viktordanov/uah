@@ -548,7 +548,7 @@ func (m Model) View() term.View {
 		// terminal draws change which approval the user has seen.
 		shown := m.drawnApproval
 		frame := approvalFrame{}
-		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" {
+		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" && m.cache.ApprovalFits(a, m.w, m.h) {
 			frame = m.approvalFrame(a.ID)
 		}
 		v.OnDraw = func() { *shown = frame }

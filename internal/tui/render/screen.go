@@ -74,7 +74,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Details {
 		top = append(top, c.styles.headerLine(s, f.Width))
 	}
-	if out, full := c.computerApprovalScreen(s, len(top), f); full {
+	if out, full := c.approvalScreen(s, len(top), f); full {
 		return out, -1
 	}
 	rows, panel := c.agentsAndPanel(s, f, len(top))

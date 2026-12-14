@@ -154,14 +154,32 @@ func (c *Cache) LastComputerPage(a state.Approval, w, h int) int {
 	return c.styles.computerPage(a, w, h, 0).last
 }
 
+// ApprovalFits reports whether the prompt can be reviewed without losing
+// its command or controls to vertical clipping.
+func (c *Cache) ApprovalFits(a state.Approval, w, h int) bool {
+	if w < panelMin || h < 1 {
+		return false
+	}
+	if a.ComputerUse {
+		return c.LastComputerPage(a, w, h) >= 0
+	}
+
+	return len(c.styles.approvalLines(a, w)) <= h
+}
+
 // A short terminal gives up the composer and transcript before any part
 // of the action. If even that isn't enough, show the target and wait.
-func (c *Cache) computerApprovalScreen(s state.State, above int, f Frame) (string, bool) {
+func (c *Cache) approvalScreen(s state.State, above int, f Frame) (string, bool) {
 	a, ok := s.PendingApproval()
-	if !ok || !a.ComputerUse {
+	if !ok {
 		return "", false
 	}
-	p := c.styles.computerPage(a, f.Width, f.Height, f.ApprovalPage)
+	var p approvalPage
+	if a.ComputerUse {
+		p = c.styles.computerPage(a, f.Width, f.Height, f.ApprovalPage)
+	} else {
+		p.lines = c.styles.approvalLines(a, f.Width)
+	}
 	panel := p.lines
 	// Reserve the draft, its two band rows, a blank and the footer.
 	below := strings.Count(f.Composer, "\n") + 1 + 4

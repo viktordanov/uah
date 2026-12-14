@@ -99,6 +99,21 @@ func TestApprovalRequiresCurrentFrame(t *testing.T) {
 	assert.True(t, press())
 }
 
+func TestShortCommandApproval(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 9
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "other", Command: "echo visible"})
+	panel := m.View()
+	assert.Contains(t, panel.Content, "echo visible")
+	panel.OnDraw()
+	m.h = 2
+	tiny := m.View()
+	tiny.OnDraw()
+	next, _ := m.onKey(term.KeyPressMsg{Code: 'y', Text: "y"})
+	a, _ := next.(Model).st.PendingApproval()
+	assert.False(t, a.Answered)
+}
+
 func TestApprovalLayoutProbe(t *testing.T) {
 	m := New(t.Context(), Deps{})
 	m.w, m.h = 80, 24
