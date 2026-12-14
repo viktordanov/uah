@@ -27,6 +27,7 @@ type Computer struct {
 	lifetime          context.Context
 	stop              context.CancelFunc
 	usedApp           bool
+	receivedResult    bool
 	observed          observedApp
 	mu                sync.Mutex
 	closed            bool
@@ -151,6 +152,21 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
 	}
 
+	// The first result includes the private REPL manual in a separate
+	// block, sometimes after an error. It tells the model to batch JS
+	// calls, which this tool doesn't offer. Keep the actual app output.
+	if !c.receivedResult && len(result.Content) > 1 {
+		i := slices.IndexFunc(result.Content, func(item sdk.Content) bool {
+			text, ok := item.(*sdk.TextContent)
+
+			return ok && strings.HasPrefix(text.Text, "## Computer Use\n\nControl native apps and browsers") &&
+				strings.Contains(text.Text, "Use `cua_repl` (JavaScript)")
+		})
+		if i >= 0 {
+			result.Content = slices.Delete(result.Content, i, i+1)
+		}
+	}
+	c.receivedResult = true
 	out := convert(result)
 	call.mu.Lock()
 	app := call.approved

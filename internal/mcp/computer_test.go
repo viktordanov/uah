@@ -67,7 +67,10 @@ func TestComputerProtocol(t *testing.T) {
 		if failCapture.Load() {
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "capture failed"}}}, nil
 		}
-		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "12"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")}}}, nil
+		return &sdk.CallToolResult{Content: []sdk.Content{
+			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Use `cua_repl` (JavaScript) for all UI actions."},
+			&sdk.TextContent{Text: "12"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")},
+		}}, nil
 	})
 	server.AddTool(&sdk.Tool{Name: "turn_ended", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		calls <- string(r.Params.Arguments)
@@ -107,6 +110,7 @@ func TestComputerProtocol(t *testing.T) {
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"key","app":"Calculator","text":"Return"}`))
 	require.NoError(t, err)
 	assert.False(t, r.IsError)
+	assert.Contains(t, r.Text, "## Computer Use", "later responses are app data")
 	assert.Contains(t, <-calls, "pressKey")
 	failCapture.Store(true)
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
