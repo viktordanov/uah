@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/session"
@@ -310,4 +311,31 @@ func TestComputerApprovalCorrection(t *testing.T) {
 			confirmOnce(t, m)
 		})
 	}
+}
+
+func TestComputerApprovalResizeCorrection(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 110, 36
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+		ID: "text", ComputerUse: true, Command: strings.Repeat("x", 700),
+		ComputerAccess: approval.ComputerAccess{ID: "com.test", Always: true},
+	})
+	resize := func(w, h int) {
+		next, _ := m.onSize(term.WindowSizeMsg{Width: w, Height: h})
+		m = next.(Model)
+		m.View().OnDraw()
+	}
+	press := func(key rune) { next, _ := m.onKey(term.KeyPressMsg{Code: key}); m = next.(Model) }
+	m.View().OnDraw()
+	press('a')
+	a, _ := m.st.PendingApproval()
+	require.Equal(t, approval.ApproveAppAlways, a.Selected)
+	resize(48, 16)
+	require.Contains(t, m.View().Content, "PgDn")
+	press('y')
+	resize(110, 36)
+	press(term.KeyEnter)
+	a, _ = m.st.PendingApproval()
+	assert.Empty(t, a.Selected)
+	assert.False(t, a.Answered)
 }

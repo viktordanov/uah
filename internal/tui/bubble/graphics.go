@@ -39,6 +39,11 @@ func (m Model) onSize(msg term.WindowSizeMsg) (term.Model, term.Cmd) {
 	resized := msg.Width != m.w
 	if resized || msg.Height != m.h {
 		m.approvalPage = 0
+		// The choice may now be on a different page. Require a fresh
+		// selection after the user has seen the new layout.
+		if a, ok := m.st.PendingApproval(); ok && a.ComputerUse && a.Selected != "" {
+			m.st, _ = state.Reduce(m.st, state.SelectAccess{})
+		}
 	}
 	m.w, m.h = msg.Width, msg.Height
 	m.resizeComposer()
