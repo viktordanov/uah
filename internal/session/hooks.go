@@ -34,6 +34,7 @@ type hookState struct {
 	// startContext is SessionStart hook context for the first message.
 	startContext     []string
 	tools            map[string]core.ToolCalled
+	desktopDeciding  bool              // a solo desktop call waiting for translation or a hook
 	desktopCalls     map[string]bool   // operation ID, independent of steered call IDs
 	desktopAtRequest bool              // the response cannot act without the pending desktop result
 	desktop          map[string]string // operation ID to dispatched arguments
@@ -161,7 +162,8 @@ func (s *Session) onStopChecked(m evStopChecked) {
 }
 
 func (h *hookState) rememberDesktop(start core.ToolStarted) {
-	if start.Name != mcp.ComputerTool || start.OpID == "" {
+	h.desktopDeciding = false
+	if start.Name != mcp.ComputerTool || start.OpID == "" || (start.OpType != "" && start.OpType != "remote_job") {
 		return
 	}
 	if h.desktopCalls == nil {
@@ -195,6 +197,8 @@ func (s *Session) postToolUse(f core.ToolFinished) {
 	} else if f.Name == mcp.ComputerTool && f.OpID == "" {
 		// A refused desktop call has no operation, even if its call ID
 		// happens to match a running shell. Leave that shell alone.
+		s.hooks.desktopDeciding = false
+
 		return
 	} else {
 		delete(s.hooks.tools, f.CallID)

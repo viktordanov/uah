@@ -137,15 +137,21 @@ func (s *Session) onRunEvent(e core.Event) {
 	case core.RunStarted:
 		s.hooks.runID = v.RunID
 	case core.ToolCalled:
-		// A refused desktop call in either direction may have no finish.
-		// Only track desktop work once it gets its own operation ID.
-		if v.Name != mcp.ComputerTool && !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
-			s.hooks.tools[v.CallID] = v
+		if !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
+			// A desktop action can only start alone. While Bash runs a
+			// refusal must neither hold the queue nor replace Bash's ID.
+			s.hooks.desktopDeciding = v.Name == mcp.ComputerTool && len(s.hooks.tools) == 0
+			if v.Name != mcp.ComputerTool {
+				s.hooks.tools[v.CallID] = v
+			}
 		}
 	case core.ToolStarted:
 		s.hooks.rememberDesktop(v)
 	case core.TurnStarted:
 		s.modelBusy = true
+		// Translation has finished even if a duplicate ID suppressed
+		// the refusal event. Started operations have their own entry.
+		s.hooks.desktopDeciding = false
 		// ToolCalled follows ModelResponded. Keep the snapshot through
 		// those calls even if the operation finishes during inference.
 		s.hooks.desktopAtRequest = len(s.hooks.desktopCalls) != 0
@@ -210,6 +216,7 @@ func (s *Session) onEnded(m evEnded) bool {
 	s.restartAfterStop = false
 	clear(s.hooks.tools)
 	clear(s.hooks.desktopCalls)
+	s.hooks.desktopDeciding = false
 	s.hooks.desktopAtRequest = false
 	clear(s.hooks.desktop)
 	if len(s.queue) > 0 && !userStopped {

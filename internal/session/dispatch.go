@@ -118,7 +118,7 @@ func (s *Session) dispatch(input core.UserInput, steer bool) {
 // sendAfterTool steers the queued SendAfterTool messages into the live run,
 // in order, once no model response or tool call is under way.
 func (s *Session) sendAfterTool() {
-	if s.state != StateRunning || s.modelBusy || len(s.hooks.tools) > 0 || len(s.hooks.desktopCalls) > 0 {
+	if s.state != StateRunning || s.modelBusy || len(s.hooks.tools) > 0 || s.hooks.desktopDeciding || len(s.hooks.desktopCalls) > 0 {
 		return
 	}
 	steer := slices.DeleteFunc(slices.Clone(s.queue), func(in core.UserInput) bool { return !s.afterTool[in.ID] })

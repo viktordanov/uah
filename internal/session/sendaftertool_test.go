@@ -65,6 +65,24 @@ func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
 }
 
 func TestSession_SendAfterTool(t *testing.T) {
+	t.Run("desktop hook before dispatch", func(t *testing.T) {
+		h := newHarness(t, fakeCaps{LiveInput: true})
+		_, err := h.s.Submit("work")
+		require.NoError(t, err)
+		run := h.nextRun()
+		run.sink(core.ToolCalled{CallID: "d", Name: "computer_use"})
+		h.until(isType[core.ToolCalled])
+		in, err := h.s.Send("look here", session.SendAfterTool)
+		require.NoError(t, err)
+		require.Empty(t, run.sent)
+		run.sink(core.ToolStarted{CallID: "d", OpID: "op", OpType: "remote_job", Name: "computer_use"})
+		run.sink(core.ToolFinished{CallID: "d", OpID: "op", Name: "computer_use"})
+		h.until(isType[session.InputDelivered])
+		require.Equal(t, []string{in.ID}, ids(run.sent))
+		run.finish(core.StatusOK)
+		h.until(isType[session.Idle])
+	})
+
 	t.Run("desktop finishes during a steer with a repeated refusal", func(t *testing.T) {
 		h := newHarness(t, fakeCaps{LiveInput: true})
 		_, err := h.s.Submit("work")
