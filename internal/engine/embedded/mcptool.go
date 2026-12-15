@@ -29,12 +29,13 @@ const (
 // with Op set, a resource request or a desktop action. A plan stored
 // before Op existed is a tool call.
 type mcpPlan struct {
-	Server    string          `json:"server"`
-	Tool      string          `json:"tool,omitempty"`
-	Arguments json.RawMessage `json:"arguments,omitempty"`
-	Op        string          `json:"op,omitempty"`
-	Cursor    string          `json:"cursor,omitempty"`
-	URI       string          `json:"uri,omitempty"`
+	Server     string          `json:"server"`
+	Tool       string          `json:"tool,omitempty"`
+	Arguments  json.RawMessage `json:"arguments,omitempty"`
+	Op         string          `json:"op,omitempty"`
+	Generation uint64          `json:"generation,omitempty"`
+	Cursor     string          `json:"cursor,omitempty"`
+	URI        string          `json:"uri,omitempty"`
 }
 
 // mcpOutputs is what a completed call keeps in the job's handle, which the
@@ -49,7 +50,7 @@ type mcpOutputs struct {
 type mcpRegistry struct {
 	tool.Registry
 
-	computer bool
+	computer *mcp.Computer
 
 	tools []mcp.Tool
 	// resources offers Codex's resource tools.
@@ -88,13 +89,13 @@ func withMCP(r tool.Registry, run mcpRun, gate mcpGate) tool.Registry {
 		defs = slices.DeleteFunc(resourceTools(), func(d tool.Definition) bool { return !slices.Contains(run.resources, d.Tool.Name) })
 	}
 
-	return mcpRegistry{Registry: r, tools: run.tools, resources: defs, gate: gate, computer: run.computer != nil}
+	return mcpRegistry{Registry: r, tools: run.tools, resources: defs, gate: gate, computer: run.computer}
 }
 
 func (r mcpRegistry) StaticDefinitions() []tool.Definition {
 	defs := append(r.Registry.StaticDefinitions(), r.resources...)
 	tools := r.tools
-	if r.computer {
+	if r.computer != nil {
 		tools = append(slices.Clip(tools), mcp.ComputerDefinition())
 	}
 	for _, t := range tools {
@@ -113,7 +114,13 @@ func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 		return t, ok
 	}
 	if name == mcp.ComputerTool {
-		return mcpTranslator{name: name, computer: r.computer, gate: r.gate}, true
+		t := mcpTranslator{name: name, computer: r.computer != nil, gate: r.gate}
+		if r.computer != nil {
+			// Prefetch resolves the translator before starting PreToolUse.
+			// A clear during the hook must invalidate this decision too.
+			t.generation = r.computer.Generation()
+		}
+		return t, true
 	}
 	if mcp.IsResourceTool(name) {
 		// Offered or not, it resolves, so stored results still read.
@@ -134,10 +141,11 @@ func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 
 // mcpTranslator submits an MCP call as a remote job and reads its result.
 type mcpTranslator struct {
-	computer bool
-	name     string
-	tool     *mcp.Tool // nil when no running server offers the name
-	gate     mcpGate
+	computer   bool
+	generation uint64
+	name       string
+	tool       *mcp.Tool // nil when no running server offers the name
+	gate       mcpGate
 }
 
 func (t mcpTranslator) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStatus {
@@ -159,7 +167,7 @@ func (t mcpTranslator) decide(ctx context.Context, call llm.ToolCall) submit {
 	}
 	if t.computer {
 		// Approval is part of the serial job, immediately before dispatch.
-		return submitMCP(mcpPlan{Op: mcp.ComputerTool, Arguments: args})
+		return submitMCP(mcpPlan{Op: mcp.ComputerTool, Arguments: args, Generation: t.generation})
 	}
 	if reason := t.gate.check(ctx, *t.tool, string(args)); reason != "" {
 		return refuse(tool.ErrorStatus(reason, 0))

@@ -120,20 +120,14 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 // CallWithDispatch signals the first successful action write to the plugin.
 // A job ID or a connected client alone does not establish dispatch.
 func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, dispatched func()) (Result, error) {
-	return c.Submit(args, dispatched)(ctx)
+	return c.CallAtGeneration(ctx, args, dispatched, c.Generation())
 }
 
-// Submit binds the action to the current desktop context before it waits
-// for the coordinator. A clear can finish before the worker gets to run.
-func (c *Computer) Submit(args json.RawMessage, dispatched func()) func(context.Context) (Result, error) {
-	generation := c.generation.Load()
+// Generation identifies the desktop context in which a decision starts.
+func (c *Computer) Generation() uint64 { return c.generation.Load() }
 
-	return func(ctx context.Context) (Result, error) {
-		return c.call(ctx, args, dispatched, generation)
-	}
-}
-
-func (c *Computer) call(ctx context.Context, args json.RawMessage, dispatched func(), generation uint64) (Result, error) {
+// CallAtGeneration rejects work invalidated while waiting for hooks or dispatch.
+func (c *Computer) CallAtGeneration(ctx context.Context, args json.RawMessage, dispatched func(), generation uint64) (Result, error) {
 	if !c.mu.TryLock() {
 		return Result{}, errors.New("computer use is busy; issue one action at a time")
 	}

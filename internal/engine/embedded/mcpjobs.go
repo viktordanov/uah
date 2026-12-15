@@ -86,18 +86,10 @@ func (j *mcpJobs) AddRemoteJob(op operation.Operation) error {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(j.ctx)
-	var desktop func(context.Context) (mcp.Result, error)
-	if plan.Op == mcp.ComputerTool {
-		desktop = j.catalog.computer.Submit(plan.Arguments, func() {
-			if report := j.catalog.dispatched; report != nil {
-				report(string(op.ID), string(plan.Arguments))
-			}
-		})
-	}
 	j.mu.Lock()
 	j.cancels[op.ID] = cancel
 	j.mu.Unlock()
-	go j.run(ctx, op, state, plan, desktop)
+	go j.run(ctx, op, state, plan)
 
 	return nil
 }
@@ -114,7 +106,7 @@ func (j *mcpJobs) CancelRemoteJob(id operation.ID, _ string) error {
 	return nil
 }
 
-func (j *mcpJobs) run(ctx context.Context, op operation.Operation, state operation.RemoteJobState, plan mcpPlan, desktop func(context.Context) (mcp.Result, error)) {
+func (j *mcpJobs) run(ctx context.Context, op operation.Operation, state operation.RemoteJobState, plan mcpPlan) {
 	defer func() {
 		j.mu.Lock()
 		j.cancels[op.ID]()
@@ -146,8 +138,12 @@ func (j *mcpJobs) run(ctx context.Context, op operation.Operation, state operati
 		return
 	}
 	var r mcp.Result
-	if desktop != nil {
-		r, err = desktop(ctx)
+	if plan.Op == mcp.ComputerTool {
+		r, err = j.catalog.computer.CallAtGeneration(ctx, plan.Arguments, func() {
+			if report := j.catalog.dispatched; report != nil {
+				report(string(op.ID), string(plan.Arguments))
+			}
+		}, plan.Generation)
 	} else {
 		r, err = j.manager.Call(ctx, plan.Server, plan.Tool, plan.Arguments)
 	}

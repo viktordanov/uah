@@ -2,6 +2,7 @@ package embedded_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,6 +137,33 @@ func TestEmbedded_ClearWithdrawsDesktopConsent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEmbedded_ClearDuringDesktopHook(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+	runner, err := hooks.New([]hooks.Hook{{
+		Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser,
+		Command: `touch hook-started; while [ ! -e release ]; do sleep 0.02; done`,
+	}}, nil, e.Workspace)
+	require.NoError(t, err)
+	cfg := preparedConfig(e)
+	cfg.ComputerUse, cfg.ContextPreparation, cfg.Hooks = true, false, runner
+	cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(e.Workspace, "hook-started"))
+		return err == nil
+	}, waitTimeout, 10*time.Millisecond)
+	require.NoError(t, s.Clear())
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
+	event := ev.until("stale desktop call", func(e core.Event) bool {
+		return isA[session.ApprovalRequested](e) || isA[core.ToolFinished](e)
+	})
+	require.IsType(t, core.ToolFinished{}, event, "a cleared action must not prompt")
+	require.False(t, event.(core.ToolFinished).OK)
+	require.Equal(t, core.StatusOK, ev.finished().Status)
 }
 
 func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
