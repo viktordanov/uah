@@ -16,37 +16,62 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 	if len(rec.ClearedResults)+len(rec.OverlappingResults) == 0 {
 		return items
 	}
-	pending, ambiguous := set(rec.ClearedResults), set(rec.OverlappingResults)
+	// Count occurrences, not just IDs. Each new call during an overlap
+	// needs one local result, and each cleared call needs none. We cannot
+	// tell their completion order, so consume the local results first.
+	pending, overlap := counts(rec.ClearedResults), counts(rec.OverlappingResults)
 	var visible []llm.Item
 	for _, item := range items {
 		switch v := item.Data.(type) {
 		case llm.ToolCall:
-			if pending[v.CallID] {
-				delete(pending, v.CallID)
-				ambiguous[v.CallID] = true
+			if pending[v.CallID] > 0 {
+				overlap[v.CallID]++
 			}
 		case llm.ToolResult:
-			if pending[v.CallID] {
-				if len(v.Output) != 1 || v.Output[0].Value != contextbuilder.ToolCallRunningPayload {
-					delete(pending, v.CallID)
-				}
+			id := v.CallID
+			if pending[id] == 0 {
+				break
+			}
+			if len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload {
 				continue
 			}
-			if ambiguous[v.CallID] {
-				// Keep the new call paired without guessing at its output.
-				item.Data = llm.ToolResult{CallID: v.CallID, Output: []llm.ToolResultOutput{{
-					Kind: llm.ToolResultText, Value: "Result withheld: this call ID overlaps a cleared desktop action.",
-				}}}
+			if overlap[id] == 0 {
+				pending[id]--
+				continue
 			}
+			overlap[id]--
+			item.Data = llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{
+				Kind: llm.ToolResultText, Value: "Result withheld: this call ID overlaps a cleared desktop action.",
+			}}}
 		}
 		if next == nil {
 			visible = append(visible, item)
 		}
 	}
 	if next != nil {
-		next.ClearedResults = slices.Sorted(maps.Keys(pending))
-		next.OverlappingResults = slices.Sorted(maps.Keys(ambiguous))
+		next.ClearedResults = occurrences(pending)
+		next.OverlappingResults = occurrences(overlap)
 	}
 
 	return visible
+}
+
+func counts(ids []string) map[string]int {
+	out := make(map[string]int, len(ids))
+	for _, id := range ids {
+		out[id]++
+	}
+
+	return out
+}
+
+func occurrences(counts map[string]int) []string {
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(counts)) {
+		for range counts[id] {
+			out = append(out, id)
+		}
+	}
+
+	return out
 }

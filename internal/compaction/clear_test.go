@@ -59,6 +59,9 @@ func TestClear_OverlappingReuseCannotRevealDesktopResult(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, fmt.Sprint(view), "private")
 		assert.NotContains(t, fmt.Sprint(compaction.ProjectTail(tail, clear)), "private")
+		fresh := []llm.Item{call("same"), result("same", "fresh")}
+		got := compaction.ProjectTail(append(tail, fresh...), clear)
+		assert.Equal(t, fresh, got[len(got)-2:], "both overlapping calls have finished")
 	}
 }
 
