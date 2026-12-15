@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,6 +131,28 @@ func TestClearDuplicateInOneResponse(t *testing.T) {
 	require.NotNil(t, rec)
 	tail := []llm.Item{calls[0], factResult("id", "fresh")}
 	assert.Equal(t, tail, compaction.ProjectTail(tail, *rec))
+}
+
+func TestClearConcurrentRemoteProjection(t *testing.T) {
+	input := []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}},
+	}
+	rec, err := compaction.NewClear(input, time.Now())
+	require.NoError(t, err)
+	rec.ClearedResults = []string{"id"}
+	rec.Remote = []byte(`{"type":"compaction"}`)
+	c := compactor{record: &rec, history: newToolHistory()}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 50 {
+			_ = c.withItem(t.Context())
+		}
+	})
+	for range 50 {
+		c.apply(input)
+	}
+	wg.Wait()
 }
 
 func TestClearDuplicateAfterCut(t *testing.T) {

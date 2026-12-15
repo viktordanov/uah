@@ -125,9 +125,15 @@ func (c *compactor) projectLocked(input []llm.Item) ([]llm.Item, int, error) {
 
 		return view, a.prefix, nil
 	}
-	c.history.alignDesktopTail(rec, input)
+	// Published records can be read by a concurrent remote summary.
+	// Keep turn-relative markers local to this projection.
+	if len(rec.ClearedResults) > 0 {
+		local := *rec
+		c.history.alignDesktopTail(&local, input)
+		rec = &local
+	}
 	out, current, err := compaction.ApplyCurrent(input, rec)
-	if err == nil {
+	if err == nil && current != rec {
 		c.useProjection(current)
 	}
 
