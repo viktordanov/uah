@@ -153,6 +153,7 @@ func (s *Session) onRunEvent(e core.Event) {
 		s.modelBusy = true
 		// Translation has finished even if a duplicate ID suppressed
 		// the refusal event. Started operations have their own entry.
+		clear(s.hooks.tools)
 		s.hooks.desktopDeciding = false
 		// ToolCalled follows ModelResponded. Keep the snapshot through
 		// those calls even if the operation finishes during inference.

@@ -58,6 +58,16 @@ func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
 			}
 			h.until(isType[core.ToolFinished])
 			h.until(isType[core.ToolCalled])
+			if id == "bash" {
+				emit(`{"Kind":"turn","Data":{}}`)
+				emit(`{"Kind":"model_response","Data":{"Response":{"Output":[{"Type":"tool_call","Data":{"CallID":"bash","Name":"Bash"}}]}}}`)
+				n := emit(`{"Kind":"tool_call_status","Data":{"CallID":"bash","Status":{"Error":"invalid arguments"}}}`)
+				require.Zero(t, n, "the earlier desktop refusal suppresses this failure too")
+				emit(`{"Kind":"turn","Data":{}}`)
+				emit(`{"Kind":"model_response","Data":{"Response":{}}}`)
+				h.until(isType[core.ToolCalled])
+				h.until(isType[core.ModelResponded])
+			}
 			require.Empty(t, run.sent, "a refusal must not release Bash's busy entry")
 			emit(`{"Kind":"tool_call_status","Data":{"CallID":"bash","Operations":[{"ID":"op","Type":"shell","Status":"completed"}]}}`)
 			h.until(isType[session.InputDelivered])
