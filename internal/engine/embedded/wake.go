@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/tool/bash"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 // wakeHold is how long a turn's results wait for its running calls before
@@ -40,6 +42,12 @@ func wakePolicy(hold, maxWait, advisor time.Duration, agents engine.Subagents) c
 // wait, or an advisor call; any other call keeps hold (0).
 func waitHold(hold, maxWait, advisor time.Duration, agents engine.Subagents) func(llm.ToolCall) time.Duration {
 	return func(call llm.ToolCall) time.Duration {
+		// A desktop action owns its execution timeout, but consent can
+		// take arbitrarily long. Only completion or cancellation should
+		// wake the model; the coordinator has no infinite-hold sentinel.
+		if call.Name == mcp.ComputerTool {
+			return math.MaxInt64
+		}
 		timeout, ok := shellWaitTimeout(call, maxWait)
 		if !ok {
 			timeout, ok = advisorHold(call, advisor)

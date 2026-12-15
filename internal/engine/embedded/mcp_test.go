@@ -60,7 +60,7 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 			}}, nil, e.Workspace)
 			require.NoError(t, err)
 			eng := embedded.New(embedded.Config{
-				StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: tc.enabled,
+				StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: tc.enabled, WakeHold: 50 * time.Millisecond,
 				Approver: approval.New(approval.Config{Policy: tc.policy}),
 			})
 			s, err := session.Open(t.Context(), eng, session.Options{
@@ -80,6 +80,10 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 				require.True(t, p.ComputerUse)
 				require.Empty(t, p.MCPTool)
 				require.Contains(t, p.Command, "List Mac applications")
+				if tc.name == "workspace" {
+					// Leave the prompt open past several coordinator deadlines.
+					require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, 300*time.Millisecond, 10*time.Millisecond, "waiting for consent must not wake the model")
+				}
 				require.NoError(t, s.Resolve(p.ID, approval.Decline))
 			}
 			require.Equal(t, core.StatusOK, ev.finished().Status)
