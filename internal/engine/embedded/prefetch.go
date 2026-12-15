@@ -237,13 +237,21 @@ func (r prefetchRegistry) Resolve(name string) (tool.Translator, bool) {
 	blocked := r.p.desktopAtRequest || r.p.desktopRunning()
 	r.p.mu.Unlock()
 	if ok && blocked {
-		return policyRefusal{Translator: t, name: name, why: "wait for the pending desktop action to finish; until then " + toolpolicy.Refused}, true
+		return desktopBusyRefusal{t}, true
 	}
 	if g, gated := t.(gatedTranslator); ok && gated {
 		return prefetched{gatedTranslator: g, p: r.p}, true
 	}
 
 	return t, ok
+}
+
+type desktopBusyRefusal struct{ tool.Translator }
+
+func (desktopBusyRefusal) Translate(tool.Context, llm.ToolCall) tool.CallStatus {
+	// ToolFinished shortens details to 160 runes. Omit the variable
+	// tool name so the session always sees the refusal marker.
+	return tool.ErrorStatus("Wait for the pending desktop action to finish; until then "+toolpolicy.Refused, 0)
 }
 
 // prefetched waits for the call's decision, or decides it now when none

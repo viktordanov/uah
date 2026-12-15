@@ -3,6 +3,7 @@ package embedded
 import (
 	"context"
 	"encoding/json/jsontext"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
+
+	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
 // countingGate decides each call by its arguments and counts its
@@ -51,7 +54,7 @@ type gateRegistry struct {
 }
 
 func (r gateRegistry) Resolve(name string) (tool.Translator, bool) {
-	if name == "gated" || name == "computer_use" {
+	if name == "gated" || name == "computer_use" || strings.HasPrefix(name, "mcp__") {
 		return r.gate, true
 	}
 
@@ -170,6 +173,10 @@ func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
 	call := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "after"}
 	storeResponse(p, call)
 	assert.Contains(t, translate(t, registry, call), "pending desktop action")
+	long := llm.ToolCall{CallID: "long", Name: "mcp__test__" + strings.Repeat("x", 53)}
+	detail := translate(t, registry, long)
+	require.LessOrEqual(t, len([]rune(detail)), 160, "ToolFinished truncates longer diagnostics")
+	assert.True(t, strings.HasSuffix(detail, toolpolicy.Refused))
 	p.observe("s", turn)
 	call.CallID = "2"
 	storeResponse(p, call)
