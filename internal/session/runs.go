@@ -150,11 +150,7 @@ func (s *Session) onRunEvent(e core.Event) {
 	case core.ToolStarted:
 		s.hooks.rememberStart(v)
 	case core.TurnStarted:
-		s.modelBusy = true
-		// Translation has finished even if a duplicate ID suppressed
-		// the refusal event. Started operations have their own entry.
-		clear(s.hooks.tools)
-		s.hooks.desktopDeciding = false
+		s.beginTurn(v.TurnID)
 		// ToolCalled follows ModelResponded. Keep the snapshot through
 		// those calls even if the operation finishes during inference.
 		s.hooks.desktopAtRequest = len(s.hooks.desktopCalls) != 0
@@ -174,6 +170,21 @@ func (s *Session) onRunEvent(e core.Event) {
 	if m, ok := e.(core.UserMessage); ok && s.sent[m.ID] {
 		delete(s.sent, m.ID)
 		s.emit(InputDelivered{At: time.Now(), ID: m.ID})
+	}
+}
+
+// TurnStarted follows every status from the preceding translation, even
+// when the decoder suppressed a repeated refusal. Release only unstarted
+// calls; sendAfterTool still checks for live operations and inference.
+func (s *Session) beginTurn(id string) {
+	if len(s.hooks.tools) != 0 || s.hooks.desktopDeciding || s.hooks.desktopAtRequest {
+		clear(s.hooks.tools)
+		s.hooks.desktopDeciding = false
+		s.sendAfterTool()
+	}
+	s.modelBusy = true
+	if run, ok := s.run.(engine.LivePreparer); ok {
+		run.TurnReady(id)
 	}
 }
 

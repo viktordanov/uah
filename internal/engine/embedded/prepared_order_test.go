@@ -17,6 +17,36 @@ import (
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
+// Both responses are refused at translation. The decoder only reports
+// the first failure for each ID. No later tool can release this input.
+func TestPreparedAfterToolRepeatedRefusal(t *testing.T) {
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	calls := []fakellm.Call{
+		{ID: "one", Name: "computer_use", Args: `{"action":"list_apps"}`},
+		{ID: "two", Name: "computer_use", Args: `{"action":"list_apps"}`},
+	}
+	e := newEnv(t, fakellm.Reply{Calls: calls}, fakellm.Reply{Calls: calls, Gate: gate}, fakellm.Reply{Text: "done"})
+	cfg := preparedConfig(e)
+	cfg.ComputerUse = true
+	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+	_, err := s.Submit("initial")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 2)
+	ev.until("second turn", func(e core.Event) bool {
+		start, ok := e.(core.TurnStarted)
+		return ok && start.Turn == 2
+	})
+	_, err = s.Send("queued", session.SendAfterTool)
+	require.NoError(t, err)
+	release()
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	require.Equal(t, []string{"initial", "queued"}, req[2].UserTexts)
+}
+
 // A clear holds the next turn open until the session sees ToolFinished.
 // Then hold the first of two after-tool inputs while that clear completes.
 // No provider response may begin in the gap, or between the two inputs.

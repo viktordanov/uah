@@ -40,6 +40,7 @@ func (e gatedInputEngine) Start(ctx context.Context, req core.Request, opts engi
 	return gatedInputRun{r, e.jobs}, nil
 }
 
+func (r gatedInputRun) TurnReady(string)                       {}
 func (r gatedInputRun) ReserveClear()                          {}
 func (r gatedInputRun) ReserveAfterTool([]core.UserInput) bool { return false }
 func (r gatedInputRun) WithdrawAfterTool(string)               {}

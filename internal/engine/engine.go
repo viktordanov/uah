@@ -212,6 +212,9 @@ type Forgetter interface {
 // order on the loop, unless the run stopped first. A nil input is Clear,
 // with the session's request ID. A steer has an empty clearID.
 type LivePreparer interface {
+	// TurnReady acknowledges the ordered TurnStarted event after the
+	// session has reserved any inputs released by translation.
+	TurnReady(id string)
 	// ReserveClear holds the next model request until the corresponding
 	// prepared baseline arrives. Called synchronously before a nil input.
 	ReserveClear()

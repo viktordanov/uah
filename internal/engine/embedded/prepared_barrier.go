@@ -106,6 +106,22 @@ type afterToolDelivery struct {
 	pending map[string]bool // true once recorded, until the next turn
 	ready   chan struct{}
 	active  int
+	session bool // direct engine users have no session to acknowledge turns
+	refused bool
+	turnID  string
+	turn    chan struct{}
+}
+
+// A failure can produce no ToolFinished event for a reused ID. Don't let
+// the provider outrun the session's last chance to reserve the batch. The
+// coordinator can still receive steers and cancel this request meanwhile.
+func (c *compactor) turnReady(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if d := &c.afterTool; d.turn != nil && d.turnID == id {
+		close(d.turn)
+		d.turn = nil
+	}
 }
 
 func (c *compactor) reserveAfterTool(batch []core.UserInput) bool {
@@ -142,6 +158,10 @@ func (c *compactor) withdrawAfterTool(id string) {
 }
 
 func (d *afterToolDelivery) record(item sessionstore.Item) {
+	if turn, ok := item.Data.(session.Turn); ok && d.refused {
+		d.turnID, d.turn = string(turn.ID), make(chan struct{})
+		d.refused = false
+	}
 	if d.ready == nil {
 		return
 	}
@@ -222,6 +242,9 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 			return false, failure
 		}
 		wait := c.afterTool.ready
+		if c.afterTool.turn != nil {
+			wait = c.afterTool.turn
+		}
 		if wait == nil {
 			if err == nil {
 				err = ctx.Err()
@@ -254,6 +277,14 @@ func (c *compactor) endResponse() {
 // The coordinator continues draining the inbox while Respond waits. A
 // clear waits for its developer batch. A user input needs a new turn.
 func (c *compactor) recordLiveInput(_ session.ID, item sessionstore.Item) {
+	if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
+		if status.Status.Error != "" && len(status.Operations) == 0 {
+			c.mu.Lock()
+			c.afterTool.refused = c.afterTool.session
+			c.mu.Unlock()
+		}
+		return
+	}
 	if item.Kind != sessionstore.ItemInput && item.Kind != sessionstore.ItemModelResponse && item.Kind != sessionstore.ItemTurn {
 		return
 	}

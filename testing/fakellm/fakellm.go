@@ -97,6 +97,7 @@ type Search struct {
 // Call is a function call to a tool by name, with JSON arguments, or with
 // Custom a custom tool call, whose Args are its raw input.
 type Call struct {
+	ID     string // optional override to exercise repeated call IDs
 	Name   string
 	Args   string
 	Custom bool
@@ -510,6 +511,9 @@ func response(n int, reply Reply) responseBody {
 		item := outputItem{
 			ID: fmt.Sprintf("fc-%d-%d", n, i), Type: "function_call", Status: completed,
 			CallID: fmt.Sprintf("call-%d-%d", n, i), Name: call.Name, Arguments: call.Args,
+		}
+		if call.ID != "" {
+			item.CallID = call.ID
 		}
 		if call.Custom {
 			item.ID, item.Type, item.Arguments, item.Input = fmt.Sprintf("ctc-%d-%d", n, i), typeCustomCall, "", call.Args

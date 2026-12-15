@@ -31,7 +31,7 @@ func afterTool(t *testing.T, h *harness) (*fakeRun, core.UserInput) {
 }
 
 func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
-	for _, id := range []string{"desktop", "bash", "superseded"} {
+	for _, id := range []string{"desktop", "bash", "superseded", "during-inference"} {
 		t.Run(id, func(t *testing.T) {
 			h := newHarness(t, fakeCaps{LiveInput: true})
 			run, in := afterTool(t, h)
@@ -50,8 +50,12 @@ func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
 			if id == "superseded" {
 				sibling = `{"Type":"tool_call","Data":{"CallID":"superseded","Name":"Bash"}},`
 			}
+			const done = `{"Kind":"tool_call_status","Data":{"CallID":"bash","Operations":[{"ID":"op","Type":"shell","Status":"completed"}]}}`
 			for i := range 2 {
 				emit(`{"Kind":"turn","Data":{}}`)
+				if i == 1 && id == "during-inference" {
+					emit(done)
+				}
 				emit(`{"Kind":"model_response","Data":{"Response":{"Output":[` + sibling + `{"Type":"tool_call","Data":{"CallID":"` + id + `","Name":"computer_use"}}]}}}`)
 				n := emit(`{"Kind":"tool_call_status","Data":{"CallID":"` + id + `","Status":{"Error":"No desktop action was sent."}}}`)
 				require.Equal(t, 1-i, n, "the decoder reports only the first refusal")
@@ -68,8 +72,12 @@ func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
 				h.until(isType[core.ToolCalled])
 				h.until(isType[core.ModelResponded])
 			}
-			require.Empty(t, run.sent, "a refusal must not release Bash's busy entry")
-			emit(`{"Kind":"tool_call_status","Data":{"CallID":"bash","Operations":[{"ID":"op","Type":"shell","Status":"completed"}]}}`)
+			require.Empty(t, run.sent, "wait for Bash and the steered response")
+			if id == "during-inference" {
+				emit(`{"Kind":"turn","Data":{"ID":"next"}}`)
+			} else {
+				emit(done)
+			}
 			h.until(isType[session.InputDelivered])
 			require.Equal(t, []string{in.ID}, ids(run.sent))
 			run.finish(core.StatusOK)
@@ -106,21 +114,26 @@ func TestSession_SendAfterTool(t *testing.T) {
 		run.sink(core.ToolStarted{CallID: "c", OpID: "desktop", Name: "computer_use"})
 		run.sink(core.ToolCalled{CallID: "c", Name: "Bash"})
 		run.sink(core.ToolFinished{CallID: "c", Name: "Bash", Detail: "refused"})
+		h.until(isType[core.ToolFinished])
+		queued, err := h.s.Send("during desktop", session.SendAfterTool)
+		require.NoError(t, err)
 		run.sink(core.TurnStarted{Turn: 2})
 		run.sink(core.ToolFinished{CallID: "c", OpID: "desktop", Name: "computer_use"})
 		run.sink(core.ModelResponded{Turn: 2})
 		run.sink(core.ToolCalled{CallID: "c", Name: "Bash"}) // no second finish
 		run.sink(core.TurnStarted{Turn: 3})
+		h.until(isType[session.InputDelivered])
+		require.Equal(t, []string{queued.ID}, ids(run.sent))
 		run.sink(core.ModelResponded{Turn: 3})
 		run.sink(core.ToolCalled{CallID: "fresh", Name: "computer_use"})
 		run.sink(core.ToolStarted{CallID: "fresh", OpID: "next", Name: "computer_use"})
 		h.until(func(e core.Event) bool { v, ok := e.(core.ToolStarted); return ok && v.OpID == "next" })
 		in, err := h.s.Send("look here", session.SendAfterTool)
 		require.NoError(t, err)
-		require.Empty(t, run.sent)
+		require.Equal(t, []string{queued.ID}, ids(run.sent))
 		run.sink(core.ToolFinished{CallID: "fresh", OpID: "next", Name: "computer_use"})
 		h.until(func(e core.Event) bool { d, ok := e.(session.InputDelivered); return ok && d.ID == in.ID })
-		require.Equal(t, []string{in.ID}, ids(run.sent))
+		require.Equal(t, []string{queued.ID, in.ID}, ids(run.sent))
 		run.finish(core.StatusOK)
 		h.until(isType[session.Idle])
 	})
