@@ -125,6 +125,7 @@ func (c *compactor) projectLocked(input []llm.Item) ([]llm.Item, int, error) {
 
 		return view, a.prefix, nil
 	}
+	c.history.alignDesktopTail(rec, input)
 	out, current, err := compaction.ApplyCurrent(input, rec)
 	if err == nil {
 		c.useProjection(current)

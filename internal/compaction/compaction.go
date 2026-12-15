@@ -98,13 +98,16 @@ type Record struct {
 	ClearBaseline string `json:"clear_baseline,omitempty"`
 	// ClearedResults identifies calls whose late output must not turn
 	// into user notes on replay. An overlapping reuse stays ambiguous.
-	ClearedResults     []string  `json:"cleared_results,omitempty"`
-	OverlappingResults []string  `json:"overlapping_results,omitempty"`
-	Hash               string    `json:"hash"`
-	Summary            string    `json:"summary"`
-	Trigger            Trigger   `json:"trigger"`
-	Model              string    `json:"model,omitempty"`
-	At                 time.Time `json:"at"`
+	ClearedResults     []string `json:"cleared_results,omitempty"`
+	OverlappingResults []string `json:"overlapping_results,omitempty"`
+	// SupersededCalls is rebuilt from the turn log, not persisted. Entries
+	// are one-based occurrences per ID in the tail after Covered.
+	SupersededCalls map[string]map[int]bool `json:"-"`
+	Hash            string                  `json:"hash"`
+	Summary         string                  `json:"summary"`
+	Trigger         Trigger                 `json:"trigger"`
+	Model           string                  `json:"model,omitempty"`
+	At              time.Time               `json:"at"`
 	// Keep is the cap on kept user messages in tokens (0: Codex's 20,000),
 	// saved with the record so what the model sees stays the same when the
 	// setting changes later.

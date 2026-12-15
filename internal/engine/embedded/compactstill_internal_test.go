@@ -132,6 +132,32 @@ func TestClearDuplicateInOneResponse(t *testing.T) {
 	assert.Equal(t, tail, compaction.ProjectTail(tail, *rec))
 }
 
+func TestClearDuplicateAfterCut(t *testing.T) {
+	h := newToolHistory()
+	desktop := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}}
+	other := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}}
+	h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "old", Response: llm.Response{Output: []llm.Item{desktop}}}})
+	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}, desktop}
+	rec, err := compaction.NewClear(input, time.Now())
+	require.NoError(t, err)
+	rec.ClearedResults = h.clearedDesktopCalls(input[1:])
+	c := compactor{record: &rec, history: h}
+	h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ModelResponse{TurnID: "dup", Response: llm.Response{Output: []llm.Item{other, other}}}})
+	input = append(input, other, other, factResult("id", "refused"), factResult("id", "old desktop"))
+	h.record("s", sessionstore.Item{Sequence: 3, Data: sessionstore.ModelResponse{TurnID: "fresh", Response: llm.Response{Output: []llm.Item{other}}}})
+	fresh := []llm.Item{other, factResult("id", "fresh")}
+	view := c.apply(append(slices.Clone(input), fresh...))
+	assert.Equal(t, fresh, view[len(view)-2:])
+	summary, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: input, Latest: c.latest(input, h), Trigger: compaction.TriggerManual,
+	}, compaction.Env{Window: 100_000, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		return compaction.Summary{Text: "summary"}, nil
+	}})
+	require.NoError(t, err)
+	assert.Empty(t, summary.ClearedResults)
+	assert.Equal(t, fresh, compaction.ProjectTail(fresh, summary))
+}
+
 func TestClearDropsQueuedDesktopResult(t *testing.T) {
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
 	require.NoError(t, err)

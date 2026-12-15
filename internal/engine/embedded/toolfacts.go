@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -122,6 +123,36 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 		h.status(d, seq)
 	case inbox.Input:
 		h.notification(d, seq)
+	}
+}
+
+// alignDesktopTail translates the turn log's absolute occurrence numbers
+// to the raw tail. A summary can move the cut between two uses of an ID.
+func (h *toolHistory) alignDesktopTail(rec *compaction.Record, input []llm.Item) {
+	if h == nil || len(rec.ClearedResults) == 0 || rec.Covered < 0 || rec.Covered >= len(input) {
+		return
+	}
+	h.mu.Lock()
+	superseded := maps.Clone(h.superseded)
+	h.mu.Unlock()
+	rec.SupersededCalls = nil
+	if len(superseded) == 0 {
+		return
+	}
+	before := map[string]int{}
+	for _, item := range input[1 : 1+rec.Covered] {
+		if call, ok := item.Data.(llm.ToolCall); ok {
+			before[call.CallID]++
+		}
+	}
+	rec.SupersededCalls = make(map[string]map[int]bool)
+	for m := range superseded {
+		if n := m.n - before[m.id]; n > 0 {
+			if rec.SupersededCalls[m.id] == nil {
+				rec.SupersededCalls[m.id] = map[int]bool{}
+			}
+			rec.SupersededCalls[m.id][n] = true
+		}
 	}
 }
 

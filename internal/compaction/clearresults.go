@@ -20,11 +20,16 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 	// needs one local result, and each cleared call needs none. We cannot
 	// tell their completion order, so consume the local results first.
 	pending, overlap := counts(rec.ClearedResults), counts(rec.OverlappingResults)
+	seen := map[string]int{}
 	var visible []llm.Item
 	for _, item := range items {
 		switch v := item.Data.(type) {
 		case llm.ToolCall:
 			if pending[v.CallID] > 0 {
+				seen[v.CallID]++
+				if rec.SupersededCalls[v.CallID][seen[v.CallID]] {
+					continue
+				}
 				overlap[v.CallID]++
 			}
 		case llm.ToolResult:

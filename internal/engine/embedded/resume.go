@@ -108,7 +108,9 @@ func (b backend) PrepareCheckpoint(ctx context.Context, req core.Request, dir st
 	// A child must know which terminal facts it inherited even if it
 	// never compacts again. Restore its observer from the entire log.
 	start, _ := ctx.Value(startKey{}).(startValue)
-	if start.opts.Subagent || isSubagent(req.SessionID) {
+	// Desktop clears also need full turn identities, including calls
+	// made before this run that may share IDs with a later steer.
+	if start.opts.Subagent || isSubagent(req.SessionID) || b.e.cfg.ComputerUse {
 		return harness.Checkpoint{}
 	}
 	seed := readPrefix(ctx, dir, req.SessionID)
@@ -126,8 +128,11 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 	if id == "" || filepath.Base(id) != id {
 		return nil
 	}
-	key := summaryKey(dir, id)
-	if key == "" {
+	// A checkpoint drops turn boundaries from the projected prefix.
+	// Until cleared desktop calls settle, use full replay to distinguish
+	// same-turn duplicates from independent uses of the same ID.
+	records, key, err := summaryRecords(dir, id, "")
+	if err != nil || len(records[len(records)-1].ClearedResults) != 0 {
 		return nil
 	}
 	store, err := localfile.New(dir)
@@ -207,7 +212,7 @@ func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 }
 
 func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items []sessionstore.Item, servers ...string) (resumeData, error) {
-	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) {
+	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) || len(rec.ClearedResults) != 0 {
 		return resumeData{}, compaction.ErrMismatch
 	}
 	covered := recovery.Input[:rec.Covered]

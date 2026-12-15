@@ -160,7 +160,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 			}
 		}
 	}
-	latest := c.latest()
+	latest := c.latest(req.Input, ask.history)
 	strategy := c.strategy
 	if strategy == nil {
 		strategy = compaction.Automatic{}
@@ -274,13 +274,14 @@ func (c *compactor) clearBaseline(g *liveClear) string {
 
 // latest is a copy of the session's latest compaction, nil when there is
 // none or it no longer matches the history.
-func (c *compactor) latest() *compaction.Record {
+func (c *compactor) latest(input []llm.Item, h *toolHistory) *compaction.Record {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.record == nil || c.stale {
 		return nil
 	}
 	rec := *c.record
+	h.alignDesktopTail(&rec, input)
 
 	return &rec
 }
