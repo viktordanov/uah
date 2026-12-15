@@ -1,4 +1,3 @@
-
 ╭────────────────────────────────────────────────╮
 │ λ uah                                          │
 │                                                │
@@ -11,6 +10,7 @@
 
 
   ▶ Ran 1 command · 1 failed · ⠋ go test ./... -run Bar
+
 • I'll patch the fixture while the suite runs.
 
 λ Thinking (3s · 8s • esc to interrupt)

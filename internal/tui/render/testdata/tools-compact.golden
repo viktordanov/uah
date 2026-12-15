@@ -26,9 +26,6 @@
 
 
 
-
-
-
 ╭────────────────────────────────────────────────╮
 │ λ uah                                          │
 │                                                │
@@ -41,8 +38,11 @@
 
 
 • I'll read the repo instructions first.
+
   ▶ 4 commands · 2 skills · 2 failed
+
 • Now the ontology code.
+
   READ           api/ontology/ontology.go:1-360, loader.go:356-365
 
   RAN    3.0s    python3 perspective-research/fetch_ontology.py

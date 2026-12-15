@@ -5,8 +5,6 @@
 
 
 
-
-
 ╭────────────────────────────────────────────────╮
 │ λ uah                                          │
 │                                                │
@@ -19,6 +17,7 @@
 
 
 • I'll read the repo instructions first.
+
   RAN            for p in /Users/AGENTS.md ~/AGENTS.md AGENTS.md; do [ -f "$p" ] && cat "$p"; done
   READ           README.md, api/README.md
   SKILL          web-architecture-patterns, go-infrastructure-patterns
@@ -30,6 +29,7 @@
                  env: python3 -: No such file or directory
 
 • Now the ontology code.
+
   READ           api/ontology/ontology.go:1-360, loader.go:356-365
 
   RAN    3.0s    python3 perspective-research/fetch_ontology.py
