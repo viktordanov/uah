@@ -34,9 +34,9 @@ type hookState struct {
 	// startContext is SessionStart hook context for the first message.
 	startContext     []string
 	tools            map[string]core.ToolCalled
-	desktopCalls     map[string]core.ToolCalled // operation ID, independent of steered call IDs
-	desktopAtRequest bool                       // the response cannot act without the pending desktop result
-	desktop          map[string]string          // operation ID to dispatched arguments
+	desktopCalls     map[string]bool   // operation ID, independent of steered call IDs
+	desktopAtRequest bool              // the response cannot act without the pending desktop result
+	desktop          map[string]string // operation ID to dispatched arguments
 	runID            string
 	stopGen          int
 	stopStreak       int
@@ -161,15 +161,13 @@ func (s *Session) onStopChecked(m evStopChecked) {
 }
 
 func (h *hookState) rememberDesktop(start core.ToolStarted) {
-	called, ok := h.tools[start.CallID]
-	if !ok || called.Name != mcp.ComputerTool || start.OpID == "" {
+	if start.Name != mcp.ComputerTool || start.OpID == "" {
 		return
 	}
 	if h.desktopCalls == nil {
-		h.desktopCalls = make(map[string]core.ToolCalled)
+		h.desktopCalls = make(map[string]bool)
 	}
-	h.desktopCalls[start.OpID] = called
-	delete(h.tools, start.CallID)
+	h.desktopCalls[start.OpID] = true
 }
 
 // desktopDispatched queues the operation ID before the job can finish.
@@ -186,20 +184,20 @@ func (s *Session) desktopDispatched(id, arguments string) {
 // postToolUse runs PostToolUse hooks for a finished tool; they only observe.
 func (s *Session) postToolUse(f core.ToolFinished) {
 	called, ok := s.hooks.tools[f.CallID]
-	if desktop, started := s.hooks.desktopCalls[f.OpID]; started {
+	if s.hooks.desktopCalls[f.OpID] {
 		delete(s.hooks.desktopCalls, f.OpID)
 		args, dispatched := s.hooks.desktop[f.OpID]
 		if !dispatched {
 			return
 		}
 		delete(s.hooks.desktop, f.OpID)
-		desktop.Arguments = args
-		called, ok = desktop, true
+		called, ok = core.ToolCalled{Name: mcp.ComputerTool, CallID: f.CallID, Arguments: args}, true
+	} else if f.Name == mcp.ComputerTool && f.OpID == "" {
+		// A refused desktop call has no operation, even if its call ID
+		// happens to match a running shell. Leave that shell alone.
+		return
 	} else {
 		delete(s.hooks.tools, f.CallID)
-		if called.Name == mcp.ComputerTool {
-			return // no corresponding operation started
-		}
 	}
 	if !ok || !s.hooks.runner.Has(hooks.PostToolUse, called.Name) || refused(s.policy, called.Name, f) {
 		return

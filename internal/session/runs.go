@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 // startRun starts a run with the messages. The engine starts it on another
@@ -136,10 +137,9 @@ func (s *Session) onRunEvent(e core.Event) {
 	case core.RunStarted:
 		s.hooks.runID = v.RunID
 	case core.ToolCalled:
-		// Desktop operations are exclusive. Every competing call is
-		// refused, and the decoder may omit a repeated refusal's finish.
-		// Only the desktop operation itself can hold the delivery queue.
-		if !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
+		// A refused desktop call in either direction may have no finish.
+		// Only track desktop work once it gets its own operation ID.
+		if v.Name != mcp.ComputerTool && !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
 			s.hooks.tools[v.CallID] = v
 		}
 	case core.ToolStarted:

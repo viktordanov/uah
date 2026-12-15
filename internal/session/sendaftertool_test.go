@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uagent/core"
+	uagent "github.com/viktordanov/uagent/harness"
 
 	"github.com/viktordanov/uah/internal/session"
 )
@@ -27,6 +28,40 @@ func afterTool(t *testing.T, h *harness) (*fakeRun, core.UserInput) {
 	assert.True(t, q.(session.InputQueued).AfterTool, "the TUI labels it")
 
 	return run, in
+}
+
+func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
+	for _, id := range []string{"desktop", "bash"} {
+		t.Run(id, func(t *testing.T) {
+			h := newHarness(t, fakeCaps{LiveInput: true})
+			run, in := afterTool(t, h)
+			decoder := uagent.NewDecoder()
+			emit := func(line string) int {
+				events := decoder.Decode([]byte(line))
+				for _, e := range events {
+					run.sink(e)
+				}
+				return len(events)
+			}
+			emit(`{"Kind":"model_response","Data":{"Response":{"Output":[{"Type":"tool_call","Data":{"CallID":"bash","Name":"Bash"}}]}}}`)
+			emit(`{"Kind":"tool_call_status","Data":{"CallID":"bash","Operations":[{"ID":"op","Type":"shell","Status":"ready"}]}}`)
+			h.until(isType[core.ToolStarted])
+			for i := range 2 {
+				emit(`{"Kind":"turn","Data":{}}`)
+				emit(`{"Kind":"model_response","Data":{"Response":{"Output":[{"Type":"tool_call","Data":{"CallID":"` + id + `","Name":"computer_use"}}]}}}`)
+				n := emit(`{"Kind":"tool_call_status","Data":{"CallID":"` + id + `","Status":{"Error":"No desktop action was sent."}}}`)
+				require.Equal(t, 1-i, n, "the decoder reports only the first refusal")
+			}
+			h.until(isType[core.ToolFinished])
+			h.until(isType[core.ToolCalled])
+			require.Empty(t, run.sent, "a refusal must not release Bash's busy entry")
+			emit(`{"Kind":"tool_call_status","Data":{"CallID":"bash","Operations":[{"ID":"op","Type":"shell","Status":"completed"}]}}`)
+			h.until(isType[session.InputDelivered])
+			require.Equal(t, []string{in.ID}, ids(run.sent))
+			run.finish(core.StatusOK)
+			h.until(isType[session.Idle])
+		})
+	}
 }
 
 func TestSession_SendAfterTool(t *testing.T) {
