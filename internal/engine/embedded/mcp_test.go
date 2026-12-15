@@ -127,6 +127,26 @@ func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
 	}
 }
 
+func TestEmbedded_ComputerUseRejectsMixedResponse(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
+		call("computer_use", `{"action":"list_apps"}`), call("Bash", `{"command":"echo sibling"}`),
+	}}, fakellm.Reply{Text: "stopped"})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	first := ev.until("mixed desktop response", func(e core.Event) bool { return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e) })
+	require.IsType(t, core.RunFinished{}, first, "a mixed desktop call must not open a prompt")
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	out := strings.Join(reqs[1].ToolOutputs, " ")
+	require.Contains(t, out, "No desktop action was sent")
+	require.Contains(t, out, "sibling")
+}
+
 func TestEmbedded_MCPTools(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t,

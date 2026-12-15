@@ -97,16 +97,11 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	if len(calls) > 0 && p.note != nil {
 		p.note(calls)
 	}
-	// Jobs start on separate goroutines. Reject the entire desktop batch
-	// here, before any Translate can send Return ahead of a type action.
-	desktop := 0
+	// Desktop calls must run alone. A sibling job can wake the model
+	// before consent or race an input action. Reject just the desktop
+	// calls before prefetch starts any hooks for them.
 	for _, call := range calls {
-		if call.Name == mcp.ComputerTool {
-			desktop++
-		}
-	}
-	for _, call := range calls {
-		if call.Name == mcp.ComputerTool && desktop > 1 {
+		if call.Name == mcp.ComputerTool && len(calls) > 1 {
 			continue
 		}
 		t, ok := p.registry.Resolve(call.Name)
@@ -189,7 +184,7 @@ func (t prefetched) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStat
 			return tool.ErrorStatus("apply_patch paused. Check the current files and instructions before submitting a fresh patch. The earlier call has no matching decision in this run.", 0)
 		}
 		if call.Name == mcp.ComputerTool {
-			return tool.ErrorStatus("No desktop action was sent. Submit one desktop action per response and wait for its result.", 0)
+			return tool.ErrorStatus("No desktop action was sent. Submit one desktop action per response with no other tool calls and wait for its result.", 0)
 		}
 
 		return t.gatedTranslator.Translate(ctx, call)
