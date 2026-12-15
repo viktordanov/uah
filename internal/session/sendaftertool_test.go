@@ -30,6 +30,39 @@ func afterTool(t *testing.T, h *harness) (*fakeRun, core.UserInput) {
 }
 
 func TestSession_SendAfterTool(t *testing.T) {
+	for _, outcome := range []string{"dispatched", "declined", "run ends"} {
+		t.Run("desktop "+outcome, func(t *testing.T) {
+			h := newHarness(t, fakeCaps{LiveInput: true})
+			_, err := h.s.Submit("work")
+			require.NoError(t, err)
+			run := h.nextRun()
+			run.sink(core.ToolCalled{CallID: "c", Name: "computer_use"})
+			run.sink(core.ToolStarted{CallID: "c", OpID: "desktop", Name: "computer_use"})
+			if outcome == "dispatched" {
+				run.opts.DesktopDispatched("desktop")
+			}
+			h.until(isType[core.ToolStarted])
+			in, err := h.s.Send("look here", session.SendAfterTool)
+			require.NoError(t, err)
+			// A refused steer can reuse the ID while the desktop action is open.
+			run.sink(core.ToolCalled{CallID: "c", Name: "Bash"})
+			run.sink(core.ToolFinished{CallID: "c", Name: "Bash", Detail: "refused"})
+			h.until(isType[core.ToolFinished])
+			require.Empty(t, run.sent, "only the desktop completion should release the queue")
+			if outcome == "run ends" {
+				run.finish(core.StatusOK)
+				run = h.nextRun()
+				assert.Equal(t, []string{in.ID}, ids(run.req.Messages))
+			} else {
+				run.sink(core.ToolFinished{CallID: "c", OpID: "desktop", Name: "computer_use", OK: outcome == "dispatched"})
+				h.until(func(e core.Event) bool { d, ok := e.(session.InputDelivered); return ok && d.ID == in.ID })
+				assert.Equal(t, []string{in.ID}, ids(run.sent))
+			}
+			run.finish(core.StatusOK)
+			h.until(isType[session.Idle])
+		})
+	}
+
 	t.Run("held through the response and its tool call, then steered", func(t *testing.T) {
 		h := newHarness(t, fakeCaps{LiveInput: true})
 		run, in := afterTool(t, h)
