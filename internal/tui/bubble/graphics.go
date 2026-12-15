@@ -38,6 +38,9 @@ type imageSentMsg struct{ result any }
 func (m Model) onSize(msg term.WindowSizeMsg) (term.Model, term.Cmd) {
 	resized := msg.Width != m.w
 	if resized || msg.Height != m.h {
+		// Invalidate even a round trip to the original dimensions.
+		// A pending callback from the old view owns its old draw record.
+		m.drawnApproval = &shownApproval{}
 		m.approvalPage = 0
 		// The choice may now be on a different page. Require a fresh
 		// selection after the user has seen the new layout.

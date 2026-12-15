@@ -13,6 +13,24 @@ import (
 	"github.com/viktordanov/uah/internal/tui/term"
 )
 
+func TestApprovalResizeRoundTrip(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 24
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "prefix", Command: "git show", ProposedPrefix: []string{"git", "show"}})
+	previous := m.View()
+	previous.OnDraw()
+	pageUpdate(&m, term.WindowSizeMsg{Width: 40, Height: 10})
+	pageUpdate(&m, term.WindowSizeMsg{Width: 80, Height: 24})
+	previous.OnDraw() // a callback retained by the old view cannot rearm it
+	pageUpdate(&m, term.KeyPressMsg{Code: 's'})
+	a, _ := m.st.PendingApproval()
+	require.False(t, a.Answered)
+	m.View().OnDraw()
+	pageUpdate(&m, term.KeyPressMsg{Code: 's'})
+	a, _ = m.st.PendingApproval()
+	require.True(t, a.Answered)
+}
+
 func TestCommandApprovalPreview(t *testing.T) {
 	for _, h := range []int{24, 60} {
 		m := New(t.Context(), Deps{})
