@@ -233,7 +233,7 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	if err != nil {
 		c.closed = true
 		if input.boundary != "" {
-			return Result{}, errors.New(captureFailure)
+			return Result{}, errors.New("desktop observation failed and Computer Use stopped; start a new run before trying again")
 		}
 		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
 	}

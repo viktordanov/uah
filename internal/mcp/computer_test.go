@@ -177,7 +177,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	assert.Empty(t, calls, "a failed observation must invalidate input")
 	rpcFailure.Store(true)
 	_, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
-	require.ErrorContains(t, err, "desktop observation failed")
+	require.ErrorContains(t, err, "new run")
 	assert.NotContains(t, err.Error(), "preliminary")
 	assert.True(t, c.closed)
 	assert.Contains(t, <-calls, "getScreenshot")
