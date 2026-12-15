@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -317,6 +319,27 @@ func (h *harness) stop() error {
 	}
 
 	return nil
+}
+
+func TestResizeSameGridRepaintsBeforeInput(t *testing.T) {
+	master, slave, err := pty.Open()
+	require.NoError(t, err)
+	defer master.Close()
+	defer slave.Close()
+	log := newEvents()
+	p := NewProgram(counter{log: log}, Options{})
+	p.term = &terminal{tty: true, outFd: slave.Fd(), w: 80, h: 24}
+	p.screen = NewScreen(80, 24)
+	lines := []string{"approval"}
+	p.screen.Frame(lines, nil)
+	require.Nil(t, p.screen.Frame(lines, nil))
+	require.NoError(t, pty.Setsize(master, &pty.Winsize{Cols: 40, Rows: 10}))
+	require.NoError(t, pty.Setsize(master, &pty.Winsize{Cols: 80, Rows: 24}))
+	p.term.winch = make(chan os.Signal, 1)
+	p.term.winch <- os.Interrupt
+	p.handle(KeyPressMsg{Code: KeyEnter})
+	require.Equal(t, []string{"update term.WindowSizeMsg", "update term.KeyPressMsg"}, log.all())
+	require.NotEmpty(t, p.screen.Frame(lines, nil), "a coalesced signal still invalidates the displayed cells")
 }
 
 func TestLoopDrawsTheFirstFrameAtOnce(t *testing.T) {

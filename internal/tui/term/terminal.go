@@ -171,19 +171,19 @@ func openTerminal(o Options) (*terminal, error) {
 
 func (t *terminal) size() (w, h int) { return t.w, t.h }
 
-// newSize reads the size after SIGWINCH; ok is false when it did not
-// change.
-func (t *terminal) newSize() (w, h int, ok bool) {
+// newSize samples the grid after SIGWINCH. Keep the last valid size
+// if the terminal is temporarily unable to report its dimensions.
+func (t *terminal) newSize() (w, h int) {
 	if !t.tty {
-		return t.w, t.h, false
+		return t.size()
 	}
 	w, h, err := xterm.GetSize(t.outFd)
-	if err != nil || w <= 0 || h <= 0 || (w == t.w && h == t.h) {
-		return t.w, t.h, false
+	if err != nil || w <= 0 || h <= 0 {
+		return t.size()
 	}
 	t.w, t.h = w, h
 
-	return w, h, true
+	return w, h
 }
 
 // enter puts the terminal in raw mode and the alt screen, turns on the

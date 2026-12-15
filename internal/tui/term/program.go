@@ -294,6 +294,15 @@ func (p *Program) drain() {
 
 // handle runs the loop's own messages and gives the rest to the model.
 func (p *Program) handle(msg Msg) {
+	// A resize can be ready alongside a key, including during drain.
+	// Retire the displayed approval before the model sees the key.
+	if _, key := msg.(KeyPressMsg); key {
+		select {
+		case <-p.term.winch:
+			p.resize()
+		default:
+		}
+	}
 	switch msg := msg.(type) {
 	case nil:
 	case QuitMsg:
@@ -371,11 +380,11 @@ func (p *Program) exec(cmd Cmd) {
 }
 
 func (p *Program) resize() {
-	w, h, ok := p.term.newSize()
-	if ok {
-		p.screen.Resize(w, h)
-		p.update(WindowSizeMsg{Width: w, Height: h})
-	}
+	// SIGWINCH can coalesce a round trip to the original size. The
+	// terminal may have lost cells even when the sampled grid matches.
+	w, h := p.term.newSize()
+	p.screen.Resize(w, h)
+	p.update(WindowSizeMsg{Width: w, Height: h})
 	p.regraph() // a new font size may keep the grid and change the cell
 }
 
@@ -425,9 +434,8 @@ func (p *Program) runExec(msg execMsg) {
 	// fail to write, the next frame sends them again, before its cells.
 	p.replay = p.term.write(p.images.replay()) != nil
 	// The terminal may have been resized while it was released, so its
-	// size is read again; the SIGWINCH still queued then finds no change.
+	// size is read again and resize invalidates the screen.
 	p.resize()
-	p.screen.Invalidate()
 	p.mouse, p.title, p.cursorStyle, p.cursorColor = false, "", 0, ""
 	if msg.fn != nil {
 		p.update(msg.fn(err))

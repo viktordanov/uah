@@ -13,6 +13,23 @@ import (
 	"github.com/viktordanov/uah/internal/tui/term"
 )
 
+func TestApprovalResizeSameGrid(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 80, 24
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "desktop", ComputerUse: true, Command: "click",
+		ComputerAccess: approval.ComputerAccess{ID: "com.example", Always: true}})
+	m.View().OnDraw()
+	pageUpdate(&m, term.KeyPressMsg{Code: 'a'})
+	m.View().OnDraw()
+	a, _ := m.st.PendingApproval()
+	require.Equal(t, approval.ApproveAppAlways, a.Selected)
+	pageUpdate(&m, term.WindowSizeMsg{Width: 80, Height: 24})
+	pageUpdate(&m, term.KeyPressMsg{Code: term.KeyEnter})
+	a, _ = m.st.PendingApproval()
+	require.Empty(t, a.Selected)
+	require.False(t, a.Answered)
+}
+
 func TestApprovalResizeRoundTrip(t *testing.T) {
 	m := New(t.Context(), Deps{})
 	m.w, m.h = 80, 24
