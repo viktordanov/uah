@@ -624,6 +624,7 @@ func TestEmbedded_HeldDesktopFollowUp(t *testing.T) {
 			ev.until("local follow-up", isA[core.ModelResponded])
 			require.Len(t, e.llm.Requests(), 2)
 			require.Zero(t, countKind[core.AssistantMessage](ev.all))
+			before := 2
 			if mode == "clear" {
 				require.NoError(t, s.Clear())
 				require.Equal(t, core.StatusOK, ev.finished().Status)
@@ -633,13 +634,17 @@ func TestEmbedded_HeldDesktopFollowUp(t *testing.T) {
 				require.Equal(t, core.StatusInterrupted, ev.finished().Status)
 				id := s.ID()
 				require.NoError(t, s.Close())
+				// Interrupt declines pending consent before signaling the
+				// coordinator. Its result may already have woken the model.
+				before = len(e.llm.Requests())
 				s, ev = preparedSession(t, cfg, settings, id)
 				send(t, s, ev, "continue")
 			}
 			reqs := e.llm.Requests()
-			require.Len(t, reqs, 3)
+			require.Equal(t, before+1, len(reqs))
 			if mode == "resume" {
-				require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "pending desktop action")
+				require.Contains(t, reqs[before].UserTexts, "continue")
+				require.Contains(t, strings.Join(reqs[before].ToolOutputs, " "), "pending desktop action")
 			} else {
 				require.NotContains(t, strings.Join(reqs[2].ToolOutputs, " "), "pending desktop action")
 			}
