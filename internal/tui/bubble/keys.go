@@ -289,13 +289,16 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	// A burst of keys can be drained between frames. A key intended
 	// for a withdrawn prompt cannot authorize its unseen successor.
 	shown := m.drawnApproval
-	if msg.Ambiguous || shown == nil || shown.frame != m.approvalFrame(a) || (!msg.ReceivedAt.IsZero() && !msg.ReceivedAt.After(shown.since)) {
+	stale := shown == nil || shown.frame != m.approvalFrame(a) || (!msg.ReceivedAt.IsZero() && !msg.ReceivedAt.After(shown.since))
+	if msg.Ambiguous || stale || a.ComputerUse && msg.IsRepeat {
+		// A correction we cannot accept must still disarm the old choice.
+		// Otherwise a later Enter could confirm a broader grant.
+		if a.ComputerUse && a.Selected != "" && (key == "y" || key == "s" || key == "a") {
+			return m.dispatch(state.SelectAccess{})
+		}
 		return m, nil
 	}
 	if a.ComputerUse {
-		if msg.IsRepeat {
-			return m, nil
-		}
 		return m.onComputerApprovalKey(a, key)
 	}
 	switch key {

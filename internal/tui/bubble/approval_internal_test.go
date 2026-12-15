@@ -277,3 +277,37 @@ func TestComputerApprovalHeldKey(t *testing.T) {
 		m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: id, Decision: approval.Decline})
 	}
 }
+
+func TestComputerApprovalCorrection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  term.KeyPressMsg
+	}{
+		{"before redraw", term.KeyPressMsg{Code: 'y'}},
+		{"ambiguous read", term.KeyPressMsg{Code: 'y', Ambiguous: true}},
+		{"queued", term.KeyPressMsg{Code: 's', ReceivedAt: time.Unix(1, 0)}},
+		{"repeat", term.KeyPressMsg{Code: 's', IsRepeat: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New(t.Context(), Deps{})
+			m.w, m.h = 80, 24
+			m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "app", ComputerUse: true, ComputerAccess: approval.ComputerAccess{ID: "com.test", Session: true, Always: true}})
+			press := func(msg term.KeyPressMsg) { next, _ := m.onKey(msg); m = next.(Model) }
+			m.View().OnDraw()
+			press(term.KeyPressMsg{Code: 'a'})
+			a, _ := m.st.PendingApproval()
+			assert.Equal(t, approval.ApproveAppAlways, a.Selected)
+			if tc.name != "before redraw" {
+				m.View().OnDraw()
+			}
+			press(tc.key)
+			m.View().OnDraw()
+			press(term.KeyPressMsg{Code: term.KeyEnter})
+			a, _ = m.st.PendingApproval()
+			assert.Empty(t, a.Selected)
+			assert.False(t, a.Answered)
+			press(term.KeyPressMsg{Code: 'y'})
+			confirmOnce(t, m)
+		})
+	}
+}
