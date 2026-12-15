@@ -127,13 +127,18 @@ func (s *Session) onRunEvent(e core.Event) {
 		// Desktop operations are exclusive. Every competing call is
 		// refused, and the decoder may omit a repeated refusal's finish.
 		// Only the desktop operation itself can hold the delivery queue.
-		if len(s.hooks.desktopCalls) == 0 {
+		if !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
 			s.hooks.tools[v.CallID] = v
 		}
 	case core.ToolStarted:
 		s.hooks.rememberDesktop(v)
-	case core.TurnStarted, core.ModelResponded:
-		_, s.modelBusy = v.(core.TurnStarted) // a model request is under way until its response
+	case core.TurnStarted:
+		s.modelBusy = true
+		// ToolCalled follows ModelResponded. Keep the snapshot through
+		// those calls even if the operation finishes during inference.
+		s.hooks.desktopAtRequest = len(s.hooks.desktopCalls) != 0
+	case core.ModelResponded:
+		s.modelBusy = false
 	case core.ToolFinished:
 		s.postToolUse(v)
 		s.sendAfterTool()
@@ -193,6 +198,7 @@ func (s *Session) onEnded(m evEnded) bool {
 	s.restartAfterStop = false
 	clear(s.hooks.tools)
 	clear(s.hooks.desktopCalls)
+	s.hooks.desktopAtRequest = false
 	clear(s.hooks.desktop)
 	if len(s.queue) > 0 && !userStopped {
 		inputs := s.queue

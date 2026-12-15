@@ -30,6 +30,34 @@ func afterTool(t *testing.T, h *harness) (*fakeRun, core.UserInput) {
 }
 
 func TestSession_SendAfterTool(t *testing.T) {
+	t.Run("desktop finishes during a steer with a repeated refusal", func(t *testing.T) {
+		h := newHarness(t, fakeCaps{LiveInput: true})
+		_, err := h.s.Submit("work")
+		require.NoError(t, err)
+		run := h.nextRun()
+		run.sink(core.ToolCalled{CallID: "c", Name: "computer_use"})
+		run.sink(core.ToolStarted{CallID: "c", OpID: "desktop", Name: "computer_use"})
+		run.sink(core.ToolCalled{CallID: "c", Name: "Bash"})
+		run.sink(core.ToolFinished{CallID: "c", Name: "Bash", Detail: "refused"})
+		run.sink(core.TurnStarted{Turn: 2})
+		run.sink(core.ToolFinished{CallID: "c", OpID: "desktop", Name: "computer_use"})
+		run.sink(core.ModelResponded{Turn: 2})
+		run.sink(core.ToolCalled{CallID: "c", Name: "Bash"}) // no second finish
+		run.sink(core.TurnStarted{Turn: 3})
+		run.sink(core.ModelResponded{Turn: 3})
+		run.sink(core.ToolCalled{CallID: "fresh", Name: "computer_use"})
+		run.sink(core.ToolStarted{CallID: "fresh", OpID: "next", Name: "computer_use"})
+		h.until(func(e core.Event) bool { v, ok := e.(core.ToolStarted); return ok && v.OpID == "next" })
+		in, err := h.s.Send("look here", session.SendAfterTool)
+		require.NoError(t, err)
+		require.Empty(t, run.sent)
+		run.sink(core.ToolFinished{CallID: "fresh", OpID: "next", Name: "computer_use"})
+		h.until(func(e core.Event) bool { d, ok := e.(session.InputDelivered); return ok && d.ID == in.ID })
+		require.Equal(t, []string{in.ID}, ids(run.sent))
+		run.finish(core.StatusOK)
+		h.until(isType[session.Idle])
+	})
+
 	for _, outcome := range []string{"dispatched", "declined", "run ends"} {
 		t.Run("desktop "+outcome, func(t *testing.T) {
 			h := newHarness(t, fakeCaps{LiveInput: true})

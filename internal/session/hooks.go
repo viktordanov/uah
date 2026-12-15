@@ -32,13 +32,14 @@ type hookState struct {
 	// checking are messages waiting for their UserPromptSubmit hooks, in order.
 	checking []pendingInput
 	// startContext is SessionStart hook context for the first message.
-	startContext []string
-	tools        map[string]core.ToolCalled
-	desktopCalls map[string]core.ToolCalled // operation ID, independent of steered call IDs
-	desktop      map[string]string          // operation ID to dispatched arguments
-	runID        string
-	stopGen      int
-	stopStreak   int
+	startContext     []string
+	tools            map[string]core.ToolCalled
+	desktopCalls     map[string]core.ToolCalled // operation ID, independent of steered call IDs
+	desktopAtRequest bool                       // the response cannot act without the pending desktop result
+	desktop          map[string]string          // operation ID to dispatched arguments
+	runID            string
+	stopGen          int
+	stopStreak       int
 }
 
 type pendingInput struct {
