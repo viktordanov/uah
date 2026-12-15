@@ -74,10 +74,11 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Details {
 		top = append(top, c.styles.headerLine(s, f.Width))
 	}
-	if out, full := c.approvalScreen(s, len(top), f); full {
-		return out, -1
+	approval, full := c.approvalScreen(s, len(top), f)
+	if full {
+		return strings.Join(approval, "\n"), -1
 	}
-	rows, panel := c.agentsAndPanel(s, f, len(top))
+	rows, panel := c.agentsAndPanel(s, f, len(top), approval)
 	top, agents := append(top, rows...), len(rows)
 	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
 	if !s.Details {
@@ -136,15 +137,18 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 // does an approval's or the questions' panel with the blank and the band
 // rows over the composer: on a screen too low for them, the breadcrumb
 // gives way (fitAgentsLine). An agent view's content has no breadcrumb.
-func (c *Cache) agentsAndPanel(s state.State, f Frame, above int) (rows, panel []string) {
+func (c *Cache) agentsAndPanel(s state.State, f Frame, above int, approval []string) (rows, panel []string) {
 	if !f.nested {
 		rows = c.styles.agentsLine(s, f.Width, f.Draft)
 	}
 	for {
 		thumbs := len(c.styles.draftThumbs(s, f)) // none with a panel
-		pf := f
-		pf.Height -= len(rows) // the panel's room
-		panel = c.styles.panelLines(s, pf)
+		panel = approval
+		if panel == nil {
+			pf := f
+			pf.Height -= len(rows) // the panel's room
+			panel = c.styles.panelLines(s, pf)
+		}
 		keep := strings.Count(f.Composer, "\n") + 1 + 2 + thumbs
 		if panelShown(s) {
 			keep += len(panel) + 2
@@ -213,13 +217,10 @@ func (st *Styles) headerLine(s state.State, w int) string {
 // footer, and one row of the transcript.
 const panelChrome = 7
 
-// panelLines shows a pending approval, the agent's questions, the /config
+// panelLines shows the agent's questions, the /config
 // panel, the /model picker, the suggestion menu while typing a command or
 // an "@" mention, or else the queue.
 func (st *Styles) panelLines(s state.State, f Frame) []string {
-	if a, ok := s.PendingApproval(); ok {
-		return st.approvalLines(a, f.Width)
-	}
 	if q, ok := s.PendingQuestions(); ok {
 		return st.questionLines(q, f.Width, f.Height-f.ComposerHeight-panelChrome)
 	}

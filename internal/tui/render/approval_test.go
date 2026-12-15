@@ -93,6 +93,57 @@ func TestComputerPageCounterNarrow(t *testing.T) {
 	}
 }
 
+func TestComputerApprovalRedraw(t *testing.T) {
+	c := render.NewCache(render.Amber)
+	a := state.Approval{ID: "one", ComputerUse: true, Command: strings.Repeat("x", 10_000), Justification: "Review this text",
+		ComputerAccess: approval.ComputerAccess{ID: "com.example.Editor", Session: true, Always: true}}
+	f := render.Frame{Width: 80, Height: 24}
+	check := func() {
+		t.Helper()
+		s := base()
+		s.Approvals = []state.Approval{a}
+		last := render.NewCache(render.Amber).LastComputerPage(a, f.Width, f.Height)
+		assert.Equal(t, last, c.LastComputerPage(a, f.Width, f.Height))
+		assert.Equal(t, last >= 0, c.ApprovalFits(a, f.Width, f.Height))
+		for _, page := range []int{0, last / 2, last} {
+			f.ApprovalPage = page
+			want, _ := render.Screen(s, render.NewCache(render.Amber), f)
+			got, _ := render.Screen(s, c, f)
+			assert.Equal(t, want, got)
+		}
+	}
+	check()
+	a.Selected = approval.ApproveAppSession
+	check()
+	f.Width = 40
+	check()
+	f.Height = 12
+	check()
+	a.ComputerAccess.Always = false
+	check()
+	a.Justification = "A different reason"
+	check()
+	a.Command = "Press Return"
+	f.Height = 24
+	check()
+	a.ID, a.Command = "two", "Press Escape"
+	check()
+}
+
+func BenchmarkComputerApprovalRedraw(b *testing.B) {
+	s := apply(base(), session.ApprovalRequested{ID: "doc", ComputerUse: true, Command: strings.Repeat("x", 10_000)})
+	a, _ := s.PendingApproval()
+	c := render.NewCache(render.Amber)
+	f := render.Frame{Width: 80, Height: 24}
+	last := c.LastComputerPage(a, f.Width, f.Height)
+	b.ReportAllocs()
+	for b.Loop() {
+		f.ApprovalPage = (f.ApprovalPage + 1) % (last + 1)
+		render.Screen(s, c, f)
+		c.ApprovalFits(a, f.Width, f.Height)
+	}
+}
+
 func TestApprovalMultilinePrefix(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
 		ID: "multi", Command: "echo 'a\nb\nc'", Escalation: true, ProposedPrefix: []string{"echo", "a\nb\nc", `a\nb\nc`},
