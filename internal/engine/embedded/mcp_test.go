@@ -593,15 +593,15 @@ func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
 		fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo competing > sibling"}`)}},
-		fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo again > sibling"}`)}},
+		fakellm.Reply{Calls: []fakellm.Call{call("SkillUse", `{"name":"unavailable"}`)}},
 		fakellm.Reply{Text: "done"})
 	runner, err := hooks.New([]hooks.Hook{
 		{Event: hooks.PreToolUse, Matcher: "Bash", Source: hooks.SourceUser, Command: `echo ran > hook-ran`},
-		{Event: hooks.PostToolUse, Matcher: "Bash", Source: hooks.SourceUser, Command: `echo ran > post-ran`},
+		{Event: hooks.PostToolUse, Source: hooks.SourceUser, Command: `echo ran > post-ran`},
 		{Event: hooks.Stop, Source: hooks.SourceUser, Command: `echo done > hook-barrier`},
 	}, nil, e.Workspace)
 	require.NoError(t, err)
-	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, Hooks: runner})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, Hooks: runner, NoSkills: true})
 	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true, Hooks: runner})
 	require.NoError(t, err)
 	defer s.Close()

@@ -177,7 +177,11 @@ func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
 	detail := translate(t, registry, long)
 	require.LessOrEqual(t, len([]rune(detail)), 160, "ToolFinished truncates longer diagnostics")
 	assert.True(t, strings.HasSuffix(detail, toolpolicy.Refused))
+	unknown := llm.ToolCall{CallID: "missing", Name: "unavailable"}
+	assert.True(t, strings.HasSuffix(translate(t, registry, unknown), toolpolicy.Refused))
 	p.observe("s", turn)
+	_, ok := registry.Resolve(unknown.Name)
+	assert.False(t, ok, "ordinary unavailable-tool behavior resumes after the desktop result")
 	call.CallID = "2"
 	storeResponse(p, call)
 	assert.Equal(t, "decided after", translate(t, registry, call))
