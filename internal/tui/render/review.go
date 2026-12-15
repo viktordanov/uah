@@ -253,7 +253,7 @@ func (st *Styles) reviewStep(it state.Item, now time.Time, details bool, w int) 
 	case live(it):
 		short := label + strings.Repeat(" ", max(stepLabel-2-ansi.StringWidth(label), 1))
 		head = st.tool.Render(spin(now)) + " " + st.accent.Render(short)
-	case it.Tool == state.ToolFailed && !noMatches(it):
+	case it.Tool == state.ToolFailed && !it.NoMatches():
 		head = st.bad.Render(padded)
 		if t := failTail(it); t != "" {
 			tail = append(tail, st.bad.Render(t))
@@ -263,7 +263,7 @@ func (st *Styles) reviewStep(it state.Item, now time.Time, details bool, w int) 
 		tail = append(tail, st.warn.Render("stopped"))
 	default:
 		head = st.dim.Render(padded)
-		if noMatches(it) {
+		if it.NoMatches() {
 			tail = append(tail, st.dim.Render("no matches"))
 		}
 	}

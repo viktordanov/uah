@@ -931,10 +931,12 @@ Use **Group tool calls** and **Pin prompt** in `/config` to change the compact v
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `group_tool_calls` | bool | true | override, can unset | Group consecutive foreground commands and Computer Use actions on separate rows. Show each applied edit as a file summary with line counts. Click the triangle or summary to expand or collapse it. |
+| `group_tool_calls` | bool | true | override, can unset | Group commands, skills, MCP calls and Computer Use calls between updates on one row. Each applied edit has its own file summary with line counts. Click the triangle or summary to expand or collapse it. |
 | `pin_prompt` | bool | true | override, can unset | Keep the first line of your prompt at the top after it scrolls out of view. Scroll back to the message to see the original. |
 
-The row shows the current command beside the completed count. `+2` means two more commands are in flight. Expand the row to watch all of them. Failures, stopped commands, approval notes and questions stay visible. A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
+Counts follow the order in which each kind of call first appeared. The current action shares the row with the counts. `+2` means two more calls are in flight. Failed calls count toward the total and have a red failure count. Expand the row to see each call and its result or error. Stopped calls, approval notes and questions stay visible.
+
+A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
 
 To keep individual calls and let prompts scroll away, set both options to false.
 
@@ -1085,7 +1087,7 @@ keep_blanks = false                # true: write a row's trailing blanks as spac
 skill_mentions = true              # false: no menu of skill names after "$", and "$name" loads nothing
 
 [transcript]
-group_tool_calls = true             # click a command group or edit to expand it
+group_tool_calls = true             # click a group of calls or edit to expand it
 pin_prompt = true                   # keep the first line of an offscreen prompt in view
 
 [history]

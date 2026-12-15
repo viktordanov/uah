@@ -279,6 +279,47 @@ func TestModelPicker_Persistent(t *testing.T) {
 	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "persistent")}}, effects, "and so does /model")
 }
 
+func TestEffortMenuUsesModelLevels(t *testing.T) {
+	s, _ := apply(opened(), state.ModelsLoaded{Catalog: pickerCatalog()})
+	s.Settings.Model = "gpt-6-luna"
+	assert.Equal(t, []string{"low", "medium", "high"}, labels(s.Suggestions("/effort ")))
+
+	s.Settings.Model = "gpt-6.3-astra"
+	assert.Contains(t, labels(s.Suggestions("/effort ")), "persistent", "an older catalog lacks this model")
+	s, _ = apply(s, state.ModelsLoaded{Catalog: models.Bundled(s.Settings.Provider)})
+	require.Equal(t, session.SessionEfforts, labels(s.Suggestions("/effort ")))
+	s, effects := apply(s, state.MenuMove{Draft: "/effort ", Delta: -1}, state.MenuEnter{Draft: "/effort "})
+	assert.Equal(t, []state.Effect{state.EffSetDraft{}, state.EffSetSettings{Settings: withModelEffort(s.Settings.Model, "persistent")}}, effects)
+
+	c := pickerCatalog()
+	c.Models = append(c.Models, models.Model{ID: s.Settings.Model, ReasoningLevels: []string{"high", "persistent"}})
+	s, _ = apply(s, state.ModelsLoaded{Catalog: c})
+	assert.Equal(t, []string{"high"}, labels(s.Suggestions("/effort ")), "the mode needs its instructions")
+}
+
+func TestEffortMenuWhileCatalogLoads(t *testing.T) {
+	s := opened()
+	s.Settings.Model = "gpt-6.3-astra"
+	s, effects := apply(s, state.MenuEnter{Draft: "/eff"})
+	require.Contains(t, effects, state.EffLoadModels{Provider: s.Settings.Provider})
+	rows, _ := s.MenuRows("/effort ")
+	require.Contains(t, labels(rows), "persistent", "the bundled model describes the seventh choice immediately")
+	assert.Nil(t, s.Menu.Models, "a preview must not finish the pending load")
+	s, _ = apply(s, state.MenuMove{Draft: "/effort ", Delta: -1})
+	rows, index := s.MenuRows("/effort ")
+	require.Equal(t, "persistent", rows[index].Label)
+	c := models.Catalog{Provider: s.Settings.Provider, Origin: models.OriginLive, Models: []models.Model{
+		{ID: s.Settings.Model, ReasoningLevels: []string{"high", "max"}},
+	}}
+	s, _ = apply(s, state.ModelsLoaded{Catalog: c})
+	rows, index = s.MenuRows("/effort ")
+	assert.Equal(t, []string{"high", "max"}, labels(rows))
+	require.Equal(t, 1, index, "the live list still has a visible selection")
+	s, _ = apply(s, state.MenuMove{Draft: "/effort ", Delta: 1})
+	_, index = s.MenuRows("/effort ")
+	assert.Zero(t, index, "wrap from the last visible row")
+}
+
 // TestModelPicker_ModelWithNoEffortUahRuns: an entry that lists only efforts
 // uah does not run does not fall back to every level uah knows. The picker,
 // /model, /effort, and alt+. refuse it or do nothing, and no row is empty.

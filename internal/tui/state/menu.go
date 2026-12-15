@@ -12,7 +12,7 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 )
 
-// menuSize is how many suggestions the menu shows.
+// menuSize is the usual limit. The bounded /effort list fits one more row.
 const menuSize = 6
 
 // Menu is the suggestion menu under the composer: commands and their
@@ -117,6 +117,18 @@ func (s State) Suggestions(draft string) []Suggestion {
 	return s.argSuggestions(name, arg)
 }
 
+// MenuRows keeps navigation, selection and rendering on the same list.
+// Persistent can follow all six ranked levels. A provider response may
+// shorten the list after the user has already moved the selection.
+func (s State) MenuRows(draft string) ([]Suggestion, int) {
+	items := s.Suggestions(draft)
+	if !strings.HasPrefix(draft, "/effort ") {
+		items = items[:min(menuSize, len(items))]
+	}
+
+	return items, min(s.Menu.Index, len(items)-1)
+}
+
 func commandSuggestions(prefix string) []Suggestion {
 	var out []Suggestion
 	for _, c := range Complete(prefix) {
@@ -145,7 +157,13 @@ func (s State) argSuggestions(name, arg string) []Suggestion {
 	case "speed":
 		values = s.speeds()
 	case "effort":
-		values = s.effortChoices()
+		// Preview the bundled levels on this copy until the provider
+		// responds. The actual load and session validation still run.
+		if _, loaded := s.catalog(); !loaded {
+			bundled := models.Bundled(s.Settings.Provider)
+			s.Menu.Models = &bundled
+		}
+		values = s.efforts()
 	case "adaptive":
 		return s.adaptiveSuggestions(arg)
 	case "goal":
@@ -254,6 +272,9 @@ func (s *State) onMenu(ev any) (effects []Effect, ok bool) {
 	switch e := ev.(type) {
 	case DraftChanged:
 		s.Menu.Index = 0
+		if e.Draft != s.Menu.Closed {
+			s.Menu.Closed = ""
+		}
 		s.pruneImages(e.Draft)
 		s.matchFiles(e.Draft)
 		if eff := s.loadModels(e.Draft); eff != nil {
@@ -287,15 +308,16 @@ func (s *State) onMenu(ev any) (effects []Effect, ok bool) {
 
 		return effects, true
 	case MenuMove:
-		if n := min(len(s.Suggestions(e.Draft)), menuSize); n > 0 {
-			s.Menu.Index = ((s.Menu.Index+e.Delta)%n + n) % n
+		items, index := s.MenuRows(e.Draft)
+		if n := len(items); n > 0 {
+			s.Menu.Index = ((index+e.Delta)%n + n) % n
 		}
 	case MenuAccept:
-		items := s.Suggestions(e.Draft)
+		items, index := s.MenuRows(e.Draft)
 		if len(items) == 0 {
 			return nil, true
 		}
-		picked := items[min(s.Menu.Index, len(items)-1)]
+		picked := items[index]
 		s.Menu.Index = 0
 		if effects, ok := s.acceptImage(e.Draft, picked); ok {
 			return effects, true
@@ -316,11 +338,11 @@ func (s *State) onMenu(ev any) (effects []Effect, ok bool) {
 // menuEnter runs the selected command, or accepts the selection when it
 // still needs an argument or is a file; ok is false with no menu.
 func (s *State) menuEnter(draft string) (effects []Effect, ok bool) {
-	items := s.Suggestions(draft)
+	items, index := s.MenuRows(draft)
 	if len(items) == 0 {
 		return nil, false // an ordinary enter
 	}
-	picked := items[min(s.Menu.Index, len(items)-1)]
+	picked := items[index]
 	s.Menu.Index = 0
 	if effects, ok := s.acceptImage(draft, picked); ok {
 		return effects, true
@@ -334,9 +356,10 @@ func (s *State) menuEnter(draft string) (effects []Effect, ok bool) {
 	return append([]Effect{EffSetDraft{Text: ""}}, effects...), true
 }
 
-// setDraft puts an accepted suggestion in the composer and, for /model or
-// /review, starts loading the model list or the review targets.
+// setDraft puts an accepted suggestion in the composer and starts loading
+// the model list or review targets when needed.
 func (s *State) setDraft(draft string) []Effect {
+	s.Menu.Index, s.Menu.Closed = 0, ""
 	effects := []Effect{EffSetDraft{Text: draft}}
 	if eff := s.loadModels(draft); eff != nil {
 		effects = append(effects, eff)

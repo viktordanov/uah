@@ -163,7 +163,7 @@ func (s *State) put(it Item) {
 		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
 		prior := s.Items[i].group
 		s.Items[i] = it
-		s.syncGroup(i, prior)
+		s.syncGroup(i, prior, 0)
 		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)
@@ -172,7 +172,7 @@ func (s *State) put(it Item) {
 	}
 	s.index.appendItem(&it, len(s.Items))
 	s.Items = s.itemHead.push(s.Items, it)
-	s.syncGroup(len(s.Items)-1, nil)
+	s.syncGroup(len(s.Items)-1, nil, 0)
 	s.noteRewindRow(&it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
 	s.noteImages(&s.Items[len(s.Items)-1], true)
@@ -185,9 +185,9 @@ func (s *State) update(key string, fn func(*Item)) bool {
 		return false
 	}
 	s.countRunningShell(&s.Items[i], -1)
-	prior := s.Items[i].group
+	prior, failures := s.Items[i].group, s.Items[i].failureCount()
 	fn(&s.Items[i])
-	s.syncGroup(i, prior)
+	s.syncGroup(i, prior, failures)
 	s.countRunningShell(&s.Items[i], 1)
 	s.edited(i)
 	s.noteLinks(&s.Items[i])

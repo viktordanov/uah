@@ -120,7 +120,7 @@ func TestPinnedTailMatchesDirectScan(t *testing.T) {
 				if it.Kind == state.KindTool {
 					want.Output += len(it.Name)
 				}
-				if it.Kind == state.KindTool && it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
+				if it.Kind == state.KindTool && it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !it.NoMatches() && len(it.Diff) == 0 {
 					want.Output += len(it.Detail)
 				}
 			}
@@ -370,7 +370,7 @@ func TestPinnedMergedSkillsHaveNoCompactHeight(t *testing.T) {
 	s.Details = false
 	s, _ = state.Reduce(s, core.ToolFinished{CallID: "50", OK: false, Detail: "failed"})
 	frame(s, c)
-	assert.Greater(t, c.scrolled, before)
+	assert.Equal(t, before, c.scrolled, "the failure count stays on the same row")
 }
 
 func TestPinnedAcrossExactTail(t *testing.T) {

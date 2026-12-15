@@ -85,16 +85,15 @@ func TestToolGroupWaitingAndInterrupted(t *testing.T) {
 
 func TestToolGroupFailureWhileOpen(t *testing.T) {
 	s := fold(startCommands(5), state.ToggleToolGroup{Key: "call:1"}, finishCommand(2), core.ToolFinished{CallID: "3", Detail: "exit 2"})
-	assert.Nil(t, groupFor(t, &s, 3))
-	left, right := groupFor(t, &s, 1), groupFor(t, &s, 5)
-	require.NotNil(t, left)
-	require.NotNil(t, right)
-	assert.True(t, left.Expanded && right.Expanded)
-	assert.Equal(t, 1, left.Active())
-	assert.Equal(t, 2, right.Active())
-	s = fold(s, state.ToggleToolGroup{Key: "call:4"})
-	assert.Equal(t, "call:4", s.ActiveCommand(right).Key)
-	assert.True(t, left.Expanded)
+	g := groupFor(t, &s, 3)
+	require.NotNil(t, g)
+	assert.True(t, g.Expanded)
+	assert.Equal(t, 3, g.Active())
+	assert.Equal(t, 1, g.Failed)
+	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 2}}, g.Counts)
+	s = fold(s, state.ToggleToolGroup{Key: "call:1"})
+	assert.Equal(t, "call:1", s.ActiveCommand(g).Key)
+	assert.Same(t, g, groupFor(t, &s, 5))
 }
 
 func TestToolGroupsLateNotesAndFailures(t *testing.T) {
@@ -105,10 +104,15 @@ func TestToolGroupsLateNotesAndFailures(t *testing.T) {
 	require.Equal(t, 2, groupFor(t, &s, 1).Count)
 	require.Equal(t, 2, groupFor(t, &s, 4).Count)
 	s = fold(s, core.ToolFinished{CallID: "4", Detail: "exit 2"}, engine.ToolOutput{CallID: "4", Output: "bad path"})
-	assert.Nil(t, groupFor(t, &s, 4))
-	assert.Nil(t, groupFor(t, &s, 5))
+	right := groupFor(t, &s, 4)
+	require.NotNil(t, right)
+	assert.Same(t, right, groupFor(t, &s, 5))
+	assert.Equal(t, 1, right.Failed, "the exit code and its stderr count once")
+	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 2}}, right.Counts)
 	assert.Equal(t, "bad path", item(t, s, "call:4").ErrorLine)
 	assert.Equal(t, 2, groupFor(t, &s, 1).Count)
+	s = fold(s, finishCommand(4))
+	assert.Zero(t, right.Failed)
 }
 
 func TestToolGroupsRespectVisibleBoundaries(t *testing.T) {
@@ -116,7 +120,7 @@ func TestToolGroupsRespectVisibleBoundaries(t *testing.T) {
 		core.UserMessage{ID: "ask", Text: "please pause"},
 		core.AssistantMessage{Text: "Next I'll inspect the diff."},
 		session.Notice{Level: session.LevelWarning, Message: "important"},
-		called("3", "mcp__test__search", "{}"),
+		called("3", engine.AdvisorToolName, "{}"),
 		called("3", "Bash", "{\"command\":\"make\",\"background\":true}"),
 		core.RunStarted{RunID: "next"},
 	} {
@@ -131,8 +135,69 @@ func TestToolGroupsRespectVisibleBoundaries(t *testing.T) {
 	s := fold(startCommands(1), finishCommand(1), core.TurnStarted{Turn: 2}, core.ReasoningSummary{Text: "check the diff"},
 		called("2", "Bash", "pwd"), finishCommand(2))
 	require.NotNil(t, groupFor(t, &s, 1))
-	s.ShowReasoning = true
+	s = fold(s, state.Submit{Text: "/reasoning"})
 	assert.Nil(t, groupFor(t, &s, 1), "never bury a command across a visible reasoning line")
+}
+
+func TestToolGroupsAtReasoningUpdates(t *testing.T) {
+	s := fold(startCommands(2), finishCommand(1), finishCommand(2),
+		core.ReasoningSummary{Text: "Checking the diff."}, core.TurnStarted{Turn: 2},
+		called("3", "mcp__ctx__grep", "{}"), finishCommand(3),
+		called("4", "SkillUse", "testing"), finishCommand(4))
+	require.Equal(t, 4, groupFor(t, &s, 1).Count)
+	s = fold(s, state.Submit{Text: "/reasoning"})
+	left, right := groupFor(t, &s, 1), groupFor(t, &s, 4)
+	require.NotNil(t, left)
+	require.NotNil(t, right)
+	assert.Equal(t, 2, left.Count)
+	assert.Equal(t, 2, right.Count)
+	s = fold(s, state.ToggleToolGroup{Key: right.First}, state.Submit{Text: "/reasoning"})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.True(t, g.Expanded)
+	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 2}, {Label: "MCP call", Done: 1}, {Label: "skill", Done: 1}}, g.Counts)
+}
+
+func TestToolGroupsAfterRetractedUpdate(t *testing.T) {
+	s := fold(startCommands(2), engine.TextDelta{ItemID: "delta", Text: "Checking the results."},
+		called("3", "mcp__ctx__grep", "{}"), called("4", "SkillUse", "testing"))
+	assert.Equal(t, 2, groupFor(t, &s, 1).Count)
+	assert.Equal(t, 2, groupFor(t, &s, 3).Count)
+	s = fold(s, engine.StreamReset{})
+	assert.Equal(t, 4, groupFor(t, &s, 1).Count)
+	assert.Same(t, groupFor(t, &s, 1), groupFor(t, &s, 4))
+}
+
+func TestToolGroupsOnOlderPageWithVisibleReasoning(t *testing.T) {
+	all := savedRuns(2)
+	all.Runs[0].Events = []core.Event{
+		called("1", "SkillUse", "testing"), finishCommand(1),
+		called("2", "Bash", "ls"), finishCommand(2),
+		core.ReasoningSummary{Text: "Checking the results."},
+		called("3", "mcp__ctx__grep", "{}"), finishCommand(3),
+		called("4", "Bash", "pwd"), finishCommand(4),
+	}
+	s := fold(opened(), state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[1:], OlderRuns: 1},
+		state.Submit{Text: "/reasoning"}, state.HistoryPrepended{Runs: all.Runs[:1]})
+	left, right := groupFor(t, &s, 1), groupFor(t, &s, 3)
+	require.NotNil(t, left)
+	require.NotNil(t, right)
+	assert.Equal(t, "call:2", left.Last)
+	assert.Equal(t, "call:3", right.First)
+	s = fold(s, state.Submit{Text: "/reasoning"})
+	assert.Equal(t, 4, groupFor(t, &s, 1).Count)
+}
+
+func TestInterruptedSkillKeepsFinishedSibling(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{RunID: "r"},
+		called("1", "SkillUse", "planning"), called("2", "SkillUse", "testing"),
+		core.ToolFinished{CallID: "2", OK: true},
+		core.RunFinished{Result: core.Result{Request: core.Request{RunID: "r"}, Status: core.StatusInterrupted}})
+	stopped, finished := item(t, s, "call:1"), item(t, s, "call:2")
+	assert.Equal(t, state.ToolStopped, stopped.Tool)
+	assert.Equal(t, state.ToolOK, finished.Tool)
+	assert.True(t, s.TranscriptVisible(&finished))
+	assert.NotContains(t, stopped.Group, "testing")
 }
 
 func TestToolGroupPrefixKeepsNewerDuplicate(t *testing.T) {

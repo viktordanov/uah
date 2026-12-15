@@ -262,18 +262,16 @@ func (s State) PickerEfforts() []EffortRow {
 // a model whose entry lacks the mode's messages (models.Model.PersistentMode).
 // An entry that lists only such levels gives none.
 func (s State) modelLevels(id string) (levels []string, def string, help map[string]string) {
-	if c, ok := s.catalog(); ok {
-		if m, ok := c.Metadata(id); ok && len(m.ReasoningLevels) > 0 {
-			_, persistent := m.PersistentMode()
-			levels = slices.DeleteFunc(slices.Clone(m.ReasoningLevels), func(l string) bool {
-				return !slices.Contains(session.SessionEfforts, l) || l == session.EffortPersistent && !persistent
-			})
-
-			return levels, m.DefaultEffort, m.ReasoningHelp
-		}
+	m, ok := s.effortModel(id)
+	if !ok {
+		return session.Efforts, "", nil
 	}
+	_, persistent := m.PersistentMode()
+	levels = slices.DeleteFunc(slices.Clone(m.ReasoningLevels), func(l string) bool {
+		return !slices.Contains(session.SessionEfforts, l) || l == session.EffortPersistent && !persistent
+	})
 
-	return session.Efforts, "", nil
+	return levels, m.DefaultEffort, m.ReasoningHelp
 }
 
 func (s *State) constrainSpeed(next *session.Settings) {

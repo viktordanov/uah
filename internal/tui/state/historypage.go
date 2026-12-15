@@ -200,9 +200,9 @@ func (s *State) prependItems(older *State, more bool) int {
 		}
 	}
 	s.index.prompts = s.index.promptHead.prepend(s.index.prompts, prompts, more)
-	if len(items) != len(older.Items) {
-		// A duplicate call kept its newer position. Re-form only the
-		// prepended groups, whose head or count may have changed.
+	if len(items) != len(older.Items) || s.ShowReasoning != older.ShowReasoning {
+		// A duplicate call or a newly visible summary changes the
+		// boundaries. Re-form only the prepended groups.
 		s.rebuildGroups(0, len(items), false)
 	}
 

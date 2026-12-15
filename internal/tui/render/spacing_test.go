@@ -112,6 +112,32 @@ func index(t *testing.T, lines []string, from int, text string) int {
 	return -1
 }
 
+func TestSpacing_CompactUpdates(t *testing.T) {
+	s := apply(commandSequence(2), core.AssistantMessage{Text: "I'll check the output."})
+	s = apply(s, bash("3", "mkdir -p tmp", true, "exit 0", 0, "").events()...)
+	s = apply(s, core.AssistantMessage{Text: "Done.", Final: true})
+	for _, expanded := range []bool{false, true} {
+		if expanded {
+			s = apply(s, state.ToggleToolGroup{Key: "call:1"})
+		}
+		lines := transcriptOf(t, s)
+		before := index(t, lines, 0, "check the recent builds.")
+		group := index(t, lines, before, "Ran 2 commands")
+		last := group
+		if expanded {
+			last = index(t, lines, group, "git show build-2")
+			assert.Equal(t, group+2, last, "expanded commands stay together")
+		}
+		update := index(t, lines, last, "check the output.")
+		single := index(t, lines, update, "mkdir -p tmp")
+		answer := index(t, lines, single, "Done.")
+		assert.Equal(t, []string{""}, lines[before+1:group])
+		assert.Equal(t, []string{""}, lines[last+1:update])
+		assert.Equal(t, []string{""}, lines[update+1:single])
+		assert.Equal(t, []string{""}, lines[single+1:answer])
+	}
+}
+
 // TestSpacing: commands stay one line after another, while an edit and its
 // diff, and each message's band, have one blank line above and below, and
 // the transcript never shows two blank lines in a row.

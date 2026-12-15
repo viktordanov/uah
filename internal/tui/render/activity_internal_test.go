@@ -77,7 +77,7 @@ func TestPinnedCompactTransitions(t *testing.T) {
 	check(session.ShellFinished{ID: "build", Result: usershell.Result{Record: usershell.Record{Command: "build"}}}, true)
 	check(session.InputDelivered{ID: "build"}, false)
 	check(core.ToolCalled{CallID: "head", Name: "SkillUse", Arguments: `{"name":"first"}`}, true)
-	check(core.ToolCalled{CallID: "grouped", Name: "SkillUse", Arguments: `{"name":"second"}`}, false)
+	check(core.ToolCalled{CallID: "grouped", Name: "SkillUse", Arguments: `{"name":"second"}`}, true)
 	check(core.ToolFinished{CallID: "grouped", OK: false, Detail: "failed"}, true)
 	check(core.ToolFinished{CallID: "head", OK: true, Detail: "completed"}, false)
 	check(state.ContextShown{OK: true}, false)

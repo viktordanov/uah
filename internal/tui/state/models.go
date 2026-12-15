@@ -107,12 +107,6 @@ func (s State) efforts() []string {
 	return levels
 }
 
-// effortChoices are the efforts /effort offers: the ranked levels, and
-// persistent when the current model has the mode.
-func (s State) effortChoices() []string {
-	return withPersistent(session.Efforts, slices.Contains(s.efforts(), session.EffortPersistent))
-}
-
 func withPersistent(levels []string, persistent bool) []string {
 	if !persistent {
 		return levels
@@ -143,15 +137,21 @@ func (s State) checkEffort(level string) error {
 	return nil
 }
 
-// described reports whether the loaded list gives the model's levels.
-func (s State) described(id string) bool {
+// effortModel follows the session's persistent mode lookup. An older
+// catalog can lack the current model. A present entry is authoritative.
+func (s State) effortModel(id string) (models.Model, bool) {
 	c, ok := s.catalog()
 	if !ok {
-		return false
+		return models.Model{}, false
 	}
-	m, ok := c.Metadata(id)
+	m, ok := models.Describing(c, id).Metadata(id)
 
-	return ok && len(m.ReasoningLevels) > 0
+	return m, ok && len(m.ReasoningLevels) > 0
+}
+
+func (s State) described(id string) bool {
+	_, ok := s.effortModel(id)
+	return ok
 }
 
 // stepEffort moves the effort by delta among the model's ranked levels

@@ -6,10 +6,8 @@ import (
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
-// transcriptLines are an item's lines as the transcript shows them: its own
-// lines (ownLines), after a blank line when it or the item above stands
-// apart (spaced). The blank line is the item's, so the backtrack fade and
-// text selection map it like its other lines.
+// transcriptLines includes any leading blank in the item's lines so the
+// backtrack fade and text selection map it like the other rows.
 func (c *Cache) transcriptLines(s *state.State, i, w int) []string {
 	return withBlank(c.spacedLines(s, i, w))
 }
@@ -50,9 +48,8 @@ func (c *Cache) spacedLines(s *state.State, i, w int) (lines []string, blank boo
 	return lines, h.gap
 }
 
-// spaced reports whether item i needs a blank line above
-// it: it or the nearest item above that draws anything stands apart, and
-// no blank line is there yet. The first item drawn gets none.
+// spaced checks the nearest visible neighbor and never doubles an existing
+// blank line. The first item drawn gets none.
 func (c *Cache) spaced(s *state.State, i, w int, h itemHeight) bool {
 	if h.rows == 0 || h.firstBlank {
 		return false
@@ -67,10 +64,19 @@ func (c *Cache) spaced(s *state.State, i, w int, h itemHeight) bool {
 			continue
 		}
 
-		return !above.lastBlank && (h.apart || above.apart)
+		separate := h.apart || above.apart || (!s.Details && updateAndTool(s.Items[j].Kind, s.Items[i].Kind))
+
+		return !above.lastBlank && separate
 	}
 
 	return false
+}
+
+// Compact updates stand apart from tool activity on either side, while
+// consecutive one-line calls stay together.
+func updateAndTool(a, b state.Kind) bool {
+	return (a == state.KindAssistant && b == state.KindTool) ||
+		(a == state.KindTool && b == state.KindAssistant)
 }
 
 // apart is an item with a blank line above and below it: your message on
@@ -91,11 +97,8 @@ func (c *Cache) ownLines(s *state.State, i, w int) []string {
 	}
 
 	g := s.ToolGroup(it)
-	if g != nil && g.First != it.Key {
-		if !g.Expanded {
-			return nil
-		}
-		g = nil // open groups show each remaining call on its usual line
+	if g != nil && !g.Expanded && g.First != it.Key {
+		return nil
 	}
 
 	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details, group: g, active: s.ActiveCommand(g)})

@@ -5,8 +5,6 @@
 
 
 
-
-
 dim                   │ ╭────────────────────────────────────────────────╮
 accent dim            │ │ λ uah                                          │
 dim                   │ │                                                │
@@ -19,6 +17,7 @@ accent dim            │ λ Map how the ontology config reaches the UI.  sendin
 
 
 accent                │ • I'll read the repo instructions first.
+
 dim                   │   RAN            for p in /Users/AGENTS.md ~/AGENTS.md AGENTS.md; do [ -f "$p" ] && cat "$p"; done
 dim                   │   READ           README.md, api/README.md
 dim                   │   SKILL          web-architecture-patterns, go-infrastructure-patterns
@@ -30,6 +29,7 @@ dim bad comment       │   RAN    fail    python3 <<PY 3 lines · from pathlib 
 bad                   │                  env: python3 -: No such file or directory
 
 accent                │ • Now the ontology code.
+
 dim                   │   READ           api/ontology/ontology.go:1-360, loader.go:356-365
 
 dim                   │   RAN    3.0s    python3 perspective-research/fetch_ontology.py

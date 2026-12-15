@@ -28,7 +28,7 @@ type Command struct {
 func Commands() []Command {
 	return []Command{
 		{Name: "model", Args: "[id] [effort]", Help: "choose the model, then its effort; /model <id> <effort> sets both at once", WhileBusy: true, Bare: true, run: cmdModel},
-		{Name: "effort", Args: "<level>", Help: "set the thinking level: " + strings.Join(session.SessionEfforts, ", "), WhileBusy: true, run: cmdEffort},
+		{Name: "effort", Args: "[level]", Help: "choose a thinking level for the current model", WhileBusy: true, run: cmdEffort},
 		{Name: "speed", Args: "[tier]", Help: "show or set processing speed", WhileBusy: true, run: cmdSpeed},
 		{Name: "fast", Help: "priority processing (needs the embedded engine)", WhileBusy: true, run: cmdFast},
 		{Name: "adaptive", Args: "[off|1-step|2-steps]", Help: "adaptive effort: think one or two effort levels less on follow-up turns after tool results; alone, the next value", WhileBusy: true, run: cmdAdaptive},
@@ -51,7 +51,7 @@ func Commands() []Command {
 		{Name: cmdAgentsName, Args: "[name]", Help: "subagents the agent started, and their state; a name shows that agent's transcript as it works", WhileBusy: true, run: cmdAgents},
 		{Name: cmdPsName, Args: "[stop <id>|stop all]", Help: "background shells the agent started, and their state; stop <id> or stop all stops them", WhileBusy: true, run: cmdPs},
 		{Name: "sandbox", Help: "what commands may do: the permission mode and its sandbox (shift+tab changes it)", WhileBusy: true, run: cmdSandbox},
-		{Name: "reasoning", Help: "show or hide reasoning summaries", WhileBusy: true, run: func(s *State, _ string) []Effect { s.ShowReasoning = !s.ShowReasoning; return nil }},
+		{Name: "reasoning", Help: "show or hide reasoning summaries", WhileBusy: true, run: cmdReasoning},
 		{Name: "details", Help: "show or hide turns, run dividers, and token totals", WhileBusy: true, run: func(s *State, _ string) []Effect { s.Details = !s.Details; return nil }},
 		{Name: "help", Help: "commands and keys", WhileBusy: true, run: cmdHelp},
 		{Name: "quit", Aliases: []string{"exit"}, Help: "close the session and exit", WhileBusy: true, run: func(s *State, _ string) []Effect {
@@ -122,8 +122,17 @@ func (s *State) command(text string) (State, []Effect) {
 }
 
 func cmdEffort(s *State, args string) []Effect {
+	if args == "" {
+		if len(s.efforts()) == 0 {
+			s.notice(session.LevelError, noRunnableEffort(s.Settings.Model))
+
+			return nil
+		}
+
+		return s.setDraft("/effort ")
+	}
 	if !slices.Contains(session.SessionEfforts, args) {
-		s.notice(session.LevelInfo, fmt.Sprintf("effort: %s (set it with /effort %s)", s.Settings.Effort, strings.Join(s.effortChoices(), "|")))
+		s.notice(session.LevelInfo, fmt.Sprintf("effort: %s (set it with /effort %s)", s.Settings.Effort, strings.Join(s.efforts(), "|")))
 
 		return nil
 	}

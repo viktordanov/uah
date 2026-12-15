@@ -2,16 +2,16 @@ package render
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
 // Jump over a closed group without rendering or measuring the individual
-// commands between this row and the summary.
+// calls between this row and the summary.
 func groupStart(s *state.State, i int) int {
 	if g := s.ToolGroup(&s.Items[i]); g != nil && !g.Expanded && g.First != s.Items[i].Key {
 		return s.Order(g.First)
@@ -21,6 +21,12 @@ func groupStart(s *state.State, i int) int {
 
 func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []string {
 	g := v.group
+	// The ungrouped compact layout joins consecutive skill names. An
+	// open group has one row per call, including each of those skills.
+	it.Group, it.MergedInto = nil, ""
+	if it.Key != g.First {
+		return st.compactToolLines(it, w, now)
+	}
 	arrow := "  ▶ "
 	if g.Expanded {
 		arrow = "  ▼ "
@@ -29,9 +35,9 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	if len(it.Diff) > 0 {
 		line = st.dim.Render(arrow) + st.diffSummary(it.Diff)
 	} else if v.active != nil {
-		line = st.inlineCommand(arrow, g, *v.active, w, now)
+		line = st.inlineCall(arrow, g, *v.active, w, now)
 	} else {
-		line = st.dim.Render(arrow + commandCount(g, it.Name))
+		line = st.dim.Render(arrow) + st.groupSummary(g, w-ansi.StringWidth(arrow))
 	}
 	out := []string{ansi.Truncate(line, w, "…")}
 	if !g.Expanded {
@@ -44,49 +50,83 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	return append(out, st.compactToolLines(it, w, now)...)
 }
 
-func groupedCalls(n int, name string) string {
-	if name == mcp.ComputerTool {
-		return plural(n, "desktop action")
+func completedCalls(g *state.ToolGroup) string {
+	done := g.Count - g.Active()
+	if len(g.Counts) == 1 && g.Counts[0].Label == "command" {
+		return "Ran " + plural(done, "command")
+	}
+	var labels []string
+	for _, count := range g.Counts {
+		if count.Done > 0 {
+			labels = append(labels, plural(count.Done, count.Label))
+		}
 	}
 
-	return plural(n, "command")
+	return strings.Join(labels, " · ")
 }
 
-func commandCount(g *state.ToolGroup, name string) string {
+// Prefer a total to a partial list of categories. Leave room for failures
+// and the live call even when the terminal is narrow.
+func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 	done := g.Count - g.Active()
 	if done == 0 {
-		return "Running " + groupedCalls(g.Count, name)
+		unit := "call"
+		if len(g.Counts) == 1 {
+			unit = g.Counts[0].Label
+		}
+
+		return st.dim.Render("Running " + plural(g.Count, unit))
 	}
-	label := "Ran " + groupedCalls(done, name)
-	if g.Active() > 0 {
-		label += fmt.Sprintf(" · %d running", g.Active())
+	var status []string
+	if g.Failed > 0 {
+		status = append(status, st.bad.Render(fmt.Sprintf("%d failed", g.Failed)))
+	}
+	if g.Expanded && g.Active() > 0 {
+		status = append(status, st.dim.Render(fmt.Sprintf("%d running", g.Active())))
+	}
+	sep := st.dim.Render(" · ")
+	suffix := strings.Join(status, sep)
+	if suffix != "" {
+		room -= ansi.StringWidth(sep + suffix)
+	}
+	label := completedCalls(g)
+	if ansi.StringWidth(label) > room {
+		label = plural(done, "call")
+	}
+	if ansi.StringWidth(label) > room {
+		return suffix
+	}
+	if suffix == "" {
+		return st.dim.Render(label)
 	}
 
-	return label
+	return st.dim.Render(label) + sep + suffix
 }
 
-// Reserve room for the parallel count before shortening the command.
-// In a narrow window the current action takes priority over past work.
-func (st *Styles) inlineCommand(arrow string, g *state.ToolGroup, it state.Item, w int, now time.Time) string {
+// Reserve room for the parallel count before shortening the active call.
+func (st *Styles) inlineCall(arrow string, g *state.ToolGroup, it state.Item, w int, now time.Time) string {
 	var tail string
 	if n := g.Active() - 1; n > 0 {
 		tail = st.accent.Render(fmt.Sprintf(" +%d", n))
 	}
 	spinner := st.accent.Render(spin(now) + " ")
 	room := w - ansi.StringWidth(arrow+spinner+tail)
-	if done := g.Count - g.Active(); done > 0 {
-		label := "Ran " + groupedCalls(done, it.Name) + " · "
-		if width := ansi.StringWidth(label); room-width >= 12 {
-			arrow += label
-			room -= width
+	prefix := st.dim.Render(arrow)
+	if g.Count > g.Active() {
+		if summary := st.groupSummary(g, room-12-3); summary != "" {
+			prefix += summary + st.dim.Render(" · ")
+			room = w - ansi.StringWidth(prefix+spinner+tail)
 		}
 	}
+	it.Group = nil
 	body := st.parts(toolParts(it))
 	if it.Verb != "" {
 		body = st.accent.Render(it.Verb+" ") + body
+	} else if it.Name != state.BashToolName {
+		body = st.accent.Render(toolLabel(it.Name)+" ") + body
 	}
 
-	return st.dim.Render(arrow) + spinner + ansi.Truncate(body, max(0, room), "…") + tail
+	return prefix + spinner + ansi.Truncate(body, max(0, room), "…") + tail
 }
 
 // ToolGroupAt recognizes the visible header only. Indent, trailing
@@ -120,16 +160,10 @@ func (c *Cache) ToolGroupAt(s *state.State, x, y int) (state.ToggleToolGroup, bo
 		return none, false
 	}
 	below := len(c.rows) - 1 - row
-	if !g.Expanded {
+	if !g.Expanded && len(s.Items[i].Diff) > 0 {
 		// At the bottom a stationary header would reveal no content. Let
-		// it rise enough for the start of the group to come into view.
+		// it rise enough for the start of the diff to come into view.
 		show := min(5, max(1, len(c.rows)/3))
-		if g.Active() > 0 {
-			// Let all the parallel rows come into view when they fit.
-			show = min(g.Count, max(1, len(c.rows)-1))
-		} else if len(s.Items[i].Diff) == 0 {
-			show = min(show, g.Count)
-		}
 		below = max(below, show)
 	}
 

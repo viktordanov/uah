@@ -88,7 +88,7 @@ var configKeys = []struct {
 	{keySubagentAsk, "Subagent questions", rowToggle, subagentAskHelp},
 	{keyWebSearch, "Web search", rowChoice, ""},
 	{keyDetails, "Details view", rowToggle, ""},
-	{keyToolGroups, "Group tool calls", rowToggle, "Fold commands, desktop actions and edits in compact view. Click a summary to expand it or press ctrl+t for all details."},
+	{keyToolGroups, "Group tool calls", rowToggle, "Group calls between updates and fold file edits. Click a summary to expand it or press ctrl+t for all details."},
 	{keyPinPrompt, "Pin prompt", rowToggle, "Keep the first line of your prompt at the top when it scrolls out of compact view."},
 	{keyMouse, "Mouse", rowToggle, ""},
 	{keyFileLinks, "File links", rowChoice, fileLinksHelp},

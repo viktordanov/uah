@@ -101,12 +101,13 @@ func (st *Styles) finishLine(it state.Item) string {
 // toolLabels name the tools whose label is not their name's first word in
 // capitals.
 var toolLabels = map[string]string{
-	"Bash":        "RAN",
-	"spawn_agent": "SPAWN", "send_input": "SEND", "wait_agent": "WAIT", "wait": "WAIT",
+	state.BashToolName: "RAN",
+	"spawn_agent":      "SPAWN", "send_input": "SEND", "wait_agent": "WAIT", "wait": "WAIT",
 	"close_agent": "CLOSE", "resume_agent": "RESUME",
-	"apply_patch": "EDIT",
-	"web_search":  "WEB",
-	"advisor":     "ADVISE",
+	"apply_patch":             "EDIT",
+	"web_search":              "WEB",
+	"advisor":                 "ADVISE",
+	state.ComputerUseToolName: "USE",
 }
 
 // toolLabel is a tool's column label: RAN for commands, MCP for a server's
@@ -177,7 +178,7 @@ func agentDoing(it state.Item) string {
 	for _, sub := range slices.Backward(it.Sub) {
 		if sub.Tool == state.ToolCalled || sub.Tool == state.ToolRunning {
 			verb := sub.Name
-			if verb == "Bash" {
+			if verb == state.BashToolName {
 				verb = "Running"
 			}
 

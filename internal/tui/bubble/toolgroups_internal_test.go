@@ -66,14 +66,19 @@ func groupClickAt(m *Model, x, y int) {
 
 func TestClickToolGroup(t *testing.T) {
 	for _, child := range []bool{false, true} {
-		m := groupModel(t, 65, child)
-		x, y := groupCell(t, m, "▶ Ran 65 commands")
+		m := groupModel(t, 6, child)
+		x, y := groupCell(t, m, "▶ Ran 6 commands")
+		_, after := groupCell(t, m, "Build fixed.")
 		groupClickAt(m, x, y)
-		_, now := groupCell(t, m, "▼ Ran 65 commands")
-		assert.Equal(t, y, now, "keep the clicked header under the pointer when the first commands fit")
+		_, now := groupCell(t, m, "▼ Ran 6 commands")
+		assert.Equal(t, y-6, now, "scroll down by the six newly visible rows")
+		_, still := groupCell(t, m, "Build fixed.")
+		assert.Equal(t, after, still)
 		groupCell(t, m, "git show rev-1")
+		groupCell(t, m, "git show rev-6")
 		groupClickAt(m, x+5, now)
-		groupCell(t, m, "▶ Ran 65 commands")
+		_, closed := groupCell(t, m, "▶ Ran 6 commands")
+		assert.Equal(t, y, closed)
 		assert.NotContains(t, m.View().Content, "git show")
 		x, y = groupCell(t, m, "▶ Added build.txt")
 		groupClickAt(m, x, y)
@@ -83,6 +88,84 @@ func TestClickToolGroup(t *testing.T) {
 		groupCell(t, m, "▶ Added build.txt")
 		assert.NotContains(t, m.View().Content, "fixed build")
 	}
+}
+
+func TestClickGroupKeepsReadingPosition(t *testing.T) {
+	m := groupModel(t, 4, false)
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 3})
+	*m = m.anchor()
+	before := m.st.Anchor
+	require.NotEmpty(t, before.Key)
+	x, y := groupCell(t, m, "▶ Ran 4 commands")
+	groupClickAt(m, x, y)
+	_, open := groupCell(t, m, "▼ Ran 4 commands")
+	assert.Equal(t, y-4, open)
+	assert.Equal(t, before, m.st.Anchor)
+	assert.False(t, m.st.NewBelow)
+	groupClickAt(m, x, open)
+	assert.Equal(t, before, m.st.Anchor)
+}
+
+func TestClickTallGroupShowsLastCommand(t *testing.T) {
+	m := groupModel(t, 65, false)
+	x, y := groupCell(t, m, "▶ Ran 65 commands")
+	groupClickAt(m, x, y)
+	groupCell(t, m, "git show rev-65")
+	groupCell(t, m, "Build fixed.")
+	assert.False(t, m.st.Pinned())
+}
+
+func TestClickGroupOnLastVisibleRow(t *testing.T) {
+	m := groupModel(t, 8, false)
+	x, y := groupCell(t, m, "▶ Ran 8 commands")
+	header, _, ok := m.cache.At(x, y, false)
+	require.True(t, ok)
+	for range m.h {
+		if m.st.Anchor.Key == header.Key {
+			break
+		}
+		m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1})
+		*m = m.anchor()
+	}
+	require.Equal(t, header.Key, m.st.Anchor.Key)
+	x, y = groupCell(t, m, "▶ Ran 8 commands")
+	groupClickAt(m, x, y)
+	_, last := groupCell(t, m, "git show rev-8")
+	assert.Equal(t, y, last)
+	x, open := groupCell(t, m, "▼ Ran 8 commands")
+	assert.Equal(t, y-8, open)
+	groupClickAt(m, x, open)
+	assert.Equal(t, header.Key, m.st.Anchor.Key)
+}
+
+func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
+	m := New(t.Context(), Deps{Mouse: true})
+	r := pagedRun("mixed", 6)
+	r.Events = append(r.Events,
+		core.ToolCalled{CallID: "s", Name: "SkillUse", Label: "testing"},
+		core.ToolFinished{CallID: "s", OK: true},
+		core.ToolCalled{CallID: "m", Name: "mcp__ctx__grep"},
+		core.ToolFinished{CallID: "m", OK: true},
+		engine.ToolOutput{CallID: "m", Result: "found the tests"},
+		core.ToolCalled{CallID: "c", Name: "Bash", Label: "go test ./..."},
+		core.ToolFinished{CallID: "c", Detail: "exit 1"},
+		engine.ToolOutput{CallID: "c", Error: "test failed"},
+		core.AssistantMessage{Text: "Checking the failure.", Final: true})
+	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{r}})
+	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 26})
+	x, y := groupCell(t, &m, "▶ 1 skill · 1 MCP call · 1 command · 1 failed")
+	_, after := groupCell(t, &m, "Checking the failure.")
+	groupClickAt(&m, x, y)
+	_, open := groupCell(t, &m, "▼ 1 skill")
+	_, last := groupCell(t, &m, "test failed")
+	_, still := groupCell(t, &m, "Checking the failure.")
+	assert.Equal(t, after, still)
+	assert.Equal(t, y, last, "each result and error takes a row too")
+	assert.Greater(t, y-open, 3)
+	groupCell(t, &m, "found the tests")
+	groupClickAt(&m, x, open)
+	_, closed := groupCell(t, &m, "▶ 1 skill")
+	assert.Equal(t, y, closed)
 }
 
 func TestClickLiveParallelGroup(t *testing.T) {

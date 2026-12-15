@@ -36,7 +36,7 @@ Contents:
 ## Features
 
 - **[Context preparation](#context-preparation):** Markdown modules supply the session’s shell, sandbox, Git and instruction facts. uah appends corrections as the work changes.
-- **[Compact transcript](docs/guide.md#59-compact-transcript)** keeps the first line of your prompt in view. Click a command group or file edit to expand it, or press ctrl+t to see every call and diff.
+- **[Compact transcript](docs/guide.md#59-compact-transcript)** keeps your prompt in view and groups tool calls between updates. Click a group or file edit to expand it, or press ctrl+t to see every call and diff.
 - **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [check disk usage](docs/guide.md#54-list-search-and-delete-sessions) (`uah sessions du`), preview disposable build outputs (`uah sessions prune --caches`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
 - **[Subagents](docs/guide.md#33-subagents-and-agent-files):** Codex's multi-agent tools (`spawn_agent`, `send_input`, `wait_agent`), run in parallel in the background, with roles from Markdown or TOML agent files, per-subagent model and effort, and `fork_context`.
 - **[Goals](docs/guide.md#32-goals):** `/goal <objective>` continues the agent until it marks the goal complete with `update_goal`, up to 16 goal turns in one run, within a token budget, a cap on continuations, and no-progress guards.
@@ -117,7 +117,7 @@ Contents:
 | `@` | Mention a workspace file (fuzzy search) |
 | `$` | Complete a skill's name; a sent `$name` loads the skill for the turn. `[tui] skill_mentions = false` turns both off |
 | ↑ / ↓, 1–9, n, enter, tab | When the agent asks questions: choose an option, pick one by its number, add a note, answer, and go to the next question; the last row takes your own words. A subagent's question (with `[questions] subagents`): esc skips it, ctrl+o shows that agent's transcript. See [Answer the agent's questions](docs/guide.md#31-the-agents-questions) |
-| click ▶ or ▼ | Expand or collapse one command group or file edit |
+| click ▶ or ▼ | Expand or collapse one group of tool calls or a file edit |
 | ctrl+t | Switch between the compact view and all individual calls, full diffs, turns and token totals |
 | ctrl+g | Edit the prompt in `$VISUAL` or `$EDITOR` (vim by default); the saved text comes back as the prompt, with its images. The draft file lives in `~/.uah/editor`, where sandboxed commands cannot reach it |
 | a click on a file path | Peek at the file in an overlay over the session (esc closes it, `e` opens it in the editor, `o` with the system), or open it in `$VISUAL` / `$EDITOR` at its line or with the system's default app, as `[tui] file_links` says |

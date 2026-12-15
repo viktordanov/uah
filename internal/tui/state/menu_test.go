@@ -40,6 +40,18 @@ func TestMenu_MoveAcceptClose(t *testing.T) {
 	s, _ = apply(s, state.MenuClose{Draft: "/re"})
 	assert.False(t, s.MenuOpen("/re"))
 	assert.True(t, s.MenuOpen("/res"), "a new draft opens it again")
+	s, _ = apply(s, state.DraftChanged{Draft: "/res"}, state.DraftChanged{Draft: "/re"})
+	assert.True(t, s.MenuOpen("/re"), "a dismissal only lasts until the draft changes")
+}
+
+func TestEffortMenuReopen(t *testing.T) {
+	const draft = "/effort "
+	s, effects := apply(opened(), state.MenuClose{Draft: draft}, state.DraftChanged{Draft: draft})
+	assert.Equal(t, []state.Effect{state.EffLoadModels{Provider: "openai-codex"}}, effects)
+	assert.False(t, s.MenuOpen(draft), "an unchanged draft stays dismissed")
+	s, effects = apply(s, state.Submit{Text: "/effort"})
+	assert.Equal(t, []state.Effect{state.EffSetDraft{Text: draft}}, effects, "the catalog is already loading")
+	assert.True(t, s.MenuOpen(draft), "a direct or recalled command opens the choices too")
 }
 
 func TestMenu_Mentions(t *testing.T) {
