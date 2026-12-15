@@ -37,7 +37,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	defer cancel()
 	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
 	calls := make(chan string, 8)
-	var failCapture atomic.Bool
+	var failCapture, rpcFailure atomic.Bool
 	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		calls <- string(r.Params.Arguments)
 		tool := "get_app_state"
@@ -77,6 +77,9 @@ func testComputerProtocol(t *testing.T, empty string) {
 			return nil, err
 		}
 		assert.Equal(t, "decline", p.Action)
+		if rpcFailure.Load() {
+			return nil, errors.New("preliminary AX tree\ncapture failed")
+		}
 		if failCapture.Load() {
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("old image")}, &sdk.TextContent{Text: "capture failed"}}}, nil
 		}
@@ -166,18 +169,24 @@ func testComputerProtocol(t *testing.T, empty string) {
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
 	assert.True(t, r.IsError)
-	assert.Contains(t, r.Text, "Desktop observation failed")
+	assert.Contains(t, r.Text, "desktop observation failed")
 	assert.Empty(t, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
 	_, err = c.Call(ctx, click)
 	require.ErrorContains(t, err, "inspect")
 	assert.Empty(t, calls, "a failed observation must invalidate input")
+	rpcFailure.Store(true)
+	_, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
+	require.ErrorContains(t, err, "desktop observation failed")
+	assert.NotContains(t, err.Error(), "preliminary")
+	assert.True(t, c.closed)
+	assert.Contains(t, <-calls, "getScreenshot")
 	require.NoError(t, c.Close())
 	require.NoError(t, c.Close())
 	assert.Equal(t, []string{"session", c.turnID}, released)
 	require.Len(t, calls, 1)
 	assert.JSONEq(t, `{"hook_event_name":"Stop","session_id":"session","turn_id":"`+c.turnID+`"}`, <-calls)
-	assert.EqualValues(t, 6, approvals.Load())
+	assert.EqualValues(t, 7, approvals.Load())
 }
 
 // An interrupted action can still be in flight when the run's closers
@@ -596,7 +605,7 @@ func TestComputerCaptureErrorBoundary(t *testing.T) {
 		for _, raw := range []string{"preliminary AX tree", "preliminary AX tree\ncapture failed"} {
 			ambiguous := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: raw}}})
 			require.NotContains(t, ambiguous.Text, "preliminary")
-			require.Contains(t, ambiguous.Text, "Desktop observation failed")
+			require.Contains(t, ambiguous.Text, "desktop observation failed")
 		}
 	}
 }

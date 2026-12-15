@@ -35,16 +35,17 @@ func (a computerInput) result(result *sdk.CallToolResult) Result {
 	return out
 }
 
+const captureFailure = "desktop observation failed. Inspect or capture this app again"
+
 // The plugin appends its diagnostic after any partial state. Discard
 // preliminary trees, structured content and images from failed captures.
 func (a computerInput) observationError(items []sdk.Content) string {
-	const fallback = "Desktop observation failed. Inspect or capture this app again."
 	if len(items) == 0 {
-		return fallback
+		return captureFailure
 	}
 	last, ok := items[len(items)-1].(*sdk.TextContent)
 	if !ok {
-		return fallback
+		return captureFailure
 	}
 	diagnostic := last.Text
 	if a.boundary != "" {
@@ -57,11 +58,11 @@ func (a computerInput) observationError(items []sdk.Content) string {
 			text, ok := item.(*sdk.TextContent)
 			return ok && strings.Contains(text.Text, a.boundary)
 		}) {
-			return fallback
+			return captureFailure
 		}
 	}
 	if strings.TrimSpace(diagnostic) == "" {
-		return fallback
+		return captureFailure
 	}
 
 	return strings.TrimSpace(diagnostic)

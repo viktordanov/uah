@@ -222,6 +222,9 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 	if err != nil {
 		c.closed = true
+		if input.boundary != "" {
+			return Result{}, errors.New(captureFailure)
+		}
 		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
 	}
 
