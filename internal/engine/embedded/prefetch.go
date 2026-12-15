@@ -270,7 +270,7 @@ func (r prefetchRegistry) Resolve(name string) (tool.Translator, bool) {
 	r.p.mu.Lock()
 	blocked := r.p.desktopAtRequest || r.p.desktopRunning()
 	r.p.mu.Unlock()
-	if blocked {
+	if ok && blocked {
 		return desktopBusyRefusal{t}, true
 	}
 	if g, gated := t.(gatedTranslator); ok && gated {
@@ -286,14 +286,6 @@ func (desktopBusyRefusal) Translate(tool.Context, llm.ToolCall) tool.CallStatus 
 	// ToolFinished shortens details to 160 runes. Omit the variable
 	// tool name so the session always sees the refusal marker.
 	return tool.ErrorStatus("Wait for the pending desktop action to finish; until then "+toolpolicy.Refused, 0)
-}
-
-func (t desktopBusyRefusal) TranslateResult(id string, status tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
-	if t.Translator != nil {
-		return t.Translator.TranslateResult(id, status, ops)
-	}
-	// Match the coordinator's rendering of an unresolved tool on replay.
-	return llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: status.Error}}}, nil
 }
 
 // prefetched waits for the call's decision, or decides it now when none

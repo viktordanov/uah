@@ -617,7 +617,7 @@ func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
 	_, err = s.SteerNow("try again")
 	require.NoError(t, err)
 	f = ev.until("second competing call finishes", isA[core.ToolFinished]).(core.ToolFinished)
-	require.Contains(t, f.Detail, "pending desktop action")
+	require.Contains(t, f.Detail, "not available")
 	require.Never(t, func() bool { return len(e.llm.Requests()) > 3 }, 250*time.Millisecond, 10*time.Millisecond)
 	require.NoFileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
 	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
