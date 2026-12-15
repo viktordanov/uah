@@ -225,12 +225,12 @@ func (st *Styles) panelLines(s state.State, f Frame) []string {
 	if s.ModelPicker != nil {
 		return st.modelPickerLines(s, f.Width)
 	}
-	if items := s.MenuRows(f.Draft); len(items) > 0 {
+	if items, index := s.MenuRows(f.Draft); len(items) > 0 {
 		var out []string
 		for i, it := range items {
 			label := fmt.Sprintf("%-16s", it.Label)
 			line := "  " + st.bold.Render(label) + "  " + st.dim.Render(it.Help)
-			if i == s.Menu.Index {
+			if i == index {
 				line = st.selected.Render("› "+label) + "  " + st.dim.Render(it.Help)
 			}
 			out = append(out, ansi.Truncate(line, f.Width, "…"))

@@ -117,15 +117,16 @@ func (s State) Suggestions(draft string) []Suggestion {
 	return s.argSuggestions(name, arg)
 }
 
-// MenuRows keeps keyboard navigation and rendering on the same list.
-// Persistent can follow all six ranked levels.
-func (s State) MenuRows(draft string) []Suggestion {
+// MenuRows keeps navigation, selection and rendering on the same list.
+// Persistent can follow all six ranked levels. A provider response may
+// shorten the list after the user has already moved the selection.
+func (s State) MenuRows(draft string) ([]Suggestion, int) {
 	items := s.Suggestions(draft)
-	if strings.HasPrefix(draft, "/effort ") {
-		return items
+	if !strings.HasPrefix(draft, "/effort ") {
+		items = items[:min(menuSize, len(items))]
 	}
 
-	return items[:min(menuSize, len(items))]
+	return items, min(s.Menu.Index, len(items)-1)
 }
 
 func commandSuggestions(prefix string) []Suggestion {
@@ -156,6 +157,12 @@ func (s State) argSuggestions(name, arg string) []Suggestion {
 	case "speed":
 		values = s.speeds()
 	case "effort":
+		// Preview the bundled levels on this copy until the provider
+		// responds. The actual load and session validation still run.
+		if _, loaded := s.catalog(); !loaded {
+			bundled := models.Bundled(s.Settings.Provider)
+			s.Menu.Models = &bundled
+		}
 		values = s.efforts()
 	case "adaptive":
 		return s.adaptiveSuggestions(arg)
@@ -301,15 +308,16 @@ func (s *State) onMenu(ev any) (effects []Effect, ok bool) {
 
 		return effects, true
 	case MenuMove:
-		if n := len(s.MenuRows(e.Draft)); n > 0 {
-			s.Menu.Index = ((s.Menu.Index+e.Delta)%n + n) % n
+		items, index := s.MenuRows(e.Draft)
+		if n := len(items); n > 0 {
+			s.Menu.Index = ((index+e.Delta)%n + n) % n
 		}
 	case MenuAccept:
-		items := s.MenuRows(e.Draft)
+		items, index := s.MenuRows(e.Draft)
 		if len(items) == 0 {
 			return nil, true
 		}
-		picked := items[min(s.Menu.Index, len(items)-1)]
+		picked := items[index]
 		s.Menu.Index = 0
 		if effects, ok := s.acceptImage(e.Draft, picked); ok {
 			return effects, true
@@ -330,11 +338,11 @@ func (s *State) onMenu(ev any) (effects []Effect, ok bool) {
 // menuEnter runs the selected command, or accepts the selection when it
 // still needs an argument or is a file; ok is false with no menu.
 func (s *State) menuEnter(draft string) (effects []Effect, ok bool) {
-	items := s.MenuRows(draft)
+	items, index := s.MenuRows(draft)
 	if len(items) == 0 {
 		return nil, false // an ordinary enter
 	}
-	picked := items[min(s.Menu.Index, len(items)-1)]
+	picked := items[index]
 	s.Menu.Index = 0
 	if effects, ok := s.acceptImage(draft, picked); ok {
 		return effects, true
