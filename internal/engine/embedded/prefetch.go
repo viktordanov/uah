@@ -55,7 +55,8 @@ type prefetcher struct {
 	sessionID session.ID
 	// note, when set, records a response's calls for the auto-reviewer
 	// before the decisions start.
-	note func([]llm.ToolCall)
+	note     func([]llm.ToolCall)
+	clearing func() bool
 
 	mu               sync.Mutex
 	pending          map[string]*decision
@@ -205,6 +206,11 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 			continue
 		}
 		t, ok := p.registry.Resolve(call.Name)
+		// Check after Resolve captures the generation. A clear before
+		// this point blocks even the hook; a later one invalidates the job.
+		if call.Name == mcp.ComputerTool && p.clearing != nil && p.clearing() {
+			continue
+		}
 		g, gated := t.(gatedTranslator)
 		if !ok || !gated {
 			continue

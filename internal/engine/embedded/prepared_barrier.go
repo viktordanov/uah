@@ -71,9 +71,9 @@ type liveClear struct {
 }
 
 func (c *compactor) reserveClear() {
-	c.invalidateDesktop()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.invalidateDesktop()
 	if c.clear == nil || c.clear.ready == nil {
 		c.clear = &liveClear{ready: make(chan struct{})}
 	}

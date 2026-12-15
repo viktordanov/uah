@@ -230,6 +230,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	// A newer journaled marker can outlive a stale sidecar.
 	comp.pendingClearID = cmp.Or(clearRequestID(s.clearID), opts.ClearID)
+	prefetch.clearing = comp.clearing
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {

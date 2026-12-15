@@ -145,14 +145,23 @@ var errTooLarge = errors.New("the context does not fit the model's window")
 // requestCompaction compacts (or clears) before the next model request;
 // focus is what the summary should focus on (manual only).
 func (c *compactor) requestCompaction(t compaction.Trigger, focus, clearID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if t == compaction.TriggerClear {
 		c.invalidateDesktop()
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if t == compaction.TriggerClear || c.pending != compaction.TriggerClear {
 		c.pending, c.focus, c.pendingClearID = t, focus, clearID
 	}
+}
+
+// A response that arrives with a clear pending was requested before
+// the reset: claimResponse cannot start a new request until it finishes.
+func (c *compactor) clearing() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.clearingLocked() || c.clearErr != nil
 }
 
 // A live clear can wait indefinitely for the very desktop action it
