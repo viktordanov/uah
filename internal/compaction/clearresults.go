@@ -56,9 +56,34 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 	if next != nil {
 		next.ClearedResults = occurrences(pending)
 		next.OverlappingResults = occurrences(overlap)
+		// Measurement and the window check project the retained tail
+		// before the engine rebuilds the markers from the turn log.
+		next.SupersededCalls = rec.remainingDuplicates(pending, seen)
 	}
 
 	return visible
+}
+
+func (rec Record) remainingDuplicates(pending, seen map[string]int) map[string]map[int]bool {
+	if len(rec.SupersededCalls) == 0 {
+		return nil
+	}
+	out := make(map[string]map[int]bool)
+	for id, markers := range rec.SupersededCalls {
+		if pending[id] == 0 {
+			continue
+		}
+		for n := range markers {
+			if n > seen[id] {
+				if out[id] == nil {
+					out[id] = map[int]bool{}
+				}
+				out[id][n-seen[id]] = true
+			}
+		}
+	}
+
+	return out
 }
 
 func counts(ids []string) map[string]int {

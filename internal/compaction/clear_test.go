@@ -45,6 +45,27 @@ func TestClear_LateResultAcrossAnotherSummary(t *testing.T) {
 	assert.Equal(t, tail[2:], got[1:])
 }
 
+func TestClear_DuplicatesInRetainedTail(t *testing.T) {
+	input := []llm.Item{msg(llm.RoleSystem, "sys"), call("same")}
+	clear, err := compaction.NewClear(input, time.Now())
+	require.NoError(t, err)
+	clear.ClearedResults = []string{"same"}
+	clear.SupersededCalls = map[string]map[int]bool{"same": {2: true}}
+	input = append(input, call("same"), result("same", "refused"), msg(llm.RoleUser, "next"))
+	input = append(input, call("same"), call("same"), result("same", "refused"), result("same", "private"))
+	input = append(input, call("same"), result("same", "fresh"), msg(llm.RoleUser, "pending"))
+	rec, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: input, Trigger: compaction.TriggerManual, Latest: &clear,
+	}, compaction.Env{Window: 100_000, Settings: compaction.Settings{KeepCalls: 3}, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		return compaction.Summary{Text: "summary"}, nil
+	}})
+	require.NoError(t, err)
+	require.Greater(t, rec.Covered, clear.Covered)
+	tail := compaction.ProjectTail(input[1+rec.Covered:], rec)
+	assert.Equal(t, input[len(input)-3:], tail[len(tail)-3:])
+	assert.NotContains(t, fmt.Sprint(tail), "private")
+}
+
 func TestClear_OverlappingReuseCannotRevealDesktopResult(t *testing.T) {
 	history := []llm.Item{msg(llm.RoleSystem, "sys"), call("same")}
 	clear, err := compaction.NewClear(history, time.Now())
