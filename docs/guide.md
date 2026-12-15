@@ -542,6 +542,8 @@ The flag applies to this TUI invocation only. `computer_use` must be allowed by 
 
 What the agent's commands can do without asking, and who answers when one asks.
 
+After one approval prompt, the next prompt asks you to select an option and then press **Enter**. This prevents a held key from approving a different action. Sending a new message restores the one-key shortcut for its first ordinary approval. Computer Use always requires a separate **Enter** when it asks.
+
 ### 4.1 Permission modes
 
 The permission mode picks the sandbox and who answers an escalation; shift+tab cycles it, and the footer shows it:
