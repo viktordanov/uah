@@ -400,4 +400,14 @@ func TestComputerApprovalResizeCorrection(t *testing.T) {
 	a, _ = m.st.PendingApproval()
 	assert.Empty(t, a.Selected)
 	assert.False(t, a.Answered)
+
+	m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "text", Decision: approval.Decline})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "tool", Command: "check", MCPTool: "check"})
+	m.View().OnDraw()
+	press('a')
+	resize(90, 30)
+	press(term.KeyEnter)
+	a, _ = m.st.PendingApproval()
+	assert.Empty(t, a.Selected)
+	assert.False(t, a.Answered)
 }
