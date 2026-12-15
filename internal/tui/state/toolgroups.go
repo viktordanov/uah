@@ -1,6 +1,7 @@
 package state
 
 import (
+	"math"
 	"slices"
 
 	"github.com/viktordanov/uah/internal/patch"
@@ -215,9 +216,21 @@ func (s *State) toggleToolGroup(e ToggleToolGroup) {
 		}
 	}
 	s.Selection, s.click, s.pressed = nil, clicks{}, nil
-	// Reuse the normal exact scroll path. Keep the header under the
-	// pointer even if the group grows taller than the whole window.
 	s.clearPendingScroll()
+	if len(s.Items[i].Diff) == 0 {
+		// Keep following the tail, or keep the same bottom row while
+		// reading history. Layout then scrolls by the exact height added.
+		// If the header itself was the bottom row, follow the last call
+		// instead. The viewport clamps the line to its last physical row.
+		if g.Expanded && s.Anchor.Key == g.First {
+			s.Anchor = TextPos{}
+			s.moveFrom = TextPos{Key: g.Last, Line: math.MaxInt}
+			s.moveLines, s.moveEdge = 0, 0
+		}
+
+		return
+	}
+	// A file edit opens at the start of its diff.
 	s.Anchor = TextPos{}
 	s.moveFrom = TextPos{Key: g.First, Line: 1}
 	s.moveLines, s.moveEdge = -max(0, e.Below), 0

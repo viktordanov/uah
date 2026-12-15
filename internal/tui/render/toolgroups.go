@@ -111,16 +111,10 @@ func (c *Cache) ToolGroupAt(s *state.State, x, y int) (state.ToggleToolGroup, bo
 		return none, false
 	}
 	below := len(c.rows) - 1 - row
-	if !g.Expanded {
+	if !g.Expanded && len(s.Items[i].Diff) > 0 {
 		// At the bottom a stationary header would reveal no content. Let
-		// it rise enough for the start of the group to come into view.
+		// it rise enough for the start of the diff to come into view.
 		show := min(5, max(1, len(c.rows)/3))
-		if g.Active() > 0 {
-			// Let all the parallel rows come into view when they fit.
-			show = min(g.Count, max(1, len(c.rows)-1))
-		} else if len(s.Items[i].Diff) == 0 {
-			show = min(show, g.Count)
-		}
 		below = max(below, show)
 	}
 
