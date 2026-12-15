@@ -12,6 +12,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
@@ -91,18 +92,44 @@ func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
 		factResult("desktop", contextbuilder.ToolCallRunningPayload),
 	}
-	assert.Equal(t, []string{"desktop"}, clearedDesktopCalls(covered), "the job finished after the cut but before the rebuilt turn")
-	assert.Empty(t, clearedDesktopCalls(append(covered, factResult("desktop", "final"))))
+	h := newToolHistory()
+	assert.Equal(t, []string{"desktop"}, h.clearedDesktopCalls(covered), "the job finished after the cut but before the rebuilt turn")
+	assert.Empty(t, h.clearedDesktopCalls(append(covered, factResult("desktop", "final"))))
 }
 
 func TestClearOverlappingCallsBeforeCut(t *testing.T) {
 	desktop := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}}
 	other := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}}
 	for _, calls := range [][]llm.Item{{desktop, desktop}, {desktop, other}, {other, desktop}} {
-		rec := compaction.Record{ClearedResults: clearedDesktopCalls(calls)}
+		h := newToolHistory()
+		h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "one", Response: llm.Response{Output: calls[:1]}}})
+		h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ModelResponse{TurnID: "two", Response: llm.Response{Output: calls[1:]}}})
+		rec := compaction.Record{ClearedResults: h.clearedDesktopCalls(calls)}
 		tail := []llm.Item{factResult("id", "refused"), factResult("id", "private"), other, factResult("id", "fresh")}
 		assert.Equal(t, tail[2:], compaction.ProjectTail(tail, rec))
 	}
+}
+
+func TestClearDuplicateInOneResponse(t *testing.T) {
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
+	require.NoError(t, err)
+	c := compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"), emit: func(core.Event) {}}
+	h := newToolHistory()
+	calls := []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}},
+	}
+	h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "turn", Response: llm.Response{Output: calls}}})
+	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}}}
+	input = append(input, calls...)
+	input = append(input, factResult("id", "refused"))
+	job := &compactionJob{done: make(chan struct{}), cancel: func() {}}
+	c.run(t.Context(), job, llm.Request{Input: input}, llm.RequestOptions{}, compactionAsk{trigger: compaction.TriggerClear, history: h})
+	rec, _, err := c.log.Last()
+	require.NoError(t, err)
+	require.NotNil(t, rec)
+	tail := []llm.Item{calls[0], factResult("id", "fresh")}
+	assert.Equal(t, tail, compaction.ProjectTail(tail, *rec))
 }
 
 func TestClearDropsQueuedDesktopResult(t *testing.T) {

@@ -28,17 +28,18 @@ import (
 // builder. It holds small terminal facts, never whole tool payloads. The
 // startup pass in lastUsage seeds it, then the store observer adds to it.
 type toolHistory struct {
-	mu        sync.Mutex
-	workspace string
-	calls     map[turnCall]toolStart
-	counts    map[string]int
-	overlap   map[marker]bool
-	launches  map[shellKey][]toolStart
-	notes     map[string]int
-	notices   []patchResult
-	events    []toolEvent
-	seeded    int
-	built     toolBoundary
+	mu         sync.Mutex
+	workspace  string
+	calls      map[turnCall]toolStart
+	counts     map[string]int
+	overlap    map[marker]bool
+	superseded map[marker]bool
+	launches   map[shellKey][]toolStart
+	notes      map[string]int
+	notices    []patchResult
+	events     []toolEvent
+	seeded     int
+	built      toolBoundary
 }
 
 func newToolHistory() *toolHistory {
@@ -106,7 +107,16 @@ func (h *toolHistory) record(_ session.ID, item sessionstore.Item) {
 			if call.Name == tool.ViewImageName {
 				start.imagePath = compaction.Argument(call.Arguments, "path")
 			}
-			h.calls[turnCall{d.TurnID, call.CallID}] = start
+			key := turnCall{d.TurnID, call.CallID}
+			// The coordinator schedules only the last call for each
+			// (turn, ID), but the builder keeps every response entry.
+			if prev, exists := h.calls[key]; exists {
+				if h.superseded == nil {
+					h.superseded = make(map[marker]bool)
+				}
+				h.superseded[prev.at] = true
+			}
+			h.calls[key] = start
 		}
 	case sessionstore.ToolCallStatus:
 		h.status(d, seq)
