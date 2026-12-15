@@ -10,7 +10,31 @@ import (
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
+	"github.com/viktordanov/uah/internal/tui/state"
 )
+
+func TestSuccessorApprovalScope(t *testing.T) {
+	for _, tc := range []struct {
+		request session.ApprovalRequested
+		scope   approval.Answer
+		label   string
+		target  string
+	}{
+		{session.ApprovalRequested{MCPTool: "search"}, approval.ApproveTool, "a Always", "search"},
+		{session.ApprovalRequested{ProposedPrefix: []string{"git", "show"}}, approval.ApprovePrefix, "s Always", "git show"},
+		{session.ApprovalRequested{GrantRoot: "/project"}, approval.ApproveGrant, "w Session", "/project"},
+	} {
+		tc.request.ID, tc.request.Command = "second", "check"
+		s := apply(base(), session.ApprovalRequested{ID: "first"}, session.ApprovalResolved{ID: "first", Decision: approval.Decline},
+			tc.request, state.SelectAccess{Scope: tc.scope})
+		for _, w := range []int{16, 24, 40} {
+			plain := screenAt(s, "", w)
+			for _, label := range []string{"› " + tc.label, "Enter", tc.target} {
+				assert.Contains(t, plain, label, "width %d", w)
+			}
+		}
+	}
+}
 
 func TestComputerUseApproval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{

@@ -30,7 +30,7 @@ func (st *Styles) commandApproval(a state.Approval, w int, choices bool) []strin
 	case a.Escalation:
 		title = "Run outside the sandbox?"
 	}
-	inner := max(w-4, panelMin)
+	inner := max(w-4, 1)
 	var body []string
 	if a.Justification != "" {
 		body = append(body, st.italic.Render("Reason: "+oneLine(a.Justification)))
@@ -76,10 +76,50 @@ func (st *Styles) commandApproval(a state.Approval, w int, choices bool) []strin
 		}
 	}
 	keys, labels = append(keys, "n"), append(labels, "No, and tell the agent what to do differently")
+	// Leave room for the selection marker, shortcut and spaces. Keep
+	// the scope visible even when the confirmation hint replaces the
+	// shortcuts. A compact grant names its target on separate rows.
+	body = append(body, compactChoices(a, inner, keys, labels, append(answers, approval.Decline))...)
 	body = append(body, "")
 	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), selected, inner)...)
 
 	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc no", w)
+}
+
+const alwaysLabel = "Always"
+
+func compactChoices(a state.Approval, inner int, keys, labels []string, answers []approval.Answer) []string {
+	var targets []string
+	for i, answer := range answers {
+		if ansi.StringWidth(labels[i])+4 <= inner {
+			continue
+		}
+		var title, value string
+		switch answer {
+		case approval.ApprovePrefix:
+			labels[i], title, value = alwaysLabel, "Prefix", strings.Join(a.Prefix, " ")
+		case approval.ApproveTool:
+			labels[i], title, value = alwaysLabel, "Tool", a.MCPTool
+		case approval.ApproveGrant:
+			labels[i], title, value = "Session", "Writes to", a.GrantRoot
+		case approval.Approve:
+			labels[i] = "Once"
+		case approval.Decline:
+			labels[i] = "Decline"
+		}
+		if title != "" {
+			header := keys[i] + " " + title + ":"
+			value = approvalLabel(value)
+			if ansi.StringWidth(header+" "+value) <= inner {
+				targets = append(targets, header+" "+value)
+			} else {
+				targets = append(targets, header)
+				targets = append(targets, strings.Split(ansi.Hardwrap(value, inner, true), "\n")...)
+			}
+		}
+	}
+
+	return targets
 }
 
 // Keep each choice on one physical row without turning embedded
@@ -160,7 +200,7 @@ func (st *Styles) computerPage(a state.Approval, w, h, page int) approvalPage {
 func computerChoices(a state.Approval, inner int) ([]string, []string, int) {
 	once, session, always := "Allow once", "Allow for this session", "Allow for all sessions"
 	if inner < 4+len(always) {
-		once, session, always = "Once", "Session", "Always"
+		once, session, always = "Once", "Session", alwaysLabel
 	}
 	selected := -1
 	var keys, labels []string
