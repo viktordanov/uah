@@ -107,6 +107,62 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 	}
 }
 
+func TestEmbedded_ComputerUseDirectResume(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, parent string
+		main                 bool
+	}{
+		{"legacy child", session.SourceSubagent, "owner", false},
+		{"legacy parent", session.SourceRun, "owner", false},
+		{"child source", session.SourceSubagent, "", false},
+		{"main", session.SourceTUI, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "before"},
+				fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			dir := filepath.Join(e.StateDir, "sessions")
+			const id = "00000000-0000-4000-8000-000000000003"
+			first, err := session.Open(t.Context(), e.embedded(), session.Options{
+				ID: id, SessionsDir: dir, Settings: e.settings(), Source: tc.source, Parent: tc.parent,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = first.Close() })
+			ask(t, first, &events{t: t, s: first}, "start")
+			require.NoError(t, first.Close())
+
+			// A direct TUI resume knows the UUID, but supplies no parent.
+			eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, AskUser: true})
+			s, err := session.Open(t.Context(), eng, session.Options{
+				ID: id, SessionsDir: dir, Settings: e.settings(), Source: session.SourceTUI, Resumed: true, Interactive: true,
+			})
+			require.NoError(t, err)
+			defer s.Close()
+			ev := &events{t: t, s: s}
+			_, err = s.Submit("list apps")
+			require.NoError(t, err)
+			event := ev.until("desktop decision", func(e core.Event) bool {
+				return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e)
+			})
+			if tc.main {
+				require.IsType(t, session.ApprovalRequested{}, event)
+				require.NoError(t, s.Resolve(event.(session.ApprovalRequested).ID, approval.Decline))
+				ev.finished()
+			} else {
+				require.IsType(t, core.RunFinished{}, event, "a child must not prompt for desktop access")
+			}
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 3)
+			for _, name := range []string{"computer_use", "request_user_input"} {
+				_, offered := reqs[1].Tools[name]
+				assert.Equal(t, tc.main, offered, name)
+			}
+			if !tc.main {
+				assert.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "not available")
+			}
+		})
+	}
+}
+
 func TestEmbedded_ClearWithdrawsDesktopConsent(t *testing.T) {
 	for _, mode := range []string{"direct", "prepared"} {
 		t.Run(mode, func(t *testing.T) {

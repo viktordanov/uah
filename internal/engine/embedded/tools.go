@@ -88,7 +88,7 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	}
 	registry = withPatch(registry, offersPatch(w.e.models, req), w.patchGate(approvals, req))
 	registry = w.withAgents(registry, req)
-	registry = withQuestions(registry, questionTranslator{offered: w.offersQuestions(req), subagent: isSubagent(req.SessionID), ctx: approvals, ask: w.askUser})
+	registry = withQuestions(registry, questionTranslator{offered: w.offersQuestions(req), subagent: w.childSession(req.SessionID), ctx: approvals, ask: w.askUser})
 	registry = withGoals(registry, goalTranslator{offered: w.offersGoals(req), root: !isSubagent(req.SessionID), ctx: approvals, goal: w.goal})
 	offered, refused := w.offersAdvisor(req)
 	w.e.advisorRuns.Store(req.SessionID, offered && !refused)
@@ -104,8 +104,11 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	return registry, nil
 }
 
+// The session knows about children whose IDs predate the subagent prefix.
+func (w *wiring) childSession(id string) bool { return w.subagent || isSubagent(id) }
+
 func (w *wiring) computer(approvals context.Context, req core.Request, scope *scope) *mcp.Computer {
-	if !w.e.cfg.ComputerUse || w.askHuman == nil || w.subagent || isSubagent(req.SessionID) ||
+	if !w.e.cfg.ComputerUse || w.askHuman == nil || w.childSession(req.SessionID) ||
 		scope.closed() || scope != nil && scope.NeverAsk || slices.Contains(req.DisallowedTools, mcp.ComputerTool) {
 		return nil
 	}
