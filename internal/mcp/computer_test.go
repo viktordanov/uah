@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -189,6 +190,42 @@ func testComputerProtocol(t *testing.T, empty string) {
 	assert.EqualValues(t, 7, approvals.Load())
 }
 
+// Observe the write from outside computerConnection: its deferred stop
+// must have run before the test cancels the action. The blocked-write
+// case is covered separately by TestComputerShutdownDuringBlockedWrite.
+type cleanupTransport struct {
+	sdk.Transport
+	written chan struct{}
+}
+
+func (t cleanupTransport) Connect(ctx context.Context) (sdk.Connection, error) {
+	conn, err := t.Transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return cleanupConnection{conn, t.written}, nil
+}
+
+type cleanupConnection struct {
+	sdk.Connection
+	written chan struct{}
+}
+
+func (c cleanupConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
+	if err := c.Connection.Write(ctx, msg); err != nil {
+		return err
+	}
+	if req, ok := msg.(*jsonrpc.Request); ok && req.Method == "tools/call" {
+		select {
+		case c.written <- struct{}{}:
+		default:
+		}
+	}
+
+	return nil
+}
+
 // An interrupted action can still be in flight when the run's closers
 // run. A failed REPL hook must not strand the native cursor.
 func TestComputerInterruptedCleanup(t *testing.T) {
@@ -214,15 +251,17 @@ func TestComputerInterruptedCleanup(t *testing.T) {
 	defer ss.Close()
 	c := NewComputer(run, "thread", func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }, nil)
 	var released []string
-	c.launch = func() (*computerLaunch, error) {
-		return &computerLaunch{transport: client, release: func(cleanup context.Context, thread, turn string) error {
-			assert.NoError(t, cleanup.Err())
-			_, ok := cleanup.Deadline()
-			assert.True(t, ok)
-			released = append(released, thread, turn)
-			return nil
-		}}, nil
-	}
+	c.runtime = &computerLaunch{transport: client, release: func(cleanup context.Context, thread, turn string) error {
+		assert.NoError(t, cleanup.Err())
+		_, ok := cleanup.Deadline()
+		assert.True(t, ok)
+		released = append(released, thread, turn)
+
+		return nil
+	}}
+	written := make(chan struct{}, 1)
+	c.client, err = sdk.NewClient(implementation, nil).Connect(ctx, cleanupTransport{c.runtime, written}, nil)
+	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() {
 		_, err := c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Fixture"}`))
@@ -234,10 +273,11 @@ func TestComputerInterruptedCleanup(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("action did not start")
 	}
-	// The SDK serializes writes. A ping reply proves the original Write
-	// returned and disarmed its cancellation callback. A server read alone
-	// cannot distinguish this case from cancellation during a blocked write.
-	require.NoError(t, ss.Ping(ctx, nil))
+	select {
+	case <-written:
+	case <-ctx.Done():
+		t.Fatal("action write did not finish")
+	}
 	interrupt()
 	require.ErrorContains(t, c.Close(), "rejected turn cleanup")
 	require.Error(t, <-done)
