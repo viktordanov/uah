@@ -234,6 +234,10 @@ func TestComputerInterruptedCleanup(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("action did not start")
 	}
+	// The SDK serializes writes. A ping reply proves the original Write
+	// returned and disarmed its cancellation callback. A server read alone
+	// cannot distinguish this case from cancellation during a blocked write.
+	require.NoError(t, ss.Ping(ctx, nil))
 	interrupt()
 	require.ErrorContains(t, c.Close(), "rejected turn cleanup")
 	require.Error(t, <-done)
