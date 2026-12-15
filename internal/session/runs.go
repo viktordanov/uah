@@ -138,22 +138,17 @@ func (s *Session) onRunEvent(e core.Event) {
 		s.hooks.runID = v.RunID
 	case core.ToolCalled:
 		if !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
-			// A desktop action can only start alone. While Bash runs a
-			// refusal must neither hold the queue nor replace Bash's ID.
-			prev, tracked := s.hooks.tools[v.CallID]
-			if !tracked || prev.response == s.hooks.response {
-				// The coordinator schedules only the last occurrence in
-				// a response. An older response's command is still live.
-				if v.Name == mcp.ComputerTool {
-					delete(s.hooks.tools, v.CallID)
-				} else {
-					s.hooks.tools[v.CallID] = trackedCall{v, s.hooks.response}
-				}
+			// The last occurrence wins during translation. Once started,
+			// operations are independent of any later reuse of this ID.
+			if v.Name == mcp.ComputerTool {
+				delete(s.hooks.tools, v.CallID)
+			} else {
+				s.hooks.tools[v.CallID] = v
 			}
-			s.hooks.desktopDeciding = v.Name == mcp.ComputerTool && len(s.hooks.tools) == 0
+			s.hooks.desktopDeciding = v.Name == mcp.ComputerTool && len(s.hooks.tools) == 0 && len(s.hooks.running) == 0
 		}
 	case core.ToolStarted:
-		s.hooks.rememberDesktop(v)
+		s.hooks.rememberStart(v)
 	case core.TurnStarted:
 		s.modelBusy = true
 		// Translation has finished even if a duplicate ID suppressed
@@ -164,7 +159,6 @@ func (s *Session) onRunEvent(e core.Event) {
 		s.hooks.desktopAtRequest = len(s.hooks.desktopCalls) != 0
 	case core.ModelResponded:
 		s.modelBusy = false
-		s.hooks.response++
 	case core.ToolFinished:
 		s.postToolUse(v)
 		s.sendAfterTool()
@@ -223,6 +217,7 @@ func (s *Session) onEnded(m evEnded) bool {
 	s.state = StateIdle
 	s.restartAfterStop = false
 	clear(s.hooks.tools)
+	clear(s.hooks.running)
 	clear(s.hooks.desktopCalls)
 	s.hooks.desktopDeciding = false
 	s.hooks.desktopAtRequest = false

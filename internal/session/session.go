@@ -264,7 +264,7 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		in:          make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)),
 		ctx: runCtx, stop: stop, done: make(chan struct{}),
 		settings: opts.Settings, state: StateIdle, sent: map[string]bool{}, afterTool: map[string]bool{},
-		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]trackedCall{}},
+		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
 		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]openQuestions{}, askOverride: opts.Ask, policy: opts.Tools,
 		askUserOverride: opts.AskUser, subagent: opts.Parent != "" || opts.Source == SourceSubagent || strings.HasPrefix(id, SubagentIDPrefix),
 		sessionsDir: opts.SessionsDir, cacheLease: use.managed(id), shell: opts.Shell, shells: map[string]context.CancelFunc{},

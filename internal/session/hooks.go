@@ -21,11 +21,6 @@ import (
 // maxStopContinuations stops Stop hooks from keeping the agent going forever.
 const maxStopContinuations = 5
 
-type trackedCall struct {
-	call     core.ToolCalled
-	response uint64
-}
-
 // hookState is what the session keeps for its hooks. The loop goroutine owns
 // it; hook jobs only read runner.
 type hookState struct {
@@ -38,12 +33,12 @@ type hookState struct {
 	checking []pendingInput
 	// startContext is SessionStart hook context for the first message.
 	startContext     []string
-	tools            map[string]trackedCall
-	response         uint64
-	desktopDeciding  bool              // a solo desktop call waiting for translation or a hook
-	desktopCalls     map[string]bool   // operation ID, independent of steered call IDs
-	desktopAtRequest bool              // the response cannot act without the pending desktop result
-	desktop          map[string]string // operation ID to dispatched arguments
+	tools            map[string]core.ToolCalled // pending translation, by call ID
+	running          map[string]core.ToolCalled // dispatched, by operation ID
+	desktopDeciding  bool                       // a solo desktop call waiting for translation or a hook
+	desktopCalls     map[string]bool            // operation ID, independent of steered call IDs
+	desktopAtRequest bool                       // the response cannot act without the pending desktop result
+	desktop          map[string]string          // operation ID to dispatched arguments
 	runID            string
 	stopGen          int
 	stopStreak       int
@@ -167,9 +162,21 @@ func (s *Session) onStopChecked(m evStopChecked) {
 	s.goIdle(false)
 }
 
-func (h *hookState) rememberDesktop(start core.ToolStarted) {
+func (h *hookState) rememberStart(start core.ToolStarted) {
 	h.desktopDeciding = false
-	if start.Name != mcp.ComputerTool || start.OpID == "" || (start.OpType != "" && start.OpType != "remote_job") {
+	if start.OpID == "" {
+		return
+	}
+	if call, ok := h.tools[start.CallID]; ok {
+		delete(h.tools, start.CallID)
+		if h.running == nil {
+			h.running = make(map[string]core.ToolCalled)
+		}
+		h.running[start.OpID] = call
+
+		return
+	}
+	if start.Name != mcp.ComputerTool || (start.OpType != "" && start.OpType != "remote_job") {
 		return
 	}
 	if h.desktopCalls == nil {
@@ -191,8 +198,7 @@ func (s *Session) desktopDispatched(id, arguments string) {
 
 // postToolUse runs PostToolUse hooks for a finished tool; they only observe.
 func (s *Session) postToolUse(f core.ToolFinished) {
-	entry, ok := s.hooks.tools[f.CallID]
-	called := entry.call
+	called, ok := s.hooks.running[f.OpID]
 	if s.hooks.desktopCalls[f.OpID] {
 		delete(s.hooks.desktopCalls, f.OpID)
 		args, dispatched := s.hooks.desktop[f.OpID]
@@ -201,13 +207,16 @@ func (s *Session) postToolUse(f core.ToolFinished) {
 		}
 		delete(s.hooks.desktop, f.OpID)
 		called, ok = core.ToolCalled{Name: mcp.ComputerTool, CallID: f.CallID, Arguments: args}, true
-	} else if f.Name == mcp.ComputerTool && f.OpID == "" {
+	} else if f.OpID != "" {
+		delete(s.hooks.running, f.OpID)
+	} else if f.Name == mcp.ComputerTool {
 		// A refused desktop call has no operation, even if its call ID
 		// happens to match a running shell. Leave that shell alone.
 		s.hooks.desktopDeciding = false
 
 		return
 	} else {
+		called, ok = s.hooks.tools[f.CallID]
 		delete(s.hooks.tools, f.CallID)
 	}
 	if !ok || !s.hooks.runner.Has(hooks.PostToolUse, called.Name) || refused(s.policy, called.Name, f) {
