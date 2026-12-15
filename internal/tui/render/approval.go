@@ -122,7 +122,7 @@ func toolNameFits(a state.Approval, inner int) bool {
 // Keep each choice on one physical row without turning embedded
 // newlines in an argument or directory name into ordinary spaces.
 func approvalLabel(s string) string {
-	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`).Replace(s)
+	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s)
 }
 
 type computerLayoutKey struct {

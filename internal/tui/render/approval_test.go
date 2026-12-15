@@ -46,6 +46,13 @@ func TestApprovalLongToolName(t *testing.T) {
 	}
 }
 
+func TestApprovalTabInTarget(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{ID: "tab", Command: "write", GrantRoot: "/path/\tteam-number1"})
+	plain := screenAt(s, "", 20)
+	assert.Contains(t, plain, `/path/\tteam-num`)
+	assert.Contains(t, plain, "ber1")
+}
+
 func TestComputerUseApproval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
 		At: t0, ID: "cu", ComputerUse: true, Command: `Type "a longer line of text that needs wrapping" in "Notes"`,
