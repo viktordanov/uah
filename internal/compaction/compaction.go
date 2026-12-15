@@ -96,14 +96,15 @@ type Record struct {
 	// ClearBaseline acknowledges the replacement developer input once
 	// the corresponding clear has made it to the compaction log.
 	ClearBaseline string `json:"clear_baseline,omitempty"`
-	// ClearedResults lose late output until the ID is used by a new call.
-	// These results must never turn into user notes on replay.
-	ClearedResults []string  `json:"cleared_results,omitempty"`
-	Hash           string    `json:"hash"`
-	Summary        string    `json:"summary"`
-	Trigger        Trigger   `json:"trigger"`
-	Model          string    `json:"model,omitempty"`
-	At             time.Time `json:"at"`
+	// ClearedResults identifies calls whose late output must not turn
+	// into user notes on replay. An overlapping reuse stays ambiguous.
+	ClearedResults     []string  `json:"cleared_results,omitempty"`
+	OverlappingResults []string  `json:"overlapping_results,omitempty"`
+	Hash               string    `json:"hash"`
+	Summary            string    `json:"summary"`
+	Trigger            Trigger   `json:"trigger"`
+	Model              string    `json:"model,omitempty"`
+	At                 time.Time `json:"at"`
 	// Keep is the cap on kept user messages in tokens (0: Codex's 20,000),
 	// saved with the record so what the model sees stays the same when the
 	// setting changes later.
@@ -311,22 +312,7 @@ func ProjectTail(tail []llm.Item, rec Record) []llm.Item {
 }
 
 func (rec Record) projectTail(tail []llm.Item) []llm.Item {
-	if len(rec.ClearedResults) > 0 {
-		hidden := set(rec.ClearedResults)
-		visible := make([]llm.Item, 0, len(tail))
-		for _, item := range tail {
-			switch v := item.Data.(type) {
-			case llm.ToolCall:
-				delete(hidden, v.CallID)
-			case llm.ToolResult:
-				if hidden[v.CallID] {
-					continue
-				}
-			}
-			visible = append(visible, item)
-		}
-		tail = visible
-	}
+	tail = rec.afterClear(tail, nil)
 	// Elision can change the trigger without advancing the clear boundary.
 	if rec.ResetContext != "" && rec.Floor == rec.Covered {
 		tail = LiveClearTail(tail)

@@ -2,6 +2,7 @@ package compaction_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -42,6 +43,23 @@ func TestClear_LateResultAcrossAnotherSummary(t *testing.T) {
 	require.Len(t, got, 3)
 	assert.Contains(t, texts(got)[0], "ordinary")
 	assert.Equal(t, tail[2:], got[1:])
+}
+
+func TestClear_OverlappingReuseCannotRevealDesktopResult(t *testing.T) {
+	history := []llm.Item{msg(llm.RoleSystem, "sys"), call("same")}
+	clear, err := compaction.NewClear(history, time.Now())
+	require.NoError(t, err)
+	clear.ClearedResults = []string{"same"}
+	for _, order := range [][]llm.Item{
+		{result("same", "private"), result("same", "refused")},
+		{result("same", "refused"), result("same", "private")},
+	} {
+		tail := append([]llm.Item{call("same")}, order...)
+		view, err := compaction.Apply(append(history, tail...), clear)
+		require.NoError(t, err)
+		assert.NotContains(t, fmt.Sprint(view), "private")
+		assert.NotContains(t, fmt.Sprint(compaction.ProjectTail(tail, clear)), "private")
+	}
 }
 
 func TestClear_PreparationOffKeepsPersistentMode(t *testing.T) {
