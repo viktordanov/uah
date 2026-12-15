@@ -106,6 +106,7 @@ type afterToolDelivery struct {
 	pending map[string]bool // true once recorded, until the next turn
 	ready   chan struct{}
 	active  <-chan struct{} // cancellation of the current provider request
+	session bool            // a session loop acknowledges TurnStarted
 	refused bool
 	turnID  string
 	turn    chan struct{}
@@ -162,7 +163,7 @@ func (c *compactor) withdrawAfterTool(id string) {
 
 func (c *compactor) recordAfterTool(_ session.ID, item sessionstore.Item) {
 	if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
-		if status.Status.Error != "" && len(status.Operations) == 0 {
+		if c.afterTool.session && status.Status.Error != "" && len(status.Operations) == 0 {
 			c.mu.Lock()
 			c.afterTool.refused = true
 			c.mu.Unlock()

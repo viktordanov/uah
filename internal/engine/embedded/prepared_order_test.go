@@ -1,6 +1,7 @@
 package embedded_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -16,6 +17,55 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
+
+// Engine.Start callers can reserve and send a batch without a Session
+// to acknowledge TurnStarted. A refusal must not strand either wait.
+func TestDirectAfterToolReservation(t *testing.T) {
+	for _, mode := range []string{"prepared", "unprepared"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Escalated: []string{"echo example"}}, fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			if _, err := cfg.Sandbox.Wrap([]string{"/bin/sh"}); err != nil {
+				t.Skipf("no sandbox here: %v", err)
+			}
+			cfg.ContextPreparation = mode == "prepared"
+			eng := embedded.New(cfg)
+			defer eng.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
+			defer cancel()
+			asking, decline := make(chan struct{}), make(chan struct{})
+			opts := engine.Options{Mode: approval.ModeWorkspace, Ask: func(ctx context.Context, _ approval.Prompt) approval.Answer {
+				close(asking)
+				select {
+				case <-decline:
+				case <-ctx.Done():
+				}
+				return approval.Decline
+			}}
+			run, err := eng.Start(ctx, core.Request{
+				Provider: "openai", Model: "gpt-test", Workspace: e.Workspace, BaseURL: e.llm.URL, Prompt: "initial",
+			}, opts, func(core.Event) {})
+			require.NoError(t, err)
+			select {
+			case <-asking:
+			case <-ctx.Done():
+				t.Fatal("no approval request")
+			}
+			in := core.UserInput{ID: "queued", Text: "follow up"}
+			after, ok := run.(engine.AfterToolRun)
+			require.True(t, ok)
+			require.True(t, after.ReserveAfterTool([]core.UserInput{in}))
+			require.NoError(t, run.Send(in))
+			close(decline)
+			result, err := run.Wait()
+			require.NoError(t, err)
+			require.Equal(t, core.StatusOK, result.Status)
+			requests := e.llm.Requests()
+			require.Equal(t, 2, len(requests))
+			require.Equal(t, []string{"initial", "follow up"}, requests[1].UserTexts)
+		})
+	}
+}
 
 // Both responses are refused at translation. The decoder only reports
 // the first failure for each ID. No later tool can release this input.

@@ -228,7 +228,12 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if err != nil {
 		return nil, err
 	}
-	comp.bindSession(s, opts)
+	// A newer journaled marker can outlive a stale sidecar.
+	comp.pendingClearID = cmp.Or(clearRequestID(s.clearID), opts.ClearID)
+	// Every caller can reserve a batch. Only a session acknowledges
+	// TurnStarted, so arm its wait before the observer writes that event.
+	comp.afterTool.session = opts.Started != nil
+	s.store.AddObserver(comp.recordAfterTool)
 	prefetch.clearing = comp.clearing
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
@@ -277,15 +282,6 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	})
 
 	return a, nil
-}
-
-func (c *compactor) bindSession(s runStore, opts engine.Options) {
-	// A newer journaled marker can outlive a stale sidecar.
-	c.pendingClearID = cmp.Or(clearRequestID(s.clearID), opts.ClearID)
-	if opts.Started != nil {
-		// Arm the refusal wait before the observer writes TurnStarted.
-		s.store.AddObserver(c.recordAfterTool)
-	}
 }
 
 // continueWith is the coordinator's Continue: the message the session
