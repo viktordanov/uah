@@ -14,7 +14,11 @@ How the TUI draws a tool call, and why. Ledger item 75; the [TUI README](../../i
 
 ## Compact transcript in v1.22.1
 
-The column design below still draws single commands and expanded groups. The [compact transcript](../guide.md#59-compact-transcript) groups consecutive foreground commands as soon as they arrive. One row shows the completed count, the current command and the number of other calls in flight. Click it to see each command with its own status and timer. Failures, stopped commands and approval notes keep their own rows. A successful edit keeps its path or file count and line totals visible. Expanding it reveals the full diff. Ctrl+T shows the detailed transcript.
+The [compact transcript](../guide.md#59-compact-transcript) introduced command groups in v1.22.1. The column design below still draws single calls and expanded groups. A successful edit keeps its path or file count and line totals visible. Expanding it reveals the full diff. Ctrl+T shows the detailed transcript.
+
+The current compact view groups adjacent commands, skills and MCP calls between visible updates. Each category takes its place when its first call arrives. A summary such as **▶ 1 skill · 4 MCP calls · 2 commands · 1 failed** counts the failed call once in its category and flags it in red. A running call shares the row with these counts. Stopped calls, background jobs and approval notes stay separate.
+
+Clicking the summary reveals every call in order with its own status, timer and result or error. Keeping the last visible row in place scrolls by the height of the newly drawn rows, including result lines. If the summary itself occupied the bottom row, the last call takes its place.
 
 The reducer keeps each tool item intact so links, selection and history replay work on the original rows. The renderer pins a one-line preview of the relevant prompt until its first line comes back into view. Both choices are independent in [configuration](../configuration.md#113-compact-transcript-transcript).
 

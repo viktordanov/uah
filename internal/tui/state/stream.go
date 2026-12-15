@@ -101,6 +101,7 @@ func (s *State) dropStreamed() {
 	}
 	clear(s.Items[dst:])
 	s.Items = s.Items[:dst]
+	s.rejoinGroups(first)
 }
 
 // Writing reports whether the model is writing an answer now, for the

@@ -230,7 +230,8 @@ func TestToolCalls_Approval(t *testing.T) {
 // with its result's summary under it in the comment color, or its error in
 // the error color and the status at the line's end.
 func TestToolCalls_MCP(t *testing.T) {
-	out := galleryScreen(galleryTurn(t), render.Amber)
+	s := apply(galleryTurn(t), state.ToggleToolGroup{Key: "call:c8"})
+	out := galleryScreen(s, render.Amber)
 	lines := strings.Split(out, "\n")
 	plain := strings.Split(plainScreen(out), "\n")
 	ok := index(t, plain, 0, "MCP            docs · search  query \"ontology RootData version\", limit 5")
@@ -245,7 +246,7 @@ func TestToolCalls_MCP(t *testing.T) {
 // TestToolCalls_Copy: copying a call and its error line keeps the text,
 // the error under the command as drawn.
 func TestToolCalls_Copy(t *testing.T) {
-	s := galleryTurn(t)
+	s := apply(galleryTurn(t), state.ToggleToolGroup{Key: "call:c1"})
 	c := render.NewCache(render.Amber)
 	f := render.Frame{Width: 110, Height: 60, Composer: "λ ", ComposerHeight: 1}
 	render.Screen(s, c, f)

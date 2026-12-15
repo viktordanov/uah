@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/tui/state"
 )
 
 // TestShellLines: a Bash call that starts a background shell reads BG with
@@ -42,6 +43,8 @@ func TestBridgeCallLine(t *testing.T) {
 		engine.ToolBridgeCalled{At: t0, Name: "mcp__docs__search", Arguments: `{"q":"retry"}`, OK: true, Duration: 1200 * time.Millisecond},
 		engine.ToolBridgeCalled{At: t0, Name: "mcp__docs__get", Arguments: `{"id":"7"}`, Error: "blocked by a PreToolUse hook: no"},
 	)
+	assert.Contains(t, screen(s, ""), "▶ 2 MCP calls · 1 failed")
+	s = apply(s, state.ToggleToolGroup{Key: s.Items[len(s.Items)-2].Key})
 	out := screen(s, "")
 	assert.Contains(t, out, "docs · search")
 	assert.Contains(t, out, "· uah tool")

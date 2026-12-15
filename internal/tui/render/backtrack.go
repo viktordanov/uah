@@ -91,11 +91,8 @@ func (c *Cache) ownLines(s *state.State, i, w int) []string {
 	}
 
 	g := s.ToolGroup(it)
-	if g != nil && g.First != it.Key {
-		if !g.Expanded {
-			return nil
-		}
-		g = nil // open groups show each remaining call on its usual line
+	if g != nil && !g.Expanded && g.First != it.Key {
+		return nil
 	}
 
 	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details, group: g, active: s.ActiveCommand(g)})

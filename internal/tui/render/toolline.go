@@ -45,7 +45,7 @@ func (st *Styles) compactToolLines(it state.Item, w int, now time.Time) []string
 // with fail and its exit code in the error color.
 func (st *Styles) compactTool(it state.Item, w int, now time.Time) string {
 	label := cmp.Or(it.Verb, toolLabel(it.Name))
-	noMatches := noMatches(it)
+	noMatches := it.NoMatches()
 	var head, tail string
 	switch {
 	case it.Tool == state.ToolCalled || it.Tool == state.ToolRunning:
@@ -137,12 +137,6 @@ func lineRange(lines string) (from, to int) {
 	return from, to
 }
 
-// noMatches is a search that found nothing: rg and grep exit 1 with no
-// error, which is no failure.
-func noMatches(it state.Item) bool {
-	return it.Verb == cmdparse.LabelSearch && it.Tool == state.ToolFailed && it.Detail == "exit 1" && it.ErrorLine == ""
-}
-
 // statusCode is an HTTP status at the start of an error.
 var statusCode = regexp.MustCompile(`^[1-5][0-9][0-9]\b`)
 
@@ -178,7 +172,7 @@ type toolNote struct {
 // approval.
 func (st *Styles) toolNotes(it state.Item) []toolNote {
 	var out []toolNote
-	if it.Tool == state.ToolFailed && !noMatches(it) {
+	if it.Tool == state.ToolFailed && !it.NoMatches() {
 		why := it.ErrorLine
 		if why == "" && failTail(it) == "" && it.Detail != genericToolFailure {
 			why = it.Detail // a reason too long for the line's end

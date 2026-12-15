@@ -6,7 +6,7 @@ type Transcript struct {
 	PinPrompt      *bool `toml:"pin_prompt"`
 }
 
-// GroupToolCallsOn reports whether completed commands and edits fold.
+// GroupToolCallsOn reports whether groups of calls and edits fold.
 func (t Transcript) GroupToolCallsOn() bool { return t.GroupToolCalls == nil || *t.GroupToolCalls }
 
 // PinPromptOn reports whether the first line of an offscreen prompt stays visible.

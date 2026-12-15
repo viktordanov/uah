@@ -123,7 +123,7 @@ subagents = true
 
 ## Compact transcript
 
-Both `[transcript]` settings default to true. Use **Group tool calls** and **Pin prompt** in `/config` to change them independently and immediately. Click the triangle on a command group or file edit to open or close it. Ctrl+T or `/details` shows every call and full diff, even when mouse reporting is off.
+Both `[transcript]` settings default to true. Use **Group tool calls** and **Pin prompt** in `/config` to change them independently and immediately. Commands, skills and MCP calls share a row between updates. Click the triangle on a group or file edit to open or close it. Ctrl+T or `/details` shows every call and full diff, even when mouse reporting is off.
 
 Set `group_tool_calls` to false for individual commands and short diff previews. Set `pin_prompt` to false to let the first line of your prompt scroll away. These options affect the display only. They leave saved sessions and the model's context intact.
 

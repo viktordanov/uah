@@ -138,6 +138,36 @@ func TestClickGroupOnLastVisibleRow(t *testing.T) {
 	assert.Equal(t, header.Key, m.st.Anchor.Key)
 }
 
+func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
+	m := New(t.Context(), Deps{Mouse: true})
+	r := pagedRun("mixed", 6)
+	r.Events = append(r.Events,
+		core.ToolCalled{CallID: "s", Name: "SkillUse", Label: "testing"},
+		core.ToolFinished{CallID: "s", OK: true},
+		core.ToolCalled{CallID: "m", Name: "mcp__ctx__grep"},
+		core.ToolFinished{CallID: "m", OK: true},
+		engine.ToolOutput{CallID: "m", Result: "found the tests"},
+		core.ToolCalled{CallID: "c", Name: "Bash", Label: "go test ./..."},
+		core.ToolFinished{CallID: "c", Detail: "exit 1"},
+		engine.ToolOutput{CallID: "c", Error: "test failed"},
+		core.AssistantMessage{Text: "Checking the failure.", Final: true})
+	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{r}})
+	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 26})
+	x, y := groupCell(t, &m, "▶ 1 skill · 1 MCP call · 1 command · 1 failed")
+	_, after := groupCell(t, &m, "Checking the failure.")
+	groupClickAt(&m, x, y)
+	_, open := groupCell(t, &m, "▼ 1 skill")
+	_, last := groupCell(t, &m, "test failed")
+	_, still := groupCell(t, &m, "Checking the failure.")
+	assert.Equal(t, after, still)
+	assert.Equal(t, y, last, "each result and error takes a row too")
+	assert.Greater(t, y-open, 3)
+	groupCell(t, &m, "found the tests")
+	groupClickAt(&m, x, open)
+	_, closed := groupCell(t, &m, "▶ 1 skill")
+	assert.Equal(t, y, closed)
+}
+
 func TestClickLiveParallelGroup(t *testing.T) {
 	m := New(t.Context(), Deps{Mouse: true})
 	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 25})

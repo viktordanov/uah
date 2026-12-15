@@ -17,11 +17,25 @@ import (
 // skills loaded one after another on one line. The shape is made once,
 // when the call arrives, so drawing does no parsing.
 
-// The tools whose lines are shaped here.
+// Tool names in recorded calls, independent of which tools are enabled.
 const (
-	toolBash  = "Bash"
-	toolSkill = "SkillUse"
+	BashToolName        = "Bash"
+	ComputerUseToolName = "computer_use"
+	toolSkill           = "SkillUse"
 )
+
+// NoMatches distinguishes a search with no hits from a failed command.
+func (it *Item) NoMatches() bool {
+	return it.Verb == cmdparse.LabelSearch && it.Tool == ToolFailed && it.Detail == "exit 1" && it.ErrorLine == ""
+}
+
+func (it *Item) failureCount() int {
+	if it.Tool == ToolFailed && !it.NoMatches() {
+		return 1
+	}
+
+	return 0
+}
 
 // onToolCalled adds a tool call's line.
 func (s *State) onToolCalled(e core.ToolCalled) {
@@ -37,7 +51,7 @@ func (s *State) onToolCalled(e core.ToolCalled) {
 func (s *State) toolCall(e core.ToolCalled) Item {
 	it := Item{Kind: KindTool, Key: "call:" + e.CallID, Name: e.Name, Label: s.eventLabel(e), Tool: ToolCalled, Started: e.At}
 	switch {
-	case e.Name == toolBash:
+	case e.Name == BashToolName:
 		it.Command = bashCommand(e.Arguments, e.Label)
 		sum := cmdparse.Summarize(it.Command, s.pathEnv())
 		it.Verb, it.Parts = sum.Label, sum.Parts

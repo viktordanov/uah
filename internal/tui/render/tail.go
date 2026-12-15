@@ -113,10 +113,11 @@ func (sum *tailSum) include(s *state.State, it *state.Item, h int) {
 	// One visible entry counts even when it has no text, such as a
 	// run end or an image-only message. Its line count is immaterial.
 	sum.items++
-	// A new command also counts when it changes only the number on a
+	// A new call also counts when it changes only the number on a
 	// collapsed header below the window.
 	if g := s.ToolGroup(it); g != nil && !g.Expanded {
 		sum.items += g.Count - 1
+		sum.output += g.Failed
 	}
 	if it.ShowsCompletion(s.Details) {
 		sum.completions++
@@ -140,7 +141,7 @@ func (sum *tailSum) include(s *state.State, it *state.Item, h int) {
 		sum.output += len(it.Name) // a new call can have no text
 		// A failed call can supply its reason in Detail alone.
 		// Keep its contribution if a separate ErrorLine follows.
-		if it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !noMatches(*it) && len(it.Diff) == 0 {
+		if it.Tool == state.ToolFailed && it.Detail != genericToolFailure && !it.NoMatches() && len(it.Diff) == 0 {
 			sum.output += len(it.Detail)
 		}
 	case state.KindReview:

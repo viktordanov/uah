@@ -51,7 +51,7 @@ func Commands() []Command {
 		{Name: cmdAgentsName, Args: "[name]", Help: "subagents the agent started, and their state; a name shows that agent's transcript as it works", WhileBusy: true, run: cmdAgents},
 		{Name: cmdPsName, Args: "[stop <id>|stop all]", Help: "background shells the agent started, and their state; stop <id> or stop all stops them", WhileBusy: true, run: cmdPs},
 		{Name: "sandbox", Help: "what commands may do: the permission mode and its sandbox (shift+tab changes it)", WhileBusy: true, run: cmdSandbox},
-		{Name: "reasoning", Help: "show or hide reasoning summaries", WhileBusy: true, run: func(s *State, _ string) []Effect { s.ShowReasoning = !s.ShowReasoning; return nil }},
+		{Name: "reasoning", Help: "show or hide reasoning summaries", WhileBusy: true, run: cmdReasoning},
 		{Name: "details", Help: "show or hide turns, run dividers, and token totals", WhileBusy: true, run: func(s *State, _ string) []Effect { s.Details = !s.Details; return nil }},
 		{Name: "help", Help: "commands and keys", WhileBusy: true, run: cmdHelp},
 		{Name: "quit", Aliases: []string{"exit"}, Help: "close the session and exit", WhileBusy: true, run: func(s *State, _ string) []Effect {
