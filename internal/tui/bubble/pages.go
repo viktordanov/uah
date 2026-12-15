@@ -72,7 +72,7 @@ func (m *Model) nextHistoryStep(search bool) term.Cmd {
 	switch {
 	case search:
 	case m.st.Backtrack != nil && m.st.Backtrack.Earlier > 0:
-	case !m.st.CanScrollTranscript():
+	case !m.st.CanScrollTranscript() || m.approvalCoversTranscript():
 		return nil
 	case m.st.PendingScroll > 0:
 		// A burst of input can span several frames in one page. Finish

@@ -274,9 +274,40 @@ func (c *Cache) ApprovalFits(a state.Approval, w, h int) bool {
 	return c.LastApprovalPage(a, w, h) >= 0
 }
 
+// ApprovalCoversTranscript also governs scrolling between terminal draws.
+// Measure the current frame: a resize can move the panel in or out of
+// the transcript before the next draw.
+func (c *Cache) ApprovalCoversTranscript(s state.State, f Frame) bool {
+	a, ok := s.PendingApproval()
+	if !ok {
+		return false
+	}
+	if f.Width <= 0 || f.Height <= 0 {
+		return true
+	}
+
+	return c.approvalPages(a, f.Width, f.Height).coversTranscript(f, s.Details, a.Answered)
+}
+
+func (p *approvalLayout) coversTranscript(f Frame, details, answered bool) bool {
+	if p.last != 0 || f.Width < panelMin {
+		return true
+	}
+	rows := p.rows() + len(p.app) + 2 // frame
+	if !answered {
+		rows += 1 + len(p.keys)
+	}
+	if details {
+		rows++ // header
+	}
+
+	// Reserve the draft, its two band rows, a blank and the footer.
+	return rows+strings.Count(f.Composer, "\n")+1+4 > f.Height
+}
+
 // A short terminal gives up the composer and transcript before any part
 // of the action. If even that isn't enough, show the target and wait.
-func (c *Cache) approvalScreen(s state.State, above int, f Frame) ([]string, bool) {
+func (c *Cache) approvalScreen(s state.State, f Frame) ([]string, bool) {
 	a, ok := s.PendingApproval()
 	if !ok {
 		c.approval = nil
@@ -284,13 +315,10 @@ func (c *Cache) approvalScreen(s state.State, above int, f Frame) ([]string, boo
 	}
 	p := c.approvalPages(a, f.Width, f.Height)
 	panel := c.styles.approvalPage(a, p, f.ApprovalPage)
-	last := p.last
-	// Reserve the draft, its two band rows, a blank and the footer.
-	below := strings.Count(f.Composer, "\n") + 1 + 4
-	if last == 0 && f.Width >= panelMin && above+len(panel)+below <= f.Height {
+	if !p.coversTranscript(f, s.Details, a.Answered) {
 		return panel, false
 	}
-	if last < 0 || f.Width < panelMin || len(panel) > f.Height {
+	if p.last < 0 || f.Width < panelMin || len(panel) > f.Height {
 		prompt := ansi.Truncate("Enlarge to review · n to decline", f.Width, "…")
 		panel = append([]string{prompt}, panel[:min(len(panel), f.Height-1)]...)
 	}

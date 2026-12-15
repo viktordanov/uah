@@ -434,7 +434,7 @@ func (m Model) scroll(lines int) (term.Model, term.Cmd) {
 }
 
 func (m Model) scrollStep(move state.ScrollBy) (term.Model, term.Cmd) {
-	if move.Lines == 0 || !m.st.CanScrollTranscript() {
+	if move.Lines == 0 || !m.st.CanScrollTranscript() || m.approvalCoversTranscript() {
 		return m, nil
 	}
 	// With more history, let the renderer walk the whole step. Its

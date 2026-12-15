@@ -2,6 +2,10 @@ package bubble
 
 import "github.com/viktordanov/uah/internal/tui/state"
 
+func (m Model) approvalCoversTranscript() bool {
+	return len(m.st.Approvals) != 0 && m.cache.ApprovalCoversTranscript(m.st, m.frame())
+}
+
 // anchor reports the window to the state after each update while it is
 // pinned (state/scroll.go): the renderer draws it from the anchor, so new
 // output below it or a change above it does not move it, and the state
@@ -12,7 +16,7 @@ func (m Model) anchor() Model {
 	if m.st.ViewShown() { // else the session's transcript shows: render/screen.go
 		st = *m.st.View.St
 	}
-	if !m.st.CanScrollTranscript() {
+	if !m.st.CanScrollTranscript() || m.approvalCoversTranscript() {
 		m.pointer.dragged = false // an outstanding tick cannot resume a hidden drag on exit
 
 		return m

@@ -74,7 +74,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.Details {
 		top = append(top, c.styles.headerLine(s, f.Width))
 	}
-	approval, full := c.approvalScreen(s, len(top), f)
+	approval, full := c.approvalScreen(s, f)
 	if full {
 		return strings.Join(approval, "\n"), -1
 	}
