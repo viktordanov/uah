@@ -137,6 +137,13 @@ func (c *Cache) frameRows(s state.State, f Frame) (top, bottom []string, agents,
 	}
 	bottom = append(bottom, c.styles.band("", f.Width), c.styles.footerLine(s, f.Width))
 
+	// Without an agent breadcrumb, screen drops the details header
+	// before the final transcript row. Drop it here so scrolling sees
+	// the same available space as the draw.
+	if len(rows) == 0 && len(top)+len(bottom) >= f.Height {
+		top = nil
+	}
+
 	return top, bottom, len(rows), composerTop
 }
 

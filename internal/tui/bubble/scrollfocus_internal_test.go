@@ -16,6 +16,19 @@ import (
 	"github.com/viktordanov/uah/internal/tui/term"
 )
 
+func TestApprovalScrollWithClippedHeader(t *testing.T) {
+	m, _ := pageWindow(t, 60)
+	m.st.Details = true
+	pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 12})
+	m.st, _ = state.Reduce(m.st, core.RunStarted{RunID: "live", At: m.st.Now})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "command", Command: "git status"})
+	v := m.View()
+	v.OnDraw()
+	require.Contains(t, v.Content, "run live")
+	pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+	require.Equal(t, wheelLines, m.st.Scroll, "only the header was clipped")
+}
+
 func TestApprovalHiddenByActivity(t *testing.T) {
 	m, _ := pageWindow(t, 60)
 	pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 16})
