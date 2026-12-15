@@ -31,9 +31,10 @@ type (
 		err   error
 	}
 	evStarted struct {
-		run    engine.Run
-		err    error
-		inputs []core.UserInput
+		started chan struct{}
+		run     engine.Run
+		err     error
+		inputs  []core.UserInput
 	}
 	evRun   struct{ event core.Event }
 	evEnded struct {

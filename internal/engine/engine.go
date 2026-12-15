@@ -89,6 +89,9 @@ type Rewinder interface {
 
 // Options are run settings that core.Request does not carry.
 type Options struct {
+	// Started closes once the session has forwarded inputs and reserved
+	// any clear accepted during Start. Direct callers leave it nil.
+	Started <-chan struct{}
 	// CacheLease reports the session's open cache lease. Nil disables
 	// managed caches. The engine cannot close or replace the lease.
 	CacheLease func() (fs.FileInfo, error)

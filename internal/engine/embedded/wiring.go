@@ -267,7 +267,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		EffortUpdate:          sw.effortUpdate,
 		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})
-	w.launch(runCtx, a, coord, obs, func() {
+	w.launch(runCtx, a, coord, obs, opts.Started, func() {
 		s.store.RemoveObserver(prefetchID)
 		s.store.RemoveObserver(shellDeliveryID)
 		shellCalls.releaseWaits()
@@ -521,10 +521,16 @@ func newContextBuilder(registry tool.Registry, model string, req core.Request) c
 
 // launch hands the closers to a goroutine that runs the coordinator, records
 // the exit code, and then closes them and the output.
-func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordinator, obs *observer, detach func()) {
+func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordinator, obs *observer, started <-chan struct{}, detach func()) {
 	closers := w.closers
 	w.closers = nil
 	go func() {
+		if started != nil {
+			select {
+			case <-started:
+			case <-ctx.Done():
+			}
+		}
 		for _, it := range obs.early { // once the output is read
 			obs.observe(obs.sessionID, it)
 		}

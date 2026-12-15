@@ -30,7 +30,9 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	s.runLive = s.settings                                    // what the run starts with; setLive tracks what it takes
 	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
+	started := make(chan struct{})
 	opts := engine.Options{
+		Started:           started,
 		CacheLease:        s.cacheLease,
 		DesktopDispatched: s.desktopDispatched,
 		Subagent:          s.subagent,
@@ -42,7 +44,7 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	sink := func(e core.Event) { s.in <- evRun{event: e} }
 	go func() {
 		run, err := s.eng.Start(s.ctx, req, opts, sink)
-		s.in <- evStarted{run: run, err: err, inputs: inputs}
+		s.in <- evStarted{run: run, err: err, inputs: inputs, started: started}
 	}()
 }
 
@@ -67,6 +69,9 @@ func (s *Session) markSent(inputs []core.UserInput) {
 // onStarted handles a run that started or failed to start, and reports
 // whether the session closed.
 func (s *Session) onStarted(m evStarted) bool {
+	defer close(m.started)
+	clearAt := s.startClearAt
+	s.startClearAt = 0
 	held := s.startHeld
 	s.startHeld = nil
 	if m.err != nil {
@@ -104,7 +109,14 @@ func (s *Session) onStarted(m evStarted) bool {
 	}()
 	steers := s.startSteers
 	s.startSteers = nil
-	for _, in := range steers {
+	for i := range len(steers) + 1 {
+		if i+1 == clearAt {
+			s.forwardClear()
+		}
+		if i == len(steers) {
+			break
+		}
+		in := steers[i]
 		if !s.sendSteer(in) {
 			s.queue = append(s.queue, in)
 		}

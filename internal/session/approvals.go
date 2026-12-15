@@ -195,6 +195,11 @@ func (s *Session) onAsk(c cmdAsk) {
 		return
 	}
 	p := c.prompt
+	if p.ComputerUse && s.clearPending {
+		c.reply <- approval.Decline
+
+		return
+	}
 	app := p.ComputerAccess
 	if !p.ComputerUse || app.ID == "" {
 		app = approval.ComputerAccess{}

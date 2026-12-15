@@ -64,3 +64,22 @@ func TestComputerGrantFiles(t *testing.T) {
 		t.Fatal("grant lookup blocked on FIFO")
 	}
 }
+
+func TestClearBlocksStartingDesktopGrant(t *testing.T) {
+	app := approval.ComputerAccess{ID: "com.test.App", Session: true}
+	s := Session{state: StateStarting, out: make(chan core.Event, 4), approvals: make(map[string]pending),
+		computerApps: map[string]string{app.ID: grantRecord(app)}}
+	reply := make(chan approval.Answer, 1)
+	ask := cmdAsk{ctx: t.Context(), id: "desktop", prompt: approval.Prompt{ComputerUse: true, ComputerAccess: app}, reply: reply}
+	s.onAsk(ask)
+	require.Equal(t, approval.ApproveAppSession, <-reply)
+	s.onClear()
+	s.onAsk(ask)
+	require.Equal(t, approval.Decline, <-reply)
+	s.state = StateRunning
+	s.onAsk(ask)
+	require.Equal(t, approval.Decline, <-reply)
+	s.acceptClear(s.clearID)
+	s.onAsk(ask)
+	require.Equal(t, approval.ApproveAppSession, <-reply)
+}

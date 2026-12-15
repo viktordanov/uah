@@ -149,6 +149,7 @@ type Session struct {
 	preparing liveInputs
 	// startSteers are steers made while a run was starting.
 	startSteers          []core.UserInput
+	startClearAt         int // one plus the number of steers before the latest startup clear
 	run                  engine.Run
 	restartAfterStop     bool
 	interruptWhenStarted bool
