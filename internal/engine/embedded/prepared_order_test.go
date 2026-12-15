@@ -52,9 +52,13 @@ func TestDirectAfterToolReservation(t *testing.T) {
 				t.Fatal("no approval request")
 			}
 			in := core.UserInput{ID: "queued", Text: "follow up"}
+			note := core.UserInput{ID: "context", Role: core.RoleDeveloper, Text: "context for follow up"}
 			after, ok := run.(engine.AfterToolRun)
 			require.True(t, ok)
-			require.True(t, after.ReserveAfterTool([]core.UserInput{in}))
+			require.False(t, after.ReserveAfterTool([]core.UserInput{in, note}))
+			require.False(t, after.ReserveAfterTool([]core.UserInput{in, in}))
+			require.True(t, after.ReserveAfterTool([]core.UserInput{note, in}))
+			require.NoError(t, run.Send(note))
 			require.NoError(t, run.Send(in))
 			close(decline)
 			result, err := run.Wait()
@@ -63,6 +67,7 @@ func TestDirectAfterToolReservation(t *testing.T) {
 			requests := e.llm.Requests()
 			require.Equal(t, 2, len(requests))
 			require.Equal(t, []string{"initial", "follow up"}, requests[1].UserTexts)
+			require.Contains(t, requests[1].DeveloperTexts, note.Text)
 		})
 	}
 }

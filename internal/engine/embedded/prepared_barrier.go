@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
@@ -125,6 +126,11 @@ func (c *compactor) turnReady(id string) {
 }
 
 func (c *compactor) reserveAfterTool(batch []core.UserInput) bool {
+	// Only a user message requests a turn. A trailing developer note
+	// would wait forever if the coordinator had drained the user first.
+	if len(batch) == 0 || batch[len(batch)-1].Role == core.RoleDeveloper {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d := &c.afterTool
@@ -135,12 +141,20 @@ func (c *compactor) reserveAfterTool(batch []core.UserInput) bool {
 			return false
 		}
 	}
-	if d.ready == nil {
-		d.pending = make(map[string]bool, len(batch))
-		d.ready = make(chan struct{})
-	}
+	pending := make(map[string]bool, len(batch))
 	for _, in := range batch {
-		d.pending[in.ID] = false
+		_, duplicate := pending[in.ID]
+		_, reserved := d.pending[in.ID]
+		if in.ID == "" || duplicate || reserved {
+			return false
+		}
+		pending[in.ID] = false
+	}
+	if d.ready == nil {
+		d.pending = pending
+		d.ready = make(chan struct{})
+	} else {
+		maps.Copy(d.pending, pending)
 	}
 
 	return true
@@ -195,7 +209,7 @@ func (c *compactor) recordAfterTool(_ session.ID, item sessionstore.Item) {
 			d.ready = nil
 		}
 	}
-	if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
+	if in, ok := item.Data.(inbox.Input); ok && (in.Kind == inbox.InputExternal || in.Kind == inbox.InputDeveloper) {
 		if _, reserved := d.pending[string(in.ID)]; reserved {
 			d.pending[string(in.ID)] = true
 		}

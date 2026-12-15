@@ -213,7 +213,8 @@ type AfterToolRun interface {
 	// session has reserved any inputs released by translation.
 	TurnReady(id string)
 	// ReserveAfterTool holds the next provider call for all inputs in
-	// the batch. False leaves them queued if a response already started.
+	// the batch. Use fresh IDs and send in order, ending with a user
+	// message. False leaves the batch queued if invalid or already busy.
 	ReserveAfterTool(batch []core.UserInput) bool
 }
 
