@@ -91,8 +91,18 @@ func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
 		factResult("desktop", contextbuilder.ToolCallRunningPayload),
 	}
-	assert.Equal(t, []string{"desktop"}, clearedDesktopCalls(covered, nil), "the job finished after the cut but before the rebuilt turn")
-	assert.Empty(t, clearedDesktopCalls(append(covered, factResult("desktop", "final")), nil))
+	assert.Equal(t, []string{"desktop"}, clearedDesktopCalls(covered), "the job finished after the cut but before the rebuilt turn")
+	assert.Empty(t, clearedDesktopCalls(append(covered, factResult("desktop", "final"))))
+}
+
+func TestClearOverlappingCallsBeforeCut(t *testing.T) {
+	desktop := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}}
+	other := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}}
+	for _, calls := range [][]llm.Item{{desktop, desktop}, {desktop, other}, {other, desktop}} {
+		rec := compaction.Record{ClearedResults: clearedDesktopCalls(calls)}
+		tail := []llm.Item{factResult("id", "refused"), factResult("id", "private"), other, factResult("id", "fresh")}
+		assert.Equal(t, tail[2:], compaction.ProjectTail(tail, rec))
+	}
 }
 
 func TestClearDropsQueuedDesktopResult(t *testing.T) {

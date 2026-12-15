@@ -179,7 +179,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		return compaction.Record{}, err
 	}
 	if ask.trigger == compaction.TriggerClear {
-		rec.ClearedResults = clearedDesktopCalls(creq.Input[1:1+rec.Covered], creq.Outstanding)
+		rec.ClearedResults = clearedDesktopCalls(creq.Input[1 : 1+rec.Covered])
 		// A newer live request can reuse a recovered cut. Acknowledge
 		// both the new request and the marker that supplied the cut.
 		if id := c.clearBaseline(ask.clear); ask.clear.recovered() || clearRequestID(id) == ask.clearID {
@@ -208,27 +208,47 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 }
 
 // A completed read may already be queued when the clear starts. Its
-// result can follow the cut, even on replay. A progress result alone
-// does not close a call that was outstanding at the turn boundary.
-func clearedDesktopCalls(covered []llm.Item, outstanding []string) []string {
-	pending := map[string]bool{}
+// result can follow the cut, even on replay. Count it at the cut, not
+// at the later turn boundary where it may already have completed.
+func clearedDesktopCalls(covered []llm.Item) []string {
+	type group struct {
+		open    int
+		desktop bool
+	}
+	pending := map[string]group{}
 	for _, item := range covered {
 		switch v := item.Data.(type) {
 		case llm.ToolCall:
-			if v.Name == mcp.ComputerTool {
-				pending[v.CallID] = true
-			} else {
-				delete(pending, v.CallID)
-			}
+			g := pending[v.CallID]
+			g.open++
+			g.desktop = g.desktop || v.Name == mcp.ComputerTool
+			pending[v.CallID] = g
 		case llm.ToolResult:
-			progress := len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload
-			if pending[v.CallID] && !progress && !slices.Contains(outstanding, v.CallID) {
+			if len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload {
+				continue
+			}
+			g := pending[v.CallID]
+			g.open--
+			if g.open > 0 {
+				pending[v.CallID] = g
+			} else {
 				delete(pending, v.CallID)
 			}
 		}
 	}
+	// When calls share an ID, any unfinished one could be the desktop
+	// action. Save one entry per result still due at the cut.
+	var ids []string
+	for id, g := range pending {
+		if g.desktop {
+			for range g.open {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.Sort(ids)
 
-	return slices.Sorted(maps.Keys(pending))
+	return ids
 }
 
 func (c *compactor) clearBaseline(g *liveClear) string {
