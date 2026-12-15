@@ -106,6 +106,38 @@ func TestEmbedded_ComputerUseConsent(t *testing.T) {
 	}
 }
 
+func TestEmbedded_ClearWithdrawsDesktopConsent(t *testing.T) {
+	for _, mode := range []string{"direct", "prepared"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			cfg.ComputerUse, cfg.ContextPreparation = true, mode == "prepared"
+			cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+			s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+			_, err := s.Submit("list apps")
+			require.NoError(t, err)
+			p := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+			require.True(t, p.ComputerUse)
+			require.NoError(t, s.Clear())
+			// The outstanding action holds the model asleep. The clear
+			// must take effect before compaction can begin.
+			deadline := time.After(3 * time.Second)
+			for {
+				select {
+				case event, open := <-s.Events():
+					require.True(t, open)
+					if resolved, ok := event.(session.ApprovalResolved); ok && resolved.ID == p.ID {
+						require.Equal(t, approval.Decline, resolved.Decision)
+						return
+					}
+				case <-deadline:
+					t.Fatal("live clear left desktop approval open")
+				}
+			}
+		})
+	}
+}
+
 func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
 		call("computer_use", `{"action":"type","app":"Notes","text":"hello"}`),

@@ -145,10 +145,21 @@ var errTooLarge = errors.New("the context does not fit the model's window")
 // requestCompaction compacts (or clears) before the next model request;
 // focus is what the summary should focus on (manual only).
 func (c *compactor) requestCompaction(t compaction.Trigger, focus, clearID string) {
+	if t == compaction.TriggerClear {
+		c.invalidateDesktop()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if t == compaction.TriggerClear || c.pending != compaction.TriggerClear {
 		c.pending, c.focus, c.pendingClearID = t, focus, clearID
+	}
+}
+
+// A live clear can wait indefinitely for the very desktop action it
+// invalidates. Stop pending consent and later writes at acceptance.
+func (c *compactor) invalidateDesktop() {
+	if c.forgetDesktop != nil {
+		c.forgetDesktop()
 	}
 }
 

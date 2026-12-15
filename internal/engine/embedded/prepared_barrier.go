@@ -71,6 +71,7 @@ type liveClear struct {
 }
 
 func (c *compactor) reserveClear() {
+	c.invalidateDesktop()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.clear == nil || c.clear.ready == nil {

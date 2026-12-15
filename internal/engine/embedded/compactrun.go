@@ -29,9 +29,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	if trigger == compaction.TriggerClear {
 		// Stop in-flight reads before saving the cut. A failed clear
 		// cannot resume the old context either.
-		if c.forgetDesktop != nil {
-			c.forgetDesktop()
-		}
+		c.invalidateDesktop()
 		ask.clearID = cmp.Or(ask.clearID, clearRequestID(c.clearBaseline(ask.clear)))
 		started.ClearID = ask.clearID
 	}
@@ -44,10 +42,10 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	}
 	// A failed summary, unlike a clear, can keep the old context.
 	emptyClear := trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact)
-	if (err == nil || emptyClear) && c.forgetDesktop != nil {
+	if err == nil || emptyClear {
 		// A queued job could have consumed the initial reset while the
 		// record was being written. Do not retain its observation.
-		c.forgetDesktop()
+		c.invalidateDesktop()
 	}
 	if emptyClear {
 		c.mu.Lock()
