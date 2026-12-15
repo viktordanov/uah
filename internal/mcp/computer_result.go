@@ -40,9 +40,9 @@ const captureFailure = "desktop observation failed. Inspect or capture this app 
 // The plugin appends its diagnostic after any partial state. Discard
 // preliminary trees, structured content and images from failed captures.
 func (a computerInput) observationError(items []sdk.Content) string {
-	// Plain inspect has no delimiter separating app contents from
-	// diagnostics, even if the plugin combines them in one text block.
-	if len(items) == 0 || a.boundary == "" {
+	// Only screenshot emits no app text after its marker. A combined
+	// capture may emit a partial tree there, just like plain inspection.
+	if len(items) == 0 || a.Action != actionScreenshot || a.boundary == "" {
 		return captureFailure
 	}
 	last, ok := items[len(items)-1].(*sdk.TextContent)

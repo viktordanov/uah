@@ -660,9 +660,13 @@ func TestComputerCaptureErrorBoundary(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, input.boundary)
 		require.Contains(t, steps[0], input.boundary)
-		res := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree" + input.boundary + "capture failed"}}, StructuredContent: map[string]any{"tree": "stale"}})
-		require.Equal(t, Result{IsError: true, Text: "capture failed"}, res)
-		separate := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree"}, &sdk.TextContent{Text: input.boundary}, &sdk.TextContent{Text: "capture failed"}}})
+		suffix, want := "capture failed", "capture failed"
+		if action == actionCombined {
+			suffix, want = "partial AX tree\ncapture failed", captureFailure
+		}
+		res := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree" + input.boundary + suffix}}, StructuredContent: map[string]any{"tree": "stale"}})
+		require.Equal(t, Result{IsError: true, Text: want}, res)
+		separate := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree"}, &sdk.TextContent{Text: input.boundary}, &sdk.TextContent{Text: suffix}}})
 		require.Equal(t, res, separate)
 		for _, raw := range []string{"preliminary AX tree", "preliminary AX tree\ncapture failed"} {
 			ambiguous := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: raw}}})
