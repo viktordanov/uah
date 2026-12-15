@@ -105,7 +105,7 @@ func (c *compactor) expectClear(notes []core.UserInput) (reserved, superseded bo
 type afterToolDelivery struct {
 	pending map[string]bool // true once recorded, until the next turn
 	ready   chan struct{}
-	active  int
+	active  <-chan struct{} // cancellation of the current provider request
 	refused bool
 	turnID  string
 	turn    chan struct{}
@@ -127,8 +127,12 @@ func (c *compactor) reserveAfterTool(batch []core.UserInput) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d := &c.afterTool
-	if d.active != 0 {
-		return false
+	if d.active != nil {
+		select {
+		case <-d.active: // a canceled provider may still be unwinding
+		default:
+			return false
+		}
 	}
 	if d.ready == nil {
 		d.pending = make(map[string]bool, len(batch))
@@ -263,7 +267,7 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 				err = ctx.Err()
 			}
 			if err == nil {
-				c.afterTool.active++
+				c.afterTool.active = ctx.Done()
 				if c.scopes != nil {
 					c.scopes.claim()
 				}
@@ -281,10 +285,14 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 	}
 }
 
-func (c *compactor) endResponse() {
+func (c *compactor) endResponse(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.afterTool.active--
+	// The coordinator cancels the previous request before starting
+	// another. Its late return cannot release the replacement.
+	if c.afterTool.active == ctx.Done() {
+		c.afterTool.active = nil
+	}
 }
 
 // The coordinator continues draining the inbox while Respond waits. A

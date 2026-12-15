@@ -22,6 +22,27 @@ import (
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
+func TestCanceledResponseDoesNotHoldAfterTool(t *testing.T) {
+	c := &compactor{}
+	claim := func(ctx context.Context) {
+		t.Helper()
+		retry, err := c.claimResponse(ctx, func() error { return nil })
+		require.NoError(t, err)
+		require.False(t, retry)
+	}
+	old, cancel := context.WithCancel(t.Context())
+	claim(old)
+	cancel() // support a provider that returns only after its replacement
+	batch := []core.UserInput{{ID: "queued"}}
+	require.True(t, c.reserveAfterTool(batch))
+	c.withdrawAfterTool("queued")
+	claim(t.Context())
+	c.endResponse(old)
+	require.False(t, c.reserveAfterTool(batch), "the replacement is still responding")
+	c.endResponse(t.Context())
+	require.True(t, c.reserveAfterTool(batch))
+}
+
 // A failed manual compaction checks overflow after rewriting the request
 // and before contacting the provider. Reserve the clear in exactly that gap.
 func TestPreparedContextClearBeforeProvider(t *testing.T) {
@@ -325,7 +346,7 @@ func TestRecoveredClearSupersededWithoutPreparation(t *testing.T) {
 	assert.Zero(t, recovery.preparing)
 	_, request, _, err := c.beginResponse(ctx, llm.Request{Input: history}, llm.RequestOptions{})
 	require.NoError(t, err)
-	c.endResponse()
+	c.endResponse(ctx)
 	assert.Equal(t, "newer", completed.ClearID)
 	assert.Empty(t, completed.Err)
 	assert.Equal(t, []llm.Item{history[0], history[3]}, request.Input)

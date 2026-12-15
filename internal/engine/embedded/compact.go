@@ -200,7 +200,7 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 	if err != nil {
 		return llm.Response{}, err
 	}
-	defer c.endResponse()
+	defer c.endResponse(ctx)
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {
 		c.mu.Lock()
