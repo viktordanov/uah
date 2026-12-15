@@ -643,6 +643,16 @@ func TestComputerWithdrawsPendingForm(t *testing.T) {
 	}
 }
 
+func TestComputerInspectErrorBoundary(t *testing.T) {
+	var input computerInput
+	_, _, err := input.prepare(json.RawMessage(`{"action":"inspect","app":"Notes"}`), observedApp{})
+	require.NoError(t, err)
+	res := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{
+		&sdk.TextContent{Text: "private AX tree\ninspection failed"},
+	}})
+	require.Equal(t, Result{IsError: true, Text: captureFailure}, res)
+}
+
 func TestComputerCaptureErrorBoundary(t *testing.T) {
 	for _, action := range []string{actionScreenshot, actionCombined} {
 		var input computerInput

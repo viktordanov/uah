@@ -40,7 +40,9 @@ const captureFailure = "desktop observation failed. Inspect or capture this app 
 // The plugin appends its diagnostic after any partial state. Discard
 // preliminary trees, structured content and images from failed captures.
 func (a computerInput) observationError(items []sdk.Content) string {
-	if len(items) == 0 {
+	// Plain inspect has no delimiter separating app contents from
+	// diagnostics, even if the plugin combines them in one text block.
+	if len(items) == 0 || a.boundary == "" {
 		return captureFailure
 	}
 	last, ok := items[len(items)-1].(*sdk.TextContent)
@@ -48,18 +50,15 @@ func (a computerInput) observationError(items []sdk.Content) string {
 		return captureFailure
 	}
 	diagnostic := last.Text
-	if a.boundary != "" {
-		// getApp may fail after emitting a tree but before the marker.
-		// With no boundary even a single text block can be stale state.
-		_, suffix, found := strings.Cut(diagnostic, a.boundary)
-		if found {
-			diagnostic = suffix
-		} else if !slices.ContainsFunc(items[:len(items)-1], func(item sdk.Content) bool {
-			text, ok := item.(*sdk.TextContent)
-			return ok && strings.Contains(text.Text, a.boundary)
-		}) {
-			return captureFailure
-		}
+	// getApp may fail after emitting a tree but before the marker.
+	_, suffix, found := strings.Cut(diagnostic, a.boundary)
+	if found {
+		diagnostic = suffix
+	} else if !slices.ContainsFunc(items[:len(items)-1], func(item sdk.Content) bool {
+		text, ok := item.(*sdk.TextContent)
+		return ok && strings.Contains(text.Text, a.boundary)
+	}) {
+		return captureFailure
 	}
 	if strings.TrimSpace(diagnostic) == "" {
 		return captureFailure
