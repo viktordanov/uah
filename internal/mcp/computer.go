@@ -238,6 +238,17 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
 	}
 
+	// A live clear can replace the model's context while the plugin
+	// reads an app. Neither the old contents nor the input target belong
+	// in the new context. Serialize publication with ForgetObservation.
+	if input.observes() || input.App == "" {
+		c.consentMu.Lock()
+		defer c.consentMu.Unlock()
+		if c.forget.Load() {
+			c.observed = observedApp{}
+			return Result{}, errors.New("desktop context changed during observation; inspect the app again")
+		}
+	}
 	var policy string
 	if !c.receivedResult {
 		policy = takeComputerPolicy(result)

@@ -653,3 +653,29 @@ func TestComputerCaptureErrorBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestComputerClearDuringObservation(t *testing.T) {
+	c := NewComputer(t.Context(), "s", func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }, nil)
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		form, err := r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": "get_app_state", "tool_params": map[string]any{"app": "com.apple.Notes"}}})
+		if err != nil {
+			return nil, err
+		}
+		assert.Equal(t, "accept", form.Action)
+		c.ForgetObservation()
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "previous tree"}, &sdk.ImageContent{Data: []byte("old"), MIMEType: "image/png"}}}, nil
+	})
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), peer, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	c.launch = func() (*computerLaunch, error) {
+		return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
+	}
+	defer c.Close()
+	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	assert.ErrorContains(t, err, "context changed")
+	assert.Empty(t, out)
+	assert.Empty(t, c.observed)
+}
