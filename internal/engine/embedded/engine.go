@@ -389,9 +389,9 @@ func (r preparedRun) Clear(id string) error {
 
 func (r preparedRun) ReserveClear() { r.agent.compactor.reserveClear() }
 
-func (r preparedRun) TurnReady(id string) { r.agent.compactor.turnReady(id) }
+func (r *run) TurnReady(id string) { r.agent.compactor.turnReady(id) }
 
-func (r preparedRun) ReserveAfterTool(batch []core.UserInput) bool {
+func (r *run) ReserveAfterTool(batch []core.UserInput) bool {
 	return r.agent.compactor.reserveAfterTool(batch)
 }
 

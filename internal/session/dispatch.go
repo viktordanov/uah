@@ -127,7 +127,7 @@ func (s *Session) sendAfterTool() {
 	}
 	// The coordinator may have started the next request before the
 	// session saw ToolFinished. Keep the whole batch queued in that case.
-	if run, ok := s.run.(engine.LivePreparer); ok && !run.ReserveAfterTool(steer) {
+	if run, ok := s.run.(engine.AfterToolRun); ok && !run.ReserveAfterTool(steer) {
 		return
 	}
 	s.queue = slices.DeleteFunc(s.queue, func(in core.UserInput) bool { return s.afterTool[in.ID] })

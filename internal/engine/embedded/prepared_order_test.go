@@ -20,6 +20,12 @@ import (
 // Both responses are refused at translation. The decoder only reports
 // the first failure for each ID. No later tool can release this input.
 func TestPreparedAfterToolRepeatedRefusal(t *testing.T) {
+	t.Run("prepared", func(t *testing.T) { repeatedRefusal(t, true) })
+	t.Run("unprepared", func(t *testing.T) { repeatedRefusal(t, false) })
+}
+
+func repeatedRefusal(t *testing.T, prepared bool) {
+	t.Helper()
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()
@@ -30,6 +36,7 @@ func TestPreparedAfterToolRepeatedRefusal(t *testing.T) {
 	e := newEnv(t, fakellm.Reply{Calls: calls}, fakellm.Reply{Calls: calls, Gate: gate}, fakellm.Reply{Text: "done"})
 	cfg := preparedConfig(e)
 	cfg.ComputerUse = true
+	cfg.ContextPreparation = prepared
 	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
 	_, err := s.Submit("initial")
 	require.NoError(t, err)
@@ -43,7 +50,7 @@ func TestPreparedAfterToolRepeatedRefusal(t *testing.T) {
 	release()
 	require.Equal(t, core.StatusOK, ev.finished().Status)
 	req := e.llm.Requests()
-	require.Len(t, req, 3)
+	require.Equal(t, 3, len(req), "no extra provider request before the queued input")
 	require.Equal(t, []string{"initial", "queued"}, req[2].UserTexts)
 }
 

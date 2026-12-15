@@ -183,7 +183,7 @@ func (s *Session) beginTurn(id string) {
 		s.sendAfterTool()
 	}
 	s.modelBusy = true
-	if run, ok := s.run.(engine.LivePreparer); ok {
+	if run, ok := s.run.(engine.AfterToolRun); ok {
 		run.TurnReady(id)
 	}
 }

@@ -206,21 +206,27 @@ type Forgetter interface {
 	Forget(sessionID string)
 }
 
+// AfterToolRun orders queued messages against the next provider request,
+// whether or not a steer requires context preparation.
+type AfterToolRun interface {
+	// TurnReady acknowledges the ordered TurnStarted event after the
+	// session has reserved any inputs released by translation.
+	TurnReady(id string)
+	// ReserveAfterTool holds the next provider call for all inputs in
+	// the batch. False leaves them queued if a response already started.
+	ReserveAfterTool(batch []core.UserInput) bool
+}
+
 // LivePreparer is an optional run capability for steers and clears
 // requiring filesystem or subprocess work. PrepareLive runs off the
 // session loop. Its returned function submits the prepared batch in
 // order on the loop, unless the run stopped first. A nil input is Clear,
 // with the session's request ID. A steer has an empty clearID.
 type LivePreparer interface {
-	// TurnReady acknowledges the ordered TurnStarted event after the
-	// session has reserved any inputs released by translation.
-	TurnReady(id string)
+	AfterToolRun
 	// ReserveClear holds the next model request until the corresponding
 	// prepared baseline arrives. Called synchronously before a nil input.
 	ReserveClear()
-	// ReserveAfterTool holds the next provider call for all inputs in
-	// the batch. False leaves them queued if a response already started.
-	ReserveAfterTool(batch []core.UserInput) bool
 	// WithdrawAfterTool releases only an unsent input's reservation.
 	WithdrawAfterTool(id string)
 	PrepareLive(ctx context.Context, input *core.UserInput, clearID string) (deliver func() error)
