@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
@@ -55,6 +56,7 @@ type prefetcher struct {
 
 	mu      sync.Mutex
 	pending map[string]*decision
+	running map[operation.ID]bool
 }
 
 // decision is a call's decision in progress; rest is set once done closes.
@@ -66,14 +68,33 @@ type decision struct {
 }
 
 func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, note func([]llm.ToolCall)) *prefetcher {
-	return &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
+	return &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}, running: make(map[operation.ID]bool)}
 }
 
 // observe starts the decisions when the coordinator stores a model
 // response, just before it translates the response's calls.
 func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
+	if id != p.sessionID {
+		return
+	}
+	// Steering can start a response before the preceding tools finish.
+	// A deadline on any such job can wake the entire turn, including a
+	// desktop question. Use the same operation snapshots as the coordinator.
+	if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
+		p.mu.Lock()
+		for _, op := range status.Operations {
+			if terminal(op.Status) {
+				delete(p.running, op.ID)
+			} else {
+				p.running[op.ID] = true
+			}
+		}
+		p.mu.Unlock()
+
+		return
+	}
 	r, ok := item.Data.(sessionstore.ModelResponse)
-	if !ok || id != p.sessionID {
+	if !ok {
 		return
 	}
 	var calls []llm.ToolCall
@@ -101,7 +122,7 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
 	for _, call := range calls {
-		if call.Name == mcp.ComputerTool && len(calls) > 1 {
+		if call.Name == mcp.ComputerTool && (len(calls) > 1 || len(p.running) > 0) {
 			continue
 		}
 		t, ok := p.registry.Resolve(call.Name)
@@ -184,7 +205,7 @@ func (t prefetched) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStat
 			return tool.ErrorStatus("apply_patch paused. Check the current files and instructions before submitting a fresh patch. The earlier call has no matching decision in this run.", 0)
 		}
 		if call.Name == mcp.ComputerTool {
-			return tool.ErrorStatus("No desktop action was sent. Submit one desktop action per response with no other tool calls and wait for its result.", 0)
+			return tool.ErrorStatus("No desktop action was sent. Wait for earlier tools to finish, then submit one desktop action per response with no other tool calls.", 0)
 		}
 
 		return t.gatedTranslator.Translate(ctx, call)

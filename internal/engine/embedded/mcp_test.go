@@ -147,6 +147,25 @@ func TestEmbedded_ComputerUseRejectsMixedResponse(t *testing.T) {
 	require.Contains(t, out, "sibling")
 }
 
+func TestEmbedded_ComputerUseAfterSteer(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"sleep 1; echo earlier"}`)}}, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "finished"})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("start command")
+	require.NoError(t, err)
+	ev.until("running command", isA[core.ToolStarted])
+	_, err = s.SteerNow("list apps")
+	require.NoError(t, err)
+	first := ev.until("steered desktop request", func(e core.Event) bool { return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e) })
+	require.IsType(t, core.RunFinished{}, first, "desktop consent cannot overlap an earlier job")
+	reqs := e.llm.Requests()
+	require.GreaterOrEqual(t, len(reqs), 3)
+	require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "No desktop action was sent")
+}
+
 func TestEmbedded_MCPTools(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t,
