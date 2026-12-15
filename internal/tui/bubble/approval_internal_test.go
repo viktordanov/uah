@@ -279,6 +279,43 @@ func TestComputerApprovalHeldKey(t *testing.T) {
 	}
 }
 
+func TestApprovalRepeatAfterDesktopWithdrawal(t *testing.T) {
+	for _, key := range "ayspw" {
+		t.Run(string(key), func(t *testing.T) {
+			m := New(t.Context(), Deps{})
+			m.w, m.h = 100, 30
+			m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+				ID: "app", ComputerUse: true, ComputerAccess: approval.ComputerAccess{ID: "com.test", Always: true},
+			})
+			next := session.ApprovalRequested{ID: "next", Command: "check"}
+			switch key {
+			case 'a':
+				next.MCPTool = "mcp__test__check"
+			case 's', 'p':
+				next.ProposedPrefix = []string{"check"}
+			case 'w':
+				next.GrantRoot = "/tmp"
+			}
+			m.st, _ = state.Reduce(m.st, next)
+			m.View().OnDraw()
+			selected, _ := m.onKey(term.KeyPressMsg{Code: 'a'})
+			m = selected.(Model)
+			m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "app", Decision: approval.Decline})
+			m.View().OnDraw()
+			msg := term.KeyPressMsg{Code: key, IsRepeat: true, ReceivedAt: m.drawnApproval.since.Add(time.Second)}
+			held, _ := m.onKey(msg)
+			m = held.(Model)
+			a, _ := m.st.PendingApproval()
+			require.Equal(t, "next", a.ID)
+			require.False(t, a.Answered, "a repeat arriving after redraw must not grant access")
+			msg.IsRepeat = false
+			fresh, _ := m.onKey(msg)
+			a, _ = fresh.(Model).st.PendingApproval()
+			assert.True(t, a.Answered)
+		})
+	}
+}
+
 func TestComputerApprovalCorrection(t *testing.T) {
 	for _, tc := range []struct {
 		name string

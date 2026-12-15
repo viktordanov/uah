@@ -280,7 +280,7 @@ func backtrackIntent(key string) any {
 func (m Model) currentApprovalKey(a state.Approval, msg term.KeyPressMsg) bool {
 	shown := m.drawnApproval
 
-	return !msg.Ambiguous && (!a.ComputerUse || !msg.IsRepeat) &&
+	return !msg.Ambiguous && !msg.IsRepeat &&
 		shown != nil && shown.frame == m.approvalFrame(a) &&
 		(msg.ReceivedAt.IsZero() || msg.ReceivedAt.After(shown.since))
 }
