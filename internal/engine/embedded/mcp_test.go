@@ -164,6 +164,7 @@ func TestEmbedded_ClearDuringDesktopHook(t *testing.T) {
 	require.IsType(t, core.ToolFinished{}, event, "a cleared action must not prompt")
 	require.False(t, event.(core.ToolFinished).OK)
 	require.Equal(t, core.StatusOK, ev.finished().Status)
+	require.Zero(t, countKind[session.ApprovalRequested](ev.all))
 }
 
 func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
@@ -564,7 +565,8 @@ func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
 	e := newEnv(t,
 		fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
 		fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo competing > sibling"}`)}},
-		fakellm.Reply{Text: "wait"}, fakellm.Reply{Text: "done"})
+		fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo again > sibling"}`)}},
+		fakellm.Reply{Text: "done"})
 	runner, err := hooks.New([]hooks.Hook{
 		{Event: hooks.PreToolUse, Matcher: "Bash", Source: hooks.SourceUser, Command: `echo ran > hook-ran`},
 		{Event: hooks.PostToolUse, Matcher: "Bash", Source: hooks.SourceUser, Command: `echo ran > post-ran`},
@@ -583,10 +585,64 @@ func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
 	require.NoError(t, err)
 	f := ev.until("competing call finishes", isA[core.ToolFinished]).(core.ToolFinished)
 	assert.Contains(t, f.Detail, "pending desktop action")
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 2 }, 250*time.Millisecond, 10*time.Millisecond)
+	_, err = s.SteerNow("try again")
+	require.NoError(t, err)
+	f = ev.until("second competing call finishes", isA[core.ToolFinished]).(core.ToolFinished)
+	require.Contains(t, f.Detail, "pending desktop action")
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 3 }, 250*time.Millisecond, 10*time.Millisecond)
+	require.NoFileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
 	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
 	ev.until("hooks finished", isA[session.Idle])
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 4)
+	require.Contains(t, strings.Join(reqs[3].ToolOutputs, " "), "computer use not approved")
 	require.FileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
 	assert.NoFileExists(t, filepath.Join(e.Workspace, "sibling"))
 	assert.NoFileExists(t, filepath.Join(e.Workspace, "hook-ran"))
 	assert.NoFileExists(t, filepath.Join(e.Workspace, "post-ran"))
+}
+
+func TestEmbedded_HeldDesktopFollowUp(t *testing.T) {
+	for _, mode := range []string{"clear", "resume"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t,
+				fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
+				fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo competing"}`)}},
+				fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			cfg.ComputerUse = true
+			cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := openInteractivePrepared(t, cfg, settings)
+			_, err := s.Submit("list apps")
+			require.NoError(t, err)
+			ev.until("desktop approval", isA[session.ApprovalRequested])
+			_, err = s.SteerNow("try another tool")
+			require.NoError(t, err)
+			ev.until("refused steer", isA[core.ToolFinished])
+			ev.until("local follow-up", isA[core.ModelResponded])
+			require.Len(t, e.llm.Requests(), 2)
+			require.Zero(t, countKind[core.AssistantMessage](ev.all))
+			if mode == "clear" {
+				require.NoError(t, s.Clear())
+				require.Equal(t, core.StatusOK, ev.finished().Status)
+				require.Equal(t, 1, countKind[session.ApprovalResolved](ev.all))
+			} else {
+				require.NoError(t, s.Interrupt())
+				require.Equal(t, core.StatusInterrupted, ev.finished().Status)
+				id := s.ID()
+				require.NoError(t, s.Close())
+				s, ev = preparedSession(t, cfg, settings, id)
+				send(t, s, ev, "continue")
+			}
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 3)
+			if mode == "resume" {
+				require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "pending desktop action")
+			} else {
+				require.NotContains(t, strings.Join(reqs[2].ToolOutputs, " "), "pending desktop action")
+			}
+		})
+	}
 }

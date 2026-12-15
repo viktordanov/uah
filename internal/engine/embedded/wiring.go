@@ -259,7 +259,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		RequestContext:        s.log.bindCursor,
 		Sessions:              s.store,
 		ContextBuilder:        builder,
-		LLM:                   comp,
+		LLM:                   prefetch.holdDesktop(comp),
 		Tools:                 registry,
 		Operations:            operations,
 		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),

@@ -120,6 +120,7 @@ func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 			// A clear during the hook must invalidate this decision too.
 			t.generation = r.computer.Generation()
 		}
+
 		return t, true
 	}
 	if mcp.IsResourceTool(name) {

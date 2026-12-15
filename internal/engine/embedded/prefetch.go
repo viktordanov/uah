@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
@@ -61,6 +62,8 @@ type prefetcher struct {
 	running          map[operation.ID]bool // value is true for a desktop operation
 	busyAtRequest    bool
 	desktopAtRequest bool
+	steered          bool
+	holdRequest      bool
 }
 
 // decision is a call's decision in progress; rest is set once done closes.
@@ -119,12 +122,20 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	if id != p.sessionID {
 		return
 	}
+	if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
+		p.mu.Lock()
+		p.steered = true
+		p.mu.Unlock()
+		return
+	}
 	// A command finishing during inference is still absent from the
 	// response's context. Save this snapshot before starting the model.
 	if item.Kind == sessionstore.ItemTurn {
 		p.mu.Lock()
 		p.busyAtRequest = len(p.running) != 0
 		p.desktopAtRequest = p.desktopRunning()
+		p.holdRequest = p.desktopAtRequest && !p.steered
+		p.steered = false
 		p.mu.Unlock()
 
 		return
@@ -150,6 +161,23 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 		}
 	}
 	p.start(calls)
+}
+
+// A steer breaks the coordinator's hold. A refused competing call then
+// schedules an automatic follow-up. Complete that empty turn locally:
+// desktop completion supplies a new input and a fresh request with the
+// actual result. A new steer can also wake the model at any time.
+func (p *prefetcher) holdDesktop(next llm.Adapter) llm.Adapter {
+	return adapterFunc(func(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
+		p.mu.Lock()
+		hold := p.holdRequest
+		p.mu.Unlock()
+		if hold {
+			return llm.Response{Stop: llm.StopComplete}, nil
+		}
+
+		return next.Respond(ctx, req, opts)
+	})
 }
 
 // start drops the decisions no Translate took, which belong to an earlier
