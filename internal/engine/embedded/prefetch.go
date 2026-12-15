@@ -54,9 +54,10 @@ type prefetcher struct {
 	// before the decisions start.
 	note func([]llm.ToolCall)
 
-	mu      sync.Mutex
-	pending map[string]*decision
-	running map[operation.ID]bool
+	mu            sync.Mutex
+	pending       map[string]*decision
+	running       map[operation.ID]bool
+	busyAtRequest bool
 }
 
 // decision is a call's decision in progress; rest is set once done closes.
@@ -75,6 +76,15 @@ func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID sessio
 // response, just before it translates the response's calls.
 func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	if id != p.sessionID {
+		return
+	}
+	// A command finishing during inference is still absent from the
+	// response's context. Save this snapshot before starting the model.
+	if item.Kind == sessionstore.ItemTurn {
+		p.mu.Lock()
+		p.busyAtRequest = len(p.running) != 0
+		p.mu.Unlock()
+
 		return
 	}
 	// Steering can start a response before the preceding tools finish.
@@ -122,7 +132,7 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
 	for _, call := range calls {
-		if call.Name == mcp.ComputerTool && (len(calls) > 1 || len(p.running) > 0) {
+		if call.Name == mcp.ComputerTool && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
 			continue
 		}
 		t, ok := p.registry.Resolve(call.Name)
