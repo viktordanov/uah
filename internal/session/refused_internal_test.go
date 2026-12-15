@@ -21,3 +21,11 @@ func TestRefused(t *testing.T) {
 	assert.False(t, refused(p, "mcp__a_b__read", core.ToolFinished{Detail: "it failed"}))
 	assert.False(t, refused(toolpolicy.Policy{}, "made_up", core.ToolFinished{Detail: `tool "made_up" is not available`}), "no policy: as before")
 }
+
+func TestRefusedDesktopHooks(t *testing.T) {
+	p := toolpolicy.Policy{}
+	for _, detail := range []string{"tool not available", "No desktop action was sent", "the arguments must be a JSON object"} {
+		assert.True(t, refused(p, "computer_use", core.ToolFinished{Detail: detail}))
+	}
+	assert.False(t, refused(p, "computer_use", core.ToolFinished{OpID: "job-1", Detail: "capture failed"}), "a dispatched operation still gets its hook")
+}

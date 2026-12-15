@@ -180,6 +180,11 @@ func (s *Session) postToolUse(f core.ToolFinished) {
 // not allow the built-in tool. An MCP tool is allowed by its identity,
 // which only the engine knows, so for one only the refusal counts.
 func refused(p toolpolicy.Policy, name string, f core.ToolFinished) bool {
+	// Every dispatched desktop call has a remote job ID. A failure
+	// without one is a translation refusal, not a tool invocation.
+	if name == mcp.ComputerTool && !f.OK && f.OpID == "" {
+		return true
+	}
 	if !f.OK && strings.HasSuffix(f.Detail, toolpolicy.Refused) {
 		return true
 	}
