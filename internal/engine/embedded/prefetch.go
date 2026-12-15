@@ -61,6 +61,7 @@ type prefetcher struct {
 	mu               sync.Mutex
 	pending          map[string]*decision
 	running          map[operation.ID]bool // value is true for a desktop operation
+	desktopCount     int
 	busyAtRequest    bool
 	desktopAtRequest bool
 	steered          bool
@@ -75,21 +76,32 @@ type decision struct {
 	rest   submit
 }
 
-func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, restored []operation.Operation, note func([]llm.ToolCall)) *prefetcher {
-	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}, running: make(map[operation.ID]bool)}
+func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, note func([]llm.ToolCall)) *prefetcher {
+	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
 	// The coordinator also resumes jobs from the previous run. A pending
 	// job may finish before the first response but after its request.
-	p.track(restored)
+	if desktop {
+		p.running = make(map[operation.ID]bool)
+		p.track(restored)
+	}
 
 	return p
 }
 
 func (p *prefetcher) track(ops []operation.Operation) {
 	for _, op := range ops {
+		isDesktop, known := p.running[op.ID]
 		if terminal(op.Status) {
+			if isDesktop {
+				p.desktopCount--
+			}
 			delete(p.running, op.ID)
-		} else if _, tracked := p.running[op.ID]; !tracked {
-			p.running[op.ID] = desktopOperation(op)
+		} else if !known {
+			isDesktop = desktopOperation(op)
+			if isDesktop {
+				p.desktopCount++
+			}
+			p.running[op.ID] = isDesktop
 		}
 	}
 }
@@ -107,20 +119,10 @@ func desktopOperation(op operation.Operation) bool {
 	return json.Unmarshal(state.Plan.Data, &plan) == nil && plan.Op == mcp.ComputerTool
 }
 
-func (p *prefetcher) desktopRunning() bool {
-	for _, desktop := range p.running {
-		if desktop {
-			return true
-		}
-	}
-
-	return false
-}
-
 // observe starts the decisions when the coordinator stores a model
 // response, just before it translates the response's calls.
 func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
-	if id != p.sessionID {
+	if id != p.sessionID || (p.running == nil && item.Kind != sessionstore.ItemModelResponse) {
 		return
 	}
 	if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
@@ -134,7 +136,7 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	if item.Kind == sessionstore.ItemTurn {
 		p.mu.Lock()
 		p.busyAtRequest = len(p.running) != 0
-		p.desktopAtRequest = p.desktopRunning()
+		p.desktopAtRequest = p.desktopCount != 0
 		p.holdRequest = p.desktopAtRequest && !p.steered
 		p.steered = false
 		p.mu.Unlock()
@@ -169,6 +171,10 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 // desktop completion supplies a new input and a fresh request with the
 // actual result. A new steer can also wake the model at any time.
 func (p *prefetcher) holdDesktop(next llm.Adapter) llm.Adapter {
+	if p.running == nil {
+		return next
+	}
+
 	return adapterFunc(func(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
 		p.mu.Lock()
 		hold := p.holdRequest
@@ -195,7 +201,7 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	}
 	// A steer can arrive during desktop consent. No competing call
 	// may start a hook or run from a request missing the desktop result.
-	if p.desktopAtRequest || p.desktopRunning() {
+	if p.desktopAtRequest || p.desktopCount != 0 {
 		return
 	}
 	// Desktop calls must run alone. A sibling job can wake the model
@@ -267,11 +273,13 @@ func (r prefetchRegistry) Resolve(name string) (tool.Translator, bool) {
 	t, ok := r.Registry.Resolve(name)
 	// Cover ungated translators and the fallback for restored calls too.
 	// Preserve the original translator for reading existing results.
-	r.p.mu.Lock()
-	blocked := r.p.desktopAtRequest || r.p.desktopRunning()
-	r.p.mu.Unlock()
-	if ok && blocked {
-		return desktopBusyRefusal{t}, true
+	if ok && r.p.running != nil {
+		r.p.mu.Lock()
+		blocked := r.p.desktopAtRequest || r.p.desktopCount != 0
+		r.p.mu.Unlock()
+		if blocked {
+			return desktopBusyRefusal{t}, true
+		}
 	}
 	if g, gated := t.(gatedTranslator); ok && gated {
 		return prefetched{gatedTranslator: g, p: r.p}, true

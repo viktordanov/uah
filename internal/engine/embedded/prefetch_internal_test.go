@@ -64,7 +64,7 @@ func (r gateRegistry) Resolve(name string) (tool.Translator, bool) {
 func newTestPrefetcher(ctx context.Context) (*prefetcher, tool.Registry, *atomic.Int32) {
 	var decided atomic.Int32
 	r := gateRegistry{gate: countingGate{decided: &decided}}
-	p := newPrefetcher(ctx, r, "s", nil, nil)
+	p := newPrefetcher(ctx, r, "s", true, nil, nil)
 
 	return p, p.wrap(r), &decided
 }
@@ -141,7 +141,7 @@ func TestPrefetcherRestoredDesktop(t *testing.T) {
 	var decisions atomic.Int32
 	registry := gateRegistry{gate: countingGate{decided: &decisions}}
 	restored := []operation.Operation{{ID: "image", Status: operation.StatusAwaiting}, {ID: "finished", Status: operation.StatusCompleted}}
-	p := newPrefetcher(t.Context(), registry, "s", restored, nil)
+	p := newPrefetcher(t.Context(), registry, "s", true, restored, nil)
 	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
 	p.observe("s", turn)
 	p.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{Operations: []operation.Operation{{ID: "image", Status: operation.StatusCompleted}}}})
@@ -166,12 +166,14 @@ func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
 		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{Operations: []operation.Operation{op}}})
 	}
 	update()
+	update() // progress must not count an operation twice
 	_, available := registry.Resolve("unavailable")
 	require.False(t, available, "a pending desktop operation must not supply a missing translator during replay")
 	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
 	p.observe("s", turn)
 	op.Status = operation.StatusCompleted
 	update()
+	update() // duplicate terminal evidence must not decrement twice
 	call := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "after"}
 	storeResponse(p, call)
 	assert.Contains(t, translate(t, registry, call), "pending desktop action")
