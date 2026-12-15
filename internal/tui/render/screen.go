@@ -70,33 +70,10 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.ViewShown() {
 		return agentScreen(s, c, f)
 	}
-	var top []string
-	if s.Details {
-		top = append(top, c.styles.headerLine(s, f.Width))
+	top, bottom, agents, composerTop := c.frameRows(s, f)
+	if composerTop < 0 {
+		return strings.Join(bottom, "\n"), -1
 	}
-	approval, full := c.approvalScreen(s, f)
-	if full {
-		return strings.Join(approval, "\n"), -1
-	}
-	rows, panel := c.agentsAndPanel(s, f, len(top), approval)
-	top, agents := append(top, rows...), len(rows)
-	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
-	if !s.Details {
-		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
-		if line := c.styles.statusLine(s, f.Width); line != "" {
-			bottom = append(bottom, "", line)
-		}
-	}
-	bottom = append(bottom, panel...)
-	// The composer sits on the band, with a band row above and below.
-	bottom = append(bottom, "", c.styles.band("", f.Width))
-	bottom = append(bottom, c.styles.draftThumbs(s, f)...) // the draft's images
-	composerTop := len(bottom)
-	for l := range strings.SplitSeq(f.Composer, "\n") {
-		bottom = append(bottom, c.styles.band(l, f.Width))
-	}
-	bottom = append(bottom, c.styles.band("", f.Width), c.styles.footerLine(s, f.Width))
-
 	height := max(f.Height-len(top)-len(bottom), 1)
 	var head []string
 	if !s.Details && s.SessionID != "" && s.OlderRuns == 0 {
@@ -129,6 +106,38 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	}
 
 	return strings.Join(lines, "\n"), composerRow
+}
+
+// frameRows accounts for every row surrounding the transcript. A negative
+// composer offset means an approval takes over the whole terminal.
+func (c *Cache) frameRows(s state.State, f Frame) (top, bottom []string, agents, composerTop int) {
+	if s.Details {
+		top = append(top, c.styles.headerLine(s, f.Width))
+	}
+	approval, full := c.approvalScreen(s, f, len(top))
+	if full {
+		return nil, approval, 0, -1
+	}
+	rows, panel := c.agentsAndPanel(s, f, len(top), approval)
+	top = append(top, rows...)
+	bottom = make([]string, 0, len(panel)+f.ComposerHeight+3)
+	if !s.Details {
+		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
+		if line := c.styles.statusLine(s, f.Width); line != "" {
+			bottom = append(bottom, "", line)
+		}
+	}
+	bottom = append(bottom, panel...)
+	// The composer sits on the band, with a band row above and below.
+	bottom = append(bottom, "", c.styles.band("", f.Width))
+	bottom = append(bottom, c.styles.draftThumbs(s, f)...) // the draft's images
+	composerTop = len(bottom)
+	for l := range strings.SplitSeq(f.Composer, "\n") {
+		bottom = append(bottom, c.styles.band(l, f.Width))
+	}
+	bottom = append(bottom, c.styles.band("", f.Width), c.styles.footerLine(s, f.Width))
+
+	return top, bottom, len(rows), composerTop
 }
 
 // agentsAndPanel lays out the breadcrumb's rows, under the above rows of

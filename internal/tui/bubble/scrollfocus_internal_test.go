@@ -9,11 +9,28 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/internal/tui/term"
 )
+
+func TestApprovalHiddenByActivity(t *testing.T) {
+	m, _ := pageWindow(t, 60)
+	pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 16})
+	m.st, _ = state.Reduce(m.st, core.RunStarted{RunID: "live", At: m.st.Now})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+		ID: "desktop", ComputerUse: true, Command: "click", Justification: "test",
+		ComputerAccess: approval.ComputerAccess{ID: "com.example", Session: true, Always: true},
+	})
+	m.View().OnDraw()
+	pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+	require.False(t, m.st.Pinned())
+	pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 18})
+	pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+	require.Equal(t, wheelLines, m.st.Scroll)
+}
 
 func TestFullApprovalSuspendsTranscriptScroll(t *testing.T) {
 	for _, count := range []int{2, 60} {

@@ -278,36 +278,21 @@ func (c *Cache) ApprovalFits(a state.Approval, w, h int) bool {
 // Measure the current frame: a resize can move the panel in or out of
 // the transcript before the next draw.
 func (c *Cache) ApprovalCoversTranscript(s state.State, f Frame) bool {
-	a, ok := s.PendingApproval()
-	if !ok {
+	if _, ok := s.PendingApproval(); !ok {
 		return false
 	}
 	if f.Width <= 0 || f.Height <= 0 {
 		return true
 	}
 
-	return c.approvalPages(a, f.Width, f.Height).coversTranscript(f, s.Details, a.Answered)
-}
+	top, bottom, _, composer := c.frameRows(s, f)
 
-func (p *approvalLayout) coversTranscript(f Frame, details, answered bool) bool {
-	if p.last != 0 || f.Width < panelMin {
-		return true
-	}
-	rows := p.rows() + len(p.app) + 2 // frame
-	if !answered {
-		rows += 1 + len(p.keys)
-	}
-	if details {
-		rows++ // header
-	}
-
-	// Reserve the draft, its two band rows, a blank and the footer.
-	return rows+strings.Count(f.Composer, "\n")+1+4 > f.Height
+	return composer < 0 || len(top)+len(bottom) >= f.Height
 }
 
 // A short terminal gives up the composer and transcript before any part
 // of the action. If even that isn't enough, show the target and wait.
-func (c *Cache) approvalScreen(s state.State, f Frame) ([]string, bool) {
+func (c *Cache) approvalScreen(s state.State, f Frame, above int) ([]string, bool) {
 	a, ok := s.PendingApproval()
 	if !ok {
 		c.approval = nil
@@ -315,7 +300,8 @@ func (c *Cache) approvalScreen(s state.State, f Frame) ([]string, bool) {
 	}
 	p := c.approvalPages(a, f.Width, f.Height)
 	panel := c.styles.approvalPage(a, p, f.ApprovalPage)
-	if !p.coversTranscript(f, s.Details, a.Answered) {
+	below := strings.Count(f.Composer, "\n") + 1 + 4
+	if p.last == 0 && f.Width >= panelMin && above+len(panel)+below <= f.Height {
 		return panel, false
 	}
 	if p.last < 0 || f.Width < panelMin || len(panel) > f.Height {
