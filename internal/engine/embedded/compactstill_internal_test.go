@@ -65,6 +65,9 @@ func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
 		ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"),
 		forgetDesktop: func() { forgotten = true },
 		emit: func(e core.Event) {
+			if _, ok := e.(engine.CompactionStarted); ok {
+				assert.True(t, forgotten, "the previous observation must be invalid before saving the clear")
+			}
 			if done, ok := e.(engine.Compacted); ok {
 				assert.Empty(t, done.Err)
 				assert.True(t, forgotten)
@@ -79,6 +82,35 @@ func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
 	}}
 	c.run(t.Context(), job, req, llm.RequestOptions{}, compactionAsk{trigger: compaction.TriggerClear, history: newToolHistory()})
 	require.True(t, completed)
+}
+
+func TestClearDropsQueuedDesktopResult(t *testing.T) {
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
+	require.NoError(t, err)
+	c := compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"), emit: func(core.Event) {}}
+	input := []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "fresh"}},
+	}
+	job := &compactionJob{done: make(chan struct{}), cancel: func() {}}
+	ask := compactionAsk{trigger: compaction.TriggerClear, history: newToolHistory(), boundary: toolBoundary{open: []marker{{id: "desktop", n: 1}}}}
+	c.run(t.Context(), job, llm.Request{Input: input}, llm.RequestOptions{}, ask)
+	rec, _, err := c.log.Last()
+	require.NoError(t, err)
+	require.NotNil(t, rec)
+	result := func(text string) llm.Item {
+		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "desktop", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}}
+	}
+	// A result already on the way to the coordinator missed the snapshot.
+	tail := []llm.Item{input[2], result("private app list")}
+	assert.Equal(t, input[2:], compaction.ProjectTail(tail, *rec))
+	view, err := compaction.Apply(append(input, tail[1]), *rec)
+	require.NoError(t, err)
+	assert.Equal(t, []llm.Item{input[0], input[2]}, view)
+	// A newer call may legitimately reuse the same ID.
+	tail = append(tail, input[1], result("fresh list"))
+	assert.Equal(t, []llm.Item{input[2], input[1], result("fresh list")}, compaction.ProjectTail(tail, *rec))
 }
 
 // The retained prefix can be much shorter than the covered history.

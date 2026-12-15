@@ -5,6 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -130,6 +132,15 @@ func carry(rec *Record, req Request) {
 		rec.ResetContext = req.Latest.ResetContext
 		rec.ClearID = req.Latest.ClearID
 		rec.ClearBaseline = req.Latest.ClearBaseline
+		if len(req.Latest.ClearedResults) > 0 {
+			hidden := set(req.Latest.ClearedResults)
+			for _, item := range req.Input[1+rec.Floor : 1+rec.Covered] {
+				if call, ok := item.Data.(llm.ToolCall); ok {
+					delete(hidden, call.CallID)
+				}
+			}
+			rec.ClearedResults = slices.Sorted(maps.Keys(hidden))
+		}
 		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
 		rec.Deleted = StillElided(req.Input[1+rec.Covered:], req.Latest.Deleted)
 	}

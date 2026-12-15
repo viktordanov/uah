@@ -25,6 +25,25 @@ func TestClear_DropsEverythingBeforeIt(t *testing.T) {
 	assert.Equal(t, []string{"system: sys", "user: new"}, texts(got), "no user message and no summary from before the clear")
 }
 
+func TestClear_LateResultAcrossAnotherSummary(t *testing.T) {
+	history := []llm.Item{msg(llm.RoleSystem, "sys"), call("old"), msg(llm.RoleUser, "fresh")}
+	clear, err := compaction.NewClear(history, time.Now())
+	require.NoError(t, err)
+	clear.ClearedResults = []string{"old"}
+	history = append(history, msg(llm.RoleAssistant, "done"))
+	rec, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: history, Trigger: compaction.TriggerManual, Latest: &clear,
+	}, compaction.Env{Window: 100_000, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		return compaction.Summary{Text: "summary"}, nil
+	}})
+	require.NoError(t, err)
+	tail := []llm.Item{result("old", "private"), result("other", "ordinary"), call("old"), result("old", "fresh")}
+	got := compaction.ProjectTail(tail, rec)
+	require.Len(t, got, 3)
+	assert.Contains(t, texts(got)[0], "ordinary")
+	assert.Equal(t, tail[2:], got[1:])
+}
+
 func TestClear_PreparationOffKeepsPersistentMode(t *testing.T) {
 	mode := persistent.ModeMessage("Keep checking.", false)
 	history := []llm.Item{
