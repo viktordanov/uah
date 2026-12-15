@@ -100,6 +100,17 @@ func visibleOperations(items []sessionstore.Item, cuts compaction.Cuts, pending 
 }
 
 func restoreOperation(op operation.Operation) (operation.Operation, error) {
+	// No desktop worker survives a restart. Record the interruption
+	// before the first request, just as for Ready jobs. Otherwise the
+	// prefetcher can see a pending action the new session never started.
+	if (op.Status == operation.StatusAwaiting || op.Status == operation.StatusCanceling) && desktopOperation(op) {
+		failed, err := operation.FailRemoteJob(op, errInterrupted)
+		if err != nil {
+			return op, err
+		}
+
+		return *failed.Operation, nil
+	}
 	if op.Status != operation.StatusReady && op.Status != operation.StatusAwaiting {
 		return op, nil
 	}

@@ -58,6 +58,28 @@ func TestRestoreRemoteOperation(t *testing.T) {
 	}
 }
 
+func TestRestoreDesktopBeforeFirstRequest(t *testing.T) {
+	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
+		Type: mcpPlanType, Version: mcpPlanVersion, Data: []byte(`{"op":"computer_use","arguments":{"action":"list_apps"}}`),
+	})
+	require.NoError(t, err)
+	for _, status := range []operation.Status{operation.StatusReady, operation.StatusAwaiting, operation.StatusCanceling} {
+		t.Run(string(status), func(t *testing.T) {
+			op := operation.Operation{ID: "desktop", Type: spec.Type, Version: spec.Version, State: spec.State, Status: status, MaxOutputLength: spec.MaxOutputLength}
+			got, err := restoreOperation(op)
+			require.NoError(t, err)
+			require.Equal(t, operation.StatusFailed, got.Status)
+			state, err := operation.DecodeRemoteJobState(got)
+			require.NoError(t, err)
+			require.Contains(t, state.TerminalError, "interrupted")
+			require.Contains(t, state.TerminalError, "not repeated")
+			again, err := restoreOperation(got)
+			require.NoError(t, err)
+			require.Equal(t, got, again)
+		})
+	}
+}
+
 func TestRestoreShellPhases(t *testing.T) {
 	spec, err := operation.NewShellSpec(operation.ShellInput{Shell: "/bin/sh", Command: "echo test"}, t.TempDir(), 4096)
 	require.NoError(t, err)

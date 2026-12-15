@@ -15,9 +15,49 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
+
+func TestResumeInterruptedDesktop(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
+		fakellm.Reply{Text: "declined"}, fakellm.Reply{Text: "resumed"})
+	cfg := preparedConfig(e)
+	cfg.ComputerUse = true
+	cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := openInteractivePrepared(t, cfg, settings)
+	_, err := s.Submit("list apps")
+	require.NoError(t, err)
+	p := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	require.NoError(t, s.Resolve(p.ID, approval.Decline))
+	ev.until("idle", isA[session.Idle])
+	id := s.ID()
+	require.NoError(t, s.Close())
+
+	journal := filepath.Join(e.StateDir, "sessions", id+".session.jsonl")
+	raw, err := os.ReadFile(journal)
+	require.NoError(t, err)
+	n := statusBoundary(t, raw, operation.StatusReady)
+	require.NoError(t, os.WriteFile(journal, raw[:n], 0o600))
+	store, err := localfile.New(filepath.Dir(journal))
+	require.NoError(t, err)
+	state, err := store.Resume(t.Context(), runner.ID(id))
+	require.NoError(t, err)
+	require.Len(t, state.Operations, 1)
+	op := state.Operations[0]
+	op.Status = operation.StatusAwaiting
+	require.NoError(t, store.SaveOperation(t.Context(), runner.ID(id), op))
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "continue")
+	require.Zero(t, countKind[session.ApprovalRequested](ev.all))
+	reqs := e.llm.Requests()
+	require.Equal(t, 3, len(reqs))
+	require.Len(t, reqs[2].ToolOutputs, 1)
+	require.Contains(t, reqs[2].ToolOutputs[0], "interrupted")
+}
 
 func TestDispatchSyncsTheWholeBatch(t *testing.T) {
 	syncs := embedded.WatchSyncs(t)
