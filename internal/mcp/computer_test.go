@@ -536,3 +536,46 @@ func TestComputerObservationWait(t *testing.T) {
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 	})
 }
+
+// A server can end the action without waiting for its own permission form.
+// A later answer must not grant access for an already finished action.
+func TestComputerWithdrawsPendingForm(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	asking := make(chan struct{})
+	withdrawn := make(chan struct{})
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		go func() {
+			_, _ = r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": "get_app_state", "tool_params": map[string]any{"app": "com.apple.Notes"}}})
+		}()
+		select {
+		case <-asking:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "capture failed"}}}, nil
+	})
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, peer, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	c := NewComputer(ctx, "s", func(prompt context.Context, _ approval.Prompt) approval.Answer {
+		close(asking)
+		<-prompt.Done()
+		close(withdrawn)
+		return approval.Decline
+	}, nil)
+	c.launch = func() (*computerLaunch, error) {
+		return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
+	}
+	defer c.Close()
+	_, err = c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	require.NoError(t, ctx.Err(), "the completed RPC must withdraw its own prompt")
+	require.ErrorContains(t, err, "not approved")
+	select {
+	case <-withdrawn:
+	default:
+		t.Fatal("form still open")
+	}
+}

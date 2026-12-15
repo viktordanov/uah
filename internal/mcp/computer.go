@@ -192,21 +192,26 @@ func (c *Computer) connect(ctx context.Context) error {
 }
 
 func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
+	ctx, cancel := context.WithCancel(call.ctx)
+	call.ctx = ctx
 	c.active.Store(call)
-	defer c.active.Store(nil)
 	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
 		Meta: c.metadata(),
 	})
+	// Retire the form before waiting on its lock. An RPC can fail while
+	// elicit is still awaiting the user's answer with the budget paused.
+	c.active.Store(nil)
+	cancel()
+	call.mu.Lock()
+	app := call.approved
+	call.mu.Unlock()
 	// A startup failure can precede the app form. Recognize it before
 	// conversion, but return only a local constant, never a partial tree.
 	if err == nil && result.IsError && slices.ContainsFunc(result.Content, appServerExit) {
 		c.closed = true
 		return Result{IsError: true, Text: "codex app-server exited before returning a response. Open ChatGPT or Codex from Applications, check Computer Use is enabled, and retry in a new turn. If already open, restart the desktop app first. Do not retry this action automatically."}, nil
 	}
-	call.mu.Lock()
-	app := call.approved
-	call.mu.Unlock()
 	// Even a failed screenshot or RPC can contain a partial tree. Do not
 	// convert any plugin content (including the first policy) without access.
 	if input.App != "" && app.access.ID == "" {
@@ -351,9 +356,9 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 		}
 		return decline, nil
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	promptCtx, cancel := context.WithCancel(call.ctx)
 	defer cancel()
-	stop := context.AfterFunc(call.ctx, cancel) //nolint:contextcheck // the SDK request and the initiating tool call can each be canceled
+	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	if call.inputTarget.access.ID != "" {
 		// Already approved before dispatch. Never transfer that answer
@@ -363,7 +368,7 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 		}
 	} else {
 		resume := call.budget.pause()
-		allowed := c.consent(ctx, target.prompt(call.prompt))
+		allowed := c.consent(promptCtx, target.prompt(call.prompt)) //nolint:contextcheck // inherit RPC completion synchronously and SDK cancellation via AfterFunc
 		resume()
 		if !allowed {
 			return decline, nil
