@@ -88,7 +88,13 @@ func TestComputerLongText(t *testing.T) {
 			defer c.Close()
 			args, err := json.Marshal(map[string]string{"action": "type", "app": "TextEdit", "text": test.text})
 			require.NoError(t, err)
-			out, err := c.Call(t.Context(), args)
+			dispatches := 0
+			out, err := c.CallWithDispatch(t.Context(), args, func() { dispatches++ })
+			if test.name == "clear during approval" {
+				assert.Zero(t, dispatches)
+			} else {
+				assert.Equal(t, 1, dispatches, "one dispatch for the whole passage")
+			}
 			assert.Equal(t, 1, asks)
 			if strings.HasPrefix(test.name, "clear ") {
 				require.ErrorContains(t, err, "inspect")

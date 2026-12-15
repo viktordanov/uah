@@ -115,8 +115,8 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 	return c.CallWithDispatch(ctx, args, nil)
 }
 
-// CallWithDispatch signals the first request to the plugin, after local
-// validation and any advance consent. A job ID alone does not establish it.
+// CallWithDispatch signals the first successful action write to the plugin.
+// A job ID or a connected client alone does not establish dispatch.
 func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, dispatched func()) (Result, error) {
 	if !c.mu.TryLock() {
 		return Result{}, errors.New("computer use is busy; issue one action at a time")
@@ -147,6 +147,9 @@ func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, d
 		return Result{}, err
 	}
 	c.usedApp = c.usedApp || input.App != ""
+	if dispatched != nil {
+		ctx = context.WithValue(ctx, computerDispatchKey{}, sync.OnceFunc(dispatched))
+	}
 	var out Result
 	for i, code := range steps {
 		// Each write must independently match the approved app. Never
@@ -155,10 +158,6 @@ func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, d
 		if ctx.Err() != nil || c.lifetime.Err() != nil || c.forget.Load() {
 			c.observed = observedApp{}
 			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
-		}
-		if dispatched != nil {
-			dispatched()
-			dispatched = nil
 		}
 		out, err = c.runStep(input, step, code)
 		if err != nil || out.IsError {

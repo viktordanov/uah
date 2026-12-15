@@ -87,3 +87,27 @@ func TestComputerRuntimeGroup(t *testing.T) {
 	require.ErrorIs(t, err, io.EOF)
 	require.NotNil(t, cmd.ProcessState)
 }
+
+func TestComputerDispatchDisconnected(t *testing.T) {
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "Notes"}}}, nil
+	})
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), peer, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	c := NewComputer(t.Context(), "s", func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }, nil)
+	defer c.Close()
+	c.launch = func() (*computerLaunch, error) { return &computerLaunch{transport: client}, nil }
+	count := 0
+	run := func() error {
+		_, err := c.CallWithDispatch(t.Context(), []byte(`{"action":"list_apps"}`), func() { count++ })
+		return err
+	}
+	require.NoError(t, run())
+	require.Equal(t, 1, count)
+	require.NoError(t, c.client.Close())
+	require.Error(t, run())
+	require.Equal(t, 1, count, "the closed client wrote no second action")
+}

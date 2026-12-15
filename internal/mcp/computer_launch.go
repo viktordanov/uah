@@ -83,6 +83,9 @@ func (l *computerLaunch) Connect(ctx context.Context) (sdk.Connection, error) {
 
 type computerConnection struct{ sdk.Connection }
 
+// Only action requests carry a callback, never initialization or cleanup.
+type computerDispatchKey struct{}
+
 func (c computerConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
 	// This deadline covers only handing bytes to the plugin, not execution
 	// or the time the user takes to approve. Close unblocks the pipe without
@@ -90,9 +93,15 @@ func (c computerConnection) Write(ctx context.Context, msg jsonrpc.Message) erro
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-	defer stop()
+	err := c.Connection.Write(ctx, msg)
+	stop()
+	if req, ok := msg.(*jsonrpc.Request); err == nil && ok && req.Method == "tools/call" {
+		if report, _ := ctx.Value(computerDispatchKey{}).(func()); report != nil {
+			report()
+		}
+	}
 
-	return c.Connection.Write(ctx, msg)
+	return err
 }
 
 // The SDK's CommandTransport owns only the launcher. Keep the leader
