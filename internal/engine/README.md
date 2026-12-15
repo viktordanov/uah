@@ -162,6 +162,7 @@ Upstream's coordinator wakes the model for each finished tool call a second afte
 
 - A turn's results, immediate ones included, wait until every call the turn issued has finished, for every tool.
 - A call still running after 5 minutes (the longest wait of Codex's `write_stdin` on a running command, codex-rs `main`, checked 2026-10-02) wakes the model with "Still running after 5 minutes" and the tail of its output so far (`bash.Progress`); the call goes on, and its result wakes the model when it finishes.
+- A `computer_use` call has its own execution budget and waits indefinitely for consent. Its hold prevents a still-running notice from waking the model while the user decides.
 - A `wait_shell` or `wait_agent` call has a hold of its own (`CallHold`, `waitHold`): its timeout plus 30 seconds, when that is longer, with no heartbeat for it until then, so a wait of up to `max_wait` does not wake the model to say it still runs. An `advisor` call is held the same way, for the advisor's timeout plus 30 seconds (`advisorHold`).
 - An inbox input, such as a user message or the 10-minute heartbeat, ends the wait at once.
 
