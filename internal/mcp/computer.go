@@ -30,6 +30,7 @@ type Computer struct {
 	receivedResult    bool
 	observed          observedApp
 	forget            atomic.Bool
+	generation        atomic.Uint64
 	consentMu         sync.Mutex
 	pendingConsent    context.CancelFunc
 	mu                sync.Mutex
@@ -106,6 +107,7 @@ func (c *Computer) ForgetObservation() {
 	c.consentMu.Lock()
 	defer c.consentMu.Unlock()
 	c.forget.Store(true)
+	c.generation.Add(1)
 	if c.pendingConsent != nil {
 		c.pendingConsent()
 	}
@@ -118,12 +120,26 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 // CallWithDispatch signals the first successful action write to the plugin.
 // A job ID or a connected client alone does not establish dispatch.
 func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, dispatched func()) (Result, error) {
+	return c.Submit(args, dispatched)(ctx)
+}
+
+// Submit binds the action to the current desktop context before it waits
+// for the coordinator. A clear can finish before the worker gets to run.
+func (c *Computer) Submit(args json.RawMessage, dispatched func()) func(context.Context) (Result, error) {
+	generation := c.generation.Load()
+
+	return func(ctx context.Context) (Result, error) {
+		return c.call(ctx, args, dispatched, generation)
+	}
+}
+
+func (c *Computer) call(ctx context.Context, args json.RawMessage, dispatched func(), generation uint64) (Result, error) {
 	if !c.mu.TryLock() {
 		return Result{}, errors.New("computer use is busy; issue one action at a time")
 	}
 	defer c.mu.Unlock()
-	if c.forget.Swap(false) {
-		c.observed = observedApp{}
+	if !c.beginAction(generation) {
+		return Result{}, errors.New("desktop context changed before the action started; inspect the app again")
 	}
 	if c.closed || c.confirm == nil || ctx.Err() != nil || c.lifetime.Err() != nil {
 		return Result{}, errors.New("computer use stopped")
@@ -179,6 +195,21 @@ func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, d
 	}
 
 	return out, nil
+}
+
+// Compare and consume the reset together. A delayed job must not consume
+// a newer generation's reset, nor invalidate an observation from it.
+func (c *Computer) beginAction(generation uint64) bool {
+	c.consentMu.Lock()
+	defer c.consentMu.Unlock()
+	if generation != c.generation.Load() {
+		return false
+	}
+	if c.forget.Swap(false) {
+		c.observed = observedApp{}
+	}
+
+	return true
 }
 
 func (c *Computer) connect(ctx context.Context) error {
