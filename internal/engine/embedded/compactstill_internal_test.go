@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -83,6 +84,15 @@ func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
 	}}
 	c.run(t.Context(), job, req, llm.RequestOptions{}, compactionAsk{trigger: compaction.TriggerClear, history: newToolHistory()})
 	require.True(t, completed)
+}
+
+func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
+	covered := []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
+		factResult("desktop", contextbuilder.ToolCallRunningPayload),
+	}
+	assert.Equal(t, []string{"desktop"}, clearedDesktopCalls(covered, nil), "the job finished after the cut but before the rebuilt turn")
+	assert.Empty(t, clearedDesktopCalls(append(covered, factResult("desktop", "final")), nil))
 }
 
 func TestClearDropsQueuedDesktopResult(t *testing.T) {

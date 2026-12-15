@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -220,7 +221,8 @@ func clearedDesktopCalls(covered []llm.Item, outstanding []string) []string {
 				delete(pending, v.CallID)
 			}
 		case llm.ToolResult:
-			if pending[v.CallID] && !slices.Contains(outstanding, v.CallID) {
+			progress := len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload
+			if pending[v.CallID] && !progress && !slices.Contains(outstanding, v.CallID) {
 				delete(pending, v.CallID)
 			}
 		}
