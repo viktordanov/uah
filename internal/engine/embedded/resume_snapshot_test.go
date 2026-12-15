@@ -8,11 +8,22 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/coordinator"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
+
+func TestCheckpointOpenDesktopCall(t *testing.T) {
+	call := llm.ToolCall{CallID: "id", Name: "computer_use"}
+	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}, {Type: llm.ItemToolCall, Data: call}}
+	rec, err := compaction.NewRecord(input, "summary", compaction.TriggerManual, "model", time.Now())
+	require.NoError(t, err)
+	seed := coordinator.Recovery{Input: input[1:], Calls: []coordinator.OpenCall{{Call: call}}}
+	_, err = prepareResume(&seed, rec, nil)
+	require.ErrorIs(t, err, compaction.ErrMismatch, "full replay must preserve the open desktop call's turn")
+}
 
 func TestCheckpointSummarySnapshot(t *testing.T) {
 	dir := t.TempDir()

@@ -26,6 +26,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/patch"
 )
 
@@ -146,7 +147,7 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 	seed := &restoredPrefix{Checkpoint: cp, key: key}
 	if json.Unmarshal(cp.Data, &seed.resumeData) != nil || seed.Groups == nil ||
 		seed.Recovery.After != cp.Cursor.Sequence || seed.Recovery.Turn.ID != cp.Cursor.TurnID ||
-		seed.Visible < 0 || seed.Prefix < seed.Visible || seed.Prefix > len(seed.Recovery.Input) {
+		seed.Visible < 0 || seed.Prefix < seed.Visible || seed.Prefix > len(seed.Recovery.Input) || openDesktop(&seed.Recovery) {
 		return nil
 	}
 	cp.Data = nil
@@ -211,8 +212,18 @@ func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 	})
 }
 
+func openDesktop(recovery *coordinator.Recovery) bool {
+	for _, pending := range recovery.Calls {
+		if pending.Call.Name == mcp.ComputerTool {
+			return true
+		}
+	}
+
+	return false
+}
+
 func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items []sessionstore.Item, servers ...string) (resumeData, error) {
-	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) || len(rec.ClearedResults) != 0 {
+	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) || len(rec.ClearedResults) != 0 || openDesktop(recovery) {
 		return resumeData{}, compaction.ErrMismatch
 	}
 	covered := recovery.Input[:rec.Covered]
