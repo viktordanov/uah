@@ -55,23 +55,26 @@ func (p *approvalLayout) command(a state.Approval, inner int) {
 	if a.Justification != "" {
 		p.why = []string{"Reason: " + oneLine(a.Justification)}
 	}
-	for line := range strings.SplitSeq(strings.TrimRight(a.Command, "\n"), "\n") {
+	command := strings.TrimRight(a.Command, "\n")
+	for line := range strings.SplitSeq(command, "\n") {
 		p.lines = append(p.lines, "$ "+untab(line))
+		if len(p.lines)+len(p.why) > 8 {
+			p.lines = append(p.lines, "…")
+			break
+		}
 	}
 	// Keep the compact command preview for ordinary prompts. If the
 	// choices would overflow, page the entire command and grant together.
-	if p.rows()+len(p.keys)+3 > p.height || len(p.targets) > 1 {
-		p.lines = wrapApproval(p.lines, inner)
-		p.why = wrapApproval(p.why, inner)
+	if p.rows()+len(p.keys)+3 <= p.height {
+		return
 	}
-}
-
-func wrapApproval(lines []string, inner int) []string {
-	var wrapped []string
-	for _, line := range lines {
-		wrapped = append(wrapped, strings.Split(ansi.Hardwrap(line, inner, true), "\n")...)
+	p.lines = nil
+	for line := range strings.SplitSeq(command, "\n") {
+		p.lines = append(p.lines, strings.Split(ansi.Hardwrap("$ "+untab(line), inner, true), "\n")...)
 	}
-	return wrapped
+	if len(p.why) > 0 {
+		p.why = strings.Split(ansi.Hardwrap(p.why[0], inner, true), "\n")
+	}
 }
 
 const alwaysLabel = "Always"
@@ -197,6 +200,9 @@ func (p *approvalLayout) row(st *Styles, i int) string {
 	}
 	i -= len(p.why)
 	if i < len(p.lines) {
+		if p.lines[i] == "…" {
+			return st.dim.Render("…")
+		}
 		return st.bold.Render(p.lines[i])
 	}
 
@@ -222,7 +228,10 @@ func (st *Styles) approvalPage(a state.Approval, p *approvalLayout, page int) []
 	for i := start; i < end; i++ {
 		body = append(body, p.row(st, i))
 	}
-	if p.last < 0 || page < p.last || w < panelMin {
+	if p.last < 0 || w < panelMin {
+		return st.panel(p.title, st.warn.Bold(true), body, "n decline", w)
+	}
+	if page < p.last {
 		return st.panel(p.title, st.warn.Bold(true), body, "PgDn · n decline", w)
 	}
 	if a.Answered {

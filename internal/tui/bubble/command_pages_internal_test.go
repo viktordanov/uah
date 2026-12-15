@@ -13,6 +13,25 @@ import (
 	"github.com/viktordanov/uah/internal/tui/term"
 )
 
+func TestCommandApprovalPreview(t *testing.T) {
+	for _, h := range []int{24, 60} {
+		m := New(t.Context(), Deps{})
+		m.w, m.h = 80, h
+		m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+			ID: "multi", Command: strings.Repeat("echo line\n", 40), Justification: "test preview",
+		})
+		v := m.View()
+		text := ansi.Strip(v.Content)
+		require.Equal(t, 8, strings.Count(text, "echo line"))
+		require.Contains(t, text, "…")
+		require.NotContains(t, text, "PgDn")
+		v.OnDraw()
+		next, _ := m.onKey(term.KeyPressMsg{Code: 'y'})
+		a, _ := next.(Model).st.PendingApproval()
+		require.True(t, a.Answered)
+	}
+}
+
 func TestCommandApprovalPages(t *testing.T) {
 	for _, key := range []rune{'y', 's', 'w', 'a'} {
 		t.Run(string(key), func(t *testing.T) {
