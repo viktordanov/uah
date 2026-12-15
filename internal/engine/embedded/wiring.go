@@ -204,7 +204,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if err != nil {
 		return nil, err
 	}
-	prefetch := newPrefetcher(approvals, registry, s.id, w.e.transcript(req.SessionID).note)
+	prefetch := newPrefetcher(approvals, registry, s.id, s.restored.Operations, w.e.transcript(req.SessionID).note)
 	registry = prefetch.wrap(registry)
 	if s.prefix != nil {
 		if err := s.prefix.renderActive(runCtx, registry); err != nil {

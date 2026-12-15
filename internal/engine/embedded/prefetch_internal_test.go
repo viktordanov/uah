@@ -50,7 +50,7 @@ type gateRegistry struct {
 }
 
 func (r gateRegistry) Resolve(name string) (tool.Translator, bool) {
-	if name == "gated" {
+	if name == "gated" || name == "computer_use" {
 		return r.gate, true
 	}
 
@@ -60,7 +60,7 @@ func (r gateRegistry) Resolve(name string) (tool.Translator, bool) {
 func newTestPrefetcher(ctx context.Context) (*prefetcher, tool.Registry, *atomic.Int32) {
 	var decided atomic.Int32
 	r := gateRegistry{gate: countingGate{decided: &decided}}
-	p := newPrefetcher(ctx, r, "s", nil)
+	p := newPrefetcher(ctx, r, "s", nil, nil)
 
 	return p, p.wrap(r), &decided
 }
@@ -131,4 +131,22 @@ func TestPrefetcher_StopEndsDecisions(t *testing.T) {
 
 	stop()
 	assert.Equal(t, "canceled", translate(t, r, call))
+}
+
+func TestPrefetcherRestoredDesktop(t *testing.T) {
+	var decisions atomic.Int32
+	registry := gateRegistry{gate: countingGate{decided: &decisions}}
+	restored := []operation.Operation{{ID: "image", Status: operation.StatusAwaiting}, {ID: "finished", Status: operation.StatusCompleted}}
+	p := newPrefetcher(t.Context(), registry, "s", restored, nil)
+	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
+	p.observe("s", turn)
+	p.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{Operations: []operation.Operation{{ID: "image", Status: operation.StatusCompleted}}}})
+	call := llm.ToolCall{CallID: "1", Name: "computer_use", Arguments: "list"}
+	storeResponse(p, call)
+	assert.Contains(t, translate(t, p.wrap(registry), call), "No desktop action was sent")
+	p.observe("s", turn)
+	call.CallID = "2"
+	storeResponse(p, call)
+	assert.Equal(t, "decided list", translate(t, p.wrap(registry), call))
+	assert.Equal(t, int32(1), decisions.Load())
 }

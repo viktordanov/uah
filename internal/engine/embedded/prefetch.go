@@ -68,8 +68,23 @@ type decision struct {
 	rest   submit
 }
 
-func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, note func([]llm.ToolCall)) *prefetcher {
-	return &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}, running: make(map[operation.ID]bool)}
+func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, restored []operation.Operation, note func([]llm.ToolCall)) *prefetcher {
+	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}, running: make(map[operation.ID]bool)}
+	// The coordinator also resumes jobs from the previous run. A pending
+	// job may finish before the first response but after its request.
+	p.track(restored)
+
+	return p
+}
+
+func (p *prefetcher) track(ops []operation.Operation) {
+	for _, op := range ops {
+		if terminal(op.Status) {
+			delete(p.running, op.ID)
+		} else {
+			p.running[op.ID] = true
+		}
+	}
 }
 
 // observe starts the decisions when the coordinator stores a model
@@ -92,13 +107,7 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	// desktop question. Use the same operation snapshots as the coordinator.
 	if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
 		p.mu.Lock()
-		for _, op := range status.Operations {
-			if terminal(op.Status) {
-				delete(p.running, op.ID)
-			} else {
-				p.running[op.ID] = true
-			}
-		}
+		p.track(status.Operations)
 		p.mu.Unlock()
 
 		return
