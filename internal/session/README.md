@@ -126,7 +126,7 @@ The model still receives the full message with the hook context attached. The in
 | --- | --- |
 | `SessionStart` | In `Open`, with `source` startup or resume. Its context is added to the first message |
 | `UserPromptSubmit` | Before each message is dispatched. While hooks run, the message waits in `checking`; later messages wait behind it, so order is kept. A block reports `InputFailed` |
-| `PostToolUse` | After each `ToolFinished`; it only observes. A call the tool policy refused never ran, so it fires none: one whose error ends with the engine's `toolpolicy.Refused`, or a built-in tool the session's policy (`Options.Tools`) does not allow. An MCP tool's identity is the engine's to judge, so for one only the refusal counts |
+| `PostToolUse` | After each `ToolFinished`; it only observes. Desktop refusals before dispatch have no operation ID and never reach this hook. A call the tool policy refused never ran, so it fires none: one whose error ends with the engine's `toolpolicy.Refused`, or a built-in tool the session's policy (`Options.Tools`) does not allow. An MCP tool's identity is the engine's to judge, so for one only the refusal counts |
 | `Stop` | When a run ends with nothing queued. A block with a reason sends the reason as the next message, at most 5 times in a row. A new message cancels a pending Stop decision. An active [goal](#goals) continues only after the Stop hooks let the run end; the continuations that go into the live run (`[goals] turns_per_run`) skip them |
 | `SessionEnd` | In `Close`, with at most a second per hook |
 | `PermissionRequest` | In the approval ask, above |
