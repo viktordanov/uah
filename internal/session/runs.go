@@ -125,11 +125,12 @@ func (s *Session) onRunEvent(e core.Event) {
 		s.hooks.runID = v.RunID
 	case core.ToolCalled:
 		s.hooks.tools[v.CallID] = v
+	case core.ToolStarted:
+		s.hooks.rememberDesktop(v)
 	case core.TurnStarted, core.ModelResponded:
 		_, s.modelBusy = v.(core.TurnStarted) // a model request is under way until its response
 	case core.ToolFinished:
 		s.postToolUse(v)
-		delete(s.hooks.tools, v.CallID)
 		s.sendAfterTool()
 	}
 	if m, ok := e.(core.DeveloperMessage); ok { // the runner recorded it (Inject)
@@ -186,6 +187,7 @@ func (s *Session) onEnded(m evEnded) bool {
 	s.state = StateIdle
 	s.restartAfterStop = false
 	clear(s.hooks.tools)
+	clear(s.hooks.desktopCalls)
 	clear(s.hooks.desktop)
 	if len(s.queue) > 0 && !userStopped {
 		inputs := s.queue

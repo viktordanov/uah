@@ -14,6 +14,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
 func withHooks(t *testing.T, hs ...hooks.Hook) *harness {
@@ -30,6 +31,27 @@ func withHooks(t *testing.T, hs ...hooks.Hook) *harness {
 	t.Cleanup(func() { _ = s.Close() })
 
 	return h
+}
+
+func TestHooks_DesktopInputSurvivesRefusedSteer(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "post.json")
+	h := withHooks(t, hooks.Hook{Event: hooks.PostToolUse, Command: "cat >> " + out},
+		hooks.Hook{Event: hooks.Stop, Command: "true"})
+	_, err := h.s.Submit("list apps")
+	require.NoError(t, err)
+	run := h.nextRun()
+	run.sink(core.ToolCalled{CallID: "same", Name: "computer_use", Arguments: `{"action":"list_apps"}`})
+	run.sink(core.ToolStarted{CallID: "same", OpID: "desktop", Name: "computer_use"})
+	run.sink(core.ToolCalled{CallID: "same", Name: "Bash", Arguments: `{"command":"date"}`})
+	run.sink(core.ToolFinished{CallID: "same", Name: "Bash", Detail: toolpolicy.Refused})
+	run.opts.DesktopDispatched("desktop")
+	run.sink(core.ToolFinished{CallID: "same", OpID: "desktop", Name: "computer_use", OK: true})
+	run.finish(core.StatusOK)
+	h.until(isType[session.Idle])
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"tool_input":{"action":"list_apps"}`)
+	assert.NotContains(t, string(data), "Bash")
 }
 
 func TestHooks_UserPromptSubmit(t *testing.T) {

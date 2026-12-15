@@ -34,6 +34,7 @@ type hookState struct {
 	// startContext is SessionStart hook context for the first message.
 	startContext []string
 	tools        map[string]core.ToolCalled
+	desktopCalls map[string]core.ToolCalled // operation ID, independent of steered call IDs
 	desktop      map[string]bool
 	runID        string
 	stopGen      int
@@ -158,6 +159,18 @@ func (s *Session) onStopChecked(m evStopChecked) {
 	s.goIdle(false)
 }
 
+func (h *hookState) rememberDesktop(start core.ToolStarted) {
+	called, ok := h.tools[start.CallID]
+	if !ok || called.Name != mcp.ComputerTool || start.OpID == "" {
+		return
+	}
+	if h.desktopCalls == nil {
+		h.desktopCalls = make(map[string]core.ToolCalled)
+	}
+	h.desktopCalls[start.OpID] = called
+	delete(h.tools, start.CallID)
+}
+
 // desktopDispatched queues the operation ID before the job can finish.
 // This keeps the session loop the sole owner of the hook state.
 func (s *Session) desktopDispatched(id string) {
@@ -172,11 +185,18 @@ func (s *Session) desktopDispatched(id string) {
 // postToolUse runs PostToolUse hooks for a finished tool; they only observe.
 func (s *Session) postToolUse(f core.ToolFinished) {
 	called, ok := s.hooks.tools[f.CallID]
-	if called.Name == mcp.ComputerTool {
+	if desktop, started := s.hooks.desktopCalls[f.OpID]; started {
+		delete(s.hooks.desktopCalls, f.OpID)
 		if !s.hooks.desktop[f.OpID] {
 			return
 		}
 		delete(s.hooks.desktop, f.OpID)
+		called, ok = desktop, true
+	} else {
+		delete(s.hooks.tools, f.CallID)
+		if called.Name == mcp.ComputerTool {
+			return // no corresponding operation started
+		}
 	}
 	if !ok || !s.hooks.runner.Has(hooks.PostToolUse, called.Name) || refused(s.policy, called.Name, f) {
 		return
