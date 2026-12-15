@@ -104,13 +104,30 @@ func (c *compactor) expectClear(notes []core.UserInput) (reserved, superseded bo
 // reserved from acceptance through the turn that includes it, unless
 // the session withdraws that input before delivery.
 type afterToolDelivery struct {
-	pending map[string]bool // true once recorded, until the next turn
+	pending map[string]reservedInput
 	ready   chan struct{}
 	active  <-chan struct{} // cancellation of the current provider request
 	session bool            // a session loop acknowledges TurnStarted
 	refused bool
 	turnID  string
 	turn    chan struct{}
+}
+
+type reservedInput struct {
+	developer bool
+	recorded  bool
+}
+
+// Developer notes travel with the next user message but cannot request
+// a turn. They must not hold the current request once that user is gone.
+func (d *afterToolDelivery) waitingForUser() bool {
+	for _, in := range d.pending {
+		if !in.developer {
+			return true
+		}
+	}
+
+	return false
 }
 
 // A failure can produce no ToolFinished event for a reused ID. Don't let
@@ -141,14 +158,14 @@ func (c *compactor) reserveAfterTool(batch []core.UserInput) bool {
 			return false
 		}
 	}
-	pending := make(map[string]bool, len(batch))
+	pending := make(map[string]reservedInput, len(batch))
 	for _, in := range batch {
 		_, duplicate := pending[in.ID]
 		_, reserved := d.pending[in.ID]
 		if in.ID == "" || duplicate || reserved {
 			return false
 		}
-		pending[in.ID] = false
+		pending[in.ID] = reservedInput{developer: in.Role == core.RoleDeveloper}
 	}
 	if d.ready == nil {
 		d.pending = pending
@@ -164,13 +181,11 @@ func (c *compactor) withdrawAfterTool(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d := &c.afterTool
-	if recorded, ok := d.pending[id]; ok && !recorded {
+	if in, ok := d.pending[id]; ok && !in.recorded {
 		delete(d.pending, id)
-		if len(d.pending) == 0 {
-			// With every remaining input withdrawn, there may never
-			// be another turn. Let the current request proceed.
+		if !d.waitingForUser() {
 			close(d.ready)
-			d.ready = nil
+			d.pending, d.ready = nil, nil
 		}
 	}
 }
@@ -198,20 +213,21 @@ func (c *compactor) recordAfterTool(_ session.ID, item sessionstore.Item) {
 		return
 	}
 	if item.Kind == sessionstore.ItemTurn {
-		for id, recorded := range d.pending {
-			if recorded {
+		for id, in := range d.pending {
+			if in.recorded {
 				delete(d.pending, id)
 			}
 		}
-		if len(d.pending) == 0 {
+		if !d.waitingForUser() {
 			// The coordinator cancels the old request before this
 			// turn. Only the new turn may reach the provider.
-			d.ready = nil
+			d.pending, d.ready = nil, nil
 		}
 	}
 	if in, ok := item.Data.(inbox.Input); ok && (in.Kind == inbox.InputExternal || in.Kind == inbox.InputDeveloper) {
-		if _, reserved := d.pending[string(in.ID)]; reserved {
-			d.pending[string(in.ID)] = true
+		if entry, reserved := d.pending[string(in.ID)]; reserved {
+			entry.recorded = true
+			d.pending[string(in.ID)] = entry
 		}
 	}
 }

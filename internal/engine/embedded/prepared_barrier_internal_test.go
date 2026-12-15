@@ -22,6 +22,49 @@ import (
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
+func TestAfterToolWithdrawLastUser(t *testing.T) {
+	for _, timing := range []string{"before note", "after note", "second batch"} {
+		t.Run(timing, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			c := &compactor{}
+			note := core.UserInput{ID: "note", Role: core.RoleDeveloper, Text: "context"}
+			require.True(t, c.reserveAfterTool([]core.UserInput{note, {ID: "user"}}))
+			if timing == "second batch" {
+				require.True(t, c.reserveAfterTool([]core.UserInput{{ID: "other"}}))
+			}
+			entered := make(chan struct{})
+			wait := withdrawalWait{ctx, sync.OnceFunc(func() { close(entered) })}
+			done := make(chan error, 1)
+			go func() {
+				_, err := c.claimResponse(wait, func() error { return nil })
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("provider did not wait")
+			}
+			if timing != "before note" {
+				input, err := messageInput(note)
+				require.NoError(t, err)
+				c.recordAfterTool("s", sessionstore.Item{Kind: sessionstore.ItemInput, Data: input})
+			}
+			c.withdrawAfterTool("user")
+			if timing == "second batch" {
+				c.mu.Lock()
+				waiting := c.afterTool.ready != nil
+				c.mu.Unlock()
+				require.True(t, waiting, "the second reservation still needs a turn")
+				c.withdrawAfterTool("other")
+			}
+			require.NoError(t, <-done, "a developer note cannot request another turn")
+			c.endResponse(wait)
+			require.True(t, c.reserveAfterTool([]core.UserInput{{ID: "next"}}))
+		})
+	}
+}
+
 func TestCanceledResponseDoesNotHoldAfterTool(t *testing.T) {
 	c := &compactor{}
 	claim := func(ctx context.Context) {
