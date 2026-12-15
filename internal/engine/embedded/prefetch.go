@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/patch"
+	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
 // The coordinator translates the calls of a model response one at a time
@@ -54,10 +56,11 @@ type prefetcher struct {
 	// before the decisions start.
 	note func([]llm.ToolCall)
 
-	mu            sync.Mutex
-	pending       map[string]*decision
-	running       map[operation.ID]bool
-	busyAtRequest bool
+	mu               sync.Mutex
+	pending          map[string]*decision
+	running          map[operation.ID]bool // value is true for a desktop operation
+	busyAtRequest    bool
+	desktopAtRequest bool
 }
 
 // decision is a call's decision in progress; rest is set once done closes.
@@ -81,10 +84,33 @@ func (p *prefetcher) track(ops []operation.Operation) {
 	for _, op := range ops {
 		if terminal(op.Status) {
 			delete(p.running, op.ID)
-		} else {
-			p.running[op.ID] = true
+		} else if _, tracked := p.running[op.ID]; !tracked {
+			p.running[op.ID] = desktopOperation(op)
 		}
 	}
+}
+
+func desktopOperation(op operation.Operation) bool {
+	if op.Type != operation.TypeRemoteJob {
+		return false
+	}
+	state, err := operation.DecodeRemoteJobState(op)
+	if err != nil || state.Plan.Type != mcpPlanType {
+		return false
+	}
+	var plan mcpPlan
+
+	return json.Unmarshal(state.Plan.Data, &plan) == nil && plan.Op == mcp.ComputerTool
+}
+
+func (p *prefetcher) desktopRunning() bool {
+	for _, desktop := range p.running {
+		if desktop {
+			return true
+		}
+	}
+
+	return false
 }
 
 // observe starts the decisions when the coordinator stores a model
@@ -98,6 +124,7 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	if item.Kind == sessionstore.ItemTurn {
 		p.mu.Lock()
 		p.busyAtRequest = len(p.running) != 0
+		p.desktopAtRequest = p.desktopRunning()
 		p.mu.Unlock()
 
 		return
@@ -136,6 +163,11 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	}
 	if len(calls) > 0 && p.note != nil {
 		p.note(calls)
+	}
+	// A steer can arrive during desktop consent. No competing call
+	// may start a hook or run from a request missing the desktop result.
+	if p.desktopAtRequest || p.desktopRunning() {
+		return
 	}
 	// Desktop calls must run alone. A sibling job can wake the model
 	// before consent or race an input action. Reject just the desktop
@@ -199,6 +231,14 @@ type prefetchRegistry struct {
 
 func (r prefetchRegistry) Resolve(name string) (tool.Translator, bool) {
 	t, ok := r.Registry.Resolve(name)
+	// Cover ungated translators and the fallback for restored calls too.
+	// Preserve the original translator for reading existing results.
+	r.p.mu.Lock()
+	blocked := r.p.desktopAtRequest || r.p.desktopRunning()
+	r.p.mu.Unlock()
+	if ok && blocked {
+		return policyRefusal{Translator: t, name: name, why: "wait for the pending desktop action to finish; until then " + toolpolicy.Refused}, true
+	}
 	if g, gated := t.(gatedTranslator); ok && gated {
 		return prefetched{gatedTranslator: g, p: r.p}, true
 	}

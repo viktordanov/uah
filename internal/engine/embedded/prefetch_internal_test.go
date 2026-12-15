@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"sync/atomic"
 	"testing"
 
@@ -149,4 +150,29 @@ func TestPrefetcherRestoredDesktop(t *testing.T) {
 	storeResponse(p, call)
 	assert.Equal(t, "decided list", translate(t, p.wrap(registry), call))
 	assert.Equal(t, int32(1), decisions.Load())
+}
+
+func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
+	p, registry, decided := newTestPrefetcher(t.Context())
+	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
+		Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(`{"op":"computer_use"}`),
+	})
+	require.NoError(t, err)
+	op := operation.Operation{ID: "desktop", Type: spec.Type, Version: spec.Version, MaxOutputLength: spec.MaxOutputLength, State: spec.State, Status: operation.StatusAwaiting}
+	update := func() {
+		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{Operations: []operation.Operation{op}}})
+	}
+	update()
+	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
+	p.observe("s", turn)
+	op.Status = operation.StatusCompleted
+	update()
+	call := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "after"}
+	storeResponse(p, call)
+	assert.Contains(t, translate(t, registry, call), "pending desktop action")
+	p.observe("s", turn)
+	call.CallID = "2"
+	storeResponse(p, call)
+	assert.Equal(t, "decided after", translate(t, registry, call))
+	assert.Equal(t, int32(1), decided.Load())
 }

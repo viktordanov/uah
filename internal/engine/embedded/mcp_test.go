@@ -499,3 +499,34 @@ func TestEmbedded_DeclinedComputerSkipsPostHook(t *testing.T) {
 	require.FileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
 	require.NoFileExists(t, filepath.Join(e.Workspace, "post-ran"))
 }
+
+func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
+	e := newEnv(t,
+		fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
+		fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo competing > sibling"}`)}},
+		fakellm.Reply{Text: "wait"}, fakellm.Reply{Text: "done"})
+	runner, err := hooks.New([]hooks.Hook{
+		{Event: hooks.PreToolUse, Matcher: "Bash", Source: hooks.SourceUser, Command: `echo ran > hook-ran`},
+		{Event: hooks.PostToolUse, Matcher: "Bash", Source: hooks.SourceUser, Command: `echo ran > post-ran`},
+		{Event: hooks.Stop, Source: hooks.SourceUser, Command: `echo done > hook-barrier`},
+	}, nil, e.Workspace)
+	require.NoError(t, err)
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, Hooks: runner})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true, Hooks: runner})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	prompt := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	_, err = s.SteerNow("run another command")
+	require.NoError(t, err)
+	f := ev.until("competing call finishes", isA[core.ToolFinished]).(core.ToolFinished)
+	assert.Contains(t, f.Detail, "pending desktop action")
+	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
+	ev.until("hooks finished", isA[session.Idle])
+	require.FileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "sibling"))
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "hook-ran"))
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "post-ran"))
+}
