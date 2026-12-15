@@ -139,6 +139,25 @@ func TestEmbedded_ClearWithdrawsDesktopConsent(t *testing.T) {
 	}
 }
 
+func TestEmbedded_DesktopAfterIdleClear(t *testing.T) {
+	for _, mode := range []string{"direct", "prepared"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			cfg.ComputerUse, cfg.ContextPreparation = true, mode == "prepared"
+			cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+			s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+			send(t, s, ev, "old task")
+			require.NoError(t, s.Clear())
+			_, err := s.Submit("list apps")
+			require.NoError(t, err)
+			p := ev.until("fresh desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+			require.NoError(t, s.Resolve(p.ID, approval.Decline))
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+		})
+	}
+}
+
 func TestEmbedded_ClearDuringDesktopInference(t *testing.T) {
 	for _, mode := range []string{"direct", "prepared"} {
 		t.Run(mode, func(t *testing.T) {
