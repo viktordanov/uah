@@ -31,9 +31,10 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
 	opts := engine.Options{
-		CacheLease:  s.cacheLease,
-		Subagent:    s.subagent,
-		ServiceTier: s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
+		CacheLease:        s.cacheLease,
+		DesktopDispatched: s.desktopDispatched,
+		Subagent:          s.subagent,
+		ServiceTier:       s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
 		Clear: s.clearPending, ClearID: s.clearID, ClearApplied: func(id string) { s.post(evDo(func() { s.acceptClear(id) })) },
 		Ask: s.askFunc(false), AskAnytime: s.askFunc(true), AskUser: s.askUserFunc(false), AskUserAnytime: s.askUserFunc(true), Notify: s.notify, Inject: s.Inject, Stream: s.stream,
 		Goal: s.goalToolFunc(), Continue: s.continueFunc(), Settings: s.liveSettings, Grants: s.grants,
@@ -185,6 +186,7 @@ func (s *Session) onEnded(m evEnded) bool {
 	s.state = StateIdle
 	s.restartAfterStop = false
 	clear(s.hooks.tools)
+	clear(s.hooks.desktop)
 	if len(s.queue) > 0 && !userStopped {
 		inputs := s.queue
 		s.queue = nil

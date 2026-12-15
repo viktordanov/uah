@@ -34,6 +34,7 @@ type hookState struct {
 	// startContext is SessionStart hook context for the first message.
 	startContext []string
 	tools        map[string]core.ToolCalled
+	desktop      map[string]bool
 	runID        string
 	stopGen      int
 	stopStreak   int
@@ -157,9 +158,26 @@ func (s *Session) onStopChecked(m evStopChecked) {
 	s.goIdle(false)
 }
 
+// desktopDispatched queues the operation ID before the job can finish.
+// This keeps the session loop the sole owner of the hook state.
+func (s *Session) desktopDispatched(id string) {
+	s.post(evDo(func() {
+		if s.hooks.desktop == nil {
+			s.hooks.desktop = make(map[string]bool)
+		}
+		s.hooks.desktop[id] = true
+	}))
+}
+
 // postToolUse runs PostToolUse hooks for a finished tool; they only observe.
 func (s *Session) postToolUse(f core.ToolFinished) {
 	called, ok := s.hooks.tools[f.CallID]
+	if called.Name == mcp.ComputerTool {
+		if !s.hooks.desktop[f.OpID] {
+			return
+		}
+		delete(s.hooks.desktop, f.OpID)
+	}
 	if !ok || !s.hooks.runner.Has(hooks.PostToolUse, called.Name) || refused(s.policy, called.Name, f) {
 		return
 	}

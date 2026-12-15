@@ -119,6 +119,9 @@ type Options struct {
 	// Ask asks the user to approve a command; nil means no one can, as in
 	// a headless run.
 	Ask approval.Ask
+	// DesktopDispatched reports the operation ID once the job reaches
+	// the plugin. A refused local request must not run PostToolUse.
+	DesktopDispatched func(string)
 	// AskAnytime asks the user like Ask, also after the run ends, for work
 	// that outlives the run, such as a subagent's approvals. Such a prompt
 	// stays open until it is answered, its context ends, or the session

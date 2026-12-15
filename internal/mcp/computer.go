@@ -112,6 +112,12 @@ func (c *Computer) ForgetObservation() {
 }
 
 func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, error) {
+	return c.CallWithDispatch(ctx, args, nil)
+}
+
+// CallWithDispatch signals the first request to the plugin, after local
+// validation and any advance consent. A job ID alone does not establish it.
+func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, dispatched func()) (Result, error) {
 	if !c.mu.TryLock() {
 		return Result{}, errors.New("computer use is busy; issue one action at a time")
 	}
@@ -149,6 +155,10 @@ func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, erro
 		if ctx.Err() != nil || c.lifetime.Err() != nil || c.forget.Load() {
 			c.observed = observedApp{}
 			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
+		}
+		if dispatched != nil {
+			dispatched()
+			dispatched = nil
 		}
 		out, err = c.runStep(input, step, code)
 		if err != nil || out.IsError {
