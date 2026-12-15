@@ -12,8 +12,11 @@ import (
 // Only the Mac binding's displayed state and image count as observations.
 // Generic MCP conversion also renders structured metadata and empty images.
 func (a computerInput) result(result *sdk.CallToolResult) Result {
-	if result.IsError || !a.observes() {
+	if !a.observes() {
 		return convert(result)
+	}
+	if result.IsError {
+		return Result{IsError: true, Text: a.observationError(result.Content)}
 	}
 	var out Result
 	var text []string
@@ -30,6 +33,30 @@ func (a computerInput) result(result *sdk.CallToolResult) Result {
 	out.Text = a.stateText(strings.Join(text, "\n"))
 
 	return out
+}
+
+// The plugin appends its diagnostic after any partial state. Discard
+// preliminary trees, structured content and images from failed captures.
+func (a computerInput) observationError(items []sdk.Content) string {
+	const fallback = "Desktop observation failed. Inspect or capture this app again."
+	if len(items) == 0 {
+		return fallback
+	}
+	last, ok := items[len(items)-1].(*sdk.TextContent)
+	if !ok {
+		return fallback
+	}
+	diagnostic := last.Text
+	if a.boundary != "" {
+		if _, suffix, found := strings.Cut(diagnostic, a.boundary); found {
+			diagnostic = suffix
+		}
+	}
+	if strings.TrimSpace(diagnostic) == "" {
+		return fallback
+	}
+
+	return strings.TrimSpace(diagnostic)
 }
 
 // The first result has the private JS manual and confirmation policy in

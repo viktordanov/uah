@@ -78,7 +78,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 		}
 		assert.Equal(t, "decline", p.Action)
 		if failCapture.Load() {
-			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "capture failed"}}}, nil
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree"}, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("old image")}, &sdk.TextContent{Text: "capture failed"}}}, nil
 		}
 		reply := &sdk.CallToolResult{Content: []sdk.Content{
 			&sdk.TextContent{Text: "## Computer Use\n\nControl native apps and browsers on the user’s computer.\n- Use `cua_repl` (JavaScript) for all UI actions.\n# Computer Use Confirmations Policy\nConfirm before sending."},
@@ -166,6 +166,8 @@ func testComputerProtocol(t *testing.T, empty string) {
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
 	assert.True(t, r.IsError)
+	assert.Equal(t, "capture failed", r.Text)
+	assert.Empty(t, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
 	_, err = c.Call(ctx, click)
 	require.ErrorContains(t, err, "inspect")
@@ -577,5 +579,17 @@ func TestComputerWithdrawsPendingForm(t *testing.T) {
 	case <-withdrawn:
 	default:
 		t.Fatal("form still open")
+	}
+}
+
+func TestComputerCaptureErrorBoundary(t *testing.T) {
+	for _, action := range []string{actionScreenshot, actionCombined} {
+		var input computerInput
+		_, steps, err := input.prepare(json.RawMessage(`{"action":"`+action+`","app":"Notes"}`), observedApp{})
+		require.NoError(t, err)
+		require.NotEmpty(t, input.boundary)
+		require.Contains(t, steps[0], input.boundary)
+		res := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree" + input.boundary + "capture failed"}}, StructuredContent: map[string]any{"tree": "stale"}})
+		require.Equal(t, Result{IsError: true, Text: "capture failed"}, res)
 	}
 }

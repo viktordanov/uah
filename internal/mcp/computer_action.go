@@ -46,7 +46,7 @@ func (a *computerInput) prepare(args json.RawMessage, previous observedApp) (pro
 	if a.Action == actionType {
 		return fmt.Sprintf("In %q type %q", a.App, a.Text), a.typeSteps(), nil
 	}
-	if a.Action == actionCombined {
+	if a.Action == actionCombined || a.Action == actionScreenshot {
 		// getApp emits an older tree on initial binding, concatenated with
 		// the next observation. Mark where the paired state starts.
 		a.boundary = uuid.NewString()
@@ -100,7 +100,7 @@ func (a computerInput) observation() (prompt, code string) {
 	case actionCombined:
 		return fmt.Sprintf("Read and capture %q", a.App), bind + fmt.Sprintf(`} await nodeRepl.write(%q,"cua.state"); await uahApp.getAXStateAndScreenshot(%s)`, a.boundary, options)
 	default:
-		return fmt.Sprintf("Read and capture %q", a.App), bind + "} await uahApp.getScreenshot()"
+		return fmt.Sprintf("Read and capture %q", a.App), bind + fmt.Sprintf(`} await nodeRepl.write(%q,"cua.state"); await uahApp.getScreenshot()`, a.boundary)
 	}
 }
 
