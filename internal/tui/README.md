@@ -216,7 +216,7 @@ File paths in the transcript are links, as `[tui] file_links` says (`peek` by de
 | Command | Does | While busy |
 | --- | --- | --- |
 | `/model [id] [effort]` | Choose the model, then its effort, in the picker; `/model <id>` opens the picker at that model's efforts, and `/model <id> <effort>` sets both without it | Yes |
-| `/effort <level>` | Set the thinking level: low, medium, high, xhigh, max, ultra, or persistent (only those the model lists, once `/model` has loaded the list; persistent only on a model with Codex's persistent mode; before the list loads, the session decides and says when the model lacks it; typing `/effort` loads the list, as `/model` does) | Yes |
+| `/effort [level]` | Press Enter after `/effort` to see the current model’s choices. The menu and arrow keys include all supported levels, including a seventh row for `persistent` when the model lists it and supplies its instructions. Esc dismisses the menu until the draft changes. Typing `/effort low` sets the level directly. | Yes |
 | `/fast` | Toggle priority processing; needs the embedded engine and the openai or openai-codex provider | Yes |
 | `/speed [tier]` | Show or select a processing speed for this model and login. Standard, priority and ultrafast are independent of reasoning effort. |
 | `/adaptive [off\|1-step\|2-steps]` | Set adaptive effort, or alone step to the next value: think one or two effort levels less on follow-up turns after tool results ([engine README](../engine/README.md#adaptive-effort)). The menu lists the three values with the effort follow-ups get at the session's effort (`follow-ups after tool results at low`) and marks the current one (`adaptiveSuggestions`); a short form also works (`1`, `one`, `2`, `two`, `0`, `no`). Another word shows the current value | Yes |
@@ -267,7 +267,7 @@ MCP prompts (`state/mcp.go`) join the commands: "/" starting a draft loads them 
 | Auto-compact token limit | `model_auto_compact_token_limit` | Type a number; empty or 0 removes it | New sessions |
 | Compaction model | `compact_model` | Cycles the session's model and the provider's models; the session's model removes the key | New sessions |
 | Model | `model` | Cycles the provider's models, or type one when there is no list | This session too, as `/model` |
-| Effort | `effort` | Cycles low to max | This session too, as `/effort` |
+| Effort | `effort` | Cycles from low through ultra, then persistent if the configured model supports it | This session too, as `/effort` |
 | Fast mode | `fast` | Toggles | This session too, as `/fast`, where the engine has it |
 | Adaptive effort | `adaptive_effort` | Cycles off, 1 step, and 2 steps; while selected, the panel says what it does ([engine README](../engine/README.md#adaptive-effort)) | This session too, as `/adaptive` |
 | Permission mode | `permission_mode` | Cycles read only, workspace, auto, as shift+tab does without `--yolo`; yolo is never saved | This session too, as shift+tab |

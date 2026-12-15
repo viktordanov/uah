@@ -13,6 +13,33 @@ import (
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
+func TestTUI_EffortReopensAndReachesPersistent(t *testing.T) {
+	d := deps(t, "simple.jsonl")
+	d.Models = func(_ context.Context, provider string) models.Catalog {
+		return models.Bundled(provider)
+	}
+	dr := start(t, d)
+	dr.until("the session is open", func() bool { return dr.m.(bubble.Model).Exit().SessionID != "" })
+	dr.typeText("/model gpt-6.3-astra high")
+	dr.key(term.KeyEnter, 0)
+	dr.waitFor("gpt-6.3-astra high")
+	dr.typeText("/effort")
+	dr.key(term.KeyEnter, 0)
+	dr.waitFor("› low")
+	assert.Contains(t, dr.view(), "  persistent", "the seventh effort is visible")
+	dr.key(term.KeyUp, 0)
+	assert.Contains(t, dr.view(), "› persistent")
+	dr.key(term.KeyEscape, 0)
+	assert.NotContains(t, dr.view(), "› persistent")
+	dr.key('c', term.ModCtrl)
+	dr.typeText("/eff")
+	dr.key(term.KeyTab, 0)
+	require.Contains(t, dr.view(), "› low", "the same draft can open the menu again")
+	dr.key(term.KeyUp, 0)
+	dr.key(term.KeyTab, 0)
+	assert.Equal(t, "/effort persistent", dr.m.(bubble.Model).Draft())
+}
+
 // TestTUI_ModelPickerSetsModelAndEffort: /model lists the provider's
 // models, enter on one lists its efforts with its default selected, and
 // enter on an effort changes the live session's model and effort, which

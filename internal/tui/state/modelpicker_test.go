@@ -279,6 +279,24 @@ func TestModelPicker_Persistent(t *testing.T) {
 	assert.Equal(t, []state.Effect{state.EffSetSettings{Settings: withModelEffort("gpt-6.3-astra", "persistent")}}, effects, "and so does /model")
 }
 
+func TestEffortMenuUsesModelLevels(t *testing.T) {
+	s, _ := apply(opened(), state.ModelsLoaded{Catalog: pickerCatalog()})
+	s.Settings.Model = "gpt-6-luna"
+	assert.Equal(t, []string{"low", "medium", "high"}, labels(s.Suggestions("/effort ")))
+
+	s.Settings.Model = "gpt-6.3-astra"
+	assert.Contains(t, labels(s.Suggestions("/effort ")), "persistent", "an older catalog lacks this model")
+	s, _ = apply(s, state.ModelsLoaded{Catalog: models.Bundled(s.Settings.Provider)})
+	require.Equal(t, session.SessionEfforts, labels(s.Suggestions("/effort ")))
+	s, effects := apply(s, state.MenuMove{Draft: "/effort ", Delta: -1}, state.MenuEnter{Draft: "/effort "})
+	assert.Equal(t, []state.Effect{state.EffSetDraft{}, state.EffSetSettings{Settings: withModelEffort(s.Settings.Model, "persistent")}}, effects)
+
+	c := pickerCatalog()
+	c.Models = append(c.Models, models.Model{ID: s.Settings.Model, ReasoningLevels: []string{"high", "persistent"}})
+	s, _ = apply(s, state.ModelsLoaded{Catalog: c})
+	assert.Equal(t, []string{"high"}, labels(s.Suggestions("/effort ")), "the mode needs its instructions")
+}
+
 // TestModelPicker_ModelWithNoEffortUahRuns: an entry that lists only efforts
 // uah does not run does not fall back to every level uah knows. The picker,
 // /model, /effort, and alt+. refuse it or do nothing, and no row is empty.
