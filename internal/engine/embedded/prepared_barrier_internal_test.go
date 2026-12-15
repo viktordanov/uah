@@ -22,6 +22,70 @@ import (
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
+func TestAfterToolWithdrawLastUser(t *testing.T) {
+	for _, timing := range []string{"before note", "after note", "second batch"} {
+		t.Run(timing, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			c := &compactor{}
+			note := core.UserInput{ID: "note", Role: core.RoleDeveloper, Text: "context"}
+			require.True(t, c.reserveAfterTool([]core.UserInput{note, {ID: "user"}}))
+			if timing == "second batch" {
+				require.True(t, c.reserveAfterTool([]core.UserInput{{ID: "other"}}))
+			}
+			entered := make(chan struct{})
+			wait := withdrawalWait{ctx, sync.OnceFunc(func() { close(entered) })}
+			done := make(chan error, 1)
+			go func() {
+				_, err := c.claimResponse(wait, func() error { return nil })
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("provider did not wait")
+			}
+			if timing != "before note" {
+				input, err := messageInput(note)
+				require.NoError(t, err)
+				c.recordAfterTool("s", sessionstore.Item{Kind: sessionstore.ItemInput, Data: input})
+			}
+			c.withdrawAfterTool("user")
+			if timing == "second batch" {
+				c.mu.Lock()
+				waiting := c.afterTool.ready != nil
+				c.mu.Unlock()
+				require.True(t, waiting, "the second reservation still needs a turn")
+				c.withdrawAfterTool("other")
+			}
+			require.NoError(t, <-done, "a developer note cannot request another turn")
+			c.endResponse(wait)
+			require.True(t, c.reserveAfterTool([]core.UserInput{{ID: "next"}}))
+		})
+	}
+}
+
+func TestCanceledResponseDoesNotHoldAfterTool(t *testing.T) {
+	c := &compactor{}
+	claim := func(ctx context.Context) {
+		t.Helper()
+		retry, err := c.claimResponse(ctx, func() error { return nil })
+		require.NoError(t, err)
+		require.False(t, retry)
+	}
+	old, cancel := context.WithCancel(t.Context())
+	claim(old)
+	cancel() // support a provider that returns only after its replacement
+	batch := []core.UserInput{{ID: "queued"}}
+	require.True(t, c.reserveAfterTool(batch))
+	c.withdrawAfterTool("queued")
+	claim(t.Context())
+	c.endResponse(old)
+	require.False(t, c.reserveAfterTool(batch), "the replacement is still responding")
+	c.endResponse(t.Context())
+	require.True(t, c.reserveAfterTool(batch))
+}
+
 // A failed manual compaction checks overflow after rewriting the request
 // and before contacting the provider. Reserve the clear in exactly that gap.
 func TestPreparedContextClearBeforeProvider(t *testing.T) {
@@ -100,6 +164,39 @@ func TestPreparedContextClearBeforeProvider(t *testing.T) {
 	after, err := compaction.Apply(input, records[0])
 	require.NoError(t, err, "a retry must cover the original history")
 	assert.Equal(t, input[:1], after)
+}
+
+func TestDesktopHoldCommitsClearBeforeLocalResponse(t *testing.T) {
+	c := &compactor{
+		ctx: t.Context(), next: &switcher{}, log: compaction.OpenLog(t.TempDir(), "s"), emit: func(core.Event) {},
+		boundary: clearBoundary{last: "response:old", stable: "response:old"},
+	}
+	c.reserveClear()
+	fresh := contextMessage(contextprep.Open+"\nfresh\n"+contextprep.Close, "workspace", "permissions", "project")
+	fresh.ID = markClear(fresh.ID, "reset", false)
+	c.expectClear([]core.UserInput{fresh})
+	in, err := messageInput(fresh)
+	require.NoError(t, err)
+	item := sessionstore.Item{Kind: sessionstore.ItemInput, Data: in}
+	c.recordLiveInput("s", item)
+	msg := func(role llm.Role, text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+	}
+	input := []llm.Item{msg(llm.RoleSystem, "system"), msg(llm.RoleUser, "old task"), msg(llm.RoleAssistant, "old reply"), msg(llm.RoleDeveloper, fresh.Text)}
+	p, _, _ := newTestPrefetcher(t.Context())
+	p.holdRequest = true
+	resp, err := p.holdDesktop(c).Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
+	require.NoError(t, err)
+	items := []sessionstore.Item{item, {Kind: sessionstore.ItemTurn}, {Kind: sessionstore.ItemModelResponse, Data: sessionstore.ModelResponse{Response: resp}}}
+	records, _, err := c.log.Records()
+	require.NoError(t, err)
+	_, pending := pendingClear(items, nil, records, engine.Options{Clear: true, ClearID: "reset"})
+	require.False(t, pending)
+	require.Len(t, records, 1, "an answered turn must not acknowledge an unapplied reset")
+	require.Equal(t, "reset", records[0].ClearID)
+	view, err := compaction.Apply(input, records[0])
+	require.NoError(t, err)
+	require.NotContains(t, view, input[1])
 }
 
 func TestPreparedContextRebuiltLiveClear(t *testing.T) {
@@ -292,7 +389,7 @@ func TestRecoveredClearSupersededWithoutPreparation(t *testing.T) {
 	assert.Zero(t, recovery.preparing)
 	_, request, _, err := c.beginResponse(ctx, llm.Request{Input: history}, llm.RequestOptions{})
 	require.NoError(t, err)
-	c.endResponse()
+	c.endResponse(ctx)
 	assert.Equal(t, "newer", completed.ClearID)
 	assert.Empty(t, completed.Err)
 	assert.Equal(t, []llm.Item{history[0], history[3]}, request.Input)

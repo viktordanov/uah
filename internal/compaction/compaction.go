@@ -95,12 +95,19 @@ type Record struct {
 	ClearID string `json:"clear_id,omitempty"`
 	// ClearBaseline acknowledges the replacement developer input once
 	// the corresponding clear has made it to the compaction log.
-	ClearBaseline string    `json:"clear_baseline,omitempty"`
-	Hash          string    `json:"hash"`
-	Summary       string    `json:"summary"`
-	Trigger       Trigger   `json:"trigger"`
-	Model         string    `json:"model,omitempty"`
-	At            time.Time `json:"at"`
+	ClearBaseline string `json:"clear_baseline,omitempty"`
+	// ClearedResults identifies calls whose late output must not turn
+	// into user notes on replay. An overlapping reuse stays ambiguous.
+	ClearedResults     []string `json:"cleared_results,omitempty"`
+	OverlappingResults []string `json:"overlapping_results,omitempty"`
+	// SupersededCalls is rebuilt from the turn log, not persisted. Entries
+	// are one-based occurrences per ID in the tail after Covered.
+	SupersededCalls map[string]map[int]bool `json:"-"`
+	Hash            string                  `json:"hash"`
+	Summary         string                  `json:"summary"`
+	Trigger         Trigger                 `json:"trigger"`
+	Model           string                  `json:"model,omitempty"`
+	At              time.Time               `json:"at"`
 	// Keep is the cap on kept user messages in tokens (0: Codex's 20,000),
 	// saved with the record so what the model sees stays the same when the
 	// setting changes later.
@@ -308,10 +315,12 @@ func ProjectTail(tail []llm.Item, rec Record) []llm.Item {
 }
 
 func (rec Record) projectTail(tail []llm.Item) []llm.Item {
+	tail = rec.afterClear(tail, nil)
 	// Elision can change the trigger without advancing the clear boundary.
 	if rec.ResetContext != "" && rec.Floor == rec.Covered {
 		tail = LiveClearTail(tail)
 	}
+
 	return detachOrphans(Delete(Elide(tail, rec.Elided), rec.Deleted))
 }
 

@@ -79,7 +79,9 @@ type Program struct {
 	// the last frame was drawn.
 	dirty bool
 	last  time.Time
-	quit  bool
+	// invalidate retires the displayed view when Exec gives up the screen.
+	invalidate func()
+	quit       bool
 	// What the terminal was last told.
 	mouse bool
 	title string
@@ -139,7 +141,7 @@ func Run(ctx context.Context, model Model, opts Options) (Model, error) {
 // nothing once the program ended.
 func (p *Program) Send(msg Msg) {
 	select {
-	case p.msgs <- msg:
+	case p.msgs <- stampInput(msg):
 	case <-p.done:
 	}
 }
@@ -292,6 +294,15 @@ func (p *Program) drain() {
 
 // handle runs the loop's own messages and gives the rest to the model.
 func (p *Program) handle(msg Msg) {
+	// A resize can be ready alongside a key, including during drain.
+	// Retire the displayed approval before the model sees the key.
+	if _, key := msg.(KeyPressMsg); key {
+		select {
+		case <-p.term.winch:
+			p.resize()
+		default:
+		}
+	}
 	switch msg := msg.(type) {
 	case nil:
 	case QuitMsg:
@@ -362,18 +373,18 @@ func (p *Program) exec(cmd Cmd) {
 			return
 		}
 		select {
-		case p.msgs <- msg:
+		case p.msgs <- stampInput(msg):
 		case <-p.done:
 		}
 	}()
 }
 
 func (p *Program) resize() {
-	w, h, ok := p.term.newSize()
-	if ok {
-		p.screen.Resize(w, h)
-		p.update(WindowSizeMsg{Width: w, Height: h})
-	}
+	// SIGWINCH can coalesce a round trip to the original size. The
+	// terminal may have lost cells even when the sampled grid matches.
+	w, h := p.term.newSize()
+	p.screen.Resize(w, h)
+	p.update(WindowSizeMsg{Width: w, Height: h})
 	p.regraph() // a new font size may keep the grid and change the cell
 }
 
@@ -385,6 +396,10 @@ func (p *Program) resize() {
 // terminal or take it back ends the loop, which then restores what it
 // can.
 func (p *Program) runExec(msg execMsg) {
+	if p.invalidate != nil {
+		p.invalidate()
+		p.invalidate = nil
+	}
 	if err := p.term.release(p.restore()); err != nil {
 		p.fatal = fmt.Errorf("failed to release the terminal: %w", err)
 
@@ -419,9 +434,8 @@ func (p *Program) runExec(msg execMsg) {
 	// fail to write, the next frame sends them again, before its cells.
 	p.replay = p.term.write(p.images.replay()) != nil
 	// The terminal may have been resized while it was released, so its
-	// size is read again; the SIGWINCH still queued then finds no change.
+	// size is read again and resize invalidates the screen.
 	p.resize()
-	p.screen.Invalidate()
 	p.mouse, p.title, p.cursorStyle, p.cursorColor = false, "", 0, ""
 	if msg.fn != nil {
 		p.update(msg.fn(err))
@@ -509,6 +523,7 @@ func (p *Program) draw() {
 	p.dirty = false
 	p.last = p.clock.Now()
 	v := p.model.View()
+	p.invalidate = v.OnDrawFailed
 	var pre strings.Builder
 	if p.replay {
 		pre.WriteString(p.images.replay())
@@ -546,6 +561,9 @@ func (p *Program) draw() {
 	frame := p.screen.Frame(strings.Split(v.Content, "\n"), v.Cursor)
 	if pre.Len() == 0 && frame == nil {
 		p.status = status
+		if v.OnDraw != nil {
+			v.OnDraw()
+		}
 
 		return
 	}
@@ -554,6 +572,9 @@ func (p *Program) draw() {
 		// all and sends the modes again; frames that keep failing end
 		// the program.
 		p.screen.Invalidate()
+		if v.OnDrawFailed != nil {
+			v.OnDrawFailed()
+		}
 		p.resend, p.dirty = true, true
 		if p.writeFails++; p.writeFails >= maxWriteFails {
 			p.fatal = err
@@ -565,6 +586,9 @@ func (p *Program) draw() {
 	}
 	p.writeFails, p.replay = 0, false
 	p.status = status
+	if v.OnDraw != nil {
+		v.OnDraw()
+	}
 }
 
 // maxWriteFails is how many frames in a row may fail to write before the

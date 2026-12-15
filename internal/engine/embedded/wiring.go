@@ -46,7 +46,7 @@ func (b backend) Start(ctx context.Context, l harness.Launch) (harness.Process, 
 	start, _ := ctx.Value(startKey{}).(startValue)
 	w := &wiring{
 		e: b.e, l: l, getenv: b.e.cfg.Getenv, emit: start.emit, notify: start.opts.Notify, ask: start.opts.Ask,
-		askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
+		askHuman: start.opts.Ask, askAnytime: start.opts.AskAnytime, askUser: start.opts.AskUser, askUserAnytime: start.opts.AskUserAnytime, goal: start.opts.Goal, inject: start.opts.Inject,
 		tier: start.opts.ServiceTier, adaptive: start.opts.AdaptiveEffort, settings: start.opts.Settings,
 		subagent: start.opts.Subagent, mode: newModeCell(start.opts, b.e.cfg), grants: start.opts.Grants, cacheLease: start.opts.CacheLease,
 	}
@@ -78,6 +78,8 @@ type wiring struct {
 	// notify reaches the session after the run ends (nil: emit only).
 	notify func(core.Event)
 	ask    approval.Ask
+	// askHuman never delegates desktop access to the reviewer or scope rules.
+	askHuman approval.Ask
 	// askAnytime asks the user also after the run ends: subagents' approvals
 	// go to it, after their own auto-review.
 	askAnytime approval.Ask
@@ -202,7 +204,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if err != nil {
 		return nil, err
 	}
-	prefetch := newPrefetcher(approvals, registry, s.id, w.e.transcript(req.SessionID).note)
+	prefetch := newPrefetcher(approvals, registry, s.id, w.mcpRun.computer != nil, s.restored.Operations, w.e.transcript(req.SessionID).note)
 	registry = prefetch.wrap(registry)
 	if s.prefix != nil {
 		if err := s.prefix.renderActive(runCtx, registry); err != nil {
@@ -219,6 +221,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	advisor := w.advisorJobs(runCtx, sw, req, string(s.id))
 	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
 	shellCalls := newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells"))
+	w.mcpRun.dispatched = opts.DesktopDispatched
 	manager := operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor)
 	operations := durableDispatch{Manager: w.commands.wrap(withPolicyOperations(manager, w.opAllowed)), log: s.log}
 	comp, err := w.compactor(runCtx, s, sw, initialCompaction(opts, s.clearing), opts.CompactFocus)
@@ -227,6 +230,11 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	// A newer journaled marker can outlive a stale sidecar.
 	comp.pendingClearID = cmp.Or(clearRequestID(s.clearID), opts.ClearID)
+	// Every caller can reserve a batch. Only a session acknowledges
+	// TurnStarted, so arm its wait before the observer writes that event.
+	comp.afterTool.session = opts.Started != nil
+	s.store.AddObserver(comp.recordAfterTool)
+	prefetch.clearing = comp.clearing
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
@@ -256,14 +264,14 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		RequestContext:        s.log.bindCursor,
 		Sessions:              s.store,
 		ContextBuilder:        builder,
-		LLM:                   comp,
+		LLM:                   prefetch.holdDesktop(comp),
 		Tools:                 registry,
 		Operations:            operations,
 		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),
 		EffortUpdate:          sw.effortUpdate,
 		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})
-	w.launch(runCtx, a, coord, obs, func() {
+	w.launch(runCtx, a, coord, obs, opts.Started, func() {
 		s.store.RemoveObserver(prefetchID)
 		s.store.RemoveObserver(shellDeliveryID)
 		shellCalls.releaseWaits()
@@ -412,6 +420,9 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
 		anchor: s.anchor(), record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, clearID: s.clearID, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}
+	if desktop := w.mcpRun.computer; desktop != nil {
+		c.forgetDesktop = desktop.ForgetObservation
+	}
 	if w.prepared != nil {
 		c.boundary = s.boundary
 		c.scopes = &w.prepared.pending
@@ -514,10 +525,16 @@ func newContextBuilder(registry tool.Registry, model string, req core.Request) c
 
 // launch hands the closers to a goroutine that runs the coordinator, records
 // the exit code, and then closes them and the output.
-func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordinator, obs *observer, detach func()) {
+func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordinator, obs *observer, started <-chan struct{}, detach func()) {
 	closers := w.closers
 	w.closers = nil
 	go func() {
+		if started != nil {
+			select {
+			case <-started:
+			case <-ctx.Done():
+			}
+		}
 		for _, it := range obs.early { // once the output is read
 			obs.observe(obs.sessionID, it)
 		}

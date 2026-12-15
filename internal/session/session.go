@@ -74,6 +74,8 @@ type Options struct {
 	// opens (MCPStarted). Live steers and clears return on acceptance
 	// so a serial UI can still interrupt pending context preparation.
 	Interactive bool
+	// ComputerDir stores per-app grants shared by explicit --computer-use sessions.
+	ComputerDir string
 	// Parent is the spawning session of a subagent, recorded in the sidecar.
 	Parent string
 	// Review marks a /review's reviewer in its sidecar: the user's, not
@@ -147,6 +149,7 @@ type Session struct {
 	preparing liveInputs
 	// startSteers are steers made while a run was starting.
 	startSteers          []core.UserInput
+	startClearAt         int // one plus the number of steers before the latest startup clear
 	run                  engine.Run
 	restartAfterStop     bool
 	interruptWhenStarted bool
@@ -179,14 +182,15 @@ type Session struct {
 	// stream is Options.Stream, for each run.
 	stream bool
 	// approvals are the pending approvals' reply channels by ID.
-	approvals map[string]pending
+	approvals    map[string]pending
+	computerDir  string
+	computerApps map[string]string // bundle ID to the decision approved this session
 	// questions are the pending questions by ID.
 	questions map[string]openQuestions
 	// askOverride is Options.Ask, askUserOverride Options.AskUser.
 	askOverride     approval.Ask
 	askUserOverride engine.AskUser
-	// subagent is a subagent's session (Options.Parent, SourceSubagent, or
-	// its ID, as when the user resumes a child directly).
+	// subagent includes children resumed directly by ID.
 	subagent bool
 	// sessionsDir holds the sidecar the settings are saved in ("": none).
 	sessionsDir  string
@@ -229,6 +233,12 @@ type Session struct {
 	runLive Settings
 }
 
+// On direct resume, a child with a plain UUID may have its parent or
+// subagent source only in the saved sidecar.
+func childSession(id, parent, source, savedSource string) bool {
+	return parent != "" || source == SourceSubagent || savedSource == SourceSubagent || strings.HasPrefix(id, SubagentIDPrefix)
+}
+
 // Open starts a session. Its first event is SessionOpened.
 func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error) {
 	if err := opts.Settings.Validate(); err != nil {
@@ -248,20 +258,23 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 	if opts.SessionsDir != "" {
 		sc, _, scErr = ReadSidecar(opts.SessionsDir, id)
 	}
-	use, err := beginCacheUse(opts.SessionsDir, id, cmp.Or(opts.Parent, sc.Parent))
+	parent := cmp.Or(opts.Parent, sc.Parent)
+	use, err := beginCacheUse(opts.SessionsDir, id, parent)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open session: %w", err)
 	}
 	runCtx, stop := context.WithCancel(ctx)
 	s := &Session{
 		id: id, eng: eng, priority: eng.Priority(), yolo: opts.Yolo,
-		in: make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)),
+		computerDir: opts.ComputerDir,
+		in:          make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)),
 		ctx: runCtx, stop: stop, done: make(chan struct{}),
 		settings: opts.Settings, state: StateIdle, sent: map[string]bool{}, afterTool: map[string]bool{},
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
 		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]openQuestions{}, askOverride: opts.Ask, policy: opts.Tools,
-		askUserOverride: opts.AskUser, subagent: opts.Parent != "" || opts.Source == SourceSubagent || strings.HasPrefix(id, SubagentIDPrefix),
-		sessionsDir: opts.SessionsDir, cacheLease: use.managed(id), shell: opts.Shell, shells: map[string]context.CancelFunc{},
+		askUserOverride: opts.AskUser,
+		subagent:        childSession(id, parent, opts.Source, sc.Source),
+		sessionsDir:     opts.SessionsDir, cacheLease: use.managed(id), shell: opts.Shell, shells: map[string]context.CancelFunc{},
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",
 	}

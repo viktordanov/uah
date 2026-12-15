@@ -2,17 +2,74 @@ package bubble
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/internal/tui/term"
 )
+
+func TestApprovalScrollWithClippedHeader(t *testing.T) {
+	m, _ := pageWindow(t, 60)
+	m.st.Details = true
+	pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 12})
+	m.st, _ = state.Reduce(m.st, core.RunStarted{RunID: "live", At: m.st.Now})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "command", Command: "git status"})
+	v := m.View()
+	v.OnDraw()
+	require.Contains(t, v.Content, "run live")
+	pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+	require.Equal(t, wheelLines, m.st.Scroll, "only the header was clipped")
+}
+
+func TestApprovalHiddenByActivity(t *testing.T) {
+	m, _ := pageWindow(t, 60)
+	pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 16})
+	m.st, _ = state.Reduce(m.st, core.RunStarted{RunID: "live", At: m.st.Now})
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+		ID: "desktop", ComputerUse: true, Command: "click", Justification: "test",
+		ComputerAccess: approval.ComputerAccess{ID: "com.example", Session: true, Always: true},
+	})
+	m.View().OnDraw()
+	pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+	require.False(t, m.st.Pinned())
+	pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 18})
+	pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+	require.Equal(t, wheelLines, m.st.Scroll)
+}
+
+func TestFullApprovalSuspendsTranscriptScroll(t *testing.T) {
+	for _, count := range []int{2, 60} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			m, older := pageWindow(t, count)
+			pageUpdate(m, term.WindowSizeMsg{Width: 80, Height: 24})
+			pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+			pageUpdate(m, term.KeyPressMsg{Code: term.KeyPgUp})
+			require.True(t, m.st.Pinned())
+			literal := strings.Repeat("x", 2048)
+			m.st, _ = state.Reduce(m.st, session.ApprovalRequested{
+				ID: "grant", Command: "echo " + literal, ProposedPrefix: []string{"echo", literal},
+			})
+			m.View().OnDraw()
+			pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+			require.False(t, m.st.Pinned(), "wheel must not revive the previous anchor or queue history")
+			pageUpdate(m, older)
+			require.Zero(t, m.st.PendingScroll)
+			m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: "grant"})
+			require.False(t, m.st.Pinned())
+			m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "inline", Command: "git status"})
+			pageUpdate(m, term.MouseWheelMsg{Button: term.MouseWheelUp})
+			require.Equal(t, wheelLines, m.st.Scroll, "an inline approval leaves the transcript scrollable")
+		})
+	}
+}
 
 func scrollOverlay(t *testing.T, m *Model, command string) {
 	t.Helper()

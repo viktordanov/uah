@@ -54,7 +54,15 @@ func (s *Session) Clear() error {
 func (s *Session) onClear() {
 	s.clearPending, s.clearID = true, uuid.NewString()
 	s.clearGoal(false) // as Codex's /clear starts a thread without one
-	if s.state == StateRunning && s.run != nil && !s.prepareLive(nil) {
+	if s.state == StateStarting {
+		s.startClearAt = len(s.startSteers) + 1
+	} else if s.state == StateRunning && s.run != nil {
+		s.forwardClear()
+	}
+}
+
+func (s *Session) forwardClear() {
+	if !s.prepareLive(nil) {
 		_ = s.run.Clear(s.clearID) // a run that ended already leaves it to the next
 	}
 }

@@ -2,6 +2,8 @@ package embedded
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -13,6 +15,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
+
+	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
 // countingGate decides each call by its arguments and counts its
@@ -50,7 +54,7 @@ type gateRegistry struct {
 }
 
 func (r gateRegistry) Resolve(name string) (tool.Translator, bool) {
-	if name == "gated" {
+	if name == "gated" || name == "computer_use" || strings.HasPrefix(name, "mcp__") {
 		return r.gate, true
 	}
 
@@ -60,7 +64,7 @@ func (r gateRegistry) Resolve(name string) (tool.Translator, bool) {
 func newTestPrefetcher(ctx context.Context) (*prefetcher, tool.Registry, *atomic.Int32) {
 	var decided atomic.Int32
 	r := gateRegistry{gate: countingGate{decided: &decided}}
-	p := newPrefetcher(ctx, r, "s", nil)
+	p := newPrefetcher(ctx, r, "s", true, nil, nil)
 
 	return p, p.wrap(r), &decided
 }
@@ -131,4 +135,57 @@ func TestPrefetcher_StopEndsDecisions(t *testing.T) {
 
 	stop()
 	assert.Equal(t, "canceled", translate(t, r, call))
+}
+
+func TestPrefetcherRestoredDesktop(t *testing.T) {
+	var decisions atomic.Int32
+	registry := gateRegistry{gate: countingGate{decided: &decisions}}
+	restored := []operation.Operation{{ID: "image", Status: operation.StatusAwaiting}, {ID: "finished", Status: operation.StatusCompleted}}
+	p := newPrefetcher(t.Context(), registry, "s", true, restored, nil)
+	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
+	p.observe("s", turn)
+	p.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{Operations: []operation.Operation{{ID: "image", Status: operation.StatusCompleted}}}})
+	call := llm.ToolCall{CallID: "1", Name: "computer_use", Arguments: "list"}
+	storeResponse(p, call)
+	assert.Contains(t, translate(t, p.wrap(registry), call), "No desktop action was sent")
+	p.observe("s", turn)
+	call.CallID = "2"
+	storeResponse(p, call)
+	assert.Equal(t, "decided list", translate(t, p.wrap(registry), call))
+	assert.Equal(t, int32(1), decisions.Load())
+}
+
+func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
+	p, registry, decided := newTestPrefetcher(t.Context())
+	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{
+		Type: mcpPlanType, Version: mcpPlanVersion, Data: jsontext.Value(`{"op":"computer_use"}`),
+	})
+	require.NoError(t, err)
+	op := operation.Operation{ID: "desktop", Type: spec.Type, Version: spec.Version, MaxOutputLength: spec.MaxOutputLength, State: spec.State, Status: operation.StatusAwaiting}
+	update := func() {
+		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{Operations: []operation.Operation{op}}})
+	}
+	update()
+	update() // progress must not count an operation twice
+	_, available := registry.Resolve("unavailable")
+	require.False(t, available, "a pending desktop operation must not supply a missing translator during replay")
+	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
+	p.observe("s", turn)
+	op.Status = operation.StatusCompleted
+	update()
+	update() // duplicate terminal evidence must not decrement twice
+	call := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "after"}
+	storeResponse(p, call)
+	assert.Contains(t, translate(t, registry, call), "pending desktop action")
+	long := llm.ToolCall{CallID: "long", Name: "mcp__test__" + strings.Repeat("x", 53)}
+	detail := translate(t, registry, long)
+	require.LessOrEqual(t, len([]rune(detail)), 160, "ToolFinished truncates longer diagnostics")
+	assert.True(t, strings.HasSuffix(detail, toolpolicy.Refused))
+	_, available = registry.Resolve("unavailable")
+	assert.False(t, available)
+	p.observe("s", turn)
+	call.CallID = "2"
+	storeResponse(p, call)
+	assert.Equal(t, "decided after", translate(t, registry, call))
+	assert.Equal(t, int32(1), decided.Load())
 }

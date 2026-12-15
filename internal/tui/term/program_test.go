@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,12 +97,14 @@ func (c *fakeClock) advance(d time.Duration) {
 // counter is a model that shows how many messages of type countMsg it got,
 // and logs every message and view.
 type counter struct {
-	n      int
-	mouse  bool
-	title  string
-	status []Status
-	log    *events
-	init   Cmd
+	onDraw       func()
+	onDrawFailed func()
+	n            int
+	mouse        bool
+	title        string
+	status       []Status
+	log          *events
+	init         Cmd
 }
 
 type countMsg struct{}
@@ -137,6 +141,8 @@ func (m counter) Update(msg Msg) (Model, Cmd) {
 func (m counter) View() View {
 	m.log.view()
 	v := NewView(fmt.Sprintf("count %d\nsecond row", m.n))
+	v.OnDraw = m.onDraw
+	v.OnDrawFailed = m.onDrawFailed
 	v.Cursor = NewCursor(2, 1)
 	v.Mouse, v.WindowTitle, v.Status = m.mouse, m.title, m.status
 
@@ -313,6 +319,27 @@ func (h *harness) stop() error {
 	}
 
 	return nil
+}
+
+func TestResizeSameGridRepaintsBeforeInput(t *testing.T) {
+	master, slave, err := pty.Open()
+	require.NoError(t, err)
+	defer master.Close()
+	defer slave.Close()
+	log := newEvents()
+	p := NewProgram(counter{log: log}, Options{})
+	p.term = &terminal{tty: true, outFd: slave.Fd(), w: 80, h: 24}
+	p.screen = NewScreen(80, 24)
+	lines := []string{"approval"}
+	p.screen.Frame(lines, nil)
+	require.Nil(t, p.screen.Frame(lines, nil))
+	require.NoError(t, pty.Setsize(master, &pty.Winsize{Cols: 40, Rows: 10}))
+	require.NoError(t, pty.Setsize(master, &pty.Winsize{Cols: 80, Rows: 24}))
+	p.term.winch = make(chan os.Signal, 1)
+	p.term.winch <- os.Interrupt
+	p.handle(KeyPressMsg{Code: KeyEnter})
+	require.Equal(t, []string{"update term.WindowSizeMsg", "update term.KeyPressMsg"}, log.all())
+	require.NotEmpty(t, p.screen.Frame(lines, nil), "a coalesced signal still invalidates the displayed cells")
 }
 
 func TestLoopDrawsTheFirstFrameAtOnce(t *testing.T) {
@@ -538,15 +565,19 @@ func (panicky) View() View { return NewView("") }
 // ctrl+g's editor runs with the terminal released, and the screen is
 // drawn whole after it.
 func TestLoopExecReleasesTheTerminal(t *testing.T) {
-	h := startHarness(t, counter{})
+	var visible atomic.Bool
+	h := startHarness(t, counter{onDraw: func() { visible.Store(true) }, onDrawFailed: func() { visible.Store(false) }})
 	h.waitFor("the first frame", func() bool { return h.log.viewCount() == 1 })
 	h.settle()
+	assert.True(t, visible.Load())
 	run := &fakeEditor{}
 	h.p.Send(cmdMsg{cmd: Exec(run, func(err error) Msg { return editedMsg{err} })})
 	h.waitFor("the callback", func() bool { return contains(h.log.all(), "update term.editedMsg") })
+	assert.False(t, visible.Load(), "the previous view must be invalid until the redraw")
 	h.clock.advance(time.Second)
 	h.waitFor("the redraw", func() bool { return h.log.viewCount() == 2 })
 	h.settle()
+	assert.True(t, visible.Load())
 	out := h.out.String()
 	i := strings.Index(out, "editor ran")
 	require.Positive(t, i)
@@ -689,22 +720,25 @@ func TestFrameWriteErrors(t *testing.T) {
 	inR, inW := io.Pipe()
 	defer inW.Close()
 	log := newEvents()
-	p := NewProgram(counter{log: log}, Options{In: inR, Out: out, Width: 20, Height: 4, Profile: colorprofile.TrueColor, clock: clk})
+	var draws, failures atomic.Int32
+	p := NewProgram(counter{log: log, onDraw: func() { draws.Add(1) }, onDrawFailed: func() { failures.Add(1) }}, Options{In: inR, Out: out, Width: 20, Height: 4, Profile: colorprofile.TrueColor, clock: clk})
 	done := make(chan error, 1)
 	go func() {
 		_, err := p.Run(context.Background())
 		done <- err
 	}()
-	waitUntil(t, func() bool { return log.viewCount() == 1 })
+	waitUntil(t, func() bool { return draws.Load() == 1 })
 	out.fail.Store(true)
 	clk.advance(time.Second)
 	p.Send(countMsg{})
-	waitUntil(t, func() bool { return log.viewCount() == 2 })
+	waitUntil(t, func() bool { return failures.Load() == 1 })
 	out.fail.Store(false)
 	before := len(out.String())
 	clk.advance(time.Second)
 	waitUntil(t, func() bool { return log.viewCount() == 3 })
 	waitUntil(t, func() bool { return len(out.String()) > before })
+	waitUntil(t, func() bool { return draws.Load() >= 2 })
+	assert.EqualValues(t, 2, draws.Load(), "only the initial frame and successful retry were displayed")
 	assert.Contains(t, out.String()[before:], "\x1b[2J", "the failed frame is drawn whole")
 
 	out.fail.Store(true)

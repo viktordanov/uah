@@ -37,6 +37,13 @@ type imageSentMsg struct{ result any }
 // cells.
 func (m Model) onSize(msg term.WindowSizeMsg) (term.Model, term.Cmd) {
 	resized := msg.Width != m.w
+	// Resize notifications can coalesce. Even the same dimensions
+	// require a fresh selection and a draw independent of old callbacks.
+	m.drawnApproval = &shownApproval{}
+	m.approvalPage = 0
+	if a, ok := m.st.PendingApproval(); ok && a.Selected != "" {
+		m.st, _ = state.Reduce(m.st, state.SelectAccess{})
+	}
 	m.w, m.h = msg.Width, msg.Height
 	m.resizeComposer()
 	if resized && m.st.Graphics.On {

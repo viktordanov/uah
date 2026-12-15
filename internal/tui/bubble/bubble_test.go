@@ -157,7 +157,14 @@ func (d *driver) send(msg term.Msg) {
 	d.exec(cmd)
 }
 
-func (d *driver) view() string { return ansi.Strip(d.m.View().Content) }
+func (d *driver) view() string {
+	v := d.m.View()
+	if v.OnDraw != nil {
+		v.OnDraw()
+	}
+
+	return ansi.Strip(v.Content)
+}
 
 func (d *driver) typeText(s string) {
 	for _, r := range s {

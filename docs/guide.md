@@ -26,6 +26,7 @@ Task guides for uah, one section per task, grouped by area. Each section says wh
    - [3.9 Background shells](#39-background-shells)
    - [3.10 Scripted tool calls](#310-scripted-tool-calls)
    - [3.11 The advisor](#311-the-advisor)
+   - [3.12 Computer use on macOS](#312-computer-use-on-macos)
 4. [Permissions](#4-permissions)
    - [4.1 Permission modes](#41-permission-modes)
    - [4.2 Command rules](#42-command-rules)
@@ -503,9 +504,47 @@ Each call finds `claude` in `PATH` again and runs the file its link leads to the
 
 ---
 
+### 3.12 Computer use on macOS
+
+`uah --computer-use` lets the main agent inspect and interact with Mac applications through Codex's desktop runtime. This is experimental and depends on the version bundled with ChatGPT or Codex in `/Applications`. First open the desktop app, enable Computer Use, and complete its macOS permission prompts. Use a model that accepts images for screenshots.
+
+Start the TUI with your usual settings:
+
+```sh
+uah --computer-use
+```
+
+For a first check, open Calculator and ask: “Use computer_use to read Calculator's display. Don't press any buttons.” Check the app named in the approval and press **y**, then **Enter** to allow one action. Then try “Click 7 + 5 = and check the display again.” Decline a click to check that the display stays put.
+
+If `codex app-server exited` appears, open ChatGPT or Codex directly from Applications and leave it running with Computer Use enabled. If it was already running, quit and reopen it. Start a new turn with a read-only request to list apps. If that still fails, try the same request in the desktop app to check whether the failure is specific to uah.
+
+uah asks the Mac helper to release the app when the run finishes or you interrupt it. If the extra cursor stays visible, open the Computer Use menu in the Mac menu bar and choose **Stop Using** for that app. If it persists, quit the desktop app with **Command-Q** and reopen it. This can interrupt other Computer Use tasks.
+
+The agent must inspect the app's accessibility tree, take a screenshot, or request both together before sending input in each run. It can click an element or a point, right-click, double-click, hold a key or button, scroll, and drag between points. For example, try “In Excalidraw, use the Hand tool to pan the canvas without moving any shapes. Check the result with a screenshot.”
+
+The agent can also type, press shortcuts, select a specific occurrence of text, position the cursor, replace a field's value, and invoke actions an element offers, such as **Show Menu**. For formatted content, ask it to paste plain text, Markdown or HTML. The Mac plugin temporarily uses the clipboard and restores its previous contents.
+
+Listing applications is a separate one-time request. For a known app, ask the agent to inspect it directly. Screen contents and tool arguments can go to the model and into session history. Desktop actions run outside the shell sandbox.
+
+The approval shows the requested action and the app's macOS bundle ID. Choose **y** for one action, **s** for this session or **a** for all sessions. Check the highlighted choice, then press **Enter** separately to confirm. Holding a key cannot grant access. Press **n**, **Esc** or **Ctrl+C** to decline immediately. The desktop plugin may disallow permanent access for some apps. A grant covers reading and controlling that app, including all tabs in a browser. Other apps need their own approval.
+
+Ask for a whole passage in one `type` action. uah splits long text into ordered writes under one approval. If the approval spans several pages, use **PgDn** and **PgUp** to read it. You can approve on the last page or decline on any page. If typing stops partway through, check what the app received before continuing.
+
+Session access ends when you close the session. `/clear` clears context within that session. To revoke permanent access, remove the app's `.allow` file from `computer-permissions` in the uah state directory, for example `~/.uah/computer-permissions/com.vivaldi.Vivaldi.allow`. The next action checks again. These choices belong to uah and don't change Codex's own permissions. Sandboxed commands can't change these files, but commands running outside the sandbox, including in yolo mode, can.
+
+The flag applies to this TUI invocation only. `computer_use` must be allowed by the [tool policy](configuration.md#42-tool-names). Desktop approvals are separate from shell permissions: the same app choices apply in read-only, workspace, auto and yolo modes, including with `--ask never`. Scripts, subagents and `uah exec` don't get the tool. There is no MCP server to configure or separate API key for the controller.
+
+<sub>[↑ Back to top](#using-uah)</sub>
+
+---
+
 ## 4. Permissions
 
 What the agent's commands can do without asking, and who answers when one asks.
+
+After one approval prompt, the next prompt asks you to select an option and then press **Enter**. This prevents a held key from approving a different action. Sending a new message restores the one-key shortcut for its first ordinary approval. Computer Use always requires a separate **Enter** when it asks.
+
+If a command or MCP approval spans multiple pages, use **PgDn** and **PgUp** to review the request and what the grant covers. You can approve on the last page or decline on any page. Going back clears your selection.
 
 ### 4.1 Permission modes
 
@@ -713,7 +752,7 @@ uah stats --json                           # exact counts for scripts
 
 When a reply fills the terminal, the first line of your prompt stays at the top. Scroll up to read the original message. The pinned line disappears when you reach it.
 
-- Between messages, related activity shares a row such as **▶ 1 skill · 4 MCP calls · 2 commands**. The first call of each kind sets the order, even if the calls finish out of order. A new message starts a fresh count.
+- Between messages, related activity shares a row such as **▶ 1 skill · 4 MCP calls · 2 commands**. Computer Use calls have their own count on the same row. The first call of each kind sets the order, even if the calls finish out of order. A new message starts a fresh count.
 - In **▶ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test. A red **1 failed** means one of the completed calls failed. Stopped calls and approval notes keep their own rows.
 - Click the triangle to see the individual calls, results and errors. The view scrolls down by the height of the rows you opened. Parallel calls have their own timers and the group stays open as results arrive. Click **▼** to fold it again.
 - Click the triangle beside an edit such as **▶ Edited agenda.go (+4 -1)** to read the entire diff. Clicking a linked file name still opens the file.

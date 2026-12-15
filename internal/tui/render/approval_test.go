@@ -7,9 +7,182 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
+	"github.com/viktordanov/uah/internal/tui/state"
 )
+
+func TestSuccessorApprovalScope(t *testing.T) {
+	for _, tc := range []struct {
+		request session.ApprovalRequested
+		scope   approval.Answer
+		label   string
+		target  string
+	}{
+		{session.ApprovalRequested{MCPTool: "search"}, approval.ApproveTool, "a Always", "search"},
+		{session.ApprovalRequested{ProposedPrefix: []string{"git", "show"}}, approval.ApprovePrefix, "s Always", "git show"},
+		{session.ApprovalRequested{GrantRoot: "/project"}, approval.ApproveGrant, "w Session", "/project"},
+	} {
+		tc.request.ID, tc.request.Command = "second", "check"
+		s := apply(base(), session.ApprovalRequested{ID: "first"}, session.ApprovalResolved{ID: "first", Decision: approval.Decline},
+			tc.request, state.SelectAccess{Scope: tc.scope})
+		for _, w := range []int{16, 24, 40} {
+			plain := screenAt(s, "", w)
+			for _, label := range []string{"› " + tc.label, "Enter", tc.target} {
+				assert.Contains(t, plain, label, "width %d", w)
+			}
+		}
+	}
+}
+
+func TestApprovalLongToolName(t *testing.T) {
+	const tool = "mcp__documents__summarize_team_workspace_activity_weekly"
+	s := apply(base(), session.ApprovalRequested{ID: "first"}, session.ApprovalResolved{ID: "first", Decision: approval.Decline},
+		session.ApprovalRequested{ID: "second", MCPTool: tool, Command: tool + " {}"}, state.SelectAccess{Scope: approval.ApproveTool})
+	for _, w := range []int{40, 48, 64} {
+		plain := screenAt(s, "", w)
+		assert.Contains(t, plain, "weekly", "width %d", w)
+	}
+}
+
+func TestApprovalTabInTarget(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{ID: "tab", Command: "write", GrantRoot: "/path/\tteam-number1"})
+	plain := screenAt(s, "", 20)
+	assert.Contains(t, plain, `/path/\tteam-num`)
+	assert.Contains(t, plain, "ber1")
+}
+
+func TestComputerUseApproval(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{
+		At: t0, ID: "cu", ComputerUse: true, Command: `Type "a longer line of text that needs wrapping" in "Notes"`,
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	plain := ansi.Strip(screenAt(s, "", 40))
+	assert.Contains(t, plain, "Allow computer use?")
+	assert.Contains(t, plain, `"Notes"`)
+	for _, text := range []string{"App: com.apple.Notes", "Allow once", "Allow for this session", "Allow for all sessions", "Decline"} {
+		assert.Contains(t, plain, text)
+	}
+	assert.NotContains(t, plain, "don't ask again")
+}
+
+func TestComputerApprovalSmallScreen(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{
+		At: t0, ID: "cu", ComputerUse: true, Command: `In "Notes" type "` + strings.Repeat("x", 250) + `THEEND"`,
+		Justification:  "App access allows reading and control. Results go to the model.",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	frame := render.Frame{Width: 40, Height: 18, Composer: "λ ", ComposerHeight: 1}
+	out, _ := render.Screen(s, render.NewCache(render.Amber), frame)
+	plain := ansi.Strip(out)
+	for _, text := range []string{"App: com.apple.Notes", `In "Notes" type`, `THEEND"`, "Allow for this session", "Decline"} {
+		assert.Contains(t, plain, text)
+	}
+	assert.LessOrEqual(t, len(strings.Split(out, "\n")), frame.Height)
+	frame.Height = 8
+	out, _ = render.Screen(s, render.NewCache(render.Amber), frame)
+	plain = ansi.Strip(out)
+	assert.Contains(t, plain, "Enlarge to review")
+	assert.Contains(t, plain, "App: com.apple.Notes")
+	assert.NotContains(t, plain, "Allow once")
+}
+
+func TestComputerApprovalNarrow(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{
+		At: t0, ID: "cu", ComputerUse: true, Command: "Press Return",
+		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true},
+	})
+	for _, w := range []int{16, 18, 29} {
+		out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: w, Height: 23})
+		plain := ansi.Strip(out)
+		for _, label := range []string{"y Once", "s Session", "a Always", "n Decline"} {
+			assert.Contains(t, plain, label, "width %d", w)
+		}
+	}
+}
+
+func TestComputerPageCounterNarrow(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{At: t0, ID: "text", ComputerUse: true, Command: strings.Repeat("x", 800)})
+	for i := 0; i < 2; i++ {
+		out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 16, Height: 16, ApprovalPage: i})
+		assert.Contains(t, ansi.Strip(out), []string{"1/", "2/"}[i])
+	}
+}
+
+func TestComputerApprovalRedraw(t *testing.T) {
+	c := render.NewCache(render.Amber)
+	a := state.Approval{ID: "one", ComputerUse: true, Command: strings.Repeat("x", 10_000), Justification: "Review this text",
+		ComputerAccess: approval.ComputerAccess{ID: "com.example.Editor", Session: true, Always: true}}
+	f := render.Frame{Width: 80, Height: 24}
+	check := func() {
+		t.Helper()
+		s := base()
+		s.Approvals = []state.Approval{a}
+		last := render.NewCache(render.Amber).LastApprovalPage(a, f.Width, f.Height)
+		assert.Equal(t, last, c.LastApprovalPage(a, f.Width, f.Height))
+		assert.Equal(t, last >= 0, c.ApprovalFits(a, f.Width, f.Height))
+		for _, page := range []int{0, last / 2, last} {
+			f.ApprovalPage = page
+			want, _ := render.Screen(s, render.NewCache(render.Amber), f)
+			got, _ := render.Screen(s, c, f)
+			assert.Equal(t, want, got)
+		}
+	}
+	check()
+	a.Selected = approval.ApproveAppSession
+	check()
+	f.Width = 40
+	check()
+	f.Height = 12
+	check()
+	a.ComputerAccess.Always = false
+	check()
+	a.Justification = "A different reason"
+	check()
+	a.Command = "Press Return"
+	f.Height = 24
+	check()
+	a.ID, a.Command = "two", "Press Escape"
+	check()
+}
+
+func BenchmarkComputerApprovalRedraw(b *testing.B) {
+	s := apply(base(), session.ApprovalRequested{ID: "doc", ComputerUse: true, Command: strings.Repeat("x", 10_000)})
+	a, _ := s.PendingApproval()
+	c := render.NewCache(render.Amber)
+	f := render.Frame{Width: 80, Height: 24}
+	last := c.LastApprovalPage(a, f.Width, f.Height)
+	b.ReportAllocs()
+	for b.Loop() {
+		f.ApprovalPage = (f.ApprovalPage + 1) % (last + 1)
+		render.Screen(s, c, f)
+		c.ApprovalFits(a, f.Width, f.Height)
+	}
+}
+
+func TestApprovalMultilinePrefix(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{
+		ID: "multi", Command: "echo 'a\nb\nc'", Escalation: true, ProposedPrefix: []string{"echo", "a\nb\nc", `a\nb\nc`},
+	})
+	f := render.Frame{Width: 100, Height: 9}
+	out, _ := render.Screen(s, render.NewCache(render.Amber), f)
+	plain := ansi.Strip(out)
+	assert.LessOrEqual(t, strings.Count(plain, "\n")+1, f.Height)
+	assert.Contains(t, plain, "Run outside the sandbox?")
+	assert.Contains(t, plain, "$ echo")
+	assert.Contains(t, plain, `echo a\nb\nc a\\nb\\nc`)
+	assert.Contains(t, plain, "Yes, proceed")
+}
+
+func TestApprovalTooShortForChoices(t *testing.T) {
+	s := apply(base(), session.ApprovalRequested{ID: "small", Command: "ls"})
+	out, _ := render.Screen(s, render.NewCache(render.Amber), render.Frame{Width: 80, Height: 5})
+	plain := ansi.Strip(out)
+	assert.Contains(t, plain, "Enlarge to review")
+	assert.Contains(t, plain, "$ ls")
+	assert.NotContains(t, plain, "Yes, proceed")
+}
 
 func TestScreen_Approval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{

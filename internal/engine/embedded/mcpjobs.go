@@ -17,13 +17,17 @@ var errInterrupted = errors.New("interrupted: the run stopped while this MCP cal
 // mcpRun is the filtered snapshot used by the registry, bridge and
 // restored jobs. A saved tool plan identifies the raw server and tool.
 type mcpRun struct {
-	ready     []string
-	tools     []mcp.Tool
-	resources []string
+	dispatched func(id, arguments string)
+	computer   *mcp.Computer // private; not part of the shell bridge
+	ready      []string
+	tools      []mcp.Tool
+	resources  []string
 }
 
 func (r mcpRun) offers(plan mcpPlan) bool {
 	switch plan.Op {
+	case mcp.ComputerTool:
+		return r.computer != nil
 	case "":
 		return slices.ContainsFunc(r.tools, func(t mcp.Tool) bool {
 			return t.Server == plan.Server && t.Tool == plan.Tool
@@ -114,12 +118,12 @@ func (j *mcpJobs) run(ctx context.Context, op operation.Operation, state operati
 		return
 	}
 	op = *step.Operation
-	if j.manager == nil {
+	if j.manager == nil && plan.Op != mcp.ComputerTool {
 		j.finish(operation.FailRemoteJob(op, errors.New("no MCP servers are configured")))
 
 		return
 	}
-	if plan.Op != "" {
+	if plan.Op != "" && plan.Op != mcp.ComputerTool {
 		text, err := resourceJob(ctx, j.manager, plan, j.catalog.ready)
 		switch {
 		case ctx.Err() != nil && j.ctx.Err() == nil: // canceled by the coordinator
@@ -133,7 +137,16 @@ func (j *mcpJobs) run(ctx context.Context, op operation.Operation, state operati
 
 		return
 	}
-	r, err := j.manager.Call(ctx, plan.Server, plan.Tool, plan.Arguments)
+	var r mcp.Result
+	if plan.Op == mcp.ComputerTool {
+		r, err = j.catalog.computer.CallAtGeneration(ctx, plan.Arguments, func() {
+			if report := j.catalog.dispatched; report != nil {
+				report(string(op.ID), string(plan.Arguments))
+			}
+		}, plan.Generation)
+	} else {
+		r, err = j.manager.Call(ctx, plan.Server, plan.Tool, plan.Arguments)
+	}
 	switch {
 	case ctx.Err() != nil && j.ctx.Err() == nil: // canceled by the coordinator
 		j.finish(operation.CancelRemoteJob(op))

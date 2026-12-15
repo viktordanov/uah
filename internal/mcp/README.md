@@ -9,11 +9,12 @@ This package owns everything MCP that is not engine or UI wiring: the configurat
 
 1. [Lifecycle of a server](#lifecycle-of-a-server)
 2. [How a call flows](#how-a-call-flows)
-3. [Resources and prompts](#resources-and-prompts)
-4. [Approvals](#approvals)
-5. [Authorization](#authorization)
-6. [Configuration and Codex](#configuration-and-codex)
-7. [Extending](#extending)
+3. [Codex desktop connection](#codex-desktop-connection)
+4. [Resources and prompts](#resources-and-prompts)
+5. [Approvals](#approvals)
+6. [Authorization](#authorization)
+7. [Configuration and Codex](#configuration-and-codex)
+8. [Extending](#extending)
 
 Behavior follows Codex (openai/codex rust-v0.156.1) unless the runner (uah-core v0.9.1) forces a difference; the decisions and the validation are in [the MCP design record](../../docs/design/mcp.md).
 <!-- /memoria:section -->
@@ -42,6 +43,29 @@ A manager belongs to one engine, which `internal/app` builds for each session it
 5. `convert` turns the result into text and images, as Codex does: structured content replaces the content as JSON text, images become `data:` URLs, and `isError` fails the job with the text. The runner bounds the text (40,000 characters, head and tail) before the model sees it.
 
 A job that was still running when uah stopped fails as interrupted on resume instead of calling the tool twice.
+<!-- /memoria:section -->
+
+<!-- memoria:section id="computer" files="computer.go computer_action.go computer_schema.go computer_result.go computer_launch.go" -->
+## Codex desktop connection
+
+The integration was checked with ChatGPT for macOS 26.1209.41427 and its `unified-computer-use` plugin 26.1120.50957. The runtime paths and permission forms belong to that desktop release and can change independently of the Codex CLI.
+
+`--computer-use` opts the main TUI into a private MCP connection on macOS. `computer_launch.go` starts the packaged `cua_repl` on the first call, with only the computer surface enabled. It keeps one connection per run, sends `turn_ended` on close, and never reconnects or retries actions. Only `computer_use` is offered, not the plugin's JavaScript console. The tool description carries confirmation guidance across context resets. uah keeps the plugin's confirmation policy when stripping its JavaScript manual from the first result. `computer_result.go` requires actual tree text or nonempty image data before recording an observation.
+
+`computer_schema.go` lists the fields and expected plugin permission for each action. It builds the model's schema and validates each call against the selected action. `computer_action.go` pairs approval text with fixed Mac methods and serializes arguments as JSON. It supports app discovery, the accessibility tree and screenshot separately or together, clicks with button, count, chord and hold options, drag, scroll by pages, key chords with optional hold time, typing, paste, text selection, setting values and secondary accessibility actions. To extend it, check the bundled Mac method and permission name, then exercise the call and its approval in `TestComputerMacActions`.
+
+`inspect_screenshot` pairs the tree and image from the same observation. On first use, the plugin also emits a tree while binding the app. A per-call marker separates that older tree from the paired state. If the marker, the tree after it or the image is missing, uah discards the partial capture and requires another observation before input. uah asks for changes only when the previous observation delivered a tree for the same app. A screenshot alone discards any initial binding tree and resets that baseline. A tree that exceeds the runner’s text budget after including the confirmation policy also resets it. A click sequence allows up to ten clicks and 90 seconds of combined hold time within the two-minute call limit.
+
+One `type` action covers the entire text. uah asks once, then sends sequential writes of about 8 KiB, keeping grapheme clusters together. Each write must match the same approved app and warning. If any write fails, even for short text, uah stops, reports possible partial input on the final error line and requires another inspection before accepting input. It never retries the text or submits the remaining writes. `paste` and `set_value` each use one write and require another inspection on failure.
+
+The private connection closes if a pipe write is canceled or stalls for five seconds. This keeps a blocked write from holding up native cleanup. A separate two-minute budget covers startup and execution, including all writes, and pauses while waiting for app approval. `computer_launch.go` starts the launcher in its own process group. Closing the connection stops that group before reaping the launcher, including when a pipe stalls.
+
+The plugin gets the Codex CLI from the same application bundle, plus the Codex home and database location. The native service can run separately under macOS. If it reports an app-server exit, the connection stops accepting actions for that run, so a change of target won't prompt the user again.
+
+The REPL hook (`Stop` or `Interrupt`) and the native service have separate lifetimes. After a run attempts an app action, `Computer.Close` also calls `SkyComputerUseClient turn-ended` with that run's thread and turn IDs. It waits up to three seconds for this notification, even if the run was canceled or the REPL hook failed. The client installed alongside the running service is preferred when its bytes match the app bundle; otherwise uah uses the bundled client. Discovery alone doesn't start the notifier. `TestComputerInterruptedCleanup` checks cancellation and failure without interacting with the desktop.
+
+The embedded engine checks the tool policy. An inspection or screenshot resolves the app through the plugin's permission form. Without accepted app access, uah discards plugin content and RPC errors, including partial observations. Every permission request checks the enclosing run for cancellation, even on a repeated prompt. A failed capture discards app state and images. Only a screenshot without inspection can retain a diagnostic after the marker. Plain and combined inspections can emit partial trees alongside the diagnostic, so both return a local error. A failed observation RPC closes the connection and asks for a new run, even if it failed before consent. A declined permission has its own diagnostic. Only a successful observation establishes the target for subsequent input. A successful clear or compaction requires another inspection or screenshot. It resets the diff baseline without revoking app grants. An app list, tree or screenshot still in flight at reset is discarded before it can enter the new context. A reset or the end of the plugin request withdraws any unanswered approval so a late answer cannot create a grant. uah checks for that reset after approval, before each write and when answering plugin permission requests, so it stops the remaining writes of a long passage. Before sending any input, `computer.go` asks the session using the observed bundle ID. It checks the plugin's form against that decision without prompting twice. uah remembers grants and answers each plugin request for one action so hooks and revocation keep working. Listing apps asks once per call, before launch. Before hooks run, the engine saves the current desktop generation in the job plan. A reset during a hook or while the job waits for dispatch stops it before consent or launch. The generation belongs to one run. On resume the engine fails interrupted desktop jobs without dispatching them. The connection reports dispatch only after the first successful action write, once even for a long passage. A hook may deny but cannot approve for the user. The connection is outside `Manager`, so `/mcp`, `uah tool` and configured servers never see it. `TestComputerProtocol` uses an in-memory server, and `TestEmbedded_ComputerUseConsent` checks the session path without opening a desktop connection.
+
 <!-- /memoria:section -->
 
 <!-- memoria:section id="resources" files="resources.go prompts.go mention.go" -->

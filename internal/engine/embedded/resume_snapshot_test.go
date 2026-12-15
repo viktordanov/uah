@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -8,11 +9,56 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/coordinator"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
+
+func TestCheckpointOpenDesktopCall(t *testing.T) {
+	call := llm.ToolCall{CallID: "id", Name: "computer_use"}
+	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}, {Type: llm.ItemToolCall, Data: call}}
+	rec, err := compaction.NewRecord(input, "summary", compaction.TriggerManual, "model", time.Now())
+	require.NoError(t, err)
+	seed := coordinator.Recovery{Input: input[1:], Calls: []coordinator.OpenCall{{Call: call}}}
+	_, err = prepareResume(&seed, rec, nil)
+	require.ErrorIs(t, err, compaction.ErrMismatch, "full replay must preserve the open desktop call's turn")
+}
+
+func BenchmarkCheckpointMissingPrefix(b *testing.B) {
+	dir := b.TempDir()
+	log := compaction.OpenLog(dir, "test")
+	require.NoError(b, log.Append(compaction.Record{Covered: 1, Hash: "hash", Shape: "shape", Summary: "valid"}))
+	line, err := os.ReadFile(log.Path())
+	require.NoError(b, err)
+	require.NoError(b, os.WriteFile(log.Path(), bytes.Repeat(line, 4096), 0o600))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if readPrefix(b.Context(), dir, "test") != nil {
+			b.Fatal("unexpected checkpoint")
+		}
+	}
+}
+
+func TestCheckpointLatestDesktopSummary(t *testing.T) {
+	log := compaction.OpenLog(t.TempDir(), "test")
+	rec := compaction.Record{Covered: 1, Hash: "hash", Shape: "shape", Summary: "valid"}
+	require.NoError(t, log.Append(rec))
+	rec.ClearedResults = []string{"pending"}
+	require.NoError(t, log.Append(rec))
+	snapshot, err := log.Snapshot(maxSummaryBytes)
+	require.NoError(t, err)
+	require.False(t, canProjectSummary(append(snapshot, '\n', ' ', '\n')))
+	rec.ClearedResults = nil
+	require.NoError(t, log.Append(rec))
+	snapshot, err = log.Snapshot(maxSummaryBytes)
+	require.NoError(t, err)
+	require.True(t, canProjectSummary(snapshot))
+	require.False(t, canProjectSummary(append(snapshot, []byte("bad\n")...)))
+	require.False(t, canProjectSummary(nil))
+}
 
 func TestCheckpointSummarySnapshot(t *testing.T) {
 	dir := t.TempDir()

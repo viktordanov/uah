@@ -13,6 +13,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/history"
 	"github.com/viktordanov/uah/internal/images"
@@ -133,9 +134,12 @@ type Model struct {
 	st    state.State
 	cache *render.Cache
 	// theme is the cache's theme, for what uah prints after the TUI.
-	theme    render.Theme
-	composer composer.Composer
-	w, h     int
+	theme         render.Theme
+	composer      composer.Composer
+	w, h          int
+	approvalID    string
+	approvalPage  int
+	drawnApproval *shownApproval
 	// inset is the cells the agent view's frame takes on each side, which
 	// the composer's width leaves out (fitComposer).
 	inset int
@@ -215,7 +219,8 @@ func New(ctx context.Context, deps Deps) Model {
 	m := Model{
 		ctx: ctx, deps: deps, st: st,
 		cache: render.NewCache(render.Amber), theme: render.Amber, composer: newComposer(render.NewStyles(render.Amber)),
-		calls: &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
+		drawnApproval: &shownApproval{},
+		calls:         &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
 	}
 	if deps.History != nil {
 		m.prompts = history.NewRecorder(*deps.History)
@@ -515,13 +520,51 @@ func (m *Model) afterChange() term.Cmd {
 // frame is what render.Screen draws around the state.
 func (m Model) frame() render.Frame {
 	return render.Frame{
-		Width: m.w, Height: m.h, Composer: m.composer.View(), ComposerHeight: m.composer.Height(), Draft: m.composer.Value(), Version: m.deps.Version,
+		ApprovalPage: m.currentApprovalPage(),
+		Width:        m.w, Height: m.h, Composer: m.composer.View(), ComposerHeight: m.composer.Height(), Draft: m.composer.Value(), Version: m.deps.Version,
 	}
+}
+
+func (m Model) currentApprovalPage() int {
+	if a, ok := m.st.PendingApproval(); ok && a.ID == m.approvalID {
+		return m.approvalPage
+	}
+	return 0
+}
+
+type shownApproval struct {
+	frame approvalFrame
+	since time.Time
+}
+
+type approvalFrame struct {
+	scope               approval.Answer
+	id                  string
+	page, width, height int
+}
+
+func (m Model) approvalFrame(a state.Approval) approvalFrame {
+	return approvalFrame{id: a.ID, scope: a.Selected, page: m.currentApprovalPage(), width: m.w, height: m.h}
 }
 
 func (m Model) View() term.View {
 	content, composerRow := render.Screen(m.st, m.cache, m.frame())
 	v := term.NewView(content)
+	if a, ok := m.st.PendingApproval(); ok {
+		// View also measures layout (e.g. while scrolling). Only actual
+		// terminal draws change which approval the user has seen.
+		shown := m.drawnApproval
+		frame := approvalFrame{}
+		if m.st.Mode != state.ModePicker && m.st.Peek == nil && content != "" && m.cache.ApprovalFits(a, m.w, m.h) {
+			frame = m.approvalFrame(a)
+		}
+		v.OnDraw = func() {
+			if shown.frame != frame {
+				*shown = shownApproval{frame: frame, since: time.Now()}
+			}
+		}
+		v.OnDrawFailed = func() { *shown = shownApproval{} }
+	}
 	// With the mouse reported, which is the default, wheel events scroll
 	// the transcript and a drag selects its text (mouse.go); the terminal's
 	// own selection needs its modifier (Option in iTerm2 and Terminal,

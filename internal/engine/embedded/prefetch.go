@@ -2,15 +2,20 @@ package embedded
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/patch"
+	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
 // The coordinator translates the calls of a model response one at a time
@@ -50,10 +55,17 @@ type prefetcher struct {
 	sessionID session.ID
 	// note, when set, records a response's calls for the auto-reviewer
 	// before the decisions start.
-	note func([]llm.ToolCall)
+	note     func([]llm.ToolCall)
+	clearing func() bool
 
-	mu      sync.Mutex
-	pending map[string]*decision
+	mu               sync.Mutex
+	pending          map[string]*decision
+	running          map[operation.ID]bool // value is true for a desktop operation
+	desktopCount     int
+	busyAtRequest    bool
+	desktopAtRequest bool
+	steered          bool
+	holdRequest      bool
 }
 
 // decision is a call's decision in progress; rest is set once done closes.
@@ -64,15 +76,85 @@ type decision struct {
 	rest   submit
 }
 
-func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, note func([]llm.ToolCall)) *prefetcher {
-	return &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
+func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, note func([]llm.ToolCall)) *prefetcher {
+	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
+	// The coordinator also resumes jobs from the previous run. A pending
+	// job may finish before the first response but after its request.
+	if desktop {
+		p.running = make(map[operation.ID]bool)
+		p.track(restored)
+	}
+
+	return p
+}
+
+func (p *prefetcher) track(ops []operation.Operation) {
+	for _, op := range ops {
+		isDesktop, known := p.running[op.ID]
+		if terminal(op.Status) {
+			if isDesktop {
+				p.desktopCount--
+			}
+			delete(p.running, op.ID)
+		} else if !known {
+			isDesktop = desktopOperation(op)
+			if isDesktop {
+				p.desktopCount++
+			}
+			p.running[op.ID] = isDesktop
+		}
+	}
+}
+
+func desktopOperation(op operation.Operation) bool {
+	if op.Type != operation.TypeRemoteJob {
+		return false
+	}
+	state, err := operation.DecodeRemoteJobState(op)
+	if err != nil || state.Plan.Type != mcpPlanType {
+		return false
+	}
+	var plan mcpPlan
+
+	return json.Unmarshal(state.Plan.Data, &plan) == nil && plan.Op == mcp.ComputerTool
 }
 
 // observe starts the decisions when the coordinator stores a model
 // response, just before it translates the response's calls.
 func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
+	if id != p.sessionID || (p.running == nil && item.Kind != sessionstore.ItemModelResponse) {
+		return
+	}
+	if in, ok := item.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
+		p.mu.Lock()
+		p.steered = true
+		p.mu.Unlock()
+		return
+	}
+	// A command finishing during inference is still absent from the
+	// response's context. Save this snapshot before starting the model.
+	if item.Kind == sessionstore.ItemTurn {
+		p.mu.Lock()
+		p.busyAtRequest = len(p.running) != 0
+		p.desktopAtRequest = p.desktopCount != 0
+		p.holdRequest = p.desktopAtRequest && !p.steered
+		p.steered = false
+		p.mu.Unlock()
+
+		return
+	}
+	// Steering can start a response before the preceding tools finish.
+	// A deadline on any such job can wake the entire turn, including a
+	// desktop question. Use the same operation snapshots as the coordinator.
+	if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
+		p.mu.Lock()
+		p.track(status.Operations)
+		p.mu.Unlock()
+
+		return
+	}
 	r, ok := item.Data.(sessionstore.ModelResponse)
-	if !ok || id != p.sessionID {
+	if !ok {
 		return
 	}
 	var calls []llm.ToolCall
@@ -82,6 +164,36 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 		}
 	}
 	p.start(calls)
+}
+
+// A steer breaks the coordinator's hold. A refused competing call then
+// schedules an automatic follow-up. Complete that empty turn locally:
+// desktop completion supplies a new input and a fresh request with the
+// actual result. A new steer can also wake the model at any time.
+func (p *prefetcher) holdDesktop(next *compactor) llm.Adapter {
+	if p.running == nil {
+		return next
+	}
+
+	return adapterFunc(func(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
+		p.mu.Lock()
+		hold := p.holdRequest
+		p.mu.Unlock()
+		if hold {
+			// Recovery treats an answered turn after a reset marker as
+			// evidence that the reset took effect. Commit that cut even
+			// when no model request is needed for this turn.
+			if next.clearing() {
+				if _, err := next.awaitCompaction(ctx, req, opts); err != nil {
+					return llm.Response{}, err
+				}
+			}
+
+			return llm.Response{Stop: llm.StopComplete}, nil
+		}
+
+		return next.Respond(ctx, req, opts)
+	})
 }
 
 // start drops the decisions no Translate took, which belong to an earlier
@@ -96,8 +208,25 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	if len(calls) > 0 && p.note != nil {
 		p.note(calls)
 	}
+	// A steer can arrive during desktop consent. No competing call
+	// may start a hook or run from a request missing the desktop result.
+	if p.desktopAtRequest || p.desktopCount != 0 {
+		return
+	}
+	// Desktop calls must run alone. A sibling job can wake the model
+	// before consent or race an input action. Reject just the desktop
+	// calls before prefetch starts any hooks for them.
 	for _, call := range calls {
+		desktop := p.running != nil && call.Name == mcp.ComputerTool
+		if desktop && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
+			continue
+		}
 		t, ok := p.registry.Resolve(call.Name)
+		// Check after Resolve captures the generation. A clear before
+		// this point blocks even the hook; a later one invalidates the job.
+		if desktop && p.clearing != nil && p.clearing() {
+			continue
+		}
 		g, gated := t.(gatedTranslator)
 		if !ok || !gated {
 			continue
@@ -152,11 +281,29 @@ type prefetchRegistry struct {
 
 func (r prefetchRegistry) Resolve(name string) (tool.Translator, bool) {
 	t, ok := r.Registry.Resolve(name)
+	// Cover ungated translators and the fallback for restored calls too.
+	// Preserve the original translator for reading existing results.
+	if ok && r.p.running != nil {
+		r.p.mu.Lock()
+		blocked := r.p.desktopAtRequest || r.p.desktopCount != 0
+		r.p.mu.Unlock()
+		if blocked {
+			return desktopBusyRefusal{t}, true
+		}
+	}
 	if g, gated := t.(gatedTranslator); ok && gated {
 		return prefetched{gatedTranslator: g, p: r.p}, true
 	}
 
 	return t, ok
+}
+
+type desktopBusyRefusal struct{ tool.Translator }
+
+func (desktopBusyRefusal) Translate(tool.Context, llm.ToolCall) tool.CallStatus {
+	// ToolFinished shortens details to 160 runes. Omit the variable
+	// tool name so the session always sees the refusal marker.
+	return tool.ErrorStatus("Wait for the pending desktop action to finish; until then "+toolpolicy.Refused, 0)
 }
 
 // prefetched waits for the call's decision, or decides it now when none
@@ -175,6 +322,9 @@ func (t prefetched) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStat
 		// prompt. Stop before hooks or approvals can act on its behalf.
 		if call.Name == patch.ToolName {
 			return tool.ErrorStatus("apply_patch paused. Check the current files and instructions before submitting a fresh patch. The earlier call has no matching decision in this run.", 0)
+		}
+		if t.p.running != nil && call.Name == mcp.ComputerTool {
+			return tool.ErrorStatus("No desktop action was sent. Wait for earlier tools to finish, then submit one desktop action per response with no other tool calls.", 0)
 		}
 
 		return t.gatedTranslator.Translate(ctx, call)

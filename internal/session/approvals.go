@@ -2,10 +2,16 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,11 +23,13 @@ import (
 // ApprovalRequested asks the user to approve a command. The session waits
 // for Resolve with its ID; the agent waits with it.
 type ApprovalRequested struct {
-	At            time.Time
-	ID            string
-	Command       string
-	Cwd           string
-	Justification string
+	ComputerUse    bool
+	ComputerAccess approval.ComputerAccess
+	At             time.Time
+	ID             string
+	Command        string
+	Cwd            string
+	Justification  string
 	// Escalation is true when the command would run outside the sandbox;
 	// false when a rule asks for approval of a sandboxed command.
 	Escalation bool
@@ -49,6 +57,7 @@ func (e ApprovalResolved) OccurredAt() time.Time  { return e.At }
 // Loop messages for approvals.
 type (
 	cmdAsk struct {
+		ctx    context.Context
 		id     string
 		prompt approval.Prompt
 		reply  chan approval.Answer
@@ -77,6 +86,8 @@ func (s *Session) Resolve(id string, answer approval.Answer) error {
 // pending is an open approval: where its answer goes, and whether it may
 // outlive the run (engine.Options.AskAnytime).
 type pending struct {
+	app     approval.ComputerAccess
+	ctx     context.Context
 	reply   chan approval.Answer
 	anytime bool
 }
@@ -101,7 +112,9 @@ func (s *Session) askFunc(anytime bool) approval.Ask {
 			case d.Block:
 				return approval.Decline
 			case d.Allow:
-				return approval.Approve
+				if !p.ComputerUse {
+					return approval.Approve
+				}
 			}
 		}
 		if !s.interactive {
@@ -113,7 +126,7 @@ func (s *Session) askFunc(anytime bool) approval.Ask {
 }
 
 // permissionInput describes the prompt to a PermissionRequest hook as a tool
-// call: a prompt's own tool (apply_patch) with its input, an MCP tool by its
+// call: a prompt's own tool (apply_patch or computer_use) with its input, an MCP tool by its
 // name and arguments, anything else as Bash.
 func permissionInput(in hooks.Input, p approval.Prompt) hooks.Input {
 	if p.Tool != "" {
@@ -145,7 +158,7 @@ func (s *Session) ask(ctx context.Context, p approval.Prompt, anytime bool) appr
 	id := uuid.NewString()
 	reply := make(chan approval.Answer, 1)
 	select {
-	case s.in <- cmdAsk{id: id, prompt: p, reply: reply, anytime: anytime}:
+	case s.in <- cmdAsk{id: id, prompt: p, reply: reply, anytime: anytime, ctx: ctx}:
 	case <-ctx.Done():
 		return approval.Decline
 	case <-s.done:
@@ -155,16 +168,21 @@ func (s *Session) ask(ctx context.Context, p approval.Prompt, anytime bool) appr
 	case a := <-reply:
 		return a
 	case <-ctx.Done():
-		answer := approval.Decline
-		if errors.Is(context.Cause(ctx), approval.ErrNowAllowed) {
-			answer = approval.Approve
-		}
+		answer := withdrawnAnswer(ctx)
 		s.post(cmdAskGone{id: id, answer: answer})
 
 		return answer
 	case <-s.done:
 		return approval.Decline
 	}
+}
+
+func withdrawnAnswer(ctx context.Context) approval.Answer {
+	if errors.Is(context.Cause(ctx), approval.ErrNowAllowed) {
+		return approval.Approve
+	}
+
+	return approval.Decline
 }
 
 // onAsk records a pending approval and shows it, or declines at once while
@@ -176,22 +194,138 @@ func (s *Session) onAsk(c cmdAsk) {
 
 		return
 	}
-	s.approvals[c.id] = pending{reply: c.reply, anytime: c.anytime}
 	p := c.prompt
+	if p.ComputerUse && s.clearPending {
+		c.reply <- approval.Decline
+
+		return
+	}
+	app := p.ComputerAccess
+	if !p.ComputerUse || app.ID == "" {
+		app = approval.ComputerAccess{}
+	} else if !computerID.MatchString(app.ID) || !filepath.IsLocal(app.ID) {
+		// Never offer a one-time grant showing only the requested alias.
+		c.reply <- approval.Decline
+
+		return
+	}
+	app.Always = app.Always && s.computerDir != ""
+	if answer := s.computerGrant(app); answer != "" {
+		c.reply <- answer
+
+		return
+	}
+	s.approvals[c.id] = pending{reply: c.reply, anytime: c.anytime, app: app, ctx: c.ctx}
 	s.emit(ApprovalRequested{
-		At: time.Now(), ID: c.id, Command: p.Command, Cwd: p.Cwd, Justification: p.Justification,
+		At: time.Now(), ID: c.id, Command: p.Command, Cwd: p.Cwd, Justification: p.Justification, ComputerUse: p.ComputerUse, ComputerAccess: app,
 		Escalation: p.Escalation, ProposedPrefix: p.ProposedPrefix, MCPTool: p.MCPTool, GrantRoot: p.GrantRoot,
 	})
 }
 
 // onResolve answers a pending approval.
 func (s *Session) onResolve(c cmdResolve) error {
-	if _, ok := s.approvals[c.id]; !ok {
+	p, ok := s.approvals[c.id]
+	if !ok {
 		return fmt.Errorf("no pending approval %q", c.id)
+	}
+	if p.ctx != nil && p.ctx.Err() != nil {
+		// The user answer can reach the loop before the cancellation
+		// message. Use the same decision regardless of arrival order.
+		c.answer = withdrawnAnswer(p.ctx)
+	} else if c.answer == approval.ApproveAppSession || c.answer == approval.ApproveAppAlways {
+		c.answer = s.rememberComputer(p, c.answer)
 	}
 	s.answer(c.id, c.answer)
 
 	return nil
+}
+
+// The session loop owns the in-memory grants. Read durable decisions on
+// demand so removing a file revokes access even in an open session.
+func (s *Session) computerGrant(a approval.ComputerAccess) approval.Answer {
+	if a.Session && s.computerApps[a.ID] == grantRecord(a) {
+		return approval.ApproveAppSession
+	}
+	if a.Always && s.computerDir != "" && matchesGrant(filepath.Join(s.computerDir, a.ID+".allow"), grantRecord(a)) {
+		return approval.ApproveAppAlways
+	}
+
+	return ""
+}
+
+// The session loop must never wait for a FIFO writer or allocate based on
+// the file size. Check the opened descriptor and reject trailing bytes.
+func matchesGrant(path, record string) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(record)) {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink != 1 {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(record))+1))
+
+	return err == nil && string(data) == record
+}
+
+var computerID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$`)
+
+// Do not write the warning text to disk. A changed or removed warning
+// requires a fresh decision; no-warning records keep their original format.
+func grantRecord(app approval.ComputerAccess) string {
+	if app.Warning == "" {
+		return app.ID + "\n"
+	}
+
+	return fmt.Sprintf("%s\n%x\n", app.ID, sha256.Sum256([]byte(app.Warning)))
+}
+
+func (s *Session) rememberComputer(p pending, answer approval.Answer) approval.Answer {
+	if p.ctx == nil || p.ctx.Err() != nil {
+		return approval.Decline
+	}
+	if answer == approval.ApproveAppSession && p.app.Session {
+		if s.computerApps == nil {
+			s.computerApps = make(map[string]string)
+		}
+		s.computerApps[p.app.ID] = grantRecord(p.app)
+
+		return answer
+	}
+	if answer != approval.ApproveAppAlways || !p.app.Always {
+		return approval.Decline
+	}
+	if err := saveComputerGrant(s.computerDir, p.app); err != nil {
+		s.emit(Notice{At: time.Now(), Level: LevelWarning, Message: "Could not save app access; allowing once: " + err.Error()})
+
+		return approval.Approve
+	}
+
+	return answer
+}
+
+// One file per app avoids lost updates across concurrent uah processes.
+func saveComputerGrant(dir string, app approval.ComputerAccess) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".grant-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.WriteString(grantRecord(app))
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+
+	return os.Rename(f.Name(), filepath.Join(dir, app.ID+".allow"))
 }
 
 // declinePending declines the pending approvals and cancels the pending

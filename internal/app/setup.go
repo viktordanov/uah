@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/viktordanov/uah/internal/agents"
@@ -84,6 +86,9 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
+	if err := checkComputer(in, r); err != nil {
+		return Result{}, usage(fmt.Errorf("--computer-use: %w", err))
+	}
 	if err := readCompactPrompt(&r); err != nil {
 		return Result{}, err
 	}
@@ -118,10 +123,8 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	if opts.Hooks, err = loadHooks(cfg, in.Workspace, r.Tools.Restricted()); err != nil {
 		return Result{}, err
 	}
-	r.Sandbox = absPolicy(r.Sandbox, in.Workspace)
-	var refused string
-	if r.Advisor, refused = checkAdvisorProgram(r.Advisor, r.Sandbox); refused != "" {
-		opts.Notices = append(opts.Notices, refused)
+	if err := prepareSandbox(&r, &opts, in, stateDir); err != nil {
+		return Result{}, fmt.Errorf("protect computer permissions: %w", err)
 	}
 	// The sandbox scripts run outside the sandbox, so they live in the
 	// state directory, never in runDir (an ephemeral run's is under
@@ -139,7 +142,7 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 		return Result{}, err
 	}
 	subagents := newAgents(r, cfg, in.Workspace, &opts, catalog)
-	eng := newEngine(r, runDir, sandboxDir, logger, parts{servers: servers, approver: approver, subagents: subagents, models: catalog, context: ContextSettings(in.ConfigPath, cfg), scope: rules.scope, askUser: in.Interactive && r.RequestUserInput}, &opts)
+	eng := newEngine(r, runDir, sandboxDir, logger, parts{servers: servers, approver: approver, subagents: subagents, models: catalog, context: ContextSettings(in.ConfigPath, cfg), scope: rules.scope, askUser: in.Interactive && r.RequestUserInput, computerUse: in.ComputerUse}, &opts)
 	subagents.Bind(eng, opts) // children open exactly as this session does
 	opts.Shell = userShell(r, cfg, sandboxDir, approver)
 
@@ -172,14 +175,71 @@ func loadHooks(cfg config.Config, workspace string, failClosed bool) (*hooks.Run
 	return runner, nil
 }
 
+func prepareSandbox(r *Resolved, opts *session.Options, in Inputs, stateDir string) error {
+	r.Sandbox = absPolicy(r.Sandbox, in.Workspace)
+	var refused string
+	if r.Advisor, refused = checkAdvisorProgram(r.Advisor, r.Sandbox); refused != "" {
+		opts.Notices = append(opts.Notices, refused)
+	}
+
+	return protectComputerGrants(r, opts, stateDir, in.ComputerUse)
+}
+
+// A session without desktop access must not be able to write future grants.
+func protectComputerGrants(r *Resolved, opts *session.Options, stateDir string, enabled bool) error {
+	root := sandbox.ResolvePath(stateDir)
+	if enabled {
+		var err error
+		root, err = filepath.EvalSymlinks(stateDir)
+		if err != nil {
+			return err
+		}
+	}
+	dir := filepath.Join(root, "computer-permissions")
+	r.Sandbox.ReadOnly = append(r.Sandbox.ReadOnly, dir)
+	if !enabled {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// Never chmod a symlink target or silently trust an existing shared directory.
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || int(st.Uid) != os.Getuid() || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%s must be a private directory owned by the current user", dir)
+	}
+	opts.ComputerDir = dir
+
+	return nil
+}
+
+func checkComputer(in Inputs, r Resolved) error {
+	if !in.ComputerUse {
+		return nil
+	}
+	if !in.Interactive {
+		return errors.New("requires the interactive TUI; start it with uah --computer-use")
+	}
+	if !r.Tools.Allows(mcp.ComputerTool) {
+		return errors.New("the tool policy disables computer_use")
+	}
+
+	return mcp.CheckComputer()
+}
+
 // parts are what Setup builds for the engine.
 type parts struct {
-	servers   *mcp.Manager
-	approver  *approval.Approver
-	subagents *agents.Manager
-	models    *models.Manager
-	context   contextprep.Settings
-	scope     instructions.Scope
+	computerUse bool
+	servers     *mcp.Manager
+	approver    *approval.Approver
+	subagents   *agents.Manager
+	models      *models.Manager
+	context     contextprep.Settings
+	scope       instructions.Scope
 	// askUser offers request_user_input (Inputs.Interactive).
 	askUser bool
 }
@@ -189,7 +249,7 @@ type parts struct {
 func newEngine(r Resolved, stateDir, sandboxDir string, logger *slog.Logger, p parts, opts *session.Options) engine.Engine {
 	ecfg := embedded.Config{
 		StateDir: stateDir, MaxDisk: r.MaxDisk, Logger: logger, Provider: r.Settings.Provider, Hooks: opts.Hooks,
-		Sandbox: &r.Sandbox, SandboxDir: sandboxDir, Env: r.Env, MCP: p.servers, Approver: p.approver, Models: p.models,
+		Sandbox: &r.Sandbox, SandboxDir: sandboxDir, Env: r.Env, MCP: p.servers, ComputerUse: p.computerUse, Approver: p.approver, Models: p.models,
 		ContextPreparation: r.ContextPreparation, ContextModules: p.context, EffortUpdates: r.EffortUpdates,
 		AutoReview: r.ApprovalsReviewer == review.ReviewerAuto, Review: r.Review, WebSearch: r.WebSearch == WebSearchLive, Verbosity: r.Verbosity,
 		InstructionScope: p.scope, HostPrompt: r.Settings.SystemPrompt,

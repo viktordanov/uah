@@ -61,6 +61,8 @@ In the workspace-write sandbox, the request also carries `GrantRoot`: the git wo
 <!-- memoria:section id="modes" files="mode.go" -->
 ## Permission modes
 
+These modes apply to commands, patches and configured MCP tools. The optional [Mac desktop tool](../mcp/README.md#codex-desktop-connection) uses separate app permissions in every mode.
+
 A permission mode (`Mode`) is a sandbox mode and who decides what needs approval. shift+tab in the TUI cycles read only, workspace, and auto (`Next`), and yolo after them in a session started with `--yolo`; `permission_mode` in the configuration, or `--sandbox`, picks one of the first three at start, and only `--yolo` picks yolo. The session keeps it (`session.Settings.Mode`), saves it in its sidecar, and sends it to the engine with each run (`engine.Options.Mode`) and to a live run (`Run.SetMode`).
 
 | Mode | Sandbox | Escalations and `prompt` rules | Codex | Claude Code |
@@ -99,6 +101,8 @@ A change reaches a live run from its next command and model request: the Bash to
 <!-- memoria:section id="approver" files="approval.go prefix.go typed.go withdraw.go" -->
 ## The approver
 
+Desktop actions use `Prompt.ComputerUse` and the session's `Ask` directly. `Prompt.ComputerAccess` carries the plugin's bundle ID and permitted scopes. `Approve` allows one action; `ApproveAppSession` and `ApproveAppAlways` cover this app only, independent of the shell's `approval_policy`. Command rules, persistent tool approvals and the auto-reviewer cannot grant desktop access.
+
 `Approver.Decide(ctx, Request, Ask) Decision` is the whole contract. It is safe for concurrent use: the engine decides the calls of one model response at once, each on its own goroutine ([approvals for parallel calls](../engine/README.md#approvals-for-parallel-calls)), so their auto-reviews overlap, and several prompts can be open together. The session keeps each open prompt, and the TUI shows them one at a time, in the order they arrived; an interrupt declines them all.
 
 | Type | Carries |
@@ -106,7 +110,7 @@ A change reaches a live run from its next command and model request: the Bash to
 | `Request` | The command, the working directory, whether the model asked for escalation, its justification and suggested `prefix_rule`, and whether no sandbox is available |
 | `Decision` | `Sandboxed`, `Unsandboxed`, or `Deny`, with the reason the model hears, and `Grant`, the directory the user allowed writes to |
 | `Prompt` | What the user is asked: the command, the justification, whether it is an escalation, the proposed prefix, for an MCP call the tool's qualified name (`MCPTool`), and for a patch the directory it may allow writes to (`GrantRoot`) |
-| `Answer` | `Approve`, `ApprovePrefix`, `ApproveTool` (an MCP tool, from now on), `ApproveGrant` (a patch, and writes to `Prompt.GrantRoot` for the session), `Decline`, or `DeclineBecause(reason)`, which carries a reason such as the auto-reviewer's |
+| `Answer` | `Approve`, `ApprovePrefix`, `ApproveTool` (an MCP tool, from now on), `ApproveGrant` (a patch, and writes to `Prompt.GrantRoot` for the session), `ApproveAppSession` or `ApproveAppAlways` (one Mac app), `Decline`, or `DeclineBecause(reason)`, which carries a reason such as the auto-reviewer's |
 | `Ask` | `func(ctx, Prompt) Answer`. Nil means no one can answer |
 
 "Don't ask again" is offered only when no rule matched. The prefix is the model's suggestion when it covers every simple command, else the whole command when it is one simple command, and never a bare shell, interpreter, `git`, `rm`, `sudo`, or `env` (Codex's list, in `prefix.go`). Choosing it appends `prefix_rule(pattern=[...], decision="allow")` to `~/.uah/rules/default.rules` and applies it at once, also when the file cannot be written.

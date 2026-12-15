@@ -95,6 +95,8 @@ type Inputs struct {
 	// Interactive is a session a user drives, the TUI's: the main agent is
 	// offered request_user_input, whose questions the user answers.
 	Interactive bool
+	// ComputerUse is an explicit opt-in for this invocation only.
+	ComputerUse bool
 	// RequestUserInput is UAH_REQUEST_USER_INPUT, on or off ("": unset).
 	RequestUserInput string
 	// ToolBridge is UAH_TOOL_BRIDGE, on or off ("": unset).

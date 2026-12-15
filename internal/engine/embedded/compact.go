@@ -54,8 +54,10 @@ type compactor struct {
 	anchor *resumeAnchor
 	// resetContext is set for clears that cannot produce a new baseline.
 	resetContext func() string
-	clearID      string // startup baseline, superseded by a live clear
-	emit         func(core.Event)
+	// forgetDesktop invalidates app state from discarded tool results.
+	forgetDesktop func()
+	clearID       string // startup baseline, superseded by a live clear
+	emit          func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger
 	// strategy decides what each compaction does; compaction.Automatic
@@ -145,8 +147,28 @@ var errTooLarge = errors.New("the context does not fit the model's window")
 func (c *compactor) requestCompaction(t compaction.Trigger, focus, clearID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if t == compaction.TriggerClear {
+		c.invalidateDesktop()
+	}
 	if t == compaction.TriggerClear || c.pending != compaction.TriggerClear {
 		c.pending, c.focus, c.pendingClearID = t, focus, clearID
+	}
+}
+
+// A response that arrives with a clear pending was requested before
+// the reset: claimResponse cannot start a new request until it finishes.
+func (c *compactor) clearing() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.clearingLocked() || c.clearErr != nil
+}
+
+// A live clear can wait indefinitely for the very desktop action it
+// invalidates. Stop pending consent and later writes at acceptance.
+func (c *compactor) invalidateDesktop() {
+	if c.forgetDesktop != nil {
+		c.forgetDesktop()
 	}
 }
 
@@ -178,7 +200,7 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 	if err != nil {
 		return llm.Response{}, err
 	}
-	defer c.endResponse()
+	defer c.endResponse(ctx)
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {
 		c.mu.Lock()

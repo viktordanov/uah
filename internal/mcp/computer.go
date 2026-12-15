@@ -1,0 +1,499 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/viktordanov/uah/internal/approval"
+)
+
+// Computer holds one lazy, serial connection per run, including the
+// plugin's current app and element IDs. It never retries input actions.
+type Computer struct {
+	sessionID, turnID string
+	confirm           approval.Ask
+	launch            func() (*computerLaunch, error)
+	runtime           *computerLaunch
+	lifetime          context.Context
+	stop              context.CancelFunc
+	usedApp           bool
+	receivedResult    bool
+	observed          observedApp
+	forget            atomic.Bool
+	generation        atomic.Uint64
+	consentMu         sync.Mutex
+	pendingConsent    context.CancelFunc
+	mu                sync.Mutex
+	closed            bool
+	client            *sdk.ClientSession
+	active            atomic.Pointer[computerCall]
+}
+
+// One runtime budget covers startup and all the writes in an action.
+// Elicitations run serially under the active call's lock.
+type computerBudget struct {
+	timer    *time.Timer
+	deadline time.Time
+}
+
+func newComputerBudget(cancel context.CancelFunc) *computerBudget {
+	const limit = 2 * time.Minute
+	return &computerBudget{deadline: time.Now().Add(limit), timer: time.AfterFunc(limit, cancel)}
+}
+
+func (b *computerBudget) pause() func() {
+	if b == nil || !b.timer.Stop() {
+		return func() {}
+	}
+	left := time.Until(b.deadline)
+
+	return func() { b.deadline = time.Now().Add(left); b.timer.Reset(left) }
+}
+
+type computerCall struct {
+	budget      *computerBudget
+	ctx         context.Context
+	action      string
+	prompt      approval.Prompt
+	inputTarget observedApp
+	mu          sync.Mutex
+	approved    observedApp
+}
+
+// Only an observation can establish the identity used to approve input.
+// The name binds to the REPL handle; the ID and scopes come from the plugin.
+type observedApp struct {
+	name, display string
+	hasTree       bool
+	access        approval.ComputerAccess
+}
+
+func (a observedApp) prompt(p approval.Prompt) approval.Prompt {
+	p.ComputerAccess = a.access
+	if a.display != "" && !strings.Contains(p.Command, fmt.Sprintf("%q", a.display)) {
+		p.Command = fmt.Sprintf("%q: %s", a.display, p.Command)
+	}
+	p.Justification = "App access allows reading and control. Results go to the model."
+	if a.access.Warning != "" {
+		p.Justification += fmt.Sprintf(" %q", a.access.Warning)
+	}
+
+	return p
+}
+
+func NewComputer(run context.Context, sessionID string, confirm approval.Ask, changeable func(string) bool) *Computer {
+	lifetime, stop := context.WithCancel(run)
+	return &Computer{
+		sessionID: sessionID, turnID: uuid.NewString(), confirm: confirm,
+		lifetime: lifetime, stop: stop,
+		launch: func() (*computerLaunch, error) { return computerTransport(changeable) },
+	}
+}
+
+// ForgetObservation is called when compaction replaces model history.
+// Don't block a clear behind an approval. Keep the reset visible to
+// pending writes until the next serialized call discards the old state.
+func (c *Computer) ForgetObservation() {
+	c.consentMu.Lock()
+	defer c.consentMu.Unlock()
+	c.forget.Store(true)
+	c.generation.Add(1)
+	if c.pendingConsent != nil {
+		c.pendingConsent()
+	}
+}
+
+func (c *Computer) Call(ctx context.Context, args json.RawMessage) (Result, error) {
+	return c.CallWithDispatch(ctx, args, nil)
+}
+
+// CallWithDispatch signals the first successful action write to the plugin.
+// A job ID or a connected client alone does not establish dispatch.
+func (c *Computer) CallWithDispatch(ctx context.Context, args json.RawMessage, dispatched func()) (Result, error) {
+	return c.CallAtGeneration(ctx, args, dispatched, c.Generation())
+}
+
+// Generation identifies the desktop context in which a decision starts.
+func (c *Computer) Generation() uint64 { return c.generation.Load() }
+
+// CallAtGeneration rejects work invalidated while waiting for hooks or dispatch.
+func (c *Computer) CallAtGeneration(ctx context.Context, args json.RawMessage, dispatched func(), generation uint64) (Result, error) {
+	if !c.mu.TryLock() {
+		return Result{}, errors.New("computer use is busy; issue one action at a time")
+	}
+	defer c.mu.Unlock()
+	if !c.beginAction(generation) {
+		return Result{}, errors.New("desktop context changed before the action started; inspect the app again")
+	}
+	if c.closed || c.confirm == nil || ctx.Err() != nil || c.lifetime.Err() != nil {
+		return Result{}, errors.New("computer use stopped")
+	}
+	ctx, cancelCall := context.WithCancel(ctx)
+	defer cancelCall()
+	stop := context.AfterFunc(c.lifetime, cancelCall) //nolint:contextcheck // the job and the enclosing run can each be canceled
+	defer stop()
+	var input computerInput
+	command, steps, err := input.prepare(args, c.observed)
+	if err != nil {
+		return Result{}, err
+	}
+	call := &computerCall{action: input.Action, prompt: approval.Prompt{Command: command, Input: args}}
+	if err := c.authorize(ctx, input, call); err != nil {
+		return Result{}, err
+	}
+	budget := newComputerBudget(cancelCall)
+	defer budget.timer.Stop()
+	if err := c.connect(ctx); err != nil {
+		return Result{}, err
+	}
+	c.usedApp = c.usedApp || input.App != ""
+	if dispatched != nil {
+		ctx = context.WithValue(ctx, computerDispatchKey{}, sync.OnceFunc(dispatched))
+	}
+	var out Result
+	for i, code := range steps {
+		// Each write must independently match the approved app. Never
+		// carry a plugin confirmation from one request to the next.
+		step := &computerCall{budget: budget, ctx: ctx, action: call.action, prompt: call.prompt, inputTarget: call.inputTarget}
+		if ctx.Err() != nil || c.lifetime.Err() != nil || c.forget.Load() {
+			c.observed = observedApp{}
+			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
+		}
+		out, err = c.runStep(input, step, code)
+		if err != nil || out.IsError {
+			// Even a single native write may have typed part of its text.
+			if !input.writesText() {
+				return out, err
+			}
+			c.observed = observedApp{}
+			// Keep the warning on the last line: that is the error summary
+			// in the transcript, even if the plugin returned a stack trace.
+			note := fmt.Sprintf("Text may be partially entered; do not repeat it. Inspect before continuing (write %d of %d).", i+1, len(steps))
+			if err != nil {
+				return Result{}, fmt.Errorf("%w\n%s", err, note)
+			}
+			out.Text += "\n" + note
+
+			return out, nil
+		}
+	}
+
+	return out, nil
+}
+
+// Compare and consume the reset together. A delayed job must not consume
+// a newer generation's reset, nor invalidate an observation from it.
+func (c *Computer) beginAction(generation uint64) bool {
+	c.consentMu.Lock()
+	defer c.consentMu.Unlock()
+	if generation != c.generation.Load() {
+		return false
+	}
+	if c.forget.Swap(false) {
+		c.observed = observedApp{}
+	}
+
+	return true
+}
+
+func (c *Computer) connect(ctx context.Context) error {
+	if c.client != nil {
+		return nil
+	}
+
+	launch, err := c.launch()
+	if err != nil {
+		return err
+	}
+	client := sdk.NewClient(implementation, &sdk.ClientOptions{ElicitationHandler: c.elicit})
+	c.client, err = client.Connect(ctx, launch, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		return fmt.Errorf("start Codex computer use: %w", err)
+	}
+	c.runtime = launch
+
+	return nil
+}
+
+func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
+	ctx, cancel := context.WithCancel(call.ctx)
+	call.ctx = ctx
+	c.active.Store(call)
+	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
+		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
+		Meta: c.metadata(),
+	})
+	// Retire the form before waiting on its lock. An RPC can fail while
+	// elicit is still awaiting the user's answer with the budget paused.
+	c.active.Store(nil)
+	cancel()
+	call.mu.Lock()
+	app := call.approved
+	call.mu.Unlock()
+	// A startup failure can precede the app form. Recognize it before
+	// conversion, but return only a local constant, never a partial tree.
+	if err == nil && result.IsError && slices.ContainsFunc(result.Content, appServerExit) {
+		c.closed = true
+		return Result{IsError: true, Text: "codex app-server exited before returning a response. Open ChatGPT or Codex from Applications, check Computer Use is enabled, and retry in a new turn. If already open, restart the desktop app first. Do not retry this action automatically."}, nil
+	}
+	// A transport failure can precede consent. Even its diagnostic
+	// can contain a partial tree, so give local recovery instructions.
+	unapproved := input.App != "" && app.access.ID == ""
+	if err != nil {
+		c.closed = true
+		if input.observes() || input.App == "" {
+			return Result{}, errors.New("desktop observation failed and Computer Use stopped; start a new run before trying again")
+		}
+		if unapproved {
+			return Result{}, errors.New("desktop action outcome unknown; do not repeat it. Computer Use stopped; start a new run")
+		}
+
+		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
+	}
+	// Never convert plugin content (including the first policy) without access.
+	if unapproved {
+		if !result.IsError {
+			c.closed = true
+		}
+		return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
+	}
+
+	// A live clear can replace the model's context while the plugin
+	// reads an app. Neither the old contents nor the input target belong
+	// in the new context. Serialize publication with ForgetObservation.
+	if input.observes() || input.App == "" {
+		c.consentMu.Lock()
+		defer c.consentMu.Unlock()
+		if c.forget.Load() {
+			c.observed = observedApp{}
+			return Result{}, errors.New("desktop context changed during observation; inspect the app again")
+		}
+	}
+	var policy string
+	if !c.receivedResult {
+		policy = takeComputerPolicy(result)
+	}
+	c.receivedResult = true
+	out := input.result(result)
+	if input.observes() && !out.IsError {
+		c.observed = input.observed(app, &out, policy)
+	} else if policy != "" {
+		out.Text = policy + "\n" + out.Text
+	}
+
+	return out, nil
+}
+
+func appServerExit(item sdk.Content) bool {
+	text, ok := item.(*sdk.TextContent)
+	return ok && strings.Contains(text.Text, "codex app-server exited before returning")
+}
+
+func (a computerInput) writesText() bool {
+	return a.Action == actionType || a.Action == actionPaste || a.Action == actionSet
+}
+
+func (a computerInput) observes() bool {
+	return computerActions[a.Action].permission == readApp
+}
+
+// Inspect and screenshot resolve the app in the plugin. Input must have
+// consent before the executable request leaves uah, even if a future
+// plugin skips elicitation because it remembers an earlier decision.
+func (c *Computer) authorize(ctx context.Context, input computerInput, call *computerCall) error {
+	switch {
+	case input.observes():
+		// getApp may bind before a screenshot fails.
+		c.observed = observedApp{}
+		return nil
+	case input.App == "":
+		call.prompt.Justification = "Share the Mac application list with the model."
+	case input.App != c.observed.name || c.observed.access.ID == "":
+		return errors.New("inspect this app successfully in the current run before sending input")
+	default:
+		call.inputTarget = c.observed
+		call.prompt = call.inputTarget.prompt(call.prompt)
+	}
+	approved := c.consent(ctx, call.prompt)
+	if c.forget.Load() {
+		return errors.New("desktop context changed during approval; inspect the app again")
+	}
+	if !approved {
+		return errors.New("computer use not approved; stop and ask the user how to proceed")
+	}
+
+	return nil
+}
+
+func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
+	// Serialize registration with resets, but never hold the lock while
+	// waiting for the user. Calls and their permission forms are serial.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c.consentMu.Lock()
+	if c.forget.Load() {
+		c.consentMu.Unlock()
+		return false
+	}
+	c.pendingConsent = cancel
+	c.consentMu.Unlock()
+	defer func() {
+		c.consentMu.Lock()
+		c.pendingConsent = nil
+		c.consentMu.Unlock()
+	}()
+	answer := c.confirm(ctx, p)
+	if ctx.Err() != nil || c.lifetime.Err() != nil {
+		return false
+	}
+
+	return answer == approval.Approve || answer == approval.ApproveAppSession && p.ComputerAccess.Session ||
+		answer == approval.ApproveAppAlways && p.ComputerAccess.Always
+}
+
+func (c *Computer) metadata() sdk.Meta {
+	return sdk.Meta{"x-codex-turn-metadata": map[string]string{"session_id": c.sessionID, "thread_id": c.sessionID, "turn_id": c.turnID}}
+}
+
+// Match only the packaged plugin's app permission form, never a generic
+// confirmation, audio request, URL or form asking for user data.
+func appPermission(action string, p *sdk.ElicitParams) approval.ComputerAccess {
+	tool := computerActions[action].permission
+	if tool == "" || p == nil || p.URL != "" || p.Mode != "form" || p.Meta["connector_id"] != "computer-use" ||
+		p.Meta["codex_approval_kind"] != "mcp_tool_call" || p.Meta["tool_name"] != tool {
+		return approval.ComputerAccess{}
+	}
+	schema, _ := p.RequestedSchema.(map[string]any)
+	props, ok := schema["properties"].(map[string]any)
+	if !ok || len(props) != 0 || schema["type"] != schemaObject || schema["required"] != nil {
+		return approval.ComputerAccess{}
+	}
+	params, _ := p.Meta["tool_params"].(map[string]any)
+	id, _ := params["app"].(string)
+	persist, _ := p.Meta["persist"].([]any)
+
+	return approval.ComputerAccess{ID: id, Session: slices.Contains(persist, any("session")), Always: slices.Contains(persist, any("always"))}
+}
+
+func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+	decline := &sdk.ElicitResult{Action: "decline"}
+	call := c.active.Load()
+	if call == nil {
+		return decline, nil
+	}
+	app := appPermission(call.action, req.Params)
+	if app.ID == "" {
+		return decline, nil
+	}
+	call.mu.Lock()
+	defer call.mu.Unlock()
+	if !c.current(ctx, call) {
+		return decline, nil
+	}
+	// A screenshot can request both the initial app state and the image.
+	accept := &sdk.ElicitResult{Action: "accept", Content: map[string]any{}}
+	app.Warning, _ = req.Params.Meta["subtitle"].(string)
+	target := observedApp{access: app, display: appDisplay(req.Params.Meta)}
+	if call.approved.access.ID != "" {
+		if call.approved == target {
+			return accept, nil
+		}
+		return decline, nil
+	}
+	promptCtx, cancel := context.WithCancel(call.ctx)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	if call.inputTarget.access.ID != "" {
+		// Already approved before dispatch. Never transfer that answer
+		// to a different app or a changed permission form.
+		if app != call.inputTarget.access {
+			return decline, nil
+		}
+	} else {
+		resume := call.budget.pause()
+		allowed := c.consent(promptCtx, target.prompt(call.prompt)) //nolint:contextcheck // inherit RPC completion synchronously and SDK cancellation via AfterFunc
+		resume()
+		if !allowed {
+			return decline, nil
+		}
+	}
+	// Only uah remembers grants. Sending _meta.persist makes the runtime
+	// skip subsequent requests, bypassing hooks and mid-run revocation.
+	if !c.current(ctx, call) {
+		return decline, nil
+	}
+	call.approved = target
+
+	return accept, nil
+}
+
+// The plugin may ask again after dispatch, including once per write.
+func (c *Computer) current(ctx context.Context, call *computerCall) bool {
+	return c.lifetime.Err() == nil && ctx.Err() == nil && call.ctx.Err() == nil && c.active.Load() == call && !c.forget.Load()
+}
+
+// Show the resolved display name when the action uses an alias or bundle ID.
+func appDisplay(meta sdk.Meta) string {
+	display, _ := meta["tool_params_display"].([]any)
+	if len(display) != 1 {
+		return ""
+	}
+	field, _ := display[0].(map[string]any)
+	name, _ := field["value"].(string)
+	if field["name"] != "app" || len(name) > 160 {
+		return ""
+	}
+
+	return name
+}
+
+func (c *Computer) Close() error {
+	event := "Stop"
+	if c.lifetime.Err() != nil {
+		event = "Interrupt"
+	}
+	// A canceled job may still be awaiting an action or an approval while
+	// holding mu. Cancel it before waiting, then clean up independently.
+	c.stop()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	if c.client == nil {
+		return nil
+	}
+	cleanup := context.WithoutCancel(c.lifetime)
+	ctx, cancel := context.WithTimeout(cleanup, 2*time.Second)
+	defer cancel()
+	result, err := c.client.CallTool(ctx, &sdk.CallToolParams{Name: "turn_ended", Meta: c.metadata(), Arguments: map[string]string{
+		"session_id": c.sessionID, "turn_id": c.turnID, "hook_event_name": event,
+	}})
+	if err == nil && result.IsError {
+		err = errors.New("desktop plugin rejected turn cleanup")
+	}
+	// On macOS, closing the REPL does not end the separate native app
+	// session. Notify it even when the plugin failed or disconnected.
+	if c.usedApp {
+		releaseCtx, stop := context.WithTimeout(cleanup, 3*time.Second)
+		defer stop()
+		if releaseErr := c.runtime.release(releaseCtx, c.sessionID, c.turnID); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("native computer use cleanup: %w", releaseErr))
+		}
+	}
+	// The private group can be terminated after both
+	// notifications succeeded. That isn't a failure to release the app.
+	_ = c.client.Close()
+	c.client = nil
+
+	return err
+}

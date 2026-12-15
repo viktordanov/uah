@@ -99,11 +99,22 @@ type Decision struct {
 	Grant string
 }
 
+// ComputerAccess comes from the desktop plugin, never the model's target
+// string. A zero value cannot grant access beyond the current action.
+type ComputerAccess struct {
+	ID              string
+	Session, Always bool
+	Warning         string // plugin warning shown when approving this app
+}
+
 // Prompt is what the user is asked.
 type Prompt struct {
-	Command       string
-	Cwd           string
-	Justification string
+	// ComputerUse requires the user's consent, even if a hook allows it.
+	ComputerUse    bool
+	ComputerAccess ComputerAccess
+	Command        string
+	Cwd            string
+	Justification  string
 	// Escalation is true when the model asked to run outside the sandbox;
 	// false when a prompt rule matched.
 	Escalation bool
@@ -132,8 +143,10 @@ const (
 	ApproveTool Answer = "approve_tool"
 	// ApproveGrant approves a patch and makes Prompt.GrantRoot writable
 	// for the rest of the session, for patches and sandboxed commands.
-	ApproveGrant Answer = "approve_grant"
-	Decline      Answer = "decline"
+	ApproveGrant      Answer = "approve_grant"
+	ApproveAppSession Answer = "approve_app_session"
+	ApproveAppAlways  Answer = "approve_app_always"
+	Decline           Answer = "decline"
 )
 
 // declinePrefix starts a decline that carries its own reason.
@@ -145,7 +158,8 @@ func DeclineBecause(reason string) Answer { return Answer(declinePrefix + reason
 
 // Approved reports whether the answer lets the command run.
 func (a Answer) Approved() bool {
-	return a == Approve || a == ApprovePrefix || a == ApproveTool || a == ApproveGrant
+	return a == Approve || a == ApprovePrefix || a == ApproveTool || a == ApproveGrant ||
+		a == ApproveAppSession || a == ApproveAppAlways
 }
 
 // DeclineReason is the reason a DeclineBecause answer carries.

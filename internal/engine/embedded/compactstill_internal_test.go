@@ -4,13 +4,16 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
@@ -55,6 +58,156 @@ func TestAfterAuto_StopsWhenCompactingFreedNothing(t *testing.T) {
 	assert.Nil(t, c.afterAutoLocked(0), "a response with no usage")
 	assert.False(t, c.measureAuto, "ends the check: a later one measures more than the compaction left")
 	assert.Nil(t, c.afterAutoLocked(243_800))
+}
+
+func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
+	require.NoError(t, err)
+	forgotten, completed := false, false
+	c := compactor{
+		ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"),
+		forgetDesktop: func() { forgotten = true },
+		emit: func(e core.Event) {
+			if _, ok := e.(engine.CompactionStarted); ok {
+				assert.True(t, forgotten, "the previous observation must be invalid before saving the clear")
+				forgotten = false // a queued job enters the plugin while the record is saved
+			}
+			if done, ok := e.(engine.Compacted); ok {
+				assert.Empty(t, done.Err)
+				assert.True(t, forgotten)
+				completed = true
+			}
+		},
+	}
+	job := &compactionJob{done: make(chan struct{}), cancel: func() {}}
+	req := llm.Request{Input: []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "read the app"}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "read"}},
+	}}
+	c.run(t.Context(), job, req, llm.RequestOptions{}, compactionAsk{trigger: compaction.TriggerClear, history: newToolHistory()})
+	require.True(t, completed)
+}
+
+func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
+	covered := []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
+		factResult("desktop", contextbuilder.ToolCallRunningPayload),
+	}
+	h := newToolHistory()
+	assert.Equal(t, []string{"desktop"}, h.clearedDesktopCalls(covered), "the job finished after the cut but before the rebuilt turn")
+	assert.Empty(t, h.clearedDesktopCalls(append(covered, factResult("desktop", "final"))))
+}
+
+func TestClearOverlappingCallsBeforeCut(t *testing.T) {
+	desktop := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}}
+	other := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}}
+	for _, calls := range [][]llm.Item{{desktop, desktop}, {desktop, other}, {other, desktop}} {
+		h := newToolHistory()
+		h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "one", Response: llm.Response{Output: calls[:1]}}})
+		h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ModelResponse{TurnID: "two", Response: llm.Response{Output: calls[1:]}}})
+		rec := compaction.Record{ClearedResults: h.clearedDesktopCalls(calls)}
+		tail := []llm.Item{factResult("id", "refused"), factResult("id", "private"), other, factResult("id", "fresh")}
+		assert.Equal(t, tail[2:], compaction.ProjectTail(tail, rec))
+	}
+}
+
+func TestClearDuplicateInOneResponse(t *testing.T) {
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
+	require.NoError(t, err)
+	c := compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"), emit: func(core.Event) {}}
+	h := newToolHistory()
+	calls := []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}},
+	}
+	h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "turn", Response: llm.Response{Output: calls}}})
+	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}}}
+	input = append(input, calls...)
+	input = append(input, factResult("id", "refused"))
+	job := &compactionJob{done: make(chan struct{}), cancel: func() {}}
+	c.run(t.Context(), job, llm.Request{Input: input}, llm.RequestOptions{}, compactionAsk{trigger: compaction.TriggerClear, history: h})
+	rec, _, err := c.log.Last()
+	require.NoError(t, err)
+	require.NotNil(t, rec)
+	tail := []llm.Item{calls[0], factResult("id", "fresh")}
+	assert.Equal(t, tail, compaction.ProjectTail(tail, *rec))
+}
+
+func TestClearConcurrentRemoteProjection(t *testing.T) {
+	input := []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}},
+	}
+	rec, err := compaction.NewClear(input, time.Now())
+	require.NoError(t, err)
+	rec.ClearedResults = []string{"id"}
+	rec.Remote = []byte(`{"type":"compaction"}`)
+	c := compactor{record: &rec, history: newToolHistory()}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 50 {
+			_ = c.withItem(t.Context())
+		}
+	})
+	for range 50 {
+		c.apply(input)
+	}
+	wg.Wait()
+}
+
+func TestClearDuplicateAfterCut(t *testing.T) {
+	h := newToolHistory()
+	desktop := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "computer_use"}}
+	other := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}}
+	h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "old", Response: llm.Response{Output: []llm.Item{desktop}}}})
+	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}, desktop}
+	rec, err := compaction.NewClear(input, time.Now())
+	require.NoError(t, err)
+	rec.ClearedResults = h.clearedDesktopCalls(input[1:])
+	c := compactor{record: &rec, history: h}
+	h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ModelResponse{TurnID: "dup", Response: llm.Response{Output: []llm.Item{other, other}}}})
+	input = append(input, other, other, factResult("id", "refused"), factResult("id", "old desktop"))
+	h.record("s", sessionstore.Item{Sequence: 3, Data: sessionstore.ModelResponse{TurnID: "fresh", Response: llm.Response{Output: []llm.Item{other}}}})
+	fresh := []llm.Item{other, factResult("id", "fresh")}
+	view := c.apply(append(slices.Clone(input), fresh...))
+	assert.Equal(t, fresh, view[len(view)-2:])
+	summary, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: input, Latest: c.latest(input, h), Trigger: compaction.TriggerManual,
+	}, compaction.Env{Window: 100_000, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		return compaction.Summary{Text: "summary"}, nil
+	}})
+	require.NoError(t, err)
+	assert.Empty(t, summary.ClearedResults)
+	assert.Equal(t, fresh, compaction.ProjectTail(fresh, summary))
+}
+
+func TestClearDropsQueuedDesktopResult(t *testing.T) {
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
+	require.NoError(t, err)
+	c := compactor{ctx: t.Context(), next: sw, log: compaction.OpenLog(t.TempDir(), "test"), emit: func(core.Event) {}}
+	input := []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "fresh"}},
+	}
+	job := &compactionJob{done: make(chan struct{}), cancel: func() {}}
+	ask := compactionAsk{trigger: compaction.TriggerClear, history: newToolHistory(), boundary: toolBoundary{open: []marker{{id: "desktop", n: 1}}}}
+	c.run(t.Context(), job, llm.Request{Input: input}, llm.RequestOptions{}, ask)
+	rec, _, err := c.log.Last()
+	require.NoError(t, err)
+	require.NotNil(t, rec)
+	result := func(text string) llm.Item {
+		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "desktop", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}}
+	}
+	// A result already on the way to the coordinator missed the snapshot.
+	tail := []llm.Item{input[2], result("private app list")}
+	assert.Equal(t, input[2:], compaction.ProjectTail(tail, *rec))
+	view, err := compaction.Apply(append(input, tail[1]), *rec)
+	require.NoError(t, err)
+	assert.Equal(t, []llm.Item{input[0], input[2]}, view)
+	// A newer call may legitimately reuse the same ID.
+	tail = append(tail, input[1], result("fresh list"))
+	assert.Equal(t, []llm.Item{input[2], input[1], result("fresh list")}, compaction.ProjectTail(tail, *rec))
 }
 
 // The retained prefix can be much shorter than the covered history.

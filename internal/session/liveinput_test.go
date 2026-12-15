@@ -40,6 +40,7 @@ func (e gatedInputEngine) Start(ctx context.Context, req core.Request, opts engi
 	return gatedInputRun{r, e.jobs}, nil
 }
 
+func (r gatedInputRun) TurnReady(string)                       {}
 func (r gatedInputRun) ReserveClear()                          {}
 func (r gatedInputRun) ReserveAfterTool([]core.UserInput) bool { return false }
 func (r gatedInputRun) WithdrawAfterTool(string)               {}
@@ -121,6 +122,29 @@ func liveSteer(s *session.Session, text string) <-chan error {
 		_, err := s.SteerNow(text)
 		return err
 	})
+}
+
+func TestSession_ClearBetweenStartupSteers(t *testing.T) {
+	e := gatedInputEngine{newFakeEngine(fakeCaps{LiveInput: true}), make(chan liveJob, 8)}
+	e.gate = make(chan struct{})
+	s, err := session.Open(t.Context(), e, session.Options{Settings: settings(), Interactive: true})
+	require.NoError(t, err)
+	defer s.Close()
+	_, err = s.Submit("initial")
+	require.NoError(t, err)
+	_, err = s.SteerNow("before")
+	require.NoError(t, err)
+	require.NoError(t, s.Clear())
+	_, err = s.SteerNow("after")
+	require.NoError(t, err)
+	close(e.gate)
+	run := receiveLive(t, e.started)
+	for _, want := range []string{"before", "clear", "after"} {
+		job := receiveLive(t, e.jobs)
+		require.Equal(t, want, job.text)
+		job.release <- nil
+	}
+	run.finish(core.StatusOK)
 }
 
 func TestSession_LivePreparationOrdered(t *testing.T) {

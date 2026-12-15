@@ -89,6 +89,9 @@ type Rewinder interface {
 
 // Options are run settings that core.Request does not carry.
 type Options struct {
+	// Started closes once the session has forwarded inputs and reserved
+	// any clear accepted during Start. Direct callers leave it nil.
+	Started <-chan struct{}
 	// CacheLease reports the session's open cache lease. Nil disables
 	// managed caches. The engine cannot close or replace the lease.
 	CacheLease func() (fs.FileInfo, error)
@@ -119,6 +122,9 @@ type Options struct {
 	// Ask asks the user to approve a command; nil means no one can, as in
 	// a headless run.
 	Ask approval.Ask
+	// DesktopDispatched reports the operation and effective arguments
+	// after any PreToolUse rewrite, once the job reaches the plugin.
+	DesktopDispatched func(id, arguments string)
 	// AskAnytime asks the user like Ask, also after the run ends, for work
 	// that outlives the run, such as a subagent's approvals. Such a prompt
 	// stays open until it is answered, its context ends, or the session
@@ -200,18 +206,28 @@ type Forgetter interface {
 	Forget(sessionID string)
 }
 
+// AfterToolRun orders queued messages against the next provider request,
+// whether or not a steer requires context preparation.
+type AfterToolRun interface {
+	// TurnReady acknowledges the ordered TurnStarted event after the
+	// session has reserved any inputs released by translation.
+	TurnReady(id string)
+	// ReserveAfterTool holds the next provider call for all inputs in
+	// the batch. Use fresh IDs and send in order, ending with a user
+	// message. False leaves the batch queued if invalid or already busy.
+	ReserveAfterTool(batch []core.UserInput) bool
+}
+
 // LivePreparer is an optional run capability for steers and clears
 // requiring filesystem or subprocess work. PrepareLive runs off the
 // session loop. Its returned function submits the prepared batch in
 // order on the loop, unless the run stopped first. A nil input is Clear,
 // with the session's request ID. A steer has an empty clearID.
 type LivePreparer interface {
+	AfterToolRun
 	// ReserveClear holds the next model request until the corresponding
 	// prepared baseline arrives. Called synchronously before a nil input.
 	ReserveClear()
-	// ReserveAfterTool holds the next provider call for all inputs in
-	// the batch. False leaves them queued if a response already started.
-	ReserveAfterTool(batch []core.UserInput) bool
 	// WithdrawAfterTool releases only an unsent input's reservation.
 	WithdrawAfterTool(id string)
 	PrepareLive(ctx context.Context, input *core.UserInput, clearID string) (deliver func() error)

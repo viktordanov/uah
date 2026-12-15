@@ -11,6 +11,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/hooks"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 // hookedRegistry runs PreToolUse hooks before each tool call is translated.
@@ -41,6 +42,12 @@ func (r hookedRegistry) Resolve(name string) (tool.Translator, bool) {
 	t, ok := r.Registry.Resolve(name)
 	if !ok || !r.hooks.Has(hooks.PreToolUse, name) {
 		return t, ok
+	}
+
+	// Keep the translator for replay, but never pass an unavailable
+	// desktop call (or its arguments) to user hooks.
+	if desktop, ok := t.(mcpTranslator); ok && name == mcp.ComputerTool && !desktop.computer {
+		return t, true
 	}
 
 	return hookedTranslator{Translator: t, name: name, r: r}, true

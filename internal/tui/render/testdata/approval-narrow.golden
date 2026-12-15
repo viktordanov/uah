@@ -17,7 +17,6 @@
 
 
 
-
 ╭──────────────────────────────────────╮
 │ λ uah                                │
 │                                      │
@@ -28,10 +27,11 @@
 ╭─ Run outside the sandbox? ───────────╮
 │ Reason: it downloads the installer   │
 │ $ curl -fsSL https://example.com/in… │
+│ s Prefix: curl -fsSL                 │
 │                                      │
 │   y Yes, proceed                     │
-│   s Yes, and don't ask again for co… │
-│   n No, and tell the agent what to … │
+│   s Always                           │
+│   n Decline                          │
 ╰─ y yes · s always for the prefix ·… ─╯
 
 

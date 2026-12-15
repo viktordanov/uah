@@ -2,6 +2,8 @@ package embedded_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/toolpolicy"
 	"github.com/viktordanov/uah/testing/fakellm"
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
@@ -35,6 +38,306 @@ func (e *env) withMCP(m *mcp.Manager, runner *hooks.Runner) *embedded.Engine {
 }
 
 func call(name, args string) fakellm.Call { return fakellm.Call{Name: name, Args: args} }
+
+func TestEmbedded_ComputerUseConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		mode    approval.Mode
+		policy  approval.Policy
+	}{
+		{"off", false, approval.ModeWorkspace, approval.OnRequest},
+		{"workspace", true, approval.ModeWorkspace, approval.OnRequest},
+		{"read only", true, approval.ModeReadOnly, approval.OnRequest},
+		{"auto", true, approval.ModeAuto, approval.OnRequest},
+		{"never", true, approval.ModeWorkspace, approval.Never},
+		{"yolo", true, approval.ModeYolo, approval.Never},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "stopped"})
+			runner, err := hooks.New([]hooks.Hook{{
+				Event: hooks.PermissionRequest, Source: hooks.SourceUser,
+				Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'`,
+			}}, nil, e.Workspace)
+			require.NoError(t, err)
+			eng := embedded.New(embedded.Config{
+				StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: tc.enabled, WakeHold: 50 * time.Millisecond,
+				Approver: approval.New(approval.Config{Policy: tc.policy}),
+			})
+			s, err := session.Open(t.Context(), eng, session.Options{
+				Settings: e.settings().WithMode(tc.mode), Yolo: tc.mode == approval.ModeYolo, Interactive: true, Hooks: runner,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			ev := &events{t: t, s: s}
+			_, err = s.Submit("list Mac apps")
+			require.NoError(t, err)
+			if tc.enabled {
+				first := ev.until("desktop approval", func(e core.Event) bool {
+					return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e)
+				})
+				p, ok := first.(session.ApprovalRequested)
+				require.True(t, ok, "run ended without asking for desktop access")
+				require.True(t, p.ComputerUse)
+				require.Empty(t, p.MCPTool)
+				require.Contains(t, p.Command, "List Mac applications")
+				if tc.name == "workspace" {
+					// Leave the prompt open past several coordinator deadlines.
+					require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, 300*time.Millisecond, 10*time.Millisecond, "waiting for consent must not wake the model")
+				}
+				require.NoError(t, s.Resolve(p.ID, approval.Decline))
+			}
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 2)
+			if tc.enabled {
+				schema := reqs[0].Tools["computer_use"]
+				// The confirmation rules must accompany the tool even in
+				// requests without a previous desktop result.
+				assert.Contains(t, toolDescription(t, reqs[0], "computer_use"), "even if preapproved")
+				for _, name := range []string{"inspect_screenshot", "drag", "scroll", "to_x", "pages", "duration_ms", "paste", "select_text", "set_value", "perform_secondary_action"} {
+					assert.Contains(t, schema, `"`+name+`"`)
+				}
+				assert.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not approved")
+			} else {
+				assert.NotContains(t, reqs[0].Tools, "computer_use")
+				assert.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not available")
+			}
+		})
+	}
+}
+
+func TestEmbedded_ComputerUseDirectResume(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, parent string
+		main                 bool
+	}{
+		{"legacy child", session.SourceSubagent, "owner", false},
+		{"legacy parent", session.SourceRun, "owner", false},
+		{"child source", session.SourceSubagent, "", false},
+		{"main", session.SourceTUI, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "before"},
+				fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			dir := filepath.Join(e.StateDir, "sessions")
+			const id = "00000000-0000-4000-8000-000000000003"
+			first, err := session.Open(t.Context(), e.embedded(), session.Options{
+				ID: id, SessionsDir: dir, Settings: e.settings(), Source: tc.source, Parent: tc.parent,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = first.Close() })
+			ask(t, first, &events{t: t, s: first}, "start")
+			require.NoError(t, first.Close())
+
+			// A direct TUI resume knows the UUID, but supplies no parent.
+			eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, AskUser: true})
+			s, err := session.Open(t.Context(), eng, session.Options{
+				ID: id, SessionsDir: dir, Settings: e.settings(), Source: session.SourceTUI, Resumed: true, Interactive: true,
+			})
+			require.NoError(t, err)
+			defer s.Close()
+			ev := &events{t: t, s: s}
+			_, err = s.Submit("list apps")
+			require.NoError(t, err)
+			event := ev.until("desktop decision", func(e core.Event) bool {
+				return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e)
+			})
+			if tc.main {
+				require.IsType(t, session.ApprovalRequested{}, event)
+				require.NoError(t, s.Resolve(event.(session.ApprovalRequested).ID, approval.Decline))
+				ev.finished()
+			} else {
+				require.IsType(t, core.RunFinished{}, event, "a child must not prompt for desktop access")
+			}
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 3)
+			for _, name := range []string{"computer_use", "request_user_input"} {
+				_, offered := reqs[1].Tools[name]
+				assert.Equal(t, tc.main, offered, name)
+			}
+			if !tc.main {
+				assert.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "not available")
+			}
+		})
+	}
+}
+
+func TestEmbedded_ClearWithdrawsDesktopConsent(t *testing.T) {
+	for _, mode := range []string{"direct", "prepared"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			cfg.ComputerUse, cfg.ContextPreparation = true, mode == "prepared"
+			cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+			s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+			_, err := s.Submit("list apps")
+			require.NoError(t, err)
+			p := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+			require.True(t, p.ComputerUse)
+			require.NoError(t, s.Clear())
+			// The outstanding action holds the model asleep. The clear
+			// must take effect before compaction can begin.
+			deadline := time.After(3 * time.Second)
+			for {
+				select {
+				case event, open := <-s.Events():
+					require.True(t, open)
+					if resolved, ok := event.(session.ApprovalResolved); ok && resolved.ID == p.ID {
+						require.Equal(t, approval.Decline, resolved.Decision)
+						return
+					}
+				case <-deadline:
+					t.Fatal("live clear left desktop approval open")
+				}
+			}
+		})
+	}
+}
+
+func TestEmbedded_DesktopAfterIdleClear(t *testing.T) {
+	for _, mode := range []string{"direct", "prepared"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			cfg.ComputerUse, cfg.ContextPreparation = true, mode == "prepared"
+			cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+			s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+			send(t, s, ev, "old task")
+			require.NoError(t, s.Clear())
+			_, err := s.Submit("list apps")
+			require.NoError(t, err)
+			p := ev.until("fresh desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+			require.NoError(t, s.Resolve(p.ID, approval.Decline))
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+		})
+	}
+}
+
+func TestEmbedded_ClearDuringDesktopInference(t *testing.T) {
+	for _, mode := range []string{"direct", "prepared"} {
+		t.Run(mode, func(t *testing.T) {
+			gate := make(chan struct{})
+			list := []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}
+			e := newEnv(t, fakellm.Reply{Calls: list, Gate: gate}, fakellm.Reply{Calls: list}, fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			cfg.ComputerUse, cfg.ContextPreparation = true, mode == "prepared"
+			cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+			s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+			_, err := s.Submit("list apps")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 1)
+			require.NoError(t, s.Clear())
+			close(gate)
+			event := ev.until("stale desktop call", func(e core.Event) bool {
+				return isA[session.ApprovalRequested](e) || isA[core.ToolFinished](e)
+			})
+			require.IsType(t, core.ToolFinished{}, event, "a cleared request must not prompt")
+			require.False(t, event.(core.ToolFinished).OK)
+			p := ev.until("fresh desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+			require.Equal(t, 2, len(e.llm.Requests()))
+			require.NoError(t, s.Resolve(p.ID, approval.Decline))
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+		})
+	}
+}
+
+func TestEmbedded_ClearDuringDesktopHook(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+	runner, err := hooks.New([]hooks.Hook{{
+		Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser,
+		Command: `touch hook-started; while [ ! -e release ]; do sleep 0.02; done`,
+	}}, nil, e.Workspace)
+	require.NoError(t, err)
+	cfg := preparedConfig(e)
+	cfg.ComputerUse, cfg.ContextPreparation, cfg.Hooks = true, false, runner
+	cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(e.Workspace, "hook-started"))
+		return err == nil
+	}, waitTimeout, 10*time.Millisecond)
+	require.NoError(t, s.Clear())
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
+	event := ev.until("stale desktop call", func(e core.Event) bool {
+		return isA[session.ApprovalRequested](e) || isA[core.ToolFinished](e)
+	})
+	require.IsType(t, core.ToolFinished{}, event, "a cleared action must not prompt")
+	require.False(t, event.(core.ToolFinished).OK)
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	require.Zero(t, countKind[session.ApprovalRequested](ev.all))
+}
+
+func TestEmbedded_ComputerUseRejectsBatch(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
+		call("computer_use", `{"action":"type","app":"Notes","text":"hello"}`),
+		call("computer_use", `{"action":"key","app":"Notes","text":"Return"}`),
+	}}, fakellm.Reply{Text: "stopped"})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("type and press return")
+	require.NoError(t, err)
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	require.Len(t, reqs[1].ToolOutputs, 2)
+	for _, out := range reqs[1].ToolOutputs {
+		assert.Contains(t, out, "one desktop action per response")
+	}
+}
+
+func TestEmbedded_ComputerUseRejectsMixedResponse(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
+		call("computer_use", `{"action":"list_apps"}`), call("Bash", `{"command":"echo sibling"}`),
+	}}, fakellm.Reply{Text: "stopped"})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	first := ev.until("mixed desktop response", func(e core.Event) bool { return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e) })
+	require.IsType(t, core.RunFinished{}, first, "a mixed desktop call must not open a prompt")
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	out := strings.Join(reqs[1].ToolOutputs, " ")
+	require.Contains(t, out, "No desktop action was sent")
+	require.Contains(t, out, "sibling")
+}
+
+func TestEmbedded_ComputerUseAfterSteer(t *testing.T) {
+	for _, mode := range []string{"running", "finished before reply"} {
+		t.Run(mode, func(t *testing.T) {
+			gate := make(chan struct{})
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"sleep 1; echo earlier"}`)}}, fakellm.Reply{Gate: gate, Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "finished"})
+			eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true})
+			s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true})
+			require.NoError(t, err)
+			defer s.Close()
+			ev := &events{t: t, s: s}
+			_, err = s.Submit("start command")
+			require.NoError(t, err)
+			ev.until("running command", isA[core.ToolStarted])
+			_, err = s.SteerNow("list apps")
+			require.NoError(t, err)
+			if mode == "finished before reply" {
+				ev.until("command completed during model request", isA[core.ToolFinished])
+			}
+			close(gate)
+			first := ev.until("steered desktop request", func(e core.Event) bool { return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e) })
+			require.IsType(t, core.RunFinished{}, first, "desktop consent cannot overlap an earlier job")
+			reqs := e.llm.Requests()
+			require.GreaterOrEqual(t, len(reqs), 3)
+			require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "No desktop action was sent")
+		})
+	}
+}
 
 func TestEmbedded_MCPTools(t *testing.T) {
 	t.Parallel()
@@ -309,4 +612,152 @@ func TestEmbedded_MCPBoundsOutputAndChecksArguments(t *testing.T) {
 	require.Len(t, big, 1, "the result arrived, bounded")
 	assert.Less(t, len(big[0]), 60_000)
 	assert.Equal(t, 2, strings.Count(strings.Join(outputs, "\n"), "the arguments must be a JSON object"))
+}
+
+func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
+	for _, mode := range []string{"plain", "server", "policy", "mixed"} {
+		t.Run(mode, func(t *testing.T) {
+			calls := []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}
+			if mode == "mixed" {
+				calls = append(calls, call("Bash", `{"command":"echo sibling"}`))
+			}
+			e := newEnv(t, fakellm.Reply{Calls: calls}, fakellm.Reply{Text: "done"})
+			runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo ran > hook-ran`}}, nil, e.Workspace)
+			require.NoError(t, err)
+			cfg := embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, Hooks: runner}
+			if mode == "server" {
+				cfg.MCP = mcpManager(t, e, mcp.ServerConfig{Required: true})
+			}
+			if mode == "policy" {
+				cfg.Tools = toolpolicy.Policy{Allow: []string{"Bash"}}
+			}
+			s, err := session.Open(t.Context(), embedded.New(cfg), session.Options{Settings: e.settings(), Hooks: runner, Tools: cfg.Tools})
+			require.NoError(t, err)
+			defer s.Close()
+			_, err = s.Submit("list apps")
+			require.NoError(t, err)
+			ev := &events{t: t, s: s}
+			require.Equal(t, core.StatusOK, ev.finished().Status)
+			reqs := e.llm.Requests()
+			require.Len(t, reqs, 2)
+			if mode == "mixed" {
+				require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "sibling")
+			}
+			if mode != "policy" {
+				require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not available")
+			} else {
+				require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "tool policy")
+			}
+			require.NoFileExists(t, filepath.Join(e.Workspace, "hook-ran"))
+		})
+	}
+}
+
+func TestEmbedded_DeclinedComputerSkipsPostHook(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "stopped"})
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PostToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo ran > post-ran`}, {Event: hooks.Stop, Source: hooks.SourceUser, Command: `echo done > hook-barrier`}}, nil, e.Workspace)
+	require.NoError(t, err)
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, Hooks: runner})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true, Hooks: runner})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	prompt := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
+	ev.until("hooks finished", isA[session.Idle])
+	require.FileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
+	require.NoFileExists(t, filepath.Join(e.Workspace, "post-ran"))
+}
+
+func TestEmbedded_SteerDuringComputerUse(t *testing.T) {
+	e := newEnv(t,
+		fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
+		fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo competing > sibling"}`)}},
+		fakellm.Reply{Calls: []fakellm.Call{call("SkillUse", `{"name":"unavailable"}`)}},
+		fakellm.Reply{Text: "done"})
+	runner, err := hooks.New([]hooks.Hook{
+		{Event: hooks.PreToolUse, Matcher: "Bash", Source: hooks.SourceUser, Command: `echo ran > hook-ran`},
+		{Event: hooks.PostToolUse, Source: hooks.SourceUser, Command: `echo ran > post-ran`},
+		{Event: hooks.Stop, Source: hooks.SourceUser, Command: `echo done > hook-barrier`},
+	}, nil, e.Workspace)
+	require.NoError(t, err)
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, Hooks: runner, NoSkills: true})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true, Hooks: runner})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("list apps")
+	require.NoError(t, err)
+	prompt := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	_, err = s.SteerNow("run another command")
+	require.NoError(t, err)
+	f := ev.until("competing call finishes", isA[core.ToolFinished]).(core.ToolFinished)
+	assert.Contains(t, f.Detail, "pending desktop action")
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 2 }, 250*time.Millisecond, 10*time.Millisecond)
+	_, err = s.SteerNow("try again")
+	require.NoError(t, err)
+	f = ev.until("second competing call finishes", isA[core.ToolFinished]).(core.ToolFinished)
+	require.Contains(t, f.Detail, "not available")
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 3 }, 250*time.Millisecond, 10*time.Millisecond)
+	require.NoFileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
+	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
+	ev.until("hooks finished", isA[session.Idle])
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 4)
+	require.Contains(t, strings.Join(reqs[3].ToolOutputs, " "), "computer use not approved")
+	require.FileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "sibling"))
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "hook-ran"))
+	assert.NoFileExists(t, filepath.Join(e.Workspace, "post-ran"))
+}
+
+func TestEmbedded_HeldDesktopFollowUp(t *testing.T) {
+	for _, mode := range []string{"clear", "resume"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t,
+				fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
+				fakellm.Reply{Calls: []fakellm.Call{call("Bash", `{"command":"echo competing"}`)}},
+				fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			cfg.ComputerUse = true
+			cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
+			settings := e.settings().WithMode(approval.ModeWorkspace)
+			s, ev := openInteractivePrepared(t, cfg, settings)
+			_, err := s.Submit("list apps")
+			require.NoError(t, err)
+			ev.until("desktop approval", isA[session.ApprovalRequested])
+			_, err = s.SteerNow("try another tool")
+			require.NoError(t, err)
+			ev.until("refused steer", isA[core.ToolFinished])
+			ev.until("local follow-up", isA[core.ModelResponded])
+			require.Len(t, e.llm.Requests(), 2)
+			require.Zero(t, countKind[core.AssistantMessage](ev.all))
+			before := 2
+			if mode == "clear" {
+				require.NoError(t, s.Clear())
+				require.Equal(t, core.StatusOK, ev.finished().Status)
+				require.Equal(t, 1, countKind[session.ApprovalResolved](ev.all))
+			} else {
+				require.NoError(t, s.Interrupt())
+				require.Equal(t, core.StatusInterrupted, ev.finished().Status)
+				id := s.ID()
+				require.NoError(t, s.Close())
+				// Interrupt declines pending consent before signaling the
+				// coordinator. Its result may already have woken the model.
+				before = len(e.llm.Requests())
+				s, ev = preparedSession(t, cfg, settings, id)
+				send(t, s, ev, "continue")
+			}
+			reqs := e.llm.Requests()
+			require.Equal(t, before+1, len(reqs))
+			if mode == "resume" {
+				require.Contains(t, reqs[before].UserTexts, "continue")
+				require.Contains(t, strings.Join(reqs[before].ToolOutputs, " "), "pending desktop action")
+			} else {
+				require.NotContains(t, strings.Join(reqs[2].ToolOutputs, " "), "pending desktop action")
+			}
+		})
+	}
 }

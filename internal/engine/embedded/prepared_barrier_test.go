@@ -71,6 +71,25 @@ func openInteractivePrepared(t *testing.T, cfg embedded.Config, settings session
 	return s, &events{t: t, s: s}
 }
 
+func TestPreparedClearDuringStartup(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Text: "fresh"})
+	cfg, arm, wait, resume := gatedProbe(t, e)
+	defer resume()
+	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+	send(t, s, ev, "old context")
+	arm()
+	_, err := s.Submit("current task")
+	require.NoError(t, err)
+	wait()
+	require.NoError(t, s.Clear())
+	resume()
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 2)
+	require.NotContains(t, reqs[1].UserTexts, "old context")
+	require.Contains(t, reqs[1].UserTexts, "current task")
+}
+
 func TestPreparedContextLiveClearBuiltTurn(t *testing.T) {
 	for _, action := range []string{"clear", "twice", "interrupt"} {
 		t.Run(action, func(t *testing.T) {

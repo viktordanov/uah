@@ -43,6 +43,34 @@ func TestTranscriptGroupsCommands(t *testing.T) {
 	assert.Equal(t, compact, draw())
 }
 
+func TestTranscriptGroupsComputerUse(t *testing.T) {
+	s := commandSequence(2)
+	draw := func() string { return plainScreen(galleryScreen(s, render.Amber)) }
+	inspect := call{id: "read", name: "computer_use", args: `{"action":"inspect","app":"Vivaldi"}`, ok: true}
+	drag := call{id: "pan", name: "computer_use", args: `{"action":"drag","app":"Vivaldi"}`, ok: true}
+	s = apply(s, inspect.events()...)
+	s = apply(s, core.TurnStarted{Turn: 4})
+	s = apply(s, drag.events()[:2]...)
+	assert.Contains(t, draw(), "2 commands · 1 Computer Use call ·")
+	assert.Contains(t, draw(), "drag")
+	s = apply(s, drag.events()[2:]...)
+	s = apply(s, call{id: "bad", name: "computer_use", args: `{"action":"scroll"}`, detail: "failed"}.events()...)
+	closed := draw()
+	const summary = "2 commands · 3 Computer Use calls · 1 failed"
+	assert.Contains(t, closed, "▶ "+summary)
+	assert.NotContains(t, closed, "Vivaldi")
+	assert.NotContains(t, closed, "scroll")
+	s = apply(s, state.ToggleToolGroup{Key: "call:1", Below: 6})
+	open := draw()
+	assert.Contains(t, open, "▼ "+summary)
+	assert.Contains(t, open, "inspect")
+	assert.Contains(t, open, "drag")
+	assert.Contains(t, open, "scroll")
+	s.NoToolGroups = true
+	assert.NotContains(t, draw(), summary)
+	assert.Contains(t, draw(), "drag")
+}
+
 func TestTranscriptGroupExpansionIsLocal(t *testing.T) {
 	s := spacedRun(t)
 	s.NoToolGroups = false

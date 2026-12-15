@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -143,71 +144,133 @@ type modeReportMsg struct {
 	value ansi.ModeSetting
 }
 
-// readInput decodes the terminal's input from r and sends each event, as a
-// Msg, until r ends or fails, ctx ends, or stop is closed. termType is $TERM, which
-// picks the decoder's legacy key table. When r ends, the events decoded
-// before it are sent first. After stop, the decoder's events are dropped
-// until it ends, so it never blocks on a full queue and the caller can
-// wait for it after cancelling r.
+// timedInput tags each terminal read in the same FIFO as its decoded events.
+// Ultraviolet's sendBytes reads one block ahead. Between blocks, return one
+// empty read: its unbuffered handoff to StreamEvents completes only after
+// the previous block's immediately decodable events were sent.
+type timedInput struct {
+	reader  io.Reader
+	events  chan<- uv.Event
+	at      time.Time
+	pending []byte
+	err     error
+}
+
+// A read is eligible for approval only when it independently decodes to
+// one complete key. StreamEvents can otherwise release a deferred key when
+// an unrelated read arrives. Never infer a decoder flush from a timeout.
+type inputRead struct {
+	at  time.Time
+	key uv.KeyPressEvent
+}
+
+func singleKey(b []byte) uv.KeyPressEvent {
+	var decoder uv.EventDecoder
+	n, event := decoder.Decode(b)
+	if n != len(b) {
+		return uv.KeyPressEvent{}
+	}
+	key, _ := event.(uv.KeyPressEvent)
+
+	return key
+}
+
+func (r *timedInput) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		if r.err != nil {
+			return 0, r.err
+		}
+		n, err := r.reader.Read(p)
+		if n == 0 {
+			return n, err //nolint:wrapcheck // preserve the terminal error
+		}
+		r.at = time.Now()
+		r.err = err
+		r.pending = append(r.pending[:0], p[:n]...)
+
+		return 0, nil
+	}
+	r.events <- inputRead{at: r.at, key: singleKey(r.pending)}
+	n := copy(p, r.pending)
+	if n == len(r.pending) {
+		r.pending = r.pending[:0]
+	} else {
+		r.pending = r.pending[n:]
+	}
+
+	return n, nil
+}
+
+// readInput delivers the keys before EOF, and drains the decoder on stop
+// so closing a full terminal queue cannot hang shutdown.
 func readInput(ctx context.Context, r io.Reader, termType string, out chan<- Msg, stop <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	events := make(chan uv.Event, 64)
 	errc := make(chan error, 1)
-	go func() { errc <- uv.NewTerminalReader(r, termType).StreamEvents(ctx, events) }()
-	for {
+	go func() {
+		input := &timedInput{reader: r, events: events}
+		errc <- uv.NewTerminalReader(input, termType).StreamEvents(ctx, events)
+		close(events)
+	}()
+	var read inputRead
+	for ev := range events {
+		if marker, ok := ev.(inputRead); ok {
+			read = marker
+			continue
+		}
+		msg := translate(ev, read.key)
+		// A read can account for at most one event. Later events may
+		// include input held over from a previous escape sequence.
+		read.key = uv.KeyPressEvent{}
+		if msg == nil {
+			continue
+		}
 		select {
-		case ev := <-events:
-			if msg := translate(ev); msg != nil {
-				select {
-				case out <- msg:
-				case <-stop:
-					cancel()
-
-					return drop(events, errc)
-				}
-			}
+		case out <- stampAt(msg, read.at):
 		case <-stop:
 			cancel()
-
-			return drop(events, errc)
-		case err := <-errc:
-			// The decoder sent what it had before it ended.
-			for {
-				select {
-				case ev := <-events:
-					if msg := translate(ev); msg != nil {
-						select {
-						case out <- msg:
-						case <-stop:
-							return err //nolint:wrapcheck // the reader's own error
-						}
-					}
-				default:
-					return err //nolint:wrapcheck // the reader's own error, wrapped by the caller
-				}
+			for range events {
 			}
+
+			return <-errc //nolint:wrapcheck // the reader's own error
 		}
 	}
+
+	return <-errc //nolint:wrapcheck // the reader's own error, wrapped by the caller
 }
 
-// drop discards the decoder's events until it ends.
-func drop(events <-chan uv.Event, errc <-chan error) error {
-	for {
-		select {
-		case <-events:
-		case err := <-errc:
-			return err //nolint:wrapcheck // the reader's own error
+func stampInput(msg Msg) Msg { return stampAt(msg, time.Time{}) }
+
+func stampAt(msg Msg, at time.Time) Msg {
+	switch v := msg.(type) {
+	case KeyPressMsg:
+		if v.ReceivedAt.IsZero() {
+			if at.IsZero() {
+				at = time.Now()
+			}
+			v.ReceivedAt = at
+		}
+
+		return v
+	case multiMsg:
+		for i, part := range v {
+			v[i] = stampAt(part, at)
 		}
 	}
+
+	return msg
 }
 
 // translate turns a decoded event into term's message, or nil for an event
 // uah does not read.
-func translate(e uv.Event) Msg {
+func translate(e uv.Event, single uv.KeyPressEvent) Msg {
 	switch e := e.(type) {
 	case uv.KeyPressEvent:
-		return KeyPressMsg(fromUV(uv.Key(e)))
+		key := KeyPressMsg(fromUV(uv.Key(e)))
+		key.Ambiguous = e != single
+
+		return key
 	case uv.KeyReleaseEvent:
 		return KeyReleaseMsg(fromUV(uv.Key(e)))
 	case uv.MouseClickEvent:
@@ -233,7 +296,7 @@ func translate(e uv.Event) Msg {
 	case uv.MultiEvent:
 		msgs := make(multiMsg, 0, len(e))
 		for _, ev := range e {
-			if m := translate(ev); m != nil {
+			if m := translate(ev, uv.KeyPressEvent{}); m != nil {
 				msgs = append(msgs, m)
 			}
 		}

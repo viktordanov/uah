@@ -232,7 +232,7 @@ func TestExecScriptsCallMCPTools(t *testing.T) {
 	e, env := modelEnv(t, llm)
 	home := filepath.Join(e.StateDir, "..", "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[mcp_servers.test]\ncommand = \""+harnesstest.MCPServer(t)+"\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[mcp_servers.test]\nrequired = true\ncommand = \""+harnesstest.MCPServer(t)+"\"\n"), 0o600))
 
 	res := uahWith(t, env, "", "exec", "-C", e.Workspace, "call it from a script")
 	require.Equal(t, 0, res.code, res.stderr)

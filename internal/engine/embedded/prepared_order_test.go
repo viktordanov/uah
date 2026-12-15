@@ -1,6 +1,7 @@
 package embedded_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -16,6 +17,97 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
+
+// Engine.Start callers can reserve and send a batch without a Session
+// to acknowledge TurnStarted. A refusal must not strand either wait.
+func TestDirectAfterToolReservation(t *testing.T) {
+	for _, mode := range []string{"prepared", "unprepared"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Escalated: []string{"echo example"}}, fakellm.Reply{Text: "done"})
+			cfg := preparedConfig(e)
+			if _, err := cfg.Sandbox.Wrap([]string{"/bin/sh"}); err != nil {
+				t.Skipf("no sandbox here: %v", err)
+			}
+			cfg.ContextPreparation = mode == "prepared"
+			eng := embedded.New(cfg)
+			defer eng.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
+			defer cancel()
+			asking, decline := make(chan struct{}), make(chan struct{})
+			opts := engine.Options{Mode: approval.ModeWorkspace, Ask: func(ctx context.Context, _ approval.Prompt) approval.Answer {
+				close(asking)
+				select {
+				case <-decline:
+				case <-ctx.Done():
+				}
+				return approval.Decline
+			}}
+			run, err := eng.Start(ctx, core.Request{
+				Provider: "openai", Model: "gpt-test", Workspace: e.Workspace, BaseURL: e.llm.URL, Prompt: "initial",
+			}, opts, func(core.Event) {})
+			require.NoError(t, err)
+			select {
+			case <-asking:
+			case <-ctx.Done():
+				t.Fatal("no approval request")
+			}
+			in := core.UserInput{ID: "queued", Text: "follow up"}
+			note := core.UserInput{ID: "context", Role: core.RoleDeveloper, Text: "context for follow up"}
+			after, ok := run.(engine.AfterToolRun)
+			require.True(t, ok)
+			require.False(t, after.ReserveAfterTool([]core.UserInput{in, note}))
+			require.False(t, after.ReserveAfterTool([]core.UserInput{in, in}))
+			require.True(t, after.ReserveAfterTool([]core.UserInput{note, in}))
+			require.NoError(t, run.Send(note))
+			require.NoError(t, run.Send(in))
+			close(decline)
+			result, err := run.Wait()
+			require.NoError(t, err)
+			require.Equal(t, core.StatusOK, result.Status)
+			requests := e.llm.Requests()
+			require.Equal(t, 2, len(requests))
+			require.Equal(t, []string{"initial", "follow up"}, requests[1].UserTexts)
+			require.Contains(t, requests[1].DeveloperTexts, note.Text)
+		})
+	}
+}
+
+// Both responses are refused at translation. The decoder only reports
+// the first failure for each ID. No later tool can release this input.
+func TestPreparedAfterToolRepeatedRefusal(t *testing.T) {
+	t.Run("prepared", func(t *testing.T) { repeatedRefusal(t, true) })
+	t.Run("unprepared", func(t *testing.T) { repeatedRefusal(t, false) })
+}
+
+func repeatedRefusal(t *testing.T, prepared bool) {
+	t.Helper()
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	calls := []fakellm.Call{
+		{ID: "one", Name: "computer_use", Args: `{"action":"list_apps"}`},
+		{ID: "two", Name: "computer_use", Args: `{"action":"list_apps"}`},
+	}
+	e := newEnv(t, fakellm.Reply{Calls: calls}, fakellm.Reply{Calls: calls, Gate: gate}, fakellm.Reply{Text: "done"})
+	cfg := preparedConfig(e)
+	cfg.ComputerUse = true
+	cfg.ContextPreparation = prepared
+	s, ev := openInteractivePrepared(t, cfg, e.settings().WithMode(approval.ModeWorkspace))
+	_, err := s.Submit("initial")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 2)
+	ev.until("second turn", func(e core.Event) bool {
+		start, ok := e.(core.TurnStarted)
+		return ok && start.Turn == 2
+	})
+	_, err = s.Send("queued", session.SendAfterTool)
+	require.NoError(t, err)
+	release()
+	require.Equal(t, core.StatusOK, ev.finished().Status)
+	req := e.llm.Requests()
+	require.Equal(t, 3, len(req), "no extra provider request before the queued input")
+	require.Equal(t, []string{"initial", "queued"}, req[2].UserTexts)
+}
 
 // A clear holds the next turn open until the session sees ToolFinished.
 // Then hold the first of two after-tool inputs while that clear completes.

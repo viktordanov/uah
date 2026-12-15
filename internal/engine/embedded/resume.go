@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,6 +27,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/patch"
 )
 
@@ -108,7 +110,9 @@ func (b backend) PrepareCheckpoint(ctx context.Context, req core.Request, dir st
 	// A child must know which terminal facts it inherited even if it
 	// never compacts again. Restore its observer from the entire log.
 	start, _ := ctx.Value(startKey{}).(startValue)
-	if start.opts.Subagent || isSubagent(req.SessionID) {
+	// Desktop clears also need full turn identities, including calls
+	// made before this run that may share IDs with a later steer.
+	if start.opts.Subagent || isSubagent(req.SessionID) || b.e.cfg.ComputerUse {
 		return harness.Checkpoint{}
 	}
 	seed := readPrefix(ctx, dir, req.SessionID)
@@ -126,7 +130,7 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 	if id == "" || filepath.Base(id) != id {
 		return nil
 	}
-	key := summaryKey(dir, id)
+	snapshot, key := summarySnapshot(dir, id)
 	if key == "" {
 		return nil
 	}
@@ -135,18 +139,29 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 		return nil
 	}
 	cp, err := store.ReadCheckpoint(ctx, session.ID(id), key)
-	if err != nil {
+	if err != nil || !canProjectSummary(snapshot) {
 		return nil
 	}
 	seed := &restoredPrefix{Checkpoint: cp, key: key}
 	if json.Unmarshal(cp.Data, &seed.resumeData) != nil || seed.Groups == nil ||
 		seed.Recovery.After != cp.Cursor.Sequence || seed.Recovery.Turn.ID != cp.Cursor.TurnID ||
-		seed.Visible < 0 || seed.Prefix < seed.Visible || seed.Prefix > len(seed.Recovery.Input) {
+		seed.Visible < 0 || seed.Prefix < seed.Visible || seed.Prefix > len(seed.Recovery.Input) || openDesktop(&seed.Recovery) {
 		return nil
 	}
 	cp.Data = nil
 
 	return seed
+}
+
+// A projected checkpoint drops turn boundaries needed by cleared desktop
+// calls. Inspect the last nonblank record only after finding a checkpoint.
+// Both resume and fork still validate the complete log against its digest.
+func canProjectSummary(snapshot compaction.LogSnapshot) bool {
+	data := bytes.TrimSpace(snapshot)
+	last := compaction.LogSnapshot(data[bytes.LastIndexByte(data, '\n')+1:])
+	records, _, err := last.Records()
+
+	return err == nil && len(records) == 1 && len(records[0].ClearedResults) == 0
 }
 
 // The cursor belongs to the turn that requested a summary. Capturing it
@@ -206,8 +221,18 @@ func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 	})
 }
 
+func openDesktop(recovery *coordinator.Recovery) bool {
+	for _, pending := range recovery.Calls {
+		if pending.Call.Name == mcp.ComputerTool {
+			return true
+		}
+	}
+
+	return false
+}
+
 func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items []sessionstore.Item, servers ...string) (resumeData, error) {
-	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) {
+	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) || len(rec.ClearedResults) != 0 || openDesktop(recovery) {
 		return resumeData{}, compaction.ErrMismatch
 	}
 	covered := recovery.Input[:rec.Covered]

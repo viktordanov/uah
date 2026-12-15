@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -31,6 +32,145 @@ func TestReadInputStopsWithAFullQueue(t *testing.T) {
 	}
 }
 
+// A stalled frame fills the terminal queue. The final key was already in
+// the same read as the first, even if the decoder has not delivered it.
+func TestReadInputTimestampsBeforeBackpressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		out := make(chan Msg, 64)
+		stop := make(chan struct{})
+		defer close(stop)
+		done := make(chan error, 1)
+		burst := strings.Repeat("x", 4095) + "y"
+		next := strings.Repeat("s", 4096*8)
+		input := strings.NewReader(burst + next)
+		go func() { done <- readInput(t.Context(), input, "xterm", out, stop) }()
+		synctest.Wait()
+		require.Len(t, out, cap(out))
+		assert.Positive(t, input.Len(), "a stalled frame must apply backpressure")
+		time.Sleep(time.Second)
+		draw := time.Now()
+		time.Sleep(time.Second)
+		var last KeyPressMsg
+		for range burst {
+			last = (<-out).(KeyPressMsg) //nolint:forcetypeassert // keys only
+		}
+		require.Equal(t, "y", last.String())
+		assert.False(t, last.ReceivedAt.IsZero())
+		assert.True(t, last.ReceivedAt.Before(draw), "queued y must not approve the new frame")
+		for range next {
+			<-out
+		}
+		require.NoError(t, <-done)
+	})
+}
+
+func TestReadInputSeparateReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pr, pw := io.Pipe()
+		out := make(chan Msg, 3)
+		stop := make(chan struct{})
+		defer close(stop)
+		done := make(chan error, 1)
+		go func() { done <- readInput(t.Context(), pr, "xterm", out, stop) }()
+		first := time.Now()
+		_, err := io.WriteString(pw, "xxx")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		second := time.Now()
+		_, err = io.WriteString(pw, "y")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		require.NoError(t, pw.Close())
+		for _, want := range []time.Time{first, first, first, second} {
+			key := (<-out).(KeyPressMsg) //nolint:forcetypeassert // keys only
+			assert.Equal(t, want, key.ReceivedAt)
+		}
+		require.NoError(t, <-done)
+	})
+}
+
+// Ultraviolet can defer a short escape sequence and everything following
+// it until its timeout, even across a second read and a prompt redraw.
+func TestReadInputDeferredEscape(t *testing.T) {
+	t.Run("short interval", func(t *testing.T) { deferredEscape(t, "", 10*time.Millisecond) })
+	t.Run("stalled output", func(t *testing.T) { deferredEscape(t, strings.Repeat("a", 256), time.Second) })
+	t.Run("timeout boundary after drain", func(t *testing.T) { deferredEscape(t, strings.Repeat("a", 256), 0) })
+}
+
+func deferredEscape(t *testing.T, prefix string, delay time.Duration) {
+	synctest.Test(t, func(t *testing.T) {
+		pr, pw := io.Pipe()
+		out := make(chan Msg, 64)
+		stop := make(chan struct{})
+		defer close(stop)
+		done := make(chan error, 1)
+		go func() { done <- readInput(t.Context(), pr, "xterm", out, stop) }()
+		_, err := io.WriteString(pw, prefix+"\x1bby")
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(10 * time.Millisecond)
+		draw := time.Now()
+		if delay == 0 {
+			for range prefix {
+				<-out
+			}
+			prefix = ""
+			synctest.Wait()
+			delay = 50 * time.Millisecond
+		}
+		time.Sleep(delay)
+		_, err = io.WriteString(pw, "x")
+		require.NoError(t, err)
+		for range prefix {
+			<-out
+		}
+		synctest.Wait()
+		time.Sleep(time.Second)
+		_, err = io.WriteString(pw, "s")
+		require.NoError(t, err)
+		require.NoError(t, pw.Close())
+		require.NoError(t, <-done)
+		close(out)
+		keys := make(map[string]KeyPressMsg)
+		for msg := range out {
+			key := msg.(KeyPressMsg) //nolint:forcetypeassert // keys only
+			keys[key.String()] = key
+		}
+		require.Contains(t, keys, "y")
+		assert.True(t, keys["y"].Ambiguous, "deferred input must never authorize a prompt")
+		assert.False(t, keys["s"].Ambiguous)
+		assert.True(t, keys["s"].ReceivedAt.After(draw), "new input after the timeout should work")
+	})
+}
+
+func TestReadInputStandaloneKeys(t *testing.T) {
+	for _, tc := range []struct {
+		input, key string
+		ambiguous  bool
+	}{
+		{"y", "y", false},
+		{"\x1b[121u", "y", false},
+		{"\x1b[6~", "pgdown", false},
+		{"xy", "y", true},
+		{"yy", "y", true},
+	} {
+		out := make(chan Msg, 8)
+		require.NoError(t, readInput(t.Context(), strings.NewReader(tc.input), "xterm", out, make(chan struct{})))
+		close(out)
+		found := false
+		for msg := range out {
+			key := msg.(KeyPressMsg) //nolint:forcetypeassert // keys only
+			if key.String() == tc.key {
+				found = true
+				assert.Equal(t, tc.ambiguous, key.Ambiguous, "%q", tc.input)
+			}
+		}
+		assert.True(t, found, "%q", tc.input)
+	}
+}
+
 // The keys decoded before the input ends are delivered.
 func TestReadInputDeliversTheLastKeys(t *testing.T) {
 	out := make(chan Msg, 16)
@@ -38,7 +178,9 @@ func TestReadInputDeliversTheLastKeys(t *testing.T) {
 	require.NoError(t, err)
 	var got []string
 	for len(out) > 0 {
-		got = append(got, (<-out).(KeyPressMsg).String()) //nolint:forcetypeassert // keys only
+		key := (<-out).(KeyPressMsg) //nolint:forcetypeassert // keys only
+		require.False(t, key.ReceivedAt.IsZero())
+		got = append(got, key.String())
 	}
 	assert.Equal(t, []string{"a", "b", "c"}, got)
 }

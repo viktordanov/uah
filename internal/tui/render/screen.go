@@ -17,6 +17,7 @@ import (
 // Frame is what the shell provides for one screen.
 type Frame struct {
 	Width, Height int
+	ApprovalPage  int
 	// Composer is the text input's rendered view and ComposerHeight its lines.
 	Composer       string
 	ComposerHeight int
@@ -69,29 +70,10 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	if s.ViewShown() {
 		return agentScreen(s, c, f)
 	}
-	var top []string
-	if s.Details {
-		top = append(top, c.styles.headerLine(s, f.Width))
+	top, bottom, agents, composerTop := c.frameRows(s, f)
+	if composerTop < 0 {
+		return strings.Join(bottom, "\n"), -1
 	}
-	rows, panel := c.agentsAndPanel(s, f, len(top))
-	top, agents := append(top, rows...), len(rows)
-	bottom := make([]string, 0, len(panel)+f.ComposerHeight+3)
-	if !s.Details {
-		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
-		if line := c.styles.statusLine(s, f.Width); line != "" {
-			bottom = append(bottom, "", line)
-		}
-	}
-	bottom = append(bottom, panel...)
-	// The composer sits on the band, with a band row above and below.
-	bottom = append(bottom, "", c.styles.band("", f.Width))
-	bottom = append(bottom, c.styles.draftThumbs(s, f)...) // the draft's images
-	composerTop := len(bottom)
-	for l := range strings.SplitSeq(f.Composer, "\n") {
-		bottom = append(bottom, c.styles.band(l, f.Width))
-	}
-	bottom = append(bottom, c.styles.band("", f.Width), c.styles.footerLine(s, f.Width))
-
 	height := max(f.Height-len(top)-len(bottom), 1)
 	var head []string
 	if !s.Details && s.SessionID != "" && s.OlderRuns == 0 {
@@ -126,21 +108,63 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 	return strings.Join(lines, "\n"), composerRow
 }
 
+// frameRows accounts for every row surrounding the transcript. A negative
+// composer offset means an approval takes over the whole terminal.
+func (c *Cache) frameRows(s state.State, f Frame) (top, bottom []string, agents, composerTop int) {
+	if s.Details {
+		top = append(top, c.styles.headerLine(s, f.Width))
+	}
+	approval, full := c.approvalScreen(s, f, len(top))
+	if full {
+		return nil, approval, 0, -1
+	}
+	rows, panel := c.agentsAndPanel(s, f, len(top), approval)
+	top = append(top, rows...)
+	bottom = make([]string, 0, len(panel)+f.ComposerHeight+3)
+	if !s.Details {
+		bottom = append(bottom, c.styles.activeAgents(s, f.Width)...)
+		if line := c.styles.statusLine(s, f.Width); line != "" {
+			bottom = append(bottom, "", line)
+		}
+	}
+	bottom = append(bottom, panel...)
+	// The composer sits on the band, with a band row above and below.
+	bottom = append(bottom, "", c.styles.band("", f.Width))
+	bottom = append(bottom, c.styles.draftThumbs(s, f)...) // the draft's images
+	composerTop = len(bottom)
+	for l := range strings.SplitSeq(f.Composer, "\n") {
+		bottom = append(bottom, c.styles.band(l, f.Width))
+	}
+	bottom = append(bottom, c.styles.band("", f.Width), c.styles.footerLine(s, f.Width))
+
+	// Without an agent breadcrumb, screen drops the details header
+	// before the final transcript row. Drop it here so scrolling sees
+	// the same available space as the draw.
+	if len(rows) == 0 && len(top)+len(bottom) >= f.Height {
+		top = nil
+	}
+
+	return top, bottom, len(rows), composerTop
+}
+
 // agentsAndPanel lays out the breadcrumb's rows, under the above rows of
 // the top, and the panel, in the room the breadcrumb leaves. The composer,
 // its band row under it, and the footer stay under the breadcrumb, and so
 // does an approval's or the questions' panel with the blank and the band
 // rows over the composer: on a screen too low for them, the breadcrumb
 // gives way (fitAgentsLine). An agent view's content has no breadcrumb.
-func (c *Cache) agentsAndPanel(s state.State, f Frame, above int) (rows, panel []string) {
+func (c *Cache) agentsAndPanel(s state.State, f Frame, above int, approval []string) (rows, panel []string) {
 	if !f.nested {
 		rows = c.styles.agentsLine(s, f.Width, f.Draft)
 	}
 	for {
 		thumbs := len(c.styles.draftThumbs(s, f)) // none with a panel
-		pf := f
-		pf.Height -= len(rows) // the panel's room
-		panel = c.styles.panelLines(s, pf)
+		panel = approval
+		if panel == nil {
+			pf := f
+			pf.Height -= len(rows) // the panel's room
+			panel = c.styles.panelLines(s, pf)
+		}
 		keep := strings.Count(f.Composer, "\n") + 1 + 2 + thumbs
 		if panelShown(s) {
 			keep += len(panel) + 2
@@ -209,13 +233,10 @@ func (st *Styles) headerLine(s state.State, w int) string {
 // footer, and one row of the transcript.
 const panelChrome = 7
 
-// panelLines shows a pending approval, the agent's questions, the /config
+// panelLines shows the agent's questions, the /config
 // panel, the /model picker, the suggestion menu while typing a command or
 // an "@" mention, or else the queue.
 func (st *Styles) panelLines(s state.State, f Frame) []string {
-	if a, ok := s.PendingApproval(); ok {
-		return st.approvalLines(a, f.Width)
-	}
 	if q, ok := s.PendingQuestions(); ok {
 		return st.questionLines(q, f.Width, f.Height-f.ComposerHeight-panelChrome)
 	}

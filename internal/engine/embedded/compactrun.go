@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"time"
 
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 // run summarizes the history as the model would see it, records the
@@ -24,6 +27,9 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	trigger := ask.trigger
 	started := engine.CompactionStarted{At: time.Now(), Trigger: trigger, Tokens: ask.used}
 	if trigger == compaction.TriggerClear {
+		// Stop in-flight reads before saving the cut. A failed clear
+		// cannot resume the old context either.
+		c.invalidateDesktop()
 		ask.clearID = cmp.Or(ask.clearID, clearRequestID(c.clearBaseline(ask.clear)))
 		started.ClearID = ask.clearID
 	}
@@ -34,8 +40,14 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		req.Input = input
 		rec, err = c.compact(ctx, req, opts, ask)
 	}
-	// An unnamed clear before the first task needs no receipt.
-	if trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact) {
+	// A failed summary, unlike a clear, can keep the old context.
+	emptyClear := trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact)
+	if err == nil || emptyClear {
+		// A queued job could have consumed the initial reset while the
+		// record was being written. Do not retain its observation.
+		c.invalidateDesktop()
+	}
+	if emptyClear {
 		c.mu.Lock()
 		c.job, c.clearErr = nil, nil
 		c.mu.Unlock()
@@ -43,25 +55,9 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 
 		return
 	}
-	interrupted := err != nil && ctx.Err() != nil
-	job.interrupted = interrupted
 	if err != nil {
-		c.mu.Lock()
-		c.job = nil
-		if trigger == compaction.TriggerClear {
-			c.clearErr = fmt.Errorf("could not save /clear, no request sent: %w", err)
-		}
-		if trigger == compaction.TriggerAuto && !interrupted {
-			c.autoFailures++
-		}
-		if !interrupted {
-			c.failed = err
-		}
-		c.mu.Unlock()
-		if interrupted {
-			err = fmt.Errorf("interrupted: %w", err)
-		}
-		c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Err: err.Error(), Interrupted: interrupted})
+		job.interrupted = ctx.Err() != nil
+		c.compactionFailed(started, err, job.interrupted)
 
 		return
 	}
@@ -91,6 +87,26 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 			append([]slog.Attr{slog.String("trigger", string(trigger))}, rec.Stats.Attrs()...)...)
 	}
 	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Summary: rec.Summary, Warning: warning, Stats: rec.Stats})
+}
+
+func (c *compactor) compactionFailed(started engine.CompactionStarted, err error, interrupted bool) {
+	trigger := started.Trigger
+	c.mu.Lock()
+	c.job = nil
+	if trigger == compaction.TriggerClear {
+		c.clearErr = fmt.Errorf("could not save /clear, no request sent: %w", err)
+	}
+	if trigger == compaction.TriggerAuto && !interrupted {
+		c.autoFailures++
+	}
+	if !interrupted {
+		c.failed = err
+	}
+	c.mu.Unlock()
+	if interrupted {
+		err = fmt.Errorf("interrupted: %w", err)
+	}
+	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, ClearID: started.ClearID, Err: err.Error(), Interrupted: interrupted})
 }
 
 // stillFull warns when an automatic compaction left the context at or
@@ -142,7 +158,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 			}
 		}
 	}
-	latest := c.latest()
+	latest := c.latest(req.Input, ask.history)
 	strategy := c.strategy
 	if strategy == nil {
 		strategy = compaction.Automatic{}
@@ -161,6 +177,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		return compaction.Record{}, err
 	}
 	if ask.trigger == compaction.TriggerClear {
+		rec.ClearedResults = ask.history.clearedDesktopCalls(creq.Input[1 : 1+rec.Covered])
 		// A newer live request can reuse a recovered cut. Acknowledge
 		// both the new request and the marker that supplied the cut.
 		if id := c.clearBaseline(ask.clear); ask.clear.recovered() || clearRequestID(id) == ask.clearID {
@@ -188,6 +205,63 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	return rec, nil
 }
 
+// A completed read may already be queued when the clear starts. Its
+// result can follow the cut, even on replay. Count it at the cut, not
+// at the later turn boundary where it may already have completed.
+func (h *toolHistory) clearedDesktopCalls(covered []llm.Item) []string {
+	var superseded map[marker]bool
+	if h != nil {
+		h.mu.Lock()
+		superseded = maps.Clone(h.superseded)
+		h.mu.Unlock()
+	}
+	type group struct {
+		open    int
+		desktop bool
+	}
+	pending := map[string]group{}
+	seen := map[string]int{}
+	for _, item := range covered {
+		switch v := item.Data.(type) {
+		case llm.ToolCall:
+			if len(superseded) > 0 {
+				seen[v.CallID]++
+				if superseded[marker{id: v.CallID, n: seen[v.CallID]}] {
+					continue
+				}
+			}
+			g := pending[v.CallID]
+			g.open++
+			g.desktop = g.desktop || v.Name == mcp.ComputerTool
+			pending[v.CallID] = g
+		case llm.ToolResult:
+			if len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload {
+				continue
+			}
+			g := pending[v.CallID]
+			g.open--
+			if g.open > 0 {
+				pending[v.CallID] = g
+			} else {
+				delete(pending, v.CallID)
+			}
+		}
+	}
+	// When calls share an ID, any unfinished one could be the desktop
+	// action. Save one entry per result still due at the cut.
+	var ids []string
+	for id, g := range pending {
+		if g.desktop {
+			for range g.open {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.Sort(ids)
+
+	return ids
+}
+
 func (c *compactor) clearBaseline(g *liveClear) string {
 	if g != nil && len(g.notes) > 0 {
 		return g.notes[0].ID
@@ -198,13 +272,14 @@ func (c *compactor) clearBaseline(g *liveClear) string {
 
 // latest is a copy of the session's latest compaction, nil when there is
 // none or it no longer matches the history.
-func (c *compactor) latest() *compaction.Record {
+func (c *compactor) latest(input []llm.Item, h *toolHistory) *compaction.Record {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.record == nil || c.stale {
 		return nil
 	}
 	rec := *c.record
+	h.alignDesktopTail(&rec, input)
 
 	return &rec
 }

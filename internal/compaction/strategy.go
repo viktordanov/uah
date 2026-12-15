@@ -130,6 +130,10 @@ func carry(rec *Record, req Request) {
 		rec.ResetContext = req.Latest.ResetContext
 		rec.ClearID = req.Latest.ClearID
 		rec.ClearBaseline = req.Latest.ClearBaseline
+		if len(req.Latest.ClearedResults)+len(req.Latest.OverlappingResults) > 0 {
+			start := min(req.Latest.Covered, rec.Covered)
+			req.Latest.afterClear(req.Input[1+start:1+rec.Covered], rec)
+		}
 		rec.Elided = StillElided(req.Input[1+rec.Covered:], req.Latest.Elided)
 		rec.Deleted = StillElided(req.Input[1+rec.Covered:], req.Latest.Deleted)
 	}

@@ -77,6 +77,10 @@ func reduce(s State, ev any) (State, []Effect) {
 		return s, nil
 	case AgentEvents:
 		return s, nil // a view that closed meanwhile
+	case SelectAccess:
+		s.selectAccess(e)
+
+		return s, nil
 	case Answer:
 		return s.answer(e)
 	case ContextShown:
@@ -216,6 +220,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		if _, _, ok := commandLine(text); ok {
 			return s.command(text)
 		}
+		s.approvalSeen = false
 		s.toBottom()
 
 		return *s, []Effect{EffSubmit{Text: s.withImages(text)}}

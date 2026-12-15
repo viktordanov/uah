@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,9 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uagent/core"
+	uagent "github.com/viktordanov/uagent/harness"
 
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
 func withHooks(t *testing.T, hs ...hooks.Hook) *harness {
@@ -30,6 +33,65 @@ func withHooks(t *testing.T, hs ...hooks.Hook) *harness {
 	t.Cleanup(func() { _ = s.Close() })
 
 	return h
+}
+
+func TestHooks_DesktopInputSurvivesRefusedSteer(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "post.json")
+	h := withHooks(t, hooks.Hook{Event: hooks.PostToolUse, Command: "cat >> " + out},
+		hooks.Hook{Event: hooks.Stop, Command: "true"})
+	_, err := h.s.Submit("list apps")
+	require.NoError(t, err)
+	run := h.nextRun()
+	run.sink(core.ToolCalled{CallID: "same", Name: "computer_use", Arguments: `{"action":"inspect","app":"Before"}`})
+	run.sink(core.ToolStarted{CallID: "same", OpID: "desktop", Name: "computer_use"})
+	run.sink(core.ToolCalled{CallID: "same", Name: "Bash", Arguments: `{"command":"date"}`})
+	run.sink(core.ToolFinished{CallID: "same", Name: "Bash", Detail: toolpolicy.Refused})
+	run.opts.DesktopDispatched("desktop", `{"action":"list_apps"}`)
+	run.sink(core.ToolFinished{CallID: "same", OpID: "desktop", Name: "computer_use", OK: true})
+	run.finish(core.StatusOK)
+	h.until(isType[session.Idle])
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"tool_input":{"action":"list_apps"}`)
+	assert.NotContains(t, string(data), "Bash")
+}
+
+func TestHooks_ConcurrentCommandsWithSameCallID(t *testing.T) {
+	for _, order := range [][]string{{"new", "old"}, {"old", "new"}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "post.json")
+			h := withHooks(t, hooks.Hook{Event: hooks.PostToolUse, Command: "cat >> " + out},
+				hooks.Hook{Event: hooks.Stop, Command: "true"})
+			_, err := h.s.Submit("work")
+			require.NoError(t, err)
+			run := h.nextRun()
+			decoder := uagent.NewDecoder()
+			emit := func(line string) {
+				for _, event := range decoder.Decode([]byte(line)) {
+					run.sink(event)
+				}
+			}
+			status := func(op, state string) {
+				emit(`{"Kind":"tool_call_status","Data":{"CallID":"same","Operations":[{"ID":"` + op + `","Type":"shell","Status":"` + state + `"}]}}`)
+			}
+			emit(`{"Kind":"model_response","Data":{"Response":{"Output":[{"Type":"tool_call","Data":{"CallID":"same","Name":"Bash","Arguments":"{\"command\":\"old\"}"}}]}}}`)
+			status("old", "ready")
+			emit(`{"Kind":"model_response","Data":{"Response":{"Output":[{"Type":"tool_call","Data":{"CallID":"same","Name":"computer_use"}},{"Type":"tool_call","Data":{"CallID":"same","Name":"Bash","Arguments":"{\"command\":\"new\"}"}}]}}}`)
+			status("new", "ready")
+			for _, op := range order {
+				status(op, "completed")
+			}
+			run.finish(core.StatusOK)
+			h.until(isType[session.Idle])
+			data, err := os.ReadFile(out)
+			require.NoError(t, err)
+			parts := strings.Split(string(data), `"tool_input":{"command":"`)
+			require.Len(t, parts, 3)
+			for i, op := range order {
+				require.True(t, strings.HasPrefix(parts[i+1], op+`"`), string(data))
+			}
+		})
+	}
 }
 
 func TestHooks_UserPromptSubmit(t *testing.T) {

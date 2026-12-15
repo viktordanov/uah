@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/tool"
@@ -25,7 +26,7 @@ import (
 )
 
 // tools builds the registry the coordinator runs: Bash, ViewImage, and
-// workspace skills, as the runner registers them, MCP tools, and Codex's
+// workspace skills, as the runner registers them, MCP tools, computer use, and Codex's
 // apply_patch, the agent tools, request_user_input, the goal tools, and the advisor, with PreToolUse
 // hooks around them and the tool policy around those (policy.go). Its static definitions are the tools the model is offered,
 // so a tool added or changed here reaches both. approvals bounds the hooks
@@ -80,13 +81,14 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	}
 	disallowed := scope.disallowResources(req.DisallowedTools)
 	w.mcpRun = mcpRun{ready: catalog.Ready, tools: allowed, resources: bridgeResources(resources, disallowed)}
+	w.mcpRun.computer = w.computer(approvals, req, scope)
 	registry = withMCP(registry, w.mcpRun, gate)
 	if w.bridge != nil {
 		w.updateBridge(req, gate)
 	}
 	registry = withPatch(registry, offersPatch(w.e.models, req), w.patchGate(approvals, req))
 	registry = w.withAgents(registry, req)
-	registry = withQuestions(registry, questionTranslator{offered: w.offersQuestions(req), subagent: isSubagent(req.SessionID), ctx: approvals, ask: w.askUser})
+	registry = withQuestions(registry, questionTranslator{offered: w.offersQuestions(req), subagent: w.childSession(req.SessionID), ctx: approvals, ask: w.askUser})
 	registry = withGoals(registry, goalTranslator{offered: w.offersGoals(req), root: !isSubagent(req.SessionID), ctx: approvals, goal: w.goal})
 	offered, refused := w.offersAdvisor(req)
 	w.e.advisorRuns.Store(req.SessionID, offered && !refused)
@@ -100,6 +102,50 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	}
 
 	return registry, nil
+}
+
+// The session knows about children whose IDs predate the subagent prefix.
+func (w *wiring) childSession(id string) bool { return w.subagent || isSubagent(id) }
+
+func (w *wiring) computer(approvals context.Context, req core.Request, scope *scope) *mcp.Computer {
+	if !w.e.cfg.ComputerUse || w.askHuman == nil || w.childSession(req.SessionID) ||
+		scope.closed() || scope != nil && scope.NeverAsk || slices.Contains(req.DisallowedTools, mcp.ComputerTool) {
+		return nil
+	}
+	// Desktop consent is independent of the shell's mode and approval policy.
+	// Use the session's app grants and interactive prompt in every mode.
+	confirm := func(ctx context.Context, p approval.Prompt) approval.Answer {
+		if ctx.Err() != nil || approvals.Err() != nil {
+			return approval.Decline
+		}
+		p.Tool, p.ComputerUse = mcp.ComputerTool, true
+		answer := w.askHuman(ctx, p)
+		if ctx.Err() != nil || approvals.Err() != nil {
+			return approval.Decline
+		}
+
+		return answer
+	}
+	c := mcp.NewComputer(approvals, req.SessionID, confirm, func(path string) bool {
+		if w.e.cfg.Sandbox == nil {
+			return true
+		}
+		// Exclude launchers under project-writable roots in every shell mode.
+		_, changeable := w.policy(req, sandbox.WorkspaceWrite).ChangeableProgram(path)
+		return changeable
+	})
+	w.closers = append(w.closers, closer{close: func() error { //nolint:contextcheck // cleanup must outlive the canceled run
+		if err := c.Close(); err != nil && w.emit != nil {
+			w.emit(uahsession.Notice{
+				At: time.Now(), Level: uahsession.LevelWarning,
+				Message: "Computer Use cleanup failed. If the cursor remains, choose Stop Using for the app in the Mac menu bar.",
+			})
+		}
+
+		return nil
+	}})
+
+	return c
 }
 
 // offersBridge reports whether the run's commands may call the session's

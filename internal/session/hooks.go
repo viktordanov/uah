@@ -32,11 +32,16 @@ type hookState struct {
 	// checking are messages waiting for their UserPromptSubmit hooks, in order.
 	checking []pendingInput
 	// startContext is SessionStart hook context for the first message.
-	startContext []string
-	tools        map[string]core.ToolCalled
-	runID        string
-	stopGen      int
-	stopStreak   int
+	startContext     []string
+	tools            map[string]core.ToolCalled // pending translation, by call ID
+	running          map[string]core.ToolCalled // dispatched, by operation ID
+	desktopDeciding  bool                       // a solo desktop call waiting for translation or a hook
+	desktopCalls     map[string]bool            // operation ID, independent of steered call IDs
+	desktopAtRequest bool                       // the response cannot act without the pending desktop result
+	desktop          map[string]string          // operation ID to dispatched arguments
+	runID            string
+	stopGen          int
+	stopStreak       int
 }
 
 type pendingInput struct {
@@ -157,9 +162,63 @@ func (s *Session) onStopChecked(m evStopChecked) {
 	s.goIdle(false)
 }
 
+func (h *hookState) rememberStart(start core.ToolStarted) {
+	h.desktopDeciding = false
+	if start.OpID == "" {
+		return
+	}
+	if call, ok := h.tools[start.CallID]; ok {
+		delete(h.tools, start.CallID)
+		if h.running == nil {
+			h.running = make(map[string]core.ToolCalled)
+		}
+		h.running[start.OpID] = call
+
+		return
+	}
+	if start.Name != mcp.ComputerTool || (start.OpType != "" && start.OpType != "remote_job") {
+		return
+	}
+	if h.desktopCalls == nil {
+		h.desktopCalls = make(map[string]bool)
+	}
+	h.desktopCalls[start.OpID] = true
+}
+
+// desktopDispatched queues the operation ID before the job can finish.
+// This keeps the session loop the sole owner of the hook state.
+func (s *Session) desktopDispatched(id, arguments string) {
+	s.post(evDo(func() {
+		if s.hooks.desktop == nil {
+			s.hooks.desktop = make(map[string]string)
+		}
+		s.hooks.desktop[id] = arguments
+	}))
+}
+
 // postToolUse runs PostToolUse hooks for a finished tool; they only observe.
 func (s *Session) postToolUse(f core.ToolFinished) {
-	called, ok := s.hooks.tools[f.CallID]
+	called, ok := s.hooks.running[f.OpID]
+	if s.hooks.desktopCalls[f.OpID] {
+		delete(s.hooks.desktopCalls, f.OpID)
+		args, dispatched := s.hooks.desktop[f.OpID]
+		if !dispatched {
+			return
+		}
+		delete(s.hooks.desktop, f.OpID)
+		called, ok = core.ToolCalled{Name: mcp.ComputerTool, CallID: f.CallID, Arguments: args}, true
+	} else if f.OpID != "" {
+		delete(s.hooks.running, f.OpID)
+	} else if f.Name == mcp.ComputerTool {
+		// A refused desktop call has no operation, even if its call ID
+		// happens to match a running shell. Leave that shell alone.
+		s.hooks.desktopDeciding = false
+
+		return
+	} else {
+		called, ok = s.hooks.tools[f.CallID]
+		delete(s.hooks.tools, f.CallID)
+	}
 	if !ok || !s.hooks.runner.Has(hooks.PostToolUse, called.Name) || refused(s.policy, called.Name, f) {
 		return
 	}
@@ -180,6 +239,11 @@ func (s *Session) postToolUse(f core.ToolFinished) {
 // not allow the built-in tool. An MCP tool is allowed by its identity,
 // which only the engine knows, so for one only the refusal counts.
 func refused(p toolpolicy.Policy, name string, f core.ToolFinished) bool {
+	// Every dispatched desktop call has a remote job ID. A failure
+	// without one is a translation refusal, not a tool invocation.
+	if name == mcp.ComputerTool && !f.OK && f.OpID == "" {
+		return true
+	}
 	if !f.OK && strings.HasSuffix(f.Detail, toolpolicy.Refused) {
 		return true
 	}

@@ -15,9 +15,14 @@ import (
 // Approval is a command waiting for the user's approval. The first pending
 // one shows as the approval overlay.
 type Approval struct {
-	ID            string
-	Command       string
-	Justification string
+	ComputerUse bool
+	// Confirm requires a distinct key after selecting an affirmative answer.
+	Confirm        bool
+	Selected       approval.Answer
+	ComputerAccess approval.ComputerAccess
+	ID             string
+	Command        string
+	Justification  string
 	// Escalation is true when the command would run outside the sandbox.
 	Escalation bool
 	// Prefix, when set, offers "don't ask again" for it.
@@ -29,6 +34,15 @@ type Approval struct {
 	// Answered hides the choices once the answer is on its way.
 	Answered bool
 	Since    time.Time
+}
+
+// SelectAccess highlights a choice without resolving the request.
+type SelectAccess struct{ Scope approval.Answer }
+
+func (s *State) selectAccess(e SelectAccess) {
+	if a, ok := s.PendingApproval(); ok && (a.ComputerUse || a.Confirm) && !a.Answered {
+		s.Approvals[0].Selected = e.Scope
+	}
 }
 
 // Answer is the user's choice in the approval overlay.
@@ -54,8 +68,10 @@ func (s State) PendingApproval() (Approval, bool) {
 func (s *State) requestApproval(e session.ApprovalRequested) {
 	s.Approvals = append(s.Approvals, Approval{
 		ID: e.ID, Command: e.Command, Justification: e.Justification, Escalation: e.Escalation, Prefix: e.ProposedPrefix,
-		MCPTool: e.MCPTool, GrantRoot: e.GrantRoot, Since: e.At,
+		MCPTool: e.MCPTool, GrantRoot: e.GrantRoot, Since: e.At, ComputerUse: e.ComputerUse,
+		ComputerAccess: e.ComputerAccess, Confirm: s.approvalSeen,
 	})
+	s.approvalSeen = true
 	s.toBottom()
 }
 
@@ -72,6 +88,10 @@ func (s *State) resolveApproval(e session.ApprovalResolved) {
 	switch e.Decision {
 	case approval.Approve:
 		s.notice(session.LevelInfo, "✔ approved: "+command)
+	case approval.ApproveAppSession:
+		s.notice(session.LevelInfo, "✔ allowed for this session: "+a.ComputerAccess.ID)
+	case approval.ApproveAppAlways:
+		s.notice(session.LevelInfo, "✔ allowed for all sessions: "+a.ComputerAccess.ID)
 	case approval.ApprovePrefix:
 		s.notice(session.LevelInfo, "✔ approved, and from now on commands that start with `"+strings.Join(a.Prefix, " ")+"`: "+command)
 	case approval.ApproveTool:
@@ -89,6 +109,10 @@ func (s *State) answer(e Answer) (State, []Effect) {
 		return *s, nil
 	}
 	a := &s.Approvals[0]
+	if (e.Answer == approval.ApproveAppSession && !a.ComputerAccess.Session) ||
+		(e.Answer == approval.ApproveAppAlways && !a.ComputerAccess.Always) {
+		return *s, nil
+	}
 	if (e.Answer == approval.ApprovePrefix && len(a.Prefix) == 0) || (e.Answer == approval.ApproveTool && a.MCPTool == "") ||
 		(e.Answer == approval.ApproveGrant && a.GrantRoot == "") {
 		return *s, nil

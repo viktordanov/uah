@@ -1,0 +1,287 @@
+package mcp
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Use the runtime packaged with the desktop app. Never execute commands
+// from a project, cached MCP manifest, PATH, or a model-supplied argument.
+func computerRuntime() (string, error) {
+	if runtime.GOOS != "darwin" {
+		return "", errors.New("computer use requires macOS")
+	}
+	return selectComputerRuntime("/Applications/ChatGPT.app/Contents/Resources/cua_node",
+		"/Applications/Codex.app/Contents/Resources/cua_node")
+}
+
+// Check the whole bundle before selecting it. Never mix a plugin from one
+// installation with a CLI or a native notifier from another.
+func selectComputerRuntime(roots ...string) (string, error) {
+	for _, root := range roots {
+		if !computerExecutable(root+"/bin/node") || !computerExecutable(root+"/bin/node_repl") ||
+			!computerFile(root+computerScript) || !computerExecutable(root+bundledNotifier) {
+			continue
+		}
+		if _, err := computerCLI(root); err == nil {
+			return root, nil
+		}
+	}
+
+	return "", errors.New("install or update ChatGPT or Codex with the complete unified Computer Use runtime in /Applications")
+}
+
+const computerScript = "/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs"
+
+func computerFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func computerExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+// CheckComputer checks the packaged launcher without starting the plugin.
+func CheckComputer() error {
+	_, err := computerRuntime()
+	return err
+}
+
+// An MCP connection and its native turn notifier must come from the same
+// installation. The notifier is only used for turns that accessed an app.
+type computerLaunch struct {
+	transport sdk.Transport
+	release   func(context.Context, string, string) error
+}
+
+// Connect bounds writes on the private connection, including initialization
+// and the final hook. The SDK checks context before writing, but a full
+// stdin pipe can then block synchronously while Computer.Call holds its lock.
+func (l *computerLaunch) Connect(ctx context.Context) (sdk.Connection, error) {
+	conn, err := l.transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return computerConnection{conn}, nil
+}
+
+type computerConnection struct{ sdk.Connection }
+
+// Only action requests carry a callback, never initialization or cleanup.
+type computerDispatchKey struct{}
+
+func (c computerConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
+	// This deadline covers only handing bytes to the plugin, not execution
+	// or the time the user takes to approve. Close unblocks the pipe without
+	// needing the action lock and reaps the private process group.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	err := c.Connection.Write(ctx, msg)
+	stop()
+	if req, ok := msg.(*jsonrpc.Request); err == nil && ok && req.Method == "tools/call" {
+		if report, _ := ctx.Value(computerDispatchKey{}).(func()); report != nil {
+			report()
+		}
+	}
+
+	return err
+}
+
+// The SDK's CommandTransport owns only the launcher. Keep the leader
+// unreaped until its group has been signaled, so the group ID cannot be
+// recycled while we shut down node_repl and the Codex CLI.
+type computerProcess struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+}
+
+func (p *computerProcess) Connect(ctx context.Context) (sdk.Connection, error) {
+	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdout, err := p.cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	p.stdin, err = p.cmd.StdinPipe()
+	if err != nil {
+		_ = stdout.Close()
+		return nil, err
+	}
+	if err := p.cmd.Start(); err != nil {
+		return nil, err
+	}
+	// IOTransport closes the writer exactly once. Wait closes stdout.
+	return (&sdk.IOTransport{Reader: io.NopCloser(stdout), Writer: p}).Connect(ctx)
+}
+
+func (p *computerProcess) Write(data []byte) (int, error) { return p.stdin.Write(data) }
+
+func (p *computerProcess) Close() error {
+	// Normal shutdown already sent turn_ended and the native notification.
+	// Kill before closing the pipes: a writer may be blocked on a full pipe.
+	err := syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		err = nil
+	}
+	_ = p.stdin.Close()
+	_ = p.cmd.Wait()
+
+	return err
+}
+
+func computerTransport(changeable func(string) bool) (*computerLaunch, error) {
+	root, err := computerRuntime()
+	if err != nil {
+		return nil, err
+	}
+
+	return bundledComputer(root, changeable)
+}
+
+// Keep child processes on the same release as the desktop plugin. Older
+// bundles ship Resources/codex instead of the codex-cli package.
+func computerCLI(root string) (string, error) {
+	dir := filepath.Dir(root)
+	for _, path := range []string{filepath.Join(dir, "codex-cli", "bin", "codex"), filepath.Join(dir, "codex")} {
+		if computerExecutable(path) {
+			return path, nil
+		}
+	}
+
+	return "", errors.New("computer use cannot find the Codex CLI in the desktop app; update ChatGPT or Codex")
+}
+
+const (
+	computerNotifier = "/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+	bundledNotifier  = "/lib/node_modules/@oai/sky/Codex Computer Use.app" + computerNotifier
+)
+
+// The native client can locate its parent service by app path. Prefer the
+// installed copy only when it matches the trusted desktop bundle exactly.
+func computerNotifierPath(root, service string, changeable func(string) bool) (string, error) {
+	bundled := root + bundledNotifier
+	if changeable(bundled) {
+		return "", fmt.Errorf("computer use refused: the session can modify %s", bundled)
+	}
+	if !computerExecutable(bundled) {
+		return "", errors.New("computer use cannot find the native turn notifier; update ChatGPT or Codex")
+	}
+	installed := service + computerNotifier
+	if service != "" && !changeable(installed) && matchingNotifier(bundled, installed) {
+		return installed, nil
+	}
+
+	return bundled, nil
+}
+
+func matchingNotifier(bundled, installed string) bool {
+	digest := func(path string) (string, error) {
+		f, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		h := sha256.New()
+		_, err = io.Copy(h, f)
+
+		return string(h.Sum(nil)), err
+	}
+	if info, err := os.Lstat(installed); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return false
+	}
+	want, err := digest(bundled)
+	if err != nil {
+		return false
+	}
+	got, err := digest(installed)
+
+	return err == nil && got == want
+}
+
+func bundledComputer(root string, changeable func(string) bool) (*computerLaunch, error) {
+	cli, err := computerCLI(root)
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	codex := os.Getenv("CODEX_HOME")
+	if codex == "" {
+		codex = filepath.Join(home, ".codex")
+	}
+	if !filepath.IsAbs(codex) {
+		return nil, errors.New("computer use requires an absolute CODEX_HOME")
+	}
+	sqlite := os.Getenv("CODEX_SQLITE_HOME")
+	if sqlite == "" {
+		sqlite = codex
+	}
+	if !filepath.IsAbs(sqlite) {
+		return nil, errors.New("computer use requires an absolute CODEX_SQLITE_HOME")
+	}
+	service := filepath.Join(codex, "computer-use", "Codex Computer Use.app")
+	modules := root + "/lib/node_modules"
+	for _, path := range []string{root, root + "/bin/node", root + "/bin/node_repl", root + computerScript, modules, codex, service, sqlite, cli, filepath.Dir(cli)} {
+		if changeable(path) {
+			return nil, fmt.Errorf("computer use refused: the session can modify %s", path)
+		}
+	}
+	if info, err := os.Stat(service); err != nil || !info.IsDir() {
+		return nil, errors.New("enable Computer Use in the desktop app first: Codex Computer Use.app is missing")
+	}
+	if _, err := computerNotifierPath(root, "", changeable); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(root+"/bin/node", root+computerScript) //nolint:gosec,noctx // fixed bundle paths; computerProcess owns the process
+	cmd.Dir = root
+	cmd.Env = []string{
+		"PATH=" + filepath.Dir(cli) + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home, "TMPDIR=" + os.TempDir(),
+		"CODEX_HOME=" + codex, "CODEX_SQLITE_HOME=" + sqlite, "CODEX_CLI_PATH=" + cli,
+		"CUA_REPL_ENABLED_SURFACES=computer", "CUA_REPL_NODE_REPL_PATH=" + root + "/bin/node_repl",
+		// The packaged banner imports @oai/cua; its Sky service must
+		// resolve from the same bundle, never the workspace's node_modules.
+		"NODE_REPL_NODE_MODULE_DIRS=" + modules, "NODE_REPL_TRUSTED_CODE_PATHS=" + modules,
+		"SKY_CUA_SERVICE_PATH=" + service,
+	}
+
+	return &computerLaunch{
+		transport: &computerProcess{cmd: cmd},
+		release: func(ctx context.Context, threadID, turnID string) error {
+			notifier, err := computerNotifierPath(root, service, changeable)
+			if err != nil {
+				return err
+			}
+			// Codex's agent-turn-complete payload. The helper needs the
+			// turn identity, never the user's messages or the model reply.
+			payload, err := json.Marshal(map[string]any{
+				"type": "agent-turn-complete", "thread-id": threadID, "turn-id": turnID,
+				"client": implementation.Name, "cwd": root, "input-messages": []string{}, "last-assistant-message": nil,
+			})
+			if err != nil {
+				return err
+			}
+			end := exec.CommandContext(ctx, notifier, "turn-ended", string(payload)) //nolint:gosec // fixed, checked app bundle path
+			end.Dir, end.Env = root, cmd.Env
+
+			return end.Run()
+		},
+	}, nil
+}

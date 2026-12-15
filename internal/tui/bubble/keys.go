@@ -275,25 +275,87 @@ func backtrackIntent(key string) any {
 	return nil
 }
 
+// A burst of keys can be drained between frames. A key intended
+// for a withdrawn prompt cannot authorize its unseen successor.
+func (m Model) currentApprovalKey(a state.Approval, msg term.KeyPressMsg) bool {
+	shown := m.drawnApproval
+
+	return !msg.Ambiguous && !msg.IsRepeat &&
+		shown != nil && shown.frame == m.approvalFrame(a) &&
+		(msg.ReceivedAt.IsZero() || msg.ReceivedAt.After(shown.since))
+}
+
 // onApprovalKey answers the approval overlay: y approves, s approves and
 // allows the proposed prefix, a approves and always allows the MCP tool,
 // w approves and allows writes to the offered directory for the session,
-// n, esc, and ctrl+c decline. Other keys wait.
+// n, esc, and ctrl+c decline. For a Mac app, s and a instead
+// select session or permanent access. Enter confirms the selected scope.
 func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
-	switch msg.String() {
-	case "y":
-		return m.dispatch(state.Answer{Answer: approval.Approve})
-	case "s", "p":
-		return m.dispatch(state.Answer{Answer: approval.ApprovePrefix})
-	case "a":
-		return m.dispatch(state.Answer{Answer: approval.ApproveTool})
-	case "w":
-		return m.dispatch(state.Answer{Answer: approval.ApproveGrant})
-	case "n", keyEsc, keyCtrlC:
+	a, _ := m.st.PendingApproval()
+	key := msg.String()
+	if key == "n" || key == keyEsc || key == keyCtrlC {
 		return m.dispatch(state.Answer{Answer: approval.Decline})
+	}
+	if !m.currentApprovalKey(a, msg) {
+		// A correction we cannot accept must still disarm the old choice.
+		// Otherwise a later Enter could confirm a broader grant.
+		if a.Selected != "" && (key == "y" || key == "s" || key == "a" || key == "p" || key == "w") {
+			return m.dispatch(state.SelectAccess{})
+		}
+		return m, nil
+	}
+
+	return m.onApprovalPage(a, key)
+}
+
+// Only the last page offers affirmative choices. Going back disarms
+// the selection so a later Enter cannot confirm it by accident.
+func (m Model) onApprovalPage(a state.Approval, key string) (term.Model, term.Cmd) {
+	page, last := m.currentApprovalPage(), m.cache.LastApprovalPage(a, m.w, m.h)
+	switch {
+	case key == keyPgDown && page < last:
+		m.approvalID, m.approvalPage = a.ID, page+1
+		return m, nil
+	case key == keyPgUp && page > 0:
+		m.approvalID, m.approvalPage = a.ID, page-1
+		return m.dispatch(state.SelectAccess{})
+	case page != last:
+		return m, nil
+	}
+	if (a.ComputerUse || a.Confirm) && key == keyEnter && a.Selected != "" {
+		return m.dispatch(state.Answer{Answer: a.Selected})
+	}
+	choice := approvalChoice(a, key)
+	if a.Confirm || a.ComputerUse {
+		return m.dispatch(state.SelectAccess{Scope: choice})
+	}
+	if choice != "" {
+		return m.dispatch(state.Answer{Answer: choice})
 	}
 
 	return m, nil
+}
+
+func approvalChoice(a state.Approval, key string) approval.Answer {
+	switch {
+	case key == "y":
+		return approval.Approve
+	case a.ComputerUse:
+		if key == "s" && a.ComputerAccess.Session {
+			return approval.ApproveAppSession
+		}
+		if key == "a" && a.ComputerAccess.Always {
+			return approval.ApproveAppAlways
+		}
+	case (key == "s" || key == "p") && len(a.Prefix) > 0:
+		return approval.ApprovePrefix
+	case key == "a" && a.MCPTool != "":
+		return approval.ApproveTool
+	case key == "w" && a.GrantRoot != "":
+		return approval.ApproveGrant
+	}
+
+	return ""
 }
 
 func (m Model) onPickerKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
@@ -372,7 +434,7 @@ func (m Model) scroll(lines int) (term.Model, term.Cmd) {
 }
 
 func (m Model) scrollStep(move state.ScrollBy) (term.Model, term.Cmd) {
-	if move.Lines == 0 || !m.st.CanScrollTranscript() {
+	if move.Lines == 0 || !m.st.CanScrollTranscript() || m.approvalCoversTranscript() {
 		return m, nil
 	}
 	// With more history, let the renderer walk the whole step. Its

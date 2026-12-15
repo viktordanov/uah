@@ -46,6 +46,7 @@ func TestSetup_SubagentParity(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(in.ConfigPath), 0o700))
 	require.NoError(t, os.WriteFile(in.ConfigPath, []byte(`
 [mcp_servers.test]
+required = true
 command = "`+harnesstest.MCPServer(t)+`"
 
 [[hooks.PreToolUse]]

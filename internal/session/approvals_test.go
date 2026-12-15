@@ -2,7 +2,10 @@ package session_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,14 +18,71 @@ import (
 
 func newInteractive(t *testing.T) *harness {
 	t.Helper()
+	return interactiveWithComputerDir(t, "")
+}
+
+func interactiveWithComputerDir(t *testing.T, dir string) *harness {
+	t.Helper()
 	eng := newFakeEngine(fakeCaps{})
-	s, err := session.Open(context.Background(), eng, session.Options{Settings: settings(), Interactive: true})
+	s, err := session.Open(context.Background(), eng, session.Options{Settings: settings(), Interactive: true, ComputerDir: dir})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	h := &harness{t: t, eng: eng, s: s}
 	h.until(isType[session.SessionOpened])
 
 	return h
+}
+
+func TestSession_ComputerGrants(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "permissions")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	app := approval.ComputerAccess{ID: "com.vivaldi.Vivaldi", Session: true, Always: true}
+	other := approval.ComputerAccess{ID: "com.apple.Notes", Session: true, Always: true}
+	start := func() (*harness, approval.Ask) {
+		h := interactiveWithComputerDir(t, dir)
+		_, err := h.s.Submit("start")
+		require.NoError(t, err)
+		return h, h.nextRun().opts.Ask
+	}
+	h, ask := start()
+	prompt := func(app approval.ComputerAccess) approval.Prompt {
+		return approval.Prompt{ComputerUse: true, ComputerAccess: app, Command: "Read app"}
+	}
+	decide := func(app approval.ComputerAccess, answer approval.Answer) {
+		t.Helper()
+		result := make(chan approval.Answer, 1)
+		go func() { result <- ask(ctx, prompt(app)) }()
+		req := h.until(isType[session.ApprovalRequested]).(session.ApprovalRequested)
+		require.Equal(t, app, req.ComputerAccess)
+		require.NoError(t, h.s.Resolve(req.ID, answer))
+		require.Equal(t, answer, <-result)
+	}
+	invalid := app
+	invalid.ID = "../Notes"
+	require.Equal(t, approval.Decline, ask(ctx, prompt(invalid)))
+	decide(app, approval.Decline)
+	decide(app, approval.Approve)
+	decide(app, approval.ApproveAppSession)
+	require.Equal(t, approval.ApproveAppSession, ask(ctx, prompt(app)))
+	warned := app
+	warned.Warning = "New warning"
+	decide(warned, approval.ApproveAppSession)
+	require.Equal(t, approval.ApproveAppSession, ask(ctx, prompt(warned)))
+	decide(app, approval.Decline)
+	other.Warning = "Existing warning"
+	decide(other, approval.ApproveAppAlways)
+	h, ask = start()
+	decide(app, approval.Decline)
+	require.Equal(t, approval.ApproveAppAlways, ask(ctx, prompt(other)))
+	warned = other
+	warned.Warning = "Changed warning"
+	decide(warned, approval.Decline)
+	restricted := other
+	restricted.Always = false
+	decide(restricted, approval.Decline)
+	require.NoError(t, os.Remove(filepath.Join(dir, other.ID+".allow")))
+	decide(other, approval.Decline)
 }
 
 // TestSession_AskAnytimeOutlivesTheRun keeps an AskAnytime prompt open when

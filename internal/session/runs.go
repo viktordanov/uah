@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 // startRun starts a run with the messages. The engine starts it on another
@@ -30,10 +31,13 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	s.runLive = s.settings                                    // what the run starts with; setLive tracks what it takes
 	inputs = append(s.persistentStart(time.Now()), inputs...) // uah's, as the note
 	req := s.settings.request(s.id, inputs)
+	started := make(chan struct{})
 	opts := engine.Options{
-		CacheLease:  s.cacheLease,
-		Subagent:    s.subagent,
-		ServiceTier: s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
+		Started:           started,
+		CacheLease:        s.cacheLease,
+		DesktopDispatched: s.desktopDispatched,
+		Subagent:          s.subagent,
+		ServiceTier:       s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
 		Clear: s.clearPending, ClearID: s.clearID, ClearApplied: func(id string) { s.post(evDo(func() { s.acceptClear(id) })) },
 		Ask: s.askFunc(false), AskAnytime: s.askFunc(true), AskUser: s.askUserFunc(false), AskUserAnytime: s.askUserFunc(true), Notify: s.notify, Inject: s.Inject, Stream: s.stream,
 		Goal: s.goalToolFunc(), Continue: s.continueFunc(), Settings: s.liveSettings, Grants: s.grants,
@@ -41,7 +45,7 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	sink := func(e core.Event) { s.in <- evRun{event: e} }
 	go func() {
 		run, err := s.eng.Start(s.ctx, req, opts, sink)
-		s.in <- evStarted{run: run, err: err, inputs: inputs}
+		s.in <- evStarted{run: run, err: err, inputs: inputs, started: started}
 	}()
 }
 
@@ -66,6 +70,9 @@ func (s *Session) markSent(inputs []core.UserInput) {
 // onStarted handles a run that started or failed to start, and reports
 // whether the session closed.
 func (s *Session) onStarted(m evStarted) bool {
+	defer close(m.started)
+	clearAt := s.startClearAt
+	s.startClearAt = 0
 	held := s.startHeld
 	s.startHeld = nil
 	if m.err != nil {
@@ -103,7 +110,14 @@ func (s *Session) onStarted(m evStarted) bool {
 	}()
 	steers := s.startSteers
 	s.startSteers = nil
-	for _, in := range steers {
+	for i := range len(steers) + 1 {
+		if i+1 == clearAt {
+			s.forwardClear()
+		}
+		if i == len(steers) {
+			break
+		}
+		in := steers[i]
 		if !s.sendSteer(in) {
 			s.queue = append(s.queue, in)
 		}
@@ -123,12 +137,27 @@ func (s *Session) onRunEvent(e core.Event) {
 	case core.RunStarted:
 		s.hooks.runID = v.RunID
 	case core.ToolCalled:
-		s.hooks.tools[v.CallID] = v
-	case core.TurnStarted, core.ModelResponded:
-		_, s.modelBusy = v.(core.TurnStarted) // a model request is under way until its response
+		if !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
+			// The last occurrence wins during translation. Once started,
+			// operations are independent of any later reuse of this ID.
+			if v.Name == mcp.ComputerTool {
+				delete(s.hooks.tools, v.CallID)
+			} else {
+				s.hooks.tools[v.CallID] = v
+			}
+			s.hooks.desktopDeciding = v.Name == mcp.ComputerTool && len(s.hooks.tools) == 0 && len(s.hooks.running) == 0
+		}
+	case core.ToolStarted:
+		s.hooks.rememberStart(v)
+	case core.TurnStarted:
+		s.beginTurn(v.TurnID)
+		// ToolCalled follows ModelResponded. Keep the snapshot through
+		// those calls even if the operation finishes during inference.
+		s.hooks.desktopAtRequest = len(s.hooks.desktopCalls) != 0
+	case core.ModelResponded:
+		s.modelBusy = false
 	case core.ToolFinished:
 		s.postToolUse(v)
-		delete(s.hooks.tools, v.CallID)
 		s.sendAfterTool()
 	}
 	if m, ok := e.(core.DeveloperMessage); ok { // the runner recorded it (Inject)
@@ -141,6 +170,21 @@ func (s *Session) onRunEvent(e core.Event) {
 	if m, ok := e.(core.UserMessage); ok && s.sent[m.ID] {
 		delete(s.sent, m.ID)
 		s.emit(InputDelivered{At: time.Now(), ID: m.ID})
+	}
+}
+
+// TurnStarted follows every status from the preceding translation, even
+// when the decoder suppressed a repeated refusal. Release only unstarted
+// calls; sendAfterTool still checks for live operations and inference.
+func (s *Session) beginTurn(id string) {
+	if len(s.hooks.tools) != 0 || s.hooks.desktopDeciding || s.hooks.desktopAtRequest {
+		clear(s.hooks.tools)
+		s.hooks.desktopDeciding = false
+		s.sendAfterTool()
+	}
+	s.modelBusy = true
+	if run, ok := s.run.(engine.AfterToolRun); ok {
+		run.TurnReady(id)
 	}
 }
 
@@ -185,6 +229,11 @@ func (s *Session) onEnded(m evEnded) bool {
 	s.state = StateIdle
 	s.restartAfterStop = false
 	clear(s.hooks.tools)
+	clear(s.hooks.running)
+	clear(s.hooks.desktopCalls)
+	s.hooks.desktopDeciding = false
+	s.hooks.desktopAtRequest = false
+	clear(s.hooks.desktop)
 	if len(s.queue) > 0 && !userStopped {
 		inputs := s.queue
 		s.queue = nil

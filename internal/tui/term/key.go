@@ -1,5 +1,7 @@
 package term
 
+import "time"
+
 // Key is a key press or release, as the terminal's input decoder reports
 // it. String names it as "enter", "ctrl+c", "shift+tab", or the text typed.
 type Key struct {
@@ -17,6 +19,12 @@ type Key struct {
 	BaseCode    rune
 	// IsRepeat is set while the key is held (kitty protocol only).
 	IsRepeat bool
+	// ReceivedAt is set before queueing input, so it can be compared
+	// with the display time of a prompt. Synthetic keys may omit it.
+	ReceivedAt time.Time
+	// Ambiguous means a read cannot be attributed to this key alone.
+	// Such keys still type normally, but cannot authorize a prompt.
+	Ambiguous bool
 }
 
 // KeyPressMsg is a key pressed.

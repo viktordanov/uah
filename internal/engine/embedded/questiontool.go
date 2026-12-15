@@ -120,7 +120,7 @@ func (w *wiring) offersQuestions(req core.Request) bool {
 	if !w.e.cfg.AskUser || slices.Contains(req.DisallowedTools, engine.QuestionToolName) {
 		return false
 	}
-	if !isSubagent(req.SessionID) || w.askUser != nil {
+	if !w.childSession(req.SessionID) || w.askUser != nil {
 		return true
 	}
 	f, ok := w.e.cfg.Subagents.(interface{ Forked(sessionID string) bool })

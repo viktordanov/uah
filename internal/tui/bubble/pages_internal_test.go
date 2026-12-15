@@ -414,6 +414,29 @@ func TestPageReleaseAfterShortPage(t *testing.T) {
 
 // The pointer can leave the edge while the old page is still loading.
 // This is still a drag. No release or reverse timer tick has occurred.
+func TestApprovalHidesDeferredDrag(t *testing.T) {
+	m, older := pageWindow(t, 20)
+	m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: "inline", Command: "git status"})
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 1 << 20})
+	m.View()
+	limit := m.cache.MaxScroll()
+	require.Positive(t, limit)
+	m.st, _ = state.Reduce(m.st, state.ScrollToBottom{})
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: limit})
+	*m = m.anchor()
+	pageUpdate(m, term.MouseClickMsg{X: 4, Y: 16, Button: term.MouseLeft})
+	pageUpdate(m, term.MouseMotionMsg{X: 4, Y: -2, Button: term.MouseLeft})
+	pageUpdate(m, edgeMsg{})
+	require.Positive(t, m.st.PendingScroll)
+	at := m.st.Anchor
+	pageUpdate(m, term.WindowSizeMsg{Width: 100, Height: 10})
+	pageUpdate(m, older)
+	require.Zero(t, m.st.OlderRuns, "keep the loaded history")
+	pageUpdate(m, term.MouseReleaseMsg{Button: term.MouseLeft})
+	pageUpdate(m, term.WindowSizeMsg{Width: 100, Height: 40})
+	require.Equal(t, at, m.st.Anchor, "a late page cannot move the hidden selection")
+}
+
 func TestPageDragLeavesUpperEdge(t *testing.T) {
 	for _, mode := range []string{"inside", "opposite edge", "keyboard", "wheel", "held", "return to edge"} {
 		t.Run(mode, func(t *testing.T) {
