@@ -43,7 +43,9 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	}
 	// A failed summary, unlike a clear, can keep the old context.
 	emptyClear := trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact)
-	if err == nil && trigger != compaction.TriggerClear && c.forgetDesktop != nil {
+	if (err == nil || emptyClear) && c.forgetDesktop != nil {
+		// A queued job could have consumed the initial reset while the
+		// record was being written. Do not retain its observation.
 		c.forgetDesktop()
 	}
 	if emptyClear {

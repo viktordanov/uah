@@ -67,6 +67,7 @@ func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
 		emit: func(e core.Event) {
 			if _, ok := e.(engine.CompactionStarted); ok {
 				assert.True(t, forgotten, "the previous observation must be invalid before saving the clear")
+				forgotten = false // a queued job enters the plugin while the record is saved
 			}
 			if done, ok := e.(engine.Compacted); ok {
 				assert.Empty(t, done.Err)
