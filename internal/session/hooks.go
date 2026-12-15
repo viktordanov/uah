@@ -35,7 +35,7 @@ type hookState struct {
 	startContext []string
 	tools        map[string]core.ToolCalled
 	desktopCalls map[string]core.ToolCalled // operation ID, independent of steered call IDs
-	desktop      map[string]bool
+	desktop      map[string]string          // operation ID to dispatched arguments
 	runID        string
 	stopGen      int
 	stopStreak   int
@@ -173,12 +173,12 @@ func (h *hookState) rememberDesktop(start core.ToolStarted) {
 
 // desktopDispatched queues the operation ID before the job can finish.
 // This keeps the session loop the sole owner of the hook state.
-func (s *Session) desktopDispatched(id string) {
+func (s *Session) desktopDispatched(id, arguments string) {
 	s.post(evDo(func() {
 		if s.hooks.desktop == nil {
-			s.hooks.desktop = make(map[string]bool)
+			s.hooks.desktop = make(map[string]string)
 		}
-		s.hooks.desktop[id] = true
+		s.hooks.desktop[id] = arguments
 	}))
 }
 
@@ -187,10 +187,12 @@ func (s *Session) postToolUse(f core.ToolFinished) {
 	called, ok := s.hooks.tools[f.CallID]
 	if desktop, started := s.hooks.desktopCalls[f.OpID]; started {
 		delete(s.hooks.desktopCalls, f.OpID)
-		if !s.hooks.desktop[f.OpID] {
+		args, dispatched := s.hooks.desktop[f.OpID]
+		if !dispatched {
 			return
 		}
 		delete(s.hooks.desktop, f.OpID)
+		desktop.Arguments = args
 		called, ok = desktop, true
 	} else {
 		delete(s.hooks.tools, f.CallID)

@@ -39,7 +39,7 @@ func TestSession_SendAfterTool(t *testing.T) {
 			run.sink(core.ToolCalled{CallID: "c", Name: "computer_use"})
 			run.sink(core.ToolStarted{CallID: "c", OpID: "desktop", Name: "computer_use"})
 			if outcome == "dispatched" {
-				run.opts.DesktopDispatched("desktop")
+				run.opts.DesktopDispatched("desktop", `{"action":"list_apps"}`)
 			}
 			h.until(isType[core.ToolStarted])
 			in, err := h.s.Send("look here", session.SendAfterTool)

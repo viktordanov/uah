@@ -17,7 +17,7 @@ var errInterrupted = errors.New("interrupted: the run stopped while this MCP cal
 // mcpRun is the filtered snapshot used by the registry, bridge and
 // restored jobs. A saved tool plan identifies the raw server and tool.
 type mcpRun struct {
-	dispatched func(string)
+	dispatched func(id, arguments string)
 	computer   *mcp.Computer // private; not part of the shell bridge
 	ready      []string
 	tools      []mcp.Tool
@@ -90,7 +90,7 @@ func (j *mcpJobs) AddRemoteJob(op operation.Operation) error {
 	if plan.Op == mcp.ComputerTool {
 		desktop = j.catalog.computer.Submit(plan.Arguments, func() {
 			if report := j.catalog.dispatched; report != nil {
-				report(string(op.ID))
+				report(string(op.ID), string(plan.Arguments))
 			}
 		})
 	}
