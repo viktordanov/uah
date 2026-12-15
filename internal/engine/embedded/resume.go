@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -129,11 +130,8 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 	if id == "" || filepath.Base(id) != id {
 		return nil
 	}
-	// A checkpoint drops turn boundaries from the projected prefix.
-	// Until cleared desktop calls settle, use full replay to distinguish
-	// same-turn duplicates from independent uses of the same ID.
-	records, key, err := summaryRecords(dir, id, "")
-	if err != nil || len(records[len(records)-1].ClearedResults) != 0 {
+	snapshot, key := summarySnapshot(dir, id)
+	if key == "" {
 		return nil
 	}
 	store, err := localfile.New(dir)
@@ -141,7 +139,7 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 		return nil
 	}
 	cp, err := store.ReadCheckpoint(ctx, session.ID(id), key)
-	if err != nil {
+	if err != nil || !canProjectSummary(snapshot) {
 		return nil
 	}
 	seed := &restoredPrefix{Checkpoint: cp, key: key}
@@ -153,6 +151,17 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 	cp.Data = nil
 
 	return seed
+}
+
+// A projected checkpoint drops turn boundaries needed by cleared desktop
+// calls. Inspect the last nonblank record only after finding a checkpoint.
+// Both resume and fork still validate the complete log against its digest.
+func canProjectSummary(snapshot compaction.LogSnapshot) bool {
+	data := bytes.TrimSpace(snapshot)
+	last := compaction.LogSnapshot(data[bytes.LastIndexByte(data, '\n')+1:])
+	records, _, err := last.Records()
+
+	return err == nil && len(records) == 1 && len(records[0].ClearedResults) == 0
 }
 
 // The cursor belongs to the turn that requested a summary. Capturing it
