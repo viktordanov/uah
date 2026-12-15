@@ -140,10 +140,17 @@ func (s *Session) onRunEvent(e core.Event) {
 		if !s.hooks.desktopAtRequest && len(s.hooks.desktopCalls) == 0 {
 			// A desktop action can only start alone. While Bash runs a
 			// refusal must neither hold the queue nor replace Bash's ID.
-			s.hooks.desktopDeciding = v.Name == mcp.ComputerTool && len(s.hooks.tools) == 0
-			if v.Name != mcp.ComputerTool {
-				s.hooks.tools[v.CallID] = v
+			prev, tracked := s.hooks.tools[v.CallID]
+			if !tracked || prev.response == s.hooks.response {
+				// The coordinator schedules only the last occurrence in
+				// a response. An older response's command is still live.
+				if v.Name == mcp.ComputerTool {
+					delete(s.hooks.tools, v.CallID)
+				} else {
+					s.hooks.tools[v.CallID] = trackedCall{v, s.hooks.response}
+				}
 			}
+			s.hooks.desktopDeciding = v.Name == mcp.ComputerTool && len(s.hooks.tools) == 0
 		}
 	case core.ToolStarted:
 		s.hooks.rememberDesktop(v)
@@ -157,6 +164,7 @@ func (s *Session) onRunEvent(e core.Event) {
 		s.hooks.desktopAtRequest = len(s.hooks.desktopCalls) != 0
 	case core.ModelResponded:
 		s.modelBusy = false
+		s.hooks.response++
 	case core.ToolFinished:
 		s.postToolUse(v)
 		s.sendAfterTool()

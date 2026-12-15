@@ -21,6 +21,11 @@ import (
 // maxStopContinuations stops Stop hooks from keeping the agent going forever.
 const maxStopContinuations = 5
 
+type trackedCall struct {
+	call     core.ToolCalled
+	response uint64
+}
+
 // hookState is what the session keeps for its hooks. The loop goroutine owns
 // it; hook jobs only read runner.
 type hookState struct {
@@ -33,7 +38,8 @@ type hookState struct {
 	checking []pendingInput
 	// startContext is SessionStart hook context for the first message.
 	startContext     []string
-	tools            map[string]core.ToolCalled
+	tools            map[string]trackedCall
+	response         uint64
 	desktopDeciding  bool              // a solo desktop call waiting for translation or a hook
 	desktopCalls     map[string]bool   // operation ID, independent of steered call IDs
 	desktopAtRequest bool              // the response cannot act without the pending desktop result
@@ -185,7 +191,8 @@ func (s *Session) desktopDispatched(id, arguments string) {
 
 // postToolUse runs PostToolUse hooks for a finished tool; they only observe.
 func (s *Session) postToolUse(f core.ToolFinished) {
-	called, ok := s.hooks.tools[f.CallID]
+	entry, ok := s.hooks.tools[f.CallID]
+	called := entry.call
 	if s.hooks.desktopCalls[f.OpID] {
 		delete(s.hooks.desktopCalls, f.OpID)
 		args, dispatched := s.hooks.desktop[f.OpID]

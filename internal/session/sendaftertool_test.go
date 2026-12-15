@@ -31,7 +31,7 @@ func afterTool(t *testing.T, h *harness) (*fakeRun, core.UserInput) {
 }
 
 func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
-	for _, id := range []string{"desktop", "bash"} {
+	for _, id := range []string{"desktop", "bash", "superseded"} {
 		t.Run(id, func(t *testing.T) {
 			h := newHarness(t, fakeCaps{LiveInput: true})
 			run, in := afterTool(t, h)
@@ -46,9 +46,13 @@ func TestSession_RepeatedDesktopRefusalDuringBash(t *testing.T) {
 			emit(`{"Kind":"model_response","Data":{"Response":{"Output":[{"Type":"tool_call","Data":{"CallID":"bash","Name":"Bash"}}]}}}`)
 			emit(`{"Kind":"tool_call_status","Data":{"CallID":"bash","Operations":[{"ID":"op","Type":"shell","Status":"ready"}]}}`)
 			h.until(isType[core.ToolStarted])
+			var sibling string
+			if id == "superseded" {
+				sibling = `{"Type":"tool_call","Data":{"CallID":"superseded","Name":"Bash"}},`
+			}
 			for i := range 2 {
 				emit(`{"Kind":"turn","Data":{}}`)
-				emit(`{"Kind":"model_response","Data":{"Response":{"Output":[{"Type":"tool_call","Data":{"CallID":"` + id + `","Name":"computer_use"}}]}}}`)
+				emit(`{"Kind":"model_response","Data":{"Response":{"Output":[` + sibling + `{"Type":"tool_call","Data":{"CallID":"` + id + `","Name":"computer_use"}}]}}}`)
 				n := emit(`{"Kind":"tool_call_status","Data":{"CallID":"` + id + `","Status":{"Error":"No desktop action was sent."}}}`)
 				require.Equal(t, 1-i, n, "the decoder reports only the first refusal")
 			}
