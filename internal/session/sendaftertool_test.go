@@ -48,6 +48,10 @@ func TestSession_SendAfterTool(t *testing.T) {
 			run.sink(core.ToolCalled{CallID: "c", Name: "Bash"})
 			run.sink(core.ToolFinished{CallID: "c", Name: "Bash", Detail: "refused"})
 			h.until(isType[core.ToolFinished])
+			// The decoder emits another ToolCalled but deduplicates
+			// translation failures by ID, even across steers.
+			run.sink(core.ToolCalled{CallID: "c", Name: "Bash"})
+			h.until(isType[core.ToolCalled])
 			require.Empty(t, run.sent, "only the desktop completion should release the queue")
 			if outcome == "run ends" {
 				run.finish(core.StatusOK)

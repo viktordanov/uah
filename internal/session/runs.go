@@ -124,7 +124,12 @@ func (s *Session) onRunEvent(e core.Event) {
 	case core.RunStarted:
 		s.hooks.runID = v.RunID
 	case core.ToolCalled:
-		s.hooks.tools[v.CallID] = v
+		// Desktop operations are exclusive. Every competing call is
+		// refused, and the decoder may omit a repeated refusal's finish.
+		// Only the desktop operation itself can hold the delivery queue.
+		if len(s.hooks.desktopCalls) == 0 {
+			s.hooks.tools[v.CallID] = v
+		}
 	case core.ToolStarted:
 		s.hooks.rememberDesktop(v)
 	case core.TurnStarted, core.ModelResponded:
