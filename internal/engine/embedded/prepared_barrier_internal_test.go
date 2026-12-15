@@ -102,6 +102,39 @@ func TestPreparedContextClearBeforeProvider(t *testing.T) {
 	assert.Equal(t, input[:1], after)
 }
 
+func TestDesktopHoldCommitsClearBeforeLocalResponse(t *testing.T) {
+	c := &compactor{
+		ctx: t.Context(), next: &switcher{}, log: compaction.OpenLog(t.TempDir(), "s"), emit: func(core.Event) {},
+		boundary: clearBoundary{last: "response:old", stable: "response:old"},
+	}
+	c.reserveClear()
+	fresh := contextMessage(contextprep.Open+"\nfresh\n"+contextprep.Close, "workspace", "permissions", "project")
+	fresh.ID = markClear(fresh.ID, "reset", false)
+	c.expectClear([]core.UserInput{fresh})
+	in, err := messageInput(fresh)
+	require.NoError(t, err)
+	item := sessionstore.Item{Kind: sessionstore.ItemInput, Data: in}
+	c.recordLiveInput("s", item)
+	msg := func(role llm.Role, text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+	}
+	input := []llm.Item{msg(llm.RoleSystem, "system"), msg(llm.RoleUser, "old task"), msg(llm.RoleAssistant, "old reply"), msg(llm.RoleDeveloper, fresh.Text)}
+	p, _, _ := newTestPrefetcher(t.Context())
+	p.holdRequest = true
+	resp, err := p.holdDesktop(c).Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
+	require.NoError(t, err)
+	items := []sessionstore.Item{item, {Kind: sessionstore.ItemTurn}, {Kind: sessionstore.ItemModelResponse, Data: sessionstore.ModelResponse{Response: resp}}}
+	records, _, err := c.log.Records()
+	require.NoError(t, err)
+	_, pending := pendingClear(items, nil, records, engine.Options{Clear: true, ClearID: "reset"})
+	require.False(t, pending)
+	require.Len(t, records, 1, "an answered turn must not acknowledge an unapplied reset")
+	require.Equal(t, "reset", records[0].ClearID)
+	view, err := compaction.Apply(input, records[0])
+	require.NoError(t, err)
+	require.NotContains(t, view, input[1])
+}
+
 func TestPreparedContextRebuiltLiveClear(t *testing.T) {
 	for _, rebuilt := range []bool{false, true} {
 		srv := fakellm.New(t, fakellm.Reply{Text: "ok"})

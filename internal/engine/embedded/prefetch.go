@@ -170,7 +170,7 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 // schedules an automatic follow-up. Complete that empty turn locally:
 // desktop completion supplies a new input and a fresh request with the
 // actual result. A new steer can also wake the model at any time.
-func (p *prefetcher) holdDesktop(next llm.Adapter) llm.Adapter {
+func (p *prefetcher) holdDesktop(next *compactor) llm.Adapter {
 	if p.running == nil {
 		return next
 	}
@@ -180,6 +180,15 @@ func (p *prefetcher) holdDesktop(next llm.Adapter) llm.Adapter {
 		hold := p.holdRequest
 		p.mu.Unlock()
 		if hold {
+			// Recovery treats an answered turn after a reset marker as
+			// evidence that the reset took effect. Commit that cut even
+			// when no model request is needed for this turn.
+			if next.clearing() {
+				if _, err := next.awaitCompaction(ctx, req, opts); err != nil {
+					return llm.Response{}, err
+				}
+			}
+
 			return llm.Response{Stop: llm.StopComplete}, nil
 		}
 
