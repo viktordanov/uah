@@ -36,6 +36,16 @@ func TestSuccessorApprovalScope(t *testing.T) {
 	}
 }
 
+func TestApprovalLongToolName(t *testing.T) {
+	const tool = "mcp__documents__summarize_team_workspace_activity_weekly"
+	s := apply(base(), session.ApprovalRequested{ID: "first"}, session.ApprovalResolved{ID: "first", Decision: approval.Decline},
+		session.ApprovalRequested{ID: "second", MCPTool: tool, Command: tool + " {}"}, state.SelectAccess{Scope: approval.ApproveTool})
+	for _, w := range []int{40, 48, 64} {
+		plain := screenAt(s, "", w)
+		assert.Contains(t, plain, "weekly", "width %d", w)
+	}
+}
+
 func TestComputerUseApproval(t *testing.T) {
 	s := apply(base(), session.ApprovalRequested{
 		At: t0, ID: "cu", ComputerUse: true, Command: `Type "a longer line of text that needs wrapping" in "Notes"`,

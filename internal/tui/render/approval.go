@@ -80,7 +80,7 @@ const alwaysLabel = "Always"
 func compactChoices(a state.Approval, inner int, keys, labels []string, answers []approval.Answer) []string {
 	var targets []string
 	for i, answer := range answers {
-		if ansi.StringWidth(labels[i])+4 <= inner {
+		if ansi.StringWidth(labels[i])+4 <= inner && (answer != approval.ApproveTool || toolNameFits(a, inner)) {
 			continue
 		}
 		var title, value string
@@ -109,6 +109,14 @@ func compactChoices(a state.Approval, inner int, keys, labels []string, answers 
 	}
 
 	return targets
+}
+
+// The full MCP choice says "this tool". Its name must survive both
+// the shell prompt and the ellipsis when the arguments are clipped.
+func toolNameFits(a state.Approval, inner int) bool {
+	line, _, _ := strings.Cut(a.Command, "\n")
+	visible := ansi.Truncate("$ "+untab(line), inner, "…")
+	return strings.HasPrefix(visible, "$ "+a.MCPTool)
 }
 
 // Keep each choice on one physical row without turning embedded
