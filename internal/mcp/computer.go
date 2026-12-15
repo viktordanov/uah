@@ -232,6 +232,7 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		if unapproved {
 			return Result{}, errors.New("desktop action outcome unknown; do not repeat it. Computer Use stopped; start a new run")
 		}
+
 		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
 	}
 	// Never convert plugin content (including the first policy) without access.

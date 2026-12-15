@@ -275,6 +275,16 @@ func backtrackIntent(key string) any {
 	return nil
 }
 
+// A burst of keys can be drained between frames. A key intended
+// for a withdrawn prompt cannot authorize its unseen successor.
+func (m Model) currentApprovalKey(a state.Approval, msg term.KeyPressMsg) bool {
+	shown := m.drawnApproval
+
+	return !msg.Ambiguous && !(a.ComputerUse && msg.IsRepeat) &&
+		shown != nil && shown.frame == m.approvalFrame(a) &&
+		(msg.ReceivedAt.IsZero() || msg.ReceivedAt.After(shown.since))
+}
+
 // onApprovalKey answers the approval overlay: y approves, s approves and
 // allows the proposed prefix, a approves and always allows the MCP tool,
 // w approves and allows writes to the offered directory for the session,
@@ -286,11 +296,7 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	if key == "n" || key == keyEsc || key == keyCtrlC {
 		return m.dispatch(state.Answer{Answer: approval.Decline})
 	}
-	// A burst of keys can be drained between frames. A key intended
-	// for a withdrawn prompt cannot authorize its unseen successor.
-	shown := m.drawnApproval
-	stale := shown == nil || shown.frame != m.approvalFrame(a) || (!msg.ReceivedAt.IsZero() && !msg.ReceivedAt.After(shown.since))
-	if msg.Ambiguous || stale || a.ComputerUse && msg.IsRepeat {
+	if !m.currentApprovalKey(a, msg) {
 		// A correction we cannot accept must still disarm the old choice.
 		// Otherwise a later Enter could confirm a broader grant.
 		if a.ComputerUse && a.Selected != "" && (key == "y" || key == "s" || key == "a") {
