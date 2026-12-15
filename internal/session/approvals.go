@@ -260,6 +260,10 @@ func matchesGrant(path, record string) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(record)) {
 		return false
 	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink != 1 {
+		return false
+	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(len(record))+1))
 
 	return err == nil && string(data) == record
