@@ -48,8 +48,16 @@ func (a computerInput) observationError(items []sdk.Content) string {
 	}
 	diagnostic := last.Text
 	if a.boundary != "" {
-		if _, suffix, found := strings.Cut(diagnostic, a.boundary); found {
+		// getApp may fail after emitting a tree but before the marker.
+		// With no boundary even a single text block can be stale state.
+		_, suffix, found := strings.Cut(diagnostic, a.boundary)
+		if found {
 			diagnostic = suffix
+		} else if !slices.ContainsFunc(items[:len(items)-1], func(item sdk.Content) bool {
+			text, ok := item.(*sdk.TextContent)
+			return ok && strings.Contains(text.Text, a.boundary)
+		}) {
+			return fallback
 		}
 	}
 	if strings.TrimSpace(diagnostic) == "" {

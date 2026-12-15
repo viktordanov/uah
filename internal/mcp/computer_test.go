@@ -166,7 +166,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
 	assert.True(t, r.IsError)
-	assert.Equal(t, "capture failed", r.Text)
+	assert.Contains(t, r.Text, "Desktop observation failed")
 	assert.Empty(t, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
 	_, err = c.Call(ctx, click)
@@ -591,5 +591,12 @@ func TestComputerCaptureErrorBoundary(t *testing.T) {
 		require.Contains(t, steps[0], input.boundary)
 		res := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree" + input.boundary + "capture failed"}}, StructuredContent: map[string]any{"tree": "stale"}})
 		require.Equal(t, Result{IsError: true, Text: "capture failed"}, res)
+		separate := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "stale AX tree"}, &sdk.TextContent{Text: input.boundary}, &sdk.TextContent{Text: "capture failed"}}})
+		require.Equal(t, res, separate)
+		for _, raw := range []string{"preliminary AX tree", "preliminary AX tree\ncapture failed"} {
+			ambiguous := input.result(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: raw}}})
+			require.NotContains(t, ambiguous.Text, "preliminary")
+			require.Contains(t, ambiguous.Text, "Desktop observation failed")
+		}
 	}
 }
