@@ -559,7 +559,15 @@ func TestComputerUnapprovedError(t *testing.T) {
 		out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect_screenshot","app":"Notes"}`))
 		assert.Empty(t, out.Images)
 		assert.NotContains(t, out.Text, "private")
-		assert.ErrorContains(t, err, "not approved")
+		if rpc {
+			assert.ErrorContains(t, err, "new run")
+			assert.NotContains(t, err.Error(), "private")
+			assert.NotContains(t, err.Error(), "not approved")
+			assert.True(t, c.closed)
+		} else {
+			assert.ErrorContains(t, err, "not approved")
+			assert.False(t, c.closed)
+		}
 		assert.Empty(t, c.observed)
 		_ = c.Close()
 		_ = ss.Close()

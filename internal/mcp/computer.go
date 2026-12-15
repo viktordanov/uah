@@ -222,20 +222,25 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		c.closed = true
 		return Result{IsError: true, Text: "codex app-server exited before returning a response. Open ChatGPT or Codex from Applications, check Computer Use is enabled, and retry in a new turn. If already open, restart the desktop app first. Do not retry this action automatically."}, nil
 	}
-	// Even a failed screenshot or RPC can contain a partial tree. Do not
-	// convert any plugin content (including the first policy) without access.
-	if input.App != "" && app.access.ID == "" {
-		if err != nil || !result.IsError {
+	// A transport failure can precede consent. Even its diagnostic
+	// can contain a partial tree, so give local recovery instructions.
+	unapproved := input.App != "" && app.access.ID == ""
+	if err != nil {
+		c.closed = true
+		if input.observes() || input.App == "" {
+			return Result{}, errors.New("desktop observation failed and Computer Use stopped; start a new run before trying again")
+		}
+		if unapproved {
+			return Result{}, errors.New("desktop action outcome unknown; do not repeat it. Computer Use stopped; start a new run")
+		}
+		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
+	}
+	// Never convert plugin content (including the first policy) without access.
+	if unapproved {
+		if !result.IsError {
 			c.closed = true
 		}
 		return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
-	}
-	if err != nil {
-		c.closed = true
-		if input.boundary != "" {
-			return Result{}, errors.New("desktop observation failed and Computer Use stopped; start a new run before trying again")
-		}
-		return Result{}, fmt.Errorf("desktop action outcome unknown; do not repeat it: %w", err)
 	}
 
 	// A live clear can replace the model's context while the plugin
