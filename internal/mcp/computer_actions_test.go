@@ -86,7 +86,16 @@ func TestComputerCombinedObservation(t *testing.T) {
 	require.Contains(t, steps[0], "getAXStateAndScreenshot")
 	require.NotContains(t, steps[0], "getScreenshot()")
 	require.NotEmpty(t, a.boundary)
-	require.Equal(t, "new tree", a.stateText("old tree"+a.boundary+"new tree"))
+	out := a.result(&sdk.CallToolResult{Content: []sdk.Content{
+		&sdk.TextContent{Text: "old tree" + a.boundary + "new tree"},
+		&sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")},
+	}})
+	app := a.observed(observedApp{}, &out, "")
+	require.False(t, out.IsError)
+	require.Equal(t, "new tree", out.Text)
+	require.Len(t, out.Images, 1)
+	require.Equal(t, "Fixture", app.name)
+	require.True(t, app.hasTree)
 }
 
 func TestComputerActionFields(t *testing.T) {

@@ -27,7 +27,7 @@ func TestComputerProtocol(t *testing.T) {
 }
 
 func TestComputerEmptyObservations(t *testing.T) {
-	for _, kind := range []string{"manual", "empty image", "structured"} {
+	for _, kind := range []string{"manual", "empty image", "structured", "combined image only", "combined tree only", "combined missing marker"} {
 		t.Run(kind, func(t *testing.T) { testComputerProtocol(t, kind) })
 	}
 }
@@ -95,6 +95,24 @@ func testComputerProtocol(t *testing.T, empty string) {
 				reply.Content = append(reply.Content, &sdk.ImageContent{MIMEType: "image/png", Data: []byte{}})
 			case "structured":
 				reply.StructuredContent = map[string]any{}
+			case "combined image only", "combined tree only", "combined missing marker":
+				var args struct{ Code string }
+				if err := json.Unmarshal(r.Params.Arguments, &args); err != nil {
+					return nil, err
+				}
+				_, rest, found := strings.Cut(args.Code, `nodeRepl.write("`)
+				assert.True(t, found)
+				marker, _, _ := strings.Cut(rest, `"`)
+				text := "stale tree" + marker + "current tree"
+				if empty == "combined image only" {
+					text = marker + " \n"
+				} else if empty == "combined missing marker" {
+					text = "stale tree"
+				}
+				reply.Content = append(reply.Content, &sdk.TextContent{Text: text})
+				if empty != "combined tree only" {
+					reply.Content = append(reply.Content, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")})
+				}
 			}
 		}
 		return reply, nil
@@ -129,13 +147,21 @@ func testComputerProtocol(t *testing.T, empty string) {
 		arg := json.RawMessage(`{"action":"inspect","app":"Calculator"}`)
 		if empty == "empty image" {
 			arg = json.RawMessage(`{"action":"screenshot","app":"Calculator"}`)
+		} else if strings.HasPrefix(empty, "combined") {
+			arg = json.RawMessage(`{"action":"inspect_screenshot","app":"Calculator"}`)
 		}
 		r, err := c.Call(ctx, arg)
 		require.NoError(t, err)
 		require.True(t, r.IsError)
 		require.Contains(t, r.Text, "Confirm before sending.")
 		require.NotContains(t, r.Text, "cua_repl")
-		require.Contains(t, r.Text, "no app state")
+		require.Empty(t, r.Images)
+		require.NotContains(t, r.Text, "tree")
+		if strings.HasPrefix(empty, "combined") {
+			require.Contains(t, r.Text, "incomplete")
+		} else {
+			require.Contains(t, r.Text, "no app state")
+		}
 		_, err = c.Call(ctx, json.RawMessage(`{"action":"key","app":"Calculator","text":"Return"}`))
 		require.ErrorContains(t, err, "inspect")
 		return

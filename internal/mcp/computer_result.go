@@ -92,7 +92,9 @@ func takeComputerPolicy(result *sdk.CallToolResult) string {
 // A partial tree is not a baseline for incremental accessibility updates.
 func (a computerInput) observed(app observedApp, out *Result, policy string) observedApp {
 	tree := strings.TrimSpace(out.Text) != ""
-	if !tree && len(out.Images) == 0 {
+	if a.Action == actionCombined && (!tree || len(out.Images) == 0) {
+		*out = Result{IsError: true, Text: "The desktop plugin returned an incomplete capture. Inspect or capture this app again before sending input."}
+	} else if !tree && len(out.Images) == 0 {
 		out.IsError = true
 		out.Text = "The desktop plugin returned no app state. Inspect or capture this app before sending input."
 	}
