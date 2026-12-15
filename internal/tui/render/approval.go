@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -49,23 +50,34 @@ func (st *Styles) commandApproval(a state.Approval, w int, choices bool) []strin
 		return st.panel(title, st.warn.Bold(true), body, "answering…", w)
 	}
 	keys, labels := []string{"y"}, []string{"Yes, proceed"}
+	answers := []approval.Answer{approval.Approve}
 	hint := "y yes"
 	if len(a.Prefix) > 0 {
 		keys, labels = append(keys, "s"), append(labels, "Yes, and don't ask again for commands that start with `"+approvalLabel(strings.Join(a.Prefix, " "))+"`")
 		hint += " · s always for the prefix"
+		answers = append(answers, approval.ApprovePrefix)
 	}
 	if a.MCPTool != "" {
 		// Codex's MCP prompt says "Allow and don't ask me again".
 		keys, labels = append(keys, "a"), append(labels, "Yes, and don't ask again for this tool")
 		hint += " · a always for the tool"
+		answers = append(answers, approval.ApproveTool)
 	}
 	if a.GrantRoot != "" {
 		keys, labels = append(keys, "w"), append(labels, "Yes, and allow writes to "+approvalLabel(a.GrantRoot)+" for this session")
 		hint += " · w allow the directory"
+		answers = append(answers, approval.ApproveGrant)
+	}
+	selected := slices.Index(answers, a.Selected)
+	if a.Confirm {
+		hint = "Select, then Enter"
+		if selected >= 0 {
+			hint = "Enter to confirm"
+		}
 	}
 	keys, labels = append(keys, "n"), append(labels, "No, and tell the agent what to do differently")
 	body = append(body, "")
-	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), -1, inner)...)
+	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), selected, inner)...)
 
 	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc no", w)
 }

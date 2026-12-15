@@ -99,6 +99,8 @@ type State struct {
 	Queue []Queued
 	// Approvals are commands waiting for the user, in order.
 	Approvals []Approval
+	// A terminal may send a held key as fresh presses across prompts.
+	approvalSeen bool
 	// Questions are the agent's questions waiting for the user's answers,
 	// in order (questions.go).
 	Questions []Questions

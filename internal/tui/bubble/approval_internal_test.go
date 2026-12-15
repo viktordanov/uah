@@ -115,7 +115,8 @@ func TestApprovalRequiresCurrentFrame(t *testing.T) {
 	assert.False(t, press(draw.Add(-time.Nanosecond)))
 	assert.False(t, press(draw), "clock precision cannot establish which event came first")
 	m.View().OnDraw()
-	assert.True(t, press(draw.Add(time.Nanosecond)), "redrawing the same prompt must not discard a valid key")
+	next, _ = m.onKey(term.KeyPressMsg{Code: 'y', ReceivedAt: draw.Add(time.Nanosecond)})
+	confirmOnce(t, next.(Model))
 }
 
 func TestShortCommandApproval(t *testing.T) {
@@ -308,11 +309,35 @@ func TestApprovalRepeatAfterDesktopWithdrawal(t *testing.T) {
 			a, _ := m.st.PendingApproval()
 			require.Equal(t, "next", a.ID)
 			require.False(t, a.Answered, "a repeat arriving after redraw must not grant access")
-			msg.IsRepeat = false
-			fresh, _ := m.onKey(msg)
-			a, _ = fresh.(Model).st.PendingApproval()
-			assert.True(t, a.Answered)
+			for range 3 {
+				msg.IsRepeat = false
+				msg.ReceivedAt = m.drawnApproval.since.Add(10 * time.Second)
+				fresh, _ := m.onKey(msg)
+				m = fresh.(Model)
+				a, _ = m.st.PendingApproval()
+				require.False(t, a.Answered, "a held key may arrive as ordinary presses")
+				require.NotEmpty(t, a.Selected)
+				m.View().OnDraw()
+			}
+			confirmOnce(t, m)
 		})
+	}
+}
+
+func TestCommandApprovalAfterPromptGap(t *testing.T) {
+	m := New(t.Context(), Deps{})
+	m.w, m.h = 100, 30
+	for i, id := range []string{"first", "later", "after submit"} {
+		if i == 2 {
+			m.st, _ = state.Reduce(m.st, state.Submit{Text: "new request"})
+		}
+		m.st, _ = state.Reduce(m.st, session.ApprovalRequested{ID: id, Command: "check"})
+		m.View().OnDraw()
+		next, _ := m.onKey(term.KeyPressMsg{Code: 'y'})
+		m = next.(Model)
+		a, _ := m.st.PendingApproval()
+		require.Equal(t, i != 1, a.Answered)
+		m.st, _ = state.Reduce(m.st, session.ApprovalResolved{ID: id, Decision: approval.Decline})
 	}
 }
 

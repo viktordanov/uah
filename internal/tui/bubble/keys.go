@@ -299,7 +299,7 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	if !m.currentApprovalKey(a, msg) {
 		// A correction we cannot accept must still disarm the old choice.
 		// Otherwise a later Enter could confirm a broader grant.
-		if a.ComputerUse && a.Selected != "" && (key == "y" || key == "s" || key == "a") {
+		if a.Selected != "" && (key == "y" || key == "s" || key == "a" || key == "p" || key == "w") {
 			return m.dispatch(state.SelectAccess{})
 		}
 		return m, nil
@@ -307,18 +307,33 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	if a.ComputerUse {
 		return m.onComputerApprovalKey(a, key)
 	}
-	switch key {
-	case "y":
-		return m.dispatch(state.Answer{Answer: approval.Approve})
-	case "s", "p":
-		return m.dispatch(state.Answer{Answer: approval.ApprovePrefix})
-	case "a":
-		return m.dispatch(state.Answer{Answer: approval.ApproveTool})
-	case "w":
-		return m.dispatch(state.Answer{Answer: approval.ApproveGrant})
+	if a.Confirm && key == keyEnter && a.Selected != "" {
+		return m.dispatch(state.Answer{Answer: a.Selected})
+	}
+	choice := commandChoice(a, key)
+	if a.Confirm {
+		return m.dispatch(state.SelectAccess{Scope: choice})
+	}
+	if choice != "" {
+		return m.dispatch(state.Answer{Answer: choice})
 	}
 
 	return m, nil
+}
+
+func commandChoice(a state.Approval, key string) approval.Answer {
+	switch {
+	case key == "y":
+		return approval.Approve
+	case (key == "s" || key == "p") && len(a.Prefix) > 0:
+		return approval.ApprovePrefix
+	case key == "a" && a.MCPTool != "":
+		return approval.ApproveTool
+	case key == "w" && a.GrantRoot != "":
+		return approval.ApproveGrant
+	}
+
+	return ""
 }
 
 func (m Model) onComputerApprovalKey(a state.Approval, key string) (term.Model, term.Cmd) {

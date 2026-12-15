@@ -16,7 +16,8 @@ import (
 // one shows as the approval overlay.
 type Approval struct {
 	ComputerUse bool
-	// Selected is the desktop scope awaiting a distinct confirmation key.
+	// Confirm requires a distinct key after selecting an affirmative answer.
+	Confirm        bool
 	Selected       approval.Answer
 	ComputerAccess approval.ComputerAccess
 	ID             string
@@ -35,11 +36,11 @@ type Approval struct {
 	Since    time.Time
 }
 
-// SelectAccess highlights a desktop choice without resolving the request.
+// SelectAccess highlights a choice without resolving the request.
 type SelectAccess struct{ Scope approval.Answer }
 
 func (s *State) selectAccess(e SelectAccess) {
-	if a, ok := s.PendingApproval(); ok && a.ComputerUse && !a.Answered {
+	if a, ok := s.PendingApproval(); ok && (a.ComputerUse || a.Confirm) && !a.Answered {
 		s.Approvals[0].Selected = e.Scope
 	}
 }
@@ -68,8 +69,9 @@ func (s *State) requestApproval(e session.ApprovalRequested) {
 	s.Approvals = append(s.Approvals, Approval{
 		ID: e.ID, Command: e.Command, Justification: e.Justification, Escalation: e.Escalation, Prefix: e.ProposedPrefix,
 		MCPTool: e.MCPTool, GrantRoot: e.GrantRoot, Since: e.At, ComputerUse: e.ComputerUse,
-		ComputerAccess: e.ComputerAccess,
+		ComputerAccess: e.ComputerAccess, Confirm: s.approvalSeen,
 	})
+	s.approvalSeen = true
 	s.toBottom()
 }
 

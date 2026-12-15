@@ -220,6 +220,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		if _, _, ok := commandLine(text); ok {
 			return s.command(text)
 		}
+		s.approvalSeen = false
 		s.toBottom()
 
 		return *s, []Effect{EffSubmit{Text: s.withImages(text)}}
