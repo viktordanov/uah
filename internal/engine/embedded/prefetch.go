@@ -217,13 +217,14 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
 	for _, call := range calls {
-		if call.Name == mcp.ComputerTool && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
+		desktop := p.running != nil && call.Name == mcp.ComputerTool
+		if desktop && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
 			continue
 		}
 		t, ok := p.registry.Resolve(call.Name)
 		// Check after Resolve captures the generation. A clear before
 		// this point blocks even the hook; a later one invalidates the job.
-		if call.Name == mcp.ComputerTool && p.clearing != nil && p.clearing() {
+		if desktop && p.clearing != nil && p.clearing() {
 			continue
 		}
 		g, gated := t.(gatedTranslator)
@@ -322,7 +323,7 @@ func (t prefetched) Translate(ctx tool.Context, call llm.ToolCall) tool.CallStat
 		if call.Name == patch.ToolName {
 			return tool.ErrorStatus("apply_patch paused. Check the current files and instructions before submitting a fresh patch. The earlier call has no matching decision in this run.", 0)
 		}
-		if call.Name == mcp.ComputerTool {
+		if t.p.running != nil && call.Name == mcp.ComputerTool {
 			return tool.ErrorStatus("No desktop action was sent. Wait for earlier tools to finish, then submit one desktop action per response with no other tool calls.", 0)
 		}
 

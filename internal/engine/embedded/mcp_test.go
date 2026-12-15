@@ -559,9 +559,13 @@ func TestEmbedded_MCPBoundsOutputAndChecksArguments(t *testing.T) {
 }
 
 func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
-	for _, mode := range []string{"plain", "server", "policy"} {
+	for _, mode := range []string{"plain", "server", "policy", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
-			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}}, fakellm.Reply{Text: "done"})
+			calls := []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}
+			if mode == "mixed" {
+				calls = append(calls, call("Bash", `{"command":"echo sibling"}`))
+			}
+			e := newEnv(t, fakellm.Reply{Calls: calls}, fakellm.Reply{Text: "done"})
 			runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo ran > hook-ran`}}, nil, e.Workspace)
 			require.NoError(t, err)
 			cfg := embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, Hooks: runner}
@@ -580,6 +584,9 @@ func TestEmbedded_DisabledComputerSkipsHook(t *testing.T) {
 			require.Equal(t, core.StatusOK, ev.finished().Status)
 			reqs := e.llm.Requests()
 			require.Len(t, reqs, 2)
+			if mode == "mixed" {
+				require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "sibling")
+			}
 			if mode != "policy" {
 				require.Contains(t, strings.Join(reqs[1].ToolOutputs, " "), "not available")
 			} else {
