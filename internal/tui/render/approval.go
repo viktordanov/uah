@@ -11,68 +11,67 @@ import (
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
-func (st *Styles) commandApproval(a state.Approval, w int, choices bool) []string {
-	title := "Run this command?"
+type approvalLayout struct {
+	request                  state.Approval
+	width, height            int
+	title, hint              string
+	keys, labels             []string
+	answers                  []approval.Answer
+	app, lines, why, targets []string
+	available, last          int
+}
+
+func (p *approvalLayout) add(key, label string, answer approval.Answer) {
+	p.keys = append(p.keys, key)
+	p.labels = append(p.labels, label)
+	p.answers = append(p.answers, answer)
+}
+
+func (p *approvalLayout) command(a state.Approval, inner int) {
+	p.title = "Run this command?"
 	switch {
 	case a.MCPTool != "":
-		title = "Call this MCP tool?"
+		p.title = "Call this MCP tool?"
 	case a.Escalation:
-		title = "Run outside the sandbox?"
+		p.title = "Run outside the sandbox?"
 	}
-	inner := max(w-4, 1)
-	var body []string
-	if a.Justification != "" {
-		body = append(body, st.italic.Render("Reason: "+oneLine(a.Justification)))
-	}
-	for line := range strings.SplitSeq(strings.TrimRight(a.Command, "\n"), "\n") {
-		body = append(body, st.bold.Render("$ "+line))
-		if len(body) > 8 {
-			body = append(body, st.dim.Render("…"))
-
-			break
-		}
-	}
-	if !choices {
-		return st.panel(title, st.warn.Bold(true), body, "n decline", w)
-	}
-	if a.Answered {
-		return st.panel(title, st.warn.Bold(true), body, "answering…", w)
-	}
-	keys, labels := []string{"y"}, []string{"Yes, proceed"}
-	answers := []approval.Answer{approval.Approve}
-	hint := "y yes"
+	p.add("y", "Yes, proceed", approval.Approve)
+	p.hint = "y yes"
 	if len(a.Prefix) > 0 {
-		keys, labels = append(keys, "s"), append(labels, "Yes, and don't ask again for commands that start with `"+approvalLabel(strings.Join(a.Prefix, " "))+"`")
-		hint += " · s always for the prefix"
-		answers = append(answers, approval.ApprovePrefix)
+		p.add("s", "Yes, and don't ask again for commands that start with `"+approvalLabel(strings.Join(a.Prefix, " "))+"`", approval.ApprovePrefix)
+		p.hint += " · s always for the prefix"
 	}
 	if a.MCPTool != "" {
 		// Codex's MCP prompt says "Allow and don't ask me again".
-		keys, labels = append(keys, "a"), append(labels, "Yes, and don't ask again for this tool")
-		hint += " · a always for the tool"
-		answers = append(answers, approval.ApproveTool)
+		p.add("a", "Yes, and don't ask again for this tool", approval.ApproveTool)
+		p.hint += " · a always for the tool"
 	}
 	if a.GrantRoot != "" {
-		keys, labels = append(keys, "w"), append(labels, "Yes, and allow writes to "+approvalLabel(a.GrantRoot)+" for this session")
-		hint += " · w allow the directory"
-		answers = append(answers, approval.ApproveGrant)
+		p.add("w", "Yes, and allow writes to "+approvalLabel(a.GrantRoot)+" for this session", approval.ApproveGrant)
+		p.hint += " · w allow the directory"
 	}
-	selected := slices.Index(answers, a.Selected)
-	if a.Confirm {
-		hint = "Select, then Enter"
-		if selected >= 0 {
-			hint = "Enter to confirm"
-		}
+	p.add("n", "No, and tell the agent what to do differently", approval.Decline)
+	p.targets = compactChoices(a, inner, p.keys, p.labels, p.answers)
+	if a.Justification != "" {
+		p.why = []string{"Reason: " + oneLine(a.Justification)}
 	}
-	keys, labels = append(keys, "n"), append(labels, "No, and tell the agent what to do differently")
-	// Leave room for the selection marker, shortcut and spaces. Keep
-	// the scope visible even when the confirmation hint replaces the
-	// shortcuts. A compact grant names its target on separate rows.
-	body = append(body, compactChoices(a, inner, keys, labels, append(answers, approval.Decline))...)
-	body = append(body, "")
-	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), selected, inner)...)
+	for line := range strings.SplitSeq(strings.TrimRight(a.Command, "\n"), "\n") {
+		p.lines = append(p.lines, "$ "+untab(line))
+	}
+	// Keep the compact command preview for ordinary prompts. If the
+	// choices would overflow, page the entire command and grant together.
+	if p.rows()+len(p.keys)+3 > p.height || len(p.targets) > 1 {
+		p.lines = wrapApproval(p.lines, inner)
+		p.why = wrapApproval(p.why, inner)
+	}
+}
 
-	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc no", w)
+func wrapApproval(lines []string, inner int) []string {
+	var wrapped []string
+	for _, line := range lines {
+		wrapped = append(wrapped, strings.Split(ansi.Hardwrap(line, inner, true), "\n")...)
+	}
+	return wrapped
 }
 
 const alwaysLabel = "Always"
@@ -125,169 +124,164 @@ func approvalLabel(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s)
 }
 
-type computerLayoutKey struct {
-	id, command, reason string
-	access              approval.ComputerAccess
-	width, height       int
-}
-
-type computerLayout struct {
-	key             computerLayoutKey
-	app, lines, why []string
-	available, last int
-}
-
-// The action can be a whole document. Wrap it once for navigation, fit
-// checks and redraws. Selection and confirmation affect only the controls.
-func (c *Cache) computerPages(a state.Approval, w, h int) *computerLayout {
-	key := computerLayoutKey{a.ID, a.Command, a.Justification, a.ComputerAccess, w, h}
-	if c.computer != nil && c.computer.key == key {
-		return c.computer
-	}
-	p := &computerLayout{key: key}
-	inner := max(w-4, 1)
+func (p *approvalLayout) desktop(a state.Approval, inner int) {
+	p.title = "Allow computer use?"
 	if id := a.ComputerAccess.ID; id != "" {
 		p.app = strings.Split(ansi.Hardwrap("App: "+id, inner, true), "\n")
 	}
-	// Reserve the frame, spacer and all choices on every page. Never
-	// reflow the text when enabling approval on the final page.
-	keys, _, _ := computerChoices(a, inner)
-	p.available = h - 3 - len(keys) - len(p.app)
 	p.lines = strings.Split(ansi.Hardwrap(a.Command, inner, true), "\n")
 	p.why = strings.Split(ansi.Hardwrap(ansi.Wordwrap(oneLine(a.Justification), inner, ""), inner, true), "\n")
-	if n := len(p.lines) + len(p.why); n > p.available {
+	once, session, always := "Allow once", "Allow for this session", "Allow for all sessions"
+	if inner < 4+len(always) {
+		once, session, always = "Once", "Session", alwaysLabel
+	}
+	p.add("y", once, approval.Approve)
+	if a.ComputerAccess.Session {
+		p.add("s", session, approval.ApproveAppSession)
+	}
+	if a.ComputerAccess.Always {
+		p.add("a", always, approval.ApproveAppAlways)
+	}
+	p.add("n", "Decline", approval.Decline)
+}
+
+// A command or desktop action may be a whole document. Wrap it once for
+// navigation, fit checks and redraws. Selection only affects the controls.
+func (c *Cache) approvalPages(a state.Approval, w, h int) *approvalLayout {
+	if p := c.approval; p != nil && p.width == w && p.height == h && p.matches(a) {
+		return p
+	}
+	a.Prefix = slices.Clone(a.Prefix)
+	p := &approvalLayout{request: a, width: w, height: h}
+	inner := max(w-4, 1)
+	if a.ComputerUse {
+		p.desktop(a, inner)
+	} else {
+		p.command(a, inner)
+	}
+	// Reserve the frame, spacer and all choices on every page. Never
+	// reflow the text when enabling approval on the final page.
+	p.available = h - 3 - len(p.keys) - len(p.app)
+	if n := p.rows(); n > p.available {
 		if p.available < 3 || w < panelMin {
 			p.last = -1
 		} else {
-			// Leave room for a page counter and navigation hint.
-			p.available--
+			p.available-- // page counter and navigation hint
 			p.last = (n - 1) / p.available
 		}
 	}
-	c.computer = p
+	c.approval = p
 
 	return p
 }
 
-func (st *Styles) computerPage(a state.Approval, p *computerLayout, page int) []string {
-	const title = "Allow computer use?"
-	w := p.key.width
+func (p *approvalLayout) matches(a state.Approval) bool {
+	r := p.request
+	return r.ID == a.ID && r.Command == a.Command && r.Justification == a.Justification &&
+		r.ComputerUse == a.ComputerUse && r.ComputerAccess == a.ComputerAccess &&
+		r.Escalation == a.Escalation && r.GrantRoot == a.GrantRoot && r.MCPTool == a.MCPTool && slices.Equal(r.Prefix, a.Prefix)
+}
+
+func (p *approvalLayout) rows() int { return len(p.lines) + len(p.why) + len(p.targets) }
+
+func (p *approvalLayout) row(st *Styles, i int) string {
+	// Ordinary approvals put the reason first, desktop prompts put it last.
+	if p.request.ComputerUse {
+		if i < len(p.lines) {
+			return st.bold.Render(p.lines[i])
+		}
+		return st.italic.Render(p.why[i-len(p.lines)])
+	}
+	if i < len(p.why) {
+		return st.italic.Render(p.why[i])
+	}
+	i -= len(p.why)
+	if i < len(p.lines) {
+		return st.bold.Render(p.lines[i])
+	}
+
+	return p.targets[i-len(p.lines)]
+}
+
+func (st *Styles) approvalPage(a state.Approval, p *approvalLayout, page int) []string {
+	w := p.width
 	inner := max(w-4, 1)
 	var body []string
 	for _, line := range p.app {
 		body = append(body, st.bold.Render(line))
 	}
-	start, end := 0, len(p.lines)+len(p.why)
+	start, end := 0, p.rows()
 	if p.last > 0 {
 		page = min(max(page, 0), p.last)
 		body = append(body, st.dim.Render(fmt.Sprintf("%d/%d · PgUp/PgDn", page+1, p.last+1)))
 		start = page * p.available
 		end = min(start+p.available, end)
 	} else if p.last < 0 {
-		end = min(end, p.key.height)
+		end = min(end, p.height)
 	}
 	for i := start; i < end; i++ {
-		if i < len(p.lines) {
-			body = append(body, st.bold.Render(p.lines[i]))
-		} else {
-			body = append(body, st.italic.Render(p.why[i-len(p.lines)]))
-		}
+		body = append(body, p.row(st, i))
 	}
 	if p.last < 0 || page < p.last || w < panelMin {
-		return st.panel(title, st.warn.Bold(true), body, "PgDn · n decline", w)
+		return st.panel(p.title, st.warn.Bold(true), body, "PgDn · n decline", w)
 	}
 	if a.Answered {
-		return st.panel(title, st.warn.Bold(true), body, "answering…", w)
+		return st.panel(p.title, st.warn.Bold(true), body, "answering…", w)
 	}
-	keys, labels, selected := computerChoices(a, inner)
-	hint := "Select, then Enter"
-	if inner < 20 {
-		hint = "Choose"
+	selected := slices.Index(p.answers, a.Selected)
+	hint := p.hint
+	if a.ComputerUse || a.Confirm {
+		hint = "Select, then Enter"
+		if a.ComputerUse && inner < 20 {
+			hint = "Choose"
+		}
+		if selected >= 0 {
+			hint = "Enter to confirm"
+		}
 	}
-	if selected >= 0 {
-		hint = "Enter to confirm"
+	if a.ComputerUse {
+		hint += " · n or esc decline"
+	} else {
+		hint += " · n or esc no"
 	}
 	body = append(body, "")
-	body = append(body, st.choiceRows(keys, labels, make([]string, len(keys)), selected, inner)...)
+	body = append(body, st.choiceRows(p.keys, p.labels, make([]string, len(p.keys)), selected, inner)...)
 
-	return st.panel(title, st.warn.Bold(true), body, hint+" · n or esc decline", w)
+	return st.panel(p.title, st.warn.Bold(true), body, hint, w)
 }
 
-func computerChoices(a state.Approval, inner int) ([]string, []string, int) {
-	once, session, always := "Allow once", "Allow for this session", "Allow for all sessions"
-	if inner < 4+len(always) {
-		once, session, always = "Once", "Session", alwaysLabel
-	}
-	selected := -1
-	var keys, labels []string
-	add := func(key, label string, scope approval.Answer) {
-		if a.Selected == scope {
-			selected = len(keys)
-		}
-		keys = append(keys, key)
-		labels = append(labels, label)
-	}
-	add("y", once, approval.Approve)
-	if a.ComputerAccess.Session {
-		add("s", session, approval.ApproveAppSession)
-	}
-	if a.ComputerAccess.Always {
-		add("a", always, approval.ApproveAppAlways)
-	}
-	add("n", "Decline", approval.Decline)
-
-	return keys, labels, selected
-}
-
-// LastComputerPage is the first page where approval is allowed, or -1
+// LastApprovalPage is the first page where approval is allowed, or -1
 // if the terminal cannot show the target and controls together.
-func (c *Cache) LastComputerPage(a state.Approval, w, h int) int {
+func (c *Cache) LastApprovalPage(a state.Approval, w, h int) int {
 	if w < panelMin || h < 1 {
 		return -1
 	}
-	return c.computerPages(a, w, h).last
+	return c.approvalPages(a, w, h).last
 }
 
 // ApprovalFits reports whether the prompt can be reviewed without losing
 // its command or controls to vertical clipping.
 func (c *Cache) ApprovalFits(a state.Approval, w, h int) bool {
-	if w < panelMin || h < 1 {
-		return false
-	}
-	if a.ComputerUse {
-		return c.LastComputerPage(a, w, h) >= 0
-	}
-
-	return len(c.styles.commandApproval(a, w, true)) <= h
+	return c.LastApprovalPage(a, w, h) >= 0
 }
 
 // A short terminal gives up the composer and transcript before any part
 // of the action. If even that isn't enough, show the target and wait.
 func (c *Cache) approvalScreen(s state.State, above int, f Frame) ([]string, bool) {
 	a, ok := s.PendingApproval()
-	if !a.ComputerUse {
-		c.computer = nil
-	}
 	if !ok {
+		c.approval = nil
 		return nil, false
 	}
-	var panel []string
-	var last int
-	if a.ComputerUse {
-		p := c.computerPages(a, f.Width, f.Height)
-		panel, last = c.styles.computerPage(a, p, f.ApprovalPage), p.last
-	} else {
-		panel = c.styles.commandApproval(a, f.Width, true)
-	}
+	p := c.approvalPages(a, f.Width, f.Height)
+	panel := c.styles.approvalPage(a, p, f.ApprovalPage)
+	last := p.last
 	// Reserve the draft, its two band rows, a blank and the footer.
 	below := strings.Count(f.Composer, "\n") + 1 + 4
 	if last == 0 && f.Width >= panelMin && above+len(panel)+below <= f.Height {
 		return panel, false
 	}
 	if last < 0 || f.Width < panelMin || len(panel) > f.Height {
-		if !a.ComputerUse {
-			panel = c.styles.commandApproval(a, f.Width, false)
-		}
 		prompt := ansi.Truncate("Enlarge to review · n to decline", f.Width, "…")
 		panel = append([]string{prompt}, panel[:min(len(panel), f.Height-1)]...)
 	}

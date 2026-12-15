@@ -304,14 +304,29 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 		}
 		return m, nil
 	}
-	if a.ComputerUse {
-		return m.onComputerApprovalKey(a, key)
+
+	return m.onApprovalPage(a, key)
+}
+
+// Only the last page offers affirmative choices. Going back disarms
+// the selection so a later Enter cannot confirm it by accident.
+func (m Model) onApprovalPage(a state.Approval, key string) (term.Model, term.Cmd) {
+	page, last := m.currentApprovalPage(), m.cache.LastApprovalPage(a, m.w, m.h)
+	switch {
+	case key == keyPgDown && page < last:
+		m.approvalID, m.approvalPage = a.ID, page+1
+		return m, nil
+	case key == keyPgUp && page > 0:
+		m.approvalID, m.approvalPage = a.ID, page-1
+		return m.dispatch(state.SelectAccess{})
+	case page != last:
+		return m, nil
 	}
-	if a.Confirm && key == keyEnter && a.Selected != "" {
+	if (a.ComputerUse || a.Confirm) && key == keyEnter && a.Selected != "" {
 		return m.dispatch(state.Answer{Answer: a.Selected})
 	}
-	choice := commandChoice(a, key)
-	if a.Confirm {
+	choice := approvalChoice(a, key)
+	if a.Confirm || a.ComputerUse {
 		return m.dispatch(state.SelectAccess{Scope: choice})
 	}
 	if choice != "" {
@@ -321,10 +336,17 @@ func (m Model) onApprovalKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	return m, nil
 }
 
-func commandChoice(a state.Approval, key string) approval.Answer {
+func approvalChoice(a state.Approval, key string) approval.Answer {
 	switch {
 	case key == "y":
 		return approval.Approve
+	case a.ComputerUse:
+		if key == "s" && a.ComputerAccess.Session {
+			return approval.ApproveAppSession
+		}
+		if key == "a" && a.ComputerAccess.Always {
+			return approval.ApproveAppAlways
+		}
 	case (key == "s" || key == "p") && len(a.Prefix) > 0:
 		return approval.ApprovePrefix
 	case key == "a" && a.MCPTool != "":
@@ -334,32 +356,6 @@ func commandChoice(a state.Approval, key string) approval.Answer {
 	}
 
 	return ""
-}
-
-func (m Model) onComputerApprovalKey(a state.Approval, key string) (term.Model, term.Cmd) {
-	page, last := m.currentApprovalPage(), m.cache.LastComputerPage(a, m.w, m.h)
-	switch {
-	case key == keyPgDown && page < last:
-		m.approvalID, m.approvalPage = a.ID, page+1
-	case key == keyPgUp && page > 0:
-		m.approvalID, m.approvalPage = a.ID, page-1
-	case page != last:
-		return m, nil
-	case key == keyEnter && a.Selected != "":
-		return m.dispatch(state.Answer{Answer: a.Selected})
-	// Most terminals send held keys as fresh presses. Selection alone
-	// never grants access; Enter must follow a draw of the chosen scope.
-	case key == "y":
-		return m.dispatch(state.SelectAccess{Scope: approval.Approve})
-	case key == "s" && a.ComputerAccess.Session:
-		return m.dispatch(state.SelectAccess{Scope: approval.ApproveAppSession})
-	case key == "a" && a.ComputerAccess.Always:
-		return m.dispatch(state.SelectAccess{Scope: approval.ApproveAppAlways})
-	case a.Selected == "":
-		return m, nil
-	}
-
-	return m.dispatch(state.SelectAccess{})
 }
 
 func (m Model) onPickerKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {

@@ -18,7 +18,7 @@ import (
 
 // Cache keeps the rendered lines of finished items per width.
 type Cache struct {
-	computer *computerLayout // only the current approval
+	approval *approvalLayout // only the current approval
 	// styles are the theme's styles the frames draw with.
 	styles      *Styles
 	entries     map[string]cacheEntry

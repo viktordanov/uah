@@ -119,8 +119,8 @@ func TestComputerApprovalRedraw(t *testing.T) {
 		t.Helper()
 		s := base()
 		s.Approvals = []state.Approval{a}
-		last := render.NewCache(render.Amber).LastComputerPage(a, f.Width, f.Height)
-		assert.Equal(t, last, c.LastComputerPage(a, f.Width, f.Height))
+		last := render.NewCache(render.Amber).LastApprovalPage(a, f.Width, f.Height)
+		assert.Equal(t, last, c.LastApprovalPage(a, f.Width, f.Height))
 		assert.Equal(t, last >= 0, c.ApprovalFits(a, f.Width, f.Height))
 		for _, page := range []int{0, last / 2, last} {
 			f.ApprovalPage = page
@@ -152,7 +152,7 @@ func BenchmarkComputerApprovalRedraw(b *testing.B) {
 	a, _ := s.PendingApproval()
 	c := render.NewCache(render.Amber)
 	f := render.Frame{Width: 80, Height: 24}
-	last := c.LastComputerPage(a, f.Width, f.Height)
+	last := c.LastApprovalPage(a, f.Width, f.Height)
 	b.ReportAllocs()
 	for b.Loop() {
 		f.ApprovalPage = (f.ApprovalPage + 1) % (last + 1)
