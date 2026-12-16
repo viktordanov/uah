@@ -17,6 +17,77 @@ import (
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
+func TestHistoryPageEvictsAndRestoresPresentation(t *testing.T) {
+	all := savedRuns(9)
+	special := &all.Runs[3]
+	special.Events = []core.Event{
+		messageWith("m3", ref('a')),
+		called("1", "Bash", "date"), called("2", "Bash", "pwd"),
+		finishCommand(1), finishCommand(2),
+		engine.AgentUpdated{At: t0, ID: "helper", Nickname: "Ada", State: engine.AgentRunning},
+	}
+	tail := state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[8:], OlderRuns: 8}
+	s, _ := apply(opened(), state.GraphicsReported{Base: 91}, tail)
+	var sources [8]state.HistorySource
+	read := func(i int) (state.HistoryPrepended, error) {
+		t.Helper()
+		p, err := state.PrepareHistory(t.Context(), t0, "", state.HistoryLoaded{
+			SessionID: all.SessionID, Runs: all.Runs[i : i+1], OlderRuns: i,
+		})
+		require.NoError(t, err)
+		err = p.From(t.Context(), &sources[i], "")
+
+		return p, err
+	}
+	for i := 7; i >= 0; i-- {
+		p, err := read(i)
+		require.NoError(t, err)
+		s, _ = answer(apply(s, p))
+	}
+	require.Negative(t, s.Order("msg:m3"))
+	require.Len(t, s.Agents(), 1)
+	s, _ = apply(s, engine.AgentUpdated{At: t0, ID: "helper", State: engine.AgentCompleted})
+	require.Equal(t, engine.AgentCompleted, s.Agents()[0].Detail)
+
+	load := func() {
+		t.Helper()
+		s, _ = apply(s, state.ScrollBy{Lines: 1}, state.Anchored{At: at("msg:m3", 2, 0), Scroll: 18, Width: 100})
+		for steps := 0; s.HistoryNeeded() != nil; steps++ {
+			require.Less(t, steps, 3)
+			for i := range sources {
+				if s.HistoryNeeded() == &sources[i] {
+					p, err := read(i)
+					require.NoError(t, err)
+					s, _ = answer(apply(s, p))
+					break
+				}
+			}
+		}
+	}
+	load()
+	totals := s.Totals
+	require.False(t, groupFor(t, &s, 1).Expanded)
+	s, _ = apply(s, state.ToggleToolGroup{Key: "call:1"}, state.MousePress{At: at("msg:m3", 2, 0), When: t0}, state.MouseDrag{At: at("msg:m4", 2, 1)}, state.ScrollToBottom{})
+	require.GreaterOrEqual(t, s.Order("msg:m3"), 0)
+	require.True(t, groupFor(t, &s, 1).Expanded)
+	s, _ = apply(s, state.ClearSelection{})
+	require.Negative(t, s.Order("msg:m3"))
+	_, found := s.Graphics.Image(ref('a'))
+	require.False(t, found)
+	load()
+	require.True(t, groupFor(t, &s, 1).Expanded)
+	_, found = s.Graphics.Image(ref('a'))
+	require.True(t, found)
+	require.Len(t, s.Agents(), 1)
+	require.Equal(t, engine.AgentCompleted, s.Agents()[0].Detail)
+	require.Equal(t, totals, s.Totals)
+
+	// A replacement log must not borrow the previous image or open group.
+	special.Events[0] = core.UserMessage{ID: "m3", Text: "repaired"}
+	_, err := read(3)
+	require.ErrorContains(t, err, "changed")
+}
+
 func TestHistoryPageKeepsLiveRowsSelectionImagesAndTotals(t *testing.T) {
 	all := savedRuns(3)
 	all.Runs[0].Events[0] = messageWith("m0", ref('a'))

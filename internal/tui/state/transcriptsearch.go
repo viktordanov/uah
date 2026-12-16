@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // Searching the transcript: / while going back, or /search, opens a query
@@ -34,6 +36,7 @@ type TranscriptSearch struct {
 	// removes items. Prepends change first. Edits and appends do neither.
 	positions *itemEdits
 	first     int
+	leaving   bool // Esc while the match's page is still loading
 }
 
 // Key is the item the search shows, or "" for none.
@@ -72,6 +75,7 @@ type (
 	Found struct {
 		Gen  int
 		Keys []string
+		Err  error
 	}
 
 	// EffFindInTranscript looks for Query in Docs off the update loop and
@@ -94,9 +98,10 @@ type ContinueFind struct {
 
 func (ContinueFind) effect() {}
 
-// SearchDoc is an item's text, as a search sees it.
+// SearchDoc holds either an item's text or an evicted page to scan.
 type SearchDoc struct {
 	Key, Text string
+	Page      *HistorySource
 }
 
 const findNoMatch = "no match"
@@ -112,6 +117,14 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 	case ContinueFind:
 		return s.resumeFind(e.gen, &e, nil), true
 	case Found:
+		if e.Err != nil && s.Find != nil && s.Find.Searching && s.findGen == e.Gen {
+			s.Find, s.Status = nil, ""
+			s.ShowToast(historyFailure, s.Now)
+			s.notice(session.LevelError, "Search interrupted. "+e.Err.Error())
+
+			return nil, true
+		}
+
 		return s.resumeFind(e.Gen, nil, e.Keys), true
 	}
 	f := s.Find
@@ -171,6 +184,7 @@ func (s *State) find() []Effect {
 	f := s.Find
 	s.findGen++
 	f.Keys, f.At, f.Searching = nil, -1, f.Query != ""
+	f.leaving = false
 	s.Status = s.findHint()
 	if f.Query == "" || s.OlderRuns > 0 { // wait for the full transcript before claiming a match count
 		return nil
@@ -208,6 +222,18 @@ func (s *State) findDocs(step ContinueFind) []Effect {
 	stop := min(step.end, step.next+batch)
 	for ; step.next < stop; step.next++ {
 		it := &s.Items[step.next]
+		if it.Kind == KindHistoryPage {
+			span := &s.archive.pages[s.archive.cold[it.Key]-1]
+			if span.query == s.Find.Query {
+				// This page was read for the current search. Keep only
+				// matching keys instead of snapshots of every message.
+				for _, key := range span.hits {
+					step.docs = append(step.docs, SearchDoc{Key: key, Text: span.query})
+				}
+			} else {
+				step.docs = append(step.docs, SearchDoc{Page: span.source})
+			}
+		}
 		if (it.Kind == KindUser || it.Kind == KindAssistant) && it.Text != "" {
 			step.docs = append(step.docs, SearchDoc{Key: it.Key, Text: it.Text})
 		}
@@ -224,6 +250,11 @@ func (s *State) findDocs(step ContinueFind) []Effect {
 // possible; otherwise the window returns to the bottom.
 func (s *State) leaveFind() {
 	key := s.Find.Key()
+	if s.archive.cold[key] != 0 && s.canBacktrack() {
+		s.Find.leaving = true
+
+		return
+	}
 	s.Find, s.Status = nil, ""
 	if !s.canBacktrack() || (s.OlderRuns == 0 && len(s.rewindTargets()) == 0) {
 		s.Backtrack = nil
@@ -235,9 +266,13 @@ func (s *State) leaveFind() {
 		return
 	}
 	at := s.Order(key)
-	for _, i := range slices.Backward(s.rewindTargets()) {
+	for _, k := range slices.Backward(s.rewindTargets()) {
+		i := s.Order(k)
+		if page := s.archive.cold[k]; page > 0 {
+			i = s.Order(s.archive.pages[page-1].marker)
+		}
 		if i <= at {
-			s.Backtrack.Key = s.Items[i].Key
+			s.Backtrack.Key = k
 
 			return
 		}

@@ -118,6 +118,7 @@ func (head *frontSpace[T]) push(rows []T, next T) []T {
 
 func (s *State) resetItems() {
 	s.Items, s.itemHead, s.index = nil, nil, itemPositions{}
+	s.archive = historyArchive{}
 	s.runningShells = 0
 	s.agentIDs, s.agentHead, s.streaming = nil, nil, nil
 	s.TranscriptGen++

@@ -173,10 +173,8 @@ type Model struct {
 	// prompts appends to the history file in order (nil without one).
 	prompts *history.Recorder
 	// calls keeps the session calls in the order Update made them.
-	calls *calls
-	// findGen is the newest transcript search's generation, so a stale
-	// one stops early (find.go).
-	findGen *atomic.Int64
+	calls  *calls
+	search *searchWork
 	// transcriptGen lets a delayed file preview skip a replaced transcript.
 	transcriptGen *atomic.Int64
 	// pointer is where the mouse is while a drag selects text, and
@@ -226,7 +224,7 @@ func New(ctx context.Context, deps Deps) Model {
 		ctx: ctx, deps: deps, st: st,
 		cache: render.NewCache(render.Amber), theme: render.Amber, composer: newComposer(render.NewStyles(render.Amber)),
 		drawnApproval: &shownApproval{},
-		calls:         &calls{}, findGen: &atomic.Int64{}, transcriptGen: &atomic.Int64{},
+		calls:         &calls{}, search: &searchWork{}, transcriptGen: &atomic.Int64{},
 	}
 	if deps.History != nil {
 		m.prompts = history.NewRecorder(*deps.History)
@@ -306,7 +304,7 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 			nm.st, _ = state.Reduce(nm.st, state.TakeIn{})
 		}
 		if m.st.Find != nil && (nm.st.Find == nil || !nm.st.Find.Searching) {
-			nm.findGen.Store(0)
+			nm.search.stop()
 		}
 		if nm.transcriptGen != nil && nm.transcriptGen.Load() != nm.st.TranscriptGen {
 			nm.transcriptGen.Store(nm.st.TranscriptGen)

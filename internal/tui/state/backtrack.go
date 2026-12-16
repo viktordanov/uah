@@ -120,7 +120,7 @@ func (s *State) startBacktrack() {
 
 		return
 	}
-	s.Backtrack, s.Status = &Backtrack{Key: s.Items[targets[len(targets)-1]].Key}, backtrackHint
+	s.Backtrack, s.Status = &Backtrack{Key: targets[len(targets)-1]}, backtrackHint
 }
 
 // resumeBacktrack consumes only newly prepended, distinct rows. Earlier
@@ -150,13 +150,16 @@ func (s *State) resumeBacktrack(added int) {
 	b.Earlier, s.Status = 0, backtrackHint
 }
 
-// rewindTargets are the indexes of the messages you can go back to: yours,
-// delivered to the agent.
-func (s *State) rewindTargets() []int {
-	var out []int
-	for i, it := range s.Items {
-		if it.Kind == KindUser && it.Input == InputDelivered {
-			out = append(out, i)
+// Delivered prompt keys survive eviction. Read the selected page before
+// offering the prompt and any attached images to the composer.
+func (s *State) rewindTargets() []string {
+	var out []string
+	for i := range s.Items {
+		it := &s.Items[i]
+		if it.Kind == KindHistoryPage {
+			out = append(out, s.archive.pages[s.archive.cold[it.Key]-1].users...)
+		} else if it.Kind == KindUser && it.Input == InputDelivered {
+			out = append(out, it.Key)
 		}
 	}
 
@@ -182,7 +185,7 @@ func (s *State) moveBacktrack(delta int) {
 	delta -= s.Backtrack.Earlier
 	s.Backtrack.Earlier = 0
 	targets := s.rewindTargets()
-	at := slices.IndexFunc(targets, func(i int) bool { return s.Items[i].Key == s.Backtrack.Key })
+	at := slices.Index(targets, s.Backtrack.Key)
 	if at < 0 {
 		s.Backtrack, s.Status = nil, ""
 
@@ -195,13 +198,13 @@ func (s *State) moveBacktrack(delta int) {
 		s.Status = backtrackHint
 	}
 	at = min(max(at+delta, 0), len(targets)-1)
-	s.Backtrack.Key = s.Items[targets[at]].Key
+	s.Backtrack.Key = targets[at]
 }
 
 // selectBacktrack asks the session to go back and puts the message, with
 // its images, in the composer, as Codex reopens the prompt for editing.
 func (s *State) selectBacktrack() []Effect {
-	if s.Backtrack.Earlier > 0 {
+	if s.Backtrack.Earlier > 0 || s.archive.cold[s.Backtrack.Key] != 0 {
 		return nil
 	} // the requested target is still being read
 	it, ok := s.Item(s.Backtrack.Key)
@@ -209,6 +212,7 @@ func (s *State) selectBacktrack() []Effect {
 	if !ok {
 		return nil
 	}
+	s.archive.rewind = it.Key
 	s.toBottom()
 	draft, _ := s.onImages(DraftRestored{Text: cmp.Or(it.Raw, it.Text)})
 
@@ -219,6 +223,7 @@ func (s *State) selectBacktrack() []Effect {
 // it and everything after it leave, as Codex's transcript ends before the
 // reverted turn.
 func (s *State) onRewound(e engine.Rewound) {
+	s.archive.rewind = ""
 	s.setContextUsed(e.Tokens)
 	i, ok := s.index.at("msg:" + e.MessageID)
 	if !ok {
@@ -231,10 +236,11 @@ func (s *State) onRewound(e engine.Rewound) {
 	clear(s.Items[i:])
 	s.Items = s.Items[:i]
 	s.index.cut(i)
+	s.cutArchive(i)
 	s.forgetImages()
 	s.streaming = nil // a rewind needs an idle session, so none is left; none may outlive its item
 	s.agentIDs = slices.DeleteFunc(s.agentIDs, func(id string) bool {
-		_, kept := s.index.at("agent:" + id)
+		_, kept := s.Item("agent:" + id)
 
 		return !kept
 	})

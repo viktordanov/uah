@@ -45,12 +45,17 @@ func (m Model) onSize(msg term.WindowSizeMsg) (term.Model, term.Cmd) {
 		m.st, _ = state.Reduce(m.st, state.SelectAccess{})
 	}
 	m.w, m.h = msg.Width, msg.Height
+	var effects []state.Effect
+	m.st, effects = state.Reduce(m.st, state.HistoryResize(m.h))
+	cmds := m.apply(effects)
 	m.resizeComposer()
 	if resized && m.st.Graphics.On {
-		return m.dispatch(state.ImagesRefit{})
+		next, refit := m.dispatch(state.ImagesRefit{})
+
+		return next, term.Batch(append(cmds, refit)...)
 	}
 
-	return m, nil
+	return m, term.Batch(cmds...)
 }
 
 // onGraphics takes the terminal's report that it draws images, and the

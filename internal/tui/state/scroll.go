@@ -24,12 +24,14 @@ type TailVersion struct {
 // the window's width.
 type Anchored struct {
 	At     TextPos
+	First  string
 	Tail   TailVersion
 	Scroll int
 	Width  int
 	// PastTop counts rows the frame could not walk before the first
 	// loaded row. Only the part requested by a scroll can carry over.
-	PastTop, Height int
+	PastTop, PastBottom, Height int
+	ColdTop                     bool
 	// LeftTopEdge stops a drag's deferred upward steps as soon as the
 	// held pointer leaves the top, even before another tick or release.
 	LeftTopEdge bool
@@ -49,6 +51,14 @@ func (s State) CanScrollTranscript() bool {
 type ContinueScroll struct{}
 
 func (s *State) continueScroll() {
+	if s.PendingScroll < 0 {
+		step := max(s.PendingScroll, -max(1, s.anchorLayout.height))
+		left := s.PendingScroll - step
+		s.scrollBy(step, 0)
+		s.PendingScroll = left
+
+		return
+	}
 	if step := min(s.PendingScroll, max(1, s.anchorLayout.height)); step > 0 {
 		// Spend explicit input first. The edge timer's contribution
 		// remains cancellable even when this step spans another page.
@@ -71,7 +81,7 @@ type layout struct {
 // A downward step can exhaust an estimated Scroll before the real end.
 // Keep its starting row until the renderer reports where it landed.
 func (s State) Pinned() bool {
-	return s.Scroll > 0 || s.PendingScroll > 0 || s.moveFrom.Key != "" || (s.Selection != nil && s.Selection.Dragging && s.Selection.moved)
+	return s.Scroll > 0 || s.PendingScroll != 0 || s.moveFrom.Key != "" || (s.Selection != nil && s.Selection.Dragging && s.Selection.moved)
 }
 
 // anchored takes the window the shell drew. More lines below the same
@@ -86,11 +96,15 @@ func (s *State) anchored(e Anchored) {
 		s.NewBelow = true
 	}
 	s.anchorTail = e.Tail
+	s.historyTop = e.First
+	if s.moveLines < 0 && e.PastBottom > 0 {
+		s.PendingScroll -= min(-s.moveLines, e.PastBottom)
+	}
 	if s.moveLines > 0 && e.PastTop > 0 {
 		// A short transcript can also leave empty rows above its first
 		// item. Carry only the requested movement, including earlier
 		// steps queued while this page was being read.
-		if s.OlderRuns > 0 {
+		if s.OlderRuns > 0 || e.ColdTop {
 			missed := min(s.moveLines, e.PastTop)
 			s.PendingScroll += missed
 			s.pendingEdge += min(s.moveEdge, missed)
@@ -170,10 +184,11 @@ func (s *State) follow() {
 	// Cancel unspent rows when another view takes over. Waiting until
 	// the read finishes would let a quick open and cancel move the
 	// original window, depending on when the page arrived.
-	if s.PendingScroll > 0 && (s.ViewShown() || !s.CanScrollTranscript()) {
+	if s.PendingScroll != 0 && (s.ViewShown() || !s.CanScrollTranscript()) {
 		s.clearPendingScroll()
 	}
 	if !s.Pinned() {
+		s.historyTop = ""
 		s.Anchor, s.NewBelow = TextPos{}, false
 		s.moveFrom, s.moveLines, s.moveEdge, s.moveReveal = TextPos{}, 0, 0, ""
 	}
@@ -201,6 +216,9 @@ func (s State) ScrollStart() (TextPos, int) {
 }
 
 func (s *State) scrollBy(n, edge int) {
+	if n > 0 && s.PendingScroll < 0 {
+		s.clearPendingScroll()
+	}
 	s.moveReveal = ""
 	if s.Anchor.Key != "" {
 		s.moveFrom, s.moveLines, s.moveEdge = s.Anchor, 0, 0
@@ -208,7 +226,7 @@ func (s *State) scrollBy(n, edge int) {
 	if edge < 0 {
 		// Reversing a held drag cancels its own upward movement.
 		s.stopEdgeScroll()
-	} else if n < 0 {
+	} else if n < 0 && s.PendingScroll >= 0 {
 		s.clearPendingScroll()
 	}
 	s.moveLines += n

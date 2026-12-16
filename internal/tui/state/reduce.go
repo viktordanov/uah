@@ -26,6 +26,7 @@ func Reduce(s State, ev any) (State, []Effect) {
 	}
 	s, effects := reduce(s, ev)
 	s.follow()
+	s.fitHistory()
 	if len(s.unlinked) > 0 {
 		effects = append(effects, s.resolveLinks()...)
 	}
@@ -286,6 +287,8 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		s.continueScroll()
 	case Anchored:
 		s.anchored(e)
+	case HistoryResize:
+		s.historyHeight = int(e)
 	case StepEffort:
 		return s.stepEffort(e.Delta)
 	case CycleAdaptive:

@@ -277,8 +277,8 @@ func working(it Item) bool {
 func (s State) Agents() []Item {
 	out := make([]Item, 0, len(s.agentIDs))
 	for _, id := range s.agentIDs {
-		if i, ok := s.index.at("agent:" + id); ok {
-			out = append(out, s.Items[i])
+		if agent, ok := s.Item("agent:" + id); ok {
+			out = append(out, agent)
 		}
 	}
 

@@ -18,6 +18,9 @@ type HistoryPrepended struct {
 	OlderStats session.RunStats // indexed totals for the remaining directories
 	Err        error
 	prepared   *State
+	source     *HistorySource
+	matches    []string
+	query      string
 }
 
 // PrepareHistory replays a deferred page on the reader's goroutine. Each
@@ -86,6 +89,7 @@ func (s *State) withDeferred(remaining int, stats session.RunStats) {
 		s.ContextUsed = stats.ContextHint
 	}
 	if remaining == 0 {
+		s.archive.seen = nil
 		s.replayed = nil
 
 		return
@@ -111,6 +115,9 @@ func (s *State) dismissHistoryFailure() {
 // text selection or pinned last row can change while the page is read.
 // Synchronous replay can continue the live key sequence directly.
 func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
+	if e.source != nil && e.source.page != 0 {
+		return s.restorePage(e)
+	}
 	if s.OlderRuns == 0 {
 		return *s, nil
 	}
@@ -140,7 +147,10 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 		s.nextNoticeN = replay.nextNoticeN
 		older = &replay
 	}
-	added := s.prependItems(older, e.Remaining > 0)
+	added := s.prependItems(older, e.Remaining > 0, e.source)
+	if e.source != nil && added > 0 {
+		s.archivePage(e, added)
+	}
 	if !s.contextSet && older.contextSet {
 		s.setContextUsed(older.ContextUsed)
 	}
@@ -165,12 +175,19 @@ func (s *State) prependHistory(e HistoryPrepended) (State, []Effect) {
 	return *s, nil
 }
 
-func (s *State) prependItems(older *State, more bool) int {
+func (s *State) prependItems(older *State, more bool, source *HistorySource) int {
 	items := older.Items[:0]
 	var ids []string
 	for i := range older.Items {
 		it := &older.Items[i]
-		if _, exists := s.index.at(it.Key); exists {
+		if _, exists := s.index.at(it.Key); exists || s.archive.cold[it.Key] != 0 || s.archive.seen[it.Key] != 0 {
+			if source != nil {
+				if source.skip == nil {
+					source.skip = make(map[string]bool)
+				}
+				source.skip[it.Key] = true
+			}
+
 			continue // an item in both pages keeps the newer update
 		}
 		if it.Agent != nil {
@@ -200,13 +217,18 @@ func (s *State) prependItems(older *State, more bool) int {
 		}
 	}
 	s.index.prompts = s.index.promptHead.prepend(s.index.prompts, prompts, more)
-	if len(items) != len(older.Items) || s.ShowReasoning != older.ShowReasoning {
+	if len(items) != len(older.Items) || s.groupingChanged(older) {
 		// A duplicate call or a newly visible summary changes the
 		// boundaries. Re-form only the prepended groups.
 		s.rebuildGroups(0, len(items), false)
 	}
 
 	return len(items)
+}
+
+func (s *State) groupingChanged(older *State) bool {
+	return s.ShowReasoning != older.ShowReasoning || s.NoEditGroups != older.NoEditGroups ||
+		s.NoAdvisorGroups != older.NoAdvisorGroups || s.NoAgentGroups != older.NoAgentGroups
 }
 
 func copyAgentTime(dst, src map[string]time.Time, id string) map[string]time.Time {

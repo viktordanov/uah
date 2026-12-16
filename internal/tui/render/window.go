@@ -16,13 +16,16 @@ type rowPoint struct{ item, line int }
 const exactTailItems = 64
 
 type viewport struct {
-	s       *state.State
-	c       *Cache
-	w, h    int
-	head    []string
-	drawn   map[int][]string
-	pastTop int
-	exact   int // walk a whole key step even if the composer leaves few transcript rows
+	s          *state.State
+	c          *Cache
+	w, h       int
+	head       []string
+	drawn      map[int][]string
+	pastTop    int
+	pastBottom int
+	gap        bool
+	coldTop    bool
+	exact      int // walk a whole key step even if the composer leaves few transcript rows
 }
 
 func (v *viewport) lines(i int) []string {
@@ -45,8 +48,13 @@ func (v *viewport) lines(i int) []string {
 
 // seek finds the first visible row from item i in the given direction.
 func (v *viewport) seek(i, dir int) rowPoint {
+	v.gap = false
 	for ; i >= -1 && i < len(v.s.Items); i += dir {
 		if i >= 0 {
+			if v.s.Items[i].Kind == state.KindHistoryPage {
+				v.gap = true
+				return rowPoint{item: -2}
+			}
 			if dir < 0 {
 				i = groupStart(v.s, i)
 			} else if g := v.s.ToolGroup(&v.s.Items[i]); g != nil && !g.Expanded && g.First != v.s.Items[i].Key {
@@ -89,6 +97,9 @@ func (v *viewport) move(p rowPoint, n int) rowPoint {
 				// Include any excess while locating the endpoint as well
 				// as while filling the window above it.
 				v.pastTop += -n - left
+				v.coldTop = v.gap
+			} else if v.gap {
+				v.pastBottom += n - left
 			}
 
 			return p
@@ -114,7 +125,7 @@ func (v *viewport) endpoint() rowPoint {
 	at, delta := v.s.ScrollStart()
 	// A negative delta always walks down from the anchor. Only an
 	// upward jump can be absolute. End uses ScrollToBottom directly.
-	if at.Key != "" && v.s.Pinned() && delta <= v.exact {
+	if at.Key != "" && v.s.Pinned() && (delta <= v.exact || v.s.HasColdHistory()) {
 		if i := v.s.Order(at.Key); i >= -1 {
 			p := v.seek(i, -1)
 			switch p.item {
@@ -138,8 +149,13 @@ func (v *viewport) endpoint() rowPoint {
 			return end
 		}
 	}
+
+	return v.absoluteEnd()
+}
+
+func (v *viewport) absoluteEnd() rowPoint {
 	i, remaining := len(v.s.Items)-1, v.s.Scroll
-	if len(v.s.Items) > exactTailItems && remaining > v.exact {
+	if len(v.s.Items) > exactTailItems && remaining > v.exact && !v.s.HasColdHistory() {
 		for ; i >= 0 && remaining > 2*v.h; i-- {
 			n := v.height(i)
 			if n > remaining {
@@ -253,11 +269,13 @@ func transcript(s state.State, c *Cache, frame Frame, height int, head []string)
 		out = append(make([]string, pad, height), out...)
 	}
 	c.scrolled, c.bottom = v.below(last), state.TextPos{}
-	c.maxScroll, c.pastTop = -1, 0
-	if v.atTop(first) {
+	c.maxScroll, c.pastTop, c.pastBottom, c.first = -1, 0, v.pastBottom, ""
+	c.coldTop = v.coldTop
+	if v.atTop(first) || v.coldTop {
 		c.maxScroll, c.pastTop = c.scrolled, v.pastTop
 	}
 	if len(refs) > 0 {
+		c.first = refs[0].Key
 		c.bottom = refs[len(refs)-1]
 	}
 	if len(refs) == height && v.pinPrompt(first, out) {
