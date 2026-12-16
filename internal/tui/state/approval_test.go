@@ -11,6 +11,13 @@ import (
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
+func TestApproval_ComputerCommandNotice(t *testing.T) {
+	s, _ := apply(state.New(t0), session.ApprovalRequested{At: t0, ID: "cu", ComputerUse: true,
+		Command: "List Mac applications\nCommand: \"'./report  daily.sh'\""},
+		session.ApprovalResolved{At: t0, ID: "cu", Decision: approval.Decline})
+	assert.Equal(t, `✗ declined: List Mac applications Command: "'./report  daily.sh'"`, s.Items[len(s.Items)-1].Text)
+}
+
 func TestApproval_ComputerUse(t *testing.T) {
 	s, _ := apply(state.New(t0), session.ApprovalRequested{At: t0, ID: "cu", ComputerUse: true,
 		ComputerAccess: approval.ComputerAccess{ID: "com.apple.Notes", Session: true}})
