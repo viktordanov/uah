@@ -24,7 +24,7 @@ A session owns its settings, a message queue, at most one live run, pending appr
 
 Each run passes the session’s child identity to the engine in `Options.Subagent`. A direct resume checks the saved parent and `subagent` source as well as the ID and launch options. An older child with a plain UUID can therefore hand new tool results to its parent and cannot acquire desktop access on resume.
 
-`Open` starts one goroutine, `loop`, that owns all session state. Every public method (`Submit`, `SteerNow`, `SteerQueued`, `Interrupt`, `Withdraw`, `SetSettings`, `Compact`, `Rewind`, `Resolve`) sends a command on the `in` channel and waits for the reply (`call[T]`). Engine callbacks do the same: the run's sink, `Start`'s result, `Wait`'s result, hook results, and approval requests all arrive as messages. So nothing else needs a lock, and `Events()` has exactly one writer.
+`Open` starts one goroutine, `loop`, that owns all session state. Methods that change the session (`Submit`, `SteerNow`, `SteerQueued`, `Interrupt`, `Withdraw`, `SetSettings`, `Compact`, `Rewind`, `Resolve`) send a command on the `in` channel and waits for the reply (`call[T]`). Engine callbacks do the same: the run's sink, `Start`'s result, `Wait`'s result, hook results, and approval requests all arrive as messages. So nothing else needs a lock, and `Events()` has exactly one writer.
 
 The loop tracks where the session is in a run:
 
@@ -47,10 +47,12 @@ An `Options.Interactive` session connects the engine's MCP servers as it opens, 
 `MCPServers` reports the servers for `/mcp` (`engine.MCPLister`), and `MCP` hands the TUI the engine's `mcp.Manager` (`engine.MCPClient`) for the user's own use of them: prompts as slash commands and resources after "@". A run picks up a server's changed tools, or a server reconnected after a login, when it starts; the session does nothing for that. `Skills` lists the skills a run in the session's workspace may load, for the TUI's "$" menu (`engine.SkillLister`; none from an engine without it).
 <!-- /memoria:section -->
 
-<!-- memoria:section id="messages" files="dispatch.go liveinput.go runs.go inject.go held.go history.go shell.go review.go" -->
+<!-- memoria:section id="messages" files="dispatch.go liveinput.go runs.go inject.go held.go history.go shell.go review.go side.go" -->
 ## Messages: queue, steer, interrupt
 
-Every message gets an ID and is reported as `InputQueued`, then `InputSent` when it goes to the runner, and `InputDelivered` when the runner echoes it as a `UserMessage`. Messages that never reached the runner are reported as `InputFailed`.
+`AskSide` forwards a bounded text question to the optional `engine.SideResponder` using the current provider, endpoint and model. This call bypasses dispatch, hooks, transcript events and persistence. The panel owns its follow-ups. Closing the panel or session cancels the call.
+
+Each main conversation message gets an ID and is reported as `InputQueued`, then `InputSent` when it goes to the runner, and `InputDelivered` when the runner echoes it as a `UserMessage`. Messages that never reached the runner are reported as `InputFailed`.
 
 What `dispatch` does with a message depends on the state and on whether it is a steer (`SteerNow`, or `Send` with `SendNow`: ctrl+enter in the TUI) or a plain submit (`Submit`: tab in the TUI). Enter while the agent works is `SendAfterTool`, below:
 

@@ -129,7 +129,7 @@ func (s *State) onCompacted(e engine.Compacted) {
 		return
 	}
 	if e.Trigger == compaction.TriggerClear {
-		s.notice(LevelDebug, "context cleared")
+		s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: LevelDebug, Text: "context cleared", contextCut: true})
 
 		return
 	}

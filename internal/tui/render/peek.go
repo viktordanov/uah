@@ -60,10 +60,15 @@ func (st *Styles) overlayPeek(lines []string, s state.State, w, h int) []string 
 	if pw < 4 || ph < 3 {
 		return lines // no room for a frame and a line
 	}
+	return overlayAt(lines, st.peekLines(s, pw, ph), x, y, pw, h)
+}
+
+// overlayAt replaces only the covered cells, including partial wide runes.
+func overlayAt(lines, overlay []string, x, y, pw, h int) []string {
 	for len(lines) < h {
 		lines = append(lines, "")
 	}
-	for i, row := range st.peekLines(s, pw, ph) {
+	for i, row := range overlay {
 		if y+i >= len(lines) {
 			break
 		}

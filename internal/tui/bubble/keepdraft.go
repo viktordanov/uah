@@ -64,7 +64,9 @@ func (m *Model) pendingID() string {
 func (m *Model) keepDraft(prev string) []term.Cmd {
 	q, ok := m.st.PendingQuestions()
 	switch {
-	case ok && q.ID != prev && q.AgentID != "" && m.asking() == nil:
+	// A question arriving while /btw is being typed must never capture
+	// that draft as the main agent's answer, either.
+	case ok && q.ID != prev && m.asking() == nil && (q.AgentID != "" || !m.st.Shell && state.SideDraft(m.composer.Value())):
 		m.kept = append(m.kept, keptDraft{
 			text: images.Join(m.composer.Value(), m.st.Attached), shell: m.st.Shell, session: m.st.SessionID, view: m.shownAgent(),
 		})

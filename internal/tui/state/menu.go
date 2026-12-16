@@ -95,6 +95,9 @@ type (
 
 // Suggestions returns the menu for a draft, or nothing when it is closed.
 func (s State) Suggestions(draft string) []Suggestion {
+	if draft != "/btw" && SideDraft(draft) {
+		return nil
+	}
 	if draft == "" || draft == s.Menu.Closed || s.Shell || s.showsRecalled(draft) {
 		return nil
 	}
@@ -276,6 +279,9 @@ func (s *State) onMenu(ev any) (effects []Effect, ok bool) {
 			s.Menu.Closed = ""
 		}
 		s.pruneImages(e.Draft)
+		if SideDraft(e.Draft) {
+			return nil, true
+		}
 		s.matchFiles(e.Draft)
 		if eff := s.loadModels(e.Draft); eff != nil {
 			return []Effect{eff}, true

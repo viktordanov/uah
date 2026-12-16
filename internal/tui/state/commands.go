@@ -33,6 +33,7 @@ func Commands() []Command {
 		{Name: "fast", Help: "priority processing (needs the embedded engine)", WhileBusy: true, run: cmdFast},
 		{Name: "adaptive", Args: "[off|1-step|2-steps]", Help: "adaptive effort: think one or two effort levels less on follow-up turns after tool results; alone, the next value", WhileBusy: true, run: cmdAdaptive},
 		{Name: "advisor", Args: "[ask [question]|off|on|command|<model> [effort]]", Help: "the advisor, a stronger model or a program the agent asks for a second opinion at key moments: show it and how to use it, make the agent call it now, turn it off or on for the session, go back to the configured command, or pick its model", WhileBusy: true, Bare: true, run: cmdAdvisor},
+		{Name: "btw", Args: "[question]", Help: "ask a side question in memory only · esc closes and forgets", WhileBusy: true, Bare: true, run: cmdSide},
 		{Name: "resume", Args: "[id]", Help: "open the session picker, or resume a session by ID prefix", run: cmdResume},
 		{Name: "new", Help: "start a new session", run: func(*State, string) []Effect { return []Effect{EffOpenSession{}} }},
 		{Name: "stop", Help: "interrupt the live run; queued messages stay", WhileBusy: true, run: func(s *State, _ string) []Effect { return s.interrupt() }},

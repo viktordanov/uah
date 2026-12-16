@@ -32,6 +32,8 @@ type ClientConfig struct {
 	// transports are the engine's; nil gives the client its own.
 	transports *transports
 	inputs     *responsesapi.InputCache
+	// side selects the bounded, stateless HTTP path for a side question.
+	side bool
 	// turnState is the run's, which its clients share (turnstate.go); nil
 	// gives the client its own.
 	turnState *atomic.Pointer[string]

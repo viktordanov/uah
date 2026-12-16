@@ -112,6 +112,7 @@ Contents:
 | ctrl+j, alt+enter, shift+enter | New line; ctrl+j and alt+enter work in every terminal, alt+enter on macOS where Option sends Meta. In tmux without extended keys, shift+enter arrives as enter and sends; see the [keys design](docs/design/keys.md) |
 | esc esc | Interrupt; queued messages stay. While the agent is idle, on an empty prompt: go back to an earlier message and edit it |
 | ↑ / ↓ on an empty prompt | Your earlier prompts in this folder, from this session and earlier ones; ↓ past the newest empties the prompt again. With messages queued, ↑ takes the last one back first |
+| `/btw [question]` | [Ask on the side](docs/guide.md#313-side-questions) while the agent works. Enter asks a follow-up. Esc closes the panel and forgets the exchange. |
 | ctrl+r | Search your earlier prompts; see [Reuse an earlier prompt](docs/guide.md#53-prompt-history) |
 | `/` | Commands, such as `/model`, `/effort`, `/goal`, `/compact`, `/context`, `/diff`, `/review`, `/mcp`, `/agents`, `/status`, `/resume`, and `/new` |
 | `@` | Mention a workspace file (fuzzy search) |

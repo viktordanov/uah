@@ -86,7 +86,8 @@ type Item struct {
 	Level string // KindNotice: "info", "warning", "error"
 	// Streaming means the model is still writing a KindAssistant or
 	// KindReasoning item (stream.go).
-	Streaming bool
+	Streaming  bool
+	contextCut bool // an applied /clear, including one in a replayed page
 	// Links are the words of a KindAssistant message that name files in
 	// the workspace (links.go), and linked the text they were looked up in.
 	Links  map[string]FileLink
