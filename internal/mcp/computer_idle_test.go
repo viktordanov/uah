@@ -49,7 +49,7 @@ func idlePermission(tool string) *sdk.ElicitParams {
 func idleForm(t *testing.T, ctx context.Context, r *sdk.CallToolRequest, tool, want string) error {
 	t.Helper()
 	res, err := r.Session.Elicit(ctx, idlePermission(tool))
-	if err == nil {
+	if assert.NoError(t, err) {
 		assert.Equal(t, want, res.Action)
 	}
 	return err
