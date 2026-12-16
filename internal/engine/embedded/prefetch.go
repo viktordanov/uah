@@ -209,12 +209,25 @@ func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
 	if !p.holdRequest || !p.scriptAtRequest {
 		return p.holdRequest, ctx.Err()
 	}
+	request := currentProgress(ctx)
+	var changed <-chan struct{}
+	if request != nil {
+		changed = request.changed
+	}
 	for ctx.Err() == nil {
+		select {
+		case <-changed:
+			// A new input is already queued. Finish the stale turn
+			// locally, retaining any undelivered deadlines for the rebuild.
+			request.skipped.Store(true)
+			return true, ctx.Err()
+		default:
+		}
 		var ready <-chan time.Time
 		done := p.scriptsDone
 		if done == nil {
 			remaining := 300*time.Millisecond - time.Since(p.scriptEnded)
-			if remaining <= 0 || ctx.Value(deadlinePositions{}) != nil {
+			if remaining <= 0 || (request != nil && len(request.deadlines) != 0) {
 				break
 			}
 			ready = time.After(remaining)
@@ -222,6 +235,7 @@ func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
 		p.mu.Unlock()
 		select {
 		case <-ctx.Done():
+		case <-changed:
 		case <-done:
 		case <-ready:
 		}

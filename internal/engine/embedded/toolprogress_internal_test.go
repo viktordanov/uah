@@ -89,6 +89,51 @@ func TestDesktopDeadlineReusedID(t *testing.T) {
 	require.Equal(t, contextbuilder.ToolCallRunningPayload, rebuilt.Request.Input[5].Data.(llm.ToolResult).Output[0].Value)
 }
 
+func TestDesktopHeldRequestRebuild(t *testing.T) {
+	for _, event := range []string{"deadline", "completion"} {
+		t.Run(event, func(t *testing.T) {
+			h := newToolHistory()
+			wake := wakePolicy(time.Second, 0, 0, nil)
+			b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+			p, _, _ := newTestPrefetcher(t.Context())
+			p.running["job"], p.running["job2"] = false, false
+			first := startDeadlineShell(t, h, "first", "job", b)
+			second := startDeadlineShell(t, h, "second", "job2", b)
+			deadline := func(ops []operation.Operation) {
+				wake.Progress(ops)
+				b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}, false)
+			}
+			if event == "completion" {
+				deadline(second)
+			}
+			finish := p.beginScriptAction()
+			p.observe("s", sessionstore.Item{Kind: sessionstore.ItemTurn})
+			before, err := b.Build()
+			require.NoError(t, err)
+			b.Commit()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			ctx = b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })(ctx, "held")
+			if event == "deadline" {
+				deadline(first)
+			} else {
+				h.record("s", sessionstore.Item{Sequence: 5, Data: shellStatus(t, "first", "cli", "done")})
+				b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "done"}}, false)
+			}
+			// A queued input must interrupt the wait even before the
+			// script releases consent, without consuming earlier progress.
+			resp, err := p.holdDesktop(&compactor{}).Respond(ctx, before.Request, llm.RequestOptions{})
+			finish()
+			require.NoError(t, err)
+			require.Equal(t, llm.StopComplete, resp.Stop)
+			b.AddModelResponse(resp)
+			_, err = b.Build()
+			require.NoError(t, err)
+			require.Len(t, b.built, 1)
+		})
+	}
+}
+
 func TestDesktopDeadlineDisplacedBeforeCommit(t *testing.T) {
 	h := newToolHistory()
 	wake := wakePolicy(time.Second, 0, 0, nil)

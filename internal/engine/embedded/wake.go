@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
@@ -45,6 +46,7 @@ type progressBuilder struct {
 	slots    map[marker]position
 	pending  map[marker][]llm.ToolResultOutput
 	built    map[marker]deadlineUpdate
+	request  *progressRequest
 }
 
 type deadlineUpdate struct {
@@ -84,6 +86,15 @@ func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.Wa
 }
 
 func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutput, running bool) {
+	// A terminal result and an expired deadline both queue a new input.
+	// Let an adapter still waiting for consent yield to that newer request.
+	if !running && b.request != nil {
+		select {
+		case <-b.request.changed:
+		default:
+			close(b.request.changed)
+		}
+	}
 	if b.deadline {
 		b.deadline = false
 		b.history.mu.Lock()
@@ -112,9 +123,12 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 // canceled by a steer during consent. Only a response consumes progress.
 // Deadlines that fired during inference belong to the next request.
 func (b *progressBuilder) AddModelResponse(response llm.Response) {
-	for at := range b.built {
-		delete(b.pending, at)
+	if b.request == nil || !b.request.skipped.Load() {
+		for at := range b.built {
+			delete(b.pending, at)
+		}
 	}
+	b.request = nil
 	b.built = nil
 	b.Builder.AddModelResponse(response)
 }
@@ -177,17 +191,28 @@ func (b *progressBuilder) trackSlots(input []llm.Item) {
 	clear(b.staged)
 }
 
-type deadlinePositions struct{}
+type progressRequestKey struct{}
+
+type progressRequest struct {
+	deadlines map[marker]deadlineUpdate
+	changed   chan struct{}
+	skipped   atomic.Bool
+}
+
+func currentProgress(ctx context.Context) *progressRequest {
+	request, _ := ctx.Value(progressRequestKey{}).(*progressRequest)
+
+	return request
+}
 
 // Bind only positions verified by this build, not text that a command
 // could have printed. Each build owns a new map, immutable after binding.
 func (b *progressBuilder) bind(next requestBinder) requestBinder {
 	return func(ctx context.Context, id session.TurnID) context.Context {
 		ctx = next(ctx, id)
-		if len(b.built) != 0 {
-			ctx = context.WithValue(ctx, deadlinePositions{}, b.built)
-		}
-		return ctx
+		b.request = &progressRequest{deadlines: b.built, changed: make(chan struct{})}
+
+		return context.WithValue(ctx, progressRequestKey{}, b.request)
 	}
 }
 
@@ -195,7 +220,11 @@ func (b *progressBuilder) bind(next requestBinder) requestBinder {
 // Deliver the update like a late result, only in this request, and only
 // if the call itself survived the last clear.
 func detachedProgress(ctx context.Context, view []llm.Item, floor, covered int) []llm.Item {
-	built, _ := ctx.Value(deadlinePositions{}).(map[marker]deadlineUpdate)
+	request := currentProgress(ctx)
+	if request == nil {
+		return view
+	}
+	built := request.deadlines
 	var updates []marker
 	for at, p := range built {
 		if p.call > floor && p.result <= covered {
