@@ -32,27 +32,36 @@ const wakeHold = 5 * time.Minute
 // result to come back.
 const waitSlack = 30 * time.Second
 
-// Deadline notices have no journal entry. Let the model see progress
-// instead of the pending placeholder, but never append a second result
-// after a steer has already committed it. Otherwise a later /clear
-// fingerprints a different history than the one replay can reconstruct.
+// Deadline notices have no journal entry. Append them to the live model
+// view only: replacing a committed placeholder breaks continuation, and
+// including them in the raw history breaks replay of a later /clear.
 type progressBuilder struct {
 	contextbuilder.Builder
 
 	history  *toolHistory
 	deadline bool
 	job      operation.ID
-	staged   map[string]bool
-	slots    map[marker]position
 	pending  map[marker][]llm.ToolResultOutput
 	built    map[marker]deadlineUpdate
 	request  *progressRequest
+	sent     progressPrefix
 }
 
 type deadlineUpdate struct {
-	position
-
+	call   int
 	output []llm.ToolResultOutput
+}
+
+// Positions refer to the projected history before adding any notices.
+// A different compaction starts a new prefix, including after /clear.
+type progressPrefix struct {
+	record *compaction.Record
+	notes  []progressNote
+}
+
+type progressNote struct {
+	after int
+	item  llm.Item
 }
 
 type requestBinder = func(context.Context, session.TurnID) context.Context
@@ -69,7 +78,6 @@ func (c *compactor) progressBuilder(builder contextbuilder.Builder, wake *coordi
 func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, history *toolHistory) *progressBuilder {
 	b := &progressBuilder{
 		Builder: builder, history: history, pending: make(map[marker][]llm.ToolResultOutput),
-		staged: make(map[string]bool), slots: make(map[marker]position),
 	}
 	// The coordinator calls Progress immediately before AddToolResult
 	// on its own goroutine. Never guess from command output.
@@ -109,13 +117,6 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 
 		return
 	}
-	// The builder replaces only staged placeholders. A later completion
-	// with this ID can never change a slot committed on an earlier turn.
-	if running {
-		b.staged[id] = true
-	} else {
-		delete(b.staged, id)
-	}
 	b.Builder.AddToolResult(id, payload, running)
 }
 
@@ -123,7 +124,8 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 // canceled by a steer during consent. Only a response consumes progress.
 // Deadlines that fired during inference belong to the next request.
 func (b *progressBuilder) AddModelResponse(response llm.Response) {
-	if b.request == nil || !b.request.skipped.Load() {
+	if b.request != nil && b.request.projected != nil && !b.request.skipped.Load() {
+		b.sent = *b.request.projected
 		for at := range b.built {
 			delete(b.pending, at)
 		}
@@ -136,65 +138,35 @@ func (b *progressBuilder) AddModelResponse(response llm.Response) {
 func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	result, err := b.Builder.Build()
 	b.built = nil
-	if err != nil || len(b.staged)+len(b.slots)+len(b.pending) == 0 {
+	if err != nil || len(b.pending) == 0 {
 		return result, err
 	}
-	b.trackSlots(result.Request.Input)
-	if len(b.pending) == 0 {
-		return result, nil
-	}
+	pos := positions(result.Request.Input)
 	b.built = make(map[marker]deadlineUpdate)
-	for at, payload := range b.pending {
-		p, ok := b.slots[at]
-		if !ok {
-			delete(b.pending, at)
-			continue
-		}
-		b.built[at] = deadlineUpdate{p, payload}
-		if p.result == 0 {
-			continue
-		}
-		r, ok := result.Request.Input[p.result].Data.(llm.ToolResult)
-		if ok && r.CallID == at.id {
-			r.Output = payload
-			result.Request.Input[p.result].Data = r
-		}
-	}
-
-	return result, err
-}
-
-// Build runs immediately before the coordinator commits this suffix.
-// Capture the positions of newly staged running results once. A late
-// terminal result can contain the exact same text as the placeholder.
-func (b *progressBuilder) trackSlots(input []llm.Item) {
-	var pos map[marker]position
-	if len(b.staged)+len(b.pending) != 0 {
-		pos = positions(input)
-	}
 	b.history.mu.Lock()
-	defer b.history.mu.Unlock()
-	slots := make(map[marker]position, len(b.history.calls))
 	for _, start := range b.history.calls {
 		at := start.at
-		if p, ok := b.slots[at]; ok {
-			slots[at] = p
-		} else if b.staged[at.id] && at.n == b.history.counts[at.id] && pos[at].result != 0 {
-			slots[at] = pos[at]
-		} else if b.pending[at] != nil && pos[at].call > 0 {
-			// A terminal result with the same ID can displace an uncommitted
-			// placeholder. Retain the call's position for a transient note.
-			slots[at] = position{call: pos[at].call}
+		if payload := b.pending[at]; len(payload) != 0 && pos[at].call > 0 {
+			b.built[at] = deadlineUpdate{pos[at].call, payload}
 		}
 	}
-	b.slots = slots
-	clear(b.staged)
+	b.history.mu.Unlock()
+	// A completion that beat this build supersedes its pending notice.
+	for at := range b.pending {
+		if _, ok := b.built[at]; !ok {
+			delete(b.pending, at)
+		}
+	}
+
+	return result, nil
 }
 
 type progressRequestKey struct{}
 
 type progressRequest struct {
 	deadlines map[marker]deadlineUpdate
+	prior     progressPrefix
+	projected *progressPrefix
 	changed   chan struct{}
 	skipped   atomic.Bool
 }
@@ -210,43 +182,60 @@ func currentProgress(ctx context.Context) *progressRequest {
 func (b *progressBuilder) bind(next requestBinder) requestBinder {
 	return func(ctx context.Context, id session.TurnID) context.Context {
 		ctx = next(ctx, id)
-		b.request = &progressRequest{deadlines: b.built, changed: make(chan struct{})}
+		b.request = &progressRequest{deadlines: b.built, prior: b.sent, changed: make(chan struct{})}
 
 		return context.WithValue(ctx, progressRequestKey{}, b.request)
 	}
 }
 
-// A summary or a same-ID completion can remove the running placeholder.
-// Deliver the update like a late result, only in this request, and only
-// if the call itself survived the last clear.
-func detachedProgress(ctx context.Context, view []llm.Item, floor int, covered []llm.Item) []llm.Item {
-	request := currentProgress(ctx)
-	if request == nil {
+// Rebuild from the last answered request on every attempt. Preparing a
+// request twice (e.g. a concurrent clear) cannot duplicate a notice.
+func projectProgress(ctx context.Context, view, covered []llm.Item, record *compaction.Record) []llm.Item {
+	r := currentProgress(ctx)
+	if r == nil {
 		return view
 	}
-	built := request.deadlines
+	prefix := &progressPrefix{record: record}
+	r.projected = prefix
+	// A fresh preparation after a live clear can shorten even the same
+	// record's tail. Never splice old positions into a shorter view.
+	if prior := r.prior.notes; r.prior.record == record && len(prior) != 0 && prior[len(prior)-1].after <= len(view) {
+		prefix.notes = slices.Clip(prior)
+	}
 	var updates []marker
-	for at, p := range built {
-		if p.call > floor && p.result <= len(covered) {
+	for at, update := range r.deadlines {
+		if record == nil || update.call > record.Floor {
 			updates = append(updates, at)
 		}
 	}
-	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(built[a].call, built[b].call) })
+	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(r.deadlines[a].call, r.deadlines[b].call) })
 	for _, at := range updates {
-		update := built[at]
-		if update.call > len(covered) {
-			// A displaced slot belongs to a still-visible call, not to
-			// the earlier result that took the slot in the builder.
-			text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, visibleOccurrence(at, covered), update.output[0].Value)
-			view = append(view, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: text}})
-			continue
-		}
-		r := llm.ToolResult{CallID: at.id, Output: update.output}
-		note := llm.Item{Type: llm.ItemToolResult, Data: r}
-		view = append(view, compaction.ProjectTail([]llm.Item{note}, compaction.Record{})...)
+		item := r.deadlines[at].note(at, covered)
+		prefix.notes = append(prefix.notes, progressNote{len(view), item})
+	}
+	if len(prefix.notes) == 0 {
+		return view
+	}
+	out := make([]llm.Item, 0, len(view)+len(prefix.notes))
+	start := 0
+	for _, note := range prefix.notes {
+		out = append(out, view[start:note.after]...)
+		out = append(out, note.item)
+		start = note.after
 	}
 
-	return view
+	return append(out, view[start:]...)
+}
+
+func (update deadlineUpdate) note(at marker, covered []llm.Item) llm.Item {
+	if update.call > len(covered) {
+		text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, visibleOccurrence(at, covered), update.output[0].Value)
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: text}}
+	}
+	r := llm.ToolResult{CallID: at.id, Output: update.output}
+	note := llm.Item{Type: llm.ItemToolResult, Data: r}
+
+	return compaction.ProjectTail([]llm.Item{note}, compaction.Record{})[0]
 }
 
 func visibleOccurrence(at marker, covered []llm.Item) int {

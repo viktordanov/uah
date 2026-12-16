@@ -55,6 +55,13 @@ func startDeadlineShell(t *testing.T, h *toolHistory, turn session.TurnID, job o
 	return status.Operations
 }
 
+func deadlineView(t *testing.T, b *progressBuilder, input []llm.Item) []llm.Item {
+	t.Helper()
+	ctx := b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })(t.Context(), "next")
+	_, view := (&compactor{history: b.history}).applyPinned(ctx, input)
+	return view
+}
+
 func TestDesktopDeadlineReusedID(t *testing.T) {
 	h := newToolHistory()
 	wake := wakePolicy(time.Second, 0, 0, nil)
@@ -72,8 +79,12 @@ func TestDesktopDeadlineReusedID(t *testing.T) {
 		b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: string(ops[0].ID)}}, false)
 		request, err := b.Build()
 		require.NoError(t, err)
-		require.Equal(t, "job1", request.Request.Input[2].Data.(llm.ToolResult).Output[0].Value)
-		require.Equal(t, []string{contextbuilder.ToolCallRunningPayload, "job2"}[i], request.Request.Input[4].Data.(llm.ToolResult).Output[0].Value)
+		view := deadlineView(t, b, request.Request.Input)
+		require.Len(t, view, 6+i)
+		for j := 0; j <= i; j++ {
+			require.Equal(t, contextbuilder.ToolCallRunningPayload, view[2+j*2].Data.(llm.ToolResult).Output[0].Value)
+			require.Contains(t, view[5+j].Data.(llm.Message).Text, []string{"job1", "job2"}[j])
+		}
 	}
 	// The first command can print the literal placeholder as its final
 	// output while the second one's request is waiting for consent.
@@ -85,7 +96,9 @@ func TestDesktopDeadlineReusedID(t *testing.T) {
 	b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: contextbuilder.ToolCallRunningPayload}}, false)
 	rebuilt, err := b.Build()
 	require.NoError(t, err)
-	require.Equal(t, "job2", rebuilt.Request.Input[4].Data.(llm.ToolResult).Output[0].Value)
+	view := deadlineView(t, b, rebuilt.Request.Input)
+	require.Len(t, view, 7)
+	require.Contains(t, view[6].Data.(llm.Message).Text, "job2")
 	require.Equal(t, contextbuilder.ToolCallRunningPayload, rebuilt.Request.Input[5].Data.(llm.ToolResult).Output[0].Value)
 }
 
@@ -217,11 +230,48 @@ func TestDesktopDeadlineEffortUpdate(t *testing.T) {
 	b.Commit()
 	request, err := b.Build()
 	require.NoError(t, err)
-	require.Equal(t, payload, request.Request.Input[2].Data.(llm.ToolResult).Output)
+	view := deadlineView(t, b, request.Request.Input)
+	require.Contains(t, view[len(view)-1].Data.(llm.Message).Text, payload[0].Value)
 	b.AddModelResponse(llm.Response{Stop: llm.StopComplete})
 	later, err := b.Build()
 	require.NoError(t, err)
 	require.Equal(t, contextbuilder.ToolCallRunningPayload, later.Request.Input[2].Data.(llm.ToolResult).Output[0].Value)
+}
+
+func TestDesktopDeadlinePrefix(t *testing.T) {
+	h := newToolHistory()
+	wake := wakePolicy(time.Second, 0, 0, nil)
+	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+	ops := startDeadlineShell(t, h, "first", "job", b)
+	send := func() []llm.Item {
+		req, err := b.Build()
+		require.NoError(t, err)
+		b.Commit()
+		return deadlineView(t, b, req.Request.Input)
+	}
+	reply := llm.Response{Output: []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "waiting"}}}}
+	first := send()
+	b.AddModelResponse(reply)
+	wake.Progress(ops)
+	b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}, false)
+	second := send()
+	require.Equal(t, first, second[:len(first)])
+	require.Len(t, second, len(first)+2)
+	require.Contains(t, second[len(second)-1].Data.(llm.Message).Text, progressPayload)
+	b.AddModelResponse(reply)
+	b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "done"}}, false)
+	third := send()
+	require.Len(t, third, len(second)+2)
+	require.Equal(t, second, third[:len(second)])
+	require.Equal(t, "done", third[len(third)-1].Data.(llm.ToolResult).Output[0].Value)
+	raw, err := b.Build()
+	require.NoError(t, err)
+	require.Len(t, raw.Request.Input, len(third)-1)
+	clear, err := compaction.NewClear(raw.Request.Input, time.Now())
+	require.NoError(t, err)
+	ctx := b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })(t.Context(), "clear")
+	_, view := (&compactor{record: &clear, history: h}).applyPinned(ctx, raw.Request.Input)
+	require.Len(t, view, 1, "a clear also drops previously delivered notes")
 }
 
 func TestDesktopDeadlineReplay(t *testing.T) {
@@ -243,7 +293,9 @@ func TestDesktopDeadlineReplay(t *testing.T) {
 		before, err := live.Build()
 		require.NoError(t, err)
 		require.Len(t, before.Request.Input, 3)
-		require.Equal(t, payload, before.Request.Input[2].Data.(llm.ToolResult).Output, "steer=%v", steer)
+		view := deadlineView(t, live, before.Request.Input)
+		require.Len(t, view, 4)
+		require.Contains(t, view[3].Data.(llm.Message).Text, payload[0].Value, "steer=%v", steer)
 		rec, err := compaction.NewClear(before.Request.Input, time.Now())
 		require.NoError(t, err)
 		rec.ClearedResults = []string{"cli"}

@@ -382,8 +382,8 @@ func (c *compactor) apply(input []llm.Item) []llm.Item {
 // to in ctx (withEffortPin): the effort the covered history last set with
 // an update, which the compaction drops (adaptive.go).
 func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.Context, []llm.Item) {
-	out, covered, floor := c.applied(input)
-	out = detachedProgress(ctx, out, floor, covered)
+	out, covered, record := c.applied(input)
+	out = projectProgress(ctx, out, covered, record)
 	if effort := compaction.Configured(covered); effort != "" {
 		ctx = withEffortPin(ctx, effort)
 	}
@@ -391,27 +391,27 @@ func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.
 	return ctx, out
 }
 
-// applied returns the projected view, covered items and clear floor.
-func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item, int) {
+// applied returns the projected view, covered items and the record used.
+func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item, *compaction.Record) {
 	c.mu.Lock()
 	input = c.expandLocked(input)
 	c.settleLocked(input)
 	if c.record == nil {
 		c.mu.Unlock()
-		return input, nil, 0
+		return input, nil, nil
 	}
 	out, n, err := c.projectLocked(input)
 	if err == nil {
-		floor := c.record.Floor
+		record := c.record
 		c.mu.Unlock()
-		return out, input[1 : 1+n], floor
+		return out, input[1 : 1+n], record
 	}
 	again := c.job != nil
 	c.stale = true
 	c.mu.Unlock()
 	c.reportStale(err, again)
 
-	return input, nil, 0
+	return input, nil, nil
 }
 
 // reportStale reports, once, that the record does not match the history

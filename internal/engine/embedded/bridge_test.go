@@ -110,8 +110,8 @@ while [ ! -f release ]; do sleep 0.02; done`
 		require.Contains(t, progress.UserTexts, "show progress")
 		require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
 	}
-	require.Contains(t, strings.Join(progress.ToolOutputs, " "), "Still running after")
-	require.Contains(t, strings.Join(progress.ToolOutputs, " "), "kill -- -")
+	require.Contains(t, strings.Join(progress.UserTexts, " "), "Still running after")
+	require.Contains(t, strings.Join(progress.UserTexts, " "), "kill -- -")
 	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
 	ev.finished()
 }
