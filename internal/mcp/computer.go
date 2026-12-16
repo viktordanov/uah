@@ -230,6 +230,7 @@ func (c *Computer) connect(ctx context.Context) error {
 }
 
 var errComputerIdle = errors.New("Computer Use reset after inactivity. This step did not run; inspect the app again before sending input")
+var errPendingForm = errors.New("a prior desktop permission request is still pending; this step was not sent")
 
 func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
 	out, err := c.attempt(input, call, code)
@@ -268,7 +269,7 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	if !c.runtime.beginAttempt(&c.active, call) {
 		cancel()
 		c.observed = observedApp{}
-		return Result{}, errors.New("a prior desktop permission request is still pending; no action was sent")
+		return Result{}, errPendingForm
 	}
 	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
@@ -376,10 +377,9 @@ func (a computerInput) readOnly() bool {
 	return a.Action == actionListApps || a.observes()
 }
 
-// Even one native write may have typed part of its text. An idle reset
-// rules out just that write, never an earlier part of a long passage.
+// Only a known unexecuted first step rules out partial input.
 func (a computerInput) mayHaveWrittenText(index int, err error) bool {
-	if index == 0 && err == errComputerIdle {
+	if index == 0 && (err == errComputerIdle || err == errPendingForm) {
 		return false
 	}
 

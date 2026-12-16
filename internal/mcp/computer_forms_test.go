@@ -66,6 +66,10 @@ func TestComputerLateForm(t *testing.T) {
 	defer c.Close()
 	_, err = c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Notes"}`))
 	assert.Error(t, err)
+	c.observed = observedApp{name: "Notes", access: approval.ComputerAccess{ID: "com.apple.Notes"}}
+	_, err = c.Call(ctx, json.RawMessage(`{"action":"type","app":"Notes","text":"hello"}`))
+	require.ErrorIs(t, err, errPendingForm)
+	assert.NotContains(t, err.Error(), "partially")
 	out, err := c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Mail"}`))
 	close(release)
 	assert.Error(t, err)
@@ -77,7 +81,7 @@ func TestComputerLateForm(t *testing.T) {
 		t.Fatal("no form response")
 	}
 	assert.EqualValues(t, 1, sent.Load(), "no new attempt while the old form is outstanding")
-	assert.Zero(t, asked.Load())
+	assert.EqualValues(t, 1, asked.Load(), "only pre-dispatch input consent")
 	assert.Empty(t, c.observed)
 }
 
