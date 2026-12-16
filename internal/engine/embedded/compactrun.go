@@ -240,7 +240,7 @@ func (h *toolHistory) clearedDesktopCalls(covered []llm.Item, recovered bool) []
 			g.desktop = g.desktop || v.Name == mcp.ComputerTool || scripts[at] || recovered && v.Name == tool.BashName
 			pending[v.CallID] = g
 		case llm.ToolResult:
-			if compaction.ClearProgress(v) {
+			if compaction.ClearProgress(item) {
 				continue
 			}
 			g := pending[v.CallID]

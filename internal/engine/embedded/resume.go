@@ -34,7 +34,7 @@ import (
 // A checkpoint is disposable. The session, compactions (including any
 // ledger and provider item), goals and image files keep their normal
 // owners. Bind the projected input to the exact durable compaction log.
-const resumeVersion = "uah-6:"
+const resumeVersion = "uah-7:" // older cached tool results lack progress provenance
 
 type resumeData struct {
 	Recovery coordinator.Recovery
@@ -188,7 +188,7 @@ type replaySource struct {
 }
 
 func (s replaySource) reconstruct(ctx context.Context, items []sessionstore.Item) (*coordinator.Recovery, error) {
-	return coordinator.Reconstruct(ctx, items, contextbuilder.NewBuilder(), s.tools)
+	return coordinator.Reconstruct(ctx, items, &progressBuilder{Builder: contextbuilder.NewBuilder()}, s.tools)
 }
 
 func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {

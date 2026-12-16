@@ -247,7 +247,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	comp.source = replaySource{log: s.log, tools: registry, servers: w.e.cfg.taskServers(), desktopBridge: w.commands.computer != nil}
 	a.prepare = w.liveInput(req)
 
-	builder := newContextBuilder(registry, model, req)
+	builder := &progressBuilder{Builder: newContextBuilder(registry, model, req)}
+	wake := wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents)
+	wake.Progress = builder.progress
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
 		builder.AddTool(t)
 	}
@@ -270,7 +272,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		LLM:                   prefetch.holdDesktop(comp),
 		Tools:                 registry,
 		Operations:            operations,
-		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),
+		Wake:                  wake,
 		EffortUpdate:          sw.effortUpdate,
 		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})

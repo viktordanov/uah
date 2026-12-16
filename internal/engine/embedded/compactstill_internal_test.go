@@ -124,7 +124,7 @@ func TestClearScriptedDesktop(t *testing.T) {
 	h.record("s", sessionstore.Item{Sequence: 4, Data: shellStatus(t, "script", "cli", "private app data")})
 	ask := compactionAsk{history: h, cursor: localfile.Cursor{Sequence: 3, TurnID: "cut"}}
 	require.NoError(t, (&resumeAnchor{}).restoreFacts(items, &ask))
-	progress := factResult("cli", progressPayload+"\nOutput so far:\nprivate app data")
+	progress := compaction.MarkProgress(factResult("cli", progressPayload+"\nOutput so far:\nprivate app data"))
 	for _, history := range []*toolHistory{h, ask.history} {
 		for _, covered := range [][]llm.Item{{call}, {call, progress}} {
 			rec := compaction.Record{ClearedResults: history.clearedDesktopCalls(covered, false)}
@@ -139,7 +139,7 @@ func TestClearScriptedDesktop(t *testing.T) {
 func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
 	covered := []llm.Item{
 		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "desktop", Name: "computer_use"}},
-		factResult("desktop", contextbuilder.ToolCallRunningPayload),
+		compaction.MarkProgress(factResult("desktop", contextbuilder.ToolCallRunningPayload)),
 	}
 	h := newToolHistory()
 	assert.Equal(t, []string{"desktop"}, h.clearedDesktopCalls(covered, false), "the job finished after the cut but before the rebuilt turn")
@@ -231,13 +231,13 @@ func TestClearDuplicateAfterCut(t *testing.T) {
 
 func TestClearAdvancingSummaryDeadline(t *testing.T) {
 	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
-	input := []llm.Item{{}, call, factResult("cli", contextbuilder.ToolCallRunningPayload)}
+	input := []llm.Item{{}, call, compaction.MarkProgress(factResult("cli", contextbuilder.ToolCallRunningPayload))}
 	clear, err := compaction.NewClear(input, time.Now())
 	require.NoError(t, err)
 	clear.ClearedResults = []string{"cli"}
 	input = append(input, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "progress"}},
 		llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "waiting"}})
-	notice := factResult("cli", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn.")
+	notice := compaction.MarkProgress(factResult("cli", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn."))
 	summary, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
 		Input: append(slices.Clone(input), notice), Latest: &clear, Trigger: compaction.TriggerManual,
 	}, compaction.Env{Window: 100_000, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
@@ -271,8 +271,10 @@ func TestClearMismatchNeverSendsDiscardedHistory(t *testing.T) {
 		client := &recordingClient{}
 		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
 		require.NoError(t, err)
-		c := compactor{ctx: t.Context(), next: sw, pending: pending, record: &bad, emit: func(core.Event) {}, log: compaction.OpenLog(t.TempDir(), "test"),
-			cuts: compaction.Cuts{{At: bad.At.Add(time.Minute), From: 50, To: 60}}}
+		c := compactor{
+			ctx: t.Context(), next: sw, pending: pending, record: &bad, emit: func(core.Event) {}, log: compaction.OpenLog(t.TempDir(), "test"),
+			cuts: compaction.Cuts{{At: bad.At.Add(time.Minute), From: 50, To: 60}},
+		}
 		_, err = c.Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
 		require.ErrorContains(t, err, "/clear")
 		require.Empty(t, client.reqs, "neither the summary nor the response may see the history")
@@ -355,8 +357,10 @@ func TestPendingCount(t *testing.T) {
 	}
 	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "a", Name: "Bash"}}
 	result := llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "a", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "out"}}}}
-	input := []llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "first"), call, result, msg(llm.RoleAssistant, "done"),
-		msg(llm.RoleDeveloper, "<skill>\n<name>s</name>\n</skill>"), msg(llm.RoleUser, "$s now")}
+	input := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "first"), call, result, msg(llm.RoleAssistant, "done"),
+		msg(llm.RoleDeveloper, "<skill>\n<name>s</name>\n</skill>"), msg(llm.RoleUser, "$s now"),
+	}
 	assert.Equal(t, 2, pendingCount(input, 1), "keeping the last call: the call is kept, not pending")
 	assert.Equal(t, 0, pendingCount(input, 6), "a clear that covers it all")
 }

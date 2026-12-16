@@ -4,13 +4,11 @@ import (
 	"context"
 	"slices"
 
-	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
-	"github.com/viktordanov/uah-core/harness/tool/bash"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
@@ -95,7 +93,7 @@ func (h *forkHistory) reconcileCanceled(ctx context.Context) error {
 func forkCut(covered, child []llm.Item) (int, map[string]int, bool) {
 	canceled := map[string]int{}
 	j := 0
-	for i, item := range covered {
+	for _, item := range covered {
 		parent, result := item.Data.(llm.ToolResult)
 		for {
 			if j == len(child) {
@@ -105,14 +103,7 @@ func forkCut(covered, child []llm.Item) (int, map[string]int, bool) {
 			j++
 			if ok && len(v.Output) == 1 && v.Output[0].Kind == forkCancellation {
 				canceled[v.CallID]++
-				if result && v.CallID == parent.CallID && len(parent.Output) == 1 && parent.Output[0].Value == contextbuilder.ToolCallRunningPayload {
-					// A terminal command can also print the exact running
-					// text. Do not leave its displaced copy outside the cut.
-					if i == len(covered)-1 && j < len(child) {
-						if next, ok := child[j].Data.(llm.ToolResult); ok && next.CallID == v.CallID && slices.Equal(parent.Output, next.Output) {
-							j++
-						}
-					}
+				if result && v.CallID == parent.CallID && compaction.ClearProgress(item) {
 					break
 				}
 
@@ -153,9 +144,8 @@ func consumeCanceled(ids []string, canceled map[string]int) []string {
 	})
 }
 
-// The progress-free shape also depends on the rendered result. Preserve
-// a shell or MCP result that looks like progress so RestoreClear cannot
-// move the cut in front of it. These translators only decode saved state.
+// Only the coordinator knows which results are progress. No terminal
+// payload needs rendering for the ID-only shape used during a fork.
 type forkShapes struct {
 	tool.Registry
 	tool.Translator
@@ -165,20 +155,10 @@ type forkShapes struct {
 
 func (f forkShapes) Resolve(string) (tool.Translator, bool) { return f, true }
 
-func (f forkShapes) TranslateResult(id string, status tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
+func (f forkShapes) TranslateResult(id string, _ tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
 	for _, op := range ops {
 		if original, ok := f.last[op.ID]; ok && !finalOperation(original.Status) {
 			return llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: forkCancellation}}}, nil
-		}
-	}
-	if len(ops) == 1 && ops[0].Status == operation.StatusCompleted {
-		switch ops[0].Type {
-		case operation.TypeShell:
-			return sandboxedBash{Translator: bash.New(bash.Config{})}.TranslateResult(id, status, ops)
-		case operation.TypeRemoteJob:
-			if plan, err := operation.DecodeRemoteJobState(ops[0]); err == nil && plan.Plan.Type == mcpPlanType {
-				return mcpTranslator{}.TranslateResult(id, status, ops)
-			}
 		}
 	}
 

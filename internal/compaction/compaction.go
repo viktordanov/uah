@@ -159,6 +159,9 @@ func (r Record) keepTokens() int {
 func Hash(items []llm.Item) (string, error) {
 	sum := sha256.New()
 	for _, item := range items {
+		if ClearProgress(item) {
+			item.ProviderID = ""
+		}
 		b, err := json.Marshal(item)
 		if err != nil {
 			return "", fmt.Errorf("failed to encode a history item: %w", err)

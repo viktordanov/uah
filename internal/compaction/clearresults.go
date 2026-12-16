@@ -3,23 +3,40 @@ package compaction
 import (
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 )
 
-// ClearProgress recognizes the coordinator's running placeholder and its
-// deadline update. Neither consumes a pending desktop result. A command
-// printing the same text can only cause more output to be withheld.
-func ClearProgress(result llm.ToolResult) bool {
-	if len(result.Output) != 1 {
-		return false
-	}
-	text := result.Output[0].Value
+// The context builder creates result items without provider IDs. Reserve
+// one internally for progress, including when a checkpoint seeds replay.
+// It never enters a fingerprint or leaves uah in a model request.
+const progressID = "\x00uah:tool-progress"
 
-	return text == contextbuilder.ToolCallRunningPayload ||
-		strings.HasPrefix(text, "Still running after ") && strings.Contains(text, ". The call continues in the background, and its result arrives in a later turn.")
+// MarkProgress records the coordinator's signal, never a guess from text.
+func MarkProgress(item llm.Item) llm.Item {
+	item.ProviderID = progressID
+
+	return item
+}
+
+// ClearProgress reports whether this result leaves a terminal result due.
+func ClearProgress(item llm.Item) bool {
+	return item.Type == llm.ItemToolResult && item.ProviderID == progressID
+}
+
+// WithoutProgressMarks preserves the builder's input and any provider IDs.
+func WithoutProgressMarks(items []llm.Item) []llm.Item {
+	if i := slices.IndexFunc(items, ClearProgress); i >= 0 {
+		items = slices.Clone(items)
+		for j := i; j < len(items); j++ {
+			if ClearProgress(items[j]) {
+				items[j].ProviderID = ""
+			}
+		}
+	}
+
+	return items
 }
 
 // Both kinds of progress can disappear: a rewind can remove the turn
@@ -29,10 +46,7 @@ func (rec *Record) saveClearShape(input []llm.Item) error {
 		return nil
 	}
 	covered := input[1 : 1+rec.Covered]
-	if !slices.ContainsFunc(covered, func(item llm.Item) bool {
-		result, ok := item.Data.(llm.ToolResult)
-		return ok && ClearProgress(result)
-	}) {
+	if !slices.ContainsFunc(covered, ClearProgress) {
 		return nil
 	}
 	stable, _ := clearPrefix(covered, len(covered))
@@ -80,7 +94,7 @@ func (rec Record) matchesStable(stable []llm.Item) bool {
 func clearPrefix(items []llm.Item, count int) ([]llm.Item, int) {
 	stable := make([]llm.Item, 0, min(count, len(items)))
 	for i, item := range items {
-		if result, ok := item.Data.(llm.ToolResult); ok && ClearProgress(result) {
+		if ClearProgress(item) {
 			continue
 		}
 		if len(stable) == count {
@@ -123,7 +137,7 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 			if pending[id] == 0 {
 				break
 			}
-			if ClearProgress(v) {
+			if ClearProgress(item) {
 				// The progress could belong to the cleared command. Pair
 				// the visible call without revealing any of its output or
 				// consuming either outstanding terminal result.
