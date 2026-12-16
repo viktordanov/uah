@@ -163,7 +163,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Ask a side question with `/btw` and ask follow-ups there. Keep the entire exchange in bounded memory only. Leave the main conversation alone. No saved side session, resume or fork from it.
 
-**Progress.** 2026-12-16 · `2bb6edb3` bounded paste, undo and network response memory. Tests found no side marker in saved data, compaction, export, fork, resume or the next main turn. `afc196a0` keeps Unicode-separated side questions out of prompt history and steering.
+**Progress.** 2026-12-16 · `2bb6edb3` bounded paste, undo and network response memory. Tests found no side marker in saved data, compaction, export, fork, resume or the next main turn. `afc196a0` keeps Unicode-separated side questions out of prompt history and steering. The focused recheck exposed three control separators lost in paste cleanup. `54292892` preserves their word boundary through Enter. The test verifies the exact side question and unchanged main history.
 
 2026-12-16 · Local preview `1eaf70b2`. [`/btw`](../guide.md#313-side-questions) keeps a fixed excerpt of up to 12 KiB and up to six exchanges within 32 KiB. Esc cancels and forgets the panel. Tests checked saved files and the next main request for side text. Model requests still follow the provider's retention policy.
 
@@ -205,7 +205,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. The owner approved local implementation on `feat/runtime-1.24`, prioritizing Go performance. Publishing stays separate. Added isolated worktrees from `4eab06b9` for product tests on released pins and `ledger/192-propagation` for local library adoption. Core `a29827d` passed standalone tests, checks and build. UAH `5318bf9c` passed runner parity with both the released and candidate core before switching shared paths. Keep uagent v0.10.0.
 
-2026-12-16 · `2bb6edb3` passed the product fixtures on both dependency selections. `514ffb70` adopted the local core. One integrated review found three issues in 186–188. Each has a failing regression test that now passes. Core `1eafc93` passed standalone tests, vet, format and build. UAH `d1e5ac27` is the combined code candidate. The temporary Go workspace keeps published module files untouched.
+2026-12-16 · `2bb6edb3` passed the product fixtures on both dependency selections. `514ffb70` adopted the local core. One integrated review found three issues in 186–188. Each has a failing regression test that now passes. Core `1eafc93` passed standalone tests, vet, format and build. The UAH build, race suite and both lint targets passed at `d1e5ac27`. One focused recheck prompted a paste correction in `54292892`. Repeat affected checks there. The temporary Go workspace keeps published module files untouched.
 
 ### 193 · Session storage and checkpoint replay
 

@@ -19,7 +19,7 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 +-- [done]   Review        186 one attempt, 187 separators, 188 pipe failure
 |            189 feeds examples into 194 and 195. MCP upgrade stays separate.
 |
-+-- [run]    192  Verify combined UAH d1e5ac27 and core 1eafc93
++-- [run]    192  Verify combined UAH 54292892 and core 1eafc93
 |                 Keep the existing uagent v0.10.0 contract
 +-- [later]  Repeat measurements and try the combined preview locally
 +-- [wait]   Separate publishing approval
@@ -66,5 +66,6 @@ The lead handles 195 and the shared engine joins. Independent product checks can
 | Check | Lead | UAH | `ledger/188-pipe-results` | Preserve a completed file result on stdout failure | `514ffb70` | `eb5646b3` |
 | Check | Lead | uah-core | `ledger/194-socket-retention` | Measure large WebSocket input retained while idle | `a29827d` | `ddb7437` |
 | Check | Lead | UAH | `ledger/194-host-provider` | Reuse the Codex provider name in host wiring and lint | `eb5646b3` | `d1e5ac27` |
+| Check | Lead | UAH | `ledger/187-paste-boundary` | Preserve a side-question separator from paste through Enter | `1eaf61c4` | `54292892` |
 
 [189](LEDGER.md#189--mcp-skills-and-plugin-hooks) supplies constraints only. [190](LEDGER.md#190--multiple-logins) and [191](LEDGER.md#191--git-worktrees) stay in the backlog. The worktrees above organize development. They add no product behavior.
