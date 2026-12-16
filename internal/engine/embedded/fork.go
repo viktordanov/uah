@@ -1,9 +1,9 @@
 package embedded
 
 import (
+	"bufio"
 	"bytes"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -160,63 +160,20 @@ func forkPoint(items []sessionstore.Item, callID string) (cut int, at time.Time,
 	return 0, time.Time{}, fmt.Errorf("the call %q is not in the parent's history", callID)
 }
 
-// replay appends the parent's items to the child in one write, in the lines
-// the store's Append methods write (localfile's encodeRecord;
-// TestLogStore_WritesAsLocalfile pins the encoding, so the file is not
-// read back). The store resumes an operation from the state its
-// first tool-call status recorded, kept current by operation lines the
-// copy leaves out, so each is followed by an operation line with the last
-// status the parent's items show: the child's run never starts the parent's
-// work again. A tool call whose operation had not ended is recorded as
-// canceled.
-func replay(path string, items []sessionstore.Item) error {
-	last, saved, now := lastOperations(items), map[operation.ID]bool{}, time.Now().UTC()
-	var prev session.TurnID
-	var out []byte
-	var n sessionstore.Sequence
-	for _, item := range items {
-		rec := itemRecord{Item: item}
-		var ended []operation.Operation
-		switch d := item.Data.(type) {
-		case inbox.Input, sessionstore.ModelResponse:
-		case session.Turn:
-			d.PreviousTurnID, prev = prev, d.ID // a rewind may have cut the turn before it
-			rec.Item.Data = d
-		case sessionstore.ToolCallStatus:
-			rec.Operations, d.Operations = slices.Clone(d.Operations), nil
-			for i, op := range rec.Operations {
-				if !finalOperation(last[op.ID].Status) {
-					rec.Operations[i].Status = operation.StatusCanceled
-				}
-			}
-			for _, op := range rec.Operations {
-				if l := last[op.ID]; !saved[op.ID] && finalOperation(l.Status) && l.Status != op.Status {
-					op.Status, op.State = l.Status, nil // the item has the state; an ended operation's is never read
-					ended = append(ended, op)
-				}
-				saved[op.ID] = true
-			}
-			rec.Item.Data = d
-		default: // a fork of the runner's own: its inherited calls have no results to keep
-			continue
-		}
-		n++
-		rec.Item.Sequence, rec.Item.RecordedAt = n, now
-		line, err := logLine("item", rec)
-		out = append(out, line...)
-		for _, op := range ended {
-			if err == nil {
-				line, err = logLine("operation", struct{ Operation operation.Operation }{op})
-				out = append(out, line...)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("failed to copy the parent's history: %w", err)
-		}
-	}
+// replay writes only to the private stage. A canceled or malformed record
+// can leave a partial stage, which createFork discards before publication.
+func replay(ctx context.Context, path string, items []sessionstore.Item) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err == nil {
-		err = writeSyncClose(f, out)
+		out := bufio.NewWriterSize(f, 64<<10)
+		err = writeReplay(ctx, localfile.NewLogEncoder(out), items)
+		if err == nil {
+			err = out.Flush()
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		err = errors.Join(err, f.Close())
 	}
 	if err != nil {
 		return fmt.Errorf("failed to copy the parent's history: %w", err)
@@ -225,18 +182,53 @@ func replay(path string, items []sessionstore.Item) error {
 	return nil
 }
 
-// logLine is a record of the session file, as localfile's encodeRecord
-// writes it.
-func logLine(kind string, v any) ([]byte, error) {
-	data, err := json.Marshal(v)
-	if err == nil {
-		data, err = json.Marshal(struct {
-			Type string         `json:"type"`
-			Data jsontext.Value `json:"data"`
-		}{kind, data})
+// The first status initializes each operation. Mark finished operations
+// immediately and cancel unfinished ones so no work can restart in the child.
+func writeReplay(ctx context.Context, enc *localfile.LogEncoder, items []sessionstore.Item) error {
+	last, saved, now := lastOperations(items), map[operation.ID]bool{}, time.Now().UTC()
+	var prev session.TurnID
+	var n sessionstore.Sequence
+	for _, item := range items {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		var ended []operation.Operation
+		switch d := item.Data.(type) {
+		case inbox.Input, sessionstore.ModelResponse:
+		case session.Turn:
+			d.PreviousTurnID, prev = prev, d.ID // a rewind may have cut the turn before it
+			item.Data = d
+		case sessionstore.ToolCallStatus:
+			d.Operations = slices.Clone(d.Operations)
+			for i, op := range d.Operations {
+				if !finalOperation(last[op.ID].Status) {
+					d.Operations[i].Status = operation.StatusCanceled
+				}
+			}
+			for _, op := range d.Operations {
+				if l := last[op.ID]; !saved[op.ID] && finalOperation(l.Status) && l.Status != op.Status {
+					op.Status, op.State = l.Status, nil // the item has the state; an ended operation's is never read
+					ended = append(ended, op)
+				}
+				saved[op.ID] = true
+			}
+			item.Data = d
+		default: // a fork of the runner's own: its inherited calls have no results to keep
+			continue
+		}
+		n++
+		item.Sequence, item.RecordedAt = n, now
+		if err := enc.WriteItem(item); err != nil {
+			return err
+		}
+		for _, op := range ended {
+			if err := enc.WriteOperation(op); err != nil {
+				return err
+			}
+		}
 	}
 
-	return append(data, '\n'), err
+	return nil
 }
 
 // lastOperations are the operations' last states the items record.

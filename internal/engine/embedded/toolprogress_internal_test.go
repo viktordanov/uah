@@ -135,7 +135,7 @@ func TestOverlappingCallIDsNeverAnchorToProgress(t *testing.T) {
 
 func TestToolHistoryRequiresExplicitShellExit(t *testing.T) {
 	t.Parallel()
-	for _, field := range []string{"", `"ExitCode":null,`, `"ExitCode":0,"ExitCode":1,`, `"ExitCode":"0",`, `"exitcode":0,`, `"ExitCode":0,`} {
+	for _, field := range []string{"", `"ExitCode":null,`, `"ExitCode":0,"ExitCode":1,`, `"ExitCode":"0",`, `"ExitCode":0,"Err":[],`, `"exitcode":0,`, `"ExitCode":0,`} {
 		op := shellStatus(t, "turn", "call", "ok").Operations[0]
 		op.State = []byte(`{"Input":{"Command":"build","Directory":"/work"},"Result":{` + field + `"Out":"ok"}}`)
 		h := newToolHistory()

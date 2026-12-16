@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -109,11 +110,11 @@ func (l *logStore) RemoveObserver(id sessionstore.ObserverID) {
 }
 
 func (l *logStore) AppendInput(ctx context.Context, id session.ID, in inbox.Input) error {
-	return l.append(ctx, id, sessionstore.ItemInput, in, nil, false, func(*logHead) error { return in.Validate() }) // localfile's message
+	return l.append(ctx, id, sessionstore.ItemInput, in, false, func(*logHead) error { return in.Validate() }) // localfile's message
 }
 
 func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn) error {
-	return l.append(ctx, id, sessionstore.ItemTurn, t, nil, false, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemTurn, t, false, func(h *logHead) error {
 		if _, exists := h.turns[t.ID]; t.ID == "" || exists || t.PreviousTurnID != h.last {
 			return fmt.Errorf("append turn %q after %q to session %q, whose last turn is %q: %w", t.ID, t.PreviousTurnID, id, h.last, fs.ErrInvalid)
 		}
@@ -124,7 +125,7 @@ func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn
 }
 
 func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r sessionstore.ModelResponse) error {
-	return l.append(ctx, id, sessionstore.ItemModelResponse, r, nil, true, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemModelResponse, r, true, func(h *logHead) error {
 		if !h.turns[r.TurnID] || h.responded[r.TurnID] {
 			return fmt.Errorf("append model response for turn %q: %w", r.TurnID, fs.ErrInvalid)
 		}
@@ -136,10 +137,9 @@ func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r ses
 
 func (l *logStore) AppendToolCallStatus(ctx context.Context, id session.ID, s sessionstore.ToolCallStatus) error {
 	ops := s.Operations
-	s.Operations = nil
 	ends := slices.ContainsFunc(ops, func(op operation.Operation) bool { return op.Type != operation.TypeShell && finalOperation(op.Status) })
 
-	return l.append(ctx, id, sessionstore.ItemToolCallStatus, s, ops, ends, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemToolCallStatus, s, ends, func(h *logHead) error {
 		key := [2]string{string(s.TurnID), s.CallID}
 		if !h.turns[s.TurnID] || s.CallID == "" {
 			return fmt.Errorf("append tool-call status for turn %q and call %q: %w", s.TurnID, s.CallID, fs.ErrInvalid)
@@ -159,40 +159,35 @@ func (l *logStore) AppendToolCallStatus(ctx context.Context, id session.ID, s se
 }
 
 func (l *logStore) SaveOperation(ctx context.Context, id session.ID, v operation.Operation) error {
-	return l.write(ctx, id, func(h *logHead) ([]byte, error) {
+	return l.write(ctx, id, func(h *logHead, enc *localfile.LogEncoder) error {
 		if known, ok := h.ops[v.ID]; !ok || known.Type != v.Type || known.Version != v.Version {
-			return nil, fmt.Errorf("save operation %q in session %q: unknown, or its type or version changed: %w", v.ID, id, fs.ErrInvalid)
+			return fmt.Errorf("save operation %q in session %q: unknown, or its type or version changed: %w", v.ID, id, fs.ErrInvalid)
 		}
 
-		return logLine("operation", struct{ Operation operation.Operation }{v})
+		return enc.WriteOperation(v)
 	}, !finalOperation(v.Status))
 }
 
 // append writes the item; check refuses it or records it in the head,
 // once the item is encoded.
-func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.ItemKind, data any, ops []operation.Operation, durable bool, check func(*logHead) error) error {
+func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.ItemKind, data any, durable bool, check func(*logHead) error) error {
 	var item sessionstore.Item
-	err := l.write(ctx, id, func(h *logHead) ([]byte, error) {
+	err := l.write(ctx, id, func(h *logHead, enc *localfile.LogEncoder) error {
 		item = sessionstore.Item{Sequence: h.seq + 1, RecordedAt: l.now().UTC(), Kind: kind, Data: data}
-		line, err := logLine("item", itemRecord{Item: item, Operations: ops})
-		if err == nil {
-			err = check(h)
+		if err := enc.WriteItem(item); err != nil {
+			return err
 		}
-		if err != nil {
-			return nil, err
+		if err := check(h); err != nil {
+			return err
 		}
 		h.seq++
-		if s, ok := data.(sessionstore.ToolCallStatus); ok {
-			s.Operations = ops
-			item.Data = s
-		}
 		if l.served {
 			l.items = nil
 		} else if l.items != nil {
 			l.items = append(l.items, item)
 		}
 
-		return line, nil
+		return nil
 	}, durable)
 	if err != nil {
 		return err
@@ -206,19 +201,21 @@ func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.
 
 // write appends the line record makes, and syncs the file when durable is
 // set or schedules a sync.
-func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHead) ([]byte, error), durable bool) error {
+func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHead, *localfile.LogEncoder) error, durable bool) error {
 	if err := context.Cause(ctx); err != nil {
 		return err // as localfile returns it
 	}
 	l.mu.Lock()
 	err := l.open(ctx, id)
-	var line []byte
+	// Complete one record before changing the file. A failed encoding must
+	// leave the next append and its sequence number intact.
+	var line bytes.Buffer
 	if err == nil {
-		line, err = record(&l.head)
+		err = record(&l.head, localfile.NewLogEncoder(&line))
 	}
 	if err == nil {
 		var n int
-		n, err = l.f.Write(line)
+		n, err = l.f.Write(line.Bytes())
 		l.size += int64(n)
 		if err != nil {
 			l.err = fmt.Errorf("failed to append to the session file: %w", err)
@@ -375,11 +372,4 @@ func (h *logHead) init(key [2]string, ops []operation.Operation) {
 	for _, op := range ops {
 		h.ops[op.ID] = operation.Operation{Type: op.Type, Version: op.Version}
 	}
-}
-
-// itemRecord is localfile's item line: a tool-call status's operations go
-// beside the item.
-type itemRecord struct {
-	Item       sessionstore.Item
-	Operations []operation.Operation `json:",omitempty"`
 }

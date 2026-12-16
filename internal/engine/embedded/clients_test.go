@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/llm/clients"
 	"github.com/viktordanov/uah-core/harness/llm/clients/fireworks"
 	"github.com/viktordanov/uah-core/harness/llm/clients/ollama"
 	"github.com/viktordanov/uah-core/harness/llm/clients/openai"
@@ -111,7 +112,18 @@ func TestClients_MatchTheRunner(t *testing.T) {
 		Input: []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "hi"}}},
 	}
 	opts := llm.RequestOptions{CacheKey: "session-1"}
-	for _, p := range embedded.DefaultProviders() {
+	catalog := clients.DefaultProviders()
+	providers := embedded.DefaultProviders()
+	require.Len(t, providers, len(catalog))
+	require.Len(t, providers, len(runner))
+	for i, p := range providers {
+		want := catalog[i]
+		require.Equal(t, want, clients.Provider{
+			Name: p.Name, BaseURL: p.BaseURL, DefaultModel: p.DefaultModel, APIKeyEnvironment: p.APIKeyEnv,
+			Priority: p.Priority, WebSearch: p.WebSearch, RemoteCompaction: p.RemoteCompaction,
+		})
+		require.Equal(t, p.Name == "openai-codex", p.Advisor)
+		require.NotNil(t, runner[p.Name])
 		t.Run(p.Name, func(t *testing.T) {
 			theirs, err := runner[p.Name]()
 			require.NoError(t, err)

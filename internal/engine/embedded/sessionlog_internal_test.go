@@ -19,6 +19,12 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 )
 
+// Decode the on-disk representation independently of the shared encoder.
+type itemRecord struct {
+	Item       sessionstore.Item
+	Operations []operation.Operation `json:",omitempty"`
+}
+
 // rewrite writes a session file's records again through the store, one
 // call per record, as the coordinator wrote them.
 func rewrite(t *testing.T, store sessionstore.Store, id session.ID, file []byte) {

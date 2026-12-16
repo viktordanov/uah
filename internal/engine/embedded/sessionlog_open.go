@@ -1,7 +1,6 @@
 package embedded
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
@@ -9,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/viktordanov/uah-core/harness/session"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
@@ -79,18 +79,6 @@ func committedSize(f *os.File, prefix *restoredPrefix) (int64, error) {
 
 		return st.Size(), nil
 	}
-	buf := make([]byte, 4096)
-	for end := st.Size(); end > 0; {
-		start := max(0, end-int64(len(buf)))
-		n, err := f.ReadAt(buf[:end-start], start)
-		if err != nil {
-			return 0, err
-		}
-		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
-			return start + int64(i) + 1, nil
-		}
-		end = start
-	}
 
-	return 0, nil
+	return localfile.CommittedSize(f, st.Size())
 }
