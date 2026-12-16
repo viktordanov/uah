@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,6 +90,23 @@ func TestComputerInlineContent(t *testing.T) {
 			require.NotContains(t, err.Error(), "private")
 			require.Empty(t, out)
 			require.True(t, c.closed)
+		})
+	}
+}
+
+func TestComputerInlineDecline(t *testing.T) {
+	for _, response := range []string{
+		`{"resultType":"input_required"}`,
+		`{"isError":true,"requestState":"more"}`,
+		`{"resultType":"input_required","content":[{"type":"text","text":"private"}]}`,
+	} {
+		t.Run(response, func(t *testing.T) {
+			c := inlineComputer(t, response, true)
+			out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+			require.ErrorContains(t, err, "not approved")
+			require.NotContains(t, err.Error(), "private")
+			require.Empty(t, out)
+			require.Equal(t, strings.Contains(response, "private"), c.closed)
 		})
 	}
 }
