@@ -41,6 +41,9 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		var adopted bool
 		if ask.candidate != nil {
 			rec, adopted = c.adopt(ctx, req, ask.candidate, ask.used)
+			c.mu.Lock()
+			c.background = nil
+			c.mu.Unlock()
 		}
 		if adopted {
 			// Late work counts toward this request but not toward the
@@ -170,6 +173,17 @@ func (c *compactor) beforeCompaction(ctx context.Context, ask compactionAsk) err
 	return nil
 }
 
+// request includes the same evidence and outstanding calls when checking
+// live elision as when actually compacting.
+func (ask compactionAsk) request(input []llm.Item, latest *compaction.Record, start time.Time) compaction.Request {
+	return compaction.Request{
+		Input: input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start,
+		Receipts:    ask.history.receipts(input, ask.boundary),
+		Notices:     ask.history.patchResults(input, ask.boundary),
+		Outstanding: ask.boundary.outstanding(),
+	}
+}
+
 // compact prepares a record. Only a foreground job can append to the log.
 func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.RequestOptions, ask compactionAsk) (compaction.Record, error) {
 	start := time.Now()
@@ -179,12 +193,9 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	latest := c.latest(req.Input, ask.history)
 	strategy := c.strategy
 	if strategy == nil {
-		strategy = compaction.Automatic{}
+		strategy = compaction.Automatic{Preparing: ask.prepare}
 	}
-	creq := compaction.Request{Input: req.Input, Latest: latest, Trigger: ask.trigger, Focus: ask.focus, Used: ask.used, Start: start}
-	creq.Receipts = ask.history.receipts(req.Input, ask.boundary)
-	creq.Notices = ask.history.patchResults(req.Input, ask.boundary)
-	creq.Outstanding = ask.boundary.outstanding()
+	creq := ask.request(req.Input, latest, start)
 	if ask.trigger == compaction.TriggerClear {
 		creq.ClearID = ask.clearID
 		c.clearRequest(&creq, ask.clear)
@@ -296,6 +307,10 @@ func (c *compactor) clearBaseline(g *liveClear) string {
 func (c *compactor) latest(input []llm.Item, h *toolHistory) *compaction.Record {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.latestLocked(input, h)
+}
+
+func (c *compactor) latestLocked(input []llm.Item, h *toolHistory) *compaction.Record {
 	if c.record == nil || c.stale {
 		return nil
 	}
@@ -348,7 +363,8 @@ func (c *compactor) localSummary(effort llm.ReasoningEffort, cacheKey, focus str
 
 	return func(ctx context.Context, view []llm.Item) (compaction.Summary, error) {
 		return compaction.Summarize(ctx, compaction.SummaryCall{ // Summarize wraps its errors
-			Adapter: c.next.direct(), Model: c.settings.Model, Effort: effort, CacheKey: cacheKey,
+			Preparing: preparingSummary(ctx),
+			Adapter:   c.next.direct(), Model: c.settings.Model, Effort: effort, CacheKey: cacheKey,
 			Window: window, Prompt: c.settings.SummaryPrompt(focus), Estimate: est,
 		}, view)
 	}

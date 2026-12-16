@@ -44,8 +44,33 @@ func TestPreparedSummaryRequiresAnExactPrefix(t *testing.T) {
 	_, ok := c.adopt(t.Context(), llm.Request{Input: input}, bg, 9000)
 	require.False(t, ok)
 	sw.setModel(bg.model)
+	// The provider's output can be much larger than its placeholder.
+	remote := rec
+	remote.Summary = ""
+	remote.Remote = []byte(`{"type":"compaction"}`)
+	remote.Stats = &compaction.Stats{Strategy: compaction.StrategyRemote, SummaryTokens: 9_000}
+	bg.record = &remote
+	_, ok = c.adopt(t.Context(), llm.Request{Input: input}, bg, 9000)
+	require.False(t, ok)
+	bg.record = &rec
 	c.pending = compaction.TriggerClear
 	_, ok = c.adopt(t.Context(), llm.Request{Input: input}, bg, 9000)
+	require.False(t, ok)
+
+	// A policy change can land after selection, while the foreground
+	// job is still validating the prefix.
+	c.pending = ""
+	req := llm.Request{Input: input}
+	bg.tools, bg.effort = toolsKey(req.Tools), req.Effort()
+	bg.done = make(chan struct{})
+	close(bg.done)
+	_, bg.cancel = context.WithCancel(t.Context())
+	c.background = bg
+	ready, wait := c.takeBackgroundLocked(compaction.TriggerAuto, req, toolBoundary{})
+	require.Nil(t, wait)
+	require.Same(t, bg, ready)
+	c.cancelBackground()
+	_, ok = c.adopt(t.Context(), req, ready, 9000)
 	require.False(t, ok)
 	records, _, err := c.log.Records()
 	require.NoError(t, err)
@@ -60,8 +85,18 @@ func TestBackgroundSummaryWithdrawnBeforeClear(t *testing.T) {
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.True(t, bg.discard)
 	close(bg.done)
-	ready, wait := c.takeBackgroundLocked(compaction.TriggerClear, llm.Request{})
+	ready, wait := c.takeBackgroundLocked(compaction.TriggerClear, llm.Request{}, toolBoundary{})
 	require.Nil(t, ready)
 	require.Nil(t, wait)
 	require.Nil(t, c.background)
+}
+
+func TestBackgroundSummarySkipsRestoredAndUnfinishedHistory(t *testing.T) {
+	c := &compactor{responded: true, settings: compaction.Settings{Background: true, Percent: 90}, window: 10000}
+	c.anchor = &resumeAnchor{}
+	c.prepareLocked(llm.Request{}, llm.RequestOptions{}, toolBoundary{}, 8000)
+	require.False(t, c.attempted)
+	c.anchor = nil
+	c.prepareLocked(llm.Request{}, llm.RequestOptions{}, toolBoundary{open: []marker{{id: "unfinished"}}}, 8000)
+	require.False(t, c.attempted)
 }
