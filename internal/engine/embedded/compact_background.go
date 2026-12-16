@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/llmcall"
 )
 
 // One optional preparation per automatic interval. It belongs to this run,
@@ -52,7 +53,9 @@ func (c *compactor) prepareLocked(req llm.Request, opts llm.RequestOptions, b to
 	if key == "?" {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.WithValue(c.ctx, backgroundKey{}, true))
+	// A stream that keeps trickling in need not be idle. Give speculative
+	// work the normal bound for an auxiliary call, even on a long run.
+	ctx, cancel := context.WithTimeout(context.WithValue(c.ctx, backgroundKey{}, true), llmcall.DefaultTimeout)
 	bg := &backgroundSummary{
 		done: make(chan struct{}), cancel: cancel, base: c.record,
 		model: c.next.currentModel(), variant: c.next.current(),
@@ -102,26 +105,42 @@ func (c *compactor) cancelBackground() {
 	}
 }
 
+// Later calls can make old outputs cheap to hide. If that is enough, a
+// prepared summary must not win solely because it started earlier.
+func (c *compactor) canElideLocked(req llm.Request, b toolBoundary) bool {
+	if c.settings.Elision.AfterCalls <= 0 {
+		return false
+	}
+	ask := compactionAsk{trigger: compaction.TriggerAuto, history: c.history, boundary: b}
+	live := ask.request(req.Input, c.latestLocked(req.Input, c.history), time.Now())
+	est := c.estimatorLocked(req.Tools)
+
+	return live.CanElide(compaction.Env{
+		Settings: c.settings, Limit: c.autoLimit(), Model: est.Model, Reasoned: est.Reasoned, Tools: est.Tools,
+	})
+}
+
 // A steer can cancel the waiter but never owns the preparation. Wait only
 // when a real compaction is due, and always outside the lock. A manual
 // request or clear cancels preparation before starting its own work.
-func (c *compactor) takeBackgroundLocked(trigger compaction.Trigger, req llm.Request) (*backgroundSummary, *compactionJob) {
+func (c *compactor) takeBackgroundLocked(trigger compaction.Trigger, req llm.Request, b toolBoundary) (*backgroundSummary, *compactionJob) {
 	bg := c.background
 	if bg == nil {
 		return nil, nil
 	}
-	if trigger != compaction.TriggerAuto || c.stale || c.record != bg.base ||
+	if bg.discard || trigger != compaction.TriggerAuto || c.stale || c.record != bg.base || len(req.Input) < bg.items ||
 		c.next.currentModel() != bg.model || c.next.current() != bg.variant ||
-		req.Effort() != bg.effort || toolsKey(req.Tools) != bg.tools {
+		req.Effort() != bg.effort || toolsKey(req.Tools) != bg.tools || c.canElideLocked(req, b) {
 		c.cancelBackgroundLocked()
 	}
 	select {
 	case <-bg.done:
-		c.background = nil
 		if bg.discard || bg.record == nil {
+			c.background = nil
 			return nil, nil
 		}
 
+		// Keep it cancelable through the last check before the append.
 		return bg, nil
 	default:
 		return nil, &compactionJob{done: bg.done, recheck: true}
@@ -149,6 +168,9 @@ func (c *compactor) adopt(ctx context.Context, req llm.Request, bg *backgroundSu
 	est.Reasoned = maps.Clone(est.Reasoned)
 	c.mu.Unlock()
 	after := est.Request(compaction.ProjectGoalSkills(view))
+	if rec.Stats.Strategy == compaction.StrategyRemote {
+		after += compaction.RemoteItemExtra(rec, rec.Stats.SummaryTokens)
+	}
 	if after >= c.autoLimit() {
 		return compaction.Record{}, false
 	}
@@ -158,7 +180,7 @@ func (c *compactor) adopt(ctx context.Context, req llm.Request, bg *backgroundSu
 	rec.Stats = &stats
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if ctx.Err() != nil || c.pending != "" || c.stopped || c.stale ||
+	if ctx.Err() != nil || bg.discard || c.pending != "" || c.stopped || c.stale ||
 		c.record != bg.base || c.next.currentModel() != bg.model || c.next.current() != bg.variant {
 		return compaction.Record{}, false
 	}

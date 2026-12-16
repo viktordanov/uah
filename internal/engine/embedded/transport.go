@@ -143,6 +143,9 @@ var errNoSuchHost = errors.New("no such host")
 // request waits notFoundWait for it in all, then ends with no such host:
 // the runner would retry the error with nothing new to learn.
 func (c *modelCall) waitForNetwork(ctx context.Context, err error, wait time.Duration) bool {
+	if preparingSummary(ctx) {
+		return false
+	}
 	wait += time.Duration((rand.Float64()*0.2 - 0.1) * float64(wait)) // jitter
 	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsNotFound {
 		c.mu.Lock()

@@ -71,6 +71,9 @@ func (a *agent) SetMode(m approval.Mode) error {
 	if _, err := approval.ParseMode(string(m)); err != nil {
 		return err // ParseMode names the value
 	}
+	// The raw request fingerprint does not include the live Bash
+	// permissions rendered for each model call.
+	a.compactor.cancelBackground()
 	a.mode.set(m)
 
 	return nil

@@ -71,6 +71,8 @@ type Summary struct {
 // SummaryCall configures Summarize.
 type SummaryCall struct {
 	Adapter llm.Adapter
+	// Preparing leaves overflow retries to an actual compaction.
+	Preparing bool
 	// Model is the model ID; empty lets the adapter pick the live one.
 	Model  string
 	Effort llm.ReasoningEffort
@@ -110,7 +112,7 @@ func Summarize(ctx context.Context, call SummaryCall, view []llm.Item) (Summary,
 		if err == nil {
 			return Summary{Text: res.Text, Usage: res.Usage}, nil
 		}
-		if !errors.Is(err, llmcall.ErrContextWindow) || attempt == overflowRetries || len(trimmed) <= 1 {
+		if call.Preparing || !errors.Is(err, llmcall.ErrContextWindow) || attempt == overflowRetries || len(trimmed) <= 1 {
 			return Summary{}, fmt.Errorf("failed to summarize the context: %w", err)
 		}
 		budget = llmcall.NextBudget(est.Tokens(trimmed), err)

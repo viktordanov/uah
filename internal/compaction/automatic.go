@@ -18,10 +18,14 @@ import (
 //     /compact has no focus, which only a summary prompt can take.
 //  3. A local summary of all but the last tool calls, with the state
 //     ledger.
-type Automatic struct{}
+type Automatic struct {
+	// Preparing limits a speculative attempt to one strategy. A failed
+	// remote call can still fall back locally when compaction is due.
+	Preparing bool
+}
 
 // Compact makes the next record; see Automatic.
-func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, error) {
+func (a Automatic) Compact(ctx context.Context, req Request, env Env) (Record, error) {
 	if req.Trigger == TriggerClear {
 		return clearAll(req)
 	}
@@ -36,7 +40,7 @@ func (Automatic) Compact(ctx context.Context, req Request, env Env) (Record, err
 		switch {
 		case err == nil:
 			return rec, nil
-		case ctx.Err() != nil || errors.Is(err, ErrNothingToCompact):
+		case a.Preparing || ctx.Err() != nil || errors.Is(err, ErrNothingToCompact):
 			return Record{}, err
 		}
 		// The local summary runs instead, as Codex falls back.
@@ -81,6 +85,14 @@ func clearAll(req Request) (Record, error) {
 // bring the context to replace a summary, in quarters: otherwise the next
 // few requests would compact again.
 const elideEnough = 3
+
+// CanElide checks the live history before waiting for a prepared summary.
+// The ordinary compaction recomputes the record at the final boundary.
+func (r Request) CanElide(env Env) bool {
+	_, ok := elide(r.withUniqueElisions(), env)
+
+	return ok
+}
 
 // elide tries the cheaper step first: the old tool outputs the elision
 // rules pick become stubs, or whole responses are deleted in ShapeDelete,

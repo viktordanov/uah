@@ -273,7 +273,7 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 		c.prepareLocked(req, opts, boundary, used)
 		return nil
 	}
-	background, wait := c.takeBackgroundLocked(trigger, req)
+	background, wait := c.takeBackgroundLocked(trigger, req, boundary)
 	if wait != nil {
 		return wait
 	}

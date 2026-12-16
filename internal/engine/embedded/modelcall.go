@@ -321,6 +321,12 @@ func (c *modelCall) failLocked(reason string, lost bool, e apiError, h http.Head
 		return
 	}
 	c.lost, c.a.Reason = lost, reason
+	// Leave retries to a real compaction. Otherwise a foreground turn
+	// can stall on a speculative reconnect with no progress event.
+	if preparingSummary(c.ctx) {
+		c.stop(errors.New(reason))
+		return
+	}
 	if c.a.Attempt < c.max {
 		delay := retryDelay(c.a.Attempt, e, h)
 		c.a.DelayMS, c.retrying = delay.Milliseconds(), true
