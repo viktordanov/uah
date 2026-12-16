@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -67,6 +68,7 @@ func CheckComputer() error {
 type computerLaunch struct {
 	transport sdk.Transport
 	release   func(context.Context, string, string) error
+	requests  atomic.Uint64
 }
 
 // Connect bounds writes on the private connection, including initialization
@@ -78,10 +80,25 @@ func (l *computerLaunch) Connect(ctx context.Context) (sdk.Connection, error) {
 		return nil, err
 	}
 
-	return computerConnection{conn}, nil
+	return computerConnection{conn, &l.requests}, nil
 }
 
-type computerConnection struct{ sdk.Connection }
+type computerConnection struct {
+	sdk.Connection
+
+	requests *atomic.Uint64
+}
+
+// Count plugin requests before SDK validation. Even an invalid form
+// or a request handled entirely by the SDK rules out an idle retry.
+func (c computerConnection) Read(ctx context.Context) (jsonrpc.Message, error) {
+	msg, err := c.Connection.Read(ctx)
+	if _, ok := msg.(*jsonrpc.Request); ok {
+		c.requests.Add(1)
+	}
+
+	return msg, err
+}
 
 // Only action requests carry a callback, never initialization or cleanup.
 type computerDispatchKey struct{}

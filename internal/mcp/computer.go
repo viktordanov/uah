@@ -68,7 +68,6 @@ type computerCall struct {
 	inputTarget observedApp
 	mu          sync.Mutex
 	approved    observedApp
-	elicited    bool
 	declined    bool
 }
 
@@ -259,6 +258,7 @@ func (c *Computer) checkRead(ctx context.Context) error {
 func (c *Computer) attempt(input computerInput, action *computerCall, code string) (Result, error) {
 	ctx, cancel := context.WithCancel(action.ctx)
 	call := &computerCall{budget: action.budget, ctx: ctx, action: action.action, prompt: action.prompt, inputTarget: action.inputTarget}
+	requests := c.runtime.requests.Load()
 	c.active.Store(call)
 	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
@@ -269,10 +269,10 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	c.active.Store(nil)
 	cancel()
 	call.mu.Lock()
-	app, elicited, declined := call.approved, call.elicited, call.declined
+	app, declined := call.approved, call.declined
 	call.mu.Unlock()
 	if err == nil && result.IsError {
-		if !elicited && computerIdleReset(result) {
+		if c.runtime.requests.Load() == requests && computerIdleReset(result) {
 			c.observed = observedApp{}
 			c.receivedResult = false
 
@@ -424,8 +424,6 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	}
 	call.mu.Lock()
 	defer call.mu.Unlock()
-	// Even an unrelated or malformed request contradicts non-execution.
-	call.elicited = true
 	app := appPermission(call.action, req.Params)
 	if app.ID == "" || !c.current(ctx, call) {
 		return decline, nil

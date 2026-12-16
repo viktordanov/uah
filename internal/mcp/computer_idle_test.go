@@ -201,7 +201,7 @@ func TestComputerIdleCanceled(t *testing.T) {
 }
 
 func TestComputerIdleAmbiguous(t *testing.T) {
-	for _, mode := range []string{"success", "extra text", "manual", "image", "structured", "unexpected form", "accepted form", "declined form"} {
+	for _, mode := range []string{"success", "extra text", "manual", "image", "structured", "unexpected form", "accepted form", "declined form", "invalid schema", "roots"} {
 		t.Run(mode, func(t *testing.T) {
 			var sent atomic.Int32
 			c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -220,6 +220,12 @@ func TestComputerIdleAmbiguous(t *testing.T) {
 					response.StructuredContent = map[string]any{"private": true}
 				case "unexpected form":
 					return response, idleForm(ctx, r, "click")
+				case "invalid schema":
+					_, err := r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "string"}})
+					assert.Error(t, err)
+				case "roots":
+					_, err := r.Session.ListRoots(ctx, nil)
+					assert.NoError(t, err)
 				case "accepted form", "declined form":
 					return response, idleForm(ctx, r, "get_app_state")
 				}
