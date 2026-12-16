@@ -16,8 +16,10 @@ import (
 	"github.com/viktordanov/uah/internal/engine"
 )
 
+const replayBufferSize = 64 << 10
+
 // replayReader checks cancellation on every buffer refill, including
-// while ReadBytes is assembling a single large record.
+// while assembling a single large record.
 type replayReader struct {
 	ctx context.Context
 	src io.Reader
@@ -59,7 +61,7 @@ func decodeEvents(ctx context.Context, br *bufio.Reader) ([]core.Event, error) {
 	var calls []callEvent
 	patched, output, answered := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := replayLine(br)
 		if canceled := ctx.Err(); canceled != nil {
 			return nil, canceled
 		}
@@ -91,6 +93,22 @@ func decodeEvents(ctx context.Context, br *bufio.Reader) ([]core.Event, error) {
 	}
 
 	return events, nil
+}
+
+// replayLine borrows the reader's buffer until its next read. Decode
+// the whole line before advancing. Only oversized records need a copy.
+func replayLine(br *bufio.Reader) ([]byte, error) {
+	line, err := br.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return line, err
+	}
+	var record []byte
+	for errors.Is(err, bufio.ErrBufferFull) {
+		record = append(record, line...)
+		line, err = br.ReadSlice('\n')
+	}
+
+	return append(record, line...), err
 }
 
 // insertAfterCall puts ev after its call's ToolFinished, or else in time

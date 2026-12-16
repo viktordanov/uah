@@ -2,6 +2,7 @@ package bubble
 
 import (
 	"context"
+	"time"
 
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
@@ -27,8 +28,9 @@ func (p *historyPages) reset(older *session.HistoryCursor) {
 }
 
 type pageRequest struct {
-	cancel context.CancelFunc
-	search bool
+	cancel  context.CancelFunc
+	search  bool
+	restore *state.HistorySource
 }
 
 type scrollStepMsg struct{ gen int }
@@ -41,31 +43,43 @@ type olderMsg struct {
 	err      error
 }
 
-// requestHistory runs off the update loop, at most once per cursor. A
-// search must see the whole transcript; rewind only needs another page
-// when the requested message predates the ones already offered.
+// Only one history read can be in flight. Restoring a visited page does
+// not move the cursor for unseen messages.
 func (m *Model) requestHistory() term.Cmd {
+	restore := m.st.HistoryNeeded()
 	if m.st.PendingScroll == 0 {
 		m.pages.step = nil // a queued step lost its rows to an overlay or cancellation
-		if m.pages.older == nil {
-			return nil
-		}
 	}
-	if m.st.Quitting || (m.st.OlderRuns == 0 && m.st.PendingScroll == 0) {
+	if m.st.Quitting || (m.st.OlderRuns == 0 && m.st.PendingScroll == 0 && restore == nil) {
 		m.pages.reset(nil)
 
 		return nil
 	}
 	search := m.st.Find != nil && m.st.Find.Searching
-	if req := m.pages.active; req != nil && req.search && !search {
-		req.cancel() // cancelled search, don't keep reading the entire session
-		m.pages.active = nil
-	}
+	m.pages.cancelStale(search, restore)
 	if m.pages.active != nil || m.pages.step != nil || m.st.Mode != state.ModeChat || m.st.ViewShown() {
 		return nil
 	}
+	if restore != nil && !search {
+		if m.pages.retry && !m.historyRequested() {
+			return nil
+		}
+
+		return m.readPage(&pageRequest{restore: restore}, restore)
+	}
 
 	return m.nextHistoryStep(search)
+}
+
+func (p *historyPages) cancelStale(search bool, restore *state.HistorySource) {
+	if req := p.active; req != nil && ((req.search && !search) || (req.restore != nil && req.restore != restore)) {
+		req.cancel()
+		p.active = nil
+	}
+}
+
+func (m *Model) historyRequested() bool {
+	return m.st.PendingScroll != 0 || m.st.Find != nil || m.st.Backtrack != nil
 }
 
 func (m *Model) nextHistoryStep(search bool) term.Cmd {
@@ -74,10 +88,10 @@ func (m *Model) nextHistoryStep(search bool) term.Cmd {
 	case m.st.Backtrack != nil && m.st.Backtrack.Earlier > 0:
 	case !m.st.CanScrollTranscript() || m.approvalCoversTranscript():
 		return nil
-	case m.st.PendingScroll > 0:
+	case m.st.PendingScroll != 0:
 		// A burst of input can span several frames in one page. Finish
 		// walking the loaded rows before requesting another disk read.
-		if m.st.OlderRuns == 0 || m.cache.MaxScroll() < 0 {
+		if m.st.PendingScroll < 0 || m.st.OlderRuns == 0 || m.cache.MaxScroll() < 0 {
 			if m.w <= 0 || m.h <= 0 {
 				return nil
 			}
@@ -93,23 +107,51 @@ func (m *Model) nextHistoryStep(search bool) term.Cmd {
 	if m.pages.older == nil {
 		return nil
 	}
+
+	return m.readPage(&pageRequest{search: search}, &state.HistorySource{Before: m.pages.older, Count: HistoryPageSize})
+}
+
+func (m *Model) readPage(req *pageRequest, source *state.HistorySource) term.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
-	req := &pageRequest{cancel: cancel, search: search}
+	req.cancel = cancel
 	m.pages.active = req
-	gen, from := m.gen, m.pages.older
-	now, home, id := m.st.Now, m.st.Home, m.st.SessionID
+	gen, reader := m.gen, m.historyReader()
+	var query string
+	if req.search {
+		query = m.st.Find.Query
+	}
 
 	return func() term.Msg {
 		defer cancel()
-		page, err := from.Previous(ctx, HistoryPageSize)
-		msg := olderMsg{gen: gen, request: req, page: page, err: err}
-		if err == nil {
-			msg.prepared, msg.err = state.PrepareHistory(ctx, now, home, state.HistoryLoaded{SessionID: id, Runs: page.Runs, OlderRuns: page.Older.Len()})
-			msg.page.Runs = nil
-		}
+		msg := reader.read(ctx, source, query)
+		msg.gen, msg.request = gen, req
 
 		return msg
 	}
+}
+
+// Keep only immutable inputs in a read, never the displayed transcript.
+type pageReader struct {
+	now      time.Time
+	home, id string
+}
+
+func (m *Model) historyReader() pageReader {
+	return pageReader{m.st.Now, m.st.Home, m.st.SessionID}
+}
+
+func (r pageReader) read(ctx context.Context, source *state.HistorySource, query string) olderMsg {
+	page, err := source.Before.Previous(ctx, source.Count)
+	msg := olderMsg{page: page, err: err}
+	if err == nil {
+		msg.prepared, msg.err = state.PrepareHistory(ctx, r.now, r.home, state.HistoryLoaded{SessionID: r.id, Runs: page.Runs, OlderRuns: page.Older.Len()})
+		msg.page.Runs = nil
+		if msg.err == nil {
+			msg.err = msg.prepared.From(ctx, source, query)
+		}
+	}
+
+	return msg
 }
 
 func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
@@ -121,8 +163,23 @@ func (m Model) onHistory(msg term.Msg) (term.Model, term.Cmd) {
 			return m.moveHistory(state.ContinueScroll{})
 		}
 	case olderMsg:
-		if m.gen != msg.gen || m.pages.active != msg.request || m.st.OlderRuns == 0 {
+		if m.gen != msg.gen || msg.request == nil || m.pages.active != msg.request {
 			return m, nil // switched session, /clear or an already applied result
+		}
+		if restore := msg.request.restore; restore != nil {
+			m.pages.reset(m.pages.older)
+			if restore != m.st.HistoryNeeded() {
+				return m, nil
+			}
+			if msg.err != nil {
+				m.pages.retry = true
+				msg.prepared = restore.Failure(msg.err)
+			}
+
+			return m.moveHistory(msg.prepared)
+		}
+		if m.st.OlderRuns == 0 {
+			return m, nil
 		}
 		if msg.err != nil {
 			m.pages.reset(m.pages.older)

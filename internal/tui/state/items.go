@@ -46,6 +46,9 @@ const (
 	// KindReview is a /review in Review: running, then its findings
 	// (review.go).
 	KindReview
+	// KindHistoryPage stands in for a saved page outside the window.
+	// Its rows stay on disk until the shell requests that page again.
+	KindHistoryPage
 )
 
 // InputState tracks a user message from the queue to the runner.
@@ -183,6 +186,14 @@ func (s *State) put(it Item) {
 func (s *State) update(key string, fn func(*Item)) bool {
 	i, ok := s.index.at(key)
 	if !ok {
+		if agent, exists := s.archive.agents[key]; exists {
+			fn(&agent)
+			agent.Version++
+			s.archive.agents[key] = agent
+
+			return true
+		}
+
 		return false
 	}
 	s.countRunningShell(&s.Items[i], -1)
@@ -212,6 +223,8 @@ func (it *Item) PromptLine() string {
 // height estimates and activity tracking must agree without drawing it.
 func (s *State) TranscriptVisible(it *Item) bool {
 	switch it.Kind {
+	case KindHistoryPage:
+		return false
 	case KindRun, KindTurn:
 		return s.Details
 	case KindFinish:

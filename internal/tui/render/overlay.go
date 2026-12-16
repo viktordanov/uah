@@ -111,5 +111,5 @@ func (c *Cache) Anchor() (at state.TextPos, scroll int) { return c.bottom, c.scr
 // AnchorReport includes the version of the distant tail so measuring
 // an offscreen item during search cannot mimic new output.
 func (c *Cache) AnchorReport(width, height int) state.Anchored {
-	return state.Anchored{At: c.bottom, Scroll: c.scrolled, Width: width, Height: height, PastTop: c.pastTop, Tail: c.anchorTail}
+	return state.Anchored{At: c.bottom, First: c.first, Scroll: c.scrolled, Width: width, Height: height, PastTop: c.pastTop, PastBottom: c.pastBottom, ColdTop: c.coldTop, Tail: c.anchorTail}
 }

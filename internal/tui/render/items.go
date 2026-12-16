@@ -30,8 +30,11 @@ type Cache struct {
 	itemCount   int // a transcript cut can retire old height records
 	// maxScroll is the estimated distance at the loaded top, or -1
 	// when the last frame did not reach the first visible row.
-	maxScroll int
-	pastTop   int
+	maxScroll  int
+	pastTop    int
+	pastBottom int
+	coldTop    bool
+	first      string
 	// The session and its agent view share one layout budget.
 	parent  *Cache
 	view    *Cache

@@ -54,7 +54,7 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 		return cmd
 	}
 	if step, ok := e.(state.ContinueFind); ok {
-		m.findGen.Store(0) // abandon previous matches while collecting a new snapshot
+		m.search.stop() // abandon previous matches while collecting a new snapshot
 
 		return func() term.Msg { return step }
 	}

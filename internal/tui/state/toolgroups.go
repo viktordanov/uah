@@ -120,6 +120,9 @@ func (s *State) groupable(it *Item) bool {
 // regroup rebuilds every group after a grouping setting changes. Open
 // groups close, and every row is drawn again.
 func (s *State) regroup() {
+	for i := range s.archive.pages {
+		s.archive.pages[i].open = nil
+	}
 	s.rebuildGroups(0, len(s.Items), false)
 	for i := range s.Items {
 		s.redrawn(i)

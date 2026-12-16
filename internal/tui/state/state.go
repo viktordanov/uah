@@ -92,6 +92,7 @@ type State struct {
 	Items    []Item
 	index    itemPositions
 	itemHead frontSpace[Item]
+	archive  historyArchive
 	// streaming are the items the model is still writing, oldest first
 	// (stream.go).
 	streaming []streamed
@@ -138,7 +139,9 @@ type State struct {
 	// renderer keeps that line there as the transcript grows below it or
 	// changes above it, and the shell reports the window back (Anchored;
 	// scroll.go).
-	Anchor TextPos
+	Anchor        TextPos
+	historyTop    string // first visible item in the anchored window
+	historyHeight int    // upper bound on transcript rows after a resize
 	// NewBelow says output arrived below the pinned window, which the
 	// renderer shows as a pill over its last row until the window follows
 	// the bottom again.
@@ -405,7 +408,9 @@ func (p Picker) Filtered() []session.Info {
 func (s State) Item(key string) (Item, bool) {
 	i, ok := s.index.at(key)
 	if !ok {
-		return Item{}, false
+		it, present := s.archive.agents[key]
+
+		return it, present
 	}
 
 	return s.Items[i], true
