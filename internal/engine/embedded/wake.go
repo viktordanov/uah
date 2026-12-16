@@ -59,16 +59,10 @@ func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.Wa
 func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutput, running bool) {
 	if b.deadline {
 		b.deadline = false
-		if _, ok := b.pending[id]; ok {
-			b.pending[id] = payload
-		}
+		b.pending[id] = payload
 		return
 	}
-	if running {
-		b.pending[id] = nil
-	} else {
-		delete(b.pending, id)
-	}
+	delete(b.pending, id)
 	b.Builder.AddToolResult(id, payload, running)
 }
 
@@ -91,7 +85,8 @@ func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	remaining := maps.Clone(b.pending)
 	for i := len(result.Request.Input) - 1; i >= 0 && len(remaining) != 0; i-- {
 		r, ok := result.Request.Input[i].Data.(llm.ToolResult)
-		if ok && remaining[r.CallID] != nil {
+		if ok && remaining[r.CallID] != nil && len(r.Output) == 1 &&
+			r.Output[0].Kind == llm.ToolResultText && r.Output[0].Value == contextbuilder.ToolCallRunningPayload {
 			r.Output = remaining[r.CallID]
 			result.Request.Input[i].Data = r
 		}

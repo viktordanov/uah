@@ -70,14 +70,12 @@ func TestDesktopDeadlineReplay(t *testing.T) {
 			}
 		}
 		wake.Progress(nil)
-		payload := []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}
+		payload := []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload + "\nOutput so far:\nprogress\nuah: it runs as process group 42; to stop it, run kill -- -42"}}
 		live.AddToolResult("cli", payload, false)
 		before, err := live.Build()
 		require.NoError(t, err)
 		require.Len(t, before.Request.Input, 3)
-		if !steer {
-			require.Equal(t, payload, before.Request.Input[2].Data.(llm.ToolResult).Output)
-		}
+		require.Equal(t, payload, before.Request.Input[2].Data.(llm.ToolResult).Output, "steer=%v", steer)
 		rec, err := compaction.NewClear(before.Request.Input, time.Now())
 		require.NoError(t, err)
 		rec.ClearedResults = []string{"cli"}
