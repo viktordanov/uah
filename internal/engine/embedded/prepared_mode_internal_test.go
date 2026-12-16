@@ -122,6 +122,16 @@ func TestPreparedModesClearOrder(t *testing.T) {
 		assert.Equal(t, in[:2], out.Input[:2])
 		assert.Contains(t, out.Input[2].Data.(llm.Message).Text, "Current permission mode: read-only.")
 		assert.Equal(t, in[2], out.Input[3])
+		progress := &progressRequest{deadlines: map[marker]deadlineUpdate{
+			{id: "job", n: 1}: {call: 1, output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}},
+		}}
+		ctx := context.WithValue(t.Context(), progressRequestKey{}, progress)
+		view := projectProgress(ctx, in, nil, nil)
+		withProgress := call(ctx, llm.Request{Input: view})
+		require.Equal(t, out.Input, withProgress.Input[:len(out.Input)])
+		// Even a user who pasted the identical text still moves guidance.
+		again := call(ctx, llm.Request{Input: append(view, view[len(view)-1])})
+		require.Equal(t, out.Input[2], again.Input[len(again.Input)-1])
 	}
 }
 

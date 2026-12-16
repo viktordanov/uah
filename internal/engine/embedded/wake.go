@@ -61,6 +61,7 @@ type progressPrefix struct {
 
 type progressNote struct {
 	after int
+	users int
 	item  llm.Item
 }
 
@@ -210,9 +211,17 @@ func projectProgress(ctx context.Context, view, covered []llm.Item, record *comp
 		}
 	}
 	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(r.deadlines[a].call, r.deadlines[b].call) })
-	for _, at := range updates {
-		item := r.deadlines[at].note(at, covered)
-		prefix.notes = append(prefix.notes, progressNote{len(view), item})
+	if len(updates) != 0 {
+		users := 0
+		for _, item := range view {
+			if compaction.IsUserMessage(item) {
+				users++
+			}
+		}
+		for _, at := range updates {
+			item := r.deadlines[at].note(at, covered)
+			prefix.notes = append(prefix.notes, progressNote{len(view), users, item})
+		}
 	}
 	if len(prefix.notes) == 0 {
 		return view
