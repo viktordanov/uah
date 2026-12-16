@@ -47,6 +47,23 @@ func TestSideInlineBudgetBeforeLayout(t *testing.T) {
 	require.Equal(t, "ordinary "+huge, m.composer.Value())
 }
 
+func TestSidePasteKeepsQuestionPrivate(t *testing.T) {
+	for _, separator := range []string{"\v", "\f", "\u0085", "\r\n", "\t", "\u00a0", "\u3000"} {
+		m := New(t.Context(), Deps{})
+		pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 23})
+		m.sess = &session.Session{} // inspect the queued question without running the request
+		m.st.SessionID = "main"
+		history := m.st.History
+		pageUpdate(&m, term.PasteMsg{Content: "/btw" + separator + "private?"})
+		pageUpdate(&m, term.KeyPressMsg{Code: term.KeyEnter})
+		assert.Equal(t, history, m.st.History, "separator %q", separator)
+		if assert.NotNil(t, m.side, "separator %q", separator) {
+			assert.Equal(t, "private?", m.side.pending)
+			m.closeSide()
+		}
+	}
+}
+
 func TestSidePasteUsesInsertionPoint(t *testing.T) {
 	m := New(t.Context(), Deps{})
 	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 23})

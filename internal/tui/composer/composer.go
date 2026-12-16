@@ -287,6 +287,11 @@ func sanitize(s string) []rune {
 		case r == '\t':
 			out = append(out, ' ', ' ', ' ', ' ')
 		case unicode.IsControl(r):
+			// Keep word boundaries. Dropping a form feed, for example,
+			// can turn a pasted /btw question into a main prompt.
+			if unicode.IsSpace(r) {
+				out = append(out, ' ')
+			}
 		default:
 			out = append(out, r)
 		}
