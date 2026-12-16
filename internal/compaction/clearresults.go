@@ -64,6 +64,7 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 				item.Data = llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{
 					Kind: llm.ToolResultText, Value: contextbuilder.ToolCallRunningPayload,
 				}}}
+
 				break
 			}
 			delete(placeholder, id)

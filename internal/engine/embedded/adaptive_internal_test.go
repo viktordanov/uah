@@ -42,12 +42,12 @@ func TestAdaptiveRoute(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, adaptiveRouter{steps: 1}.route(tt.input, llm.ReasoningEffortHigh, false))
+			assert.Equal(t, tt.want, adaptiveRouter{steps: 1}.route(t.Context(), tt.input, llm.ReasoningEffortHigh, false))
 		})
 	}
-	two := adaptiveRouter{steps: 2}.route([]llm.Item{system, user, call, result}, llm.ReasoningEffortMax, true)
+	two := adaptiveRouter{steps: 2}.route(t.Context(), []llm.Item{system, user, call, result}, llm.ReasoningEffortMax, true)
 	assert.Equal(t, effortChoice{effort: llm.ReasoningEffortXHigh, reason: "2-steps: tool results only"}, two, "ultra, two steps down, on the plain client")
-	kept := adaptiveRouter{steps: 2}.route([]llm.Item{system, user}, llm.ReasoningEffortMax, true)
+	kept := adaptiveRouter{steps: 2}.route(t.Context(), []llm.Item{system, user}, llm.ReasoningEffortMax, true)
 	assert.Equal(t, effortChoice{effort: llm.ReasoningEffortMax, ultra: true, reason: "2-steps: first request"}, kept)
 }
 

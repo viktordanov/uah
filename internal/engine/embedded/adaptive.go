@@ -146,7 +146,11 @@ func lastEffort(input []llm.Item, base llm.ReasoningEffort) llm.ReasoningEffort 
 }
 
 // route picks the effort for a request at e (ultra: at effort ultra).
-func (l adaptiveRouter) route(input []llm.Item, e llm.ReasoningEffort, ultra bool) effortChoice {
+func (l adaptiveRouter) route(ctx context.Context, input []llm.Item, e llm.ReasoningEffort, ultra bool) effortChoice {
+	if r := currentProgress(ctx); r != nil && r.routing.Results {
+		return l.choose(r.routing, e, ultra)
+	}
+
 	return l.choose(turnTail{}.after(input), e, ultra)
 }
 
