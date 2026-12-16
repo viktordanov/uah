@@ -15,6 +15,11 @@ type EffSide struct{ Question string }
 func (EffSide) effect() {}
 
 func cmdSide(_ *State, question string) []Effect {
+	// A startup argument bypasses the composer's input sanitization.
+	if len(question) <= engine.SideQuestionBytes {
+		question = displayText(question)
+	}
+
 	return []Effect{EffSide{Question: question}}
 }
 
@@ -39,9 +44,10 @@ type SideChat struct {
 func (s State) NewSideChat() SideChat {
 	var chat SideChat
 	left := engine.SideExcerptBytes
-	for i := len(s.Items) - 1; i >= 0 && left > 0 && len(chat.excerpt) < 6; i-- {
+	for i := len(s.Items) - 1; i >= 0 && left > 0 && len(chat.excerpt) < engine.SideExcerptMessages; i-- {
 		item := &s.Items[i]
-		if item.contextCut {
+		if item.contextCut || item.Kind == KindHistoryPage {
+			// A page outside the visible history may contain a clear.
 			break
 		}
 		switch item.Kind {
@@ -80,15 +86,19 @@ func (s State) NewSideChat() SideChat {
 
 // Input never shares storage that eviction will clear.
 func (chat SideChat) Input(question string) engine.SideInput {
-	return engine.SideInput{Excerpt: chat.excerpt, Pairs: slices.Clone(chat.Pairs), Question: question}
+	return engine.SideInput{Excerpt: slices.Clone(chat.excerpt), Pairs: slices.Clone(chat.Pairs), Question: question}
 }
 
 // Add retains a completed exchange only. Never render provider controls.
-func (chat *SideChat) Add(question, answer string) {
-	if len(question) > engine.SideQuestionBytes || len(answer) > engine.SideAnswerBytes {
-		return
+func (chat *SideChat) Add(question, answer string) bool {
+	if len(question) > engine.SideQuestionBytes || len(answer) > engine.SideAnswerBytes ||
+		!utf8.ValidString(question) || !utf8.ValidString(answer) {
+		return false
 	}
-	answer = displayText(answer)
+	question, answer = displayText(question), displayText(answer)
+	if question == "" || answer == "" {
+		return false
+	}
 	left := engine.SideHistoryBytes - len(question) - len(answer)
 	start := len(chat.Pairs)
 	for start >= 2 && len(chat.Pairs)-start+2 < engine.SideMessages {
@@ -103,6 +113,8 @@ func (chat *SideChat) Add(question, answer string) {
 		chat.Omitted = true
 	}
 	chat.Pairs = append(chat.Pairs, engine.SideMessage{Text: strings.Clone(question)}, engine.SideMessage{Assistant: true, Text: strings.Clone(answer)})
+
+	return true
 }
 
 // SideCommand blocks command dispatch as well as accidental forwarding

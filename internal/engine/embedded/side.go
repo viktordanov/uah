@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -25,17 +24,19 @@ const sideResponseBytes = 2 << 20
 
 type sideTransport struct{ base http.RoundTripper }
 
-type sideBody struct {
-	io.Reader
-	io.Closer
-}
-
 func (t sideTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
-	resp.Body = sideBody{Reader: io.LimitReader(resp.Body, sideResponseBytes), Closer: resp.Body}
+	if resp.ContentLength > sideResponseBytes {
+		_ = resp.Body.Close()
+
+		return nil, errors.New("side conversation response exceeds the limit")
+	}
+	// Most event streams have no declared length. Return an explicit
+	// error on overflow instead of presenting a truncated stream as EOF.
+	resp.Body = http.MaxBytesReader(nil, resp.Body, sideResponseBytes)
 
 	return resp, nil
 }
@@ -81,10 +82,16 @@ func (e *Engine) AnswerSide(ctx context.Context, provider, baseURL, model string
 
 		return "", errors.New("side conversation request failed")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if len(answer.Calls) != 0 {
 		return "", errors.New("side conversations cannot call tools")
 	}
 	text := strings.TrimSpace(answer.Text)
+	if text == "" {
+		return "", errors.New("empty side conversation reply")
+	}
 	if len(text) > engine.SideAnswerBytes {
 		end := engine.SideAnswerBytes - len("…")
 		for !utf8.RuneStart(text[end]) {
@@ -97,8 +104,8 @@ func (e *Engine) AnswerSide(ctx context.Context, provider, baseURL, model string
 }
 
 func sideInput(in engine.SideInput) ([]llm.Item, error) {
-	if len(in.Question) > engine.SideQuestionBytes || strings.TrimSpace(in.Question) == "" || len(in.Pairs)%2 != 0 ||
-		len(in.Pairs) > engine.SideMessages || len(in.Excerpt) > engine.SideMessages {
+	if !validSideText(in.Question, engine.SideQuestionBytes) || len(in.Pairs)%2 != 0 ||
+		len(in.Pairs) > engine.SideMessages || len(in.Excerpt) > engine.SideExcerptMessages {
 		return nil, errors.New("invalid side question")
 	}
 	items := make([]llm.Item, 0, len(in.Excerpt)+len(in.Pairs)+2)
@@ -112,7 +119,7 @@ func sideInput(in engine.SideInput) ([]llm.Item, error) {
 		}
 		for i, msg := range msgs {
 			left -= len(msg.Text)
-			if left < 0 || part == 1 && msg.Assistant != (i%2 == 1) {
+			if left < 0 || !validSideMessage(msg, part == 1, i) {
 				return nil, errors.New("invalid side conversation history")
 			}
 			role := llm.RoleUser
@@ -124,4 +131,20 @@ func sideInput(in engine.SideInput) ([]llm.Item, error) {
 	}
 
 	return append(items, llmcall.Message(llm.RoleUser, in.Question)), nil
+}
+
+func validSideText(text string, limit int) bool {
+	return len(text) <= limit && utf8.ValidString(text) && strings.TrimSpace(text) != ""
+}
+
+func validSideMessage(msg engine.SideMessage, pair bool, index int) bool {
+	if !pair {
+		return utf8.ValidString(msg.Text)
+	}
+	limit := engine.SideQuestionBytes
+	if msg.Assistant {
+		limit = engine.SideAnswerBytes
+	}
+
+	return msg.Assistant == (index%2 == 1) && validSideText(msg.Text, limit)
 }

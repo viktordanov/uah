@@ -42,7 +42,17 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		return m.onApprovalKey(msg)
 	}
 	if q, ok := m.st.PendingQuestions(); ok {
-		if intent := questionIntent(msg.String(), m.composer.Value(), q.Typing()); intent != nil {
+		draft := m.composer.Value()
+		if intent := questionIntent(msg.String(), draft, q.Typing()); intent != nil {
+			switch intent.(type) {
+			case state.QuestionMove, state.QuestionSwitch, state.QuestionAnswer:
+				if state.SideDraft(draft) {
+					m.st.ShowToast("Clear the /btw draft before answering a main question.", m.st.Now)
+
+					return m, m.afterChange()
+				}
+			}
+
 			return m.dispatch(intent)
 		}
 		switch msg.String() {
@@ -204,10 +214,21 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 // typeKey gives the key to the composer.
 func (m Model) typeKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	draft := m.composer.Value()
-	cmd := m.composerAction(m.composer.Press(composer.Key{Name: msg.String(), Text: msg.Text}))
+	side := m.inlineSide(draft, msg.Text)
+	if side && msg.Text != "" && m.sideInsertTooLong(draft, msg.Text) {
+		return m, m.afterChange()
+	}
+	action := m.composer.Press(composer.Key{Name: msg.String(), Text: msg.Text})
+	var cmd term.Cmd
+	if !side {
+		cmd = m.composerAction(action)
+	}
 	if next := m.composer.Value(); next != draft {
-		if !m.st.Shell && state.SideDraft(draft) {
+		if side {
 			m.composer.ForgetKills()
+		}
+		if !m.st.Shell && state.SideDraft(next) && !m.keepSideDraft(draft, next) {
+			return m, m.afterChange()
 		}
 		model, effects := m.dispatch(state.DraftChanged{Draft: next})
 

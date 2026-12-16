@@ -12,6 +12,15 @@ import (
 	"github.com/viktordanov/uah/internal/tui/term"
 )
 
+const (
+	sideNoAnswer   = "No answer · check the model or login and retry"
+	sideTooLong    = "Question too long · 4 KiB maximum"
+	sideDraftBytes = engine.SideQuestionBytes + len("/btw ")
+	// Each undo step owns a copy of every line. A 4 KiB paste can
+	// contain thousands of very short lines.
+	sideUndoSteps = 4
+)
+
 // This panel is the only owner of the side chat. It is never a session,
 // an agent view or a draft that the main composer can recall.
 type sidePanel struct {
@@ -60,7 +69,7 @@ func (m *Model) syncSide(prev Model, msg term.Msg) {
 	before, after := prev.st.Settings, m.st.Settings
 	// SessionOpened can follow a startup prompt. Only compare settings
 	// and transcript generations after the first session appeared.
-	changed := prev.st.SessionID != "" && (prev.st.TranscriptGen != m.st.TranscriptGen ||
+	changed := prev.st.SessionID != "" && (prev.st.SessionID != m.st.SessionID || prev.st.TranscriptGen != m.st.TranscriptGen ||
 		before.Provider != after.Provider || before.BaseURL != after.BaseURL || before.Model != after.Model)
 	if prev.sess != m.sess || m.st.Quitting || prev.gen != m.gen || changed {
 		m.closeSide()
@@ -100,7 +109,7 @@ func (m *Model) askSide(question string) term.Cmd {
 	case question == "" || p.cancel != nil:
 		return nil
 	case len(question) > engine.SideQuestionBytes:
-		p.frame.Warning = "Question too long · 4 KiB maximum"
+		p.frame.Warning = sideTooLong
 		return nil
 	case state.SideCommand(question):
 		p.frame.Warning = "Commands and forks are unavailable here"
@@ -117,6 +126,7 @@ func (m *Model) askSide(question string) term.Cmd {
 	m.sideFlight = id
 	p.id, p.cancel, p.pending = id, cancel, strings.Clone(question)
 	p.entry.Reset()
+	p.entry.ForgetKills()
 	p.entry.Placeholder = "Write a follow-up"
 	p.frame.Warning = ""
 	m.wrapSide()
@@ -133,7 +143,7 @@ func (m *Model) askSide(question string) term.Cmd {
 		case errors.Is(err, context.DeadlineExceeded):
 			reply.warning = "Timed out · enter to retry"
 		case err != nil || strings.TrimSpace(answer) == "" || len(answer) > engine.SideAnswerBytes:
-			reply.warning = "No answer · check the model or login and retry"
+			reply.warning = sideNoAnswer
 		default:
 			reply.text = answer
 		}
@@ -151,10 +161,13 @@ func (m *Model) sideAnswered(r sideReply) {
 	if p == nil || p.id != r.id {
 		return
 	}
-	if r.text != "" {
-		p.chat.Add(p.pending, r.text)
-	} else if p.entry.Value() == "" {
-		p.entry.SetValue(p.pending)
+	if !p.chat.Add(p.pending, r.text) {
+		if r.warning == "" {
+			r.warning = sideNoAnswer
+		}
+		if p.entry.Value() == "" {
+			p.entry.SetValue(p.pending)
+		}
 	}
 	p.cancel, p.pending, p.frame.Warning = nil, "", r.warning
 	m.wrapSide()
@@ -234,14 +247,78 @@ func (p *sidePanel) edit(key composer.Key, paste string) {
 		// arrive in a different conversation after this one is closed.
 		p.entry.Press(key)
 	}
+	p.entry.KeepUndo(sideUndoSteps)
 	if len(p.entry.Value()) > engine.SideQuestionBytes {
 		p.entry.SetValue(old)
-		p.frame.Warning = "Question too long · 4 KiB maximum"
+		p.frame.Warning = sideTooLong
 	} else {
 		p.frame.Warning = ""
 	}
 	p.frame.ComposerHeight = p.entry.Height()
 	p.scroll(0)
+}
+
+// Recognize a pasted command before looking for image paths or building
+// the composer's rune slices and per-line layout. A paste can complete
+// a partially typed command, including its first question.
+func (m *Model) inlineSide(draft, insert string) bool {
+	if m.st.Shell {
+		return false
+	}
+	if state.SideDraft(draft) {
+		return true
+	}
+	at, _, selected := m.composer.Selection()
+	if !selected {
+		at = composer.Position{Row: m.composer.Line(), Col: m.composer.Column()}
+	}
+	for range at.Row {
+		line, rest, _ := strings.Cut(draft, "\n")
+		if strings.TrimSpace(line) != "" {
+			return false
+		}
+		draft = rest
+	}
+	// Only the ASCII command prefix before the insertion point
+	// matters. Quoting /btw inside ordinary text is unrestricted.
+	const name = "/btw"
+	trimmed := strings.TrimLeft(draft, " \t")
+	n := max(0, at.Col-(len(draft)-len(trimmed)))
+	if n > len(name) || !strings.HasPrefix(trimmed, name[:n]) {
+		return false
+	}
+	if n == 0 {
+		insert = strings.TrimSpace(insert)
+	}
+	// Match the composer's normalization of pasted CRLF without
+	// copying the full paste.
+	start := strings.ReplaceAll(insert[:min(len(insert), len("/btw "))], "\r", "\n")
+
+	return state.SideDraft(name[:n] + start)
+}
+
+func (m *Model) sideInsertTooLong(draft, insert string) bool {
+	if len(insert) > sideDraftBytes || (!m.composer.HasSelection() && len(draft)+len(insert) > sideDraftBytes) {
+		m.st.ShowToast(sideTooLong, m.st.Now)
+
+		return true
+	}
+
+	return false
+}
+
+// Tabs can expand to several spaces. Check the sanitized draft as well
+// as the raw paste, retaining the previous value on failure.
+func (m *Model) keepSideDraft(before, after string) bool {
+	if len(after) > sideDraftBytes {
+		m.composer.SetValue(before)
+		m.st.ShowToast(sideTooLong, m.st.Now)
+
+		return false
+	}
+	m.composer.KeepUndo(sideUndoSteps)
+
+	return true
 }
 
 func (m Model) sideView(v term.View) term.View {

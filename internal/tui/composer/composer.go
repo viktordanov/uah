@@ -107,6 +107,14 @@ func (c *Composer) ForgetKills() {
 	c.killed, c.killing = nil, false
 }
 
+// KeepUndo drops older snapshots when an editor has a smaller budget
+// than the main composer. Future drafts still use the normal undo limit.
+func (c *Composer) KeepUndo(steps int) {
+	if excess := len(c.undo) - max(0, steps); excess > 0 {
+		c.undo = slices.Delete(c.undo, 0, excess)
+	}
+}
+
 // Reset empties the draft.
 func (c *Composer) Reset() {
 	c.lines = []line{{}}
