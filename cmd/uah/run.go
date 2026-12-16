@@ -60,11 +60,13 @@ func runCommand() *cli.Command {
 }
 
 func runAction(ctx context.Context, cmd *cli.Command) error {
+	stop := handleBrokenPipe()
+	defer stop()
 	asGoal := cmd.Bool(flagGoal)
 	if asGoal && cmd.Bool("stdin") {
 		return cli.Exit("--goal takes a single objective. Use - to read it from stdin.", exitUsage)
 	}
-	prompt, err := execPrompt(cmd, os.Stdin)
+	prompt, err := execPrompt(ctx, cmd, os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -173,6 +175,9 @@ func drive(ctx context.Context, s *session.Session, lines <-chan stdinLine, busy
 				return out.exit(interrupted)
 			}
 			out.handle(e)
+			if out.writeErr != nil {
+				closeSession()
+			}
 			if _, started := e.(core.RunStarted); started {
 				busy = true // also a run a shell's or a subagent's end started
 			}
@@ -191,6 +196,7 @@ type runOutput struct {
 	stdout   io.Writer
 	progress *printer
 	jsonl    *jsonlWriter
+	writeErr error
 	// A scripted goal may span multiple runs. Ordinary sessions still
 	// print each answer, including those from --stdin.
 	goalID     string
@@ -226,19 +232,28 @@ func (o *runOutput) start(s *session.Session, prompt string, asGoal bool) error 
 	return nil
 }
 
+func (o *runOutput) answer(text string) {
+	if o.jsonl == nil && o.writeErr == nil && text != "" {
+		if _, err := fmt.Fprintln(o.stdout, citations.Strip(text)); err != nil {
+			o.writeErr = fmt.Errorf("failed to write the answer: %w", err)
+		}
+	}
+}
+
 func (o *runOutput) handle(e core.Event) {
 	if o.progress != nil {
 		o.progress.print(e)
 	}
 	if o.jsonl != nil {
 		o.jsonl.write(e)
+		o.writeErr = o.jsonl.err
 	}
 	switch v := e.(type) {
 	case core.RunFinished:
 		result := v.Result
 		o.last, o.status = &result, result.Status
-		if o.goalID == "" && o.jsonl == nil && result.Answer != "" {
-			fmt.Fprintln(o.stdout, citations.Strip(result.Answer))
+		if o.goalID == "" {
+			o.answer(result.Answer)
 		}
 	case session.GoalUpdated:
 		if v.Goal.ID == o.goalID {
@@ -271,8 +286,8 @@ func (o *runOutput) exit(interrupted bool) error {
 	if o.goalID != "" && !interrupted && o.status == core.StatusOK && o.failure == "" && o.goalStatus != goal.StatusComplete {
 		o.fail("goal stopped before completion (" + o.goalStatus.Label() + ")")
 	}
-	if o.jsonl != nil && o.jsonl.err != nil {
-		return o.jsonl.err
+	if o.writeErr != nil {
+		return o.writeErr
 	}
 	switch {
 	case interrupted || o.status == core.StatusInterrupted:
@@ -290,11 +305,11 @@ func (o *runOutput) exit(interrupted bool) error {
 	}
 	switch o.status {
 	case core.StatusOK:
-		if o.goalID != "" && o.jsonl == nil && o.last.Answer != "" {
-			fmt.Fprintln(o.stdout, citations.Strip(o.last.Answer))
+		if o.goalID != "" {
+			o.answer(o.last.Answer)
 		}
 
-		return nil
+		return o.writeErr
 	case core.StatusRunning, core.StatusTimeout, core.StatusFailed, core.StatusInterrupted, core.StatusDiskLimit:
 	}
 

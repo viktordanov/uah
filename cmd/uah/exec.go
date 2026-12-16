@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/urfave/cli/v3"
 
@@ -24,7 +26,7 @@ const (
 
 // Only a leading standalone dash opts in to reading a pipe. A dash in
 // the middle of prose or arithmetic is ordinary text.
-func execPrompt(cmd *cli.Command, stdin io.Reader) (string, error) {
+func execPrompt(ctx context.Context, cmd *cli.Command, stdin io.Reader) (string, error) {
 	args := cmd.Args().Slice()
 	if len(args) == 0 || args[0] != "-" {
 		return strings.TrimSpace(strings.Join(args, " ")), nil
@@ -32,24 +34,46 @@ func execPrompt(cmd *cli.Command, stdin io.Reader) (string, error) {
 	if cmd.Bool("stdin") {
 		return "", cli.Exit("a prompt of - reads all of stdin; it cannot be used with --stdin", exitUsage)
 	}
-	data, err := io.ReadAll(stdin)
-	if err != nil {
-		return "", fmt.Errorf("failed to read the prompt from stdin: %w", err)
-	}
-	prompt := strings.TrimSpace(string(data))
-	if prompt == "" {
-		return "", cli.Exit("no prompt on stdin", exitUsage)
-	}
 
-	return withPipedText(args[1:], prompt), nil
+	return pipedPrompt(ctx, stdin, args[1:], "prompt", "no prompt on stdin")
 }
 
-func withPipedText(args []string, body string) string {
+// The producer may stay open indefinitely. On interruption this process
+// exits before creating a session, even if stdin is still blocked in Read.
+func pipedPrompt(ctx context.Context, stdin io.Reader, args []string, what, empty string) (string, error) {
+	var data []byte
+	var err error
+	done := make(chan struct{})
+	go func() {
+		data, err = io.ReadAll(stdin)
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+		return "", cli.Exit("", exitInterrupt)
+	case <-done:
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to read the %s from stdin: %w", what, err)
+	}
+	body := strings.TrimSpace(string(data))
+	if body == "" {
+		return "", cli.Exit(empty, exitUsage)
+	}
 	if prefix := strings.TrimSpace(strings.Join(args, " ")); prefix != "" {
-		return prefix + "\n\n" + body
+		return prefix + "\n\n" + body, nil
 	}
 
-	return body
+	return body, nil
+}
+
+// Let stdout report a write error when a consumer closes its pipe. The
+// default SIGPIPE exit would skip session shutdown and --ephemeral cleanup.
+func handleBrokenPipe() func() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGPIPE)
+
+	return func() { signal.Stop(ch) }
 }
 
 // execInputs are the session flags with the session to resume (--session
