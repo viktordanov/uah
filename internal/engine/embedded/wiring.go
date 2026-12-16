@@ -273,7 +273,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		Tools:                 registry,
 		Operations:            operations,
 		Wake:                  wake,
-		EffortUpdate:          sw.effortUpdate,
+		EffortUpdate:          sw.effortFor(builder),
 		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})
 	w.launch(runCtx, a, coord, obs, opts.Started, func() {

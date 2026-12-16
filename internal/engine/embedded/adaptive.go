@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 )
 
@@ -60,12 +61,28 @@ func (l *adaptiveRouter) restoreRouting(p *resumeData) {
 	l.prior = p.Routing
 }
 
+// The coordinator asks before the adapter projects the progress notes.
+// Route by the event, never by the text a command happened to print.
+func (s *switcher) effortFor(builder contextbuilder.Builder) func(llm.Request) llm.ReasoningEffort {
+	b, ok := builder.(*progressBuilder)
+	if !ok {
+		return s.effortUpdate
+	}
+	return func(req llm.Request) llm.ReasoningEffort {
+		return s.updateFor(req, len(b.built) != 0)
+	}
+}
+
 // effortUpdate is the coordinator's EffortUpdate: with effort updates in
 // use, the effort to set for the turn request built as req, whose effort
 // is the user's: adaptive effort's choice, else the user's, when the
 // history last set another (lastEffort); "" otherwise. Respond logs the
 // choice for its request.
 func (s *switcher) effortUpdate(req llm.Request) llm.ReasoningEffort {
+	return s.updateFor(req, false)
+}
+
+func (s *switcher) updateFor(req llm.Request, deadline bool) llm.ReasoningEffort {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.update = nil
@@ -79,7 +96,9 @@ func (s *switcher) effortUpdate(req llm.Request) llm.ReasoningEffort {
 		if n := s.adaptive.skip; n > 0 && n <= len(input) {
 			input, prior = input[n:], s.adaptive.prior
 		}
-		c = s.adaptive.choose(prior.after(input), c.effort, false)
+		tail := prior.after(input)
+		tail.Results = tail.Results || deadline
+		c = s.adaptive.choose(tail, c.effort, false)
 	}
 	// The first turn sets its effort too, as Codex's baseline.
 	c.updated = c.effort != lastEffort(req.Input, s.base) || !slices.ContainsFunc(req.Input, isUpdate)

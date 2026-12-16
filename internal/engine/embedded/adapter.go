@@ -169,6 +169,9 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 		// Persistent has no rank, so adaptive effort leaves it.
 		if s.adaptive.steps > 0 && !compacting && !v.persistent {
 			c := s.adaptive.route(req.Input, req.Model.ReasoningEffort, v.ultra)
+			if r := currentProgress(ctx); r != nil && r.routing.Results {
+				c = s.adaptive.choose(r.routing, req.Model.ReasoningEffort, v.ultra)
+			}
 			req.Model.ReasoningEffort, v.ultra, line.reason = c.effort, c.ultra, c.reason
 		}
 		line.effort = v.effortName(req.Model.ReasoningEffort)

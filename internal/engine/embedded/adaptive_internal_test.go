@@ -9,7 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/session"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -46,6 +49,39 @@ func TestAdaptiveRoute(t *testing.T) {
 	assert.Equal(t, effortChoice{effort: llm.ReasoningEffortXHigh, reason: "2-steps: tool results only"}, two, "ultra, two steps down, on the plain client")
 	kept := adaptiveRouter{steps: 2}.route([]llm.Item{system, user}, llm.ReasoningEffortMax, true)
 	assert.Equal(t, effortChoice{effort: llm.ReasoningEffortMax, ultra: true, reason: "2-steps: first request"}, kept)
+}
+
+func TestAdaptiveDeadlineAfterSteer(t *testing.T) {
+	for _, steer := range []bool{false, true} {
+		h := newToolHistory()
+		wake := wakePolicy(time.Second, 0, 0, nil)
+		b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+		b.SetModel(llm.Model{ID: "m", ReasoningEffort: "high"})
+		ops := startDeadlineShell(t, h, "first", "job", b)
+		b.Commit()
+		b.AddModelResponse(llm.Response{Output: []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "waiting"}}}})
+		wake.Progress(ops)
+		b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}, false)
+		want := llm.ReasoningEffortMedium
+		if steer {
+			require.NoError(t, b.AddExternalInput(inbox.Input{Kind: inbox.InputExternal, Payload: []byte(`"change course"`)}))
+			want = llm.ReasoningEffortHigh
+		}
+		built, err := b.Build()
+		require.NoError(t, err)
+		client := &recordingClient{}
+		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+		require.NoError(t, err)
+		sw.base, sw.updates, sw.adaptive.steps = "high", func(string) bool { return true }, 1
+		assert.Equal(t, want, sw.effortFor(b)(built.Request), "configuration update, steer=%v", steer)
+		sw.updates = nil
+		ctx := b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })(t.Context(), "next")
+		c := &compactor{ctx: t.Context(), next: sw, history: h, settled: true}
+		_, err = c.Respond(ctx, built.Request, llm.RequestOptions{})
+		require.NoError(t, err)
+		require.Len(t, client.reqs, 1)
+		assert.Equal(t, want, client.reqs[0].Model.ReasoningEffort, "request effort, steer=%v", steer)
+	}
 }
 
 func TestLowerEffort(t *testing.T) {
