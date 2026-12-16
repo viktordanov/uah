@@ -125,8 +125,13 @@ func testComputerProtocol(t *testing.T, empty string) {
 	ss, err := server.Connect(ctx, peer, nil)
 	require.NoError(t, err)
 	defer ss.Close()
-	var approvals atomic.Int32
+	var approvals, scripts atomic.Int32
 	c := NewComputer(ctx, "session", func(_ context.Context, p approval.Prompt) approval.Answer {
+		if p.ComputerAccess.ID == "" {
+			assert.Contains(t, p.Command, "calculator.sh")
+			scripts.Add(1)
+			return approval.Approve
+		}
 		assert.Contains(t, p.Command, "Calculator")
 		assert.Equal(t, approval.ComputerAccess{ID: "com.apple.Calculator", Session: true, Always: true}, p.ComputerAccess)
 		approvals.Add(1)
@@ -192,6 +197,29 @@ func testComputerProtocol(t *testing.T, empty string) {
 	require.NoError(t, err)
 	require.False(t, r.IsError)
 	assert.Contains(t, <-calls, "disableDiffing:true")
+	script := c.NewCommand("calculator.sh")
+	key := json.RawMessage(`{"action":"key","app":"Calculator","text":"Return"}`)
+	_, err = script.Call(ctx, key)
+	require.ErrorContains(t, err, "inspect")
+	_, err = script.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
+	require.ErrorContains(t, err, "images")
+	require.Empty(t, calls)
+	r, err = script.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator","diff":true}`))
+	require.NoError(t, err)
+	require.Contains(t, r.Text, "12")
+	assert.Contains(t, <-calls, "disableDiffing:true")
+	_, err = script.Call(ctx, key)
+	require.NoError(t, err)
+	assert.Contains(t, <-calls, "pressKey")
+	assert.EqualValues(t, 1, scripts.Load())
+	_, err = c.NewCommand("calculator.sh").Call(ctx, key)
+	require.ErrorContains(t, err, "inspect")
+	_, err = c.Call(ctx, key)
+	require.ErrorContains(t, err, "inspect")
+	c.ForgetObservation()
+	_, err = script.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator"}`))
+	require.ErrorContains(t, err, "context changed")
+	require.Empty(t, calls)
 	failCapture.Store(true)
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
@@ -213,7 +241,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	assert.Equal(t, []string{"session", c.turnID}, released)
 	require.Len(t, calls, 1)
 	assert.JSONEq(t, `{"hook_event_name":"Stop","session_id":"session","turn_id":"`+c.turnID+`"}`, <-calls)
-	assert.EqualValues(t, 7, approvals.Load())
+	assert.EqualValues(t, 9, approvals.Load())
 }
 
 // Observe the write from outside computerConnection: its deferred stop

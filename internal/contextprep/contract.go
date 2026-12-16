@@ -53,8 +53,8 @@ type Facts struct {
 	// MaxOutputLength is the Bash tool's default max_output_length, or 0
 	// when it is not known.
 	MaxOutputLength int
-	// ToolBridge is true when the session's commands can call its MCP
-	// tools with `uah tool` (internal/toolbridge).
+	// ToolBridge is true when the session's commands can call MCP tools
+	// or Computer Use with `uah tool` (internal/toolbridge).
 	ToolBridge bool
 }
 

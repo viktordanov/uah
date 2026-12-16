@@ -15,6 +15,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/rules"
 )
 
@@ -30,7 +31,10 @@ type commands struct {
 
 	mu sync.Mutex
 	// groups are the process groups of the commands that run.
-	groups map[operation.ID]int
+	groups   map[operation.ID]int
+	computer *mcp.Computer
+	scripts  map[operation.ID]*desktopScript
+	bound    chan struct{} // wakes early socket clients when a shell starts or exits
 	// timers stop the commands at the limit; timedOut are the ones it
 	// stopped.
 	timers   map[operation.ID]*time.Timer
@@ -40,8 +44,80 @@ type commands struct {
 	shells func(group int) bool
 }
 
+type desktopScript struct {
+	peer    string
+	command *mcp.ComputerCommand
+	ctx     context.Context
+	stop    context.CancelFunc
+}
+
+// Only a live foreground command of this run may use the desktop. Match
+// the socket peer's ancestor to the leader recorded at process start.
+func (c *commands) scriptFor(ctx context.Context, peer string) *desktopScript {
+	if c == nil || peer == "" || c.ctx.Err() != nil {
+		return nil
+	}
+	// A fast CLI can reach the socket before the manager forwards its
+	// process-start update. Never grant access while identity is unknown.
+	var deadline <-chan time.Time
+	for {
+		s, wait := c.lookupScript(peer)
+		if wait == nil {
+			return s
+		}
+		if deadline == nil {
+			deadline = time.After(time.Second)
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil
+		case <-deadline:
+			return nil
+		}
+	}
+}
+
+func (c *commands) lookupScript(peer string) (*desktopScript, <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var wait chan struct{}
+	for _, s := range c.scripts {
+		if s.peer == peer {
+			return s, nil
+		}
+		if s.peer == "" {
+			if c.bound == nil {
+				c.bound = make(chan struct{})
+			}
+			wait = c.bound
+		}
+	}
+
+	return nil, wait
+}
+
+func (c *commands) wakeClients() {
+	if c.bound != nil {
+		close(c.bound)
+		c.bound = nil
+	}
+}
+
+// A descendant may keep a socket open after the command exits.
+func (c *commands) retireScript(id operation.ID) {
+	if s := c.scripts[id]; s != nil {
+		s.stop()
+		delete(c.scripts, id)
+		c.wakeClients()
+	}
+}
+
 func newCommands(ctx context.Context, limit time.Duration) *commands {
-	return &commands{ctx: ctx, limit: limit, groups: map[operation.ID]int{}, timers: map[operation.ID]*time.Timer{}, timedOut: map[operation.ID]bool{}}
+	return &commands{
+		ctx: ctx, limit: limit, groups: map[operation.ID]int{}, timers: map[operation.ID]*time.Timer{}, timedOut: map[operation.ID]bool{},
+		scripts: make(map[operation.ID]*desktopScript),
+	}
 }
 
 // wrap puts the commands between the coordinator and m.
@@ -65,6 +141,20 @@ type commandManager struct {
 // The timer starts first, so the command's end, which may come before
 // Add returns, stops it.
 func (m *commandManager) Add(op operation.Operation) error {
+	var script *desktopScript
+	if m.c.computer != nil && op.Type == operation.TypeShell && !terminal(op.Status) {
+		// Bind before spawning: a clear while the child starts must
+		// invalidate it, even if it has not used the socket yet.
+		if state, err := operation.DecodeShellState(op); err == nil {
+			m.c.mu.Lock()
+			if m.c.scripts[op.ID] == nil {
+				ctx, stop := context.WithCancel(m.c.ctx)
+				script = &desktopScript{command: m.c.computer.NewCommand(state.Input.Command), ctx: ctx, stop: stop}
+				m.c.scripts[op.ID] = script
+			}
+			m.c.mu.Unlock()
+		}
+	}
 	timed := op.Type == operation.TypeShell && !terminal(op.Status) && m.c.limit > 0
 	if timed {
 		m.c.mu.Lock()
@@ -77,9 +167,12 @@ func (m *commandManager) Add(op operation.Operation) error {
 		m.c.mu.Unlock()
 	}
 	err := m.Manager.Add(op)
-	if err != nil && timed {
+	if err != nil {
 		m.c.mu.Lock()
-		if t, ok := m.c.timers[op.ID]; ok {
+		if script != nil && m.c.scripts[op.ID] == script {
+			m.c.retireScript(op.ID)
+		}
+		if t, ok := m.c.timers[op.ID]; timed && ok {
 			t.Stop()
 			delete(m.c.timers, op.ID)
 		}
@@ -142,6 +235,7 @@ func (c *commands) note(op operation.Operation) {
 	defer c.mu.Unlock()
 	if terminal(op.Status) {
 		delete(c.groups, op.ID)
+		c.retireScript(op.ID)
 		if t, ok := c.timers[op.ID]; ok {
 			t.Stop()
 			delete(c.timers, op.ID)
@@ -153,8 +247,17 @@ func (c *commands) note(op operation.Operation) {
 	case err != nil:
 	case state.ProcessGroupID > 1:
 		c.groups[op.ID] = state.ProcessGroupID
+		if script := c.scripts[op.ID]; script != nil {
+			if _, start, ok := strings.Cut(state.ProcessGroupStart, "/"); ok && start != "" {
+				script.peer = strconv.Itoa(state.ProcessGroupID) + "@" + start
+				c.wakeClients()
+			}
+		}
 	default: // its group is gone, as while its output is collected
 		delete(c.groups, op.ID)
+		if script := c.scripts[op.ID]; script != nil && script.peer != "" {
+			c.retireScript(op.ID)
+		}
 	}
 }
 

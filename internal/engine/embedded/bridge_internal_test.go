@@ -14,12 +14,81 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/operation"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/toolbridge"
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
+
+func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.scripts["starting"] = &desktopScript{}
+	br := &bridge{state: bridgeState{desktop: c}}
+	client := context.WithValue(t.Context(), commandKey{}, "42@1")
+	reply := make(chan toolbridge.Response, 1)
+	go func() { reply <- br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool}) }()
+	require.Eventually(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.bound != nil
+	}, time.Second, time.Millisecond)
+	op := operation.Operation{ID: "starting", Type: operation.TypeShell, Version: operation.VersionShell, MaxOutputLength: operation.DefaultMaxOutputLength}
+	op.State = []byte(`{"ProcessGroupID":42,"ProcessGroupStart":"boot/1"}`)
+	c.note(op)
+	got := <-reply
+	require.True(t, got.OK, got.Error)
+}
+
+func TestBridge_DesktopScope(t *testing.T) {
+	prompt := make(chan approval.Prompt, 1)
+	computer := mcp.NewComputer(t.Context(), "test", func(ctx context.Context, p approval.Prompt) approval.Answer {
+		prompt <- p
+		<-ctx.Done()
+		return approval.Decline
+	}, nil)
+	defer computer.Close()
+	c := newCommands(t.Context(), 0)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	c.scripts["active"] = &desktopScript{peer: "42@1", command: computer.NewCommand("check.sh"), ctx: ctx, stop: stop}
+	br := &bridge{state: bridgeState{desktop: c, hookBase: hooks.Input{Event: hooks.PreToolUse, Cwd: t.TempDir()}}}
+	req := toolbridge.Request{Op: toolbridge.OpCall, Name: mcp.ComputerTool, Arguments: json.RawMessage(`{"action":"list_apps"}`)}
+	for _, peer := range []string{"", "self", "42@2", "43@1"} {
+		other := context.WithValue(t.Context(), commandKey{}, peer)
+		assert.Empty(t, br.answer(other, toolbridge.Request{Op: toolbridge.OpList}).Tools)
+		assert.Contains(t, br.answer(other, req).Error, "no tool")
+	}
+	client, cancel := context.WithTimeout(context.WithValue(t.Context(), commandKey{}, "42@1"), 8*time.Second)
+	defer cancel()
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: "echo blocked >&2; exit 2"}}, nil, t.TempDir())
+	require.NoError(t, err)
+	br.state.hooks = runner
+	require.Contains(t, br.answer(client, req).Error, "blocked by a PreToolUse hook")
+	runner, err = hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'`}}, nil, t.TempDir())
+	require.NoError(t, err)
+	br.state.hooks = runner
+	done := make(chan toolbridge.Response, 1)
+	go func() { done <- br.answer(client, req) }()
+	select {
+	case p := <-prompt:
+		require.Contains(t, p.Command, "check.sh")
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected foreground command consent")
+	}
+	c.mu.Lock()
+	c.retireScript("active")
+	c.mu.Unlock()
+	select {
+	case resp := <-done:
+		require.Contains(t, resp.Error, "not approved")
+	case <-time.After(time.Second):
+		t.Fatal("command exit did not cancel approval")
+	}
+	require.Contains(t, br.answer(client, req).Error, "no tool")
+}
 
 // TestBridge_RefusesProcessesOutsideThisUah: a process that is not this
 // uah's descendant is refused also with the right token, as another uah's

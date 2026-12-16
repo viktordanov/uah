@@ -109,8 +109,8 @@ type When struct {
 	// PathMinimal is whether PATH has none of the user's tool directories
 	// that exist.
 	PathMinimal *bool `yaml:"path_minimal"`
-	// ToolBridge is whether the session's commands can call its MCP tools
-	// with `uah tool`.
+	// ToolBridge is whether the session's commands can call MCP tools
+	// or Computer Use with `uah tool`.
 	ToolBridge *bool `yaml:"tool_bridge"`
 }
 

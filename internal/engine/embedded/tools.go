@@ -107,9 +107,14 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 // The session knows about children whose IDs predate the subagent prefix.
 func (w *wiring) childSession(id string) bool { return w.subagent || isSubagent(id) }
 
+func (w *wiring) offersComputer(scope *scope, disallowed []string, sessionID string) bool {
+	return w.e.cfg.ComputerUse && w.askHuman != nil && !w.childSession(sessionID) &&
+		!scope.closed() && (scope == nil || !scope.NeverAsk) && !slices.Contains(disallowed, mcp.ComputerTool) &&
+		w.e.cfg.Tools.Allows(mcp.ComputerTool)
+}
+
 func (w *wiring) computer(approvals context.Context, req core.Request, scope *scope) *mcp.Computer {
-	if !w.e.cfg.ComputerUse || w.askHuman == nil || w.childSession(req.SessionID) ||
-		scope.closed() || scope != nil && scope.NeverAsk || slices.Contains(req.DisallowedTools, mcp.ComputerTool) {
+	if !w.offersComputer(scope, req.DisallowedTools, req.SessionID) {
 		return nil
 	}
 	// Desktop consent is independent of the shell's mode and approval policy.
@@ -149,7 +154,7 @@ func (w *wiring) computer(approvals context.Context, req core.Request, scope *sc
 }
 
 // offersBridge reports whether the run's commands may call the session's
-// tools with `uah tool`: the bridge is on, the session has MCP servers,
+// tools with `uah tool`: the bridge is on, the session has MCP servers or Computer Use,
 // its commands run through the sandbox's script, which gives them the
 // token and uah on PATH (every session uah opens has a sandbox policy,
 // full access included), and the run offers Bash with no limit on each
@@ -158,10 +163,16 @@ func (w *wiring) computer(approvals context.Context, req core.Request, scope *sc
 // session's token through /proc/<pid>/root, so no session gets one; and
 // where the environment policy drops PATH, commands could not find uah,
 // so the model is not told of it.
-func (w *wiring) offersBridge(scope *scope, disallowed []string) bool {
-	if w.e.cfg.NoToolBridge || w.e.cfg.Sandbox == nil || w.e.cfg.MCP == nil ||
+func (w *wiring) offersBridge(scope *scope, disallowed []string, sessionID string) bool {
+	if w.e.cfg.NoToolBridge || w.e.cfg.Sandbox == nil ||
 		!w.e.cfg.Tools.Allows(tool.BashName) || scope.commandTimeout() != 0 || slices.Contains(disallowed, tool.BashName) ||
 		!sandbox.ProcIsolated() || w.e.cfg.Env.Getenv(w.getenv, "PATH")("PATH") == "" {
+		return false
+	}
+	if w.offersComputer(scope, disallowed, sessionID) {
+		return true
+	}
+	if w.e.cfg.MCP == nil {
 		return false
 	}
 	_, want := w.selectMCP(scope, core.Request{DisallowedTools: disallowed}, nil)
@@ -198,7 +209,7 @@ func (w *wiring) wireBash(ctx, approvals context.Context, req core.Request, scop
 // closes one an earlier run opened when this run does not: a background
 // shell holding the old token can call nothing this run's scope forbids.
 func (w *wiring) openBridge(scope *scope, disallowed []string, sessionID string) {
-	if !w.offersBridge(scope, disallowed) {
+	if !w.offersBridge(scope, disallowed, sessionID) {
 		w.e.bridges.forget(sessionID) // a bridge an earlier run opened must not keep its permissions
 
 		return
@@ -240,7 +251,22 @@ func (w *wiring) updateBridge(req core.Request, gate mcpGate) {
 	if notify == nil {
 		notify = w.emit
 	}
+	var desktop *commands
+	if c := w.mcpRun.computer; c != nil {
+		w.commands.computer, desktop = c, w.commands
+		br := w.bridge
+		w.closers = append(w.closers, closer{close: func() error {
+			br.mu.Lock()
+			defer br.mu.Unlock()
+			if br.state.desktop == desktop {
+				br.state.desktop = nil
+			}
+
+			return nil
+		}})
+	}
 	w.bridge.update(bridgeState{
+		desktop: desktop,
 		manager: w.e.cfg.MCP, tools: w.mcpRun.tools, resources: w.mcpRun.resources, ready: w.mcpRun.ready, servers: gate.servers, gate: gate,
 		hooks: w.e.cfg.Hooks, hookBase: hooks.Input{
 			Event: hooks.PreToolUse, SessionID: req.SessionID, RunID: req.RunID, Cwd: req.Workspace,

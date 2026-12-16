@@ -1,0 +1,67 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/viktordanov/uah/internal/approval"
+)
+
+// ComputerCommand binds a foreground script to the desktop context in
+// which it started. Its consent covers the script, never an app or action.
+type ComputerCommand struct {
+	computer   *Computer
+	generation uint64
+	command    string
+	approved   bool // under computer.mu
+}
+
+func (c *Computer) NewCommand(command string) *ComputerCommand {
+	return &ComputerCommand{computer: c, generation: c.Generation(), command: command}
+}
+
+func (s *ComputerCommand) Call(ctx context.Context, args json.RawMessage) (Result, error) {
+	return s.computer.call(ctx, args, nil, s.generation, s)
+}
+
+// A script shares the plugin connection, but cannot reuse a tree or a
+// target from a different command or the direct caller.
+func (c *Computer) prepareCall(ctx context.Context, args json.RawMessage, script *ComputerCommand, input *computerInput) (*computerCall, []string, error) {
+	previous := c.observed
+	if c.observer != script {
+		previous = observedApp{}
+	}
+	command, steps, err := input.prepare(args, previous)
+	if err != nil {
+		return nil, nil, err
+	}
+	if input.App != "" && !input.observes() && c.observer != script {
+		return nil, nil, errors.New("inspect the app again before sending input; another caller observed it")
+	}
+	if script != nil {
+		if input.Action == actionScreenshot {
+			return nil, nil, errors.New("uah tool cannot return images; use inspect here or call computer_use directly for screenshots")
+		}
+		if !script.approved {
+			script.approved = c.consent(ctx, approval.Prompt{
+				Command: fmt.Sprintf("Allow Computer Use from this command?\n%q", script.command), Input: args,
+				Justification: "This command and its children can read and control apps using your app permissions. Results go to the command.",
+			})
+			if !script.approved {
+				return nil, nil, errors.New("computer use from this command not approved")
+			}
+		}
+		command = "uah tool: " + command
+	}
+	call := &computerCall{action: input.Action, prompt: approval.Prompt{Command: command, Input: args}}
+	if err := c.authorize(ctx, *input, call); err != nil {
+		return nil, nil, err
+	}
+	if input.observes() {
+		c.observer = script
+	}
+
+	return call, steps, nil
+}

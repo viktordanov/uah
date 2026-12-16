@@ -101,7 +101,7 @@ func ComputerDefinition() Tool {
 
 	return Tool{
 		Name: ComputerTool,
-		Description: "Use the Mac through Codex with per-app permission. Call one action per response with no other tool calls. Use list_apps only for discovery. " +
+		Description: "Use the Mac through Codex with per-app permission. For direct calls, issue one action per response with no other tool calls. Use list_apps only for discovery. " +
 			"Before input, inspect the app's accessibility tree, take a screenshot, or use inspect_screenshot for both. Recheck after changes; use fresh element IDs and screenshot coordinates. " +
 			"Click or scroll (direction, optional pages) at element OR x,y. Click accepts button, count and modifiers. Drag from x,y to to_x,to_y. To pan a canvas, activate its Hand tool before dragging. " +
 			"Pass complete text to type; uah handles long text. Use paste for formatted content or to avoid Return keystrokes on newlines. Use key for one chord, e.g. super+a for Command-A. " +

@@ -177,7 +177,7 @@ Run mage test instead of go test; CI runs the same target. Put caches in {{tmpdi
 | `shell_source` | list | Where the shell came from: `env` (`$SHELL`, a bare name looked up on `PATH`), `login` (the login shell from the user database, as `$SHELL` was unset or not an executable file), or `default` (`/bin/sh`, as neither was usable) |
 | `utf8` | bool | Whether the locale commands get names UTF-8: `LC_ALL`, else `LC_CTYPE`, else `LANG`, the first that is set, after `[shell_environment_policy]` |
 | `path_minimal` | bool | Whether the `PATH` commands get has none of the user's tool directories that exist: `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/go/bin`, `~/.cargo/bin` |
-| `tool_bridge` | bool | Whether the session's commands can call its MCP tools with `uah tool` (the [tool bridge](guide.md#310-scripted-tool-calls): on, the session has MCP servers, and it runs Bash) |
+| `tool_bridge` | bool | Whether the session's commands can call MCP tools or Computer Use with `uah tool` (the [tool bridge](guide.md#310-scripted-tool-calls) is on, the session offers Bash and has MCP servers or Computer Use) |
 
 <sub>[↑ Back to top](#context-preparation)</sub>
 

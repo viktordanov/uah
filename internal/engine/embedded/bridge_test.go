@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/hooks"
@@ -22,6 +25,68 @@ import (
 	"github.com/viktordanov/uah/internal/toolpolicy"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
+
+// Exercise the real session socket and peer check in a foreground command.
+// Decline list_apps before it can launch any desktop service.
+func TestBridge_ComputerUse(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "uah")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "github.com/viktordanov/uah/cmd/uah")
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
+		t.Run(string(mode), func(t *testing.T) { testDesktopCLI(t, mode, bin) })
+	}
+}
+
+func testDesktopCLI(t *testing.T, mode approval.Mode, bin string) {
+	t.Helper()
+	const command = `set -e
+./uah tool list
+./uah tool describe computer_use
+for i in 1 2; do
+  if ./uah tool call computer_use '{"action":"list_apps"}'; then exit 2; fi
+done
+echo finished`
+	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "done"})
+	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
+	eng := bridgeEngine(t, e, func(c *embedded.Config) {
+		c.MCP, c.ComputerUse = nil, true
+		if mode == approval.ModeWorkspace {
+			c.Sandbox.Mode = sandbox.WorkspaceWrite
+		}
+		c.Approver = approval.New(approval.Config{Policy: approval.Never})
+	})
+	s, err := session.Open(t.Context(), eng, session.Options{
+		Settings: e.settings().WithMode(mode), Interactive: true, Yolo: mode == approval.ModeYolo,
+	})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("check scripted desktop access")
+	require.NoError(t, err)
+	for _, want := range []string{"./uah tool describe computer_use", "List Mac applications", "List Mac applications"} {
+		event := ev.until("desktop prompt", func(e core.Event) bool {
+			return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e)
+		})
+		p, ok := event.(session.ApprovalRequested)
+		if !ok {
+			t.Fatalf("no prompt for %s: %v", want, e.llm.Requests()[1].ToolOutputs)
+		}
+		require.True(t, p.ComputerUse)
+		require.Contains(t, p.Command, want)
+		answer := approval.Decline
+		if want == "./uah tool describe computer_use" {
+			answer = approval.Approve
+		}
+		require.NoError(t, s.Resolve(p.ID, answer))
+	}
+	ev.finished()
+	output := strings.Join(e.llm.Requests()[1].ToolOutputs, " ")
+	require.Contains(t, output, "computer_use\t")
+	require.Contains(t, output, "inspect_screenshot")
+	require.Contains(t, output, "finished")
+	require.Equal(t, 2, strings.Count(output, "not approved"))
+}
 
 // bridgeEngine is an engine with the test MCP server and a full-access
 // sandbox policy: the bridge needs the sandbox's script, which gives
