@@ -84,6 +84,11 @@ func (t zstdTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode != http.StatusUnsupportedMediaType && resp.StatusCode != http.StatusBadRequest {
 		return resp, err // a transport returns its base's errors unchanged
 	}
+	// Only a foreground call may retry in plaintext or change the
+	// process-wide compression policy.
+	if preparingSummary(req.Context()) {
+		return resp, nil
+	}
 	discard(resp)
 	plain := req.Clone(req.Context())
 	plain.Body, err = req.GetBody()

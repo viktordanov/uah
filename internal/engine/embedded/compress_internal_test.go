@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 	"testing/iotest"
 
 	"github.com/klauspost/compress/zstd"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -117,6 +117,32 @@ func TestZstd_KeepsCompressingAfterABadRequest(t *testing.T) {
 	assert.False(t, zstdOff.Load())
 	require.Len(t, srv.Arrivals(), 2)
 	assert.Equal(t, [2]string{"zstd", ""}, [2]string{srv.Arrivals()[0].Encoding, srv.Arrivals()[1].Encoding})
+}
+
+// A speculative response cannot spend a second request or change the
+// compression policy for the next foreground turn.
+func TestZstd_BackgroundSummaryDoesNotRetry(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnsupportedMediaType} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Cleanup(func() { zstdOff.Store(false) })
+			srv := fakellm.New(t, fakellm.Reply{Fail: status, FailCode: "invalid_prompt"}, fakellm.Reply{Text: "next"})
+			ctx := context.WithValue(t.Context(), backgroundKey{}, true)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/responses", strings.NewReader(`{"input":[]}`))
+			require.NoError(t, err)
+			hc := &http.Client{Transport: zstdTransport{base: modelTransport(0)}}
+			resp, err := hc.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, status, resp.StatusCode)
+			assert.False(t, zstdOff.Load())
+			require.Len(t, srv.Arrivals(), 1)
+			askZstd(t, srv.URL, "continue", new(bytes.Buffer))
+			arrivals := srv.Arrivals()
+			require.Len(t, arrivals, 2)
+			assert.Equal(t, "zstd", arrivals[0].Encoding)
+			assert.Equal(t, "zstd", arrivals[1].Encoding)
+		})
+	}
 }
 
 // A failed read must not leave the next request with a partial frame.
