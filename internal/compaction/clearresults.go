@@ -35,6 +35,7 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 	// tell their completion order, so consume the local results first.
 	pending, overlap := counts(rec.ClearedResults), counts(rec.OverlappingResults)
 	seen := map[string]int{}
+	placeholder := map[string]bool{}
 	var visible []llm.Item
 	for _, item := range items {
 		switch v := item.Data.(type) {
@@ -45,6 +46,7 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 					continue
 				}
 				overlap[v.CallID]++
+				placeholder[v.CallID] = true
 			}
 		case llm.ToolResult:
 			id := v.CallID
@@ -52,8 +54,19 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 				break
 			}
 			if ClearProgress(v) {
-				continue
+				// The progress could belong to the cleared command. Pair
+				// the visible call without revealing any of its output or
+				// consuming either outstanding terminal result.
+				if !placeholder[id] {
+					continue
+				}
+				delete(placeholder, id)
+				item.Data = llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{
+					Kind: llm.ToolResultText, Value: contextbuilder.ToolCallRunningPayload,
+				}}}
+				break
 			}
+			delete(placeholder, id)
 			if overlap[id] == 0 {
 				pending[id]--
 				continue

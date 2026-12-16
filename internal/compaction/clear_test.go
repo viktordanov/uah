@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -83,6 +84,24 @@ func TestClear_OverlappingReuseCannotRevealDesktopResult(t *testing.T) {
 		fresh := []llm.Item{call("same"), result("same", "fresh")}
 		got := compaction.ProjectTail(append(tail, fresh...), clear)
 		assert.Equal(t, fresh, got[len(got)-2:], "both overlapping calls have finished")
+	}
+}
+
+func TestClear_ReusedRunningCallGetsSafePlaceholder(t *testing.T) {
+	rec := compaction.Record{ClearedResults: []string{"same"}}
+	progress := result("same", "Still running after 5s. The call continues in the background, and its result arrives in a later turn.\nprivate")
+	placeholder := result("same", contextbuilder.ToolCallRunningPayload)
+	tail := []llm.Item{progress, call("same"), progress, placeholder}
+	require.Equal(t, []llm.Item{call("same"), placeholder}, compaction.ProjectTail(tail, rec))
+	for _, order := range [][]llm.Item{
+		{result("same", "private"), result("same", "local")},
+		{result("same", "local"), result("same", "private")},
+	} {
+		done := append(tail, order...)
+		done = append(done, call("same"), result("same", "fresh"))
+		view := compaction.ProjectTail(done, rec)
+		require.NotContains(t, fmt.Sprint(view), "private")
+		require.Equal(t, done[len(done)-2:], view[len(view)-2:])
 	}
 }
 
