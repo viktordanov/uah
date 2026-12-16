@@ -201,7 +201,7 @@ func (r *progressRequest) project(view, raw []llm.Item, record *compaction.Recor
 	// A fresh preparation after a live clear can shorten even the same
 	// record's tail. Never splice old positions into a shorter view.
 	if prior := r.prior.notes; r.prior.record == record && len(prior) != 0 && prior[len(prior)-1].after <= len(view) {
-		prefix.notes = slices.Clip(prior)
+		prefix.notes = slices.Clone(prior)
 	}
 	var updates []marker
 	for at, update := range r.deadlines {
@@ -210,25 +210,26 @@ func (r *progressRequest) project(view, raw []llm.Item, record *compaction.Recor
 		}
 	}
 	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(r.deadlines[a].call, r.deadlines[b].call) })
-	if len(updates) != 0 {
-		users := 0
-		for _, item := range view {
-			if compaction.IsUserMessage(item) {
-				users++
-			}
-		}
-		for _, at := range updates {
-			item := r.deadlines[at].note(at, raw, record, history)
-			prefix.notes = append(prefix.notes, progressNote{len(view), users, item})
-		}
+	for _, at := range updates {
+		item := r.deadlines[at].note(at, raw, record, history)
+		prefix.notes = append(prefix.notes, progressNote{after: len(view), item: item})
 	}
 	if len(prefix.notes) == 0 {
 		return view
 	}
 	out := make([]llm.Item, 0, len(view)+len(prefix.notes))
-	start := 0
-	for _, note := range prefix.notes {
-		out = append(out, view[start:note.after]...)
+	start, users := 0, 0
+	for i, note := range prefix.notes {
+		segment := view[start:note.after]
+		// An orphan summary result can become a tool result on a later
+		// projection. Count user messages in this view, not the old one.
+		for _, item := range segment {
+			if compaction.IsUserMessage(item) {
+				users++
+			}
+		}
+		prefix.notes[i].users = users
+		out = append(out, segment...)
 		out = append(out, note.item)
 		start = note.after
 	}
