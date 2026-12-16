@@ -204,7 +204,15 @@ func detachedProgress(ctx context.Context, view []llm.Item, floor, covered int) 
 	}
 	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(built[a].call, built[b].call) })
 	for _, at := range updates {
-		r := llm.ToolResult{CallID: at.id, Output: built[at].output}
+		update := built[at]
+		if update.call > covered {
+			// A displaced slot belongs to a still-visible call, not to
+			// the earlier result that took the slot in the builder.
+			text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, at.n, update.output[0].Value)
+			view = append(view, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: text}})
+			continue
+		}
+		r := llm.ToolResult{CallID: at.id, Output: update.output}
 		note := llm.Item{Type: llm.ItemToolResult, Data: r}
 		view = append(view, compaction.ProjectTail([]llm.Item{note}, compaction.Record{})...)
 	}
