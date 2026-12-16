@@ -126,7 +126,7 @@ func TestPreparedModesClearOrder(t *testing.T) {
 			{id: "job", n: 1}: {call: 1, output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}},
 		}}
 		ctx := context.WithValue(t.Context(), progressRequestKey{}, progress)
-		view := projectProgress(ctx, in, nil, nil)
+		view := progress.project(in, nil, nil)
 		withProgress := call(ctx, llm.Request{Input: view})
 		require.Equal(t, out.Input, withProgress.Input[:len(out.Input)])
 		// Even a user who pasted the identical text still moves guidance.

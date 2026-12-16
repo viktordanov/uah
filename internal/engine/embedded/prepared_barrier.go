@@ -462,7 +462,7 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			c.mu.Unlock()
 			return nil, err
 		}
-		job := c.startOrJoinLocked(req, opts, boundary, cursor) //nolint:contextcheck // the job deliberately outlives the request
+		job := c.startOrJoinLocked(currentProgress(ctx), req, opts, boundary, cursor) //nolint:contextcheck // the job deliberately outlives the request
 		c.mu.Unlock()
 		if job == nil {
 			return nil, nil

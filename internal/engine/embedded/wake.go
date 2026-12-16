@@ -192,8 +192,7 @@ func (b *progressBuilder) bind(next requestBinder) requestBinder {
 
 // Rebuild from the last answered request on every attempt. Preparing a
 // request twice (e.g. a concurrent clear) cannot duplicate a notice.
-func projectProgress(ctx context.Context, view, covered []llm.Item, record *compaction.Record) []llm.Item {
-	r := currentProgress(ctx)
+func (r *progressRequest) project(view, covered []llm.Item, record *compaction.Record) []llm.Item {
 	if r == nil {
 		return view
 	}

@@ -248,11 +248,11 @@ func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
 
 // startOrJoinLocked returns the job in progress, or a new one when a
 // compaction is due. A reserved clear's developer inputs are recorded.
-func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, boundary toolBoundary, cursor localfile.Cursor) *compactionJob {
+func (c *compactor) startOrJoinLocked(progress *progressRequest, req llm.Request, opts llm.RequestOptions, boundary toolBoundary, cursor localfile.Cursor) *compactionJob {
 	if c.job != nil {
 		return c.job
 	}
-	trigger, used, ok := c.dueLocked(req.Input, req.Tools)
+	trigger, used, ok := c.dueLocked(progress, req.Input, req.Tools)
 	if !ok {
 		return nil
 	}
@@ -274,7 +274,7 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 // context in use. Automatic compaction needs something new to summarize, so
 // a history that stays large after compacting does not compact on every
 // request. It holds c.mu.
-func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Trigger, int64, bool) {
+func (c *compactor) dueLocked(progress *progressRequest, input []llm.Item, tools []llm.Tool) (compaction.Trigger, int64, bool) {
 	input = c.expandLocked(input)
 	c.settleLocked(input)
 	covered, view, last := 0, input, c.used
@@ -295,6 +295,16 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 		// compacted one: estimate it, so a history over the limit compacts
 		// again instead of overflowing the window.
 		last = 0
+	}
+	if progress != nil {
+		// Use a disposable projection. Only admission can mark notices
+		// delivered, and the summary still covers the replayable input.
+		estimate := progressRequest{deadlines: progress.deadlines, prior: progress.prior}
+		record := c.record
+		if c.stale {
+			record = nil
+		}
+		view = estimate.project(view, input[1:1+covered], record)
 	}
 	used := c.estimatorLocked(tools).InUse(compaction.ProjectGoalSkills(view), last)
 	if c.pending != "" {
@@ -390,7 +400,7 @@ func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.
 		tail.Results = tail.Results || len(r.deadlines) != 0
 		r.routing = &tail
 	}
-	out = projectProgress(ctx, out, covered, record)
+	out = currentProgress(ctx).project(out, covered, record)
 	if effort := compaction.Configured(covered); effort != "" {
 		ctx = withEffortPin(ctx, effort)
 	}
