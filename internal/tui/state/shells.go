@@ -57,7 +57,7 @@ func shellCallParts(name, arguments string) (string, []cmdparse.Part) {
 		return "KILL", []cmdparse.Part{{Text: args.ID}}
 	}
 
-	return "WAIT", []cmdparse.Part{{Text: strings.Join(args.IDs, ", ")}}
+	return labelWait, []cmdparse.Part{{Text: strings.Join(args.IDs, ", ")}}
 }
 
 // onShellUpdated keeps the shell's latest update, puts its ID on the line

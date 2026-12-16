@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"
 )
@@ -15,12 +16,8 @@ import (
 
 // agentTargets are the agent tools that name existing subagents.
 var agentTargets = map[string]bool{
-	"wait_agent": true, "wait": true, "close_agent": true, "send_input": true, "resume_agent": true,
+	agents.ToolWait: true, toolWaitBefore: true, agents.ToolClose: true, agents.ToolSend: true, agents.ToolResume: true,
 }
-
-// agentTool reports whether a tool starts, messages, waits for or ends
-// subagents; its calls group as agent actions.
-func agentTool(name string) bool { return name == "spawn_agent" || agentTargets[name] }
 
 // callLabel is what a tool call's line shows: the agent tools name their
 // subagents by nickname, and arguments of one string field show as that

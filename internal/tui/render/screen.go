@@ -539,6 +539,10 @@ func plural(n int, noun string) string {
 		return "1 " + noun
 	}
 
+	if strings.HasSuffix(noun, "ch") || strings.HasSuffix(noun, "sh") || strings.HasSuffix(noun, "s") || strings.HasSuffix(noun, "x") {
+		return fmt.Sprintf("%d %ses", n, noun) // web searches
+	}
+
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 

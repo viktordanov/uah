@@ -281,7 +281,7 @@ scripts/memoria-pin check    # check docs with the CI version of Memoria (Python
 
 Follow [Release uah](docs/releasing.md) to check the library versions, run the release checks and publish. For a minor version, [refresh the title image](docs/releasing.md#4-write-the-notes-and-refresh-the-title) from [title.html](docs/assets/title.html).
 
-Pushing a `v1.2.3` tag builds the release archives for macOS and Linux (arm64 and x86_64) with [scripts/package-release.sh](scripts/package-release.sh) and attaches them to the GitHub release, each with a `.sha256` file. Two builds of the same commit with the same Go version give the same bytes. To rebuild an existing tag, run the Release assets workflow with the tag.
+Pushing a `v1.2.3` tag builds the release archives for macOS and Linux (arm64 and x86_64) with [scripts/package-release.sh](scripts/package-release.sh) and attaches them to the GitHub release, each with a `.sha256` file. Two builds of the same commit with the same Go version and the same tar give the same bytes. The script runs with GNU tar, as in CI, or with macOS's own tar. To rebuild an existing tag, run the Release assets workflow with the tag.
 
 After the archives are published, follow [Release uah on Homebrew and AUR](docs/releasing-packages.md) to update both packages.
 
