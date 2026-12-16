@@ -73,13 +73,11 @@ func writeFork(ctx context.Context, history forkHistory, dir, parentID, stage, c
 	if err := replay(filepath.Join(stage, childID+".session.jsonl"), history.items); err != nil {
 		return err
 	}
-	if history.summary != nil {
-		err = compaction.OpenLog(stage, childID).Append(*history.summary)
-	} else {
-		err = copyCompactions(dir, parentID, stage, childID, history.at)
-	}
-	if err != nil {
-		return err
+	child := compaction.OpenLog(stage, childID)
+	for _, rec := range history.records {
+		if err := child.Append(rec); err != nil {
+			return err
+		}
 	}
 	if err := copyUpdatesRejected(dir, parentID, stage, childID); err != nil {
 		return err

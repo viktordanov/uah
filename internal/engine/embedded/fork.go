@@ -55,14 +55,22 @@ func (e *Engine) Fork(ctx context.Context, parentID, childID, callID string) err
 }
 
 func fullFork(ctx context.Context, store *localfile.Store, dir, parentID, callID string) (forkHistory, error) {
-	parent, err := withCuts(store, dir, parentID)
+	cuts, err := compaction.OpenRewinds(dir, parentID).Records()
 	if err != nil {
 		return forkHistory{}, err
 	}
-	items, err := allItems(ctx, parent, session.ID(parentID))
+	items, err := allItems(ctx, store, session.ID(parentID))
 	if err != nil {
 		return forkHistory{}, err
 	}
+	records, _, err := compaction.OpenLog(dir, parentID).Records()
+	if err != nil {
+		return forkHistory{}, err
+	}
+	// A child has no rewind log. Resolve the parent's clear anchors
+	// before dropping the cut items and renumbering the rest.
+	records = survivingClears(records, items, cuts)
+	items = slices.DeleteFunc(items, func(item sessionstore.Item) bool { return cuts.Hides(uint64(item.Sequence)) })
 	cut, at, err := forkPoint(items, callID)
 	if err != nil {
 		return forkHistory{}, err
@@ -71,7 +79,11 @@ func fullFork(ctx context.Context, store *localfile.Store, dir, parentID, callID
 		return forkHistory{}, errors.New("cannot fork with an untranslated tool call")
 	}
 
-	return forkHistory{items: items[:cut], at: at}, nil
+	if i := slices.IndexFunc(records, func(r compaction.Record) bool { return r.At.After(at) }); i >= 0 {
+		records = records[:i]
+	}
+
+	return forkHistory{items: items[:cut], records: records}, nil
 }
 
 // forkTempPath is sessions/<id>.forktmp: the parent's $TMPDIR, which the
@@ -255,24 +267,4 @@ func lastOperations(items []sessionstore.Item) map[operation.ID]operation.Operat
 
 func finalOperation(s operation.Status) bool {
 	return s == operation.StatusCompleted || s == operation.StatusFailed || s == operation.StatusCanceled
-}
-
-// copyCompactions gives the child the parent's compactions recorded before
-// at, so the child's requests are compacted as the parent's request was.
-func copyCompactions(dir, parentID, stage, childID string, at time.Time) error {
-	records, _, err := compaction.OpenLog(dir, parentID).Records()
-	if err != nil {
-		return err
-	}
-	child := compaction.OpenLog(stage, childID)
-	for _, rec := range records {
-		if rec.At.After(at) {
-			break
-		}
-		if err := child.Append(rec); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }

@@ -19,7 +19,7 @@ import (
 
 func TestCheckpointForkSummaryWriteFailure(t *testing.T) {
 	dir := t.TempDir()
-	history := forkHistory{summary: &compaction.Record{Covered: 1, Hash: "hash", Remote: jsontext.Value("{")}}
+	history := forkHistory{records: []compaction.Record{{Covered: 1, Hash: "hash", Remote: jsontext.Value("{")}}}
 	err := createFork(t.Context(), history, dir, "parent", "child")
 	require.ErrorContains(t, err, "failed to encode the compaction")
 	entries, err := os.ReadDir(dir)
@@ -77,7 +77,7 @@ func TestCheckpointForkAuxiliaryMetadata(t *testing.T) {
 	require.NoError(t, err)
 	history := forkHistory{
 		items:   []sessionstore.Item{{Kind: sessionstore.ItemInput, Data: in}},
-		summary: &compaction.Record{Covered: 1, Hash: "hash", Summary: "preserve this"},
+		records: []compaction.Record{{Covered: 1, Hash: "hash", Summary: "preserve this"}},
 	}
 	effort := []byte(`{"error":"rejected"}`)
 	require.NoError(t, os.WriteFile(effortUpdatesPath(dir, parent), effort, 0o600))
