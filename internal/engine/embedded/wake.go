@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ type progressBuilder struct {
 
 	deadline bool
 	pending  map[string][]llm.ToolResultOutput
+	rebuild  bool
 }
 
 func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, desktopBridge bool) contextbuilder.Builder {
@@ -70,20 +72,36 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 	b.Builder.AddToolResult(id, payload, running)
 }
 
+// An adaptive effort update commits the turn, then immediately builds
+// the same request a second time with the configuration item appended.
+func (b *progressBuilder) AddConfigurationUpdate(effort llm.ReasoningEffort) {
+	b.Builder.AddConfigurationUpdate(effort)
+	b.rebuild = true
+}
+
 func (b *progressBuilder) Commit() {
 	b.Builder.Commit()
-	clear(b.pending)
+	if !b.rebuild {
+		clear(b.pending)
+	}
 }
 
 func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	result, err := b.Builder.Build()
-	for i := len(result.Request.Input) - 1; i >= 0 && len(b.pending) != 0; i-- {
+	remaining := maps.Clone(b.pending)
+	for i := len(result.Request.Input) - 1; i >= 0 && len(remaining) != 0; i-- {
 		r, ok := result.Request.Input[i].Data.(llm.ToolResult)
-		if ok && b.pending[r.CallID] != nil {
-			r.Output = b.pending[r.CallID]
+		if ok && remaining[r.CallID] != nil {
+			r.Output = remaining[r.CallID]
 			result.Request.Input[i].Data = r
-			delete(b.pending, r.CallID)
 		}
+		if ok {
+			delete(remaining, r.CallID)
+		}
+	}
+	if b.rebuild {
+		clear(b.pending)
+		b.rebuild = false
 	}
 
 	return result, err

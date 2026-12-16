@@ -38,6 +38,25 @@ func shellStatus(t *testing.T, turn session.TurnID, id, out string) sessionstore
 	}
 }
 
+func TestDesktopDeadlineEffortUpdate(t *testing.T) {
+	wake := wakePolicy(time.Second, 0, 0, nil)
+	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, true)
+	b.AddToolResult("script", nil, true)
+	wake.Progress(nil)
+	payload := []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload + "\nOutput so far:\nprogress"}}
+	b.AddToolResult("script", payload, false)
+	_, err := b.Build()
+	require.NoError(t, err)
+	b.AddConfigurationUpdate("high")
+	b.Commit()
+	request, err := b.Build()
+	require.NoError(t, err)
+	require.Equal(t, payload, request.Request.Input[1].Data.(llm.ToolResult).Output)
+	later, err := b.Build()
+	require.NoError(t, err)
+	require.Equal(t, contextbuilder.ToolCallRunningPayload, later.Request.Input[1].Data.(llm.ToolResult).Output[0].Value)
+}
+
 func TestDesktopDeadlineReplay(t *testing.T) {
 	for _, steer := range []bool{false, true} {
 		wake := wakePolicy(time.Second, 0, 0, nil)
