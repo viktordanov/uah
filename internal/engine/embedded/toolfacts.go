@@ -35,6 +35,8 @@ type toolHistory struct {
 	counts     map[string]int
 	overlap    map[marker]bool
 	superseded map[marker]bool
+	shells     map[operation.ID]marker
+	scripted   map[operation.ID]bool
 	launches   map[shellKey][]toolStart
 	notes      map[string]int
 	notices    []patchResult
@@ -47,7 +49,16 @@ func newToolHistory() *toolHistory {
 	return &toolHistory{
 		calls: map[turnCall]toolStart{}, counts: map[string]int{}, overlap: map[marker]bool{},
 		launches: map[shellKey][]toolStart{}, notes: map[string]int{},
+		shells: map[operation.ID]marker{}, scripted: map[operation.ID]bool{},
 	}
+}
+
+// Keep the association after exit: a command can finish after the cut
+// was chosen but before the compactor saves it.
+func (h *toolHistory) markScript(id operation.ID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.scripted[id] = true
 }
 
 type turnCall struct {
@@ -179,6 +190,11 @@ func (h *toolHistory) status(s sessionstore.ToolCallStatus, seq uint64) {
 	start, ok := h.calls[key]
 	if !ok || seq <= start.Started {
 		return
+	}
+	for _, op := range s.Operations {
+		if op.Type == operation.TypeShell {
+			h.shells[op.ID] = start.at
+		}
 	}
 	for _, id := range s.Status.WaitingFor {
 		if !slices.ContainsFunc(s.Operations, func(op operation.Operation) bool {

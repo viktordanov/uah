@@ -36,6 +36,7 @@ type commands struct {
 	computer        *mcp.Computer
 	desktopFinished func(core.ToolFinished, string)
 	prefetch        *prefetcher
+	history         *toolHistory
 	scripts         map[operation.ID]*desktopScript
 	bound           chan struct{} // wakes early socket clients when a shell starts or exits
 	// timers stop the commands at the limit; timedOut are the ones it
@@ -48,6 +49,7 @@ type commands struct {
 }
 
 type desktopScript struct {
+	id      operation.ID
 	peer    string
 	command *mcp.ComputerCommand
 	ctx     context.Context
@@ -155,7 +157,7 @@ func (m *commandManager) Add(op operation.Operation) error {
 			m.c.mu.Lock()
 			if m.c.scripts[op.ID] == nil {
 				ctx, stop := context.WithCancel(m.c.ctx)
-				script = &desktopScript{command: m.c.computer.NewCommand(state.Input.Command), ctx: ctx, stop: stop}
+				script = &desktopScript{id: op.ID, command: m.c.computer.NewCommand(state.Input.Command), ctx: ctx, stop: stop}
 				m.c.scripts[op.ID] = script
 			}
 			m.c.mu.Unlock()

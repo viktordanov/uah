@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -210,9 +209,13 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 // at the later turn boundary where it may already have completed.
 func (h *toolHistory) clearedDesktopCalls(covered []llm.Item) []string {
 	var superseded map[marker]bool
+	scripts := map[marker]bool{}
 	if h != nil {
 		h.mu.Lock()
 		superseded = maps.Clone(h.superseded)
+		for id := range h.scripted {
+			scripts[h.shells[id]] = true
+		}
 		h.mu.Unlock()
 	}
 	type group struct {
@@ -224,18 +227,17 @@ func (h *toolHistory) clearedDesktopCalls(covered []llm.Item) []string {
 	for _, item := range covered {
 		switch v := item.Data.(type) {
 		case llm.ToolCall:
-			if len(superseded) > 0 {
-				seen[v.CallID]++
-				if superseded[marker{id: v.CallID, n: seen[v.CallID]}] {
-					continue
-				}
+			seen[v.CallID]++
+			at := marker{id: v.CallID, n: seen[v.CallID]}
+			if superseded[at] {
+				continue
 			}
 			g := pending[v.CallID]
 			g.open++
-			g.desktop = g.desktop || v.Name == mcp.ComputerTool
+			g.desktop = g.desktop || v.Name == mcp.ComputerTool || scripts[at]
 			pending[v.CallID] = g
 		case llm.ToolResult:
-			if len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload {
+			if compaction.ClearProgress(v) {
 				continue
 			}
 			g := pending[v.CallID]

@@ -3,10 +3,24 @@ package compaction
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 )
+
+// ClearProgress recognizes the coordinator's running placeholder and its
+// deadline update. Neither consumes a pending desktop result. A command
+// printing the same text can only cause more output to be withheld.
+func ClearProgress(result llm.ToolResult) bool {
+	if len(result.Output) != 1 {
+		return false
+	}
+	text := result.Output[0].Value
+
+	return text == contextbuilder.ToolCallRunningPayload ||
+		strings.HasPrefix(text, "Still running after ") && strings.Contains(text, ". The call continues in the background, and its result arrives in a later turn.")
+}
 
 // afterClear projects the raw tail or, when advancing a summary, saves
 // the same state at the new cut. The builder commits calls ahead of
@@ -37,7 +51,7 @@ func (rec Record) afterClear(items []llm.Item, next *Record) []llm.Item {
 			if pending[id] == 0 {
 				break
 			}
-			if len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload {
+			if ClearProgress(v) {
 				continue
 			}
 			if overlap[id] == 0 {

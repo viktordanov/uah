@@ -36,6 +36,39 @@ func TestBridge_ComputerUse(t *testing.T) {
 	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
 		t.Run(string(mode), func(t *testing.T) { testDesktopCLI(t, mode, bin) })
 	}
+	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin) })
+}
+
+func testDesktopClear(t *testing.T, bin string) {
+	t.Helper()
+	const command = `./uah tool call computer_use '{"action":"list_apps"}'
+echo private-desktop-result`
+	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})
+	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
+	eng := bridgeEngine(t, e, func(c *embedded.Config) {
+		c.MCP, c.ComputerUse, c.WakeHold = nil, true, time.Second
+	})
+	s, err := session.Open(t.Context(), eng, session.Options{
+		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("old task")
+	require.NoError(t, err)
+	ev.until("script consent", isA[session.ApprovalRequested])
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, 1500*time.Millisecond, 20*time.Millisecond)
+	require.NoError(t, s.Clear())
+	ev.finished()
+	id := s.ID()
+	require.NoError(t, s.Close())
+	resumed, events := e.open(t, e.compacting(0), id)
+	ask(t, resumed, events, "fresh")
+	for _, req := range e.llm.Requests()[1:] {
+		require.NotContains(t, strings.Join(req.UserTexts, " "), "old task")
+		require.NotContains(t, strings.Join(req.UserTexts, " "), "private-desktop-result")
+		require.NotContains(t, strings.Join(req.ToolOutputs, " "), "private-desktop-result")
+	}
 }
 
 func testDesktopCLI(t *testing.T, mode approval.Mode, bin string) {

@@ -211,6 +211,13 @@ func (a *resumeAnchor) restoreFacts(items []sessionstore.Item, ask *compactionAs
 		return compaction.ErrMismatch
 	}
 	history := newToolHistory()
+	if ask.history != nil {
+		ask.history.mu.Lock()
+		for id := range ask.history.scripted {
+			history.scripted[id] = true
+		}
+		ask.history.mu.Unlock()
+	}
 	for _, item := range items[:end] {
 		if item.Sequence > a.startup && ask.history != nil {
 			// A historical image request may have used a different root.

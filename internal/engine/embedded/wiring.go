@@ -222,10 +222,6 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
 	shellCalls := newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells"))
 	w.mcpRun.dispatched = opts.DesktopDispatched
-	if w.commands != nil {
-		w.commands.desktopFinished = opts.ScriptedDesktopFinished
-		w.commands.prefetch = prefetch
-	}
 	manager := operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor)
 	operations := durableDispatch{Manager: w.commands.wrap(withPolicyOperations(manager, w.opAllowed)), log: s.log}
 	comp, err := w.compactor(runCtx, s, sw, initialCompaction(opts, s.clearing), opts.CompactFocus)
@@ -239,13 +235,16 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	comp.afterTool.session = opts.Started != nil
 	s.store.AddObserver(comp.recordAfterTool)
 	prefetch.clearing = comp.clearing
+	w.commands.desktopFinished = opts.ScriptedDesktopFinished
+	w.commands.prefetch = prefetch
+	w.commands.history = comp.history
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
 		return nil, err
 	}
 	a.compactor, a.mode, a.stopApprovals = comp, w.mode, stopApprovals
-	comp.source = replaySource{log: s.log, tools: registry, servers: w.e.cfg.taskServers()}
+	comp.source = replaySource{log: s.log, tools: registry, servers: w.e.cfg.taskServers(), desktopBridge: w.commands.computer != nil}
 	a.prepare = w.liveInput(req)
 
 	builder := newContextBuilder(registry, model, req)
@@ -393,6 +392,13 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		rec, records = &records[n-1], records[:n-1]
 	}
 	history := newToolHistory()
+	// A restored shell can still return captured output. The bridge that
+	// supplied it may already be gone, so assume it had desktop access.
+	for _, op := range s.restored.Operations {
+		if op.Type == operation.TypeShell {
+			history.markScript(op.ID)
+		}
+	}
 	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id, history)
 	if err != nil {
 		return nil, err

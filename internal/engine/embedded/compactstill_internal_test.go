@@ -13,7 +13,10 @@ import (
 	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
@@ -86,6 +89,36 @@ func TestClearForgetsDesktopBeforeCompletion(t *testing.T) {
 	}}
 	c.run(t.Context(), job, req, llm.RequestOptions{}, compactionAsk{trigger: compaction.TriggerClear, history: newToolHistory()})
 	require.True(t, completed)
+}
+
+func TestClearScriptedDesktop(t *testing.T) {
+	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
+	status := shellStatus(t, "script", "cli", "private app data")
+	status.Operations[0].Status = operation.StatusAwaiting
+	items := []sessionstore.Item{
+		{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "script", Response: llm.Response{Output: []llm.Item{call}}}},
+		{Sequence: 2, Data: status},
+		{Sequence: 3, Data: session.Turn{ID: "cut"}},
+	}
+	h := newToolHistory()
+	for _, item := range items {
+		h.record("s", item)
+	}
+	require.Empty(t, h.clearedDesktopCalls([]llm.Item{call}), "ordinary commands keep their result")
+	h.markScript("job")
+	h.record("s", sessionstore.Item{Sequence: 4, Data: shellStatus(t, "script", "cli", "private app data")})
+	ask := compactionAsk{history: h, cursor: localfile.Cursor{Sequence: 3, TurnID: "cut"}}
+	require.NoError(t, (&resumeAnchor{}).restoreFacts(items, &ask))
+	progress := factResult("cli", progressPayload+"\nOutput so far:\nprivate app data")
+	for _, history := range []*toolHistory{h, ask.history} {
+		for _, covered := range [][]llm.Item{{call}, {call, progress}} {
+			rec := compaction.Record{ClearedResults: history.clearedDesktopCalls(covered)}
+			require.Equal(t, []string{"cli"}, rec.ClearedResults)
+			fresh := []llm.Item{call, factResult("cli", "fresh")}
+			tail := append([]llm.Item{progress, factResult("cli", "private app data")}, fresh...)
+			require.Equal(t, fresh, compaction.ProjectTail(tail, rec))
+		}
+	}
 }
 
 func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
