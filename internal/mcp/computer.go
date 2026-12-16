@@ -271,7 +271,7 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 			return Result{}, errors.New("desktop plugin returned app data without a verified approval form; discarded the result and stopped Computer Use for this run")
 		}
 
-		return Result{}, errors.New("desktop plugin returned without a verified approval form; input may have run, do not repeat it. Computer Use stopped for this run")
+		return Result{}, errors.New("input may have run, do not repeat it; desktop plugin returned without a verified approval form. Computer Use stopped for this run")
 	}
 
 	// A live clear can replace the model's context while the plugin

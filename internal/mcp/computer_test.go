@@ -619,7 +619,7 @@ func TestComputerUnapprovedError(t *testing.T) {
 		default:
 			assert.ErrorContains(t, err, "approval form")
 			if mode == "silent click" {
-				assert.ErrorContains(t, err, "may have run")
+				assert.True(t, strings.HasPrefix(err.Error(), "input may have run, do not repeat it"), "compact views truncate the end of %q", err)
 			}
 			_, err = c.Call(t.Context(), args)
 			assert.ErrorContains(t, err, "new run")
