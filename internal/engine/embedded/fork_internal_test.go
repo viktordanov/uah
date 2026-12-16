@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,13 +24,38 @@ import (
 	"github.com/viktordanov/uah/internal/compaction"
 )
 
-func TestCheckpointForkCancelsClearedScript(t *testing.T) {
-	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
-	held := sessionstore.ToolCallStatus{
-		TurnID: "one", CallID: "cli", Status: tool.CallStatus{WaitingFor: []operation.ID{"op"}},
-		Operations: []operation.Operation{{ID: "op", Type: operation.TypeShell, Version: operation.VersionShell,
+func forkStatus(turnID session.TurnID, id string, op operation.ID) sessionstore.ToolCallStatus {
+	return sessionstore.ToolCallStatus{
+		TurnID: turnID, CallID: id, Status: tool.CallStatus{WaitingFor: []operation.ID{op}},
+		Operations: []operation.Operation{{ID: op, Type: operation.TypeShell, Version: operation.VersionShell,
 			Status: operation.StatusReady, State: []byte(`{}`), MaxOutputLength: 1024}},
 	}
+}
+
+func TestCheckpointForkClearLookalike(t *testing.T) {
+	const private = "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn.\nprivate"
+	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
+	done := forkStatus("one", "cli", "op")
+	done.Operations[0].Status = operation.StatusCompleted
+	data, err := json.Marshal(operation.ShellState{Result: &operation.ShellResult{Out: private, OutSize: int64(len(private))}})
+	require.NoError(t, err)
+	done.Operations[0].State = data
+	items := []sessionstore.Item{input(t, "a", "secret"), turn("one"), response("one", "cli"),
+		{Kind: sessionstore.ItemToolCallStatus, Data: done}}
+	parent, err := src.reconstruct(t.Context(), append(slices.Clone(items), turn("two")))
+	require.NoError(t, err)
+	require.Contains(t, parent.Input, factResult("cli", private))
+	rec, err := compaction.NewClear(append([]llm.Item{{}}, parent.Input...), time.Now())
+	require.NoError(t, err)
+	items = append(items, input(t, "b", "later"), turn("two"), response("two", "other"),
+		sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("two", "other", "other")})
+	view := forkClearView(t, src, items, rec)
+	require.NotContains(t, fmt.Sprint(view), "private")
+}
+
+func TestCheckpointForkCancelsClearedScript(t *testing.T) {
+	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
+	held := forkStatus("one", "cli", "op")
 	done := sessionstore.ToolCallStatus{TurnID: "earlier", CallID: "cli", Status: tool.CallStatus{Error: "done"}}
 	items := []sessionstore.Item{input(t, "a", "old"), turn("earlier"), response("earlier", "cli"),
 		{Kind: sessionstore.ItemToolCallStatus, Data: done}, turn("one"), response("one", "cli"),
@@ -45,24 +71,30 @@ func TestCheckpointForkCancelsClearedScript(t *testing.T) {
 		rec, err := compaction.NewClear(live, time.Now())
 		require.NoError(t, err)
 		rec.ClearedResults = []string{"cli"}
-		dir := t.TempDir()
-		require.NoError(t, createFork(t.Context(), forkHistory{items: items, records: []compaction.Record{rec}}, dir, "parent", "child"))
-		store, err := localfile.New(dir)
-		require.NoError(t, err)
-		child, err := allItems(t.Context(), store, "child")
-		require.NoError(t, err)
-		replayed, err := src.reconstruct(t.Context(), append(child, input(t, "c", "fresh"), turn("next")))
-		require.NoError(t, err)
-		records, _, err := compaction.OpenLog(dir, "child").Records()
-		require.NoError(t, err)
-		fresh := factResult("cli", "new result")
-		req := append([]llm.Item{{}}, replayed.Input...)
-		c := compactor{record: &records[0]}
-		view := c.apply(append(req, llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}, fresh))
+		view := forkClearView(t, src, items, rec)
 		assert.Len(t, view, 4)
-		assert.Contains(t, view, fresh)
-		assert.NoError(t, c.clearErr)
+		assert.Contains(t, view, factResult("cli", "new result"))
 	}
+}
+
+func forkClearView(t *testing.T, src replaySource, items []sessionstore.Item, rec compaction.Record) []llm.Item {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, createFork(t.Context(), forkHistory{items: items, records: []compaction.Record{rec}}, dir, "parent", "child"))
+	store, err := localfile.New(dir)
+	require.NoError(t, err)
+	child, err := allItems(t.Context(), store, "child")
+	require.NoError(t, err)
+	replayed, err := src.reconstruct(t.Context(), append(child, input(t, "c", "fresh"), turn("next")))
+	require.NoError(t, err)
+	records, _, err := compaction.OpenLog(dir, "child").Records()
+	require.NoError(t, err)
+	fresh := factResult("cli", "new result")
+	req := append([]llm.Item{{}}, replayed.Input...)
+	c := compactor{record: &records[0]}
+	view := c.apply(append(req, llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}, fresh))
+	require.NoError(t, c.clearErr)
+	return view
 }
 
 // replayEach is the fork's replay before it wrote in one go: one Append

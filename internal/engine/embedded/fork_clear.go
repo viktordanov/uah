@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool"
+	"github.com/viktordanov/uah-core/harness/tool/bash"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
@@ -91,8 +92,9 @@ func afterForkCancellation(covered []llm.Item, pending []string, open map[string
 	})
 }
 
-// Reconstruct only calls Resolve and TranslateResult. Shape fingerprints
-// results by ID; the coordinator itself renders running placeholders.
+// The progress-free shape also depends on the rendered result. Preserve
+// a shell or MCP result that looks like progress so RestoreClear cannot
+// move the cut in front of it. These translators only decode saved state.
 type forkShapes struct {
 	tool.Registry
 	tool.Translator
@@ -100,6 +102,17 @@ type forkShapes struct {
 
 func (f forkShapes) Resolve(string) (tool.Translator, bool) { return f, true }
 
-func (forkShapes) TranslateResult(id string, _ tool.CallStatus, _ []operation.Operation) (llm.ToolResult, error) {
+func (forkShapes) TranslateResult(id string, status tool.CallStatus, ops []operation.Operation) (llm.ToolResult, error) {
+	if len(ops) == 1 && ops[0].Status == operation.StatusCompleted {
+		switch ops[0].Type {
+		case operation.TypeShell:
+			return sandboxedBash{Translator: bash.New(bash.Config{})}.TranslateResult(id, status, ops)
+		case operation.TypeRemoteJob:
+			if plan, err := operation.DecodeRemoteJobState(ops[0]); err == nil && plan.Plan.Type == mcpPlanType {
+				return mcpTranslator{}.TranslateResult(id, status, ops)
+			}
+		}
+	}
+
 	return llm.ToolResult{CallID: id}, nil
 }
