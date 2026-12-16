@@ -319,23 +319,27 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	}
 	// Never convert plugin content (including the first policy) without access.
 	if unapproved {
-		if result.IsError {
-			if !declined {
-				return Result{}, errors.New("desktop plugin failed without a verified approval form; discarded the result, do not repeat the action")
-			}
-
-			return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
-		}
-		c.closed = true
-		c.observed = observedApp{}
-		if input.observes() {
-			return Result{}, errors.New("desktop plugin returned app data without a verified approval form; discarded the result and stopped Computer Use for this run")
-		}
-
-		return Result{}, errors.New("input may have run, do not repeat it; desktop plugin returned without a verified approval form. Computer Use stopped for this run")
+		return Result{}, c.unapprovedResult(input, result.IsError, declined)
 	}
 
 	return c.publish(action.ctx, input, app, result)
+}
+
+func (c *Computer) unapprovedResult(input computerInput, failed, declined bool) error {
+	if failed {
+		if !declined {
+			return errors.New("desktop plugin failed without a verified approval form; discarded the result, do not repeat the action")
+		}
+
+		return errors.New("desktop app access not approved; discarded the result, do not repeat the action")
+	}
+	c.closed = true
+	c.observed = observedApp{}
+	if input.observes() {
+		return errors.New("desktop plugin returned app data without a verified approval form; discarded the result and stopped Computer Use for this run")
+	}
+
+	return errors.New("input may have run, do not repeat it; desktop plugin returned without a verified approval form. Computer Use stopped for this run")
 }
 
 func (a computerInput) readOnly() bool {
