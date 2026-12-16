@@ -291,12 +291,14 @@ func (w *wiring) withAgents(registry tool.Registry, req core.Request) tool.Regis
 func (w *wiring) parentSettings(req core.Request) func() engine.LiveSettings {
 	start := engine.LiveSettings{Model: req.Model, Effort: req.Effort, ServiceTier: w.tier, AdaptiveEffort: w.adaptive}
 
+	// The parent survives this run. Capturing w would keep its entire history alive.
+	settings, mode := w.settings, w.mode
 	return func() engine.LiveSettings {
 		s := start
-		if w.settings != nil {
-			s = w.settings()
+		if settings != nil {
+			s = settings()
 		}
-		s.Mode = w.mode.get()
+		s.Mode = mode.get()
 
 		return s
 	}

@@ -8,23 +8,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
-// TestEmbedded_FinishedRunIsFreed: once a run has ended, nothing the
-// engine or the open session keeps holds it. The auto-review transcript,
-// which lives as long as the session, held the last run's reviewer, and
-// through the reviewer's model client the run's decoded session file, its
-// history, and its request encodings: in an interactive session, about
-// three copies of the history stayed in memory between turns.
+// The auto-reviewer's reset and the subagent manager's settings callback
+// both used to keep the last run alive. Attach a real manager even though
+// this conversation never spawns a child.
 func TestEmbedded_FinishedRunIsFreed(t *testing.T) {
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	reachable := embedded.WatchRuns(t, e.Workspace)
-	// Interactive: the session answers approvals, so each run puts the
-	// auto-reviewer in front of it.
-	s, err := session.Open(context.Background(), e.embedded(), session.Options{Settings: e.settings(), Interactive: true})
+	mgr := agents.New(agents.Config{MaxDepth: 1})
+	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, Subagents: mgr})
+	t.Cleanup(func() { _ = eng.Close() })
+	opts := session.Options{Settings: e.settings(), Interactive: true}
+	mgr.Bind(eng, opts)
+	s, err := session.Open(context.Background(), eng, opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	ev := &events{t: t, s: s}
