@@ -64,21 +64,28 @@ func groupClickAt(m *Model, x, y int) {
 	pageUpdate(m, term.MouseReleaseMsg{X: x, Y: y, Button: term.MouseLeft})
 }
 
+// headerKeeps checks where an opened group's header lands: where it was
+// when the rows below it hold the group, else only as far up as shows the
+// group's last row, from y with below rows under it before the click.
+func headerKeeps(t *testing.T, y, below, open, last int) {
+	t.Helper()
+	assert.Equal(t, y-max(0, last-open-below), open, "the header stays, or rises just enough to show the last row")
+}
+
 func TestClickToolGroup(t *testing.T) {
 	for _, child := range []bool{false, true} {
 		m := groupModel(t, 6, child)
 		x, y := groupCell(t, m, "▸ Ran 6 commands")
-		_, after := groupCell(t, m, "Build fixed.")
+		g, ok := m.cache.ToolGroupAt(&m.st, x, y)
+		require.True(t, ok)
 		groupClickAt(m, x, y)
 		_, now := groupCell(t, m, "▾ Ran 6 commands")
-		assert.Equal(t, y-6, now, "scroll down by the six newly visible rows")
-		_, still := groupCell(t, m, "Build fixed.")
-		assert.Equal(t, after, still)
 		groupCell(t, m, "git show rev-1")
-		groupCell(t, m, "git show rev-6")
+		_, last := groupCell(t, m, "git show rev-6")
+		headerKeeps(t, y, g.Below, now, last)
 		groupClickAt(m, x+5, now)
 		_, closed := groupCell(t, m, "▸ Ran 6 commands")
-		assert.Equal(t, y, closed)
+		assert.Equal(t, y, closed, "at the bottom, closing returns there")
 		assert.NotContains(t, m.View().Content, "git show")
 		x, y = groupCell(t, m, "▸ Added build.txt")
 		groupClickAt(m, x, y)
@@ -90,29 +97,38 @@ func TestClickToolGroup(t *testing.T) {
 	}
 }
 
-func TestClickGroupKeepsReadingPosition(t *testing.T) {
+// With room below, a group opens and closes under the pointer, so a
+// second click on the same spot closes it, and the window returns.
+func TestClickGroupStaysUnderThePointer(t *testing.T) {
 	m := groupModel(t, 4, false)
-	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 3})
+	m.st, _ = state.Reduce(m.st, state.ScrollBy{Lines: 2})
 	*m = m.anchor()
 	before := m.st.Anchor
 	require.NotEmpty(t, before.Key)
 	x, y := groupCell(t, m, "▸ Ran 4 commands")
+	g, ok := m.cache.ToolGroupAt(&m.st, x, y)
+	require.True(t, ok)
+	require.GreaterOrEqual(t, g.Below, 4, "room below for the commands")
 	groupClickAt(m, x, y)
 	_, open := groupCell(t, m, "▾ Ran 4 commands")
-	assert.Equal(t, y-4, open)
-	assert.Equal(t, before, m.st.Anchor)
+	assert.Equal(t, y, open, "the header stays under the pointer")
+	groupCell(t, m, "git show rev-4")
 	assert.False(t, m.st.NewBelow)
-	groupClickAt(m, x, open)
-	assert.Equal(t, before, m.st.Anchor)
+	groupClickAt(m, x, y)
+	_, closed := groupCell(t, m, "▸ Ran 4 commands")
+	assert.Equal(t, y, closed)
+	assert.Equal(t, before, m.st.Anchor, "closing restores the window")
 }
 
-func TestClickTallGroupShowsLastCommand(t *testing.T) {
+func TestClickTallGroupPutsHeaderAtTop(t *testing.T) {
 	m := groupModel(t, 65, false)
 	x, y := groupCell(t, m, "▸ Ran 65 commands")
 	groupClickAt(m, x, y)
-	groupCell(t, m, "git show rev-65")
-	groupCell(t, m, "Build fixed.")
-	assert.False(t, m.st.Pinned())
+	_, open := groupCell(t, m, "▾ Ran 65 commands")
+	assert.Equal(t, 1, open, "a group taller than the window opens with its header at the top, under the pinned prompt")
+	groupCell(t, m, "git show rev-1")
+	assert.NotContains(t, m.View().Content, "git show rev-65")
+	assert.True(t, m.st.Pinned())
 }
 
 func TestClickGroupOnLastVisibleRow(t *testing.T) {
@@ -131,11 +147,12 @@ func TestClickGroupOnLastVisibleRow(t *testing.T) {
 	x, y = groupCell(t, m, "▸ Ran 8 commands")
 	groupClickAt(m, x, y)
 	_, last := groupCell(t, m, "git show rev-8")
-	assert.Equal(t, y, last)
+	assert.Equal(t, y, last, "the commands scroll into view")
 	x, open := groupCell(t, m, "▾ Ran 8 commands")
 	assert.Equal(t, y-8, open)
 	groupClickAt(m, x, open)
-	assert.Equal(t, header.Key, m.st.Anchor.Key)
+	_, closed := groupCell(t, m, "▸ Ran 8 commands")
+	assert.Equal(t, open, closed, "closing keeps the header under the pointer")
 }
 
 func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
@@ -154,14 +171,13 @@ func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
 	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{r}})
 	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 26})
 	x, y := groupCell(t, &m, "▸ 1 skill · 1 MCP call · 1 command · 1 failed")
-	_, after := groupCell(t, &m, "Checking the failure.")
+	g, ok := m.cache.ToolGroupAt(&m.st, x, y)
+	require.True(t, ok)
 	groupClickAt(&m, x, y)
 	_, open := groupCell(t, &m, "▾ 1 skill")
 	_, last := groupCell(t, &m, "test failed")
-	_, still := groupCell(t, &m, "Checking the failure.")
-	assert.Equal(t, after, still)
-	assert.Equal(t, y, last, "each result and error takes a row too")
-	assert.Greater(t, y-open, 3)
+	headerKeeps(t, y, g.Below, open, last)
+	assert.Greater(t, last-open, 3, "each result and error takes a row too")
 	groupCell(t, &m, "found the tests")
 	groupClickAt(&m, x, open)
 	_, closed := groupCell(t, &m, "▸ 1 skill")

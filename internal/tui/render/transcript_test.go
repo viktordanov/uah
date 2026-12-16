@@ -71,8 +71,28 @@ func TestTranscriptGroupsComputerUse(t *testing.T) {
 	assert.Contains(t, draw(), "drag")
 }
 
-func TestTranscriptGroupExpansionIsLocal(t *testing.T) {
+func TestTranscriptGroupsEdits(t *testing.T) {
 	s := spacedRun(t)
+	s.NoToolGroups = false
+	draw := func() string { return plainScreen(galleryScreen(s, render.Amber)) }
+	closed := draw()
+	const summary = "4 commands · 1 edit (+20 -0)"
+	require.Contains(t, closed, "  ▸ "+summary, "the edit joins the commands on either side")
+	assert.NotContains(t, closed, "notes.md")
+	s = apply(s, state.ToggleToolGroup{Key: "call:r1", Below: 40})
+	open := draw()
+	assert.Contains(t, open, "  ▾ "+summary)
+	assert.Contains(t, open, "Added notes.md (+20 -0)")
+	assert.Contains(t, open, "line 1")
+	assert.Contains(t, open, "… +8 lines", "an edit in a group shows the start of its diff")
+	assert.Less(t, strings.Index(open, "go vet"), strings.Index(open, "notes.md"))
+	assert.Less(t, strings.Index(open, "notes.md"), strings.Index(open, "go test"))
+}
+
+func TestTranscriptGroupExpansionIsLocal(t *testing.T) {
+	start := base()
+	start.NoEditGroups = true
+	s := spacedRunFrom(t, start)
 	s.NoToolGroups = false
 	draw := func() string { return plainScreen(galleryScreen(s, render.Amber)) }
 	closed := draw()

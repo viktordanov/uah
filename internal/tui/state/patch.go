@@ -16,7 +16,7 @@ func (s *State) eventLabel(e core.ToolCalled) string {
 		}
 	}
 
-	return s.callLabel(e.Name, e.Label)
+	return s.callLabel(e.Name, e.Label, e.Arguments)
 }
 
 // onPatchApplied puts an applied patch's diff on its tool call, which the

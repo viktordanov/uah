@@ -1,14 +1,14 @@
 package state
 
 import (
-	"math"
 	"slices"
 
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/patch"
 )
 
-// ToolGroup is shared by adjacent routine calls, or by the header
-// and diff of one edit. Keys remain stable when earlier history arrives.
+// ToolGroup is shared by adjacent routine calls and applied edits, or by
+// the header and diff of one edit on its own. Keys remain stable when earlier history arrives.
 // Only the reducer edits a group. The underlying items keep their order,
 // output and IDs, so details can always show the original transcript.
 type ToolGroup struct {
@@ -16,8 +16,10 @@ type ToolGroup struct {
 	Count       int
 	Counts      []ToolCount
 	Failed      int
-	Expanded    bool
-	active      []string // unfinished calls in transcript order, even after history is prepended
+	// Added and Removed total the lines of the edits in the group.
+	Added, Removed int
+	Expanded       bool
+	active         []string // unfinished calls in transcript order, even after history is prepended
 }
 
 // ToolCount reserves a place on the header at the first call of each
@@ -37,6 +39,10 @@ func (g *ToolGroup) addCount(label string, done int) {
 	}
 	g.Counts = append(g.Counts, ToolCount{Label: label, Done: done})
 }
+
+// Edit reports a fold of one applied edit, it, rather than a group of
+// calls: its header is the edit's summary and it opens on the diff.
+func (g *ToolGroup) Edit(it *Item) bool { return g.Count == 1 && len(it.Diff) > 0 }
 
 // Active counts the calls that have yet to finish.
 func (g *ToolGroup) Active() int { return len(g.active) }
@@ -81,7 +87,9 @@ func (s *State) ToolGroup(it *Item) *ToolGroup {
 	return g
 }
 
-func (it *Item) groupLabel() string {
+// groupLabel names a call's kind in a group's counts, "" for a call that
+// stays on its own row.
+func (s *State) groupLabel(it *Item) string {
 	switch it.Name {
 	case BashToolName:
 		return "command"
@@ -89,6 +97,21 @@ func (it *Item) groupLabel() string {
 		return "skill"
 	case ComputerUseToolName:
 		return "Computer Use call"
+	case patch.ToolName:
+		return "edit"
+	case engine.AdvisorToolName:
+		if s.NoAdvisorGroups {
+			return ""
+		}
+
+		return "advisor call"
+	}
+	if agentTool(it.Name) {
+		if s.NoAgentGroups {
+			return ""
+		}
+
+		return "agent action"
 	}
 	if isMCP(it.Name) {
 		return "MCP call"
@@ -97,9 +120,15 @@ func (it *Item) groupLabel() string {
 	return ""
 }
 
+// joinsCalls reports whether a call shares a group with the calls beside
+// it. An applied edit does unless edits are kept apart.
+func (s *State) joinsCalls(it *Item) bool {
+	return it.Name != patch.ToolName || !s.NoEditGroups
+}
+
 // An approval note stays with its call: a folded group hides it, and an
 // open group shows it under the call.
-func (it *Item) groupable() bool {
+func (s *State) groupable(it *Item) bool {
 	if it.Kind != KindTool || len(it.Answers) > 0 {
 		return false
 	}
@@ -107,7 +136,16 @@ func (it *Item) groupable() bool {
 		return it.Tool == ToolOK && len(it.Diff) > 0 && it.ErrorLine == "" && it.Result == ""
 	}
 
-	return it.Tool != ToolStopped && it.Tool != "" && it.Verb != verbBackground && len(it.Diff) == 0 && it.groupLabel() != ""
+	return it.Tool != ToolStopped && it.Tool != "" && it.Verb != verbBackground && len(it.Diff) == 0 && s.groupLabel(it) != ""
+}
+
+// regroup rebuilds every group after a grouping setting changes. Open
+// groups close, and every row is drawn again.
+func (s *State) regroup() {
+	s.rebuildGroups(0, len(s.Items), false)
+	for i := range s.Items {
+		s.redrawn(i)
+	}
 }
 
 // syncGroup runs after a call changes. A late approval can split one
@@ -115,18 +153,18 @@ func (it *Item) groupable() bool {
 func (s *State) syncGroup(i int, prior *ToolGroup, failures int) {
 	it := &s.Items[i]
 	if prior == nil {
-		if it.groupable() {
+		if s.groupable(it) {
 			s.addToGroup(i, false)
 		}
 
 		return
 	}
-	if it.group == prior && it.groupable() {
+	if it.group == prior && s.groupable(it) {
 		pos := slices.Index(prior.active, it.Key)
 		if it.Tool == ToolOK || it.Tool == ToolFailed {
 			if pos >= 0 {
 				prior.active = slices.Delete(prior.active, pos, pos+1)
-				prior.addCount(it.groupLabel(), 1)
+				prior.addCount(s.groupLabel(it), 1)
 			}
 			// A search's stderr can arrive after its exit status.
 			delta := it.failureCount() - failures
@@ -163,7 +201,7 @@ func (s *State) rebuildGroups(start, end int, expanded bool) {
 		}
 	}
 	for i := start; i < end; i++ {
-		if s.Items[i].groupable() {
+		if s.groupable(&s.Items[i]) {
 			s.addToGroup(i, expanded)
 		}
 		// The separate compact skill line cannot cross a new boundary.
@@ -180,8 +218,11 @@ func (s *State) rebuildGroups(start, end int, expanded bool) {
 func (s *State) addToGroup(i int, expanded bool) {
 	it := &s.Items[i]
 	it.group = &ToolGroup{First: it.Key, Last: it.Key, Count: 1, Expanded: expanded}
-	if it.Name == patch.ToolName {
+	if !s.joinsCalls(it) {
 		return
+	}
+	for _, f := range it.Diff {
+		it.group.Added, it.group.Removed = it.group.Added+f.Added, it.group.Removed+f.Removed
 	}
 	done := 1
 	if it.Tool == ToolCalled || it.Tool == ToolRunning {
@@ -189,7 +230,7 @@ func (s *State) addToGroup(i int, expanded bool) {
 		done = 0
 	}
 	it.group.Failed = it.failureCount()
-	it.group.addCount(it.groupLabel(), done)
+	it.group.addCount(s.groupLabel(it), done)
 	if left := s.adjacentGroup(i, -1); left != nil {
 		s.joinGroups(left, it.group)
 	}
@@ -205,7 +246,7 @@ func (s *State) adjacentGroup(i, dir int) *ToolGroup {
 		switch {
 		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
 			continue
-		case it.Kind == KindTool && it.Name != patch.ToolName:
+		case it.Kind == KindTool && s.joinsCalls(it):
 			return it.group
 		default:
 			return nil
@@ -241,7 +282,7 @@ func cmdReasoning(s *State, _ string) []Effect {
 func (s *State) rejoinGroups(start int) {
 	for i := start; i < len(s.Items); i++ {
 		it := &s.Items[i]
-		if it.group == nil || it.group.First != it.Key || it.Name == patch.ToolName {
+		if it.group == nil || it.group.First != it.Key || !s.joinsCalls(it) {
 			continue
 		}
 		if left := s.adjacentGroup(i, -1); left != nil {
@@ -257,6 +298,7 @@ func (s *State) joinGroups(left, right *ToolGroup) {
 	joined := ToolGroup{
 		First: left.First, Last: right.Last, Count: left.Count + right.Count,
 		Counts: left.Counts, Failed: left.Failed + right.Failed,
+		Added: left.Added + right.Added, Removed: left.Removed + right.Removed,
 		Expanded: left.Expanded || right.Expanded,
 		active:   append(left.active, right.active...),
 	}
@@ -304,21 +346,15 @@ func (s *State) toggleToolGroup(e ToggleToolGroup) {
 	}
 	s.Selection, s.click, s.pressed = nil, clicks{}, nil
 	s.clearPendingScroll()
-	if len(s.Items[i].Diff) == 0 {
-		// Keep following the tail, or keep the same bottom row while
-		// reading history. Layout then scrolls by the exact height added.
-		// If the header itself was the bottom row, follow the last call
-		// instead. The viewport clamps the line to its last physical row.
-		if g.Expanded && s.Anchor.Key == g.First {
-			s.Anchor = TextPos{}
-			s.moveFrom = TextPos{Key: g.Last, Line: math.MaxInt}
-			s.moveLines, s.moveEdge = 0, 0
-		}
-
-		return
-	}
-	// A file edit opens at the start of its diff.
+	// The header stays under the pointer, so a second click closes what
+	// the first opened: the window keeps as many rows below it as before.
+	// An opened group that runs past the bottom scrolls into view, as far
+	// as the header at the top (window.go).
 	s.Anchor = TextPos{}
 	s.moveFrom = TextPos{Key: g.First, Line: 1}
 	s.moveLines, s.moveEdge = -max(0, e.Below), 0
+	s.moveReveal = ""
+	if g.Expanded {
+		s.moveReveal = g.Last
+	}
 }

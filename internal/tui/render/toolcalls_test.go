@@ -235,11 +235,11 @@ func TestToolCalls_MCP(t *testing.T) {
 	lines := strings.Split(out, "\n")
 	plain := strings.Split(plainScreen(out), "\n")
 	ok := index(t, plain, 0, "MCP            docs · search  query \"ontology RootData version\", limit 5")
-	assert.Equal(t, "                 {results, total} · 2.2 KB", plain[ok+1])
+	assert.Equal(t, "                   {results, total} · 2.2 KB", plain[ok+1], "two further in, inside the open group")
 	assert.Contains(t, lines[ok+1], fg(render.Amber.Comment))
 	bad := index(t, plain, ok, "MCP    fail    linear · get_issue  id PER-412")
 	assert.True(t, strings.HasSuffix(plain[bad], "  401"), plain[bad])
-	assert.Equal(t, "                 401 Unauthorized: token expired; run `uah mcp login linear`", plain[bad+1])
+	assert.Equal(t, "                   401 Unauthorized: token expired; run `uah mcp login linear`", plain[bad+1])
 	assert.Contains(t, lines[bad+1], fg(render.Amber.Bad))
 }
 

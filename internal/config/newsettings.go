@@ -42,6 +42,9 @@ type NewSetting struct {
 	Note string
 	// Ask is a question the uah-customization skill answers.
 	Ask string
+	// Panel means /config has a row for each of its keys, which the TUI
+	// marks new.
+	Panel bool
 	// Anchor is its section in docs/configuration.md.
 	Anchor string
 	// Examples are ways to use it, each TOML that loads as a user file.
@@ -88,9 +91,10 @@ var NewSettings = []NewSetting{{
 	Examples: []Example{{Title: "Let subagents ask you", TOML: "[questions]\nsubagents = true\n"}},
 }, {
 	Key:        "transcript",
-	Introduced: []string{"transcript", "transcript.group_tool_calls", "transcript.pin_prompt"},
-	Summary:    "The compact view groups tool calls between updates, folds edits and keeps the first line of your prompt in view. Click a summary to expand it or press ctrl+t for details.",
-	Note:       "Both settings are on by default. Change either one in /config.",
+	Introduced: []string{"transcript", "transcript.group_tool_calls", "transcript.group_edits", "transcript.group_advisor", "transcript.group_agents", "transcript.pin_prompt"},
+	Summary:    "The compact view groups tool calls, edits, advisor calls and agent actions between updates and keeps the first line of your prompt in view. Click a summary to expand it or press ctrl+t for details.",
+	Note:       "Every setting is on by default. Change any of them in /config.",
+	Panel:      true,
 	Ask:        "How do I change the compact transcript?",
 	Anchor:     "113-compact-transcript-transcript",
 	Examples:   []Example{{Title: "Keep individual calls and let prompts scroll away", TOML: "[transcript]\ngroup_tool_calls = false\npin_prompt = false\n"}},
@@ -393,20 +397,34 @@ func readRecord(f *os.File) ([]byte, error) {
 // maxRecord bounds the record: a few thousand keys.
 const maxRecord = 1 << 20
 
-// NewSettingsNotice names the unseen keys: each new setting that covers
-// some, with what update, the command to run, adds to userFile and what to
-// ask the agent, then the keys no setting covers.
+// NewSettingsNotice describes the settings among unseen, one note per
+// table: a first line with the table, and its new keys when the table was
+// seen before, then what it does and how to set it. Keys no setting
+// covers share a last note.
 func NewSettingsNotice(unseen []string, userFile, update string) []string {
 	var out, rest []string
 	for _, n := range NewSettings {
-		switch {
-		case !slices.ContainsFunc(unseen, n.Covers):
-		case userFile == "" || update == "": // no file to add it to, or no command that copies safely
-			out = append(out, fmt.Sprintf("New setting [%s]: %s Ask the agent: %q", n.Key, n.Summary, n.Ask))
-		default:
-			out = append(out, fmt.Sprintf("New setting [%s]: %s %s adds it to %s, commented out, if it is not there yet; or ask the agent: %q",
-				n.Key, n.Summary, "`"+update+"`", userFile, n.Ask)) // the shell's quoting, as written
+		var keys []string // in the order the entry introduces them
+		for _, k := range n.Introduced {
+			if k != n.Key && slices.Contains(unseen, k) {
+				keys = append(keys, strings.TrimPrefix(k, n.Key+"."))
+			}
 		}
+		if len(keys) == 0 && !slices.Contains(unseen, n.Key) {
+			continue
+		}
+		head := "New setting [" + n.Key + "]"
+		if !slices.Contains(unseen, n.Key) { // new keys in a table seen before
+			head += ": " + strings.Join(keys, ", ")
+		}
+		lines := []string{head, n.Summary}
+		if n.Panel {
+			lines = append(lines, "Change it in /config, where it is marked new.")
+		}
+		if userFile != "" && update != "" { // a file to add it to, and a command that copies safely
+			lines = append(lines, fmt.Sprintf("%s adds it to %s, commented out, if it is not there yet.", "`"+update+"`", userFile)) // the shell's quoting, as written
+		}
+		out = append(out, strings.Join(append(lines, fmt.Sprintf("Or ask the agent: %q", n.Ask)), "\n"))
 	}
 	for _, k := range unseen {
 		if !slices.ContainsFunc(NewSettings, func(n NewSetting) bool { return n.Covers(k) }) {
@@ -414,7 +432,7 @@ func NewSettingsNotice(unseen []string, userFile, update string) []string {
 		}
 	}
 	if len(rest) > 0 {
-		out = append(out, "New settings: "+strings.Join(rest, ", ")+"; docs/configuration.md describes them")
+		out = append(out, "New settings: "+strings.Join(rest, ", ")+"\ndocs/configuration.md describes them.")
 	}
 
 	return out

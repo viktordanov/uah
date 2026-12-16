@@ -23,6 +23,13 @@ import (
 // commands, and a second message.
 func spacedRun(t *testing.T) state.State {
 	t.Helper()
+
+	return spacedRunFrom(t, base())
+}
+
+// spacedRunFrom is spacedRun from a state with its own settings.
+func spacedRunFrom(t *testing.T, start state.State) state.State {
+	t.Helper()
 	ran := func(id, cmd string) []any {
 		return []any{
 			core.ToolCalled{At: t0, CallID: id, Name: "Bash", Label: cmd},
@@ -59,7 +66,7 @@ func spacedRun(t *testing.T) state.State {
 	)
 	evs = append(evs, ran("r5", "ls")...)
 
-	s := apply(base(), evs...)
+	s := apply(start, evs...)
 	s.NoToolGroups = true // spacing of the individual calls and preview diff
 	return s
 }
@@ -131,11 +138,7 @@ func TestSpacing_CompactUpdates(t *testing.T) {
 		update := index(t, lines, last, "check the output.")
 		single := index(t, lines, update, "mkdir -p tmp")
 		answer := index(t, lines, single, "Done.")
-		if expanded {
-			assert.Equal(t, []string{""}, lines[before+1:group])
-		} else {
-			assert.Empty(t, lines[before+1:group], "a folded group sits right under its update")
-		}
+		assert.Equal(t, []string{""}, lines[before+1:group])
 		assert.Equal(t, []string{""}, lines[last+1:update])
 		assert.Equal(t, []string{""}, lines[update+1:single])
 		assert.Equal(t, []string{""}, lines[single+1:answer])

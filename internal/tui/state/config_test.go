@@ -26,6 +26,9 @@ func configValues() map[string]state.ConfigValue {
 		"web_search":                     {Value: "live", Source: "default"},
 		"adaptive_effort":                {Value: "off", Source: "default"},
 		"transcript.group_tool_calls":    {Value: "true", Source: "default"},
+		"transcript.group_edits":         {Value: "true", Source: "default"},
+		"transcript.group_advisor":       {Value: "true", Source: "default"},
+		"transcript.group_agents":        {Value: "true", Source: "default"},
 		"transcript.pin_prompt":          {Value: "true", Source: "default"},
 		"tui.details":                    {Value: "false", Source: "default"},
 		"tui.mouse":                      {Value: "false", Source: "user file"},
@@ -60,7 +63,7 @@ func TestConfig_OpensAndShowsValuesWithSources(t *testing.T) {
 
 	s, _ = apply(s, state.ConfigLoaded{Path: "/cfg.toml", Values: configValues()})
 	rows := s.ConfigRows()
-	require.Len(t, rows, 16)
+	require.Len(t, rows, 19)
 	got := map[string][2]string{}
 	for _, r := range rows {
 		got[r.Label] = [2]string{r.Value, r.Source}
@@ -81,16 +84,23 @@ func TestConfig_OpensAndShowsValuesWithSources(t *testing.T) {
 }
 
 func TestConfig_Transcript(t *testing.T) {
-	for _, tc := range []struct{ label, key string }{{"Group tool calls", "transcript.group_tool_calls"}, {"Pin prompt", "transcript.pin_prompt"}} {
+	for _, tc := range []struct{ label, key string }{
+		{"Group tool calls", "transcript.group_tool_calls"}, {"Group file edits", "transcript.group_edits"},
+		{"Group advisor calls", "transcript.group_advisor"}, {"Group agent actions", "transcript.group_agents"},
+		{"Pin prompt", "transcript.pin_prompt"},
+	} {
 		s := openConfig(t, opened(), tc.label)
 		s, effects := apply(s, state.ConfigEnter{})
 		assert.Equal(t, []state.Effect{state.EffSaveConfig{Key: tc.key, Value: false}}, effects)
 		assert.Equal(t, tc.label == "Group tool calls", s.NoToolGroups)
+		assert.Equal(t, tc.label == "Group file edits", s.NoEditGroups)
+		assert.Equal(t, tc.label == "Group advisor calls", s.NoAdvisorGroups)
+		assert.Equal(t, tc.label == "Group agent actions", s.NoAgentGroups)
 		assert.Equal(t, tc.label == "Pin prompt", s.NoPromptPin)
 		s, _ = apply(s, state.ConfigSaved{Key: tc.key, Value: false})
 		assert.Contains(t, s.Items[len(s.Items)-1].Text, "applies now")
 		s, _ = apply(s, state.ConfigEnter{})
-		assert.False(t, s.NoToolGroups || s.NoPromptPin)
+		assert.False(t, s.NoToolGroups || s.NoEditGroups || s.NoAdvisorGroups || s.NoAgentGroups || s.NoPromptPin)
 	}
 }
 

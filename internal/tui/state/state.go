@@ -128,7 +128,11 @@ type State struct {
 	Details bool
 	// NoToolGroups keeps individual calls. NoPromptPin lets a prompt scroll away.
 	NoToolGroups, NoPromptPin bool
-	Scroll                    int // rows below the window, estimated for distant items
+	// NoEditGroups folds each applied edit on its own, and NoAdvisorGroups
+	// and NoAgentGroups keep advisor calls and the agent tools' calls on
+	// their own rows, outside the groups of calls.
+	NoEditGroups, NoAdvisorGroups, NoAgentGroups bool
+	Scroll                                       int // rows below the window, estimated for distant items
 	// Anchor, while the window is pinned (scrolled up, or a selection
 	// being dragged), is the transcript line on its bottom row; the
 	// renderer keeps that line there as the transcript grows below it or
@@ -152,6 +156,7 @@ type State struct {
 	PendingScroll int
 	pendingEdge   int     // subset requested by a held drag's edge timer
 	moveFrom      TextPos // last pinned row while a relative scroll awaits a frame
+	moveReveal    string  // an opened group's last item, brought into view with moveFrom
 	moveLines     int
 	moveEdge      int // edge timer's part of the unreported movement
 	Picker        Picker

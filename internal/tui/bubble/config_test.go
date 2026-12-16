@@ -47,13 +47,14 @@ func TestTUI_ConfigSavesToTheUserFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(d.path, []byte("# my settings\neffort = \"high\" # keep\n"), 0o600))
 	d.Mouse = true
 	dr := start(t, d.Deps)
+	dr.send(term.WindowSizeMsg{Width: 100, Height: 40}) // the panel and the save's line above it
 	dr.typeText("hi")
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("• hello")
 
 	dr.typeText("/config")
 	dr.key(term.KeyEnter, 0)
-	dr.waitFor("Mouse")
+	dr.waitFor("saved to") // the rows show while their values load
 	assert.Regexp(t, `› Auto-compact +on at 90% +default`, dr.view())
 	assert.Regexp(t, `Effort +high +user file`, dr.view())
 
@@ -86,6 +87,7 @@ func TestTUI_ConfigTranscript(t *testing.T) {
 	d := &withUserFile{Deps: deps(t, "simple.jsonl")}
 	configDeps(t, d)
 	dr := start(t, d.Deps)
+	dr.send(term.WindowSizeMsg{Width: 100, Height: 40}) // the panel and the save's line above it
 	dr.typeText("hi")
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("• hello")
@@ -93,15 +95,17 @@ func TestTUI_ConfigTranscript(t *testing.T) {
 	dr.waitFor("▸ Ran 2 commands")
 	dr.typeText("/config")
 	dr.key(term.KeyEnter, 0)
-	dr.waitFor("Pin prompt")
-	for range 4 {
+	dr.waitFor("saved to")
+	for range 7 {
 		dr.key(term.KeyUp, 0)
 	}
 	dr.waitFor("› Group tool calls")
 	dr.key(term.KeySpace, 0)
 	dr.waitFor("saved transcript.group_tool_calls = false")
-	dr.key(term.KeyDown, 0)
-	dr.waitFor("› Pin prompt")
+	for _, row := range []string{"Group file edits", "Group advisor calls", "Group agent actions", "Pin prompt"} {
+		dr.key(term.KeyDown, 0)
+		dr.waitFor("› " + row)
+	}
 	dr.key(term.KeySpace, 0)
 	dr.waitFor("saved transcript.pin_prompt = false")
 	dr.key(term.KeyEscape, 0)

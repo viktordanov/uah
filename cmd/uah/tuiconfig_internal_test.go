@@ -29,10 +29,11 @@ func TestTUIConfig_SessionWorkspace(t *testing.T) {
 	write(filepath.Join(ws, ".uah", "config.toml"), "auto_compact_percent = 80\n")
 	write(filepath.Join(stateDir, "sessions", id+".uah.json"),
 		`{"source":"tui","created":"2026-01-01T00:00:00Z","workspace":"`+ws+`","settings":{"provider":"openai","model":"gpt-6-luna","effort":"high"}}`)
-	load := tuiConfig(app.Inputs{ConfigPath: user, StateDir: stateDir, MaxDisk: "5G"})
+	load := tuiConfig(app.Inputs{ConfigPath: user, StateDir: stateDir, MaxDisk: "5G"}, func() []string { return []string{"transcript.group_edits"} })
 
 	got := load(context.Background(), id)
 	require.NoError(t, got.Err)
+	assert.Equal(t, []string{"transcript.group_edits"}, got.New, "the keys the panel marks new")
 	assert.Equal(t, state.ConfigValue{Value: "80", Source: "project file"}, got.Values["auto_compact_percent"], "the session's workspace")
 	assert.Equal(t, state.ConfigValue{Value: "high", Source: "session"}, got.Values["effort"], "the session's own effort")
 

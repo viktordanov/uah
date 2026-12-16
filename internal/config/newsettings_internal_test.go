@@ -174,21 +174,30 @@ func TestUnseen(t *testing.T) {
 	assert.NotEmpty(t, unseen, "then this one names them")
 }
 
-// TestNewSettingsNotice names each new setting with what to do, and the
-// keys no setting covers.
+// TestNewSettingsNotice names each new setting with what to do, a line
+// each, and the keys no setting covers.
 func TestNewSettingsNotice(t *testing.T) {
 	notes := NewSettingsNotice([]string{"advisor", "advisor.model", "x.y"}, "/home/me/.uah/config.toml", "uah config update")
 	require.Len(t, notes, 2)
-	assert.Contains(t, notes[0], "New setting [advisor]: The agent can ask")
-	assert.Contains(t, notes[0], "`uah config update` adds it to /home/me/.uah/config.toml, commented out, if it is not there yet")
-	assert.Contains(t, notes[0], `"How do I set up the advisor?"`)
-	assert.Equal(t, "New settings: `x.y`; docs/configuration.md describes them", notes[1])
+	lines := strings.Split(notes[0], "\n")
+	assert.Equal(t, "New setting [advisor]", lines[0], "a new table, not its keys")
+	assert.True(t, strings.HasPrefix(lines[1], "The agent can ask"))
+	assert.Contains(t, notes[0], "\n`uah config update` adds it to /home/me/.uah/config.toml, commented out, if it is not there yet.")
+	assert.True(t, strings.HasSuffix(notes[0], "\nOr ask the agent: \"How do I set up the advisor?\""))
+	assert.NotContains(t, notes[0], "in /config", "no /config row for the advisor")
+	assert.Equal(t, "New settings: `x.y`\ndocs/configuration.md describes them.", notes[1])
 	assert.Empty(t, NewSettingsNotice(nil, "f", "uah config update"))
 	for _, args := range [][2]string{{"", ""}, {`/tmp/a\b.toml`, ""}} {
 		notes = NewSettingsNotice([]string{"advisor"}, args[0], args[1])
 		require.Len(t, notes, 1)
 		assert.NotContains(t, notes[0], "uah config update", "no file, or no command that copies safely: nothing to run")
 	}
+
+	notes = NewSettingsNotice([]string{"transcript.group_advisor", "transcript.group_edits"}, "", "")
+	require.Len(t, notes, 1)
+	lines = strings.Split(notes[0], "\n")
+	assert.Equal(t, "New setting [transcript]: group_edits, group_advisor", lines[0], "new keys in a table seen before")
+	assert.Contains(t, notes[0], "\nChange it in /config, where it is marked new.")
 }
 
 // TestUsedBefore looks for the user file, and for sessions or the index in

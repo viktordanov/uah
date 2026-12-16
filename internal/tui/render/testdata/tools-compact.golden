@@ -31,8 +31,6 @@
 
 
 
-
-
 ╭────────────────────────────────────────────────╮
 │ λ uah                                          │
 │                                                │
@@ -45,10 +43,12 @@
 
 
 • I'll read the repo instructions first.
-    ▸ 4 commands · 2 skills · 2 failed
+
+  ▸ 4 commands · 2 skills · 2 failed
 
 • Now the ontology code.
-    ▸ 7 commands · 2 MCP calls · 2 failed
+
+  ▸ 7 commands · 2 MCP calls · 2 failed
 
 • The live fetch succeeded.
 

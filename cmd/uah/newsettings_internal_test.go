@@ -14,10 +14,10 @@ func TestPendingSettings(t *testing.T) {
 	loads, records := 0, 0
 	var log strings.Builder
 	fail := errors.New("read-only home")
-	p := &pendingSettings{log: &log, load: func() ([]string, func() error) {
+	p := &pendingSettings{log: &log, load: func() ([]string, []string, func() error) {
 		loads++
 
-		return []string{"New setting [advisor]"}, func() error {
+		return []string{"New setting [advisor]"}, []string{"advisor"}, func() error {
 			records++
 			if records == 1 {
 				return fail
@@ -39,6 +39,7 @@ func TestPendingSettings(t *testing.T) {
 	opened()
 	notes, _ = p.take()
 	assert.Empty(t, notes, "named once")
+	assert.Equal(t, []string{"advisor"}, p.newKeys(), "/config marks them while uah runs")
 	assert.Equal(t, 1, loads)
 	assert.Equal(t, 2, records)
 }

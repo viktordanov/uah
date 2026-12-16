@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,10 @@ func TestReduce_AgentCallsReadAsNames(t *testing.T) {
 	assert.Equal(t, "Ada · gpt-6-luna low · Summarize", label("call:c1"))
 	assert.Equal(t, "Ada, subagent-99999999", label("call:c2"))
 	assert.Equal(t, "Ada · and the tests", label("call:c3"))
+
+	long := `{"target":"subagent-1234abcd-0000","message":"` + strings.Repeat("check the gateway ", 12) + `"}`
+	s, _ = apply(s, core.ToolCalled{At: t0, CallID: "c4", Name: "send_input", Label: long[:119] + "…", Arguments: long})
+	assert.True(t, strings.HasPrefix(label("call:c4"), "Ada · check the gateway check"), "a message past the cut label still reads as a name: %s", label("call:c4"))
 	forked, _ := apply(opened(), core.ToolCalled{At: t0, CallID: "c1", Name: "spawn_agent"},
 		engine.AgentUpdated{At: t0, ID: "subagent-1", Nickname: "Rex", State: engine.AgentRunning, CallID: "c1", Forked: true, Task: "Fix it"})
 	assert.Equal(t, "Rex · forked · Fix it", forked.Items[0].Label, "no model: nothing between the name and forked")
