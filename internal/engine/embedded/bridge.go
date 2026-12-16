@@ -349,7 +349,7 @@ func unknownTool(name string) string {
 // approval, then the server.
 func (br *bridge) call(ctx context.Context, s bridgeState, req toolbridge.Request) toolbridge.Response {
 	start := time.Now()
-	resp := br.callTool(ctx, s, req)
+	resp := br.callTool(ctx, s, &req)
 	if s.notify != nil {
 		args := string(req.Arguments)
 		if r := []rune(args); len(r) > 300 {
@@ -361,7 +361,7 @@ func (br *bridge) call(ctx context.Context, s bridgeState, req toolbridge.Reques
 	return resp
 }
 
-func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Request) toolbridge.Response {
+func (br *bridge) callTool(ctx context.Context, s bridgeState, req *toolbridge.Request) toolbridge.Response {
 	args := bytes.TrimSpace(req.Arguments)
 	if len(args) == 0 {
 		args = []byte("{}")
@@ -370,7 +370,8 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Re
 		return toolbridge.Response{Error: "the arguments must be a JSON object"}
 	}
 	if req.Name == mcp.ComputerTool {
-		return br.callComputer(ctx, s, args)
+		req.Arguments = args
+		return br.callComputer(ctx, s, req)
 	}
 	if s.manager == nil {
 		return toolbridge.Response{Error: "this session has no MCP servers"}
@@ -398,7 +399,7 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Re
 
 // Desktop calls use the run's app consent path, never the MCP approval
 // cache. A hook can block or rewrite a call but cannot authorize it.
-func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) toolbridge.Response {
+func (br *bridge) callComputer(ctx context.Context, s bridgeState, req *toolbridge.Request) toolbridge.Response {
 	peer, _ := ctx.Value(commandKey{}).(string)
 	script := s.desktop.scriptFor(ctx, peer)
 	if script == nil {
@@ -419,10 +420,11 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) 
 	stop := context.AfterFunc(script.ctx, cancel) //nolint:contextcheck // cancel on command exit as well as socket disconnect
 	defer stop()
 	id := br.nextCallID()
-	ctx, args, refusal := br.preToolUse(ctx, s, mcp.ComputerTool, args, id)
+	ctx, args, refusal := br.preToolUse(ctx, s, mcp.ComputerTool, req.Arguments, id)
 	if refusal != "" {
 		return toolbridge.Response{Error: refusal}
 	}
+	req.Arguments = args // The transcript must match consent and PostToolUse.
 	if script.ctx.Err() != nil {
 		return toolbridge.Response{Error: "computer_use requires a running foreground command"}
 	}

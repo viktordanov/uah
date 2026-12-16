@@ -17,9 +17,11 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/toolbridge"
@@ -148,14 +150,18 @@ func TestBridge_DesktopScope(t *testing.T) {
 	computer.ForgetObservation()
 	require.Contains(t, br.answer(client, req).Error, "no tool", "an invalidated command cannot trigger the hook")
 	c.scripts["active"].command = computer.NewCommand("check.sh")
-	runner, err = hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'`}}, nil, t.TempDir())
+	runner, err = hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"action":"list_apps"}}}'`}}, nil, t.TempDir())
 	require.NoError(t, err)
 	br.state.hooks = runner
+	var transcript string
+	br.state.notify = func(e core.Event) { transcript = e.(engine.ToolBridgeCalled).Arguments }
+	req.Arguments = json.RawMessage(`{"action":"inspect","app":"Notes"}`)
 	done := make(chan toolbridge.Response, 1)
 	go func() { done <- br.answer(client, req) }()
 	select {
 	case p := <-prompt:
 		require.Contains(t, p.Command, "check.sh")
+		require.JSONEq(t, `{"action":"list_apps"}`, string(p.Input))
 	case <-time.After(5 * time.Second):
 		t.Fatal("expected foreground command consent")
 	}
@@ -165,6 +171,7 @@ func TestBridge_DesktopScope(t *testing.T) {
 	select {
 	case resp := <-done:
 		require.Contains(t, resp.Error, "canceled")
+		require.JSONEq(t, `{"action":"list_apps"}`, transcript)
 	case <-time.After(time.Second):
 		t.Fatal("command exit did not cancel approval")
 	}
