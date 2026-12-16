@@ -383,7 +383,7 @@ func (c *compactor) apply(input []llm.Item) []llm.Item {
 // an update, which the compaction drops (adaptive.go).
 func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.Context, []llm.Item) {
 	out, covered, floor := c.applied(input)
-	out = summarizedProgress(ctx, input, out, floor, len(covered))
+	out = detachedProgress(ctx, out, floor, len(covered))
 	if effort := compaction.Configured(covered); effort != "" {
 		ctx = withEffortPin(ctx, effort)
 	}

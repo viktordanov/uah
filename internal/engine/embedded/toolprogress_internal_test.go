@@ -89,6 +89,41 @@ func TestDesktopDeadlineReusedID(t *testing.T) {
 	require.Equal(t, contextbuilder.ToolCallRunningPayload, rebuilt.Request.Input[5].Data.(llm.ToolResult).Output[0].Value)
 }
 
+func TestDesktopDeadlineDisplacedBeforeCommit(t *testing.T) {
+	h := newToolHistory()
+	wake := wakePolicy(time.Second, 0, 0, nil)
+	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+	startDeadlineShell(t, h, "first", "job", b)
+	_, err := b.Build()
+	require.NoError(t, err)
+	b.Commit()
+	second := startDeadlineShell(t, h, "second", "job2", b)
+	// The builder removes the newer call's staged placeholder when
+	// the older command returns a terminal result with the same ID.
+	h.record("s", sessionstore.Item{Sequence: 5, Data: shellStatus(t, "first", "cli", "older result")})
+	b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "older result"}}, false)
+	wake.Progress(second)
+	b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload + "\nsecond tail"}}, false)
+	req, err := b.Build()
+	require.NoError(t, err)
+	b.Commit()
+	ctx := b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })(t.Context(), "next")
+	c := &compactor{history: h}
+	_, view := c.applyPinned(ctx, req.Request.Input)
+	require.Equal(t, "older result", view[4].Data.(llm.ToolResult).Output[0].Value)
+	require.Len(t, view, 6)
+	require.Contains(t, view[5].Data.(llm.Message).Text, "second tail")
+	clear, err := compaction.NewClear(req.Request.Input, time.Now())
+	require.NoError(t, err)
+	c.record = &clear
+	_, view = c.applyPinned(ctx, req.Request.Input)
+	require.Len(t, view, 1)
+	b.AddModelResponse(llm.Response{Stop: llm.StopComplete})
+	replay, err := b.Build()
+	require.NoError(t, err)
+	require.Len(t, replay.Request.Input, 5)
+}
+
 func TestDesktopDeadlineSummary(t *testing.T) {
 	h := newToolHistory()
 	wake := wakePolicy(time.Second, 0, 0, nil)

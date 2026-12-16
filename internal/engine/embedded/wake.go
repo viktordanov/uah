@@ -44,7 +44,13 @@ type progressBuilder struct {
 	staged   map[string]bool
 	slots    map[marker]position
 	pending  map[marker][]llm.ToolResultOutput
-	built    map[marker]position
+	built    map[marker]deadlineUpdate
+}
+
+type deadlineUpdate struct {
+	position
+
+	output []llm.ToolResultOutput
 }
 
 type requestBinder = func(context.Context, session.TurnID) context.Context
@@ -116,25 +122,28 @@ func (b *progressBuilder) AddModelResponse(response llm.Response) {
 func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	result, err := b.Builder.Build()
 	b.built = nil
-	if err != nil || len(b.staged)+len(b.slots) == 0 {
+	if err != nil || len(b.staged)+len(b.slots)+len(b.pending) == 0 {
 		return result, err
 	}
 	b.trackSlots(result.Request.Input)
 	if len(b.pending) == 0 {
 		return result, nil
 	}
-	b.built = make(map[marker]position)
+	b.built = make(map[marker]deadlineUpdate)
 	for at, payload := range b.pending {
 		p, ok := b.slots[at]
 		if !ok {
 			delete(b.pending, at)
 			continue
 		}
+		b.built[at] = deadlineUpdate{p, payload}
+		if p.result == 0 {
+			continue
+		}
 		r, ok := result.Request.Input[p.result].Data.(llm.ToolResult)
 		if ok && r.CallID == at.id {
 			r.Output = payload
 			result.Request.Input[p.result].Data = r
-			b.built[at] = p
 		}
 	}
 
@@ -146,7 +155,7 @@ func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 // terminal result can contain the exact same text as the placeholder.
 func (b *progressBuilder) trackSlots(input []llm.Item) {
 	var pos map[marker]position
-	if len(b.staged) != 0 {
+	if len(b.staged)+len(b.pending) != 0 {
 		pos = positions(input)
 	}
 	b.history.mu.Lock()
@@ -158,6 +167,10 @@ func (b *progressBuilder) trackSlots(input []llm.Item) {
 			slots[at] = p
 		} else if b.staged[at.id] && at.n == b.history.counts[at.id] && pos[at].result != 0 {
 			slots[at] = pos[at]
+		} else if b.pending[at] != nil && pos[at].call > 0 {
+			// A terminal result with the same ID can displace an uncommitted
+			// placeholder. Retain the call's position for a transient note.
+			slots[at] = position{call: pos[at].call}
 		}
 	}
 	b.slots = slots
@@ -178,20 +191,22 @@ func (b *progressBuilder) bind(next requestBinder) requestBinder {
 	}
 }
 
-// A summary can cover the running placeholder before its deadline fires.
-// Deliver the update like any late result of a summarized call, only in
-// this request. A clear covers the call itself: never restore its output.
-func summarizedProgress(ctx context.Context, input, view []llm.Item, floor, covered int) []llm.Item {
-	built, _ := ctx.Value(deadlinePositions{}).(map[marker]position)
-	var indices []int
-	for _, p := range built {
+// A summary or a same-ID completion can remove the running placeholder.
+// Deliver the update like a late result, only in this request, and only
+// if the call itself survived the last clear.
+func detachedProgress(ctx context.Context, view []llm.Item, floor, covered int) []llm.Item {
+	built, _ := ctx.Value(deadlinePositions{}).(map[marker]deadlineUpdate)
+	var updates []marker
+	for at, p := range built {
 		if p.call > floor && p.result <= covered {
-			indices = append(indices, p.result)
+			updates = append(updates, at)
 		}
 	}
-	slices.Sort(indices)
-	for _, i := range indices {
-		view = append(view, compaction.ProjectTail(input[i:i+1], compaction.Record{})...)
+	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(built[a].call, built[b].call) })
+	for _, at := range updates {
+		r := llm.ToolResult{CallID: at.id, Output: built[at].output}
+		note := llm.Item{Type: llm.ItemToolResult, Data: r}
+		view = append(view, compaction.ProjectTail([]llm.Item{note}, compaction.Record{})...)
 	}
 
 	return view
