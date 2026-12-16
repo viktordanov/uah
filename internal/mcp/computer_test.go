@@ -397,6 +397,8 @@ func TestComputerAppServerExit(t *testing.T) {
 
 func TestComputerBundledCLI(t *testing.T) {
 	d := t.TempDir()
+	home := filepath.Join(d, "user")
+	t.Setenv("HOME", home)
 	root := filepath.Join(d, "ChatGPT.app", "Contents", "Resources", "cua_node")
 	bin := filepath.Join(filepath.Dir(root), "codex-cli", "bin")
 	require.NoError(t, os.MkdirAll(bin, 0o700))
@@ -406,9 +408,10 @@ func TestComputerBundledCLI(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(notifier), 0o700))
 	require.NoError(t, os.WriteFile(notifier, []byte(`#!/bin/sh
 test "$1" = turn-ended && test "$#" = 2 || exit 1
+printf '%s' "$HOME" > notifier-home
 printf '%s' "$2" > notification.json
 `), 0o700))
-	codex := filepath.Join(d, "user", ".codex")
+	codex := filepath.Join(d, "custom-codex")
 	service := filepath.Join(codex, "computer-use", "Codex Computer Use.app")
 	installed := service + computerNotifier
 	require.NoError(t, os.MkdirAll(filepath.Dir(installed), 0o700))
@@ -431,14 +434,23 @@ printf '%s' "$2" > notification.json
 	t.Setenv("CODEX_HOME", codex)
 	t.Setenv("CODEX_SQLITE_HOME", filepath.Join(d, "database"))
 	t.Setenv("NODE_OPTIONS", "do-not-inherit")
+	t.Setenv("SKY_CUA_SERVICE_NATIVE_PIPE_PATH", "/other/pipe")
 	launch, err := bundledComputer(root, func(string) bool { return false })
 	require.NoError(t, err)
-	cmd := launch.transport.(*computerProcess).cmd
-	assert.Contains(t, cmd.Env, "CODEX_CLI_PATH="+cli)
-	assert.Contains(t, cmd.Env, "CODEX_SQLITE_HOME="+filepath.Join(d, "database"))
-	assert.Contains(t, cmd.Env, "PATH="+bin+":/usr/bin:/bin:/usr/sbin:/sbin")
-	assert.NotContains(t, cmd.Env, "NODE_OPTIONS=do-not-inherit")
+	env := launch.transport.(*computerProcess).cmd.Environ()
+	pipe := filepath.Join(home, "Library/Group Containers/2DC432GLL2.com.openai.sky.CUAService/IPC/computeruse.sock")
+	assert.Contains(t, env, "HOME=/var/empty")
+	assert.NotContains(t, env, "HOME="+home)
+	assert.Contains(t, env, "SKY_CUA_SERVICE_NATIVE_PIPE_PATH="+pipe)
+	assert.Contains(t, env, "CODEX_HOME="+codex)
+	assert.Contains(t, env, "CODEX_CLI_PATH="+cli)
+	assert.Contains(t, env, "CODEX_SQLITE_HOME="+filepath.Join(d, "database"))
+	assert.Contains(t, env, "PATH="+bin+":/usr/bin:/bin:/usr/sbin:/sbin")
+	assert.NotContains(t, env, "NODE_OPTIONS=do-not-inherit")
 	require.NoError(t, launch.release(t.Context(), "fixture-thread", "fixture-turn"))
+	notifierHome, err := os.ReadFile(filepath.Join(root, "notifier-home"))
+	require.NoError(t, err)
+	assert.Equal(t, home, string(notifierHome))
 	data, err := os.ReadFile(filepath.Join(root, "notification.json"))
 	require.NoError(t, err)
 	var msg map[string]any
@@ -451,6 +463,8 @@ printf '%s' "$2" > notification.json
 	_, err = bundledComputer(root, func(p string) bool { return p == cli })
 	require.ErrorContains(t, err, "session can modify")
 	_, err = bundledComputer(root, func(p string) bool { return p == notifier })
+	require.ErrorContains(t, err, "session can modify")
+	_, err = bundledComputer(root, func(p string) bool { return p == pipe })
 	require.ErrorContains(t, err, "session can modify")
 }
 
@@ -567,32 +581,52 @@ func TestComputerQuoting(t *testing.T) {
 }
 
 func TestComputerUnapprovedError(t *testing.T) {
-	for _, rpc := range []bool{false, true} {
+	for _, mode := range []string{"plugin error", "rpc error", "silent read", "silent click"} {
+		var sent atomic.Int32
 		server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
 		server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			if rpc {
+			sent.Add(1)
+			if mode == "rpc error" {
 				return nil, errors.New("private RPC detail")
 			}
-			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "private tree"}, &sdk.ImageContent{Data: []byte("private picture"), MIMEType: "image/png"}}, StructuredContent: map[string]any{"private": "tree"}}, nil
+			return &sdk.CallToolResult{IsError: mode == "plugin error", Content: []sdk.Content{&sdk.TextContent{Text: "private tree"}, &sdk.ImageContent{Data: []byte("private picture"), MIMEType: "image/png"}}, StructuredContent: map[string]any{"private": "tree"}}, nil
 		})
 		client, peer := sdk.NewInMemoryTransports()
 		ss, err := server.Connect(t.Context(), peer, nil)
 		require.NoError(t, err)
-		c := NewComputer(t.Context(), "s", func(context.Context, approval.Prompt) approval.Answer { return approval.Decline }, nil)
+		c := NewComputer(t.Context(), "s", func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }, nil)
 		c.launch = func() (*computerLaunch, error) {
 			return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
 		}
-		out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect_screenshot","app":"Notes"}`))
+		args := json.RawMessage(`{"action":"inspect_screenshot","app":"Notes"}`)
+		if mode == "silent click" {
+			c.observed = observedApp{name: "Notes", access: approval.ComputerAccess{ID: "com.apple.Notes"}}
+			args = json.RawMessage(`{"action":"click","app":"Notes","element":1}`)
+		}
+		out, err := c.Call(t.Context(), args)
 		assert.Empty(t, out.Images)
 		assert.NotContains(t, out.Text, "private")
-		if rpc {
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "private")
+		switch mode {
+		case "rpc error":
 			assert.ErrorContains(t, err, "new run")
-			assert.NotContains(t, err.Error(), "private")
 			assert.NotContains(t, err.Error(), "not approved")
 			assert.True(t, c.closed)
-		} else {
+		case "plugin error":
 			assert.ErrorContains(t, err, "not approved")
 			assert.False(t, c.closed)
+		default:
+			assert.ErrorContains(t, err, "approval form")
+			if mode == "silent click" {
+				assert.True(t, strings.HasPrefix(err.Error(), "input may have run, do not repeat it"), "compact views truncate the end of %q", err)
+			} else {
+				assert.ErrorContains(t, err, "discarded the result")
+				assert.NotContains(t, err.Error(), "may have run")
+			}
+			_, err = c.Call(t.Context(), args)
+			assert.ErrorContains(t, err, "new run")
+			assert.EqualValues(t, 1, sent.Load())
 		}
 		assert.Empty(t, c.observed)
 		_ = c.Close()

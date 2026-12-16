@@ -136,7 +136,7 @@ func (c *Computer) CallAtGeneration(ctx context.Context, args json.RawMessage, d
 		return Result{}, errors.New("desktop context changed before the action started; inspect the app again")
 	}
 	if c.closed || c.confirm == nil || ctx.Err() != nil || c.lifetime.Err() != nil {
-		return Result{}, errors.New("computer use stopped")
+		return Result{}, errors.New("computer use stopped; start a new run before trying again")
 	}
 	ctx, cancelCall := context.WithCancel(ctx)
 	defer cancelCall()
@@ -262,10 +262,16 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 	// Never convert plugin content (including the first policy) without access.
 	if unapproved {
-		if !result.IsError {
-			c.closed = true
+		if result.IsError {
+			return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
 		}
-		return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
+		c.closed = true
+		c.observed = observedApp{}
+		if input.observes() {
+			return Result{}, errors.New("desktop plugin returned app data without a verified approval form; discarded the result and stopped Computer Use for this run")
+		}
+
+		return Result{}, errors.New("input may have run, do not repeat it; desktop plugin returned without a verified approval form. Computer Use stopped for this run")
 	}
 
 	// A live clear can replace the model's context while the plugin
