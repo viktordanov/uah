@@ -61,6 +61,20 @@ func (h *toolHistory) markScript(id operation.ID) {
 	h.scripted[id] = true
 }
 
+// A new clear can cut before an unanswered steer from the previous run.
+// Even commands already finished at startup can have a result after that
+// cut. Their live bridge marks are gone, so protect historical shells.
+func (h *toolHistory) recordHistorical(id session.ID, item sessionstore.Item) {
+	h.record(id, item)
+	if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
+		for _, op := range status.Operations {
+			if op.Type == operation.TypeShell {
+				h.markScript(op.ID)
+			}
+		}
+	}
+}
+
 type turnCall struct {
 	turn session.TurnID
 	id   string

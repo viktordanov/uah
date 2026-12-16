@@ -107,6 +107,19 @@ func TestClearScriptedDesktop(t *testing.T) {
 	require.Empty(t, h.clearedDesktopCalls([]llm.Item{call}, false), "ordinary commands keep their result")
 	require.Equal(t, []string{"cli"}, h.clearedDesktopCalls([]llm.Item{call}, true), "recovered clear cannot rely on in-memory marks")
 	require.Empty(t, h.clearedDesktopCalls([]llm.Item{call, factResult("cli", "finished")}, true))
+	// A fresh live clear at startup can precede the terminal status of
+	// a previous shell. There is no surviving script mark or operation.
+	past := append(slices.Clone(items), sessionstore.Item{Sequence: 4, Data: shellStatus(t, "script", "cli", "private app data")}, sessionstore.Item{Sequence: 5, Data: session.Turn{ID: "restart"}})
+	restored := newToolHistory()
+	for _, item := range past {
+		restored.recordHistorical("s", item)
+	}
+	rebuilt := compactionAsk{cursor: localfile.Cursor{Sequence: 5, TurnID: "restart"}}
+	require.NoError(t, (&resumeAnchor{startup: 4}).restoreFacts(past, &rebuilt))
+	for _, before := range []*toolHistory{restored, rebuilt.history} {
+		require.Equal(t, []string{"cli"}, before.clearedDesktopCalls([]llm.Item{call}, false))
+		require.Empty(t, before.clearedDesktopCalls([]llm.Item{call, factResult("cli", "private app data")}, false))
+	}
 	h.markScript("job")
 	h.record("s", sessionstore.Item{Sequence: 4, Data: shellStatus(t, "script", "cli", "private app data")})
 	ask := compactionAsk{history: h, cursor: localfile.Cursor{Sequence: 3, TurnID: "cut"}}

@@ -219,7 +219,11 @@ func (a *resumeAnchor) restoreFacts(items []sessionstore.Item, ask *compactionAs
 		ask.history.mu.Unlock()
 	}
 	for _, item := range items[:end] {
-		if item.Sequence > a.startup && ask.history != nil {
+		if item.Sequence <= a.startup {
+			history.recordHistorical("", item)
+			continue
+		}
+		if ask.history != nil {
 			// A historical image request may have used a different root.
 			history.workspace = ask.history.workspace
 		}

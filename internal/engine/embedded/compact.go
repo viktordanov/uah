@@ -472,7 +472,7 @@ func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID, his
 	}
 	reasoned = compaction.Reasoned{}
 	for _, item := range items {
-		history.record(id, item)
+		history.recordHistorical(id, item)
 		if r, ok := item.Data.(sessionstore.ModelResponse); ok {
 			reasoned.Add(r.Response.Output, r.Response.Usage)
 			if n, ok := compaction.ReportedToolTokens(r.Response.Usage); ok {
