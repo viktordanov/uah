@@ -161,7 +161,8 @@ func PreviewContext(ctx context.Context, in Inputs, getenv func(string) string) 
 	sub.Subagent = true
 	// Preview the requested TUI without starting a desktop runtime. Only
 	// the main session gets a bridge for Computer Use alone.
-	if in.ComputerUse && !r.NoToolBridge && r.Tools.Allows("Bash") && r.Tools.Allows(mcp.ComputerTool) {
+	if in.ComputerUse && !r.NoToolBridge && r.Tools.Allows("Bash") && r.Tools.Allows(mcp.ComputerTool) &&
+		sandbox.ProcIsolated() && r.Env.Getenv(getenv, "PATH")("PATH") != "" {
 		main.ToolBridge = true
 	}
 	if _, err := policy.Wrap([]string{main.Shell}); err == nil { //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
