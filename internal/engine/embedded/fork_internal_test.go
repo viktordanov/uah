@@ -104,10 +104,23 @@ func TestCheckpointForkClearAdvisorLookalike(t *testing.T) {
 	require.Contains(t, parent.Input, factResult("adv", private))
 	rec, err := compaction.NewClear(append([]llm.Item{{}}, parent.Input...), time.Now())
 	require.NoError(t, err)
+	// Before structural marks, a deadline-like advisor reply was
+	// excluded from StableShape even though the full hash covered it.
+	legacy := rec
+	legacy.MarkedProgress = false
+	legacy.StableCovered = len(parent.Input) - 1
+	legacy.StableShape, err = compaction.Shape(parent.Input[:legacy.StableCovered])
+	require.NoError(t, err)
+	c := compactor{record: &legacy}
+	restored := c.apply(append([]llm.Item{{}}, parent.Input...))
+	require.NoError(t, c.clearErr)
+	require.Equal(t, []llm.Item{{}}, restored)
+
 	items = append(items, input(t, "b", "later"), turn("two"), response("two", "other"),
 		sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("two", "other", "other")})
 	view := forkClearView(t, src, items, rec)
 	require.NotContains(t, fmt.Sprint(view), "private advisor")
+	require.Equal(t, view, forkClearView(t, src, items, legacy))
 }
 
 func TestCheckpointForkClearOverlap(t *testing.T) {

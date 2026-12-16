@@ -208,10 +208,14 @@ func (r Record) matches(covered []llm.Item) error {
 	// Older builders could evict a completed result when a second
 	// call reused its ID. Replay now retains both, so a matching ID
 	// alone can put the last cleared result outside the boundary.
-	if r.Floor > 0 && !r.MarkedProgress && len(repeatedCalls(covered)) > 0 {
+	// Legacy stable fingerprints could also omit terminal output.
+	// Only the original, complete prefix can verify those boundaries.
+	if !r.MarkedProgress && (r.StableShape != "" || r.Floor > 0 && len(repeatedCalls(covered)) > 0) {
 		if hash, err := Hash(covered); err != nil || hash != r.Hash {
 			return ErrMismatch
 		}
+
+		return nil
 	}
 	// A terminal result can take a missing deadline's exact slot and
 	// call ID. The summary still expects that terminal result in its

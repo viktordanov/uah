@@ -62,7 +62,7 @@ func (rec *Record) saveClearShape(input []llm.Item) error {
 // Check even a matching raw shape: the last deadline and the late result
 // have the same call ID, so the latter could otherwise be counted twice.
 func (rec Record) RestoreClear(input []llm.Item) (Record, bool) {
-	if rec.StableShape == "" || rec.StableCovered <= 0 || rec.StableCovered >= rec.Covered ||
+	if !rec.MarkedProgress || rec.StableShape == "" || rec.StableCovered <= 0 || rec.StableCovered >= rec.Covered ||
 		rec.Covered != rec.Floor || !rec.validRange() || len(input) <= rec.StableCovered {
 		return rec, false
 	}

@@ -17,9 +17,10 @@ import (
 // call ID as the parent's placeholder, but is no longer progress. Locate
 // the cut in the parent's replay before that distinction disappears.
 func (h *forkHistory) reconcileCanceled(ctx context.Context) error {
-	if !slices.ContainsFunc(h.records, func(r compaction.Record) bool {
-		return r.StableShape != "" || len(r.ClearedResults) > 0
-	}) {
+	needsTranslation := func(r compaction.Record) bool {
+		return r.MarkedProgress && r.StableShape != "" || len(r.ClearedResults) > 0
+	}
+	if !slices.ContainsFunc(h.records, needsTranslation) {
 		return nil
 	}
 	last := lastOperations(h.items)
@@ -47,7 +48,7 @@ func (h *forkHistory) reconcileCanceled(ctx context.Context) error {
 	input := append([]llm.Item{{}}, parent.Input...)
 	records := make([]compaction.Record, 0, len(h.records))
 	for _, rec := range h.records {
-		if rec.StableShape == "" && len(rec.ClearedResults) == 0 {
+		if !needsTranslation(rec) {
 			records = append(records, rec)
 			continue
 		}
