@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/coordinator"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
@@ -25,6 +26,68 @@ const wakeHold = 5 * time.Minute
 // waitSlack is how much longer than its timeout a wait is held, for its
 // result to come back.
 const waitSlack = 30 * time.Second
+
+// Deadline notices have no journal entry. Let the model see progress
+// instead of the pending placeholder, but never append a second result
+// after a steer has already committed it. Otherwise a later /clear
+// fingerprints a different history than the one replay can reconstruct.
+type progressBuilder struct {
+	contextbuilder.Builder
+
+	deadline bool
+	pending  map[string][]llm.ToolResultOutput
+}
+
+func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, desktopBridge bool) contextbuilder.Builder {
+	if !desktopBridge {
+		return builder
+	}
+	b := &progressBuilder{Builder: builder, pending: make(map[string][]llm.ToolResultOutput)}
+	// The coordinator calls Progress immediately before AddToolResult
+	// on its own goroutine. Never guess from command output.
+	progressFn := wake.Progress
+	wake.Progress = func(ops []operation.Operation) string {
+		b.deadline = true
+		return progressFn(ops)
+	}
+
+	return b
+}
+
+func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutput, running bool) {
+	if b.deadline {
+		b.deadline = false
+		if _, ok := b.pending[id]; ok {
+			b.pending[id] = payload
+		}
+		return
+	}
+	if running {
+		b.pending[id] = nil
+	} else {
+		delete(b.pending, id)
+	}
+	b.Builder.AddToolResult(id, payload, running)
+}
+
+func (b *progressBuilder) Commit() {
+	b.Builder.Commit()
+	clear(b.pending)
+}
+
+func (b *progressBuilder) Build() (contextbuilder.Result, error) {
+	result, err := b.Builder.Build()
+	for i := len(result.Request.Input) - 1; i >= 0 && len(b.pending) != 0; i-- {
+		r, ok := result.Request.Input[i].Data.(llm.ToolResult)
+		if ok && b.pending[r.CallID] != nil {
+			r.Output = b.pending[r.CallID]
+			result.Request.Input[i].Data = r
+			delete(b.pending, r.CallID)
+		}
+	}
+
+	return result, err
+}
 
 // wakePolicy is the coordinator's wake policy: the model is not woken just
 // to hear that a call is still running. A turn's results wait until every

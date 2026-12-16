@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,42 @@ func shellStatus(t *testing.T, turn session.TurnID, id, out string) sessionstore
 	return sessionstore.ToolCallStatus{
 		TurnID: turn, CallID: id, Status: tool.CallStatus{WaitingFor: []operation.ID{op.ID}},
 		Operations: []operation.Operation{op},
+	}
+}
+
+func TestDesktopDeadlineReplay(t *testing.T) {
+	for _, steer := range []bool{false, true} {
+		wake := wakePolicy(time.Second, 0, 0, nil)
+		live := withReplayableProgress(contextbuilder.NewBuilder(), &wake, true)
+		replay := contextbuilder.NewBuilder()
+		for _, b := range []contextbuilder.Builder{live, replay} {
+			b.AddModelResponse(llm.Response{Output: []llm.Item{{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}}})
+			b.AddToolResult("cli", nil, true)
+			if steer {
+				b.Commit()
+			}
+		}
+		wake.Progress(nil)
+		payload := []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}
+		live.AddToolResult("cli", payload, false)
+		before, err := live.Build()
+		require.NoError(t, err)
+		require.Len(t, before.Request.Input, 3)
+		if !steer {
+			require.Equal(t, payload, before.Request.Input[2].Data.(llm.ToolResult).Output)
+		}
+		rec, err := compaction.NewClear(before.Request.Input, time.Now())
+		require.NoError(t, err)
+		rec.ClearedResults = []string{"cli"}
+		for _, b := range []contextbuilder.Builder{live, replay} {
+			b.Commit()
+			b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "private desktop output"}}, false)
+			built, err := b.Build()
+			require.NoError(t, err)
+			view, err := compaction.Apply(built.Request.Input, rec)
+			require.NoError(t, err)
+			require.Len(t, view, 1)
+		}
 	}
 }
 
