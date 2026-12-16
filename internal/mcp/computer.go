@@ -334,7 +334,8 @@ func (c *Computer) idleReset(result *sdk.CallToolResult, requests uint64, app ob
 
 func (c *Computer) rejectInline(input computerInput, result *sdk.CallToolResult, app observedApp) error {
 	c.observed = observedApp{}
-	if !result.NeedsInput() && !result.IsError && input.App != "" && app.access.ID == "" {
+	data := len(result.Content) != 0 || result.StructuredContent != nil
+	if (data || !result.NeedsInput() && !result.IsError) && input.App != "" && app.access.ID == "" {
 		return c.unapprovedResult(input, false, false)
 	}
 

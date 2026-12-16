@@ -79,3 +79,40 @@ func TestComputerLateForm(t *testing.T) {
 	assert.Zero(t, asked.Load())
 	assert.Empty(t, c.observed)
 }
+
+func TestComputerInlineContent(t *testing.T) {
+	for _, data := range []string{`"content":[{"type":"text","text":"private"}]`, `"structuredContent":{"tree":"private"}`, `"isError":true,"content":[{"type":"text","text":"private"}]`} {
+		t.Run(data, func(t *testing.T) {
+			c := inlineComputer(t, `{"resultType":"input_required",`+data+`}`, false)
+			out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+			require.ErrorContains(t, err, "stopped")
+			require.NotContains(t, err.Error(), "private")
+			require.Empty(t, out)
+			require.True(t, c.closed)
+		})
+	}
+}
+
+func inlineComputer(t *testing.T, response string, decline bool) *Computer {
+	t.Helper()
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			params, ok := req.GetParams().(*sdk.CallToolParamsRaw)
+			if method != "tools/call" || !ok || params.Name != "js" {
+				return next(ctx, method, req)
+			}
+			if decline {
+				res, err := req.GetSession().(*sdk.ServerSession).Elicit(ctx, idlePermission("get_app_state"))
+				if err != nil {
+					return nil, err
+				}
+				assert.Equal(t, "decline", res.Action)
+			}
+			var result sdk.CallToolResult
+			err := json.Unmarshal([]byte(response), &result)
+			return &result, err
+		}
+	})
+	return idleClient(t, server, func(context.Context, approval.Prompt) approval.Answer { return approval.Decline })
+}
