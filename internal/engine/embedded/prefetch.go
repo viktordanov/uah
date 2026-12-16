@@ -210,33 +210,34 @@ type scriptGateKey struct{}
 
 // A script may start during compaction or a turn barrier. Hold the same
 // lock as beginScriptAction through the claim, in the order already used
-// by start (prefetcher, then compactor). Never wait with either lock held.
-func lockScriptAdmission(ctx context.Context) (unlock func(), err error) {
+// by start (prefetcher, then compactor). Waiting for consent releases
+// both locks and requires a fresh policy check before admission.
+func lockScriptAdmission(ctx context.Context) (unlock func(), recheck bool, err error) {
 	p, _ := ctx.Value(scriptGateKey{}).(*prefetcher)
 	if p == nil {
-		return func() {}, nil
+		return func() {}, false, nil
 	}
 	p.mu.Lock()
 	if currentProgress(ctx).superseded(p.steerAtRequest) {
-		return p.mu.Unlock, errDesktopHeld
+		return p.mu.Unlock, false, errDesktopHeld
 	}
 	if p.steerAtRequest || p.scriptCount == 0 {
-		return p.mu.Unlock, nil
+		return p.mu.Unlock, false, nil
 	}
 	p.mu.Unlock()
 	hold, err := p.waitForScripts(ctx)
 	if err != nil {
-		return nil, err
+		return func() {}, false, err
 	}
 	if hold {
 		if r := currentProgress(ctx); r != nil {
 			r.skipped.Store(true)
 		}
-		return func() {}, errDesktopHeld
+		return func() {}, false, errDesktopHeld
 	}
 
 	// Recheck policy after waiting for the script to finish.
-	return nil, nil
+	return func() {}, true, nil
 }
 
 // A script can keep running after an action. Deliver an expired deadline

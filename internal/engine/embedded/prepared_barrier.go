@@ -288,11 +288,9 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 		if err == nil {
 			err = prepare()
 		}
-		unlock, admissionErr := lockScriptAdmission(ctx)
-		if unlock == nil {
-			if admissionErr != nil {
-				return false, admissionErr
-			}
+		unlock, recheck, admissionErr := lockScriptAdmission(ctx)
+		if recheck {
+			unlock()
 			continue
 		}
 		if err == nil {
