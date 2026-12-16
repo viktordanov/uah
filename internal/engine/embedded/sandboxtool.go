@@ -344,12 +344,12 @@ func (b sandboxedBash) TranslateResult(callID string, status tool.CallStatus, op
 	if result, ok := shellJobResult(callID, status, ops); ok {
 		return result, nil
 	}
-	result, err := b.Translator.TranslateResult(callID, status, ops)
-	if err != nil || len(ops) != 1 {
+	// Use the very same snapshot for presentation and sandbox detection.
+	result, state, err := bash.TranslateResult(callID, status, ops)
+	if err != nil {
 		return result, err // the coordinator wraps tool errors
 	}
-	state, derr := operation.DecodeShellState(ops[0])
-	if derr != nil || state.Result == nil || state.Result.ExitCode == 0 || !sandbox.Denied(state.Result.ExitCode, state.Result.Out, state.Result.Err) {
+	if state.Result == nil || state.Result.ExitCode == 0 || !sandbox.Denied(state.Result.ExitCode, state.Result.Out, state.Result.Err) {
 		return result, nil
 	}
 	if mode, ok := b.sandboxOf(state.Input.Shell); ok {

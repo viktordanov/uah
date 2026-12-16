@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -209,27 +208,20 @@ func completedOperation(s sessionstore.ToolCallStatus) (operation.Operation, boo
 	return op, op.ID != "" && op.ID == s.Status.WaitingFor[0] && op.Status == operation.StatusCompleted
 }
 
-// The operation's integer decodes a missing or null exit as zero.
-// Only an explicit result from the shell can clear a prior failure.
-func recordedExit(state []byte, code int) bool {
-	var wire struct {
-		Result *struct{ ExitCode *int }
-	}
-
-	return jsonv2.Unmarshal(state, &wire) == nil && wire.Result != nil &&
-		wire.Result.ExitCode != nil && *wire.Result.ExitCode == code
-}
-
 func (h *toolHistory) completed(start toolStart, op operation.Operation) {
 	switch op.Type {
 	case operation.TypeShell:
-		st, err := operation.DecodeShellState(op)
-		if err != nil || st.TerminalError != "" || st.Result == nil || !recordedExit(op.State, st.Result.ExitCode) {
+		input, exit, err := operation.DecodeShellExit(op)
+		if err != nil {
 			return
 		}
-		start.Directory, start.Command = st.Input.Directory, st.Input.Command
-		start.Exit = new(st.Result.ExitCode)
-		if *start.Exit != 0 {
+		start.Directory, start.Command, start.Exit = input.Directory, input.Command, &exit
+		if exit != 0 {
+			// Only failures keep a tail. Successful output can span megabytes.
+			st, err := operation.DecodeShellState(op)
+			if err != nil || st.Result == nil {
+				return
+			}
 			start.Tail = compaction.FailureTail(cmp.Or(st.Result.Err, st.Result.Out))
 		}
 	case operation.TypeViewImage:
