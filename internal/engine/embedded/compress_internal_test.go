@@ -5,12 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,7 +89,7 @@ func TestZstd_FallsBackForTheProcess(t *testing.T) {
 	srv := fakellm.New(t, fakellm.Reply{Text: "ok"}, fakellm.Reply{Text: "ok"})
 	srv.RejectZstd = true
 	var diag bytes.Buffer
-	askZstd(t, srv.URL, "hi", &diag)
+	askZstd(t, srv.URL, "first", &diag)
 	askZstd(t, srv.URL, "hi", &diag)
 
 	var encodings []string
@@ -95,7 +99,8 @@ func TestZstd_FallsBackForTheProcess(t *testing.T) {
 	assert.Equal(t, []string{"", ""}, encodings, "the 415 is not a request the script answers")
 	assert.Equal(t, 1, strings.Count(diag.String(), `"diag":"request_compression_off"`))
 	assert.Contains(t, diag.String(), `"status":415`)
-	assert.Len(t, srv.Requests(), 2)
+	require.Len(t, srv.Requests(), 2)
+	assert.Equal(t, []string{"first"}, srv.Requests()[0].UserTexts)
 }
 
 // TestZstd_KeepsCompressingAfterABadRequest: a 400 that the body
@@ -112,6 +117,46 @@ func TestZstd_KeepsCompressingAfterABadRequest(t *testing.T) {
 	assert.False(t, zstdOff.Load())
 	require.Len(t, srv.Arrivals(), 2)
 	assert.Equal(t, [2]string{"zstd", ""}, [2]string{srv.Arrivals()[0].Encoding, srv.Arrivals()[1].Encoding})
+}
+
+// A failed read must not leave the next request with a partial frame.
+// Keep the first encoded body alive through reuse, as a transport may do.
+func TestZstd_IndependentStreams(t *testing.T) {
+	body := madeUpBody(4 << 20)
+	first, err := compressBody(bytes.NewReader(body), int64(len(body)))
+	require.NoError(t, err)
+	broken := io.MultiReader(bytes.NewReader(body[:256<<10]), iotest.ErrReader(io.ErrUnexpectedEOF))
+	got, err := compressBody(broken, -1)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.Nil(t, got)
+	next, err := compressBody(strings.NewReader("short"), -1)
+	require.NoError(t, err)
+
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+	require.NoError(t, err)
+	defer dec.Close()
+	for _, pair := range []struct{ frame, want []byte }{{first, body}, {next, []byte("short")}} {
+		plain, err := dec.DecodeAll(pair.frame, nil)
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal(plain, pair.want), "decoded request changed")
+	}
+}
+
+func TestZstd_ReopenErrorStopsFallback(t *testing.T) {
+	t.Cleanup(func() { zstdOff.Store(false) })
+	srv := fakellm.New(t)
+	srv.RejectZstd = true
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/responses", strings.NewReader(`{"input":[]}`))
+	require.NoError(t, err)
+	req.GetBody = func() (io.ReadCloser, error) { return nil, io.ErrClosedPipe }
+	hc := &http.Client{Transport: zstdTransport{base: modelTransport(0)}}
+	resp, err := hc.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+	assert.Empty(t, srv.Arrivals())
+	assert.False(t, zstdOff.Load())
 }
 
 // BenchmarkZstd compresses request bodies as the codex client does: the
@@ -136,7 +181,11 @@ func BenchmarkZstd(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			var n int
 			for b.Loop() {
-				n = len(zstdEncoder().EncodeAll(body, make([]byte, 0, len(body)/4)))
+				compressed, err := compressBody(bytes.NewReader(body), int64(len(body)))
+				if err != nil {
+					b.Fatal(err)
+				}
+				n = len(compressed)
 			}
 			b.ReportMetric(float64(len(body))/float64(n), "ratio")
 		})

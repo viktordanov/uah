@@ -29,26 +29,51 @@ type zstdTransport struct{ base http.RoundTripper }
 // zstdOff is set once a backend could not read a compressed body.
 var zstdOff atomic.Bool
 
-// zstdEncoder is shared: EncodeAll may be called concurrently.
-var zstdEncoder = sync.OnceValue(func() *zstd.Encoder {
-	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+// A stream encoder owns one request at a time. Return it without the
+// destination so a large body does not stay live for the next turn.
+var bodyEncoders = sync.Pool{New: func() any {
+	// Limit the history window. Most requests are short, and even a cold
+	// multi-megabyte encode should not allocate an 8 MiB dictionary twice.
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault),
+		zstd.WithWindowSize(2<<20), zstd.WithLowerEncoderMem(true), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		panic(err) // the options are constant
 	}
 
 	return enc
-})
+}}
+
+// Compress directly from the adapter's replayable reader. Only the
+// compressed bytes have to be contiguous for the outgoing request.
+func compressBody(body io.Reader, length int64) ([]byte, error) {
+	var out bytes.Buffer
+	if length > 0 {
+		out.Grow(int(min(length/2, 4<<20)))
+	}
+	enc := bodyEncoders.Get().(*zstd.Encoder) //nolint:forcetypeassert // the pool holds only encoders
+	enc.ResetContentSize(&out, length)
+	_, err := enc.ReadFrom(body)
+	if closeErr := enc.Close(); err == nil {
+		err = closeErr
+	}
+	enc.Reset(nil)
+	bodyEncoders.Put(enc)
+	if err != nil {
+		return nil, fmt.Errorf("failed to compress the request body: %w", err)
+	}
+
+	return out.Bytes(), nil
+}
 
 func (t zstdTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if zstdOff.Load() || req.Body == nil || req.Body == http.NoBody || req.GetBody == nil || req.Header.Get("Content-Encoding") != "" {
 		return t.base.RoundTrip(req)
 	}
-	body, err := io.ReadAll(req.Body)
+	compressed, err := compressBody(req.Body, req.ContentLength)
 	_ = req.Body.Close()
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the request body: %w", err)
+		return nil, err
 	}
-	compressed := zstdEncoder().EncodeAll(body, make([]byte, 0, len(body)/4))
 	clone := req.Clone(req.Context())
 	clone.Header.Set("Content-Encoding", "zstd")
 	clone.Body, clone.ContentLength = io.NopCloser(bytes.NewReader(compressed)), int64(len(compressed))
@@ -61,9 +86,11 @@ func (t zstdTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	discard(resp)
 	plain := req.Clone(req.Context())
-	plain.Body, plain.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-	plain.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
-	c.sent(int64(len(body)))
+	plain.Body, err = req.GetBody()
+	if err != nil {
+		return nil, fmt.Errorf("reopen uncompressed request: %w", err)
+	}
+	c.sent(plain.ContentLength)
 	retry, err := t.base.RoundTrip(plain)
 	if resp.StatusCode == http.StatusUnsupportedMediaType || err == nil && retry.StatusCode != resp.StatusCode {
 		if zstdOff.CompareAndSwap(false, true) {
