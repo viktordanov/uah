@@ -2,7 +2,7 @@
 
 What is open, what the owner wants from it and why, and how far it has come. This file is the source of truth for intent; research and implementation follow it. Nothing outside it gets built: an idea that comes up while working goes under [Later](#later).
 
-The `ledger` skill (`.claude/skills/ledger/SKILL.md`) holds the process. [RESEARCH.md](RESEARCH.md) is the brief for research agents, [AGENT-RULES.md](AGENT-RULES.md) the rules for any agent that builds, runs or tests uah. Views group items for one target: [COMPACTION-VIEW.md](COMPACTION-VIEW.md) and [BUGS-VIEW.md](BUGS-VIEW.md), which stays open for good and holds the Bugs list. An item's results go in its folder `NNN-shortname/`; designs that outlive an item stay in [docs/design](../design/).
+The `ledger` skill (`.claude/skills/ledger/SKILL.md`) holds the process. [RESEARCH.md](RESEARCH.md) is the brief for research agents, [AGENT-RULES.md](AGENT-RULES.md) the rules for any agent that builds, runs or tests uah. Views group work on the [v1.24 runtime](RUNTIME-VIEW.md), [compaction](COMPACTION-VIEW.md) and the permanent [Bugs list](BUGS-VIEW.md). An item's results go in its folder `NNN-shortname/`. Designs that outlive an item stay in [docs/design](../design/).
 
 The ledger is for big ideas and bigger efforts; bugs and small fixes go on the Bugs list or get fixed directly. Until 2026-12-02 the ledger was `docs/ledger.md` (`git show 1eaf20aa:docs/ledger.md`).
 
@@ -10,26 +10,32 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 
 | # | Item | Status | Next |
 |---|---|---|---|
-| P1 | Calibrate the performance harness against real use | open | Not started |
-| P4 | Measure the cost per command | open | Not started; fix only if it shows |
+| P1 | Calibrate the performance harness against real use | open | Add a compacted synthetic control alongside the v1.24 stress fixture |
+| P4 | Measure the cost per command | open | Separate command startup, log writes and syncs before changing any of them |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
-| P9 | Memory-mapped history | researched | Try a smaller borrowed buffer, then bound retained pages |
+| P9 | Memory-mapped history | researched | Compare a smaller borrowed buffer and bounded pages with the mapped reader |
 | P10 | Connections and resume latency | researched | Measure through first painted text before trying handshake overlap |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 186 | Background compaction | ready for review | Owner can try the opt-in preview on a long run |
-| 187 | In-memory side conversations | ready for review | Owner can try a follow-up and dismiss the panel mid-run |
-| 188 | Headless runs | ready for review | Owner can try a piped prompt or scripted goal |
+| 186 | Background compaction | open | Stabilize the opt-in preview across interruptions and resume |
+| 187 | In-memory side conversations | open | Check bounded memory and isolation through cancellation and follow-ups |
+| 188 | Headless runs | open | Verify pipes, events, goals and exit codes in scripts |
 | 189 | MCP, skills and plugin hooks | researched | Defer implementation to a general MCP upgrade |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
+| 192 | Runtime integration for v1.24 | ready for review | Owner reviews the [plan and starting measurements](RUNTIME-VIEW.md) |
+| 193 | Session storage and checkpoint replay | open | Trace copies and compare replay, recovery and durability across both runners |
+| 194 | Provider and model capabilities | open | Reconcile provider behavior and profile large request construction |
+| 195 | Tool operations and recovery | open | Test accepted work through interruption, cancellation and restart |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 
 ## Direction
+
+- **Keep uah-core separate** (owner, 2026-12-16). Share runtime behavior across runners and measure whole operations. Keep product decisions in UAH. See the [v1.24 tracks](RUNTIME-VIEW.md).
 
 - **Codex is the reference.** **(from Claude, read from the items)** uah does what Codex does, checked against its source, and says where it differs. Where measured it goes further: the owner wants to "beat Codex's compaction" (164).
 - **Distance from Unreal Agent** (owner, 2026-10-02): uah-core is uah's own runner (93), the variables are `UAH_LLM_*` (105); a new name is deferred (116).
@@ -61,12 +67,16 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 ### P1 · Calibrate the performance harness against real use
 
+[Runtime view](RUNTIME-VIEW.md) covers synthetic controls only.
+
 **Intent.** Make the [performance harness](../../tools/perf/README.md) match real use: test sessions that compact as real ones do (the large fixture never compacts, so its 20 MB requests overstate a real one, capped near 1 MB), a launch-to-prompt scenario (login, model list, MCP connect), memory over a long session, and `-real ~/.uah` as a regular run.
 
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
 
 ### P4 · Measure the cost per command
+
+[Runtime view](RUNTIME-VIEW.md).
 
 **Intent.** Measure the sandbox start and the fsyncs per command, which add up when a turn runs dozens of commands; fix only if it shows.
 
@@ -93,7 +103,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 ### P9 · Memory-mapped history
 
-Folder: [P9-mapped-history](P9-mapped-history/README.md).
+[P9 study](P9-mapped-history/README.md) · [Runtime view](RUNTIME-VIEW.md).
 
 **Intent.** Measure how close browsing any session can get to zero extra heap and allocation churn. Compare memory mapping of the current JSONL records with the existing paged reader. Count resident pages as well as Go heap.
 
@@ -101,7 +111,7 @@ Folder: [P9-mapped-history](P9-mapped-history/README.md).
 
 ### P10 · Connections and resume latency
 
-Folder: [P10-resume-latency](P10-resume-latency/README.md).
+[P10 study](P10-resume-latency/README.md) · [Runtime view](RUNTIME-VIEW.md).
 
 **Intent.** Revisit connection reuse and faster resumes periodically. Separate opening a session, preparing its first request and waiting for the first reply.
 
@@ -137,27 +147,31 @@ Folder: [P10-resume-latency](P10-resume-latency/README.md).
 
 ### 186 · Background compaction
 
-View: [Compaction](COMPACTION-VIEW.md).
+[Compaction view](COMPACTION-VIEW.md) · [Runtime view](RUNTIME-VIEW.md).
 
 **Intent.** Let work continue while a summary is prepared. Keep a single coherent conversation, including messages and results that arrive during preparation. Watch memory and the cost of unused summaries.
 
-**Progress.** 2026-12-16 · Added after comparing Codex with the current compactor.
+**Progress.** 2026-12-16 · Test interruption, cost and recovery before any decision on the default.
 
 2026-12-16 · Local preview `1eafc98a` on `feat/conversation-improvements`. [Enable it for one run](../guide.md#38-compaction-and-context) with `UAH_BACKGROUND_COMPACTION=on`. Tests held the summary open during tool use and steering, then verified the new messages survived resume. The usual trigger still decides when to compact. Discarded summaries can cost tokens. Live savings and cost remain unmeasured.
 
 ### 187 · In-memory side conversations
 
+[Runtime view](RUNTIME-VIEW.md).
+
 **Intent.** Ask a side question with `/btw` and ask follow-ups there. Keep the entire exchange in bounded memory only. Leave the main conversation alone. No saved side session, resume or fork from it.
 
-**Progress.** 2026-12-16 · Promoted from Later.
+**Progress.** 2026-12-16 · Promoted from Later. Check isolation and retained memory against the new history work.
 
 2026-12-16 · Local preview `1eaf70b2`. [`/btw`](../guide.md#313-side-questions) keeps a fixed excerpt of up to 12 KiB and up to six exchanges within 32 KiB. Esc cancels and forgets the panel. Tests checked saved files and the next main request for side text. Model requests still follow the provider's retention policy.
 
 ### 188 · Headless runs
 
+[Runtime view](RUNTIME-VIEW.md).
+
 **Intent.** Pick the inexpensive local improvements for `uah exec` and `uah review` from the Codex comparison. Exclude cloud and voice.
 
-**Progress.** 2026-12-16 · Check existing flags, event coverage and scripted completion first.
+**Progress.** 2026-12-16 · Check that the preview remains predictable in scripts and on failures.
 
 2026-12-16 · Local preview `1eaf1540`. [Headless runs](../guide.md#6-headless-uah-exec) support `exec --goal`, `--subagents on|off`, more JSON progress events and a leading `-` to append piped input in exec or review. Tests cover completion, goals that hit their turn limit and tool restrictions. All three previews are together at `041fb440` on `feat/conversation-improvements`. No release.
 
@@ -180,6 +194,38 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 **Intent.** Make the active worktree and branch obvious. Consider how a user could start a branch, work in a separate tree or move work between trees while preserving what belongs to each conversation.
 
 **Progress.** 2026-12-16 · Show the worktree root and branch in the footer and picker, including detached HEAD. Offer a clean new branch in a sibling tree. Make moving an explicit handoff at an idle boundary, with a preview of dirty files, running tools and new workspace trust. Keep original history anchored to its tree. Never auto-stash, delete a tree or transfer permissions silently.
+
+### 192 · Runtime integration for v1.24
+
+[View and worktrees](RUNTIME-VIEW.md) · [Plan and evidence](192-runtime-integration/README.md).
+
+**Intent.** Strengthen a separate uah-core, propagate proven changes to UAH and stabilize 186–188 and P9 in parallel. Compare identical workloads at both ends. Keep the work readable, limit reviews and plan cleanup and publication.
+
+**Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. No implementation or release under this planning brief.
+
+### 193 · Session storage and checkpoint replay
+
+[Runtime view](RUNTIME-VIEW.md) · Proposed part of 192.
+
+**Intent.** Keep one durable log and a disposable checkpoint. Reduce repeated reading and copying during resume and fork without losing a record or repeating a tool.
+
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. P9 owns browsing. P4 measures command costs.
+
+### 194 · Provider and model capabilities
+
+[Runtime view](RUNTIME-VIEW.md) · Proposed part of 192.
+
+**Intent.** Let each runner use the same provider facts and request behavior. Support changes in models, tools and compaction without spreading provider checks through UAH.
+
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. P10 measures the visible result.
+
+### 195 · Tool operations and recovery
+
+[Runtime view](RUNTIME-VIEW.md) · Proposed part of 192.
+
+**Intent.** Give interrupted tool work a predictable outcome. Preserve proof of acceptance and avoid repeating effects. Keep protocol and plugin policy in UAH.
+
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#195-tool-recovery) uses local tools and [189](189-mcp-upgrade/README.md) as examples. The MCP upgrade remains separate.
 
 ## Done
 

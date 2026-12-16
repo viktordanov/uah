@@ -1,0 +1,49 @@
+UAH 1eaf9e32 2026-12-16T15:42:25Z with -count 1 -memprofile
+Selected original lines from pprof -alloc_space -top -cum -nodecount=0 -nodefraction=0.01 -base
+Each profile subtracts that scenario's before sample. Rows overlap.
+
+load/large
+File: perf-start
+Type: alloc_space
+Time: 2026-12-16 17:42:25 EET
+Showing nodes accounting for 214.32MB, 92.23% of 232.39MB total
+      flat  flat%   sum%        cum   cum%
+    1.50MB  0.65%  0.65%   116.91MB 50.31%  github.com/viktordanov/uah-core/harness/operation.DecodeShellState
+         0     0%  0.65%    77.85MB 33.50%  github.com/viktordanov/uah-core/harness/coordinator.(*coordinator).restoreItem
+    1.76MB  0.76% 57.70%    49.75MB 21.41%  github.com/viktordanov/uah-core/harness/sessionstore/localfile.decodeRecords
+         0     0% 57.70%    49.75MB 21.41%  github.com/viktordanov/uah/internal/engine/embedded.(*wiring).resumeSession
+    0.57MB  0.24% 57.95%    49.66MB 21.37%  github.com/viktordanov/uah-core/harness/llm/responsesapi.(*InputCache).encode
+         0     0% 57.95%    49.66MB 21.37%  github.com/viktordanov/uah-core/harness/llm/responsesapi.(*adapter).Respond
+         0     0% 58.16%    42.74MB 18.39%  github.com/viktordanov/uah-core/harness/tool/bash.translateOperationResult
+
+turn/large
+File: perf-start
+Type: alloc_space
+Time: 2026-12-16 17:42:26 EET
+Showing nodes accounting for 427.56MB, 93.90% of 455.31MB total
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%   139.03MB 30.53%  github.com/viktordanov/uah/testing/fakellm.(*Server).serve
+       2MB  0.44% 30.97%   125.61MB 27.59%  github.com/viktordanov/uah-core/harness/operation.DecodeShellState
+         0     0% 30.97%   117.40MB 25.78%  github.com/viktordanov/uah-core/harness/llm/responsesapi.(*adapter).Respond
+         0     0% 30.97%    87.10MB 19.13%  github.com/viktordanov/uah-core/harness/coordinator.(*coordinator).restoreItem
+         0     0% 62.42%    58.35MB 12.81%  github.com/viktordanov/uah-core/harness/llm/responsesapi.(*InputCache).encode
+    2.20MB  0.48% 75.63%    52.51MB 11.53%  github.com/viktordanov/uah-core/harness/sessionstore/localfile.decodeRecords
+         0     0% 75.63%    52.51MB 11.53%  github.com/viktordanov/uah/internal/engine/embedded.(*wiring).resumeSession
+         0     0% 85.03%    38.58MB  8.47%  github.com/viktordanov/uah-core/harness/tool/bash.translateOperationResult
+
+fork/large
+File: perf-start
+Type: alloc_space
+Time: 2026-12-16 17:42:27 EET
+Showing nodes accounting for 1000.61MB, 96.09% of 1041.32MB total
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%   313.10MB 30.07%  github.com/viktordanov/uah/testing/fakellm.(*Server).serve
+       2MB  0.19%  0.19%   235.35MB 22.60%  github.com/viktordanov/uah-core/harness/operation.DecodeShellState
+  131.56MB 12.63% 12.83%   227.57MB 21.85%  github.com/viktordanov/uah/internal/engine/embedded.replay
+         0     0% 12.83%   227.57MB 21.85%  github.com/viktordanov/uah/internal/engine/embedded.writeFork
+         0     0% 47.32%   165.34MB 15.88%  github.com/viktordanov/uah-core/harness/coordinator.(*coordinator).restoreItem
+    5.49MB  0.53% 75.90%   123.62MB 11.87%  github.com/viktordanov/uah-core/harness/sessionstore/localfile.decodeRecords
+         0     0% 75.90%   112.82MB 10.83%  github.com/viktordanov/uah-core/harness/llm/responsesapi.(*adapter).Respond
+         0     0% 76.08%    80.97MB  7.78%  github.com/viktordanov/uah-core/harness/tool/bash.translateOperationResult
+         0     0% 83.77%    77.04MB  7.40%  github.com/viktordanov/uah/internal/engine/embedded.(*wiring).resumeSession
+    1.12MB  0.11% 89.54%    53.88MB  5.17%  github.com/viktordanov/uah-core/harness/llm/responsesapi.(*InputCache).encode

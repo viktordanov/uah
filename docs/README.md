@@ -1,4 +1,4 @@
-<!-- memoria:section id="overview" files="guide.md design/harness.md design/tui.md design/implementation.md design/state.md design/sandbox-research.md design/sandbox.md design/subagents.md design/compaction.md design/mcp.md design/usage.md design/images.md configuration.md ledger/LEDGER.md ledger/AGENT-RULES.md ledger/RESEARCH.md ledger/BUGS-VIEW.md ledger/COMPACTION-VIEW.md documentation/architecture.md documentation/memoria.md context-preparation.md design/shell-mode.md design/streaming.md design/markdown.md design/rewind.md design/selection.md design/codex-auth.md design/hosting.md design/editor.md design/system-prompt.md design/web-search.md design/review.md design/prompt-history.md design/tool-calls.md design/keys.md design/questions.md design/goal.md design/file-links.md design/background-shells.md design/tool-bridge.md design/persistent-mode.md design/gpt-6-3.md design/inline-images.md" -->
+<!-- memoria:section id="overview" files="guide.md design/harness.md design/tui.md design/implementation.md design/state.md design/sandbox-research.md design/sandbox.md design/subagents.md design/compaction.md design/mcp.md design/usage.md design/images.md configuration.md ledger/LEDGER.md ledger/AGENT-RULES.md ledger/RESEARCH.md ledger/BUGS-VIEW.md ledger/COMPACTION-VIEW.md ledger/RUNTIME-VIEW.md documentation/architecture.md documentation/memoria.md context-preparation.md design/shell-mode.md design/streaming.md design/markdown.md design/rewind.md design/selection.md design/codex-auth.md design/hosting.md design/editor.md design/system-prompt.md design/web-search.md design/review.md design/prompt-history.md design/tool-calls.md design/keys.md design/questions.md design/goal.md design/file-links.md design/background-shells.md design/tool-bridge.md design/persistent-mode.md design/gpt-6-3.md design/inline-images.md" -->
 # Documentation
 
 <!-- memoria:export id="summary" -->
@@ -77,6 +77,8 @@ Work:
 6. [Mapped history study](ledger/P9-mapped-history/README.md) compares replay and seeking on a synthetic session.
 7. [Connection study](ledger/P10-resume-latency/README.md) traces the time to the first visible answer after a resume.
 8. [MCP upgrade study](ledger/189-mcp-upgrade/README.md) covers tasks, deferred tools, grouped skills and plugin hooks.
+9. [Runtime view](ledger/RUNTIME-VIEW.md) shows the v1.24 dependencies, parallel tracks and worktrees.
+10. [Runtime integration](ledger/192-runtime-integration/README.md) includes the plan, reproducible measurements, release order and cleanup.
 
 Maintenance:
 

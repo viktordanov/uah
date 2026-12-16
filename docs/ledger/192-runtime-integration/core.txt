@@ -1,0 +1,78 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/viktordanov/uah-core/harness/sessionstore/localfile
+cpu: Apple M4 Max
+BenchmarkResumeRunStart/rounds=100-2         	      48	   6503579 ns/op	  73.84 MB/s	 1539757 B/op	    4005 allocs/op
+BenchmarkResumeRunStart/rounds=100-2         	      43	   7992152 ns/op	  60.09 MB/s	 1538867 B/op	    3997 allocs/op
+BenchmarkResumeRunStart/rounds=100-2         	      31	   8379136 ns/op	  57.31 MB/s	 1538875 B/op	    3997 allocs/op
+BenchmarkResumeRunStart/rounds=100-2         	      32	   8340575 ns/op	  57.58 MB/s	 1539159 B/op	    4000 allocs/op
+BenchmarkResumeRunStart/rounds=100-2         	      37	   8153626 ns/op	  58.90 MB/s	 1538869 B/op	    3997 allocs/op
+BenchmarkResumeRunStart/rounds=1000-2        	      13	  20973571 ns/op	 229.31 MB/s	14945060 B/op	   39226 allocs/op
+BenchmarkResumeRunStart/rounds=1000-2        	      15	  19304547 ns/op	 249.14 MB/s	14945353 B/op	   39227 allocs/op
+BenchmarkResumeRunStart/rounds=1000-2        	      15	  19102186 ns/op	 251.77 MB/s	14945576 B/op	   39231 allocs/op
+BenchmarkResumeRunStart/rounds=1000-2        	      15	  18887058 ns/op	 254.64 MB/s	14945805 B/op	   39230 allocs/op
+BenchmarkResumeRunStart/rounds=1000-2        	      15	  18899203 ns/op	 254.48 MB/s	14945577 B/op	   39231 allocs/op
+BenchmarkResumeRunStart/runs=90-2            	       2	 128234125 ns/op	 618.20 MB/s	148588800 B/op	  245725 allocs/op
+BenchmarkResumeRunStart/runs=90-2            	       2	 131017208 ns/op	 605.07 MB/s	148589144 B/op	  245715 allocs/op
+BenchmarkResumeRunStart/runs=90-2            	       2	 129804332 ns/op	 610.72 MB/s	148584528 B/op	  245668 allocs/op
+BenchmarkResumeRunStart/runs=90-2            	       2	 128968770 ns/op	 614.68 MB/s	148584512 B/op	  245665 allocs/op
+BenchmarkResumeRunStart/runs=90-2            	       2	 129982334 ns/op	 609.88 MB/s	148535160 B/op	  245662 allocs/op
+PASS
+ok  	github.com/viktordanov/uah-core/harness/sessionstore/localfile	4.611s
+goos: darwin
+goarch: arm64
+pkg: github.com/viktordanov/uah-core/harness/llm/responsesapi
+cpu: Apple M4 Max
+BenchmarkRequestBody/turns=100/extensions=false-2         	     286	   1039509 ns/op	1423.05 MB/s	 3195436 B/op	    2721 allocs/op
+BenchmarkRequestBody/turns=100/extensions=false-2         	     285	   1047441 ns/op	1412.27 MB/s	 3195003 B/op	    2720 allocs/op
+BenchmarkRequestBody/turns=100/extensions=false-2         	     274	   1072476 ns/op	1379.30 MB/s	 3195811 B/op	    2721 allocs/op
+BenchmarkRequestBody/turns=100/extensions=false-2         	     264	   1116015 ns/op	1325.49 MB/s	 3197020 B/op	    2722 allocs/op
+BenchmarkRequestBody/turns=100/extensions=false-2         	     288	   1039985 ns/op	1422.39 MB/s	 3195833 B/op	    2721 allocs/op
+BenchmarkRequestBody/turns=100/extensions=true-2          	     294	   1018560 ns/op	1452.35 MB/s	 3198303 B/op	    2734 allocs/op
+BenchmarkRequestBody/turns=100/extensions=true-2          	     283	   1034708 ns/op	1429.68 MB/s	 3198341 B/op	    2734 allocs/op
+BenchmarkRequestBody/turns=100/extensions=true-2          	     291	   1018515 ns/op	1452.41 MB/s	 3198159 B/op	    2734 allocs/op
+BenchmarkRequestBody/turns=100/extensions=true-2          	     292	   1014353 ns/op	1458.37 MB/s	 3197792 B/op	    2732 allocs/op
+BenchmarkRequestBody/turns=100/extensions=true-2          	     297	   1018594 ns/op	1452.30 MB/s	 3198486 B/op	    2733 allocs/op
+BenchmarkRequestBody/turns=100/next-2                     	     525	    565776 ns/op	2614.59 MB/s	 1575061 B/op	     131 allocs/op
+BenchmarkRequestBody/turns=100/next-2                     	     534	    567192 ns/op	2608.06 MB/s	 1575015 B/op	     131 allocs/op
+BenchmarkRequestBody/turns=100/next-2                     	     532	    563350 ns/op	2625.84 MB/s	 1575005 B/op	     130 allocs/op
+BenchmarkRequestBody/turns=100/next-2                     	     530	    563652 ns/op	2624.44 MB/s	 1574924 B/op	     129 allocs/op
+BenchmarkRequestBody/turns=100/next-2                     	     538	    564403 ns/op	2620.95 MB/s	 1574930 B/op	     129 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=false-2        	      27	  10077782 ns/op	1459.57 MB/s	31447130 B/op	   26117 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=false-2        	      30	  10047569 ns/op	1463.96 MB/s	31444902 B/op	   26115 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=false-2        	      30	  10035015 ns/op	1465.79 MB/s	31446686 B/op	   26119 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=false-2        	      28	  10116394 ns/op	1454.00 MB/s	31444497 B/op	   26118 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=false-2        	      31	   9931470 ns/op	1481.08 MB/s	31443239 B/op	   26115 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=true-2         	      31	  10066608 ns/op	1461.20 MB/s	31441348 B/op	   26112 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=true-2         	      27	  10110461 ns/op	1454.86 MB/s	31446274 B/op	   26122 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=true-2         	      30	   9935382 ns/op	1480.50 MB/s	31442869 B/op	   26117 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=true-2         	      27	   9997090 ns/op	1471.36 MB/s	31445997 B/op	   26125 allocs/op
+BenchmarkRequestBody/turns=1000/extensions=true-2         	      32	   9735294 ns/op	1510.93 MB/s	31444403 B/op	   26124 allocs/op
+BenchmarkRequestBody/turns=1000/next-2                    	      50	   5546873 ns/op	2651.81 MB/s	15173731 B/op	     131 allocs/op
+BenchmarkRequestBody/turns=1000/next-2                    	      57	   5381590 ns/op	2733.26 MB/s	15173760 B/op	     131 allocs/op
+BenchmarkRequestBody/turns=1000/next-2                    	      51	   5386967 ns/op	2730.53 MB/s	15173600 B/op	     129 allocs/op
+BenchmarkRequestBody/turns=1000/next-2                    	      55	   5411355 ns/op	2718.22 MB/s	15173787 B/op	     131 allocs/op
+BenchmarkRequestBody/turns=1000/next-2                    	      55	   5441083 ns/op	2703.37 MB/s	15173773 B/op	     131 allocs/op
+BenchmarkWebSocketFrame/turns=100-2                       	     435	    665381 ns/op	2223.19 MB/s	   83833 B/op	      61 allocs/op
+BenchmarkWebSocketFrame/turns=100-2                       	     465	    644792 ns/op	2294.18 MB/s	   83838 B/op	      61 allocs/op
+BenchmarkWebSocketFrame/turns=100-2                       	     480	    648278 ns/op	2281.85 MB/s	   83824 B/op	      61 allocs/op
+BenchmarkWebSocketFrame/turns=100-2                       	     484	    622397 ns/op	2376.73 MB/s	   83834 B/op	      61 allocs/op
+BenchmarkWebSocketFrame/turns=100-2                       	     483	    628449 ns/op	2353.84 MB/s	   83812 B/op	      61 allocs/op
+BenchmarkWebSocketFrame/turns=500-2                       	      96	   3073758 ns/op	2394.23 MB/s	  291277 B/op	      65 allocs/op
+BenchmarkWebSocketFrame/turns=500-2                       	      99	   3102888 ns/op	2371.75 MB/s	  291329 B/op	      65 allocs/op
+BenchmarkWebSocketFrame/turns=500-2                       	      93	   3144773 ns/op	2340.16 MB/s	  291279 B/op	      65 allocs/op
+BenchmarkWebSocketFrame/turns=500-2                       	      99	   3088322 ns/op	2382.94 MB/s	  291275 B/op	      65 allocs/op
+BenchmarkWebSocketFrame/turns=500-2                       	     100	   3143678 ns/op	2340.97 MB/s	  291277 B/op	      65 allocs/op
+PASS
+ok  	github.com/viktordanov/uah-core/harness/llm/responsesapi	12.001s
+goos: darwin
+goarch: arm64
+pkg: github.com/viktordanov/uah-core/harness/primitives
+cpu: Apple M4 Max
+BenchmarkRemoteSSEFramer-2   	   13142	     22802 ns/op	1437.06 MB/s	   51808 B/op	     265 allocs/op
+BenchmarkRemoteSSEFramer-2   	   13207	     22808 ns/op	1436.71 MB/s	   51808 B/op	     265 allocs/op
+BenchmarkRemoteSSEFramer-2   	   13218	     22544 ns/op	1453.51 MB/s	   51808 B/op	     265 allocs/op
+BenchmarkRemoteSSEFramer-2   	   13627	     21977 ns/op	1491.00 MB/s	   51808 B/op	     265 allocs/op
+BenchmarkRemoteSSEFramer-2   	   14053	     21332 ns/op	1536.11 MB/s	   51808 B/op	     265 allocs/op
+PASS
+ok  	github.com/viktordanov/uah-core/harness/primitives	1.507s
