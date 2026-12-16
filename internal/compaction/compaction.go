@@ -78,8 +78,7 @@ var ErrMismatch = errors.New("the history does not match the compaction")
 type Record struct {
 	Covered int `json:"covered"`
 	// Shape is Shape of the covered items, which Apply checks. Hash, of the
-	// items with their tool outputs, is checked only for a record from
-	// before Shape, and still written for the uah versions before it.
+	// items with their tool outputs, also verifies ambiguous old clears.
 	Shape string `json:"shape,omitempty"`
 	// Floor is how many of the covered items a /clear dropped: they are
 	// left out entirely, with none of their user messages kept. A clear's
@@ -90,6 +89,9 @@ type Record struct {
 	// clear's prefix without progress when the raw Shape does not match.
 	StableCovered int    `json:"stable_covered,omitempty"`
 	StableShape   string `json:"stable_shape,omitempty"`
+	// MarkedProgress means the builder distinguished terminal output
+	// from progress before staging the items covered by this clear.
+	MarkedProgress bool `json:"marked_progress,omitempty"`
 	// ResetContext identifies the last item before a clear that did not
 	// create a fresh prepared context. The floor then drops the prepared
 	// context too. Its stable ID lets a reopen or fork skip the same
@@ -202,6 +204,14 @@ func (r Record) matches(covered []llm.Item) error {
 	}
 	if got != want {
 		return ErrMismatch
+	}
+	// Older builders could evict a completed result when a second
+	// call reused its ID. Replay now retains both, so a matching ID
+	// alone can put the last cleared result outside the boundary.
+	if r.Floor > 0 && !r.MarkedProgress && len(repeatedCalls(covered)) > 0 {
+		if hash, err := Hash(covered); err != nil || hash != r.Hash {
+			return ErrMismatch
+		}
 	}
 	// A terminal result can take a missing deadline's exact slot and
 	// call ID. The summary still expects that terminal result in its

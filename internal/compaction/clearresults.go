@@ -42,6 +42,7 @@ func WithoutProgressMarks(items []llm.Item) []llm.Item {
 // Both kinds of progress can disappear: a rewind can remove the turn
 // that committed the running placeholder even before the deadline.
 func (rec *Record) saveClearShape(input []llm.Item) error {
+	rec.MarkedProgress = true
 	if rec.Covered == 0 {
 		return nil
 	}

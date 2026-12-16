@@ -3,13 +3,51 @@ package embedded
 import (
 	"encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
+
+func TestProgressBuilderLegacyOverlap(t *testing.T) {
+	build := func(b contextbuilder.Builder, text string) []llm.Item {
+		t.Helper()
+		b.AddModelResponse(response("one", "cli").Data.(sessionstore.ModelResponse).Response)
+		b.AddToolResult("cli", nil, true)
+		b.Commit()
+		b.AddModelResponse(response("two", "cli").Data.(sessionstore.ModelResponse).Response)
+		for _, value := range []string{text, "cleared-private"} {
+			b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: value}}, false)
+		}
+		b.Commit()
+		built, err := b.Build()
+		require.NoError(t, err)
+
+		return built.Request.Input
+	}
+	for _, text := range []string{contextbuilder.ToolCallRunningPayload, "ordinary"} {
+		old := build(contextbuilder.NewBuilder(), text)
+		rec, err := compaction.NewRecordCovering(old, len(old)-1, "", compaction.TriggerClear, "", time.Now())
+		require.NoError(t, err)
+		rec.Floor = rec.Covered
+		replayed := build(&progressBuilder{Builder: contextbuilder.NewBuilder()}, text)
+		c := compactor{record: &rec}
+		view := c.apply(replayed)
+		if text == "ordinary" {
+			require.NoError(t, c.clearErr)
+			require.Equal(t, replayed[:1], view)
+
+			continue
+		}
+		require.Len(t, replayed, len(old)+1)
+		require.Empty(t, view)
+		require.ErrorContains(t, c.clearErr, "/clear")
+	}
+}
 
 func TestProgressBuilder(t *testing.T) {
 	b := &progressBuilder{Builder: contextbuilder.NewBuilder()}
