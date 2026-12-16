@@ -6,14 +6,12 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/engine"
-	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -98,37 +96,9 @@ func (st *Styles) finishLine(it state.Item) string {
 	return st.bad.Render(fmt.Sprintf("  ✗ run ended: %s", it.Status)) + st.dim.Render(" · ") + when
 }
 
-// toolLabels name the tools whose label is not their name's first word in
-// capitals.
-var toolLabels = map[string]string{
-	state.BashToolName: "RAN",
-	"spawn_agent":      "SPAWN", "send_input": "SEND", "wait_agent": "WAIT", "wait": "WAIT",
-	"close_agent": "CLOSE", "resume_agent": "RESUME",
-	"apply_patch":             "EDIT",
-	"web_search":              "WEB",
-	"advisor":                 "ADVISE",
-	state.ComputerUseToolName: "USE",
-}
-
-// toolLabel is a tool's column label: RAN for commands, MCP for a server's
-// tools, the agent tools' verbs, else the first word of the name in
-// capitals ("SkillUse" is SKILL, "view_image" is VIEW).
+// toolLabel is a tool's column label (state.ToolLabel), cut to the column.
 func toolLabel(name string) string {
-	if l, ok := toolLabels[name]; ok {
-		return l
-	}
-	if strings.HasPrefix(name, mcp.Prefix) || mcp.IsResourceTool(name) {
-		return "MCP"
-	}
-	name, _, _ = strings.Cut(name, "_")
-	for i, r := range name {
-		if i > 0 && unicode.IsUpper(r) {
-			name = name[:i]
-
-			break
-		}
-	}
-	name = strings.ToUpper(name)
+	name = state.ToolLabel(name)
 
 	return name[:min(len(name), labelWidth-1)]
 }

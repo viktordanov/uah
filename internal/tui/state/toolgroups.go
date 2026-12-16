@@ -3,7 +3,6 @@ package state
 import (
 	"slices"
 
-	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/patch"
 )
 
@@ -87,37 +86,16 @@ func (s *State) ToolGroup(it *Item) *ToolGroup {
 	return g
 }
 
-// groupLabel names a call's kind in a group's counts, "" for a call that
-// stays on its own row.
+// groupLabel is what a group counts the call as (tools.go), or "" for a
+// call that keeps its own row: a question, or an advisor call or agent
+// action while its switch in /config is off.
 func (s *State) groupLabel(it *Item) string {
-	switch it.Name {
-	case BashToolName:
-		return "command"
-	case toolSkill:
-		return "skill"
-	case ComputerUseToolName:
-		return "Computer Use call"
-	case patch.ToolName:
-		return "edit"
-	case engine.AdvisorToolName:
-		if s.NoAdvisorGroups {
-			return ""
-		}
-
-		return "advisor call"
-	}
-	if agentTool(it.Name) {
-		if s.NoAgentGroups {
-			return ""
-		}
-
-		return "agent action"
-	}
-	if isMCP(it.Name) {
-		return "MCP call"
+	noun := toolNoun(it.Name)
+	if (noun == nounAdvisor && s.NoAdvisorGroups) || (noun == nounAgent && s.NoAgentGroups) {
+		return ""
 	}
 
-	return ""
+	return noun
 }
 
 // joinsCalls reports whether a call shares a group with the calls beside

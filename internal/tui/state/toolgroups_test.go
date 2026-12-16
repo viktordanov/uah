@@ -7,8 +7,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -261,4 +264,54 @@ func TestToolGroupPrefixKeepsNewerDuplicate(t *testing.T) {
 	require.NotNil(t, groupFor(t, &s, 2))
 	assert.Equal(t, 2, groupFor(t, &s, 2).Count)
 	assert.Equal(t, "call:2", groupFor(t, &s, 3).First)
+}
+
+// TestToolGroupsTakeEveryTool: every tool the agent can call joins the
+// group of calls around it, named from its own package, and so does a tool
+// uah does not know yet; only a question keeps its own row.
+func TestToolGroupsTakeEveryTool(t *testing.T) {
+	webSearch := engine.WebSearch{At: t0, ItemID: "ws", Done: true, Action: engine.WebSearchSearch, Query: "go release"}
+	for _, tc := range []struct {
+		name, noun string
+		events     []any
+	}{
+		{tool.SkillUseName, "skill", nil},
+		{tool.ViewImageName, "image view", nil},
+		{engine.AdvisorToolName, "advisor call", nil},
+		{state.ComputerUseToolName, "Computer Use call", nil},
+		{"wait_shell", "shell action", nil},
+		{"kill_shell", "shell action", nil},
+		{"get_goal", "goal call", nil},
+		{"create_goal", "goal call", nil},
+		{"update_goal", "goal call", nil},
+		{agents.ToolSpawn, "agent action", nil},
+		{agents.ToolSend, "agent action", nil},
+		{agents.ToolWait, "agent action", nil},
+		{agents.ToolClose, "agent action", nil},
+		{agents.ToolResume, "agent action", nil},
+		{mcp.ListResourcesTool, "MCP call", nil},
+		{mcp.ReadResourceTool, "MCP call", nil},
+		{"mcp__docs__search", "MCP call", nil},
+		{"a_tool_from_next_year", "tool call", nil},
+		{state.WebSearchTool, "web search", []any{webSearch}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fold(inWorkspace(), called("1", "Bash", "git status"), finishCommand(1))
+			if tc.events == nil {
+				tc.events = []any{called("2", tc.name, "{}"), core.ToolFinished{At: t0, CallID: "2", Name: tc.name, OK: true}}
+			}
+			s = fold(s, tc.events...)
+			s = fold(s, called("3", "Bash", "git diff"), finishCommand(3))
+			g := groupFor(t, &s, 1)
+			require.NotNil(t, g)
+			assert.Equal(t, 3, g.Count, "the call joins the commands around it")
+			assert.Same(t, g, groupFor(t, &s, 3))
+			assert.Contains(t, g.Counts, state.ToolCount{Label: tc.noun, Done: 1})
+		})
+	}
+
+	s := fold(inWorkspace(), called("1", "Bash", "git status"), finishCommand(1),
+		called("2", engine.QuestionToolName, `{"questions":[]}`),
+		called("3", "Bash", "git diff"), finishCommand(3))
+	assert.Nil(t, groupFor(t, &s, 1), "a question splits the calls around it")
 }

@@ -16,9 +16,18 @@ import (
 // TestShellLines: a Bash call that starts a background shell reads BG with
 // the shell's ID, wait_shell and kill_shell read WAIT and KILL with the
 // shells they name, and the footer counts the shells that run while they
-// run.
+// run. Waits and kills fold into the group of calls like any call.
 func TestShellLines(t *testing.T) {
-	s := apply(finishedRun(t),
+	folded := apply(finishedRun(t),
+		core.ToolCalled{At: t0, CallID: "w1", Name: "wait_shell", Arguments: `{"shell_ids":["shell-9"],"timeout_ms":1}`},
+		core.ToolFinished{At: t0, CallID: "w1", Name: "wait_shell", OK: true},
+		core.ToolCalled{At: t0, CallID: "k1", Name: "kill_shell", Arguments: `{"shell_id":"shell-9"}`},
+		core.ToolFinished{At: t0, CallID: "k1", Name: "kill_shell", OK: true})
+	assert.Contains(t, screen(folded, ""), "▸ 2 shell actions")
+
+	ungrouped := finishedRun(t)
+	ungrouped.NoToolGroups = true
+	s := apply(ungrouped,
 		core.ToolCalled{At: t0, CallID: "c1", Name: "Bash", Arguments: `{"command":"npm run dev","background":true}`},
 		engine.ShellUpdated{At: t0, ID: "shell-1", Command: "npm run dev", State: engine.ShellRunning, CallID: "c1", Started: t0},
 		core.ToolCalled{At: t0, CallID: "c2", Name: "wait_shell", Arguments: `{"shell_ids":["shell-1"],"timeout_ms":1000}`},
