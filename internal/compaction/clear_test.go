@@ -40,6 +40,7 @@ func TestClear_ReplayDeadline(t *testing.T) {
 		live, replay []llm.Item
 	}{
 		{"steer", []llm.Item{sys, slow, waiting, steer, answer, progress}, []llm.Item{sys, slow, waiting, steer, answer}},
+		{"rewound steer", []llm.Item{sys, slow, waiting}, []llm.Item{sys, slow}},
 		{"parallel", []llm.Item{sys, slow, fast, finished, progress}, []llm.Item{sys, slow, fast, waiting, finished}},
 		{"completed", []llm.Item{sys, slow, waiting, steer, answer, progress, result("slow", "private")}, []llm.Item{sys, slow, waiting, steer, answer, result("slow", "rerendered")}},
 	} {

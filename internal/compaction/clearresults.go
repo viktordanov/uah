@@ -22,9 +22,8 @@ func ClearProgress(result llm.ToolResult) bool {
 		strings.HasPrefix(text, "Still running after ") && strings.Contains(text, ". The call continues in the background, and its result arrives in a later turn.")
 }
 
-// Only the coordinator's deadline updates can change position or disappear
-// on replay. A steer can commit a placeholder before the deadline, and a
-// parallel result can move ahead of an uncommitted placeholder.
+// Both kinds of progress can disappear: a rewind can remove the turn
+// that committed the running placeholder even before the deadline.
 func (rec *Record) saveClearShape(input []llm.Item) error {
 	if rec.Covered == 0 {
 		return nil
@@ -32,7 +31,7 @@ func (rec *Record) saveClearShape(input []llm.Item) error {
 	covered := input[1 : 1+rec.Covered]
 	if !slices.ContainsFunc(covered, func(item llm.Item) bool {
 		result, ok := item.Data.(llm.ToolResult)
-		return ok && ClearProgress(result) && result.Output[0].Value != contextbuilder.ToolCallRunningPayload
+		return ok && ClearProgress(result)
 	}) {
 		return nil
 	}
