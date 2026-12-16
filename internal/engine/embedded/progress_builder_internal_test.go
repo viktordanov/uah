@@ -6,12 +6,40 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
 )
+
+func TestProgressBuilderLegacyDeadline(t *testing.T) {
+	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
+	waiting := compaction.MarkProgress(factResult("cli", contextbuilder.ToolCallRunningPayload))
+	done := factResult("cli", progressPayload)
+	input := []llm.Item{{}, call, waiting, {Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "steer"}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "waiting"}}}
+	live := append(input, compaction.MarkProgress(done))
+	rec, err := compaction.NewClear(live, time.Now())
+	require.NoError(t, err)
+	rec.MarkedProgress = false
+	rec.ClearedResults = newToolHistory().clearedDesktopCalls(live[1:], true)
+	require.Equal(t, []string{"cli"}, rec.ClearedResults)
+	// The bytes are identical, but the result in the deadline's slot
+	// now completes the old call. The saved pending count is unsafe.
+	replay := append(input, done, call, factResult("cli", "fresh"))
+	hash, err := compaction.Hash(replay[1 : 1+rec.Covered])
+	require.NoError(t, err)
+	require.Equal(t, rec.Hash, hash)
+	client := &recordingClient{}
+	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+	require.NoError(t, err)
+	c := compactor{ctx: t.Context(), next: sw, record: &rec, emit: func(core.Event) {}}
+	_, err = c.Respond(t.Context(), llm.Request{Input: replay}, llm.RequestOptions{})
+	require.ErrorContains(t, err, "/clear")
+	require.Empty(t, client.reqs)
+}
 
 func TestProgressBuilderLegacyOverlap(t *testing.T) {
 	build := func(b contextbuilder.Builder, text string) []llm.Item {

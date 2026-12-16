@@ -215,7 +215,12 @@ func (r Record) matches(covered []llm.Item) error {
 			return ErrMismatch
 		}
 
-		return nil
+		// With pending calls, a terminal result identical to a missing
+		// deadline can match even the full hash. Require the structural
+		// count and shape below before trusting that pending count.
+		if len(r.ClearedResults) == 0 {
+			return nil
+		}
 	}
 	// A terminal result can take a missing deadline's exact slot and
 	// call ID. The summary still expects that terminal result in its
