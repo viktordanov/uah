@@ -274,12 +274,12 @@ func (s *State) reindexPages() {
 func (s *State) cutArchive(i int) {
 	n := i
 	pages := s.archive.pages
-	for j := len(pages) - 1; j >= 0; j-- {
-		if n < pages[j].n {
+	for j, page := range slices.Backward(pages) {
+		if n < page.n {
 			pages = pages[j+1:]
 			break
 		}
-		n -= pages[j].n
+		n -= page.n
 	}
 	dropped := len(s.archive.pages) - len(pages)
 	if dropped == 0 {
