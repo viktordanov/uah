@@ -29,6 +29,9 @@ import (
 // Exercise the real session socket and peer check in a foreground command.
 // Decline list_apps before it can launch any desktop service.
 func TestBridge_ComputerUse(t *testing.T) {
+	if !sandbox.ProcIsolated() {
+		t.Skip("the desktop bridge requires process isolation")
+	}
 	bin := filepath.Join(t.TempDir(), "uah")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "github.com/viktordanov/uah/cmd/uah")
 	out, err := build.CombinedOutput()
