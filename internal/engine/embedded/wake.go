@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -13,8 +14,10 @@ import (
 	"github.com/viktordanov/uah-core/harness/coordinator"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/tool/bash"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
 )
@@ -40,6 +43,17 @@ type progressBuilder struct {
 	job      operation.ID
 	pending  map[marker][]llm.ToolResultOutput
 	built    map[marker]position
+}
+
+type requestBinder = func(context.Context, session.TurnID) context.Context
+
+func (c *compactor) progressBuilder(builder contextbuilder.Builder, wake *coordinator.WakePolicy, bind requestBinder) (contextbuilder.Builder, requestBinder) {
+	if !c.source.desktopBridge {
+		return builder, bind
+	}
+	b := withReplayableProgress(builder, wake, c.history)
+
+	return b, b.bind(bind)
 }
 
 func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, history *toolHistory) *progressBuilder {
@@ -70,6 +84,7 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 		}
 		b.history.mu.Unlock()
 		b.job = ""
+
 		return
 	}
 	b.Builder.AddToolResult(id, payload, running)
@@ -102,8 +117,8 @@ func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 		if b.pending[at] == nil || p.result == 0 {
 			continue
 		}
-		r := result.Request.Input[p.result].Data.(llm.ToolResult)
-		if len(r.Output) == 1 && r.Output[0].Kind == llm.ToolResultText && r.Output[0].Value == contextbuilder.ToolCallRunningPayload {
+		r, ok := result.Request.Input[p.result].Data.(llm.ToolResult)
+		if ok && len(r.Output) == 1 && r.Output[0].Kind == llm.ToolResultText && r.Output[0].Value == contextbuilder.ToolCallRunningPayload {
 			r.Output = b.pending[at]
 			result.Request.Input[p.result].Data = r
 			b.built[at] = p
@@ -116,6 +131,39 @@ func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	}
 
 	return result, err
+}
+
+type deadlinePositions struct{}
+
+// Bind only positions verified by this build, not text that a command
+// could have printed. Each build owns a new map, immutable after binding.
+func (b *progressBuilder) bind(next requestBinder) requestBinder {
+	return func(ctx context.Context, id session.TurnID) context.Context {
+		ctx = next(ctx, id)
+		if len(b.built) != 0 {
+			ctx = context.WithValue(ctx, deadlinePositions{}, b.built)
+		}
+		return ctx
+	}
+}
+
+// A summary can cover the running placeholder before its deadline fires.
+// Deliver the update like any late result of a summarized call, only in
+// this request. A clear covers the call itself: never restore its output.
+func summarizedProgress(ctx context.Context, input, view []llm.Item, floor, covered int) []llm.Item {
+	built, _ := ctx.Value(deadlinePositions{}).(map[marker]position)
+	var indices []int
+	for _, p := range built {
+		if p.call > floor && p.result <= covered {
+			indices = append(indices, p.result)
+		}
+	}
+	slices.Sort(indices)
+	for _, i := range indices {
+		view = append(view, compaction.ProjectTail(input[i:i+1], compaction.Record{})...)
+	}
+
+	return view
 }
 
 // wakePolicy is the coordinator's wake policy: the model is not woken just

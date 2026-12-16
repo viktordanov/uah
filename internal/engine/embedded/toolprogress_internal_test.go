@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -70,6 +71,33 @@ func TestDesktopDeadlineReusedID(t *testing.T) {
 		require.Equal(t, "job1", request.Request.Input[2].Data.(llm.ToolResult).Output[0].Value)
 		require.Equal(t, []string{contextbuilder.ToolCallRunningPayload, "job2"}[i], request.Request.Input[4].Data.(llm.ToolResult).Output[0].Value)
 	}
+}
+
+func TestDesktopDeadlineSummary(t *testing.T) {
+	h := newToolHistory()
+	wake := wakePolicy(time.Second, 0, 0, nil)
+	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+	ops := startDeadlineShell(t, h, "first", "job", b)
+	b.Commit()
+	before, err := b.Build()
+	require.NoError(t, err)
+	rec, err := compaction.NewRecord(before.Request.Input, "summary", compaction.TriggerAuto, "test", time.Now())
+	require.NoError(t, err)
+	wake.Progress(ops)
+	b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload + "\nprivate tail"}}, false)
+	request, err := b.Build()
+	require.NoError(t, err)
+	ctx := b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })(t.Context(), "next")
+	c := &compactor{record: &rec, history: h}
+	_, view := c.applyPinned(ctx, request.Request.Input)
+	require.Len(t, view, 3)
+	require.Contains(t, view[2].Data.(llm.Message).Text, "private tail")
+	require.Len(t, c.apply(before.Request.Input), 2, "replay has no transient notice")
+	clear, err := compaction.NewClear(before.Request.Input, time.Now())
+	require.NoError(t, err)
+	c.record = &clear
+	_, view = c.applyPinned(ctx, request.Request.Input)
+	require.Len(t, view, 1, "clear must discard the update")
 }
 
 func TestDesktopDeadlineEffortUpdate(t *testing.T) {

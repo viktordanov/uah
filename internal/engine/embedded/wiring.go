@@ -249,9 +249,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 
 	builder := newContextBuilder(registry, model, req)
 	wake := wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents)
-	if comp.source.desktopBridge {
-		builder = withReplayableProgress(builder, &wake, comp.history)
-	}
+	builder, bind := comp.progressBuilder(builder, &wake, s.log.bindCursor)
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
 		builder.AddTool(t)
 	}
@@ -268,7 +266,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		Restored:              s.restored,
 		Recovery:              s.recovery(),
 		UnrecordedCallError:   errUnknownOutcome.Error(),
-		RequestContext:        s.log.bindCursor,
+		RequestContext:        bind,
 		Sessions:              s.store,
 		ContextBuilder:        builder,
 		LLM:                   prefetch.holdDesktop(comp),

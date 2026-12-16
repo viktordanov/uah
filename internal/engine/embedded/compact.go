@@ -373,7 +373,7 @@ func (c *compactor) autoLimit() int64 {
 // compacts again when it is over the limit (dueLocked), and the mismatch is
 // reported once.
 func (c *compactor) apply(input []llm.Item) []llm.Item {
-	out, _ := c.applied(input)
+	out, _, _ := c.applied(input)
 
 	return out
 }
@@ -382,7 +382,8 @@ func (c *compactor) apply(input []llm.Item) []llm.Item {
 // to in ctx (withEffortPin): the effort the covered history last set with
 // an update, which the compaction drops (adaptive.go).
 func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.Context, []llm.Item) {
-	out, covered := c.applied(input)
+	out, covered, floor := c.applied(input)
+	out = summarizedProgress(ctx, input, out, floor, len(covered))
 	if effort := compaction.Configured(covered); effort != "" {
 		ctx = withEffortPin(ctx, effort)
 	}
@@ -390,27 +391,27 @@ func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.
 	return ctx, out
 }
 
-// applied is apply, with the items the compaction covered (none when it
-// did not apply).
-func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item) {
+// applied returns the projected view, covered items and clear floor.
+func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item, int) {
 	c.mu.Lock()
 	input = c.expandLocked(input)
 	c.settleLocked(input)
 	if c.record == nil {
 		c.mu.Unlock()
-		return input, nil
+		return input, nil, 0
 	}
 	out, n, err := c.projectLocked(input)
 	if err == nil {
+		floor := c.record.Floor
 		c.mu.Unlock()
-		return out, input[1 : 1+n]
+		return out, input[1 : 1+n], floor
 	}
 	again := c.job != nil
 	c.stale = true
 	c.mu.Unlock()
 	c.reportStale(err, again)
 
-	return input, nil
+	return input, nil, 0
 }
 
 // reportStale reports, once, that the record does not match the history
