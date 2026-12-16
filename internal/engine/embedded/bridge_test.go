@@ -39,83 +39,18 @@ func TestBridge_ComputerUse(t *testing.T) {
 	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
 		t.Run(string(mode), func(t *testing.T) { testDesktopCLI(t, mode, bin) })
 	}
-	t.Run("steer", func(t *testing.T) { testDesktopDeadline(t, bin, true) })
-	t.Run("deadline", func(t *testing.T) { testDesktopDeadline(t, bin, false) })
-	t.Run("follow-up", func(t *testing.T) { testDesktopFollowUp(t, bin) })
+	t.Run("deadline", func(t *testing.T) { testDesktopDeadline(t, bin) })
 	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin) })
-	t.Run("cleared-deadline", func(t *testing.T) { testClearedDeadline(t, bin) })
 }
 
-const desktopTestHold = 3 * time.Second
-
-func testClearedDeadline(t *testing.T, bin string) {
-	t.Helper()
-	const command = `./uah tool call computer_use '{"action":"list_apps"}'
-while [ ! -f release ]; do sleep 0.02; done`
-	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "fresh answer"}, fakellm.Reply{Text: "done"})
-	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
-	eng := bridgeEngine(t, e, func(c *embedded.Config) {
-		c.MCP, c.ComputerUse, c.WakeHold = nil, true, desktopTestHold
-	})
-	s, err := session.Open(t.Context(), eng, session.Options{
-		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
-	})
-	require.NoError(t, err)
-	defer s.Close()
-	ev := &events{t: t, s: s}
-	_, err = s.Submit("start old script")
-	require.NoError(t, err)
-	ev.until("script consent", isA[session.ApprovalRequested])
-	require.NoError(t, s.Clear())
-	_, err = s.SteerNow("fresh task")
-	require.NoError(t, err)
-	waitSeen(t, e.llm, 2)
-	require.Contains(t, e.llm.Requests()[1].UserTexts, "fresh task")
-	require.Never(t, func() bool { return len(e.llm.Requests()) > 2 }, desktopTestHold+500*time.Millisecond, 20*time.Millisecond)
-	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
-	ev.finished()
-}
-
-func testDesktopFollowUp(t *testing.T, bin string) {
-	t.Helper()
-	const command = `./uah tool call computer_use '{"action":"list_apps"}'
-while [ ! -f release ]; do sleep 0.02; done`
-	e := newEnv(t, fakellm.Reply{Commands: []string{command}},
-		fakellm.Reply{Commands: []string{"echo competing"}},
-		fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"})
-	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
-	eng := bridgeEngine(t, e, func(c *embedded.Config) {
-		c.MCP, c.ComputerUse = nil, true
-	})
-	s, err := session.Open(t.Context(), eng, session.Options{
-		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
-	})
-	require.NoError(t, err)
-	defer s.Close()
-	ev := &events{t: t, s: s}
-	_, err = s.Submit("start command")
-	require.NoError(t, err)
-	prompt := ev.until("script consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
-	_, err = s.SteerNow("try another command")
-	require.NoError(t, err)
-	f := ev.until("refused steer", isA[core.ToolFinished]).(core.ToolFinished)
-	require.Contains(t, f.Detail, "pending desktop action")
-	require.Never(t, func() bool { return len(e.llm.Requests()) > 2 }, 250*time.Millisecond, 10*time.Millisecond)
-	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
-	waitSeen(t, e.llm, 3)
-	require.Contains(t, strings.Join(e.llm.Requests()[2].ToolOutputs, " "), "pending desktop action")
-	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
-	ev.finished()
-}
-
-func testDesktopDeadline(t *testing.T, bin string, steer bool) {
+func testDesktopDeadline(t *testing.T, bin string) {
 	t.Helper()
 	const command = `./uah tool call computer_use '{"action":"list_apps"}'
 while [ ! -f release ]; do sleep 0.02; done`
 	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"})
 	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
 	eng := bridgeEngine(t, e, func(c *embedded.Config) {
-		c.MCP, c.ComputerUse, c.WakeHold = nil, true, desktopTestHold
+		c.MCP, c.ComputerUse, c.WakeHold = nil, true, 2*time.Second
 	})
 	s, err := session.Open(t.Context(), eng, session.Options{
 		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
@@ -126,21 +61,12 @@ while [ ! -f release ]; do sleep 0.02; done`
 	_, err = s.Submit("start command")
 	require.NoError(t, err)
 	prompt := ev.until("script consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
-	require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, desktopTestHold+500*time.Millisecond, 20*time.Millisecond)
-	if steer {
-		_, err = s.SteerNow("show progress")
-		require.NoError(t, err)
-	} else {
-		require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
-	}
+	// Consent is still open when Bash reports its ordinary deadline.
 	waitSeen(t, e.llm, 2)
-	progress := e.llm.Requests()[1]
-	if steer {
-		require.Contains(t, progress.UserTexts, "show progress")
-		require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
-	}
-	require.Contains(t, strings.Join(progress.UserTexts, " "), "Still running after")
-	require.Contains(t, strings.Join(progress.UserTexts, " "), "kill -- -")
+	progress := strings.Join(e.llm.Requests()[1].ToolOutputs, " ")
+	require.Contains(t, progress, "Still running after")
+	require.Contains(t, progress, "kill -- -")
+	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
 	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
 	ev.finished()
 }
@@ -149,10 +75,10 @@ func testDesktopClear(t *testing.T, bin string) {
 	t.Helper()
 	const command = `./uah tool call computer_use '{"action":"list_apps"}'
 echo private-desktop-result`
-	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})
+	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})
 	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
 	eng := bridgeEngine(t, e, func(c *embedded.Config) {
-		c.MCP, c.ComputerUse, c.WakeHold = nil, true, desktopTestHold
+		c.MCP, c.ComputerUse, c.WakeHold = nil, true, 2*time.Second
 	})
 	s, err := session.Open(t.Context(), eng, session.Options{
 		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
@@ -163,14 +89,14 @@ echo private-desktop-result`
 	_, err = s.Submit("old task")
 	require.NoError(t, err)
 	ev.until("script consent", isA[session.ApprovalRequested])
-	require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, desktopTestHold+500*time.Millisecond, 20*time.Millisecond)
+	waitSeen(t, e.llm, 2)
 	require.NoError(t, s.Clear())
 	ev.finished()
 	id := s.ID()
 	require.NoError(t, s.Close())
 	resumed, events := e.open(t, e.compacting(0), id)
 	ask(t, resumed, events, "fresh")
-	for _, req := range e.llm.Requests()[1:] {
+	for _, req := range e.llm.Requests()[2:] {
 		require.NotContains(t, strings.Join(req.UserTexts, " "), "old task")
 		require.NotContains(t, strings.Join(req.UserTexts, " "), "private-desktop-result")
 		require.NotContains(t, strings.Join(req.ToolOutputs, " "), "private-desktop-result")

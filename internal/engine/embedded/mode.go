@@ -145,7 +145,13 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 			return w.permissionUpdate(ctx, req, state.mode, f)
 		})
 		note := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleDeveloper, Text: text}}
-		at := permissionPosition(ctx, model.Input)
+		at := len(model.Input)
+		for i, item := range slices.Backward(model.Input) {
+			if (compaction.IsUserMessage(item) && !compaction.IsHeartbeat(item)) || permissionGuidance(item) != "" {
+				at = i + 1
+				break
+			}
+		}
 		model.Input = slices.Insert(slices.Clip(model.Input), at, note)
 
 		return model
@@ -165,32 +171,6 @@ func (w *wiring) permissionRequest(req core.Request) func(context.Context, llm.R
 			}
 		}
 	}
-}
-
-// Deadline notes are user-role messages only on the wire. Match by user
-// ordinal, since skill projection can remove intervening developer items.
-func permissionPosition(ctx context.Context, input []llm.Item) int {
-	var notes []progressNote
-	if r := currentProgress(ctx); r != nil && r.projected != nil {
-		notes = r.projected.notes
-	}
-	at, users := len(input), 0
-	for i, item := range input {
-		if compaction.IsUserMessage(item) {
-			if len(notes) > 0 && notes[0].users == users {
-				notes = notes[1:]
-				continue
-			}
-			users++
-			if !compaction.IsHeartbeat(item) {
-				at = i + 1
-			}
-		} else if permissionGuidance(item) != "" {
-			at = i + 1
-		}
-	}
-
-	return at
 }
 
 func (w *wiring) permissionsCurrent(req core.Request, state permissionState) bool {

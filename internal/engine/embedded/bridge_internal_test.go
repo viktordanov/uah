@@ -59,7 +59,7 @@ func TestBridge_ClearBeforeShellStart(t *testing.T) {
 	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer c.computer.Close()
 	comp := &compactor{forgetDesktop: c.computer.ForgetObservation}
-	c.prefetch = &prefetcher{clearing: comp.clearing}
+	c.clearing = comp.clearing
 	op := shellStatus(t, "turn", "call", "ok").Operations[0]
 	op.Status = operation.StatusReady
 	comp.reserveClear()
@@ -70,23 +70,15 @@ func TestBridge_ClearBeforeShellStart(t *testing.T) {
 
 func TestBridge_RetireBeforeClientReturns(t *testing.T) {
 	c := newCommands(t.Context(), 0)
-	c.prefetch, _, _ = newTestPrefetcher(t.Context())
 	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer computer.Close()
-	s := &desktopScript{id: "shell", command: computer.NewCommand("check.sh"), stop: func() {}}
+	ctx, cancel := context.WithCancel(t.Context())
+	s := &desktopScript{id: "shell", peer: "42@1", command: computer.NewCommand("check.sh"), ctx: ctx, stop: cancel}
 	c.scripts[s.id] = s
-	first, ok := c.holdScript(s)
-	require.True(t, ok)
-	last, ok := c.holdScript(s)
-	require.True(t, ok)
-	first()
-	require.Equal(t, 1, c.prefetch.desktopCount)
+	require.Same(t, s, c.scriptFor(t.Context(), s.peer))
 	c.note(operation.Operation{ID: s.id, Type: operation.TypeShell, Status: operation.StatusCompleted})
-	require.Zero(t, c.prefetch.desktopCount)
-	_, ok = c.holdScript(s)
-	require.False(t, ok)
-	last()
-	require.Zero(t, c.prefetch.desktopCount)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Nil(t, c.scriptFor(t.Context(), s.peer))
 }
 
 func TestBridge_ClearDuringFirstDesktopHook(t *testing.T) {
@@ -165,6 +157,12 @@ func TestBridge_DesktopScope(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("expected foreground command consent")
 	}
+	// A normal Bash deadline may wake the model while this prompt is
+	// open. Neither a direct call nor a second script can race it.
+	_, err = computer.Call(client, req.Arguments)
+	require.ErrorContains(t, err, "busy")
+	_, err = computer.NewCommand("another.sh").Call(client, req.Arguments, nil)
+	require.ErrorContains(t, err, "busy")
 	c.mu.Lock()
 	c.retireScript("active")
 	c.mu.Unlock()

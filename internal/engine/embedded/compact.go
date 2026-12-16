@@ -197,9 +197,6 @@ func (c *compactor) stop() error {
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
 	ctx, req, view, err := c.beginResponse(ctx, req, opts)
-	if errors.Is(err, errDesktopHeld) {
-		return llm.Response{Stop: llm.StopComplete}, nil
-	}
 	if err != nil {
 		return llm.Response{}, err
 	}
@@ -251,11 +248,11 @@ func (c *compactor) afterAutoLocked(input int64) *engine.AutoCompactionStopped {
 
 // startOrJoinLocked returns the job in progress, or a new one when a
 // compaction is due. A reserved clear's developer inputs are recorded.
-func (c *compactor) startOrJoinLocked(progress *progressRequest, req llm.Request, opts llm.RequestOptions, boundary toolBoundary, cursor localfile.Cursor) *compactionJob {
+func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, boundary toolBoundary, cursor localfile.Cursor) *compactionJob {
 	if c.job != nil {
 		return c.job
 	}
-	trigger, used, ok := c.dueLocked(progress, req.Input, req.Tools)
+	trigger, used, ok := c.dueLocked(req.Input, req.Tools)
 	if !ok {
 		return nil
 	}
@@ -277,7 +274,7 @@ func (c *compactor) startOrJoinLocked(progress *progressRequest, req llm.Request
 // context in use. Automatic compaction needs something new to summarize, so
 // a history that stays large after compacting does not compact on every
 // request. It holds c.mu.
-func (c *compactor) dueLocked(progress *progressRequest, input []llm.Item, tools []llm.Tool) (compaction.Trigger, int64, bool) {
+func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Trigger, int64, bool) {
 	input = c.expandLocked(input)
 	c.settleLocked(input)
 	covered, view, last := 0, input, c.used
@@ -298,21 +295,6 @@ func (c *compactor) dueLocked(progress *progressRequest, input []llm.Item, tools
 		// compacted one: estimate it, so a history over the limit compacts
 		// again instead of overflowing the window.
 		last = 0
-	}
-	if progress != nil {
-		// Use a disposable projection. Only admission can mark notices
-		// delivered, and the summary still covers the replayable input.
-		estimate := progressRequest{deadlines: progress.deadlines}
-		if last == 0 {
-			// A measured request already includes its notes even when the
-			// model returned no output to delimit the incremental tail.
-			estimate.prior = progress.prior
-		}
-		record := c.record
-		if c.stale {
-			record = nil
-		}
-		view = estimate.project(view, input, record, c.history)
 	}
 	used := c.estimatorLocked(tools).InUse(compaction.ProjectGoalSkills(view), last)
 	if c.pending != "" {
@@ -391,7 +373,7 @@ func (c *compactor) autoLimit() int64 {
 // compacts again when it is over the limit (dueLocked), and the mismatch is
 // reported once.
 func (c *compactor) apply(input []llm.Item) []llm.Item {
-	out, _, _ := c.applied(input)
+	out, _ := c.applied(input)
 
 	return out
 }
@@ -400,15 +382,7 @@ func (c *compactor) apply(input []llm.Item) []llm.Item {
 // to in ctx (withEffortPin): the effort the covered history last set with
 // an update, which the compaction drops (adaptive.go).
 func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.Context, []llm.Item) {
-	out, covered, record := c.applied(input)
-	if r := currentProgress(ctx); r != nil && (len(r.deadlines) != 0 || len(r.prior.notes) != 0) {
-		// In the fallback path the notes look like user messages. Save
-		// the real inputs before projection so actual steers win.
-		tail := turnTail{}.after(input)
-		tail.Results = tail.Results || len(r.deadlines) != 0
-		r.routing = &tail
-	}
-	out = currentProgress(ctx).project(out, input, record, c.history)
+	out, covered := c.applied(input)
 	if effort := compaction.Configured(covered); effort != "" {
 		ctx = withEffortPin(ctx, effort)
 	}
@@ -416,27 +390,27 @@ func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.
 	return ctx, out
 }
 
-// applied returns the projected view, covered items and the record used.
-func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item, *compaction.Record) {
+// applied is apply, with the items the compaction covered (none when it
+// did not apply).
+func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item) {
 	c.mu.Lock()
 	input = c.expandLocked(input)
 	c.settleLocked(input)
 	if c.record == nil {
 		c.mu.Unlock()
-		return input, nil, nil
+		return input, nil
 	}
 	out, n, err := c.projectLocked(input)
 	if err == nil {
-		record := c.record
 		c.mu.Unlock()
-		return out, input[1 : 1+n], record
+		return out, input[1 : 1+n]
 	}
 	again := c.job != nil
 	c.stale = true
 	c.mu.Unlock()
 	c.reportStale(err, again)
 
-	return input, nil, nil
+	return input, nil
 }
 
 // reportStale reports, once, that the record does not match the history

@@ -122,24 +122,6 @@ func TestPreparedModesClearOrder(t *testing.T) {
 		assert.Equal(t, in[:2], out.Input[:2])
 		assert.Contains(t, out.Input[2].Data.(llm.Message).Text, "Current permission mode: read-only.")
 		assert.Equal(t, in[2], out.Input[3])
-		progress := &progressRequest{deadlines: map[marker]deadlineUpdate{
-			{id: "job", n: 1}: {call: 1, output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}},
-		}}
-		ctx := context.WithValue(t.Context(), progressRequestKey{}, progress)
-		view := progress.project(in, in, nil, nil)
-		withProgress := call(ctx, llm.Request{Input: view})
-		require.Equal(t, out.Input, withProgress.Input[:len(out.Input)])
-		// Even a user who pasted the identical text still moves guidance.
-		again := call(ctx, llm.Request{Input: append(view, view[len(view)-1])})
-		require.Equal(t, out.Input[2], again.Input[len(again.Input)-1])
-		// A covered result can stop being a user-role orphan note when a
-		// later tool call reuses its ID. Recompute the position on replay.
-		retained := &progressRequest{prior: *progress.projected}
-		ctx = context.WithValue(t.Context(), progressRequestKey{}, retained)
-		changed := []llm.Item{factResult("old", "late"), in[1], in[2], msg(llm.RoleUser, "steer"), in[2]}
-		replayed := retained.project(changed, changed, nil, nil)
-		latest := call(ctx, llm.Request{Input: replayed})
-		require.Equal(t, out.Input[2], latest.Input[len(latest.Input)-2])
 	}
 }
 

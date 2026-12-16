@@ -405,16 +405,14 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, req *toolbrid
 	if script == nil {
 		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
 	}
-	// Mark before holdScript rechecks the generation. A concurrent clear
+	// Mark before rechecking the generation. A concurrent clear
 	// either sees this shell or stops the request before the first hook.
 	if h := s.desktop.history; h != nil {
 		h.markScript(script.id)
 	}
-	finish, ok := s.desktop.holdScript(script)
-	if !ok {
+	if script.ctx.Err() != nil || !script.command.Current() {
 		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
 	}
-	defer finish()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(script.ctx, cancel) //nolint:contextcheck // cancel on command exit as well as socket disconnect

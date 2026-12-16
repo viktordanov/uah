@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -63,14 +62,9 @@ type prefetcher struct {
 	pending          map[string]*decision
 	running          map[operation.ID]bool // value is true for a desktop operation
 	desktopCount     int
-	scriptCount      int
-	scriptsDone      chan struct{}
-	scriptEnded      time.Time
-	scriptAtRequest  bool
 	busyAtRequest    bool
 	desktopAtRequest bool
 	steered          bool
-	steerAtRequest   bool
 	holdRequest      bool
 }
 
@@ -143,11 +137,7 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 		p.mu.Lock()
 		p.busyAtRequest = len(p.running) != 0
 		p.desktopAtRequest = p.desktopCount != 0
-		// A completion can rebuild the request in the gap between two
-		// actions. Keep the original quiet period across that rebuild.
-		p.scriptAtRequest = p.scriptCount != 0 || (p.busyAtRequest && time.Since(p.scriptEnded) < scriptQuiet)
-		p.holdRequest = (p.desktopAtRequest || p.scriptAtRequest) && !p.steered
-		p.steerAtRequest = p.steered
+		p.holdRequest = p.desktopAtRequest && !p.steered
 		p.steered = false
 		p.mu.Unlock()
 
@@ -176,121 +166,6 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	p.start(calls)
 }
 
-// A foreground command can enter desktop consent after Bash's wake
-// deadline was scheduled. Unlike a direct desktop job, finishing the
-// action does not itself wake the model: the shell can keep running.
-func (p *prefetcher) beginScriptAction() func() {
-	if p == nil {
-		return func() {}
-	}
-	p.mu.Lock()
-	if p.scriptCount == 0 {
-		p.scriptsDone = make(chan struct{})
-	}
-	p.scriptCount++
-	p.desktopCount++
-	p.mu.Unlock()
-
-	return func() {
-		p.mu.Lock()
-		p.desktopCount--
-		p.scriptCount--
-		if p.scriptCount == 0 {
-			close(p.scriptsDone)
-			p.scriptsDone = nil
-			p.scriptEnded = time.Now()
-		}
-		p.mu.Unlock()
-	}
-}
-
-const scriptQuiet = 300 * time.Millisecond
-
-type scriptGateKey struct{}
-
-// A script may start during compaction or a turn barrier. Hold the same
-// lock as beginScriptAction through the claim, in the order already used
-// by start (prefetcher, then compactor). Waiting for consent releases
-// both locks and requires a fresh policy check before admission.
-func lockScriptAdmission(ctx context.Context) (unlock func(), recheck bool, err error) {
-	p, _ := ctx.Value(scriptGateKey{}).(*prefetcher)
-	if p == nil {
-		return func() {}, false, nil
-	}
-	p.mu.Lock()
-	if currentProgress(ctx).superseded(p.steerAtRequest) {
-		return p.mu.Unlock, false, errDesktopHeld
-	}
-	if p.steerAtRequest || p.scriptCount == 0 {
-		return p.mu.Unlock, false, nil
-	}
-	p.mu.Unlock()
-	hold, err := p.waitForScripts(ctx)
-	if err != nil {
-		return func() {}, false, err
-	}
-	if hold {
-		if r := currentProgress(ctx); r != nil {
-			r.skipped.Store(true)
-		}
-		return func() {}, false, errDesktopHeld
-	}
-
-	// Recheck policy after waiting for the script to finish.
-	return func() {}, true, nil
-}
-
-// A script can keep running after an action. Deliver an expired deadline
-// immediately when the action ends. For other follow-ups, group adjacent
-// actions so a refusal doesn't trigger another request between each pair.
-func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	// A shell can start its first action between ItemTurn and Respond.
-	// Only explicit steering can interrupt that newly pending consent.
-	if p.steerAtRequest || (!p.scriptAtRequest && p.scriptCount == 0) {
-		return p.holdRequest, ctx.Err()
-	}
-	request := currentProgress(ctx)
-	var changed <-chan struct{}
-	if request != nil {
-		changed = request.changed
-	}
-	for ctx.Err() == nil {
-		select {
-		case <-changed:
-			// A new input is already queued. Finish the stale turn
-			// locally, retaining any undelivered deadlines for the rebuild.
-			request.skipped.Store(true)
-			return true, ctx.Err()
-		default:
-		}
-		var ready <-chan time.Time
-		done := p.scriptsDone
-		if done == nil {
-			remaining := scriptQuiet - time.Since(p.scriptEnded)
-			if remaining <= 0 || (request != nil && len(request.deadlines) != 0) {
-				break
-			}
-			ready = time.After(remaining)
-		}
-		p.mu.Unlock()
-		select {
-		case <-ctx.Done():
-		case <-changed:
-		case <-done:
-		case <-ready:
-		}
-		p.mu.Lock()
-	}
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	p.desktopAtRequest = p.desktopCount != 0
-
-	return p.desktopAtRequest || len(p.running) == 0, nil
-}
-
 // A steer breaks the coordinator's hold. A refused competing call then
 // schedules an automatic follow-up. Complete that empty turn locally:
 // desktop completion supplies a new input and a fresh request with the
@@ -301,10 +176,9 @@ func (p *prefetcher) holdDesktop(next *compactor) llm.Adapter {
 	}
 
 	return adapterFunc(func(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
-		hold, err := p.waitForScripts(ctx)
-		if err != nil {
-			return llm.Response{}, err
-		}
+		p.mu.Lock()
+		hold := p.holdRequest
+		p.mu.Unlock()
 		if hold {
 			// Recovery treats an answered turn after a reset marker as
 			// evidence that the reset took effect. Commit that cut even
@@ -318,7 +192,7 @@ func (p *prefetcher) holdDesktop(next *compactor) llm.Adapter {
 			return llm.Response{Stop: llm.StopComplete}, nil
 		}
 
-		return next.Respond(context.WithValue(ctx, scriptGateKey{}, p), req, opts)
+		return next.Respond(ctx, req, opts)
 	})
 }
 

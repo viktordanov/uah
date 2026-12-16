@@ -80,49 +80,20 @@ func TestCompactor_RestoredOutputsInvalidateEarlierUsage(t *testing.T) {
 			input = []llm.Item{sys, call("sibling"), call("reused"), result("sibling", large), result("reused", "old")}
 		}
 		input = append(input, call("other"), result("other", "ok"))
-		_, _, due := c.dueLocked(nil, input, nil)
+		_, _, due := c.dueLocked(input, nil)
 		require.False(t, due)
 		require.Equal(t, int64(500), c.used)
 		input = append(input, call("reused"), result("reused", "new"))
-		trigger, used, due := c.dueLocked(nil, input, nil)
+		trigger, used, due := c.dueLocked(input, nil)
 		assert.True(t, due)
 		assert.Equal(t, compaction.TriggerAuto, trigger)
 		assert.Equal(t, c.estimatorLocked(nil).Request(input), used)
 		assert.Zero(t, c.used, "retain the invalidation through a failed or canceled request")
 		assert.NotEmpty(t, prior.Hidden(), "a rewind can make the saved record unambiguous again")
-		_, _, due = c.dueLocked(nil, input, nil)
+		_, _, due = c.dueLocked(input, nil)
 		assert.True(t, due)
 		c.used = 999 // a response has now measured the restored view
-		_, _, due = c.dueLocked(nil, input, nil)
+		_, _, due = c.dueLocked(input, nil)
 		assert.False(t, due, "respect newer usage for an unchanged view")
 	}
-}
-
-func TestCompactorDeadlineSizing(t *testing.T) {
-	c := &compactor{next: &switcher{model: "m"}, window: 32000, settings: compaction.Settings{Percent: 90, TokenLimit: 10000}}
-	input := []llm.Item{
-		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}},
-		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "job", Name: "Bash"}},
-		factResult("job", "running"),
-	}
-	progress := &progressRequest{deadlines: map[marker]deadlineUpdate{
-		{id: "job", n: 1}: {call: 1, output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: strings.Repeat("x", 64000)}}},
-	}}
-	for _, c.used = range []int64{0, 500} {
-		_, _, due := c.dueLocked(nil, input, nil)
-		require.False(t, due)
-		trigger, used, due := c.dueLocked(progress, input, nil)
-		require.True(t, due)
-		require.Equal(t, compaction.TriggerAuto, trigger)
-		require.GreaterOrEqual(t, used, int64(16000))
-		require.Nil(t, progress.projected)
-	}
-	progress.project(input, input, nil, nil)
-	retained := &progressRequest{prior: *progress.projected}
-	c.used = 0
-	_, _, due := c.dueLocked(retained, input, nil)
-	require.True(t, due, "full estimate includes retained notes")
-	c.used = 9000
-	_, _, due = c.dueLocked(retained, input, nil)
-	require.False(t, due, "reported usage already includes retained notes")
 }

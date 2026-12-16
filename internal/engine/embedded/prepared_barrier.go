@@ -2,7 +2,6 @@ package embedded
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 
@@ -239,8 +238,6 @@ func (c *compactor) clearingLocked() bool {
 
 type permissionsPreparedKey struct{}
 
-var errDesktopHeld = errors.New("desktop follow-up superseded before admission")
-
 // Recheck a clear under the same lock that starts the provider response.
 // A reservation can arrive while applying a prior summary or checking its
 // size. Retry from the coordinator's original history and unpinned effort.
@@ -261,11 +258,6 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 			pinned = context.WithValue(pinned, permissionsPreparedKey{}, true)
 		}
 		retry, err := c.claimResponse(ctx, func() error {
-			if r := currentProgress(ctx); r != nil && r.discardedOnly {
-				// Consume the discarded deadlines on this local response.
-				// Unlike a superseded request, there is nothing to rebuild.
-				return errDesktopHeld
-			}
 			if permissions {
 				candidate = c.next.permissions(pinned, base)
 			}
@@ -288,53 +280,40 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 		if err == nil {
 			err = prepare()
 		}
-		unlock, recheck, admissionErr := lockScriptAdmission(ctx)
-		if recheck {
-			unlock()
-			continue
+		c.mu.Lock()
+		if c.clearingLocked() {
+			c.mu.Unlock()
+			return true, nil
 		}
-		if err == nil {
-			err = admissionErr
+		if failure := c.clearErr; failure != nil {
+			c.mu.Unlock()
+			return false, failure
 		}
-		wait, retry, err := c.tryClaimResponse(ctx, err)
-		unlock()
+		wait := c.afterTool.ready
+		if c.afterTool.turn != nil {
+			wait = c.afterTool.turn
+		}
 		if wait == nil {
-			return retry, err
+			if err == nil {
+				err = ctx.Err()
+			}
+			if err == nil {
+				c.afterTool.active = ctx.Done()
+				if c.scopes != nil {
+					c.scopes.claim()
+				}
+			}
+			c.mu.Unlock()
+
+			return false, err
 		}
+		c.mu.Unlock()
 		select {
 		case <-wait:
 		case <-ctx.Done():
 			return false, ctx.Err()
 		}
 	}
-}
-
-func (c *compactor) tryClaimResponse(ctx context.Context, err error) (wait <-chan struct{}, retry bool, failure error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.clearingLocked() {
-		return nil, true, nil
-	}
-	if c.clearErr != nil {
-		return nil, false, c.clearErr
-	}
-	if c.afterTool.turn != nil {
-		return c.afterTool.turn, false, nil
-	}
-	if c.afterTool.ready != nil {
-		return c.afterTool.ready, false, nil
-	}
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err == nil {
-		c.afterTool.active = ctx.Done()
-		if c.scopes != nil {
-			c.scopes.claim()
-		}
-	}
-
-	return nil, false, err
 }
 
 func (c *compactor) endResponse(ctx context.Context) {
@@ -483,7 +462,7 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			c.mu.Unlock()
 			return nil, err
 		}
-		job := c.startOrJoinLocked(currentProgress(ctx), req, opts, boundary, cursor) //nolint:contextcheck // the job deliberately outlives the request
+		job := c.startOrJoinLocked(req, opts, boundary, cursor) //nolint:contextcheck // the job deliberately outlives the request
 		c.mu.Unlock()
 		if job == nil {
 			return nil, nil

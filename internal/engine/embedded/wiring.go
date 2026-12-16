@@ -236,7 +236,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	s.store.AddObserver(comp.recordAfterTool)
 	prefetch.clearing = comp.clearing
 	w.commands.desktopFinished = opts.ScriptedDesktopFinished
-	w.commands.prefetch = prefetch
+	w.commands.clearing = comp.clearing
 	w.commands.history = comp.history
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
@@ -248,8 +248,6 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	a.prepare = w.liveInput(req)
 
 	builder := newContextBuilder(registry, model, req)
-	wake := wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents)
-	builder, bind := comp.progressBuilder(builder, &wake, s.log.bindCursor)
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
 		builder.AddTool(t)
 	}
@@ -266,14 +264,14 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		Restored:              s.restored,
 		Recovery:              s.recovery(),
 		UnrecordedCallError:   errUnknownOutcome.Error(),
-		RequestContext:        bind,
+		RequestContext:        s.log.bindCursor,
 		Sessions:              s.store,
 		ContextBuilder:        builder,
 		LLM:                   prefetch.holdDesktop(comp),
 		Tools:                 registry,
 		Operations:            operations,
-		Wake:                  wake,
-		EffortUpdate:          sw.effortFor(builder),
+		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),
+		EffortUpdate:          sw.effortUpdate,
 		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})
 	w.launch(runCtx, a, coord, obs, opts.Started, func() {

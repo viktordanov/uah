@@ -35,7 +35,7 @@ type commands struct {
 	groups          map[operation.ID]int
 	computer        *mcp.Computer
 	desktopFinished func(core.ToolFinished, string)
-	prefetch        *prefetcher
+	clearing        func() bool
 	history         *toolHistory
 	scripts         map[operation.ID]*desktopScript
 	bound           chan struct{} // wakes early socket clients when a shell starts or exits
@@ -49,37 +49,11 @@ type commands struct {
 }
 
 type desktopScript struct {
-	active  int // under commands.mu; concurrent clients share one hold
-	release func()
 	id      operation.ID
 	peer    string
 	command *mcp.ComputerCommand
 	ctx     context.Context
 	stop    context.CancelFunc
-}
-
-// Retirement and admission share the lock. A child left behind by a shell
-// must never suppress the terminal wake, even while a hook is unwinding.
-func (c *commands) holdScript(s *desktopScript) (func(), bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.scripts[s.id] != s || !s.command.Current() {
-		return nil, false
-	}
-	if s.active == 0 {
-		s.release = c.prefetch.beginScriptAction()
-	}
-	s.active++
-
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		s.active--
-		if s.active == 0 && s.release != nil {
-			s.release()
-			s.release = nil
-		}
-	}, true
 }
 
 // Only a live foreground command of this run may use the desktop. Match
@@ -141,10 +115,6 @@ func (c *commands) wakeClients() {
 // A descendant may keep a socket open after the command exits.
 func (c *commands) retireScript(id operation.ID) {
 	if s := c.scripts[id]; s != nil {
-		if s.release != nil {
-			s.release()
-			s.release = nil
-		}
 		s.stop()
 		delete(c.scripts, id)
 		c.wakeClients()
@@ -218,7 +188,7 @@ func (c *commands) bindScript(op operation.Operation) *desktopScript {
 	// Capture first: an earlier reset is pending, a later one changes
 	// the generation. Neither lets an old command run desktop hooks.
 	command := c.computer.NewCommand(state.Input.Command)
-	if p := c.prefetch; p != nil && p.clearing != nil && p.clearing() {
+	if c.clearing != nil && c.clearing() {
 		return nil
 	}
 	c.mu.Lock()
