@@ -18,10 +18,9 @@ import (
 // pickCompaction checks the compaction keys: the automatic limit (Codex's
 // 90% by default, lowered by model_auto_compact_token_limit), the summary
 // model, effort, and prompt, the kept-message cap, and the context window
-// override, which goes into the settings for the context meter; shape is
-// UAH_ELIDE_SHAPE and ledger UAH_LEDGER_TOKENS. It returns the prompt file
+// override and the experimental environment switches. It returns the prompt file
 // Setup reads when compact_prompt is not set.
-func pickCompaction(cfg config.Config, shape, ledger string, s *session.Settings) (compaction.Settings, string, error) {
+func pickCompaction(cfg config.Config, in Inputs, s *session.Settings) (compaction.Settings, string, error) {
 	c := compaction.Settings{
 		Percent: compaction.DefaultAutoPercent, TokenLimit: cfg.ModelAutoCompactTokenLimit,
 		Model: cfg.CompactModel, Effort: llm.ReasoningEffort(cfg.CompactEffort),
@@ -58,10 +57,13 @@ func pickCompaction(cfg config.Config, shape, ledger string, s *session.Settings
 	if err != nil {
 		return c, "", usage(err)
 	}
-	if c.Elision.Shape, err = pickElideShape(shape); err != nil {
+	if c.Background, err = pickOnOff(in.BackgroundCompaction, EnvBackgroundCompaction, false); err != nil {
 		return c, "", err
 	}
-	if c.LedgerTokens, err = pickLedgerTokens(ledger); err != nil {
+	if c.Elision.Shape, err = pickElideShape(in.ElideShape); err != nil {
+		return c, "", err
+	}
+	if c.LedgerTokens, err = pickLedgerTokens(in.LedgerTokens); err != nil {
 		return c, "", err
 	}
 	var file string

@@ -420,6 +420,11 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		ctx: ctx, next: sw, log: log, emit: emit, logger: cfg.Logger, before: before, remote: w.remoteCompaction(), window: cfg.ContextWindow, windows: w.e.models.Window, settings: cfg.Compaction,
 		anchor: s.anchor(), record: rec, older: records, cuts: s.cuts, resetContext: s.resetContext, clearID: s.clearID, pending: first, focus: focus, used: used, reasoned: reasoned, toolTokens: toolTokens, toolsKnown: toolsKnown,
 	}
+	// PreCompact hooks may have side effects and must run before sending
+	// any history. Keep those runs and children on the ordinary path.
+	if w.subagent || isSubagent(string(s.id)) || cfg.BeforeCompact != nil {
+		c.settings.Background = false
+	}
 	if desktop := w.mcpRun.computer; desktop != nil {
 		c.forgetDesktop = desktop.ForgetObservation
 	}
@@ -539,6 +544,8 @@ func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordin
 			obs.observe(obs.sessionID, it)
 		}
 		err := runCoordinator(ctx, coord)
+		// An unused summary must not consume the stream drain timeout.
+		a.compactor.cancelBackground()
 		a.llm.settle(5 * time.Second) // a canceled request ends promptly
 		detach()
 		if (w.subagent || isSubagent(string(obs.sessionID))) && w.emit != nil {

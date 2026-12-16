@@ -24,7 +24,7 @@ func (t turnStateTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		req.Header.Set(headerTurnState, *v)
 	}
 	resp, err := t.base.RoundTrip(req)
-	if err == nil {
+	if err == nil && !preparingSummary(req.Context()) {
 		if v := resp.Header.Get(headerTurnState); v != "" {
 			t.state.CompareAndSwap(nil, &v)
 		}

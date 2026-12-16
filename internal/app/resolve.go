@@ -76,6 +76,9 @@ type Inputs struct {
 	// LedgerTokens is UAH_LEDGER_TOKENS: the state ledger's cap in tokens,
 	// a switch for A/B runs ("" or "0": unset, the default cap).
 	LedgerTokens string
+	// BackgroundCompaction is on or off. Only an explicit opt-in can start
+	// an additional provider call before the usual limit.
+	BackgroundCompaction string
 	// ModelVerbosity is --model-verbosity or its environment variable
 	// ("": unset).
 	ModelVerbosity string
@@ -246,7 +249,7 @@ func Resolve(in Inputs, resumed session.Info, cfg config.Config) (Resolved, erro
 	if err != nil {
 		return Resolved{}, err
 	}
-	compact, promptFile, err := pickCompaction(cfg, in.ElideShape, in.LedgerTokens, &s)
+	compact, promptFile, err := pickCompaction(cfg, in, &s)
 	if err != nil {
 		return Resolved{}, err
 	}

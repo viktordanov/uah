@@ -139,6 +139,11 @@ func (s *switcher) observe(ctx context.Context, kind string) (context.Context, f
 		c.log = s.searches
 	}
 	c.remote, _ = ctx.Value(remoteCallKey{}).(*remoteCall)
+	if preparingSummary(ctx) {
+		// A speculative response is never a parent of the live stream.
+		c.emit, c.text, c.latestResponse, c.log = nil, false, nil, nil
+		c.kind = "background_compaction"
+	}
 	s.callsMu.Lock()
 	if s.calls++; s.calls == 1 {
 		s.idle = make(chan struct{})

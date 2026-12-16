@@ -386,6 +386,8 @@ The [review design](design/review.md) has Codex's behavior and the decisions.
 
 ### 3.8 Compaction and `/context`
 
+To try background preparation for one invocation, run `UAH_BACKGROUND_COMPACTION=on uah`. At the defaults, a continuing run can prepare a summary from 75% of the window while the model keeps working. It can only use the summary when automatic compaction is due at 90%. New messages and tool results stay in order after the covered history. An unused summary can still cost tokens. The preview is off by default and skips child runs, restored checkpoints and runs with PreCompact hooks.
+
 uah compacts automatically at 90% of the context window. It first replaces old tool outputs with short stubs, and summarizes only when that does not free enough; on openai and openai-codex the provider compacts. The state ledger keeps confirmed edits, failing commands, file reads and loaded skills. A file named in a shell command counts as a mention. Only a recorded exit status can establish a failure. A successful rerun of the same command in the same directory clears failures that ended before it started. A subagent's result clears only the jobs it verified, so a delayed answer leaves independent failures visible. The last five tool calls stay as they were.
 
 | Command | Does |

@@ -108,10 +108,12 @@ type compactor struct {
 	// toolTokens is what the last response reported for its tools, and
 	// toolKey those tools (toolsKey; "" for a response read back on resume,
 	// whose tools the session file does not keep: taken as the same).
-	toolTokens int64
-	toolKey    string
-	toolsKnown bool
-	job        *compactionJob
+	toolTokens                    int64
+	toolKey                       string
+	toolsKnown                    bool
+	job                           *compactionJob
+	background                    *backgroundSummary
+	responded, attempted, stopped bool
 	// autoFailures counts failed automatic compactions in a row.
 	autoFailures int
 	// measureAuto is set after an automatic compaction until the next
@@ -129,6 +131,9 @@ type compactor struct {
 }
 
 type compactionJob struct {
+	// recheck is a wait on preparation only. Re-evaluate the live request
+	// before starting the actual compaction or adopting anything.
+	recheck  bool
 	clearing bool
 	clear    *liveClear
 	done     chan struct{}
@@ -147,6 +152,7 @@ var errTooLarge = errors.New("the context does not fit the model's window")
 func (c *compactor) requestCompaction(t compaction.Trigger, focus, clearID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.cancelBackgroundLocked()
 	if t == compaction.TriggerClear {
 		c.invalidateDesktop()
 	}
@@ -176,6 +182,8 @@ func (c *compactor) invalidateDesktop() {
 func (c *compactor) interrupt() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.stopped = true
+	c.cancelBackgroundLocked()
 	if c.job != nil {
 		c.job.cancel()
 	}
@@ -185,11 +193,18 @@ func (c *compactor) interrupt() {
 // the run.
 func (c *compactor) stop() error {
 	c.mu.Lock()
+	c.stopped = true
+	c.cancelBackgroundLocked()
+	background := c.background
+	c.background = nil
 	job := c.job
 	c.mu.Unlock()
 	if job != nil {
 		job.cancel()
 		<-job.done
+	}
+	if background != nil {
+		<-background.done
 	}
 
 	return nil
@@ -205,6 +220,7 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 	if err == nil {
 		c.mu.Lock()
 		c.used = resp.Usage.InputTokens + resp.Usage.OutputTokens
+		c.responded = true
 		c.reasonedLocked().Add(resp.Output, resp.Usage)
 		if n, ok := compaction.ReportedToolTokens(resp.Usage); ok {
 			c.toolTokens, c.toolKey, c.toolsKnown = n, toolsKey(req.Tools), true
@@ -254,7 +270,12 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 	}
 	trigger, used, ok := c.dueLocked(req.Input, req.Tools)
 	if !ok {
+		c.prepareLocked(req, opts, boundary, used)
 		return nil
+	}
+	background, wait := c.takeBackgroundLocked(trigger, req)
+	if wait != nil {
+		return wait
 	}
 	focus := c.focus
 	c.pending, c.focus = "", ""
@@ -265,7 +286,7 @@ func (c *compactor) startOrJoinLocked(req llm.Request, opts llm.RequestOptions, 
 	}
 	clearID := c.pendingClearID
 	c.job, c.clear, c.pendingClearID = job, nil, ""
-	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, clearID: clearID, boundary: boundary, cursor: cursor, history: c.history})
+	go c.run(ctx, job, req, opts, compactionAsk{trigger: trigger, focus: focus, used: used, clear: job.clear, clearID: clearID, boundary: boundary, cursor: cursor, history: c.history, candidate: background})
 
 	return job
 }
@@ -301,8 +322,14 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 		return c.pending, used, true
 	}
 	limit := c.autoLimit()
-	if limit == 0 || used < limit || c.autoFailures >= maxAutoFailures || compaction.Coverable(input) <= covered {
+	if limit == 0 || c.autoFailures >= maxAutoFailures || used < limit && !c.settings.Background {
 		return "", 0, false
+	}
+	if compaction.Coverable(input) <= covered {
+		return "", 0, false
+	}
+	if used < limit {
+		return "", used, false
 	}
 
 	return compaction.TriggerAuto, used, true
@@ -311,14 +338,16 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 // compactionAsk is one compaction to run: why, the user's focus for a
 // /compact, and the context in use when it was due.
 type compactionAsk struct {
-	cursor   localfile.Cursor
-	history  *toolHistory
-	boundary toolBoundary
-	clear    *liveClear
-	clearID  string
-	trigger  compaction.Trigger
-	focus    string
-	used     int64
+	prepare   bool
+	candidate *backgroundSummary
+	cursor    localfile.Cursor
+	history   *toolHistory
+	boundary  toolBoundary
+	clear     *liveClear
+	clearID   string
+	trigger   compaction.Trigger
+	focus     string
+	used      int64
 }
 
 // estimatorLocked estimates requests to the current model that offer

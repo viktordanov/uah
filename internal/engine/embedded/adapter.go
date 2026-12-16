@@ -109,7 +109,7 @@ func newSwitcher(model string, v variant, maxAttempts int, build func(variant) (
 
 func (s *switcher) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
 	resp, updates, err := s.respond(ctx, req, opts)
-	if err != nil && updates && ctx.Err() == nil {
+	if err != nil && updates && ctx.Err() == nil && !preparingSummary(ctx) {
 		return s.fallBack(ctx, req, opts, err)
 	}
 

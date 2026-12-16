@@ -193,6 +193,7 @@ type Server struct {
 // route is a script for the requests whose user messages contain match.
 type route struct {
 	match   string
+	trigger bool
 	replies []Reply
 }
 
@@ -205,12 +206,28 @@ func (s *Server) Route(match string, replies ...Reply) {
 	s.routes = append(s.routes, route{match: match, replies: replies})
 }
 
+// RouteCompaction gives remote compactions their own script. The model
+// turn and its summary can reach the server in either order.
+func (s *Server) RouteCompaction(replies ...Reply) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routes = append(s.routes, route{trigger: true, replies: replies})
+}
+
+func (r route) matches(req Request) bool {
+	if !r.trigger {
+		return slices.ContainsFunc(req.UserTexts, func(t string) bool { return strings.Contains(t, r.match) })
+	}
+	var last struct{ Type string }
+	return len(req.Input) > 0 && json.Unmarshal(req.Input[len(req.Input)-1], &last) == nil && last.Type == "compaction_trigger"
+}
+
 // next takes the reply for req from its route or the main script. It holds
 // s.mu.
 func (s *Server) next(req Request) Reply {
 	script := &s.replies
 	for i, r := range s.routes {
-		if slices.ContainsFunc(req.UserTexts, func(t string) bool { return strings.Contains(t, r.match) }) {
+		if r.matches(req) {
 			script = &s.routes[i].replies
 
 			break
