@@ -252,6 +252,7 @@ func (update deadlineUpdate) note(at marker, raw []llm.Item, record *compaction.
 			}
 		}
 		text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, at.n, update.output[0].Value)
+
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: text}}
 	}
 	r := llm.ToolResult{CallID: at.id, Output: update.output}
