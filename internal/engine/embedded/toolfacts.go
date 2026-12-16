@@ -90,7 +90,8 @@ type marker struct {
 type toolStart struct {
 	compaction.Outcome
 
-	at marker
+	at      marker
+	waiting []operation.ID
 	// Unverified until the matching typed operation succeeds.
 	imagePath string
 	patchCall bool
@@ -214,6 +215,8 @@ func (h *toolHistory) status(s sessionstore.ToolCallStatus, seq uint64) {
 		if !slices.ContainsFunc(s.Operations, func(op operation.Operation) bool {
 			return op.ID == id && terminal(op.Status)
 		}) {
+			start.waiting = s.Status.WaitingFor
+			h.calls[key] = start
 			return // the builder can still present progress for this call
 		}
 	}

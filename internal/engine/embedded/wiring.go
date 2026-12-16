@@ -249,7 +249,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 
 	builder := newContextBuilder(registry, model, req)
 	wake := wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents)
-	builder = withReplayableProgress(builder, &wake, comp.source.desktopBridge)
+	if comp.source.desktopBridge {
+		builder = withReplayableProgress(builder, &wake, comp.history)
+	}
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
 		builder.AddTool(t)
 	}

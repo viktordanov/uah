@@ -38,39 +38,72 @@ func shellStatus(t *testing.T, turn session.TurnID, id, out string) sessionstore
 	}
 }
 
+func startDeadlineShell(t *testing.T, h *toolHistory, turn session.TurnID, job operation.ID, builders ...contextbuilder.Builder) []operation.Operation {
+	t.Helper()
+	response := llm.Response{Output: []llm.Item{{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}}}
+	status := shellStatus(t, turn, "cli", "")
+	status.Operations[0].ID, status.Operations[0].Status = job, operation.StatusAwaiting
+	status.Status.WaitingFor = []operation.ID{job}
+	seq := sessionstore.Sequence(2*len(h.calls) + 1)
+	h.record("s", sessionstore.Item{Sequence: seq, Data: sessionstore.ModelResponse{TurnID: turn, Response: response}})
+	h.record("s", sessionstore.Item{Sequence: seq + 1, Data: status})
+	for _, b := range builders {
+		b.AddModelResponse(response)
+		b.AddToolResult("cli", nil, true)
+	}
+	return status.Operations
+}
+
+func TestDesktopDeadlineReusedID(t *testing.T) {
+	h := newToolHistory()
+	wake := wakePolicy(time.Second, 0, 0, nil)
+	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+	first := startDeadlineShell(t, h, "first", "job1", b)
+	b.Commit()
+	second := startDeadlineShell(t, h, "second", "job2", b)
+	b.Commit()
+	for i, ops := range [][]operation.Operation{first, second} {
+		wake.Progress(ops)
+		b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: string(ops[0].ID)}}, false)
+		request, err := b.Build()
+		require.NoError(t, err)
+		require.Equal(t, "job1", request.Request.Input[2].Data.(llm.ToolResult).Output[0].Value)
+		require.Equal(t, []string{contextbuilder.ToolCallRunningPayload, "job2"}[i], request.Request.Input[4].Data.(llm.ToolResult).Output[0].Value)
+	}
+}
+
 func TestDesktopDeadlineEffortUpdate(t *testing.T) {
 	wake := wakePolicy(time.Second, 0, 0, nil)
-	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, true)
-	b.AddToolResult("script", nil, true)
-	wake.Progress(nil)
+	h := newToolHistory()
+	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+	wake.Progress(startDeadlineShell(t, h, "first", "job", b))
 	payload := []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload + "\nOutput so far:\nprogress"}}
-	b.AddToolResult("script", payload, false)
+	b.AddToolResult("cli", payload, false)
 	_, err := b.Build()
 	require.NoError(t, err)
 	b.AddConfigurationUpdate("high")
 	b.Commit()
 	request, err := b.Build()
 	require.NoError(t, err)
-	require.Equal(t, payload, request.Request.Input[1].Data.(llm.ToolResult).Output)
+	require.Equal(t, payload, request.Request.Input[2].Data.(llm.ToolResult).Output)
 	b.AddModelResponse(llm.Response{Stop: llm.StopComplete})
 	later, err := b.Build()
 	require.NoError(t, err)
-	require.Equal(t, contextbuilder.ToolCallRunningPayload, later.Request.Input[1].Data.(llm.ToolResult).Output[0].Value)
+	require.Equal(t, contextbuilder.ToolCallRunningPayload, later.Request.Input[2].Data.(llm.ToolResult).Output[0].Value)
 }
 
 func TestDesktopDeadlineReplay(t *testing.T) {
 	for _, steer := range []bool{false, true} {
 		wake := wakePolicy(time.Second, 0, 0, nil)
-		live := withReplayableProgress(contextbuilder.NewBuilder(), &wake, true)
+		h := newToolHistory()
+		live := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
 		replay := contextbuilder.NewBuilder()
-		for _, b := range []contextbuilder.Builder{live, replay} {
-			b.AddModelResponse(llm.Response{Output: []llm.Item{{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}}})
-			b.AddToolResult("cli", nil, true)
-			if steer {
-				b.Commit()
-			}
+		ops := startDeadlineShell(t, h, "first", "job", live, replay)
+		if steer {
+			live.Commit()
+			replay.Commit()
 		}
-		wake.Progress(nil)
+		wake.Progress(ops)
 		payload := []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload + "\nOutput so far:\nprogress\nuah: it runs as process group 42; to stop it, run kill -- -42"}}
 		live.AddToolResult("cli", payload, false)
 		before, err := live.Build()

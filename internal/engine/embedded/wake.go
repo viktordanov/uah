@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,21 +35,23 @@ const waitSlack = 30 * time.Second
 type progressBuilder struct {
 	contextbuilder.Builder
 
+	history  *toolHistory
 	deadline bool
-	pending  map[string][]llm.ToolResultOutput
-	built    map[string][]llm.ToolResultOutput
+	job      operation.ID
+	pending  map[marker][]llm.ToolResultOutput
+	built    map[marker]position
 }
 
-func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, desktopBridge bool) contextbuilder.Builder {
-	if !desktopBridge {
-		return builder
-	}
-	b := &progressBuilder{Builder: builder, pending: make(map[string][]llm.ToolResultOutput)}
+func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, history *toolHistory) *progressBuilder {
+	b := &progressBuilder{Builder: builder, history: history, pending: make(map[marker][]llm.ToolResultOutput)}
 	// The coordinator calls Progress immediately before AddToolResult
 	// on its own goroutine. Never guess from command output.
 	progressFn := wake.Progress
 	wake.Progress = func(ops []operation.Operation) string {
 		b.deadline = true
+		if len(ops) > 0 {
+			b.job = ops[0].ID
+		}
 		return progressFn(ops)
 	}
 
@@ -59,10 +61,17 @@ func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.Wa
 func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutput, running bool) {
 	if b.deadline {
 		b.deadline = false
-		b.pending[id] = payload
+		b.history.mu.Lock()
+		for key, start := range b.history.calls {
+			if key.id == id && slices.Contains(start.waiting, b.job) {
+				b.pending[start.at] = payload
+				break
+			}
+		}
+		b.history.mu.Unlock()
+		b.job = ""
 		return
 	}
-	delete(b.pending, id)
 	b.Builder.AddToolResult(id, payload, running)
 }
 
@@ -70,8 +79,8 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 // canceled by a steer during consent. Only a response consumes progress.
 // Deadlines that fired during inference belong to the next request.
 func (b *progressBuilder) AddModelResponse(response llm.Response) {
-	for id := range b.built {
-		delete(b.pending, id)
+	for at := range b.built {
+		delete(b.pending, at)
 	}
 	b.built = nil
 	b.Builder.AddModelResponse(response)
@@ -79,17 +88,30 @@ func (b *progressBuilder) AddModelResponse(response llm.Response) {
 
 func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	result, err := b.Builder.Build()
-	b.built = maps.Clone(b.pending)
-	remaining := maps.Clone(b.pending)
-	for i := len(result.Request.Input) - 1; i >= 0 && len(remaining) != 0; i-- {
-		r, ok := result.Request.Input[i].Data.(llm.ToolResult)
-		if ok && remaining[r.CallID] != nil && len(r.Output) == 1 &&
-			r.Output[0].Kind == llm.ToolResultText && r.Output[0].Value == contextbuilder.ToolCallRunningPayload {
-			r.Output = remaining[r.CallID]
-			result.Request.Input[i].Data = r
+	b.built = nil
+	if err != nil || len(b.pending) == 0 {
+		return result, err
+	}
+	pos := positions(result.Request.Input)
+	b.built = make(map[marker]position)
+	b.history.mu.Lock()
+	defer b.history.mu.Unlock()
+	for _, start := range b.history.calls {
+		at := start.at
+		p := pos[at]
+		if b.pending[at] == nil || p.result == 0 {
+			continue
 		}
-		if ok {
-			delete(remaining, r.CallID)
+		r := result.Request.Input[p.result].Data.(llm.ToolResult)
+		if len(r.Output) == 1 && r.Output[0].Kind == llm.ToolResultText && r.Output[0].Value == contextbuilder.ToolCallRunningPayload {
+			r.Output = b.pending[at]
+			result.Request.Input[p.result].Data = r
+			b.built[at] = p
+		}
+	}
+	for at := range b.pending {
+		if _, ok := b.built[at]; !ok {
+			delete(b.pending, at)
 		}
 	}
 
