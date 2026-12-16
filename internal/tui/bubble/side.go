@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/tui/composer"
@@ -15,7 +16,7 @@ import (
 const (
 	sideNoAnswer   = "No answer · check the model or login and retry"
 	sideTooLong    = "Question too long · 4 KiB maximum"
-	sideDraftBytes = engine.SideQuestionBytes + len("/btw ")
+	sideDraftBytes = engine.SideQuestionBytes + len("/btw") + utf8.UTFMax
 	// Each undo step owns a copy of every line. A 4 KiB paste can
 	// contain thousands of very short lines.
 	sideUndoSteps = 4
@@ -290,9 +291,8 @@ func (m *Model) inlineSide(draft, insert string) bool {
 	if n == 0 {
 		insert = strings.TrimSpace(insert)
 	}
-	// Match the composer's normalization of pasted CRLF without
-	// copying the full paste.
-	start := strings.ReplaceAll(insert[:min(len(insert), len("/btw "))], "\r", "\n")
+	// Include a whole separator rune, even when it takes several bytes.
+	start := insert[:min(len(insert), len(name)-n+utf8.UTFMax)]
 
 	return state.SideDraft(name[:n] + start)
 }
@@ -310,7 +310,8 @@ func (m *Model) sideInsertTooLong(draft, insert string) bool {
 // Tabs can expand to several spaces. Check the sanitized draft as well
 // as the raw paste, retaining the previous value on failure.
 func (m *Model) keepSideDraft(before, after string) bool {
-	if len(after) > sideDraftBytes {
+	question := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(after), "/btw"))
+	if len(after) > sideDraftBytes || len(question) > engine.SideQuestionBytes {
 		m.composer.SetValue(before)
 		m.st.ShowToast(sideTooLong, m.st.Now)
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/viktordanov/uah/internal/session"
 )
@@ -91,11 +92,16 @@ func Complete(prefix string) []Command {
 // as /Users/me/a.json does.
 func commandLine(text string) (name, args string, ok bool) {
 	rest, found := strings.CutPrefix(text, "/")
-	name, args, _ = strings.Cut(rest, " ")
-	if i := strings.IndexAny(name, "\n\t"); i >= 0 {
-		name, args = name[:i], rest[i:]
+	if !found {
+		return "", "", false
 	}
-	ok = found && name != "" && strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == ""
+	// Pasted commands can contain a nonbreaking space. An unrecognized
+	// separator after /btw would send a private question to the main run.
+	name = rest
+	if i := strings.IndexFunc(rest, unicode.IsSpace); i >= 0 {
+		name, args = rest[:i], rest[i:]
+	}
+	ok = name != "" && strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == ""
 
 	return name, strings.TrimSpace(args), ok
 }

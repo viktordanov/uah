@@ -37,6 +37,25 @@ func TestSideDraftNeverBecomesAPrompt(t *testing.T) {
 	assert.Equal(t, "normal", draftOf(t, effects))
 }
 
+func TestSideCommandWhitespace(t *testing.T) {
+	for _, separator := range []string{" ", "\t", "\r", "\n", "\u00a0", "\u2009", "\u3000"} {
+		text := "/btw" + separator + "private"
+		require.True(t, state.SideDraft(text))
+		for _, busy := range []bool{false, true} {
+			s := withPrompts("normal")
+			s.Busy = busy
+			var action any = state.Submit{Text: text}
+			if busy {
+				action = state.Steer{Text: text}
+			}
+			s, effects := reduceAll(s, action)
+			require.Equal(t, []state.Effect{state.EffSide{Question: "private"}}, effects)
+			_, effects = apply(s, state.RecallOlder{})
+			require.Equal(t, "normal", draftOf(t, effects))
+		}
+	}
+}
+
 func TestSideExcerptOnlyDeliveredTextAfterClear(t *testing.T) {
 	s := opened()
 	s.Items = []state.Item{{Kind: state.KindUser, Text: "forgotten", Input: state.InputDelivered}}
