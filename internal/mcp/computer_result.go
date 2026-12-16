@@ -26,17 +26,28 @@ func computerIdleReset(result *sdk.CallToolResult) bool {
 // plugin diagnostics or the trailing manual in the recovery message.
 func computerStartupError(items []sdk.Content) string {
 	const recovery = ". Open ChatGPT or Codex from Applications with Computer Use enabled. If already open, restart it. Send a new message to list apps. Do not retry this action automatically."
-	for _, item := range items {
-		text, ok := item.(*sdk.TextContent)
-		if !ok {
-			continue
+	// Startup emits a diagnostic by itself, optionally followed by
+	// the first-use manual. An app tree may quote the diagnostic.
+	if len(items) == 2 {
+		manual, ok := items[1].(*sdk.TextContent)
+		if !ok || !strings.HasPrefix(manual.Text, computerManualPrefix) {
+			return ""
 		}
-		switch {
-		case strings.Contains(text.Text, "codex app-server exited before returning"):
-			return "codex app-server exited before returning a response" + recovery
-		case strings.Contains(text.Text, "Sky Computer Use native pipe startup failed"):
-			return "Computer Use native pipe startup failed" + recovery
-		}
+	} else if len(items) != 1 {
+		return ""
+	}
+	text, ok := items[0].(*sdk.TextContent)
+	if !ok {
+		return ""
+	}
+	line, _, _ := strings.Cut(text.Text, "\n")
+	line = strings.TrimPrefix(strings.TrimSpace(line), "Error: ")
+	line = strings.TrimPrefix(line, "Computer Use server error -10005: ")
+	switch line {
+	case "codex app-server exited before returning a response":
+		return line + recovery
+	case "Sky Computer Use native pipe startup failed":
+		return "Computer Use native pipe startup failed" + recovery
 	}
 
 	return ""
@@ -127,13 +138,15 @@ func (a computerInput) observationError(items []sdk.Content) string {
 	return strings.TrimSpace(diagnostic)
 }
 
+const computerManualPrefix = "## Computer Use\n\nControl native apps and browsers"
+
 // The first result has the private JS manual and confirmation policy in
 // one block. Keep the whole block if its policy boundary ever changes.
 func takeComputerPolicy(result *sdk.CallToolResult) string {
 	const heading = "# Computer Use Confirmations Policy"
 	for i, item := range result.Content {
 		text, ok := item.(*sdk.TextContent)
-		if !ok || !strings.HasPrefix(text.Text, "## Computer Use\n\nControl native apps and browsers") ||
+		if !ok || !strings.HasPrefix(text.Text, computerManualPrefix) ||
 			!strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
 			continue
 		}

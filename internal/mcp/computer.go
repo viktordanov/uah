@@ -278,7 +278,7 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 
 			return Result{}, errComputerIdle
 		}
-		if message := computerStartupError(result.Content); message != "" {
+		if message := computerStartupError(result.Content); message != "" && app.access.ID == "" && !declined {
 			c.closed = true
 			c.observed = observedApp{}
 

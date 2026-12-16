@@ -184,6 +184,28 @@ func TestComputerPipeStartup(t *testing.T) {
 	}
 }
 
+func TestComputerStartupTextInTree(t *testing.T) {
+	for _, text := range []string{
+		"Sky Computer Use native pipe startup failed",
+		"Computer Use server error -10005: codex app-server exited before returning a response",
+	} {
+		t.Run(text, func(t *testing.T) {
+			c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				err := idleForm(ctx, r, "get_app_state")
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{
+					&sdk.TextContent{Text: "Notes: " + text},
+					&sdk.TextContent{Text: "capture failed"},
+					&sdk.TextContent{Text: freshManual},
+				}}, err
+			}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+			out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+			require.NoError(t, err)
+			require.Equal(t, Result{IsError: true, Text: captureFailure}, out)
+			require.False(t, c.closed)
+		})
+	}
+}
+
 func TestComputerIdleCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
