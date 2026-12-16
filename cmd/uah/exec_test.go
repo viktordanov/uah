@@ -63,6 +63,11 @@ func TestExecPromptErrors(t *testing.T) {
 	for name, args := range map[string][]string{
 		"empty stdin":             {"exec", "-"},
 		"- with --stdin":          {"exec", "--stdin", "-"},
+		"empty appended stdin":    {"exec", "-", "check"},
+		"two stdin modes":         {"exec", "--stdin", "-", "check"},
+		"goal with --stdin":       {"exec", "--goal", "--stdin", "never"},
+		"goal without update":     {"exec", "--goal", "--deny-tools", "update_goal", "never"},
+		"invalid subagent mode":   {"exec", "--subagents", "maybe", "never"},
 		"--ephemeral with --last": {"exec", "--ephemeral", "--last", "hi"},
 		"--ephemeral with -s":     {"exec", "--ephemeral", "-s", "abc", "hi"},
 	} {
@@ -208,7 +213,8 @@ func TestExecStopsBackgroundShells(t *testing.T) {
 		fakellm.Reply{Text: "started"},
 	)
 	e, env := modelEnv(t, llm)
-	res := uahWith(t, env, "", "exec", "--yolo", "-C", e.Workspace, "start it")
+	// The trap and $$ in the fixture use POSIX shell syntax.
+	res := uahWith(t, append(env, "SHELL=/bin/sh"), "", "exec", "--yolo", "-C", e.Workspace, "start it")
 	require.Equal(t, 0, res.code, res.stderr)
 	assert.Contains(t, res.stderr, "shell shell-1: started")
 

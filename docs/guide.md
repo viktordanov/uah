@@ -261,7 +261,7 @@ A goal keeps the agent working, turn after turn, until it marks the goal complet
 - **It stops by itself** when the agent calls `update_goal` with `complete` (the footer says `Goal achieved`), or with `blocked` after the same blocker for three runs; when the token budget is used (`[goals] max_goal_token_budget`; the agent is told to wrap up); after 50 continuations (`[goals] max_continuations`; `/goal resume` gives it 50 more); when a run fails, three automatic turns in a row make no tool call, or three turns in a row have only failing commands. An interrupt (esc esc or `/stop`) pauses it.
 - **Resume and compaction:** the goal is kept with the session, so `uah resume` brings it back: an active goal continues when the next run ends, and a paused one waits for `/goal resume`. Compaction keeps it. `uah sessions show` names the goal's messages (`(goal continuation, automatic)`) instead of printing them.
 - **Subagents** never get the goal or the goal tools.
-- **Headless:** the agent can set a goal itself with `create_goal`, but only when you ask for one, so `uah exec "Set a goal to make the tests pass, then work on it"` runs a goal without the TUI.
+- **Headless goals** start with `uah exec --goal "Make the tests pass"`. The session continues until the goal finishes or stops. See [running a script](#61-running-it) for output and exit codes. A model can also use `create_goal` when you explicitly ask it to set a goal.
 
 See the [goal design](design/goal.md).
 
@@ -361,7 +361,8 @@ uah review --uncommitted                  # staged, unstaged, and untracked chan
 uah review --commit 1a2b3c4               # one commit (--title adds its title to the hint)
 uah review "check the error handling"     # custom instructions; - reads them from stdin
 uah review --base main "focus on the auth changes"   # a target with your instructions
-uah review --uncommitted - < acceptance.md           # the same, the instructions from stdin
+uah review --uncommitted - < acceptance.md           # the instructions from stdin
+uah review --base main - "Check these rules" < rules.md  # one instruction with the file appended
 uah review --base main --json             # one JSON line with the answer, validity and verdict
 uah review --base main --strict --json    # exit 3 for incomplete or unverified reviews
 uah review --base main -o REVIEW.md       # also write the review to a file, in Codex's text
@@ -791,11 +792,17 @@ These controls change the display only. [Context compaction](#38-compaction-and-
 uah exec "Fix the failing test in pkg/foo"
 uah exec --last "Now update the changelog"       # continue this directory's latest session
 git diff | uah exec -                             # all of stdin is one message
+git diff | uah exec --last - "Summarize this diff" # append stdin to the prompt when resuming
+uah exec --goal -o answer.md "Fix the failing tests"
+uah exec --subagents off "Explain this project"
 printf 'first\nsecond\n' | uah exec --stdin       # each line, of any length, is a message; lines queue while the agent works
 uah exec --json "..."                             # JSONL events for scripts, with the answer as it arrives (also --stream)
 uah exec --ephemeral -o answer.md "..."           # keep no session; write the final answer to a file
 ```
 
+- **A leading `-`** reads all of stdin once. When you give a prompt too, uah puts it first, followed by a blank line and the pipe contents. This works for `exec`, resumed sessions and `review`. An empty pipe is an error. A dash after the first prompt word stays part of the text.
+- **`--goal`** sets one objective using [the session's goal limits](#32-goals). Automatic continuations can make several model calls. Plain stdout and `-o` get only the final answer when the model marks the goal complete. A paused, stalled or budget-limited goal exits 1 with no answer. `--json` keeps the full event stream. Use `-` for a piped objective. Line-by-line `--stdin` is a separate mode.
+- **`--subagents on`** or **`--subagents off`** overrides [the configured default](configuration.md#81-subagent-defaults-agents) for this invocation. Existing tool restrictions and depth limits still apply.
 - **Flags after `-`** apply as they do before it. uah v1.17.2 and earlier dropped every argument after a lone `-`, so a command line that an older uah may run, such as an advisor command, keeps the `-` last.
 - **`--last`** continues this directory's most recent session, one `uah exec` started too, but never a subagent's or a reviewer's.
 - **`--ephemeral`** keeps nothing: the session runs in a temporary directory that uah removes at exit, so `sessions/`, `runs/`, and the index do not change and `uah sessions` does not list it. The model cache and the small scripts that start the sandbox stay in the state directory, because sandboxed commands can write the temporary directory, and a script there could be swapped for one that runs outside the sandbox. It starts a new session, so it cannot be used with `--last` or `--session`.
@@ -817,7 +824,13 @@ uah exec --ephemeral -o answer.md "..."           # keep no session; write the f
 | `input_transformed` | The provider removed items from the request before the model read them, such as old reasoning after an edit (`changes`: the count for each type, action and reason). It is sent once per run for each reason that points to a uah bug (`prefix_mismatch`, or a reason uah does not know); `turn_boundary`, the model's own design, is only logged |
 | `auto_reviewed` | After each auto-review: the command, the verdict, its risk and reason, how long the review took, and the reviewer's tokens |
 | `goal_updated`, `goal_continued`, `goal_cleared` | A [goal](#32-goals) changed (the goal, what changed, and who changed it), uah starts a run for it, or it was cleared; the progress lines say each change |
-| `error` | A message did not reach the agent, or a run failed |
+| `agent_updated` | A child changes state. Match its `agent_id` to the following tool events and its `call_id`, when present, to the parent's spawn call. |
+| `agent_tool_called`, `agent_tool_started`, `agent_tool_finished` | A child's tool call progresses. Use `agent_id` with `call_id`, since different agents can use the same call ID. |
+| `hook_ran` | A hook reports its event, source, outcome and duration in milliseconds. |
+| `tool_bridge_called`, `shell_updated` | A tool bridge call finishes or a background shell changes state. |
+| `notice`, `preflight_warning`, `runner_error`, `input_failed` | Notices carry `level`. A preflight warning is advisory. A runner error or a failed delivery can fail the command. |
+
+The child, hook, bridge and background shell progress records omit prompts, raw arguments and command lines. Other records, including the main agent's `tool_called`, can contain sensitive text. The events `effort_updates_off`, `auto_compaction_stopped` and `input_transformed` carry `level: "warning"`.
 
 See the [streaming design](design/streaming.md).
 
@@ -828,7 +841,7 @@ See the [streaming design](design/streaming.md).
 | Code | When |
 | --- | --- |
 | 0 | The run succeeded |
-| 1 | The run failed; or any message did not reach the agent (a run that did not start, or a message a hook blocked), a run ended in an error, or stdin could not be read, unless the last run stopped at the disk limit or was interrupted |
+| 1 | A scripted goal stopped short of completion, the run failed, or any message did not reach the agent (a run that did not start, or a message a hook blocked), a run ended in an error, or stdin could not be read, unless the last run stopped at the disk limit or was interrupted |
 | 2 | A usage error |
 | 3 | The disk limit |
 | 130 | An interrupt |

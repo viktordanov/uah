@@ -112,7 +112,7 @@ func TestReviewCommand(t *testing.T) {
 func TestReviewCommandInstructions(t *testing.T) {
 	t.Parallel()
 	llm := fakellm.New(t)
-	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer}, fakellm.Reply{Text: reviewAnswer})
+	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer}, fakellm.Reply{Text: reviewAnswer}, fakellm.Reply{Text: reviewAnswer})
 	e, env := modelEnv(t, llm)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
@@ -138,6 +138,10 @@ func TestReviewCommandInstructions(t *testing.T) {
 
 	require.Equal(t, 0, res.code, res.stderr)
 	assert.True(t, strings.HasSuffix(lastRequest(t, llm).UserTexts[0], "Additional review instructions from the user:\nskip the docs\nand the tests"))
+
+	res = uahWith(t, env, "rule 1\nrule 2\n", "review", "-C", e.Workspace, "-q", "--base", "main", "-", "check", "these")
+	require.Zero(t, res.code, res.stderr)
+	assert.True(t, strings.HasSuffix(lastRequest(t, llm).UserTexts[0], "Additional review instructions from the user:\ncheck these\n\nrule 1\nrule 2"))
 }
 
 // A newly initialized repository has a main branch name but no merge

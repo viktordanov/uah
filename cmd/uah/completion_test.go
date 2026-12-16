@@ -20,11 +20,13 @@ func TestCompletionScripts(t *testing.T) {
 func TestCompletionValues(t *testing.T) {
 	t.Parallel()
 	for args, want := range map[string][]string{
-		"--effort":           {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
-		"run --sandbox":      {"read-only", "workspace-write"},
-		"run --ask":          {"on-request", "never"},
-		"--provider":         {"openai", "openai-codex", "openrouter", "fireworks", "ollama"},
-		"config --log-level": {"debug", "error", "info", "warn"},
+		"--effort":                 {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+		"run --sandbox":            {"read-only", "workspace-write"},
+		"run --ask":                {"on-request", "never"},
+		"exec --subagents":         {"on", "off"},
+		"review --model-verbosity": {"low", "medium", "high"},
+		"--provider":               {"openai", "openai-codex", "openrouter", "fireworks", "ollama"},
+		"config --log-level":       {"debug", "error", "info", "warn"},
 	} {
 		res := uah(t, append(strings.Fields(args), "--generate-shell-completion")...)
 		require.Equal(t, 0, res.code, res.stderr)

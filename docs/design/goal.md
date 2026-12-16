@@ -57,7 +57,7 @@ From the Pi study, which lists them as the same idea.
 
 8. **Steering a live run.** The budget message and the edited objective go to the live run as developer messages, which ask for no response of their own, so they cancel no model request: each rides the run's next request, with the output of the calls under way. A user message, as Codex sends, would make the runner drop a request already sent with the tool output and ask again.
 9. **The TUI** (`internal/tui/state/goal.go`): `/goal` with Codex's words and `status`; the footer's indicator with Codex's words, its time counting the live run; a notice for each change (a guard's as a warning); a continuation's message as `↻ continuing the goal automatically (3 of 50)` in place of its text, and the user's records only in the detailed view, also in a resumed transcript. `/goal edit` alone puts `/goal edit <objective>` in the composer.
-10. **`uah exec`** has no `/goal`, as `codex exec`; the tools are offered, so a prompt that asks for a goal gets one, and `uah exec` waits until the session is idle, so it runs the goal to its end. `--json` adds `goal_updated`, `goal_continued`, and `goal_cleared` events, and the progress lines say each change and continuation. `uah sessions show` names the goal's messages.
+10. **`uah exec`** waits until the session goes idle, including when a model uses `create_goal`. In the [headless preview](../ledger/LEDGER.md#188--headless-runs), `--goal` calls `Session.SetGoal` directly and waits for completion before printing a final answer. `--json` adds `goal_updated`, `goal_continued`, and `goal_cleared` events, and the progress lines say each change and continuation. `uah sessions show` names the goal's messages.
 11. **Compaction** keeps the user's goal records whole, whatever the cap on kept messages, and leaves the continuations and the steering to the summary (`compaction.Kept`, `compaction.Developer`), as Codex does. The goal itself is in the sidecar, and each continuation carries the objective again.
 12. **Subagents** never inherit the goal and get no goal tools: their sessions have a parent, which turns goals off (`session.Options.Goals` is ignored). A child forked with `fork_context` is offered the tools, so its tools and prompt cache stay its parent's, and is refused at the call, as for `request_user_input`.
 
@@ -82,11 +82,10 @@ uah
 /goal make `go test ./...` pass and keep the coverage of internal/foo above 80%
 ```
 
-The footer shows `Pursuing goal (…)`; each automatic run starts with `↻ continuing the goal automatically (n of 50)`. `/goal` shows the goal, esc esc pauses it, `/goal resume` continues it, and `/goal clear` drops it. Headless: `uah exec "Set a goal to make the tests pass, then work on it"`, with `[goals] max_goal_token_budget = 200000` to bound it.
+The footer shows `Pursuing goal (…)`; each automatic run starts with `↻ continuing the goal automatically (n of 50)`. `/goal` shows the goal, esc esc pauses it, `/goal resume` continues it, and `/goal clear` drops it. For a script, try `uah exec --goal "Make the tests pass"` with `[goals] max_goal_token_budget = 200000` to bound it.
 
 ## Open
 
 - A separate auditor: a direct model call that checks the claim of completion against the objective and the transcript before the goal is complete, as the Pi study suggested.
 - A time budget, and `usage_limited` from the provider's usage-limit error.
-- `uah exec --goal <objective>`, which Codex's exec does not have.
 - A picker to confirm replacing an unfinished goal, and Codex's "Resume paused goal?" prompt after a resume (a notice says it today).

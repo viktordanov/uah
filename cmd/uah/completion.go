@@ -69,6 +69,12 @@ func completionValues(ctx context.Context, cmd *cli.Command, prev string) []stri
 		return session.Providers
 	case "effort", "e":
 		return session.SessionEfforts
+	case flagModelVerbosity:
+		return app.Verbosities
+	case flagSubagents:
+		if cmd.Name == "exec" {
+			return subagentModes
+		}
 	case "sandbox":
 		return sandboxModes()
 	case "ask":

@@ -50,14 +50,14 @@ func reviewCommand() *cli.Command {
 	return &cli.Command{
 		Name:      commandReview,
 		Usage:     "review changes with a read-only reviewer, as /review does",
-		ArgsUsage: "[instructions | -]",
+		ArgsUsage: "[-] [instructions]",
 		Description: "Runs /review without the terminal UI: a read-only reviewer with Codex's rubric looks at\n" +
 			"the uncommitted changes (--uncommitted), the changes against a base branch (--base), one\n" +
 			"commit (--commit), or what custom instructions say (- reads them from stdin). Instructions\n" +
 			"after a target go to the reviewer as your extra instructions for that review:\n" +
 			"\n" +
 			"   uah review --base main \"focus on the auth changes\"\n" +
-			"   uah review --uncommitted - < acceptance.md\n" +
+			"   uah review --uncommitted - \"Check these requirements\" < acceptance.md\n" +
 			"\n" +
 			"It prints progress on stderr and the review on stdout: the findings counted by priority, the\n" +
 			"verdict, and the confidence, the explanation, then each finding by priority and confidence\n" +
@@ -133,8 +133,9 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 // (ledger item 166). --title goes only with --commit, and instructions
 // are never empty.
 func reviewTarget(cmd *cli.Command, stdin io.Reader) (codereview.Target, error) {
-	text := strings.TrimSpace(strings.Join(cmd.Args().Slice(), " "))
-	if text == "-" {
+	args := cmd.Args().Slice()
+	text := strings.TrimSpace(strings.Join(args, " "))
+	if len(args) > 0 && strings.TrimSpace(args[0]) == "-" {
 		data, err := io.ReadAll(stdin)
 		if err != nil {
 			return codereview.Target{}, fmt.Errorf("failed to read the instructions from stdin: %w", err)
@@ -143,6 +144,7 @@ func reviewTarget(cmd *cli.Command, stdin io.Reader) (codereview.Target, error) 
 		if text == "" {
 			return codereview.Target{}, cli.Exit(codereview.ErrEmpty.Error(), exitUsage)
 		}
+		text = withPipedText(args[1:], text)
 	}
 	var targets []codereview.Target
 	if cmd.Bool(flagUncommitted) {

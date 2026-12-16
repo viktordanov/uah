@@ -28,14 +28,18 @@ type Agents struct {
 
 // pickAgents checks the [agents] keys and applies Codex's defaults, and
 // the /review limits (pickReviewLimits).
-func pickAgents(cfg config.Config) (Agents, error) {
+func pickAgents(cfg config.Config, override string) (Agents, error) {
 	limits, err := pickReviewLimits(cfg)
 	if err != nil {
 		return Agents{}, err
 	}
 	c := cfg.Agents
+	enabled, err := pickOnOff(override, "--subagents", c.Enabled == nil || *c.Enabled)
+	if err != nil {
+		return Agents{}, err
+	}
 	a := Agents{
-		Enabled: c.Enabled == nil || *c.Enabled, MaxThreads: agents.DefaultMaxThreads, MaxDepth: agents.DefaultMaxDepth,
+		Enabled: enabled, MaxThreads: agents.DefaultMaxThreads, MaxDepth: agents.DefaultMaxDepth,
 		Model: c.DefaultSubagentModel, Effort: c.DefaultSubagentReasoningEffort, ReviewLimits: limits,
 	}
 	if n := c.MaxThreadsValue(); n != nil {
