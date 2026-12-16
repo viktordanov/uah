@@ -112,9 +112,6 @@ func runAction(ctx context.Context, cmd *cli.Command) error {
 		lines = readLines(os.Stdin)
 	}
 	err = drive(ctx, s, lines, prompt != "", &out)
-	if asGoal && err != nil {
-		out.last = nil // an intermediate reply must not reach -o on interruption
-	}
 
 	return writeLastMessage(cmd.String(flagLastMessage), out.last, os.Stderr, err)
 }
@@ -283,8 +280,15 @@ func (o *runOutput) fail(reason string) {
 }
 
 func (o *runOutput) exit(interrupted bool) error {
-	if o.goalID != "" && !interrupted && o.status == core.StatusOK && o.failure == "" && o.goalStatus != goal.StatusComplete {
-		o.fail("goal stopped before completion (" + o.goalStatus.Label() + ")")
+	// Keep a completed goal available to -o even if stdout closes.
+	// An interrupted or unfinished goal may have only an interim answer.
+	if o.goalID != "" {
+		switch {
+		case interrupted || o.status != core.StatusOK || o.failure != "":
+			o.last = nil
+		case o.goalStatus != goal.StatusComplete:
+			o.fail("goal stopped before completion (" + o.goalStatus.Label() + ")")
+		}
 	}
 	if o.writeErr != nil {
 		return o.writeErr

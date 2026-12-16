@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -46,13 +47,22 @@ func TestHeadlessInterruptBeforeEOF(t *testing.T) {
 // ephemeral directory under a separate TMPDIR to check cleanup on exit.
 func TestHeadlessClosedOutput(t *testing.T) {
 	t.Parallel()
+	const reviewText = "unverified review: custom instructions have no fixed Git scope\n\nClean."
 	for _, test := range []struct {
-		command string
-		json    bool
+		command    string
+		json, goal bool
+		want       string
 	}{
-		{"exec", false}, {"exec", true}, {"review", false}, {"review", true},
+		{command: "exec", want: "answer"},
+		{command: "exec", json: true},
+		{command: "exec", goal: true, want: "answer"},
+		{command: "review", want: reviewText},
+		{command: "review", json: true, want: reviewText},
 	} {
 		args := []string{test.command, "--ephemeral", "-q"}
+		if test.goal {
+			args = append(args, "--goal")
+		}
 		if test.json {
 			args = append(args, "--json")
 		}
@@ -66,11 +76,18 @@ func TestHeadlessClosedOutput(t *testing.T) {
 				defer close(hold)
 				reply.Gate = hold
 			}
-			e, env := fakeEnv(t, reply)
+			script := []fakellm.Reply{reply}
+			if test.goal {
+				complete := fakellm.Call{Name: goal.UpdateToolName, Args: `{"status":"complete"}`}
+				script = []fakellm.Reply{{Calls: []fakellm.Call{complete}}, reply}
+			}
+			e, env := fakeEnv(t, script...)
+			out := filepath.Join(t.TempDir(), "answer")
+			writeFile(t, out, "old answer")
 			tmp := t.TempDir()
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, uahBin, append(args, "-C", e.Workspace, "check")...)
+			cmd := exec.CommandContext(ctx, uahBin, append(args, "-o", out, "-C", e.Workspace, "check")...)
 			cmd.Env = append(append(os.Environ(), env...), "TMPDIR="+tmp)
 			r, w, err := os.Pipe()
 			require.NoError(t, err)
@@ -82,6 +99,9 @@ func TestHeadlessClosedOutput(t *testing.T) {
 			require.NoError(t, ctx.Err(), "still working after losing stdout")
 			assert.Equal(t, 1, cmd.ProcessState.ExitCode(), stderr.String())
 			assert.Contains(t, stderr.String(), "failed to write")
+			data, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, string(data))
 			left, err := filepath.Glob(filepath.Join(tmp, "uah-ephemeral-*"))
 			require.NoError(t, err)
 			assert.Empty(t, left)
