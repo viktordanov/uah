@@ -124,9 +124,14 @@ func measure(req Request, rec Record, method Method, est Estimator) Stats {
 // carry brings forward what the latest compaction keeps: the floor a
 // /clear set, and the elided and deleted calls still after the covered
 // items.
-func carry(rec *Record, req Request) {
+func carry(rec *Record, req Request) error {
 	if req.Latest != nil {
 		rec.Floor = min(req.Latest.Floor, rec.Covered)
+		if rec.Floor > 0 {
+			if err := rec.saveClearShape(req.Input); err != nil {
+				return err
+			}
+		}
 		rec.ResetContext = req.Latest.ResetContext
 		rec.ClearID = req.Latest.ClearID
 		rec.ClearBaseline = req.Latest.ClearBaseline
@@ -142,6 +147,8 @@ func carry(rec *Record, req Request) {
 			rec.Notices = append(rec.Notices, note)
 		}
 	}
+
+	return nil
 }
 
 // view is the first 1+covered items of the history as the model sees them:

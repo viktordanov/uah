@@ -165,25 +165,99 @@ func externalInputs(items []sessionstore.Item, from int) []core.UserInput {
 	return out
 }
 
-// settleLocked drops, once per run, the saved compactions that a later
-// rewind left stale: one made before a rewind may cover what the rewind
-// cut, so it no longer matches the history, and the one before it applies.
-// A mismatch without a rewind after it stays for apply to report. It holds
-// c.mu.
+// A rewind after a clear can be entirely in its tail. Only discard a
+// clear (and summaries based on it) when the cut took its actual anchor.
+// A live clear can put its replacement baseline after a pending steer;
+// in that case ResetContext identifies the earlier, covered boundary.
+func survivingClears(records []compaction.Record, items []sessionstore.Item, cuts compaction.Cuts) []compaction.Record {
+	if len(cuts) == 0 || len(records) == 0 {
+		return records
+	}
+	removed := map[string]bool{}
+	for _, item := range items {
+		if cuts.Hides(uint64(item.Sequence)) {
+			if key := contextBoundary(item); key != "" {
+				removed[key] = true
+			}
+		}
+	}
+
+	legacyRemoved := false
+
+	return slices.DeleteFunc(records, func(r compaction.Record) bool {
+		if r.Trigger == compaction.TriggerClear {
+			legacyRemoved = r.Floor > 0 && r.ResetContext == "" && r.ClearBaseline == "" &&
+				legacyClearRemoved(items, cuts, r.At)
+		}
+		if r.ResetContext != "" {
+			return removed[r.ResetContext]
+		}
+		if r.ClearBaseline != "" {
+			return removed["developer:"+r.ClearBaseline]
+		}
+
+		return legacyRemoved && r.Floor > 0
+	})
+}
+
+// Older clears did not record an anchor. Use the last response still
+// visible when the clear was written. A developer update may already
+// belong to the next task. With no evidence of a cut, keep the clear.
+func legacyClearRemoved(items []sessionstore.Item, cuts compaction.Cuts, at time.Time) bool {
+	before := slices.IndexFunc(cuts, func(c compaction.Rewind) bool { return c.At.After(at) })
+	if before < 0 {
+		return false
+	}
+	for _, item := range slices.Backward(items) {
+		seq := uint64(item.Sequence)
+		if item.Kind != sessionstore.ItemModelResponse || item.RecordedAt.IsZero() || item.RecordedAt.After(at) ||
+			cuts[:before].Hides(seq) {
+			continue
+		}
+		return cuts[before:].Hides(seq)
+	}
+
+	return false
+}
+
+// Rewound clears were removed at store open. A stale summary may fall
+// back as far as the surviving clear it carries, never past it.
 func (c *compactor) settleLocked(input []llm.Item) {
 	if c.settled {
 		return
 	}
 	c.settled = true
-	for c.record != nil && c.cuts.After(c.record.At) {
+	for c.record != nil && c.anchor == nil {
+		if restored, ok := c.record.RestoreClear(input); ok {
+			c.useProjection(&restored)
+			return
+		}
+		n := len(c.older)
+		rewound := c.record.Floor == 0 && len(c.record.ClearedResults) == 0 && c.cuts.After(c.record.At)
+		if !rewound && !c.previousClearLocked() {
+			return
+		}
 		if _, err := compaction.Apply(input, *c.record); !errors.Is(err, compaction.ErrMismatch) {
 			return
 		}
 		c.record = nil
-		if n := len(c.older); n > 0 {
+		c.used = 0
+		if n > 0 {
 			c.record, c.older = &c.older[n-1], c.older[:n-1]
 		}
 	}
+}
+
+// A replayed clear can have a different raw floor after removing a
+// deadline. Older entries without a clear ID must agree on the floor.
+func (c *compactor) previousClearLocked() bool {
+	r := c.record
+	if r.Floor == 0 || r.Trigger == compaction.TriggerClear || len(c.older) == 0 {
+		return false
+	}
+	prev := c.older[len(c.older)-1]
+
+	return prev.Floor > 0 && prev.ClearID == r.ClearID && (r.ClearID != "" || prev.Floor == r.Floor)
 }
 
 // cutStore is the runner's session store without the items the session's

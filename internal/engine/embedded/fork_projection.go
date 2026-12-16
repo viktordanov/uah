@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"reflect"
 	"slices"
-	"time"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -293,8 +292,7 @@ func selfContained(items []sessionstore.Item) bool {
 
 type forkHistory struct {
 	items   []sessionstore.Item
-	at      time.Time
-	summary *compaction.Record
+	records []compaction.Record
 }
 
 func boundedFork(ctx context.Context, store *localfile.Store, dir, parentID, callID string) (forkHistory, bool) {
@@ -329,5 +327,5 @@ func boundedFork(ctx context.Context, store *localfile.Store, dir, parentID, cal
 	}
 	summary := p.Fork.rebase(*rec)
 
-	return forkHistory{items: items[:cut], at: at, summary: &summary}, true
+	return forkHistory{items: items[:cut], records: []compaction.Record{summary}}, true
 }

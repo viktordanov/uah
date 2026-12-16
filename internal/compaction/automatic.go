@@ -74,6 +74,9 @@ func clearAll(req Request) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
+	if err := rec.saveClearShape(req.Input); err != nil {
+		return Record{}, err
+	}
 	rec.ClearID = req.ClearID
 	stats := measure(req, rec, StrategyClear, Estimator{})
 	rec.Stats = &stats
@@ -146,7 +149,9 @@ func summarize(ctx context.Context, req Request, env Env) (Record, error) {
 		return Record{}, err
 	}
 	rec.Keep, rec.Focus = env.Settings.KeepFor(env.Window), strings.TrimSpace(req.Focus)
-	carry(&rec, req)
+	if err := carry(&rec, req); err != nil {
+		return Record{}, err
+	}
 	rec.Ledger = req.ledger(rec, env.Settings.ledgerTokens())
 	stats := measure(req, rec, StrategyLocal, env.Estimator())
 	stats.SummaryTokens, stats.Call = int64(ApproxTokens(summary.Text)), UsageOf(summary.Usage)
@@ -212,7 +217,9 @@ func remote(ctx context.Context, req Request, env Env) (Record, error) {
 		return Record{}, err
 	}
 	rec.Remote, rec.Keep = item, env.Settings.RemoteKeepFor(env.Window)
-	carry(&rec, req)
+	if err := carry(&rec, req); err != nil {
+		return Record{}, err
+	}
 	rec.Ledger = req.ledger(rec, env.Settings.ledgerTokens())
 	stats := measure(req, rec, StrategyRemote, env.Estimator())
 	// The placeholder stands for the item, about as large as the call's output.

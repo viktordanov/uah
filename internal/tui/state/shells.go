@@ -205,17 +205,19 @@ func quitHint(running bool, shells int) string {
 	return "press ctrl+c again to stop " + strings.Join(what, " and ") + " and quit"
 }
 
-// onBridgeCalled shows a call a command made with `uah tool call` as an
-// MCP call's line, marked as a script's: "MCP docs · search  q retry ·
-// uah tool".
+// onBridgeCalled marks calls made by scripts without changing the tool's label.
 func (s *State) onBridgeCalled(e engine.ToolBridgeCalled) {
 	state := ToolOK
 	if !e.OK {
 		state = ToolFailed
 	}
-	parts := append(mcpParts(e.Name, e.Arguments), cmdparse.Part{Text: " · uah tool", Style: cmdparse.Dim})
+	verb, parts := "MCP", mcpParts(e.Name, e.Arguments)
+	if e.Name == ComputerUseToolName {
+		verb, parts = "", []cmdparse.Part{plain(oneLine(e.Arguments))}
+	}
+	parts = append(parts, dim(" · uah tool"))
 	s.put(Item{
-		Kind: KindTool, Key: s.nextKey("bridge"), Name: e.Name, Verb: "MCP", Parts: parts,
+		Kind: KindTool, Key: s.nextKey("bridge"), Name: e.Name, Verb: verb, Parts: parts,
 		Tool: state, Started: e.At.Add(-e.Duration), Duration: e.Duration, ErrorLine: oneLine(e.Error),
 	})
 }

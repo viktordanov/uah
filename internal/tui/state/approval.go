@@ -85,6 +85,11 @@ func (s *State) resolveApproval(e session.ApprovalResolved) {
 	a := s.Approvals[i]
 	s.Approvals = slices.Delete(s.Approvals, i, i+1)
 	command := oneLine(a.Command)
+	if a.ComputerUse {
+		// Desktop prompts quote arguments, including the script name.
+		// Flatten prompt lines without changing spaces inside quotes.
+		command = strings.ReplaceAll(a.Command, "\n", " ")
+	}
 	switch e.Decision {
 	case approval.Approve:
 		s.notice(session.LevelInfo, "✔ approved: "+command)

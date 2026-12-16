@@ -236,16 +236,21 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	comp.afterTool.session = opts.Started != nil
 	s.store.AddObserver(comp.recordAfterTool)
 	prefetch.clearing = comp.clearing
+	w.commands.desktopFinished = opts.ScriptedDesktopFinished
+	w.commands.clearing = comp.clearing
+	w.commands.history = comp.history
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
 		return nil, err
 	}
 	a.compactor, a.mode, a.stopApprovals = comp, w.mode, stopApprovals
-	comp.source = replaySource{log: s.log, tools: registry, servers: w.e.cfg.taskServers()}
+	comp.source = replaySource{log: s.log, tools: registry, servers: w.e.cfg.taskServers(), desktopBridge: w.commands.computer != nil}
 	a.prepare = w.liveInput(req)
 
-	builder := newContextBuilder(registry, model, req)
+	builder := &progressBuilder{Builder: newContextBuilder(registry, model, req)}
+	wake := wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents)
+	wake.Progress = builder.progress
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
 		builder.AddTool(t)
 	}
@@ -268,7 +273,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		LLM:                   prefetch.holdDesktop(comp),
 		Tools:                 registry,
 		Operations:            operations,
-		Wake:                  wakePolicy(w.e.cfg.WakeHold, w.e.cfg.MaxWait, w.e.cfg.Advisor.timeout(), w.e.cfg.Subagents),
+		Wake:                  wake,
 		EffortUpdate:          sw.effortUpdate,
 		Continue:              w.continueWith(approvals, req, opts.Continue),
 	})
@@ -390,6 +395,13 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 		rec, records = &records[n-1], records[:n-1]
 	}
 	history := newToolHistory()
+	// A restored shell can still return captured output. The bridge that
+	// supplied it may already be gone, so assume it had desktop access.
+	for _, op := range s.restored.Operations {
+		if op.Type == operation.TypeShell {
+			history.markScript(op.ID)
+		}
+	}
 	used, reasoned, toolTokens, toolsKnown, err := lastUsage(ctx, s.store, s.id, history)
 	if err != nil {
 		return nil, err

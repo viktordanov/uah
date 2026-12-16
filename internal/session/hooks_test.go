@@ -35,6 +35,23 @@ func withHooks(t *testing.T, hs ...hooks.Hook) *harness {
 	return h
 }
 
+func TestHooks_ScriptedDesktopCompletion(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "post.json")
+	h := withHooks(t, hooks.Hook{Event: hooks.PostToolUse, Matcher: "computer_use", Command: "cat >> " + out},
+		hooks.Hook{Event: hooks.Stop, Command: "true"})
+	_, err := h.s.Submit("inspect")
+	require.NoError(t, err)
+	run := h.nextRun()
+	run.opts.ScriptedDesktopFinished(core.ToolFinished{CallID: "bridge-1", Detail: "failed"}, `{"action":"inspect","app":"After"}`)
+	run.finish(core.StatusOK)
+	h.until(isType[session.Idle])
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"tool_input":{"action":"inspect","app":"After"}`)
+	assert.Contains(t, string(data), `"tool_use_id":"bridge-1"`)
+	assert.Contains(t, string(data), `"success":false`)
+}
+
 func TestHooks_DesktopInputSurvivesRefusedSteer(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "post.json")
 	h := withHooks(t, hooks.Hook{Event: hooks.PostToolUse, Command: "cat >> " + out},

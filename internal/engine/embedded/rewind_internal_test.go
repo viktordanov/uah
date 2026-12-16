@@ -3,6 +3,7 @@ package embedded
 import (
 	"encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,6 +128,45 @@ func TestPreparedContextResetAfterRewindAndFork(t *testing.T) {
 	items = items[:2]
 	items[0].Sequence, items[1].Sequence = 1, 2
 	assert.Equal(t, items[1:], afterContextReset(items, nil, records))
+}
+
+func TestRewindLegacyClear(t *testing.T) {
+	now := time.Now()
+	items := []sessionstore.Item{input(t, "a", "task"), response("a"), input(t, "b", "second"), response("b")}
+	for i := range items {
+		items[i].Sequence = sessionstore.Sequence(i + 1)
+		items[i].RecordedAt = now.Add(time.Duration(i) * time.Second)
+	}
+	clear := compaction.Record{Trigger: compaction.TriggerClear, Floor: 2, Covered: 2, At: items[2].RecordedAt}
+	summary := compaction.Record{Trigger: compaction.TriggerManual, Floor: 2, Covered: 4, At: now.Add(5 * time.Second)}
+	for _, from := range []uint64{1, 3} {
+		cut := compaction.Cuts{{At: now.Add(time.Minute), From: from, To: 4}}
+		got := survivingClears([]compaction.Record{clear, summary}, items, cut)
+		if from == 1 {
+			require.Empty(t, got)
+		} else {
+			require.Equal(t, []compaction.Record{clear, summary}, got)
+		}
+	}
+}
+
+func TestRewindKeepsSurvivingClearAcrossAbandonedRecords(t *testing.T) {
+	items := []sessionstore.Item{response("before"), response("discarded"), input(t, "baseline", "context")}
+	in := items[2].Data.(inbox.Input)
+	in.Kind = inbox.InputDeveloper
+	items[2].Data = in
+	for i := range items {
+		items[i].Sequence = sessionstore.Sequence(i + 1)
+	}
+	cuts := compaction.Cuts{{From: 2, To: 3}}
+	first := compaction.Record{Floor: 1, ClearID: "A", ResetContext: "response:before", Trigger: compaction.TriggerClear}
+	second := compaction.Record{Floor: 2, ClearID: "B", ResetContext: "response:discarded"}
+	baseline := compaction.Record{Floor: 2, ClearID: "C", ClearBaseline: "baseline"}
+	summary := first
+	summary.Trigger = compaction.TriggerManual
+	summary.ClearBaseline = "baseline" // a later marker; the covered response survives
+	records := survivingClears([]compaction.Record{first, second, baseline, summary}, items, cuts)
+	require.Equal(t, []compaction.Record{first, summary}, records)
 }
 
 func TestRewindPoint_RefusesAMessageSentWhileAToolCallWaited(t *testing.T) {

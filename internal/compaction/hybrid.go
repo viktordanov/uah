@@ -136,7 +136,9 @@ func (h Hybrid) Compact(ctx context.Context, req Request, env Env) (Record, erro
 		return Record{}, err
 	}
 	rec.Log, rec.Pin, rec.Focus = log, h.pinTokens(env.Window), strings.TrimSpace(req.Focus)
-	carry(&rec, req)
+	if err := carry(&rec, req); err != nil {
+		return Record{}, err
+	}
 	rec.Ledger = HybridState(req.Input[1+rec.Floor:1+rec.Covered], rec.Focus, windowShare(ReloadSkillsTokens, env.Window, 10), h.ShellChanged)
 	stats := measure(req, rec, StrategyHybrid, env.Estimator())
 	stats.SummaryTokens, stats.LedgerTokens = int64(ApproxTokens(rec.Summary)), int64(ApproxTokens(rec.Ledger))

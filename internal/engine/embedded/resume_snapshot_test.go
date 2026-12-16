@@ -24,6 +24,8 @@ func TestCheckpointOpenDesktopCall(t *testing.T) {
 	seed := coordinator.Recovery{Input: input[1:], Calls: []coordinator.OpenCall{{Call: call}}}
 	_, err = prepareResume(&seed, rec, nil)
 	require.ErrorIs(t, err, compaction.ErrMismatch, "full replay must preserve the open desktop call's turn")
+	seed.Calls[0].Call.Name = "Bash"
+	require.True(t, openTool(&seed, "Bash"), "a pending foreground command can still use the desktop")
 }
 
 func BenchmarkCheckpointMissingPrefix(b *testing.B) {

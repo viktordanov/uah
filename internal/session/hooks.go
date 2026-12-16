@@ -196,6 +196,12 @@ func (s *Session) desktopDispatched(id, arguments string) {
 	}))
 }
 
+func (s *Session) scriptedDesktopFinished(f core.ToolFinished, arguments string) {
+	s.post(evDo(func() {
+		s.queuePostToolUse(f, core.ToolCalled{Name: mcp.ComputerTool, Arguments: arguments})
+	}))
+}
+
 // postToolUse runs PostToolUse hooks for a finished tool; they only observe.
 func (s *Session) postToolUse(f core.ToolFinished) {
 	called, ok := s.hooks.running[f.OpID]
@@ -219,7 +225,14 @@ func (s *Session) postToolUse(f core.ToolFinished) {
 		called, ok = s.hooks.tools[f.CallID]
 		delete(s.hooks.tools, f.CallID)
 	}
-	if !ok || !s.hooks.runner.Has(hooks.PostToolUse, called.Name) || refused(s.policy, called.Name, f) {
+	if !ok || refused(s.policy, called.Name, f) {
+		return
+	}
+	s.queuePostToolUse(f, called)
+}
+
+func (s *Session) queuePostToolUse(f core.ToolFinished, called core.ToolCalled) {
+	if !s.hooks.runner.Has(hooks.PostToolUse, called.Name) {
 		return
 	}
 	in := s.hookInput(hooks.PostToolUse)

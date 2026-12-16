@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,6 +71,17 @@ func TestPreviewContext(t *testing.T) {
 	assert.Contains(t, p.Main, "Loading instruction files (AGENTS.md) is turned off", "as a session with --no-instructions gets it")
 	assert.NotContains(t, p.Main, "none to search for")
 	assert.Contains(t, p.Subagent, "Loading instruction files (AGENTS.md) is turned off")
+
+	in.ComputerUse = true
+	p, err = app.PreviewContext(ctx, in, os.Getenv)
+	require.NoError(t, err)
+	assert.Equal(t, sandbox.ProcIsolated(), strings.Contains(p.Main, "uah tool list"))
+	assert.NotContains(t, p.Subagent, "uah tool list")
+
+	writeConfig(t, &in, "[shell_environment_policy]\ninherit = \"none\"\n")
+	p, err = app.PreviewContext(ctx, in, os.Getenv)
+	require.NoError(t, err)
+	assert.NotContains(t, p.Main, "uah tool list")
 }
 
 // TestContextCheck runs a module's check in the read-only sandbox: it can

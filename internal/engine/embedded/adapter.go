@@ -15,6 +15,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 )
@@ -108,6 +109,7 @@ func newSwitcher(model string, v variant, maxAttempts int, build func(variant) (
 }
 
 func (s *switcher) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
+	req.Input = compaction.WithoutProgressMarks(req.Input)
 	resp, updates, err := s.respond(ctx, req, opts)
 	if err != nil && updates && ctx.Err() == nil && !preparingSummary(ctx) {
 		return s.fallBack(ctx, req, opts, err)
@@ -346,6 +348,7 @@ func (s *switcher) directKind(kind string) llm.Adapter {
 		if req.Model.ID == "" {
 			req.Model.ID = model
 		}
+		req.Input = compaction.WithoutProgressMarks(req.Input)
 		// A one-shot call picks its own effort; a compaction summary's
 		// history may carry updates (adaptive.go).
 		req = req.WithoutConfigurationUpdates()

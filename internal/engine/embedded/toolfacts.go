@@ -34,6 +34,8 @@ type toolHistory struct {
 	counts     map[string]int
 	overlap    map[marker]bool
 	superseded map[marker]bool
+	shells     map[operation.ID]marker
+	scripted   map[operation.ID]bool
 	launches   map[shellKey][]toolStart
 	notes      map[string]int
 	notices    []patchResult
@@ -46,6 +48,29 @@ func newToolHistory() *toolHistory {
 	return &toolHistory{
 		calls: map[turnCall]toolStart{}, counts: map[string]int{}, overlap: map[marker]bool{},
 		launches: map[shellKey][]toolStart{}, notes: map[string]int{},
+		shells: map[operation.ID]marker{}, scripted: map[operation.ID]bool{},
+	}
+}
+
+// Keep the association after exit: a command can finish after the cut
+// was chosen but before the compactor saves it.
+func (h *toolHistory) markScript(id operation.ID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.scripted[id] = true
+}
+
+// A new clear can cut before an unanswered steer from the previous run.
+// Even commands already finished at startup can have a result after that
+// cut. Their live bridge marks are gone, so protect historical shells.
+func (h *toolHistory) recordHistorical(id session.ID, item sessionstore.Item) {
+	h.record(id, item)
+	if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
+		for _, op := range status.Operations {
+			if op.Type == operation.TypeShell {
+				h.markScript(op.ID)
+			}
+		}
 	}
 }
 
@@ -178,6 +203,11 @@ func (h *toolHistory) status(s sessionstore.ToolCallStatus, seq uint64) {
 	start, ok := h.calls[key]
 	if !ok || seq <= start.Started {
 		return
+	}
+	for _, op := range s.Operations {
+		if op.Type == operation.TypeShell {
+			h.shells[op.ID] = start.at
+		}
 	}
 	for _, id := range s.Status.WaitingFor {
 		if !slices.ContainsFunc(s.Operations, func(op operation.Operation) bool {

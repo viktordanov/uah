@@ -1,8 +1,8 @@
 package embedded
 
 import (
+	"fmt"
 	"net"
-	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -43,5 +43,6 @@ func procStart(pid int) string {
 		return ""
 	}
 
-	return strconv.FormatInt(kp.Proc.P_starttime.Sec, 10) + "." + strconv.FormatInt(int64(kp.Proc.P_starttime.Usec), 10)
+	// Match the start component of uah-core's ShellState.ProcessGroupStart.
+	return fmt.Sprintf("%d.%06d", kp.Proc.P_starttime.Sec, kp.Proc.P_starttime.Usec)
 }
