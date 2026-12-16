@@ -165,9 +165,33 @@ func externalInputs(items []sessionstore.Item, from int) []core.UserInput {
 	return out
 }
 
-// A later rewind can cut through a saved compaction. Otherwise a stale
-// summary may fall back as far as the clear it carries, never past it.
-// Reconcile deadlines before deciding that a rewind removed the cut.
+// A rewind after a clear can be entirely in its tail. Only discard a
+// clear (and summaries based on it) when the cut took its actual anchor.
+// A live clear can put its replacement baseline after a pending steer;
+// in that case ResetContext identifies the earlier, covered boundary.
+func survivingClears(records []compaction.Record, items []sessionstore.Item, cuts compaction.Cuts) []compaction.Record {
+	if len(cuts) == 0 || len(records) == 0 {
+		return records
+	}
+	removed := map[string]bool{}
+	for _, item := range items {
+		if cuts.Hides(uint64(item.Sequence)) {
+			if key := contextBoundary(item); key != "" {
+				removed[key] = true
+			}
+		}
+	}
+
+	return slices.DeleteFunc(records, func(r compaction.Record) bool {
+		if r.ResetContext != "" {
+			return removed[r.ResetContext]
+		}
+		return r.ClearBaseline != "" && removed["developer:"+r.ClearBaseline]
+	})
+}
+
+// Rewound clears were removed at store open. A stale summary may fall
+// back as far as the surviving clear it carries, never past it.
 func (c *compactor) settleLocked(input []llm.Item) {
 	if c.settled {
 		return
@@ -179,7 +203,7 @@ func (c *compactor) settleLocked(input []llm.Item) {
 			return
 		}
 		n := len(c.older)
-		rewound := c.cuts.After(c.record.At)
+		rewound := c.record.Floor == 0 && len(c.record.ClearedResults) == 0 && c.cuts.After(c.record.At)
 		if !rewound && !c.previousClearLocked() {
 			return
 		}

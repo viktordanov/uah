@@ -91,6 +91,7 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	if err := log.open(ctx, id); err != nil {
 		return runStore{}, err
 	}
+	records = survivingClears(records, log.items, cuts)
 	state := runStore{store: ck, log: log, prefix: prefix, id: id, restored: restored, records: records, cuts: cuts}
 	messages = w.startupMessages(ctx, req, &state, messages, opts)
 	var early []sessionstore.Item

@@ -125,6 +125,25 @@ func TestPreparedContextResetAfterRewindAndFork(t *testing.T) {
 	assert.Equal(t, items[1:], afterContextReset(items, nil, records))
 }
 
+func TestRewindKeepsSurvivingClearAcrossAbandonedRecords(t *testing.T) {
+	items := []sessionstore.Item{response("before"), response("discarded"), input(t, "baseline", "context")}
+	in := items[2].Data.(inbox.Input)
+	in.Kind = inbox.InputDeveloper
+	items[2].Data = in
+	for i := range items {
+		items[i].Sequence = sessionstore.Sequence(i + 1)
+	}
+	cuts := compaction.Cuts{{From: 2, To: 3}}
+	first := compaction.Record{Floor: 1, ClearID: "A", ResetContext: "response:before", Trigger: compaction.TriggerClear}
+	second := compaction.Record{Floor: 2, ClearID: "B", ResetContext: "response:discarded"}
+	baseline := compaction.Record{Floor: 2, ClearID: "C", ClearBaseline: "baseline"}
+	summary := first
+	summary.Trigger = compaction.TriggerManual
+	summary.ClearBaseline = "baseline" // a later marker; the covered response survives
+	records := survivingClears([]compaction.Record{first, second, baseline, summary}, items, cuts)
+	require.Equal(t, []compaction.Record{first, summary}, records)
+}
+
 func TestRewindPoint_RefusesAMessageSentWhileAToolCallWaited(t *testing.T) {
 	items := []sessionstore.Item{
 		input(t, "m1", "first"), turn("t1"), response("t1", "c1"),

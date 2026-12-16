@@ -248,7 +248,8 @@ func TestClearMismatchNeverSendsDiscardedHistory(t *testing.T) {
 		client := &recordingClient{}
 		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
 		require.NoError(t, err)
-		c := compactor{ctx: t.Context(), next: sw, pending: pending, record: &bad, emit: func(core.Event) {}}
+		c := compactor{ctx: t.Context(), next: sw, pending: pending, record: &bad, emit: func(core.Event) {},
+			cuts: compaction.Cuts{{At: bad.At.Add(time.Minute), From: 50, To: 60}}}
 		_, err = c.Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
 		require.ErrorContains(t, err, "/clear")
 		require.Empty(t, client.reqs, "neither the summary nor the response may see the history")
