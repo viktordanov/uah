@@ -64,3 +64,13 @@ func TestRemoteBodies(t *testing.T) {
 	got = appendInput([]byte(`{"input":[{"type":"message"}],"x":1}`), compactionTrigger)
 	assert.Equal(t, `{"input":[{"type":"message"},{"type":"compaction_trigger"}],"x":1}`, string(got))
 }
+
+func TestAppendInputPreservesEnvelope(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"input":[]}`, `{"input":{}}`, `{"input":[1,`, `{"other":{"input":[1]}}`} {
+		assert.Equal(t, raw, string(appendInput([]byte(raw), compactionTrigger)))
+	}
+	const prefix = `{"model":"m","child":{"input":[7]}, "input" : [ {"text":"]"} , ["nested"]`
+	const suffix = "  ] ,\n \"stream\":true}"
+	got := appendInput([]byte(prefix+suffix), compactionTrigger)
+	assert.Equal(t, prefix+","+string(compactionTrigger)+suffix, string(got))
+}
