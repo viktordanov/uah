@@ -41,10 +41,43 @@ func TestBridge_ComputerUse(t *testing.T) {
 	}
 	t.Run("steer", func(t *testing.T) { testDesktopDeadline(t, bin, true) })
 	t.Run("deadline", func(t *testing.T) { testDesktopDeadline(t, bin, false) })
+	t.Run("follow-up", func(t *testing.T) { testDesktopFollowUp(t, bin) })
 	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin) })
 }
 
 const desktopTestHold = 3 * time.Second
+
+func testDesktopFollowUp(t *testing.T, bin string) {
+	t.Helper()
+	const command = `./uah tool call computer_use '{"action":"list_apps"}'
+while [ ! -f release ]; do sleep 0.02; done`
+	e := newEnv(t, fakellm.Reply{Commands: []string{command}},
+		fakellm.Reply{Commands: []string{"echo competing"}},
+		fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"})
+	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
+	eng := bridgeEngine(t, e, func(c *embedded.Config) {
+		c.MCP, c.ComputerUse = nil, true
+	})
+	s, err := session.Open(t.Context(), eng, session.Options{
+		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
+	})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("start command")
+	require.NoError(t, err)
+	prompt := ev.until("script consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	_, err = s.SteerNow("try another command")
+	require.NoError(t, err)
+	f := ev.until("refused steer", isA[core.ToolFinished]).(core.ToolFinished)
+	require.Contains(t, f.Detail, "pending desktop action")
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 2 }, 250*time.Millisecond, 10*time.Millisecond)
+	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
+	waitSeen(t, e.llm, 3)
+	require.Contains(t, strings.Join(e.llm.Requests()[2].ToolOutputs, " "), "pending desktop action")
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
+	ev.finished()
+}
 
 func testDesktopDeadline(t *testing.T, bin string, steer bool) {
 	t.Helper()

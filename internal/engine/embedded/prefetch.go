@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -64,6 +65,7 @@ type prefetcher struct {
 	desktopCount     int
 	scriptCount      int
 	scriptsDone      chan struct{}
+	scriptEnded      time.Time
 	scriptAtRequest  bool
 	busyAtRequest    bool
 	desktopAtRequest bool
@@ -192,25 +194,36 @@ func (p *prefetcher) beginScriptAction() func() {
 		if p.scriptCount == 0 {
 			close(p.scriptsDone)
 			p.scriptsDone = nil
+			p.scriptEnded = time.Now()
 		}
 		p.mu.Unlock()
 	}
 }
 
-// Only an expired deadline needs redelivery. A refused competing call
-// must not start a new model request between each pair of script actions.
+// A script can keep running after an action. Deliver an expired deadline
+// immediately when the action ends. For other follow-ups, group adjacent
+// actions so a refusal doesn't trigger another request between each pair.
 func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.holdRequest || !p.scriptAtRequest || ctx.Value(deadlinePositions{}) == nil {
+	if !p.holdRequest || !p.scriptAtRequest {
 		return p.holdRequest, ctx.Err()
 	}
-	for p.scriptsDone != nil && ctx.Err() == nil {
+	for ctx.Err() == nil {
+		var ready <-chan time.Time
 		done := p.scriptsDone
+		if done == nil {
+			remaining := 300*time.Millisecond - time.Since(p.scriptEnded)
+			if remaining <= 0 || ctx.Value(deadlinePositions{}) != nil {
+				break
+			}
+			ready = time.After(remaining)
+		}
 		p.mu.Unlock()
 		select {
 		case <-ctx.Done():
 		case <-done:
+		case <-ready:
 		}
 		p.mu.Lock()
 	}
@@ -219,7 +232,7 @@ func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
 	}
 	p.desktopAtRequest = p.desktopCount != 0
 
-	return p.desktopAtRequest, nil
+	return p.desktopAtRequest || len(p.running) == 0, nil
 }
 
 // A steer breaks the coordinator's hold. A refused competing call then
