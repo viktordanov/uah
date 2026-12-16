@@ -18,13 +18,15 @@ import (
 const (
 	flagEphemeral   = "ephemeral"
 	flagLastMessage = "output-last-message"
+	flagGoal        = "goal"
+	flagSubagents   = "subagents"
 )
 
-// execPrompt is the first message: the arguments, or all of stdin for a
-// prompt of "-", as `codex exec -` reads it.
+// Only a leading standalone dash opts in to reading a pipe. A dash in
+// the middle of prose or arithmetic is ordinary text.
 func execPrompt(cmd *cli.Command, stdin io.Reader) (string, error) {
 	args := cmd.Args().Slice()
-	if len(args) != 1 || args[0] != "-" {
+	if len(args) == 0 || args[0] != "-" {
 		return strings.TrimSpace(strings.Join(args, " ")), nil
 	}
 	if cmd.Bool("stdin") {
@@ -39,7 +41,15 @@ func execPrompt(cmd *cli.Command, stdin io.Reader) (string, error) {
 		return "", cli.Exit("no prompt on stdin", exitUsage)
 	}
 
-	return prompt, nil
+	return withPipedText(args[1:], prompt), nil
+}
+
+func withPipedText(args []string, body string) string {
+	if prefix := strings.TrimSpace(strings.Join(args, " ")); prefix != "" {
+		return prefix + "\n\n" + body
+	}
+
+	return body
 }
 
 // execInputs are the session flags with the session to resume (--session
@@ -47,6 +57,7 @@ func execPrompt(cmd *cli.Command, stdin io.Reader) (string, error) {
 // directory that cleanup removes, so nothing is kept.
 func execInputs(ctx context.Context, cmd *cli.Command) (app.Inputs, func(), error) {
 	in := inputs(cmd)
+	in.Subagents = cmd.String(flagSubagents)
 	ephemeral := cmd.Bool(flagEphemeral)
 	if ephemeral && (in.SessionRef != "" || cmd.Bool("last")) {
 		// Checked first: finding a session updates the index.

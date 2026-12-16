@@ -22,6 +22,11 @@ import (
 	"github.com/viktordanov/uah/internal/toolpolicy"
 )
 
+const (
+	flagModelVerbosity = "model-verbosity"
+	valueOff           = "off"
+)
+
 // sessionFlags are shared by the TUI and `uah exec`.
 func sessionFlags() []cli.Flag { return sessionFlagsAt(stateDirFlag()) }
 
@@ -56,9 +61,9 @@ func sessionFlagsAt(stateDir cli.Flag) []cli.Flag {
 			Validator: oneOf("adaptive-effort", session.AdaptiveEfforts),
 		},
 		&cli.StringFlag{
-			Name: "model-verbosity", Usage: "how much the model writes (the API's text.verbosity): " + strings.Join(app.Verbosities, ", ") + "; only for a model that supports it",
+			Name: flagModelVerbosity, Usage: "how much the model writes (the API's text.verbosity): " + strings.Join(app.Verbosities, ", ") + "; only for a model that supports it",
 			DefaultText: "the model's, low on gpt-6.1-sol", Sources: cli.EnvVars(app.EnvModelVerbosity),
-			Validator: oneOf("model-verbosity", app.Verbosities),
+			Validator: oneOf(flagModelVerbosity, app.Verbosities),
 		},
 		&cli.StringFlag{
 			Name: "sandbox", Usage: "where commands may write: read-only or workspace-write (no sandbox is --yolo)",
@@ -177,7 +182,7 @@ func inputs(cmd *cli.Command) app.Inputs {
 		Fast:           cmd.Bool("fast"),
 		FastSet:        cmd.IsSet("fast"),
 		AdaptiveEffort: cmd.String("adaptive-effort"),
-		ModelVerbosity: cmd.String("model-verbosity"),
+		ModelVerbosity: cmd.String(flagModelVerbosity),
 		Sandbox:        cmd.String("sandbox"),
 		Ask:            cmd.String("ask"),
 		Yolo:           cmd.Bool(flagYolo),
@@ -212,7 +217,7 @@ func toolsFlag(cmd *cli.Command) []string {
 // environment variable.
 func contextPreparation(cmd *cli.Command) string {
 	if cmd.Bool(flagNoContextPreparation) {
-		return "off"
+		return valueOff
 	}
 
 	return os.Getenv(app.EnvContextPreparation)

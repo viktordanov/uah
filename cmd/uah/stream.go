@@ -44,6 +44,9 @@ func (j *jsonlWriter) write(event core.Event) {
 		dto, ok = goalEventDTO(event)
 	}
 	if !ok {
+		dto, ok = activityDTO(event)
+	}
+	if !ok {
 		return
 	}
 	if err := j.enc.Encode(dto); err != nil {
@@ -161,17 +164,19 @@ func sessionEventDTO(event core.Event) (any, bool) {
 		return struct {
 			sessionHeader
 
+			Level   string `json:"level"`
 			Message string `json:"message"`
 			Error   string `json:"error"`
-		}{header("effort_updates_off", e.At), e.Text(), e.Err}, true
+		}{header("effort_updates_off", e.At), session.LevelWarning, e.Text(), e.Err}, true
 	case engine.AutoCompactionStopped:
 		return struct {
 			sessionHeader
 
+			Level   string `json:"level"`
 			Message string `json:"message"`
 			Tokens  int64  `json:"tokens"`
 			Limit   int64  `json:"limit"`
-		}{header("auto_compaction_stopped", e.At), e.Text(), e.Tokens, e.Limit}, true
+		}{header("auto_compaction_stopped", e.At), session.LevelWarning, e.Text(), e.Tokens, e.Limit}, true
 	case engine.InputTransformed:
 		type change struct {
 			Type   string `json:"type"`
@@ -187,11 +192,12 @@ func sessionEventDTO(event core.Event) (any, bool) {
 		return struct {
 			sessionHeader
 
+			Level   string   `json:"level"`
 			Message string   `json:"message"`
 			Model   string   `json:"model,omitempty"`
 			Removed int      `json:"removed"`
 			Changes []change `json:"changes"`
-		}{header("input_transformed", e.At), e.Text(), e.Model, e.Removed, changes}, true
+		}{header("input_transformed", e.At), session.LevelWarning, e.Text(), e.Model, e.Removed, changes}, true
 	}
 
 	return nil, false

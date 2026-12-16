@@ -16,6 +16,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/app"
 	"github.com/viktordanov/uah/internal/citations"
+	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -24,10 +25,14 @@ const (
 	exitInterrupt = 130
 )
 
+var subagentModes = []string{"on", valueOff}
+
 // runCommand is `uah exec`, also `uah run`: a headless session that prints
 // progress and answers, named as `codex exec`.
 func runCommand() *cli.Command {
 	flags := append(sessionFlags(),
+		&cli.BoolFlag{Name: flagGoal, Usage: "work toward the prompt as a goal and print only the last answer on completion (may run multiple turns)"},
+		&cli.StringFlag{Name: flagSubagents, Usage: "offer subagent tools for this invocation (on or off), subject to tool and depth limits", Validator: oneOf(flagSubagents, subagentModes)},
 		&cli.BoolFlag{Name: "stdin", Usage: "after the prompt, read more messages from stdin, one per line; they queue while the agent works"},
 		&cli.BoolFlag{Name: "stream", Aliases: []string{"json"}, Usage: "write JSONL events (runs and session) to stdout instead of answers"},
 		&cli.BoolFlag{Name: "quiet", Aliases: []string{"q"}, Usage: "no progress on stderr"},
@@ -42,9 +47,9 @@ func runCommand() *cli.Command {
 		Name:      "exec",
 		Aliases:   []string{"run"},
 		Usage:     "run a headless session",
-		ArgsUsage: "[prompt | -]",
+		ArgsUsage: "[-] [prompt]",
 		Description: "Sends the prompt, prints progress on stderr and each answer on stdout, and exits when\n" +
-			"the session is idle. A prompt of - reads all of stdin as one message. With --stdin,\n" +
+			"the session is idle. A leading - appends stdin to the prompt as one message. With --stdin,\n" +
 			"each further line of stdin is another message: it starts a run when the agent is idle\n" +
 			"and queues while it works.\n" +
 			"Resume a session with --session <id or prefix>, or --last for this directory's most recent.",
@@ -55,6 +60,10 @@ func runCommand() *cli.Command {
 }
 
 func runAction(ctx context.Context, cmd *cli.Command) error {
+	asGoal := cmd.Bool(flagGoal)
+	if asGoal && cmd.Bool("stdin") {
+		return cli.Exit("--goal takes a single objective. Use - to read it from stdin.", exitUsage)
+	}
 	prompt, err := execPrompt(cmd, os.Stdin)
 	if err != nil {
 		return err
@@ -73,6 +82,9 @@ func runAction(ctx context.Context, cmd *cli.Command) error {
 		return exitError(err)
 	}
 	st.Options.Source = session.SourceRun
+	if asGoal && (st.Options.Goals.Disabled || !st.Options.Tools.Allows(goal.UpdateToolName)) {
+		return cli.Exit("--goal requires goals and the update_goal tool to be enabled", exitUsage)
+	}
 	// Only --stream prints the answer as it arrives; otherwise it prints once.
 	st.Options.Stream = cmd.Bool("stream")
 	// The session gets its own context so Ctrl+C can close it gracefully.
@@ -88,16 +100,19 @@ func runAction(ctx context.Context, cmd *cli.Command) error {
 	case !cmd.Bool("quiet"):
 		out.progress = newPrinter(os.Stderr, cmd.Bool("verbose"))
 	}
+	if err := out.start(s, prompt, asGoal); err != nil {
+		_ = s.Close()
+
+		return err
+	}
 	var lines <-chan stdinLine
 	if followStdin {
 		lines = readLines(os.Stdin)
 	}
-	if prompt != "" {
-		if _, err := s.Submit(prompt); err != nil {
-			return fmt.Errorf("failed to send the prompt: %w", err)
-		}
-	}
 	err = drive(ctx, s, lines, prompt != "", &out)
+	if asGoal && err != nil {
+		out.last = nil // an intermediate reply must not reach -o on interruption
+	}
 
 	return writeLastMessage(cmd.String(flagLastMessage), out.last, os.Stderr, err)
 }
@@ -176,6 +191,10 @@ type runOutput struct {
 	stdout   io.Writer
 	progress *printer
 	jsonl    *jsonlWriter
+	// A scripted goal may span multiple runs. Ordinary sessions still
+	// print each answer, including those from --stdin.
+	goalID     string
+	goalStatus goal.Status
 	// last is the newest run's result, nil when work sent after it failed
 	// (failure), so its answer is not taken for the later work's.
 	last *core.Result
@@ -189,6 +208,24 @@ type runOutput struct {
 	failure string
 }
 
+// start uses the session's goal machinery, including its continuation
+// and budget limits. The goal already starts its own first run.
+func (o *runOutput) start(s *session.Session, prompt string, asGoal bool) error {
+	if asGoal {
+		g, err := s.SetGoal(prompt)
+		if err != nil {
+			return cli.Exit(err.Error(), exitUsage)
+		}
+		o.goalID, o.goalStatus = g.ID, g.Status
+	} else if prompt != "" {
+		if _, err := s.Submit(prompt); err != nil {
+			return fmt.Errorf("failed to send the prompt: %w", err)
+		}
+	}
+
+	return nil
+}
+
 func (o *runOutput) handle(e core.Event) {
 	if o.progress != nil {
 		o.progress.print(e)
@@ -200,8 +237,12 @@ func (o *runOutput) handle(e core.Event) {
 	case core.RunFinished:
 		result := v.Result
 		o.last, o.status = &result, result.Status
-		if o.jsonl == nil && result.Answer != "" {
+		if o.goalID == "" && o.jsonl == nil && result.Answer != "" {
 			fmt.Fprintln(o.stdout, citations.Strip(result.Answer))
+		}
+	case session.GoalUpdated:
+		if v.Goal.ID == o.goalID {
+			o.goalStatus = v.Goal.Status
 		}
 	case session.InputFailed:
 		o.failed("not delivered: " + v.Reason)
@@ -227,6 +268,9 @@ func (o *runOutput) fail(reason string) {
 }
 
 func (o *runOutput) exit(interrupted bool) error {
+	if o.goalID != "" && !interrupted && o.status == core.StatusOK && o.failure == "" && o.goalStatus != goal.StatusComplete {
+		o.fail("goal stopped before completion (" + o.goalStatus.Label() + ")")
+	}
 	if o.jsonl != nil && o.jsonl.err != nil {
 		return o.jsonl.err
 	}
@@ -246,6 +290,10 @@ func (o *runOutput) exit(interrupted bool) error {
 	}
 	switch o.status {
 	case core.StatusOK:
+		if o.goalID != "" && o.jsonl == nil && o.last.Answer != "" {
+			fmt.Fprintln(o.stdout, citations.Strip(o.last.Answer))
+		}
+
 		return nil
 	case core.StatusRunning, core.StatusTimeout, core.StatusFailed, core.StatusInterrupted, core.StatusDiskLimit:
 	}

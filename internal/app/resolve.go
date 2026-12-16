@@ -82,6 +82,8 @@ type Inputs struct {
 	// ModelVerbosity is --model-verbosity or its environment variable
 	// ("": unset).
 	ModelVerbosity string
+	// Subagents overrides agents.enabled for this exec invocation.
+	Subagents string
 	// Sandbox is the --sandbox mode.
 	Sandbox string
 	// Ask is the --ask approval policy.
@@ -261,7 +263,7 @@ func Resolve(in Inputs, resumed session.Info, cfg config.Config) (Resolved, erro
 	if err != nil {
 		return Resolved{}, err
 	}
-	agentSettings, err := pickAgents(cfg)
+	agentSettings, err := pickAgents(cfg, in.Subagents)
 	if err != nil {
 		return Resolved{}, err
 	}

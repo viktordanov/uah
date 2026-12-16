@@ -749,7 +749,7 @@ Subagent limits and defaults, the role files that define kinds of subagents, and
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `enabled` | bool | true | override, can unset | Offer `spawn_agent`, `send_input`, `wait_agent`, `close_agent`, and `resume_agent` |
+| `enabled` | bool | true | override, can unset | Offer `spawn_agent`, `send_input`, `wait_agent`, `close_agent`, and `resume_agent`. `uah exec --subagents on` or `off` overrides this key for one invocation. Tool and depth limits still apply. |
 | `max_concurrent_threads_per_session` | int | 6 | override | Open subagents per session tree, above Codex's 4; Codex's `max_threads` is an alias. 0 or less stops the session from starting (want 1 or more). `/config` changes it as "Open subagents", also for the running session |
 | `max_threads` | int | none | override | Codex's older name for `max_concurrent_threads_per_session`. A later file's limit replaces an earlier file's under either name; a file that sets both uses `max_concurrent_threads_per_session` |
 | `max_depth` | int | 1 | override, can unset | 1 offers subagents, 0 turns them off. Subagents never start subagents: a value above 1 is used as 1, with a notice |
