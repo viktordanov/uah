@@ -283,47 +283,55 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 		if err == nil {
 			err = prepare()
 		}
+		unlock, admissionErr := lockScriptAdmission(ctx)
+		if unlock == nil {
+			if admissionErr != nil {
+				return false, admissionErr
+			}
+			continue
+		}
 		if err == nil {
-			rebuild, waitErr := waitAtAdmission(ctx)
-			if rebuild {
-				continue
-			}
-			err = waitErr
+			err = admissionErr
 		}
-		c.mu.Lock()
-		if c.clearingLocked() {
-			c.mu.Unlock()
-			return true, nil
-		}
-		if failure := c.clearErr; failure != nil {
-			c.mu.Unlock()
-			return false, failure
-		}
-		wait := c.afterTool.ready
-		if c.afterTool.turn != nil {
-			wait = c.afterTool.turn
-		}
+		wait, retry, err := c.tryClaimResponse(ctx, err)
+		unlock()
 		if wait == nil {
-			if err == nil {
-				err = ctx.Err()
-			}
-			if err == nil {
-				c.afterTool.active = ctx.Done()
-				if c.scopes != nil {
-					c.scopes.claim()
-				}
-			}
-			c.mu.Unlock()
-
-			return false, err
+			return retry, err
 		}
-		c.mu.Unlock()
 		select {
 		case <-wait:
 		case <-ctx.Done():
 			return false, ctx.Err()
 		}
 	}
+}
+
+func (c *compactor) tryClaimResponse(ctx context.Context, err error) (wait <-chan struct{}, retry bool, failure error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.clearingLocked() {
+		return nil, true, nil
+	}
+	if c.clearErr != nil {
+		return nil, false, c.clearErr
+	}
+	if c.afterTool.turn != nil {
+		return c.afterTool.turn, false, nil
+	}
+	if c.afterTool.ready != nil {
+		return c.afterTool.ready, false, nil
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		c.afterTool.active = ctx.Done()
+		if c.scopes != nil {
+			c.scopes.claim()
+		}
+	}
+
+	return nil, false, err
 }
 
 func (c *compactor) endResponse(ctx context.Context) {

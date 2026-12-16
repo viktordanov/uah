@@ -208,36 +208,35 @@ const scriptQuiet = 300 * time.Millisecond
 
 type scriptGateKey struct{}
 
-// Compaction or a queued input can delay admission past the first check.
-// If an action started in the meantime, wait without the compactor lock
-// and render the current policy again before claiming the request.
-func waitAtAdmission(ctx context.Context) (bool, error) {
+// A script may start during compaction or a turn barrier. Hold the same
+// lock as beginScriptAction through the claim, in the order already used
+// by start (prefetcher, then compactor). Never wait with either lock held.
+func lockScriptAdmission(ctx context.Context) (unlock func(), err error) {
 	p, _ := ctx.Value(scriptGateKey{}).(*prefetcher)
 	if p == nil {
-		return false, nil
+		return func() {}, nil
 	}
 	p.mu.Lock()
-	superseded := currentProgress(ctx).superseded(p.steerAtRequest)
-	wait := !p.steerAtRequest && p.scriptCount != 0
+	if currentProgress(ctx).superseded(p.steerAtRequest) {
+		return p.mu.Unlock, errDesktopHeld
+	}
+	if p.steerAtRequest || p.scriptCount == 0 {
+		return p.mu.Unlock, nil
+	}
 	p.mu.Unlock()
-	if superseded {
-		return false, errDesktopHeld
-	}
-	if !wait {
-		return false, nil
-	}
 	hold, err := p.waitForScripts(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if hold {
 		if r := currentProgress(ctx); r != nil {
 			r.skipped.Store(true)
 		}
-		return false, errDesktopHeld
+		return func() {}, errDesktopHeld
 	}
 
-	return true, nil
+	// Recheck policy after waiting for the script to finish.
+	return nil, nil
 }
 
 // A script can keep running after an action. Deliver an expired deadline

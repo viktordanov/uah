@@ -228,6 +228,33 @@ func TestPrefetcherScriptDuringAdmission(t *testing.T) {
 	})
 }
 
+func TestPrefetcherScriptAndClaimSerialize(t *testing.T) {
+	p, _, _ := newTestPrefetcher(t.Context())
+	ctx := context.WithValue(t.Context(), scriptGateKey{}, p)
+	c := &compactor{scopes: &pendingScopes{}}
+	// Pause inside the claim, after the last consent check. Starting
+	// another script must still be excluded until admission is complete.
+	c.scopes.mu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.claimResponse(ctx, func() error { return nil })
+		done <- err
+	}()
+	assert.Eventually(t, func() bool {
+		if !c.mu.TryLock() {
+			return true
+		}
+		c.mu.Unlock()
+		return false
+	}, time.Second, time.Millisecond)
+	if p.mu.TryLock() {
+		p.mu.Unlock()
+		t.Error("script admission was open during the response claim")
+	}
+	c.scopes.mu.Unlock()
+	require.NoError(t, <-done)
+}
+
 func TestPrefetcherFinishedBeforeAdmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, _, _ := newTestPrefetcher(t.Context())
