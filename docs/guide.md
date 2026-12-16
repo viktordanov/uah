@@ -516,7 +516,9 @@ uah --computer-use
 
 For a first check, open Calculator and ask: “Use computer_use to read Calculator's display. Don't press any buttons.” Check the app named in the approval and press **y**, then **Enter** to allow one action. Then try “Click 7 + 5 = and check the display again.” Decline a click to check that the display stays put.
 
-If `codex app-server exited` appears, open ChatGPT or Codex directly from Applications and leave it running with Computer Use enabled. If it was already running, quit and reopen it. Start a new turn with a read-only request to list apps. If that still fails, try the same request in the desktop app to check whether the failure is specific to uah.
+After a long pause, the desktop plugin may report that it reset and skipped the request. uah can retry a read once. It never repeats input. Ask the agent to inspect the app again before continuing, especially if it stopped partway through typing.
+
+If `codex app-server exited` or `native pipe startup failed` appears, open ChatGPT or Codex directly from Applications and leave it running with Computer Use enabled. If it was already running, quit and reopen it. Send a new message asking the agent to list apps. If that still fails, try the same request in the desktop app to check whether the failure is specific to uah.
 
 uah asks the Mac helper to release the app when the run finishes or you interrupt it. If the extra cursor stays visible, open the Computer Use menu in the Mac menu bar and choose **Stop Using** for that app. If it persists, quit the desktop app with **Command-Q** and reopen it. This can interrupt other Computer Use tasks.
 
@@ -764,7 +766,7 @@ uah stats --json                           # exact counts for scripts
 
 When a reply fills the terminal, the first line of your prompt stays at the top. Scroll up to read the original message. The pinned line disappears when you reach it.
 
-- Between messages, related activity shares a row such as **▸ 1 skill · 4 MCP calls · 2 commands · 1 edit (+4 -1)**. Computer Use calls, edits, advisor calls and agent actions (subagent spawns, messages and waits) have their own counts on the same row. The first call of each kind sets the order, even if the calls finish out of order. A new message starts a fresh count.
+- Between messages, related activity shares a row such as **▸ 1 skill · 4 MCP calls · 2 commands · 1 edit (+4 -1)**. Every other kind of call, such as edits, advisor calls, web searches and agent actions (subagent spawns, messages and waits), has its own count on the same row. Only the agent's questions keep their own row. The first call of each kind sets the order, even if the calls finish out of order. A new message starts a fresh count.
 - In **▸ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test. A red **1 failed** means one of the completed calls failed. Stopped calls keep their own rows. An approval stays with its command and shows when you open the group.
 - Click the triangle to see the individual calls, results and errors. The summary stays where you clicked, so a second click folds the group again; when the calls run past the bottom, the view scrolls just enough to show them. Parallel calls have their own timers and the group stays open as results arrive. Click **▾** to fold it again. An edit in an open group shows the first lines of its diff.
 - An edit on its own between messages has its own row, such as **▸ Edited agenda.go (+4 -1)**. Click the triangle to read the entire diff. Clicking a linked file name still opens the file.

@@ -936,7 +936,7 @@ Use **Group tool calls**, **Group file edits**, **Group advisor calls**, **Group
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `group_tool_calls` | bool | true | override, can unset | Group commands, skills, MCP calls, Computer Use calls, edits and advisor calls between updates on one row. An edit on its own has a file summary with line counts. Click the triangle or summary to expand or collapse it. |
+| `group_tool_calls` | bool | true | override, can unset | Group every tool call between updates on one row: commands, skills, MCP calls, Computer Use calls, edits, advisor calls, agent actions, web searches and the rest. A question keeps its own row. An edit on its own has a file summary with line counts. Click the triangle or summary to expand or collapse it. |
 | `group_edits` | bool | true | override, can unset | Count applied edits in the group of calls beside them, with their line totals, such as `2 edits (+75 -2)`. An open group shows each edit and the first 12 lines of its diff. False gives each edit its own row with its file summary. |
 | `group_advisor` | bool | true | override, can unset | Count advisor calls in the group of calls beside them. False keeps each advisor call and its advice on their own row. |
 | `group_agents` | bool | true | override, can unset | Count the agent tools' calls (spawn, send, wait, close, resume a subagent) in the group of calls beside them, as agent actions. False keeps each on its own row. |

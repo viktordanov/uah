@@ -9,6 +9,7 @@ import (
 
 	"github.com/dustin/go-humanize"
 
+	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/cmdparse"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/patch"
@@ -103,7 +104,7 @@ func (s State) toolWait() Wait {
 		case it.Tool == ToolCalled:
 			called = cmp.Or(called, it.Name)
 		case it.Tool != ToolRunning:
-		case it.Name == "wait_agent":
+		case it.Name == agents.ToolWait:
 			return Wait{What: joinDetail("Waiting for agents", it.Label), Since: it.Started}
 		case isMCP(it.Name):
 			return Wait{What: "Calling server tool · " + strings.TrimPrefix(it.Name, "mcp__"), Since: it.Started}
