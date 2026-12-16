@@ -134,7 +134,8 @@ func testComputerProtocol(t *testing.T, empty string) {
 		}
 		assert.Contains(t, p.Command, "Calculator")
 		if strings.Contains(p.Command, "uah tool:") {
-			assert.Contains(t, p.Justification, `Results go to the command "calculator.sh".`)
+			assert.Contains(t, p.Command, `Command: "calculator.sh"`)
+			assert.Contains(t, p.Justification, "Results go to the command.")
 		} else {
 			assert.Contains(t, p.Justification, "Results go to the model.")
 		}
@@ -541,14 +542,14 @@ func TestComputerListRecipient(t *testing.T) {
 		return approval.Approve
 	}, nil)
 	defer c.Close()
-	for _, caller := range []*ComputerCommand{nil, c.NewCommand("alpha.sh"), c.NewCommand("beta.sh")} {
+	for _, caller := range []*ComputerCommand{nil, c.NewCommand("'./report  daily.sh'"), c.NewCommand("'./report daily.sh'")} {
 		_, _, err := c.prepareCall(t.Context(), json.RawMessage(`{"action":"list_apps"}`), caller, &computerInput{})
 		require.NoError(t, err)
 	}
 	require.Len(t, prompts, 5)
 	require.Contains(t, prompts[0].Justification, "Results go to the model.")
-	require.Contains(t, prompts[2].Justification, `Results go to the command "alpha.sh".`)
-	require.Contains(t, prompts[4].Justification, `Results go to the command "beta.sh".`)
+	require.Contains(t, prompts[2].Command, `Command: "'./report  daily.sh'"`)
+	require.Contains(t, prompts[4].Command, `Command: "'./report daily.sh'"`)
 }
 
 func TestComputerCommandCanceledConsent(t *testing.T) {

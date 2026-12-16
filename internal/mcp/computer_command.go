@@ -47,7 +47,7 @@ func (c *Computer) prepareCall(ctx context.Context, args json.RawMessage, script
 	}
 	destination := "Results go to the model."
 	if script != nil {
-		destination = fmt.Sprintf("Results go to the command %q.", script.command)
+		destination = "Results go to the command."
 		if input.Action == actionScreenshot {
 			return nil, nil, errors.New("uah tool cannot return images; use inspect here or call computer_use directly for screenshots")
 		}
@@ -69,7 +69,9 @@ func (c *Computer) prepareCall(ctx context.Context, args json.RawMessage, script
 		if !script.approved {
 			return nil, nil, errors.New("computer use from this command not approved")
 		}
-		command = "uah tool: " + command
+		// The desktop renderer preserves whitespace in Command, but
+		// collapses it in Justification. Keep the recipient verbatim.
+		command = fmt.Sprintf("uah tool: %s\nCommand: %q", command, script.command)
 	}
 	call := &computerCall{action: input.Action, prompt: approval.Prompt{Command: command, Input: args, Justification: destination}}
 	if err := c.authorize(ctx, *input, call); err != nil {
