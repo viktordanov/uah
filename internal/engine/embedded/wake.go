@@ -167,7 +167,7 @@ type progressRequest struct {
 	deadlines map[marker]deadlineUpdate
 	prior     progressPrefix
 	projected *progressPrefix
-	routing   turnTail
+	routing   *turnTail
 	changed   chan struct{}
 	skipped   atomic.Bool
 }

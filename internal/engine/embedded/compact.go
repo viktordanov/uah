@@ -383,11 +383,12 @@ func (c *compactor) apply(input []llm.Item) []llm.Item {
 // an update, which the compaction drops (adaptive.go).
 func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.Context, []llm.Item) {
 	out, covered, record := c.applied(input)
-	if r := currentProgress(ctx); r != nil && len(r.deadlines) != 0 {
+	if r := currentProgress(ctx); r != nil && (len(r.deadlines) != 0 || len(r.prior.notes) != 0) {
 		// In the fallback path the notes look like user messages. Save
 		// the real inputs before projection so actual steers win.
-		r.routing = turnTail{}.after(input)
-		r.routing.Results = true
+		tail := turnTail{}.after(input)
+		tail.Results = tail.Results || len(r.deadlines) != 0
+		r.routing = &tail
 	}
 	out = projectProgress(ctx, out, covered, record)
 	if effort := compaction.Configured(covered); effort != "" {

@@ -81,6 +81,16 @@ func TestAdaptiveDeadlineAfterSteer(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, client.reqs, 1)
 		assert.Equal(t, want, client.reqs[0].Model.ReasoningEffort, "request effort, steer=%v", steer)
+		b.Commit()
+		b.AddModelResponse(llm.Response{Stop: llm.StopComplete})
+		b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "done"}}, false)
+		later, err := b.Build()
+		require.NoError(t, err)
+		ctx = b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })(t.Context(), "done")
+		_, err = c.Respond(ctx, later.Request, llm.RequestOptions{})
+		require.NoError(t, err)
+		require.Len(t, client.reqs, 2)
+		assert.Equal(t, want, client.reqs[1].Model.ReasoningEffort, "retained progress is not a steer")
 	}
 }
 
