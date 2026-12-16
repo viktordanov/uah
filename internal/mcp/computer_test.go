@@ -614,7 +614,8 @@ func TestComputerUnapprovedError(t *testing.T) {
 			assert.NotContains(t, err.Error(), "not approved")
 			assert.True(t, c.closed)
 		case "plugin error":
-			assert.ErrorContains(t, err, "not approved")
+			assert.ErrorContains(t, err, "without a verified approval form")
+			assert.NotContains(t, err.Error(), "not approved")
 			assert.False(t, c.closed)
 		default:
 			assert.ErrorContains(t, err, "approval form")

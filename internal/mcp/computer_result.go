@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -8,6 +9,65 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/viktordanov/uah-core/harness/operation"
 )
+
+// Match the entire error before stripping a manual or converting content.
+// A partial result, even alongside this notice, is not safe to retry.
+func computerIdleReset(result *sdk.CallToolResult) bool {
+	const notice = "Kernel state was reset after inactivity. This code was not executed. Reinitialize your imports, variables, and browser handles, then retry."
+	if len(result.Content) != 1 || result.StructuredContent != nil || result.NeedsInput() || len(result.InputRequests) != 0 || result.RequestState != "" {
+		return false
+	}
+	text, ok := result.Content[0].(*sdk.TextContent)
+
+	return ok && text.Text == notice
+}
+
+// Startup can fail before the app form. Never include a partial tree,
+// plugin diagnostics or the trailing manual in the recovery message.
+func computerStartupError(items []sdk.Content) string {
+	const recovery = ". Open ChatGPT or Codex from Applications with Computer Use enabled. If already open, restart it. Send a new message to list apps. Do not retry this action automatically."
+	for _, item := range items {
+		text, ok := item.(*sdk.TextContent)
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.Contains(text.Text, "codex app-server exited before returning"):
+			return "codex app-server exited before returning a response" + recovery
+		case strings.Contains(text.Text, "Sky Computer Use native pipe startup failed"):
+			return "Computer Use native pipe startup failed" + recovery
+		}
+	}
+
+	return ""
+}
+
+func (c *Computer) publish(ctx context.Context, input computerInput, app observedApp, result *sdk.CallToolResult) (Result, error) {
+	// A live clear can replace the model's context while the plugin
+	// reads an app. Neither the old contents nor the input target belong
+	// in the new context. Serialize publication with ForgetObservation.
+	if input.readOnly() {
+		c.consentMu.Lock()
+		defer c.consentMu.Unlock()
+		if err := c.checkRead(ctx); err != nil {
+			c.observed = observedApp{}
+			return Result{}, err
+		}
+	}
+	var policy string
+	if !c.receivedResult {
+		policy = takeComputerPolicy(result)
+	}
+	c.receivedResult = true
+	out := input.result(result)
+	if input.observes() && !out.IsError {
+		c.observed = input.observed(app, &out, policy)
+	} else if policy != "" {
+		out.Text = policy + "\n" + out.Text
+	}
+
+	return out, nil
+}
 
 // Only the Mac binding's displayed state and image count as observations.
 // Generic MCP conversion also renders structured metadata and empty images.

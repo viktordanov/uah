@@ -1,0 +1,303 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/approval"
+)
+
+const idleNotice = "Kernel state was reset after inactivity. This code was not executed. Reinitialize your imports, variables, and browser handles, then retry."
+const freshManual = "## Computer Use\n\nControl native apps and browsers on the user’s computer.\nUse `cua_repl` (JavaScript) for actions.\n# Computer Use Confirmations Policy\n- Avoid redundant confirmations if you already confirmed something and there is no material new risk."
+
+func idleComputer(t *testing.T, handler func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error), confirm approval.Ask) *Computer {
+	t.Helper()
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, handler)
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), peer, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ss.Close() })
+	c := NewComputer(t.Context(), "s", confirm, nil)
+	c.launch = func() (*computerLaunch, error) {
+		return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	c.observed = observedApp{name: "Notes", hasTree: true, access: approval.ComputerAccess{ID: "com.apple.Notes"}}
+	c.receivedResult = true
+	return c
+}
+
+func idleForm(ctx context.Context, r *sdk.CallToolRequest, tool string) error {
+	_, err := r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": map[string]any{"app": "com.apple.Notes"}}})
+	return err
+}
+
+func idleError() *sdk.CallToolResult {
+	return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: idleNotice}}}
+}
+
+func TestComputerIdleRead(t *testing.T) {
+	for _, tc := range []struct{ name, args string }{
+		{"list", `{"action":"list_apps"}`},
+		{"inspect", `{"action":"inspect","app":"Notes","diff":true}`},
+		{"combined", `{"action":"inspect_screenshot","app":"Notes","diff":true}`},
+		{"screenshot", `{"action":"screenshot","app":"Notes"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts, asked, dispatch atomic.Int32
+			c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				var args struct{ Code string }
+				if err := json.Unmarshal(r.Params.Arguments, &args); err != nil {
+					return nil, err
+				}
+				n := attempts.Add(1)
+				if tc.name == "inspect" || tc.name == "combined" {
+					assert.Equal(t, n == 1, strings.Contains(args.Code, "disableDiffing:false"))
+					assert.Equal(t, n == 2, strings.Contains(args.Code, "disableDiffing:true"))
+				}
+				if n == 1 {
+					return idleError(), nil
+				}
+				if tc.name != "list" {
+					if err := idleForm(ctx, r, "get_app_state"); err != nil {
+						return nil, err
+					}
+				}
+				reply := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: freshManual}}}
+				text := "fresh observation"
+				if tc.name == "combined" || tc.name == "screenshot" {
+					_, rest, found := strings.Cut(args.Code, `nodeRepl.write("`)
+					assert.True(t, found)
+					marker, _, _ := strings.Cut(rest, `"`)
+					text = "stale tree" + marker + text
+					reply.Content = append(reply.Content, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")})
+				}
+				reply.Content = append(reply.Content, &sdk.TextContent{Text: text})
+				return reply, nil
+			}, func(context.Context, approval.Prompt) approval.Answer { asked.Add(1); return approval.Approve })
+			out, err := c.CallWithDispatch(t.Context(), json.RawMessage(tc.args), func() { dispatch.Add(1) })
+			require.NoError(t, err)
+			require.False(t, out.IsError, out.Text)
+			assert.EqualValues(t, 2, attempts.Load())
+			assert.EqualValues(t, 1, asked.Load())
+			assert.EqualValues(t, 1, dispatch.Load())
+			assert.Equal(t, tc.name != "screenshot", strings.Contains(out.Text, "fresh observation"))
+			assert.Equal(t, tc.name == "combined" || tc.name == "screenshot", len(out.Images) == 1)
+			assert.NotContains(t, out.Text, "stale")
+			assert.Contains(t, out.Text, "Confirmations Policy")
+			assert.NotContains(t, out.Text, "JavaScript")
+			assert.Equal(t, tc.name == "inspect" || tc.name == "combined", c.observed.hasTree)
+			assert.Equal(t, tc.name != "list", c.observed.access.ID == "com.apple.Notes")
+		})
+	}
+}
+
+func TestComputerIdleStops(t *testing.T) {
+	for _, tc := range []struct {
+		name, args string
+		count      int32
+		message    string
+	}{
+		{"repeated", `{"action":"list_apps"}`, 2, "inactivity"},
+		{"click", `{"action":"click","app":"Notes","element":7}`, 1, "inspect"},
+		{"type", `{"action":"type","app":"Notes","text":"hello"}`, 1, "inspect"},
+		{"partial", `{"action":"type","app":"Notes","text":"` + strings.Repeat("a", 10000) + `"}`, 2, "partially entered"},
+		{"clear", `{"action":"list_apps"}`, 1, "context changed"},
+		{"extra", `{"action":"list_apps"}`, 1, "other error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent atomic.Int32
+			var c *Computer
+			c = idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				n := sent.Add(1)
+				if tc.name == "partial" && n == 1 {
+					return &sdk.CallToolResult{}, idleForm(ctx, r, "type_text")
+				}
+				if tc.name == "clear" {
+					c.ForgetObservation()
+				}
+				text := idleNotice
+				if tc.name == "extra" {
+					text += " other error"
+				}
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: text}}}, nil
+			}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+			out, err := c.Call(t.Context(), json.RawMessage(tc.args))
+			if err != nil {
+				out.Text = err.Error()
+			} else {
+				require.True(t, out.IsError)
+			}
+			assert.Contains(t, out.Text, tc.message)
+			if tc.name == "type" {
+				assert.NotContains(t, out.Text, "partially entered")
+			}
+			if tc.name != "extra" {
+				assert.Empty(t, c.observed)
+				assert.False(t, c.receivedResult)
+			}
+			assert.Equal(t, tc.count, sent.Load())
+		})
+	}
+}
+
+func TestComputerPipeStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name, args string
+		attempts   int32
+	}{
+		{"list", `{"action":"list_apps"}`, 1},
+		{"inspect", `{"action":"inspect","app":"Notes"}`, 1},
+		{"after idle", `{"action":"list_apps"}`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent atomic.Int32
+			c := idleComputer(t, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				if sent.Add(1) < tc.attempts {
+					return idleError(), nil
+				}
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "Sky Computer Use native pipe startup failed\nprivate diagnostic"}, &sdk.TextContent{Text: freshManual}}}, nil
+			}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+			out, err := c.Call(t.Context(), json.RawMessage(tc.args))
+			require.NoError(t, err)
+			require.True(t, out.IsError)
+			assert.Contains(t, out.Text, "native pipe startup failed")
+			assert.Contains(t, out.Text, "new message")
+			assert.NotContains(t, out.Text, "private")
+			assert.NotContains(t, out.Text, "redundant")
+			assert.True(t, c.closed)
+			assert.Empty(t, c.observed)
+			_, err = c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+			require.ErrorContains(t, err, "new run")
+			assert.Equal(t, tc.attempts, sent.Load())
+		})
+	}
+}
+
+func TestComputerIdleCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var sent atomic.Int32
+	c := idleComputer(t, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		sent.Add(1)
+		cancel()
+		return idleError(), nil
+	}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+	out, err := c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	require.Error(t, err)
+	assert.Empty(t, out)
+	assert.Empty(t, c.observed)
+	assert.EqualValues(t, 1, sent.Load())
+}
+
+func TestComputerIdleAmbiguous(t *testing.T) {
+	for _, mode := range []string{"success", "extra text", "manual", "image", "structured", "unexpected form", "accepted form", "declined form"} {
+		t.Run(mode, func(t *testing.T) {
+			var sent atomic.Int32
+			c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				sent.Add(1)
+				response := idleError()
+				switch mode {
+				case "success":
+					response.IsError = false
+				case "extra text":
+					response.Content = append(response.Content, &sdk.TextContent{Text: "private tree"})
+				case "manual":
+					response.Content = append(response.Content, &sdk.TextContent{Text: freshManual})
+				case "image":
+					response.Content = append(response.Content, &sdk.ImageContent{MIMEType: "image/png", Data: []byte("private")})
+				case "structured":
+					response.StructuredContent = map[string]any{"private": true}
+				case "unexpected form":
+					return response, idleForm(ctx, r, "click")
+				case "accepted form", "declined form":
+					return response, idleForm(ctx, r, "get_app_state")
+				}
+				return response, nil
+			}, func(context.Context, approval.Prompt) approval.Answer {
+				if mode == "declined form" {
+					return approval.Decline
+				}
+				return approval.Approve
+			})
+			out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+			assert.EqualValues(t, 1, sent.Load())
+			if mode == "accepted form" {
+				require.NoError(t, err)
+				assert.Equal(t, Result{IsError: true, Text: captureFailure}, out)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, out)
+			assert.NotContains(t, err.Error(), "private")
+			assert.NotContains(t, err.Error(), "JavaScript")
+			assert.Equal(t, mode == "declined form", strings.Contains(err.Error(), "not approved"))
+		})
+	}
+}
+
+func TestComputerIdleFreshConsent(t *testing.T) {
+	for _, mode := range []string{"missing", "declined", "cleared"} {
+		t.Run(mode, func(t *testing.T) {
+			var sent atomic.Int32
+			var c *Computer
+			c = idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				if sent.Add(1) == 1 {
+					return idleError(), nil
+				}
+				if mode != "missing" {
+					if err := idleForm(ctx, r, "get_app_state"); err != nil {
+						return nil, err
+					}
+				}
+				if mode == "cleared" {
+					c.ForgetObservation()
+				}
+				return &sdk.CallToolResult{IsError: mode == "declined", Content: []sdk.Content{&sdk.TextContent{Text: "private tree"}, &sdk.TextContent{Text: freshManual}}}, nil
+			}, func(context.Context, approval.Prompt) approval.Answer {
+				if mode == "declined" {
+					return approval.Decline
+				}
+				return approval.Approve
+			})
+			out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+			want := map[string]string{"missing": "approval form", "declined": "not approved", "cleared": "context changed"}
+			require.ErrorContains(t, err, want[mode])
+			assert.NotContains(t, err.Error(), "private")
+			assert.NotContains(t, err.Error(), "Confirmations Policy")
+			assert.Empty(t, out)
+			assert.Empty(t, c.observed)
+			assert.EqualValues(t, 2, sent.Load())
+		})
+	}
+}
+
+func TestComputerIdleBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent atomic.Int32
+		c := idleComputer(t, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			if sent.Add(1) == 1 {
+				time.Sleep(90 * time.Second)
+				return idleError(), nil
+			}
+			time.Sleep(45 * time.Second)
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "late result"}}}, nil
+		}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+		start := time.Now()
+		out, err := c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
+		require.Error(t, err)
+		assert.Empty(t, out)
+		assert.Equal(t, 2*time.Minute, time.Since(start))
+		assert.EqualValues(t, 2, sent.Load())
+	})
+}

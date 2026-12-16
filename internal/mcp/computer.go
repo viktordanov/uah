@@ -68,6 +68,8 @@ type computerCall struct {
 	inputTarget observedApp
 	mu          sync.Mutex
 	approved    observedApp
+	elicited    bool
+	declined    bool
 }
 
 // Only an observation can establish the identity used to approve input.
@@ -160,19 +162,16 @@ func (c *Computer) CallAtGeneration(ctx context.Context, args json.RawMessage, d
 	if dispatched != nil {
 		ctx = context.WithValue(ctx, computerDispatchKey{}, sync.OnceFunc(dispatched))
 	}
+	call.ctx, call.budget = ctx, budget
 	var out Result
 	for i, code := range steps {
-		// Each write must independently match the approved app. Never
-		// carry a plugin confirmation from one request to the next.
-		step := &computerCall{budget: budget, ctx: ctx, action: call.action, prompt: call.prompt, inputTarget: call.inputTarget}
 		if ctx.Err() != nil || c.lifetime.Err() != nil || c.forget.Load() {
 			c.observed = observedApp{}
 			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
 		}
-		out, err = c.runStep(input, step, code)
+		out, err = c.runStep(input, call, code)
 		if err != nil || out.IsError {
-			// Even a single native write may have typed part of its text.
-			if !input.writesText() {
+			if !input.mayHaveWrittenText(i, err) {
 				return out, err
 			}
 			c.observed = observedApp{}
@@ -225,9 +224,41 @@ func (c *Computer) connect(ctx context.Context) error {
 	return nil
 }
 
+var errComputerIdle = errors.New("Computer Use reset after inactivity. This step did not run; inspect the app again before sending input")
+
 func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
-	ctx, cancel := context.WithCancel(call.ctx)
-	call.ctx = ctx
+	out, err := c.attempt(input, call, code)
+	if err != errComputerIdle || !input.readOnly() {
+		return out, err
+	}
+	// The REPL lost its binding and diff baseline. Retry one read in
+	// the original budget, with the same dispatch and list approval.
+	if input.observes() {
+		input.Diff = false
+		_, code = input.observation()
+	}
+	if err := c.checkRead(call.ctx); err != nil {
+		return Result{}, err
+	}
+
+	return c.attempt(input, call, code)
+}
+
+func (c *Computer) checkRead(ctx context.Context) error {
+	if c.forget.Load() {
+		return errors.New("desktop context changed during observation; inspect the app again")
+	}
+	if ctx.Err() != nil || c.lifetime.Err() != nil {
+		return errors.New("desktop observation canceled")
+	}
+
+	return nil
+}
+
+// Each write or retry needs its own form, even within a single action.
+func (c *Computer) attempt(input computerInput, action *computerCall, code string) (Result, error) {
+	ctx, cancel := context.WithCancel(action.ctx)
+	call := &computerCall{budget: action.budget, ctx: ctx, action: action.action, prompt: action.prompt, inputTarget: action.inputTarget}
 	c.active.Store(call)
 	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
@@ -238,20 +269,28 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	c.active.Store(nil)
 	cancel()
 	call.mu.Lock()
-	app := call.approved
+	app, elicited, declined := call.approved, call.elicited, call.declined
 	call.mu.Unlock()
-	// A startup failure can precede the app form. Recognize it before
-	// conversion, but return only a local constant, never a partial tree.
-	if err == nil && result.IsError && slices.ContainsFunc(result.Content, appServerExit) {
-		c.closed = true
-		return Result{IsError: true, Text: "codex app-server exited before returning a response. Open ChatGPT or Codex from Applications, check Computer Use is enabled, and retry in a new turn. If already open, restart the desktop app first. Do not retry this action automatically."}, nil
+	if err == nil && result.IsError {
+		if !elicited && computerIdleReset(result) {
+			c.observed = observedApp{}
+			c.receivedResult = false
+
+			return Result{}, errComputerIdle
+		}
+		if message := computerStartupError(result.Content); message != "" {
+			c.closed = true
+			c.observed = observedApp{}
+
+			return Result{IsError: true, Text: message}, nil
+		}
 	}
 	// A transport failure can precede consent. Even its diagnostic
 	// can contain a partial tree, so give local recovery instructions.
 	unapproved := input.App != "" && app.access.ID == ""
 	if err != nil {
 		c.closed = true
-		if input.observes() || input.App == "" {
+		if input.readOnly() {
 			return Result{}, errors.New("desktop observation failed and Computer Use stopped; start a new run before trying again")
 		}
 		if unapproved {
@@ -263,6 +302,10 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	// Never convert plugin content (including the first policy) without access.
 	if unapproved {
 		if result.IsError {
+			if !declined {
+				return Result{}, errors.New("desktop plugin failed without a verified approval form; discarded the result, do not repeat the action")
+			}
+
 			return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
 		}
 		c.closed = true
@@ -274,38 +317,20 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 		return Result{}, errors.New("input may have run, do not repeat it; desktop plugin returned without a verified approval form. Computer Use stopped for this run")
 	}
 
-	// A live clear can replace the model's context while the plugin
-	// reads an app. Neither the old contents nor the input target belong
-	// in the new context. Serialize publication with ForgetObservation.
-	if input.observes() || input.App == "" {
-		c.consentMu.Lock()
-		defer c.consentMu.Unlock()
-		if c.forget.Load() {
-			c.observed = observedApp{}
-			return Result{}, errors.New("desktop context changed during observation; inspect the app again")
-		}
-	}
-	var policy string
-	if !c.receivedResult {
-		policy = takeComputerPolicy(result)
-	}
-	c.receivedResult = true
-	out := input.result(result)
-	if input.observes() && !out.IsError {
-		c.observed = input.observed(app, &out, policy)
-	} else if policy != "" {
-		out.Text = policy + "\n" + out.Text
-	}
-
-	return out, nil
+	return c.publish(action.ctx, input, app, result)
 }
 
-func appServerExit(item sdk.Content) bool {
-	text, ok := item.(*sdk.TextContent)
-	return ok && strings.Contains(text.Text, "codex app-server exited before returning")
+func (a computerInput) readOnly() bool {
+	return a.Action == actionListApps || a.observes()
 }
 
-func (a computerInput) writesText() bool {
+// Even one native write may have typed part of its text. An idle reset
+// rules out just that write, never an earlier part of a long passage.
+func (a computerInput) mayHaveWrittenText(index int, err error) bool {
+	if index == 0 && err == errComputerIdle {
+		return false
+	}
+
 	return a.Action == actionType || a.Action == actionPaste || a.Action == actionSet
 }
 
@@ -397,13 +422,12 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	if call == nil {
 		return decline, nil
 	}
-	app := appPermission(call.action, req.Params)
-	if app.ID == "" {
-		return decline, nil
-	}
 	call.mu.Lock()
 	defer call.mu.Unlock()
-	if !c.current(ctx, call) {
+	// Even an unrelated or malformed request contradicts non-execution.
+	call.elicited = true
+	app := appPermission(call.action, req.Params)
+	if app.ID == "" || !c.current(ctx, call) {
 		return decline, nil
 	}
 	// A screenshot can request both the initial app state and the image.
@@ -431,6 +455,7 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 		allowed := c.consent(promptCtx, target.prompt(call.prompt)) //nolint:contextcheck // inherit RPC completion synchronously and SDK cancellation via AfterFunc
 		resume()
 		if !allowed {
+			call.declined = true
 			return decline, nil
 		}
 	}
