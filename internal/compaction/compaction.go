@@ -200,6 +200,15 @@ func (r Record) matches(covered []llm.Item) error {
 	if got != want {
 		return ErrMismatch
 	}
+	// A terminal result can take a missing deadline's exact slot and
+	// call ID. The summary still expects that terminal result in its
+	// tail. Reject it and let replay fall back to the original clear.
+	if r.StableShape != "" {
+		stable, _ := clearPrefix(covered, len(covered))
+		if !r.matchesStable(stable) {
+			return ErrMismatch
+		}
+	}
 
 	return nil
 }

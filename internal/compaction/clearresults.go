@@ -56,7 +56,7 @@ func (rec Record) RestoreClear(input []llm.Item) (Record, bool) {
 	if n == rec.Covered && rec.matches(input[1:1+n]) == nil {
 		return rec, false
 	}
-	if shape, err := Shape(stable); err != nil || len(stable) != rec.StableCovered || shape != rec.StableShape {
+	if !rec.matchesStable(stable) {
 		return rec, false
 	}
 	cut, err := NewRecordCovering(input, n, "", TriggerClear, "", rec.At)
@@ -67,6 +67,15 @@ func (rec Record) RestoreClear(input []llm.Item) (Record, bool) {
 	rec.StableCovered, rec.StableShape = 0, ""
 
 	return rec, true
+}
+
+func (rec Record) matchesStable(stable []llm.Item) bool {
+	if len(stable) != rec.StableCovered {
+		return false
+	}
+	shape, err := Shape(stable)
+
+	return err == nil && shape == rec.StableShape
 }
 
 func clearPrefix(items []llm.Item, count int) ([]llm.Item, int) {

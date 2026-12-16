@@ -229,6 +229,29 @@ func TestClearDuplicateAfterCut(t *testing.T) {
 	assert.Equal(t, fresh, compaction.ProjectTail(fresh, summary))
 }
 
+func TestClearAdvancingSummaryDeadline(t *testing.T) {
+	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
+	input := []llm.Item{{}, call, factResult("cli", contextbuilder.ToolCallRunningPayload)}
+	clear, err := compaction.NewClear(input, time.Now())
+	require.NoError(t, err)
+	clear.ClearedResults = []string{"cli"}
+	input = append(input, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "progress"}},
+		llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "waiting"}})
+	notice := factResult("cli", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn.")
+	summary, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: append(slices.Clone(input), notice), Latest: &clear, Trigger: compaction.TriggerManual,
+	}, compaction.Env{Window: 100_000, Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+		return compaction.Summary{Text: "summary"}, nil
+	}})
+	require.NoError(t, err)
+	require.Equal(t, len(input), summary.Covered)
+	fresh := factResult("cli", "fresh")
+	c := compactor{record: &summary, older: []compaction.Record{clear}}
+	view := c.apply(append(input, factResult("cli", "private"), call, fresh))
+	require.Contains(t, view, fresh)
+	require.NotContains(t, view, factResult("cli", "private"))
+}
+
 func TestClearMismatchNeverSendsDiscardedHistory(t *testing.T) {
 	msg := func(role llm.Role, text string) llm.Item {
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
