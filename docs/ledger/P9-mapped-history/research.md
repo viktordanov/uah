@@ -20,12 +20,12 @@ The performance harness repeated two scripted local turns into 10,002 session re
 | first | ReadBytes 64 KiB | 12.95 | 8.04 | 24649 | 0.73 | 30.13 | 247 |
 | first | ReadSlice 1 MiB | 11.96 | 4.89 | 23832 | 0.74 | 29.27 | 182 |
 | first | ReadSlice 64 KiB | 12.00 | 4.00 | 23817 | 0.77 | 29.03 | 173 |
-| first | mmap + 64 KiB fallback | 12.85 | 4.00 | 23811 | 0.77 | 29.14 | 451 |
+| first | mmap + 64 KiB reader | 12.85 | 4.00 | 23811 | 0.77 | 29.14 | 451 |
 | full | ReadBytes 1 MiB (current) | 77.67 | 62.62 | 143158 | 4.40 | 43.19 | 1083 |
 | full | ReadBytes 64 KiB | 78.89 | 56.01 | 143130 | 4.40 | 41.73 | 973 |
 | full | ReadSlice 1 MiB | 75.17 | 37.52 | 138061 | 4.40 | 43.11 | 1053 |
 | full | ReadSlice 64 KiB | 74.20 | 30.92 | 138054 | 4.41 | 40.84 | 913 |
-| full | mmap + 64 KiB fallback | 73.92 | 30.95 | 138039 | 4.43 | 40.73 | 2502 |
+| full | mmap + 64 KiB reader | 73.92 | 30.95 | 138039 | 4.43 | 40.73 | 2502 |
 
 Allocated is cumulative. Retained is the change after GC with the state kept live. Peak RSS includes the process and resident mapped pages. Minor faults are measured over the replay. Median major faults were zero. There is no evidence for a meaningful speed difference between mapping and borrowing here. Neither makes decoding free. The first page still costs about 24,000 allocations.
 

@@ -20,9 +20,9 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 186 | Background compaction | in progress | Build and test a local preview with safe adoption of work |
-| 187 | In-memory side conversations | in progress | Build a bounded, memory-only `/btw` preview with follow-ups |
-| 188 | Headless runs | in progress | Test small improvements for local scripts and reviews |
+| 186 | Background compaction | ready for review | Owner can try the opt-in preview on a long run |
+| 187 | In-memory side conversations | ready for review | Owner can try a follow-up and dismiss the panel mid-run |
+| 188 | Headless runs | ready for review | Owner can try a piped prompt or scripted goal |
 | 189 | MCP, skills and plugin hooks | researched | Defer implementation to a general MCP upgrade |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
@@ -143,17 +143,23 @@ View: [Compaction](COMPACTION-VIEW.md).
 
 **Progress.** 2026-12-16 · Added after comparing Codex with the current compactor.
 
+2026-12-16 · Local preview `1eafc98a` on `feat/conversation-improvements`. [Enable it for one run](../guide.md#38-compaction-and-context) with `UAH_BACKGROUND_COMPACTION=on`. Tests held the summary open during tool use and steering, then verified the new messages survived resume. The usual trigger still decides when to compact. Discarded summaries can cost tokens. Live savings and cost remain unmeasured.
+
 ### 187 · In-memory side conversations
 
 **Intent.** Ask a side question with `/btw` and ask follow-ups there. Keep the entire exchange in bounded memory only. Leave the main conversation alone. No saved side session, resume or fork from it.
 
 **Progress.** 2026-12-16 · Promoted from Later.
 
+2026-12-16 · Local preview `1eaf70b2`. [`/btw`](../guide.md#313-side-questions) keeps a fixed excerpt of up to 12 KiB and up to six exchanges within 32 KiB. Esc cancels and forgets the panel. Tests checked saved files and the next main request for side text. Model requests still follow the provider's retention policy.
+
 ### 188 · Headless runs
 
 **Intent.** Pick the inexpensive local improvements for `uah exec` and `uah review` from the Codex comparison. Exclude cloud and voice.
 
 **Progress.** 2026-12-16 · Check existing flags, event coverage and scripted completion first.
+
+2026-12-16 · Local preview `1eaf1540`. [Headless runs](../guide.md#6-headless-uah-exec) support `exec --goal`, `--subagents on|off`, more JSON progress events and a leading `-` to append piped input in exec or review. Tests cover completion, goals that hit their turn limit and tool restrictions. All three previews are together at `041fb440` on `feat/conversation-improvements`. No release.
 
 ### 189 · MCP, skills and plugin hooks
 
