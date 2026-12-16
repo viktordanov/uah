@@ -4,7 +4,7 @@
 
 **Keep uah-core independent.** Prove that the standalone runner and UAH can use the same session and provider rules. Stabilize the conversation features in parallel on uah-core v0.12.0 and uagent v0.10.0. Switch one responsibility at a time and remove the superseded code in the same change.
 
-This is a local proposal. The existing previews and `main` meet at `1eaf9e32` on `feat/runtime-1.24`. The next minor after the local v1.23.2 tag is **v1.24.0**. Check upstream again before selecting versions. Implementation, external reviews and publishing are separate from this planning pass.
+The owner approved local implementation on 2026-12-16. The previews and `main` meet at `1eaf9e32` on `feat/runtime-1.24`. The next minor after the local v1.23.2 tag is **v1.24.0**. Check upstream again before selecting versions. Publishing requires separate approval.
 
 ## Who owns what
 

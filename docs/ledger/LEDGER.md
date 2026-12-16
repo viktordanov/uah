@@ -10,11 +10,11 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 
 | # | Item | Status | Next |
 |---|---|---|---|
-| P1 | Calibrate the performance harness against real use | open | Add a compacted synthetic control alongside the v1.24 stress fixture |
-| P4 | Measure the cost per command | open | Separate command startup, log writes and syncs before changing any of them |
+| P1 | Calibrate the performance harness against real use | in progress | Add a compacted synthetic control alongside the v1.24 stress fixture |
+| P4 | Measure the cost per command | in progress | Separate command startup, log writes and syncs before changing any of them |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
-| P9 | Memory-mapped history | researched | Compare a smaller borrowed buffer and bounded pages with the mapped reader |
+| P9 | Memory-mapped history | in progress | Compare a smaller borrowed buffer and bounded pages with the mapped reader |
 | P10 | Connections and resume latency | researched | Measure through first painted text before trying handshake overlap |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
@@ -26,9 +26,9 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 189 | MCP, skills and plugin hooks | researched | Defer implementation to a general MCP upgrade |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
-| 192 | Runtime integration for v1.24 | ready for review | Owner reviews the [plan and starting measurements](RUNTIME-VIEW.md) |
-| 193 | Session storage and checkpoint replay | open | Trace copies and compare replay, recovery and durability across both runners |
-| 194 | Provider and model capabilities | open | Reconcile provider behavior and profile large request construction |
+| 192 | Runtime integration for v1.24 | in progress | Compare local candidates on the [runtime tracks](RUNTIME-VIEW.md) |
+| 193 | Session storage and checkpoint replay | in progress | Trace copies and compare replay, recovery and durability across both runners |
+| 194 | Provider and model capabilities | in progress | Reconcile provider behavior and profile large request construction |
 | 195 | Tool operations and recovery | open | Test accepted work through interruption, cancellation and restart |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
@@ -73,6 +73,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
+- 2026-12-16 · `ledger/192-fixtures` adds compacted synthetic controls.
 
 ### P4 · Measure the cost per command
 
@@ -82,6 +83,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 **Progress.**
 - 2026-10-01 · Added (5 to 7 fsyncs per command then). Item 88 cut a turn's syncs from 51 to 21; the sandbox start is not measured.
+- 2026-12-16 · `ledger/192-fixtures` compares one command with a burst.
 
 ### P7 · An agent-level harness and improvement loop
 
@@ -107,7 +109,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Measure how close browsing any session can get to zero extra heap and allocation churn. Compare memory mapping of the current JSONL records with the existing paged reader. Count resident pages as well as Go heap.
 
-**Progress.** 2026-12-16 · On 197 synthetic runs, borrowing lines and mapping each cut total allocation in half. Both retained about 4.4 MiB. No change to the reader.
+**Progress.** 2026-12-16 · On 197 synthetic runs, borrowing lines and mapping each cut total allocation in half. Both retained about 4.4 MiB. `ledger/P9-history-pages` compares bounded browsing with the original reader.
 
 ### P10 · Connections and resume latency
 
@@ -201,7 +203,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Strengthen a separate uah-core, propagate proven changes to UAH and stabilize 186–188 and P9 in parallel. Compare identical workloads at both ends. Keep the work readable, limit reviews and plan cleanup and publication.
 
-**Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. No implementation or release under this planning brief.
+**Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. The owner approved local implementation on `feat/runtime-1.24`, prioritizing Go performance. Publishing stays separate.
 
 ### 193 · Session storage and checkpoint replay
 
@@ -209,7 +211,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Keep one durable log and a disposable checkpoint. Reduce repeated reading and copying during resume and fork without losing a record or repeating a tool.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. P9 owns browsing. P4 measures command costs.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. Core `ledger/193-session-store` traces repeated decoding and validates recovery.
 
 ### 194 · Provider and model capabilities
 
@@ -217,7 +219,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Let each runner use the same provider facts and request behavior. Support changes in models, tools and compaction without spreading provider checks through UAH.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. P10 measures the visible result.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. Core `ledger/194-provider-capabilities` works on shared provider facts and incremental requests.
 
 ### 195 · Tool operations and recovery
 

@@ -9,13 +9,13 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 |
 +-- [done]   main 1eaf704c + previews 1eafdf389 -> 1eaf9e32
 +-- [done]   22 scenarios on each revision + 12 core benchmarks
-+-- [wait]   Owner reviews scope before implementation
++-- [done]   Owner approved local Go implementation and performance work
 |
-+-- [next]   P1 + P4  Agree on workloads, invariants and cost per command
++-- [run]    P1 + P4  Agree on workloads, invariants and cost per command
 |
-+-- [later]  A  uah-core   193 storage -> 195 tool recovery -> core checks
-+-- [later]  B  uah-core   194 providers -> UAH 186 compaction -> P10 timing
-+-- [later]  C  UAH         P9 history -> 187 /btw -> 188 headless
++-- [run]    A  uah-core   193 storage -> 195 tool recovery -> core checks
++-- [run]    B  uah-core   194 providers -> UAH 186 compaction -> P10 timing
++-- [run]    C  UAH         P9 history -> 187 /btw -> 188 headless
 |            189 feeds examples into 194 and 195. MCP upgrade stays separate.
 |
 +-- [later]  192  Check standalone core + runner + UAH against local candidates
@@ -31,18 +31,18 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 
 | # | Item | Mark | Waits for |
 | --- | --- | --- | --- |
-| 192 | [Runtime integration for v1.24](192-runtime-integration/README.md) | `[wait]` | Owner reviews the scope, work order and review limits. Publishing is a separate decision |
-| P1, P4 | Workload and command controls | `[next]` | Lead freezes comparable workloads before edits |
-| 193, 194, P9 | Storage, provider behavior and history | `[later]` | Each needs its own reference cases |
+| 192 | [Runtime integration for v1.24](192-runtime-integration/README.md) | `[run]` | Local implementation approved. Publishing is a separate decision |
+| P1, P4 | Workload and command controls | `[run]` | Compare ordinary and compacted workloads and the cost per command |
+| 193, 194, P9 | Storage, provider behavior and history | `[run]` | Keep the measured controls and test old behavior before changes |
 | 195, 186, 187 | Recovery, compaction and side conversations | `[later]` | 195 needs 193. 187 follows P9. 186 can use released pins |
 | P10, 188 | Resume timing and scripts | `[later]` | Measure before changing pins. Recheck scripts after product changes |
 | 192 | Integration and local trial | `[later]` | Both runners pass, adopted changes meet the [acceptance checks](192-runtime-integration/plan.md#integration-and-review-limits) |
 
-This order is proposed. Read A, B and C across the same three waves. Arrows within a track also reserve the worker and keep overlapping edits apart. The [plan](192-runtime-integration/plan.md#parallel-work) names the prerequisites. No track depends on speculative transport or plugin work.
+The first item on each active track is in progress. Read A, B and C across the same three waves. Arrows within a track also reserve the worker and keep overlapping edits apart. The [plan](192-runtime-integration/plan.md#parallel-work) names the prerequisites. No track depends on speculative transport or plugin work.
 
 ## Worktree map
 
-`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Create the core integration branch of the same name at `$W/core-1.24` from verified `uah-core v0.12.0` when implementation starts. Every row below is **planned**. A branch `ledger/193-session-store` lives at `$W/ledger-193-session-store`, and so on. Branch from the owning repository's integration head at the start of each wave. The optional uagent branch starts at verified v0.10.0. Record the base and accepted commit here as each change lands.
+`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Core has the same integration branch name at `$W/core-1.24` from v0.12.0 (`1eaf140`). Waves 0 and 1 started at UAH `1eaf2a65` and core `1eaf140`. Later trees are planned. A branch `ledger/193-session-store` lives at `$W/ledger-193-session-store`, and so on. Branch from the owning repository's integration head at the start of each wave. The optional uagent branch starts at verified v0.10.0. Record the base and accepted commit here as each change lands.
 
 | Wave | Track | Repo | Branch | Deliverable |
 | --- | --- | --- | --- | --- |
