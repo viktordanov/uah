@@ -102,6 +102,7 @@ func (l *computerLaunch) beginAttempt(active *atomic.Pointer[computerCall], call
 		return false
 	}
 	active.Store(call)
+
 	return true
 }
 
