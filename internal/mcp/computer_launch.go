@@ -170,6 +170,7 @@ func computerCLI(root string) (string, error) {
 const (
 	computerNotifier = "/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
 	bundledNotifier  = "/lib/node_modules/@oai/sky/Codex Computer Use.app" + computerNotifier
+	computerPipe     = "Library/Group Containers/2DC432GLL2.com.openai.sky.CUAService/IPC/computeruse.sock"
 )
 
 // The native client can locate its parent service by app path. Prefer the
@@ -223,6 +224,9 @@ func bundledComputer(root string, changeable func(string) bool) (*computerLaunch
 	if err != nil {
 		return nil, err
 	}
+	if !filepath.IsAbs(home) {
+		return nil, errors.New("computer use requires an absolute home directory")
+	}
 	codex := os.Getenv("CODEX_HOME")
 	if codex == "" {
 		codex = filepath.Join(home, ".codex")
@@ -238,8 +242,9 @@ func bundledComputer(root string, changeable func(string) bool) (*computerLaunch
 		return nil, errors.New("computer use requires an absolute CODEX_SQLITE_HOME")
 	}
 	service := filepath.Join(codex, "computer-use", "Codex Computer Use.app")
+	pipe := filepath.Join(home, computerPipe)
 	modules := root + "/lib/node_modules"
-	for _, path := range []string{root, root + "/bin/node", root + "/bin/node_repl", root + computerScript, modules, codex, service, sqlite, cli, filepath.Dir(cli)} {
+	for _, path := range []string{root, root + "/bin/node", root + "/bin/node_repl", root + computerScript, modules, codex, service, sqlite, cli, filepath.Dir(cli), pipe} {
 		if changeable(path) {
 			return nil, fmt.Errorf("computer use refused: the session can modify %s", path)
 		}
@@ -252,8 +257,8 @@ func bundledComputer(root string, changeable func(string) bool) (*computerLaunch
 	}
 	cmd := exec.Command(root+"/bin/node", root+computerScript) //nolint:gosec,noctx // fixed bundle paths; computerProcess owns the process
 	cmd.Dir = root
-	cmd.Env = []string{
-		"PATH=" + filepath.Dir(cli) + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home, "TMPDIR=" + os.TempDir(),
+	env := []string{
+		"PATH=" + filepath.Dir(cli) + ":/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR=" + os.TempDir(),
 		"CODEX_HOME=" + codex, "CODEX_SQLITE_HOME=" + sqlite, "CODEX_CLI_PATH=" + cli,
 		"CUA_REPL_ENABLED_SURFACES=computer", "CUA_REPL_NODE_REPL_PATH=" + root + "/bin/node_repl",
 		// The packaged banner imports @oai/cua; its Sky service must
@@ -261,6 +266,11 @@ func bundledComputer(root string, changeable func(string) bool) (*computerLaunch
 		"NODE_REPL_NODE_MODULE_DIRS=" + modules, "NODE_REPL_TRUSTED_CODE_PATHS=" + modules,
 		"SKY_CUA_SERVICE_PATH=" + service,
 	}
+	// node_repl can answer app prompts from Codex's saved macOS approvals
+	// under HOME. uah needs the actual form (bundle ID, warning and scopes)
+	// on every action. Use macOS's empty home only for the REPL, and point
+	// it at the same native service it would have found under the real home.
+	cmd.Env = append([]string{"HOME=/var/empty", "SKY_CUA_SERVICE_NATIVE_PIPE_PATH=" + pipe}, env...)
 
 	return &computerLaunch{
 		transport: &computerProcess{cmd: cmd},
@@ -279,7 +289,7 @@ func bundledComputer(root string, changeable func(string) bool) (*computerLaunch
 				return err
 			}
 			end := exec.CommandContext(ctx, notifier, "turn-ended", string(payload)) //nolint:gosec // fixed, checked app bundle path
-			end.Dir, end.Env = root, cmd.Env
+			end.Dir, end.Env = root, append([]string{"HOME=" + home}, env...)
 
 			return end.Run()
 		},
