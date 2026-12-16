@@ -271,12 +271,21 @@ func TestClearMismatchNeverSendsDiscardedHistory(t *testing.T) {
 		client := &recordingClient{}
 		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
 		require.NoError(t, err)
-		c := compactor{ctx: t.Context(), next: sw, pending: pending, record: &bad, emit: func(core.Event) {},
+		c := compactor{ctx: t.Context(), next: sw, pending: pending, record: &bad, emit: func(core.Event) {}, log: compaction.OpenLog(t.TempDir(), "test"),
 			cuts: compaction.Cuts{{At: bad.At.Add(time.Minute), From: 50, To: 60}}}
 		_, err = c.Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
 		require.ErrorContains(t, err, "/clear")
 		require.Empty(t, client.reqs, "neither the summary nor the response may see the history")
 		require.Empty(t, c.apply(input))
+		c.requestCompaction(compaction.TriggerClear, "", "replacement")
+		_, err = c.Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
+		require.NoError(t, err)
+		require.Len(t, client.reqs, 1)
+		records, _, err := c.log.Records()
+		require.NoError(t, err)
+		require.Len(t, records, 1)
+		resumed := compactor{record: &records[0]}
+		require.Equal(t, []llm.Item{input[0], input[6]}, resumed.apply(input))
 	}
 	// A later summary has consumed the pending result. When that summary
 	// is stale, recover the original clear instead of the full history.

@@ -183,6 +183,7 @@ func survivingClears(records []compaction.Record, items []sessionstore.Item, cut
 	}
 
 	legacyRemoved := false
+
 	return slices.DeleteFunc(records, func(r compaction.Record) bool {
 		if r.Trigger == compaction.TriggerClear {
 			legacyRemoved = r.Floor > 0 && r.ResetContext == "" && r.ClearBaseline == "" &&
@@ -215,6 +216,7 @@ func legacyClearRemoved(items []sessionstore.Item, cuts compaction.Cuts, at time
 		}
 		return cuts[before:].Hides(seq)
 	}
+
 	return false
 }
 
