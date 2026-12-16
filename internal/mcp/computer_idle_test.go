@@ -37,8 +37,16 @@ func idleComputer(t *testing.T, handler func(context.Context, *sdk.CallToolReque
 	return c
 }
 
-func idleForm(ctx context.Context, r *sdk.CallToolRequest, tool string) error {
-	_, err := r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": map[string]any{"app": "com.apple.Notes"}}})
+func idlePermission(tool string) *sdk.ElicitParams {
+	return &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": map[string]any{"app": "com.apple.Notes"}}}
+}
+
+func idleForm(t *testing.T, ctx context.Context, r *sdk.CallToolRequest, tool, want string) error {
+	t.Helper()
+	res, err := r.Session.Elicit(ctx, idlePermission(tool))
+	if err == nil {
+		assert.Equal(t, want, res.Action)
+	}
 	return err
 }
 
@@ -69,7 +77,7 @@ func TestComputerIdleRead(t *testing.T) {
 					return idleError(), nil
 				}
 				if tc.name != "list" {
-					if err := idleForm(ctx, r, "get_app_state"); err != nil {
+					if err := idleForm(t, ctx, r, "get_app_state", "accept"); err != nil {
 						return nil, err
 					}
 				}
@@ -137,7 +145,7 @@ func TestComputerIdleStops(t *testing.T) {
 			c = idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 				n := sent.Add(1)
 				if tc.name == "partial" && n == 1 {
-					return &sdk.CallToolResult{}, idleForm(ctx, r, "type_text")
+					return &sdk.CallToolResult{}, idleForm(t, ctx, r, "type_text", "accept")
 				}
 				if tc.name == "clear" {
 					c.ForgetObservation()
@@ -228,7 +236,7 @@ func TestComputerStartupTextInTree(t *testing.T) {
 	} {
 		t.Run(text, func(t *testing.T) {
 			c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-				err := idleForm(ctx, r, "get_app_state")
+				err := idleForm(t, ctx, r, "get_app_state", "accept")
 				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{
 					&sdk.TextContent{Text: "Notes: " + text},
 					&sdk.TextContent{Text: "capture failed"},
@@ -278,7 +286,7 @@ func TestComputerIdleAmbiguous(t *testing.T) {
 				case "structured":
 					response.StructuredContent = map[string]any{"private": true}
 				case "unexpected form":
-					return response, idleForm(ctx, r, "click")
+					return response, idleForm(t, ctx, r, "click", "decline")
 				case "invalid schema":
 					_, err := r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "string"}})
 					assert.Error(t, err)
@@ -286,7 +294,11 @@ func TestComputerIdleAmbiguous(t *testing.T) {
 					_, err := r.Session.ListRoots(ctx, nil)
 					assert.NoError(t, err)
 				case "accepted form", "declined form":
-					return response, idleForm(ctx, r, "get_app_state")
+					want := "accept"
+					if mode == "declined form" {
+						want = "decline"
+					}
+					return response, idleForm(t, ctx, r, "get_app_state", want)
 				}
 				return response, nil
 			}, func(context.Context, approval.Prompt) approval.Answer {
@@ -321,7 +333,11 @@ func TestComputerIdleFreshConsent(t *testing.T) {
 					return idleError(), nil
 				}
 				if mode != "missing" {
-					if err := idleForm(ctx, r, "get_app_state"); err != nil {
+					want := "accept"
+					if mode == "declined" {
+						want = "decline"
+					}
+					if err := idleForm(t, ctx, r, "get_app_state", want); err != nil {
 						return nil, err
 					}
 				}
