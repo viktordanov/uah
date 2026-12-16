@@ -40,6 +40,12 @@ func TestBridge_ComputerUse(t *testing.T) {
 
 func testDesktopCLI(t *testing.T, mode approval.Mode, bin string) {
 	t.Helper()
+	if mode == approval.ModeWorkspace {
+		policy := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: t.TempDir()}
+		if _, err := policy.Wrap([]string{"/bin/sh"}); err != nil {
+			t.Skipf("no sandbox here: %v", err)
+		}
+	}
 	const command = `set -e
 ./uah tool list
 ./uah tool describe computer_use
