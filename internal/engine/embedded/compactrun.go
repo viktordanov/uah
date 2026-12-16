@@ -38,7 +38,17 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 	input, err := c.historyForSummary(ctx, req.Input, &ask)
 	if err == nil {
 		req.Input = input
-		rec, err = c.compact(ctx, req, opts, ask)
+		var adopted bool
+		if ask.candidate != nil {
+			rec, adopted = c.adopt(ctx, req, ask.candidate, ask.used)
+		}
+		if adopted {
+			// Late work counts toward this request but not toward the
+			// retained prefix used by the still-full guard.
+			req.Input = input[:ask.candidate.items]
+		} else if err = ctx.Err(); err == nil {
+			rec, err = c.compact(ctx, req, opts, ask)
+		}
 	}
 	// A failed summary, unlike a clear, can keep the old context.
 	emptyClear := trigger == compaction.TriggerClear && errors.Is(err, compaction.ErrNothingToCompact)
@@ -70,6 +80,7 @@ func (c *compactor) run(ctx context.Context, job *compactionJob, req llm.Request
 		c.clearErr = nil
 	}
 	c.record, c.stale, c.used = &rec, false, 0
+	c.attempted, c.responded = false, false
 	c.autoFailures, c.failed = 0, nil
 	// A summary or a remote compaction that the estimate did not already
 	// find still full is measured by the next response; an elision only
@@ -141,22 +152,29 @@ func (c *compactor) stillFull(input []llm.Item, tools []llm.Tool, rec compaction
 		"automatic compaction stops for this run (/compact still works)", kept, limit), len(view)
 }
 
-// compact makes the next record with the compactor's strategy and saves
-// it. A /clear runs no hook and reports no mismatch: it drops everything.
+// Only the foreground job reports mismatches and runs PreCompact.
+func (c *compactor) beforeCompaction(ctx context.Context, ask compactionAsk) error {
+	if ask.prepare || ask.trigger == compaction.TriggerClear {
+		return nil
+	}
+	c.mu.Lock()
+	stale := c.stale
+	c.mu.Unlock()
+	if stale {
+		c.reportStale(compaction.ErrMismatch, true)
+	}
+	if c.before != nil {
+		return c.before(ctx, ask.trigger)
+	}
+
+	return nil
+}
+
+// compact prepares a record. Only a foreground job can append to the log.
 func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.RequestOptions, ask compactionAsk) (compaction.Record, error) {
 	start := time.Now()
-	if ask.trigger != compaction.TriggerClear {
-		c.mu.Lock()
-		stale := c.stale
-		c.mu.Unlock()
-		if stale {
-			c.reportStale(compaction.ErrMismatch, true)
-		}
-		if c.before != nil {
-			if err := c.before(ctx, ask.trigger); err != nil {
-				return compaction.Record{}, fmt.Errorf("compaction was stopped: %w", err)
-			}
-		}
+	if err := c.beforeCompaction(ctx, ask); err != nil {
+		return compaction.Record{}, fmt.Errorf("compaction was stopped: %w", err)
 	}
 	latest := c.latest(req.Input, ask.history)
 	strategy := c.strategy
@@ -173,6 +191,9 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 	}
 	env := c.env(req, opts, ask, latest)
 	rec, err := strategy.Compact(ctx, creq, env)
+	if ask.prepare {
+		return rec, err
+	}
 	if err != nil {
 		return compaction.Record{}, err
 	}

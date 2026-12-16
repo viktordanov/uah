@@ -184,16 +184,17 @@ func inputs(cmd *cli.Command) app.Inputs {
 		AllowDotenv:    cmd.Bool("allow-dotenv"),
 		NoInstructions: cmd.Bool("no-instructions"),
 
-		ContextPreparation: contextPreparation(cmd),
-		EffortUpdates:      os.Getenv(app.EnvEffortUpdates),
-		ElideShape:         os.Getenv(app.EnvElideShape),
-		LedgerTokens:       os.Getenv(app.EnvLedgerTokens),
-		RequestUserInput:   os.Getenv(app.EnvRequestUserInput),
-		ToolBridge:         os.Getenv(app.EnvToolBridge),
-		Advisor:            os.Getenv(app.EnvAdvisor),
-		Tools:              toolsFlag(cmd),
-		DenyTools:          toolpolicy.Parse(cmd.String(flagDenyTools)),
-		NoSkills:           cmd.Bool("no-skills"),
+		ContextPreparation:   contextPreparation(cmd),
+		EffortUpdates:        os.Getenv(app.EnvEffortUpdates),
+		ElideShape:           os.Getenv(app.EnvElideShape),
+		LedgerTokens:         os.Getenv(app.EnvLedgerTokens),
+		BackgroundCompaction: os.Getenv(app.EnvBackgroundCompaction),
+		RequestUserInput:     os.Getenv(app.EnvRequestUserInput),
+		ToolBridge:           os.Getenv(app.EnvToolBridge),
+		Advisor:              os.Getenv(app.EnvAdvisor),
+		Tools:                toolsFlag(cmd),
+		DenyTools:            toolpolicy.Parse(cmd.String(flagDenyTools)),
+		NoSkills:             cmd.Bool("no-skills"),
 	}
 }
 

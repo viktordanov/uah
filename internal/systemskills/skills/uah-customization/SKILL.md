@@ -133,6 +133,10 @@ group_tool_calls = false
 pin_prompt = false
 ```
 
+## Background compaction
+
+Use `UAH_BACKGROUND_COMPACTION=on uah` to try preparing a summary while a long run continues. This switch is off by default. It leaves the normal compaction threshold in place. A summary can cost tokens even when the run finishes before using it. See [the guide](https://github.com/viktordanov/uah/blob/main/docs/guide.md#38-compaction-and-context).
+
 ## Other customization points
 
 - Prompts: `uah prompts init` writes `compact.md`, `system.md`, `system-codex.md`, `system-runner.md`, and `review.md` to `~/.uah/prompts`. Each applies only when a key names it: `model_instructions_file`, `experimental_compact_prompt_file`, `[review] policy_file`. `uah prompts show <name>` prints the built-in.

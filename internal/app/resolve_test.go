@@ -466,6 +466,11 @@ func TestResolve(t *testing.T) {
 			want: func(r *app.Resolved) { r.Compaction.Elision.Shape = compaction.ShapeAuto },
 		},
 		{
+			name: "background compaction requires explicit opt in",
+			in:   func(in *app.Inputs) { in.BackgroundCompaction = "on" },
+			want: func(r *app.Resolved) { r.Compaction.Background = true },
+		},
+		{
 			name: "UAH_LEDGER_TOKENS=4000",
 			in:   func(in *app.Inputs) { in.LedgerTokens = "4000" },
 			want: func(r *app.Resolved) { r.Compaction.LedgerTokens = 4000 },

@@ -74,6 +74,7 @@ type liveClear struct {
 func (c *compactor) reserveClear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.cancelBackgroundLocked()
 	c.invalidateDesktop()
 	if c.clear == nil || c.clear.ready == nil {
 		c.clear = &liveClear{ready: make(chan struct{})}
@@ -462,6 +463,10 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			c.mu.Unlock()
 			return nil, err
 		}
+		if c.stopped {
+			c.mu.Unlock()
+			return nil, context.Canceled
+		}
 		job := c.startOrJoinLocked(req, opts, boundary, cursor) //nolint:contextcheck // the job deliberately outlives the request
 		c.mu.Unlock()
 		if job == nil {
@@ -471,6 +476,9 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 		case <-job.done:
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		}
+		if job.recheck {
+			continue
 		}
 		if job.interrupted {
 			// The stop that interrupted it cancels this request next.

@@ -244,6 +244,7 @@ The engine reports failures through `engine.Compacted` with `Err`. After a faile
 
 | Field | Key | Default |
 | --- | --- | --- |
+| `Background` | `UAH_BACKGROUND_COMPACTION` environment variable | off. `on` lets the engine prepare one summary early and apply it at the usual limit. |
 | `Percent` | `auto_compact_percent` | 90 (0 turns automatic compaction off) |
 | `TokenLimit` | `model_auto_compact_token_limit` (Codex's) | none |
 | `Model`, `Effort` | `compact_model`, `compact_effort` | the session's current model and effort |

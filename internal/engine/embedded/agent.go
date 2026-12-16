@@ -169,6 +169,7 @@ func controlInput(msg inbox.ControlMessage) (inbox.Input, error) {
 }
 
 func (a *agent) SetEffort(effort string) error {
+	a.compactor.cancelBackground()
 	if err := a.llm.setEffortMode(effort); err != nil {
 		return err
 	}
@@ -177,14 +178,20 @@ func (a *agent) SetEffort(effort string) error {
 }
 
 func (a *agent) SetModel(model string) error {
+	a.compactor.cancelBackground()
 	a.llm.setModel(model)
 
 	return nil
 }
 
-func (a *agent) SetServiceTier(tier string) error { return a.llm.setTier(tier) }
+func (a *agent) SetServiceTier(tier string) error {
+	a.compactor.cancelBackground()
+
+	return a.llm.setTier(tier)
+}
 
 func (a *agent) SetAdaptiveEffort(value string) error {
+	a.compactor.cancelBackground()
 	a.llm.setAdaptive(session.AdaptiveSteps(value))
 
 	return nil
