@@ -198,7 +198,7 @@ These come straight from the benchmark and are requirements, not tuning:
 3. Timers and spinners tick at 10 Hz only while a run is live; nothing ticks when idle.
 4. Tool-output tails are read on a 100 ms tick with a byte cap, and only for visible running tools.
 5. Use the real terminal cursor (`SetVirtualCursor(false)`), and `tea.WithFPS(120)` for a faster first frame.
-6. The picker reads summaries. On selection the TUI decodes the newest 32 runs and includes the older runs' indexed usage in the session totals immediately. Scrolling and rewind request older pages on demand. A search reads all remaining runs before counting matches. A saved rewind or unavailable index uses full replay to preserve history.
+6. The picker reads summaries. On selection the TUI decodes the newest 32 runs and includes the older runs' indexed usage in the session totals immediately. Scrolling and rewind request older pages on demand. The live tail, visible pages and nearby pages stay loaded. Older pages can be evicted and reread from their original cursors. A search also scans evicted pages and unread runs before counting matches. A saved rewind or unavailable index uses full replay to preserve history.
 
 ## Testing
 

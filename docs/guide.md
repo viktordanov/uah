@@ -800,7 +800,7 @@ uah exec --json "..."                             # JSONL events for scripts, wi
 uah exec --ephemeral -o answer.md "..."           # keep no session; write the final answer to a file
 ```
 
-- **A leading `-`** reads all of stdin once. When you give a prompt too, uah puts it first, followed by a blank line and the pipe contents. This works for `exec`, resumed sessions and `review`. An empty pipe is an error. A dash after the first prompt word stays part of the text.
+- **A leading `-`** reads all of stdin once. When you give a prompt too, uah puts it first, followed by a blank line and the pipe contents. This works for `exec`, resumed sessions and `review`. An empty pipe is an error. A dash after the first prompt word stays part of the text. Ctrl+C while waiting for the pipe exits with code 130 before opening a session.
 - **`--goal`** sets one objective using [the session's goal limits](#32-goals). Automatic continuations can make several model calls. Plain stdout and `-o` get only the final answer when the model marks the goal complete. A paused, stalled or budget-limited goal exits 1 with no answer. `--json` keeps the full event stream. Use `-` for a piped objective. Line-by-line `--stdin` is a separate mode.
 - **`--subagents on`** or **`--subagents off`** overrides [the configured default](configuration.md#81-subagent-defaults-agents) for this invocation. Existing tool restrictions and depth limits still apply.
 - **Flags after `-`** apply as they do before it. uah v1.17.2 and earlier dropped every argument after a lone `-`, so a command line that an older uah may run, such as an advisor command, keeps the `-` last.
@@ -841,12 +841,12 @@ See the [streaming design](design/streaming.md).
 | Code | When |
 | --- | --- |
 | 0 | The run succeeded |
-| 1 | A scripted goal stopped short of completion, the run failed, or any message did not reach the agent (a run that did not start, or a message a hook blocked), a run ended in an error, or stdin could not be read, unless the last run stopped at the disk limit or was interrupted |
+| 1 | A goal stopped short, a run failed, a message never reached the agent, or reading stdin or writing stdout failed. An interrupt or disk limit on the last run has its own code. |
 | 2 | A usage error |
 | 3 | The disk limit |
 | 130 | An interrupt |
 
-After a failure, the error is on stderr (an `error` notice with `--json`), and the work already sent still finishes; `-o` writes an answer only when a later run gives one, never an earlier run's.
+If the process reading stdout closes its pipe, `exec` and `review` stop on the failed write and run session cleanup, including `--ephemeral` cleanup. For an input failure, work already submitted can finish. Diagnostics go to stderr or an `error` notice with `--json`. The `-o` file receives only a final answer from the last run.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 
