@@ -41,6 +41,8 @@ type progressBuilder struct {
 	history  *toolHistory
 	deadline bool
 	job      operation.ID
+	staged   map[string]bool
+	slots    map[marker]position
 	pending  map[marker][]llm.ToolResultOutput
 	built    map[marker]position
 }
@@ -57,7 +59,10 @@ func (c *compactor) progressBuilder(builder contextbuilder.Builder, wake *coordi
 }
 
 func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, history *toolHistory) *progressBuilder {
-	b := &progressBuilder{Builder: builder, history: history, pending: make(map[marker][]llm.ToolResultOutput)}
+	b := &progressBuilder{
+		Builder: builder, history: history, pending: make(map[marker][]llm.ToolResultOutput),
+		staged: make(map[string]bool), slots: make(map[marker]position),
+	}
 	// The coordinator calls Progress immediately before AddToolResult
 	// on its own goroutine. Never guess from command output.
 	progressFn := wake.Progress
@@ -87,6 +92,13 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 
 		return
 	}
+	// The builder replaces only staged placeholders. A later completion
+	// with this ID can never change a slot committed on an earlier turn.
+	if running {
+		b.staged[id] = true
+	} else {
+		delete(b.staged, id)
+	}
 	b.Builder.AddToolResult(id, payload, running)
 }
 
@@ -104,33 +116,52 @@ func (b *progressBuilder) AddModelResponse(response llm.Response) {
 func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	result, err := b.Builder.Build()
 	b.built = nil
-	if err != nil || len(b.pending) == 0 {
+	if err != nil || len(b.staged)+len(b.slots) == 0 {
 		return result, err
 	}
-	pos := positions(result.Request.Input)
+	b.trackSlots(result.Request.Input)
+	if len(b.pending) == 0 {
+		return result, nil
+	}
 	b.built = make(map[marker]position)
-	b.history.mu.Lock()
-	defer b.history.mu.Unlock()
-	for _, start := range b.history.calls {
-		at := start.at
-		p := pos[at]
-		if b.pending[at] == nil || p.result == 0 {
+	for at, payload := range b.pending {
+		p, ok := b.slots[at]
+		if !ok {
+			delete(b.pending, at)
 			continue
 		}
 		r, ok := result.Request.Input[p.result].Data.(llm.ToolResult)
-		if ok && len(r.Output) == 1 && r.Output[0].Kind == llm.ToolResultText && r.Output[0].Value == contextbuilder.ToolCallRunningPayload {
-			r.Output = b.pending[at]
+		if ok && r.CallID == at.id {
+			r.Output = payload
 			result.Request.Input[p.result].Data = r
 			b.built[at] = p
 		}
 	}
-	for at := range b.pending {
-		if _, ok := b.built[at]; !ok {
-			delete(b.pending, at)
-		}
-	}
 
 	return result, err
+}
+
+// Build runs immediately before the coordinator commits this suffix.
+// Capture the positions of newly staged running results once. A late
+// terminal result can contain the exact same text as the placeholder.
+func (b *progressBuilder) trackSlots(input []llm.Item) {
+	var pos map[marker]position
+	if len(b.staged) != 0 {
+		pos = positions(input)
+	}
+	b.history.mu.Lock()
+	defer b.history.mu.Unlock()
+	slots := make(map[marker]position, len(b.history.calls))
+	for _, start := range b.history.calls {
+		at := start.at
+		if p, ok := b.slots[at]; ok {
+			slots[at] = p
+		} else if b.staged[at.id] && at.n == b.history.counts[at.id] && pos[at].result != 0 {
+			slots[at] = pos[at]
+		}
+	}
+	b.slots = slots
+	clear(b.staged)
 }
 
 type deadlinePositions struct{}

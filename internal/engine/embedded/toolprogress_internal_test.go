@@ -60,8 +60,12 @@ func TestDesktopDeadlineReusedID(t *testing.T) {
 	wake := wakePolicy(time.Second, 0, 0, nil)
 	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
 	first := startDeadlineShell(t, h, "first", "job1", b)
+	_, err := b.Build()
+	require.NoError(t, err)
 	b.Commit()
 	second := startDeadlineShell(t, h, "second", "job2", b)
+	_, err = b.Build()
+	require.NoError(t, err)
 	b.Commit()
 	for i, ops := range [][]operation.Operation{first, second} {
 		wake.Progress(ops)
@@ -71,6 +75,18 @@ func TestDesktopDeadlineReusedID(t *testing.T) {
 		require.Equal(t, "job1", request.Request.Input[2].Data.(llm.ToolResult).Output[0].Value)
 		require.Equal(t, []string{contextbuilder.ToolCallRunningPayload, "job2"}[i], request.Request.Input[4].Data.(llm.ToolResult).Output[0].Value)
 	}
+	// The first command can print the literal placeholder as its final
+	// output while the second one's request is waiting for consent.
+	b.Commit()
+	status := shellStatus(t, "first", "cli", contextbuilder.ToolCallRunningPayload)
+	status.Operations[0].ID = "job1"
+	status.Status.WaitingFor = []operation.ID{"job1"}
+	h.record("s", sessionstore.Item{Sequence: 5, Data: status})
+	b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: contextbuilder.ToolCallRunningPayload}}, false)
+	rebuilt, err := b.Build()
+	require.NoError(t, err)
+	require.Equal(t, "job2", rebuilt.Request.Input[4].Data.(llm.ToolResult).Output[0].Value)
+	require.Equal(t, contextbuilder.ToolCallRunningPayload, rebuilt.Request.Input[5].Data.(llm.ToolResult).Output[0].Value)
 }
 
 func TestDesktopDeadlineSummary(t *testing.T) {
@@ -78,9 +94,9 @@ func TestDesktopDeadlineSummary(t *testing.T) {
 	wake := wakePolicy(time.Second, 0, 0, nil)
 	b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
 	ops := startDeadlineShell(t, h, "first", "job", b)
-	b.Commit()
 	before, err := b.Build()
 	require.NoError(t, err)
+	b.Commit()
 	rec, err := compaction.NewRecord(before.Request.Input, "summary", compaction.TriggerAuto, "test", time.Now())
 	require.NoError(t, err)
 	wake.Progress(ops)
@@ -128,6 +144,8 @@ func TestDesktopDeadlineReplay(t *testing.T) {
 		replay := contextbuilder.NewBuilder()
 		ops := startDeadlineShell(t, h, "first", "job", live, replay)
 		if steer {
+			_, err := live.Build()
+			require.NoError(t, err)
 			live.Commit()
 			replay.Commit()
 		}
