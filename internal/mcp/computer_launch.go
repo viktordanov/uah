@@ -93,7 +93,7 @@ type computerConnection struct {
 // or a request handled entirely by the SDK rules out an idle retry.
 func (c computerConnection) Read(ctx context.Context) (jsonrpc.Message, error) {
 	msg, err := c.Connection.Read(ctx)
-	if _, ok := msg.(*jsonrpc.Request); ok {
+	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
 		c.requests.Add(1)
 	}
 

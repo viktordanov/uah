@@ -102,6 +102,22 @@ func TestComputerIdleRead(t *testing.T) {
 	}
 }
 
+func TestComputerIdleNotification(t *testing.T) {
+	var sent atomic.Int32
+	c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		if sent.Add(1) == 1 {
+			err := r.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{ProgressToken: "unrelated", Progress: 1})
+			return idleError(), err
+		}
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "Notes"}}}, nil
+	}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, sent.Load())
+	require.Contains(t, out.Text, "Notes")
+	require.Empty(t, c.observed)
+}
+
 func TestComputerIdleStops(t *testing.T) {
 	for _, tc := range []struct {
 		name, args string
