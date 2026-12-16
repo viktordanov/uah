@@ -293,6 +293,10 @@ func TestPaste(t *testing.T) {
 	assert.Equal(t, "aone\ntwo    x[31m\nthree|b", marked(c))
 	assert.Equal(t, 3, c.LineCount())
 	assert.Equal(t, composer.ActionPaste, c.Press(composer.Key{Name: "ctrl+v"}))
+
+	c = at(t, 40, "|")
+	c.Paste("one\vtwo\fthree\u0085four")
+	assert.Equal(t, "one two three four|", marked(c))
 }
 
 // TestMaxLines: a paste past MaxLines is cut, and a new line is refused.
