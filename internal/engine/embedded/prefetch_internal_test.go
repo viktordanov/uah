@@ -228,6 +228,36 @@ func TestPrefetcherScriptDuringAdmission(t *testing.T) {
 	})
 }
 
+func TestPrefetcherSupersededDuringAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, _, _ := newTestPrefetcher(t.Context())
+		p.running["job"] = false
+		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemTurn})
+		r := &progressRequest{changed: make(chan struct{})}
+		ctx := context.WithValue(t.Context(), progressRequestKey{}, r)
+		ctx = context.WithValue(ctx, scriptGateKey{}, p)
+		c := &compactor{}
+		c.afterTool.turn = make(chan struct{})
+		done := make(chan error, 1)
+		finish := p.beginScriptAction()
+		go func() {
+			_, err := c.claimResponse(ctx, func() error { return nil })
+			done <- err
+		}()
+		synctest.Wait()
+		close(r.changed)
+		synctest.Wait()
+		require.True(t, r.skipped.Load())
+		finish()
+		c.mu.Lock()
+		close(c.afterTool.turn)
+		c.afterTool.turn = nil
+		c.mu.Unlock()
+		require.ErrorIs(t, <-done, errDesktopHeld)
+		require.Nil(t, c.afterTool.active)
+	})
+}
+
 func TestPrefetcherScriptQuietRebuild(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, _, _ := newTestPrefetcher(t.Context())

@@ -216,6 +216,9 @@ func waitAtAdmission(ctx context.Context) (bool, error) {
 	if p == nil {
 		return false, nil
 	}
+	if r := currentProgress(ctx); r != nil && r.skipped.Load() {
+		return false, errDesktopHeld
+	}
 	p.mu.Lock()
 	wait := !p.steerAtRequest && p.scriptCount != 0
 	p.mu.Unlock()
