@@ -173,8 +173,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if err != nil {
 		return nil, err
 	}
-	w.closers = append(w.closers, closer{close: sw.Close})
-	sw.seen, sw.cacheKey = w.e.last.recorder(req.SessionID), w.e.cacheKey(req.SessionID)
+	recorder := w.e.last.recorder(req.SessionID)
+	w.closers = append(w.closers, closer{close: sw.Close}, closer{close: recorder.close})
+	sw.seen, sw.cacheKey = recorder.record, w.e.cacheKey(req.SessionID)
 	if w.e.cfg.AutoReview || w.ask != nil || w.mode.get().ReviewerDecides() {
 		w.ask = w.reviewedAsk(sw, req) //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 	}

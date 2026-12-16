@@ -509,7 +509,7 @@ func TestAdvisorJobs_CloseStopsTheCommand(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
 	e := New(Config{StateDir: t.TempDir(), Provider: "openai", Advisor: Advisor{Command: []string{"/bin/sh", "-c", "sleep 60 & echo $! > child.pid; sleep 60"}}})
-	e.last.recorder("s")(llm.Request{Input: []llm.Item{advisorMessage(llm.RoleSystem, "sys"), advisorMessage(llm.RoleUser, "go")}},
+	e.last.recorder("s").record(llm.Request{Input: []llm.Item{advisorMessage(llm.RoleSystem, "sys"), advisorMessage(llm.RoleUser, "go")}},
 		llm.Response{Output: []llm.Item{advisorCall("adv", toolAdvisor)}}, "high", remoteItem{})
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &scriptedClient{}, nil })
 	require.NoError(t, err)

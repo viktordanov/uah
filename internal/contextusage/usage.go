@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/viktordanov/uah-core/harness/llm"
-
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/models"
@@ -81,25 +79,30 @@ var skillTag = regexp.MustCompile(`(?s)<skill><name>(.*?)</name>.*?</skill>`)
 // compaction configuration: the window above its automatic limit is the
 // buffer (none when automatic compaction is off). files are the instruction files the host
 // prompt holds, in order, as "## <path>" headers name them.
-func Analyze(req llm.Request, reported, window int64, auto compaction.Settings, files []string) Usage {
-	profile := models.ProfileFor(req.Model.ID)
+func (s Snapshot) Analyze(reported, window int64, auto compaction.Settings, files []string) Usage {
+	profile := models.ProfileFor(s.Model)
 	cats := map[string]*Category{}
-	add := func(cat, item, text string) {
+	add := func(cat, item string, size int) {
 		c, ok := cats[cat]
 		if !ok {
 			c = &Category{Name: cat}
 			cats[cat] = c
 		}
-		n := profile.TokensForBytes(int64(len(text)))
+		n := profile.TokensForBytes(int64(size))
 		c.Tokens += n
 		if item != "" {
 			c.Items = append(c.Items, Item{Name: item, Tokens: n})
 		}
 	}
-	for _, it := range req.Input {
-		addItem(add, it, files)
+	for _, it := range s.input {
+		switch {
+		case it.system != "":
+			splitSystem(func(cat, item, text string) { add(cat, item, len(text)) }, it.system, files)
+		case it.category != "":
+			add(it.category, "", it.bytes)
+		}
 	}
-	for _, t := range req.Tools {
+	for _, t := range s.tools {
 		// A schema that does not encode counts as empty: this is an estimate.
 		schema, err := json.Marshal(t.Parameters)
 		if err != nil {
@@ -109,12 +112,13 @@ func Analyze(req llm.Request, reported, window int64, auto compaction.Settings, 
 		if strings.HasPrefix(t.Name, "mcp__") {
 			cat = MCPTools
 		}
+		size := len(t.Name) + len(t.Description) + len(schema)
 		if t.Grammar != nil {
-			schema = append(schema, t.Grammar.Definition...)
+			size += len(t.Grammar.Definition)
 		}
-		add(cat, t.Name, t.Name+t.Description+string(schema))
+		add(cat, t.Name, size)
 	}
-	u := Usage{Model: req.Model.ID, Window: window}
+	u := Usage{Model: s.Model, Window: window}
 	for _, name := range Order {
 		if c, ok := cats[name]; ok {
 			u.Categories = append(u.Categories, *c)
@@ -126,32 +130,6 @@ func Analyze(req llm.Request, reported, window int64, auto compaction.Settings, 
 	}
 
 	return u
-}
-
-func addItem(add func(cat, item, text string), it llm.Item, files []string) {
-	switch d := it.Data.(type) {
-	case llm.Message:
-		switch d.Role {
-		case llm.RoleSystem:
-			splitSystem(add, d.Text, files)
-		case llm.RoleDeveloper:
-			add(SystemPrompt, "", d.Text) // uah's context, such as the prepared context
-		case llm.RoleUser:
-			add(UserMessages, "", d.Text)
-		case llm.RoleAssistant:
-			add(Assistant, "", d.Text)
-		}
-	case llm.ToolCall:
-		add(ToolResults, "", d.Name+d.Arguments)
-	case llm.ToolResult:
-		var b strings.Builder
-		for _, o := range d.Output {
-			b.WriteString(o.Value)
-		}
-		add(ToolResults, "", b.String())
-	case llm.Reasoning:
-		add(Assistant, "", strings.Join(d.Summary, "")+string(d.Raw))
-	}
 }
 
 // splitSystem splits the system message into the host prompt, the skills

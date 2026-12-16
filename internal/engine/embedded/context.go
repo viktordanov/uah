@@ -11,37 +11,94 @@ import (
 	"github.com/viktordanov/uah/internal/persistent"
 )
 
-// lastRequests keep each session's latest model request, as sent after any
-// compaction, and the input tokens reported for it, for /context, with its
-// response's output and the session's effort for it, for the advisor
-// (advisor.go). Subagents share their parent's engine, so requests are
-// kept by session.
+// Each session retains its latest model request while the advisor and
+// patch rules can still read it. At run end only the context meter remains.
 type lastRequests struct {
 	mu       sync.Mutex
 	sessions map[string]lastRequest
 }
 
 type lastRequest struct {
+	input int64
+	live  *exchange
+	idle  contextusage.Snapshot
+}
+
+type exchange struct {
+	owner  *requestRecorder
 	req    llm.Request
-	input  int64
 	output []llm.Item
 	// effort is the session's effort for the request, before adaptive
-	// effort lowered it ("ultra" at ultra); remote the remote compaction
-	// item the transport put in place of its placeholder (none: zero).
+	// effort lowered it ("ultra" at ultra). remote holds the compaction
+	// item the transport put in place of its placeholder.
 	effort string
 	remote remoteItem
 }
 
-// recorder returns the switcher hook that records a session's requests.
-func (l *lastRequests) recorder(sessionID string) func(llm.Request, llm.Response, string, remoteItem) {
-	return func(req llm.Request, resp llm.Response, effort string, item remoteItem) {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if l.sessions == nil {
-			l.sessions = map[string]lastRequest{}
-		}
-		l.sessions[sessionID] = lastRequest{req: req, input: resp.Usage.InputTokens, output: resp.Output, effort: effort, remote: item}
+func (l *lastRequests) get(id string) (lastRequest, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	last, ok := l.sessions[id]
+
+	return last, ok
+}
+
+func (r lastRequest) snapshot() contextusage.Snapshot {
+	if r.live != nil {
+		return contextusage.Measure(r.live.req)
 	}
+
+	return r.idle
+}
+
+// Each switcher gets its own recorder. A late response from a cancelled
+// run must not repopulate the cache or replace the next run's request.
+type requestRecorder struct {
+	last   *lastRequests
+	id     string
+	closed bool // guarded by last.mu
+}
+
+func (l *lastRequests) recorder(id string) *requestRecorder {
+	return &requestRecorder{last: l, id: id}
+}
+
+func (r *requestRecorder) record(req llm.Request, resp llm.Response, effort string, item remoteItem) {
+	l := r.last
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r.closed {
+		return
+	}
+	if l.sessions == nil {
+		l.sessions = map[string]lastRequest{}
+	}
+	l.sessions[r.id] = lastRequest{
+		input: resp.Usage.InputTokens,
+		live:  &exchange{owner: r, req: req, output: resp.Output, effort: effort, remote: item},
+	}
+}
+
+// close runs after the tools stop. Measure outside the shared lock so
+// other sessions can keep working, then replace only our own exchange.
+func (r *requestRecorder) close() error {
+	l := r.last
+	l.mu.Lock()
+	r.closed = true
+	last := l.sessions[r.id]
+	l.mu.Unlock()
+	if last.live == nil || last.live.owner != r {
+		return nil
+	}
+
+	meter := last.snapshot()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.sessions[r.id].live == last.live {
+		l.sessions[r.id] = lastRequest{input: last.input, idle: meter}
+	}
+
+	return nil
 }
 
 // forget drops a session's last request.
@@ -59,10 +116,9 @@ func (l *lastRequests) forget(sessionID string) {
 // response does not hold the call: a later request replaced it, or none
 // was recorded.
 func (l *lastRequests) transcript(sessionID, callID string) (advisorTranscript, bool) {
-	l.mu.Lock()
-	last, ok := l.sessions[sessionID]
-	l.mu.Unlock()
-	if !ok {
+	entry, _ := l.get(sessionID)
+	last := entry.live
+	if last == nil {
 		return advisorTranscript{}, false
 	}
 	at := slices.IndexFunc(last.output, func(item llm.Item) bool {
@@ -104,13 +160,12 @@ func withoutPersistentMode(items []llm.Item) []llm.Item {
 // ContextUsage breaks the session's last request down by what fills the
 // context. ok is false before its first model request.
 func (e *Engine) ContextUsage(sessionID string) (contextusage.Usage, bool) {
-	e.last.mu.Lock()
-	last, ok := e.last.sessions[sessionID]
-	e.last.mu.Unlock()
+	last, ok := e.last.get(sessionID)
 	if !ok {
 		return contextusage.Usage{}, false
 	}
-	window := compaction.ContextWindow(last.req.Model.ID, e.cfg.ContextWindow, e.models.Window)
+	meter := last.snapshot()
+	window := compaction.ContextWindow(meter.Model, e.cfg.ContextWindow, e.models.Window)
 
-	return contextusage.Analyze(last.req, last.input, window, e.cfg.Compaction, e.cfg.InstructionFiles), true
+	return meter.Analyze(last.input, window, e.cfg.Compaction, e.cfg.InstructionFiles), true
 }

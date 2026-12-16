@@ -15,6 +15,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/contextusage"
 )
 
 func input(t *testing.T, id, text string) sessionstore.Item {
@@ -105,9 +106,12 @@ func TestRewindPoint_TrimsCachedRules(t *testing.T) {
 		advisorMessage(llm.RoleDeveloper, "unrelated note"), advisorMessage(llm.RoleDeveloper, rule.Text), advisorMessage(llm.RoleUser, "check api/main.go"),
 	}}
 	var cache lastRequests
-	cache.recorder("s")(req, llm.Response{}, "high", remoteItem{})
+	rec := cache.recorder("s")
+	rec.record(req, llm.Response{}, "high", remoteItem{})
+	require.NoError(t, rec.close())
 	cache.rewind("s", 1, "check api/main.go", 0, sessionstore.Item{Kind: sessionstore.ItemInput, Data: in}, input(t, "user", "check api/main.go"))
-	assert.Equal(t, req.Input[:1], cache.sessions["s"].req.Input)
+	req.Input = req.Input[:1]
+	assert.Equal(t, contextusage.Measure(req), cache.sessions["s"].snapshot())
 }
 
 func TestPreparedContextResetAfterRewindAndFork(t *testing.T) {

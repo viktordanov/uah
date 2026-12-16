@@ -37,6 +37,9 @@ func TestEmbedded_FinishedRunIsFreed(t *testing.T) {
 	}
 
 	require.Len(t, e.llm.Requests(), 3)
+	assert.False(t, eng.HoldsConversation(s.ID()), "the idle context meter needs counts only")
+	_, ok := s.ContextUsage()
+	assert.True(t, ok, "/context still works after idle")
 	assert.Eventually(t, func() bool { return reachable() == 0 }, waitTimeout, 10*time.Millisecond,
 		"the finished runs are freed while the session stays open")
 }
