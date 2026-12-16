@@ -6,16 +6,32 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	uahsession "github.com/viktordanov/uah/internal/session"
 )
+
+func TestCheckpointForkLateRecordFailure(t *testing.T) {
+	dir := t.TempDir()
+	// The first item exceeds the staging buffer and reaches the file.
+	// An invalid final payload must still leave no visible child.
+	history := forkHistory{items: []sessionstore.Item{
+		{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, Payload: jsontext.Value(`"` + strings.Repeat("x", 128<<10) + `"`)}},
+		{Kind: sessionstore.ItemInput, Data: inbox.Input{Kind: inbox.InputExternal, Payload: jsontext.Value("{")}},
+	}}
+	require.ErrorContains(t, createFork(t.Context(), history, dir, "parent", "child"), "copy the parent's history")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
 
 func TestCheckpointForkSummaryWriteFailure(t *testing.T) {
 	dir := t.TempDir()

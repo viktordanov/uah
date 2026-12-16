@@ -70,7 +70,7 @@ func writeFork(ctx context.Context, history forkHistory, dir, parentID, stage, c
 	if _, err := store.Create(ctx, session.ID(childID)); err != nil {
 		return fmt.Errorf("failed to create session %q: %w", childID, err)
 	}
-	if err := replay(filepath.Join(stage, childID+".session.jsonl"), history.items); err != nil {
+	if err := replay(ctx, filepath.Join(stage, childID+".session.jsonl"), history.items); err != nil {
 		return err
 	}
 	if history.summary != nil {
