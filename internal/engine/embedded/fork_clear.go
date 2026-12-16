@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
@@ -24,7 +23,8 @@ func (h forkHistory) reconcileCanceled(ctx context.Context) error {
 	}) {
 		return nil
 	}
-	if !hasUnfinishedOperation(h.items) {
+	last := lastOperations(h.items)
+	if !hasUnfinishedOperation(last) {
 		return nil
 	}
 	// forkPoint excludes the requesting turn. Commit its staged inputs
@@ -34,18 +34,17 @@ func (h forkHistory) reconcileCanceled(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	facts := newToolHistory()
-	for i, item := range h.items {
-		item.Sequence = sessionstore.Sequence(i + 1)
-		facts.record("", item)
-	}
-	open := map[string]int{}
-	for _, pending := range parent.Calls {
-		key := turnCall{pending.TurnID, pending.Call.CallID}
-		if start, ok := facts.calls[key]; ok && !facts.overlap[start.at] {
-			open[key.id] = start.at.n
+	for i, item := range items {
+		if status, ok := item.Data.(sessionstore.ToolCallStatus); ok {
+			status.Operations = forkOperations(status.Operations, last)
+			items[i].Data = status
 		}
 	}
+	child, err := (replaySource{tools: forkShapes{}}).reconstruct(ctx, items)
+	if err != nil {
+		return err
+	}
+	fork := append([]llm.Item{{}}, child.Input...)
 	input := append([]llm.Item{{}}, parent.Input...)
 	for i, rec := range h.records {
 		if rec.StableShape == "" && len(rec.ClearedResults) == 0 {
@@ -56,39 +55,46 @@ func (h forkHistory) reconcileCanceled(ctx context.Context) error {
 			continue // leave stale summaries for the usual fallback
 		}
 		rec.StableCovered, rec.StableShape = 0, ""
-		rec.ClearedResults = afterForkCancellation(input[1:1+rec.Covered], rec.ClearedResults, open)
+		if _, err := compaction.Apply(fork, rec); err != nil {
+			continue
+		}
+		// The shape checks above ensure identical slots and call IDs.
+		// Only consume cancellations inside the cut. In an overlap,
+		// count local results first, just as Record.afterClear does.
+		canceled := map[string]int{}
+		for j, item := range input[1 : 1+rec.Covered] {
+			if r, ok := item.Data.(llm.ToolResult); ok && compaction.ClearProgress(r) {
+				if result, ok := child.Input[j].Data.(llm.ToolResult); ok && !compaction.ClearProgress(result) {
+					canceled[r.CallID]++
+				}
+			}
+		}
+		rec.OverlappingResults = consumeCanceled(rec.OverlappingResults, canceled)
+		rec.ClearedResults = consumeCanceled(rec.ClearedResults, canceled)
 		h.records[i] = rec
 	}
 
 	return nil
 }
 
-func hasUnfinishedOperation(items []sessionstore.Item) bool {
-	for _, op := range lastOperations(items) {
+func hasUnfinishedOperation(last map[operation.ID]operation.Operation) bool {
+	for _, op := range last {
 		if !finalOperation(op.Status) {
 			return true
 		}
 	}
+
 	return false
 }
 
-func afterForkCancellation(covered []llm.Item, pending []string, open map[string]int) []string {
-	// Only release an unambiguous canceled placeholder. Reused IDs can
-	// also refer to a different completed call with a result in the tail.
-	calls := map[string]int{}
-	waiting := map[string]bool{}
-	for _, item := range covered {
-		switch v := item.Data.(type) {
-		case llm.ToolCall:
-			calls[v.CallID]++
-			delete(waiting, v.CallID)
-		case llm.ToolResult:
-			waiting[v.CallID] = calls[v.CallID] == open[v.CallID] && len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload
+func consumeCanceled(ids []string, canceled map[string]int) []string {
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		if canceled[id] == 0 {
+			return false
 		}
-	}
+		canceled[id]--
 
-	return slices.DeleteFunc(slices.Clone(pending), func(id string) bool {
-		return open[id] != 0 && waiting[id]
+		return true
 	})
 }
 

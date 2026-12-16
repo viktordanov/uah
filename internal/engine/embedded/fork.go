@@ -172,6 +172,19 @@ func forkPoint(items []sessionstore.Item, callID string) (cut int, at time.Time,
 	return 0, time.Time{}, fmt.Errorf("the call %q is not in the parent's history", callID)
 }
 
+// forkOperations makes the same cancellations for the saved child and
+// for the clear boundary check before its compaction log is published.
+func forkOperations(ops []operation.Operation, last map[operation.ID]operation.Operation) []operation.Operation {
+	out := slices.Clone(ops)
+	for i, op := range out {
+		if !finalOperation(last[op.ID].Status) {
+			out[i].Status = operation.StatusCanceled
+		}
+	}
+
+	return out
+}
+
 // replay appends the parent's items to the child in one write, in the lines
 // the store's Append methods write (localfile's encodeRecord;
 // TestLogStore_WritesAsLocalfile pins the encoding, so the file is not
@@ -195,12 +208,7 @@ func replay(path string, items []sessionstore.Item) error {
 			d.PreviousTurnID, prev = prev, d.ID // a rewind may have cut the turn before it
 			rec.Item.Data = d
 		case sessionstore.ToolCallStatus:
-			rec.Operations, d.Operations = slices.Clone(d.Operations), nil
-			for i, op := range rec.Operations {
-				if !finalOperation(last[op.ID].Status) {
-					rec.Operations[i].Status = operation.StatusCanceled
-				}
-			}
+			rec.Operations, d.Operations = forkOperations(d.Operations, last), nil
 			for _, op := range rec.Operations {
 				if l := last[op.ID]; !saved[op.ID] && finalOperation(l.Status) && l.Status != op.Status {
 					op.Status, op.State = l.Status, nil // the item has the state; an ended operation's is never read

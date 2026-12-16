@@ -53,6 +53,34 @@ func TestCheckpointForkClearLookalike(t *testing.T) {
 	require.NotContains(t, fmt.Sprint(view), "private")
 }
 
+func TestCheckpointForkClearOverlap(t *testing.T) {
+	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
+	for _, late := range []bool{false, true} {
+		items := []sessionstore.Item{input(t, "a", "old"), turn("one"), response("one", "cli"),
+			{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("one", "cli", "op")}, turn("two"), response("two", "cli")}
+		done := sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{
+			TurnID: "two", CallID: "cli", Status: tool.CallStatus{Error: "done"}}}
+		if late {
+			items = append(items, sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("two", "cli", "other")})
+		} else {
+			items = append(items, done)
+		}
+		parent, err := src.reconstruct(t.Context(), append(slices.Clone(items), turn("three")))
+		require.NoError(t, err)
+		rec, err := compaction.NewClear(append([]llm.Item{{}}, parent.Input...), time.Now())
+		require.NoError(t, err)
+		rec.ClearedResults = []string{"cli"}
+		if late {
+			rec.ClearedResults = append(rec.ClearedResults, "cli")
+			finished := forkStatus("two", "cli", "other")
+			finished.Operations[0].Status = operation.StatusCanceled
+			items = append(items, turn("three"), sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: finished})
+		}
+		view := forkClearView(t, src, items, rec)
+		require.Contains(t, view, factResult("cli", "new result"))
+	}
+}
+
 func TestCheckpointForkCancelsClearedScript(t *testing.T) {
 	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
 	held := forkStatus("one", "cli", "op")
