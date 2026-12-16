@@ -31,7 +31,9 @@ func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
 	br := &bridge{state: bridgeState{desktop: c}}
 	client := context.WithValue(t.Context(), commandKey{}, "42@1")
 	reply := make(chan toolbridge.Response, 1)
-	go func() { reply <- br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool}) }()
+	go func() {
+		reply <- br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool})
+	}()
 	require.Eventually(t, func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -47,6 +49,27 @@ func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
 	require.False(t, br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool}).OK)
 }
 
+func TestBridge_RetireBeforeClientReturns(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.prefetch, _, _ = newTestPrefetcher(t.Context())
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	s := &desktopScript{id: "shell", command: computer.NewCommand("check.sh"), stop: func() {}}
+	c.scripts[s.id] = s
+	first, ok := c.holdScript(s)
+	require.True(t, ok)
+	last, ok := c.holdScript(s)
+	require.True(t, ok)
+	first()
+	require.Equal(t, 1, c.prefetch.desktopCount)
+	c.note(operation.Operation{ID: s.id, Type: operation.TypeShell, Status: operation.StatusCompleted})
+	require.Zero(t, c.prefetch.desktopCount)
+	_, ok = c.holdScript(s)
+	require.False(t, ok)
+	last()
+	require.Zero(t, c.prefetch.desktopCount)
+}
+
 func TestBridge_DesktopScope(t *testing.T) {
 	prompt := make(chan approval.Prompt, 1)
 	computer := mcp.NewComputer(t.Context(), "test", func(ctx context.Context, p approval.Prompt) approval.Answer {
@@ -58,7 +81,7 @@ func TestBridge_DesktopScope(t *testing.T) {
 	c := newCommands(t.Context(), 0)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	c.scripts["active"] = &desktopScript{peer: "42@1", command: computer.NewCommand("check.sh"), ctx: ctx, stop: stop}
+	c.scripts["active"] = &desktopScript{id: "active", peer: "42@1", command: computer.NewCommand("check.sh"), ctx: ctx, stop: stop}
 	br := &bridge{state: bridgeState{desktop: c, hookBase: hooks.Input{Event: hooks.PreToolUse, Cwd: t.TempDir()}}}
 	req := toolbridge.Request{Op: toolbridge.OpCall, Name: mcp.ComputerTool, Arguments: json.RawMessage(`{"action":"list_apps"}`)}
 	for _, peer := range []string{"", "self", "42@2", "43@1"} {

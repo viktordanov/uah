@@ -404,7 +404,10 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) 
 	if script == nil {
 		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
 	}
-	finish := s.desktop.prefetch.beginScriptAction()
+	finish, ok := s.desktop.holdScript(script)
+	if !ok {
+		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
+	}
 	defer finish()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
