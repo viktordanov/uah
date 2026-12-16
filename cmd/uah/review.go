@@ -262,11 +262,11 @@ func (o *reviewOutput) finish(lastMessage string) error {
 	if f.Err == "" && !f.Interrupted {
 		text = f.Output.Text()
 	}
+	// Try both destinations so a closed pipe cannot leave a stale -o file.
+	var writeErr error
 	if o.json {
 		// One line, as JSON lines: agentbench reads it as a stream.
-		if err := json.NewEncoder(o.stdout).Encode(o.document()); err != nil {
-			return fmt.Errorf("failed to write the review: %w", err)
-		}
+		writeErr = json.NewEncoder(o.stdout).Encode(o.document())
 	} else if text != "" {
 		// Detect terminal colors before wrapping the destination. Flush
 		// reports the first write failure across all the rendered lines.
@@ -274,17 +274,16 @@ func (o *reviewOutput) finish(lastMessage string) error {
 		dest := bufio.NewWriter(o.stdout)
 		w.Forward = dest
 		o.print(w)
-		if err := dest.Flush(); err != nil {
-			return fmt.Errorf("failed to write the review: %w", err)
-		}
+		writeErr = dest.Flush()
 	}
 	if lastMessage != "" {
 		if text == "" {
 			fmt.Fprintf(o.stderr, "uah: no review; wrote an empty %s\n", lastMessage)
 		}
-		if err := os.WriteFile(lastMessage, []byte(text), 0o600); err != nil {
-			return fmt.Errorf("failed to write the review: %w", err)
-		}
+		writeErr = errors.Join(writeErr, os.WriteFile(lastMessage, []byte(text), 0o600))
+	}
+	if writeErr != nil {
+		return fmt.Errorf("failed to write the review: %w", writeErr)
 	}
 	switch {
 	case f.Interrupted:
