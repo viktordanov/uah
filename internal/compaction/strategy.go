@@ -127,6 +127,11 @@ func measure(req Request, rec Record, method Method, est Estimator) Stats {
 func carry(rec *Record, req Request) {
 	if req.Latest != nil {
 		rec.Floor = min(req.Latest.Floor, rec.Covered)
+		// A summary keeping all recent calls can stop exactly at the
+		// clear. Its last result may still be a transient deadline.
+		if rec.Covered == req.Latest.Covered && rec.Covered == rec.Floor {
+			rec.StableCovered, rec.StableShape = req.Latest.StableCovered, req.Latest.StableShape
+		}
 		rec.ResetContext = req.Latest.ResetContext
 		rec.ClearID = req.Latest.ClearID
 		rec.ClearBaseline = req.Latest.ClearBaseline

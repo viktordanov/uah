@@ -88,6 +88,31 @@ func TestClear_LateResultAcrossAnotherSummary(t *testing.T) {
 	assert.Equal(t, tail[2:], got[1:])
 }
 
+func TestClear_DeadlineAtUnchangedSummaryFloor(t *testing.T) {
+	sys, old := msg(llm.RoleSystem, "sys"), call("same")
+	waiting := result("same", contextbuilder.ToolCallRunningPayload)
+	progress := result("same", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn.")
+	history := []llm.Item{sys, old, waiting, msg(llm.RoleUser, "steer"), msg(llm.RoleAssistant, "waiting"), progress}
+	clear, err := compaction.NewClear(history, time.Now())
+	require.NoError(t, err)
+	clear.ClearedResults = []string{"same"}
+	rec, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: append(history, msg(llm.RoleAssistant, "answer")), Latest: &clear, Trigger: compaction.TriggerManual,
+	}, compaction.Env{Window: 100_000, Settings: compaction.Settings{KeepCalls: compaction.DefaultKeepCalls},
+		Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+			return compaction.Summary{Text: "summary"}, nil
+		}})
+	require.NoError(t, err)
+	require.Equal(t, clear.Floor, rec.Covered)
+	fresh := result("same", "fresh")
+	replay := append(history[:len(history)-1], result("same", "private"), old, fresh)
+	restored, ok := rec.RestoreClear(replay)
+	require.True(t, ok)
+	view, err := compaction.Apply(replay, restored)
+	require.NoError(t, err)
+	require.Equal(t, []llm.Item{sys, old, fresh}, view)
+}
+
 func TestClear_DuplicatesInRetainedTail(t *testing.T) {
 	input := []llm.Item{msg(llm.RoleSystem, "sys"), call("same")}
 	clear, err := compaction.NewClear(input, time.Now())
