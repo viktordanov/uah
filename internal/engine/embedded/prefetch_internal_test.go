@@ -161,6 +161,9 @@ func TestPrefetcherScriptedDesktop(t *testing.T) {
 	finish := p.beginScriptAction()
 	p.observe("s", turn)
 	require.True(t, p.holdRequest)
+	resp, err := p.holdDesktop(&compactor{}).Respond(t.Context(), llm.Request{}, llm.RequestOptions{})
+	require.NoError(t, err)
+	require.Equal(t, llm.StopComplete, resp.Stop, "a refusal without a deadline completes locally")
 	p.steered = true
 	p.observe("s", turn)
 	require.False(t, p.holdRequest)

@@ -197,13 +197,12 @@ func (p *prefetcher) beginScriptAction() func() {
 	}
 }
 
-// Keep the coordinator's automatic request, including any expired Bash
-// deadline, until the last script releases consent. A steer cancels this
-// request before the coordinator records the next turn.
+// Only an expired deadline needs redelivery. A refused competing call
+// must not start a new model request between each pair of script actions.
 func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.holdRequest || !p.scriptAtRequest {
+	if !p.holdRequest || !p.scriptAtRequest || ctx.Value(deadlinePositions{}) == nil {
 		return p.holdRequest, ctx.Err()
 	}
 	for p.scriptsDone != nil && ctx.Err() == nil {
