@@ -224,7 +224,7 @@ func LoadRuns(stateDir, id string, dirs []string) ([]LoadedRun, error) {
 
 // LoadRunsContext checks for cancellation between runs and replayed records.
 func LoadRunsContext(ctx context.Context, stateDir, id string, dirs []string) ([]LoadedRun, error) {
-	br := bufio.NewReaderSize(nil, 1<<20) // one buffer for every run's events file
+	br := bufio.NewReaderSize(nil, replayBufferSize)
 	runs, err := readRuns(ctx, br, id, dirs, nil)
 	if err != nil {
 		return nil, err

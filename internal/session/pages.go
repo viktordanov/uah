@@ -154,7 +154,7 @@ func RecentRuns(ctx context.Context, stateDir, id string, dirs []string, count i
 // count is zero). It can be retried on error. Keep paging past a wholly
 // unreadable set of summaries, as the full reader skips each such run.
 func (c HistoryCursor) Previous(ctx context.Context, count int) (HistoryPage, error) {
-	br := bufio.NewReaderSize(nil, 1<<20)
+	br := bufio.NewReaderSize(nil, replayBufferSize)
 	for {
 		start := 0
 		if count > 0 {
