@@ -27,9 +27,14 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	if it.Key != g.First {
 		return st.compactToolLines(it, w, now)
 	}
-	arrow := "  ▶ "
-	if g.Expanded {
-		arrow = "  ▼ "
+	// A folded group of calls sits under the update before it, indented
+	// past the update's text; an open one and an edit line up with calls.
+	arrow := "  ▸ "
+	switch {
+	case g.Expanded:
+		arrow = "  ▾ "
+	case len(it.Diff) == 0:
+		arrow = "    ▸ "
 	}
 	var line string
 	if len(it.Diff) > 0 {

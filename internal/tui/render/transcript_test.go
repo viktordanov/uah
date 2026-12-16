@@ -31,7 +31,7 @@ func TestTranscriptGroupsCommands(t *testing.T) {
 		return plainScreen(out)
 	}
 	compact := draw()
-	assert.Contains(t, compact, "  ▶ Ran 5 commands")
+	assert.Contains(t, compact, "  ▸ Ran 5 commands")
 	assert.NotContains(t, compact, "git show")
 	s = apply(s, state.ToggleDetails{})
 	details := draw()
@@ -57,12 +57,12 @@ func TestTranscriptGroupsComputerUse(t *testing.T) {
 	s = apply(s, call{id: "bad", name: "computer_use", args: `{"action":"scroll"}`, detail: "failed"}.events()...)
 	closed := draw()
 	const summary = "2 commands · 3 Computer Use calls · 1 failed"
-	assert.Contains(t, closed, "▶ "+summary)
+	assert.Contains(t, closed, "▸ "+summary)
 	assert.NotContains(t, closed, "Vivaldi")
 	assert.NotContains(t, closed, "scroll")
 	s = apply(s, state.ToggleToolGroup{Key: "call:1", Below: 6})
 	open := draw()
-	assert.Contains(t, open, "▼ "+summary)
+	assert.Contains(t, open, "▾ "+summary)
 	assert.Contains(t, open, "inspect")
 	assert.Contains(t, open, "drag")
 	assert.Contains(t, open, "scroll")
@@ -76,8 +76,8 @@ func TestTranscriptGroupExpansionIsLocal(t *testing.T) {
 	s.NoToolGroups = false
 	draw := func() string { return plainScreen(galleryScreen(s, render.Amber)) }
 	closed := draw()
-	require.Equal(t, 2, strings.Count(closed, "▶ Ran 2 commands"))
-	require.Contains(t, closed, "▶ Added notes.md")
+	require.Equal(t, 2, strings.Count(closed, "▸ Ran 2 commands"))
+	require.Contains(t, closed, "▸ Added notes.md")
 	var key string
 	for i := range s.Items {
 		if len(s.Items[i].Diff) > 0 {
@@ -87,10 +87,10 @@ func TestTranscriptGroupExpansionIsLocal(t *testing.T) {
 	require.NotEmpty(t, key)
 	s = apply(s, state.ToggleToolGroup{Key: key, Below: 40})
 	open := draw()
-	assert.Contains(t, open, "▼ Added notes.md")
+	assert.Contains(t, open, "▾ Added notes.md")
 	assert.Contains(t, open, "line 20")
 	assert.NotContains(t, open, "more lines")
-	assert.Equal(t, 2, strings.Count(open, "▶ Ran 2 commands"))
+	assert.Equal(t, 2, strings.Count(open, "▸ Ran 2 commands"))
 	s = apply(s, state.ToggleDetails{})
 	details := draw()
 	assert.Contains(t, details, "line 20")

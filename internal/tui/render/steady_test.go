@@ -88,7 +88,7 @@ func TestLiveCommandsStayInline(t *testing.T) {
 	before := draw()
 	marker := "check the recent builds."
 	row := where(before, marker)
-	group := where(before, "▶ Ran 4 commands")
+	group := where(before, "▸ Ran 4 commands")
 	start := func(id, label string) string {
 		return draw(core.ToolCalled{At: t0, CallID: id, Name: "Bash", Label: label},
 			core.ToolStarted{At: t0, CallID: id})
@@ -98,7 +98,7 @@ func TestLiveCommandsStayInline(t *testing.T) {
 	}
 	one := start("a", "go test ./...")
 	assert.Equal(t, group, where(one, "go test ./..."))
-	assert.Contains(t, one, "▶ Ran 4 commands · ")
+	assert.Contains(t, one, "▸ Ran 4 commands · ")
 	two := start("b", "go vet ./...")
 	assert.Contains(t, two, "go test ./... +1")
 	assert.NotContains(t, two, "go vet")
@@ -107,14 +107,14 @@ func TestLiveCommandsStayInline(t *testing.T) {
 	tick := draw(state.Tick{Now: t0.Add(100 * time.Millisecond)})
 	assert.NotEqual(t, strings.Split(three, "\n")[group], strings.Split(tick, "\n")[group], "spinner on a completed header keeps ticking")
 	second := finish("b")
-	assert.Contains(t, second, "▶ Ran 5 commands · ")
+	assert.Contains(t, second, "▸ Ran 5 commands · ")
 	assert.Contains(t, second, "go test ./... +1")
 	first := finish("a")
-	assert.Contains(t, first, "▶ Ran 6 commands · ")
+	assert.Contains(t, first, "▸ Ran 6 commands · ")
 	assert.Equal(t, group, where(first, "go build ./..."))
 	assert.NotContains(t, first, "+1")
 	done := finish("c")
-	assert.Equal(t, group, where(done, "▶ Ran 7 commands"))
+	assert.Equal(t, group, where(done, "▸ Ran 7 commands"))
 	assert.NotContains(t, done, "go build")
 	for _, screen := range []string{one, two, three, tick, second, first, done} {
 		assert.Equal(t, row, where(screen, marker), "%s", screen)

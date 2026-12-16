@@ -97,8 +97,10 @@ func (it *Item) groupLabel() string {
 	return ""
 }
 
+// An approval note stays with its call: a folded group hides it, and an
+// open group shows it under the call.
 func (it *Item) groupable() bool {
-	if it.Kind != KindTool || it.Note != "" || len(it.Answers) > 0 {
+	if it.Kind != KindTool || len(it.Answers) > 0 {
 		return false
 	}
 	if it.Name == patch.ToolName {

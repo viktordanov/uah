@@ -230,7 +230,7 @@ func TestToolCalls_Approval(t *testing.T) {
 // with its result's summary under it in the comment color, or its error in
 // the error color and the status at the line's end.
 func TestToolCalls_MCP(t *testing.T) {
-	s := apply(galleryTurn(t), state.ToggleToolGroup{Key: "call:c8"})
+	s := apply(galleryTurn(t), state.ToggleToolGroup{Key: "call:c5"})
 	out := galleryScreen(s, render.Amber)
 	lines := strings.Split(out, "\n")
 	plain := strings.Split(plainScreen(out), "\n")

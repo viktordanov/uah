@@ -131,7 +131,11 @@ func TestSpacing_CompactUpdates(t *testing.T) {
 		update := index(t, lines, last, "check the output.")
 		single := index(t, lines, update, "mkdir -p tmp")
 		answer := index(t, lines, single, "Done.")
-		assert.Equal(t, []string{""}, lines[before+1:group])
+		if expanded {
+			assert.Equal(t, []string{""}, lines[before+1:group])
+		} else {
+			assert.Empty(t, lines[before+1:group], "a folded group sits right under its update")
+		}
 		assert.Equal(t, []string{""}, lines[last+1:update])
 		assert.Equal(t, []string{""}, lines[update+1:single])
 		assert.Equal(t, []string{""}, lines[single+1:answer])

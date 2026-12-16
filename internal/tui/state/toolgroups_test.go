@@ -99,20 +99,23 @@ func TestToolGroupFailureWhileOpen(t *testing.T) {
 func TestToolGroupsLateNotesAndFailures(t *testing.T) {
 	s := fold(startCommands(5), finishCommand(1), finishCommand(2), finishCommand(3), finishCommand(4), finishCommand(5))
 	s = fold(s, engine.AutoReviewed{At: t0, Command: "git show 3", Outcome: "allow", Risk: "low", Reason: "owner approved"})
-	require.Nil(t, groupFor(t, &s, 3))
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
 	assert.Contains(t, item(t, s, "call:3").Note, "owner approved")
-	require.Equal(t, 2, groupFor(t, &s, 1).Count)
-	require.Equal(t, 2, groupFor(t, &s, 4).Count)
+	assert.Equal(t, 5, g.Count, "an approval stays in its call's group")
+	for i := 2; i <= 5; i++ {
+		assert.Same(t, g, groupFor(t, &s, i))
+	}
 	s = fold(s, core.ToolFinished{CallID: "4", Detail: "exit 2"}, engine.ToolOutput{CallID: "4", Output: "bad path"})
-	right := groupFor(t, &s, 4)
-	require.NotNil(t, right)
-	assert.Same(t, right, groupFor(t, &s, 5))
-	assert.Equal(t, 1, right.Failed, "the exit code and its stderr count once")
-	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 2}}, right.Counts)
+	assert.Same(t, g, groupFor(t, &s, 4))
+	assert.Equal(t, 1, g.Failed, "the exit code and its stderr count once")
+	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 5}}, g.Counts)
 	assert.Equal(t, "bad path", item(t, s, "call:4").ErrorLine)
-	assert.Equal(t, 2, groupFor(t, &s, 1).Count)
+	s = fold(s, engine.AutoReviewed{At: t0, Command: "git show 4", Outcome: "allow", Risk: "medium", Reason: "read-only"})
+	assert.Same(t, g, groupFor(t, &s, 4))
+	assert.Equal(t, 1, g.Failed)
 	s = fold(s, finishCommand(4))
-	assert.Zero(t, right.Failed)
+	assert.Zero(t, g.Failed)
 }
 
 func TestToolGroupsRespectVisibleBoundaries(t *testing.T) {

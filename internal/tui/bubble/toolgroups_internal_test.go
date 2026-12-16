@@ -67,25 +67,25 @@ func groupClickAt(m *Model, x, y int) {
 func TestClickToolGroup(t *testing.T) {
 	for _, child := range []bool{false, true} {
 		m := groupModel(t, 6, child)
-		x, y := groupCell(t, m, "▶ Ran 6 commands")
+		x, y := groupCell(t, m, "▸ Ran 6 commands")
 		_, after := groupCell(t, m, "Build fixed.")
 		groupClickAt(m, x, y)
-		_, now := groupCell(t, m, "▼ Ran 6 commands")
+		_, now := groupCell(t, m, "▾ Ran 6 commands")
 		assert.Equal(t, y-6, now, "scroll down by the six newly visible rows")
 		_, still := groupCell(t, m, "Build fixed.")
 		assert.Equal(t, after, still)
 		groupCell(t, m, "git show rev-1")
 		groupCell(t, m, "git show rev-6")
 		groupClickAt(m, x+5, now)
-		_, closed := groupCell(t, m, "▶ Ran 6 commands")
+		_, closed := groupCell(t, m, "▸ Ran 6 commands")
 		assert.Equal(t, y, closed)
 		assert.NotContains(t, m.View().Content, "git show")
-		x, y = groupCell(t, m, "▶ Added build.txt")
+		x, y = groupCell(t, m, "▸ Added build.txt")
 		groupClickAt(m, x, y)
 		groupCell(t, m, "fixed build")
-		x, y = groupCell(t, m, "▼ Added build.txt")
+		x, y = groupCell(t, m, "▾ Added build.txt")
 		groupClickAt(m, x, y)
-		groupCell(t, m, "▶ Added build.txt")
+		groupCell(t, m, "▸ Added build.txt")
 		assert.NotContains(t, m.View().Content, "fixed build")
 	}
 }
@@ -96,9 +96,9 @@ func TestClickGroupKeepsReadingPosition(t *testing.T) {
 	*m = m.anchor()
 	before := m.st.Anchor
 	require.NotEmpty(t, before.Key)
-	x, y := groupCell(t, m, "▶ Ran 4 commands")
+	x, y := groupCell(t, m, "▸ Ran 4 commands")
 	groupClickAt(m, x, y)
-	_, open := groupCell(t, m, "▼ Ran 4 commands")
+	_, open := groupCell(t, m, "▾ Ran 4 commands")
 	assert.Equal(t, y-4, open)
 	assert.Equal(t, before, m.st.Anchor)
 	assert.False(t, m.st.NewBelow)
@@ -108,7 +108,7 @@ func TestClickGroupKeepsReadingPosition(t *testing.T) {
 
 func TestClickTallGroupShowsLastCommand(t *testing.T) {
 	m := groupModel(t, 65, false)
-	x, y := groupCell(t, m, "▶ Ran 65 commands")
+	x, y := groupCell(t, m, "▸ Ran 65 commands")
 	groupClickAt(m, x, y)
 	groupCell(t, m, "git show rev-65")
 	groupCell(t, m, "Build fixed.")
@@ -117,7 +117,7 @@ func TestClickTallGroupShowsLastCommand(t *testing.T) {
 
 func TestClickGroupOnLastVisibleRow(t *testing.T) {
 	m := groupModel(t, 8, false)
-	x, y := groupCell(t, m, "▶ Ran 8 commands")
+	x, y := groupCell(t, m, "▸ Ran 8 commands")
 	header, _, ok := m.cache.At(x, y, false)
 	require.True(t, ok)
 	for range m.h {
@@ -128,11 +128,11 @@ func TestClickGroupOnLastVisibleRow(t *testing.T) {
 		*m = m.anchor()
 	}
 	require.Equal(t, header.Key, m.st.Anchor.Key)
-	x, y = groupCell(t, m, "▶ Ran 8 commands")
+	x, y = groupCell(t, m, "▸ Ran 8 commands")
 	groupClickAt(m, x, y)
 	_, last := groupCell(t, m, "git show rev-8")
 	assert.Equal(t, y, last)
-	x, open := groupCell(t, m, "▼ Ran 8 commands")
+	x, open := groupCell(t, m, "▾ Ran 8 commands")
 	assert.Equal(t, y-8, open)
 	groupClickAt(m, x, open)
 	assert.Equal(t, header.Key, m.st.Anchor.Key)
@@ -153,10 +153,10 @@ func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
 		core.AssistantMessage{Text: "Checking the failure.", Final: true})
 	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{r}})
 	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 26})
-	x, y := groupCell(t, &m, "▶ 1 skill · 1 MCP call · 1 command · 1 failed")
+	x, y := groupCell(t, &m, "▸ 1 skill · 1 MCP call · 1 command · 1 failed")
 	_, after := groupCell(t, &m, "Checking the failure.")
 	groupClickAt(&m, x, y)
-	_, open := groupCell(t, &m, "▼ 1 skill")
+	_, open := groupCell(t, &m, "▾ 1 skill")
 	_, last := groupCell(t, &m, "test failed")
 	_, still := groupCell(t, &m, "Checking the failure.")
 	assert.Equal(t, after, still)
@@ -164,7 +164,7 @@ func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
 	assert.Greater(t, y-open, 3)
 	groupCell(t, &m, "found the tests")
 	groupClickAt(&m, x, open)
-	_, closed := groupCell(t, &m, "▶ 1 skill")
+	_, closed := groupCell(t, &m, "▸ 1 skill")
 	assert.Equal(t, y, closed)
 }
 
@@ -180,10 +180,10 @@ func TestClickLiveParallelGroup(t *testing.T) {
 		emit(core.ToolStarted{At: now, CallID: id})
 	}
 	emit(state.Tick{Now: now.Add(4 * time.Second)})
-	x, y := groupCell(t, &m, "▶ ")
+	x, y := groupCell(t, &m, "▸ ")
 	groupCell(t, &m, "git show rev-1 +6")
 	groupClickAt(&m, x, y)
-	groupCell(t, &m, "▼ Running 7 commands")
+	groupCell(t, &m, "▾ Running 7 commands")
 	check := func() {
 		t.Helper()
 		screen := ansi.Strip(m.View().Content)
@@ -198,16 +198,16 @@ func TestClickLiveParallelGroup(t *testing.T) {
 		check()
 		assert.Equal(t, 6-i, strings.Count(ansi.Strip(m.View().Content), "RUN "))
 		if i == 0 {
-			groupCell(t, &m, "▼ Ran 1 command · 6 running")
+			groupCell(t, &m, "▾ Ran 1 command · 6 running")
 			pageUpdate(&m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
 			check()
 			pageUpdate(&m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
-			groupCell(t, &m, "▼ Ran 1 command · 6 running")
+			groupCell(t, &m, "▾ Ran 1 command · 6 running")
 		}
 	}
-	x, y = groupCell(t, &m, "▼ Ran 7 commands")
+	x, y = groupCell(t, &m, "▾ Ran 7 commands")
 	groupClickAt(&m, x, y)
-	groupCell(t, &m, "▶ Ran 7 commands")
+	groupCell(t, &m, "▸ Ran 7 commands")
 	assert.NotContains(t, m.View().Content, "git show")
 }
 
@@ -215,12 +215,12 @@ func TestGroupHeaderSelection(t *testing.T) {
 	m := groupModel(t, 5, false)
 	x, y := groupCell(t, m, "Ran 5 commands")
 	groupClickAt(m, 72, y)
-	groupCell(t, m, "▶ Ran 5 commands")
+	groupCell(t, m, "▸ Ran 5 commands")
 	pageUpdate(m, term.MouseClickMsg{X: x, Y: y, Button: term.MouseLeft})
 	pageUpdate(m, term.MouseMotionMsg{X: x + 5, Y: y, Button: term.MouseLeft})
 	pageUpdate(m, term.MouseReleaseMsg{X: x + 5, Y: y, Button: term.MouseLeft})
 	require.NotNil(t, m.st.Selection)
-	groupCell(t, m, "▶ Ran 5 commands")
+	groupCell(t, m, "▸ Ran 5 commands")
 	pageUpdate(m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
 	groupCell(t, m, "git show rev-5")
 	assert.NotContains(t, m.View().Content, "Ran 5 commands")

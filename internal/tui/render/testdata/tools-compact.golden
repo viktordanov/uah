@@ -26,6 +26,13 @@
 
 
 
+
+
+
+
+
+
+
 ╭────────────────────────────────────────────────╮
 │ λ uah                                          │
 │                                                │
@@ -38,17 +45,10 @@
 
 
 • I'll read the repo instructions first.
-
-  ▶ 4 commands · 2 skills · 2 failed
+    ▸ 4 commands · 2 skills · 2 failed
 
 • Now the ontology code.
-
-  READ           api/ontology/ontology.go:1-360, loader.go:356-365
-
-  RAN    3.0s    python3 perspective-research/fetch_ontology.py
-                 auto-approved · medium risk · The action makes read-only requests for the dev ontology data …
-
-  ▶ 5 commands · 2 MCP calls · 2 failed
+    ▸ 7 commands · 2 MCP calls · 2 failed
 
 • The live fetch succeeded.
 

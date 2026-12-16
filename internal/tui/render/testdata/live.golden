@@ -9,7 +9,7 @@
 λ Fix the failing test in pkg/foo
 
 
-  ▶ Ran 1 command · 1 failed · ⠋ go test ./... -run Bar
+    ▸ Ran 1 command · 1 failed · ⠋ go test ./... -run Bar
 
 • I'll patch the fixture while the suite runs.
 

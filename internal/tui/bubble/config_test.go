@@ -90,7 +90,7 @@ func TestTUI_ConfigTranscript(t *testing.T) {
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("• hello")
 	dr.waitIdle()
-	dr.waitFor("▶ Ran 2 commands")
+	dr.waitFor("▸ Ran 2 commands")
 	dr.typeText("/config")
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("Pin prompt")

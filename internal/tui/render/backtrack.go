@@ -64,12 +64,24 @@ func (c *Cache) spaced(s *state.State, i, w int, h itemHeight) bool {
 			continue
 		}
 
+		if s.Items[j].Kind == state.KindAssistant && foldedCalls(s, i) {
+			return false // tucked under the update that led to the calls
+		}
 		separate := h.apart || above.apart || (!s.Details && updateAndTool(s.Items[j].Kind, s.Items[i].Kind))
 
 		return !above.lastBlank && separate
 	}
 
 	return false
+}
+
+// foldedCalls is the header of a folded group of routine calls (not a
+// file edit), the one row such a group draws.
+func foldedCalls(s *state.State, i int) bool {
+	it := &s.Items[i]
+	g := s.ToolGroup(it)
+
+	return g != nil && !g.Expanded && g.First == it.Key && len(it.Diff) == 0
 }
 
 // Compact updates stand apart from tool activity on either side, while
