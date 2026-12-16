@@ -614,7 +614,8 @@ func TestComputerUnapprovedError(t *testing.T) {
 			assert.NotContains(t, err.Error(), "not approved")
 			assert.True(t, c.closed)
 		case "plugin error":
-			assert.ErrorContains(t, err, "not approved")
+			assert.ErrorContains(t, err, "without a verified approval form")
+			assert.NotContains(t, err.Error(), "not approved")
 			assert.False(t, c.closed)
 		default:
 			assert.ErrorContains(t, err, "approval form")
@@ -695,7 +696,7 @@ func TestComputerWithdrawsPendingForm(t *testing.T) {
 	defer c.Close()
 	_, err = c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Notes"}`))
 	require.NoError(t, ctx.Err(), "the completed RPC must withdraw its own prompt")
-	require.ErrorContains(t, err, "not approved")
+	require.ErrorContains(t, err, "approval was withdrawn")
 	select {
 	case <-withdrawn:
 	default:

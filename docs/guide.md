@@ -520,7 +520,9 @@ uah --computer-use
 
 For a first check, open Calculator and ask: “Use computer_use to read Calculator's display. Don't press any buttons.” Check the app named in the approval and press **y**, then **Enter** to allow one action. Then try “Click 7 + 5 = and check the display again.” Decline a click to check that the display stays put.
 
-If `codex app-server exited` appears, open ChatGPT or Codex directly from Applications and leave it running with Computer Use enabled. If it was already running, quit and reopen it. Start a new turn with a read-only request to list apps. If that still fails, try the same request in the desktop app to check whether the failure is specific to uah.
+After a long pause, the desktop plugin may report that it reset and skipped the request. uah can retry a read once. It never repeats input. Ask the agent to inspect the app again before continuing, especially if it stopped partway through typing.
+
+If `codex app-server exited` or `native pipe startup failed` appears, open ChatGPT or Codex directly from Applications and leave it running with Computer Use enabled. If it was already running, quit and reopen it. Send a new message asking the agent to list apps. If that still fails, try the same request in the desktop app to check whether the failure is specific to uah.
 
 uah asks the Mac helper to release the app when the run finishes or you interrupt it. If the extra cursor stays visible, open the Computer Use menu in the Mac menu bar and choose **Stop Using** for that app. If it persists, quit the desktop app with **Command-Q** and reopen it. This can interrupt other Computer Use tasks.
 

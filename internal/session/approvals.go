@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -203,7 +202,7 @@ func (s *Session) onAsk(c cmdAsk) {
 	app := p.ComputerAccess
 	if !p.ComputerUse || app.ID == "" {
 		app = approval.ComputerAccess{}
-	} else if !computerID.MatchString(app.ID) || !filepath.IsLocal(app.ID) {
+	} else if !approval.ValidComputerID(app.ID) {
 		// Never offer a one-time grant showing only the requested alias.
 		c.reply <- approval.Decline
 
@@ -273,8 +272,6 @@ func matchesGrant(path, record string) bool {
 
 	return err == nil && string(data) == record
 }
-
-var computerID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$`)
 
 // Do not write the warning text to disk. A changed or removed warning
 // requires a fresh decision; no-warning records keep their original format.
