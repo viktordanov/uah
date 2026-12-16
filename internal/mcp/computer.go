@@ -84,7 +84,7 @@ func (a observedApp) prompt(p approval.Prompt) approval.Prompt {
 	if a.display != "" && !strings.Contains(p.Command, fmt.Sprintf("%q", a.display)) {
 		p.Command = fmt.Sprintf("%q: %s", a.display, p.Command)
 	}
-	p.Justification = "App access allows reading and control. Results go to the model."
+	p.Justification = "App access allows reading and control. " + p.Justification
 	if a.access.Warning != "" {
 		p.Justification += fmt.Sprintf(" %q", a.access.Warning)
 	}
@@ -324,7 +324,7 @@ func (c *Computer) authorize(ctx context.Context, input computerInput, call *com
 		c.observed = observedApp{}
 		return nil
 	case input.App == "":
-		call.prompt.Justification = "Share the Mac application list with the model."
+		call.prompt.Justification = "Share the Mac application list. " + call.prompt.Justification
 	case input.App != c.observed.name || c.observed.access.ID == "":
 		return errors.New("inspect this app successfully in the current run before sending input")
 	default:

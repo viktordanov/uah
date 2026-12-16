@@ -45,7 +45,9 @@ func (c *Computer) prepareCall(ctx context.Context, args json.RawMessage, script
 	if input.App != "" && !input.observes() && c.observer != script {
 		return nil, nil, errors.New("inspect the app again before sending input; another caller observed it")
 	}
+	destination := "Results go to the model."
 	if script != nil {
+		destination = "Results go to the command."
 		if input.Action == actionScreenshot {
 			return nil, nil, errors.New("uah tool cannot return images; use inspect here or call computer_use directly for screenshots")
 		}
@@ -69,7 +71,7 @@ func (c *Computer) prepareCall(ctx context.Context, args json.RawMessage, script
 		}
 		command = "uah tool: " + command
 	}
-	call := &computerCall{action: input.Action, prompt: approval.Prompt{Command: command, Input: args}}
+	call := &computerCall{action: input.Action, prompt: approval.Prompt{Command: command, Input: args, Justification: destination}}
 	if err := c.authorize(ctx, *input, call); err != nil {
 		return nil, nil, err
 	}

@@ -133,6 +133,11 @@ func testComputerProtocol(t *testing.T, empty string) {
 			return approval.Approve
 		}
 		assert.Contains(t, p.Command, "Calculator")
+		if strings.Contains(p.Command, "uah tool:") {
+			assert.Contains(t, p.Justification, "Results go to the command.")
+		} else {
+			assert.Contains(t, p.Justification, "Results go to the model.")
+		}
 		assert.Equal(t, approval.ComputerAccess{ID: "com.apple.Calculator", Session: true, Always: true}, p.ComputerAccess)
 		approvals.Add(1)
 		if strings.Contains(p.Command, "Click") {
@@ -527,6 +532,22 @@ func TestComputerRuntimeFallback(t *testing.T) {
 	check(second)
 	put(first + bundledNotifier)
 	check(first)
+}
+
+func TestComputerListRecipient(t *testing.T) {
+	var prompts []approval.Prompt
+	c := NewComputer(t.Context(), "test", func(_ context.Context, p approval.Prompt) approval.Answer {
+		prompts = append(prompts, p)
+		return approval.Approve
+	}, nil)
+	defer c.Close()
+	for _, caller := range []*ComputerCommand{nil, c.NewCommand("check.sh")} {
+		_, _, err := c.prepareCall(t.Context(), json.RawMessage(`{"action":"list_apps"}`), caller, &computerInput{})
+		require.NoError(t, err)
+	}
+	require.Len(t, prompts, 3)
+	require.Contains(t, prompts[0].Justification, "Results go to the model.")
+	require.Contains(t, prompts[2].Justification, "Results go to the command.")
 }
 
 func TestComputerCommandCanceledConsent(t *testing.T) {
