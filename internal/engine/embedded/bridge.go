@@ -315,7 +315,7 @@ func (s bridgeState) list(full bool) []toolbridge.Tool {
 	var out []toolbridge.Tool
 	tools := s.tools
 	if s.desktop != nil {
-		tools = append(slices.Clip(tools), mcp.ComputerDefinition())
+		tools = append(slices.Clip(tools), mcp.ScriptedComputerDefinition())
 	}
 	for _, t := range tools {
 		bt := toolbridge.Tool{Name: t.Name, Description: t.Description}

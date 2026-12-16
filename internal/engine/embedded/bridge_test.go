@@ -127,6 +127,8 @@ echo finished`
 	output := strings.Join(e.llm.Requests()[1].ToolOutputs, " ")
 	require.Contains(t, output, "computer_use\t")
 	require.Contains(t, output, "inspect_screenshot")
+	require.Contains(t, output, "text only")
+	require.NotContains(t, output, `"screenshot"`)
 	require.Contains(t, output, "finished")
 	require.Equal(t, 2, strings.Count(output, "not approved"))
 }

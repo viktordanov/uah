@@ -91,9 +91,24 @@ const computerConfirmations = "App access alone never authorizes consequential a
 	"Hand off password-change submission and attempts to bypass browser safety or access barriers to the user."
 
 func ComputerDefinition() Tool {
+	return computerDefinition(false)
+}
+
+func ScriptedComputerDefinition() Tool {
+	return computerDefinition(true)
+}
+
+func computerDefinition(scripted bool) Tool {
 	fields := computerFields()
 	props := make(map[string]any, len(fields)+1)
 	names := slices.Sorted(maps.Keys(computerActions))
+	usage := "For direct calls, issue one action per response with no other tool calls. Use list_apps only for discovery. " +
+		"Before input, inspect the app's accessibility tree, take a screenshot, or use inspect_screenshot for both. Recheck after changes; use fresh element IDs and screenshot coordinates. "
+	if scripted {
+		names = slices.DeleteFunc(names, func(name string) bool { return name == actionScreenshot })
+		usage = "Run one action at a time in the same foreground command. Results are text only, including inspect_screenshot. Use direct calls for images. " +
+			"Use list_apps only for discovery. Start with inspect before input and recheck after changes; use fresh element IDs. "
+	}
 	for key, field := range fields {
 		props[key] = field
 	}
@@ -101,8 +116,7 @@ func ComputerDefinition() Tool {
 
 	return Tool{
 		Name: ComputerTool,
-		Description: "Use the Mac through Codex with per-app permission. For direct calls, issue one action per response with no other tool calls. Use list_apps only for discovery. " +
-			"Before input, inspect the app's accessibility tree, take a screenshot, or use inspect_screenshot for both. Recheck after changes; use fresh element IDs and screenshot coordinates. " +
+		Description: "Use the Mac through Codex with per-app permission. " + usage +
 			"Click or scroll (direction, optional pages) at element OR x,y. Click accepts button, count and modifiers. Drag from x,y to to_x,to_y. To pan a canvas, activate its Hand tool before dragging. " +
 			"Pass complete text to type; uah handles long text. Use paste for formatted content or to avoid Return keystrokes on newlines. Use key for one chord, e.g. super+a for Command-A. " +
 			"With element: select_text matches text (optional prefix, suffix, selection_type); set_value replaces with value; perform_secondary_action takes name from inspection, never guess. " +
