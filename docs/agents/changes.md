@@ -8,7 +8,7 @@ Start with one observable behavior. Keep the failing example, fix it in the pack
 
 - For model input, script [fakellm](../../testing/fakellm/fakellm.go) and inspect the captured request. For session events, use [harnesstest](../../testing/harnesstest/harnesstest.go). For a display bug, exercise the reducer and rendered lines.
 - Isolate tests with `harnesstest.IsolatedMain`. For manual probes, set `UAH_HOME` on that invocation only. Use synthetic sessions for deletion tests. Leave shared caches and user data alone.
-- Run a focused check while editing, for example `go test -race -count=1 -run '^TestPreparedContextTransitions$' ./internal/engine/embedded`. Compare the same fixture before and after a performance change.
+- Run a focused check while editing, for example `go test -race -count=1 -run '^TestPreparedContextTransitions$' ./internal/engine/embedded`. Compare the same fixture before and after a performance change. For work that scales with the number of agents, [compare concurrent processes](../../tools/perf/README.md#compare-concurrent-processes) and record both idle memory and active CPU.
 - A [new setting](../../internal/config/newsettings.go) also needs the configuration reference, task guide, README and built-in customization skill. Run [`TestNewSettingsCoverNewKeys`](../../internal/config/newsettings_internal_test.go). Keep local module replacements on the experiment branch.
 
 ## Finish and hand off

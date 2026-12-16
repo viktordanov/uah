@@ -22,9 +22,9 @@ func diskAndWakeups(self syscall.Rusage) (disk, wakeups uint64) {
 }
 
 // osMemory is the memory the system charges the process: its resident set,
-// from /proc/self/statm.
-func osMemory() uint64 {
-	data, err := os.ReadFile("/proc/self/statm")
+// from /proc/<pid>/statm.
+func osMemory(pid int) uint64 {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/statm")
 	if err != nil {
 		return 0
 	}
