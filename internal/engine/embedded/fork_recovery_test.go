@@ -22,7 +22,7 @@ func interruptedFork(t *testing.T, dir, id string, public ...string) string {
 	stage := filepath.Join(dir, ".uah-fork-v1")
 	require.NoError(t, os.Mkdir(stage, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(stage, ".pending-"+id), nil, 0o600))
-	history := forkHistory{summary: &compaction.Record{Covered: 1, Hash: "hash", Summary: "old"}}
+	history := forkHistory{records: []compaction.Record{{Covered: 1, Hash: "hash", Summary: "old"}}}
 	require.NoError(t, writeFork(t.Context(), history, dir, "parent", stage, id))
 	for _, suffix := range []string{".websearch.jsonl", ".effortupdates.json", ".forktmp"} {
 		require.NoError(t, os.WriteFile(filepath.Join(stage, id+suffix), []byte("old"), 0o600))
@@ -46,7 +46,7 @@ func TestCheckpointForkRetryAfterCrash(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			stage := interruptedFork(t, dir, "child", tc.linked...)
-			fresh := forkHistory{summary: &compaction.Record{Covered: 1, Hash: "hash", Summary: "new"}}
+			fresh := forkHistory{records: []compaction.Record{{Covered: 1, Hash: "hash", Summary: "new"}}}
 			require.NoError(t, createFork(t.Context(), fresh, dir, "parent", "child"))
 			require.NoDirExists(t, stage)
 			require.FileExists(t, filepath.Join(dir, "child.session.jsonl"))

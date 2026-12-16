@@ -13,6 +13,7 @@ import (
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/instructions"
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/sandbox"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/shellenv"
@@ -158,6 +159,12 @@ func PreviewContext(ctx context.Context, in Inputs, getenv func(string) string) 
 	policy.TempDir = tmp
 	sub := main
 	sub.Subagent = true
+	// Preview the requested TUI without starting a desktop runtime. Only
+	// the main session gets a bridge for Computer Use alone.
+	if in.ComputerUse && !r.NoToolBridge && r.Tools.Allows("Bash") && r.Tools.Allows(mcp.ComputerTool) &&
+		sandbox.ProcIsolated() && r.Env.Getenv(getenv, "PATH")("PATH") != "" { //nolint:contextcheck,nolintlint // Linux probes bwrap once per process with its own timeout.
+		main.ToolBridge = true
+	}
 	if _, err := policy.Wrap([]string{main.Shell}); err == nil { //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 		if mode := sandbox.Mode(r.Settings.Sandbox); mode != sandbox.FullAccess && mode != "" {
 			main.Sandbox = contextprep.Sandbox{Mode: string(mode), Network: policy.Network && mode == sandbox.WorkspaceWrite, TempDir: tmp}

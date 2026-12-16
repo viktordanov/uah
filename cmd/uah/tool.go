@@ -17,9 +17,8 @@ import (
 // toolUsage is `uah tool`'s help, which the model reads too.
 const toolUsage = `usage: uah tool list | describe <name> | call <name> [json | -]
 
-Inside a command of a uah session, calls the session's tools (its MCP
-servers' tools and resources), so a script can call them and filter their
-results before you read them:
+Inside a command of a uah session, call MCP tools and resources or, in
+a foreground command with --computer-use enabled, computer_use:
 
   uah tool list                      the tools you may call, one per line
   uah tool describe <name>           a tool's description and input schema, as JSON
@@ -35,7 +34,7 @@ refused.`
 func toolCommand() *cli.Command {
 	return &cli.Command{
 		Name:            "tool",
-		Usage:           "inside a session's command: list, describe, or call the session's MCP tools",
+		Usage:           "inside a session's command: list, describe, or call the session's tools",
 		Description:     toolUsage,
 		SkipFlagParsing: true,
 		Action: func(ctx context.Context, cmd *cli.Command) error {

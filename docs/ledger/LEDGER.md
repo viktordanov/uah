@@ -452,6 +452,23 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
 
+### Release v1.23.3
+
+17 December 2026 · Two more of Tsvetomir Bonev's Computer Use PRs. [PR #17](https://github.com/viktordanov/uah/pull/17) lets a foreground script call `computer_use` through `uah tool`. The first desktop action of a command asks, even in yolo mode. Background shells and subagents get no access. `/clear` ends a command's access and holds back its late output. Seven review rounds took the findings from 7 to 0. After round 3 the PR dropped its hold on model wakes during consent (−1,098 lines), and round 6's lookalike findings led to a structural progress mark in place of text matching. A saved `/clear` that can't be verified now stops the request instead of sending the full history. [PR #18](https://github.com/viktordanov/uah/pull/18) retries a read once after the plugin's idle reset, never input. It disables the MCP SDK's automatic multi-round-trip resend, ties each permission form to its own attempt, and gives declines, withdrawn prompts and startup failures their own messages. Three rounds took it from 3 findings to 0. The release also groups every tool call from one table (`state/tools.go`) and packages with macOS's own tar.
+
+| Release | Commit | Main | Tag |
+| --- | --- | --- | --- |
+| [uah v1.23.3](https://github.com/viktordanov/uah/releases/tag/v1.23.3) | [`1eaf6ca26451`](https://github.com/viktordanov/uah/commit/1eaf6ca26451651918c9e21a07a857e32be75fbb) | [CI 49923814253](https://github.com/viktordanov/uah/actions/runs/49923814253) · [Memoria 49923814597](https://github.com/viktordanov/uah/actions/runs/49923814597) | [Assets 49924896860](https://github.com/viktordanov/uah/actions/runs/49924896860) · [Memoria 49924896814](https://github.com/viktordanov/uah/actions/runs/49924896814) |
+
+**Results**
+- All four workflows passed on the first attempt.
+- The Go proxy resolved the tag.
+- All four archives passed SHA-256 verification.
+- The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eafb91731fe096ec948db6058c558ca64ab1bad) passed strict audit, upgrade and test.
+- The x86_64 Arch build passed. The AUR files for 1.23.3-1 were staged on `minima` for the maintainer to sign.
+- The local packaging dry run used macOS's own tar for the first time, and the unpacked darwin binary printed `v1.23.3`. A full race run with `GOCACHE` under `/tmp` failed one sandbox test, as expected. It passed with the default cache.
+- OpenAI's `cyber_policy` filter stopped the gpt-6.3-astra review of #18 round 3 and #17 round 7. Claude reviewed those two rounds instead, with the owner's approval.
+
 ### Release v1.23.2
 
 16 December 2026 · Applied edits, advisor calls and agent actions (subagent spawns, messages, waits, closes and resumes) join the compact groups, each behind its own `[transcript]` switch and `/config` row: `group_edits`, `group_advisor`, `group_agents`, all on by default. A click keeps a group's header on its row, so a second click closes it; an opened group that runs past the bottom scrolls into view, up to its header at the top, and open rows sit two columns further in. The v1.23.1 tuck under updates was reverted on the owner's feedback: a blank line and column 2 again. The new-settings notice got its own level (a ✦ and the table in the accent, the rest gray, at most 96 columns), `/config` marks new settings and no longer changes height, and `SEND` reads a long message from the call's full arguments instead of showing cut JSON.

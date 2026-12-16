@@ -14,12 +14,167 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/toolbridge"
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
+
+func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	c.scripts["starting"] = &desktopScript{command: computer.NewCommand("check.sh")}
+	br := &bridge{state: bridgeState{desktop: c}}
+	client := context.WithValue(t.Context(), commandKey{}, "42@1")
+	reply := make(chan toolbridge.Response, 1)
+	go func() {
+		reply <- br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool})
+	}()
+	require.Eventually(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.bound != nil
+	}, time.Second, time.Millisecond)
+	op := operation.Operation{ID: "starting", Type: operation.TypeShell, Version: operation.VersionShell, MaxOutputLength: operation.DefaultMaxOutputLength}
+	op.State = []byte(`{"ProcessGroupID":42,"ProcessGroupStart":"boot/1"}`)
+	c.note(op)
+	got := <-reply
+	require.True(t, got.OK, got.Error)
+	computer.ForgetObservation()
+	require.Empty(t, br.answer(client, toolbridge.Request{Op: toolbridge.OpList}).Tools)
+	require.False(t, br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool}).OK)
+}
+
+func TestBridge_ClearBeforeShellStart(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	comp := &compactor{forgetDesktop: c.computer.ForgetObservation}
+	c.clearing = comp.clearing
+	op := shellStatus(t, "turn", "call", "ok").Operations[0]
+	op.Status = operation.StatusReady
+	comp.reserveClear()
+	m := &commandManager{Manager: &fakeOperations{}, c: c}
+	require.NoError(t, m.Add(op))
+	require.Empty(t, c.scripts)
+}
+
+func TestBridge_RetireBeforeClientReturns(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	s := &desktopScript{id: "shell", peer: "42@1", command: computer.NewCommand("check.sh"), ctx: ctx, stop: cancel}
+	c.scripts[s.id] = s
+	require.Same(t, s, c.scriptFor(t.Context(), s.peer))
+	c.note(operation.Operation{ID: s.id, Type: operation.TypeShell, Status: operation.StatusCompleted})
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Nil(t, c.scriptFor(t.Context(), s.peer))
+}
+
+func TestBridge_ClearDuringFirstDesktopHook(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.history = newToolHistory()
+	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
+	status := shellStatus(t, "script", "cli", "private")
+	status.Operations[0].Status = operation.StatusAwaiting
+	c.history.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "script", Response: llm.Response{Output: []llm.Item{call}}}})
+	c.history.record("s", sessionstore.Item{Sequence: 2, Data: status})
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	c.scripts["job"] = &desktopScript{id: "job", peer: "42@1", command: computer.NewCommand("check.sh"), ctx: t.Context()}
+	dir := t.TempDir()
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool,
+		Command: "touch started\nwhile [ ! -f release ]; do sleep 0.02; done"}}, nil, dir)
+	require.NoError(t, err)
+	br := &bridge{state: bridgeState{desktop: c, hooks: runner, hookBase: hooks.Input{Event: hooks.PreToolUse, Cwd: dir}}}
+	client, cancel := context.WithTimeout(context.WithValue(t.Context(), commandKey{}, "42@1"), 8*time.Second)
+	defer cancel()
+	done := make(chan toolbridge.Response, 1)
+	go func() {
+		done <- br.answer(client, toolbridge.Request{Op: toolbridge.OpCall, Name: mcp.ComputerTool, Arguments: json.RawMessage(`{"action":"list_apps"}`)})
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "started"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	computer.ForgetObservation()
+	rec := compaction.Record{ClearedResults: c.history.clearedDesktopCalls([]llm.Item{call}, false)}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
+	require.Contains(t, (<-done).Error, "context changed")
+	require.Empty(t, compaction.ProjectTail([]llm.Item{factResult("cli", "private")}, rec))
+}
+
+func TestBridge_DesktopScope(t *testing.T) {
+	prompt := make(chan approval.Prompt, 1)
+	computer := mcp.NewComputer(t.Context(), "test", func(ctx context.Context, p approval.Prompt) approval.Answer {
+		prompt <- p
+		<-ctx.Done()
+		return approval.Decline
+	}, nil)
+	defer computer.Close()
+	c := newCommands(t.Context(), 0)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	c.scripts["active"] = &desktopScript{id: "active", peer: "42@1", command: computer.NewCommand("check.sh"), ctx: ctx, stop: stop}
+	br := &bridge{state: bridgeState{desktop: c, hookBase: hooks.Input{Event: hooks.PreToolUse, Cwd: t.TempDir()}}}
+	req := toolbridge.Request{Op: toolbridge.OpCall, Name: mcp.ComputerTool, Arguments: json.RawMessage(`{"action":"list_apps"}`)}
+	for _, peer := range []string{"", "self", "42@2", "43@1"} {
+		other := context.WithValue(t.Context(), commandKey{}, peer)
+		assert.Empty(t, br.answer(other, toolbridge.Request{Op: toolbridge.OpList}).Tools)
+		assert.Contains(t, br.answer(other, req).Error, "no tool")
+	}
+	client, cancel := context.WithTimeout(context.WithValue(t.Context(), commandKey{}, "42@1"), 8*time.Second)
+	defer cancel()
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: "echo blocked >&2; exit 2"}}, nil, t.TempDir())
+	require.NoError(t, err)
+	br.state.hooks = runner
+	require.Contains(t, br.answer(client, req).Error, "blocked by a PreToolUse hook")
+	computer.ForgetObservation()
+	require.Contains(t, br.answer(client, req).Error, "no tool", "an invalidated command cannot trigger the hook")
+	c.scripts["active"].command = computer.NewCommand("check.sh")
+	runner, err = hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"action":"list_apps"}}}'`}}, nil, t.TempDir())
+	require.NoError(t, err)
+	br.state.hooks = runner
+	var transcript string
+	br.state.notify = func(e core.Event) { transcript = e.(engine.ToolBridgeCalled).Arguments }
+	req.Arguments = json.RawMessage(`{"action":"inspect","app":"Notes"}`)
+	done := make(chan toolbridge.Response, 1)
+	go func() { done <- br.answer(client, req) }()
+	select {
+	case p := <-prompt:
+		require.Contains(t, p.Command, "check.sh")
+		require.JSONEq(t, `{"action":"list_apps"}`, string(p.Input))
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected foreground command consent")
+	}
+	// A normal Bash deadline may wake the model while this prompt is
+	// open. Neither a direct call nor a second script can race it.
+	_, err = computer.Call(client, req.Arguments)
+	require.ErrorContains(t, err, "busy")
+	_, err = computer.NewCommand("another.sh").Call(client, req.Arguments, nil)
+	require.ErrorContains(t, err, "busy")
+	c.mu.Lock()
+	c.retireScript("active")
+	c.mu.Unlock()
+	select {
+	case resp := <-done:
+		require.Contains(t, resp.Error, "canceled")
+		require.JSONEq(t, `{"action":"list_apps"}`, transcript)
+	case <-time.After(time.Second):
+		t.Fatal("command exit did not cancel approval")
+	}
+	require.Contains(t, br.answer(client, req).Error, "no tool")
+}
 
 // TestBridge_RefusesProcessesOutsideThisUah: a process that is not this
 // uah's descendant is refused also with the right token, as another uah's

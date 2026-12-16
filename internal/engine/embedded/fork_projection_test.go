@@ -87,6 +87,28 @@ func TestCheckpointBoundsTheFork(t *testing.T) {
 	}
 }
 
+func TestCheckpointForkAfterRewindingPastClear(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Text: "old answer"}, fakellm.Reply{Text: "abandoned"},
+		fakellm.Reply{Commands: []string{"echo fork"}}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "child"})
+	eng := e.compacting(0)
+	s, ev := e.open(t, eng, "")
+	first := send(t, s, ev, "old task")
+	require.NoError(t, s.Clear())
+	send(t, s, ev, "abandoned")
+	require.NoError(t, s.Rewind(first))
+	send(t, s, ev, "replacement")
+	parent := s.ID()
+	require.NoError(t, s.Close())
+	requests := e.llm.Requests()
+	ids := requests[len(requests)-1].CallIDs
+	require.NotEmpty(t, ids)
+	require.NoError(t, eng.Fork(t.Context(), parent, "child", ids[len(ids)-1]))
+	child, events := e.open(t, eng, "child")
+	ask(t, child, events, "child task")
+	requests = e.llm.Requests()
+	require.Equal(t, []string{"replacement", "child task"}, requests[len(requests)-1].UserTexts)
+}
+
 // The turn making the fork call is excluded from both children. Rewinding
 // the child's first task must hold only the parent's pending input. Reopen
 // after the cut, before a session can reinsert the held messages.

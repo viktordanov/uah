@@ -55,14 +55,22 @@ func (e *Engine) Fork(ctx context.Context, parentID, childID, callID string) err
 }
 
 func fullFork(ctx context.Context, store *localfile.Store, dir, parentID, callID string) (forkHistory, error) {
-	parent, err := withCuts(store, dir, parentID)
+	cuts, err := compaction.OpenRewinds(dir, parentID).Records()
 	if err != nil {
 		return forkHistory{}, err
 	}
-	items, err := allItems(ctx, parent, session.ID(parentID))
+	items, err := allItems(ctx, store, session.ID(parentID))
 	if err != nil {
 		return forkHistory{}, err
 	}
+	records, _, err := compaction.OpenLog(dir, parentID).Records()
+	if err != nil {
+		return forkHistory{}, err
+	}
+	// A child has no rewind log. Resolve the parent's clear anchors
+	// before dropping the cut items and renumbering the rest.
+	records = survivingClears(records, items, cuts)
+	items = slices.DeleteFunc(items, func(item sessionstore.Item) bool { return cuts.Hides(uint64(item.Sequence)) })
 	cut, at, err := forkPoint(items, callID)
 	if err != nil {
 		return forkHistory{}, err
@@ -71,7 +79,11 @@ func fullFork(ctx context.Context, store *localfile.Store, dir, parentID, callID
 		return forkHistory{}, errors.New("cannot fork with an untranslated tool call")
 	}
 
-	return forkHistory{items: items[:cut], at: at}, nil
+	if i := slices.IndexFunc(records, func(r compaction.Record) bool { return r.At.After(at) }); i >= 0 {
+		records = records[:i]
+	}
+
+	return forkHistory{items: items[:cut], records: records}, nil
 }
 
 // forkTempPath is sessions/<id>.forktmp: the parent's $TMPDIR, which the
@@ -160,6 +172,19 @@ func forkPoint(items []sessionstore.Item, callID string) (cut int, at time.Time,
 	return 0, time.Time{}, fmt.Errorf("the call %q is not in the parent's history", callID)
 }
 
+// forkOperations makes the same cancellations for the saved child and
+// for the clear boundary check before its compaction log is published.
+func forkOperations(ops []operation.Operation, last map[operation.ID]operation.Operation) []operation.Operation {
+	out := slices.Clone(ops)
+	for i, op := range out {
+		if !finalOperation(last[op.ID].Status) {
+			out[i].Status = operation.StatusCanceled
+		}
+	}
+
+	return out
+}
+
 // replay writes only to the private stage. A canceled or malformed record
 // can leave a partial stage, which createFork discards before publication.
 func replay(ctx context.Context, path string, items []sessionstore.Item) error {
@@ -199,12 +224,7 @@ func writeReplay(ctx context.Context, enc *localfile.LogEncoder, items []session
 			d.PreviousTurnID, prev = prev, d.ID // a rewind may have cut the turn before it
 			item.Data = d
 		case sessionstore.ToolCallStatus:
-			d.Operations = slices.Clone(d.Operations)
-			for i, op := range d.Operations {
-				if !finalOperation(last[op.ID].Status) {
-					d.Operations[i].Status = operation.StatusCanceled
-				}
-			}
+			d.Operations = forkOperations(d.Operations, last)
 			for _, op := range d.Operations {
 				if l := last[op.ID]; !saved[op.ID] && finalOperation(l.Status) && l.Status != op.Status {
 					op.Status, op.State = l.Status, nil // the item has the state; an ended operation's is never read
@@ -247,24 +267,4 @@ func lastOperations(items []sessionstore.Item) map[operation.ID]operation.Operat
 
 func finalOperation(s operation.Status) bool {
 	return s == operation.StatusCompleted || s == operation.StatusFailed || s == operation.StatusCanceled
-}
-
-// copyCompactions gives the child the parent's compactions recorded before
-// at, so the child's requests are compacted as the parent's request was.
-func copyCompactions(dir, parentID, stage, childID string, at time.Time) error {
-	records, _, err := compaction.OpenLog(dir, parentID).Records()
-	if err != nil {
-		return err
-	}
-	child := compaction.OpenLog(stage, childID)
-	for _, rec := range records {
-		if rec.At.After(at) {
-			break
-		}
-		if err := child.Append(rec); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }

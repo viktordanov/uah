@@ -35,7 +35,7 @@ import (
 // The tool bridge (internal/toolbridge, the [design](../../../docs/design/tool-bridge.md)):
 // each session that offers it listens on a Unix socket in its private
 // $TMPDIR, and `uah tool`, run inside the session's commands, calls the
-// session's MCP tools through it, so a script can call them and filter
+// session's MCP tools and Computer Use through it, so a script can call them and filter
 // their results before the model reads anything. A call goes the way the
 // model's own call of the tool goes: the tool policy and the scope, the
 // PreToolUse hooks, and the tool's approval_mode, which asks the user. Its
@@ -81,6 +81,7 @@ type bridge struct {
 // resource tools and the servers they may reach, the gate that asks, and
 // the hooks; notify reaches the session's stream.
 type bridgeState struct {
+	desktop   *commands
 	manager   *mcp.Manager
 	tools     []mcp.Tool
 	resources []string
@@ -285,6 +286,12 @@ func (br *bridge) answer(ctx context.Context, req toolbridge.Request) toolbridge
 	br.mu.Lock()
 	s := br.state
 	br.mu.Unlock()
+	if req.Op != toolbridge.OpCall {
+		peer, _ := ctx.Value(commandKey{}).(string)
+		if s.desktop.scriptFor(ctx, peer) == nil {
+			s.desktop = nil
+		}
+	}
 	switch req.Op {
 	case toolbridge.OpList:
 		return toolbridge.Response{OK: true, Tools: s.list(false)}
@@ -306,7 +313,11 @@ func (br *bridge) answer(ctx context.Context, req toolbridge.Request) toolbridge
 // list is the callable tools, by name, with their schemas when full.
 func (s bridgeState) list(full bool) []toolbridge.Tool {
 	var out []toolbridge.Tool
-	for _, t := range s.tools {
+	tools := s.tools
+	if s.desktop != nil {
+		tools = append(slices.Clip(tools), mcp.ScriptedComputerDefinition())
+	}
+	for _, t := range tools {
 		bt := toolbridge.Tool{Name: t.Name, Description: t.Description}
 		if bt.Description == "" {
 			bt.Description = fmt.Sprintf("The %s tool of the %s MCP server.", t.Tool, t.Server)
@@ -338,7 +349,7 @@ func unknownTool(name string) string {
 // approval, then the server.
 func (br *bridge) call(ctx context.Context, s bridgeState, req toolbridge.Request) toolbridge.Response {
 	start := time.Now()
-	resp := br.callTool(ctx, s, req)
+	resp := br.callTool(ctx, s, &req)
 	if s.notify != nil {
 		args := string(req.Arguments)
 		if r := []rune(args); len(r) > 300 {
@@ -350,10 +361,7 @@ func (br *bridge) call(ctx context.Context, s bridgeState, req toolbridge.Reques
 	return resp
 }
 
-func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Request) toolbridge.Response {
-	if s.manager == nil {
-		return toolbridge.Response{Error: "this session has no MCP servers"}
-	}
+func (br *bridge) callTool(ctx context.Context, s bridgeState, req *toolbridge.Request) toolbridge.Response {
 	args := bytes.TrimSpace(req.Arguments)
 	if len(args) == 0 {
 		args = []byte("{}")
@@ -361,13 +369,20 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Re
 	if !json.Valid(args) || args[0] != '{' {
 		return toolbridge.Response{Error: "the arguments must be a JSON object"}
 	}
+	if req.Name == mcp.ComputerTool {
+		req.Arguments = args
+		return br.callComputer(ctx, s, req)
+	}
+	if s.manager == nil {
+		return toolbridge.Response{Error: "this session has no MCP servers"}
+	}
 	isResource := mcp.IsResourceTool(req.Name)
 	i := slices.IndexFunc(s.tools, func(t mcp.Tool) bool { return t.Name == req.Name })
 	if i < 0 && (!isResource || !slices.Contains(s.resources, req.Name)) {
 		return toolbridge.Response{Error: unknownTool(req.Name)}
 	}
 	// The PreToolUse hooks first, as for the model's call.
-	ctx, args, refusal := br.preToolUse(ctx, s, req.Name, args)
+	ctx, args, refusal := br.preToolUse(ctx, s, req.Name, args, br.nextCallID())
 	if refusal != "" {
 		return toolbridge.Response{Error: refusal}
 	}
@@ -378,7 +393,50 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Re
 	if reason := br.approve(ctx, s, t, string(args)); reason != "" {
 		return toolbridge.Response{Error: reason}
 	}
-	r, err := s.manager.Call(ctx, t.Server, t.Tool, args)
+
+	return bridgeResult(s.manager.Call(ctx, t.Server, t.Tool, args))
+}
+
+// Desktop calls use the run's app consent path, never the MCP approval
+// cache. A hook can block or rewrite a call but cannot authorize it.
+func (br *bridge) callComputer(ctx context.Context, s bridgeState, req *toolbridge.Request) toolbridge.Response {
+	peer, _ := ctx.Value(commandKey{}).(string)
+	script := s.desktop.scriptFor(ctx, peer)
+	if script == nil {
+		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
+	}
+	// Mark before rechecking the generation. A concurrent clear
+	// either sees this shell or stops the request before the first hook.
+	if h := s.desktop.history; h != nil {
+		h.markScript(script.id)
+	}
+	if script.ctx.Err() != nil || !script.command.Current() {
+		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(script.ctx, cancel) //nolint:contextcheck // cancel on command exit as well as socket disconnect
+	defer stop()
+	id := br.nextCallID()
+	ctx, args, refusal := br.preToolUse(ctx, s, mcp.ComputerTool, req.Arguments, id)
+	if refusal != "" {
+		return toolbridge.Response{Error: refusal}
+	}
+	req.Arguments = args // The transcript must match consent and PostToolUse.
+	if script.ctx.Err() != nil {
+		return toolbridge.Response{Error: "computer_use requires a running foreground command"}
+	}
+
+	var dispatched atomic.Bool
+	resp := bridgeResult(script.command.Call(ctx, args, func() { dispatched.Store(true) }))
+	if report := s.desktop.desktopFinished; dispatched.Load() && report != nil {
+		report(core.ToolFinished{CallID: id, Name: mcp.ComputerTool, OK: resp.OK, Detail: resp.Error}, string(args))
+	}
+
+	return resp
+}
+
+func bridgeResult(r mcp.Result, err error) toolbridge.Response {
 	switch {
 	case err != nil:
 		return toolbridge.Response{Error: err.Error()}
@@ -391,7 +449,7 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Re
 
 // bridgeNote ends Bash's description while the run offers the bridge, so
 // the model knows of `uah tool` also without the prepared context.
-const bridgeNote = " Inside a command, `uah tool` calls this session's MCP tools: `uah tool list`, `uah tool describe <name>`, " +
+const bridgeNote = " Inside a command, `uah tool` calls MCP tools and, when listed, `computer_use`: `uah tool list`, `uah tool describe <name>`, " +
 	"`uah tool call <name> '<json>'`, so a script can call them and filter or join their results (jq, python) before you read them. " +
 	"Use it when a result is large or paged, or when one call's result feeds the next."
 
@@ -411,15 +469,19 @@ func (r bridgeNoteRegistry) StaticDefinitions() []tool.Definition {
 	return defs
 }
 
+func (br *bridge) nextCallID() string {
+	return "bridge-" + strconv.FormatInt(br.calls.Add(1), 10)
+}
+
 // preToolUse runs the tool's PreToolUse hooks for a call: it returns the
 // context, which an allow marks, the arguments the hooks left, and why the
 // call may not run, or "".
-func (br *bridge) preToolUse(ctx context.Context, s bridgeState, name string, args []byte) (context.Context, []byte, string) {
+func (br *bridge) preToolUse(ctx context.Context, s bridgeState, name string, args []byte, id string) (context.Context, []byte, string) {
 	if s.hooks == nil || !s.hooks.Has(hooks.PreToolUse, name) {
 		return ctx, args, ""
 	}
 	in := s.hookBase
-	in.ToolName, in.ToolUseID, in.ToolInput = name, "bridge-"+strconv.FormatInt(br.calls.Add(1), 10), json.RawMessage(args)
+	in.ToolName, in.ToolUseID, in.ToolInput = name, id, json.RawMessage(args)
 	d := s.hooks.Run(ctx, in)
 	switch {
 	case d.Block:

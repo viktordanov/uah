@@ -34,7 +34,7 @@ import (
 // A checkpoint is disposable. The session, compactions (including any
 // ledger and provider item), goals and image files keep their normal
 // owners. Bind the projected input to the exact durable compaction log.
-const resumeVersion = "uah-6:"
+const resumeVersion = "uah-7:" // older cached tool results lack progress provenance
 
 type resumeData struct {
 	Recovery coordinator.Recovery
@@ -145,7 +145,7 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 	seed := &restoredPrefix{Checkpoint: cp, key: key}
 	if json.Unmarshal(cp.Data, &seed.resumeData) != nil || seed.Groups == nil ||
 		seed.Recovery.After != cp.Cursor.Sequence || seed.Recovery.Turn.ID != cp.Cursor.TurnID ||
-		seed.Visible < 0 || seed.Prefix < seed.Visible || seed.Prefix > len(seed.Recovery.Input) || openDesktop(&seed.Recovery) {
+		seed.Visible < 0 || seed.Prefix < seed.Visible || seed.Prefix > len(seed.Recovery.Input) || openTool(&seed.Recovery, mcp.ComputerTool) {
 		return nil
 	}
 	cp.Data = nil
@@ -181,13 +181,14 @@ func (l *logStore) bindCursor(ctx context.Context, id session.TurnID) context.Co
 // replaySource also reopens the authoritative prefix when a later
 // compaction needs to choose a new boundary.
 type replaySource struct {
-	log     *logStore
-	tools   tool.Registry
-	servers []string
+	log           *logStore
+	tools         tool.Registry
+	servers       []string
+	desktopBridge bool
 }
 
 func (s replaySource) reconstruct(ctx context.Context, items []sessionstore.Item) (*coordinator.Recovery, error) {
-	return coordinator.Reconstruct(ctx, items, contextbuilder.NewBuilder(), s.tools)
+	return coordinator.Reconstruct(ctx, items, &progressBuilder{Builder: contextbuilder.NewBuilder()}, s.tools)
 }
 
 func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
@@ -202,6 +203,11 @@ func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 		recovery, err := s.reconstruct(ctx, items)
 		if err != nil {
 			return nil, err
+		}
+		if s.desktopBridge && openTool(recovery, tool.BashName) {
+			// Even a shell that has not yet used the bridge could do so
+			// after this checkpoint. Keep the original call for a later clear.
+			return nil, compaction.ErrMismatch
 		}
 		data, err := prepareResume(recovery, *rec, items, s.servers...)
 		if err != nil {
@@ -221,9 +227,9 @@ func (s replaySource) save(ctx context.Context, cursor localfile.Cursor) error {
 	})
 }
 
-func openDesktop(recovery *coordinator.Recovery) bool {
+func openTool(recovery *coordinator.Recovery, name string) bool {
 	for _, pending := range recovery.Calls {
-		if pending.Call.Name == mcp.ComputerTool {
+		if pending.Call.Name == name {
 			return true
 		}
 	}
@@ -232,7 +238,7 @@ func openDesktop(recovery *coordinator.Recovery) bool {
 }
 
 func prepareResume(recovery *coordinator.Recovery, rec compaction.Record, items []sessionstore.Item, servers ...string) (resumeData, error) {
-	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) || len(rec.ClearedResults) != 0 || openDesktop(recovery) {
+	if rec.Covered <= 0 || rec.Covered > len(recovery.Input) || len(rec.ClearedResults) != 0 || openTool(recovery, mcp.ComputerTool) {
 		return resumeData{}, compaction.ErrMismatch
 	}
 	covered := recovery.Input[:rec.Covered]

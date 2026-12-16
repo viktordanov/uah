@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
@@ -209,7 +209,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		return compaction.Record{}, err
 	}
 	if ask.trigger == compaction.TriggerClear {
-		rec.ClearedResults = ask.history.clearedDesktopCalls(creq.Input[1 : 1+rec.Covered])
+		rec.ClearedResults = ask.history.clearedDesktopCalls(creq.Input[1:1+rec.Covered], ask.clear.recovered())
 		// A newer live request can reuse a recovered cut. Acknowledge
 		// both the new request and the marker that supplied the cut.
 		if id := c.clearBaseline(ask.clear); ask.clear.recovered() || clearRequestID(id) == ask.clearID {
@@ -240,11 +240,15 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 // A completed read may already be queued when the clear starts. Its
 // result can follow the cut, even on replay. Count it at the cut, not
 // at the later turn boundary where it may already have completed.
-func (h *toolHistory) clearedDesktopCalls(covered []llm.Item) []string {
+func (h *toolHistory) clearedDesktopCalls(covered []llm.Item, recovered bool) []string {
 	var superseded map[marker]bool
+	scripts := map[marker]bool{}
 	if h != nil {
 		h.mu.Lock()
 		superseded = maps.Clone(h.superseded)
+		for id := range h.scripted {
+			scripts[h.shells[id]] = true
+		}
 		h.mu.Unlock()
 	}
 	type group struct {
@@ -256,18 +260,19 @@ func (h *toolHistory) clearedDesktopCalls(covered []llm.Item) []string {
 	for _, item := range covered {
 		switch v := item.Data.(type) {
 		case llm.ToolCall:
-			if len(superseded) > 0 {
-				seen[v.CallID]++
-				if superseded[marker{id: v.CallID, n: seen[v.CallID]}] {
-					continue
-				}
+			seen[v.CallID]++
+			at := marker{id: v.CallID, n: seen[v.CallID]}
+			if superseded[at] {
+				continue
 			}
 			g := pending[v.CallID]
 			g.open++
-			g.desktop = g.desktop || v.Name == mcp.ComputerTool
+			// A crash can lose the in-memory mark even for a command
+			// already terminal at startup but still open at the saved cut.
+			g.desktop = g.desktop || v.Name == mcp.ComputerTool || scripts[at] || recovered && v.Name == tool.BashName
 			pending[v.CallID] = g
 		case llm.ToolResult:
-			if len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload {
+			if compaction.ClearProgress(item) {
 				continue
 			}
 			g := pending[v.CallID]
