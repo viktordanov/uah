@@ -37,6 +37,9 @@ const (
 	keyDetails      = "tui.details"
 	keyToolGroups   = "transcript.group_tool_calls"
 	keyPinPrompt    = "transcript.pin_prompt"
+	keyEditGroups   = "transcript.group_edits"
+	keyAdvisorGroup = "transcript.group_advisor"
+	keyAgentGroups  = "transcript.group_agents"
 	keyMouse        = "tui.mouse"
 	keyFileLinks    = "tui.file_links"
 	keyWebSearch    = "web_search"
@@ -64,6 +67,8 @@ type ConfigRow struct {
 	// Help says what the setting does, under the panel while it is
 	// selected ("" for none).
 	Help string
+	// New marks a setting new since this home last ran uah.
+	New  bool
 	kind rowKind
 }
 
@@ -89,6 +94,9 @@ var configKeys = []struct {
 	{keyWebSearch, "Web search", rowChoice, ""},
 	{keyDetails, "Details view", rowToggle, ""},
 	{keyToolGroups, "Group tool calls", rowToggle, "Group calls between updates and fold file edits. Click a summary to expand it or press ctrl+t for all details."},
+	{keyEditGroups, "Group file edits", rowToggle, "Put applied edits in the group of calls beside them. Off, each edit folds on its own."},
+	{keyAdvisorGroup, "Group advisor calls", rowToggle, "Put advisor calls in the group of calls beside them. Off, each advisor call and its advice keep their own row."},
+	{keyAgentGroups, "Group agent actions", rowToggle, "Put subagent spawns, messages, waits and closes in the group of calls beside them. Off, each keeps its own row."},
 	{keyPinPrompt, "Pin prompt", rowToggle, "Keep the first line of your prompt at the top when it scrolls out of compact view."},
 	{keyMouse, "Mouse", rowToggle, ""},
 	{keyFileLinks, "File links", rowChoice, fileLinksHelp},
@@ -130,7 +138,10 @@ func (s State) ConfigRows() []ConfigRow {
 	rows := make([]ConfigRow, 0, len(configKeys))
 	for _, k := range configKeys {
 		v := s.Config.Values[k.key]
-		rows = append(rows, ConfigRow{Key: k.key, Label: k.label, Value: shown(k.key, v), Source: v.Source, Help: k.help, kind: k.kind})
+		rows = append(rows, ConfigRow{
+			Key: k.key, Label: k.label, Value: shown(k.key, v), Source: v.Source, Help: k.help,
+			New: slices.Contains(s.Config.New, k.key), kind: k.kind,
+		})
 	}
 
 	return rows

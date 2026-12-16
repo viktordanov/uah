@@ -16,6 +16,9 @@ type ConfigPanel struct {
 	Path string
 	// Values are the effective values by key; nil until loaded.
 	Values map[string]ConfigValue
+	// New are the keys new since this home last ran uah, marked in the
+	// panel for as long as uah runs.
+	New []string
 	// Index is the selected row.
 	Index int
 	// Editing means the selected row takes typed text, kept in Input.
@@ -34,6 +37,7 @@ type (
 	ConfigLoaded struct {
 		Path   string
 		Values map[string]ConfigValue
+		New    []string
 		Err    error
 	}
 	// EffSaveConfig writes one key to the user file; a nil Value removes it.
@@ -138,7 +142,7 @@ func (s *State) configLoaded(e ConfigLoaded) {
 
 		return
 	}
-	s.Config.Path, s.Config.Values = e.Path, e.Values
+	s.Config.Path, s.Config.Values, s.Config.New = e.Path, e.Values, e.New
 	key := s.Config.saved
 	s.Config.saved = ""
 	if v, ok := e.Values[key]; ok && v.Source != SourceUser && v.Source != sourceDefault && v.Source != sourceSession {
@@ -215,6 +219,9 @@ func (s *State) save(key string, value any) []Effect {
 		s.Details, _ = value.(bool)
 	case keyToolGroups:
 		s.NoToolGroups = value == false
+	case keyEditGroups, keyAdvisorGroup, keyAgentGroups:
+		*map[string]*bool{keyEditGroups: &s.NoEditGroups, keyAdvisorGroup: &s.NoAdvisorGroups, keyAgentGroups: &s.NoAgentGroups}[key] = value == false
+		s.regroup()
 	case keyPinPrompt:
 		s.NoPromptPin = value == false
 	case keyMouse:
@@ -274,7 +281,7 @@ func (s *State) configSaved(e ConfigSaved) []Effect {
 // appliesWhen says when a saved key takes effect.
 func appliesWhen(key string, fastLive bool) string {
 	switch {
-	case slices.Contains([]string{keyDetails, keyToolGroups, keyPinPrompt, keyMouse, keyFileLinks, keyAgentLimit}, key):
+	case slices.Contains([]string{keyDetails, keyToolGroups, keyEditGroups, keyAdvisorGroup, keyAgentGroups, keyPinPrompt, keyMouse, keyFileLinks, keyAgentLimit}, key):
 		return "applies now"
 	case key == keyFast && !fastLive:
 		return "applies to new sessions on a provider with fast mode"

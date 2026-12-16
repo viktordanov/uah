@@ -3,6 +3,7 @@ package render
 import (
 	"strings"
 
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
 
@@ -64,24 +65,12 @@ func (c *Cache) spaced(s *state.State, i, w int, h itemHeight) bool {
 			continue
 		}
 
-		if s.Items[j].Kind == state.KindAssistant && foldedCalls(s, i) {
-			return false // tucked under the update that led to the calls
-		}
 		separate := h.apart || above.apart || (!s.Details && updateAndTool(s.Items[j].Kind, s.Items[i].Kind))
 
 		return !above.lastBlank && separate
 	}
 
 	return false
-}
-
-// foldedCalls is the header of a folded group of routine calls (not a
-// file edit), the one row such a group draws.
-func foldedCalls(s *state.State, i int) bool {
-	it := &s.Items[i]
-	g := s.ToolGroup(it)
-
-	return g != nil && !g.Expanded && g.First == it.Key && len(it.Diff) == 0
 }
 
 // Compact updates stand apart from tool activity on either side, while
@@ -92,10 +81,12 @@ func updateAndTool(a, b state.Kind) bool {
 }
 
 // apart is an item with a blank line above and below it: your message on
-// its band, and a tool call of more than one line (a file edit with its
-// diff, or a call with a second line), while one-line calls stay together.
+// its band, a new setting's note, and a tool call of more than one line (a
+// file edit with its diff, or a call with a second line), while one-line
+// calls stay together.
 func apart(it *state.Item, lines []string) bool {
-	return it.Kind == state.KindUser || (it.Kind == state.KindTool && (len(it.Diff) > 0 || len(lines) > 1))
+	return it.Kind == state.KindUser || (it.Kind == state.KindNotice && it.Level == session.LevelNewSetting) ||
+		(it.Kind == state.KindTool && (len(it.Diff) > 0 || len(lines) > 1))
 }
 
 // ownLines are an item's lines, with the message selected to go back to

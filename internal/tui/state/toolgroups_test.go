@@ -118,12 +118,57 @@ func TestToolGroupsLateNotesAndFailures(t *testing.T) {
 	assert.Zero(t, g.Failed)
 }
 
+func TestToolGroupsAdvisorCalls(t *testing.T) {
+	run := func(s state.State) state.State {
+		s = fold(s, called("1", "Bash", "git status"), finishCommand(1),
+			called("2", engine.AdvisorToolName, "{}"), core.ToolFinished{At: t0, CallID: "2", Name: engine.AdvisorToolName, OK: true},
+			engine.ToolOutput{CallID: "2", Result: "check the snapshot first"},
+			called("3", "Bash", "git diff"), finishCommand(3))
+
+		return s
+	}
+	s := run(inWorkspace())
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 3, g.Count, "the advisor joins the commands around it")
+	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 2}, {Label: "advisor call", Done: 1}}, g.Counts)
+
+	apart := inWorkspace()
+	apart.NoAdvisorGroups = true
+	s = run(apart)
+	assert.Nil(t, groupFor(t, &s, 1))
+	assert.Nil(t, groupFor(t, &s, 2), "the advisor keeps its own row")
+	assert.Nil(t, groupFor(t, &s, 3))
+}
+
+func TestToolGroupsAgentActions(t *testing.T) {
+	run := func(s state.State) state.State {
+		s = fold(s, called("1", "Bash", "git status"), finishCommand(1))
+		for i, name := range []string{"send_input", "send_input", "wait_agent"} {
+			id := fmt.Sprint(i + 2)
+			s = fold(s, called(id, name, `{"target":"subagent-1","message":"go on"}`), core.ToolFinished{At: t0, CallID: id, Name: name, OK: true})
+		}
+
+		return fold(s, called("5", "Bash", "git diff"), finishCommand(5))
+	}
+	s := run(inWorkspace())
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 5, g.Count, "sends and waits join the commands around them")
+	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 2}, {Label: "agent action", Done: 3}}, g.Counts)
+
+	apart := inWorkspace()
+	apart.NoAgentGroups = true
+	s = run(apart)
+	assert.Nil(t, groupFor(t, &s, 2), "a send keeps its own row")
+	assert.Nil(t, groupFor(t, &s, 5))
+}
+
 func TestToolGroupsRespectVisibleBoundaries(t *testing.T) {
 	for _, middle := range []any{
 		core.UserMessage{ID: "ask", Text: "please pause"},
 		core.AssistantMessage{Text: "Next I'll inspect the diff."},
 		session.Notice{Level: session.LevelWarning, Message: "important"},
-		called("3", engine.AdvisorToolName, "{}"),
 		called("3", "Bash", "{\"command\":\"make\",\"background\":true}"),
 		core.RunStarted{RunID: "next"},
 	} {

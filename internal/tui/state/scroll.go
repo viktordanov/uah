@@ -102,7 +102,7 @@ func (s *State) anchored(e Anchored) {
 		s.stopEdgeScroll()
 	}
 	s.Anchor, s.Scroll, s.anchorLayout = e.At, e.Scroll, l
-	s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, 0, 0
+	s.moveFrom, s.moveLines, s.moveEdge, s.moveReveal = TextPos{}, 0, 0, ""
 }
 
 // newOutput compares like-for-like counts. A live row switching to an
@@ -156,7 +156,7 @@ func (s *State) toBottom() {
 	s.dismissHistoryFailure()
 	s.clearPendingScroll()
 	s.Scroll, s.NewBelow = 0, false
-	s.Anchor, s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, TextPos{}, 0, 0
+	s.Anchor, s.moveFrom, s.moveLines, s.moveEdge, s.moveReveal = TextPos{}, TextPos{}, 0, 0, ""
 }
 
 // follow drops the anchor and the new-output pill once the window follows
@@ -175,8 +175,18 @@ func (s *State) follow() {
 	}
 	if !s.Pinned() {
 		s.Anchor, s.NewBelow = TextPos{}, false
-		s.moveFrom, s.moveLines, s.moveEdge = TextPos{}, 0, 0
+		s.moveFrom, s.moveLines, s.moveEdge, s.moveReveal = TextPos{}, 0, 0, ""
 	}
+}
+
+// Reveal is the item whose end an opened group's pending move brings into
+// view: the window scrolls down to it, but not past its header at the top.
+func (s State) Reveal() string {
+	if s.Anchor.Key != "" {
+		return ""
+	}
+
+	return s.moveReveal
 }
 
 // ScrollStart is the last pinned row and the number of rows to move up
@@ -191,6 +201,7 @@ func (s State) ScrollStart() (TextPos, int) {
 }
 
 func (s *State) scrollBy(n, edge int) {
+	s.moveReveal = ""
 	if s.Anchor.Key != "" {
 		s.moveFrom, s.moveLines, s.moveEdge = s.Anchor, 0, 0
 	}

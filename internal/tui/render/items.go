@@ -180,6 +180,9 @@ func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []strin
 
 		return styleLines(wrapPrefixed(it.Text, w, "  ~ ", "    "), st.italic)
 	case state.KindNotice:
+		if it.Level == session.LevelNewSetting {
+			return st.newSettingLines(it.Text, w)
+		}
 		// Information is plain gray text; only warnings and errors get a mark.
 		style, mark, rest := st.notice, "  ", "  "
 		switch it.Level {
@@ -284,6 +287,24 @@ func (st *Styles) detailedNotes(it state.Item, w int) []string {
 }
 
 // wrapPrefixed wraps text to width w with first and continuation prefixes.
+// newSettingWidth is the widest a new setting's note wraps, so it reads as
+// a short block rather than lines across a wide terminal.
+const newSettingWidth = 96
+
+// newSettingLines draw a setting new since the last run: its name after a
+// ✦ in the accent, which catches the eye, then what it does and how to set
+// it in the notices' gray, no wider than newSettingWidth.
+func (st *Styles) newSettingLines(text string, w int) []string {
+	w = min(w, newSettingWidth)
+	head, body, _ := strings.Cut(text, "\n")
+	out := styleLines(wrapPrefixed(head, w, "  ✦ ", "    "), st.accent.Bold(true))
+	for part := range strings.SplitSeq(body, "\n") {
+		out = append(out, styleLines(wrapPrefixed(part, w, "    ", "    "), st.notice)...)
+	}
+
+	return out
+}
+
 func wrapPrefixed(text string, w int, first, rest string) []string {
 	text = untab(text)
 	width := max(w-ansi.StringWidth(first), 10)

@@ -61,6 +61,9 @@ type Deps struct {
 	Details bool
 	// NoToolGroups and NoPromptPin disable compact transcript features.
 	NoToolGroups, NoPromptPin bool
+	// NoEditGroups, NoAdvisorGroups and NoAgentGroups keep edits, advisor
+	// calls and the agent tools' calls out of the groups of calls.
+	NoEditGroups, NoAdvisorGroups, NoAgentGroups bool
 	// Mouse reports the mouse, so the wheel scrolls and a drag selects
 	// transcript text; off, the terminal selects text and its wheel sends
 	// ↑ and ↓.
@@ -214,6 +217,7 @@ func New(ctx context.Context, deps Deps) Model {
 	st := state.New(deps.Now())
 	st.Details, st.Mouse, st.Title, st.Windows = deps.Details, deps.Mouse, deps.Title, deps.Windows
 	st.NoToolGroups, st.NoPromptPin = deps.NoToolGroups, deps.NoPromptPin
+	st.NoEditGroups, st.NoAdvisorGroups, st.NoAgentGroups = deps.NoEditGroups, deps.NoAdvisorGroups, deps.NoAgentGroups
 	st.Home, _ = os.UserHomeDir()
 	st.Host, _ = os.Hostname()
 	st.FileLinks, st.NoSkillMentions = deps.FileLinks, deps.NoSkillMentions

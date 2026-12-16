@@ -232,7 +232,7 @@ Earlier versions used `~/.config/uagent`, `~/.local/state/unreal-agent`, and a p
 | Advisor | `[advisor]` `model`, `effort`, `command`, `input`, `max_input_tokens`, `timeout`, `max_uses`, `subagents` |
 | `/review` | `review_model` |
 | TUI | `[tui]` `details`, `mouse`, `title`, `program_status`, `file_links`, `sync_in_multiplexer`, `keep_blanks` |
-| [Compact transcript](docs/configuration.md#113-compact-transcript-transcript) | `[transcript]` `group_tool_calls`, `pin_prompt` |
+| [Compact transcript](docs/configuration.md#113-compact-transcript-transcript) | `[transcript]` `group_tool_calls`, `group_edits`, `group_advisor`, `group_agents`, `pin_prompt` |
 | Prompt history | `[history]` `persistence`, `max_bytes` |
 | Projects | `[projects."<path>"]` `trusted` |
 

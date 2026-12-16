@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -17,16 +18,27 @@ var agentTargets = map[string]bool{
 	"wait_agent": true, "wait": true, "close_agent": true, "send_input": true, "resume_agent": true,
 }
 
+// agentTool reports whether a tool starts, messages, waits for or ends
+// subagents; its calls group as agent actions.
+func agentTool(name string) bool { return name == "spawn_agent" || agentTargets[name] }
+
 // callLabel is what a tool call's line shows: the agent tools name their
 // subagents by nickname, and arguments of one string field show as that
-// string (`{"name":"i-have-adhd"}` is i-have-adhd). It is shaped once,
-// when the call arrives, so drawing does no parsing.
-func (s *State) callLabel(name, label string) string {
+// string (`{"name":"i-have-adhd"}` is i-have-adhd). It reads the full
+// arguments, since the label is cut at 120 characters, which leaves a
+// long message's JSON unreadable; without them, the label. It is shaped
+// once, when the call arrives, so drawing does no parsing.
+func (s *State) callLabel(name, label, arguments string) string {
+	whole := cmp.Or(arguments, label)
 	if agentTargets[name] {
-		return s.agentCallLabel(label)
+		if text, ok := s.agentCallLabel(whole); ok {
+			return text
+		}
+
+		return label
 	}
 	var args map[string]any
-	if json.Unmarshal([]byte(label), &args) == nil && len(args) == 1 {
+	if json.Unmarshal([]byte(whole), &args) == nil && len(args) == 1 {
 		for _, v := range args {
 			if str, ok := v.(string); ok {
 				return str
@@ -38,16 +50,17 @@ func (s *State) callLabel(name, label string) string {
 }
 
 // agentCallLabel is the label of an agent tool call that names subagents:
-// their nicknames, then the message a send_input carries.
-func (s *State) agentCallLabel(label string) string {
+// their nicknames, then the message a send_input carries; false when the
+// arguments are not JSON.
+func (s *State) agentCallLabel(arguments string) (string, bool) {
 	var args struct {
 		Targets []string `json:"targets"`
 		Target  string   `json:"target"`
 		ID      string   `json:"id"`
 		Message string   `json:"message"`
 	}
-	if json.Unmarshal([]byte(label), &args) != nil {
-		return label
+	if json.Unmarshal([]byte(arguments), &args) != nil {
+		return "", false
 	}
 	var names []string
 	for _, id := range append(args.Targets, args.Target, args.ID) {
@@ -56,7 +69,7 @@ func (s *State) agentCallLabel(label string) string {
 		}
 	}
 
-	return joinDetail(strings.Join(names, ", "), args.Message)
+	return joinDetail(strings.Join(names, ", "), oneLine(args.Message)), true
 }
 
 // agentName is a subagent's nickname, else its short ID.

@@ -147,13 +147,18 @@ Each layer, then the project file, merges into the files before it key by key, i
 
 ### 1.5 New settings after an update
 
-uah never changes your user file on its own. When an update adds a setting, the first TUI session afterwards names it once, as information under the welcome box, with what to do:
+uah never changes your user file on its own. When an update adds a setting, the first TUI session afterwards names it once under the welcome box, marked with ✦ in the accent color, with what to do. When an update adds keys to a table you already had, the first line names those keys:
 
 ```text
-New setting [advisor]: The agent can ask a stronger model, or a program such as Claude Code, for advice before it commits to an approach
-and before it says it is done. `uah config update --config /home/me/.uah/config.toml` adds it to /home/me/.uah/config.toml, commented out,
-if it is not there yet; or ask the agent: "How do I set up the advisor?"
+  ✦ New setting [transcript]: group_edits, group_advisor, group_agents
+    The compact view groups tool calls, edits, advisor calls and agent actions between updates and keeps the
+    first line of your prompt in view. Click a summary to expand it or press ctrl+t for details.
+    Change it in /config, where it is marked new.
+    `uah config update --config /home/me/.uah/config.toml` adds it to /home/me/.uah/config.toml, commented out, if it is not there yet.
+    Or ask the agent: "How do I change the compact transcript?"
 ```
+
+- **In `/config`:** while that uah runs, each new setting with a `/config` row has a ✦, its name in the accent color, and `new` beside its source.
 
 - **`uah config update`** appends each setting uah describes that your user file does not set yet, as TOML comments: what it does, where its keys are documented (the docs of the uah version that wrote it), and examples to uncomment. Only comments go in, so the file means the same to any uah, an older one too. It adds a block once, also when two runs overlap (it locks the file, and looks for the block's last line, `# uah config update: [<table>] ends`, so a block cut short is added again), skips a table your file sets (in any case, as uah reads it), leaves a file that is not valid TOML alone, and creates a missing file. It appends and rewrites nothing, so a save that replaces the file meanwhile stays and is reported (run it again). Do not edit the file while it runs: an editor that writes in place at that very moment can interleave with the append, and a `/config` or `uah mcp add` save in another uah can drop the block. A symlinked file stays a link (a link to a file that does not exist yet creates that file), and the file keeps its permissions; anything but a regular file, such as a device, is left alone. In a file with no other settings, a setting `/config` saves later goes above the block, so uncommenting the block leaves it where it was. `--config` after `update`, or `UAH_CONFIG`, names another user file, and a different `--config` before `update` is refused; `--dry-run` prints the blocks and leaves the file as it is, though, as with any command, uah's first start without `~/.uah` moves an old uagent home there first ([moving from uagent](#11-files)).
 - **What counts as new:** the keys of this version that `~/.uah/settings-seen` lacks; the TUI's first session then writes them all there. A home with no record that was used before (the user file exists, or the state directory has `sessions/` or `uah.db`) was last run by v1.17.2 or earlier, which kept none, so it compares with v1.17.2's keys. A new home has seen every key. Keys, not versions, so a source build and a release that share a home do not name a setting twice.
@@ -927,14 +932,17 @@ How the TUI draws and handles the mouse, and the prompt history it recalls.
 
 ### 11.3 Compact transcript `[transcript]`
 
-Use **Group tool calls** and **Pin prompt** in `/config` to change the compact view immediately. Each setting works independently. Neither changes saved sessions or what the model sees.
+Use **Group tool calls**, **Group file edits**, **Group advisor calls**, **Group agent actions** and **Pin prompt** in `/config` to change the compact view immediately. Each setting works independently. None changes saved sessions or what the model sees.
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
-| `group_tool_calls` | bool | true | override, can unset | Group commands, skills, MCP calls and Computer Use calls between updates on one row. Each applied edit has its own file summary with line counts. Click the triangle or summary to expand or collapse it. |
+| `group_tool_calls` | bool | true | override, can unset | Group commands, skills, MCP calls, Computer Use calls, edits and advisor calls between updates on one row. An edit on its own has a file summary with line counts. Click the triangle or summary to expand or collapse it. |
+| `group_edits` | bool | true | override, can unset | Count applied edits in the group of calls beside them, with their line totals, such as `2 edits (+75 -2)`. An open group shows each edit and the first 12 lines of its diff. False gives each edit its own row with its file summary. |
+| `group_advisor` | bool | true | override, can unset | Count advisor calls in the group of calls beside them. False keeps each advisor call and its advice on their own row. |
+| `group_agents` | bool | true | override, can unset | Count the agent tools' calls (spawn, send, wait, close, resume a subagent) in the group of calls beside them, as agent actions. False keeps each on its own row. |
 | `pin_prompt` | bool | true | override, can unset | Keep the first line of your prompt at the top after it scrolls out of view. Scroll back to the message to see the original. |
 
-Counts follow the order in which each kind of call first appeared. The current action shares the row with the counts. `+2` means two more calls are in flight. Failed calls count toward the total and have a red failure count. Expand the row to see each call and its result or error. Stopped calls, approval notes and questions stay visible.
+Counts follow the order in which each kind of call first appeared. The current action shares the row with the counts. `+2` means two more calls are in flight. Failed calls count toward the total and have a red failure count. Expand the row to see each call and its result or error. Stopped calls and questions stay visible. An auto-reviewer's approval shows under its command when you expand the group.
 
 A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
 
@@ -1089,6 +1097,9 @@ skill_mentions = true              # false: no menu of skill names after "$", an
 
 [transcript]
 group_tool_calls = true             # click a group of calls or edit to expand it
+group_edits = true                  # false: each edit folds on its own
+group_advisor = true                # false: advisor calls keep their own rows
+group_agents = true                 # false: subagent spawns, messages and waits keep their own rows
 pin_prompt = true                   # keep the first line of an offscreen prompt in view
 
 [history]

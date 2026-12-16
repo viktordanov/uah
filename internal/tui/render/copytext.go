@@ -299,7 +299,7 @@ func gutter(it state.Item) int {
 	case state.KindReasoning:
 		return 4
 	case state.KindNotice:
-		if it.Level == session.LevelWarning || it.Level == session.LevelError {
+		if it.Level == session.LevelWarning || it.Level == session.LevelError || it.Level == session.LevelNewSetting {
 			return 4
 		}
 

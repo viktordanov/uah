@@ -75,10 +75,10 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 	}
 	// The settings new since this home last ran a TUI; uah exec, reviews,
 	// and subagents leave them unseen.
-	newSettings := &pendingSettings{log: logFile, load: func() ([]string, func() error) {
+	newSettings := &pendingSettings{log: logFile, load: func() ([]string, []string, func() error) {
 		unseen, record := config.Unseen(config.SeenFile(), usedBefore)
 
-		return config.NewSettingsNotice(unseen, userFile, updateCommand(userFile)), record
+		return config.NewSettingsNotice(unseen, userFile, updateCommand(userFile)), unseen, record
 	}}
 	first := "" // a session to resume first; --session-id names a new one
 	if st.Options.Resumed {
@@ -100,6 +100,9 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		Details:         st.Config.TUI.Details,
 		NoToolGroups:    !st.Config.Transcript.GroupToolCallsOn(),
 		NoPromptPin:     !st.Config.Transcript.PinPromptOn(),
+		NoEditGroups:    !st.Config.Transcript.GroupEditsOn(),
+		NoAdvisorGroups: !st.Config.Transcript.GroupAdvisorOn(),
+		NoAgentGroups:   !st.Config.Transcript.GroupAgentsOn(),
 		Mouse:           st.Config.TUI.MouseOn(),
 		Title:           st.Config.TUI.TitleOn(),
 		FileLinks:       st.Config.TUI.FileLinksMode(),
@@ -112,7 +115,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		History:    &prompts,
 		Version:    buildVersion(),
 		Advisor:    tuiAdvisor(st.Engine, st.Options.Settings.Provider),
-		Config:     tuiConfig(inputs(cmd)),
+		Config:     tuiConfig(inputs(cmd), newSettings.newKeys),
 		SaveConfig: tuiSaveConfig(ctx, cmd),
 		Images:     &images.Store{Dir: images.DirIn(st.StateDir)},
 		Clipboard:  clipboard.System(),
@@ -133,7 +136,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 			setup.Options.Source, setup.Options.Interactive, setup.Options.Stream = session.SourceTUI, true, true
 			setup.Options.Notices = append(setup.Options.Notices, startupNotes()...) // the first session shows them
 			infos, seen := newSettings.take()
-			setup.Options.Infos = append(setup.Options.Infos, infos...)
+			setup.Options.NewSettings = append(setup.Options.NewSettings, infos...)
 			s, err := session.Open(context.WithoutCancel(ctx), setup.Engine, setup.Options)
 			if err != nil {
 				return nil, session.HistoryPage{}, err
