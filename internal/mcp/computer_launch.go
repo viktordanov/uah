@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -67,6 +69,9 @@ func CheckComputer() error {
 type computerLaunch struct {
 	transport sdk.Transport
 	release   func(context.Context, string, string) error
+	requests  atomic.Uint64
+	formsMu   sync.Mutex
+	forms     map[jsonrpc.ID]bool
 }
 
 // Connect bounds writes on the private connection, including initialization
@@ -78,10 +83,51 @@ func (l *computerLaunch) Connect(ctx context.Context) (sdk.Connection, error) {
 		return nil, err
 	}
 
-	return computerConnection{conn}, nil
+	return computerConnection{conn, l}, nil
 }
 
-type computerConnection struct{ sdk.Connection }
+type computerConnection struct {
+	sdk.Connection
+
+	*computerLaunch
+}
+
+// The SDK decodes forms asynchronously and the handler has no request ID.
+// A new attempt cannot own the handler until every preceding form has
+// produced a response, including forms rejected during schema validation.
+func (l *computerLaunch) beginAttempt(active *atomic.Pointer[computerCall], call *computerCall) bool {
+	l.formsMu.Lock()
+	defer l.formsMu.Unlock()
+	if len(l.forms) != 0 {
+		return false
+	}
+	active.Store(call)
+
+	return true
+}
+
+// Count plugin requests before SDK validation. Even an invalid form
+// or a request handled entirely by the SDK rules out an idle retry.
+func (c computerConnection) Read(ctx context.Context) (jsonrpc.Message, error) {
+	msg, err := c.Connection.Read(ctx)
+	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
+		c.requests.Add(1)
+		if req.Method == "elicitation/create" {
+			c.formsMu.Lock()
+			if c.forms == nil {
+				c.forms = make(map[jsonrpc.ID]bool)
+			}
+			if c.forms[req.ID] {
+				c.formsMu.Unlock()
+				return nil, errors.New("duplicate desktop permission request")
+			}
+			c.forms[req.ID] = true
+			c.formsMu.Unlock()
+		}
+	}
+
+	return msg, err
+}
 
 // Only action requests carry a callback, never initialization or cleanup.
 type computerDispatchKey struct{}
@@ -93,6 +139,13 @@ func (c computerConnection) Write(ctx context.Context, msg jsonrpc.Message) erro
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	// The handler has returned by now. Retire before writing because the
+	// peer can answer the tool request before this write returns.
+	if resp, ok := msg.(*jsonrpc.Response); ok {
+		c.formsMu.Lock()
+		delete(c.forms, resp.ID)
+		c.formsMu.Unlock()
+	}
 	err := c.Connection.Write(ctx, msg)
 	stop()
 	if req, ok := msg.(*jsonrpc.Request); err == nil && ok && req.Method == "tools/call" {

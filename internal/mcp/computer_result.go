@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -8,6 +9,89 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/viktordanov/uah-core/harness/operation"
 )
+
+func inlineInput(result *sdk.CallToolResult) bool {
+	return result.NeedsInput() || result.InputRequests != nil || result.RequestState != ""
+}
+
+func standaloneFailure(result *sdk.CallToolResult) bool {
+	return result.IsError && result.StructuredContent == nil
+}
+
+// Match the entire error before stripping a manual or converting content.
+// A partial result, even alongside this notice, is not safe to retry.
+func computerIdleReset(result *sdk.CallToolResult) bool {
+	const notice = "Kernel state was reset after inactivity. This code was not executed. Reinitialize your imports, variables, and browser handles, then retry."
+	if len(result.Content) != 1 {
+		return false
+	}
+	text, ok := result.Content[0].(*sdk.TextContent)
+
+	return ok && text.Text == notice
+}
+
+// Startup can fail before the app form. Never include a partial tree,
+// plugin diagnostics or the trailing manual in the recovery message.
+func computerStartupError(items []sdk.Content) string {
+	const recovery = ". Open ChatGPT or Codex from Applications with Computer Use enabled. If already open, restart it. Send a new message to list apps. Do not retry this action automatically."
+	// Startup emits a diagnostic by itself, optionally followed by
+	// the first-use manual. An app tree may quote the diagnostic.
+	if len(items) == 2 {
+		manual, ok := items[1].(*sdk.TextContent)
+		if !ok || !strings.HasPrefix(manual.Text, computerManualPrefix) {
+			return ""
+		}
+	} else if len(items) != 1 {
+		return ""
+	}
+	text, ok := items[0].(*sdk.TextContent)
+	if !ok {
+		return ""
+	}
+	line, _, _ := strings.Cut(text.Text, "\n")
+	line = strings.TrimPrefix(strings.TrimSpace(line), "Error: ")
+	line = strings.TrimPrefix(line, "Computer Use server error -10005: ")
+	switch line {
+	case "codex app-server exited before returning a response":
+		return line + recovery
+	case "Sky Computer Use native pipe startup failed":
+		return "Computer Use native pipe startup failed" + recovery
+	}
+
+	return ""
+}
+
+func (c *Computer) publish(ctx context.Context, input computerInput, app observedApp, result *sdk.CallToolResult) (Result, error) {
+	// A live clear can replace the model's context while the plugin
+	// reads an app. Neither the old contents nor the input target belong
+	// in the new context. Serialize publication with ForgetObservation.
+	if input.readOnly() {
+		c.consentMu.Lock()
+		defer c.consentMu.Unlock()
+		if err := c.checkRead(ctx); err != nil {
+			c.observed = observedApp{}
+			return Result{}, err
+		}
+	}
+	// List approval covers application names, not arbitrary diagnostics
+	// or partial structured app state. Only return local failure text.
+	if input.Action == actionListApps && result.IsError {
+		return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
+	}
+	var policy string
+	if !c.receivedResult {
+		policy = takeComputerPolicy(result)
+	}
+	c.receivedResult = true
+	out := input.result(result)
+	if input.observes() && !out.IsError {
+		c.observed = input.observed(app, &out, policy)
+	} else if policy != "" {
+		out.Text = policy + "\n" + out.Text
+	}
+
+	return out, nil
+}
 
 // Only the Mac binding's displayed state and image count as observations.
 // Generic MCP conversion also renders structured metadata and empty images.
@@ -67,13 +151,15 @@ func (a computerInput) observationError(items []sdk.Content) string {
 	return strings.TrimSpace(diagnostic)
 }
 
+const computerManualPrefix = "## Computer Use\n\nControl native apps and browsers"
+
 // The first result has the private JS manual and confirmation policy in
 // one block. Keep the whole block if its policy boundary ever changes.
 func takeComputerPolicy(result *sdk.CallToolResult) string {
 	const heading = "# Computer Use Confirmations Policy"
 	for i, item := range result.Content {
 		text, ok := item.(*sdk.TextContent)
-		if !ok || !strings.HasPrefix(text.Text, "## Computer Use\n\nControl native apps and browsers") ||
+		if !ok || !strings.HasPrefix(text.Text, computerManualPrefix) ||
 			!strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
 			continue
 		}

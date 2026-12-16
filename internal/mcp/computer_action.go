@@ -40,7 +40,7 @@ func (a *computerInput) prepare(args json.RawMessage, previous observedApp) (pro
 	// Screenshot-only reads advance the native diff baseline without
 	// delivering a tree. A new binding or failed observation resets it too.
 	a.Diff = a.Diff && previous.hasTree && previous.name == a.App
-	if a.Action == "list_apps" {
+	if a.Action == actionListApps {
 		return "List Mac applications", []string{"await cua.listApps()"}, nil
 	}
 	if a.Action == actionType {

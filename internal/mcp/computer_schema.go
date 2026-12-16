@@ -26,6 +26,7 @@ const (
 	fieldDuration    = "duration_ms"
 	fieldDiff        = "diff"
 	fieldFormat      = "format"
+	actionListApps   = "list_apps"
 	actionInspect    = "inspect"
 	actionScreenshot = "screenshot"
 	actionCombined   = "inspect_screenshot"
@@ -42,7 +43,7 @@ const (
 )
 
 var computerActions = map[string]computerAction{
-	"list_apps":      {},
+	actionListApps:   {},
 	actionInspect:    {readApp, nil, []string{fieldDiff}},
 	actionScreenshot: {readApp, nil, nil},
 	actionCombined:   {readApp, nil, []string{fieldDiff}},

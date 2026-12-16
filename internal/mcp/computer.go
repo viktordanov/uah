@@ -68,6 +68,8 @@ type computerCall struct {
 	inputTarget observedApp
 	mu          sync.Mutex
 	approved    observedApp
+	declined    bool
+	withdrawn   bool
 }
 
 // Only an observation can establish the identity used to approve input.
@@ -160,19 +162,16 @@ func (c *Computer) CallAtGeneration(ctx context.Context, args json.RawMessage, d
 	if dispatched != nil {
 		ctx = context.WithValue(ctx, computerDispatchKey{}, sync.OnceFunc(dispatched))
 	}
+	call.ctx, call.budget = ctx, budget
 	var out Result
 	for i, code := range steps {
-		// Each write must independently match the approved app. Never
-		// carry a plugin confirmation from one request to the next.
-		step := &computerCall{budget: budget, ctx: ctx, action: call.action, prompt: call.prompt, inputTarget: call.inputTarget}
 		if ctx.Err() != nil || c.lifetime.Err() != nil || c.forget.Load() {
 			c.observed = observedApp{}
 			return Result{}, fmt.Errorf("desktop action stopped after %d writes; do not repeat it, inspect before continuing", i)
 		}
-		out, err = c.runStep(input, step, code)
+		out, err = c.runStep(input, call, code)
 		if err != nil || out.IsError {
-			// Even a single native write may have typed part of its text.
-			if !input.writesText() {
+			if !input.mayHaveWrittenText(i, err) {
 				return out, err
 			}
 			c.observed = observedApp{}
@@ -215,7 +214,12 @@ func (c *Computer) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	client := sdk.NewClient(implementation, &sdk.ClientOptions{ElicitationHandler: c.elicit})
+	// Only runStep may retry a read. The SDK's inline input middleware
+	// otherwise resends tools/call, including input actions.
+	client := sdk.NewClient(implementation, &sdk.ClientOptions{
+		ElicitationHandler: c.elicit,
+		MultiRoundTrip:     &sdk.MultiRoundTripOptions{Disabled: true},
+	})
 	c.client, err = client.Connect(ctx, launch, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err != nil {
 		return fmt.Errorf("start Codex computer use: %w", err)
@@ -225,10 +229,50 @@ func (c *Computer) connect(ctx context.Context) error {
 	return nil
 }
 
+var (
+	errComputerIdle = errors.New("Computer Use reset after inactivity. This step did not run; inspect the app again before sending input")
+	errPendingForm  = errors.New("a prior desktop permission request is still pending; this step was not sent")
+)
+
 func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
-	ctx, cancel := context.WithCancel(call.ctx)
-	call.ctx = ctx
-	c.active.Store(call)
+	out, err := c.attempt(input, call, code)
+	if err != errComputerIdle || !input.readOnly() {
+		return out, err
+	}
+	// The REPL lost its binding and diff baseline. Retry one read in
+	// the original budget, with the same dispatch and list approval.
+	if input.observes() {
+		input.Diff = false
+		_, code = input.observation()
+	}
+	if err := c.checkRead(call.ctx); err != nil {
+		return Result{}, err
+	}
+
+	return c.attempt(input, call, code)
+}
+
+func (c *Computer) checkRead(ctx context.Context) error {
+	if c.forget.Load() {
+		return errors.New("desktop context changed during observation; inspect the app again")
+	}
+	if ctx.Err() != nil || c.lifetime.Err() != nil {
+		return errors.New("desktop observation canceled")
+	}
+
+	return nil
+}
+
+// Each write or retry needs its own form, even within a single action.
+func (c *Computer) attempt(input computerInput, action *computerCall, code string) (Result, error) {
+	ctx, cancel := context.WithCancel(action.ctx)
+	call := &computerCall{budget: action.budget, ctx: ctx, action: action.action, prompt: action.prompt, inputTarget: action.inputTarget}
+	requests := c.runtime.requests.Load()
+	if !c.runtime.beginAttempt(&c.active, call) {
+		cancel()
+		c.observed = observedApp{}
+		return Result{}, errPendingForm
+	}
 	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
 		Meta: c.metadata(),
@@ -238,20 +282,39 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	c.active.Store(nil)
 	cancel()
 	call.mu.Lock()
-	app := call.approved
+	app, declined, withdrawn := call.approved, call.declined, call.withdrawn
 	call.mu.Unlock()
-	// A startup failure can precede the app form. Recognize it before
-	// conversion, but return only a local constant, never a partial tree.
-	if err == nil && result.IsError && slices.ContainsFunc(result.Content, appServerExit) {
-		c.closed = true
-		return Result{IsError: true, Text: "codex app-server exited before returning a response. Open ChatGPT or Codex from Applications, check Computer Use is enabled, and retry in a new turn. If already open, restart the desktop app first. Do not retry this action automatically."}, nil
+	if withdrawn {
+		c.observed = observedApp{}
+		if err != nil || !result.IsError || inlineInput(result) && inlineContent(result) {
+			c.closed = true
+			return Result{}, errors.New("desktop approval was withdrawn; discarded the result and stopped Computer Use for this run")
+		}
+		return Result{}, errors.New("desktop approval was withdrawn; discarded the result, inspect again before continuing")
+	}
+	if err == nil && inlineInput(result) {
+		return Result{}, c.rejectInline(input, result, app, declined)
+	}
+	if err == nil && standaloneFailure(result) {
+		if c.idleReset(result, requests, app, declined) {
+			c.observed = observedApp{}
+			c.receivedResult = false
+
+			return Result{}, errComputerIdle
+		}
+		if message := computerStartupError(result.Content); message != "" && app.access.ID == "" && !declined {
+			c.closed = true
+			c.observed = observedApp{}
+
+			return Result{IsError: true, Text: message}, nil
+		}
 	}
 	// A transport failure can precede consent. Even its diagnostic
 	// can contain a partial tree, so give local recovery instructions.
 	unapproved := input.App != "" && app.access.ID == ""
 	if err != nil {
 		c.closed = true
-		if input.observes() || input.App == "" {
+		if input.readOnly() {
 			return Result{}, errors.New("desktop observation failed and Computer Use stopped; start a new run before trying again")
 		}
 		if unapproved {
@@ -262,50 +325,66 @@ func (c *Computer) runStep(input computerInput, call *computerCall, code string)
 	}
 	// Never convert plugin content (including the first policy) without access.
 	if unapproved {
-		if result.IsError {
-			return Result{}, errors.New("desktop app access not approved; discarded the result, do not repeat the action")
-		}
+		return Result{}, c.unapprovedResult(input, result.IsError, declined)
+	}
+
+	return c.publish(action.ctx, input, app, result)
+}
+
+func (c *Computer) idleReset(result *sdk.CallToolResult, requests uint64, app observedApp, declined bool) bool {
+	return app.access.ID == "" && !declined && c.runtime.requests.Load() == requests && computerIdleReset(result)
+}
+
+func inlineContent(result *sdk.CallToolResult) bool {
+	return len(result.Content) != 0 || result.StructuredContent != nil
+}
+
+func (c *Computer) rejectInline(input computerInput, result *sdk.CallToolResult, app observedApp, declined bool) error {
+	c.observed = observedApp{}
+	if input.App == "" && inlineContent(result) {
 		c.closed = true
-		c.observed = observedApp{}
-		if input.observes() {
-			return Result{}, errors.New("desktop plugin returned app data without a verified approval form; discarded the result and stopped Computer Use for this run")
-		}
-
-		return Result{}, errors.New("input may have run, do not repeat it; desktop plugin returned without a verified approval form. Computer Use stopped for this run")
+		return errors.New("desktop plugin returned unexpected content while listing applications; discarded the result and stopped Computer Use for this run")
+	}
+	if (inlineContent(result) || !result.NeedsInput() && !result.IsError) && input.App != "" && app.access.ID == "" {
+		return c.unapprovedResult(input, false, declined)
+	}
+	if declined {
+		return c.unapprovedResult(input, true, true)
 	}
 
-	// A live clear can replace the model's context while the plugin
-	// reads an app. Neither the old contents nor the input target belong
-	// in the new context. Serialize publication with ForgetObservation.
-	if input.observes() || input.App == "" {
-		c.consentMu.Lock()
-		defer c.consentMu.Unlock()
-		if c.forget.Load() {
-			c.observed = observedApp{}
-			return Result{}, errors.New("desktop context changed during observation; inspect the app again")
-		}
-	}
-	var policy string
-	if !c.receivedResult {
-		policy = takeComputerPolicy(result)
-	}
-	c.receivedResult = true
-	out := input.result(result)
-	if input.observes() && !out.IsError {
-		c.observed = input.observed(app, &out, policy)
-	} else if policy != "" {
-		out.Text = policy + "\n" + out.Text
-	}
-
-	return out, nil
+	return errors.New("desktop plugin requested additional input; discarded the result, do not repeat the action")
 }
 
-func appServerExit(item sdk.Content) bool {
-	text, ok := item.(*sdk.TextContent)
-	return ok && strings.Contains(text.Text, "codex app-server exited before returning")
+func (c *Computer) unapprovedResult(input computerInput, failed, declined bool) error {
+	if failed {
+		if !declined {
+			return errors.New("desktop plugin failed without a verified approval form; discarded the result, do not repeat the action")
+		}
+
+		return errors.New("desktop app access not approved; discarded the result, do not repeat the action")
+	}
+	c.closed = true
+	c.observed = observedApp{}
+	if declined {
+		return errors.New("desktop app access not approved; discarded the result and stopped Computer Use for this run, do not repeat the action")
+	}
+	if input.observes() {
+		return errors.New("desktop plugin returned app data without a verified approval form; discarded the result and stopped Computer Use for this run")
+	}
+
+	return errors.New("input may have run, do not repeat it; desktop plugin returned without a verified approval form. Computer Use stopped for this run")
 }
 
-func (a computerInput) writesText() bool {
+func (a computerInput) readOnly() bool {
+	return a.Action == actionListApps || a.observes()
+}
+
+// Only a known unexecuted first step rules out partial input.
+func (a computerInput) mayHaveWrittenText(index int, err error) bool {
+	if index == 0 && (err == errComputerIdle || err == errPendingForm) {
+		return false
+	}
+
 	return a.Action == actionType || a.Action == actionPaste || a.Action == actionSet
 }
 
@@ -342,6 +421,11 @@ func (c *Computer) authorize(ctx context.Context, input computerInput, call *com
 }
 
 func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
+	allowed, _ := c.askConsent(ctx, p)
+	return allowed
+}
+
+func (c *Computer) askConsent(ctx context.Context, p approval.Prompt) (allowed, answered bool) {
 	// Serialize registration with resets, but never hold the lock while
 	// waiting for the user. Calls and their permission forms are serial.
 	ctx, cancel := context.WithCancel(ctx)
@@ -349,7 +433,7 @@ func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
 	c.consentMu.Lock()
 	if c.forget.Load() {
 		c.consentMu.Unlock()
-		return false
+		return false, false
 	}
 	c.pendingConsent = cancel
 	c.consentMu.Unlock()
@@ -360,11 +444,15 @@ func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
 	}()
 	answer := c.confirm(ctx, p)
 	if ctx.Err() != nil || c.lifetime.Err() != nil {
-		return false
+		return false, false
 	}
 
-	return answer == approval.Approve || answer == approval.ApproveAppSession && p.ComputerAccess.Session ||
+	allowed = answer == approval.Approve || answer == approval.ApproveAppSession && p.ComputerAccess.Session ||
 		answer == approval.ApproveAppAlways && p.ComputerAccess.Always
+
+	_, reason := answer.DeclineReason()
+
+	return allowed, allowed || answer == approval.Decline || reason
 }
 
 func (c *Computer) metadata() sdk.Meta {
@@ -386,6 +474,9 @@ func appPermission(action string, p *sdk.ElicitParams) approval.ComputerAccess {
 	}
 	params, _ := p.Meta["tool_params"].(map[string]any)
 	id, _ := params["app"].(string)
+	if !approval.ValidComputerID(id) {
+		return approval.ComputerAccess{}
+	}
 	persist, _ := p.Meta["persist"].([]any)
 
 	return approval.ComputerAccess{ID: id, Session: slices.Contains(persist, any("session")), Always: slices.Contains(persist, any("always"))}
@@ -397,13 +488,10 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	if call == nil {
 		return decline, nil
 	}
-	app := appPermission(call.action, req.Params)
-	if app.ID == "" {
-		return decline, nil
-	}
 	call.mu.Lock()
 	defer call.mu.Unlock()
-	if !c.current(ctx, call) {
+	app := appPermission(call.action, req.Params)
+	if app.ID == "" || !c.current(ctx, call) || call.withdrawn || call.declined {
 		return decline, nil
 	}
 	// A screenshot can request both the initial app state and the image.
@@ -428,15 +516,18 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 		}
 	} else {
 		resume := call.budget.pause()
-		allowed := c.consent(promptCtx, target.prompt(call.prompt)) //nolint:contextcheck // inherit RPC completion synchronously and SDK cancellation via AfterFunc
+		allowed, answered := c.askConsent(promptCtx, target.prompt(call.prompt)) //nolint:contextcheck // inherit RPC completion synchronously and SDK cancellation via AfterFunc
 		resume()
 		if !allowed {
+			call.declined = answered && c.current(ctx, call)
+			call.withdrawn = !call.declined
 			return decline, nil
 		}
 	}
 	// Only uah remembers grants. Sending _meta.persist makes the runtime
 	// skip subsequent requests, bypassing hooks and mid-run revocation.
 	if !c.current(ctx, call) {
+		call.withdrawn = true
 		return decline, nil
 	}
 	call.approved = target
@@ -484,7 +575,7 @@ func (c *Computer) Close() error {
 	result, err := c.client.CallTool(ctx, &sdk.CallToolParams{Name: "turn_ended", Meta: c.metadata(), Arguments: map[string]string{
 		"session_id": c.sessionID, "turn_id": c.turnID, "hook_event_name": event,
 	}})
-	if err == nil && result.IsError {
+	if err == nil && (result.IsError || inlineInput(result)) {
 		err = errors.New("desktop plugin rejected turn cleanup")
 	}
 	// On macOS, closing the REPL does not end the separate native app

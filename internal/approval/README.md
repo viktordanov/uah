@@ -101,7 +101,7 @@ A change reaches a live run from its next command and model request: the Bash to
 <!-- memoria:section id="approver" files="approval.go prefix.go typed.go withdraw.go" -->
 ## The approver
 
-Desktop actions use `Prompt.ComputerUse` and the session's `Ask` directly. `Prompt.ComputerAccess` carries the plugin's bundle ID and permitted scopes. `Approve` allows one action; `ApproveAppSession` and `ApproveAppAlways` cover this app only, independent of the shell's `approval_policy`. Command rules, persistent tool approvals and the auto-reviewer cannot grant desktop access.
+Desktop actions use `Prompt.ComputerUse` and the session's `Ask` directly. `Prompt.ComputerAccess` carries the plugin's bundle ID and permitted scopes. `ValidComputerID` checks the same filename and character rules before app consent and before looking up a grant. `Approve` allows one action; `ApproveAppSession` and `ApproveAppAlways` cover this app only, independent of the shell's `approval_policy`. Command rules, persistent tool approvals and the auto-reviewer cannot grant desktop access.
 
 `Approver.Decide(ctx, Request, Ask) Decision` is the whole contract. It is safe for concurrent use: the engine decides the calls of one model response at once, each on its own goroutine ([approvals for parallel calls](../engine/README.md#approvals-for-parallel-calls)), so their auto-reviews overlap, and several prompts can be open together. The session keeps each open prompt, and the TUI shows them one at a time, in the order they arrived; an interrupt declines them all.
 
