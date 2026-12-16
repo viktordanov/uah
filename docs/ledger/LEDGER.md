@@ -16,6 +16,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
 | P9 | Memory-mapped history | ready for review | Try the bounded reader and weigh [jump latency against memory](192-runtime-integration/results.md#history) |
 | P10 | Connections and resume latency | ready for review | Keep session reuse and revisit if connection setup dominates |
+| P11 | Cost of many concurrent instances | in progress | Measure idle and active processes, then simplify the largest recurring costs |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -35,6 +36,7 @@ Status: `open` · `researching` · `researched` · `in progress` · `ready for r
 
 ## Direction
 
+- **Optimize for many instances** (owner, 2026-12-17). Keep idle and active overhead low as features grow. Favor simpler ownership and a repeatable workflow.
 - **Keep uah-core separate** (owner, 2026-12-16). Share runtime behavior across runners and measure whole operations. Keep product decisions in UAH. See the [v1.24 tracks](RUNTIME-VIEW.md).
 
 - **Codex is the reference.** **(from Claude, read from the items)** uah does what Codex does, checked against its source, and says where it differs. Where measured it goes further: the owner wants to "beat Codex's compaction" (164).
@@ -124,6 +126,14 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.** 2026-12-16 · Compared connection lifetimes and fallback with Codex. `5318bf9c` added timing from open to first painted text. The initial local experiment saw no pre-submit dials and exactly one generation per submit in 560 pairs. A warm tail difference disappeared in a 100-pair repeat. No reason to preconnect.
 
 2026-12-16 · [Local results](192-runtime-integration/results.md#first-visible-answer) · 360 cold and warm pairs made no requests before submit. Cold first text on replay without a checkpoint fell from 299 to 243 ms. With a checkpoint it stayed near 114 ms.
+
+### P11 · Cost of many concurrent instances
+
+[Runtime view](RUNTIME-VIEW.md).
+
+**Intent.** Keep many UAH instances working quickly as features grow. Reduce each instance's overhead. Prefer maintainable code and a clear developer workflow. Discard unsuccessful optimizations and consider Rust for small modules.
+
+**Progress.** 2026-12-17 · Two-hour local follow-up to 192. Measure the same synthetic sessions on UAH `1eafe30a` with core `1eafc93` and the candidates. Use `ledger/P11-many-instances` for UAH and `ledger/P11-socket-memory` for core if needed.
 
 ### 116 · A new name for uah
 

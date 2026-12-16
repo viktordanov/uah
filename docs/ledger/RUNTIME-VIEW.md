@@ -1,6 +1,6 @@
 # View of the ledger for the UAH v1.24 runtime
 
-Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and status. [Execution plan](192-runtime-integration/plan.md) · [Results](192-runtime-integration/results.md) · [Local trial and release handoff](192-runtime-integration/handoff.md).
+Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and status. [Execution plan](192-runtime-integration/plan.md) · [Results](192-runtime-integration/results.md) · [Local trial and release handoff](192-runtime-integration/handoff.md).
 
 **Keep uah-core separate.** Put durable session rules, provider behavior and safe tool execution in the library. Keep conversation choices in UAH. The product passed focused checks against the released pins before adopting the local library.
 
@@ -22,6 +22,7 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 +-- [done]   192  Measured UAH 1eafb061 + core 1eafc93 + uagent v0.10.0
 +-- [done]   192  Current main 1eaf45dd (#18) -> 1eafff50, repeat checks
 +-- [done]   192  Matched comparison, local preview and scratch cleanup
++-- [run]    P11  Measure and reduce overhead across concurrent processes
 +-- [wait]   Owner tries the paired build
 +-- [wait]   Separate publishing approval
 `-- [later]  Changed libraries -> exact pins -> repeat gates -> UAH -> packages
@@ -42,6 +43,10 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 | 192 | Integration and local trial | `[done]` | Both core selections passed product checks at `2bb6edb3`. Adoption and [recovery across both runners](192-runtime-integration/results.md#correctness-and-review) passed on the local pair |
 
 The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisites. Core and product work met after the standalone checks. A single independent review plus one focused recheck caught four problems. The ledger items stay open for the owner's decision.
+
+## Many concurrent instances
+
+[P11](LEDGER.md#p11--cost-of-many-concurrent-instances) starts at UAH `1eafe30a` and core `1eafc93`. Use `ledger/P11-many-instances` in `$W/ledger-P11-many-instances` for the process comparison and UAH changes. Reserve `ledger/P11-socket-memory` in `$W/ledger-P11-socket-memory` for a measured core change. Keep the existing preview as a comparison until verification.
 
 ## Worktree map
 
