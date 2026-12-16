@@ -31,6 +31,10 @@ func (EffEditDraft) effect() {}
 func (s *State) onEditor(ev any) (effects []Effect, ok bool) {
 	switch e := ev.(type) {
 	case EditDraft:
+		if !s.Shell && SideDraft(e.Draft) {
+			s.ShowToast("Side questions stay in memory. Edit here.", s.Now)
+			return nil, true
+		}
 		if s.Mode != ModeChat || s.Config != nil {
 			return nil, true
 		}

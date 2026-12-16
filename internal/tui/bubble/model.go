@@ -134,12 +134,14 @@ type Model struct {
 	st    state.State
 	cache *render.Cache
 	// theme is the cache's theme, for what uah prints after the TUI.
-	theme         render.Theme
-	composer      composer.Composer
-	w, h          int
-	approvalID    string
-	approvalPage  int
-	drawnApproval *shownApproval
+	theme                  render.Theme
+	composer               composer.Composer
+	side                   *sidePanel
+	sideSerial, sideFlight uint64
+	w, h                   int
+	approvalID             string
+	approvalPage           int
+	drawnApproval          *shownApproval
 	// inset is the cells the agent view's frame takes on each side, which
 	// the composer's width leaves out (fitComposer).
 	inset int
@@ -245,6 +247,7 @@ func Run(ctx context.Context, deps Deps) (Exit, error) {
 	if !ok {
 		return Exit{}, err // the caller wraps it
 	}
+	fm.closeSide()
 	if fm.sess != nil {
 		_ = fm.sess.Close() // the program ended without /quit, for example on SIGTERM
 	}
@@ -277,6 +280,9 @@ func (m Model) onTerminalReport(msg term.Msg) (term.Model, term.Cmd) {
 }
 
 func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
+	if cmd, handled := m.sideInput(msg); handled {
+		return m, cmd
+	}
 	// File links only change styling. The next terminal frame paints
 	// them without an extra pinned draw, draft comparison or clock check.
 	if result, ok := msg.(linkResult); ok {
@@ -289,6 +295,9 @@ func (m Model) Update(msg term.Msg) (term.Model, term.Cmd) {
 	}
 	next, cmd := m.update(msg)
 	if nm, ok := next.(Model); ok {
+		if m.side != nil && nm.side == m.side {
+			nm.syncSide(m, msg)
+		}
 		if edits && nm.composer.Value() != draft { // a key, a paste, a recalled prompt, the editor
 			nm.st, _ = state.Reduce(nm.st, state.TakeIn{})
 		}
@@ -424,7 +433,9 @@ func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
 	m.held = nil
 	if !m.prompted && m.deps.Prompt != "" {
 		m.prompted = true
-		updated, cmd := m.dispatch(state.Submit{Text: m.deps.Prompt})
+		prompt := m.deps.Prompt
+		m.deps.Prompt = ""
+		updated, cmd := m.dispatch(state.Submit{Text: prompt})
 
 		return updated, term.Batch(append(cmds, cmd)...)
 	}
@@ -450,6 +461,9 @@ func (m *Model) apply(effects []state.Effect) []term.Cmd {
 	var cmds []term.Cmd
 	for _, e := range effects {
 		switch e := e.(type) {
+		case state.EffSide:
+			cmds = append(cmds, m.openSide(e.Question))
+			continue
 		case state.EffResolveLinks:
 			cmds = append(cmds, m.queueLinks(e))
 
@@ -574,6 +588,9 @@ func (m Model) View() term.View {
 	// term clears the title when the program ends.
 	v.WindowTitle = m.st.WindowTitle()
 	v.Status = programStatus(m.st.ProgramStatus())
+	if m.side != nil {
+		return m.sideView(v)
+	}
 	if c := m.composerCursor(); c != nil && composerRow >= 0 && m.st.Peek == nil {
 		c.X += m.inset // inside the agent view's frame
 		c.Y += composerRow

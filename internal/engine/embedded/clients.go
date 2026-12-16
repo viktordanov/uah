@@ -60,13 +60,19 @@ func headerTimeout(baseURL string) time.Duration {
 // compressed, and each request of the run carries the backend's turn
 // state, as Codex sends them (compress.go, turnstate.go); with the
 // session's socket, its turn requests go over the WebSocket (socket.go).
-func codexHTTPClient(ts *transports, login *codexauth.Login, baseURL string, turnState *atomic.Pointer[string], socket *responsesapi.WebSocketTransport) *http.Client {
+func codexHTTPClient(c ClientConfig, login *codexauth.Login, baseURL string) *http.Client {
+	turnState := c.turnState
 	if turnState == nil {
 		turnState = new(atomic.Pointer[string])
 	}
-	var wire http.RoundTripper = zstdTransport{base: ts.get(headerTimeout(baseURL))}
-	if socket != nil {
-		wire = turnSocket{ws: socket, http: wire}
+	var wire http.RoundTripper = c.transports.get(headerTimeout(baseURL))
+	if !c.side {
+		// Avoid replaying a side question on a 400 or changing the
+		// compression setting of the main conversation.
+		wire = zstdTransport{base: wire}
+		if c.socket != nil {
+			wire = turnSocket{ws: c.socket, http: wire}
+		}
 	}
 	base := login.Transport(wire)
 
@@ -81,6 +87,9 @@ func codexHTTPClient(ts *transports, login *codexauth.Login, baseURL string, tur
 // persistent the reasoning field as the runner's encoder writes it for the
 // other efforts.
 func newClient(hc *http.Client, c ClientConfig, config responsesapi.Config) (remoteAdapter, error) {
+	if c.side {
+		hc.Transport = sideTransport{base: hc.Transport}
+	}
 	remote := primitives.NewRemoteClientWithHTTPClient(hc)
 	config.MaxAttempts = &c.MaxAttempts
 	config.InputCache = c.inputs
@@ -138,6 +147,9 @@ func openaiClient(c ClientConfig) (Client, error) {
 // openrouterClient asks for OpenRouter's one-hour prompt caching, as the
 // runner's client does.
 func openrouterClient(c ClientConfig) (Client, error) {
+	if c.side {
+		return keyedClient("OpenRouter", c, responsesapi.CacheKeyPlacement{}, nil)
+	}
 	return keyedClient("OpenRouter", c, responsesapi.CacheKeyPlacement{Header: "x-session-id"},
 		map[string]jsontext.Value{"cache_control": jsontext.Value(`{"type":"ephemeral","ttl":"1h"}`)})
 }
@@ -182,7 +194,7 @@ func codexClient(c ClientConfig) (Client, error) {
 	if _, err := login.Check(); err != nil {
 		return nil, err // the provider wraps it
 	}
-	ra, err := newClient(codexHTTPClient(c.transports, login, baseURL, c.turnState, c.socket), c, responsesapi.Config{
+	ra, err := newClient(codexHTTPClient(c, login, baseURL), c, responsesapi.Config{
 		Endpoint: baseURL + "/responses",
 		Headers: map[string][]string{
 			headerContentType: {contentJSON},

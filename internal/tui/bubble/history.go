@@ -13,7 +13,7 @@ import (
 // query, and text goes into it. Other keys do nothing, as in Codex.
 func (m Model) onSearchKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	switch msg.String() {
-	case "ctrl+r", keyUp:
+	case keyCtrlR, keyUp:
 		return m.dispatch(state.SearchMove{Older: true})
 	case "ctrl+s", keyDown:
 		return m.dispatch(state.SearchMove{})

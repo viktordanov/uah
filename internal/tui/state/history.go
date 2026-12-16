@@ -181,6 +181,10 @@ func (s *State) remember(ev any) []Effect {
 	if text == "" {
 		return nil
 	}
+	if !s.Shell && SideDraft(text) {
+		s.History.reset()
+		return nil
+	}
 	shown, raw := text, s.tagged(text)
 	if s.Shell {
 		shown = "!" + text

@@ -102,6 +102,11 @@ func (c *Composer) SetValue(s string) {
 	c.InsertString(s)
 }
 
+// ForgetKills prevents ctrl+y from recalling text cut from a private draft.
+func (c *Composer) ForgetKills() {
+	c.killed, c.killing = nil, false
+}
+
 // Reset empties the draft.
 func (c *Composer) Reset() {
 	c.lines = []line{{}}

@@ -27,6 +27,7 @@ Task guides for uah, one section per task, grouped by area. Each section says wh
    - [3.10 Scripted tool calls](#310-scripted-tool-calls)
    - [3.11 The advisor](#311-the-advisor)
    - [3.12 Computer use on macOS](#312-computer-use-on-macos)
+   - [3.13 Side questions](#313-side-questions)
 4. [Permissions](#4-permissions)
    - [4.1 Permission modes](#41-permission-modes)
    - [4.2 Command rules](#42-command-rules)
@@ -538,6 +539,18 @@ The flag applies to this TUI invocation only. `computer_use` must be allowed by 
 
 <sub>[↑ Back to top](#using-uah)</sub>
 
+### 3.13 Side questions
+
+Type `/btw why did you choose that approach?` during a run, or open `/btw` and type inside the panel. Press **Enter** for each follow-up and **PgUp** or **PgDn** to read earlier replies. **Esc** or **Ctrl+C** closes the panel, cancels any pending answer and forgets the chat. The main run continues. If it needs your input, close the panel to answer it.
+
+The embedded engine sends your question to your current model. It includes a snapshot of up to six recent delivered messages and finished assistant replies (12 KiB total). Queued messages, tools and unfinished replies stay out. The snapshot stays fixed even as the main conversation advances.
+
+Only the open panel keeps the exchange. It holds up to six complete question and answer pairs (32 KiB total), dropping the oldest first. A question can be up to 4 KiB and a reply is clipped at 8 KiB. There are no tools, forks, saved sessions or entries in prompt history. The main agent never gets the exchange.
+
+Each question makes a separate model request and can incur usage charges. The memory-only guarantee applies to uah. Your provider's own retention policy still applies.
+
+<sub>[↑ Back to top](#using-uah)</sub>
+
 ---
 
 ## 4. Permissions
@@ -626,7 +639,7 @@ Each folder has its own prompt history, from this session and earlier ones: the 
 | --- | --- |
 | ↑ / ↓, on an empty prompt | The previous and the next prompt |
 | ctrl+r | Search: type part of a prompt, and the composer shows the newest match. Ctrl+r or ↑ go to older matches, ctrl+s or ↓ to newer ones. Enter keeps the match to edit, esc puts your draft back |
-| ctrl+c on a draft | Clear it; ↑ brings it back |
+| ctrl+c on a draft | Clear it. ↑ brings it back unless it was a `/btw` question. |
 
 - **Edit a recalled prompt** and it is yours: the arrows move the cursor again. A `!` command comes back in shell mode; a prompt of this run comes back with its images.
 - **The file** is `~/.uah/history.jsonl`, private to you, in Codex's format with each prompt's folder added; slash commands are not kept. Lines without a folder, such as those written before uah kept one, show in no folder.

@@ -23,7 +23,11 @@ import (
 // into a live run, with fakellm answering; they stream, as the TUI's do.
 func liveDeps(t *testing.T, llm *fakellm.Server) bubble.Deps {
 	t.Helper()
-	env := harnesstest.NewEnv(t)
+	return liveDepsIn(t, llm, harnesstest.NewEnv(t))
+}
+
+func liveDepsIn(t *testing.T, llm *fakellm.Server, env *harnesstest.Env) bubble.Deps {
+	t.Helper()
 	getenv := func(key string) string {
 		if key == "OPENAI_API_KEY" {
 			return "test-key"

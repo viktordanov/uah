@@ -18,6 +18,7 @@ const (
 	keyLeft      = "left"
 	keyRight     = "right"
 	keyCtrlP     = "ctrl+p"
+	keyCtrlR     = "ctrl+r"
 	keyBackspace = "backspace"
 	keyAltLeft   = "alt+left"
 	keyAltB      = "alt+b"
@@ -87,6 +88,12 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		return m.onSearchKey(msg)
 	}
 	draft := m.composer.Value()
+	if !m.st.Shell && state.SideDraft(draft) {
+		switch msg.String() {
+		case "ctrl+v", "alt+v", keyCtrlR:
+			return m, nil
+		}
+	}
 	if intent := menuIntent(m.st, msg.String(), draft); intent != nil {
 		return m.dispatch(intent)
 	}
@@ -185,7 +192,7 @@ func (m Model) onKey(msg term.KeyPressMsg) (term.Model, term.Cmd) { //nolint:goc
 		}
 	case "ctrl+g":
 		return m.dispatch(state.EditDraft{Draft: draft})
-	case "ctrl+r":
+	case keyCtrlR:
 		return m.dispatch(state.SearchOpen{Draft: draft})
 	case "ctrl+t":
 		return m.dispatch(state.ToggleDetails{})
@@ -199,6 +206,9 @@ func (m Model) typeKey(msg term.KeyPressMsg) (term.Model, term.Cmd) {
 	draft := m.composer.Value()
 	cmd := m.composerAction(m.composer.Press(composer.Key{Name: msg.String(), Text: msg.Text}))
 	if next := m.composer.Value(); next != draft {
+		if !m.st.Shell && state.SideDraft(draft) {
+			m.composer.ForgetKills()
+		}
 		model, effects := m.dispatch(state.DraftChanged{Draft: next})
 
 		return model, term.Batch(cmd, effects)

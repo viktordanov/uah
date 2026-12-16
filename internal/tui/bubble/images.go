@@ -97,6 +97,10 @@ func (m Model) onPaste(msg term.PasteMsg) (term.Model, term.Cmd) {
 	if m.st.History.Search != nil {
 		return m.dispatch(state.SearchType{Text: msg.Content}) // a paste goes into the query
 	}
+	if !m.st.Shell && state.SideDraft(m.composer.Value()) {
+		m.composer.Paste(msg.Content)
+		return m, nil
+	}
 	if m.st.Mode == state.ModeChat && m.st.Config == nil {
 		home, _ := os.UserHomeDir()
 		if path, ok := images.PastedPath(msg.Content, home); ok {
