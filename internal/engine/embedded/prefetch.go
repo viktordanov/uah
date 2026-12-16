@@ -62,6 +62,9 @@ type prefetcher struct {
 	pending          map[string]*decision
 	running          map[operation.ID]bool // value is true for a desktop operation
 	desktopCount     int
+	scriptCount      int
+	scriptsDone      chan struct{}
+	scriptAtRequest  bool
 	busyAtRequest    bool
 	desktopAtRequest bool
 	steered          bool
@@ -137,6 +140,7 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 		p.mu.Lock()
 		p.busyAtRequest = len(p.running) != 0
 		p.desktopAtRequest = p.desktopCount != 0
+		p.scriptAtRequest = p.scriptCount != 0
 		p.holdRequest = p.desktopAtRequest && !p.steered
 		p.steered = false
 		p.mu.Unlock()
@@ -167,21 +171,56 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 }
 
 // A foreground command can enter desktop consent after Bash's wake
-// deadline was scheduled. Treat a wake during that interval like a wake
-// during a direct desktop job. The enclosing Bash still supplies the result.
+// deadline was scheduled. Unlike a direct desktop job, finishing the
+// action does not itself wake the model: the shell can keep running.
 func (p *prefetcher) beginScriptAction() func() {
 	if p == nil {
 		return func() {}
 	}
 	p.mu.Lock()
+	if p.scriptCount == 0 {
+		p.scriptsDone = make(chan struct{})
+	}
+	p.scriptCount++
 	p.desktopCount++
 	p.mu.Unlock()
 
 	return func() {
 		p.mu.Lock()
 		p.desktopCount--
+		p.scriptCount--
+		if p.scriptCount == 0 {
+			close(p.scriptsDone)
+			p.scriptsDone = nil
+		}
 		p.mu.Unlock()
 	}
+}
+
+// Keep the coordinator's automatic request, including any expired Bash
+// deadline, until the last script releases consent. A steer cancels this
+// request before the coordinator records the next turn.
+func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.holdRequest || !p.scriptAtRequest {
+		return p.holdRequest, ctx.Err()
+	}
+	for p.scriptsDone != nil && ctx.Err() == nil {
+		done := p.scriptsDone
+		p.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-done:
+		}
+		p.mu.Lock()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	p.desktopAtRequest = p.desktopCount != 0
+
+	return p.desktopAtRequest, nil
 }
 
 // A steer breaks the coordinator's hold. A refused competing call then
@@ -194,9 +233,10 @@ func (p *prefetcher) holdDesktop(next *compactor) llm.Adapter {
 	}
 
 	return adapterFunc(func(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
-		p.mu.Lock()
-		hold := p.holdRequest
-		p.mu.Unlock()
+		hold, err := p.waitForScripts(ctx)
+		if err != nil {
+			return llm.Response{}, err
+		}
 		if hold {
 			// Recovery treats an answered turn after a reset marker as
 			// evidence that the reset took effect. Commit that cut even

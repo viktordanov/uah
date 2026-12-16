@@ -82,14 +82,17 @@ func testDesktopCLI(t *testing.T, mode approval.Mode, bin string) {
 			t.Skipf("no sandbox here: %v", err)
 		}
 	}
-	const command = `set -e
+	command := `set -e
 ./uah tool list
 ./uah tool describe computer_use
 for i in 1 2; do
   if ./uah tool call computer_use '{"action":"list_apps"}'; then exit 2; fi
 done
 echo finished`
-	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "done"})
+	if mode == approval.ModeWorkspace {
+		command += "\nwhile [ ! -f release ]; do sleep 0.02; done"
+	}
+	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "finished"})
 	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
 	eng := bridgeEngine(t, e, func(c *embedded.Config) {
 		c.MCP, c.ComputerUse = nil, true
@@ -126,8 +129,18 @@ echo finished`
 		}
 		require.NoError(t, s.Resolve(p.ID, answer))
 	}
+	if mode == approval.ModeWorkspace {
+		// Consent outlasted the shell deadline. Progress must now reach
+		// the model without waiting for the command to exit.
+		waitSeen(t, e.llm, 2)
+		progress := strings.Join(e.llm.Requests()[1].ToolOutputs, " ")
+		require.Contains(t, progress, "Still running after")
+		require.Contains(t, progress, "kill -- -")
+		require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
+	}
 	ev.finished()
-	output := strings.Join(e.llm.Requests()[1].ToolOutputs, " ")
+	requests := e.llm.Requests()
+	output := strings.Join(requests[len(requests)-1].ToolOutputs, " ")
 	require.Contains(t, output, "computer_use\t")
 	require.Contains(t, output, "inspect_screenshot")
 	require.Contains(t, output, "text only")
