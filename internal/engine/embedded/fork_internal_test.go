@@ -10,12 +10,58 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
+	"github.com/viktordanov/uah-core/harness/tool"
+	"github.com/viktordanov/uah-core/harness/tool/bash"
+
+	"github.com/viktordanov/uah/internal/compaction"
 )
+
+func TestCheckpointForkCancelsClearedScript(t *testing.T) {
+	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
+	held := sessionstore.ToolCallStatus{
+		TurnID: "one", CallID: "cli", Status: tool.CallStatus{WaitingFor: []operation.ID{"op"}},
+		Operations: []operation.Operation{{ID: "op", Type: operation.TypeShell, Version: operation.VersionShell,
+			Status: operation.StatusReady, State: []byte(`{}`), MaxOutputLength: 1024}},
+	}
+	items := []sessionstore.Item{input(t, "a", "old"), turn("one"), response("one", "cli"),
+		{Kind: sessionstore.ItemToolCallStatus, Data: held}, input(t, "b", "steer"), turn("two"), response("two")}
+	parent, err := src.reconstruct(t.Context(), append(slices.Clone(items), turn("three")))
+	require.NoError(t, err)
+	live := append([]llm.Item{{}}, parent.Input...)
+	require.Contains(t, live, factResult("cli", contextbuilder.ToolCallRunningPayload))
+	for _, deadline := range []bool{false, true} {
+		if deadline {
+			live = append(live, factResult("cli", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn."))
+		}
+		rec, err := compaction.NewClear(live, time.Now())
+		require.NoError(t, err)
+		rec.ClearedResults = []string{"cli"}
+		dir := t.TempDir()
+		require.NoError(t, createFork(t.Context(), forkHistory{items: items, records: []compaction.Record{rec}}, dir, "parent", "child"))
+		store, err := localfile.New(dir)
+		require.NoError(t, err)
+		child, err := allItems(t.Context(), store, "child")
+		require.NoError(t, err)
+		replayed, err := src.reconstruct(t.Context(), append(child, input(t, "c", "fresh"), turn("next")))
+		require.NoError(t, err)
+		records, _, err := compaction.OpenLog(dir, "child").Records()
+		require.NoError(t, err)
+		fresh := factResult("cli", "new result")
+		req := append([]llm.Item{{}}, replayed.Input...)
+		c := compactor{record: &records[0]}
+		view := c.apply(append(req, llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}, fresh))
+		assert.Len(t, view, 4)
+		assert.Contains(t, view, fresh)
+		assert.NoError(t, c.clearErr)
+	}
+}
 
 // replayEach is the fork's replay before it wrote in one go: one Append
 // through the store per item, and a SaveOperation with the last status of

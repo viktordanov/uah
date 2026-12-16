@@ -73,6 +73,9 @@ func writeFork(ctx context.Context, history forkHistory, dir, parentID, stage, c
 	if err := replay(filepath.Join(stage, childID+".session.jsonl"), history.items); err != nil {
 		return err
 	}
+	if err := history.reconcileCanceled(ctx); err != nil {
+		return err
+	}
 	child := compaction.OpenLog(stage, childID)
 	for _, rec := range history.records {
 		if err := child.Append(rec); err != nil {
