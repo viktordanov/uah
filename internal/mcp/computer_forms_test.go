@@ -1,0 +1,81 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/approval"
+)
+
+// Delay handling after the SDK has read the form but before the client
+// validates it. The first call may end without waiting for its form.
+func TestComputerLateForm(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	answer := make(chan string, 1)
+	var sent, asked atomic.Int32
+	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(_ context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		if sent.Add(1) != 1 {
+			return idleError(), nil
+		}
+		go func() {
+			res, err := r.Session.Elicit(ctx, idlePermission("get_app_state"))
+			if assert.NoError(t, err) {
+				answer <- res.Action
+			}
+		}()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return &sdk.CallToolResult{IsError: true}, nil
+	})
+	client, peer := sdk.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, peer, nil)
+	require.NoError(t, err)
+	defer ss.Close()
+	c := NewComputer(ctx, "s", func(context.Context, approval.Prompt) approval.Answer { asked.Add(1); return approval.Approve }, nil)
+	c.runtime = &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}
+	cl := sdk.NewClient(implementation, &sdk.ClientOptions{ElicitationHandler: c.elicit, MultiRoundTrip: &sdk.MultiRoundTripOptions{Disabled: true}})
+	cl.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if method == "elicitation/create" {
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	c.client, err = cl.Connect(ctx, c.runtime, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	require.NoError(t, err)
+	defer c.Close()
+	_, err = c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	assert.Error(t, err)
+	out, err := c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Mail"}`))
+	close(release)
+	assert.Error(t, err)
+	assert.Empty(t, out)
+	select {
+	case got := <-answer:
+		require.Equal(t, "decline", got)
+	case <-ctx.Done():
+		t.Fatal("no form response")
+	}
+	assert.EqualValues(t, 1, sent.Load(), "no new attempt while the old form is outstanding")
+	assert.Zero(t, asked.Load())
+	assert.Empty(t, c.observed)
+}

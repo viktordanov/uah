@@ -265,7 +265,11 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	ctx, cancel := context.WithCancel(action.ctx)
 	call := &computerCall{budget: action.budget, ctx: ctx, action: action.action, prompt: action.prompt, inputTarget: action.inputTarget}
 	requests := c.runtime.requests.Load()
-	c.active.Store(call)
+	if !c.runtime.beginAttempt(&c.active, call) {
+		cancel()
+		c.observed = observedApp{}
+		return Result{}, errors.New("a prior desktop permission request is still pending; no action was sent")
+	}
 	result, err := c.client.CallTool(call.ctx, &sdk.CallToolParams{
 		Name: "js", Arguments: map[string]string{"code": code, "title": "Using the Mac"},
 		Meta: c.metadata(),
@@ -289,7 +293,7 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 		return Result{}, c.rejectInline(input, result, app)
 	}
 	if err == nil && standaloneFailure(result) {
-		if c.runtime.requests.Load() == requests && computerIdleReset(result) {
+		if c.idleReset(result, requests, app, declined) {
 			c.observed = observedApp{}
 			c.receivedResult = false
 
@@ -322,6 +326,10 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	}
 
 	return c.publish(action.ctx, input, app, result)
+}
+
+func (c *Computer) idleReset(result *sdk.CallToolResult, requests uint64, app observedApp, declined bool) bool {
+	return app.access.ID == "" && !declined && c.runtime.requests.Load() == requests && computerIdleReset(result)
 }
 
 func (c *Computer) rejectInline(input computerInput, result *sdk.CallToolResult, app observedApp) error {
