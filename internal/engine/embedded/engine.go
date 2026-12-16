@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"runtime/debug"
 	"sync"
 	"time"
 
@@ -206,10 +205,9 @@ type Engine struct {
 }
 
 // Forget drops what the engine kept for a session that closed: the
-// auto-reviewer's transcript, the last request for /context and the
-// advisor, a cache key, scope, or /advisor choice it may have
-// (engine.Forgetter), and its Responses WebSocket, and stops its
-// background shells.
+// auto-review transcript, context snapshot, cache key, scope and
+// advisor preferences. It also closes the session's sockets and stops
+// its background shells (engine.Forgetter).
 func (e *Engine) Forget(sessionID string) {
 	e.inputs.Clear()
 	e.shells.forget(sessionID)
@@ -247,7 +245,7 @@ func New(cfg Config) *Engine {
 	e := &Engine{cfg: cfg, models: catalog}
 	if cfg.ReturnMemory {
 		e.runs.delay = releaseDelay
-		e.runs.free = func() { e.inputs.Clear(); debug.FreeOSMemory() }
+		e.runs.free = e.releaseMemory
 	}
 	e.h = harness.New(harness.Config{
 		Backend: backend{e}, StateDir: cfg.StateDir, Logger: cfg.Logger, Getenv: cfg.Getenv,
@@ -296,7 +294,9 @@ func (e *Engine) Close() error {
 		errs = append(errs, e.cfg.MCP.Close())
 	}
 	e.transports.m.Range(func(_, tr any) bool { tr.(*http.Transport).CloseIdleConnections(); return true }) //nolint:forcetypeassert // as transports.get
-	e.sockets.Range(func(_, ws any) bool { _ = ws.(io.Closer).Close(); return true })                       //nolint:forcetypeassert // as socket
+	for _, ws := range e.allSockets {
+		_ = ws.Close()
+	}
 
 	return errors.Join(errs...)
 }

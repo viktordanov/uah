@@ -93,3 +93,6 @@ func (e *Engine) HoldsConversation(id string) bool {
 
 	return last.live != nil
 }
+
+// ReleaseIdleMemory runs the production idle callback without a timer.
+var ReleaseIdleMemory = (*Engine).releaseMemory

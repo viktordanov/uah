@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -10,6 +11,16 @@ import (
 // free heap to the OS: time for the session to drop the run, so the run's
 // memory is free too.
 const releaseDelay = time.Second
+
+// releaseMemory drops both owners of encoded input before asking Go to
+// return free pages. The next turn can still reuse the connection.
+func (e *Engine) releaseMemory() {
+	e.inputs.Clear()
+	for _, ws := range e.allSockets {
+		ws.ReleaseIdleInput()
+	}
+	debug.FreeOSMemory()
+}
 
 // onStart, when set, sees each run that started, for a test.
 var onStart atomic.Pointer[func(*wiring, *agent)]

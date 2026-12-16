@@ -98,6 +98,7 @@ func TestEmbedded_CodexContinuesOverTheWebSocket(t *testing.T) {
 	)
 	_, ev := c.open(t, eng)
 	assert.Equal(t, core.StatusOK, ev.send(t, "one").Status)
+	embedded.ReleaseIdleMemory(eng)
 	assert.Equal(t, core.StatusOK, ev.send(t, "two").Status)
 
 	arrivals := c.llm.Arrivals()

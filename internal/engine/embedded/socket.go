@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"strings"
 
 	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
 )
@@ -15,10 +14,14 @@ import (
 // across its runs, so a request that extends the last one sends only its
 // new input. Each attempt's line says how it went (socketSent).
 
+type socketKey struct {
+	session, baseURL string
+}
+
 // socket is the session's WebSocket transport to baseURL, made on first
 // use; the engine closes them when it closes.
 func (e *Engine) socket(sessionID, baseURL string) *responsesapi.WebSocketTransport {
-	key := sessionID + "\n" + baseURL
+	key := socketKey{session: sessionID, baseURL: baseURL}
 	if ws, ok := e.sockets.Load(key); ok {
 		return ws.(*responsesapi.WebSocketTransport) //nolint:forcetypeassert // only sockets are stored
 	}
@@ -35,17 +38,21 @@ func (e *Engine) socket(sessionID, baseURL string) *responsesapi.WebSocketTransp
 	return ws.(*responsesapi.WebSocketTransport) //nolint:forcetypeassert // only sockets are stored
 }
 
-// forgetSockets closes a closed session's sockets, which hold its
-// connection and its last request.
-func (e *Engine) forgetSockets(sessionID string) {
+// allSockets keeps the type assertions at the boundary of the sync.Map.
+func (e *Engine) allSockets(yield func(socketKey, *responsesapi.WebSocketTransport) bool) {
 	e.sockets.Range(func(key, ws any) bool {
-		if strings.HasPrefix(key.(string), sessionID+"\n") { //nolint:forcetypeassert // keys are strings
-			e.sockets.Delete(key)
-			_ = ws.(*responsesapi.WebSocketTransport).Close() //nolint:forcetypeassert // only sockets are stored
-		}
-
-		return true
+		return yield(key.(socketKey), ws.(*responsesapi.WebSocketTransport)) //nolint:forcetypeassert // only socket stores entries
 	})
+}
+
+// forgetSockets closes the connections retained for a session.
+func (e *Engine) forgetSockets(sessionID string) {
+	for key, ws := range e.allSockets {
+		if key.session == sessionID {
+			e.sockets.Delete(key)
+			_ = ws.Close()
+		}
+	}
 }
 
 // turnSocket sends turn requests over the session's WebSocket, and the
