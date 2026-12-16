@@ -73,7 +73,10 @@ Work:
 2. [Agent rules](ledger/AGENT-RULES.md): the rules for any agent that builds, runs, or tests uah.
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
-5. [Compaction view](ledger/COMPACTION-VIEW.md) covers the earlier fixes, verified tool outcomes (173) and checkpoint resume (P3).
+5. [Compaction view](ledger/COMPACTION-VIEW.md) covers the earlier fixes, verified tool outcomes (173), checkpoint resume (P3) and background compaction (186).
+6. [Mapped history study](ledger/P9-mapped-history/README.md) compares replay and seeking on a synthetic session.
+7. [Connection study](ledger/P10-resume-latency/README.md) traces the time to the first visible answer after a resume.
+8. [MCP upgrade study](ledger/189-mcp-upgrade/README.md) covers tasks, deferred tools, grouped skills and plugin hooks.
 
 Maintenance:
 

@@ -1,0 +1,274 @@
+--- a/internal/session/pages.go
++++ b/internal/session/pages.go
+@@ -157 +157 @@
+-	br := bufio.NewReaderSize(nil, 1<<20)
++	br := bufio.NewReaderSize(nil, P9Buffer)
+--- a/internal/session/patches.go
++++ b/internal/session/patches.go
+@@ -4,0 +5 @@
++	"bytes"
+@@ -11,0 +13,2 @@
++
++	"golang.org/x/sys/unix"
+@@ -47,0 +51,15 @@
++	if P9Mode == "mmap" {
++		fi, err := f.Stat()
++		if err != nil {
++			return nil, err
++		}
++		if fi.Size() == 0 {
++			return nil, nil
++		}
++		p, err := unix.Mmap(int(f.Fd()), 0, int(fi.Size()), unix.PROT_READ, unix.MAP_PRIVATE)
++		if err != nil {
++			return nil, err
++		}
++		defer unix.Munmap(p)
++		return decodeSource(ctx, br, p)
++	}
+@@ -56,0 +75,28 @@
++	return decodeSource(ctx, br, nil)
++}
++
++var P9Buffer = 1 << 20
++var P9Mode string
++
++// Only map finished, immutable synthetic files. Never hold a borrowed line past Decode.
++func nextLine(br *bufio.Reader, mapped *[]byte) ([]byte, error) {
++	if p := *mapped; p != nil {
++		if end := bytes.IndexByte(p, '\n'); end >= 0 {
++			*mapped = p[end+1:]
++			return p[:end+1], nil
++		}
++		return p, io.EOF
++	}
++	if P9Mode != "slice" {
++		return br.ReadBytes('\n')
++	}
++	line, err := br.ReadSlice('\n')
++	if errors.Is(err, bufio.ErrBufferFull) {
++		copyOfLine := bytes.Clone(line)
++		tail, err := br.ReadBytes('\n')
++		return append(copyOfLine, tail...), err
++	}
++	return line, err
++}
++
++func decodeSource(ctx context.Context, br *bufio.Reader, mapped []byte) ([]core.Event, error) {
+@@ -62 +108 @@
+-		line, err := br.ReadBytes('\n')
++		line, err := nextLine(br, &mapped)
+--- /dev/null
++++ b/cmd/p9/main.go
+@@ -0,0 +1,211 @@
++// Run only on a fresh fixture made by this probe.
++package main
++
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/binary"
++	"encoding/json"
++	"fmt"
++	"hash/crc32"
++	"os"
++	"path/filepath"
++	"runtime"
++	"syscall"
++	"time"
++
++	"github.com/viktordanov/uah/internal/session"
++	"github.com/viktordanov/uah/internal/tui/state"
++	"github.com/viktordanov/uah/tools/perf/perf"
++	"golang.org/x/sys/unix"
++)
++
++func check(err error) {
++	if err != nil {
++		panic(err)
++	}
++}
++func emit(v any) { check(json.NewEncoder(os.Stdout).Encode(v)) }
++
++var root = os.Args[1]
++var ctx = context.Background()
++var home = filepath.Join(root, "fixture", "home", ".uah")
++var table = filepath.Join(root, "rows")
++var manifest = filepath.Join(root, "fixture.json")
++
++func makeFixture() {
++	t, err := perf.Record(ctx, filepath.Join(root, "record"))
++	check(err)
++	e, err := perf.NewEnv(filepath.Join(root, "fixture"))
++	check(err)
++	defer e.Close()
++	f, err := t.Build(e, perf.Large)
++	check(err)
++	data, err := json.Marshal(f)
++	check(err)
++	check(os.WriteFile(manifest, data, 0600))
++	emit(f)
++}
++
++// A lower bound for seeking into precomputed plain display text. A footer
++// holds the row offsets. No JSON decode, wrapping, styles or layout here.
++func buildRows(items []state.Item) {
++	var data, offsets bytes.Buffer
++	add := func() { check(binary.Write(&offsets, binary.LittleEndian, uint64(data.Len()))) }
++	for _, it := range items {
++		add()
++		fmt.Fprintln(&data, it.Key, it.Text, it.Command)
++	}
++	add()
++	check(binary.Write(&offsets, binary.LittleEndian, uint64(len(items))))
++	data.Write(offsets.Bytes())
++	check(os.WriteFile(table, data.Bytes(), 0600))
++	emit(map[string]int{"bytes": data.Len(), "items": len(items)})
++}
++
++func browse(mapped bool) {
++	f, err := os.Open(table)
++	check(err)
++	defer f.Close()
++	fi, err := f.Stat()
++	check(err)
++	n := int(fi.Size())
++	var b []byte
++	if mapped {
++		b, err = unix.Mmap(int(f.Fd()), 0, n, unix.PROT_READ, unix.MAP_PRIVATE)
++		check(err)
++		defer unix.Munmap(b)
++	}
++	var buf [65536]byte
++	read := func(pos, length int) []byte {
++		if mapped {
++			return b[pos : pos+length]
++		}
++		p := buf[:length]
++		_, err := f.ReadAt(p, int64(pos))
++		check(err)
++		return p
++	}
++	at := func(pos int) int { return int(binary.LittleEndian.Uint64(read(pos, 8))) }
++	count := at(n - 8)
++	offset := func(i int) int { return at(n - 8*(count+2-i)) }
++	var sum uint32
++	const rows = 48
++	start := begin()
++	for i := range 1000 {
++		j := i * 317 % (count - rows + 1)
++		l, r := offset(j), offset(j+rows)
++		sum = crc32.Update(sum, crc32.IEEETable, read(l, r-l))
++	}
++	res := start.finish()
++	runtime.KeepAlive(&buf)
++	res["checksum"] = fmt.Sprint(sum)
++	emit(res)
++}
++
++type sample struct {
++	t     time.Time
++	mem   runtime.MemStats
++	usage syscall.Rusage
++}
++
++func usage() (r syscall.Rusage) { check(syscall.Getrusage(syscall.RUSAGE_SELF, &r)); return r }
++func begin() sample {
++	runtime.GC()
++	var s sample
++	runtime.ReadMemStats(&s.mem)
++	s.usage = usage()
++	s.t = time.Now()
++	return s
++}
++
++func (s sample) finish() map[string]any {
++	wall := time.Since(s.t)
++	var m, kept runtime.MemStats
++	runtime.ReadMemStats(&m)
++	u := usage()
++	runtime.GC()
++	runtime.ReadMemStats(&kept)
++	peak := u.Maxrss
++	if runtime.GOOS == "linux" {
++		peak *= 1024
++	}
++	return map[string]any{
++		"ms": float64(wall) / 1e6, "alloc": m.TotalAlloc - s.mem.TotalAlloc,
++		"mallocs": m.Mallocs - s.mem.Mallocs, "heap": int64(kept.HeapAlloc) - int64(s.mem.HeapAlloc),
++		"maxrss": peak, "minor": u.Minflt - s.usage.Minflt, "major": u.Majflt - s.usage.Majflt,
++	}
++}
++
++func replay(mode, span string) {
++	data, err := os.ReadFile(manifest)
++	check(err)
++	var f perf.Fixture
++	check(json.Unmarshal(data, &f))
++	dirs, err := filepath.Glob(filepath.Join(home, "runs", "*"))
++	check(err)
++	if len(dirs) != f.Runs {
++		panic("fixture mismatch")
++	}
++	session.P9Mode = mode
++	switch mode {
++	case "borrow1m":
++		session.P9Mode = "slice"
++	case "small", "slice", "mmap":
++		session.P9Buffer = 64 << 10
++	case "stock":
++	default:
++		panic(mode)
++	}
++	now := time.Unix(1800000000, 0)
++	s := state.New(now)
++	start := begin()
++	const size = 32
++	p, err := session.RecentRuns(ctx, home, f.SessionID, dirs, size)
++	check(err)
++	count := 0
++	for {
++		h := state.HistoryLoaded{SessionID: f.SessionID, Runs: p.Runs, OlderRuns: p.Older.Len(), OlderStats: p.OlderStats}
++		if count == 0 {
++			s, _ = state.Reduce(s, h)
++		} else {
++			e, err := state.PrepareHistory(ctx, now, "", h)
++			check(err)
++			s, _ = state.Reduce(s, e)
++		}
++		count += len(p.Runs)
++		if p.Older == nil || span == "first" {
++			break
++		}
++		p, err = p.Older.Previous(ctx, size)
++		check(err)
++	}
++	res := start.finish()
++	runtime.KeepAlive(&s)
++	if count != f.Runs && (span != "first" || count != size) {
++		panic("skipped runs")
++	}
++	if span == "build" {
++		buildRows(s.Items)
++		return
++	}
++	hash := sha256.New()
++	for _, it := range s.Items {
++		check(json.NewEncoder(hash).Encode(it))
++	}
++	res["checksum"] = fmt.Sprintf("%x", hash.Sum(nil))
++	res["items"], res["runs"] = len(s.Items), count
++	emit(res)
++}
++
++func main() {
++	switch mode := os.Args[2]; mode {
++	case "fixture":
++		makeFixture()
++	case "pread", "mapped":
++		browse(mode == "mapped")
++	default:
++		replay(mode, os.Args[3])
++	}
++}

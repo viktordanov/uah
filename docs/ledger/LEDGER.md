@@ -14,12 +14,20 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P4 | Measure the cost per command | open | Not started; fix only if it shows |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
+| P9 | Memory-mapped history | researched | Try a smaller borrowed buffer, then bound retained pages |
+| P10 | Connections and resume latency | researched | Measure through first painted text before trying handshake overlap |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
+| 186 | Background compaction | in progress | Build and test a local preview with safe adoption of work |
+| 187 | In-memory side conversations | in progress | Build a bounded, memory-only `/btw` preview with follow-ups |
+| 188 | Headless runs | in progress | Test small improvements for local scripts and reviews |
+| 189 | MCP, skills and plugin hooks | researched | Defer implementation to a general MCP upgrade |
+| 190 | Multiple logins | open | Study explicit account selection and isolation |
+| 191 | Git worktrees | open | Explore how to show, branch and move work |
 
-Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused; `P1` to `P8` are the performance lane. **(from Claude)** marks intent the owner has not stated.
+Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 
 ## Direction
 
@@ -43,7 +51,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 - MCP: resource subscriptions and resource-template mentions; Codex has neither ([MCP design](../design/mcp.md)).
 - Compaction: compact with the old model before a switch to a smaller window, as Codex; Claude Code's "Compact Instructions".
 - `/config`: `/config key=value`, a search field, more rows (network access, the reviewer).
-- From the Pi study (2026-10-03): `/btw` side questions, OpenTelemetry export, a `statusLine` command.
+- From the Pi study (2026-10-03), OpenTelemetry export and a `statusLine` command. Side questions moved to 187.
 - Owner: the GitHub description still says "running on unreal-agent" (checked 2026-10-04).
 - Owner decision: a PreToolUse "allow" beats `approval_policy = "never"` today; keep it, or let `never` win.
 - Owner decision: remove the legacy `UAGENT_CONFIG` and `UAGENT_STATE_DIR` warnings (`internal/home/home.go`).
@@ -83,6 +91,22 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-02 · Added (1eaffac1).
 
+### P9 · Memory-mapped history
+
+Folder: [P9-mapped-history](P9-mapped-history/README.md).
+
+**Intent.** Measure how close browsing any session can get to zero extra heap and allocation churn. Compare memory mapping of the current JSONL records with the existing paged reader. Count resident pages as well as Go heap.
+
+**Progress.** 2026-12-16 · On 197 synthetic runs, borrowing lines and mapping each cut total allocation in half. Both retained about 4.4 MiB. No change to the reader.
+
+### P10 · Connections and resume latency
+
+Folder: [P10-resume-latency](P10-resume-latency/README.md).
+
+**Intent.** Revisit connection reuse and faster resumes periodically. Separate opening a session, preparing its first request and waiting for the first reply.
+
+**Progress.** 2026-12-16 · Compared connection lifetimes and fallback with Codex. The study proposes a recurring cold and warm resume benchmark. No timing claims yet.
+
 ### 116 · A new name for uah
 
 **Intent.** The owner, 2026-10-03: a new name, to finish distancing uah from Unreal Agent: a harness shaped by benchmarking, exploration, and tuning to different uses.
@@ -110,6 +134,46 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-12-12 · Added.
+
+### 186 · Background compaction
+
+View: [Compaction](COMPACTION-VIEW.md).
+
+**Intent.** Let work continue while a summary is prepared. Keep a single coherent conversation, including messages and results that arrive during preparation. Watch memory and the cost of unused summaries.
+
+**Progress.** 2026-12-16 · Added after comparing Codex with the current compactor.
+
+### 187 · In-memory side conversations
+
+**Intent.** Ask a side question with `/btw` and ask follow-ups there. Keep the entire exchange in bounded memory only. Leave the main conversation alone. No saved side session, resume or fork from it.
+
+**Progress.** 2026-12-16 · Promoted from Later.
+
+### 188 · Headless runs
+
+**Intent.** Pick the inexpensive local improvements for `uah exec` and `uah review` from the Codex comparison. Exclude cloud and voice.
+
+**Progress.** 2026-12-16 · Check existing flags, event coverage and scripted completion first.
+
+### 189 · MCP, skills and plugin hooks
+
+Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
+
+**Intent.** Study server-side background tasks, deferred tools, grouped skills and plugin hooks together. Keep implementation for a future general MCP upgrade.
+
+**Progress.** 2026-12-16 · Compared SDK and protocol support with Codex. Keep accepted tasks out of retries, qualify skills before deduplication and require explicit hook trust.
+
+### 190 · Multiple logins
+
+**Intent.** Explore keeping multiple logins available without confusing the active account or the account used by an existing session.
+
+**Progress.** 2026-12-16 · Start with explicit named profiles. Pin each open session to one identity. Keep its credentials, limits, sockets and continuation state separate. Ask before changing the account that will receive existing history. See [P10](P10-resume-latency/research.md).
+
+### 191 · Git worktrees
+
+**Intent.** Make the active worktree and branch obvious. Consider how a user could start a branch, work in a separate tree or move work between trees while preserving what belongs to each conversation.
+
+**Progress.** 2026-12-16 · Show the worktree root and branch in the footer and picker, including detached HEAD. Offer a clean new branch in a sibling tree. Make moving an explicit handoff at an idle boundary, with a preview of dirty files, running tools and new workspace trust. Keep original history anchored to its tree. Never auto-stash, delete a tree or transfer permissions silently.
 
 ## Done
 

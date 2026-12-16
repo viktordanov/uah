@@ -1,6 +1,6 @@
 # View of the ledger: compaction
 
-Started 2026-12-02, last updated 2026-12-13. [Ledger](LEDGER.md) holds intent and progress. [Bugs](BUGS-VIEW.md) holds the bug reports.
+Started 2026-12-02, last updated 2026-12-16. [Ledger](LEDGER.md) holds intent and progress. [Bugs](BUGS-VIEW.md) holds the bug reports.
 
 Marks: `[done]` finished · `[run]` an agent is working now · `[wait]` waits for the owner · `[next]` can start · `[later]` depends on something unfinished.
 
@@ -29,6 +29,8 @@ COMPACTION-VIEW
 │   ├── S1c (today's uah + 4k ledger): best, +0.9k tokens                     [done]
 │   ├── E6: real tasks, 12/12 either way, cost equal                          [done]
 │   └── 8k ledger is the default, released in v1.19.0 (1eaf8461)              [done]
+│
+├── 4. Prepare compaction in the background ── 186                            [run]
 │
 └── done
     └── 163 compaction loop fix: released in v1.18.1                          [done]
@@ -61,6 +63,7 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 | # | Item | Mark | Outcome |
 |---|---|---|---|
 | 173 | Verified tool outcomes | `[done]` | Local merge 62e52239 keeps late results and resolves failures by job ID |
+| 186 | [Background compaction](LEDGER.md#186--background-compaction) | `[run]` | Preserve new work while preparing a summary and measure the cost of discarded work. |
 | P3 | [Checkpoint resume](../design/state.md#checkpoint-resume) | `[done]` | Merge 51ac15b2 preserves the original log and recovers interrupted forks. Full replay and checkpoint resume sent the same 226 inputs. |
 
 ## Order (from Claude)
