@@ -182,12 +182,40 @@ func survivingClears(records []compaction.Record, items []sessionstore.Item, cut
 		}
 	}
 
+	legacyRemoved := false
 	return slices.DeleteFunc(records, func(r compaction.Record) bool {
+		if r.Trigger == compaction.TriggerClear {
+			legacyRemoved = r.Floor > 0 && r.ResetContext == "" && r.ClearBaseline == "" &&
+				legacyClearRemoved(items, cuts, r.At)
+		}
 		if r.ResetContext != "" {
 			return removed[r.ResetContext]
 		}
-		return r.ClearBaseline != "" && removed["developer:"+r.ClearBaseline]
+		if r.ClearBaseline != "" {
+			return removed["developer:"+r.ClearBaseline]
+		}
+
+		return legacyRemoved && r.Floor > 0
 	})
+}
+
+// Older clears did not record an anchor. Use the last response still
+// visible when the clear was written. A developer update may already
+// belong to the next task. With no evidence of a cut, keep the clear.
+func legacyClearRemoved(items []sessionstore.Item, cuts compaction.Cuts, at time.Time) bool {
+	before := slices.IndexFunc(cuts, func(c compaction.Rewind) bool { return c.At.After(at) })
+	if before < 0 {
+		return false
+	}
+	for _, item := range slices.Backward(items) {
+		seq := uint64(item.Sequence)
+		if item.Kind != sessionstore.ItemModelResponse || item.RecordedAt.IsZero() || item.RecordedAt.After(at) ||
+			cuts[:before].Hides(seq) {
+			continue
+		}
+		return cuts[before:].Hides(seq)
+	}
+	return false
 }
 
 // Rewound clears were removed at store open. A stale summary may fall
