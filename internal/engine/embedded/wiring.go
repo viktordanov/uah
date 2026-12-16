@@ -260,7 +260,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		Inbox:                 a.inputs,
 		Restored:              s.restored,
 		Recovery:              s.recovery(),
-		UnrecordedCallError:   errUnknownOutcome.Error(),
+		UnrecordedCallError:   operation.ErrUnknownOutcome.Error(),
 		RequestContext:        s.log.bindCursor,
 		Sessions:              s.store,
 		ContextBuilder:        builder,

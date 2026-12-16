@@ -5,8 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/viktordanov/uah-core/harness/llm"
-	"github.com/viktordanov/uah-core/harness/llm/clients/ollama"
-	"github.com/viktordanov/uah-core/harness/llm/clients/openaicodex"
+	"github.com/viktordanov/uah-core/harness/llm/clients"
 	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
 	"github.com/viktordanov/uah-core/harness/primitives"
 )
@@ -42,8 +41,7 @@ type ClientConfig struct {
 	socket *responsesapi.WebSocketTransport
 }
 
-// Provider mirrors unreal-agent-runner v0.1.1's provider table
-// (cmd/internal/agentrunner/providers.go).
+// Provider combines core defaults with the engine's client and advisor policy.
 type Provider struct {
 	Name         string
 	BaseURL      string
@@ -93,16 +91,35 @@ func AdvisorProvider(name string) bool {
 // DefaultProviders are the runner's providers, with clients whose retries
 // the engine can watch (clients.go).
 func DefaultProviders() []Provider {
-	return []Provider{
-		{Name: "ollama", BaseURL: ollama.BaseURL, NewClient: noPriority(ollamaClient)},
-		{
-			Name: "openai", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-6-astra",
-			APIKeyEnv: "OPENAI_API_KEY", Priority: true, WebSearch: true, RemoteCompaction: true, NewClient: openaiClient,
-		},
-		{Name: "openai-codex", BaseURL: openaicodex.BaseURL, Priority: true, WebSearch: true, RemoteCompaction: true, Advisor: true, NewClient: codexClient},
-		{Name: "openrouter", BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", NewClient: noPriority(openrouterClient)},
-		{Name: "fireworks", BaseURL: "https://api.fireworks.ai/inference/v1", APIKeyEnv: "FIREWORKS_API_KEY", NewClient: noPriority(fireworksClient)},
+	catalog := clients.DefaultProviders()
+	providers := make([]Provider, 0, len(catalog))
+	for _, p := range catalog {
+		var build func(ClientConfig) (Client, error)
+		switch p.Name {
+		case "ollama":
+			build = ollamaClient
+		case "openai":
+			build = openaiClient
+		case "openai-codex":
+			build = codexClient
+		case "openrouter":
+			build = openrouterClient
+		case "fireworks":
+			build = fireworksClient
+		default:
+			continue // a core provider also needs a host client
+		}
+		if !p.Priority {
+			build = noPriority(build)
+		}
+		providers = append(providers, Provider{
+			Name: p.Name, BaseURL: p.BaseURL, DefaultModel: p.DefaultModel, APIKeyEnv: p.APIKeyEnvironment,
+			Priority: p.Priority, WebSearch: p.WebSearch, RemoteCompaction: p.RemoteCompaction,
+			Advisor: p.Name == "openai-codex", NewClient: build,
+		})
 	}
+
+	return providers
 }
 
 // noPriority refuses priority processing, for a provider without it.

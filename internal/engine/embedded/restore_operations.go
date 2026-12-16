@@ -2,8 +2,6 @@ package embedded
 
 import (
 	"context"
-	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,8 +12,6 @@ import (
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 )
-
-var errUnknownOutcome = errors.New("the call was interrupted and its outcome is unknown. It was not repeated. Check its effects before trying again")
 
 // durableDispatch makes Ready durable before the manager can cause an
 // external effect. The coordinator records the entire batch before its
@@ -116,23 +112,7 @@ func restoreOperation(op operation.Operation) (operation.Operation, error) {
 	}
 	switch op.Type {
 	case operation.TypeShell:
-		state, err := operation.DecodeShellState(op)
-		if err != nil {
-			return op, err
-		}
-		// Older journals can include the create phases. Like Ready they
-		// would launch the command. Process and read_out have their own
-		// safe recovery, including reading captured output after exit.
-		switch state.Phase {
-		case "", operation.ShellPhaseCreateDirectory, operation.ShellPhaseCreateOut, operation.ShellPhaseCreateErr:
-			state.Phase = ""
-			state.TerminalError, state.ErrorTruncated = operation.BoundOutput(errUnknownOutcome.Error(), op.MaxOutputLength)
-			op.Status = operation.StatusFailed
-			op.State, err = json.Marshal(state)
-			if err != nil {
-				return op, fmt.Errorf("encode interrupted command: %w", err)
-			}
-		}
+		return operation.RecoverShell(op)
 	case operation.TypeRemoteJob:
 		state, err := operation.DecodeRemoteJobState(op)
 		if err != nil {
@@ -147,7 +127,7 @@ func restoreOperation(op operation.Operation) (operation.Operation, error) {
 		if op.Status == operation.StatusAwaiting && state.Plan.Type != engine.PatchPlanType {
 			return op, nil
 		}
-		failed, err := operation.FailRemoteJob(op, errUnknownOutcome)
+		failed, err := operation.FailRemoteJob(op, operation.ErrUnknownOutcome)
 		if err != nil {
 			return op, err
 		}
