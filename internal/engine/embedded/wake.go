@@ -37,7 +37,7 @@ type progressBuilder struct {
 
 	deadline bool
 	pending  map[string][]llm.ToolResultOutput
-	rebuild  bool
+	built    map[string][]llm.ToolResultOutput
 }
 
 func withReplayableProgress(builder contextbuilder.Builder, wake *coordinator.WakePolicy, desktopBridge bool) contextbuilder.Builder {
@@ -66,22 +66,20 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 	b.Builder.AddToolResult(id, payload, running)
 }
 
-// An adaptive effort update commits the turn, then immediately builds
-// the same request a second time with the configuration item appended.
-func (b *progressBuilder) AddConfigurationUpdate(effort llm.ReasoningEffort) {
-	b.Builder.AddConfigurationUpdate(effort)
-	b.rebuild = true
-}
-
-func (b *progressBuilder) Commit() {
-	b.Builder.Commit()
-	if !b.rebuild {
-		clear(b.pending)
+// A committed request can still be rebuilt for an effort change or
+// canceled by a steer during consent. Only a response consumes progress.
+// Deadlines that fired during inference belong to the next request.
+func (b *progressBuilder) AddModelResponse(response llm.Response) {
+	for id := range b.built {
+		delete(b.pending, id)
 	}
+	b.built = nil
+	b.Builder.AddModelResponse(response)
 }
 
 func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 	result, err := b.Builder.Build()
+	b.built = maps.Clone(b.pending)
 	remaining := maps.Clone(b.pending)
 	for i := len(result.Request.Input) - 1; i >= 0 && len(remaining) != 0; i-- {
 		r, ok := result.Request.Input[i].Data.(llm.ToolResult)
@@ -93,10 +91,6 @@ func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 		if ok {
 			delete(remaining, r.CallID)
 		}
-	}
-	if b.rebuild {
-		clear(b.pending)
-		b.rebuild = false
 	}
 
 	return result, err

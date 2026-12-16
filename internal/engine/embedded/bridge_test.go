@@ -39,7 +39,36 @@ func TestBridge_ComputerUse(t *testing.T) {
 	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
 		t.Run(string(mode), func(t *testing.T) { testDesktopCLI(t, mode, bin) })
 	}
+	t.Run("steer", func(t *testing.T) { testDesktopSteer(t, bin) })
 	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin) })
+}
+
+func testDesktopSteer(t *testing.T, bin string) {
+	t.Helper()
+	const command = `./uah tool call computer_use '{"action":"list_apps"}'`
+	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"})
+	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
+	eng := bridgeEngine(t, e, func(c *embedded.Config) {
+		c.MCP, c.ComputerUse, c.WakeHold = nil, true, time.Second
+	})
+	s, err := session.Open(t.Context(), eng, session.Options{
+		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
+	})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("start command")
+	require.NoError(t, err)
+	prompt := ev.until("script consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, 1500*time.Millisecond, 20*time.Millisecond)
+	_, err = s.SteerNow("show progress")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 2)
+	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
+	ev.finished()
+	steer := e.llm.Requests()[1]
+	require.Contains(t, steer.UserTexts, "show progress")
+	require.Contains(t, strings.Join(steer.ToolOutputs, " "), "kill -- -")
 }
 
 func testDesktopClear(t *testing.T, bin string) {

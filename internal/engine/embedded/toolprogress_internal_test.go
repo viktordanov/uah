@@ -52,6 +52,7 @@ func TestDesktopDeadlineEffortUpdate(t *testing.T) {
 	request, err := b.Build()
 	require.NoError(t, err)
 	require.Equal(t, payload, request.Request.Input[1].Data.(llm.ToolResult).Output)
+	b.AddModelResponse(llm.Response{Stop: llm.StopComplete})
 	later, err := b.Build()
 	require.NoError(t, err)
 	require.Equal(t, contextbuilder.ToolCallRunningPayload, later.Request.Input[1].Data.(llm.ToolResult).Output[0].Value)
