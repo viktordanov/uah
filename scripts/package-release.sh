@@ -40,9 +40,12 @@ if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
 fi
 export SOURCE_DATE_EPOCH
 
-# GNU tar: macOS needs gtar (brew install gnu-tar).
+# GNU tar where there is one (gtar on macOS), else macOS's own bsdtar; each
+# is given the same fixed order, times, and owner below.
 tar_bin=tar
 if command -v gtar >/dev/null; then tar_bin=gtar; fi
+tar_flavor=bsd
+if "$tar_bin" --version 2>/dev/null | grep -q "GNU tar"; then tar_flavor=gnu; fi
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 mkdir -p "$output"
@@ -79,15 +82,32 @@ for entry in "${targets[@]}"; do
     install -m 644 "$root/$doc" "$dir/$doc"
   done
 
-  # --sort=name fixes the member order, --mtime fixes every timestamp, the
-  # owner options remove the build account, and `gzip -n` removes the
+  # The member order, every timestamp, and the owner are fixed, so the
+  # build account and clock leave no trace, and `gzip -n` removes the
   # compressor's own name and timestamp.
-  "$tar_bin" \
-    --format=gnu \
-    --sort=name \
-    --mtime="@${SOURCE_DATE_EPOCH}" \
-    --owner=0 --group=0 --numeric-owner \
-    -C "$staging" -cf - "$prefix" | gzip -n -9 >"$output/$asset"
+  if [ "$tar_flavor" = gnu ]; then
+    "$tar_bin" \
+      --format=gnu \
+      --sort=name \
+      --mtime="@${SOURCE_DATE_EPOCH}" \
+      --owner=0 --group=0 --numeric-owner \
+      -C "$staging" -cf - "$prefix" | gzip -n -9 >"$output/$asset"
+  else
+    # bsdtar has no --sort or --mtime: it takes the members in the order
+    # listed, without recursing, and the files carry the commit's time.
+    # COPYFILE_DISABLE and the --no-* options keep macOS's extended
+    # attributes and ._ files out.
+    stamp="$(date -u -r "$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S 2>/dev/null || date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S)"
+    (cd "$staging" && find "$prefix" -exec env TZ=UTC touch -h -t "$stamp" {} +)
+    members=()
+    while IFS= read -r m; do members+=("$m"); done < <(cd "$staging" && find "$prefix" | LC_ALL=C sort)
+    COPYFILE_DISABLE=1 "$tar_bin" \
+      --format=gnutar \
+      --no-recursion \
+      --uid 0 --gid 0 --uname "" --gname "" \
+      --no-xattrs --no-acls --no-fflags --no-mac-metadata \
+      -C "$staging" -cf - "${members[@]}" | gzip -n -9 >"$output/$asset"
+  fi
   (cd "$output" && sha256 "$asset" >"${asset}.sha256")
   echo "$output/$asset"
 done

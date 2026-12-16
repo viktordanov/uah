@@ -37,7 +37,7 @@ In a fresh clone without sibling libraries, copy in any uncommitted pins and che
 
 ## 3. Check the release candidate
 
-On the integration branch, fetch and verify `git merge-base --is-ancestor origin/main HEAD`. Review `git status -sb`. Packaging on macOS needs GNU tar (`gtar`).
+On the integration branch, fetch and verify `git merge-base --is-ancestor origin/main HEAD`. Review `git status -sb`. Packaging works with macOS's own tar; it uses GNU tar where there is one, as in CI.
 
 ```sh
 go test -race -count=1 ./...
