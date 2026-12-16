@@ -161,6 +161,11 @@ func TestDesktopDeadlineDisplacedBeforeCommit(t *testing.T) {
 	require.Contains(t, progress, "second tail")
 	require.Contains(t, progress, `"cli" (occurrence 2)`)
 	require.NotContains(t, progress, "summary")
+	rec, err := compaction.NewRecordCovering(req.Request.Input, 2, "first finished", compaction.TriggerAuto, "test", time.Now())
+	require.NoError(t, err)
+	c.record = &rec
+	_, view = c.applyPinned(ctx, req.Request.Input)
+	require.Contains(t, view[len(view)-1].Data.(llm.Message).Text, `"cli" (occurrence 1)`)
 	clear, err := compaction.NewClear(req.Request.Input, time.Now())
 	require.NoError(t, err)
 	c.record = &clear

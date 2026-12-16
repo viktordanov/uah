@@ -219,7 +219,7 @@ func (b *progressBuilder) bind(next requestBinder) requestBinder {
 // A summary or a same-ID completion can remove the running placeholder.
 // Deliver the update like a late result, only in this request, and only
 // if the call itself survived the last clear.
-func detachedProgress(ctx context.Context, view []llm.Item, floor, covered int) []llm.Item {
+func detachedProgress(ctx context.Context, view []llm.Item, floor int, covered []llm.Item) []llm.Item {
 	request := currentProgress(ctx)
 	if request == nil {
 		return view
@@ -227,17 +227,17 @@ func detachedProgress(ctx context.Context, view []llm.Item, floor, covered int) 
 	built := request.deadlines
 	var updates []marker
 	for at, p := range built {
-		if p.call > floor && p.result <= covered {
+		if p.call > floor && p.result <= len(covered) {
 			updates = append(updates, at)
 		}
 	}
 	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(built[a].call, built[b].call) })
 	for _, at := range updates {
 		update := built[at]
-		if update.call > covered {
+		if update.call > len(covered) {
 			// A displaced slot belongs to a still-visible call, not to
 			// the earlier result that took the slot in the builder.
-			text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, at.n, update.output[0].Value)
+			text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, visibleOccurrence(at, covered), update.output[0].Value)
 			view = append(view, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: text}})
 			continue
 		}
@@ -247,6 +247,16 @@ func detachedProgress(ctx context.Context, view []llm.Item, floor, covered int) 
 	}
 
 	return view
+}
+
+func visibleOccurrence(at marker, covered []llm.Item) int {
+	for _, item := range covered {
+		if call, ok := item.Data.(llm.ToolCall); ok && call.CallID == at.id {
+			at.n--
+		}
+	}
+
+	return at.n
 }
 
 // wakePolicy is the coordinator's wake policy: the model is not woken just
