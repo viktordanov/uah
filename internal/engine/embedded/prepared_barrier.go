@@ -261,6 +261,11 @@ func (c *compactor) beginResponse(ctx context.Context, req llm.Request, opts llm
 			pinned = context.WithValue(pinned, permissionsPreparedKey{}, true)
 		}
 		retry, err := c.claimResponse(ctx, func() error {
+			if r := currentProgress(ctx); r != nil && r.discardedOnly {
+				// Consume the discarded deadlines on this local response.
+				// Unlike a superseded request, there is nothing to rebuild.
+				return errDesktopHeld
+			}
 			if permissions {
 				candidate = c.next.permissions(pinned, base)
 			}

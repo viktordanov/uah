@@ -43,9 +43,38 @@ func TestBridge_ComputerUse(t *testing.T) {
 	t.Run("deadline", func(t *testing.T) { testDesktopDeadline(t, bin, false) })
 	t.Run("follow-up", func(t *testing.T) { testDesktopFollowUp(t, bin) })
 	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin) })
+	t.Run("cleared-deadline", func(t *testing.T) { testClearedDeadline(t, bin) })
 }
 
 const desktopTestHold = 3 * time.Second
+
+func testClearedDeadline(t *testing.T, bin string) {
+	t.Helper()
+	const command = `./uah tool call computer_use '{"action":"list_apps"}'
+while [ ! -f release ]; do sleep 0.02; done`
+	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "fresh answer"}, fakellm.Reply{Text: "done"})
+	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
+	eng := bridgeEngine(t, e, func(c *embedded.Config) {
+		c.MCP, c.ComputerUse, c.WakeHold = nil, true, desktopTestHold
+	})
+	s, err := session.Open(t.Context(), eng, session.Options{
+		Settings: e.settings().WithMode(approval.ModeYolo), Interactive: true, Yolo: true,
+	})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("start old script")
+	require.NoError(t, err)
+	ev.until("script consent", isA[session.ApprovalRequested])
+	require.NoError(t, s.Clear())
+	_, err = s.SteerNow("fresh task")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 2)
+	require.Contains(t, e.llm.Requests()[1].UserTexts, "fresh task")
+	require.Never(t, func() bool { return len(e.llm.Requests()) > 2 }, desktopTestHold+500*time.Millisecond, 20*time.Millisecond)
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0o600))
+	ev.finished()
+}
 
 func testDesktopFollowUp(t *testing.T, bin string) {
 	t.Helper()

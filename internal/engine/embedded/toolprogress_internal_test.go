@@ -3,6 +3,7 @@ package embedded
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
@@ -215,6 +217,67 @@ func TestDesktopDeadlineSummary(t *testing.T) {
 	c.record = &clear
 	_, view = c.applyPinned(ctx, request.Request.Input)
 	require.Len(t, view, 1, "clear must discard the update")
+}
+
+func TestDesktopDeadlineDiscardedWake(t *testing.T) {
+	for _, event := range []string{"alone", "empty reply", "steer", "result", "deadline"} {
+		t.Run(event, func(t *testing.T) {
+			h := newToolHistory()
+			wake := wakePolicy(time.Second, 0, 0, nil)
+			b := withReplayableProgress(contextbuilder.NewBuilder(), &wake, h)
+			bind := b.bind(func(ctx context.Context, _ session.TurnID) context.Context { return ctx })
+			ops := startDeadlineShell(t, h, "old", "old-job", b)
+			old, err := b.Build()
+			require.NoError(t, err)
+			b.Commit()
+			clear, err := compaction.NewClear(old.Request.Input, time.Now())
+			require.NoError(t, err)
+			clear.ClearedResults = []string{"cli"}
+			client := &recordingClient{}
+			sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+			require.NoError(t, err)
+			c := &compactor{ctx: t.Context(), next: sw, history: h, record: &clear, settled: true}
+			steer := func() {
+				require.NoError(t, b.AddExternalInput(inbox.Input{Kind: inbox.InputExternal, Payload: []byte(`"fresh"`)}))
+			}
+			steer()
+			fresh, err := b.Build()
+			require.NoError(t, err)
+			b.Commit()
+			_, _ = c.applyPinned(bind(t.Context(), "fresh"), fresh.Request.Input)
+			reply := llm.Response{}
+			if event != "empty reply" {
+				reply.Output = []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "answered"}}}
+			}
+			b.AddModelResponse(reply)
+			switch event {
+			case "steer":
+				steer()
+			case "result":
+				b.AddToolResult("sibling", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "done"}}, false)
+			case "deadline":
+				newOps := startDeadlineShell(t, h, "new", "new-job", b)
+				wake.Progress(newOps)
+				b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "visible"}}, false)
+			}
+			wake.Progress(ops)
+			b.AddToolResult("cli", []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "discarded"}}, false)
+			request, err := b.Build()
+			require.NoError(t, err)
+			b.Commit()
+			resp, err := c.Respond(bind(t.Context(), "deadline"), request.Request, llm.RequestOptions{})
+			require.NoError(t, err)
+			if event == "alone" || event == "empty reply" {
+				require.Empty(t, client.reqs)
+				require.Equal(t, llm.StopComplete, resp.Stop)
+			} else {
+				require.Len(t, client.reqs, 1)
+				require.NotContains(t, fmt.Sprint(client.reqs[0].Input), "discarded")
+			}
+			b.AddModelResponse(resp)
+			require.Empty(t, b.pending)
+		})
+	}
 }
 
 func TestDesktopDeadlineEffortUpdate(t *testing.T) {

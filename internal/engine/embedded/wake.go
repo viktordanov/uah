@@ -55,8 +55,9 @@ type deadlineUpdate struct {
 // Positions refer to the projected history before adding any notices.
 // A different compaction starts a new prefix, including after /clear.
 type progressPrefix struct {
-	record *compaction.Record
-	notes  []progressNote
+	record  *compaction.Record
+	notes   []progressNote
+	through int // raw items already answered, including an empty reply
 }
 
 type progressNote struct {
@@ -127,6 +128,7 @@ func (b *progressBuilder) AddToolResult(id string, payload []llm.ToolResultOutpu
 func (b *progressBuilder) AddModelResponse(response llm.Response) {
 	if b.request != nil && b.request.projected != nil && !b.request.skipped.Load() {
 		b.sent = *b.request.projected
+		b.sent.through += len(response.Output)
 		for at := range b.built {
 			delete(b.pending, at)
 		}
@@ -165,12 +167,13 @@ func (b *progressBuilder) Build() (contextbuilder.Result, error) {
 type progressRequestKey struct{}
 
 type progressRequest struct {
-	deadlines map[marker]deadlineUpdate
-	prior     progressPrefix
-	projected *progressPrefix
-	routing   *turnTail
-	changed   chan struct{}
-	skipped   atomic.Bool
+	deadlines     map[marker]deadlineUpdate
+	prior         progressPrefix
+	projected     *progressPrefix
+	routing       *turnTail
+	changed       chan struct{}
+	skipped       atomic.Bool
+	discardedOnly bool
 }
 
 func currentProgress(ctx context.Context) *progressRequest {
@@ -214,7 +217,7 @@ func (r *progressRequest) project(view, raw []llm.Item, record *compaction.Recor
 	if r == nil {
 		return view
 	}
-	prefix := &progressPrefix{record: record}
+	prefix := &progressPrefix{record: record, through: len(raw)}
 	r.projected = prefix
 	// A fresh preparation after a live clear can shorten even the same
 	// record's tail. Never splice old positions into a shorter view.
@@ -227,6 +230,8 @@ func (r *progressRequest) project(view, raw []llm.Item, record *compaction.Recor
 			updates = append(updates, at)
 		}
 	}
+	r.discardedOnly = len(r.deadlines) != 0 && len(updates) == 0 &&
+		!r.hasFreshInput(raw, record, history)
 	slices.SortFunc(updates, func(a, b marker) int { return cmp.Compare(r.deadlines[a].call, r.deadlines[b].call) })
 	for _, at := range updates {
 		item := r.deadlines[at].note(at, raw, record, history)
@@ -253,6 +258,34 @@ func (r *progressRequest) project(view, raw []llm.Item, record *compaction.Recor
 	}
 
 	return append(out, view[start:]...)
+}
+
+// A filtered deadline is not a reason to answer an old message again.
+// Check the new tail, not the summary or the user-role progress notes.
+func (r *progressRequest) hasFreshInput(raw []llm.Item, record *compaction.Record, history *toolHistory) bool {
+	start := max(record.Floor+1, r.prior.through)
+	if start >= len(raw) {
+		return false
+	}
+	tail := turnTail{}.after(raw[start:])
+	if tail.User || !tail.Results {
+		return tail.User
+	}
+	if start <= record.Covered {
+		// A compaction since the last answer may summarize a new result.
+		return true
+	}
+	rec := *record
+	history.alignDesktopTail(&rec, raw)
+	before := compaction.ProjectTail(raw[1+rec.Covered:start], rec)
+	after := compaction.ProjectTail(raw[1+rec.Covered:], rec)
+	for _, item := range after[min(len(before), len(after)):] {
+		if item.Type == llm.ItemToolResult || compaction.IsUserMessage(item) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (update deadlineUpdate) note(at marker, raw []llm.Item, record *compaction.Record, history *toolHistory) llm.Item {
