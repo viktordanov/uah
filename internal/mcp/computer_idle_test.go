@@ -366,7 +366,7 @@ func TestComputerIdleAmbiguous(t *testing.T) {
 }
 
 func TestComputerIdleFreshConsent(t *testing.T) {
-	for _, mode := range []string{"missing", "declined", "cleared", "withdrawn"} {
+	for _, mode := range []string{"missing", "declined", "reason", "cleared", "withdrawn"} {
 		t.Run(mode, func(t *testing.T) {
 			var sent atomic.Int32
 			var c *Computer
@@ -376,7 +376,7 @@ func TestComputerIdleFreshConsent(t *testing.T) {
 				}
 				if mode != "missing" {
 					want := "accept"
-					if mode == "declined" || mode == "withdrawn" {
+					if mode == "declined" || mode == "withdrawn" || mode == "reason" {
 						want = "decline"
 					}
 					if err := idleForm(t, ctx, r, "get_app_state", want); err != nil {
@@ -393,13 +393,16 @@ func TestComputerIdleFreshConsent(t *testing.T) {
 					assert.ErrorIs(t, ctx.Err(), context.Canceled)
 					return approval.Decline
 				}
+				if mode == "reason" {
+					return approval.DeclineBecause("declined by reviewer")
+				}
 				if mode == "declined" {
 					return approval.Decline
 				}
 				return approval.Approve
 			})
 			out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
-			want := map[string]string{"missing": "approval form", "declined": "not approved", "cleared": "context changed", "withdrawn": "approval was withdrawn"}
+			want := map[string]string{"missing": "approval form", "declined": "not approved", "reason": "not approved", "cleared": "context changed", "withdrawn": "approval was withdrawn"}
 			require.ErrorContains(t, err, want[mode])
 			assert.NotContains(t, err.Error(), "private")
 			assert.NotContains(t, err.Error(), "Confirmations Policy")

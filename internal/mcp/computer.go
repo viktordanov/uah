@@ -418,7 +418,8 @@ func (c *Computer) askConsent(ctx context.Context, p approval.Prompt) (allowed, 
 	allowed = answer == approval.Approve || answer == approval.ApproveAppSession && p.ComputerAccess.Session ||
 		answer == approval.ApproveAppAlways && p.ComputerAccess.Always
 
-	return allowed, allowed || answer == approval.Decline
+	_, reason := answer.DeclineReason()
+	return allowed, allowed || answer == approval.Decline || reason
 }
 
 func (c *Computer) metadata() sdk.Meta {
