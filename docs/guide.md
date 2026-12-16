@@ -544,7 +544,7 @@ uah tool call computer_use '{"action":"type","app":"TextEdit","text":"Hello from
 uah tool call computer_use '{"action":"inspect","app":"TextEdit"}'
 ```
 
-The first action asks you to allow that command and its children to use Computer Use. They can receive app contents and control apps under your usual per-app permissions, including saved grants. Run one action at a time and stop on error. Each new command must inspect the app before sending input. After a script inspects an app, the agent must inspect again before sending input directly. Scripts receive text; use the direct tool for screenshots. Background shells cannot call `computer_use`.
+The first action asks you to allow that command and its children to use Computer Use. They can receive app contents and control apps under your usual per-app permissions, including saved grants. The command prompt applies even in yolo mode. Declining it blocks further desktop attempts by that command. `/clear` revokes the command’s desktop access and keeps its late output out of the new context. Run one action at a time and stop on error. Each new command must inspect the app before sending input. After a script inspects an app, the agent must inspect again before sending input directly. Scripts receive text; use the direct tool for screenshots. Background shells cannot call `computer_use`.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 
