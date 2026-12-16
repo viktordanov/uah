@@ -10,8 +10,12 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 )
 
+func inlineInput(result *sdk.CallToolResult) bool {
+	return result.NeedsInput() || result.InputRequests != nil || result.RequestState != ""
+}
+
 func standaloneFailure(result *sdk.CallToolResult) bool {
-	return result.IsError && result.StructuredContent == nil && !result.NeedsInput() && len(result.InputRequests) == 0 && result.RequestState == ""
+	return result.IsError && result.StructuredContent == nil
 }
 
 // Match the entire error before stripping a manual or converting content.

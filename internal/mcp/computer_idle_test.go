@@ -23,6 +23,11 @@ func idleComputer(t *testing.T, handler func(context.Context, *sdk.CallToolReque
 	t.Helper()
 	server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
 	server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, handler)
+	return idleClient(t, server, confirm)
+}
+
+func idleClient(t *testing.T, server *sdk.Server, confirm approval.Ask) *Computer {
+	t.Helper()
 	client, peer := sdk.NewInMemoryTransports()
 	ss, err := server.Connect(t.Context(), peer, nil)
 	require.NoError(t, err)
@@ -52,6 +57,43 @@ func idleForm(t *testing.T, ctx context.Context, r *sdk.CallToolRequest, tool, w
 
 func idleError() *sdk.CallToolResult {
 	return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: idleNotice}}}
+}
+
+func TestComputerRejectsInlineRetry(t *testing.T) {
+	for _, args := range []string{`{"action":"inspect","app":"Notes"}`, `{"action":"key","app":"Notes","text":"Return"}`} {
+		t.Run(args, func(t *testing.T) {
+			server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
+			var sent atomic.Int32
+			// Return the inline request on the wire, bypassing the
+			// server SDK's conversion to a legacy elicitation.
+			server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+				return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+					params, ok := req.GetParams().(*sdk.CallToolParamsRaw)
+					if method != "tools/call" || !ok || params.Name != "js" {
+						return next(ctx, method, req)
+					}
+					if sent.Add(1) > 1 {
+						return idleError(), nil
+					}
+					var result sdk.CallToolResult
+					err := json.Unmarshal([]byte(`{"resultType":"input_required"}`), &result)
+					result.InputRequests = sdk.InputRequestMap{"confirm": idlePermission("get_app_state")}
+					return &result, err
+				}
+			})
+			c := idleClient(t, server, func(_ context.Context, p approval.Prompt) approval.Answer {
+				if strings.Contains(p.Command, "press") {
+					return approval.Approve
+				}
+				return approval.Decline
+			})
+			out, err := c.Call(t.Context(), json.RawMessage(args))
+			require.EqualValues(t, 1, sent.Load())
+			require.ErrorContains(t, err, "additional input")
+			require.Empty(t, out)
+			require.Empty(t, c.observed)
+		})
+	}
 }
 
 func TestComputerIdleRead(t *testing.T) {

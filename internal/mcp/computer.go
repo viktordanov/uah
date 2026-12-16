@@ -213,7 +213,12 @@ func (c *Computer) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	client := sdk.NewClient(implementation, &sdk.ClientOptions{ElicitationHandler: c.elicit})
+	// Only runStep may retry a read. The SDK's inline input middleware
+	// otherwise resends tools/call, including input actions.
+	client := sdk.NewClient(implementation, &sdk.ClientOptions{
+		ElicitationHandler: c.elicit,
+		MultiRoundTrip:     &sdk.MultiRoundTripOptions{Disabled: true},
+	})
 	c.client, err = client.Connect(ctx, launch, &sdk.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err != nil {
 		return fmt.Errorf("start Codex computer use: %w", err)
@@ -271,6 +276,10 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	call.mu.Lock()
 	app, declined := call.approved, call.declined
 	call.mu.Unlock()
+	if err == nil && inlineInput(result) {
+		c.observed = observedApp{}
+		return Result{}, errors.New("desktop plugin requested additional input; discarded the result, do not repeat the action")
+	}
 	if err == nil && standaloneFailure(result) {
 		if c.runtime.requests.Load() == requests && computerIdleReset(result) {
 			c.observed = observedApp{}
@@ -507,7 +516,7 @@ func (c *Computer) Close() error {
 	result, err := c.client.CallTool(ctx, &sdk.CallToolParams{Name: "turn_ended", Meta: c.metadata(), Arguments: map[string]string{
 		"session_id": c.sessionID, "turn_id": c.turnID, "hook_event_name": event,
 	}})
-	if err == nil && result.IsError {
+	if err == nil && (result.IsError || inlineInput(result)) {
 		err = errors.New("desktop plugin rejected turn cleanup")
 	}
 	// On macOS, closing the REPL does not end the separate native app
