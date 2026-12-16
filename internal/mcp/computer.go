@@ -81,7 +81,8 @@ type observedApp struct {
 
 func (a observedApp) prompt(p approval.Prompt) approval.Prompt {
 	p.ComputerAccess = a.access
-	if a.display != "" && !strings.Contains(p.Command, fmt.Sprintf("%q", a.display)) {
+	action, _, _ := strings.Cut(p.Command, "\n")
+	if a.display != "" && !strings.Contains(action, fmt.Sprintf("%q", a.display)) {
 		p.Command = fmt.Sprintf("%q: %s", a.display, p.Command)
 	}
 	p.Justification = "App access allows reading and control. " + p.Justification

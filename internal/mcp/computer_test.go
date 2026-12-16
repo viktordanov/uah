@@ -535,6 +535,12 @@ func TestComputerRuntimeFallback(t *testing.T) {
 	check(first)
 }
 
+func TestComputerRecipientNamedAfterApp(t *testing.T) {
+	target := observedApp{display: "Notes"}
+	p := target.prompt(approval.Prompt{Command: "uah tool: Read \"com.apple.Notes\"\nCommand: \"Notes\""})
+	require.Contains(t, p.Command, `"Notes": uah tool: Read "com.apple.Notes"`)
+}
+
 func TestComputerListRecipient(t *testing.T) {
 	var prompts []approval.Prompt
 	c := NewComputer(t.Context(), "test", func(_ context.Context, p approval.Prompt) approval.Answer {
