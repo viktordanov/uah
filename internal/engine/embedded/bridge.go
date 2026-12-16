@@ -404,6 +404,8 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) 
 	if script == nil {
 		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
 	}
+	finish := s.desktop.prefetch.beginScriptAction()
+	defer finish()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(script.ctx, cancel) //nolint:contextcheck // cancel on command exit as well as socket disconnect

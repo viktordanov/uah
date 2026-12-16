@@ -166,6 +166,24 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	p.start(calls)
 }
 
+// A foreground command can enter desktop consent after Bash's wake
+// deadline was scheduled. Treat a wake during that interval like a wake
+// during a direct desktop job. The enclosing Bash still supplies the result.
+func (p *prefetcher) beginScriptAction() func() {
+	if p == nil {
+		return func() {}
+	}
+	p.mu.Lock()
+	p.desktopCount++
+	p.mu.Unlock()
+
+	return func() {
+		p.mu.Lock()
+		p.desktopCount--
+		p.mu.Unlock()
+	}
+}
+
 // A steer breaks the coordinator's hold. A refused competing call then
 // schedules an automatic follow-up. Complete that empty turn locally:
 // desktop completion supplies a new input and a fresh request with the

@@ -35,6 +35,7 @@ type commands struct {
 	groups          map[operation.ID]int
 	computer        *mcp.Computer
 	desktopFinished func(core.ToolFinished, string)
+	prefetch        *prefetcher
 	scripts         map[operation.ID]*desktopScript
 	bound           chan struct{} // wakes early socket clients when a shell starts or exits
 	// timers stop the commands at the limit; timedOut are the ones it

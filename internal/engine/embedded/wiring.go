@@ -224,6 +224,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	w.mcpRun.dispatched = opts.DesktopDispatched
 	if w.commands != nil {
 		w.commands.desktopFinished = opts.ScriptedDesktopFinished
+		w.commands.prefetch = prefetch
 	}
 	manager := operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor)
 	operations := durableDispatch{Manager: w.commands.wrap(withPolicyOperations(manager, w.opAllowed)), log: s.log}

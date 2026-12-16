@@ -155,6 +155,25 @@ func TestPrefetcherRestoredDesktop(t *testing.T) {
 	assert.Equal(t, int32(1), decisions.Load())
 }
 
+func TestPrefetcherScriptedDesktop(t *testing.T) {
+	p, registry, decided := newTestPrefetcher(t.Context())
+	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
+	finish := p.beginScriptAction()
+	p.observe("s", turn)
+	require.True(t, p.holdRequest)
+	p.steered = true
+	p.observe("s", turn)
+	require.False(t, p.holdRequest)
+	finish()
+	call := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "after"}
+	storeResponse(p, call)
+	require.Contains(t, translate(t, registry, call), "pending desktop action")
+	require.Zero(t, decided.Load())
+	p.observe("s", turn)
+	storeResponse(p, call)
+	require.Equal(t, "decided after", translate(t, registry, call))
+}
+
 func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
 	p, registry, decided := newTestPrefetcher(t.Context())
 	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{

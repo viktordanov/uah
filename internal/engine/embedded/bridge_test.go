@@ -59,6 +59,7 @@ echo finished`
 		c.MCP, c.ComputerUse = nil, true
 		if mode == approval.ModeWorkspace {
 			c.Sandbox.Mode = sandbox.WorkspaceWrite
+			c.WakeHold = time.Second
 		}
 		c.Approver = approval.New(approval.Config{Policy: approval.Never})
 	})
@@ -82,6 +83,9 @@ echo finished`
 		require.Contains(t, p.Command, want)
 		answer := approval.Decline
 		if want == "./uah tool describe computer_use" {
+			if mode == approval.ModeWorkspace {
+				require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, 1500*time.Millisecond, 20*time.Millisecond)
+			}
 			answer = approval.Approve
 		}
 		require.NoError(t, s.Resolve(p.ID, answer))
