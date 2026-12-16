@@ -11,11 +11,12 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 +-- [done]   22 scenarios on each revision + 12 core benchmarks
 +-- [done]   Owner approved local Go implementation and performance work
 |
-+-- [run]    P1 + P4  Agree on workloads, invariants and cost per command
++-- [done]   P1 + P4  Added synthetic controls and command costs at 4eab06b9
 |
-+-- [run]    A  uah-core   193 storage -> 195 tool recovery -> core checks
-+-- [run]    B  uah-core   194 providers -> UAH 186 compaction -> P10 timing
-+-- [run]    C  UAH         P9 history -> 187 /btw -> 188 headless
++-- [run]    A  uah-core   193 storage f5e7751 -> 195 recovery -> core checks
++-- [run]    B  uah-core   194 providers 41f51d7 -> P10 timing
++-- [run]    C  UAH         P9 history -> 187 /btw
++-- [run]    UAH            186 compaction -> 188 headless
 |            189 feeds examples into 194 and 195. MCP upgrade stays separate.
 |
 +-- [later]  192  Check standalone core + runner + UAH against local candidates
@@ -34,15 +35,16 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 | 192 | [Runtime integration for v1.24](192-runtime-integration/README.md) | `[run]` | Local implementation approved. Publishing is a separate decision |
 | P1, P4 | Workload and command controls | `[run]` | Compare ordinary and compacted workloads and the cost per command |
 | 193, 194, P9 | Storage, provider behavior and history | `[run]` | Keep the measured controls and test old behavior before changes |
-| 195, 186, 187 | Recovery, compaction and side conversations | `[later]` | 195 needs 193. 187 follows P9. 186 can use released pins |
-| P10, 188 | Resume timing and scripts | `[later]` | Measure before changing pins. Recheck scripts after product changes |
+| 195, 186 | Recovery and compaction | `[run]` | Recovery starts at `f5e7751`. UAH compaction uses released pins |
+| 187 | Side conversations | `[later]` | Wait for P9 before editing history and input |
+| P10, 188 | Resume timing and scripts | `[run]` | Measure before changing pins. Recheck scripts after product changes |
 | 192 | Integration and local trial | `[later]` | Both runners pass, adopted changes meet the [acceptance checks](192-runtime-integration/plan.md#integration-and-review-limits) |
 
-The first item on each active track is in progress. Read A, B and C across the same three waves. Arrows within a track also reserve the worker and keep overlapping edits apart. The [plan](192-runtime-integration/plan.md#parallel-work) names the prerequisites. No track depends on speculative transport or plugin work.
+The lead handles 195 and the shared engine joins. Independent product checks can start as soon as the relevant core work or test fixtures land. The [plan](192-runtime-integration/plan.md#parallel-work) names the prerequisites. No track depends on speculative transport or plugin work.
 
 ## Worktree map
 
-`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Core has the same integration branch name at `$W/core-1.24` from v0.12.0 (`1eaf140`). Waves 0 and 1 started at UAH `1eaf2a65` and core `1eaf140`. Later trees are planned. A branch `ledger/193-session-store` lives at `$W/ledger-193-session-store`, and so on. Branch from the owning repository's integration head at the start of each wave. The optional uagent branch starts at verified v0.10.0. Record the base and accepted commit here as each change lands.
+`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Core has the same integration branch name at `$W/core-1.24` from v0.12.0 (`1eaf140`). Waves 0 and 1 started at UAH `1eaf2a65` and core `1eaf140`. UAH 186, 188, P10 and 192 propagation start at `4eab06b9`. Core 195 starts at `f5e7751`. A branch `ledger/193-session-store` lives at `$W/ledger-193-session-store`, and so on. Branch from the owning repository's integration head at the start of each wave. The optional uagent branch starts at verified v0.10.0. Record the base and accepted commit here as each change lands.
 
 | Wave | Track | Repo | Branch | Deliverable |
 | --- | --- | --- | --- | --- |

@@ -30,7 +30,7 @@ COMPACTION-VIEW
 │   ├── E6: real tasks, 12/12 either way, cost equal                          [done]
 │   └── 8k ledger is the default, released in v1.19.0 (1eaf8461)              [done]
 │
-├── 4. Prepare compaction in the background ── 186                           [later]
+├── 4. Prepare compaction in the background ── 186                             [run]
 │
 └── done
     └── 163 compaction loop fix: released in v1.18.1                          [done]
@@ -63,7 +63,7 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 | # | Item | Mark | Outcome |
 |---|---|---|---|
 | 173 | Verified tool outcomes | `[done]` | Local merge 62e52239 keeps late results and resolves failures by job ID |
-| 186 | [Background compaction](LEDGER.md#186--background-compaction) | `[later]` | Local preview 1eafc98a preserves new work during preparation. [v1.24](RUNTIME-VIEW.md) tests long runs, cost and recovery before reconsidering the default. |
+| 186 | [Background compaction](LEDGER.md#186--background-compaction) | `[run]` | Local preview 1eafc98a preserves new work during preparation. [v1.24](RUNTIME-VIEW.md) tests long runs, cost and recovery before reconsidering the default. |
 | P3 | [Checkpoint resume](../design/state.md#checkpoint-resume) | `[done]` | Merge 51ac15b2 preserves the original log and recovers interrupted forks. Full replay and checkpoint resume sent the same 226 inputs. |
 
 ## Order (from Claude)

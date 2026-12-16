@@ -10,26 +10,26 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 
 | # | Item | Status | Next |
 |---|---|---|---|
-| P1 | Calibrate the performance harness against real use | in progress | Add a compacted synthetic control alongside the v1.24 stress fixture |
-| P4 | Measure the cost per command | in progress | Separate command startup, log writes and syncs before changing any of them |
+| P1 | Calibrate the performance harness against real use | in progress | Repeat the compacted, interrupted and long synthetic controls at integration |
+| P4 | Measure the cost per command | in progress | Verify command costs again after adopting the new encoder |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
 | P9 | Memory-mapped history | in progress | Compare a smaller borrowed buffer and bounded pages with the mapped reader |
-| P10 | Connections and resume latency | researched | Measure through first painted text before trying handshake overlap |
+| P10 | Connections and resume latency | in progress | Time opening through painted text on old and candidate modules |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 186 | Background compaction | open | Stabilize the opt-in preview across interruptions and resume |
+| 186 | Background compaction | in progress | Check speculative retries, prefix changes and recovery with parallel tools |
 | 187 | In-memory side conversations | open | Check bounded memory and isolation through cancellation and follow-ups |
-| 188 | Headless runs | open | Verify pipes, events, goals and exit codes in scripts |
+| 188 | Headless runs | in progress | Check commands and pipes on the released pins before the join |
 | 189 | MCP, skills and plugin hooks | researched | Defer implementation to a general MCP upgrade |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
 | 192 | Runtime integration for v1.24 | in progress | Compare local candidates on the [runtime tracks](RUNTIME-VIEW.md) |
-| 193 | Session storage and checkpoint replay | in progress | Trace copies and compare replay, recovery and durability across both runners |
-| 194 | Provider and model capabilities | in progress | Reconcile provider behavior and profile large request construction |
-| 195 | Tool operations and recovery | open | Test accepted work through interruption, cancellation and restart |
+| 193 | Session storage and checkpoint replay | in progress | Compare core storage in UAH and remove duplicate encoding |
+| 194 | Provider and model capabilities | in progress | Verify the shared catalog and request path under UAH middleware |
+| 195 | Tool operations and recovery | in progress | Test restored starts and late results in both runners |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 
@@ -73,7 +73,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 **Progress.**
 - 2026-10-01 · Added with the performance lane.
-- 2026-12-16 · `ledger/192-fixtures` adds compacted synthetic controls.
+- 2026-12-16 · `4eab06b9` added compacted, missing-checkpoint, interrupted and long synthetic controls. Opening with a checkpoint took 42 ms against 228 ms without one in the first five-sample run.
 
 ### P4 · Measure the cost per command
 
@@ -83,7 +83,7 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 
 **Progress.**
 - 2026-10-01 · Added (5 to 7 fsyncs per command then). Item 88 cut a turn's syncs from 51 to 21; the sandbox start is not measured.
-- 2026-12-16 · `ledger/192-fixtures` compares one command with a burst.
+- 2026-12-16 · `4eab06b9` records CPU, log bytes, syncs and delivery cost for one command and a burst of eight. Durability stays unchanged.
 
 ### P7 · An agent-level harness and improvement loop
 
@@ -117,7 +117,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Revisit connection reuse and faster resumes periodically. Separate opening a session, preparing its first request and waiting for the first reply.
 
-**Progress.** 2026-12-16 · Compared connection lifetimes and fallback with Codex. The study proposes a recurring cold and warm resume benchmark. No timing claims yet.
+**Progress.** 2026-12-16 · Compared connection lifetimes and fallback with Codex. `ledger/P10-resume-timing` measures local handshakes, checkpoint hits, sends and first painted text.
 
 ### 116 · A new name for uah
 
@@ -153,7 +153,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Let work continue while a summary is prepared. Keep a single coherent conversation, including messages and results that arrive during preparation. Watch memory and the cost of unused summaries.
 
-**Progress.** 2026-12-16 · Test interruption, cost and recovery before any decision on the default.
+**Progress.** 2026-12-16 · `ledger/186-compaction-stability` reproduced extra speculative retries and late elision. `1eaff3d8` passed focused race tests. A useful scripted 120 ms summary saved about 119 ms after the tool, while stopping early cost one extra call. Keep preparation opt-in.
 
 2026-12-16 · Local preview `1eafc98a` on `feat/conversation-improvements`. [Enable it for one run](../guide.md#38-compaction-and-context) with `UAH_BACKGROUND_COMPACTION=on`. Tests held the summary open during tool use and steering, then verified the new messages survived resume. The usual trigger still decides when to compact. Discarded summaries can cost tokens. Live savings and cost remain unmeasured.
 
@@ -173,7 +173,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Pick the inexpensive local improvements for `uah exec` and `uah review` from the Codex comparison. Exclude cloud and voice.
 
-**Progress.** 2026-12-16 · Check that the preview remains predictable in scripts and on failures.
+**Progress.** 2026-12-16 · `ledger/188-headless` exercises real pipes, resuming scripts and failures on the released pins.
 
 2026-12-16 · Local preview `1eaf1540`. [Headless runs](../guide.md#6-headless-uah-exec) support `exec --goal`, `--subagents on|off`, more JSON progress events and a leading `-` to append piped input in exec or review. Tests cover completion, goals that hit their turn limit and tool restrictions. All three previews are together at `041fb440` on `feat/conversation-improvements`. No release.
 
@@ -203,7 +203,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Strengthen a separate uah-core, propagate proven changes to UAH and stabilize 186–188 and P9 in parallel. Compare identical workloads at both ends. Keep the work readable, limit reviews and plan cleanup and publication.
 
-**Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. The owner approved local implementation on `feat/runtime-1.24`, prioritizing Go performance. Publishing stays separate.
+**Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. The owner approved local implementation on `feat/runtime-1.24`, prioritizing Go performance. Publishing stays separate. Added isolated worktrees from `4eab06b9` for product tests on released pins and `ledger/192-propagation` for local library adoption.
 
 ### 193 · Session storage and checkpoint replay
 
@@ -211,7 +211,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Keep one durable log and a disposable checkpoint. Reduce repeated reading and copying during resume and fork without losing a record or repeating a tool.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. Core `ledger/193-session-store` traces repeated decoding and validates recovery.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. Core `f5e7751` streams tagged data and staged forks, and invalidates stale append positions. A 1,000-round fork allocated 2.25 MB against 46.27 MB in core. Race checks covered changed logs and interrupted publication.
 
 ### 194 · Provider and model capabilities
 
@@ -219,7 +219,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Let each runner use the same provider facts and request behavior. Support changes in models, tools and compaction without spreading provider checks through UAH.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. Core `ledger/194-provider-capabilities` works on shared provider facts and incremental requests.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. Core `41f51d7` shares defaults for five providers and streams encoded input across retries. A local 1,000-turn WebSocket follow-up allocated 343 KB against 49.9 MB. Middleware and real latency are separate measurements.
 
 ### 195 · Tool operations and recovery
 
@@ -227,7 +227,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Give interrupted tool work a predictable outcome. Preserve proof of acceptance and avoid repeating effects. Keep protocol and plugin policy in UAH.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#195-tool-recovery) uses local tools and [189](189-mcp-upgrade/README.md) as examples. The MCP upgrade remains separate.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#195-tool-recovery) uses local tools and [189](189-mcp-upgrade/README.md) as examples. The MCP upgrade remains separate. Core `ledger/195-tool-recovery` reproduced a repeated shell effect after restart, then verified one effect and one unknown outcome. Late and conflicting updates are under test.
 
 ## Done
 
