@@ -179,20 +179,7 @@ type commandManager struct {
 // The timer starts first, so the command's end, which may come before
 // Add returns, stops it.
 func (m *commandManager) Add(op operation.Operation) error {
-	var script *desktopScript
-	if m.c.computer != nil && op.Type == operation.TypeShell && !terminal(op.Status) {
-		// Bind before spawning: a clear while the child starts must
-		// invalidate it, even if it has not used the socket yet.
-		if state, err := operation.DecodeShellState(op); err == nil {
-			m.c.mu.Lock()
-			if m.c.scripts[op.ID] == nil {
-				ctx, stop := context.WithCancel(m.c.ctx)
-				script = &desktopScript{id: op.ID, command: m.c.computer.NewCommand(state.Input.Command), ctx: ctx, stop: stop}
-				m.c.scripts[op.ID] = script
-			}
-			m.c.mu.Unlock()
-		}
-	}
+	script := m.c.bindScript(op)
 	timed := op.Type == operation.TypeShell && !terminal(op.Status) && m.c.limit > 0
 	if timed {
 		m.c.mu.Lock()
@@ -218,6 +205,32 @@ func (m *commandManager) Add(op operation.Operation) error {
 	}
 
 	return err
+}
+
+func (c *commands) bindScript(op operation.Operation) *desktopScript {
+	if c.computer == nil || op.Type != operation.TypeShell || terminal(op.Status) {
+		return nil
+	}
+	state, err := operation.DecodeShellState(op)
+	if err != nil {
+		return nil
+	}
+	// Capture first: an earlier reset is pending, a later one changes
+	// the generation. Neither lets an old command run desktop hooks.
+	command := c.computer.NewCommand(state.Input.Command)
+	if p := c.prefetch; p != nil && p.clearing != nil && p.clearing() {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.scripts[op.ID] != nil {
+		return nil
+	}
+	ctx, stop := context.WithCancel(c.ctx)
+	s := &desktopScript{id: op.ID, command: command, ctx: ctx, stop: stop}
+	c.scripts[op.ID] = s
+
+	return s
 }
 
 // timeOut stops a command that ran past the limit.

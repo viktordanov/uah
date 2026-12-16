@@ -49,6 +49,20 @@ func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
 	require.False(t, br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool}).OK)
 }
 
+func TestBridge_ClearBeforeShellStart(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	comp := &compactor{forgetDesktop: c.computer.ForgetObservation}
+	c.prefetch = &prefetcher{clearing: comp.clearing}
+	op := shellStatus(t, "turn", "call", "ok").Operations[0]
+	op.Status = operation.StatusReady
+	comp.reserveClear()
+	m := &commandManager{Manager: &fakeOperations{}, c: c}
+	require.NoError(t, m.Add(op))
+	require.Empty(t, c.scripts)
+}
+
 func TestBridge_RetireBeforeClientReturns(t *testing.T) {
 	c := newCommands(t.Context(), 0)
 	c.prefetch, _, _ = newTestPrefetcher(t.Context())
