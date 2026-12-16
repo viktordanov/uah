@@ -465,6 +465,9 @@ func appPermission(action string, p *sdk.ElicitParams) approval.ComputerAccess {
 	}
 	params, _ := p.Meta["tool_params"].(map[string]any)
 	id, _ := params["app"].(string)
+	if !approval.ValidComputerID(id) {
+		return approval.ComputerAccess{}
+	}
 	persist, _ := p.Meta["persist"].([]any)
 
 	return approval.ComputerAccess{ID: id, Session: slices.Contains(persist, any("session")), Always: slices.Contains(persist, any("always"))}

@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -105,6 +107,14 @@ type ComputerAccess struct {
 	ID              string
 	Session, Always bool
 	Warning         string // plugin warning shown when approving this app
+}
+
+var computerID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$`)
+
+// ValidComputerID checks the plugin's bundle ID before prompting for or
+// looking up a grant, which uses the ID as a local filename.
+func ValidComputerID(id string) bool {
+	return computerID.MatchString(id) && filepath.IsLocal(id)
 }
 
 // Prompt is what the user is asked.

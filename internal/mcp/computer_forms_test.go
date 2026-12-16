@@ -81,6 +81,25 @@ func TestComputerLateForm(t *testing.T) {
 	assert.Empty(t, c.observed)
 }
 
+func TestComputerInvalidAppForm(t *testing.T) {
+	c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		p := idlePermission("get_app_state")
+		p.Meta["tool_params"] = map[string]any{"app": "../Notes"}
+		reply, err := r.Session.Elicit(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		assert.Equal(t, "decline", reply.Action)
+		return idleError(), nil
+	}, func(context.Context, approval.Prompt) approval.Answer {
+		t.Error("an invalid ID reached the prompt")
+		return approval.Decline
+	})
+	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	require.ErrorContains(t, err, "without a verified approval form")
+	require.Empty(t, out)
+}
+
 func TestComputerInlineContent(t *testing.T) {
 	for _, data := range []string{`"content":[{"type":"text","text":"private"}]`, `"structuredContent":{"tree":"private"}`, `"isError":true,"content":[{"type":"text","text":"private"}]`} {
 		t.Run(data, func(t *testing.T) {
