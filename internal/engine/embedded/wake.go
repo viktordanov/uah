@@ -179,6 +179,24 @@ func currentProgress(ctx context.Context) *progressRequest {
 	return request
 }
 
+// A terminal result can arrive while a deadline request waits at a turn
+// barrier, even if the script has already left consent. The coordinator
+// will rebuild for the new input. A user steer still needs an answer.
+func (r *progressRequest) superseded(steer bool) bool {
+	if r == nil {
+		return false
+	}
+	if !steer && len(r.deadlines) != 0 {
+		select {
+		case <-r.changed:
+			r.skipped.Store(true)
+		default:
+		}
+	}
+
+	return r.skipped.Load()
+}
+
 // Bind only positions verified by this build, not text that a command
 // could have printed. Each build owns a new map, immutable after binding.
 func (b *progressBuilder) bind(next requestBinder) requestBinder {

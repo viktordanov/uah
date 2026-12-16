@@ -228,6 +228,39 @@ func TestPrefetcherScriptDuringAdmission(t *testing.T) {
 	})
 }
 
+func TestPrefetcherFinishedBeforeAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, _, _ := newTestPrefetcher(t.Context())
+		p.running["job"] = false
+		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemTurn})
+		client := &recordingClient{}
+		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+		require.NoError(t, err)
+		c := &compactor{ctx: t.Context(), next: sw, settled: true}
+		c.afterTool.turn = make(chan struct{})
+		r := &progressRequest{changed: make(chan struct{}), deadlines: map[marker]deadlineUpdate{
+			{id: "job", n: 1}: {call: 1, output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}},
+		}}
+		ctx := context.WithValue(t.Context(), progressRequestKey{}, r)
+		done := make(chan error, 1)
+		go func() {
+			_, err := p.holdDesktop(c).Respond(ctx, llm.Request{Input: []llm.Item{{}}}, llm.RequestOptions{})
+			done <- err
+		}()
+		synctest.Wait()
+		finish := p.beginScriptAction()
+		finish()
+		close(r.changed)
+		c.mu.Lock()
+		close(c.afterTool.turn)
+		c.afterTool.turn = nil
+		c.mu.Unlock()
+		require.NoError(t, <-done)
+		require.Empty(t, client.reqs)
+		require.True(t, r.skipped.Load())
+	})
+}
+
 func TestPrefetcherSupersededDuringAdmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, _, _ := newTestPrefetcher(t.Context())
