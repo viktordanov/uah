@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -76,7 +77,9 @@ func reviewCommand() *cli.Command {
 }
 
 func reviewAction(ctx context.Context, cmd *cli.Command) error {
-	target, err := reviewTarget(cmd, os.Stdin)
+	stop := handleBrokenPipe()
+	defer stop()
+	target, err := reviewTarget(ctx, cmd, os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -132,19 +135,15 @@ func reviewAction(ctx context.Context, cmd *cli.Command) error {
 // instructions. Codex refuses a target with instructions; uah takes them
 // (ledger item 166). --title goes only with --commit, and instructions
 // are never empty.
-func reviewTarget(cmd *cli.Command, stdin io.Reader) (codereview.Target, error) {
+func reviewTarget(ctx context.Context, cmd *cli.Command, stdin io.Reader) (codereview.Target, error) {
 	args := cmd.Args().Slice()
 	text := strings.TrimSpace(strings.Join(args, " "))
 	if len(args) > 0 && strings.TrimSpace(args[0]) == "-" {
-		data, err := io.ReadAll(stdin)
+		var err error
+		text, err = pipedPrompt(ctx, stdin, args[1:], "instructions", codereview.ErrEmpty.Error())
 		if err != nil {
-			return codereview.Target{}, fmt.Errorf("failed to read the instructions from stdin: %w", err)
+			return codereview.Target{}, err
 		}
-		text = strings.TrimSpace(string(data))
-		if text == "" {
-			return codereview.Target{}, cli.Exit(codereview.ErrEmpty.Error(), exitUsage)
-		}
-		text = withPipedText(args[1:], text)
 	}
 	var targets []codereview.Target
 	if cmd.Bool(flagUncommitted) {
@@ -269,7 +268,15 @@ func (o *reviewOutput) finish(lastMessage string) error {
 			return fmt.Errorf("failed to write the review: %w", err)
 		}
 	} else if text != "" {
-		o.print(reviewWriter(o.stdout, stdoutTTY(o.stdout), os.Environ()))
+		// Detect terminal colors before wrapping the destination. Flush
+		// reports the first write failure across all the rendered lines.
+		w := reviewWriter(o.stdout, stdoutTTY(o.stdout), os.Environ())
+		dest := bufio.NewWriter(o.stdout)
+		w.Forward = dest
+		o.print(w)
+		if err := dest.Flush(); err != nil {
+			return fmt.Errorf("failed to write the review: %w", err)
+		}
 	}
 	if lastMessage != "" {
 		if text == "" {

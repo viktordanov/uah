@@ -21,10 +21,25 @@ func TestExecPipeWithPromptAndResume(t *testing.T) {
 	res := uahWith(t, env, "first\nsecond\n", "exec", "-C", e.Workspace, "-", "take", "notes")
 	require.Zero(t, res.code, res.stderr)
 	assert.Equal(t, []string{"take notes\n\nfirst\nsecond"}, lastRequest(t, llm).UserTexts)
-	res = uahWith(t, env, "third\n", "exec", "-C", e.Workspace, "--last", "-", "compare")
+	res = uahWith(t, env, "third\n", "exec", "-", "-C", e.Workspace, "--last", "compare")
 	require.Zero(t, res.code, res.stderr)
 	req := lastRequest(t, llm)
 	assert.Equal(t, []string{"take notes\n\nfirst\nsecond", "compare\n\nthird"}, req.UserTexts)
+}
+
+func TestExecLongPipeWithFlagsAndNoFinalNewline(t *testing.T) {
+	t.Parallel()
+	llm := fakellm.New(t, fakellm.Reply{Text: "answer"})
+	e, env := modelEnv(t, llm)
+	body := strings.Repeat("data\n", 1<<15) + "last"
+	res := uahWith(t, env, body, "exec", "-", "-q", "--subagents", "off", "-C", e.Workspace, "compare", "-", "both")
+	require.Zero(t, res.code, res.stderr)
+	assert.Empty(t, res.stderr)
+	assert.Equal(t, "answer\n", res.stdout)
+	req := lastRequest(t, llm)
+	require.Len(t, req.UserTexts, 1)
+	assert.Equal(t, "compare - both\n\n"+body, req.UserTexts[0])
+	assert.NotContains(t, req.ToolNames, "spawn_agent")
 }
 
 func TestExecHookProgressJSON(t *testing.T) {
@@ -43,6 +58,44 @@ func TestExecHookProgressJSON(t *testing.T) {
 		}
 	}
 	assert.Contains(t, outcomes, "ok")
+}
+
+func TestExecChildProgressJSON(t *testing.T) {
+	t.Parallel()
+	llm := fakellm.New(t,
+		fakellm.Reply{Calls: []fakellm.Call{{Name: "spawn_agent", Args: `{"message":"PRIVATE-TASK check the build"}`}}},
+		fakellm.Reply{From: func(req fakellm.Request) fakellm.Reply {
+			var child struct {
+				ID string `json:"agent_id"`
+			}
+			if len(req.ToolOutputs) == 0 || json.Unmarshal([]byte(req.ToolOutputs[0]), &child) != nil || child.ID == "" {
+				return fakellm.Reply{Text: "missing child"}
+			}
+			return fakellm.Reply{Calls: []fakellm.Call{{Name: "wait_agent", Args: `{"targets":["` + child.ID + `"]}`}}}
+		}},
+		fakellm.Reply{Text: "done"},
+	)
+	llm.Route("PRIVATE-TASK", fakellm.Reply{Commands: []string{"echo PRIVATE-COMMAND"}}, fakellm.Reply{Text: "ok"})
+	e, env := modelEnv(t, llm)
+	res := uahWith(t, env, "", "exec", "-C", e.Workspace, "--json", "--subagents", "on", "delegate")
+	require.Zero(t, res.code, res.stderr)
+	var events []string
+	for line := range strings.Lines(res.stdout) {
+		var ev struct {
+			Type string
+			ID   string `json:"agent_id"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &ev))
+		if strings.HasPrefix(ev.Type, "agent_") {
+			assert.NotEmpty(t, ev.ID)
+			assert.NotContains(t, line, "PRIVATE-")
+			events = append(events, ev.Type)
+		}
+	}
+	assert.Contains(t, events, "agent_updated")
+	assert.Contains(t, events, "agent_tool_called")
+	assert.Contains(t, events, "agent_tool_started")
+	assert.Contains(t, events, "agent_tool_finished")
 }
 
 func TestExecGoalOnlyFinalAnswer(t *testing.T) {
@@ -103,6 +156,33 @@ func TestExecGoalRequiresCompletion(t *testing.T) {
 	assert.Len(t, llm.Requests(), 1)
 }
 
+func TestExecGoalStopped(t *testing.T) {
+	t.Parallel()
+	for _, status := range []goal.Status{goal.StatusPaused, goal.StatusBlocked, goal.StatusBudgetLimited} {
+		t.Run(string(status), func(t *testing.T) {
+			reply := fakellm.Reply{Text: "not the final answer"}
+			var script []fakellm.Reply
+			if status != goal.StatusBudgetLimited {
+				script = []fakellm.Reply{{Calls: []fakellm.Call{{Name: goal.UpdateToolName, Args: "{\"status\":\"" + string(status) + "\"}"}}}}
+			}
+			llm := fakellm.New(t, append(script, reply)...)
+			e, env := modelEnv(t, llm)
+			if status == goal.StatusBudgetLimited {
+				writeFile(t, filepath.Join(e.StateDir, "..", "home", "config.toml"), "[goals]\nmax_goal_token_budget=1\n")
+			}
+			out := filepath.Join(t.TempDir(), "answer")
+			writeFile(t, out, "old answer")
+			res := uahWith(t, env, "objective", "exec", "-", "--goal", "-C", e.Workspace, "-q", "-o", out)
+			assert.Equal(t, 1, res.code, res.stderr)
+			assert.Contains(t, res.stderr, "goal stopped before completion ("+status.Label()+")")
+			assert.Empty(t, res.stdout)
+			data, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.Empty(t, data)
+		})
+	}
+}
+
 func TestExecSubagentsFlagRespectsToolPolicy(t *testing.T) {
 	t.Parallel()
 	llm := fakellm.New(t)
@@ -128,4 +208,8 @@ func TestExecSubagentsFlagRespectsToolPolicy(t *testing.T) {
 		_, ok := lastRequest(t, llm).Tools["spawn_agent"]
 		assert.Equal(t, tc.allowed, ok, tc.args)
 	}
+	writeFile(t, filepath.Join(home, "config.toml"), "[agents]\nmax_depth=0\n")
+	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "--subagents", "on", "hello")
+	require.Zero(t, res.code, res.stderr)
+	assert.NotContains(t, lastRequest(t, llm).ToolNames, "spawn_agent")
 }

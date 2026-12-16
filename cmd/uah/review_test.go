@@ -262,14 +262,16 @@ func TestReviewCommandContinues(t *testing.T) {
 	assert.Equal(t, "fix the findings", req.UserTexts[1])
 	assert.False(t, picker().Held, "the review keeps its title after the first follow-up")
 
-	res = uahWith(t, env, "", "review", "-C", e.Workspace, "--json", "-q", "--base", "main")
+	res = uahWith(t, env, "acceptance\ncriteria", "review", "-", "-C", e.Workspace, "--json", "-q", "--base", "main", "check")
 
 	require.Equal(t, 0, res.code, res.stderr)
 	var doc struct {
 		SessionID         string `json:"session_id"`
 		ReviewerSessionID string `json:"reviewer_session_id"`
+		Instructions      string
 	}
 	require.NoError(t, json.Unmarshal([]byte(res.stdout), &doc), res.stdout)
+	assert.Equal(t, "check\n\nacceptance\ncriteria", doc.Instructions)
 	require.NotEmpty(t, doc.SessionID)
 	assert.NotEqual(t, m[1], doc.SessionID)
 	assert.True(t, strings.HasPrefix(doc.ReviewerSessionID, "subagent-"), doc.ReviewerSessionID)
@@ -281,11 +283,12 @@ func TestReviewCommandContinues(t *testing.T) {
 	assert.Contains(t, res.stderr, "continue there: uah resume "+doc.SessionID)
 	assert.Len(t, llm.Requests(), n, "no model call")
 
-	res = uahWith(t, env, "", "exec", "-C", e.Workspace, "--last", "fix the findings")
+	res = uahWith(t, env, "keep A", "exec", "-", "-C", e.Workspace, "--last", "fix the findings")
 	require.Equal(t, 0, res.code, res.stderr)
 	req = lastRequest(t, llm)
 	require.Len(t, req.UserTexts, 2, "--last finds the review's session, which never ran")
 	assert.Contains(t, req.UserTexts[0], "User initiated a review task")
+	assert.Equal(t, "fix the findings\n\nkeep A", req.UserTexts[1])
 
 	llm.Route("Review the code changes against the base branch 'main'", fakellm.Reply{Text: reviewAnswer}, fakellm.Reply{Text: reviewAnswer})
 	other := t.TempDir()
