@@ -113,6 +113,27 @@ func TestComputerInlineContent(t *testing.T) {
 	}
 }
 
+func TestComputerInlineContentStopsAfterWithdrawal(t *testing.T) {
+	c := inlineComputer(t, `{"requestState":"more","isError":true,"content":[{"type":"text","text":"private"}]}`, true)
+	c.confirm = func(context.Context, approval.Prompt) approval.Answer {
+		c.ForgetObservation()
+		return approval.Decline
+	}
+	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	require.ErrorContains(t, err, "approval was withdrawn")
+	require.Empty(t, out)
+	require.True(t, c.closed)
+}
+
+func TestComputerInlineListingStops(t *testing.T) {
+	c := inlineComputer(t, `{"requestState":"more","content":[{"type":"image","mimeType":"image/png","data":"cG5n"}]}`, false)
+	c.confirm = func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }
+	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
+	require.ErrorContains(t, err, "stopped")
+	require.Empty(t, out)
+	require.True(t, c.closed)
+}
+
 func TestComputerInlineDecline(t *testing.T) {
 	for _, response := range []string{
 		`{"resultType":"input_required"}`,

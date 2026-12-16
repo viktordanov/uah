@@ -283,7 +283,7 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	call.mu.Unlock()
 	if withdrawn {
 		c.observed = observedApp{}
-		if err != nil || !result.IsError {
+		if err != nil || !result.IsError || inlineInput(result) && inlineContent(result) {
 			c.closed = true
 			return Result{}, errors.New("desktop approval was withdrawn; discarded the result and stopped Computer Use for this run")
 		}
@@ -332,10 +332,17 @@ func (c *Computer) idleReset(result *sdk.CallToolResult, requests uint64, app ob
 	return app.access.ID == "" && !declined && c.runtime.requests.Load() == requests && computerIdleReset(result)
 }
 
+func inlineContent(result *sdk.CallToolResult) bool {
+	return len(result.Content) != 0 || result.StructuredContent != nil
+}
+
 func (c *Computer) rejectInline(input computerInput, result *sdk.CallToolResult, app observedApp, declined bool) error {
 	c.observed = observedApp{}
-	data := len(result.Content) != 0 || result.StructuredContent != nil
-	if (data || !result.NeedsInput() && !result.IsError) && input.App != "" && app.access.ID == "" {
+	if input.App == "" && inlineContent(result) {
+		c.closed = true
+		return errors.New("desktop plugin returned unexpected content while listing applications; discarded the result and stopped Computer Use for this run")
+	}
+	if (inlineContent(result) || !result.NeedsInput() && !result.IsError) && input.App != "" && app.access.ID == "" {
 		return c.unapprovedResult(input, false, declined)
 	}
 	if declined {
