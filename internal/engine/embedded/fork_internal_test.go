@@ -123,6 +123,47 @@ func TestCheckpointForkClearAdvisorLookalike(t *testing.T) {
 	require.Equal(t, view, forkClearView(t, src, items, legacy))
 }
 
+func TestCheckpointForkClearSupersedesLegacy(t *testing.T) {
+	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
+	items := []sessionstore.Item{
+		input(t, "a", "secret"), turn("one"), response("one", "before", "cli"),
+		{Kind: sessionstore.ItemToolCallStatus, Data: shellStatus(t, "one", "before", "private")},
+		{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("one", "cli", "other")},
+		turn("two"),
+	}
+	old, err := src.reconstruct(t.Context(), items)
+	require.NoError(t, err)
+	legacy, err := compaction.NewClear(append([]llm.Item{{}}, old.Input...), time.Now())
+	require.NoError(t, err)
+	legacy.MarkedProgress = false
+	legacy.ClearedResults = newToolHistory().clearedDesktopCalls(old.Input, true)
+	require.Equal(t, []string{"cli"}, legacy.ClearedResults)
+	done := forkStatus("one", "cli", "other")
+	done.Operations[0].Status = operation.StatusCompleted
+	done.Operations[0].State = shellStatus(t, "one", "cli", "old").Operations[0].State
+	items = append(items, response("two"), sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: done}, turn("three"))
+	current, err := src.reconstruct(t.Context(), items)
+	require.NoError(t, err)
+	clear, err := compaction.NewClear(append([]llm.Item{{}}, current.Input...), time.Now())
+	require.NoError(t, err)
+	items = append(items, response("three", "live"), sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("three", "live", "live")})
+	dir := t.TempDir()
+	require.NoError(t, createFork(t.Context(), forkHistory{items: items, records: []compaction.Record{legacy, clear}}, dir, "parent", "child"))
+	store, err := localfile.New(dir)
+	require.NoError(t, err)
+	child, err := allItems(t.Context(), store, "child")
+	require.NoError(t, err)
+	restored, err := src.reconstruct(t.Context(), append(child, turn("next")))
+	require.NoError(t, err)
+	last, _, err := compaction.OpenLog(dir, "child").Last()
+	require.NoError(t, err)
+	require.NotNil(t, last)
+	view, err := compaction.Apply(append([]llm.Item{{}}, restored.Input...), *last)
+	require.NoError(t, err)
+	require.NotContains(t, fmt.Sprint(view), "private")
+	require.Contains(t, fmt.Sprint(view), "live")
+}
+
 func TestCheckpointForkClearOverlap(t *testing.T) {
 	src := replaySource{tools: tool.NewRegistry(tool.StaticTranslators{Bash: bash.New(bash.Config{})}, tool.BashName)}
 	for _, late := range []bool{false, true} {

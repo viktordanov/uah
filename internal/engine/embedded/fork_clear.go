@@ -17,10 +17,8 @@ import (
 // call ID as the parent's placeholder, but is no longer progress. Locate
 // the cut in the parent's replay before that distinction disappears.
 func (h *forkHistory) reconcileCanceled(ctx context.Context) error {
-	needsTranslation := func(r compaction.Record) bool {
-		return r.MarkedProgress && r.StableShape != "" || len(r.ClearedResults) > 0
-	}
-	if !slices.ContainsFunc(h.records, needsTranslation) {
+	start := activeClearStart(h.records)
+	if !slices.ContainsFunc(h.records[start:], needsTranslation) {
 		return nil
 	}
 	last := lastOperations(h.items)
@@ -46,8 +44,8 @@ func (h *forkHistory) reconcileCanceled(ctx context.Context) error {
 	}
 	fork := append([]llm.Item{{}}, child.Input...)
 	input := append([]llm.Item{{}}, parent.Input...)
-	records := make([]compaction.Record, 0, len(h.records))
-	for _, rec := range h.records {
+	records := slices.Clone(h.records[:start])
+	for _, rec := range h.records[start:] {
 		if !needsTranslation(rec) {
 			records = append(records, rec)
 			continue
@@ -86,6 +84,22 @@ func (h *forkHistory) reconcileCanceled(ctx context.Context) error {
 	h.records = records
 
 	return nil
+}
+
+// Older clears remain in the log for rewind, but cannot veto a fresh
+// /clear. Only the latest clear and its summaries can apply on resume.
+func activeClearStart(records []compaction.Record) int {
+	for i, rec := range slices.Backward(records) {
+		if rec.Trigger == compaction.TriggerClear {
+			return i
+		}
+	}
+
+	return 0
+}
+
+func needsTranslation(r compaction.Record) bool {
+	return r.MarkedProgress && r.StableShape != "" || len(r.ClearedResults) > 0
 }
 
 // A same-ID completion can evict a staged placeholder in the parent.
