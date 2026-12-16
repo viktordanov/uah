@@ -69,6 +69,11 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 			return Result{}, err
 		}
 	}
+	// List approval covers application names, not arbitrary diagnostics
+	// or partial structured app state. Only return local failure text.
+	if input.Action == actionListApps && result.IsError {
+		return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
+	}
 	var policy string
 	if !c.receivedResult {
 		policy = takeComputerPolicy(result)

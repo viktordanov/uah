@@ -129,7 +129,7 @@ func TestComputerIdleStops(t *testing.T) {
 		{"type", `{"action":"type","app":"Notes","text":"hello"}`, 1, "inspect"},
 		{"partial", `{"action":"type","app":"Notes","text":"` + strings.Repeat("a", 10000) + `"}`, 2, "partially entered"},
 		{"clear", `{"action":"list_apps"}`, 1, "context changed"},
-		{"extra", `{"action":"list_apps"}`, 1, "other error"},
+		{"extra", `{"action":"list_apps"}`, 1, "could not list applications"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sent atomic.Int32
@@ -212,6 +212,12 @@ func TestComputerStartupWithStructuredContent(t *testing.T) {
 	require.ErrorContains(t, err, "without a verified approval form")
 	require.NotContains(t, err.Error(), "private")
 	require.Empty(t, out)
+	require.False(t, c.closed)
+	out, err = c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
+	require.NoError(t, err)
+	require.True(t, out.IsError)
+	require.Contains(t, out.Text, "could not list applications")
+	require.NotContains(t, out.Text, "private")
 	require.False(t, c.closed)
 }
 
