@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
@@ -176,7 +177,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 		return compaction.Record{}, err
 	}
 	if ask.trigger == compaction.TriggerClear {
-		rec.ClearedResults = ask.history.clearedDesktopCalls(creq.Input[1 : 1+rec.Covered])
+		rec.ClearedResults = ask.history.clearedDesktopCalls(creq.Input[1:1+rec.Covered], ask.clear.recovered())
 		// A newer live request can reuse a recovered cut. Acknowledge
 		// both the new request and the marker that supplied the cut.
 		if id := c.clearBaseline(ask.clear); ask.clear.recovered() || clearRequestID(id) == ask.clearID {
@@ -207,7 +208,7 @@ func (c *compactor) compact(ctx context.Context, req llm.Request, opts llm.Reque
 // A completed read may already be queued when the clear starts. Its
 // result can follow the cut, even on replay. Count it at the cut, not
 // at the later turn boundary where it may already have completed.
-func (h *toolHistory) clearedDesktopCalls(covered []llm.Item) []string {
+func (h *toolHistory) clearedDesktopCalls(covered []llm.Item, recovered bool) []string {
 	var superseded map[marker]bool
 	scripts := map[marker]bool{}
 	if h != nil {
@@ -234,7 +235,9 @@ func (h *toolHistory) clearedDesktopCalls(covered []llm.Item) []string {
 			}
 			g := pending[v.CallID]
 			g.open++
-			g.desktop = g.desktop || v.Name == mcp.ComputerTool || scripts[at]
+			// A crash can lose the in-memory mark even for a command
+			// already terminal at startup but still open at the saved cut.
+			g.desktop = g.desktop || v.Name == mcp.ComputerTool || scripts[at] || recovered && v.Name == tool.BashName
 			pending[v.CallID] = g
 		case llm.ToolResult:
 			if compaction.ClearProgress(v) {

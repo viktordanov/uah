@@ -104,7 +104,9 @@ func TestClearScriptedDesktop(t *testing.T) {
 	for _, item := range items {
 		h.record("s", item)
 	}
-	require.Empty(t, h.clearedDesktopCalls([]llm.Item{call}), "ordinary commands keep their result")
+	require.Empty(t, h.clearedDesktopCalls([]llm.Item{call}, false), "ordinary commands keep their result")
+	require.Equal(t, []string{"cli"}, h.clearedDesktopCalls([]llm.Item{call}, true), "recovered clear cannot rely on in-memory marks")
+	require.Empty(t, h.clearedDesktopCalls([]llm.Item{call, factResult("cli", "finished")}, true))
 	h.markScript("job")
 	h.record("s", sessionstore.Item{Sequence: 4, Data: shellStatus(t, "script", "cli", "private app data")})
 	ask := compactionAsk{history: h, cursor: localfile.Cursor{Sequence: 3, TurnID: "cut"}}
@@ -112,7 +114,7 @@ func TestClearScriptedDesktop(t *testing.T) {
 	progress := factResult("cli", progressPayload+"\nOutput so far:\nprivate app data")
 	for _, history := range []*toolHistory{h, ask.history} {
 		for _, covered := range [][]llm.Item{{call}, {call, progress}} {
-			rec := compaction.Record{ClearedResults: history.clearedDesktopCalls(covered)}
+			rec := compaction.Record{ClearedResults: history.clearedDesktopCalls(covered, false)}
 			require.Equal(t, []string{"cli"}, rec.ClearedResults)
 			fresh := []llm.Item{call, factResult("cli", "fresh")}
 			tail := append([]llm.Item{progress, factResult("cli", "private app data")}, fresh...)
@@ -127,8 +129,8 @@ func TestClearDesktopProgressBeforeRebuiltTurn(t *testing.T) {
 		factResult("desktop", contextbuilder.ToolCallRunningPayload),
 	}
 	h := newToolHistory()
-	assert.Equal(t, []string{"desktop"}, h.clearedDesktopCalls(covered), "the job finished after the cut but before the rebuilt turn")
-	assert.Empty(t, h.clearedDesktopCalls(append(covered, factResult("desktop", "final"))))
+	assert.Equal(t, []string{"desktop"}, h.clearedDesktopCalls(covered, false), "the job finished after the cut but before the rebuilt turn")
+	assert.Empty(t, h.clearedDesktopCalls(append(covered, factResult("desktop", "final")), false))
 }
 
 func TestClearOverlappingCallsBeforeCut(t *testing.T) {
@@ -138,7 +140,7 @@ func TestClearOverlappingCallsBeforeCut(t *testing.T) {
 		h := newToolHistory()
 		h.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "one", Response: llm.Response{Output: calls[:1]}}})
 		h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ModelResponse{TurnID: "two", Response: llm.Response{Output: calls[1:]}}})
-		rec := compaction.Record{ClearedResults: h.clearedDesktopCalls(calls)}
+		rec := compaction.Record{ClearedResults: h.clearedDesktopCalls(calls, false)}
 		tail := []llm.Item{factResult("id", "refused"), factResult("id", "private"), other, factResult("id", "fresh")}
 		assert.Equal(t, tail[2:], compaction.ProjectTail(tail, rec))
 	}
@@ -196,7 +198,7 @@ func TestClearDuplicateAfterCut(t *testing.T) {
 	input := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "sys"}}, desktop}
 	rec, err := compaction.NewClear(input, time.Now())
 	require.NoError(t, err)
-	rec.ClearedResults = h.clearedDesktopCalls(input[1:])
+	rec.ClearedResults = h.clearedDesktopCalls(input[1:], false)
 	c := compactor{record: &rec, history: h}
 	h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ModelResponse{TurnID: "dup", Response: llm.Response{Output: []llm.Item{other, other}}}})
 	input = append(input, other, other, factResult("id", "refused"), factResult("id", "old desktop"))
