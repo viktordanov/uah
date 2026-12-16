@@ -47,7 +47,7 @@ func (c *Computer) prepareCall(ctx context.Context, args json.RawMessage, script
 	}
 	destination := "Results go to the model."
 	if script != nil {
-		destination = "Results go to the command."
+		destination = fmt.Sprintf("Results go to the command %q.", script.command)
 		if input.Action == actionScreenshot {
 			return nil, nil, errors.New("uah tool cannot return images; use inspect here or call computer_use directly for screenshots")
 		}
