@@ -287,3 +287,36 @@ func TestVisitPrefixBoundedRecords(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 }
+
+func TestContainsStopsAtFirstMatch(t *testing.T) {
+	const header = `{"type":"session","data":{"Version":2,"Session":{"ID":"import"}}}` + "\n"
+	const item = `{"type":"item","data":{"Item":{"Sequence":1,"Kind":"input","Data":{}}}}` + "\n"
+	match := func(it sessionfile.Item) bool { return it.Kind == sessionfile.KindInput }
+
+	// The malformed tail would fail a full read. A positive match is final.
+	path := filepath.Join(t.TempDir(), "sample.session.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(header+item+"broken\n"), 0o600))
+	found, err := sessionfile.Contains(path, match)
+	require.NoError(t, err)
+	assert.True(t, found)
+	_, err = sessionfile.Contains(path, func(sessionfile.Item) bool { return false })
+	require.Error(t, err)
+
+	require.NoError(t, os.WriteFile(path, []byte(header+strings.TrimSuffix(item, "\n")), 0o600))
+	found, err = sessionfile.Contains(path, match)
+	require.NoError(t, err)
+	assert.False(t, found, "a partial final record must be ignored")
+}
+
+func TestReadFromOwnsDataAcrossBufferRefills(t *testing.T) {
+	const header = `{"type":"session","data":{"Version":2,"Session":{"ID":"import"}}}` + "\n"
+	const item = `{"type":"item","data":{"Item":{"Sequence":1,"Kind":"input","Data":"first"},"Operations":[{"ID":"op"}]}}` + "\n"
+	last := `{"type":"item","data":{"Item":{"Sequence":2,"Kind":"input","Data":"` + strings.Repeat("λ", 100000) + `"}}}` + "\n"
+	_, page, err := sessionfile.ReadFrom(strings.NewReader(header+item+last+item), 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 3)
+	assert.Equal(t, `"first"`, string(page.Items[0].Data))
+	require.Len(t, page.Items[0].Operations, 1)
+	assert.JSONEq(t, `{"ID":"op"}`, string(page.Items[0].Operations[0]))
+	assert.Len(t, page.Items[1].Data, 200002)
+}
