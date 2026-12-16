@@ -142,8 +142,10 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 		p.mu.Lock()
 		p.busyAtRequest = len(p.running) != 0
 		p.desktopAtRequest = p.desktopCount != 0
-		p.scriptAtRequest = p.scriptCount != 0
-		p.holdRequest = p.desktopAtRequest && !p.steered
+		// A completion can rebuild the request in the gap between two
+		// actions. Keep the original quiet period across that rebuild.
+		p.scriptAtRequest = p.scriptCount != 0 || (p.busyAtRequest && time.Since(p.scriptEnded) < scriptQuiet)
+		p.holdRequest = (p.desktopAtRequest || p.scriptAtRequest) && !p.steered
 		p.steered = false
 		p.mu.Unlock()
 
@@ -200,6 +202,8 @@ func (p *prefetcher) beginScriptAction() func() {
 	}
 }
 
+const scriptQuiet = 300 * time.Millisecond
+
 // A script can keep running after an action. Deliver an expired deadline
 // immediately when the action ends. For other follow-ups, group adjacent
 // actions so a refusal doesn't trigger another request between each pair.
@@ -226,7 +230,7 @@ func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
 		var ready <-chan time.Time
 		done := p.scriptsDone
 		if done == nil {
-			remaining := 300*time.Millisecond - time.Since(p.scriptEnded)
+			remaining := scriptQuiet - time.Since(p.scriptEnded)
 			if remaining <= 0 || (request != nil && len(request.deadlines) != 0) {
 				break
 			}

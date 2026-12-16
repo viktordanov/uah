@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -172,6 +174,29 @@ func TestPrefetcherScriptedDesktop(t *testing.T) {
 	p.observe("s", turn)
 	storeResponse(p, call)
 	require.Equal(t, "decided after", translate(t, registry, call))
+}
+
+func TestPrefetcherScriptQuietRebuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, _, _ := newTestPrefetcher(t.Context())
+		p.running["job"] = false
+		finish := p.beginScriptAction()
+		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemTurn})
+		finish()
+		ended := time.Now()
+		time.Sleep(scriptQuiet / 3)
+		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemTurn})
+		req := &progressRequest{deadlines: map[marker]deadlineUpdate{{id: "job"}: {}}}
+		ctx := context.WithValue(t.Context(), progressRequestKey{}, req)
+		hold, err := p.waitForScripts(ctx)
+		require.NoError(t, err)
+		require.False(t, hold)
+		require.Equal(t, scriptQuiet/3, time.Since(ended), "deadline takes priority")
+		hold, err = p.waitForScripts(t.Context())
+		require.NoError(t, err)
+		require.False(t, hold)
+		require.Equal(t, scriptQuiet, time.Since(ended), "a completion waits only the remaining gap")
+	})
 }
 
 func TestPrefetcherDesktopFinishesDuringInference(t *testing.T) {
