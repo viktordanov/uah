@@ -8,6 +8,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm/clients"
 	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
 	"github.com/viktordanov/uah-core/harness/primitives"
+	"github.com/viktordanov/uah/internal/engine/codexauth"
 )
 
 // Client is a model client the engine can close.
@@ -100,7 +101,7 @@ func DefaultProviders() []Provider {
 			build = ollamaClient
 		case "openai":
 			build = openaiClient
-		case "openai-codex":
+		case codexauth.Provider:
 			build = codexClient
 		case "openrouter":
 			build = openrouterClient
@@ -115,7 +116,7 @@ func DefaultProviders() []Provider {
 		providers = append(providers, Provider{
 			Name: p.Name, BaseURL: p.BaseURL, DefaultModel: p.DefaultModel, APIKeyEnv: p.APIKeyEnvironment,
 			Priority: p.Priority, WebSearch: p.WebSearch, RemoteCompaction: p.RemoteCompaction,
-			Advisor: p.Name == "openai-codex", NewClient: build,
+			Advisor: p.Name == codexauth.Provider, NewClient: build,
 		})
 	}
 
