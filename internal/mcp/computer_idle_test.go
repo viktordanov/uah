@@ -250,6 +250,20 @@ func TestComputerPipeStartup(t *testing.T) {
 	}
 }
 
+func TestComputerUnapprovedStateStopsRun(t *testing.T) {
+	var sent atomic.Int32
+	c := idleComputer(t, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		sent.Add(1)
+		return &sdk.CallToolResult{RequestState: "more", Content: []sdk.Content{&sdk.TextContent{Text: "private"}}}, nil
+	}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+	for range 2 {
+		out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+		require.ErrorContains(t, err, "stopped")
+		require.Empty(t, out)
+	}
+	require.EqualValues(t, 1, sent.Load())
+}
+
 func TestComputerStartupWithStructuredContent(t *testing.T) {
 	c := idleComputer(t, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{
@@ -386,7 +400,7 @@ func TestComputerIdleFreshConsent(t *testing.T) {
 				if mode == "cleared" {
 					c.ForgetObservation()
 				}
-				return &sdk.CallToolResult{IsError: mode == "declined", Content: []sdk.Content{&sdk.TextContent{Text: "private tree"}, &sdk.TextContent{Text: freshManual}}}, nil
+				return &sdk.CallToolResult{IsError: mode == "declined" || mode == "reason", Content: []sdk.Content{&sdk.TextContent{Text: "private tree"}, &sdk.TextContent{Text: freshManual}}}, nil
 			}, func(ctx context.Context, _ approval.Prompt) approval.Answer {
 				if mode == "withdrawn" {
 					c.ForgetObservation()

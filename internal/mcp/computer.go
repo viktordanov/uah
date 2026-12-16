@@ -286,8 +286,7 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 		return Result{}, errors.New("desktop approval was withdrawn; discarded the result, inspect again before continuing")
 	}
 	if err == nil && inlineInput(result) {
-		c.observed = observedApp{}
-		return Result{}, errors.New("desktop plugin requested additional input; discarded the result, do not repeat the action")
+		return Result{}, c.rejectInline(input, result, app)
 	}
 	if err == nil && standaloneFailure(result) {
 		if c.runtime.requests.Load() == requests && computerIdleReset(result) {
@@ -323,6 +322,15 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	}
 
 	return c.publish(action.ctx, input, app, result)
+}
+
+func (c *Computer) rejectInline(input computerInput, result *sdk.CallToolResult, app observedApp) error {
+	c.observed = observedApp{}
+	if !result.NeedsInput() && !result.IsError && input.App != "" && app.access.ID == "" {
+		return c.unapprovedResult(input, false, false)
+	}
+
+	return errors.New("desktop plugin requested additional input; discarded the result, do not repeat the action")
 }
 
 func (c *Computer) unapprovedResult(input computerInput, failed, declined bool) error {
@@ -419,6 +427,7 @@ func (c *Computer) askConsent(ctx context.Context, p approval.Prompt) (allowed, 
 		answer == approval.ApproveAppAlways && p.ComputerAccess.Always
 
 	_, reason := answer.DeclineReason()
+
 	return allowed, allowed || answer == approval.Decline || reason
 }
 
