@@ -10,11 +10,15 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 )
 
+func standaloneFailure(result *sdk.CallToolResult) bool {
+	return result.IsError && result.StructuredContent == nil && !result.NeedsInput() && len(result.InputRequests) == 0 && result.RequestState == ""
+}
+
 // Match the entire error before stripping a manual or converting content.
 // A partial result, even alongside this notice, is not safe to retry.
 func computerIdleReset(result *sdk.CallToolResult) bool {
 	const notice = "Kernel state was reset after inactivity. This code was not executed. Reinitialize your imports, variables, and browser handles, then retry."
-	if len(result.Content) != 1 || result.StructuredContent != nil || result.NeedsInput() || len(result.InputRequests) != 0 || result.RequestState != "" {
+	if len(result.Content) != 1 {
 		return false
 	}
 	text, ok := result.Content[0].(*sdk.TextContent)

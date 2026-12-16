@@ -271,7 +271,7 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	call.mu.Lock()
 	app, declined := call.approved, call.declined
 	call.mu.Unlock()
-	if err == nil && result.IsError {
+	if err == nil && standaloneFailure(result) {
 		if c.runtime.requests.Load() == requests && computerIdleReset(result) {
 			c.observed = observedApp{}
 			c.receivedResult = false

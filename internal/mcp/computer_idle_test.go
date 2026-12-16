@@ -200,6 +200,21 @@ func TestComputerPipeStartup(t *testing.T) {
 	}
 }
 
+func TestComputerStartupWithStructuredContent(t *testing.T) {
+	c := idleComputer(t, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{
+			IsError:           true,
+			Content:           []sdk.Content{&sdk.TextContent{Text: "Sky Computer Use native pipe startup failed"}},
+			StructuredContent: map[string]any{"tree": "private text"},
+		}, nil
+	}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	require.ErrorContains(t, err, "without a verified approval form")
+	require.NotContains(t, err.Error(), "private")
+	require.Empty(t, out)
+	require.False(t, c.closed)
+}
+
 func TestComputerStartupTextInTree(t *testing.T) {
 	for _, text := range []string{
 		"Sky Computer Use native pipe startup failed",
