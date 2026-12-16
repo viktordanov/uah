@@ -30,7 +30,9 @@ func TestCheckpointForkCancelsClearedScript(t *testing.T) {
 		Operations: []operation.Operation{{ID: "op", Type: operation.TypeShell, Version: operation.VersionShell,
 			Status: operation.StatusReady, State: []byte(`{}`), MaxOutputLength: 1024}},
 	}
-	items := []sessionstore.Item{input(t, "a", "old"), turn("one"), response("one", "cli"),
+	done := sessionstore.ToolCallStatus{TurnID: "earlier", CallID: "cli", Status: tool.CallStatus{Error: "done"}}
+	items := []sessionstore.Item{input(t, "a", "old"), turn("earlier"), response("earlier", "cli"),
+		{Kind: sessionstore.ItemToolCallStatus, Data: done}, turn("one"), response("one", "cli"),
 		{Kind: sessionstore.ItemToolCallStatus, Data: held}, input(t, "b", "steer"), turn("two"), response("two")}
 	parent, err := src.reconstruct(t.Context(), append(slices.Clone(items), turn("three")))
 	require.NoError(t, err)

@@ -33,17 +33,16 @@ func (h forkHistory) reconcileCanceled(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	open := map[string]bool{}
-	for _, pending := range parent.Calls {
-		open[pending.Call.CallID] = true
+	facts := newToolHistory()
+	for i, item := range h.items {
+		item.Sequence = sessionstore.Sequence(i + 1)
+		facts.record("", item)
 	}
-	seen := map[string]bool{}
-	for _, item := range parent.Input {
-		if call, ok := item.Data.(llm.ToolCall); ok {
-			if seen[call.CallID] {
-				delete(open, call.CallID)
-			}
-			seen[call.CallID] = true
+	open := map[string]int{}
+	for _, pending := range parent.Calls {
+		key := turnCall{pending.TurnID, pending.Call.CallID}
+		if start, ok := facts.calls[key]; ok && !facts.overlap[start.at] {
+			open[key.id] = start.at.n
 		}
 	}
 	input := append([]llm.Item{{}}, parent.Input...)
@@ -72,18 +71,23 @@ func hasUnfinishedOperation(items []sessionstore.Item) bool {
 	return false
 }
 
-func afterForkCancellation(covered []llm.Item, pending []string, open map[string]bool) []string {
+func afterForkCancellation(covered []llm.Item, pending []string, open map[string]int) []string {
 	// Only release an unambiguous canceled placeholder. Reused IDs can
 	// also refer to a different completed call with a result in the tail.
+	calls := map[string]int{}
 	waiting := map[string]bool{}
 	for _, item := range covered {
-		if v, ok := item.Data.(llm.ToolResult); ok {
-			waiting[v.CallID] = len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload
+		switch v := item.Data.(type) {
+		case llm.ToolCall:
+			calls[v.CallID]++
+			delete(waiting, v.CallID)
+		case llm.ToolResult:
+			waiting[v.CallID] = calls[v.CallID] == open[v.CallID] && len(v.Output) == 1 && v.Output[0].Value == contextbuilder.ToolCallRunningPayload
 		}
 	}
 
 	return slices.DeleteFunc(slices.Clone(pending), func(id string) bool {
-		return open[id] && waiting[id]
+		return open[id] != 0 && waiting[id]
 	})
 }
 
