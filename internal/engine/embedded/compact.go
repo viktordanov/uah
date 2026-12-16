@@ -302,7 +302,12 @@ func (c *compactor) dueLocked(progress *progressRequest, input []llm.Item, tools
 	if progress != nil {
 		// Use a disposable projection. Only admission can mark notices
 		// delivered, and the summary still covers the replayable input.
-		estimate := progressRequest{deadlines: progress.deadlines, prior: progress.prior}
+		estimate := progressRequest{deadlines: progress.deadlines}
+		if last == 0 {
+			// A measured request already includes its notes even when the
+			// model returned no output to delimit the incremental tail.
+			estimate.prior = progress.prior
+		}
 		record := c.record
 		if c.stale {
 			record = nil

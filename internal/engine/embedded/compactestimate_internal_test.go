@@ -117,4 +117,12 @@ func TestCompactorDeadlineSizing(t *testing.T) {
 		require.GreaterOrEqual(t, used, int64(16000))
 		require.Nil(t, progress.projected)
 	}
+	progress.project(input, input, nil, nil)
+	retained := &progressRequest{prior: *progress.projected}
+	c.used = 0
+	_, _, due := c.dueLocked(retained, input, nil)
+	require.True(t, due, "full estimate includes retained notes")
+	c.used = 9000
+	_, _, due = c.dueLocked(retained, input, nil)
+	require.False(t, due, "reported usage already includes retained notes")
 }
