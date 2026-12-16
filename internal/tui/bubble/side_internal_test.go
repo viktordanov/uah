@@ -23,6 +23,8 @@ func TestSideInlineBudgetBeforeLayout(t *testing.T) {
 		{"/btw ", huge},
 		{"", "/btw " + huge},
 		{"", "/btw\r\n" + huge},
+		{"", "/btw\u00a0" + huge},
+		{"/bt", "w\u3000" + huge},
 		{"/bt", "w " + huge},
 		{"/btw ", strings.Repeat("\t", engine.SideQuestionBytes/4+1)},
 	} {
@@ -36,6 +38,10 @@ func TestSideInlineBudgetBeforeLayout(t *testing.T) {
 	require.Equal(t, "/btw ", m.composer.Value())
 	pageUpdate(&m, term.PasteMsg{Content: huge[1:]})
 	require.Equal(t, "/btw "+huge[1:], m.composer.Value())
+	full := "/btw\u3000" + huge[1:]
+	m.composer.Reset()
+	pageUpdate(&m, term.PasteMsg{Content: full})
+	require.Equal(t, full, m.composer.Value())
 	m.composer.SetValue("ordinary ")
 	pageUpdate(&m, term.PasteMsg{Content: huge})
 	require.Equal(t, "ordinary "+huge, m.composer.Value())
