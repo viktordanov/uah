@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 
@@ -238,6 +239,8 @@ func (c *compactor) clearingLocked() bool {
 
 type permissionsPreparedKey struct{}
 
+var errDesktopHeld = errors.New("desktop follow-up superseded before admission")
+
 // Recheck a clear under the same lock that starts the provider response.
 // A reservation can arrive while applying a prior summary or checking its
 // size. Retry from the coordinator's original history and unpinned effort.
@@ -279,6 +282,13 @@ func (c *compactor) claimResponse(ctx context.Context, prepare func() error) (bo
 		err := ctx.Err()
 		if err == nil {
 			err = prepare()
+		}
+		if err == nil {
+			rebuild, waitErr := waitAtAdmission(ctx)
+			if rebuild {
+				continue
+			}
+			err = waitErr
 		}
 		c.mu.Lock()
 		if c.clearingLocked() {

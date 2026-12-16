@@ -198,6 +198,36 @@ func TestPrefetcherScriptAfterTurn(t *testing.T) {
 	})
 }
 
+func TestPrefetcherScriptDuringAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, _, _ := newTestPrefetcher(t.Context())
+		p.running["job"] = false
+		p.observe("s", sessionstore.Item{Kind: sessionstore.ItemTurn})
+		client := &recordingClient{}
+		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+		require.NoError(t, err)
+		c := &compactor{ctx: t.Context(), next: sw, settled: true}
+		turn := make(chan struct{})
+		c.afterTool.turn = turn
+		done := make(chan error, 1)
+		go func() {
+			_, err := p.holdDesktop(c).Respond(t.Context(), llm.Request{Input: []llm.Item{{}}}, llm.RequestOptions{})
+			done <- err
+		}()
+		synctest.Wait()
+		finish := p.beginScriptAction()
+		c.mu.Lock()
+		c.afterTool.turn = nil
+		close(turn)
+		c.mu.Unlock()
+		synctest.Wait()
+		assert.Empty(t, client.reqs, "a script requested consent during the turn barrier")
+		finish()
+		require.NoError(t, <-done)
+		require.Len(t, client.reqs, 1)
+	})
+}
+
 func TestPrefetcherScriptQuietRebuild(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, _, _ := newTestPrefetcher(t.Context())

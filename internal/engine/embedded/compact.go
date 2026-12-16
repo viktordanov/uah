@@ -197,6 +197,9 @@ func (c *compactor) stop() error {
 
 func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.RequestOptions) (llm.Response, error) {
 	ctx, req, view, err := c.beginResponse(ctx, req, opts)
+	if errors.Is(err, errDesktopHeld) {
+		return llm.Response{Stop: llm.StopComplete}, nil
+	}
 	if err != nil {
 		return llm.Response{}, err
 	}

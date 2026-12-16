@@ -206,6 +206,36 @@ func (p *prefetcher) beginScriptAction() func() {
 
 const scriptQuiet = 300 * time.Millisecond
 
+type scriptGateKey struct{}
+
+// Compaction or a queued input can delay admission past the first check.
+// If an action started in the meantime, wait without the compactor lock
+// and render the current policy again before claiming the request.
+func waitAtAdmission(ctx context.Context) (bool, error) {
+	p, _ := ctx.Value(scriptGateKey{}).(*prefetcher)
+	if p == nil {
+		return false, nil
+	}
+	p.mu.Lock()
+	wait := !p.steerAtRequest && p.scriptCount != 0
+	p.mu.Unlock()
+	if !wait {
+		return false, nil
+	}
+	hold, err := p.waitForScripts(ctx)
+	if err != nil {
+		return false, err
+	}
+	if hold {
+		if r := currentProgress(ctx); r != nil {
+			r.skipped.Store(true)
+		}
+		return false, errDesktopHeld
+	}
+
+	return true, nil
+}
+
 // A script can keep running after an action. Deliver an expired deadline
 // immediately when the action ends. For other follow-ups, group adjacent
 // actions so a refusal doesn't trigger another request between each pair.
@@ -284,7 +314,7 @@ func (p *prefetcher) holdDesktop(next *compactor) llm.Adapter {
 			return llm.Response{Stop: llm.StopComplete}, nil
 		}
 
-		return next.Respond(ctx, req, opts)
+		return next.Respond(context.WithValue(ctx, scriptGateKey{}, p), req, opts)
 	})
 }
 
