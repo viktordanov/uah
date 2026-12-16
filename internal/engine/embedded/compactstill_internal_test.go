@@ -214,6 +214,13 @@ func TestClearDuplicateAfterCut(t *testing.T) {
 	rec.ClearedResults = h.clearedDesktopCalls(input[1:], false)
 	c := compactor{record: &rec, history: h}
 	h.record("s", sessionstore.Item{Sequence: 2, Data: sessionstore.ModelResponse{TurnID: "dup", Response: llm.Response{Output: []llm.Item{other, other}}}})
+	progress := &progressRequest{deadlines: map[marker]deadlineUpdate{
+		{id: "id", n: 3}: {call: 3, output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: progressPayload}}},
+	}}
+	ctx := context.WithValue(t.Context(), progressRequestKey{}, progress)
+	running := append(slices.Clone(input), other, other, factResult("id", contextbuilder.ToolCallRunningPayload), other)
+	_, projected := c.applyPinned(ctx, running)
+	require.Contains(t, projected[len(projected)-1].Data.(llm.Message).Text, `"id" (occurrence 1)`)
 	input = append(input, other, other, factResult("id", "refused"), factResult("id", "old desktop"))
 	h.record("s", sessionstore.Item{Sequence: 3, Data: sessionstore.ModelResponse{TurnID: "fresh", Response: llm.Response{Output: []llm.Item{other}}}})
 	fresh := []llm.Item{other, factResult("id", "fresh")}

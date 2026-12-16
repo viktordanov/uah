@@ -192,7 +192,7 @@ func (b *progressBuilder) bind(next requestBinder) requestBinder {
 
 // Rebuild from the last answered request on every attempt. Preparing a
 // request twice (e.g. a concurrent clear) cannot duplicate a notice.
-func (r *progressRequest) project(view, covered []llm.Item, record *compaction.Record) []llm.Item {
+func (r *progressRequest) project(view, raw []llm.Item, record *compaction.Record, history *toolHistory) []llm.Item {
 	if r == nil {
 		return view
 	}
@@ -218,7 +218,7 @@ func (r *progressRequest) project(view, covered []llm.Item, record *compaction.R
 			}
 		}
 		for _, at := range updates {
-			item := r.deadlines[at].note(at, covered)
+			item := r.deadlines[at].note(at, raw, record, history)
 			prefix.notes = append(prefix.notes, progressNote{len(view), users, item})
 		}
 	}
@@ -236,25 +236,28 @@ func (r *progressRequest) project(view, covered []llm.Item, record *compaction.R
 	return append(out, view[start:]...)
 }
 
-func (update deadlineUpdate) note(at marker, covered []llm.Item) llm.Item {
-	if update.call > len(covered) {
-		text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, visibleOccurrence(at, covered), update.output[0].Value)
+func (update deadlineUpdate) note(at marker, raw []llm.Item, record *compaction.Record, history *toolHistory) llm.Item {
+	if record == nil || update.call > record.Covered {
+		if record != nil {
+			// Project only through this occurrence. A later call can have
+			// the same ID, and a clear can suppress earlier duplicates.
+			rec := *record
+			history.alignDesktopTail(&rec, raw)
+			tail := raw[1+rec.Covered : update.call+1]
+			at.n = 0
+			for _, item := range compaction.ProjectTail(tail, rec) {
+				if call, ok := item.Data.(llm.ToolCall); ok && call.CallID == at.id {
+					at.n++
+				}
+			}
+		}
+		text := fmt.Sprintf("Progress for still-running tool call %q (occurrence %d):\n%s", at.id, at.n, update.output[0].Value)
 		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: text}}
 	}
 	r := llm.ToolResult{CallID: at.id, Output: update.output}
 	note := llm.Item{Type: llm.ItemToolResult, Data: r}
 
 	return compaction.ProjectTail([]llm.Item{note}, compaction.Record{})[0]
-}
-
-func visibleOccurrence(at marker, covered []llm.Item) int {
-	for _, item := range covered {
-		if call, ok := item.Data.(llm.ToolCall); ok && call.CallID == at.id {
-			at.n--
-		}
-	}
-
-	return at.n
 }
 
 // wakePolicy is the coordinator's wake policy: the model is not woken just

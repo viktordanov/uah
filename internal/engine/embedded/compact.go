@@ -304,7 +304,7 @@ func (c *compactor) dueLocked(progress *progressRequest, input []llm.Item, tools
 		if c.stale {
 			record = nil
 		}
-		view = estimate.project(view, input[1:1+covered], record)
+		view = estimate.project(view, input, record, c.history)
 	}
 	used := c.estimatorLocked(tools).InUse(compaction.ProjectGoalSkills(view), last)
 	if c.pending != "" {
@@ -400,7 +400,7 @@ func (c *compactor) applyPinned(ctx context.Context, input []llm.Item) (context.
 		tail.Results = tail.Results || len(r.deadlines) != 0
 		r.routing = &tail
 	}
-	out = currentProgress(ctx).project(out, covered, record)
+	out = currentProgress(ctx).project(out, input, record, c.history)
 	if effort := compaction.Configured(covered); effort != "" {
 		ctx = withEffortPin(ctx, effort)
 	}
