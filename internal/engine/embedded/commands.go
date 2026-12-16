@@ -84,6 +84,9 @@ func (c *commands) lookupScript(peer string) (*desktopScript, <-chan struct{}) {
 	var wait chan struct{}
 	for _, s := range c.scripts {
 		if s.peer == peer {
+			if !s.command.Current() {
+				return nil, nil
+			}
 			return s, nil
 		}
 		if s.peer == "" {

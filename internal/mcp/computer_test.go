@@ -526,6 +526,18 @@ func TestComputerRuntimeFallback(t *testing.T) {
 	check(first)
 }
 
+func TestComputerCommandDenial(t *testing.T) {
+	var asked int
+	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)
+	defer c.Close()
+	script := c.NewCommand("check.sh")
+	for range 2 {
+		_, err := script.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
+		require.ErrorContains(t, err, "not approved")
+	}
+	require.Equal(t, 1, asked)
+}
+
 func TestComputerRefusalBeforeLaunch(t *testing.T) {
 	var asked int
 	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)

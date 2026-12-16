@@ -25,7 +25,9 @@ import (
 
 func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
 	c := newCommands(t.Context(), 0)
-	c.scripts["starting"] = &desktopScript{}
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	c.scripts["starting"] = &desktopScript{command: computer.NewCommand("check.sh")}
 	br := &bridge{state: bridgeState{desktop: c}}
 	client := context.WithValue(t.Context(), commandKey{}, "42@1")
 	reply := make(chan toolbridge.Response, 1)
@@ -40,6 +42,9 @@ func TestBridge_DesktopBeforeStartUpdate(t *testing.T) {
 	c.note(op)
 	got := <-reply
 	require.True(t, got.OK, got.Error)
+	computer.ForgetObservation()
+	require.Empty(t, br.answer(client, toolbridge.Request{Op: toolbridge.OpList}).Tools)
+	require.False(t, br.answer(client, toolbridge.Request{Op: toolbridge.OpDescribe, Name: mcp.ComputerTool}).OK)
 }
 
 func TestBridge_DesktopScope(t *testing.T) {
@@ -67,6 +72,9 @@ func TestBridge_DesktopScope(t *testing.T) {
 	require.NoError(t, err)
 	br.state.hooks = runner
 	require.Contains(t, br.answer(client, req).Error, "blocked by a PreToolUse hook")
+	computer.ForgetObservation()
+	require.Contains(t, br.answer(client, req).Error, "no tool", "an invalidated command cannot trigger the hook")
+	c.scripts["active"].command = computer.NewCommand("check.sh")
 	runner, err = hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'`}}, nil, t.TempDir())
 	require.NoError(t, err)
 	br.state.hooks = runner
