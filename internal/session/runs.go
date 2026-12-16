@@ -33,11 +33,12 @@ func (s *Session) startRun(inputs []core.UserInput) {
 	req := s.settings.request(s.id, inputs)
 	started := make(chan struct{})
 	opts := engine.Options{
-		Started:           started,
-		CacheLease:        s.cacheLease,
-		DesktopDispatched: s.desktopDispatched,
-		Subagent:          s.subagent,
-		ServiceTier:       s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
+		Started:                 started,
+		CacheLease:              s.cacheLease,
+		DesktopDispatched:       s.desktopDispatched,
+		ScriptedDesktopFinished: s.scriptedDesktopFinished,
+		Subagent:                s.subagent,
+		ServiceTier:             s.settings.ServiceTier, AdaptiveEffort: s.settings.AdaptiveEffort, Mode: s.settings.Mode, Compact: s.compactPending, CompactFocus: s.compactFocus,
 		Clear: s.clearPending, ClearID: s.clearID, ClearApplied: func(id string) { s.post(evDo(func() { s.acceptClear(id) })) },
 		Ask: s.askFunc(false), AskAnytime: s.askFunc(true), AskUser: s.askUserFunc(false), AskUserAnytime: s.askUserFunc(true), Notify: s.notify, Inject: s.Inject, Stream: s.stream,
 		Goal: s.goalToolFunc(), Continue: s.continueFunc(), Settings: s.liveSettings, Grants: s.grants,

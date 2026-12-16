@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
@@ -31,10 +32,11 @@ type commands struct {
 
 	mu sync.Mutex
 	// groups are the process groups of the commands that run.
-	groups   map[operation.ID]int
-	computer *mcp.Computer
-	scripts  map[operation.ID]*desktopScript
-	bound    chan struct{} // wakes early socket clients when a shell starts or exits
+	groups          map[operation.ID]int
+	computer        *mcp.Computer
+	desktopFinished func(core.ToolFinished, string)
+	scripts         map[operation.ID]*desktopScript
+	bound           chan struct{} // wakes early socket clients when a shell starts or exits
 	// timers stop the commands at the limit; timedOut are the ones it
 	// stopped.
 	timers   map[operation.ID]*time.Timer

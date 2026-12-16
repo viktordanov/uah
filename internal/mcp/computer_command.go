@@ -22,8 +22,8 @@ func (c *Computer) NewCommand(command string) *ComputerCommand {
 	return &ComputerCommand{computer: c, generation: c.Generation(), command: command}
 }
 
-func (s *ComputerCommand) Call(ctx context.Context, args json.RawMessage) (Result, error) {
-	return s.computer.call(ctx, args, nil, s.generation, s)
+func (s *ComputerCommand) Call(ctx context.Context, args json.RawMessage, dispatched func()) (Result, error) {
+	return s.computer.call(ctx, args, dispatched, s.generation, s)
 }
 
 // Current checks discovery and preflight; beginAction checks again at dispatch.

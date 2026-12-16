@@ -222,6 +222,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	agentCalls := newAgentJobs(runCtx, w.e.cfg.Subagents, string(s.id))
 	shellCalls := newShellJobs(runCtx, &w.e.shells, w.shellSession, string(s.id), filepath.Join(w.l.SessionsDir, "operations", string(s.id), "shells"))
 	w.mcpRun.dispatched = opts.DesktopDispatched
+	if w.commands != nil {
+		w.commands.desktopFinished = opts.ScriptedDesktopFinished
+	}
 	manager := operation.NewLocalOperationManager(runCtx, newMCPJobs(runCtx, w.e.cfg.MCP, w.mcpRun), agentCalls, shellCalls, newPatchJobs(runCtx), newQuestionJobs(runCtx), newGoalJobs(runCtx), advisor)
 	operations := durableDispatch{Manager: w.commands.wrap(withPolicyOperations(manager, w.opAllowed)), log: s.log}
 	comp, err := w.compactor(runCtx, s, sw, initialCompaction(opts, s.clearing), opts.CompactFocus)

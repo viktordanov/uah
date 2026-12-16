@@ -381,7 +381,7 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req toolbridge.Re
 		return toolbridge.Response{Error: unknownTool(req.Name)}
 	}
 	// The PreToolUse hooks first, as for the model's call.
-	ctx, args, refusal := br.preToolUse(ctx, s, req.Name, args)
+	ctx, args, refusal := br.preToolUse(ctx, s, req.Name, args, br.nextCallID())
 	if refusal != "" {
 		return toolbridge.Response{Error: refusal}
 	}
@@ -408,7 +408,8 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) 
 	defer cancel()
 	stop := context.AfterFunc(script.ctx, cancel) //nolint:contextcheck // cancel on command exit as well as socket disconnect
 	defer stop()
-	ctx, args, refusal := br.preToolUse(ctx, s, mcp.ComputerTool, args)
+	id := br.nextCallID()
+	ctx, args, refusal := br.preToolUse(ctx, s, mcp.ComputerTool, args, id)
 	if refusal != "" {
 		return toolbridge.Response{Error: refusal}
 	}
@@ -416,7 +417,13 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) 
 		return toolbridge.Response{Error: "computer_use requires a running foreground command"}
 	}
 
-	return bridgeResult(script.command.Call(ctx, args))
+	var dispatched atomic.Bool
+	resp := bridgeResult(script.command.Call(ctx, args, func() { dispatched.Store(true) }))
+	if report := s.desktop.desktopFinished; dispatched.Load() && report != nil {
+		report(core.ToolFinished{CallID: id, Name: mcp.ComputerTool, OK: resp.OK, Detail: resp.Error}, string(args))
+	}
+
+	return resp
 }
 
 func bridgeResult(r mcp.Result, err error) toolbridge.Response {
@@ -452,15 +459,19 @@ func (r bridgeNoteRegistry) StaticDefinitions() []tool.Definition {
 	return defs
 }
 
+func (br *bridge) nextCallID() string {
+	return "bridge-" + strconv.FormatInt(br.calls.Add(1), 10)
+}
+
 // preToolUse runs the tool's PreToolUse hooks for a call: it returns the
 // context, which an allow marks, the arguments the hooks left, and why the
 // call may not run, or "".
-func (br *bridge) preToolUse(ctx context.Context, s bridgeState, name string, args []byte) (context.Context, []byte, string) {
+func (br *bridge) preToolUse(ctx context.Context, s bridgeState, name string, args []byte, id string) (context.Context, []byte, string) {
 	if s.hooks == nil || !s.hooks.Has(hooks.PreToolUse, name) {
 		return ctx, args, ""
 	}
 	in := s.hookBase
-	in.ToolName, in.ToolUseID, in.ToolInput = name, "bridge-"+strconv.FormatInt(br.calls.Add(1), 10), json.RawMessage(args)
+	in.ToolName, in.ToolUseID, in.ToolInput = name, id, json.RawMessage(args)
 	d := s.hooks.Run(ctx, in)
 	switch {
 	case d.Block:
