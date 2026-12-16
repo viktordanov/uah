@@ -208,10 +208,10 @@ func insertSearches(body []byte, records []searchRecord) ([]byte, bool) {
 	return append(out, body[from:]...), true
 }
 
-// inputItems finds the items of the body's top-level input array, or none
-// when the body is not a JSON object with one.
-func inputItems(body []byte) []inputItem {
-	dec := jsontext.NewDecoder(bytes.NewReader(body))
+// inputArray positions a decoder at the first element (or closing bracket)
+// of the top-level input array. It borrows the body for the duration of a scan.
+func inputArray(body []byte) *jsontext.Decoder {
+	dec := jsontext.NewDecoder(bytes.NewBuffer(body))
 	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
 		return nil
 	}
@@ -230,20 +230,30 @@ func inputItems(body []byte) []inputItem {
 		if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '[' {
 			return nil
 		}
-		var items []inputItem
-		for dec.PeekKind() != ']' {
-			v, err := dec.ReadValue()
-			if err != nil {
-				return nil
-			}
-			end := dec.InputOffset()
-			var head struct {
-				ID string `json:"id"`
-			}
-			_ = json.Unmarshal(v, &head)
-			items = append(items, inputItem{id: head.ID, start: end - int64(len(v)), end: end})
-		}
 
-		return items
+		return dec
 	}
+}
+
+// Search insertion and placeholder replacement need individual boundaries.
+func inputItems(body []byte) []inputItem {
+	dec := inputArray(body)
+	if dec == nil {
+		return nil
+	}
+	var items []inputItem
+	for dec.PeekKind() != ']' {
+		v, err := dec.ReadValue()
+		if err != nil {
+			return nil
+		}
+		end := dec.InputOffset()
+		var head struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(v, &head)
+		items = append(items, inputItem{id: head.ID, start: end - int64(len(v)), end: end})
+	}
+
+	return items
 }

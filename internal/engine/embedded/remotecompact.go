@@ -85,11 +85,19 @@ func (c *modelCall) rewriteBody(req *http.Request) (*http.Request, error) {
 	if !searches && !hasItem && c.remote == nil && c.kind != kindReview && !c.guardianMarkers || req.Body == nil || req.Header.Get("Content-Encoding") != "" {
 		return req, nil
 	}
-	body, err := io.ReadAll(req.Body)
+	// Rewriting needs random access. Use the adapter's known length
+	// and leave room for the final Read and a possible trigger. Bound
+	// the initial allocation even if a transport supplies a huge hint.
+	var data bytes.Buffer
+	if req.ContentLength > 0 {
+		data.Grow(int(min(req.ContentLength, 16<<20)) + bytes.MinRead)
+	}
+	_, err := data.ReadFrom(req.Body)
 	_ = req.Body.Close()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the request body: %w", err)
 	}
+	body := data.Bytes()
 	if searches {
 		body = c.log.apply(body)
 	}
@@ -121,15 +129,22 @@ func replaceItem(body []byte, it remoteItem) []byte {
 	return body
 }
 
-// appendInput adds item at the end of the body's input array.
+// appendInput owns body. Only the end of the input array matters, so
+// skip the values without decoding every item's ID or building an index.
 func appendInput(body, item []byte) []byte {
-	items := inputItems(body)
-	if len(items) == 0 {
+	dec := inputArray(body)
+	if dec == nil || dec.PeekKind() == ']' {
 		return body
 	}
-	end := items[len(items)-1].end
+	var end int
+	for dec.PeekKind() != ']' {
+		if dec.SkipValue() != nil {
+			return body
+		}
+		end = int(dec.InputOffset())
+	}
 
-	return slices.Concat(body[:end], []byte{','}, item, body[end:])
+	return slices.Insert(body, end, append([]byte{','}, item...)...)
 }
 
 // compactedMessage stands in for the compaction item in what the runner
