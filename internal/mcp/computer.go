@@ -229,8 +229,10 @@ func (c *Computer) connect(ctx context.Context) error {
 	return nil
 }
 
-var errComputerIdle = errors.New("Computer Use reset after inactivity. This step did not run; inspect the app again before sending input")
-var errPendingForm = errors.New("a prior desktop permission request is still pending; this step was not sent")
+var (
+	errComputerIdle = errors.New("Computer Use reset after inactivity. This step did not run; inspect the app again before sending input")
+	errPendingForm  = errors.New("a prior desktop permission request is still pending; this step was not sent")
+)
 
 func (c *Computer) runStep(input computerInput, call *computerCall, code string) (Result, error) {
 	out, err := c.attempt(input, call, code)
