@@ -404,6 +404,11 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) 
 	if script == nil {
 		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
 	}
+	// Mark before holdScript rechecks the generation. A concurrent clear
+	// either sees this shell or stops the request before the first hook.
+	if h := s.desktop.history; h != nil {
+		h.markScript(script.id)
+	}
 	finish, ok := s.desktop.holdScript(script)
 	if !ok {
 		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
@@ -422,11 +427,6 @@ func (br *bridge) callComputer(ctx context.Context, s bridgeState, args []byte) 
 		return toolbridge.Response{Error: "computer_use requires a running foreground command"}
 	}
 
-	// Mark before generation validation: a concurrent clear either sees
-	// this operation or prevents the action from reaching the desktop.
-	if h := s.desktop.history; h != nil {
-		h.markScript(script.id)
-	}
 	var dispatched atomic.Bool
 	resp := bridgeResult(script.command.Call(ctx, args, func() { dispatched.Store(true) }))
 	if report := s.desktop.desktopFinished; dispatched.Load() && report != nil {

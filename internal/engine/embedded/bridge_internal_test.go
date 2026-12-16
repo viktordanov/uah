@@ -14,9 +14,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/toolbridge"
@@ -82,6 +85,39 @@ func TestBridge_RetireBeforeClientReturns(t *testing.T) {
 	require.False(t, ok)
 	last()
 	require.Zero(t, c.prefetch.desktopCount)
+}
+
+func TestBridge_ClearDuringFirstDesktopHook(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.history = newToolHistory()
+	call := llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}
+	status := shellStatus(t, "script", "cli", "private")
+	status.Operations[0].Status = operation.StatusAwaiting
+	c.history.record("s", sessionstore.Item{Sequence: 1, Data: sessionstore.ModelResponse{TurnID: "script", Response: llm.Response{Output: []llm.Item{call}}}})
+	c.history.record("s", sessionstore.Item{Sequence: 2, Data: status})
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	c.scripts["job"] = &desktopScript{id: "job", peer: "42@1", command: computer.NewCommand("check.sh"), ctx: t.Context()}
+	dir := t.TempDir()
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool,
+		Command: "touch started\nwhile [ ! -f release ]; do sleep 0.02; done"}}, nil, dir)
+	require.NoError(t, err)
+	br := &bridge{state: bridgeState{desktop: c, hooks: runner, hookBase: hooks.Input{Event: hooks.PreToolUse, Cwd: dir}}}
+	client, cancel := context.WithTimeout(context.WithValue(t.Context(), commandKey{}, "42@1"), 8*time.Second)
+	defer cancel()
+	done := make(chan toolbridge.Response, 1)
+	go func() {
+		done <- br.answer(client, toolbridge.Request{Op: toolbridge.OpCall, Name: mcp.ComputerTool, Arguments: json.RawMessage(`{"action":"list_apps"}`)})
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "started"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	computer.ForgetObservation()
+	rec := compaction.Record{ClearedResults: c.history.clearedDesktopCalls([]llm.Item{call}, false)}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
+	require.Contains(t, (<-done).Error, "context changed")
+	require.Empty(t, compaction.ProjectTail([]llm.Item{factResult("cli", "private")}, rec))
 }
 
 func TestBridge_DesktopScope(t *testing.T) {
