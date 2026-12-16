@@ -696,7 +696,7 @@ func TestComputerWithdrawsPendingForm(t *testing.T) {
 	defer c.Close()
 	_, err = c.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Notes"}`))
 	require.NoError(t, ctx.Err(), "the completed RPC must withdraw its own prompt")
-	require.ErrorContains(t, err, "not approved")
+	require.ErrorContains(t, err, "approval was withdrawn")
 	select {
 	case <-withdrawn:
 	default:
