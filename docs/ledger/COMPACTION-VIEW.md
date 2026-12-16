@@ -30,7 +30,7 @@ COMPACTION-VIEW
 │   ├── E6: real tasks, 12/12 either way, cost equal                          [done]
 │   └── 8k ledger is the default, released in v1.19.0 (1eaf8461)              [done]
 │
-├── 4. Prepare compaction in the background ── 186                             [run]
+├── 4. Prepare compaction in the background ── 186                             [wait]
 │
 └── done
     └── 163 compaction loop fix: released in v1.18.1                          [done]
@@ -63,7 +63,7 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 | # | Item | Mark | Outcome |
 |---|---|---|---|
 | 173 | Verified tool outcomes | `[done]` | Local merge 62e52239 keeps late results and resolves failures by job ID |
-| 186 | [Background compaction](LEDGER.md#186--background-compaction) | `[run]` | [v1.24](RUNTIME-VIEW.md) at `e40b0d1f` checks the live prefix and bounds speculation. A useful summary saved 119 ms in a scripted test. Stopping early cost an extra call. `604c60e9` prevents a compressed Codex request from retrying in plaintext during preparation. Keep opt-in. |
+| 186 | [Background compaction](LEDGER.md#186--background-compaction) | `[wait]` | [Paired checks](192-runtime-integration/results.md#background-compaction) passed, including restart and a compressed request rejection. A ready summary saved 119 ms in the scripted run. Stopping early cost an extra call. Keep preparation opt-in for the [owner trial](192-runtime-integration/handoff.md#try-it). |
 | P3 | [Checkpoint resume](../design/state.md#checkpoint-resume) | `[done]` | Merge 51ac15b2 preserves the original log and recovers interrupted forks. Full replay and checkpoint resume sent the same 226 inputs. |
 
 ## Order (from Claude)

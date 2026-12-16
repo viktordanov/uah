@@ -1,0 +1,76 @@
+package perf
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	coreSession "github.com/viktordanov/uah-core/harness/session"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
+
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// BenchmarkLocalFork times the real embedded operation. Prepare a real saved
+// parent outside the timer, then validate each published child after timing.
+// Use -benchtime=1x. The process-level spawn and request costs remain covered
+// by the independent, unchanged CLI comparison.
+func BenchmarkLocalFork(b *testing.B) {
+	isolateBenchmark(b)
+	tmpl, err := Record(b.Context(), b.TempDir())
+	require.NoError(b, err)
+	for _, tc := range []resumeCase{
+		{name: "long", size: Large},
+		{name: "compacted", size: Large, compact: true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			env, err := NewEnv(b.TempDir())
+			require.NoError(b, err)
+			defer env.Close()
+			env.LLM.Light = true
+			parent := tc.prepare(b, env, tmpl)
+			const marker = "fork-cut-should-not-be-inherited"
+			s, _, err := env.Open(b.Context(), parent, true)
+			require.NoError(b, err)
+			env.LLM.Script(fakellm.Reply{Calls: []fakellm.Call{{ID: marker, Name: "Bash", Args: `{"command":"printf done"}`}}}, fakellm.Reply{Text: "stop"})
+			_, err = Turn(s, "Check the fork boundary.")
+			require.NoError(b, err)
+			require.NoError(b, s.Close())
+			parentFile := sessionFile(env, parent)
+			original := logSize(b, parentFile)
+			count := len(env.LLM.Arrivals())
+			engine := embedded.New(embedded.Config{StateDir: env.Home})
+			defer engine.Close()
+			childID := func(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+			i := 0
+			runtime.GC()
+			for b.Loop() {
+				if err := engine.Fork(b.Context(), parent, childID(i), marker); err != nil {
+					b.Fatal(err)
+				}
+				i++
+			}
+			require.Equal(b, original, logSize(b, parentFile))
+			require.Len(b, env.LLM.Arrivals(), count)
+			store, err := localfile.New(filepath.Join(env.Home, "sessions"))
+			require.NoError(b, err)
+			for i := range b.N {
+				id := childID(i)
+				data, err := os.ReadFile(sessionFile(env, id))
+				require.NoError(b, err)
+				require.False(b, bytes.Contains(data, []byte(marker)))
+				rows := bytes.Count(data, []byte("\n"))
+				require.Greater(b, rows, 1)
+				_, err = store.Resume(b.Context(), coreSession.ID(id))
+				require.NoError(b, err)
+				b.ReportMetric(float64(len(data)), "child-B/op")
+				b.ReportMetric(float64(rows), "rows/op")
+			}
+		})
+	}
+}

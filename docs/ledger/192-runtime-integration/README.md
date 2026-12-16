@@ -2,6 +2,9 @@
 
 [Ledger item](../LEDGER.md#192--runtime-integration-for-v124) · [Track and worktree map](../RUNTIME-VIEW.md)
 
+- [results.md](results.md) compares the original and updated builds, including memory costs and limits.
+- [handoff.md](handoff.md) explains the isolated trial, the local Go workspace and the proposed release order.
+- [trial/method.md](trial/method.md) links the matched measurements and gives repeat instructions.
 - [plan.md](plan.md) assigns responsibility across uah-core, uagent and UAH and sets the acceptance, release and cleanup sequence.
 - [measurement.md](measurement.md) explains the starting snapshot, caveats, commands and matching final run.
 - [main.json](main.json) records the local main control at `1eaf704c`.
@@ -10,4 +13,4 @@
 - [core.txt](core.txt) contains five observations for each of 12 uah-core v0.12.0 benchmark cases.
 - [profile.txt](profile.txt) contains selected allocation samples for the large load, turn and fork workloads.
 
-All measurements here use synthetic inputs. The final run belongs alongside this evidence after implementation.
+All measurements here use synthetic inputs. The [preview](handoff.md#try-it) includes the Computer Use fix from PR #18. No version was published.

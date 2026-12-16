@@ -1,8 +1,8 @@
 # View of the ledger for the UAH v1.24 runtime
 
-Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and status. [Execution plan](192-runtime-integration/plan.md) · [Starting measurements and repeat procedure](192-runtime-integration/measurement.md).
+Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and status. [Execution plan](192-runtime-integration/plan.md) · [Results](192-runtime-integration/results.md) · [Local trial and release handoff](192-runtime-integration/handoff.md).
 
-**Keep uah-core separate.** Put durable session rules, provider behavior and safe tool execution in the library. Keep conversation choices in UAH. Stabilize the product against today's pins while the library changes, then test both together.
+**Keep uah-core separate.** Put durable session rules, provider behavior and safe tool execution in the library. Keep conversation choices in UAH. The product passed focused checks against the released pins before adopting the local library.
 
 ```text
 192  UAH v1.24.0                         feat/runtime-1.24
@@ -19,9 +19,10 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 +-- [done]   Review        186 one attempt, 187 separators, 188 pipe failure
 |            189 feeds examples into 194 and 195. MCP upgrade stays separate.
 |
-+-- [run]    192  Verify combined UAH 54292892 and core 1eafc93
-|                 Keep the existing uagent v0.10.0 contract
-+-- [later]  Repeat measurements and try the combined preview locally
++-- [done]   192  Measured UAH 1eafb061 + core 1eafc93 + uagent v0.10.0
++-- [done]   192  Current main 1eaf45dd (#18) -> 1eafff50, repeat checks
++-- [done]   192  Matched comparison, local preview and scratch cleanup
++-- [wait]   Owner tries the paired build
 +-- [wait]   Separate publishing approval
 `-- [later]  Changed libraries -> exact pins -> repeat gates -> UAH -> packages
 ```
@@ -32,19 +33,19 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 
 | # | Item | Mark | Waits for |
 | --- | --- | --- | --- |
-| 192 | [Runtime integration for v1.24](192-runtime-integration/README.md) | `[run]` | Local implementation approved. Publishing is a separate decision |
-| P1, P4 | Workload and command controls | `[run]` | Compare ordinary and compacted workloads and the cost per command |
-| 193, 194, 195 | Core changes | `[done]` | Standalone checks passed on `1eafc93`. Repeat through UAH |
-| P9, 186, 188, P10 | Released pins | `[done]` | Repeat with the integrated runner |
+| 192 | [Runtime integration for v1.24](192-runtime-integration/README.md) | `[wait]` | [Owner trial](192-runtime-integration/handoff.md#try-it) and a separate decision on publishing |
+| P1, P4 | Workload and command controls | `[done]` | [Synthetic comparisons](192-runtime-integration/results.md#command-cost). P1 live-use calibration remains separate |
+| 193, 194, 195 | Core changes | `[done]` | Standalone checks and UAH adoption passed on `1eafc93` |
+| P9, 186, 188, P10 | Released pins | `[done]` | Repeated with the integrated runner |
 | 187 | Side conversations | `[done]` | P9 followed by UI and engine isolation checks |
 | 194 | UAH middleware | `[done]` | Bounded idle input confirmed with 1 and 32 MiB requests |
-| 192 | Integration and local trial | `[run]` | Released and local core both passed product tests at `2bb6edb3`. [Acceptance checks](192-runtime-integration/plan.md#integration-and-review-limits) continue |
+| 192 | Integration and local trial | `[done]` | Both core selections passed product checks at `2bb6edb3`. Adoption and [recovery across both runners](192-runtime-integration/results.md#correctness-and-review) passed on the local pair |
 
-The lead handles 195 and the shared engine joins. Independent product checks can start as soon as the relevant core work or test fixtures land. The [plan](192-runtime-integration/plan.md#parallel-work) names the prerequisites. No track depends on speculative transport or plugin work.
+The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisites. Core and product work met after the standalone checks. A single independent review plus one focused recheck caught four problems. The ledger items stay open for the owner's decision.
 
 ## Worktree map
 
-`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Core has the same integration branch name at `$W/core-1.24` from v0.12.0 (`1eaf140`). A branch `ledger/193-session-store` lives at `$W/ledger-193-session-store`, and so on. The right column records integration commits in the same repository. The two detached performance references in the disposable job directory remain at UAH `1eaf9e32` and core `1eaf140`.
+`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Core has the same integration branch name at `$W/core-1.24` from v0.12.0 (`1eaf140`). The table is a historical record. The right column names integration commits in the same repository. All 19 item branches and worktrees were retired after checking ancestry and cleanliness. Detached measurement trees were removed after the final runs. Both integration trees remain for the trial. Preserve unrelated worktrees and the original preview.
 
 | Wave | Track | Repo | Branch | Deliverable | Base | Join |
 | --- | --- | --- | --- | --- | --- | --- |
