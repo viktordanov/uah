@@ -39,6 +39,8 @@ A comparison lists each metric that moved by more than `-threshold` (default 0.2
 
 Numbers vary with the machine and its load. Compare runs from one machine, with `-count 3` when the change is small.
 
+For **idle memory**, run each measurement in a fresh process. For example, repeat `go run ./tools/perf -count 1 -run '^memory/large$'`. A delayed cleanup from a previous scenario can make even a correct `live_mb` delta negative. Compare medians across launches. Use the concurrent check below for the absolute footprint of each group.
+
 ### Compare concurrent processes
 
 Use this check when a change might cost memory or CPU in every agent. It runs on macOS and Linux. It uses two local binaries, one generated history and a loopback model. It never uses the real-session option.
@@ -109,7 +111,7 @@ Every scenario reports the same columns for its block:
 
 `session_syncs` (the `turn` and `load` scenarios) counts the engine's syncs of session files in the block, from `embedded.SessionSyncs`; the engine syncs a group of records at once ([state.md](../../docs/design/state.md)), so it is lower than `records_appended`. Other `fsync` calls, such as the run record's, are not counted.
 
-The fake model runs in the same process. Scenarios without subagents set `fakellm.Server.Light`, so it reads each request's bytes and parses nothing; the subagent scenarios need the parsed requests to route children, and `server_ms` reports the fake model's own time.
+The fake model runs in the same process. Scenarios without subagents set `fakellm.Server.Light`. It counts plain HTTP request bytes as they arrive and discards them without buffering the body. It still validates compressed bodies. WebSockets read each frame, and the subagent scenarios parse requests to route children. `server_ms` includes server work. Keep the same server revision on both sides when comparing CPU, heap or allocation totals.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="fixtures" files="perf/fixture.go perf/workload.go" -->

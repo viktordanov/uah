@@ -409,11 +409,22 @@ func streamHeaders(h http.Header, reply Reply) {
 // readBody reads the request's body, decoded when it is compressed with
 // zstd, and its size as sent; an error comes with the status to answer.
 func (s *Server) readBody(r *http.Request) ([]byte, int, int, error) {
+	encoding := r.Header.Get("Content-Encoding")
+	if s.Light && encoding == "" {
+		// The benchmark counts the server's heap too. Drain plain requests
+		// without allocating a second copy of the conversation.
+		n, err := io.Copy(io.Discard, r.Body)
+		if err != nil {
+			return nil, 0, http.StatusBadRequest, err
+		}
+
+		return nil, int(n), 0, nil
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return nil, 0, http.StatusBadRequest, err
 	}
-	switch encoding := r.Header.Get("Content-Encoding"); {
+	switch {
 	case encoding == "":
 		return body, len(body), 0, nil
 	case encoding != "zstd" || s.RejectZstd:
