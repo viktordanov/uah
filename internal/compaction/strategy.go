@@ -129,7 +129,7 @@ func carry(rec *Record, req Request) {
 		rec.Floor = min(req.Latest.Floor, rec.Covered)
 		// A summary keeping all recent calls can stop exactly at the
 		// clear. Its last result may still be a transient deadline.
-		if rec.Covered == req.Latest.Covered && rec.Covered == rec.Floor {
+		if rec.Covered == req.Latest.Covered && req.Latest.StableShape != "" {
 			rec.StableCovered, rec.StableShape = req.Latest.StableCovered, req.Latest.StableShape
 		}
 		rec.ResetContext = req.Latest.ResetContext
