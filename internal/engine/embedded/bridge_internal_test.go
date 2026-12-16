@@ -128,7 +128,7 @@ func TestBridge_DesktopScope(t *testing.T) {
 	c.mu.Unlock()
 	select {
 	case resp := <-done:
-		require.Contains(t, resp.Error, "not approved")
+		require.Contains(t, resp.Error, "canceled")
 	case <-time.After(time.Second):
 		t.Fatal("command exit did not cancel approval")
 	}

@@ -50,11 +50,19 @@ func (c *Computer) prepareCall(ctx context.Context, args json.RawMessage, script
 			return nil, nil, errors.New("uah tool cannot return images; use inspect here or call computer_use directly for screenshots")
 		}
 		if !script.decided {
-			script.decided = true
-			script.approved = c.consent(ctx, approval.Prompt{
+			approved := c.consent(ctx, approval.Prompt{
 				Command: fmt.Sprintf("Allow Computer Use from this command?\n%q", script.command), Input: args,
 				Justification: "This command and its children can read and control apps using your app permissions. Results go to the command.",
 			})
+			// A disconnected CLI client can leave its parent shell alive.
+			// Only an answered prompt decides access for that shell.
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			if !script.Current() {
+				return nil, nil, errors.New("desktop context changed during command approval")
+			}
+			script.decided, script.approved = true, approved
 		}
 		if !script.approved {
 			return nil, nil, errors.New("computer use from this command not approved")

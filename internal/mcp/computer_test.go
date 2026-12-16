@@ -529,6 +529,29 @@ func TestComputerRuntimeFallback(t *testing.T) {
 	check(first)
 }
 
+func TestComputerCommandCanceledConsent(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var asked int
+	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer {
+		asked++
+		if asked == 1 {
+			cancel()
+		}
+		return approval.Decline
+	}, nil)
+	defer c.Close()
+	script := c.NewCommand("check.sh")
+	args := json.RawMessage(`{"action":"list_apps"}`)
+	_, err := script.Call(ctx, args, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	for range 2 {
+		_, err = script.Call(t.Context(), args, nil)
+		require.ErrorContains(t, err, "not approved")
+	}
+	require.Equal(t, 2, asked, "only the explicit decline should stick")
+}
+
 func TestComputerCommandDenial(t *testing.T) {
 	var asked int
 	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)
