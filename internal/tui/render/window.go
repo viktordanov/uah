@@ -125,7 +125,17 @@ func (v *viewport) endpoint() rowPoint {
 				p = v.seek(-1, 1)
 			}
 
-			return v.move(p, -delta)
+			end := v.move(p, -delta)
+			if r := v.s.Order(v.s.Reveal()); r >= 0 {
+				// An opened group past the bottom scrolls into view, as
+				// far as its header on the second row: the first may hold
+				// the pinned prompt.
+				if last := v.seek(r, -1); last.item >= 0 && after(last, end) {
+					end = earliest(last, v.move(p, max(0, v.h-2)))
+				}
+			}
+
+			return end
 		}
 	}
 	i, remaining := len(v.s.Items)-1, v.s.Scroll
@@ -143,6 +153,20 @@ func (v *viewport) endpoint() rowPoint {
 	}
 
 	return v.move(v.seek(i, -1), -remaining)
+}
+
+// after reports whether a comes after b in the transcript.
+func after(a, b rowPoint) bool {
+	return a.item > b.item || (a.item == b.item && a.line > b.line)
+}
+
+// earliest is the first of two points.
+func earliest(a, b rowPoint) rowPoint {
+	if after(a, b) {
+		return b
+	}
+
+	return a
 }
 
 func (v *viewport) below(p rowPoint) int {

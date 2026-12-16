@@ -88,7 +88,10 @@ type Idle struct {
 const (
 	LevelInfo    = "info"
 	LevelWarning = "warning"
-	LevelError   = "error"
+	// LevelNewSetting describes a setting new since the user last ran uah:
+	// a line naming it, then what it does and how to set it.
+	LevelNewSetting = "new-setting"
+	LevelError      = "error"
 )
 
 // Notice is a message for the user that is not tied to one event, such as a

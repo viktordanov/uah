@@ -12,11 +12,11 @@ import (
 )
 
 // TestOpen_NoticesThenInfos: a session opens with its notices as warnings,
-// then its infos as information.
+// then its infos as information, then its new settings.
 func TestOpen_NoticesThenInfos(t *testing.T) {
 	eng := newFakeEngine(fakeCaps{})
 	s, err := session.Open(context.Background(), eng, session.Options{
-		Settings: settings(), Notices: []string{"a warning"}, Infos: []string{"a new setting"},
+		Settings: settings(), Notices: []string{"a warning"}, Infos: []string{"an info"}, NewSettings: []string{"a new setting"},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
@@ -27,7 +27,10 @@ func TestOpen_NoticesThenInfos(t *testing.T) {
 	assert.Equal(t, "a warning", w.Message)
 	i := h.until(isType[session.Notice]).(session.Notice)
 	assert.Equal(t, session.LevelInfo, i.Level)
-	assert.Equal(t, "a new setting", i.Message)
+	assert.Equal(t, "an info", i.Message)
+	n := h.until(isType[session.Notice]).(session.Notice)
+	assert.Equal(t, session.LevelNewSetting, n.Level)
+	assert.Equal(t, "a new setting", n.Message)
 }
 
 // TestOpen_ManyInfos: Open does not wait for a reader to take its notices,

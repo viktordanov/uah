@@ -302,6 +302,27 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
 
+### Release v1.23.1
+
+16 December 2026 · [Tsvetomir Bonev's PR #16](https://github.com/viktordanov/uah/pull/16) makes Computer Use ask for permission when Codex already has a saved approval for the app. The REPL now runs with an empty home, so Codex's saved grant cannot answer the form before uah sees it. A success without a verified form discards the result and stops Computer Use for the run. Two review rounds took the findings from 3 to 0.
+
+The same release folds auto-approved calls into compact groups and places a folded group directly under the update before it.
+
+| Release | Commit | Main | Tag |
+| --- | --- | --- | --- |
+| [uah v1.23.1](https://github.com/viktordanov/uah/releases/tag/v1.23.1) | [`1eafc6c77ae4`](https://github.com/viktordanov/uah/commit/1eafc6c77ae4244ba743ce9e3538e43208011a32) | [CI 49797768849](https://github.com/viktordanov/uah/actions/runs/49797768849) · [Memoria 49797768904](https://github.com/viktordanov/uah/actions/runs/49797768904) | [Assets 49798697681](https://github.com/viktordanov/uah/actions/runs/49798697681) · [Memoria 49798697797](https://github.com/viktordanov/uah/actions/runs/49798697797) |
+
+**Results**
+- All four workflows passed on the first attempt. On the PR head before the fixes, one `test` job timed out in `TestSession_SteerQueued`, and a single rerun passed.
+- The Go proxy resolved the tag to the tested commit.
+- All four archives passed SHA-256 verification.
+- The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eaf81ea14758b7282e5076d2e42ce713a91adcc) passed strict audit, upgrade and test.
+- The x86_64 Arch build passed. The AUR files for 1.23.1-1 were staged on `minima` for the maintainer to sign.
+
+**Local race suite**
+- It needs a canonical `TMPDIR`, and a build cache outside `/tmp`: `TestWrapSeatbeltGoBuild` fails when `GOCACHE` is under `/tmp`.
+- The local packaging dry run was replaced by cross-builds of the four targets, because `gtar` is not installed.
+
 ### Release v1.23.0
 
 15 December 2026 · [Tsvetomir Bonev's PR #15](https://github.com/viktordanov/uah/pull/15) adds opt-in `uah --computer-use` for the macOS TUI. It also hardens every approval prompt:
@@ -320,7 +341,7 @@ Eight review rounds took the findings from 8 to 0. The same release carries the 
 - The Go proxy resolved the tag to the tested commit.
 - All four archives passed SHA-256 verification.
 - The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eaf1eecc667709afea9dbd2e50790dad3df4c8f) passed strict audit, upgrade and test.
-- The x86_64 Arch build passed. The AUR files for 1.23.0-1 were staged on `minima` for the maintainer to sign.
+- The x86_64 Arch build passed. The maintainer signed and pushed 1.23.0-1 (`1eaf4b7`).
 
 **Local race suite**
 - It needs a canonical `TMPDIR`. With macOS's `/var/folders` path, nine path tests fail on this release and on `main` alike.

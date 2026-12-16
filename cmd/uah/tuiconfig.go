@@ -12,8 +12,9 @@ import (
 // tuiConfig loads what /config shows: the values the TUI's session uses
 // (the flags, the session, then the files of its workspace), with their
 // sources, as `uah config --session` explains them. With no session, as
-// in the picker, they are what a session opened now would use.
-func tuiConfig(in app.Inputs) func(ctx context.Context, sessionID string) state.ConfigLoaded {
+// in the picker, they are what a session opened now would use. newKeys
+// are the keys the panel marks new.
+func tuiConfig(in app.Inputs, newKeys func() []string) func(ctx context.Context, sessionID string) state.ConfigLoaded {
 	return func(ctx context.Context, sessionID string) state.ConfigLoaded {
 		in := in // loads may overlap
 		in.SessionRef = sessionID
@@ -26,7 +27,7 @@ func tuiConfig(in app.Inputs) func(ctx context.Context, sessionID string) state.
 			values[s.Key] = state.ConfigValue{Value: s.Text(), Source: s.SourceText()}
 		}
 
-		return state.ConfigLoaded{Path: rep.UserFile.Path, Values: values}
+		return state.ConfigLoaded{Path: rep.UserFile.Path, Values: values, New: newKeys()}
 	}
 }
 

@@ -764,13 +764,13 @@ uah stats --json                           # exact counts for scripts
 
 When a reply fills the terminal, the first line of your prompt stays at the top. Scroll up to read the original message. The pinned line disappears when you reach it.
 
-- Between messages, related activity shares a row such as **▶ 1 skill · 4 MCP calls · 2 commands**. Computer Use calls have their own count on the same row. The first call of each kind sets the order, even if the calls finish out of order. A new message starts a fresh count.
-- In **▶ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test. A red **1 failed** means one of the completed calls failed. Stopped calls and approval notes keep their own rows.
-- Click the triangle to see the individual calls, results and errors. The view scrolls down by the height of the rows you opened. Parallel calls have their own timers and the group stays open as results arrive. Click **▼** to fold it again.
-- Click the triangle beside an edit such as **▶ Edited agenda.go (+4 -1)** to read the entire diff. Clicking a linked file name still opens the file.
+- Between messages, related activity shares a row such as **▸ 1 skill · 4 MCP calls · 2 commands · 1 edit (+4 -1)**. Computer Use calls, edits, advisor calls and agent actions (subagent spawns, messages and waits) have their own counts on the same row. The first call of each kind sets the order, even if the calls finish out of order. A new message starts a fresh count.
+- In **▸ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test. A red **1 failed** means one of the completed calls failed. Stopped calls keep their own rows. An approval stays with its command and shows when you open the group.
+- Click the triangle to see the individual calls, results and errors. The summary stays where you clicked, so a second click folds the group again; when the calls run past the bottom, the view scrolls just enough to show them. Parallel calls have their own timers and the group stays open as results arrive. Click **▾** to fold it again. An edit in an open group shows the first lines of its diff.
+- An edit on its own between messages has its own row, such as **▸ Edited agenda.go (+4 -1)**. Click the triangle to read the entire diff. Clicking a linked file name still opens the file.
 - Press **Ctrl+T** or type `/details` to see all calls and diffs together, including on a terminal with mouse reporting off. Return to compact view the same way. Groups you opened stay open.
 
-In `/config` turn off **Group tool calls** to keep individual commands, MCP results and short diff previews, or **Pin prompt** to let your prompt scroll away. Both start on and take effect immediately. See [the configuration reference](configuration.md#113-compact-transcript-transcript) to set either one in a file.
+In `/config` turn off **Group tool calls** to keep individual commands, MCP results and short diff previews, or **Pin prompt** to let your prompt scroll away. Turn off **Group file edits** to give each edit its own row, **Group advisor calls** to keep the advice in view, or **Group agent actions** to keep each subagent spawn, message and wait on its own row. All five start on and take effect immediately. See [the configuration reference](configuration.md#113-compact-transcript-transcript) to set any of them in a file.
 
 These controls change the display only. [Context compaction](#38-compaction-and-context) controls what the model receives.
 

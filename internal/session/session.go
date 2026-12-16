@@ -62,9 +62,11 @@ type Options struct {
 	SessionsDir string
 	// Notices are shown after SessionOpened, such as configuration warnings.
 	Notices []string
-	// Infos are shown after the notices as information, not warnings, such
-	// as the settings new since the user last ran uah.
+	// Infos are shown after the notices as information, not warnings.
 	Infos []string
+	// NewSettings are shown last, each as a LevelNewSetting notice: the
+	// settings new since the user last ran uah.
+	NewSettings []string
 	// Source (including SourceReview) is recorded in a new session's sidecar
 	// in SessionsDir when set.
 	Source string
@@ -267,7 +269,7 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 	s := &Session{
 		id: id, eng: eng, priority: eng.Priority(), yolo: opts.Yolo,
 		computerDir: opts.ComputerDir,
-		in:          make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)),
+		in:          make(chan any, eventBuffer), out: make(chan core.Event, eventBuffer+queuedRoom(sc)+heldRoom(sc)+len(sc.Grants)+len(opts.Notices)+1+len(opts.Infos)+len(opts.NewSettings)),
 		ctx: runCtx, stop: stop, done: make(chan struct{}),
 		settings: opts.Settings, state: StateIdle, sent: map[string]bool{}, afterTool: map[string]bool{},
 		hooks:       hookState{runner: opts.Hooks, resumed: opts.Resumed, tools: map[string]core.ToolCalled{}},
@@ -319,6 +321,9 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 	}
 	for _, n := range opts.Infos {
 		s.out <- Notice{At: time.Now(), Level: LevelInfo, Message: n}
+	}
+	for _, n := range opts.NewSettings {
+		s.out <- Notice{At: time.Now(), Level: LevelNewSetting, Message: n}
 	}
 	s.startHooks(opts.Resumed)
 	if opts.Interactive {

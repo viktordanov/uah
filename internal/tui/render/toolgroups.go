@@ -25,49 +25,76 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	// open group has one row per call, including each of those skills.
 	it.Group, it.MergedInto = nil, ""
 	if it.Key != g.First {
-		return st.compactToolLines(it, w, now)
+		return st.groupedLines(it, w, now)
 	}
-	// A folded group of calls sits under the update before it, indented
-	// past the update's text; an open one and an edit line up with calls.
 	arrow := "  ▸ "
-	switch {
-	case g.Expanded:
+	if g.Expanded {
 		arrow = "  ▾ "
-	case len(it.Diff) == 0:
-		arrow = "    ▸ "
 	}
+	edit := g.Edit(&it)
 	var line string
-	if len(it.Diff) > 0 {
+	switch {
+	case edit:
 		line = st.dim.Render(arrow) + st.diffSummary(it.Diff)
-	} else if v.active != nil {
+	case v.active != nil:
 		line = st.inlineCall(arrow, g, *v.active, w, now)
-	} else {
+	default:
 		line = st.dim.Render(arrow) + st.groupSummary(g, w-ansi.StringWidth(arrow))
 	}
 	out := []string{ansi.Truncate(line, w, "…")}
 	if !g.Expanded {
 		return out
 	}
-	if len(it.Diff) > 0 {
+	if edit {
 		return append(out, st.diffBlock(it.Diff, w, 0)...)
 	}
 
-	return append(out, st.compactToolLines(it, w, now)...)
+	return append(out, st.groupedLines(it, w, now)...)
 }
 
-func completedCalls(g *state.ToolGroup) string {
-	done := g.Count - g.Active()
-	if len(g.Counts) == 1 && g.Counts[0].Label == "command" {
-		return "Ran " + plural(done, "command")
+// groupedLines are a call's rows in an open group: an edit's header and
+// the start of its diff, or a call's line and its notes, indented under
+// the summary's text rather than its arrow.
+func (st *Styles) groupedLines(it state.Item, w int, now time.Time) []string {
+	inner := max(w-groupIndent, 8)
+	lines := st.compactToolLines(it, inner, now)
+	if len(it.Diff) > 0 {
+		lines = st.patchLines(it, inner, now, compactDiffLines)
 	}
-	var labels []string
-	for _, count := range g.Counts {
-		if count.Done > 0 {
-			labels = append(labels, plural(count.Done, count.Label))
+	pad := strings.Repeat(" ", groupIndent)
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = pad + l
 		}
 	}
 
-	return strings.Join(labels, " · ")
+	return lines
+}
+
+// groupIndent is how much further an open group's rows sit than other
+// calls: under the summary after "▾ ".
+const groupIndent = 2
+
+// completedCalls are the finished calls by kind, in the order each kind
+// first appeared. Only commands read "Ran N commands".
+func (st *Styles) completedCalls(g *state.ToolGroup) string {
+	done := g.Count - g.Active()
+	if len(g.Counts) == 1 && g.Counts[0].Label == "command" {
+		return st.dim.Render("Ran " + plural(done, "command"))
+	}
+	var labels []string
+	for _, count := range g.Counts {
+		if count.Done == 0 {
+			continue
+		}
+		label := st.dim.Render(plural(count.Done, count.Label))
+		if count.Label == "edit" {
+			label += " " + st.counts(g.Added, g.Removed)
+		}
+		labels = append(labels, label)
+	}
+
+	return strings.Join(labels, st.dim.Render(" · "))
 }
 
 // Prefer a total to a partial list of categories. Leave room for failures
@@ -94,18 +121,18 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 	if suffix != "" {
 		room -= ansi.StringWidth(sep + suffix)
 	}
-	label := completedCalls(g)
+	label := st.completedCalls(g)
 	if ansi.StringWidth(label) > room {
-		label = plural(done, "call")
+		label = st.dim.Render(plural(done, "call"))
 	}
 	if ansi.StringWidth(label) > room {
 		return suffix
 	}
 	if suffix == "" {
-		return st.dim.Render(label)
+		return label
 	}
 
-	return st.dim.Render(label) + sep + suffix
+	return label + sep + suffix
 }
 
 // Reserve room for the parallel count before shortening the active call.
@@ -164,13 +191,6 @@ func (c *Cache) ToolGroupAt(s *state.State, x, y int) (state.ToggleToolGroup, bo
 	if _, link := linkAtCell(c.window[row], x); link {
 		return none, false
 	}
-	below := len(c.rows) - 1 - row
-	if !g.Expanded && len(s.Items[i].Diff) > 0 {
-		// At the bottom a stationary header would reveal no content. Let
-		// it rise enough for the start of the diff to come into view.
-		show := min(5, max(1, len(c.rows)/3))
-		below = max(below, show)
-	}
 
-	return state.ToggleToolGroup{Key: key, Below: below}, true
+	return state.ToggleToolGroup{Key: key, Below: len(c.rows) - 1 - row}, true
 }
