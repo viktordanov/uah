@@ -87,21 +87,27 @@ func (m Model) pasteImage() term.Cmd {
 // onPaste attaches a pasted or dropped image path; any other paste goes to
 // the composer as text.
 func (m Model) onPaste(msg term.PasteMsg) (term.Model, term.Cmd) {
-	if q, ok := m.st.PendingQuestions(); ok {
-		if _, covered := m.st.PendingApproval(); q.Typing() && !covered { // an approval over it takes the keys
-			m.composer.Paste(msg.Content) // the answer, not a panel the questions cover
+	q, asked := m.st.PendingQuestions()
+	if asked {
+		if _, covered := m.st.PendingApproval(); !q.Typing() || covered {
+			return m, nil
+		}
+	} else if m.st.History.Search != nil {
+		return m.dispatch(state.SearchType{Text: msg.Content}) // a paste goes into the query
+	}
+	draft := m.composer.Value()
+	if m.inlineSide(draft, msg.Content) {
+		if m.sideInsertTooLong(draft, msg.Content) {
+			return m, m.afterChange()
+		}
+		m.composer.Paste(msg.Content)
+		if !m.keepSideDraft(draft, m.composer.Value()) {
+			return m, m.afterChange()
 		}
 
 		return m, nil
 	}
-	if m.st.History.Search != nil {
-		return m.dispatch(state.SearchType{Text: msg.Content}) // a paste goes into the query
-	}
-	if !m.st.Shell && state.SideDraft(m.composer.Value()) {
-		m.composer.Paste(msg.Content)
-		return m, nil
-	}
-	if m.st.Mode == state.ModeChat && m.st.Config == nil {
+	if !asked && m.st.Mode == state.ModeChat && m.st.Config == nil {
 		home, _ := os.UserHomeDir()
 		if path, ok := images.PastedPath(msg.Content, home); ok {
 			return m.dispatch(state.AttachFile{Path: path, Text: msg.Content})

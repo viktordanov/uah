@@ -350,6 +350,22 @@ func TestSelection(t *testing.T) {
 	assert.Equal(t, "x|", marked(c))
 }
 
+func TestKeepUndoOnlyTrimsExistingEdits(t *testing.T) {
+	c := at(t, 40, "|")
+	for _, text := range []string{"a", "b", "c", "d"} {
+		c.Paste(text)
+	}
+	c.KeepUndo(2)
+	press(&c, "ctrl+_", "ctrl+_", "ctrl+_")
+	assert.Equal(t, "ab|", marked(c))
+	c.Reset()
+	for _, text := range []string{"a", "b", "c"} {
+		c.Paste(text)
+	}
+	press(&c, "ctrl+_", "ctrl+_", "ctrl+_")
+	assert.Equal(t, "|", marked(c))
+}
+
 func TestUndo(t *testing.T) {
 	c := at(t, 40, "|")
 	typeText(&c, "hello world")

@@ -88,3 +88,26 @@ func TestSideHistoryEvictsWholeExchanges(t *testing.T) {
 	assert.Len(t, chat.Pairs, 4)
 	assert.LessOrEqual(t, n, engine.SideHistoryBytes)
 }
+
+func TestSideExcerptCannotCrossAnUnloadedPage(t *testing.T) {
+	s := opened()
+	s.Items = []state.Item{
+		{Kind: state.KindAssistant, Text: "older than a possibly hidden clear"},
+		{Kind: state.KindHistoryPage},
+		{Kind: state.KindUser, Input: state.InputDelivered, Text: "new"},
+	}
+	chat := s.NewSideChat()
+	req := chat.Input("ask")
+	require.Equal(t, []engine.SideMessage{{Text: "new"}}, req.Excerpt)
+	req.Excerpt[0].Text = "changed in flight"
+	require.Equal(t, "new", chat.Input("again").Excerpt[0].Text)
+}
+
+func TestSideHistoryRejectsEmptyOrInvalidPairs(t *testing.T) {
+	var chat state.SideChat
+	for _, text := range []string{"", "  ", "\x1b[31m\x1b[0m", "\xff"} {
+		chat.Add("question", text)
+		chat.Add(text, "answer")
+	}
+	require.Empty(t, chat.Pairs)
+}

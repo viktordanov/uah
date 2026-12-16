@@ -18,11 +18,12 @@ type SideInput struct {
 // The total retained input budget is separate from the transport limit.
 // No limit is in runes. A large paste must not pin a large byte buffer.
 const (
-	SideExcerptBytes  = 12 << 10
-	SideHistoryBytes  = 32 << 10
-	SideQuestionBytes = 4 << 10
-	SideAnswerBytes   = 8 << 10
-	SideMessages      = 12
+	SideExcerptMessages = 6
+	SideExcerptBytes    = 12 << 10
+	SideHistoryBytes    = 32 << 10
+	SideQuestionBytes   = 4 << 10
+	SideAnswerBytes     = 8 << 10
+	SideMessages        = 12
 )
 
 // SideResponder is optional. It can only answer a one-shot question.
