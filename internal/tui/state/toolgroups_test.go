@@ -209,6 +209,16 @@ func TestToolGroupsAtReasoningUpdates(t *testing.T) {
 	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 2}, {Label: "MCP call", Done: 1}, {Label: "skill", Done: 1}}, g.Counts)
 }
 
+func TestToolGroupScriptedComputerUse(t *testing.T) {
+	s := fold(startCommands(1), engine.ToolBridgeCalled{At: t0, Name: "computer_use", Arguments: `{"action":"list_apps"}`, OK: true}, finishCommand(1))
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, []state.ToolCount{{Label: "command", Done: 1}, {Label: "Computer Use call", Done: 1}}, g.Counts)
+	last := item(t, s, g.Last)
+	assert.Empty(t, last.Verb, "use the Computer Use label")
+	assert.Equal(t, " · uah tool", last.Parts[len(last.Parts)-1].Text)
+}
+
 func TestToolGroupsAfterRetractedUpdate(t *testing.T) {
 	s := fold(startCommands(2), engine.TextDelta{ItemID: "delta", Text: "Checking the results."},
 		called("3", "mcp__ctx__grep", "{}"), called("4", "SkillUse", "testing"))

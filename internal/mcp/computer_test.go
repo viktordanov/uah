@@ -125,9 +125,20 @@ func testComputerProtocol(t *testing.T, empty string) {
 	ss, err := server.Connect(ctx, peer, nil)
 	require.NoError(t, err)
 	defer ss.Close()
-	var approvals atomic.Int32
+	var approvals, scripts atomic.Int32
 	c := NewComputer(ctx, "session", func(_ context.Context, p approval.Prompt) approval.Answer {
+		if p.ComputerAccess.ID == "" {
+			assert.Contains(t, p.Command, "calculator.sh")
+			scripts.Add(1)
+			return approval.Approve
+		}
 		assert.Contains(t, p.Command, "Calculator")
+		if strings.Contains(p.Command, "uah tool:") {
+			assert.Contains(t, p.Command, `Command: "calculator.sh"`)
+			assert.Contains(t, p.Justification, "Results go to the command.")
+		} else {
+			assert.Contains(t, p.Justification, "Results go to the model.")
+		}
 		assert.Equal(t, approval.ComputerAccess{ID: "com.apple.Calculator", Session: true, Always: true}, p.ComputerAccess)
 		approvals.Add(1)
 		if strings.Contains(p.Command, "Click") {
@@ -192,6 +203,32 @@ func testComputerProtocol(t *testing.T, empty string) {
 	require.NoError(t, err)
 	require.False(t, r.IsError)
 	assert.Contains(t, <-calls, "disableDiffing:true")
+	var scriptedDispatch atomic.Int32
+	sent := func() { scriptedDispatch.Add(1) }
+	script := c.NewCommand("calculator.sh")
+	key := json.RawMessage(`{"action":"key","app":"Calculator","text":"Return"}`)
+	_, err = script.Call(ctx, key, sent)
+	require.ErrorContains(t, err, "inspect")
+	_, err = script.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`), sent)
+	require.ErrorContains(t, err, "images")
+	require.Empty(t, calls)
+	r, err = script.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator","diff":true}`), sent)
+	require.NoError(t, err)
+	require.Contains(t, r.Text, "12")
+	assert.Contains(t, <-calls, "disableDiffing:true")
+	_, err = script.Call(ctx, key, sent)
+	require.NoError(t, err)
+	assert.Contains(t, <-calls, "pressKey")
+	assert.EqualValues(t, 1, scripts.Load())
+	_, err = c.NewCommand("calculator.sh").Call(ctx, key, sent)
+	require.ErrorContains(t, err, "inspect")
+	_, err = c.Call(ctx, key)
+	require.ErrorContains(t, err, "inspect")
+	c.ForgetObservation()
+	_, err = script.Call(ctx, json.RawMessage(`{"action":"inspect","app":"Calculator"}`), sent)
+	require.ErrorContains(t, err, "context changed")
+	require.EqualValues(t, 2, scriptedDispatch.Load())
+	require.Empty(t, calls)
 	failCapture.Store(true)
 	r, err = c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
@@ -213,7 +250,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	assert.Equal(t, []string{"session", c.turnID}, released)
 	require.Len(t, calls, 1)
 	assert.JSONEq(t, `{"hook_event_name":"Stop","session_id":"session","turn_id":"`+c.turnID+`"}`, <-calls)
-	assert.EqualValues(t, 7, approvals.Load())
+	assert.EqualValues(t, 9, approvals.Load())
 }
 
 // Observe the write from outside computerConnection: its deferred stop
@@ -496,6 +533,64 @@ func TestComputerRuntimeFallback(t *testing.T) {
 	check(second)
 	put(first + bundledNotifier)
 	check(first)
+}
+
+func TestComputerRecipientNamedAfterApp(t *testing.T) {
+	target := observedApp{display: "Notes"}
+	p := target.prompt(approval.Prompt{Command: "uah tool: Read \"com.apple.Notes\"\nCommand: \"Notes\""})
+	require.Contains(t, p.Command, `"Notes": uah tool: Read "com.apple.Notes"`)
+}
+
+func TestComputerListRecipient(t *testing.T) {
+	var prompts []approval.Prompt
+	c := NewComputer(t.Context(), "test", func(_ context.Context, p approval.Prompt) approval.Answer {
+		prompts = append(prompts, p)
+		return approval.Approve
+	}, nil)
+	defer c.Close()
+	for _, caller := range []*ComputerCommand{nil, c.NewCommand("'./report  daily.sh'"), c.NewCommand("'./report daily.sh'")} {
+		_, _, err := c.prepareCall(t.Context(), json.RawMessage(`{"action":"list_apps"}`), caller, &computerInput{})
+		require.NoError(t, err)
+	}
+	require.Len(t, prompts, 5)
+	require.Contains(t, prompts[0].Justification, "Results go to the model.")
+	require.Contains(t, prompts[2].Command, `Command: "'./report  daily.sh'"`)
+	require.Contains(t, prompts[4].Command, `Command: "'./report daily.sh'"`)
+}
+
+func TestComputerCommandCanceledConsent(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var asked int
+	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer {
+		asked++
+		if asked == 1 {
+			cancel()
+		}
+		return approval.Decline
+	}, nil)
+	defer c.Close()
+	script := c.NewCommand("check.sh")
+	args := json.RawMessage(`{"action":"list_apps"}`)
+	_, err := script.Call(ctx, args, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	for range 2 {
+		_, err = script.Call(t.Context(), args, nil)
+		require.ErrorContains(t, err, "not approved")
+	}
+	require.Equal(t, 2, asked, "only the explicit decline should stick")
+}
+
+func TestComputerCommandDenial(t *testing.T) {
+	var asked int
+	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)
+	defer c.Close()
+	script := c.NewCommand("check.sh")
+	for range 2 {
+		_, err := script.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`), nil)
+		require.ErrorContains(t, err, "not approved")
+	}
+	require.Equal(t, 1, asked)
 }
 
 func TestComputerRefusalBeforeLaunch(t *testing.T) {

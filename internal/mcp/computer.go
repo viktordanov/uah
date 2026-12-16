@@ -29,6 +29,7 @@ type Computer struct {
 	usedApp           bool
 	receivedResult    bool
 	observed          observedApp
+	observer          *ComputerCommand // nil for direct calls
 	forget            atomic.Bool
 	generation        atomic.Uint64
 	consentMu         sync.Mutex
@@ -82,10 +83,11 @@ type observedApp struct {
 
 func (a observedApp) prompt(p approval.Prompt) approval.Prompt {
 	p.ComputerAccess = a.access
-	if a.display != "" && !strings.Contains(p.Command, fmt.Sprintf("%q", a.display)) {
+	action, _, _ := strings.Cut(p.Command, "\n")
+	if a.display != "" && !strings.Contains(action, fmt.Sprintf("%q", a.display)) {
 		p.Command = fmt.Sprintf("%q: %s", a.display, p.Command)
 	}
-	p.Justification = "App access allows reading and control. Results go to the model."
+	p.Justification = "App access allows reading and control. " + p.Justification
 	if a.access.Warning != "" {
 		p.Justification += fmt.Sprintf(" %q", a.access.Warning)
 	}
@@ -130,6 +132,10 @@ func (c *Computer) Generation() uint64 { return c.generation.Load() }
 
 // CallAtGeneration rejects work invalidated while waiting for hooks or dispatch.
 func (c *Computer) CallAtGeneration(ctx context.Context, args json.RawMessage, dispatched func(), generation uint64) (Result, error) {
+	return c.call(ctx, args, dispatched, generation, nil)
+}
+
+func (c *Computer) call(ctx context.Context, args json.RawMessage, dispatched func(), generation uint64, script *ComputerCommand) (Result, error) {
 	if !c.mu.TryLock() {
 		return Result{}, errors.New("computer use is busy; issue one action at a time")
 	}
@@ -145,12 +151,8 @@ func (c *Computer) CallAtGeneration(ctx context.Context, args json.RawMessage, d
 	stop := context.AfterFunc(c.lifetime, cancelCall) //nolint:contextcheck // the job and the enclosing run can each be canceled
 	defer stop()
 	var input computerInput
-	command, steps, err := input.prepare(args, c.observed)
+	call, steps, err := c.prepareCall(ctx, args, script, &input)
 	if err != nil {
-		return Result{}, err
-	}
-	call := &computerCall{action: input.Action, prompt: approval.Prompt{Command: command, Input: args}}
-	if err := c.authorize(ctx, input, call); err != nil {
 		return Result{}, err
 	}
 	budget := newComputerBudget(cancelCall)
@@ -402,7 +404,7 @@ func (c *Computer) authorize(ctx context.Context, input computerInput, call *com
 		c.observed = observedApp{}
 		return nil
 	case input.App == "":
-		call.prompt.Justification = "Share the Mac application list with the model."
+		call.prompt.Justification = "Share the Mac application list. " + call.prompt.Justification
 	case input.App != c.observed.name || c.observed.access.ID == "":
 		return errors.New("inspect this app successfully in the current run before sending input")
 	default:

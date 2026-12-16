@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uah/internal/compaction"
@@ -24,6 +25,49 @@ func TestClear_DropsEverythingBeforeIt(t *testing.T) {
 	got, err := compaction.Apply(history, rec)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"system: sys", "user: new"}, texts(got), "no user message and no summary from before the clear")
+}
+
+func TestClear_ReplayDeadline(t *testing.T) {
+	sys := msg(llm.RoleSystem, "sys")
+	slow, fast := call("slow"), call("fast")
+	waiting := compaction.MarkProgress(result("slow", contextbuilder.ToolCallRunningPayload))
+	progress := compaction.MarkProgress(result("slow", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn.\nOutput so far:\nprivate"))
+	finished := result("fast", "done")
+	steer, answer := msg(llm.RoleUser, "progress"), msg(llm.RoleAssistant, "waiting")
+	fresh := msg(llm.RoleUser, "fresh")
+	for _, tc := range []struct {
+		name         string
+		live, replay []llm.Item
+	}{
+		{"steer", []llm.Item{sys, slow, waiting, steer, answer, progress}, []llm.Item{sys, slow, waiting, steer, answer}},
+		{"rewound steer", []llm.Item{sys, slow, waiting}, []llm.Item{sys, slow}},
+		{"parallel", []llm.Item{sys, slow, fast, finished, progress}, []llm.Item{sys, slow, fast, waiting, finished}},
+		{"completed", []llm.Item{sys, slow, waiting, steer, answer, progress, result("slow", "private")}, []llm.Item{sys, slow, waiting, steer, answer, result("slow", "rerendered")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, err := compaction.NewClear(tc.live, time.Now())
+			require.NoError(t, err)
+			if tc.name != "completed" {
+				rec.ClearedResults = []string{"slow"}
+			}
+			_, ok := rec.RestoreClear(tc.live)
+			require.False(t, ok, "leave a matching live cut alone")
+			resumed := tc.replay
+			if tc.name != "completed" {
+				resumed = append(resumed, result("slow", "late"))
+			}
+			resumed = append(resumed, fresh, slow, result("slow", "new result"))
+			restored, ok := rec.RestoreClear(resumed)
+			require.True(t, ok)
+			require.Equal(t, len(tc.replay)-1, restored.Floor)
+			got, err := compaction.Apply(resumed, restored)
+			require.NoError(t, err)
+			require.Equal(t, []llm.Item{sys, fresh, slow, result("slow", "new result")}, got)
+			resumed[1] = call("other")
+			_, ok = rec.RestoreClear(resumed)
+			require.False(t, ok, "do not accept a different call")
+		})
+	}
 }
 
 func TestClear_LateResultAcrossAnotherSummary(t *testing.T) {
@@ -43,6 +87,33 @@ func TestClear_LateResultAcrossAnotherSummary(t *testing.T) {
 	require.Len(t, got, 3)
 	assert.Contains(t, texts(got)[0], "ordinary")
 	assert.Equal(t, tail[2:], got[1:])
+}
+
+func TestClear_DeadlineAtUnchangedSummaryFloor(t *testing.T) {
+	sys, old := msg(llm.RoleSystem, "sys"), call("same")
+	waiting := compaction.MarkProgress(result("same", contextbuilder.ToolCallRunningPayload))
+	progress := compaction.MarkProgress(result("same", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn."))
+	history := []llm.Item{sys, old, waiting, msg(llm.RoleUser, "steer"), msg(llm.RoleAssistant, "waiting"), progress}
+	clear, err := compaction.NewClear(history, time.Now())
+	require.NoError(t, err)
+	clear.ClearedResults = []string{"same"}
+	rec, err := (compaction.Automatic{}).Compact(t.Context(), compaction.Request{
+		Input: append(history, msg(llm.RoleAssistant, "answer")), Latest: &clear, Trigger: compaction.TriggerManual,
+	}, compaction.Env{
+		Window: 100_000, Settings: compaction.Settings{KeepCalls: compaction.DefaultKeepCalls},
+		Summarize: func(context.Context, []llm.Item) (compaction.Summary, error) {
+			return compaction.Summary{Text: "summary"}, nil
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, clear.Floor, rec.Covered)
+	fresh := result("same", "fresh")
+	replay := append(history[:len(history)-1], result("same", "private"), old, fresh)
+	restored, ok := rec.RestoreClear(replay)
+	require.True(t, ok)
+	view, err := compaction.Apply(replay, restored)
+	require.NoError(t, err)
+	require.Equal(t, []llm.Item{sys, old, fresh}, view)
 }
 
 func TestClear_DuplicatesInRetainedTail(t *testing.T) {
@@ -83,6 +154,24 @@ func TestClear_OverlappingReuseCannotRevealDesktopResult(t *testing.T) {
 		fresh := []llm.Item{call("same"), result("same", "fresh")}
 		got := compaction.ProjectTail(append(tail, fresh...), clear)
 		assert.Equal(t, fresh, got[len(got)-2:], "both overlapping calls have finished")
+	}
+}
+
+func TestClear_ReusedRunningCallGetsSafePlaceholder(t *testing.T) {
+	rec := compaction.Record{ClearedResults: []string{"same"}}
+	progress := compaction.MarkProgress(result("same", "Still running after 5s. The call continues in the background, and its result arrives in a later turn.\nprivate"))
+	placeholder := compaction.MarkProgress(result("same", contextbuilder.ToolCallRunningPayload))
+	tail := []llm.Item{progress, call("same"), progress, placeholder}
+	require.Equal(t, []llm.Item{call("same"), placeholder}, compaction.ProjectTail(tail, rec))
+	for _, order := range [][]llm.Item{
+		{result("same", "private"), result("same", "local")},
+		{result("same", "local"), result("same", "private")},
+	} {
+		done := append(tail, order...)
+		done = append(done, call("same"), result("same", "fresh"))
+		view := compaction.ProjectTail(done, rec)
+		require.NotContains(t, fmt.Sprint(view), "private")
+		require.Equal(t, done[len(done)-2:], view[len(view)-2:])
 	}
 }
 

@@ -125,6 +125,9 @@ type Options struct {
 	// DesktopDispatched reports the operation and effective arguments
 	// after any PreToolUse rewrite, once the job reaches the plugin.
 	DesktopDispatched func(id, arguments string)
+	// ScriptedDesktopFinished reports effective arguments only after dispatch.
+	// Keep them separate from the abbreviated bridge transcript.
+	ScriptedDesktopFinished func(core.ToolFinished, string)
 	// AskAnytime asks the user like Ask, also after the run ends, for work
 	// that outlives the run, such as a subagent's approvals. Such a prompt
 	// stays open until it is answered, its context ends, or the session

@@ -426,7 +426,7 @@ The [background shells design](design/background-shells.md) has what the session
 
 ### 3.10 Scripted tool calls
 
-With MCP servers configured, the agent can call their tools from a script: inside any command it runs, `uah tool` reaches the session's MCP tools. A script can then make many calls, filter or join what they return with `jq` or Python, and pass on only what the agent needs, instead of a model request per call with every result read in full.
+The agent can script MCP calls and [Computer Use](#312-computer-use-on-macos). With MCP servers configured, inside any command it runs, `uah tool` reaches the session's MCP tools. A script can then make many calls, filter or join what they return with `jq` or Python, and pass on only what the agent needs, instead of a model request per call with every result read in full.
 
 ```sh
 uah tool list                                   # the tools a script may call
@@ -434,9 +434,9 @@ uah tool describe mcp__github__search_issues    # one tool's input schema
 uah tool call mcp__github__search_issues '{"q":"label:bug"}' | jq -r '.[].number'
 ```
 
-- **Nothing to set up:** it is on whenever the session has MCP servers. The agent is told about it in Bash's description and in the prepared context, and decides per task; a direct call is still right for one small lookup.
+- **Nothing to set up:** it is on by default for sessions with MCP servers or [Computer Use](#312-computer-use-on-macos). The agent is told about it in Bash's description and in the prepared context, and decides per task; a direct call is still right for one small lookup.
 - **Same rules:** a script's call is checked as the agent's own call of the tool would be: the tool policy, PreToolUse hooks, and the tool's `approval_mode`, which asks you. A refusal fails the command with the reason.
-- **What you see:** each call shows in the transcript as an MCP call's line marked `· uah tool`, under the command that made it.
+- **What you see:** each call shows in the transcript as an MCP or Computer Use line marked `· uah tool`, under the command that made it.
 - **Turning it off:** `[tools.bridge] enabled = false` in the [configuration](configuration.md), or `UAH_TOOL_BRIDGE=off`.
 
 The [tool bridge design](design/tool-bridge.md) has why it is built on the shell, how it works, and the planned A/B test.
@@ -534,7 +534,19 @@ Ask for a whole passage in one `type` action. uah splits long text into ordered 
 
 Session access ends when you close the session. `/clear` clears context within that session. To revoke permanent access, remove the app's `.allow` file from `computer-permissions` in the uah state directory, for example `~/.uah/computer-permissions/com.vivaldi.Vivaldi.allow`. The next action checks again. These choices belong to uah and don't change Codex's own permissions. Sandboxed commands can't change these files, but commands running outside the sandbox, including in yolo mode, can.
 
-The flag applies to this TUI invocation only. `computer_use` must be allowed by the [tool policy](configuration.md#42-tool-names). Desktop approvals are separate from shell permissions: the same app choices apply in read-only, workspace, auto and yolo modes, including with `--ask never`. Scripts, subagents and `uah exec` don't get the tool. There is no MCP server to configure or separate API key for the controller.
+The flag applies to this TUI invocation only. `computer_use` must be allowed by the [tool policy](configuration.md#42-tool-names). Desktop approvals are separate from shell permissions: the same app choices apply in read-only, workspace, auto and yolo modes, including with `--ask never`. Subagents and `uah exec` don't get the tool. There is no MCP server to configure or separate API key for the controller.
+
+For predictable steps, the agent can run a single foreground command through the [tool bridge](#310-scripted-tool-calls). For example, with a blank TextEdit document already focused:
+
+```sh
+set -e
+uah tool describe computer_use
+uah tool call computer_use '{"action":"inspect","app":"TextEdit"}'
+uah tool call computer_use '{"action":"type","app":"TextEdit","text":"Hello from a script"}'
+uah tool call computer_use '{"action":"inspect","app":"TextEdit"}'
+```
+
+The first action asks you to allow that command and its children to use Computer Use. They can receive app contents and control apps under your usual per-app permissions, including saved grants. The command prompt applies even in yolo mode. Declining it blocks further desktop attempts by that command. `/clear` revokes the command’s desktop access and keeps its late output out of the new context. Run one action at a time and stop on error. Each new command must inspect the app before sending input. After a script inspects an app, the agent must inspect again before sending input directly. Listing apps alone does not change the observation. Scripts receive text; use the direct tool for screenshots. Background shells cannot call `computer_use`.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 

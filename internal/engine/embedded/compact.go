@@ -291,6 +291,9 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 		}
 	}
 	if c.stale {
+		if c.blockStaleClearLocked() && c.pending != compaction.TriggerClear {
+			return "", 0, false
+		}
 		// The full history goes out, and the last response measured the
 		// compacted one: estimate it, so a history over the limit compacts
 		// again instead of overflowing the window.
@@ -407,10 +410,26 @@ func (c *compactor) applied(input []llm.Item) ([]llm.Item, []llm.Item) {
 	}
 	again := c.job != nil
 	c.stale = true
+	if c.blockStaleClearLocked() {
+		c.mu.Unlock()
+		return nil, nil
+	}
 	c.mu.Unlock()
 	c.reportStale(err, again)
 
 	return input, nil
+}
+
+// A summary can consume the last pending desktop result, but the original
+// output is still below the clear floor. Never send that history to either
+// the summary model or the next response. An explicit /clear can replace it.
+func (c *compactor) blockStaleClearLocked() bool {
+	if c.record == nil || c.record.Floor == 0 && len(c.record.ClearedResults) == 0 {
+		return false
+	}
+	c.clearErr = errors.New("the saved /clear no longer matches the session; no request sent. Use /clear to start fresh")
+
+	return true
 }
 
 // reportStale reports, once, that the record does not match the history
@@ -472,7 +491,7 @@ func lastUsage(ctx context.Context, store sessionstore.Store, id session.ID, his
 	}
 	reasoned = compaction.Reasoned{}
 	for _, item := range items {
-		history.record(id, item)
+		history.recordHistorical(id, item)
 		if r, ok := item.Data.(sessionstore.ModelResponse); ok {
 			reasoned.Add(r.Response.Output, r.Response.Usage)
 			if n, ok := compaction.ReportedToolTokens(r.Response.Usage); ok {

@@ -18,7 +18,7 @@ var errInterrupted = errors.New("interrupted: the run stopped while this MCP cal
 // restored jobs. A saved tool plan identifies the raw server and tool.
 type mcpRun struct {
 	dispatched func(id, arguments string)
-	computer   *mcp.Computer // private; not part of the shell bridge
+	computer   *mcp.Computer // shared with foreground commands through the bridge
 	ready      []string
 	tools      []mcp.Tool
 	resources  []string

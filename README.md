@@ -1,4 +1,4 @@
-<!-- memoria:section id="overview" files="cmd/uah/main.go go.mod .github/workflows/memoria.yml .github/memoria-workflows/memoria.yml.json" -->
+<!-- memoria:section id="overview" files="cmd/uah/main.go cmd/uah/tool.go go.mod .github/workflows/memoria.yml .github/memoria-workflows/memoria.yml.json" -->
 # uah
 
 <p align="center">
@@ -43,8 +43,8 @@ Contents:
 - **[Persistent mode](docs/guide.md#21-model-and-effort):** `-e persistent` or `/effort persistent` on gpt-6.3-astra runs Codex's persistent mode: Codex's instructions to keep working until the task is done and a 24-hour deadline for each run, renewed every 12 hours, kept through compaction and resume.
 - **[Advisor](docs/guide.md#311-the-advisor):** an `advisor` tool the agent is prompted to call before a decision that is costly to undo, when it is stuck, and before it says a task is done, or at once when you ask (`/advisor ask`): a stronger model on the openai-codex subscription, or any command, such as [`claude -p`](docs/guide.md#claude-code-as-the-advisor) for a Claude model on your Claude subscription. Off until `[advisor]` sets one, or `/advisor <model>` picks one for a session on openai-codex.
 - **[Instructions and skills](docs/guide.md#11-agentsmd-and-skills):** AGENTS.md from the project root down, with `@path` imports; skills from `.agents/skills`, `~/.uah/skills`, and `$CODEX_HOME/skills`, loaded by the model or by naming one as `$name`.
-- **Tools:** Bash, with [background shells](docs/guide.md#39-background-shells) that tell the agent when they exit and [scripted MCP calls](docs/guide.md#310-scripted-tool-calls) (`uah tool`), `apply_patch` with diffs in the transcript, `view_image`, [questions with options](docs/guide.md#31-the-agents-questions) (`request_user_input`), the provider's hosted [web search](docs/guide.md#36-web-search), and [MCP servers](docs/guide.md#12-mcp-servers) over stdio and streamable HTTP with OAuth, resources, and prompts. Optional servers share a 250 ms wait unless explicitly requested.
-- **[Computer use on macOS](docs/guide.md#312-computer-use-on-macos)** (experimental): start `uah --computer-use` to inspect and interact with Mac apps through Codex's desktop runtime. Choose one action, this session or all sessions for each app, then press Enter to confirm.
+- **Tools:** Bash, with [background shells](docs/guide.md#39-background-shells) that tell the agent when they exit and [scripted tool calls](docs/guide.md#310-scripted-tool-calls) (`uah tool`), `apply_patch` with diffs in the transcript, `view_image`, [questions with options](docs/guide.md#31-the-agents-questions) (`request_user_input`), the provider's hosted [web search](docs/guide.md#36-web-search), and [MCP servers](docs/guide.md#12-mcp-servers) over stdio and streamable HTTP with OAuth, resources, and prompts. Optional servers share a 250 ms wait unless explicitly requested.
+- **[Computer use on macOS](docs/guide.md#312-computer-use-on-macos)** (experimental): start `uah --computer-use` to inspect and interact with Mac apps through Codex's desktop runtime. Choose one action, this session or all sessions for each app, then press Enter to confirm. A foreground script can use `uah tool call computer_use` after you approve that command.
 - **[Sandbox and approvals](docs/guide.md#41-permission-modes):** Seatbelt on macOS and bubblewrap on Linux; read-only, workspace, auto, and yolo modes on shift+tab; [command rules](docs/guide.md#42-command-rules) as Starlark `prefix_rule` entries; an auto-reviewer that decides escalations in auto mode.
 - **[Compaction](docs/guide.md#38-compaction-and-context):** the provider's own on OpenAI providers, else a summary with a state ledger of changed files, failing commands, and loaded skills, after old tool outputs are elided first; `/context` shows what fills the window.
 - **[Hooks](docs/guide.md#13-hooks):** Claude Code's contract (JSON on stdin, exit 2 blocks) for ten events, from `SessionStart` to `PermissionRequest`; project hooks run only after `uah hooks trust`.
@@ -316,7 +316,7 @@ Each part of uah is documented next to its code:
 | [Approvals](internal/approval/README.md), [rules](internal/rules/README.md), [auto-review](internal/review/README.md) | Who decides that a command runs, and in what order |
 | [Hooks](internal/hooks/README.md) | Every hook event and its payload |
 | [MCP](internal/mcp/README.md) | MCP servers, their tools, resources, prompts, and OAuth |
-| [Tool bridge](internal/toolbridge/README.md) | `uah tool`: how a command calls the session's MCP tools |
+| [Tool bridge](internal/toolbridge/README.md) | `uah tool`: how a command calls MCP tools or Computer Use |
 | [Subagents](internal/agents/README.md) | The multi-agent tools, roles, limits, and resume |
 | [Goals](internal/goal/README.md) | `/goal`, its texts, and its guards |
 | [Compaction](internal/compaction/README.md) | Compaction, the state ledger, and its evaluation |
