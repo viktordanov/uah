@@ -372,6 +372,22 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
 
+### Release v1.23.2
+
+16 December 2026 · Applied edits, advisor calls and agent actions (subagent spawns, messages, waits, closes and resumes) join the compact groups, each behind its own `[transcript]` switch and `/config` row: `group_edits`, `group_advisor`, `group_agents`, all on by default. A click keeps a group's header on its row, so a second click closes it; an opened group that runs past the bottom scrolls into view, up to its header at the top, and open rows sit two columns further in. The v1.23.1 tuck under updates was reverted on the owner's feedback: a blank line and column 2 again. The new-settings notice got its own level (a ✦ and the table in the accent, the rest gray, at most 96 columns), `/config` marks new settings and no longer changes height, and `SEND` reads a long message from the call's full arguments instead of showing cut JSON.
+
+| Release | Commit | Main | Tag |
+| --- | --- | --- | --- |
+| [uah v1.23.2](https://github.com/viktordanov/uah/releases/tag/v1.23.2) | [`1eafb84fcfc8`](https://github.com/viktordanov/uah/commit/1eafb84fcfc8a50373e57a3de80e969fbec6207c) | [CI 49813808908](https://github.com/viktordanov/uah/actions/runs/49813808908) · [Memoria 49813809346](https://github.com/viktordanov/uah/actions/runs/49813809346) | [Assets 49815009449](https://github.com/viktordanov/uah/actions/runs/49815009449) · [Memoria 49815009482](https://github.com/viktordanov/uah/actions/runs/49815009482) |
+
+**Results**
+- All four workflows passed on the first attempt.
+- The Go proxy resolved the tag.
+- All four archives passed SHA-256 verification.
+- The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eaf43fc7226e51956412bf8d57474c77bf45d36) passed strict audit, upgrade and test.
+- The x86_64 Arch build passed. The AUR files for 1.23.2-1 were staged on `minima` for the maintainer to sign.
+- The owner checked the groups, the notice and `/config` in an isolated tmux demo against a scripted model before the release. The local packaging dry run was again a darwin build with the release flags, since `gtar` is not installed.
+
 ### Release v1.23.1
 
 16 December 2026 · [Tsvetomir Bonev's PR #16](https://github.com/viktordanov/uah/pull/16) makes Computer Use ask for permission when Codex already has a saved approval for the app. The REPL now runs with an empty home, so Codex's saved grant cannot answer the form before uah sees it. A success without a verified form discards the result and stops Computer Use for the run. Two review rounds took the findings from 3 to 0.
