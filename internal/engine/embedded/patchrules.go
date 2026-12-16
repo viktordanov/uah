@@ -46,11 +46,12 @@ func (w *wiring) patchRules(sessionID string) *patchRules {
 		source:   *w.prepared.source,
 		baseline: w.prepared.baseline,
 		input: func() []llm.Item {
-			last := &w.e.last
-			last.mu.Lock()
-			defer last.mu.Unlock()
+			last, _ := w.e.last.get(sessionID)
+			if last.live == nil {
+				return nil
+			}
 
-			return last.sessions[sessionID].req.Input
+			return last.live.req.Input
 		},
 	}
 }

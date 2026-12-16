@@ -93,20 +93,17 @@ func (m *Manager) firstNote(c *child) string {
 // spawned while the note was in the system prompt has it in none, and its
 // next message gets it (noteDue). An unreadable file counts as having it.
 func hasNote(dir, id string) bool {
-	_, page, err := sessionfile.Read(filepath.Join(dir, id+".session.jsonl"), sessionfile.BeforeFirst, 0)
-	if err != nil {
-		return true
-	}
-	for _, it := range page.Items {
+	found, err := sessionfile.Contains(filepath.Join(dir, id+".session.jsonl"), func(it sessionfile.Item) bool {
 		var in sessionfile.Input
-		if it.Kind == sessionfile.KindInput && it.Decode(&in) == nil && in.Kind == sessionfile.InputExternal {
-			if text, err := in.Text(); err == nil && strings.Contains(text, instructions.SubagentNote) {
-				return true
-			}
+		if it.Kind != sessionfile.KindInput || it.Decode(&in) != nil || in.Kind != sessionfile.InputExternal {
+			return false
 		}
-	}
+		text, err := in.Text()
 
-	return false
+		return err == nil && strings.Contains(text, instructions.SubagentNote)
+	})
+
+	return err != nil || found
 }
 
 // spawnRole is the new child's role and record. A fork keeps the parent's

@@ -7,7 +7,7 @@
 
 The harness drives uah's real stack: `app.Setup` and `session.Open` as `uah` resumes a session, the embedded engine with its sandbox, and the TUI on `term`'s real loop and renderer, headless. The model is [`testing/fakellm`](../../testing/fakellm/fakellm.go), so no run needs a network, a login, or tokens. Every scenario runs in its own scratch home, and the process environment points `HOME`, `UAH_HOME`, `CODEX_HOME`, and the XDG directories there and clears the variables that change what uah does (`home.Variables`: the provider, model, endpoint, key, sandbox, approval policy, and the rest), so the harness never reads `~/.uah`, `~/.codex`, the user's configuration, or settings exported in the shell.
 
-1. [Run it](#run-it)
+1. [Run it](#run-it) and [compare concurrent processes](#compare-concurrent-processes)
 2. [Scenarios](#scenarios)
 3. [What a sample measures](#what-a-sample-measures)
 4. [How fixtures are built](#how-fixtures-are-built)
@@ -38,6 +38,31 @@ Each run prints a table and a line of each scenario's own measurements, and save
 A comparison lists each metric that moved by more than `-threshold` (default 0.25, that is 25%) and by more than the metric's floor, as `REGRESSION` or `better`; `-all` lists every metric. The floors keep noise on small numbers out: 30 ms for `cpu_ms` and `child_cpu_ms` (a small turn's CPU time moves between 80 and 125 ms from run to run of one commit), 5 ms for other times, 1 MB for sizes, 3 goroutines, 1 connection, 20,000 allocations, 200 wakeups. Metrics that depend on the scenarios before (`goroutines_before`, `goroutines_after`) or describe the run (`events`, `views`, `request_mb`, `server_ms`) are never compared.
 
 Numbers vary with the machine and its load. Compare runs from one machine, with `-count 3` when the change is small.
+
+### Compare concurrent processes
+
+Use this check when a change might cost memory or CPU in every agent. It runs on macOS and Linux. It uses two local binaries, one generated history and a loopback model. It never uses the real-session option.
+
+Build the binaries from the two revisions with the same Go version, build options and matching core checkout. Set `BEFORE` and `AFTER` to their absolute paths. From the candidate checkout run the comparison.
+
+```sh
+go test -count=1 -v -timeout=9m -run '^TestConcurrentInstances$' ./tools/perf/perf \
+  -args -instances-before "$BEFORE" -instances-after "$AFTER" \
+  -instances 4 -instances-size large
+```
+
+Add `-short` before `-args` for one group per build. The full test runs candidate, baseline, baseline, candidate, then the reverse order. Every group gets fresh copies of the same synthetic session. The test starts 1–16 processes, sends two prompts to each through `uah exec --stdin` and requires both answers, two requests per process in total, matching request lengths across groups and clean exits. Use the same binary twice to measure noise.
+
+| Read the group totals | What they tell you |
+| --- | --- |
+| `OpenMiB`, `IdleMiB`, `FinalMiB` | Memory one second after launch and two seconds after each answer. This is summed physical footprint on macOS and summed RSS on Linux. RSS can include shared pages multiple times. Compare on the same host. |
+| `FirstMS`, `SecondMS` | From sending the first prompt in the group until the last process answers that turn. Startup and the idle waits are outside this time. |
+| `FirstPeakMiB`, `SecondPeakMiB` | Highest simultaneous memory sample during each turn. The 10 ms sampler may miss short spikes. |
+| `CPUMS`, `WireBytes` | Total CLI CPU including startup and shutdown, and bytes received by the model across both turns. The model and test driver are outside the process totals. |
+
+For a useful comparison, try 16 small histories, eight medium and four large. Each group can use hundreds of MiB of temporary disk and RAM. Start smaller on a busy machine. Use the per-group JSON lines to check the spread before interpreting the medians. A change in lengths calls for a request-level comparison. Equal lengths alone do not prove equal content.
+
+If idle memory moved, run `memory` with `-memprofile` to find retained objects. If the peak moved, compare `load` and `turn` allocations. Keep the matching inputs, evidence and any tradeoff with the ledger item. Drop changes whose effect disappears on repeat or costs more elsewhere than they save.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="scenarios" files="perf/scenarios.go perf/memory.go perf/tui.go perf/workload.go" -->

@@ -8,4 +8,4 @@ import "syscall"
 func diskAndWakeups(syscall.Rusage) (disk, wakeups uint64) { return 0, 0 }
 
 // osMemory is unknown here.
-func osMemory() uint64 { return 0 }
+func osMemory(int) uint64 { return 0 }

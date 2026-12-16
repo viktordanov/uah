@@ -45,7 +45,7 @@ func advisorResult(id, text string) llm.Item {
 // remote item; a response without the call is a stale pair.
 func TestLastRequests_Transcript(t *testing.T) {
 	var l lastRequests
-	record := l.recorder("s")
+	record := l.recorder("s").record
 	req := llm.Request{
 		Model: llm.Model{ID: "m", ReasoningEffort: "low"},
 		Input: []llm.Item{advisorMessage(llm.RoleSystem, "sys"), advisorMessage(llm.RoleUser, "fix it"), advisorCall("a", "Bash"), advisorResult("a", "ok")},
@@ -493,7 +493,7 @@ func TestAdvisorJobs_Advise(t *testing.T) {
 	text, why := failing.advise(t.Context(), "adv")
 	assert.Contains(t, text, "The advisor is unavailable (the conversation it reads is not available")
 	assert.Contains(t, why, "the conversation it reads is not available", "the call fails")
-	e.last.recorder("s")(llm.Request{Model: llm.Model{ID: "m"}, Input: []llm.Item{advisorMessage(llm.RoleSystem, "sys"), advisorMessage(llm.RoleUser, "go")}},
+	e.last.recorder("s").record(llm.Request{Model: llm.Model{ID: "m"}, Input: []llm.Item{advisorMessage(llm.RoleSystem, "sys"), advisorMessage(llm.RoleUser, "go")}},
 		llm.Response{Output: []llm.Item{advisorCall("adv", toolAdvisor)}}, "high", remoteItem{})
 	text, why = failing.advise(t.Context(), "adv")
 	assert.Equal(t, "The advisor is unavailable (failed to call the model: boom); go on without it.", text)

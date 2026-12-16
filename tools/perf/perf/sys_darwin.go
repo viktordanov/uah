@@ -39,11 +39,7 @@ const (
 // diskAndWakeups are the bytes the process wrote to disk and its idle and
 // interrupt wakeups, from proc_pid_rusage.
 func diskAndWakeups(syscall.Rusage) (disk, wakeups uint64) {
-	var ri rusageInfoV2
-	_, _, errno := syscall.Syscall6(sysProcInfo, procInfoPIDRusage, uintptr(os.Getpid()), rusageInfoVersion2, 0, uintptr(unsafe.Pointer(&ri)), 0)
-	if errno != 0 {
-		return 0, 0
-	}
+	ri := processUsage(os.Getpid())
 
 	return ri.DiskioByteswritten, ri.PkgIdleWkups + ri.InterruptWkups
 }
@@ -51,12 +47,14 @@ func diskAndWakeups(syscall.Rusage) (disk, wakeups uint64) {
 // osMemory is the memory the system charges the process: its physical
 // footprint, which Activity Monitor shows. Pages the Go runtime returned
 // stay resident until the system needs them, but leave the footprint.
-func osMemory() uint64 {
+func osMemory(pid int) uint64 { return processUsage(pid).PhysFootprint }
+
+func processUsage(pid int) rusageInfoV2 {
 	var ri rusageInfoV2
-	_, _, errno := syscall.Syscall6(sysProcInfo, procInfoPIDRusage, uintptr(os.Getpid()), rusageInfoVersion2, 0, uintptr(unsafe.Pointer(&ri)), 0)
+	_, _, errno := syscall.Syscall6(sysProcInfo, procInfoPIDRusage, uintptr(pid), rusageInfoVersion2, 0, uintptr(unsafe.Pointer(&ri)), 0)
 	if errno != 0 {
-		return 0
+		return rusageInfoV2{}
 	}
 
-	return ri.PhysFootprint
+	return ri
 }

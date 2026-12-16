@@ -256,19 +256,6 @@ func (l *lastRequests) rewind(sessionID string, n int, first string, used int64,
 	if !ok {
 		return
 	}
-	at, seen := len(last.req.Input), 0
-	for at > 0 && seen < n {
-		at--
-		if compaction.IsUserMessage(last.req.Input[at]) {
-			seen++
-		}
-	}
-	text, _ := images.Split(first)
-	if seen < n || !sameText(last.req.Input[at], text) {
-		delete(l.sessions, sessionID)
-
-		return
-	}
 	// The cached request has no message IDs. Trim only the exact scoped
 	// messages that the store cut just before the first user input.
 	var rules []string
@@ -281,20 +268,12 @@ func (l *lastRequests) rewind(sessionID string, n int, first string, used int64,
 			rules = append(rules, text)
 		}
 	}
-	for _, rule := range slices.Backward(rules) {
-		if at == 0 || !sameText(last.req.Input[at-1], rule) {
-			delete(l.sessions, sessionID)
+	text, _ := images.Split(first)
+	meter, ok := last.snapshot().Before(n, text, rules)
+	if !ok {
+		delete(l.sessions, sessionID)
 
-			return
-		}
-		at--
+		return
 	}
-	last.req.Input, last.input, last.output = slices.Clone(last.req.Input[:at]), used, nil
-	l.sessions[sessionID] = last
-}
-
-func sameText(item llm.Item, text string) bool {
-	msg, ok := item.Data.(llm.Message)
-
-	return ok && msg.Text == text
+	l.sessions[sessionID] = lastRequest{input: used, idle: meter}
 }

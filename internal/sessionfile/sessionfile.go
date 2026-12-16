@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -95,20 +96,24 @@ type itemData struct {
 // first item. A last line without its newline is a write in progress and is
 // not read.
 func Read(path string, after uint64, limit int) (Header, Page, error) {
+	return scan{after: after, limit: limit}.file(path)
+}
+
+func (s scan) file(path string) (Header, Page, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Header{}, Page{}, fmt.Errorf("failed to open the session file: %w", err)
 	}
 	defer f.Close()
 
-	return ReadFrom(f, after, limit)
+	return s.read(f)
 }
 
 // ReadFrom applies Read's cursor and commit rules to a stream. A reader
 // limited to an earlier file size excludes both later appends and any
 // record whose terminating newline was missing at that boundary.
 func ReadFrom(src io.Reader, after uint64, limit int) (Header, Page, error) {
-	return readFrom(src, after, limit, nil)
+	return scan{after: after, limit: limit}.read(src)
 }
 
 // VisitPrefix visits the same committed items as ReadFrom starting at
@@ -116,31 +121,72 @@ func ReadFrom(src io.Reader, after uint64, limit int) (Header, Page, error) {
 // every item. The visitor can stop the read. This startup probe rejects
 // records over 8 MiB, leaving those to the ordinary page reader.
 func VisitPrefix(src io.Reader, limit int, visit func(Item) error) error {
-	_, _, err := readFrom(src, BeforeFirst, limit, visit)
+	_, _, err := (scan{limit: limit, maxRecord: 8 << 20, visit: visit}).read(src)
 
 	return err
 }
 
-func readFrom(src io.Reader, after uint64, limit int, visit func(Item) error) (Header, Page, error) {
-	const maxProbeRecord = 8 << 20
+// Contains stops at the first matching committed item. Like Read it accepts
+// records of any size, but never builds a page or validates the unused tail.
+func Contains(path string, match func(Item) bool) (bool, error) {
+	found := errors.New("matching item")
+	s := scan{visit: func(it Item) error {
+		if match(it) {
+			return found
+		}
+
+		return nil
+	}}
+	_, _, err := s.file(path)
+	if errors.Is(err, found) {
+		return true, nil
+	}
+
+	return false, err
+}
+
+// ReadLine borrows the reader's buffer until its next read. Decode
+// the whole line before advancing. Only oversized records need a copy.
+func ReadLine(br *bufio.Reader) ([]byte, error) {
+	line, err := br.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return line, err
+	}
+	var record []byte
+	for errors.Is(err, bufio.ErrBufferFull) {
+		record = append(record, line...)
+		line, err = br.ReadSlice('\n')
+	}
+
+	return append(record, line...), err
+}
+
+type scan struct {
+	after     uint64
+	limit     int
+	maxRecord int
+	visit     func(Item) error // nil collects a page
+}
+
+func (s scan) read(src io.Reader) (Header, Page, error) {
 	var limited *io.LimitedReader
-	if visit != nil {
+	if s.maxRecord > 0 {
 		limited = &io.LimitedReader{R: src}
 		src = limited
 	}
 	r := bufio.NewReaderSize(src, 1<<16)
 	count := 0
 	var h Header
-	page := Page{Next: after}
+	page := Page{Next: s.after}
 	for n := 0; ; n++ {
-		if visit != nil {
+		if limited != nil {
 			// Include the bytes already buffered for the next line.
 			// One extra byte distinguishes an oversized fragment from EOF.
-			limited.N = int64(maxProbeRecord + 1 - r.Buffered())
+			limited.N = int64(s.maxRecord + 1 - r.Buffered())
 		}
-		line, err := r.ReadBytes('\n')
-		if visit != nil && len(line) > maxProbeRecord {
-			return Header{}, Page{}, fmt.Errorf("session prefix record %d exceeds %d bytes", n+1, maxProbeRecord)
+		line, err := ReadLine(r)
+		if limited != nil && len(line) > s.maxRecord {
+			return Header{}, Page{}, fmt.Errorf("session prefix record %d exceeds %d bytes", n+1, s.maxRecord)
 		}
 		if errors.Is(err, io.EOF) {
 			return h, page, nil // an unterminated line is not committed
@@ -159,17 +205,17 @@ func readFrom(src io.Reader, after uint64, limit int, visit func(Item) error) (H
 		if err != nil {
 			return Header{}, Page{}, fmt.Errorf("line %d: %w", n+1, err)
 		}
-		if !ok || it.Sequence <= after {
+		if !ok || it.Sequence <= s.after {
 			continue
 		}
-		if limit > 0 && count == limit {
+		if s.limit > 0 && count == s.limit {
 			page.More = true
 
 			return h, page, nil
 		}
-		if visit == nil {
+		if s.visit == nil {
 			page.Items = append(page.Items, it)
-		} else if err := visit(it); err != nil {
+		} else if err := s.visit(it); err != nil {
 			return Header{}, Page{}, err
 		}
 		count++
@@ -200,6 +246,29 @@ func header(line []byte) (Header, error) {
 // item decodes an item line; ok is false for other records (operation
 // updates), which a reader of the history skips.
 func item(line []byte) (Item, bool, error) {
+	// Decode the item in place. Copying the entire data object into a raw
+	// message would also copy outputs from every skipped operation.
+	var envelope struct {
+		Type string    `json:"type"`
+		Data *itemData `json:"data"`
+	}
+	err := jsonv2.Unmarshal(line, &envelope, jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true))
+	if err != nil || envelope.Data == nil {
+		return itemByType(line)
+	}
+	if envelope.Type != "item" {
+		return Item{}, false, nil
+	}
+	d := envelope.Data
+	d.Item.Operations = d.Operations
+
+	return d.Item, true, nil
+}
+
+// A future non-item record may use a different data shape. On an
+// ambiguous or malformed line, decode by type as the original reader did.
+// This also preserves legacy treatment of missing and duplicate keys.
+func itemByType(line []byte) (Item, bool, error) {
 	var rec record
 	if err := json.Unmarshal(line, &rec); err != nil {
 		return Item{}, false, fmt.Errorf("failed to decode a record: %w", err)

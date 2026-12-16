@@ -85,3 +85,14 @@ func WatchRuns(t *testing.T, workspace string) func() int {
 		return n
 	}
 }
+
+// HoldsConversation reports whether a session still owns the model input
+// or response after the run. The advisor and patch rules need them live.
+func (e *Engine) HoldsConversation(id string) bool {
+	last, _ := e.last.get(id)
+
+	return last.live != nil
+}
+
+// ReleaseIdleMemory runs the production idle callback without a timer.
+var ReleaseIdleMemory = (*Engine).releaseMemory

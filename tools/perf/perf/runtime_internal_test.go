@@ -24,7 +24,7 @@ import (
 // Each observation uses a new disposable home and local server.
 //
 //	go test ./tools/perf/perf -run '^$' -bench '^BenchmarkRuntime' -benchmem -benchtime=1x -count=5
-func isolateBenchmark(b *testing.B) {
+func isolateFixture(b testing.TB) {
 	b.Helper()
 	for _, k := range append([]string{"HOME", "UAH_HOME", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENAI_API_KEY", "SHELL"}, home.Variables...) {
 		b.Setenv(k, "") // restore the caller's environment after Record and NewEnv
@@ -37,7 +37,7 @@ func isolateBenchmark(b *testing.B) {
 // template and the same recent command. Replay keeps the saved summary
 // but discards its checkpoint. Single has one run with a 2 MiB answer.
 func BenchmarkRuntimeResume(b *testing.B) {
-	isolateBenchmark(b)
+	isolateFixture(b)
 	tmpl, err := Record(b.Context(), b.TempDir())
 	require.NoError(b, err)
 	for _, tc := range []resumeCase{
@@ -143,7 +143,7 @@ const probeCommand = "printf control-output"
 // BenchmarkRuntimeCommands starts from a warm session each time. The
 // fixed overhead of one turn is shared by all commands in the reply.
 func BenchmarkRuntimeCommands(b *testing.B) {
-	isolateBenchmark(b)
+	isolateFixture(b)
 	for _, count := range []int{1, 8} {
 		b.Run(fmt.Sprintf("calls=%d", count), func(b *testing.B) {
 			cmds := make([]string, count)

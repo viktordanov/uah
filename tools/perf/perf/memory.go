@@ -2,6 +2,7 @@ package perf
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
@@ -49,7 +50,7 @@ func (r *run) memory(t target) ([]Named, error) {
 		}
 		debug.FreeOSMemory()
 		live, retained := heapNow()
-		charged := osMemory()
+		charged := osMemory(os.Getpid())
 		for i := range memoryTurns {
 			e.LLM.Script(fakellm.Reply{Reasoning: []string{"**Planning**\n\nReading the handler first."}, Deltas: deltas})
 			if _, err := Turn(s, fmt.Sprintf("Explain the handler, part %d.", i+1)); err != nil {
@@ -58,7 +59,7 @@ func (r *run) memory(t target) ([]Named, error) {
 		}
 		time.Sleep(memorySettle)
 		_, retainedAfter := heapNow()
-		chargedAfter := osMemory()
+		chargedAfter := osMemory(os.Getpid())
 		runtime.GC()
 		liveAfter, _ := heapNow()
 		x.Extra["live_mb"] = mb(int64(liveAfter) - int64(live))

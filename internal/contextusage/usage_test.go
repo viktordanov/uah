@@ -11,6 +11,7 @@ import (
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextusage"
 	"github.com/viktordanov/uah/internal/instructions"
+	"github.com/viktordanov/uah/internal/models"
 )
 
 func msg(role llm.Role, text string) llm.Item {
@@ -35,7 +36,7 @@ func TestAnalyze(t *testing.T) {
 		Tools: []llm.Tool{{Name: "Bash", Description: "Run a command"}, {Name: "mcp__docs__search", Description: "Search the docs"}},
 	}
 
-	u := contextusage.Analyze(req, 0, 272000, compaction.Settings{Percent: 90}, []string{"/repo/AGENTS.md", "/repo/svc/AGENTS.md"})
+	u := contextusage.Measure(req).Analyze(0, 272000, compaction.Settings{Percent: 90}, []string{"/repo/AGENTS.md", "/repo/svc/AGENTS.md"})
 
 	assert.True(t, u.Estimated)
 	assert.Equal(t, int64(27200), u.Buffer, "90% leaves a tenth of the window for compaction")
@@ -57,7 +58,7 @@ func TestAnalyze(t *testing.T) {
 		assert.Positive(t, names[c].Tokens, c)
 	}
 
-	scaled := contextusage.Analyze(req, 10000, 272000, compaction.Settings{}, nil)
+	scaled := contextusage.Measure(req).Analyze(10000, 272000, compaction.Settings{}, nil)
 	assert.False(t, scaled.Estimated)
 	var sum int64
 	for _, c := range scaled.Categories {
@@ -75,9 +76,9 @@ func TestAnalyze_Developer(t *testing.T) {
 		msg(llm.RoleDeveloper, "<context_preparation>\n"+strings.Repeat("x", 400)+"\n</context_preparation>"),
 		msg(llm.RoleUser, "hi"),
 	}}
-	with := contextusage.Analyze(req, 0, 272000, compaction.Settings{}, nil)
+	with := contextusage.Measure(req).Analyze(0, 272000, compaction.Settings{}, nil)
 	req.Input = append(req.Input[:1], req.Input[2:]...)
-	without := contextusage.Analyze(req, 0, 272000, compaction.Settings{}, nil)
+	without := contextusage.Measure(req).Analyze(0, 272000, compaction.Settings{}, nil)
 
 	tokens := func(u contextusage.Usage, name string) int64 {
 		for _, c := range u.Categories {
@@ -90,4 +91,62 @@ func TestAnalyze_Developer(t *testing.T) {
 	}
 	assert.Greater(t, tokens(with, contextusage.SystemPrompt), tokens(without, contextusage.SystemPrompt)+90)
 	assert.Equal(t, tokens(without, contextusage.UserMessages), tokens(with, contextusage.UserMessages))
+}
+
+func TestSnapshot_PricesItemsIndividually(t *testing.T) {
+	req := llm.Request{
+		Model: llm.Model{ID: "gpt-test"},
+		Input: []llm.Item{
+			msg(llm.RoleUser, "a"), msg(llm.RoleUser, "b"),
+			{Type: llm.ItemToolCall, Data: llm.ToolCall{Name: "cat", Arguments: "🥝"}},
+			{Type: llm.ItemToolResult, Data: llm.ToolResult{Output: []llm.ToolResultOutput{
+				{Kind: llm.ToolResultText, Value: "1"}, {Kind: llm.ToolResultImage, Value: "23456789"},
+			}}},
+			{Type: llm.ItemReasoning, Data: llm.Reasoning{Summary: []string{"123", "45"}, Raw: []byte("{}")}},
+		},
+		Tools: []llm.Tool{{Name: "call", Description: "run", Parameters: map[string]any{},
+			Grammar: &llm.ToolGrammar{Definition: "abc"}}},
+	}
+	meter := contextusage.Measure(req)
+	clear(req.Input) // no retained item slice
+	got := meter.Analyze(0, 1000, compaction.Settings{}, nil)
+	tokens := models.ProfileFor(req.Model.ID).TokensForBytes
+	assert.Equal(t, []contextusage.Category{
+		{Name: contextusage.Tools, Tokens: tokens(12), Items: []contextusage.Item{{Name: "call", Tokens: tokens(12)}}},
+		{Name: contextusage.UserMessages, Tokens: 2 * tokens(1)},
+		{Name: contextusage.Assistant, Tokens: tokens(7)},
+		{Name: contextusage.ToolResults, Tokens: tokens(7) + tokens(9)},
+	}, got.Categories)
+}
+
+func TestSnapshot_RewindChecksBoundaries(t *testing.T) {
+	req := llm.Request{Input: []llm.Item{
+		msg(llm.RoleUser, "repeat"), msg(llm.RoleDeveloper, "rule"), {},
+		msg(llm.RoleDeveloper, "one"), msg(llm.RoleDeveloper, "two"),
+		msg(llm.RoleUser, "repeat"), msg(llm.RoleAssistant, "done"), msg(llm.RoleUser, ""),
+	}}
+	meter := contextusage.Measure(req)
+	for _, bad := range []struct {
+		n     int
+		first string
+		rules []string
+	}{
+		{0, "", nil},
+		{4, "repeat", nil},
+		{2, "edited", nil},
+		{2, "repeat", []string{"two", "one"}},
+		{2, "repeat", []string{"rule", "one", "two"}},
+		{1, "", []string{"done"}},
+	} {
+		_, ok := meter.Before(bad.n, bad.first, bad.rules)
+		assert.False(t, ok, "%+v", bad)
+	}
+	prefix, ok := meter.Before(2, "repeat", []string{"one", "two"})
+	require.True(t, ok)
+	assert.Equal(t, contextusage.Measure(llm.Request{Input: req.Input[:3]}), prefix)
+	again, ok := prefix.Before(1, "repeat", nil)
+	require.True(t, ok)
+	assert.Equal(t, contextusage.Measure(llm.Request{}), again)
+	_, ok = meter.Before(1, "", nil)
+	assert.True(t, ok, "the original meter is unchanged")
 }
