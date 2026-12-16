@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/contextbuilder"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
@@ -40,7 +41,8 @@ func TestBridge_ComputerUse(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) { testDesktopCLI(t, mode, bin) })
 	}
 	t.Run("deadline", func(t *testing.T) { testDesktopDeadline(t, bin) })
-	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin) })
+	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin, false) })
+	t.Run("steer-clear", func(t *testing.T) { testDesktopClear(t, bin, true) })
 }
 
 func testDesktopDeadline(t *testing.T, bin string) {
@@ -71,11 +73,16 @@ while [ ! -f release ]; do sleep 0.02; done`
 	ev.finished()
 }
 
-func testDesktopClear(t *testing.T, bin string) {
+func testDesktopClear(t *testing.T, bin string, steer bool) {
 	t.Helper()
 	const command = `./uah tool call computer_use '{"action":"list_apps"}'
 echo private-desktop-result`
-	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})
+	replies := []fakellm.Reply{{Commands: []string{command}}}
+	if steer {
+		replies = append(replies, fakellm.Reply{Text: "steered"})
+	}
+	deadline := len(replies) + 1
+	e := newEnv(t, append(replies, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"}, fakellm.Reply{Text: "resumed"})...)
 	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
 	eng := bridgeEngine(t, e, func(c *embedded.Config) {
 		c.MCP, c.ComputerUse, c.WakeHold = nil, true, 2*time.Second
@@ -89,17 +96,29 @@ echo private-desktop-result`
 	_, err = s.Submit("old task")
 	require.NoError(t, err)
 	ev.until("script consent", isA[session.ApprovalRequested])
-	waitSeen(t, e.llm, 2)
+	if steer {
+		_, err = s.SteerNow("progress")
+		require.NoError(t, err)
+	}
+	waitSeen(t, e.llm, deadline)
+	if steer {
+		require.Contains(t, e.llm.Requests()[1].ToolOutputs, contextbuilder.ToolCallRunningPayload)
+	}
+	require.Contains(t, strings.Join(e.llm.Requests()[deadline-1].ToolOutputs, " "), "Still running after")
 	require.NoError(t, s.Clear())
 	ev.finished()
 	id := s.ID()
 	require.NoError(t, s.Close())
 	resumed, events := e.open(t, e.compacting(0), id)
 	ask(t, resumed, events, "fresh")
-	for _, req := range e.llm.Requests()[2:] {
-		require.NotContains(t, strings.Join(req.UserTexts, " "), "old task")
-		require.NotContains(t, strings.Join(req.UserTexts, " "), "private-desktop-result")
-		require.NotContains(t, strings.Join(req.ToolOutputs, " "), "private-desktop-result")
+	requests := e.llm.Requests()[deadline:]
+	require.NotEmpty(t, requests)
+	require.Contains(t, requests[len(requests)-1].UserTexts, "fresh")
+	for _, req := range requests {
+		assert.NotContains(t, req.UserTexts, "old task")
+		assert.NotContains(t, req.UserTexts, "progress")
+		assert.NotContains(t, strings.Join(req.UserTexts, " "), "private-desktop-result")
+		assert.NotContains(t, strings.Join(req.ToolOutputs, " "), "private-desktop-result")
 	}
 }
 

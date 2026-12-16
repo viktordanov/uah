@@ -463,9 +463,10 @@ func (c *compactor) awaitCompaction(ctx context.Context, req llm.Request, opts l
 			return nil, err
 		}
 		job := c.startOrJoinLocked(req, opts, boundary, cursor) //nolint:contextcheck // the job deliberately outlives the request
+		failed := c.clearErr
 		c.mu.Unlock()
 		if job == nil {
-			return nil, nil
+			return nil, failed
 		}
 		select {
 		case <-job.done:

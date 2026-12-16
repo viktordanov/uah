@@ -85,6 +85,11 @@ type Record struct {
 	// left out entirely, with none of their user messages kept. A clear's
 	// Floor is its Covered; a later compaction carries the floor forward.
 	Floor int `json:"floor,omitempty"`
+	// A deadline can replace or follow a running placeholder in the live
+	// builder. Replay has only the placeholder. These fields identify a
+	// clear's prefix without progress when the raw Shape does not match.
+	StableCovered int    `json:"stable_covered,omitempty"`
+	StableShape   string `json:"stable_shape,omitempty"`
 	// ResetContext identifies the last item before a clear that did not
 	// create a fresh prepared context. The floor then drops the prepared
 	// context too. Its stable ID lets a reopen or fork skip the same
@@ -410,6 +415,9 @@ func newClear(input []llm.Item, at time.Time, resetContext string) (Record, erro
 	n := coverable(input, resetContext == "")
 	rec, err := NewRecordCovering(input, n, "", TriggerClear, "", at)
 	rec.Floor, rec.ResetContext = rec.Covered, resetContext
+	if err == nil {
+		err = rec.saveClearShape(input)
+	}
 
 	return rec, err
 }

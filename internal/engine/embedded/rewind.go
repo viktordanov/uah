@@ -165,25 +165,45 @@ func externalInputs(items []sessionstore.Item, from int) []core.UserInput {
 	return out
 }
 
-// settleLocked drops, once per run, the saved compactions that a later
-// rewind left stale: one made before a rewind may cover what the rewind
-// cut, so it no longer matches the history, and the one before it applies.
-// A mismatch without a rewind after it stays for apply to report. It holds
-// c.mu.
+// A later rewind can cut through a saved compaction. Otherwise a stale
+// summary may fall back as far as the clear it carries, never past it.
+// Reconcile deadlines before deciding that a rewind removed the cut.
 func (c *compactor) settleLocked(input []llm.Item) {
 	if c.settled {
 		return
 	}
 	c.settled = true
-	for c.record != nil && c.cuts.After(c.record.At) {
+	for c.record != nil && c.anchor == nil {
+		if restored, ok := c.record.RestoreClear(input); ok {
+			c.useProjection(&restored)
+			return
+		}
+		n := len(c.older)
+		rewound := c.cuts.After(c.record.At)
+		if !rewound && !c.previousClearLocked() {
+			return
+		}
 		if _, err := compaction.Apply(input, *c.record); !errors.Is(err, compaction.ErrMismatch) {
 			return
 		}
 		c.record = nil
-		if n := len(c.older); n > 0 {
+		c.used = 0
+		if n > 0 {
 			c.record, c.older = &c.older[n-1], c.older[:n-1]
 		}
 	}
+}
+
+// A replayed clear can have a different raw floor after removing a
+// deadline. Older entries without a clear ID must agree on the floor.
+func (c *compactor) previousClearLocked() bool {
+	r := c.record
+	if r.Floor == 0 || r.Trigger == compaction.TriggerClear || len(c.older) == 0 {
+		return false
+	}
+	prev := c.older[len(c.older)-1]
+
+	return prev.Floor > 0 && prev.ClearID == r.ClearID && (r.ClearID != "" || prev.Floor == r.Floor)
 }
 
 // cutStore is the runner's session store without the items the session's

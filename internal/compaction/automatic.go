@@ -70,6 +70,9 @@ func clearAll(req Request) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
+	if err := rec.saveClearShape(req.Input); err != nil {
+		return Record{}, err
+	}
 	rec.ClearID = req.ClearID
 	stats := measure(req, rec, StrategyClear, Estimator{})
 	rec.Stats = &stats

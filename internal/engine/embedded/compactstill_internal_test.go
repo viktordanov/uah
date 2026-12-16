@@ -229,6 +229,38 @@ func TestClearDuplicateAfterCut(t *testing.T) {
 	assert.Equal(t, fresh, compaction.ProjectTail(fresh, summary))
 }
 
+func TestClearMismatchNeverSendsDiscardedHistory(t *testing.T) {
+	msg := func(role llm.Role, text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: role, Text: text}}
+	}
+	input := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "old"),
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}},
+		factResult("cli", "private"), msg(llm.RoleUser, "fresh"), msg(llm.RoleAssistant, "new answer"),
+		msg(llm.RoleUser, "next"),
+	}
+	clear, err := compaction.NewClear(input[:3], time.Now())
+	require.NoError(t, err)
+	clear.ClearedResults = []string{"cli"}
+	bad := clear
+	bad.Shape = "mismatch"
+	for _, pending := range []compaction.Trigger{"", compaction.TriggerManual} {
+		client := &recordingClient{}
+		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
+		require.NoError(t, err)
+		c := compactor{ctx: t.Context(), next: sw, pending: pending, record: &bad, emit: func(core.Event) {}}
+		_, err = c.Respond(t.Context(), llm.Request{Input: input}, llm.RequestOptions{})
+		require.ErrorContains(t, err, "/clear")
+		require.Empty(t, client.reqs, "neither the summary nor the response may see the history")
+		require.Empty(t, c.apply(input))
+	}
+	// A later summary has consumed the pending result. When that summary
+	// is stale, recover the original clear instead of the full history.
+	summary := compaction.Record{Covered: 5, Floor: clear.Floor, Shape: "mismatch", Trigger: compaction.TriggerManual}
+	c := compactor{record: &summary, older: []compaction.Record{clear}}
+	require.Equal(t, []llm.Item{input[0], input[4], input[5], input[6]}, c.apply(input))
+}
+
 func TestClearDropsQueuedDesktopResult(t *testing.T) {
 	sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return &recordingClient{}, nil })
 	require.NoError(t, err)

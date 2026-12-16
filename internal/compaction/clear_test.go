@@ -27,6 +27,48 @@ func TestClear_DropsEverythingBeforeIt(t *testing.T) {
 	assert.Equal(t, []string{"system: sys", "user: new"}, texts(got), "no user message and no summary from before the clear")
 }
 
+func TestClear_ReplayDeadline(t *testing.T) {
+	sys := msg(llm.RoleSystem, "sys")
+	slow, fast := call("slow"), call("fast")
+	waiting := result("slow", contextbuilder.ToolCallRunningPayload)
+	progress := result("slow", "Still running after 5 seconds. The call continues in the background, and its result arrives in a later turn.\nOutput so far:\nprivate")
+	finished := result("fast", "done")
+	steer, answer := msg(llm.RoleUser, "progress"), msg(llm.RoleAssistant, "waiting")
+	fresh := msg(llm.RoleUser, "fresh")
+	for _, tc := range []struct {
+		name         string
+		live, replay []llm.Item
+	}{
+		{"steer", []llm.Item{sys, slow, waiting, steer, answer, progress}, []llm.Item{sys, slow, waiting, steer, answer}},
+		{"parallel", []llm.Item{sys, slow, fast, finished, progress}, []llm.Item{sys, slow, fast, waiting, finished}},
+		{"completed", []llm.Item{sys, slow, waiting, steer, answer, progress, result("slow", "private")}, []llm.Item{sys, slow, waiting, steer, answer, result("slow", "rerendered")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, err := compaction.NewClear(tc.live, time.Now())
+			require.NoError(t, err)
+			if tc.name != "completed" {
+				rec.ClearedResults = []string{"slow"}
+			}
+			_, ok := rec.RestoreClear(tc.live)
+			require.False(t, ok, "leave a matching live cut alone")
+			resumed := tc.replay
+			if tc.name != "completed" {
+				resumed = append(resumed, result("slow", "late"))
+			}
+			resumed = append(resumed, fresh, slow, result("slow", "new result"))
+			restored, ok := rec.RestoreClear(resumed)
+			require.True(t, ok)
+			require.Equal(t, len(tc.replay)-1, restored.Floor)
+			got, err := compaction.Apply(resumed, restored)
+			require.NoError(t, err)
+			require.Equal(t, []llm.Item{sys, fresh, slow, result("slow", "new result")}, got)
+			resumed[1] = call("other")
+			_, ok = rec.RestoreClear(resumed)
+			require.False(t, ok, "do not accept a different call")
+		})
+	}
+}
+
 func TestClear_LateResultAcrossAnotherSummary(t *testing.T) {
 	history := []llm.Item{msg(llm.RoleSystem, "sys"), call("old"), msg(llm.RoleUser, "fresh")}
 	clear, err := compaction.NewClear(history, time.Now())
