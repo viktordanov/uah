@@ -20,9 +20,11 @@ Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and
 |            189 feeds examples into 194 and 195. MCP upgrade stays separate.
 |
 +-- [done]   192  Measured UAH 1eafb061 + core 1eafc93 + uagent v0.10.0
-+-- [done]   192  Current main 1eaf45dd (#18) -> 1eafff50, repeat checks
++-- [done]   192  Then main at 1eaf45dd (#18) -> 1eafff50, repeat checks
 +-- [done]   192  Matched comparison, local preview and scratch cleanup
-+-- [run]    P11  Measure and reduce overhead across concurrent processes
++-- [done]   P11  Run cleanup, context meter, sockets and history reader
++-- [done]   P11  Include v1.23.3, isolate benchmark costs and defer width tables
++-- [done]   P11  UAH 44636c25 + core 1aad564, repeat process comparisons
 +-- [wait]   Owner tries the paired build
 +-- [wait]   Separate publishing approval
 `-- [later]  Changed libraries -> exact pins -> repeat gates -> UAH -> packages
@@ -40,17 +42,18 @@ Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and
 | P9, 186, 188, P10 | Released pins | `[done]` | Repeated with the integrated runner |
 | 187 | Side conversations | `[done]` | P9 followed by UI and engine isolation checks |
 | 194 | UAH middleware | `[done]` | Bounded idle input confirmed with 1 and 32 MiB requests |
+| P11 | [Worker costs](P11-many-instances/README.md) | `[done]` | [Matched process measurements](P11-many-instances/method.md) and paired trial |
 | 192 | Integration and local trial | `[done]` | Both core selections passed product checks at `2bb6edb3`. Adoption and [recovery across both runners](192-runtime-integration/results.md#correctness-and-review) passed on the local pair |
 
 The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisites. Core and product work met after the standalone checks. A single independent review plus one focused recheck caught four problems. The ledger items stay open for the owner's decision.
 
 ## Many concurrent instances
 
-[P11](LEDGER.md#p11--cost-of-many-concurrent-instances) starts at UAH `1eafe30a` and core `1eafc93`. Use `ledger/P11-many-instances` in `$W/ledger-P11-many-instances` for the process comparison and UAH changes. Reserve `ledger/P11-socket-memory` in `$W/ledger-P11-socket-memory` for a measured core change. Keep the existing preview as a comparison until verification.
+[P11](P11-many-instances/README.md) compares the updated trial with v1.23.3 and the original local trial. It started at UAH `1eafe30a` and core `1eafc93`. The updated trial incorporates local main at `1eafba9d`. The [process test](../../tools/perf/README.md#compare-concurrent-processes) can compare any two compatible UAH binaries on the same fixtures.
 
 ## Worktree map
 
-`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Core has the same integration branch name at `$W/core-1.24` from v0.12.0 (`1eaf140`). The table is a historical record. The right column names integration commits in the same repository. All 19 item branches and worktrees were retired after checking ancestry and cleanliness. Detached measurement trees were removed after the final runs. Both integration trees remain for the trial. Preserve unrelated worktrees and the original preview.
+`W` is `~/Projects/Code/uah-worktrees`. The lead has UAH `feat/runtime-1.24` at `$W/runtime-1.24`. Core has the same integration branch name at `$W/core-1.24` from v0.12.0 (`1eaf140`). The table is a historical record. The right column names integration commits in the same repository. The build uses `44636c25`. The next merge changes only a path-dependent test assertion. `ledger/P11-evidence` records the results after the last code change. Keep both integration trees for the trial. Retire only merged, clean item trees and the detached v1.23.3 control after verification. The original 19 item trees were retired before P11.
 
 | Wave | Track | Repo | Branch | Deliverable | Base | Join |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -73,5 +76,11 @@ The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisi
 | Check | Lead | uah-core | `ledger/194-socket-retention` | Measure large WebSocket input retained while idle | `a29827d` | `ddb7437` |
 | Check | Lead | UAH | `ledger/194-host-provider` | Reuse the Codex provider name in host wiring and lint | `eb5646b3` | `d1e5ac27` |
 | Check | Lead | UAH | `ledger/187-paste-boundary` | Preserve a side-question separator from paste through Enter | `1eaf61c4` | `54292892` |
+| P11 | Lead | uah-core | `ledger/P11-socket-memory` | Idle input release with incremental continuation | `1eafc93` | `1aad564` |
+| P11 | Lead | UAH | `ledger/P11-many-instances` | Run lifetime, context snapshots, reader and process test | `1eafe30a` | `43fe09e7` |
+| P11 | Lead | UAH | `ledger/P11-align-1233` | Merge local v1.23.3 work through `1eafba9d` | `43fe09e7` | `626afc5c` |
+| P11 | Lead | UAH | `ledger/P11-perf-server` | Count plain HTTP bytes in the benchmark server | `626afc5c` | `f4f5f5a6` |
+| P11 | Lead | UAH | `ledger/P11-startup` | Load Unicode width tables on demand | `f4f5f5a6` | `44636c25` |
+| P11 | Lead | UAH | `ledger/P11-editor-wrap` | Check wrapped draft warnings under long temporary paths | `44636c25` | `2418dd19` |
 
 [189](LEDGER.md#189--mcp-skills-and-plugin-hooks) supplies constraints only. [190](LEDGER.md#190--multiple-logins) and [191](LEDGER.md#191--git-worktrees) stay in the backlog. The worktrees above organize development. They add no product behavior.

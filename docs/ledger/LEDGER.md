@@ -16,7 +16,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
 | P9 | Memory-mapped history | ready for review | Try the bounded reader and weigh [jump latency against memory](192-runtime-integration/results.md#history) |
 | P10 | Connections and resume latency | ready for review | Keep session reuse and revisit if connection setup dominates |
-| P11 | Cost of many concurrent instances | in progress | Measure idle and active processes, then simplify the largest recurring costs |
+| P11 | Cost of many concurrent instances | ready for review | Compare [worker memory and CPU](P11-many-instances/README.md) and try the paired build |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -133,7 +133,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Keep many UAH instances working quickly as features grow. Reduce each instance's overhead. Prefer maintainable code and a clear developer workflow. Discard unsuccessful optimizations and consider Rust for small modules.
 
-**Progress.** 2026-12-17 · Two-hour local follow-up to 192. Measure the same synthetic sessions on UAH `1eafe30a` with core `1eafc93` and the candidates. Use `ledger/P11-many-instances` for UAH and `ledger/P11-socket-memory` for core if needed.
+**Progress.** 2026-12-17 · [Worker comparison](P11-many-instances/README.md) · Sixteen long-session workers settled at 421 MiB, down from 1,572 MiB on v1.23.3. Their second turn still peaked at 2.14 GiB. Eight medium workers held near 185 MiB across 32 turns. Their [request bodies matched](P11-many-instances/method.md#sustained-workers) the release. Keep the Go reader and the [repeatable process test](../../tools/perf/README.md#compare-concurrent-processes). The extra digest work on the first idle continuation is the main socket tradeoff.
 
 ### 116 · A new name for uah
 
@@ -230,6 +230,8 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 2026-12-16 · `2bb6edb3` passed the product fixtures on both dependency selections. `514ffb70` adopted the local core. One integrated review found three issues in 186–188. Each has a failing regression test that now passes. Core `1eafc93` passed standalone tests, vet, format and build. The UAH build, race suite and both lint targets passed at `d1e5ac27`. One focused recheck prompted a paste correction in `54292892`. The temporary Go workspace keeps published module files untouched.
 
 2026-12-16 · [Local results](192-runtime-integration/results.md#current-main-and-checks) · The matched comparison at `1eafb061` reduced large resume time by 26% and full fork allocation by 36%. After main moved to `1eaf45dd`, `1eafff50` passed all 22 scenarios, race, build, both lint targets and [the trial](192-runtime-integration/handoff.md). Keep both integration branches local.
+
+2026-12-17 · [P11](P11-many-instances/README.md) updated the pair to UAH `44636c25` and uah-core `1aad564`. UAH includes the owner's v1.23.3 changes through `1eafba9d`. The [local handoff](192-runtime-integration/handoff.md) now points at this build. Publication and library pins remain separate.
 
 ### 193 · Session storage and checkpoint replay
 

@@ -79,6 +79,7 @@ Work:
 8. [MCP upgrade study](ledger/189-mcp-upgrade/README.md) covers tasks, deferred tools, grouped skills and plugin hooks.
 9. [Runtime view](ledger/RUNTIME-VIEW.md) shows the v1.24 dependencies, parallel tracks and worktrees.
 10. [Runtime integration](ledger/192-runtime-integration/README.md) includes the plan, reproducible measurements, release order and cleanup.
+11. [Concurrent workers](ledger/P11-many-instances/README.md) compares memory, CPU and response times with v1.23.3 and the first v1.24 preview.
 
 Maintenance:
 
