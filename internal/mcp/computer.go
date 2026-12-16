@@ -69,6 +69,7 @@ type computerCall struct {
 	mu          sync.Mutex
 	approved    observedApp
 	declined    bool
+	withdrawn   bool
 }
 
 // Only an observation can establish the identity used to approve input.
@@ -274,8 +275,16 @@ func (c *Computer) attempt(input computerInput, action *computerCall, code strin
 	c.active.Store(nil)
 	cancel()
 	call.mu.Lock()
-	app, declined := call.approved, call.declined
+	app, declined, withdrawn := call.approved, call.declined, call.withdrawn
 	call.mu.Unlock()
+	if withdrawn {
+		c.observed = observedApp{}
+		if err != nil || !result.IsError {
+			c.closed = true
+			return Result{}, errors.New("desktop approval was withdrawn; discarded the result and stopped Computer Use for this run")
+		}
+		return Result{}, errors.New("desktop approval was withdrawn; discarded the result, inspect again before continuing")
+	}
 	if err == nil && inlineInput(result) {
 		c.observed = observedApp{}
 		return Result{}, errors.New("desktop plugin requested additional input; discarded the result, do not repeat the action")
@@ -376,6 +385,11 @@ func (c *Computer) authorize(ctx context.Context, input computerInput, call *com
 }
 
 func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
+	allowed, _ := c.askConsent(ctx, p)
+	return allowed
+}
+
+func (c *Computer) askConsent(ctx context.Context, p approval.Prompt) (allowed, answered bool) {
 	// Serialize registration with resets, but never hold the lock while
 	// waiting for the user. Calls and their permission forms are serial.
 	ctx, cancel := context.WithCancel(ctx)
@@ -383,7 +397,7 @@ func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
 	c.consentMu.Lock()
 	if c.forget.Load() {
 		c.consentMu.Unlock()
-		return false
+		return false, false
 	}
 	c.pendingConsent = cancel
 	c.consentMu.Unlock()
@@ -394,11 +408,13 @@ func (c *Computer) consent(ctx context.Context, p approval.Prompt) bool {
 	}()
 	answer := c.confirm(ctx, p)
 	if ctx.Err() != nil || c.lifetime.Err() != nil {
-		return false
+		return false, false
 	}
 
-	return answer == approval.Approve || answer == approval.ApproveAppSession && p.ComputerAccess.Session ||
+	allowed = answer == approval.Approve || answer == approval.ApproveAppSession && p.ComputerAccess.Session ||
 		answer == approval.ApproveAppAlways && p.ComputerAccess.Always
+
+	return allowed, allowed || answer == approval.Decline
 }
 
 func (c *Computer) metadata() sdk.Meta {
@@ -434,7 +450,7 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 	call.mu.Lock()
 	defer call.mu.Unlock()
 	app := appPermission(call.action, req.Params)
-	if app.ID == "" || !c.current(ctx, call) {
+	if app.ID == "" || !c.current(ctx, call) || call.withdrawn || call.declined {
 		return decline, nil
 	}
 	// A screenshot can request both the initial app state and the image.
@@ -459,16 +475,18 @@ func (c *Computer) elicit(ctx context.Context, req *sdk.ElicitRequest) (*sdk.Eli
 		}
 	} else {
 		resume := call.budget.pause()
-		allowed := c.consent(promptCtx, target.prompt(call.prompt)) //nolint:contextcheck // inherit RPC completion synchronously and SDK cancellation via AfterFunc
+		allowed, answered := c.askConsent(promptCtx, target.prompt(call.prompt)) //nolint:contextcheck // inherit RPC completion synchronously and SDK cancellation via AfterFunc
 		resume()
 		if !allowed {
-			call.declined = true
+			call.declined = answered && c.current(ctx, call)
+			call.withdrawn = !call.declined
 			return decline, nil
 		}
 	}
 	// Only uah remembers grants. Sending _meta.persist makes the runtime
 	// skip subsequent requests, bypassing hooks and mid-run revocation.
 	if !c.current(ctx, call) {
+		call.withdrawn = true
 		return decline, nil
 	}
 	call.approved = target

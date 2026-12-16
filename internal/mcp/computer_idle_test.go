@@ -366,7 +366,7 @@ func TestComputerIdleAmbiguous(t *testing.T) {
 }
 
 func TestComputerIdleFreshConsent(t *testing.T) {
-	for _, mode := range []string{"missing", "declined", "cleared"} {
+	for _, mode := range []string{"missing", "declined", "cleared", "withdrawn"} {
 		t.Run(mode, func(t *testing.T) {
 			var sent atomic.Int32
 			var c *Computer
@@ -376,7 +376,7 @@ func TestComputerIdleFreshConsent(t *testing.T) {
 				}
 				if mode != "missing" {
 					want := "accept"
-					if mode == "declined" {
+					if mode == "declined" || mode == "withdrawn" {
 						want = "decline"
 					}
 					if err := idleForm(t, ctx, r, "get_app_state", want); err != nil {
@@ -387,14 +387,19 @@ func TestComputerIdleFreshConsent(t *testing.T) {
 					c.ForgetObservation()
 				}
 				return &sdk.CallToolResult{IsError: mode == "declined", Content: []sdk.Content{&sdk.TextContent{Text: "private tree"}, &sdk.TextContent{Text: freshManual}}}, nil
-			}, func(context.Context, approval.Prompt) approval.Answer {
+			}, func(ctx context.Context, _ approval.Prompt) approval.Answer {
+				if mode == "withdrawn" {
+					c.ForgetObservation()
+					assert.ErrorIs(t, ctx.Err(), context.Canceled)
+					return approval.Decline
+				}
 				if mode == "declined" {
 					return approval.Decline
 				}
 				return approval.Approve
 			})
 			out, err := c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
-			want := map[string]string{"missing": "approval form", "declined": "not approved", "cleared": "context changed"}
+			want := map[string]string{"missing": "approval form", "declined": "not approved", "cleared": "context changed", "withdrawn": "approval was withdrawn"}
 			require.ErrorContains(t, err, want[mode])
 			assert.NotContains(t, err.Error(), "private")
 			assert.NotContains(t, err.Error(), "Confirmations Policy")
