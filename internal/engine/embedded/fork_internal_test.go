@@ -51,6 +51,23 @@ func TestCheckpointForkClearLookalike(t *testing.T) {
 		sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("two", "other", "other")})
 	view := forkClearView(t, src, items, rec)
 	require.NotContains(t, fmt.Sprint(view), "private")
+
+	// The older call finishes while a newer placeholder with the same
+	// ID is staged. It removes that placeholder from the parent, but a
+	// fork inserts a cancellation ahead of the old terminal output.
+	items = []sessionstore.Item{input(t, "a", "secret"), turn("one"), response("one", "cli"),
+		{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("one", "cli", "op")},
+		turn("two"), response("two", "cli"),
+		{Kind: sessionstore.ItemToolCallStatus, Data: forkStatus("two", "cli", "other")},
+		{Kind: sessionstore.ItemToolCallStatus, Data: done}}
+	parent, err = src.reconstruct(t.Context(), append(slices.Clone(items), turn("three")))
+	require.NoError(t, err)
+	rec, err = compaction.NewClear(append([]llm.Item{{}}, parent.Input...), time.Now())
+	require.NoError(t, err)
+	rec.ClearedResults = []string{"cli"}
+	view = forkClearView(t, src, items, rec)
+	require.NotContains(t, fmt.Sprint(view), "private")
+	require.Contains(t, view, factResult("cli", "new result"))
 }
 
 func TestCheckpointForkClearOverlap(t *testing.T) {
@@ -117,11 +134,23 @@ func forkClearView(t *testing.T, src replaySource, items []sessionstore.Item, re
 	require.NoError(t, err)
 	records, _, err := compaction.OpenLog(dir, "child").Records()
 	require.NoError(t, err)
+	require.Len(t, records, 1)
 	fresh := factResult("cli", "new result")
 	req := append([]llm.Item{{}}, replayed.Input...)
 	c := compactor{record: &records[0]}
 	view := c.apply(append(req, llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}, fresh))
 	require.NoError(t, c.clearErr)
+	require.NoError(t, createFork(t.Context(), forkHistory{items: child, records: records}, dir, "child", "grandchild"))
+	grandchild, err := allItems(t.Context(), store, "grandchild")
+	require.NoError(t, err)
+	again, err := src.reconstruct(t.Context(), append(grandchild, input(t, "c", "fresh"), turn("next")))
+	require.NoError(t, err)
+	inherited, _, err := compaction.OpenLog(dir, "grandchild").Records()
+	require.NoError(t, err)
+	require.Len(t, inherited, 1)
+	g := compactor{record: &inherited[0]}
+	require.Equal(t, view, g.apply(append(append([]llm.Item{{}}, again.Input...), llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "cli", Name: "Bash"}}, fresh)))
+
 	return view
 }
 
