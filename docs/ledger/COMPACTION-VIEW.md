@@ -63,7 +63,7 @@ Read: [compaction strategies](../design/compaction-strategies.md) ("Measures and
 | # | Item | Mark | Outcome |
 |---|---|---|---|
 | 173 | Verified tool outcomes | `[done]` | Local merge 62e52239 keeps late results and resolves failures by job ID |
-| 186 | [Background compaction](LEDGER.md#186--background-compaction) | `[run]` | [v1.24](RUNTIME-VIEW.md) at `e40b0d1f` checks the live prefix and bounds speculation. A useful summary saved 119 ms in a scripted test. Stopping early cost an extra call. Keep opt-in. |
+| 186 | [Background compaction](LEDGER.md#186--background-compaction) | `[run]` | [v1.24](RUNTIME-VIEW.md) at `e40b0d1f` checks the live prefix and bounds speculation. A useful summary saved 119 ms in a scripted test. Stopping early cost an extra call. `604c60e9` prevents a compressed Codex request from retrying in plaintext during preparation. Keep opt-in. |
 | P3 | [Checkpoint resume](../design/state.md#checkpoint-resume) | `[done]` | Merge 51ac15b2 preserves the original log and recovers interrupted forks. Full replay and checkpoint resume sent the same 226 inputs. |
 
 ## Order (from Claude)

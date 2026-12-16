@@ -21,14 +21,14 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
 | 186 | Background compaction | in progress | Recheck speculative work and fallback on the candidate core |
-| 187 | In-memory side conversations | in progress | Verify isolation, memory bounds and release on cancellation after P9 |
+| 187 | In-memory side conversations | in progress | Repeat the memory and marker tests with the paired core |
 | 188 | Headless runs | in progress | Rerun pipe and goal tests with the candidate libraries |
 | 189 | MCP, skills and plugin hooks | researched | Defer implementation to a general MCP upgrade |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
 | 192 | Runtime integration for v1.24 | in progress | Compare local candidates on the [runtime tracks](RUNTIME-VIEW.md) |
 | 193 | Session storage and checkpoint replay | in progress | Compare the shared log encoder and shell projection in the integrated build |
-| 194 | Provider and model capabilities | in progress | Check large request rewrites and compression fallback in the embedded engine |
+| 194 | Provider and model capabilities | in progress | Repeat provider costs on the shared catalog, compression and socket paths |
 | 195 | Tool operations and recovery | in progress | Repeat the interruption fixtures on the combined candidate |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
@@ -153,7 +153,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Let work continue while a summary is prepared. Keep a single coherent conversation, including messages and results that arrive during preparation. Watch memory and the cost of unused summaries.
 
-**Progress.** 2026-12-16 · `ledger/186-compaction-stability` reproduced extra speculative retries and late elision. `1eaff3d8` passed focused race tests and joined at `e40b0d1f`. A useful scripted 120 ms summary saved about 119 ms after the tool, while stopping early cost one extra call. Keep preparation opt-in.
+**Progress.** 2026-12-16 · `ledger/186-compaction-stability` reproduced extra speculative retries and late elision. `1eaff3d8` passed focused race tests and joined at `e40b0d1f`. A useful scripted 120 ms summary saved about 119 ms after the tool, while stopping early cost one extra call. Keep preparation opt-in. Review found a second attempt on Codex compression rejection. `604c60e9` keeps the response and foreground policy intact.
 
 2026-12-16 · Local preview `1eafc98a` on `feat/conversation-improvements`. [Enable it for one run](../guide.md#38-compaction-and-context) with `UAH_BACKGROUND_COMPACTION=on`. Tests held the summary open during tool use and steering, then verified the new messages survived resume. The usual trigger still decides when to compact. Discarded summaries can cost tokens. Live savings and cost remain unmeasured.
 
@@ -163,7 +163,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Ask a side question with `/btw` and ask follow-ups there. Keep the entire exchange in bounded memory only. Leave the main conversation alone. No saved side session, resume or fork from it.
 
-**Progress.** 2026-12-16 · `ledger/187-side-isolation` starts at `9e46e67f`. Check paste, undo and draft memory and look for side markers after compaction, export, fork and resume.
+**Progress.** 2026-12-16 · `2bb6edb3` bounded paste, undo and network response memory. Tests found no side marker in saved data, compaction, export, fork, resume or the next main turn. `afc196a0` keeps Unicode-separated side questions out of prompt history and steering.
 
 2026-12-16 · Local preview `1eaf70b2`. [`/btw`](../guide.md#313-side-questions) keeps a fixed excerpt of up to 12 KiB and up to six exchanges within 32 KiB. Esc cancels and forgets the panel. Tests checked saved files and the next main request for side text. Model requests still follow the provider's retention policy.
 
@@ -173,7 +173,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Pick the inexpensive local improvements for `uah exec` and `uah review` from the Codex comparison. Exclude cloud and voice.
 
-**Progress.** 2026-12-16 · `ed831592` merged real pipe checks and a fix for interrupts while awaiting stdin and for closed stdout. Exec and review exit 130 on interrupt and 1 on output failure. Recheck after adoption.
+**Progress.** 2026-12-16 · `ed831592` merged real pipe checks and a fix for interrupts while awaiting stdin and for closed stdout. Exec and review exit 130 on interrupt and 1 on output failure. `eb5646b3` also keeps completed goal and review output available for `-o` on a failed stdout write. Incomplete goals leave the file empty.
 
 2026-12-16 · Local preview `1eaf1540`. [Headless runs](../guide.md#6-headless-uah-exec) support `exec --goal`, `--subagents on|off`, more JSON progress events and a leading `-` to append piped input in exec or review. Tests cover completion, goals that hit their turn limit and tool restrictions. All three previews are together at `041fb440` on `feat/conversation-improvements`. No release.
 
@@ -205,13 +205,15 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. The owner approved local implementation on `feat/runtime-1.24`, prioritizing Go performance. Publishing stays separate. Added isolated worktrees from `4eab06b9` for product tests on released pins and `ledger/192-propagation` for local library adoption. Core `a29827d` passed standalone tests, checks and build. UAH `5318bf9c` passed runner parity with both the released and candidate core before switching shared paths. Keep uagent v0.10.0.
 
+2026-12-16 · `2bb6edb3` passed the product fixtures on both dependency selections. `514ffb70` adopted the local core. One integrated review found three issues in 186–188. Each has a failing regression test that now passes. Core `1eafc93` passed standalone tests, vet, format and build. UAH `d1e5ac27` is the combined code candidate. The temporary Go workspace keeps published module files untouched.
+
 ### 193 · Session storage and checkpoint replay
 
 [Runtime view](RUNTIME-VIEW.md) · Proposed part of 192.
 
 **Intent.** Keep one durable log and a disposable checkpoint. Reduce repeated reading and copying during resume and fork without losing a record or repeating a tool.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. Core `f5e7751` streams tagged data and staged forks, and invalidates stale append positions. A 1,000-round fork allocated 2.25 MB against 46.27 MB in core. Race checks covered changed logs and interrupted publication. Core `a29827d` skips output when reading a shell exit and avoids decoding the same result twice. UAH adoption is staged at `1eaf43c0`.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. Core `f5e7751` streams tagged data and staged forks, and invalidates stale append positions. A 1,000-round fork allocated 2.25 MB against 46.27 MB in core. Race checks covered changed logs and interrupted publication. Core `a29827d` skips output when reading a shell exit and avoids decoding the same result twice. UAH `514ffb70` uses core's encoder for one record at a time and streams fork records through a 64 KiB staging buffer.
 
 ### 194 · Provider and model capabilities
 
@@ -219,7 +221,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Let each runner use the same provider facts and request behavior. Support changes in models, tools and compaction without spreading provider checks through UAH.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. Core `41f51d7` shares defaults for five providers and streams encoded input across retries. A local 1,000-turn WebSocket follow-up allocated 343 KB against 49.9 MB. Core `0f04ee0` stabilizes the retry check by draining the test request before disconnecting. UAH `ledger/194-request-bodies` checks the cost of rewriting and compressing the outgoing body.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. Core `41f51d7` shares defaults for five providers and streams encoded input across retries. A local 1,000-turn WebSocket follow-up allocated 343 KB against 49.9 MB. Core `0f04ee0` stabilizes the retry check by draining the test request before disconnecting. UAH `2970990f` compresses from the replayable reader and avoids an extra copy in compaction. With a 32 MiB input, core `ddb7437` reduced idle heap after clearing the cache from 33.59 MB to 29 KB across 20 local samples per revision. All three follow-ups still used the previous response ID.
 
 ### 195 · Tool operations and recovery
 
@@ -227,7 +229,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Give interrupted tool work a predictable outcome. Preserve proof of acceptance and avoid repeating effects. Keep protocol and plugin policy in UAH.
 
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#195-tool-recovery) uses local tools and [189](189-mcp-upgrade/README.md) as examples. The MCP upgrade remains separate. Core `ledger/195-tool-recovery` reproduced a repeated shell effect after restart, then verified one effect and one unknown outcome. Core `c0aa057` keeps the first terminal outcome and releases finished operation state. Race tests include conflicting late events and multiple operations.
+**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#195-tool-recovery) uses local tools and [189](189-mcp-upgrade/README.md) as examples. The MCP upgrade remains separate. Core `ledger/195-tool-recovery` reproduced a repeated shell effect after restart, then verified one effect and one unknown outcome. Core `c0aa057` keeps the first terminal outcome and releases finished operation state. Race tests include conflicting late events and multiple operations. `TestEmbedded_CommandRecoveryAcrossRunners` now passes in both directions at UAH `514ffb70`. The released core repeated the shell effect.
 
 ## Done
 

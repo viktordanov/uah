@@ -14,14 +14,14 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 +-- [done]   P1 + P4  Added synthetic controls and command costs at 4eab06b9
 |
 +-- [done]   A  uah-core   193 storage -> 195 recovery -> shell projection
-+-- [done]   B  uah-core   194 providers -> retry fixture -> checks a29827d
-+-- [done]   UAH           P9 history, 186 compaction, 188 headless, P10
-+-- [run]    UAH           187 /btw and 194 request bodies
++-- [done]   B  uah-core   194 providers -> retry fixture -> bounded continuation
++-- [done]   UAH           P9, 186, 187, 188, P10 and request bodies
++-- [done]   Review        186 one attempt, 187 separators, 188 pipe failure
 |            189 feeds examples into 194 and 195. MCP upgrade stays separate.
 |
-+-- [run]    192  Check standalone core + runner + UAH against local candidates
++-- [run]    192  Verify combined UAH d1e5ac27 and core 1eafc93
 |                 Keep the existing uagent v0.10.0 contract
-+-- [later]  Repeat measurements, review the combined change, try locally
++-- [later]  Repeat measurements and try the combined preview locally
 +-- [wait]   Separate publishing approval
 `-- [later]  Changed libraries -> exact pins -> repeat gates -> UAH -> packages
 ```
@@ -34,11 +34,11 @@ Started 2026-12-16, last updated 2026-12-16. [Ledger](LEDGER.md) owns intent and
 | --- | --- | --- | --- |
 | 192 | [Runtime integration for v1.24](192-runtime-integration/README.md) | `[run]` | Local implementation approved. Publishing is a separate decision |
 | P1, P4 | Workload and command controls | `[run]` | Compare ordinary and compacted workloads and the cost per command |
-| 193, 194, 195 | Core changes | `[done]` | Standalone checks passed on `a29827d`. Repeat through UAH |
+| 193, 194, 195 | Core changes | `[done]` | Standalone checks passed on `1eafc93`. Repeat through UAH |
 | P9, 186, 188, P10 | Released pins | `[done]` | Repeat with the integrated runner |
-| 187 | Side conversations | `[run]` | Isolation and memory checks after P9 |
-| 194 | UAH middleware | `[run]` | Compression, rewrites and fallback |
-| 192 | Integration and local trial | `[run]` | First parity comparison passed at `5318bf9c`. [Acceptance checks](192-runtime-integration/plan.md#integration-and-review-limits) continue |
+| 187 | Side conversations | `[done]` | P9 followed by UI and engine isolation checks |
+| 194 | UAH middleware | `[done]` | Bounded idle input confirmed with 1 and 32 MiB requests |
+| 192 | Integration and local trial | `[run]` | Released and local core both passed product tests at `2bb6edb3`. [Acceptance checks](192-runtime-integration/plan.md#integration-and-review-limits) continue |
 
 The lead handles 195 and the shared engine joins. Independent product checks can start as soon as the relevant core work or test fixtures land. The [plan](192-runtime-integration/plan.md#parallel-work) names the prerequisites. No track depends on speculative transport or plugin work.
 
@@ -54,12 +54,17 @@ The lead handles 195 and the shared engine joins. Independent product checks can
 | 1 | C | UAH | `ledger/P9-history-pages` | [P9](LEDGER.md#p9--memory-mapped-history) Bounded browsing | `1eaf2a65` | `9e46e67f` |
 | 2 | A | uah-core | `ledger/195-tool-recovery` | [195](LEDGER.md#195--tool-operations-and-recovery) Interrupted work and cancellation | `f5e7751` | `c0aa057` |
 | 2 | B | UAH | `ledger/186-compaction-stability` | [186](LEDGER.md#186--background-compaction) Safe background summaries | `4eab06b9` | `e40b0d1f` |
-| 2 | C | UAH | `ledger/187-side-isolation` | [187](LEDGER.md#187--in-memory-side-conversations) Ephemeral follow-ups | `9e46e67f` | active |
+| 2 | C | UAH | `ledger/187-side-isolation` | [187](LEDGER.md#187--in-memory-side-conversations) Ephemeral follow-ups | `9e46e67f` | `2bb6edb3` |
 | 3 | Lead | uah-core | `ledger/194-transport-check` | Deterministic retry test | `c0aa057` | `0f04ee0` |
 | 3 | Lead | uah-core | `ledger/193-shell-result` | Decode once or skip large output | `c0aa057` | `a29827d` |
 | 3 | B | UAH | `ledger/P10-resume-timing` | [P10](LEDGER.md#p10--connections-and-resume-latency) Cold and warm traces | `4eab06b9` | `5318bf9c` |
 | 3 | C | UAH | `ledger/188-headless` | [188](LEDGER.md#188--headless-runs) CLI and event contracts | `4eab06b9` | `ed831592` |
-| Join | Lead | UAH | `ledger/194-request-bodies` | Compressed requests and compaction trigger | `1eaf16fa` | staged at `1eaf50b1` |
-| Join | Lead | UAH | `ledger/192-propagation` | [192](LEDGER.md#192--runtime-integration-for-v124) Adopt core paths and verify the release candidate | `4eab06b9` | staged at `1eaf43c0` |
+| Join | Lead | UAH | `ledger/194-request-bodies` | Compressed requests and compaction trigger | `1eaf16fa` | `2970990f` |
+| Join | Lead | UAH | `ledger/192-propagation` | [192](LEDGER.md#192--runtime-integration-for-v124) Adopt core paths and verify the release candidate | `4eab06b9` | `514ffb70` |
+| Check | Lead | UAH | `ledger/186-codex-preparation` | Stop a compressed summary after one failed attempt | `514ffb70` | `604c60e9` |
+| Check | Lead | UAH | `ledger/187-command-spacing` | Keep pasted Unicode separators in the side panel | `514ffb70` | `afc196a0` |
+| Check | Lead | UAH | `ledger/188-pipe-results` | Preserve a completed file result on stdout failure | `514ffb70` | `eb5646b3` |
+| Check | Lead | uah-core | `ledger/194-socket-retention` | Measure large WebSocket input retained while idle | `a29827d` | `ddb7437` |
+| Check | Lead | UAH | `ledger/194-host-provider` | Reuse the Codex provider name in host wiring and lint | `eb5646b3` | `d1e5ac27` |
 
 [189](LEDGER.md#189--mcp-skills-and-plugin-hooks) supplies constraints only. [190](LEDGER.md#190--multiple-logins) and [191](LEDGER.md#191--git-worktrees) stay in the backlog. The worktrees above organize development. They add no product behavior.

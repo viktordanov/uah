@@ -546,7 +546,7 @@ Type `/btw why did you choose that approach?` during a run, or open `/btw` and t
 
 The embedded engine sends your question to your current model. It includes a snapshot of up to six recent delivered messages and finished assistant replies (12 KiB total). Queued messages, tools and unfinished replies stay out. The snapshot stays fixed even as the main conversation advances.
 
-Only the open panel keeps the exchange. It holds up to six complete question and answer pairs (32 KiB total), dropping the oldest first. A question can be up to 4 KiB and a reply is clipped at 8 KiB. There are no tools, forks, saved sessions or entries in prompt history. The main agent never gets the exchange.
+Only the open panel keeps the exchange. It holds up to six complete question and answer pairs (32 KiB total), dropping the oldest first. A question can be up to 4 KiB and a reply is clipped at 8 KiB. If the full response, including reasoning, exceeds 2 MiB or takes longer than 90 seconds, the panel reports a failed request. There are no tools, forks, saved sessions or entries in prompt history. The main agent never gets the exchange.
 
 Each question makes a separate model request and can incur usage charges. The memory-only guarantee applies to uah. Your provider's own retention policy still applies.
 
@@ -846,7 +846,7 @@ See the [streaming design](design/streaming.md).
 | 3 | The disk limit |
 | 130 | An interrupt |
 
-If the process reading stdout closes its pipe, `exec` and `review` stop on the failed write and run session cleanup, including `--ephemeral` cleanup. For an input failure, work already submitted can finish. Diagnostics go to stderr or an `error` notice with `--json`. The `-o` file receives only a final answer from the last run.
+If the process reading stdout closes its pipe, `exec` and `review` stop on the failed write and run session cleanup, including `--ephemeral` cleanup. For an input failure, work already submitted can finish. Diagnostics go to stderr or an `error` notice with `--json`. The `-o` file receives only a final answer from the last run. If stdout closes after a goal or review finishes, uah still tries to write the completed result to `-o` and exits 1 for the failed pipe. An unfinished goal leaves the file empty.
 
 <sub>[↑ Back to top](#using-uah)</sub>
 
