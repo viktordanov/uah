@@ -70,6 +70,7 @@ type prefetcher struct {
 	busyAtRequest    bool
 	desktopAtRequest bool
 	steered          bool
+	steerAtRequest   bool
 	holdRequest      bool
 }
 
@@ -146,6 +147,7 @@ func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 		// actions. Keep the original quiet period across that rebuild.
 		p.scriptAtRequest = p.scriptCount != 0 || (p.busyAtRequest && time.Since(p.scriptEnded) < scriptQuiet)
 		p.holdRequest = (p.desktopAtRequest || p.scriptAtRequest) && !p.steered
+		p.steerAtRequest = p.steered
 		p.steered = false
 		p.mu.Unlock()
 
@@ -210,7 +212,9 @@ const scriptQuiet = 300 * time.Millisecond
 func (p *prefetcher) waitForScripts(ctx context.Context) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.holdRequest || !p.scriptAtRequest {
+	// A shell can start its first action between ItemTurn and Respond.
+	// Only explicit steering can interrupt that newly pending consent.
+	if p.steerAtRequest || (!p.scriptAtRequest && p.scriptCount == 0) {
 		return p.holdRequest, ctx.Err()
 	}
 	request := currentProgress(ctx)

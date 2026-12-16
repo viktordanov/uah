@@ -176,6 +176,28 @@ func TestPrefetcherScriptedDesktop(t *testing.T) {
 	require.Equal(t, "decided after", translate(t, registry, call))
 }
 
+func TestPrefetcherScriptAfterTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, _, _ := newTestPrefetcher(t.Context())
+		p.running["job"] = false
+		for _, steer := range []bool{false, true} {
+			p.steered = steer
+			p.observe("s", sessionstore.Item{Kind: sessionstore.ItemTurn})
+			finish := p.beginScriptAction()
+			done := make(chan bool, 1)
+			go func() {
+				hold, err := p.waitForScripts(t.Context())
+				assert.NoError(t, err)
+				done <- hold
+			}()
+			synctest.Wait()
+			assert.Equal(t, steer, len(done) != 0, "only an explicit steer may interrupt consent")
+			finish()
+			require.False(t, <-done)
+		}
+	})
+}
+
 func TestPrefetcherScriptQuietRebuild(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, _, _ := newTestPrefetcher(t.Context())
