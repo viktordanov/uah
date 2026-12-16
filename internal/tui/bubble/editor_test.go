@@ -207,8 +207,9 @@ func TestTUI_EditorRefusesAnExposedDraftDir(t *testing.T) {
 	dr.until("the session is open", func() bool { return dr.m.(bubble.Model).Exit().SessionID != "" })
 	dr.typeText("a draft")
 	dr.key('g', term.ModCtrl)
-	dr.waitFor("the draft is unchanged")
-	assert.Contains(t, dr.view(), "sandboxed commands can write")
+	dr.waitFor("sandboxed commands can write")
+	// The temporary path determines where the end of the warning wraps.
+	assert.Contains(t, strings.Join(strings.Fields(dr.view()), " "), "the draft is unchanged")
 	assert.Nil(t, fe.run, "no editor ran")
 	assert.Equal(t, "a draft", dr.draft())
 	assert.NoDirExists(t, filepath.Join(fe.home, "editor"))
