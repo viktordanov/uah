@@ -178,6 +178,9 @@ func (e childEngine) Forget(sessionID string) {
 // any depth, as its parent was, so its requests keep its parent's prefix;
 // its spawn calls are refused at the limit, as Codex refuses them.
 func (m *Manager) Attach(p engine.AgentParent) []engine.AgentTool {
+	// Children inherit settings and callbacks from this copy. A fork gets
+	// the conversation from the session, so no child needs this turn's input.
+	p.Request.Prompt, p.Request.Messages = "", nil
 	m.mu.Lock()
 	m.parents[p.SessionID] = p
 	offer := m.cfg.MaxDepth > 0 && (m.depth(p.SessionID) < m.cfg.MaxDepth || m.forked(p.SessionID))
