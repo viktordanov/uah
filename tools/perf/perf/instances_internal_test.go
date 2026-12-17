@@ -23,10 +23,11 @@ import (
 // Opt in with two locally built binaries. See tools/perf/README.md.
 // Do not use environment variables to select programs for a normal test run.
 var (
-	beforeCLI   = flag.String("instances-before", "", "baseline uah binary")
-	afterCLI    = flag.String("instances-after", "", "candidate uah binary")
-	groupSize   = flag.Int("instances", 4, "number of concurrent processes (1-16)")
-	logSizeName = flag.String("instances-size", "medium", "synthetic history size")
+	beforeCLI         = flag.String("instances-before", "", "baseline uah binary")
+	afterCLI          = flag.String("instances-after", "", "candidate uah binary")
+	groupSize         = flag.Int("instances", 4, "number of concurrent processes (1-64)")
+	logSizeName       = flag.String("instances-size", "medium", "synthetic history size")
+	instanceTransport = flag.String("instances-transport", "openai", "loopback model (openai, codex-http or codex-ws)")
 )
 
 func TestConcurrentInstances(t *testing.T) {
@@ -34,8 +35,9 @@ func TestConcurrentInstances(t *testing.T) {
 		t.Skip("pass -instances-before and -instances-after to compare local binaries")
 	}
 	require.Contains(t, []string{"darwin", "linux"}, runtime.GOOS)
+	require.Contains(t, []string{"openai", "codex-http", "codex-ws"}, *instanceTransport)
 	require.GreaterOrEqual(t, *groupSize, 1)
-	require.LessOrEqual(t, *groupSize, 16)
+	require.LessOrEqual(t, *groupSize, 64)
 	for _, binary := range []string{*beforeCLI, *afterCLI} {
 		require.True(t, filepath.IsAbs(binary), "use an absolute path for each binary")
 		require.FileExists(t, binary)
@@ -58,20 +60,21 @@ func TestConcurrentInstances(t *testing.T) {
 		order = order[:2]
 	}
 	results := make(map[string][]instanceSample)
-	var expected []int
+	var expected []string
 	for i, label := range order {
 		bin := *beforeCLI
 		if label == "after" {
 			bin = *afterCLI
 		}
 		if !t.Run(fmt.Sprintf("group-%d", i+1), func(t *testing.T) {
-			dir := filepath.Join(root, fmt.Sprintf("g%d", i))
+			// Absolute paths are part of the prompt. Reuse the name, never the contents.
+			dir := filepath.Join(root, "workers")
 			t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
-			sample, sizes := measureInstances(t, bin, e.Root, dir, fx.SessionID)
+			sample, digests := measureInstances(t, bin, e.Root, dir, fx.SessionID)
 			if expected == nil {
-				expected = sizes
+				expected = digests
 			}
-			require.Equal(t, expected, sizes, "request lengths changed across groups")
+			require.Equal(t, expected, digests, "request bodies changed across groups")
 			sample.Build, sample.Records = label, fx.Records
 			results[label] = append(results[label], sample)
 			row, err := json.Marshal(sample)
@@ -105,21 +108,27 @@ func middle(values []float64) float64 {
 // Memory is the sum across the same group of still-open children in MiB.
 // CPU includes startup and shutdown. It excludes the parent and model server.
 type instanceSample struct {
-	Build                                          string
-	N, Records, WireBytes                          int
+	Build, Transport                               string
+	N, Records, WireBytes, SecondBytes             int
 	OpenMiB, IdleMiB, FinalMiB                     float64
 	FirstMS, FirstPeakMiB, SecondMS, SecondPeakMiB float64
 	CPUMS                                          float64
 }
 
 type instance struct {
-	cmd *exec.Cmd
-	in  io.WriteCloser
-	out *bufio.Reader
+	model *fakellm.Server
+	cmd   *exec.Cmd
+	in    io.WriteCloser
+	out   *bufio.Reader
 }
 
-func startInstance(t *testing.T, ctx context.Context, bin, dir, id, url string) instance {
+func startInstance(t *testing.T, ctx context.Context, bin, dir, id string) instance {
 	t.Helper()
+	// Each model numbers its own replies. A shared server makes the next
+	// request depend on which worker reached the server first.
+	reply := fakellm.Reply{Text: "group-ok", InputTokens: 100}
+	model := fakellm.New(t, reply, reply)
+	model.Light, model.HashBodies = true, true
 	home := filepath.Join(dir, "home")
 	cmd := exec.CommandContext(ctx, bin, "exec", "--stdin", "-q", "-s", id)
 	cmd.Dir = filepath.Join(dir, "workspace")
@@ -127,8 +136,15 @@ func startInstance(t *testing.T, ctx context.Context, bin, dir, id, url string) 
 		"PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
 		"SHELL=/bin/sh", "LANG=en_US.UTF-8", "GOMAXPROCS=2",
 		"HOME=" + home, "CODEX_HOME=" + filepath.Join(home, ".codex"), "TMPDIR=" + dir,
-		"UAH_HOME=" + filepath.Join(home, ".uah"), "OPENAI_API_KEY=fixture",
-		"UAH_LLM_PROVIDER=openai", "UAH_LLM_MODEL=gpt-6-sol", "UAH_LLM_BASE_URL=" + url,
+		"UAH_HOME=" + filepath.Join(home, ".uah"), "UAH_LLM_MODEL=gpt-6-sol", "UAH_LLM_BASE_URL=" + model.URL,
+	}
+	if *instanceTransport == "openai" {
+		cmd.Env = append(cmd.Env, "UAH_LLM_PROVIDER=openai", "OPENAI_API_KEY=fixture")
+	} else {
+		cmd.Env = append(cmd.Env, "UAH_LLM_PROVIDER=openai-codex", "OPENAI_CODEX_ACCESS_TOKEN=fixture", "OPENAI_CODEX_ACCOUNT_ID=fixture")
+		model.WebSocket = *instanceTransport == "codex-ws"
+		config := fmt.Sprintf("responses_websocket = %t\n", model.WebSocket)
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".uah", "config.toml"), []byte(config), 0o600))
 	}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -143,17 +159,12 @@ func startInstance(t *testing.T, ctx context.Context, bin, dir, id, url string) 
 		}
 	})
 
-	return instance{cmd, in, bufio.NewReader(out)}
+	return instance{model, cmd, in, bufio.NewReader(out)}
 }
 
-func measureInstances(t *testing.T, bin, seed, root, id string) (instanceSample, []int) {
+func measureInstances(t *testing.T, bin, seed, root, id string) (instanceSample, []string) {
 	t.Helper()
-	model := fakellm.New(t)
-	model.Light = true
 	n := *groupSize
-	for range 2 * n {
-		model.Script(fakellm.Reply{Text: "group-ok", InputTokens: 100})
-	}
 	paths := make([]string, n)
 	for i := range paths {
 		paths[i] = filepath.Join(root, fmt.Sprintf("p%02d", i))
@@ -164,13 +175,16 @@ func measureInstances(t *testing.T, bin, seed, root, id string) (instanceSample,
 	defer cancel()
 	group := make([]instance, len(paths))
 	for i, dir := range paths {
-		group[i] = startInstance(t, ctx, bin, dir, id, model.URL)
+		group[i] = startInstance(t, ctx, bin, dir, id)
 	}
 	time.Sleep(time.Second)
-	s := instanceSample{N: len(group), OpenMiB: groupMemory(t, group)}
+	s := instanceSample{N: len(group), Transport: *instanceTransport, OpenMiB: groupMemory(t, group)}
 	s.FirstMS, s.FirstPeakMiB = submitGroup(t, group, "one")
 	time.Sleep(memorySettle)
 	s.IdleMiB = groupMemory(t, group)
+	for _, child := range group {
+		require.Len(t, child.model.Arrivals(), 1)
+	}
 	s.SecondMS, s.SecondPeakMiB = submitGroup(t, group, "two")
 	time.Sleep(memorySettle)
 	s.FinalMiB = groupMemory(t, group)
@@ -178,22 +192,44 @@ func measureInstances(t *testing.T, bin, seed, root, id string) (instanceSample,
 	for _, child := range group {
 		require.NoError(t, child.in.Close())
 	}
+	digests := make([]string, 0, 2*n)
 	for _, child := range group {
-		_, err := child.out.ReadByte()
-		require.ErrorIs(t, err, io.EOF, "unexpected trailing output")
-		require.NoError(t, child.cmd.Wait())
-		state := child.cmd.ProcessState
-		s.CPUMS += ms(state.UserTime() + state.SystemTime())
+		first, second := child.finish(t, &s)
+		digests = append(digests, first, second)
 	}
-	var sizes []int
-	for _, req := range model.Arrivals() {
-		sizes = append(sizes, req.Bytes)
-		s.WireBytes += req.Bytes
-	}
-	require.Len(t, sizes, len(group)*2)
-	slices.Sort(sizes)
 
-	return s, sizes
+	return s, digests
+}
+
+// finish checks that this worker used the selected transport for both
+// prompts. Compare hashes by worker and turn, independent of arrival order.
+func (child instance) finish(t *testing.T, s *instanceSample) (string, string) {
+	t.Helper()
+	_, err := child.out.ReadByte()
+	require.ErrorIs(t, err, io.EOF, "unexpected trailing output")
+	require.NoError(t, child.cmd.Wait())
+	state := child.cmd.ProcessState
+	s.CPUMS += ms(state.UserTime() + state.SystemTime())
+	a := child.model.Arrivals()
+	require.Len(t, a, 2)
+	switch s.Transport {
+	case "codex-ws":
+		require.Positive(t, a[0].Socket)
+		require.Equal(t, a[0].Socket, a[1].Socket)
+		require.Equal(t, "resp-1", a[1].Previous)
+	case "codex-http":
+		require.Equal(t, "zstd", a[0].Encoding)
+		require.Equal(t, "zstd", a[1].Encoding)
+	default:
+		require.Zero(t, a[0].Socket+a[1].Socket)
+		require.Empty(t, a[0].Encoding+a[1].Encoding)
+	}
+	s.WireBytes += a[0].Bytes + a[1].Bytes
+	s.SecondBytes += a[1].Bytes
+	require.NotEmpty(t, a[0].BodySHA256)
+	require.NotEmpty(t, a[1].BodySHA256)
+
+	return a[0].BodySHA256, a[1].BodySHA256
 }
 
 func groupMemory(t *testing.T, group []instance) float64 {

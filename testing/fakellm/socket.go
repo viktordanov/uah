@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -74,7 +75,11 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 			req = parseRequest(create.body)
 		}
 		req.Authorization, req.TurnState = r.Header.Get("Authorization"), create.turnState
-		n, reply := s.take(req, Arrival{At: arrived, Bytes: len(data), Parse: time.Since(arrived), Socket: socket, Previous: create.previous, Items: create.items})
+		a := Arrival{At: arrived, Bytes: len(data), Parse: time.Since(arrived), Socket: socket, Previous: create.previous, Items: create.items}
+		if s.HashBodies {
+			a.BodySHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
+		n, reply := s.take(req, a)
 		if reply.Fail != 0 && reply.Fail != http.StatusOK {
 			_ = c.Write(ctx, websocket.MessageText, socketError(reply))
 

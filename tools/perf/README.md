@@ -43,7 +43,7 @@ For **idle memory**, run each measurement in a fresh process. For example, repea
 
 ### Compare concurrent processes
 
-Use this check when a change might cost memory or CPU in every agent. It runs on macOS and Linux. It uses two local binaries, one generated history and a loopback model. It never uses the real-session option.
+Use this check when a change might cost memory or CPU in every agent. It runs on macOS and Linux. It uses two local binaries, one generated history and one loopback model per worker. It never uses the real-session option.
 
 Build the binaries from the two revisions with the same Go version, build options and matching core checkout. Set `BEFORE` and `AFTER` to their absolute paths. From the candidate checkout run the comparison.
 
@@ -53,16 +53,19 @@ go test -count=1 -v -timeout=9m -run '^TestConcurrentInstances$' ./tools/perf/pe
   -instances 4 -instances-size large
 ```
 
-Add `-short` before `-args` for one group per build. The full test runs candidate, baseline, baseline, candidate, then the reverse order. Every group gets fresh copies of the same synthetic session. The test starts 1–16 processes, sends two prompts to each through `uah exec --stdin` and requires both answers, two requests per process in total, matching request lengths across groups and clean exits. Use the same binary twice to measure noise.
+Add `-short` before `-args` for one group per build. The full test runs candidate, baseline, baseline, candidate, then the reverse order. Every group gets fresh copies of the same synthetic session at the same paths. The test starts 1–64 processes, sends two prompts to each through `uah exec --stdin` and requires both answers, two requests per process and clean exits. Use the same binary twice to measure noise.
+
+`-instances-transport` selects plain HTTP (`openai`, the default), compressed HTTP (`codex-http`) or a reused WebSocket with an incremental second request (`codex-ws`). Each worker gets its own sequence of response IDs. The check compares a SHA-256 digest for every worker and turn across groups. It covers the HTTP body as sent, including zstd compression when selected, or the WebSocket message before the model reconstructs the conversation. Headers and frame boundaries are outside the comparison.
 
 | Read the group totals | What they tell you |
 | --- | --- |
 | `OpenMiB`, `IdleMiB`, `FinalMiB` | Memory one second after launch and two seconds after each answer. This is summed physical footprint on macOS and summed RSS on Linux. RSS can include shared pages multiple times. Compare on the same host. |
 | `FirstMS`, `SecondMS` | From sending the first prompt in the group until the last process answers that turn. Startup and the idle waits are outside this time. |
 | `FirstPeakMiB`, `SecondPeakMiB` | Highest simultaneous memory sample during each turn. The 10 ms sampler may miss short spikes. |
-| `CPUMS`, `WireBytes` | Total CLI CPU including startup and shutdown, and bytes received by the model across both turns. The model and test driver are outside the process totals. |
+| `CPUMS` | Total CLI CPU including startup and shutdown. The model and test driver are outside the process totals. |
+| `WireBytes`, `SecondBytes` | Total bytes hashed over both turns and on the second turn alone. WebSocket message sizes exclude framing and transport compression. |
 
-For a useful comparison, try 16 small histories, eight medium and four large. Each group can use hundreds of MiB of temporary disk and RAM. Start smaller on a busy machine. Use the per-group JSON lines to check the spread before interpreting the medians. A change in lengths calls for a request-level comparison. Equal lengths alone do not prove equal content.
+For a useful comparison, try 16 small histories, eight medium and four large. Start smaller on a busy machine. Large groups can require several GiB of temporary disk and RAM, especially when the fake model reconstructs WebSocket history. Check available file descriptors before running 64 workers. Use the per-group JSON lines to check the spread before interpreting the medians. A digest mismatch fails the test. Inspect the input or compression change before comparing performance.
 
 If idle memory moved, run `memory` with `-memprofile` to find retained objects. If the peak moved, compare `load` and `turn` allocations. Keep the matching inputs, evidence and any tradeoff with the ledger item. Drop changes whose effect disappears on repeat or costs more elsewhere than they save.
 <!-- /memoria:section -->
@@ -111,7 +114,7 @@ Every scenario reports the same columns for its block:
 
 `session_syncs` (the `turn` and `load` scenarios) counts the engine's syncs of session files in the block, from `embedded.SessionSyncs`; the engine syncs a group of records at once ([state.md](../../docs/design/state.md)), so it is lower than `records_appended`. Other `fsync` calls, such as the run record's, are not counted.
 
-The fake model runs in the same process. Scenarios without subagents set `fakellm.Server.Light`. It counts plain HTTP request bytes as they arrive and discards them without buffering the body. It still validates compressed bodies. WebSockets read each frame, and the subagent scenarios parse requests to route children. `server_ms` includes server work. Keep the same server revision on both sides when comparing CPU, heap or allocation totals.
+The fake model runs in the same process. Scenarios without subagents set `fakellm.Server.Light`. It counts plain HTTP request bytes as they arrive and discards them without buffering the body. It still validates compressed bodies. The WebSocket server reads each complete message and reconstructs continued input. The subagent scenarios parse requests to route children. `server_ms` includes server work. Keep the same server revision on both sides when comparing CPU, heap or allocation totals.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="fixtures" files="perf/fixture.go perf/workload.go" -->

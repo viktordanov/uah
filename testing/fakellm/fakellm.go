@@ -5,6 +5,8 @@
 package fakellm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,6 +153,9 @@ type Arrival struct {
 	Parse time.Duration
 	// Encoding is the body's Content-Encoding; Bytes counts it as sent.
 	Encoding string
+	// BodySHA256 hashes the HTTP body as sent (before decoding zstd)
+	// or the complete WebSocket message. Empty unless HashBodies is set.
+	BodySHA256 string
 	// Over the WebSocket, Bytes is the message's size, Socket numbers its
 	// connection (from 1), Previous is the response it continued, and Items
 	// counts the input items it sent.
@@ -166,6 +171,9 @@ type Server struct {
 	// a request is empty (its Arrival is kept), and routes never match. A performance harness sets it so the fake model costs little
 	// next to what it measures.
 	Light bool
+	// HashBodies records request digests in Arrivals. Set it before the
+	// first request to compare builds without keeping the HTTP bodies.
+	HashBodies bool
 	// RejectEffortUpdates, set before the first request, answers every
 	// request with a configuration_update item with a 400 that names it, as
 	// a backend without effort updates does, without taking a reply from
@@ -315,7 +323,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	body, sent, status, err := s.readBody(r)
+	arrival := Arrival{At: arrived, Encoding: r.Header.Get("Content-Encoding")}
+	body, sent, status, err := s.readBody(r, &arrival)
 	if err != nil {
 		http.Error(w, err.Error(), status)
 
@@ -326,7 +335,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		req = parseRequest(body)
 	}
 	req.Authorization, req.TurnState = r.Header.Get("Authorization"), r.Header.Get("X-Codex-Turn-State")
-	n, reply := s.take(req, Arrival{At: arrived, Bytes: sent, Parse: time.Since(arrived), Encoding: r.Header.Get("Content-Encoding")})
+	arrival.Bytes, arrival.Parse = sent, time.Since(arrived)
+	n, reply := s.take(req, arrival)
 	s.answer(w, r, n, reply)
 }
 
@@ -408,19 +418,25 @@ func streamHeaders(h http.Header, reply Reply) {
 
 // readBody reads the request's body, decoded when it is compressed with
 // zstd, and its size as sent; an error comes with the status to answer.
-func (s *Server) readBody(r *http.Request) ([]byte, int, int, error) {
+func (s *Server) readBody(r *http.Request, arrival *Arrival) ([]byte, int, int, error) {
+	var input io.Reader = r.Body
+	if s.HashBodies {
+		h := sha256.New()
+		input = io.TeeReader(input, h)
+		defer func() { arrival.BodySHA256 = hex.EncodeToString(h.Sum(nil)) }()
+	}
 	encoding := r.Header.Get("Content-Encoding")
 	if s.Light && encoding == "" {
 		// The benchmark counts the server's heap too. Drain plain requests
 		// without allocating a second copy of the conversation.
-		n, err := io.Copy(io.Discard, r.Body)
+		n, err := io.Copy(io.Discard, input)
 		if err != nil {
 			return nil, 0, http.StatusBadRequest, err
 		}
 
 		return nil, int(n), 0, nil
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(input)
 	if err != nil {
 		return nil, 0, http.StatusBadRequest, err
 	}
