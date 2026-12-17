@@ -19,6 +19,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/sandbox"
 	uahsession "github.com/viktordanov/uah/internal/session"
@@ -211,19 +212,13 @@ func (b sandboxedBash) Translate(ctx tool.Context, call llm.ToolCall) tool.CallS
 	return b.decide(b.ctx, call)(ctx)
 }
 
-type bashRequest struct {
-	Command       string   `json:"command"`
-	Permissions   string   `json:"sandbox_permissions"`
-	Justification string   `json:"justification"`
-	PrefixRule    []string `json:"prefix_rule"`
-	Desktop       bool     `json:"computer_use"`
-	Background    bool     `json:"background"`
-}
-
 // decide asks the approver how the command runs, under ctx.
 func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
-	var args bashRequest
-	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || args.Command == "" {
+	args, err := bashargs.Decode(call.Arguments)
+	if errors.Is(err, bashargs.ErrAmbiguous) {
+		return refuse(tool.ErrorStatus(err.Error()+"; send each argument once, in lowercase", 0))
+	}
+	if err != nil || args.Command == "" {
 		return refuse(tool.ErrorStatus("Bash requires a command and valid arguments", 0))
 	}
 	if args.Desktop && (args.Background || strings.TrimSpace(args.Justification) == "" || !b.commands.scriptAvailable(ctx)) {
@@ -242,7 +237,7 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 	return b.decideCommand(ctx, call, args)
 }
 
-func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, args bashRequest) submit {
+func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, args bashargs.Args) submit {
 	mode, box, err := b.current()
 	sandboxed := box.shell != ""
 	escalated := args.Permissions == permEscalated && sandboxed

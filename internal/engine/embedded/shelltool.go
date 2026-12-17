@@ -15,6 +15,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/engine"
 )
 
@@ -67,16 +68,6 @@ const (
 	shellOpWait  = "wait"
 	shellOpKill  = "kill"
 )
-
-// backgroundRequested reports whether a Bash call asks for a background
-// shell.
-func backgroundRequested(arguments string) bool {
-	var args struct {
-		Background bool `json:"background"`
-	}
-
-	return json.Unmarshal([]byte(arguments), &args) == nil && args.Background
-}
 
 // startShell submits a Bash call's command as a background shell run by
 // shellPath.
@@ -282,14 +273,11 @@ type plainBackground struct {
 }
 
 func (b plainBackground) Translate(tc tool.Context, call llm.ToolCall) tool.CallStatus {
-	if b.offered && backgroundRequested(call.Arguments) {
-		var args struct {
-			Command string `json:"command"`
-		}
-		if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
-			return tool.ErrorStatus("invalid arguments", 0)
-		}
-
+	args, err := bashargs.Decode(call.Arguments)
+	if errors.Is(err, bashargs.ErrAmbiguous) {
+		return tool.ErrorStatus(err.Error()+"; send each argument once, in lowercase", 0)
+	}
+	if b.offered && err == nil && args.Background {
 		return startShell(tc, call.CallID, args.Command, b.shell, b.dir)
 	}
 

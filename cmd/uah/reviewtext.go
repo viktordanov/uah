@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/cmdparse"
 	"github.com/viktordanov/uah/internal/codereview"
 	"github.com/viktordanov/uah/internal/engine"
@@ -120,14 +120,7 @@ func lastLine(text string) string {
 
 // command is a Bash call's command, from its arguments, else its label.
 func command(arguments, label string) string {
-	var args struct {
-		Command string `json:"command"`
-	}
-	if json.Unmarshal([]byte(arguments), &args) != nil || args.Command == "" {
-		return label
-	}
-
-	return args.Command
+	return cmp.Or(bashargs.Command(arguments), label)
 }
 
 // reviewWriter writes in the terminal's colors when tty says w is a

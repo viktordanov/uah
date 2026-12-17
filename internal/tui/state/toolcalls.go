@@ -2,11 +2,11 @@ package state
 
 import (
 	"cmp"
-	"encoding/json"
 	"strings"
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/cmdparse"
 	"github.com/viktordanov/uah/internal/engine"
 )
@@ -55,7 +55,7 @@ func (s *State) toolCall(e core.ToolCalled) Item {
 		it.Command = bashCommand(e.Arguments, e.Label)
 		sum := cmdparse.Summarize(it.Command, s.pathEnv())
 		it.Verb, it.Parts = sum.Label, sum.Parts
-		if background(e.Arguments) {
+		if bashargs.Background(e.Arguments) {
 			it.Verb = verbBackground // its shell's ID joins the line once it runs (onShellUpdated)
 		}
 	case e.Name == toolWaitShell || e.Name == toolKillShell:
@@ -79,14 +79,7 @@ func (s *State) pathEnv() cmdparse.Env {
 // bashCommand is a Bash call's command from its arguments, else the
 // runner's label (cut to 120 characters).
 func bashCommand(arguments, label string) string {
-	var args struct {
-		Command string `json:"command"`
-	}
-	if json.Unmarshal([]byte(arguments), &args) == nil && args.Command != "" {
-		return args.Command
-	}
-
-	return label
+	return cmp.Or(bashargs.Command(arguments), label)
 }
 
 // joinSkill puts a skill loaded right after another on that one's line.

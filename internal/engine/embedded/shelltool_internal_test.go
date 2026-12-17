@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -85,4 +86,25 @@ func TestApprovedBackgroundCommand(t *testing.T) {
 	var plan shellPlan
 	require.NoError(t, json.Unmarshal(state.Plan.Data, &plan))
 	require.Equal(t, "echo one", plan.Command)
+}
+
+// TestAmbiguousBashArguments: a Bash argument repeated in another case
+// is refused before any approval or shell, sandboxed or not, so no
+// reader can take the other command or background flag for the real one.
+func TestAmbiguousBashArguments(t *testing.T) {
+	for _, arguments := range []string{
+		`{"command":"echo one","Command":"echo two"}`,
+		`{"command":"echo one","Background":true}`,
+		`{"command":"echo one","background":true,"Command":"echo two"}`,
+	} {
+		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
+		tc := &shellPlanContext{}
+		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
+		assert.Contains(t, status.Error, "another case", arguments)
+		assert.Empty(t, tc.specs, arguments)
+
+		status = plainBackground{shell: "/bin/sh", dir: t.TempDir(), offered: true}.Translate(tc, call)
+		assert.Contains(t, status.Error, "another case", arguments)
+		assert.Empty(t, tc.specs, arguments)
+	}
 }
