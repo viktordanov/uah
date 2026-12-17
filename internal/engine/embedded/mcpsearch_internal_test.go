@@ -169,3 +169,42 @@ func TestToolSearchSwitchRecountsTheRequest(t *testing.T) {
 	require.Equal(t, compaction.TriggerAuto, trigger)
 	require.Equal(t, est.Request(view), used)
 }
+
+func TestToolSearchResumeRecountsDirectDefinitions(t *testing.T) {
+	// Search was offered before the restart, but never called. Starting on
+	// an unsupported model offers every definition and creates no discovery.
+	c := &compactor{
+		next: &switcher{model: "direct"}, window: 32_000, settings: compaction.Settings{Percent: 90},
+		used: 13_000, toolsKnown: true, toolTokens: 110,
+	}
+	view := []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: strings.Repeat("x", 48_000)}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: "ready"}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "continue"}},
+	}
+	base := []llm.Tool{{Name: "Bash", Type: llm.ToolFunction}}
+	require.Equal(t, c.toolTokens, c.estimatorLocked(base).Tools)
+	require.Equal(t, compaction.InUse(view, c.used), c.inUseLocked(view, base, c.used))
+
+	tools := base
+	for _, item := range benchmarkMCPTools(512) {
+		tools = append(tools, mcpDefinition(item))
+	}
+	want := compaction.Estimator{Model: "direct", Tools: compaction.ToolTokens(tools)}
+	require.Greater(t, want.Request(view), c.window)
+	require.Equal(t, want.Tools, c.estimatorLocked(tools).Tools)
+	trigger, used, due := c.dueLocked(view, tools)
+	require.True(t, due)
+	require.Equal(t, compaction.TriggerAuto, trigger)
+	require.Equal(t, want.Request(view), used)
+
+	// A genuine direct-session total can still be higher than the estimate.
+	require.Equal(t, want.InUse(view, 36_000), c.inUseLocked(view, tools, 36_000))
+
+	// A prior search output is absent from the actual direct request.
+	search := []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "s", Name: toolSearchName, Search: true, Arguments: "{}"}},
+		{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "s", CallType: llm.ToolSearch}},
+	}
+	require.Equal(t, want.Request(view), c.inUseLocked(append(search, view...), tools, 36_000))
+}

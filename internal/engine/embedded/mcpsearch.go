@@ -64,6 +64,10 @@ func (w *wiring) toolSearch(req core.Request, scope *scope, tools runTools) *too
 	}
 }
 
+func offersMCP(tools []llm.Tool) bool {
+	return slices.ContainsFunc(tools, func(t llm.Tool) bool { return strings.HasPrefix(t.Name, mcp.Prefix) })
+}
+
 func offersSearch(tools []llm.Tool) bool {
 	return slices.ContainsFunc(tools, func(t llm.Tool) bool { return t.Type == llm.ToolSearch })
 }
