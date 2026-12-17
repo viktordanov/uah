@@ -230,6 +230,15 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 		return refuse(tool.ErrorStatus("computer_use requires a new foreground Bash call with a justification and an active desktop bridge", 0))
 	}
 
+	if args.Desktop {
+		var cancel context.CancelFunc
+		ctx, cancel = b.commands.scriptDecision(ctx)
+		defer cancel()
+		if ctx.Err() != nil {
+			return refuse(tool.ErrorStatus("desktop context changed before approval", 0))
+		}
+	}
+
 	return b.decideCommand(ctx, call, args)
 }
 

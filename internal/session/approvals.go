@@ -187,6 +187,11 @@ func withdrawnAnswer(ctx context.Context) approval.Answer {
 // onAsk records a pending approval and shows it, or declines at once while
 // the session is closing, or, for a run's prompt, while no run is live.
 func (s *Session) onAsk(c cmdAsk) {
+	if c.ctx != nil && c.ctx.Err() != nil {
+		c.reply <- withdrawnAnswer(c.ctx)
+
+		return
+	}
 	live := s.state == StateRunning || (s.state == StateStarting && !s.interruptWhenStarted)
 	if s.closeReply != nil || (!live && !c.anytime) {
 		c.reply <- approval.Decline

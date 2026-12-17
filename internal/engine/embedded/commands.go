@@ -40,8 +40,7 @@ type commands struct {
 	history         *toolHistory
 	scripts         map[operation.ID]*desktopScript
 	approved        map[operation.ID]*mcp.ComputerCommand
-	scriptContext   context.Context
-	resetScripts    context.CancelFunc
+	pendingScripts  map[context.Context]context.CancelFunc
 	askScript       approval.Ask
 	bound           chan struct{} // wakes early socket clients when a shell starts or exits
 	// timers stop the commands at the limit; timedOut are the ones it
