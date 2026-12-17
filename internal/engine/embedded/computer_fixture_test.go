@@ -23,7 +23,7 @@ func fixtureComputer(ctx context.Context, id string, confirm approval.Ask, _ fun
 		if strings.Contains(string(r.Params.Arguments), "cua.listApps(") {
 			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: `[{"id":"org.discovery","displayName":"Notes","useCount":12}]`}}}, nil
 		}
-		reply, err := r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": "get_app_state", "tool_params": map[string]any{"app": "com.apple.Notes"}}})
+		reply, err := r.Session.Elicit(ctx, &sdk.ElicitParams{Mode: "form", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}}, Meta: sdk.Meta{"persist": []any{"session"}, "connector_id": "computer-use", "codex_approval_kind": "mcp_tool_call", "tool_name": "get_app_state", "tool_params": map[string]any{"app": "com.apple.Notes"}}})
 		if err != nil {
 			return nil, err
 		}

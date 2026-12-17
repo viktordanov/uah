@@ -1,0 +1,78 @@
+package embedded_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/hooks"
+	"github.com/viktordanov/uah/internal/review"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+func testAutoScript(t *testing.T, bin string) {
+	t.Helper()
+	requireScriptSandbox(t)
+	const cmd = `./uah tool call computer_use '{"action":"inspect","app":"Notes"}'`
+	const allow = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"The user asked for it."}`
+	const deny = `{"risk_level":"high","user_authorization":"low","outcome":"deny","rationale":"not authorized"}`
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash(cmd)}}, fakellm.Reply{Text: allow},
+		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"})
+	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
+	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("Look up my shopping list in Notes")
+	require.NoError(t, err)
+	app := awaitApp(t, ev)
+	require.NoError(t, s.Resolve(app.ID, approval.ApproveAppSession))
+	ev.finished()
+	require.Equal(t, 1, countKind[session.ApprovalRequested](ev.all))
+	require.Equal(t, 2, countKind[engine.AutoReviewed](ev.all))
+	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
+	reqs := e.llm.Requests()
+	require.Len(t, reqs, 5)
+	prompt := strings.Join(reqs[1].UserTexts, " ")
+	for _, want := range []string{"shopping list", "Inspect Notes", "uah tool call computer_use", "children", e.Workspace, "Bash with computer_use"} {
+		require.Contains(t, prompt, want)
+	}
+	require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "fake tree")
+	require.Contains(t, strings.Join(reqs[4].ToolOutputs, " "), "not authorized")
+}
+
+func testScriptDenials(t *testing.T) {
+	t.Helper()
+	requireScriptSandbox(t)
+	for _, mode := range []approval.Mode{approval.ModeYolo, approval.ModeAuto} {
+		e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: "done"})
+		var runner *hooks.Runner
+		if mode == approval.ModeYolo {
+			var err error
+			runner, err = hooks.New([]hooks.Hook{{Event: hooks.PermissionRequest, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"deny"}}'`}}, nil, e.Workspace)
+			require.NoError(t, err)
+		}
+		eng := bridgeEngine(t, e, func(c *embedded.Config) {
+			c.MCP, c.ComputerUse, c.Hooks = nil, true, runner
+			c.Review.Limits = review.Limits{ActionBytes: 20}
+		})
+		s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(mode), Interactive: true, Yolo: mode == approval.ModeYolo, Hooks: runner})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		ev := &events{t: t, s: s}
+		send(t, s, ev, "Inspect Notes")
+		require.Zero(t, countKind[engine.AutoReviewed](ev.all))
+		require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
+		if mode == approval.ModeAuto {
+			require.Contains(t, strings.Join(e.llm.Requests()[1].ToolOutputs, " "), "too long to review")
+		}
+	}
+}

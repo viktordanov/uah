@@ -194,7 +194,11 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 	run := sync.OnceValue(func() review.Runner { return w.reviewCommands(req) })
 
 	return func(ctx context.Context, p approval.Prompt) approval.Answer {
-		alone := mode.get().ReviewerDecides()
+		current := mode.get()
+		alone := current.ReviewerDecides()
+		if p.ComputerUse && !alone {
+			return approval.Decline
+		}
 		if !alone && !always {
 			return askNext(ctx, next, p)
 		}
@@ -202,7 +206,7 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if emit != nil {
 			emit(engine.AutoReviewing{At: start, Command: p.Command})
 		}
-		v, err := rv.Review(ctx, reviewRequest(t, req, p, mode.get(), run()))
+		v, err := rv.Review(ctx, reviewRequest(t, req, p, current, run()))
 		if err != nil {
 			v = review.Verdict{Outcome: "error", Reason: err.Error()}
 		}
@@ -252,6 +256,10 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 	}
 	if p.Tool != "" {
 		action.Tool, action.Command = p.Tool, string(p.Input)
+	}
+	if p.ComputerUse {
+		action.Tool = "Bash with computer_use"
+		action.Rule = "Assess desktop access for this foreground command and its children. They can read and control apps through uah tool using existing grants. Assess the actual script, including referenced files using read-only tools. Deny if its behavior or purpose cannot be established. This decision cannot grant app permission."
 	}
 	if p.Escalation {
 		action.SandboxPermissions = permEscalated

@@ -78,7 +78,9 @@ type wiring struct {
 	// notify reaches the session after the run ends (nil: emit only).
 	notify func(core.Event)
 	ask    approval.Ask
-	// askHuman never delegates desktop access to the reviewer or scope rules.
+	// reviewScript is the reviewer before command allow rules or scope grants.
+	reviewScript approval.Ask
+	// askHuman keeps application consent independent in all modes.
 	askHuman approval.Ask
 	// askAnytime asks the user also after the run ends: subagents' approvals
 	// go to it, after their own auto-review.
@@ -178,6 +180,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if w.e.cfg.AutoReview || w.ask != nil || w.mode.get().ReviewerDecides() {
 		w.ask = w.reviewedAsk(sw, req) //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 	}
+	w.reviewScript = w.ask
 	if sc := w.e.scope(req.SessionID); sc != nil && sc.NeverAsk {
 		w.ask = neverAsk
 	} else if sc != nil && len(sc.Approve) > 0 {

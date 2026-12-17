@@ -119,7 +119,9 @@ func ValidComputerID(id string) bool {
 
 // Prompt is what the user is asked.
 type Prompt struct {
-	// ComputerUse requires the user's consent, even if a hook allows it.
+	// A hook cannot grant Computer Use. For an explicit script request
+	// the engine can supply a mode decision after hooks; never for an app.
+	ScriptDecision func(context.Context) Answer `json:"-"`
 	ComputerUse    bool
 	ComputerAccess ComputerAccess
 	Command        string

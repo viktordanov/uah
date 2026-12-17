@@ -9,7 +9,44 @@ import (
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/review"
 )
+
+// Only a command can use this path. App access always goes through
+// the ordinary session grants. PermissionRequest hooks can still veto.
+func (w *wiring) scriptPermission(cwd string) approval.Ask {
+	return func(ctx context.Context, p approval.Prompt) approval.Answer {
+		mode, revision := w.mode.snapshot()
+		p.Cwd = cwd
+		switch mode {
+		case approval.ModeYolo:
+			p.ScriptDecision = func(context.Context) approval.Answer { return approval.Approve }
+		case approval.ModeAuto:
+			p.ScriptDecision = func(ctx context.Context) approval.Answer {
+				if _, now := w.mode.snapshot(); now != revision || w.reviewScript == nil {
+					return approval.Decline
+				}
+				limits := w.e.cfg.Review.Limits
+				if limits == (review.Limits{}) {
+					limits = review.DefaultLimits
+				}
+				if limits.ActionBytes > 0 && (len(p.Input) > limits.ActionBytes || len(p.Justification) > limits.ActionBytes) {
+					return approval.DeclineBecause("Desktop command too long to review in full. Submit a shorter command or put the script in a file the reviewer can inspect.")
+				}
+				p.ScriptDecision = nil
+
+				return w.reviewScript(ctx, p)
+			}
+		case approval.ModeReadOnly, approval.ModeWorkspace:
+		}
+		answer := w.askHuman(ctx, p)
+		if _, now := w.mode.snapshot(); now != revision {
+			return approval.DeclineBecause("Permission mode changed during desktop approval; submit a fresh command.")
+		}
+
+		return answer
+	}
+}
 
 // A script request belongs to a fresh model response, before any Bash
 // hook or sandbox prompt. A restored call has no such request.

@@ -120,6 +120,10 @@ func (s *Session) askFunc(anytime bool) approval.Ask {
 			return approval.Decline
 		}
 
+		if p.ComputerUse && p.ComputerAccess.ID == "" && p.ScriptDecision != nil {
+			return p.ScriptDecision(ctx)
+		}
+
 		return s.ask(ctx, p, anytime)
 	}
 }

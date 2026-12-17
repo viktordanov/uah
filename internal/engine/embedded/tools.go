@@ -256,7 +256,7 @@ func (w *wiring) updateBridge(req core.Request, gate mcpGate) {
 	var desktop *commands
 	if c := w.mcpRun.computer; c != nil {
 		w.commands.computer, desktop = c, w.commands
-		w.commands.askScript = w.askHuman
+		w.commands.askScript = w.scriptPermission(req.Workspace)
 		br := w.bridge
 		w.closers = append(w.closers, closer{close: func() error {
 			br.mu.Lock()

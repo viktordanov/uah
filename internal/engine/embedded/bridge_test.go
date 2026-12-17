@@ -40,6 +40,8 @@ func TestBridge_ComputerUse(t *testing.T) {
 	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
 		t.Run(string(mode), func(t *testing.T) { testDesktopCLI(t, mode, bin) })
 	}
+	t.Run("auto", func(t *testing.T) { testAutoScript(t, bin) })
+	t.Run("deny", testScriptDenials)
 	t.Run("opt-in", func(t *testing.T) { testScriptOptIn(t, bin) })
 	t.Run("deadline", func(t *testing.T) { testDesktopDeadline(t, bin) })
 	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin, false) })
@@ -50,12 +52,8 @@ func desktopBash(command string) fakellm.Call {
 	return call("Bash", `{"command":`+quoted(command)+`,"computer_use":true,"justification":"Inspect Notes"}`)
 }
 
-func approveBeforeApp(t *testing.T, s *session.Session, ev *events) session.ApprovalRequested {
+func awaitApp(t *testing.T, ev *events) session.ApprovalRequested {
 	t.Helper()
-	p := ev.until("script consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
-	require.Empty(t, p.ComputerAccess.ID)
-	require.True(t, p.ComputerUse)
-	require.NoError(t, s.Resolve(p.ID, approval.Approve))
 	app := ev.until("app consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
 	require.Equal(t, "com.apple.Notes", app.ComputerAccess.ID)
 
@@ -79,7 +77,7 @@ while [ ! -f release ]; do sleep 0.02; done`
 	ev := &events{t: t, s: s}
 	_, err = s.Submit("start command")
 	require.NoError(t, err)
-	prompt := approveBeforeApp(t, s, ev)
+	prompt := awaitApp(t, ev)
 	// App consent is still open when Bash reports its ordinary deadline.
 	waitSeen(t, e.llm, 2)
 	progress := strings.Join(e.llm.Requests()[1].ToolOutputs, " ")
@@ -112,7 +110,7 @@ echo private-desktop-result`
 	ev := &events{t: t, s: s}
 	_, err = s.Submit("old task")
 	require.NoError(t, err)
-	approveBeforeApp(t, s, ev)
+	awaitApp(t, ev)
 	if steer {
 		_, err = s.SteerNow("progress")
 		require.NoError(t, err)
@@ -172,7 +170,11 @@ echo finished`
 	ev := &events{t: t, s: s}
 	_, err = s.Submit("check scripted desktop access")
 	require.NoError(t, err)
-	for _, want := range []string{"./uah tool describe computer_use", "com.apple.Notes", "com.apple.Notes"} {
+	prompts := []string{"com.apple.Notes", "com.apple.Notes"}
+	if mode != approval.ModeYolo {
+		prompts = append([]string{"./uah tool describe computer_use"}, prompts...)
+	}
+	for _, want := range prompts {
 		event := ev.until("desktop prompt", func(e core.Event) bool {
 			return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e)
 		})
