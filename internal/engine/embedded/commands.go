@@ -16,6 +16,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/rules"
 )
@@ -38,6 +39,10 @@ type commands struct {
 	clearing        func() bool
 	history         *toolHistory
 	scripts         map[operation.ID]*desktopScript
+	approved        map[operation.ID]*mcp.ComputerCommand
+	scriptContext   context.Context
+	resetScripts    context.CancelFunc
+	askScript       approval.Ask
 	bound           chan struct{} // wakes early socket clients when a shell starts or exits
 	// timers stop the commands at the limit; timedOut are the ones it
 	// stopped.
@@ -54,6 +59,16 @@ type desktopScript struct {
 	command *mcp.ComputerCommand
 	ctx     context.Context
 	stop    context.CancelFunc
+}
+
+func (c *commands) attachDesktop(prefetch *prefetcher, comp *compactor, finished func(core.ToolFinished, string)) {
+	if c.computer != nil {
+		prefetch.scriptContext = c.requestScript
+		comp.forgetDesktop = c.forgetDesktop
+	}
+	c.desktopFinished = finished
+	c.clearing = comp.clearing
+	c.history = comp.history
 }
 
 // Only a live foreground command of this run may use the desktop. Match
@@ -181,19 +196,11 @@ func (c *commands) bindScript(op operation.Operation) *desktopScript {
 	if c.computer == nil || op.Type != operation.TypeShell || terminal(op.Status) {
 		return nil
 	}
-	state, err := operation.DecodeShellState(op)
-	if err != nil {
-		return nil
-	}
-	// Capture first: an earlier reset is pending, a later one changes
-	// the generation. Neither lets an old command run desktop hooks.
-	command := c.computer.NewCommand(state.Input.Command)
-	if c.clearing != nil && c.clearing() {
-		return nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.scripts[op.ID] != nil {
+	command := c.approved[op.ID]
+	delete(c.approved, op.ID)
+	if command == nil || !command.Current() || c.scripts[op.ID] != nil {
 		return nil
 	}
 	ctx, stop := context.WithCancel(c.ctx)

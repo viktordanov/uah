@@ -1,0 +1,98 @@
+package embedded
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/tool"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/mcp"
+)
+
+// A script request belongs to a fresh model response, before any Bash
+// hook or sandbox prompt. A restored call has no such request.
+type scriptRequestKey struct{}
+
+func (c *commands) requestScript(ctx context.Context) context.Context {
+	c.mu.Lock()
+	if c.scriptContext == nil {
+		c.scriptContext, c.resetScripts = context.WithCancel(c.ctx)
+	}
+	current := c.scriptContext
+	c.mu.Unlock()
+	if c.clearing != nil && c.clearing() {
+		return ctx
+	}
+
+	return context.WithValue(ctx, scriptRequestKey{}, current)
+}
+
+// The desktop plugin has one active action, but any number of Bash
+// decisions can be waiting in parallel. Cancel every old decision.
+func (c *commands) forgetDesktop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resetScripts != nil {
+		c.resetScripts()
+		c.scriptContext, c.resetScripts = nil, nil
+	}
+	c.computer.ForgetObservation()
+}
+
+func (c *commands) scriptAvailable(ctx context.Context) bool {
+	current, _ := ctx.Value(scriptRequestKey{}).(context.Context)
+	return c != nil && c.computer != nil && c.askScript != nil && current != nil && current.Err() == nil
+}
+
+func (c *commands) approveScript(ctx context.Context, command, reason, args string) (*mcp.ComputerCommand, string) {
+	current, _ := ctx.Value(scriptRequestKey{}).(context.Context)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(current, cancel) //nolint:contextcheck // a clear and the prefetch both cancel this decision
+	defer stop()
+	script := c.computer.NewCommand(command)
+	if current.Err() != nil || ctx.Err() != nil {
+		return nil, "desktop context changed before approval"
+	}
+	answer := c.askScript(ctx, approval.Prompt{
+		Tool: mcp.ComputerTool, ComputerUse: true, Input: []byte(args),
+		Command:       fmt.Sprintf("Allow Computer Use from this command?\n%q", command),
+		Justification: "This command and its children can read and control apps using your app permissions. Results go to the command. Reason: " + reason,
+	})
+	if current.Err() != nil || ctx.Err() != nil || !script.Current() {
+		return nil, "desktop context changed during command approval"
+	}
+	if answer != approval.Approve {
+		if why, ok := answer.DeclineReason(); ok {
+			return nil, why
+		}
+		return nil, "computer use from this command not approved"
+	}
+
+	return script, ""
+}
+
+// Submit generates the operation ID. Only a shell with this exact ID
+// receives access at Add, never another invocation of the same command.
+type desktopSubmit struct {
+	tool.Context
+
+	commands *commands
+	command  *mcp.ComputerCommand
+}
+
+func (s desktopSubmit) Submit(spec operation.Spec) operation.ID {
+	id := s.Context.Submit(spec)
+	if spec.Type == operation.TypeShell {
+		s.commands.mu.Lock()
+		if s.commands.approved == nil {
+			s.commands.approved = make(map[operation.ID]*mcp.ComputerCommand)
+		}
+		s.commands.approved[id] = s.command
+		s.commands.mu.Unlock()
+	}
+
+	return id
+}

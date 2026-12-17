@@ -17,6 +17,19 @@ const (
 	schemaType = "type"
 )
 
+func bashWithDesktop(t llm.Tool) llm.Tool {
+	params := maps.Clone(t.Parameters)
+	props, _ := params["properties"].(map[string]any)
+	props = maps.Clone(props)
+	props["computer_use"] = property("boolean", "Set true only for a foreground command that needs uah tool to call computer_use. Requires justification. App permissions still apply.")
+	props[argJustification] = property(jsonString, "For computer_use or require_escalated, explain why this command needs the requested access.")
+	params["properties"] = props
+	t.Parameters = params
+	t.Description += " For desktop scripts, set computer_use:true with justification on Bash before running `uah tool call computer_use`."
+
+	return t
+}
+
 func bashWithEscalation(t llm.Tool, p permissionView) llm.Tool {
 	params := maps.Clone(t.Parameters)
 	props, _ := params["properties"].(map[string]any)
@@ -25,8 +38,10 @@ func bashWithEscalation(t llm.Tool, p permissionView) llm.Tool {
 		"use_default runs the command in the sandbox. require_escalated asks the user to run it outside the sandbox; "+
 			"use it only when the command needs access the sandbox blocks, and explain why in justification.",
 		"enum", []any{"use_default", permEscalated})
-	props[argJustification] = property(jsonString,
-		"With require_escalated: one sentence the user reads to approve the command, such as why it needs the network.")
+	if props[argJustification] == nil {
+		props[argJustification] = property(jsonString,
+			"With require_escalated: one sentence the user reads to approve the command, such as why it needs the network.")
+	}
 	props[argPrefixRule] = property("array",
 		"With require_escalated, optionally: the command prefix the user may allow from now on, "+
 			`such as ["npm", "install"], so similar commands run without asking.`,

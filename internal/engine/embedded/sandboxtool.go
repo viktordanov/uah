@@ -3,11 +3,12 @@ package embedded
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -18,6 +19,7 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/sandbox"
 	uahsession "github.com/viktordanov/uah/internal/session"
 )
@@ -209,17 +211,29 @@ func (b sandboxedBash) Translate(ctx tool.Context, call llm.ToolCall) tool.CallS
 	return b.decide(b.ctx, call)(ctx)
 }
 
+type bashRequest struct {
+	Command       string   `json:"command"`
+	Permissions   string   `json:"sandbox_permissions"`
+	Justification string   `json:"justification"`
+	PrefixRule    []string `json:"prefix_rule"`
+	Desktop       bool     `json:"computer_use"`
+	Background    bool     `json:"background"`
+}
+
 // decide asks the approver how the command runs, under ctx.
 func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
-	var args struct {
-		Command       string   `json:"command"`
-		Permissions   string   `json:"sandbox_permissions"`
-		Justification string   `json:"justification"`
-		PrefixRule    []string `json:"prefix_rule"`
-	}
+	var args bashRequest
 	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || args.Command == "" {
-		return func(tc tool.Context) tool.CallStatus { return b.Translator.Translate(tc, call) } // the runner's translator reports bad arguments
+		return refuse(tool.ErrorStatus("Bash requires a command and valid arguments", 0))
 	}
+	if args.Desktop && (args.Background || strings.TrimSpace(args.Justification) == "" || !b.commands.scriptAvailable(ctx)) {
+		return refuse(tool.ErrorStatus("computer_use requires a new foreground Bash call with a justification and an active desktop bridge", 0))
+	}
+
+	return b.decideCommand(ctx, call, args)
+}
+
+func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, args bashRequest) submit {
 	mode, box, err := b.current()
 	sandboxed := box.shell != ""
 	escalated := args.Permissions == permEscalated && sandboxed
@@ -232,8 +246,8 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 	if err != nil {
 		return refuse(tool.ErrorStatus(err.Error(), 0))
 	}
-	background := b.background && backgroundRequested(call.Arguments)
-	if run, ok := b.killOwn(call, args.Command, sandboxed); ok && !background {
+	background := b.background && args.Background
+	if run, ok := b.killOwn(call, args.Command, sandboxed); ok && !background && !args.Desktop {
 		return run
 	}
 	d := b.approver.Decide(ctx, approval.Request{
@@ -242,12 +256,29 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 		NoSandbox: !sandboxed && mode != sandbox.FullAccess, Bypass: b.mode.get().AsksNoOne(),
 		Approved: hookAllowed(ctx),
 	}, b.ask)
-	if d.Run != approval.Deny && d.Reason != "" {
+	if d.Run == approval.Deny {
+		return refuse(tool.CallStatus{Error: d.Reason})
+	}
+	if d.Reason != "" {
 		_, _ = fmt.Fprintf(b.warn, "embedded: %s\n", d.Reason)
 	}
+
+	var script *mcp.ComputerCommand
+	if args.Desktop {
+		var reason string
+		script, reason = b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments)
+		if script == nil {
+			return refuse(tool.ErrorStatus(reason, 0))
+		}
+	}
+
+	return b.submitCommand(call, args.Command, script, mode, background, d)
+}
+
+func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *mcp.ComputerCommand, mode sandbox.Mode, background bool, d approval.Decision) submit {
 	switch d.Run {
 	case approval.Unsandboxed:
-		return b.withCache(args.Command, func(tc tool.Context) tool.CallStatus {
+		return b.withCache(command, script, func(tc tool.Context) tool.CallStatus {
 			if background {
 				return startShell(tc, call, b.plainShell, b.cwd)
 			}
@@ -257,7 +288,7 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 	case approval.Sandboxed:
 		// The shell for the grants when the command starts, not when it
 		// was decided: one dropped meanwhile must not reach it.
-		return b.withCache(args.Command, func(tc tool.Context) tool.CallStatus {
+		return b.withCache(command, script, func(tc tool.Context) tool.CallStatus {
 			box, err := b.box(mode)
 			if err != nil {
 				return tool.ErrorStatus(err.Error(), 0)
@@ -276,8 +307,14 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 
 // Prepare a requested cache only when an approved command actually
 // starts. Prefetch and denied requests leave scratch untouched.
-func (b sandboxedBash) withCache(command string, run submit) submit {
+func (b sandboxedBash) withCache(command string, script *mcp.ComputerCommand, run submit) submit {
 	return func(tc tool.Context) tool.CallStatus {
+		if script != nil {
+			if !script.Current() {
+				return tool.ErrorStatus("desktop context changed before command submission", 0)
+			}
+			tc = desktopSubmit{Context: tc, commands: b.commands, command: script}
+		}
 		if b.cache != nil {
 			if err := b.cache(command); err != nil {
 				return tool.ErrorStatus(err.Error(), 0)

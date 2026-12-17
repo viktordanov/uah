@@ -55,8 +55,9 @@ type prefetcher struct {
 	sessionID session.ID
 	// note, when set, records a response's calls for the auto-reviewer
 	// before the decisions start.
-	note     func([]llm.ToolCall)
-	clearing func() bool
+	note          func([]llm.ToolCall)
+	clearing      func() bool
+	scriptContext func(context.Context) context.Context
 
 	mu               sync.Mutex
 	pending          map[string]*decision
@@ -232,6 +233,9 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(p.ctx)
+		if call.Name == tool.BashName && p.scriptContext != nil {
+			ctx = p.scriptContext(ctx)
+		}
 		d := &decision{call: call, cancel: cancel, done: make(chan struct{})}
 		p.pending[call.CallID] = d
 		go d.decide(ctx, g)

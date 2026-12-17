@@ -40,16 +40,33 @@ func TestBridge_ComputerUse(t *testing.T) {
 	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
 		t.Run(string(mode), func(t *testing.T) { testDesktopCLI(t, mode, bin) })
 	}
+	t.Run("opt-in", func(t *testing.T) { testScriptOptIn(t, bin) })
 	t.Run("deadline", func(t *testing.T) { testDesktopDeadline(t, bin) })
 	t.Run("clear", func(t *testing.T) { testDesktopClear(t, bin, false) })
 	t.Run("steer-clear", func(t *testing.T) { testDesktopClear(t, bin, true) })
 }
 
+func desktopBash(command string) fakellm.Call {
+	return call("Bash", `{"command":`+quoted(command)+`,"computer_use":true,"justification":"Inspect Notes"}`)
+}
+
+func approveBeforeApp(t *testing.T, s *session.Session, ev *events) session.ApprovalRequested {
+	t.Helper()
+	p := ev.until("script consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	require.Empty(t, p.ComputerAccess.ID)
+	require.True(t, p.ComputerUse)
+	require.NoError(t, s.Resolve(p.ID, approval.Approve))
+	app := ev.until("app consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	require.Equal(t, "com.apple.Notes", app.ComputerAccess.ID)
+
+	return app
+}
+
 func testDesktopDeadline(t *testing.T, bin string) {
 	t.Helper()
-	const command = `./uah tool call computer_use '{"action":"list_apps"}'
+	const command = `./uah tool call computer_use '{"action":"inspect","app":"Notes"}'
 while [ ! -f release ]; do sleep 0.02; done`
-	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"})
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash(command)}}, fakellm.Reply{Text: "waiting"}, fakellm.Reply{Text: "done"})
 	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
 	eng := bridgeEngine(t, e, func(c *embedded.Config) {
 		c.MCP, c.ComputerUse, c.WakeHold = nil, true, 2*time.Second
@@ -62,8 +79,8 @@ while [ ! -f release ]; do sleep 0.02; done`
 	ev := &events{t: t, s: s}
 	_, err = s.Submit("start command")
 	require.NoError(t, err)
-	prompt := ev.until("script consent", isA[session.ApprovalRequested]).(session.ApprovalRequested)
-	// Consent is still open when Bash reports its ordinary deadline.
+	prompt := approveBeforeApp(t, s, ev)
+	// App consent is still open when Bash reports its ordinary deadline.
 	waitSeen(t, e.llm, 2)
 	progress := strings.Join(e.llm.Requests()[1].ToolOutputs, " ")
 	require.Contains(t, progress, "Still running after")
@@ -75,9 +92,9 @@ while [ ! -f release ]; do sleep 0.02; done`
 
 func testDesktopClear(t *testing.T, bin string, steer bool) {
 	t.Helper()
-	const command = `./uah tool call computer_use '{"action":"list_apps"}'
+	const command = `./uah tool call computer_use '{"action":"inspect","app":"Notes"}'
 echo private-desktop-result`
-	replies := []fakellm.Reply{{Commands: []string{command}}}
+	replies := []fakellm.Reply{{Calls: []fakellm.Call{desktopBash(command)}}}
 	if steer {
 		replies = append(replies, fakellm.Reply{Text: "steered"})
 	}
@@ -95,7 +112,7 @@ echo private-desktop-result`
 	ev := &events{t: t, s: s}
 	_, err = s.Submit("old task")
 	require.NoError(t, err)
-	ev.until("script consent", isA[session.ApprovalRequested])
+	approveBeforeApp(t, s, ev)
 	if steer {
 		_, err = s.SteerNow("progress")
 		require.NoError(t, err)
@@ -138,7 +155,7 @@ for i in 1 2; do
   if ./uah tool call computer_use '{"action":"inspect","app":"Notes"}'; then exit 2; fi
 done
 echo finished`
-	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "done"})
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash(command)}}, fakellm.Reply{Text: "done"})
 	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
 	eng := bridgeEngine(t, e, func(c *embedded.Config) {
 		c.MCP, c.ComputerUse = nil, true
