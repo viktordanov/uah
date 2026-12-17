@@ -235,6 +235,10 @@ The foreground Bash command and its children request Computer Use access. They c
 		call.CacheKey = "uah-review-" + req.SessionID
 	}
 	deadline := time.Now().Add(r.cfg.Timeout)
+	// The deadline bounds the whole review: every model call and every
+	// command, a read_file among them, runs within what is left of it.
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	var usage llm.Usage
 	var err error
 	commands := 0
@@ -299,6 +303,11 @@ func (r *Reviewer) turn(ctx context.Context, call llmcall.Request, base []llm.It
 	for round := 0; ; round++ {
 		call.Input = slices.Concat(base, t.items)
 		call.Timeout = time.Until(deadline)
+		if call.Timeout <= 0 {
+			// Commands used the rest of the budget: a nonpositive timeout
+			// would be llmcall's default, so the review fails closed here.
+			return t, context.DeadlineExceeded
+		}
 		res, err := llmcall.Call(ctx, r.adapter, call)
 		t.usage = addUsage(t.usage, res.Usage)
 		t.lastInput = res.Usage.InputTokens

@@ -48,29 +48,54 @@ func TestApprovedCommandEvidence(t *testing.T) {
 
 	write(script, "echo safe\n")
 	ev := pinned(t, script)
-	require.NoError(t, record(ev).check(0), "unchanged")
+	require.NoError(t, record(ev).check(), "unchanged")
 
 	write(script, "echo changed\n")
-	require.ErrorIs(t, record(ev).check(0), errScriptChanged, "changed content")
+	require.ErrorIs(t, record(ev).check(), errScriptChanged, "changed content")
 
 	write(script, "echo safe\n")
 	write(other, "echo safe\n")
 	require.NoError(t, os.Symlink(script, link))
 	ev = pinned(t, link)
-	require.NoError(t, record(ev).check(0))
+	require.NoError(t, record(ev).check())
 	require.NoError(t, os.Remove(link))
 	require.NoError(t, os.Symlink(other, link))
-	require.ErrorIs(t, record(ev).check(0), errScriptChanged, "a retargeted symlink, even to the same content")
+	require.ErrorIs(t, record(ev).check(), errScriptChanged, "a retargeted symlink, even to the same content")
 
 	require.NoError(t, os.Remove(script))
-	require.ErrorIs(t, record(pinned(t, other), review.FileEvidence{Path: script, Resolved: script, Hash: ev.Hash}).check(0), errScriptChanged, "a missing file")
+	require.ErrorIs(t, record(pinned(t, other), review.FileEvidence{Path: script, Resolved: script, Hash: ev.Hash}).check(), errScriptChanged, "a missing file")
 
-	require.ErrorIs(t, record(pinned(t, other)).check(1), errDesktopChanged, "a mode change")
+	moved := record(pinned(t, other))
+	moved.mode = &modeCell{revision: 1}
+	require.ErrorIs(t, moved.check(), errDesktopChanged, "a mode change")
 
 	ev = pinned(t, other)
 	require.NoError(t, os.Remove(other))
 	require.NoError(t, syscall.Mkfifo(other, 0o600))
-	require.ErrorIs(t, record(ev).check(0), errScriptChanged, "a FIFO in its place, without blocking")
+	require.ErrorIs(t, record(ev).check(), errScriptChanged, "a FIFO in its place, without blocking")
+}
+
+// TestVerifyEvidenceStopsWhenStale: a /clear or a mode change while the
+// pinned files are read stops the check at the next file.
+func TestVerifyEvidenceStopsWhenStale(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "task.sh")
+	require.NoError(t, os.WriteFile(script, []byte("echo safe\n"), 0o600))
+	missing := review.FileEvidence{Path: filepath.Join(dir, "gone.sh"), Resolved: filepath.Join(dir, "gone.sh")}
+	checks := 0
+	current := func() error {
+		checks++
+		if checks > 1 {
+			return errDesktopChanged
+		}
+
+		return nil
+	}
+
+	err := verifyEvidence([]review.FileEvidence{pinned(t, script), missing}, current)
+
+	require.ErrorIs(t, err, errDesktopChanged, "stale after the first file, before the second is read")
+	assert.Equal(t, 2, checks)
 }
 
 // TestYoloScriptHasNoEvidence: an approval without a reviewer pins no
@@ -85,7 +110,7 @@ func TestYoloScriptHasNoEvidence(t *testing.T) {
 	approved, reason := c.approveScript(ctx, "sh task.sh", "test", `{}`, "", false, mode)
 	require.Empty(t, reason)
 	require.Empty(t, approved.evidence)
-	require.NoError(t, approved.check(0))
+	require.NoError(t, approved.check())
 }
 
 // TestReviewReader: read_file reads through the reviewer's sandbox, so a

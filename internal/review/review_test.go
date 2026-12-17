@@ -375,3 +375,30 @@ func TestReview_CoverageIsTheDecidingAttempts(t *testing.T) {
 	require.Len(t, v.Evidence, 1, "one check per path and content")
 	assert.True(t, v.Evidence[0].Partial, "the retry saw only line 2; the earlier read only pins the hash")
 }
+
+// TestReview_ReadsShareTheDeadline: a read_file runs within what is left
+// of the review's deadline, and a review whose commands used it up denies
+// without calling the model again.
+func TestReview_ReadsShareTheDeadline(t *testing.T) {
+	srv := fakellm.New(t, fakellm.Reply{Calls: []fakellm.Call{{Name: "read_file", Args: `{"path":"task.sh"}`}}},
+		fakellm.Reply{Text: `{"outcome":"allow"}`})
+	r := review.New(client(t, srv), review.Config{Model: "m", Timeout: 300 * time.Millisecond})
+	req := sample()
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(ctx context.Context, _ string) (string, string, []byte, error) {
+		<-ctx.Done()
+
+		return "/ws/task.sh", "/ws/task.sh", []byte("touch x\n"), nil
+	}
+	start := time.Now()
+
+	v, err := r.Review(context.Background(), req)
+
+	require.NoError(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second, "the read stops at the review's deadline, not after its own 10 seconds")
+	assert.Equal(t, review.Deny, v.Outcome)
+	assert.True(t, v.Failed)
+	assert.Contains(t, v.Reason, "did not finish before its deadline")
+	assert.Len(t, srv.Requests(), 1, "no model call after the deadline")
+}

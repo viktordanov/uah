@@ -208,11 +208,18 @@ var errScriptChanged = errors.New("script changed after review; submit again")
 
 // verifyEvidence checks that each pinned path still resolves to the same
 // file with the same content. It reads at most one byte past the
-// reviewer's cap, so a file that grew past it differs.
-func verifyEvidence(files []review.FileEvidence) error {
+// reviewer's cap, so a file that grew past it differs. current is checked
+// first and after each file.
+func verifyEvidence(files []review.FileEvidence, current func() error) error {
+	if err := current(); err != nil {
+		return err
+	}
 	for _, f := range files {
 		if _, ok := readPinned(f); !ok {
 			return errScriptChanged
+		}
+		if err := current(); err != nil {
+			return err
 		}
 	}
 
@@ -338,15 +345,19 @@ func (a *approvedCommand) live() bool {
 }
 
 // check refuses the command if anything it was approved under changed:
-// the desktop context, the permission mode (revision is its current one),
-// or a file the reviewer read. Submit checks the context and mode again
-// under the locks, without file I/O there.
-func (a *approvedCommand) check(revision uint64) error {
-	if err := a.current(revision); err != nil {
-		return err
-	}
+// the desktop context, the permission mode, or a file the reviewer read.
+// The context and mode are checked again after each file, so a /clear or
+// a mode change while the files are read stops the rest. Submit checks the
+// context and mode again under the locks, without file I/O there.
+func (a *approvedCommand) check() error {
+	return verifyEvidence(a.evidence, func() error {
+		revision := a.revision
+		if a.mode != nil {
+			_, revision = a.mode.snapshot()
+		}
 
-	return verifyEvidence(a.evidence)
+		return a.current(revision)
+	})
 }
 
 // current reports whether the desktop context and permission mode are
@@ -480,8 +491,7 @@ func (a *approvedCommand) launch(tc tool.Context, c *commands, run submit) tool.
 	if a == nil {
 		return run(tc)
 	}
-	_, now := a.mode.snapshot()
-	if err := a.check(now); err != nil {
+	if err := a.check(); err != nil {
 		return tool.ErrorStatus(err.Error(), 0)
 	}
 	guard := &desktopSubmit{Context: tc, commands: c, approved: a}

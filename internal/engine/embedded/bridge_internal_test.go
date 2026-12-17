@@ -413,11 +413,11 @@ func TestApprovedCommandCheck(t *testing.T) {
 	requested := computer.Generation()
 	script := computer.NewCommand("check.sh")
 	approved := &approvedCommand{command: "check.sh", generation: requested, script: script}
-	require.NoError(t, approved.check(0))
+	require.NoError(t, approved.check())
 
 	computer.ForgetObservation()
-	require.ErrorIs(t, approved.check(0), errDesktopChanged, "a clear after approval")
+	require.ErrorIs(t, approved.check(), errDesktopChanged, "a clear after approval")
 
 	late := &approvedCommand{command: "check.sh", generation: requested, script: computer.NewCommand("check.sh")}
-	require.ErrorIs(t, late.check(0), errDesktopChanged, "approved after a clear that followed the request")
+	require.ErrorIs(t, late.check(), errDesktopChanged, "approved after a clear that followed the request")
 }
