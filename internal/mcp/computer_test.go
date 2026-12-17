@@ -164,7 +164,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 		r, err := c.Call(ctx, arg)
 		require.NoError(t, err)
 		require.True(t, r.IsError)
-		require.Contains(t, r.Text, "Confirm before sending.")
+		require.NotContains(t, r.Text, "Confirm before sending.")
 		require.NotContains(t, r.Text, "cua_repl")
 		require.Empty(t, r.Images)
 		require.NotContains(t, r.Text, "tree")
@@ -179,7 +179,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	}
 	r, err := c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
-	require.Equal(t, "# Computer Use Confirmations Policy\nConfirm before sending.\n", r.Text, "no stale element IDs from getApp")
+	require.Empty(t, r.Text, "no manual and no stale element IDs from getApp")
 	require.Equal(t, []string{"data:image/png;base64,cG5n"}, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
 	click := json.RawMessage(`{"action":"click","app":"Calculator","element":7}`)
@@ -397,7 +397,7 @@ func TestComputerAppServerExit(t *testing.T) {
 	for _, tc := range []struct {
 		args string
 		asks int
-	}{{`{"action":"list_apps"}`, 1}, {`{"action":"inspect","app":"Notes"}`, 0}} {
+	}{{`{"action":"list_apps"}`, 0}, {`{"action":"inspect","app":"Notes"}`, 0}} {
 		t.Run(tc.args, func(t *testing.T) {
 			server := sdk.NewServer(&sdk.Implementation{Name: "fixture", Version: "1"}, nil)
 			server.AddTool(&sdk.Tool{Name: "js", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -552,10 +552,9 @@ func TestComputerListRecipient(t *testing.T) {
 		_, _, err := c.prepareCall(t.Context(), json.RawMessage(`{"action":"list_apps"}`), caller, &computerInput{})
 		require.NoError(t, err)
 	}
-	require.Len(t, prompts, 5)
-	require.Contains(t, prompts[0].Justification, "Results go to the model.")
-	require.Contains(t, prompts[2].Command, `Command: "'./report  daily.sh'"`)
-	require.Contains(t, prompts[4].Command, `Command: "'./report daily.sh'"`)
+	require.Len(t, prompts, 2)
+	require.Contains(t, prompts[0].Command, `"'./report  daily.sh'"`)
+	require.Contains(t, prompts[1].Command, `"'./report daily.sh'"`)
 }
 
 func TestComputerCommandCanceledConsent(t *testing.T) {
@@ -598,7 +597,7 @@ func TestComputerRefusalBeforeLaunch(t *testing.T) {
 	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)
 	c.launch = func() (*computerLaunch, error) { panic("must not start") }
 	for _, args := range []string{
-		`{"action":"list_apps"}`, `{"action":"js","code":"exit()"}`,
+		`{"action":"list_apps","app":"Notes"}`, `{"action":"js","code":"exit()"}`,
 		`{"action":"inspect","app":"./Fixture.app"}`, `{"action":"inspect","app":"file:///tmp/Fixture.app"}`,
 		`{"action":"click","app":"Notes","x":2}`, `{"action":"click","app":"Notes","x":1,"y":1,"element":2}`,
 	} {
@@ -608,7 +607,7 @@ func TestComputerRefusalBeforeLaunch(t *testing.T) {
 	res, err := c.elicit(t.Context(), &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: "No active request"}})
 	require.NoError(t, err)
 	assert.Equal(t, "decline", res.Action)
-	assert.Equal(t, 1, asked, "only the valid list_apps request should prompt")
+	assert.Zero(t, asked)
 }
 
 func TestComputerCanceledApproval(t *testing.T) {
@@ -622,7 +621,8 @@ func TestComputerCanceledApproval(t *testing.T) {
 	}, nil)
 	c.launch = func() (*computerLaunch, error) { panic("must not start") }
 	done := make(chan error, 1)
-	args := json.RawMessage(`{"action":"list_apps"}`)
+	c.observed = observedApp{name: "Notes", access: approval.ComputerAccess{ID: "com.apple.Notes"}}
+	args := json.RawMessage(`{"action":"key","app":"Notes","text":"Return"}`)
 	go func() { _, err := c.Call(ctx, args); done <- err }()
 	<-started
 	_, err := c.Call(ctx, args)

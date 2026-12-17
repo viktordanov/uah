@@ -28,7 +28,7 @@ import (
 )
 
 // Exercise the real session socket and peer check in a foreground command.
-// Decline list_apps before it can launch any desktop service.
+// Discovery needs only script consent; app access still asks on each decline.
 func TestBridge_ComputerUse(t *testing.T) {
 	if !sandbox.ProcIsolated() {
 		t.Skip("the desktop bridge requires process isolation")
@@ -134,7 +134,8 @@ func testDesktopCLI(t *testing.T, mode approval.Mode, bin string) {
 ./uah tool list
 ./uah tool describe computer_use
 for i in 1 2; do
-  if ./uah tool call computer_use '{"action":"list_apps"}'; then exit 2; fi
+  ./uah tool call computer_use '{"action":"list_apps"}'
+  if ./uah tool call computer_use '{"action":"inspect","app":"Notes"}'; then exit 2; fi
 done
 echo finished`
 	e := newEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "done"})
@@ -154,7 +155,7 @@ echo finished`
 	ev := &events{t: t, s: s}
 	_, err = s.Submit("check scripted desktop access")
 	require.NoError(t, err)
-	for _, want := range []string{"./uah tool describe computer_use", "List Mac applications", "List Mac applications"} {
+	for _, want := range []string{"./uah tool describe computer_use", "com.apple.Notes", "com.apple.Notes"} {
 		event := ev.until("desktop prompt", func(e core.Event) bool {
 			return isA[session.ApprovalRequested](e) || isA[core.RunFinished](e)
 		})
@@ -163,7 +164,11 @@ echo finished`
 			t.Fatalf("no prompt for %s: %v", want, e.llm.Requests()[1].ToolOutputs)
 		}
 		require.True(t, p.ComputerUse)
-		require.Contains(t, p.Command, want)
+		if want == "com.apple.Notes" {
+			require.Equal(t, want, p.ComputerAccess.ID)
+		} else {
+			require.Contains(t, p.Command, want)
+		}
 		answer := approval.Decline
 		if want == "./uah tool describe computer_use" {
 			answer = approval.Approve
@@ -179,6 +184,7 @@ echo finished`
 	require.Contains(t, output, "text only")
 	require.NotContains(t, output, `"screenshot"`)
 	require.Contains(t, output, "finished")
+	require.Equal(t, 2, strings.Count(output, "org.discovery"))
 	require.Equal(t, 2, strings.Count(output, "not approved"))
 }
 

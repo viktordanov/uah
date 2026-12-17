@@ -18,6 +18,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/viktordanov/uah/internal/approval"
 )
 
 // Use the runtime packaged with the desktop app. Never execute commands
@@ -62,6 +64,22 @@ func computerExecutable(path string) bool {
 func CheckComputer() error {
 	_, err := computerRuntime()
 	return err
+}
+
+// NewComputerWithServer lets engine integration tests run the same
+// permission protocol against an in-memory server without a Mac launcher.
+func NewComputerWithServer(run context.Context, sessionID string, confirm approval.Ask, server *sdk.Server) *Computer {
+	c := NewComputer(run, sessionID, confirm, nil)
+	c.launch = func() (*computerLaunch, error) {
+		client, peer := sdk.NewInMemoryTransports()
+		if _, err := server.Connect(run, peer, nil); err != nil {
+			return nil, err
+		}
+
+		return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
+	}
+
+	return c
 }
 
 // An MCP connection and its native turn notifier must come from the same

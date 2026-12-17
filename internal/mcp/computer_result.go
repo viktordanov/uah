@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -73,24 +75,73 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 			return Result{}, err
 		}
 	}
-	// List approval covers application names, not arbitrary diagnostics
-	// or partial structured app state. Only return local failure text.
-	if input.Action == actionListApps && result.IsError {
-		return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
+	// The plugin's manual can contain usage data even after the policy
+	// heading, so no path forwards any of it. The tool description carries
+	// the confirmation rules. Discovery returns only app records.
+	if input.Action == actionListApps {
+		// A failed listing can precede the first manual. Without the
+		// manual, leave detection armed for the next app observation.
+		if dropComputerManual(result) {
+			c.receivedResult = true
+		}
+		if result.IsError {
+			return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
+		}
+
+		return discoveredApps(result), nil
 	}
-	var policy string
+	// Only the first result carries the manual; later text is app data.
 	if !c.receivedResult {
-		policy = takeComputerPolicy(result)
+		dropComputerManual(result)
 	}
 	c.receivedResult = true
 	out := input.result(result)
 	if input.observes() && !out.IsError {
-		c.observed = input.observed(app, &out, policy)
-	} else if policy != "" {
-		out.Text = policy + "\n" + out.Text
+		c.observed = input.observed(app, &out)
 	}
 
 	return out, nil
+}
+
+// Only forward discovery fields. In particular, keep last-used timestamps,
+// usage counts, diagnostics and unrelated content out of the conversation.
+func discoveredApps(result *sdk.CallToolResult) Result {
+	bad := Result{IsError: true, Text: "Computer Use could not read the application list"}
+	if len(result.Content) != 1 {
+		return bad
+	}
+	text, ok := result.Content[0].(*sdk.TextContent)
+	type appRecord struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"displayName,omitempty"`
+		Running     *bool  `json:"isRunning,omitempty"`
+	}
+	var apps []appRecord
+	if !ok || json.Unmarshal([]byte(text.Text), &apps) != nil || apps == nil {
+		return bad
+	}
+	for _, app := range apps {
+		if strings.TrimSpace(app.ID) == "" {
+			return bad
+		}
+	}
+	// The server may rank by usage. Break ties on all visible fields.
+	rank := func(running *bool) int {
+		if running == nil {
+			return 0
+		}
+		if *running {
+			return 2
+		}
+
+		return 1
+	}
+	slices.SortFunc(apps, func(a, b appRecord) int {
+		return cmp.Or(strings.Compare(a.ID, b.ID), strings.Compare(a.DisplayName, b.DisplayName), rank(a.Running)-rank(b.Running))
+	})
+	data, _ := json.Marshal(apps) //nolint:errchkjson // strings and booleans only
+
+	return Result{Text: string(data)}
 }
 
 // Only the Mac binding's displayed state and image count as observations.
@@ -153,39 +204,32 @@ func (a computerInput) observationError(items []sdk.Content) string {
 
 const computerManualPrefix = "## Computer Use\n\nControl native apps and browsers"
 
-// The first result has the private JS manual and confirmation policy in
-// one block. Keep the whole block if its policy boundary ever changes.
-func takeComputerPolicy(result *sdk.CallToolResult) string {
-	const heading = "# Computer Use Confirmations Policy"
+// The first result has the plugin's private JS manual and confirmation
+// policy in one block. dropComputerManual removes it and reports whether
+// it was there.
+func dropComputerManual(result *sdk.CallToolResult) bool {
 	for i, item := range result.Content {
 		text, ok := item.(*sdk.TextContent)
-		if !ok || !strings.HasPrefix(text.Text, computerManualPrefix) ||
-			!strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
-			continue
-		}
-		result.Content = slices.Delete(result.Content, i, i+1)
-		if _, policy, ok := strings.Cut(text.Text, "\n"+heading); ok {
-			return heading + policy
-		}
+		if ok && strings.HasPrefix(text.Text, computerManualPrefix) &&
+			strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
+			result.Content = slices.Delete(result.Content, i, i+1)
 
-		return text.Text
+			return true
+		}
 	}
 
-	return ""
+	return false
 }
 
-// Remote jobs bound the final text, including the confirmation policy.
-// A partial tree is not a baseline for incremental accessibility updates.
-func (a computerInput) observed(app observedApp, out *Result, policy string) observedApp {
+// Remote jobs bound the final text. A partial tree is not a baseline for
+// incremental accessibility updates.
+func (a computerInput) observed(app observedApp, out *Result) observedApp {
 	tree := strings.TrimSpace(out.Text) != ""
 	if a.Action == actionCombined && (!tree || len(out.Images) == 0) {
 		*out = Result{IsError: true, Text: "The desktop plugin returned an incomplete capture. Inspect or capture this app again before sending input."}
 	} else if !tree && len(out.Images) == 0 {
 		out.IsError = true
 		out.Text = "The desktop plugin returned no app state. Inspect or capture this app before sending input."
-	}
-	if policy != "" {
-		out.Text = policy + "\n" + out.Text
 	}
 	if out.IsError {
 		return observedApp{}

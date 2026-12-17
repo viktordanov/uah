@@ -125,6 +125,9 @@ func TestComputerIdleRead(t *testing.T) {
 				}
 				reply := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: freshManual}}}
 				text := "fresh observation"
+				if tc.name == "list" {
+					text = `[{"id":"org.fixture","displayName":"fresh observation","isRunning":false,"lastUsedDate":"private","useCount":12}]`
+				}
 				if tc.name == "combined" || tc.name == "screenshot" {
 					_, rest, found := strings.Cut(args.Code, `nodeRepl.write("`)
 					assert.True(t, found)
@@ -139,12 +142,19 @@ func TestComputerIdleRead(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, out.IsError, out.Text)
 			assert.EqualValues(t, 2, attempts.Load())
-			assert.EqualValues(t, 1, asked.Load())
+			if tc.name == "list" {
+				assert.Zero(t, asked.Load())
+				assert.Contains(t, out.Text, `"isRunning":false`)
+				assert.NotContains(t, out.Text, "private")
+				assert.NotContains(t, out.Text, "useCount")
+			} else {
+				assert.EqualValues(t, 1, asked.Load())
+			}
 			assert.EqualValues(t, 1, dispatch.Load())
 			assert.Equal(t, tc.name != "screenshot", strings.Contains(out.Text, "fresh observation"))
 			assert.Equal(t, tc.name == "combined" || tc.name == "screenshot", len(out.Images) == 1)
 			assert.NotContains(t, out.Text, "stale")
-			assert.Contains(t, out.Text, "Confirmations Policy")
+			assert.NotContains(t, out.Text, "Confirmations Policy")
 			assert.NotContains(t, out.Text, "JavaScript")
 			assert.Equal(t, tc.name == "inspect" || tc.name == "combined", c.observed.hasTree)
 			assert.Equal(t, tc.name != "list", c.observed.access.ID == "com.apple.Notes")
@@ -159,7 +169,7 @@ func TestComputerIdleNotification(t *testing.T) {
 			err := r.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{ProgressToken: "unrelated", Progress: 1})
 			return idleError(), err
 		}
-		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "Notes"}}}, nil
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: `[{"id":"com.apple.Notes"}]`}}}, nil
 	}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
 	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
 	require.NoError(t, err)
@@ -445,4 +455,16 @@ func TestComputerIdleBudget(t *testing.T) {
 		assert.Equal(t, 2*time.Minute, time.Since(start))
 		assert.EqualValues(t, 2, sent.Load())
 	})
+}
+
+func TestComputerDiscoveryRejectsMalformedList(t *testing.T) {
+	for _, text := range []string{freshManual + `[{"id":"a","useCount":12}]`, `[null]`, `[{}]`, `[{"useCount":12}]`, `null`} {
+		c := new(Computer)
+		c.lifetime = t.Context()
+		out, err := c.publish(t.Context(), computerInput{Action: actionListApps}, observedApp{}, &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}})
+		require.NoError(t, err)
+		require.True(t, out.IsError)
+		require.Equal(t, "Computer Use could not read the application list", out.Text)
+	}
+	require.Equal(t, "[]", discoveredApps(&sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "[]"}}}).Text)
 }

@@ -90,7 +90,7 @@ func TestComputerCombinedObservation(t *testing.T) {
 		&sdk.TextContent{Text: "old tree" + a.boundary + "new tree"},
 		&sdk.ImageContent{MIMEType: "image/png", Data: []byte("png")},
 	}})
-	app := a.observed(observedApp{}, &out, "")
+	app := a.observed(observedApp{}, &out)
 	require.False(t, out.IsError)
 	require.Equal(t, "new tree", out.Text)
 	require.Len(t, out.Images, 1)
@@ -131,7 +131,7 @@ func TestComputerTruncatedBaseline(t *testing.T) {
 	a := computerInput{Action: actionInspect, App: "Fixture"}
 	for _, size := range []int{100, operation.DefaultMaxOutputLength - 1, operation.DefaultMaxOutputLength + 1} {
 		out := Result{Text: strings.Repeat("界", size)}
-		app := a.observed(observedApp{}, &out, "policy")
+		app := a.observed(observedApp{}, &out)
 		_, truncated := operation.BoundOutput(out.Text, operation.DefaultMaxOutputLength)
 		require.Equal(t, !truncated, app.hasTree)
 	}
