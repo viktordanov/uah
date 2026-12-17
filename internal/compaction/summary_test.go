@@ -136,6 +136,26 @@ func TestInUse_CountsWhatCameAfterTheLastResponse(t *testing.T) {
 	assert.Equal(t, int64((7_373+1+3)/4), compaction.EstimateTokens([]llm.Item{image}))
 }
 
+func TestSummarize_BudgetsOnlyTheHistoryItSends(t *testing.T) {
+	srv := fakellm.New(t, fakellm.Reply{Text: "S"})
+	schema := `{"Type":"function","Name":"docs","Description":"` + strings.Repeat("x", 8_000) + `"}`
+	answer := strings.Repeat("useful answer ", 150)
+	view := []llm.Item{
+		msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "task"),
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "find", Name: "tool_search", Search: true, Arguments: "{}"}},
+		{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "find", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultTool, Value: schema}}}},
+		call("read"), result("read", answer),
+	}
+	_, err := compaction.Summarize(t.Context(), compaction.SummaryCall{
+		Adapter: client(t, srv), Model: "gpt-test", Window: 1_600, Prompt: "Summarize",
+	}, view)
+	require.NoError(t, err)
+	req := srv.Requests()[0]
+	assert.Equal(t, []string{"read"}, req.CallIDs)
+	assert.Equal(t, []string{answer}, req.ToolOutputs)
+	assert.True(t, view[2].Data.(llm.ToolCall).Search, "the stored history stays intact")
+}
+
 func TestSummarize_StubsTheNewestOutputsBeforeDroppingItems(t *testing.T) {
 	srv := fakellm.New(t, fakellm.Reply{Text: "S"})
 	view := append([]llm.Item{msg(llm.RoleSystem, "sys"), msg(llm.RoleUser, "the task")}, calls(3, func(int) int { return 400 })...)
