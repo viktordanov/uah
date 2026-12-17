@@ -277,26 +277,31 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *approvedCommand, mode sandbox.Mode, background bool, d approval.Decision) submit {
 	switch d.Run {
 	case approval.Unsandboxed:
-		return b.withCache(command, script, func(tc tool.Context) tool.CallStatus {
-			if background {
-				return startShell(tc, call.CallID, command, b.plainShell, b.cwd)
-			}
+		return b.withCache(command, script, func() (submit, error) {
+			return func(tc tool.Context) tool.CallStatus {
+				if background {
+					return startShell(tc, call.CallID, command, b.plainShell, b.cwd)
+				}
 
-			return b.Translator.Translate(tc, call)
+				return b.Translator.Translate(tc, call)
+			}, nil
 		})
 	case approval.Sandboxed:
 		// The shell for the grants when the command starts, not when it
 		// was decided: one dropped meanwhile must not reach it.
-		return b.withCache(command, script, func(tc tool.Context) tool.CallStatus {
+		return b.withCache(command, script, func() (submit, error) {
 			box, err := b.box(mode)
 			if err != nil {
-				return tool.ErrorStatus(err.Error(), 0)
-			}
-			if background {
-				return startShell(tc, call.CallID, command, cmp.Or(box.shell, b.plainShell), b.cwd)
+				return nil, err
 			}
 
-			return box.Translate(tc, call)
+			return func(tc tool.Context) tool.CallStatus {
+				if background {
+					return startShell(tc, call.CallID, command, cmp.Or(box.shell, b.plainShell), b.cwd)
+				}
+
+				return box.Translate(tc, call)
+			}, nil
 		})
 	case approval.Deny:
 	}
@@ -305,22 +310,31 @@ func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *
 }
 
 // Prepare a requested cache only when an approved command actually
-// starts. Prefetch and denied requests leave scratch untouched.
-func (b sandboxedBash) withCache(command string, script *approvedCommand, run submit) submit {
+// starts. Prefetch and denied requests leave scratch untouched. A desktop
+// approval is checked after that preparation and the shell's, which can
+// block, right before the launch submits the shell.
+func (b sandboxedBash) withCache(command string, script *approvedCommand, prepare func() (submit, error)) submit {
 	return func(tc tool.Context) tool.CallStatus {
-		if script != nil {
-			if err := script.check(); err != nil {
-				return tool.ErrorStatus(err.Error(), 0)
-			}
-			tc = desktopSubmit{Context: tc, commands: b.commands, approved: script}
+		if script != nil && !script.live() {
+			return tool.ErrorStatus(errDesktopChanged.Error(), 0)
 		}
 		if b.cache != nil {
 			if err := b.cache(command); err != nil {
 				return tool.ErrorStatus(err.Error(), 0)
 			}
 		}
+		launch, err := prepare()
+		if err != nil {
+			return tool.ErrorStatus(err.Error(), 0)
+		}
+		if script != nil {
+			if err := script.check(); err != nil {
+				return tool.ErrorStatus(err.Error(), 0)
+			}
+			tc = desktopSubmit{Context: tc, commands: b.commands, approved: script}
+		}
 
-		return run(tc)
+		return launch(tc)
 	}
 }
 

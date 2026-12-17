@@ -12,6 +12,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 type shellPlanContext struct {
@@ -130,4 +131,23 @@ func TestBashRefusedOnBothPaths(t *testing.T) {
 		assert.NotEmpty(t, status.Error, "plain %s", arguments)
 		assert.Empty(t, tc.specs, arguments)
 	}
+}
+
+// TestDesktopCheckAfterPreparation: a clear while the command's cache is
+// prepared refuses the desktop command before its shell is submitted.
+func TestDesktopCheckAfterPreparation(t *testing.T) {
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	script := computer.NewCommand("echo one")
+	approved := &approvedCommand{command: "echo one", generation: script.Generation(), script: script}
+	tc := &shellPlanContext{}
+	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir(), commands: newCommands(t.Context(), 0)}
+	b.cache = func(string) error {
+		computer.ForgetObservation()
+		return nil
+	}
+	call := llm.ToolCall{Arguments: `{"command":"echo one","background":true}`}
+	run := b.submitCommand(call, "echo one", approved, "", true, approval.Decision{Run: approval.Unsandboxed})
+	require.Equal(t, errDesktopChanged.Error(), run(tc).Error)
+	require.Empty(t, tc.specs, "no shell submitted")
 }
