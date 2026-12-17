@@ -16,7 +16,7 @@ func TestEscaped(t *testing.T) {
 		`grep -E 'a\tb' \; ls`:      `grep -E 'a\tb' \; ls`,
 		"line one\n\tline two":      "line one\n\tline two",
 		"bell\x07 esc\x1b[2J":       "bell␇ esc␛[2J",
-		"del\x7f csi\u009b":           "del␡ csi⟨U+009B⟩",
+		"del\x7f csi\u009b":         "del␡ csi⟨U+009B⟩",
 		"rlo‮ iso⁦":                 "rlo⟨U+202E⟩ iso⟨U+2066⟩",
 		"picture ␇ angle ⟨x⟩":       "picture ⟨U+2407⟩ angle ⟨U+27E8⟩x⟨U+27E9⟩",
 		`literal \x07 and ⟨U+0007⟩`: `literal \x07 and ⟨U+27E8⟩U+0007⟨U+27E9⟩`,

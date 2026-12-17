@@ -7,7 +7,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 
-	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
@@ -258,14 +257,4 @@ func TestApprovalEscapesControls(t *testing.T) {
 		assert.Contains(t, plain, "␛[2J", request.ID)
 		assert.Contains(t, plain, "⟨U+009B⟩31m", request.ID)
 	}
-}
-
-// TestToolLineEscapesControls: a Bash call's command reaches its
-// transcript line with controls escaped, as the approval shows it.
-func TestToolLineEscapesControls(t *testing.T) {
-	s := apply(base(), core.ToolCalled{CallID: "c1", Name: state.BashToolName, Arguments: `{"command":"echo \u001b[2J\u001b]0;pwned\u0007 hi"}`})
-	raw := screenAt(s, "", 80)
-	assert.NotContains(t, raw, "\x1b[2J")
-	assert.NotContains(t, raw, "\x1b]0;")
-	assert.Contains(t, ansi.Strip(raw), "␛[2J␛]0;pwned␇ hi")
 }

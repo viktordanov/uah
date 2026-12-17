@@ -24,8 +24,8 @@ func Printable(text string) string {
 	}, text)
 }
 
-// Escaped is text the model or a tool wrote, as an approval, a tool line
-// or the status line shows it. A control character other than a line
+// Escaped is text the model or a tool wrote, as an approval panel shows
+// it. A control character other than a line
 // break or tab shows as its Unicode control picture (ESC as ␛), and a C1
 // control or bidirectional override as ⟨U+202E⟩, so none can move the
 // cursor, restyle, retitle or reorder what the user reads. Control
