@@ -400,6 +400,9 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req *toolbridge.R
 // Desktop calls use the run's app consent path, never the MCP approval
 // cache. A hook can block or rewrite a call but cannot authorize it.
 func (br *bridge) callComputer(ctx context.Context, s bridgeState, req *toolbridge.Request) toolbridge.Response {
+	if s.desktop == nil {
+		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
+	}
 	peer, _ := ctx.Value(commandKey{}).(string)
 	script := s.desktop.scriptFor(ctx, peer)
 	if script == nil {
