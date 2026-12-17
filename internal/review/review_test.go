@@ -450,3 +450,24 @@ func TestReview_CancelStopsToolDispatch(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, reads)
 }
+
+// TestReview_SettleKeepsTheDeadline: settlement runs within the review's
+// deadline, and an allow that settles after it is a fail-closed deny.
+func TestReview_SettleKeepsTheDeadline(t *testing.T) {
+	srv := fakellm.New(t, fakellm.Reply{Text: `{"outcome":"allow"}`})
+	r := review.New(client(t, srv), review.Config{Model: "codex-auto-review", Effort: llm.ReasoningEffortLow, Timeout: 200 * time.Millisecond})
+	req := sample()
+	req.Settle = func(ctx context.Context, v review.Verdict) review.Verdict {
+		_, ok := ctx.Deadline()
+		assert.True(t, ok, "settlement gets the review's deadline")
+		<-ctx.Done()
+
+		return v
+	}
+
+	v, err := r.Review(context.Background(), req)
+
+	require.NoError(t, err)
+	assert.Equal(t, review.Deny, v.Outcome)
+	assert.True(t, v.Failed)
+}

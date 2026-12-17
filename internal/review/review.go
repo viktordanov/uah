@@ -180,12 +180,23 @@ func (r *Reviewer) Review(ctx context.Context, req Request) (Verdict, error) {
 	if open {
 		return Verdict{Outcome: AskUser, Reason: "auto-review denied too many actions in a row; the user decides"}, nil
 	}
-	v := r.review(ctx, req)
-	if req.Settle != nil && ctx.Err() == nil {
-		v = req.Settle(ctx, v)
+	// The deadline bounds the whole review, settlement included: every
+	// model call and every command, a read_file among them, runs within
+	// what is left of it.
+	deadline := time.Now().Add(r.cfg.Timeout)
+	rctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	v := r.review(rctx, req, deadline)
+	if req.Settle != nil && rctx.Err() == nil {
+		v = req.Settle(rctx, v)
 	}
 	if ctx.Err() != nil {
 		return Verdict{}, fmt.Errorf("failed to review: %w", ctx.Err())
+	}
+	if err := rctx.Err(); err != nil && !v.Failed {
+		late := failed(err, v.Usage)
+		late.Delta, late.Forked, late.Commands = v.Delta, v.Forked, v.Commands
+		v = late
 	}
 	r.mu.Lock()
 	r.breaker.Record(v.Outcome == Deny)
@@ -201,7 +212,7 @@ func (r *Reviewer) Reset() {
 	r.mu.Unlock()
 }
 
-func (r *Reviewer) review(ctx context.Context, req Request) Verdict {
+func (r *Reviewer) review(ctx context.Context, req Request, deadline time.Time) Verdict {
 	instructions := Instructions(cmp.Or(req.Policy, r.cfg.Policy), req.Run != nil)
 	if req.Action.DesktopScript {
 		instructions += `
@@ -241,11 +252,6 @@ The foreground Bash command and its children request Computer Use access. They c
 	if req.SessionID != "" {
 		call.CacheKey = "uah-review-" + req.SessionID
 	}
-	deadline := time.Now().Add(r.cfg.Timeout)
-	// The deadline bounds the whole review: every model call and every
-	// command, a read_file among them, runs within what is left of it.
-	ctx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
 	var usage llm.Usage
 	var err error
 	commands := 0

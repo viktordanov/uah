@@ -297,25 +297,37 @@ func scriptText(input []byte) string {
 
 // unreadablePinned reports what a file the reviewer read does that
 // dynamicCode flags, or that the reviewer saw it only in part, or
-// errScriptChanged.
+// errScriptChanged. Every hashed file is checked for a change first, so a
+// changed script is denied whatever order the reviewer read in.
 func unreadablePinned(ctx context.Context, files []review.FileEvidence) (string, error) {
+	what := ""
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if f.Partial {
-			return "the auto-reviewer could not read all of " + f.Path, nil
+		if f.Hash == "" { // over the reader's cap: no hash to compare
+			if what == "" {
+				what = "the auto-reviewer could not read all of " + f.Path
+			}
+
+			continue
 		}
 		data, ok := readPinned(f)
 		if !ok {
 			return "", errScriptChanged
 		}
-		if what := unreadable(string(data)); what != "" {
-			return f.Path + " " + what, nil
+		switch {
+		case what != "":
+		case f.Partial:
+			what = "the auto-reviewer could not read all of " + f.Path
+		default:
+			if u := unreadable(string(data)); u != "" {
+				what = f.Path + " " + u
+			}
 		}
 	}
 
-	return "", nil
+	return what, nil
 }
 
 const scriptChanged = "Desktop context or permission mode changed before command submission; submit a fresh command."

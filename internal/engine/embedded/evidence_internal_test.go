@@ -223,3 +223,25 @@ func TestAutoScriptDynamicCode(t *testing.T) {
 	assert.Equal(t, review.Allow, v.Outcome)
 	assert.Empty(t, answer)
 }
+
+// TestUnreadablePinnedChecksEveryFile: a changed file is denied even when
+// an earlier read of it was partial, and a file over the reader's cap
+// only sends the script to the user.
+func TestUnreadablePinnedChecksEveryFile(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "task.sh")
+	require.NoError(t, os.WriteFile(script, []byte("echo safe\n"), 0o600))
+	page := pinned(t, script)
+	page.Partial = true
+	require.NoError(t, os.WriteFile(script, []byte("echo changed\n"), 0o600))
+
+	_, err := unreadablePinned(context.Background(), []review.FileEvidence{page, pinned(t, script)})
+
+	require.ErrorIs(t, err, errScriptChanged, "the partial page no longer matches")
+
+	big := review.FileEvidence{Path: filepath.Join(dir, "big.sh"), Partial: true}
+	what, err := unreadablePinned(context.Background(), []review.FileEvidence{big, pinned(t, script)})
+
+	require.NoError(t, err)
+	assert.Contains(t, what, "could not read all of")
+}
