@@ -371,3 +371,29 @@ func TestScriptInvalidatedDuringPreparation(t *testing.T) {
 		})
 	}
 }
+
+func TestScriptModeChangeDuringShellApproval(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	var prompts atomic.Int64
+	c.askScript = func(context.Context, approval.Prompt) approval.Answer {
+		prompts.Add(1)
+
+		return approval.Approve
+	}
+	mode := &modeCell{mode: approval.ModeAuto}
+	b := sandboxedBash{mode: mode, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}),
+		ask: func(context.Context, approval.Prompt) approval.Answer {
+			mode.set(approval.ModeWorkspace)
+
+			return approval.Approve
+		},
+	}
+	call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test","sandbox_permissions":"require_escalated"}`}
+	tc := &shellPlanContext{}
+	status := b.decide(c.requestScript(t.Context()), call)(tc)
+	require.Contains(t, status.Error, "mode changed")
+	require.Empty(t, tc.specs)
+	require.Zero(t, prompts.Load())
+}

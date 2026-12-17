@@ -257,6 +257,9 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 
 	var script *desktopSubmit
 	if args.Desktop {
+		if _, now := b.mode.snapshot(); now != revision {
+			return refuse(tool.ErrorStatus(scriptChanged, 0))
+		}
 		command, reason := b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments, d.Run == approval.Unsandboxed || !sandboxed)
 		if command == nil {
 			return refuse(tool.ErrorStatus(reason, 0))
