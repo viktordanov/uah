@@ -93,6 +93,15 @@ uah mcp approve docs                                    # print the current mode
 
 When the TUI asks about an MCP call, `a` ("Yes, and don't ask again for this tool") saves `approval_mode = "approve"` for the tool, and the session stops asking at once.
 
+**Keep a large catalog out of the initial prompt.** If the `docs` server has many tools you rarely use, add this to your configuration.
+
+```toml
+[tool_search]
+defer_servers = ["docs"]
+```
+
+With a [supported model](configuration.md#64-tool-search-tool_search), the agent searches the allowed tools locally and receives only the matching definitions. This can add a model turn. For a task that needs the server immediately, name it explicitly, for example `Use mcp__docs__search to find our release guide`. Leave frequent servers off the list. Set `defer_servers = []` to turn search off.
+
 The [MCP README](../internal/mcp/README.md) has the rest, and the [MCP design](design/mcp.md) the decisions.
 
 <sub>[↑ Back to top](#using-uah)</sub>

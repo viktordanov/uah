@@ -61,6 +61,18 @@ func TestNewSettingsComment(t *testing.T) {
 	}
 }
 
+func TestToolSearchExample(t *testing.T) {
+	i := slices.IndexFunc(NewSettings, func(n NewSetting) bool { return n.Key == "tool_search" })
+	require.NotEqual(t, -1, i)
+	example := NewSettings[i].Examples[0].TOML
+	assert.Equal(t, []string{"docs"}, load(t, example).ToolSearch.DeferServers)
+	for _, f := range []string{"../../docs/configuration.md", "../../docs/guide.md", "../systemskills/skills/uah-customization/SKILL.md"} {
+		doc, err := os.ReadFile(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(doc), "```toml\n"+example+"```", f)
+	}
+}
+
 // TestNewSettingsClaudeMatchesTheReference: the claude -p example has the
 // arguments of the one docs/configuration.md documents.
 func TestNewSettingsClaudeMatchesTheReference(t *testing.T) {

@@ -83,6 +83,7 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	}
 	disallowed := scope.disallowResources(req.DisallowedTools)
 	w.mcpRun = mcpRun{ready: catalog.Ready, tools: view, resources: bridgeResources(resources, disallowed)}
+	w.mcpRun.search = w.toolSearch(req, scope, view)
 	w.mcpRun.computer = w.computer(approvals, req, scope)
 	registry = withMCP(registry, w.mcpRun, gate)
 	if w.bridge != nil {

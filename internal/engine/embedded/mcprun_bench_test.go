@@ -67,3 +67,20 @@ func BenchmarkMCPRun(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkMCPSearch(b *testing.B) {
+	for _, n := range []int{8, 128, 512, 4096} {
+		catalog := benchmarkMCPTools(n)
+		for i := range catalog {
+			catalog[i].Deferred = true
+		}
+		s := toolSearch{tools: newRunTools(catalog)}
+		for _, query := range []string{"read_0001", "document", "missing"} {
+			b.Run(fmt.Sprintf("%d/%s", n, query), func(b *testing.B) {
+				for b.Loop() {
+					s.find(query, maxSearchHits)
+				}
+			})
+		}
+	}
+}

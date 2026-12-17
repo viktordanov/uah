@@ -184,7 +184,7 @@ func TestSetup_ToolPolicyResume(t *testing.T) {
 // TestToolPolicy_KnowsEveryTool keeps toolpolicy.Builtins in step with the
 // tools the engine offers, so a policy can name each of them.
 func TestToolPolicy_KnowsEveryTool(t *testing.T) {
-	names := append([]string{engine.QuestionToolName, "web_search", "Bash", "ViewImage", "SkillUse", patch.ToolName}, goal.ToolNames...)
+	names := append([]string{engine.QuestionToolName, "web_search", "tool_search", "Bash", "ViewImage", "SkillUse", patch.ToolName}, goal.ToolNames...)
 	names = append(names, mcp.ListResourcesTool, mcp.ListResourceTemplatesTool, mcp.ReadResourceTool)
 	names = append(names, embedded.ShellToolNames...)
 	names = append(names, engine.AdvisorToolName, mcp.ComputerTool)

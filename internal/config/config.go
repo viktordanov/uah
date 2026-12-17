@@ -154,6 +154,8 @@ type Config struct {
 	Hooks map[string][]Hook `toml:"hooks"`
 	// MCPServers are keyed by server name, in Codex's format.
 	MCPServers map[string]mcp.ServerConfig `toml:"mcp_servers"`
+	// ToolSearch opts individual MCP servers into model-side discovery.
+	ToolSearch ToolSearch `toml:"tool_search"`
 	// Codex's MCP OAuth keys: where logins are kept (auto, file, or
 	// keyring) and the callback `uah mcp login` listens on.
 	MCPOAuthCredentialsStore string `toml:"mcp_oauth_credentials_store"`
@@ -170,6 +172,11 @@ type Config struct {
 
 	// Projects are keyed by absolute workspace path.
 	Projects map[string]Project `toml:"projects"`
+}
+
+// ToolSearch selects configured servers by their exact names.
+type ToolSearch struct {
+	DeferServers []string `toml:"defer_servers"`
 }
 
 // Tools is Codex's [tools] table.

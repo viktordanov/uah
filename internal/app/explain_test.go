@@ -146,6 +146,7 @@ func TestExplainSources(t *testing.T) {
 			o: app.Origins{Layers: trusted(
 				config.Config{
 					Effort: "low", Model: "m", Fast: true, Approvals: config.Approvals{Allow: []string{"go test"}},
+					ToolSearch: config.ToolSearch{DeferServers: []string{"docs"}},
 					MCPServers: map[string]mcp.ServerConfig{"docs": {Command: "user-docs"}, "mine": {URL: "https://x"}},
 					Hooks:      map[string][]config.Hook{"Stop": {{Command: "user-stop"}}},
 				},
@@ -159,11 +160,11 @@ func TestExplainSources(t *testing.T) {
 			want: map[string]string{
 				"effort": "project file", "model": "user file", "fast": "user file",
 				"approvals.allow": "user file + project file", "approvals.forbid": "project file",
-				"mcp_servers.docs": "project file", "mcp_servers.mine": "user file", "hooks.Stop": "user file + project file",
+				"tool_search.defer_servers": "user file", "mcp_servers.docs": "project file", "mcp_servers.mine": "user file", "hooks.Stop": "user file + project file",
 				"shell_environment_policy.set": "project file", "projects.<workspace>.trusted": "user file",
 			},
 			vals: map[string]string{
-				"effort": "max", "approvals.allow": "[go test, make]", "mcp_servers.docs": "npx docs", "mcp_servers.mine": "https://x",
+				"effort": "max", "approvals.allow": "[go test, make]", "tool_search.defer_servers": "[docs]", "mcp_servers.docs": "npx docs", "mcp_servers.mine": "https://x",
 				"hooks.Stop": "[user-stop, project-stop]", "shell_environment_policy.set": `{A="1"}`, "projects.<workspace>.trusted": "true",
 			},
 		},

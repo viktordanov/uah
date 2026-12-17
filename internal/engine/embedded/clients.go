@@ -105,6 +105,7 @@ func newClient(name string, hc *http.Client, c ClientConfig, config responsesapi
 		// (resolve_reasoning_effort, protocol/src/openai_models/reasoning_effort.rs).
 		config.Extensions["reasoning"] = jsontext.Value(`{"effort":"disabled","summary":"auto"}`)
 	}
+
 	return clients.OpenResponses(name, remote, config)
 }
 

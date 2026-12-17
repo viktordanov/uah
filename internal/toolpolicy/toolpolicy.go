@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/goal"
@@ -23,7 +24,7 @@ import (
 // exposed name and the tool's own raw name (AllowsMCP), or every tool of a
 // server (mcp__<server>__*, or mcp__<server>).
 var Builtins = []string{
-	tool.BashName, tool.ViewImageName, tool.SkillUseName, patch.ToolName, webSearch, questionTool,
+	tool.BashName, tool.ViewImageName, tool.SkillUseName, patch.ToolName, webSearch, string(llm.ToolSearch), questionTool,
 	spawnAgent, "send_input", "wait_agent", "close_agent", "resume_agent",
 	"wait_shell", "kill_shell",
 	goal.GetToolName, goal.CreateToolName, goal.UpdateToolName,

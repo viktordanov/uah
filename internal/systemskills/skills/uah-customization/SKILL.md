@@ -1,6 +1,6 @@
 ---
 name: uah-customization
-description: How uah itself works and how to customize it - the prepared context a session starts with (context modules, `uah context`), prompts, hooks, skills, the advisor (`[advisor]`, `claude -p`), subagent questions (`[questions]`), and configuration layers. Use when the user asks about uah's behavior, a setting, or what a new version can do, or wants to add or change a context module, prompt, hook, skill, the advisor, or a setting.
+description: How uah itself works and how to customize it - the prepared context a session starts with (context modules, `uah context`), prompts, hooks, skills, the advisor (`[advisor]`, `claude -p`), subagent questions (`[questions]`), MCP tool search (`[tool_search]`), and configuration layers. Use when the user asks about uah's behavior, a setting, or what a new version can do, or wants to add or change a context module, prompt, hook, skill, the advisor, or a setting.
 ---
 
 # uah: context preparation and customization
@@ -132,6 +132,17 @@ Set `group_tool_calls` to false for individual commands and short diff previews.
 group_tool_calls = false
 pin_prompt = false
 ```
+
+## MCP tool search
+
+For a large, rarely used MCP server, check its configured name with `uah mcp list`. Put only existing server names in `[tool_search]`. For a server named `docs`, use this example.
+
+```toml
+[tool_search]
+defer_servers = ["docs"]
+```
+
+Off by default. A supported OpenAI or Codex model can ask for up to eight matching tool definitions at a time. This can add a model turn. Servers still connect normally and approvals stay in effect. Naming the server or a qualified tool in the prompt keeps that server's eligible tools direct. Other models get the direct definitions. A later layer replaces the list. Set `defer_servers = []` to disable discovery.
 
 ## Background compaction
 

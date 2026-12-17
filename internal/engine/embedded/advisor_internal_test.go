@@ -39,6 +39,23 @@ func advisorResult(id, text string) llm.Item {
 	return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}}
 }
 
+func TestAdvisorTranscriptOmitsDiscovery(t *testing.T) {
+	var l lastRequests
+	req := llm.Request{Input: []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "a", Search: true, Name: toolSearchName}},
+		{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "a", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultTool, Value: "schema"}}}},
+		advisorCall("a", "mcp__docs__read"), advisorResult("a", "actual result"),
+	}}
+	l.recorder("s").record(req, llm.Response{Output: []llm.Item{advisorCall("adv", toolAdvisor)}}, "high", remoteItem{})
+	tr, ok := l.transcript("s", "adv")
+	require.True(t, ok)
+	require.Equal(t, []llm.Item{
+		advisorCall("a", "mcp__docs__read"), advisorResult("a", "actual result"),
+		advisorCall("adv", toolAdvisor), advisorResult("adv", advisorOwnResult),
+	}, tr.items)
+	require.Len(t, req.Input, 4)
+}
+
 // TestLastRequests_Transcript: the advisor reads the last request without
 // its system message, then the response up to its own call, with a
 // placeholder for each call still without a result, and the request's

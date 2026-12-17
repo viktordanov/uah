@@ -11,11 +11,11 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 )
 
-type shellPlanContext struct {
+type testOperationContext struct {
 	specs []operation.Spec
 }
 
-func (c *shellPlanContext) Submit(spec operation.Spec) operation.ID {
+func (c *testOperationContext) Submit(spec operation.Spec) operation.ID {
 	c.specs = append(c.specs, spec)
 
 	return "wait-1"
@@ -39,7 +39,7 @@ func TestShellWaitTimeout(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			call := llm.ToolCall{Name: toolWaitShell, Arguments: `{"shell_ids":["shell-1"]` + tt.extra + `}`}
-			ctx := &shellPlanContext{}
+			ctx := &testOperationContext{}
 			status := (shellTranslator{name: toolWaitShell, offered: true, maxWait: tt.maxWait}).Translate(ctx, call)
 			require.Empty(t, status.Error)
 			require.Len(t, ctx.specs, 1)

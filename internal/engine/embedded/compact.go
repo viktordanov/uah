@@ -216,6 +216,10 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 		return llm.Response{}, err
 	}
 	defer c.endResponse(ctx)
+	if d := c.next.discovery; d != nil {
+		// Attribute the provider count to the actual tool set after a live switch.
+		req.Tools = d.forModel(req.Tools, c.next.currentModel())
+	}
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {
 		c.mu.Lock()
@@ -365,6 +369,10 @@ func (c *compactor) estimatorLocked(tools []llm.Tool) compaction.Estimator {
 // compaction, but cannot establish the size of the final Bash schema.
 func (c *compactor) estimateToolsLocked(tools []llm.Tool, allowUnkeyed bool) compaction.Estimator {
 	est := compaction.Estimator{Model: c.next.currentModel(), Reasoned: c.reasoned}
+	if d := c.next.discovery; d != nil {
+		tools = d.forModel(tools, est.Model)
+		allowUnkeyed = false // an older turn may have offered a very different catalog
+	}
 	if c.toolsKnown && (allowUnkeyed && c.toolKey == "" || c.toolKey == toolsKey(tools)) {
 		est.Tools = c.toolTokens
 	} else {

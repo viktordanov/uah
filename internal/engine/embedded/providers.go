@@ -95,6 +95,7 @@ func DefaultProviders() []Provider {
 				if p.Name == codexauth.Provider {
 					return codexClient(c)
 				}
+
 				return responsesClient(p.Name, c)
 			},
 		})

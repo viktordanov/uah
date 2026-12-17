@@ -21,6 +21,7 @@ type mcpRun struct {
 	computer   *mcp.Computer // shared with foreground commands through the bridge
 	ready      []string
 	tools      runTools
+	search     *toolSearch
 	resources  []string
 }
 
