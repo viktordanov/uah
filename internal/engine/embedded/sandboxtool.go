@@ -19,7 +19,6 @@ import (
 	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
-	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/sandbox"
 	uahsession "github.com/viktordanov/uah/internal/session"
 )
@@ -185,15 +184,6 @@ func (w *wiring) sandboxedBash(req core.Request, opsDir, realShell string) (tool
 // available reports whether this system has a sandbox.
 func (b sandboxedBash) available() bool { return b.boxes != nil }
 
-// current is the sandbox mode the next command runs in and its
-// translator: the unsandboxed one in yolo mode or without a sandbox.
-func (b sandboxedBash) current() (sandbox.Mode, sandboxShell, error) {
-	mode := b.mode.get().Sandbox()
-	box, err := b.box(mode)
-
-	return mode, box, err
-}
-
 // box is the mode's translator for the grants as they are now.
 func (b sandboxedBash) box(mode sandbox.Mode) (sandboxShell, error) {
 	if b.boxes != nil {
@@ -230,25 +220,13 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 		return refuse(tool.ErrorStatus("computer_use requires a new foreground Bash call with a justification and an active desktop bridge", 0))
 	}
 
-	if !args.Desktop {
-		return b.decideCommand(ctx, call, args)
-	}
-	// Prefetch may hold the decision behind another unresolved call.
-	// A mode change before submission invalidates both permissions.
-	_, revision := b.mode.snapshot()
-	run := b.decideCommand(ctx, call, args)
-
-	return func(tc tool.Context) tool.CallStatus {
-		if _, now := b.mode.snapshot(); now != revision {
-			return tool.ErrorStatus("Permission mode changed before desktop command submission; submit a fresh command.", 0)
-		}
-
-		return run(tc)
-	}
+	return b.decideCommand(ctx, call, args)
 }
 
 func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, args bashRequest) submit {
-	mode, box, err := b.current()
+	permission, revision := b.mode.snapshot()
+	mode := permission.Sandbox()
+	box, err := b.box(mode)
 	sandboxed := box.shell != ""
 	escalated := args.Permissions == permEscalated && sandboxed
 	if err == nil && escalated && b.grantWorktrees(mode, args.Command) {
@@ -277,19 +255,19 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 		_, _ = fmt.Fprintf(b.warn, "embedded: %s\n", d.Reason)
 	}
 
-	var script *mcp.ComputerCommand
+	var script *desktopSubmit
 	if args.Desktop {
-		var reason string
-		script, reason = b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments, d.Run == approval.Unsandboxed || !sandboxed)
-		if script == nil {
+		command, reason := b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments, d.Run == approval.Unsandboxed || !sandboxed)
+		if command == nil {
 			return refuse(tool.ErrorStatus(reason, 0))
 		}
+		script = &desktopSubmit{commands: b.commands, command: command, mode: b.mode, revision: revision}
 	}
 
 	return b.submitCommand(call, args.Command, script, mode, background, d)
 }
 
-func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *mcp.ComputerCommand, mode sandbox.Mode, background bool, d approval.Decision) submit {
+func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *desktopSubmit, mode sandbox.Mode, background bool, d approval.Decision) submit {
 	switch d.Run {
 	case approval.Unsandboxed:
 		return b.withCache(command, script, func(tc tool.Context) tool.CallStatus {
@@ -321,13 +299,12 @@ func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *
 
 // Prepare a requested cache only when an approved command actually
 // starts. Prefetch and denied requests leave scratch untouched.
-func (b sandboxedBash) withCache(command string, script *mcp.ComputerCommand, run submit) submit {
+func (b sandboxedBash) withCache(command string, script *desktopSubmit, run submit) submit {
 	return func(tc tool.Context) tool.CallStatus {
 		if script != nil {
-			if !script.Current() {
-				return tool.ErrorStatus("desktop context changed before command submission", 0)
+			if _, now := script.mode.snapshot(); now != script.revision || !script.command.Current() {
+				return tool.ErrorStatus(scriptChanged, 0)
 			}
-			tc = desktopSubmit{Context: tc, commands: b.commands, command: script}
 		}
 		if b.cache != nil {
 			if err := b.cache(command); err != nil {
@@ -335,7 +312,17 @@ func (b sandboxedBash) withCache(command string, script *mcp.ComputerCommand, ru
 			}
 		}
 
-		return run(tc)
+		if script == nil {
+			return run(tc)
+		}
+		guard := *script
+		guard.Context = tc
+		status := run(&guard)
+		if guard.stale {
+			return tool.ErrorStatus(scriptChanged, 0)
+		}
+
+		return status
 	}
 }
 

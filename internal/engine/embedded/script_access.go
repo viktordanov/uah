@@ -111,6 +111,8 @@ func (c *commands) approveScript(ctx context.Context, command, reason, args stri
 	return script, ""
 }
 
+const scriptChanged = "Desktop context or permission mode changed before command submission; submit a fresh command."
+
 // Submit generates the operation ID. Only a shell with this exact ID
 // receives access at Add, never another invocation of the same command.
 type desktopSubmit struct {
@@ -118,17 +120,29 @@ type desktopSubmit struct {
 
 	commands *commands
 	command  *mcp.ComputerCommand
+	mode     *modeCell
+	revision uint64
+	stale    bool
 }
 
-func (s desktopSubmit) Submit(spec operation.Spec) operation.ID {
+func (s *desktopSubmit) Submit(spec operation.Spec) operation.ID {
+	// Cache preparation or building a sandbox may have blocked. Serialize
+	// the coordinator's in-memory append with both /clear and mode changes.
+	s.commands.mu.Lock()
+	defer s.commands.mu.Unlock()
+	s.mode.mu.Lock()
+	defer s.mode.mu.Unlock()
+	if s.mode.revision != s.revision || !s.command.Current() {
+		s.stale = true
+
+		return ""
+	}
 	id := s.Context.Submit(spec)
 	if spec.Type == operation.TypeShell {
-		s.commands.mu.Lock()
 		if s.commands.approved == nil {
 			s.commands.approved = make(map[operation.ID]*mcp.ComputerCommand)
 		}
 		s.commands.approved[id] = s.command
-		s.commands.mu.Unlock()
 	}
 
 	return id
