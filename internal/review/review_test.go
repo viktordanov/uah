@@ -323,3 +323,34 @@ func TestReview_RunsReadOnlyCommands(t *testing.T) {
 	assert.Contains(t, reqs[1].ToolOutputs[0], "Process exited with code 0")
 	assert.Contains(t, reqs[1].ToolOutputs[0], "main.o")
 }
+
+// TestReview_DesktopEvidence: a desktop review's verdict carries the file
+// reads of every attempt, also one whose answer was malformed, and the
+// next desktop review starts a conversation of its own, so no earlier
+// read_file result stands in for a pinned one.
+func TestReview_DesktopEvidence(t *testing.T) {
+	allow := fakellm.Reply{Text: `{"outcome":"allow"}`}
+	r, srv := newReviewer(t, fakellm.Reply{Calls: []fakellm.Call{{Name: "read_file", Args: `{"path":"task.sh"}`}}},
+		fakellm.Reply{Text: "allow"}, allow, allow)
+	req := sample()
+	req.Conversation = &review.Conversation{}
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(context.Context, string) (string, string, []byte, error) {
+		return "/ws/task.sh", "/ws/task.sh", []byte("touch x\n"), nil
+	}
+	ctx := context.Background()
+
+	v, err := r.Review(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, review.Allow, v.Outcome)
+	require.Len(t, v.Evidence, 1, "the malformed attempt's read")
+	assert.False(t, v.Evidence[0].Partial)
+
+	v, err = r.Review(ctx, req)
+	require.NoError(t, err)
+	assert.False(t, v.Delta, "a fresh conversation")
+	assert.Empty(t, v.Evidence)
+	reqs := srv.Requests()
+	assert.Len(t, reqs[len(reqs)-1].UserTexts, 1)
+}

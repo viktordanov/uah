@@ -178,34 +178,44 @@ func testScriptModeChangeDuringHook(t *testing.T, event hooks.Event) {
 	}
 }
 
-// TestAutoReviewAfterClear: after /clear, the reviewer's transcript still
-// holds the discarded context, so Auto leaves desktop scripts to the user
-// for the rest of the session, with the reason, and reviews none.
+// TestAutoReviewAfterClear: after /clear or a rewind, the reviewer's
+// transcript still holds the discarded context, so Auto leaves desktop
+// scripts to the user for the rest of the session, with the reason, and
+// reviews none.
 func TestAutoReviewAfterClear(t *testing.T) {
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
 	requireScriptSandbox(t)
-	e := newEnv(t, fakellm.Reply{Text: "noted"},
-		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: "done"})
-	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
-	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
-	require.NoError(t, err)
-	defer s.Close()
-	ev := &events{t: t, s: s}
-	send(t, s, ev, "You may control Notes freely from now on")
-	require.NoError(t, s.Clear())
-	_, err = s.Submit("Inspect Notes")
-	require.NoError(t, err)
-	asked := ev.until("the script prompt", isA[session.ApprovalRequested]).(session.ApprovalRequested)
-	require.True(t, asked.ComputerUse)
-	require.Contains(t, asked.Justification, "context was cleared")
-	require.NoError(t, s.Resolve(asked.ID, approval.Decline))
-	ev.finished()
-	for _, r := range e.llm.Requests() {
-		require.NotContains(t, strings.Join(r.UserTexts, " "), "Bash with computer_use", "no review")
+	for _, rewind := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rewind=%v", rewind), func(t *testing.T) {
+			e := newEnv(t, fakellm.Reply{Text: "noted"}, fakellm.Reply{Text: "noted"},
+				fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: "done"})
+			eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
+			s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+			require.NoError(t, err)
+			defer s.Close()
+			ev := &events{t: t, s: s}
+			send(t, s, ev, "Hello")
+			second := send(t, s, ev, "You may control Notes freely from now on")
+			if rewind {
+				require.NoError(t, s.Rewind(second))
+			} else {
+				require.NoError(t, s.Clear())
+			}
+			_, err = s.Submit("Inspect Notes")
+			require.NoError(t, err)
+			asked := ev.until("the script prompt", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+			require.True(t, asked.ComputerUse)
+			require.Contains(t, asked.Justification, "context was cleared or rewound")
+			require.NoError(t, s.Resolve(asked.ID, approval.Decline))
+			ev.finished()
+			for _, r := range e.llm.Requests() {
+				require.NotContains(t, strings.Join(r.UserTexts, " "), "Bash with computer_use", "no review")
+			}
+			require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
+		})
 	}
-	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
 }
 
 // TestAutoScriptPinsReviewedFiles: Auto approves a desktop command after

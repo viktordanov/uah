@@ -48,8 +48,8 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 					return approval.DeclineBecause("Desktop command too long to review in full. Submit a shorter command or put the script in a file the reviewer can inspect.")
 				}
 				// The user decides what the reviewer cannot judge.
-				if w.e.transcript(w.l.Request.SessionID).wasCleared() {
-					return approval.AskUserBecause("Auto did not decide: context was cleared in this session, so desktop scripts need your approval.")
+				if w.e.transcript(w.l.Request.SessionID).discardedContext() {
+					return approval.AskUserBecause("Auto did not decide: context was cleared or rewound in this session, so desktop scripts need your approval.")
 				}
 				if what := unreadable(scriptText(p.Input)); what != "" {
 					return approval.AskUserBecause("Auto did not decide: the command " + what + ".")
@@ -253,11 +253,11 @@ var dynamicCode = []struct {
 }{
 	{"evaluates code (eval)", regexp.MustCompile(`\beval\b`)},
 	{"runs code from a string (exec, compile)", regexp.MustCompile(`\b(?:exec|compile)\s*\(`)},
-	{"runs code from a string (node -e)", regexp.MustCompile(`\bnode\b[^\n;|&]*?\s(?:-e|-p|--eval|--print)\b`)},
-	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\b[^\n;|&]*?\s-[A-Za-z]*c\b`)},
-	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\b[^\n;|&]*?\s-[A-Za-z]*c\s+[^'\s]`)},
+	{"runs code from a string (node -e)", regexp.MustCompile(`\bnode\b[^\n;|&]*?\s(?:-[A-Za-z]*[ep][A-Za-z]*|--eval|--print)\b`)},
+	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\b`)},
+	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\s+[^'\s]`)},
 	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`)},
-	{"decodes base64", regexp.MustCompile(`\bbase64\s+(?:-[A-Za-z]*[dD]|--decode)\b|\bb64decode\b|\batob\s*\(`)},
+	{"decodes base64", regexp.MustCompile(`\bbase64\b[^\n;|&]*?\s(?:-[A-Za-z]*[dD][A-Za-z]*|--decode)\b|\bb64decode\b|\batob\s*\(`)},
 }
 
 // unreadable reports what a text does that dynamicCode flags, or "".
@@ -287,12 +287,12 @@ func scriptText(input []byte) string {
 // errScriptChanged.
 func unreadablePinned(files []review.FileEvidence) (string, error) {
 	for _, f := range files {
-		data, ok := readPinned(f)
-		switch {
-		case !ok:
-			return "", errScriptChanged
-		case f.Partial:
+		if f.Partial {
 			return "the auto-reviewer could not read all of " + f.Path, nil
+		}
+		data, ok := readPinned(f)
+		if !ok {
+			return "", errScriptChanged
 		}
 		if what := unreadable(string(data)); what != "" {
 			return f.Path + " " + what, nil

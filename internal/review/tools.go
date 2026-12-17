@@ -178,7 +178,9 @@ func readCall(ctx context.Context, read Reader, call llm.ToolCall, l Limits) (st
 	asked, resolved, data, err := read(ctx, args.Path)
 	switch {
 	case errors.Is(err, ErrFileTooLarge):
-		return "uah did not read " + args.Path + ": " + err.Error() + ". Its content cannot be pinned; deny an action that depends on it.", nil
+		// Never covered: an approval that follows goes to the user.
+		return "uah did not read " + args.Path + ": " + err.Error() + ". Its content cannot be pinned; deny an action that depends on it.",
+			&FileEvidence{Path: args.Path, Partial: true, lines: 1, first: 1}
 	case err != nil:
 		return "uah could not read " + args.Path + ": " + err.Error(), nil
 	}

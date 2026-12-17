@@ -200,8 +200,10 @@ func (r *Reviewer) review(ctx context.Context, req Request) Verdict {
 		instructions += `
 The foreground Bash command and its children request Computer Use access. They can read and control apps through uah tool using existing grants. Assess the actual script: read it, and every file its behavior depends on, with read_file in this review. uah pins only the files read_file read: if one changes before the command runs, the approval is refused. Files you only read with exec_command are not pinned. If an output was truncated or dropped, read the omitted part in smaller pieces before you decide. Deny if the behavior or purpose cannot be established, including when you could not read all of the script. This decision cannot grant app permission.`
 	}
+	// A desktop review starts a conversation of its own: an earlier
+	// review's read_file results would be file contents no hash pins.
 	conv := req.Conversation
-	if conv == nil {
+	if conv == nil || req.Action.DesktopScript {
 		conv = &Conversation{}
 	}
 	cp, trunk := conv.begin(settingsKey(r.cfg, instructions))
@@ -236,18 +238,22 @@ The foreground Bash command and its children request Computer Use access. They c
 	var usage llm.Usage
 	var err error
 	commands := 0
+	// evidence is every attempt's file reads: a retry's verdict is checked
+	// against what the earlier attempts read too.
+	var evidence []FileEvidence
 	for range maxAttempts {
 		var t turn
 		t, err = r.turn(ctx, call, base, req.Run, read, deadline)
 		usage = addUsage(usage, t.usage)
 		commands += t.commands
+		evidence = append(evidence, t.evidence...)
 		if err != nil && !errors.Is(err, llmcall.ErrNoText) {
 			break
 		}
 		if err == nil {
 			var v Verdict
 			if v, err = Parse(t.text); err == nil {
-				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, covered(t.evidence)
+				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, covered(evidence)
 				next = &checkpoint{
 					key: cp.key, history: append(base, t.items...), cursor: req.Transcript.End(),
 					reviews: cp.reviews + 1, reminded: delta || cp.reminded, tokens: t.lastInput,

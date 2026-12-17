@@ -440,9 +440,9 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	}
 	// A clear accepted between runs starts this run; a live one is
 	// recorded at acceptance (acceptClear).
-	c.markCleared = w.e.transcript(w.l.Request.SessionID).markCleared
+	c.markDiscarded = w.e.transcript(w.l.Request.SessionID).markDiscarded
 	if first == compaction.TriggerClear {
-		c.markCleared()
+		c.markDiscarded()
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary

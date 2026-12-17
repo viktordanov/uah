@@ -45,9 +45,9 @@ type transcript struct {
 	// onUserRun is which run set it (setOnUser).
 	onUser    func()
 	onUserRun uint64
-	// cleared is set at the session's first accepted /clear (markCleared)
-	// and never unset.
-	cleared bool
+	// discarded is set at the session's first accepted /clear or rewind
+	// (markDiscarded) and never unset.
+	discarded bool
 
 	conv review.Conversation
 }
@@ -155,22 +155,23 @@ func (t *transcript) snapshot() review.Transcript {
 	return out
 }
 
-// markCleared records that a /clear was accepted in the session. The
-// main agent's context then no longer matches this transcript, which
-// still holds the discarded context's words, so desktop scripts go to
-// the user for the rest of the session (cleared).
-func (t *transcript) markCleared() {
+// markDiscarded records that a /clear or a rewind discarded context in
+// the session. The main agent's context then no longer matches this
+// transcript, which still holds the discarded words, so desktop scripts
+// go to the user for the rest of the session (discardedContext).
+func (t *transcript) markDiscarded() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.cleared = true
+	t.discarded = true
 }
 
-// wasCleared reports whether a /clear was accepted in the session.
-func (t *transcript) wasCleared() bool {
+// discardedContext reports whether a /clear or a rewind discarded
+// context in the session.
+func (t *transcript) discardedContext() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	return t.cleared
+	return t.discarded
 }
 
 // answeredText is the user's answers to the agent's questions, as Codex

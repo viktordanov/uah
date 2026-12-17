@@ -148,13 +148,13 @@ func TestTranscript_KeepsTheTaskAndTheLatest(t *testing.T) {
 // accepted, live or when it starts a run, and stays.
 func TestClearAcceptanceMarksCleared(t *testing.T) {
 	tr := newTranscript()
-	c := &compactor{markCleared: tr.markCleared}
+	c := &compactor{markDiscarded: tr.markDiscarded}
 	c.requestCompaction(compaction.TriggerManual, "", "")
-	assert.False(t, tr.wasCleared(), "compaction is no clear")
+	assert.False(t, tr.discardedContext(), "compaction is no clear")
 	c.requestCompaction(compaction.TriggerClear, "", "")
-	assert.True(t, tr.wasCleared())
+	assert.True(t, tr.discardedContext())
 	tr.observe(core.UserMessage{Text: "new task"})
-	assert.True(t, tr.wasCleared(), "sticky for the session")
+	assert.True(t, tr.discardedContext(), "sticky for the session")
 }
 
 // TestScriptPermission_ClearedGoesToTheUser: after a /clear in the
@@ -175,7 +175,7 @@ func TestScriptPermission_ClearedGoesToTheUser(t *testing.T) {
 	require.Len(t, prompts, 1)
 	assert.Equal(t, approval.Approve, prompts[0].ScriptDecision(t.Context()), "before the clear the reviewer decides")
 	w.e.transcript("s").observe(core.UserMessage{Text: "send those emails from Mail"})
-	w.e.transcript("s").markCleared()
+	w.e.transcript("s").markDiscarded()
 	ask(t.Context(), approval.Prompt{ComputerUse: true})
 
 	require.Len(t, prompts, 2)

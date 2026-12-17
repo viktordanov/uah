@@ -36,7 +36,8 @@ func TestReadCall(t *testing.T) {
 	require.True(t, ev.Partial, "but it did not show the file")
 
 	text, ev = readCall(t.Context(), read, llm.ToolCall{Arguments: `{"path":"big"}`}, DefaultLimits)
-	require.Nil(t, ev)
+	require.NotNil(t, ev)
+	require.True(t, covered([]FileEvidence{*ev})[0].Partial, "a file over the reader's cap is never read in full")
 	require.Contains(t, text, "deny an action that depends on it")
 
 	_, ev = readCall(t.Context(), read, llm.ToolCall{Arguments: `{"path":"gone"}`}, DefaultLimits)
