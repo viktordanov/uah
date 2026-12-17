@@ -13,6 +13,7 @@ import (
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/review"
+	"github.com/viktordanov/uah/internal/sandbox"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
@@ -74,5 +75,35 @@ func testScriptDenials(t *testing.T) {
 		if mode == approval.ModeAuto {
 			require.Contains(t, strings.Join(e.llm.Requests()[1].ToolOutputs, " "), "too long to review")
 		}
+	}
+}
+
+func TestScriptReviewInvalidated(t *testing.T) {
+	if !sandbox.ProcIsolated() {
+		t.Skip("requires bridge")
+	}
+	requireScriptSandbox(t)
+	for _, change := range []string{"clear", "mode"} {
+		t.Run(change, func(t *testing.T) {
+			gate := make(chan struct{})
+			e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch stale")}}, fakellm.Reply{Gate: gate, Text: `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"Authorized"}`}, fakellm.Reply{Text: "done"})
+			eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
+			s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+			require.NoError(t, err)
+			defer s.Close()
+			ev := &events{t: t, s: s}
+			_, err = s.Submit("test a pending review")
+			require.NoError(t, err)
+			waitSeen(t, e.llm, 2)
+			if change == "clear" {
+				err = s.Clear()
+			} else {
+				_, err = s.SetSettings(e.settings().WithMode(approval.ModeWorkspace))
+			}
+			close(gate)
+			require.NoError(t, err)
+			ev.finished()
+			require.NoFileExists(t, filepath.Join(e.Workspace, "stale"))
+		})
 	}
 }
