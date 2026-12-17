@@ -230,7 +230,21 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 		return refuse(tool.ErrorStatus("computer_use requires a new foreground Bash call with a justification and an active desktop bridge", 0))
 	}
 
-	return b.decideCommand(ctx, call, args)
+	if !args.Desktop {
+		return b.decideCommand(ctx, call, args)
+	}
+	// Prefetch may hold the decision behind another unresolved call.
+	// A mode change before submission invalidates both permissions.
+	_, revision := b.mode.snapshot()
+	run := b.decideCommand(ctx, call, args)
+
+	return func(tc tool.Context) tool.CallStatus {
+		if _, now := b.mode.snapshot(); now != revision {
+			return tool.ErrorStatus("Permission mode changed before desktop command submission; submit a fresh command.", 0)
+		}
+
+		return run(tc)
+	}
 }
 
 func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, args bashRequest) submit {

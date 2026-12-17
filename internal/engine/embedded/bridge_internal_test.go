@@ -322,3 +322,19 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 	require.False(t, c.scriptAvailable(ctx))
 	require.True(t, c.scriptAvailable(c.requestScript(t.Context())))
 }
+
+func TestScriptModeChangeAfterDecision(t *testing.T) {
+	for _, mode := range []approval.Mode{approval.ModeAuto, approval.ModeYolo} {
+		c := newCommands(t.Context(), 0)
+		c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+		t.Cleanup(func() { c.computer.Close() })
+		c.askScript = func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }
+		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
+		call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
+		run := b.decide(c.requestScript(t.Context()), call)
+		b.mode.set(approval.ModeReadOnly)
+		tc := &shellPlanContext{}
+		require.Contains(t, run(tc).Error, "mode changed")
+		require.Empty(t, tc.specs)
+	}
+}
