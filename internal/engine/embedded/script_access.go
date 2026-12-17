@@ -260,8 +260,13 @@ var dynamicCode = []struct {
 	{"decodes base64", regexp.MustCompile(`\bbase64\b[^\n;|&]*?\s(?:-[A-Za-z]*[dD][A-Za-z]*|--decode)\b|\bb64decode\b|\batob\s*\(`)},
 }
 
+// continued is a shell line continuation.
+var continued = regexp.MustCompile(`\\\r?\n`)
+
 // unreadable reports what a text does that dynamicCode flags, or "".
+// A backslash-newline continues a shell command on the next line.
 func unreadable(text string) string {
+	text = continued.ReplaceAllString(text, " ")
 	for _, p := range dynamicCode {
 		if p.re.MatchString(text) {
 			return p.what

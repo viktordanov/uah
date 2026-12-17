@@ -238,28 +238,34 @@ The foreground Bash command and its children request Computer Use access. They c
 	var usage llm.Usage
 	var err error
 	commands := 0
-	// evidence is every attempt's file reads: a retry's verdict is checked
-	// against what the earlier attempts read too.
-	var evidence []FileEvidence
+	// earlier is the file reads of attempts whose answer could not be
+	// parsed. A retry starts without their results, so they count for
+	// change and code checks but not for coverage.
+	var earlier []FileEvidence
 	for range maxAttempts {
 		var t turn
 		t, err = r.turn(ctx, call, base, req.Run, read, deadline)
 		usage = addUsage(usage, t.usage)
 		commands += t.commands
-		evidence = append(evidence, t.evidence...)
 		if err != nil && !errors.Is(err, llmcall.ErrNoText) {
 			break
 		}
 		if err == nil {
 			var v Verdict
 			if v, err = Parse(t.text); err == nil {
-				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, covered(evidence)
+				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, append(covered(t.evidence), earlier...)
 				next = &checkpoint{
 					key: cp.key, history: append(base, t.items...), cursor: req.Transcript.End(),
 					reviews: cp.reviews + 1, reminded: delta || cp.reminded, tokens: t.lastInput,
 				}
 
 				return v
+			}
+		}
+		for _, f := range t.evidence {
+			if f.Hash != "" { // not a file over the reader's cap
+				f.Partial = false
+				earlier = append(earlier, f)
 			}
 		}
 		if time.Until(deadline) <= 0 {

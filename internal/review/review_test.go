@@ -354,3 +354,25 @@ func TestReview_DesktopEvidence(t *testing.T) {
 	reqs := srv.Requests()
 	assert.Len(t, reqs[len(reqs)-1].UserTexts, 1)
 }
+
+// TestReview_CoverageIsTheDecidingAttempts: reads of an attempt whose
+// answer was malformed do not add to what the retry saw.
+func TestReview_CoverageIsTheDecidingAttempts(t *testing.T) {
+	read := func(args string) fakellm.Reply {
+		return fakellm.Reply{Calls: []fakellm.Call{{Name: "read_file", Args: args}}}
+	}
+	r, _ := newReviewer(t, read(`{"path":"task.sh","limit":1}`), fakellm.Reply{Text: "allow"},
+		read(`{"path":"task.sh","offset":2}`), fakellm.Reply{Text: `{"outcome":"allow"}`})
+	req := sample()
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(context.Context, string) (string, string, []byte, error) {
+		return "/ws/task.sh", "/ws/task.sh", []byte("one\ntwo\n"), nil
+	}
+
+	v, err := r.Review(context.Background(), req)
+	require.NoError(t, err)
+	require.Len(t, v.Evidence, 2)
+	assert.True(t, v.Evidence[0].Partial, "the retry saw only line 2")
+	assert.False(t, v.Evidence[1].Partial, "the earlier read only pins the hash")
+}
