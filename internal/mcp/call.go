@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -61,36 +60,32 @@ type unavailable struct{ error }
 
 func (u unavailable) Unwrap() []error { return []error{u.error, errUnavailable} }
 
-// send sends one request once the server can take it. When the server
-// never got the request, it is sent once more: after a new session when an
-// HTTP server forgot the session (a 404), as Codex re-initializes, and
-// after the restart when the connection had already ended. A 401 makes the
-// server needs_login.
+// send waits for the server and retries only a rejected HTTP session.
+// A lost connection can hide a completed side effect.
 func (m *Manager) send(ctx context.Context, s *server, fn func(*sdk.ClientSession) error) error {
 	session, err := m.await(ctx, s)
 	if err != nil {
 		return unavailable{err}
 	}
 	err = fn(session)
-	switch {
-	case ctx.Err() != nil:
-	case errors.Is(err, sdk.ErrSessionMissing):
-		var next *sdk.ClientSession
-		if next, err = m.reconnect(ctx, s, session); err == nil {
-			session = next
-			err = fn(session)
+	if ctx.Err() == nil && errors.Is(err, sdk.ErrSessionMissing) {
+		next, reconnectErr := m.reconnect(ctx, s, session)
+		if reconnectErr != nil {
+			return reconnectErr
 		}
-	case notSent(err):
+		session = next
+		err = fn(session)
+	}
+	if errors.Is(err, sdk.ErrConnectionClosed) {
+		// The SDK reports the same error before a write and after a
+		// lost reply. Mark this session down before the next caller
+		// can use it, even if watch hasn't run yet. Never replay it.
 		m.mu.Lock()
 		life := m.ctx
 		m.mu.Unlock()
 		if life != nil {
-			m.stopped(life, s, session, session.Wait()) //nolint:contextcheck // a restart outlives the call
+			m.stopped(life, s, session, err) //nolint:contextcheck // a restart outlives the call
 		}
-		if session, err = m.await(ctx, s); err != nil {
-			return unavailable{err}
-		}
-		err = fn(session)
 	}
 	if login, ok := errors.AsType[*LoginError](err); ok {
 		m.needsLogin(ctx, s, session, login)
@@ -99,13 +94,6 @@ func (m *Manager) send(ctx context.Context, s *server, fn func(*sdk.ClientSessio
 	}
 
 	return err
-}
-
-// notSent reports a request refused because its connection had already
-// ended: the SDK's ErrConnectionClosed from jsonrpc2's "client is closing",
-// which it returns before writing anything.
-func notSent(err error) bool {
-	return errors.Is(err, sdk.ErrConnectionClosed) && strings.Contains(err.Error(), "client is closing")
 }
 
 // needsLogin marks a running server needs_login when it answered a call

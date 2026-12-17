@@ -39,7 +39,7 @@ A manager belongs to one engine, which `internal/app` builds for each session it
 1. The embedded engine's registry offers each tool from `Manager.RunCatalog` under its qualified name: `mcp__<server>__<tool>`, each part cut to `[A-Za-z0-9_]`, at most 64 characters, with 12 hex digits of a SHA-1 when a name is too long or collides (`Qualify`, in server and tool order). Such a name follows the tool list: after a change, the plain name can go to the other tool of a collision, so a tool policy authorizes MCP tools by their server and raw name instead ([tool policy](../../docs/configuration.md#4-tool-policy)).
 2. When the model calls one, the engine's translator checks that the arguments are a JSON object, applies the approval mode, and submits a runner remote job (plan `uah.mcp_call`) instead of running the call itself, so the coordinator never waits on a server.
 3. The engine's remote job handler calls `Manager.Call` on its own goroutine. A server without `supports_parallel_tool_calls` takes one call at a time; `tool_timeout_sec` (default 300 s) starts when the call is made, so it also bounds the wait for the server's turn and for a restart or reconnect under way (`await`).
-4. `send` sends `tools/call` through the SDK. When the request never reached the server, it is sent once more: on a new session after a 404, or after the restart when the connection had already ended. A call in flight when the server stopped fails and is not repeated. A canceled job cancels the call's context, and the SDK tells the server.
+4. `send` sends `tools/call` through the SDK. An expired HTTP session (404) gets one retry on a new session. A closed connection may have lost the reply to a successful call, so `send` marks that session down immediately and returns the error. The next request waits for the restart. A canceled job cancels the call's context, and the SDK tells the server.
 5. `convert` turns the result into text and images, as Codex does: structured content replaces the content as JSON text, images become `data:` URLs, and `isError` fails the job with the text. The runner bounds the text (40,000 characters, head and tail) before the model sees it.
 
 A job that was still running when uah stopped fails as interrupted on resume instead of calling the tool twice.
@@ -117,7 +117,7 @@ Logins are stored as Codex stores them, under the server's name and a hash of it
 <!-- memoria:section id="extending" files="manager.go server.go" -->
 ## Extending
 
-- **Another request to a server.** Use `Manager.request`, which waits for a restart, retries an unsent request, and marks a 401, and add the engine's side as another `op` of the MCP remote job plan.
+- **Another request to a server.** Use `Manager.request`, which waits for a restart, retries a rejected HTTP session, and marks a 401, and add the engine's side as another `op` of the MCP remote job plan.
 - **A new transport.** `Manager.transport` returns the SDK transport for a configuration; add the case and its keys in `ServerConfig.validateTransport`.
 - **Another credential store.** Implement `CredentialStore` and add a mode to `NewCredentialStore`.
 - **Restarts.** `stopped` decides; `restart` and `restartDelay` hold the policy, and `await` is where calls wait.
