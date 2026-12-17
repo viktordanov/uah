@@ -53,17 +53,15 @@ type prefetcher struct {
 	// registry resolves the calls, hooks included.
 	registry  tool.Registry
 	sessionID session.ID
-	// epoch, when set, marks a response's decisions with the auto-reviewer's
-	// epoch, so a clear after it leaves their reviews out of the new one.
-	epoch    func(context.Context) context.Context
+	// note, when set, records a response's calls for the auto-reviewer
+	// before the decisions start.
+	note     func([]llm.ToolCall)
 	clearing func() bool
 	// scriptContext snapshots, once per response, the desktop request its
 	// Bash calls make; snapshot takes it before the observer publishes the
 	// response (script).
 	scriptContext func() func(context.Context) context.Context
 	script        func(context.Context) context.Context
-	// base is the response's decisions' context, with its epoch (snapshot).
-	base context.Context
 
 	mu               sync.Mutex
 	pending          map[string]*decision
@@ -83,8 +81,8 @@ type decision struct {
 	rest   submit
 }
 
-func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, epoch func(context.Context) context.Context) *prefetcher {
-	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, epoch: epoch, pending: map[string]*decision{}}
+func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, note func([]llm.ToolCall)) *prefetcher {
+	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
 	// The coordinator also resumes jobs from the previous run. A pending
 	// job may finish before the first response but after its request.
 	if desktop {
@@ -126,34 +124,21 @@ func desktopOperation(op operation.Operation) bool {
 	return json.Unmarshal(state.Plan.Data, &plan) == nil && plan.Op == mcp.ComputerTool
 }
 
-// observe starts the decisions when the coordinator stores a model
-// response, just before it translates the response's calls.
-// snapshot takes the desktop request and the reviewer's epoch of a
-// response as it is persisted, before the observer shows its calls: a
-// mode change or a clear after that cannot apply to them.
+// snapshot takes the desktop request of a response as it is persisted,
+// before the observer shows its calls: a mode change after that cannot
+// apply to them.
 func (p *prefetcher) snapshot(id session.ID, item sessionstore.Item) {
-	if id != p.sessionID || item.Kind != sessionstore.ItemModelResponse {
+	if id != p.sessionID || item.Kind != sessionstore.ItemModelResponse || p.scriptContext == nil {
 		return
 	}
-	var script func(context.Context) context.Context
-	if p.scriptContext != nil {
-		script = p.scriptContext()
-	}
-	base := p.marked()
+	script := p.scriptContext()
 	p.mu.Lock()
-	p.script, p.base = script, base
+	p.script = script
 	p.mu.Unlock()
 }
 
-// marked is the decisions' context with the reviewer's current epoch.
-func (p *prefetcher) marked() context.Context {
-	if p.epoch == nil {
-		return p.ctx
-	}
-
-	return p.epoch(p.ctx)
-}
-
+// observe starts the decisions when the coordinator stores a model
+// response, just before it translates the response's calls.
 func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	if id != p.sessionID || (p.running == nil && item.Kind != sessionstore.ItemModelResponse) {
 		return
@@ -238,6 +223,9 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 		d.cancel()
 		delete(p.pending, id)
 	}
+	if len(calls) > 0 && p.note != nil {
+		p.note(calls)
+	}
 	// A steer can arrive during desktop consent. No competing call
 	// may start a hook or run from a request missing the desktop result.
 	if p.desktopAtRequest || p.desktopCount != 0 {
@@ -247,11 +235,8 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
 	// One snapshot for the response, before any sibling's decision starts.
-	script, base := p.script, p.base
-	p.script, p.base = nil, nil
-	if base == nil {
-		base = p.marked()
-	}
+	script := p.script
+	p.script = nil
 	for _, call := range scheduled(calls) {
 		desktop := p.running != nil && call.Name == mcp.ComputerTool
 		if desktop && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
@@ -267,7 +252,7 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 		if !ok || !gated {
 			continue
 		}
-		ctx, cancel := context.WithCancel(base)
+		ctx, cancel := context.WithCancel(p.ctx)
 		if call.Name == tool.BashName && script != nil {
 			ctx = script(ctx)
 		}

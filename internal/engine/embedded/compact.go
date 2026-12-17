@@ -56,8 +56,9 @@ type compactor struct {
 	resetContext func() string
 	// forgetDesktop invalidates app state from discarded tool results.
 	forgetDesktop func()
-	// resetReview starts the auto-reviewer's transcript again at a clear.
-	resetReview func()
+	// markCleared tells the auto-reviewer's transcript a clear was
+	// accepted, so desktop scripts go to the user from then on.
+	markCleared func()
 	clearID     string // startup baseline, superseded by a live clear
 	emit        func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
@@ -176,11 +177,12 @@ func (c *compactor) invalidateDesktop() {
 
 // A clear discards the context when it is accepted, not when its job
 // runs: messages sent after /clear belong to the new context. Desktop
-// state and the auto-reviewer's transcript go with the old one.
+// state goes with the old one, and the auto-reviewer, whose transcript
+// still holds the old context, no longer decides desktop scripts.
 func (c *compactor) acceptClear() {
 	c.invalidateDesktop()
-	if c.resetReview != nil {
-		c.resetReview()
+	if c.markCleared != nil {
+		c.markCleared()
 	}
 }
 

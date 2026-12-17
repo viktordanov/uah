@@ -104,9 +104,38 @@ func execCall(ctx context.Context, run Runner, call llm.ToolCall, l Limits) stri
 // neither the path nor the file changed before the action runs.
 type FileEvidence struct {
 	Path, Resolved, Hash string
-	// Partial is set when the read showed a line only in part: one longer
-	// than the output budget, which no offset can page through.
+	// Partial is set when the reviewer did not see every line of the file
+	// in full: no read showed it whole, and the ranges of its reads that
+	// were not cut at the output budget do not cover it (covered).
 	Partial bool
+	// lines is the file's line count; first and last are the range this
+	// read showed in full, none when the output budget cut it.
+	lines, first, last int
+}
+
+// covered sets Partial on each file the reads together did not show in
+// full. Reads of one file at one content (Resolved, Hash) add up, so the
+// reviewer can page through a file longer than the output budget.
+func covered(files []FileEvidence) []FileEvidence {
+	out := slices.Clone(files)
+	for i := range out {
+		var ranges [][2]int
+		for _, f := range files {
+			if f.Resolved == out[i].Resolved && f.Hash == out[i].Hash && f.first <= f.last {
+				ranges = append(ranges, [2]int{f.first, f.last})
+			}
+		}
+		slices.SortFunc(ranges, func(a, b [2]int) int { return a[0] - b[0] })
+		next := 1 // the first line not yet seen
+		for _, r := range ranges {
+			if r[0] <= next {
+				next = max(next, r[1]+1)
+			}
+		}
+		out[i].Partial = next <= out[i].lines
+	}
+
+	return out
 }
 
 // ErrFileTooLarge is a Reader's error for a file larger than it reads.
@@ -154,7 +183,7 @@ func readCall(ctx context.Context, read Reader, call llm.ToolCall, l Limits) (st
 		return "uah could not read " + args.Path + ": " + err.Error(), nil
 	}
 	sum := sha256.Sum256(data)
-	evidence := &FileEvidence{Path: asked, Resolved: resolved, Hash: hex.EncodeToString(sum[:])}
+	evidence := &FileEvidence{Path: asked, Resolved: resolved, Hash: hex.EncodeToString(sum[:]), first: 1}
 	lines := strings.SplitAfter(string(data), "\n")
 	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -164,11 +193,15 @@ func readCall(ctx context.Context, read Reader, call llm.ToolCall, l Limits) (st
 	if args.Limit > 0 {
 		last = min(last, first-1+args.Limit)
 	}
+	evidence.lines = len(lines)
 	shown := ""
 	if first <= last {
 		shown = strings.Join(lines[first-1:last], "")
-		evidence.Partial = l.OutputBytes > 0 && slices.ContainsFunc(lines[first-1:last], func(s string) bool { return len(s) > l.OutputBytes })
+		if l.OutputBytes <= 0 || len(shown) <= l.OutputBytes {
+			evidence.first, evidence.last = first, last
+		}
 	}
+	evidence.Partial = covered([]FileEvidence{*evidence})[0].Partial
 	head := fmt.Sprintf("File: %s (%d lines, showing %d-%d)\n", resolved, len(lines), first, last)
 
 	return head + truncate(shown, l.OutputBytes), evidence

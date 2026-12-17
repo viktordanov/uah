@@ -11,7 +11,6 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
-	"github.com/viktordanov/uagent/harness"
 
 	"github.com/viktordanov/uah/internal/engine"
 )
@@ -31,61 +30,34 @@ type observer struct {
 	emit func(core.Event)
 	// early are the items recorded before the run started, written first.
 	early []sessionstore.Item
-	// review, when set, receives the events of each item for the
-	// auto-reviewer's transcript as the item is persisted, before any
-	// later clear is accepted, decoded as the runner decodes them (dec).
-	review func(...core.Event)
-	dec    *harness.Decoder
 
 	mu      sync.Mutex
 	failure error
 	// patched, output, and answered are the calls whose events were
-	// emitted; reviewed those whose answers went to review.
-	patched, output, answered, reviewed map[string]bool
+	// emitted.
+	patched, output, answered map[string]bool
 }
 
 func (o *observer) observe(id session.ID, item sessionstore.Item) {
 	if id != o.sessionID {
 		return
 	}
-	o.emitAll(o.write(item, true))
-}
-
-// replay writes an item the auto-reviewer's transcript already has.
-func (o *observer) replay(item sessionstore.Item) { o.emitAll(o.write(item, false)) }
-
-func (o *observer) emitAll(events []core.Event) {
-	for _, ev := range events {
+	for _, ev := range o.write(item) {
 		if o.emit != nil {
 			o.emit(ev)
 		}
 	}
 }
 
-// reviewEarly gives the auto-reviewer's transcript the items recorded
-// before the run started.
-func (o *observer) reviewEarly() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for _, it := range o.early {
-		if line, err := json.Marshal(it); err == nil {
-			o.toReview(it, line)
-		}
-	}
-}
-
 // write writes the item and returns the patch it completes, the output it
 // finishes, and the answers it records, each once per call.
-func (o *observer) write(item sessionstore.Item, review bool) []core.Event {
+func (o *observer) write(item sessionstore.Item) []core.Event {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.failure != nil {
 		return nil
 	}
 	line, err := json.Marshal(item)
-	if err == nil && review {
-		o.toReview(item, line) // before the write, which can block
-	}
 	if err == nil {
 		_, err = o.out.Write(append(line, '\n'))
 	}
@@ -110,25 +82,6 @@ func (o *observer) write(item sessionstore.Item, review bool) []core.Event {
 	}
 
 	return events
-}
-
-// toReview gives the auto-reviewer's transcript the item's events, a
-// question's answers once and after its finish.
-func (o *observer) toReview(item sessionstore.Item, line []byte) {
-	if o.review == nil || item.Kind != sessionstore.ItemInput && item.Kind != sessionstore.ItemModelResponse && item.Kind != sessionstore.ItemToolCallStatus {
-		return
-	}
-	if o.dec == nil {
-		o.dec = harness.NewDecoder()
-	}
-	events := o.dec.Decode(line)
-	// Once per question: its turn and call, since a later turn can
-	// reuse the ID.
-	status, _ := item.Data.(sessionstore.ToolCallStatus)
-	if ev, ok := engine.QuestionsFromItem(line); ok && once(&o.reviewed, string(status.TurnID)+"\x00"+ev.CallID) {
-		events = append(events, ev)
-	}
-	o.review(events...)
 }
 
 // once records id in seen and reports whether it is new.

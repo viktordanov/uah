@@ -207,7 +207,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if err != nil {
 		return nil, err
 	}
-	prefetch := newPrefetcher(approvals, registry, s.id, w.mcpRun.computer != nil, s.restored.Operations, w.e.transcript(req.SessionID).withEpoch)
+	prefetch := newPrefetcher(approvals, registry, s.id, w.mcpRun.computer != nil, s.restored.Operations, w.e.transcript(req.SessionID).note)
 	registry = prefetch.wrap(registry)
 	if s.prefix != nil {
 		if err := s.prefix.renderActive(runCtx, registry); err != nil {
@@ -254,8 +254,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	for _, t := range w.hostedTools(req.Provider, req.SessionID) {
 		builder.AddTool(t)
 	}
-	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early, review: w.e.transcript(string(s.id)).observe}
-	obs.reviewEarly() // now: a clear the session forwards at startup follows them
+	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
 	snapshotID := s.store.AddObserver(prefetch.snapshot)
 	observerID := s.store.AddObserver(obs.observe)
 	historyID := s.store.AddObserver(comp.history.record)
@@ -439,11 +438,11 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	if desktop := w.mcpRun.computer; desktop != nil {
 		c.forgetDesktop = desktop.ForgetObservation
 	}
-	// A clear accepted between runs starts this run; one accepted live
-	// resets at acceptance (acceptClear).
-	c.resetReview = w.e.transcript(w.l.Request.SessionID).reset
+	// A clear accepted between runs starts this run; a live one is
+	// recorded at acceptance (acceptClear).
+	c.markCleared = w.e.transcript(w.l.Request.SessionID).markCleared
 	if first == compaction.TriggerClear {
-		c.resetReview()
+		c.markCleared()
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary
@@ -557,8 +556,8 @@ func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordin
 			case <-ctx.Done():
 			}
 		}
-		for _, it := range obs.early { // once the output is read; reviewEarly recorded them
-			obs.replay(it)
+		for _, it := range obs.early { // once the output is read
+			obs.observe(obs.sessionID, it)
 		}
 		err := runCoordinator(ctx, coord)
 		a.llm.settle(5 * time.Second) // a canceled request ends promptly

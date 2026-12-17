@@ -3,11 +3,12 @@ package embedded
 import (
 	"cmp"
 	"context"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/viktordanov/uah-core/harness/llm"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -30,13 +31,6 @@ const keepEntries = 200
 // (trusted), and the tool calls and their short results without output
 // (untrusted). It also holds the session's review conversation, which
 // continues across the session's runs.
-//
-// The observer records each session item as it is persisted (record), so
-// the order against an accepted /clear is exact. A clear starts a new
-// epoch: what the earlier one recorded is dropped, and so is every late
-// event of its calls. A review carries the epoch its call was made in
-// (withEpoch); one from an earlier epoch sees nothing and commits to no
-// conversation.
 type transcript struct {
 	mu      sync.Mutex
 	entries []review.Entry
@@ -45,76 +39,24 @@ type transcript struct {
 	// first is the session's first user message, entry firstAt.
 	first   *review.Entry
 	firstAt int
-	// epoch counts accepted clears.
-	epoch uint64
-	// calls are the calls not yet finished (a question that finished well,
-	// until its answers), by the epoch each was made in and its ID.
-	calls map[reviewedCall]bool
-	// unanswered counts the user messages since the last model response.
-	// The main agent keeps those through a clear, and the reviewer cannot
-	// tell exactly which, so held makes desktop reviews ask the user until
-	// a user message of the new epoch. Answers it cannot place hold too.
-	unanswered int
-	held       bool
+	// open are the calls recorded and not yet finished, by call ID.
+	open map[string]bool
 	// onUser closes the run's reviewer's circuit breaker at a new user turn;
 	// onUserRun is which run set it (setOnUser).
 	onUser    func()
 	onUserRun uint64
+	// cleared is set at the session's first accepted /clear (markCleared)
+	// and never unset.
+	cleared bool
 
-	// conv is replaced at a /clear. A review already running keeps the
-	// conversation it started on and cannot write into the new one.
-	conv *review.Conversation
+	conv review.Conversation
 }
 
-type reviewedCall struct {
-	epoch uint64
-	id    string
-}
+func newTranscript() *transcript { return &transcript{open: map[string]bool{}} }
 
-func newTranscript() *transcript {
-	return &transcript{calls: map[reviewedCall]bool{}, conv: &review.Conversation{}}
-}
-
-// reset starts the reviewer's view again at a /clear. The user's earlier
-// messages, the calls and the review conversation belong to the context
-// the clear discarded, so they cannot authorize anything after it.
-func (t *transcript) reset() {
+func (t *transcript) observe(e core.Event) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.epoch++
-	t.held = t.held || t.unanswered > 0
-	t.entries, t.start, t.first, t.firstAt, t.unanswered = nil, 0, nil, 0, 0
-	t.conv = &review.Conversation{}
-}
-
-// place reports whether a call's event belongs to this epoch (now) or only
-// to an earlier one (old); both when the ID is open in each.
-func (t *transcript) place(id string) (now, old bool) {
-	for k := range t.calls {
-		if k.id == id {
-			now, old = now || k.epoch == t.epoch, old || k.epoch != t.epoch
-		}
-	}
-
-	return now, old
-}
-
-// end forgets the call's every open key.
-func (t *transcript) end(id string) {
-	maps.DeleteFunc(t.calls, func(k reviewedCall, _ bool) bool { return k.id == id })
-}
-
-// observe records events, those of one item together, so no clear splits
-// them between epochs.
-func (t *transcript) observe(events ...core.Event) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, e := range events {
-		t.observeLocked(e)
-	}
-}
-
-func (t *transcript) observeLocked(e core.Event) {
 	switch v := e.(type) {
 	case core.UserMessage:
 		v.Text = session.UserText(v.ID, v.Text)
@@ -130,62 +72,19 @@ func (t *transcript) observeLocked(e core.Event) {
 		// The user's words without the MCP resources the message names,
 		// which a server wrote.
 		t.addLocked(review.Entry{Kind: review.EntryUser, Text: mcp.WithoutResources(v.Text)})
-		t.unanswered++
-		t.held = false
 		if t.onUser != nil {
 			t.onUser()
 		}
-	case core.ModelResponded:
-		t.unanswered = 0
 	case engine.QuestionsAnswered:
-		t.answeredLocked(v)
+		// The user's own words, as Codex keeps request_user_input answers
+		// for its guardian (VerifiedAnswer).
+		if text := answeredText(v); text != "" {
+			t.addLocked(review.Entry{Kind: review.EntryUser, Text: text})
+		}
 	case core.ToolCalled:
 		t.callLocked(v.CallID, v.Name, v.Arguments)
 	case core.ToolFinished:
-		t.finishedLocked(v)
-	}
-}
-
-// answeredLocked records the answers to a question of this epoch as the
-// user's words, as Codex keeps request_user_input answers for its
-// guardian (VerifiedAnswer), and drops those of the discarded context's.
-func (t *transcript) answeredLocked(v engine.QuestionsAnswered) {
-	now, old := t.place(v.CallID)
-	text := answeredText(v)
-	switch {
-	case now == old:
-		// The question cannot be placed (open in both epochs, or in
-		// neither, as after a restart): its answers inform the reviewer
-		// but authorize nothing.
-		t.held = true
-		if text != "" {
-			t.addLocked(review.Entry{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: text})
-		}
-
-		return
-	case old:
-		t.end(v.CallID)
-
-		return
-	}
-	t.end(v.CallID)
-	if text != "" {
-		t.addLocked(review.Entry{Kind: review.EntryUser, Text: text})
-	}
-}
-
-// finishedLocked records a call's result, unless the call was the
-// discarded context's or which call it ends is unknown.
-func (t *transcript) finishedLocked(v core.ToolFinished) {
-	now, old := t.place(v.CallID)
-	if now && old {
-		return
-	}
-	// A question that finished well waits for its answers.
-	if v.Name != engine.QuestionToolName || !v.OK {
-		t.end(v.CallID)
-	}
-	if !old {
+		delete(t.open, v.CallID)
 		t.addLocked(review.Entry{Kind: review.EntryResult, Tool: v.Name, Text: cmp.Or(v.Detail, "done")})
 	}
 }
@@ -211,13 +110,23 @@ func (t *transcript) setOnUser(reset func()) (unset func()) {
 	}
 }
 
+// note records a model response's calls before their events arrive: the
+// calls' approvals start at once (prefetch.go), and each review sees all
+// of the response's calls, as a review in turn after the events would.
+func (t *transcript) note(calls []llm.ToolCall) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, c := range calls {
+		t.callLocked(c.CallID, c.Name, c.Arguments)
+	}
+}
+
 // callLocked records a call once.
 func (t *transcript) callLocked(id, name, arguments string) {
-	key := reviewedCall{t.epoch, id}
-	if t.calls[key] {
+	if t.open[id] {
 		return
 	}
-	t.calls[key] = true
+	t.open[id] = true
 	t.addLocked(review.Entry{Kind: review.EntryCall, Tool: name, Text: arguments})
 }
 
@@ -235,58 +144,33 @@ func (t *transcript) addLocked(e review.Entry) {
 }
 
 func (t *transcript) snapshot() review.Transcript {
-	out, _, _ := t.view(context.Background())
-
-	return out
-}
-
-type epochKey struct{}
-
-// withEpoch marks a decision's context with the epoch of the response
-// whose call it decides.
-func (t *transcript) withEpoch(ctx context.Context) context.Context {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-
-	return context.WithValue(ctx, epochKey{}, t.epoch)
-}
-
-// view is the transcript with the conversation it belongs to, taken
-// together so a /clear cannot pair old entries with a new conversation,
-// for a decision under ctx. A call from an earlier epoch (withEpoch) gets
-// neither. current reports, later, whether the epoch is still this one.
-func (t *transcript) view(ctx context.Context) (review.Transcript, *review.Conversation, func() bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	epoch, ok := ctx.Value(epochKey{}).(uint64)
-	if !ok {
-		epoch = t.epoch
-	}
-	current := func() bool {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-
-		return t.epoch == epoch
-	}
-	if epoch != t.epoch {
-		return review.Transcript{}, nil, current
-	}
 	out := review.Transcript{Entries: slices.Clone(t.entries), Start: t.start}
 	if t.first != nil && t.firstAt < t.start {
 		first := *t.first
 		out.First, out.FirstAt = &first, t.firstAt
 	}
 
-	return out, t.conv, current
+	return out
 }
 
-// holding reports whether desktop reviews must ask the user: a clear kept
-// input the reviewer cannot see, or answers it could not place.
-func (t *transcript) holding() bool {
+// markCleared records that a /clear was accepted in the session. The
+// main agent's context then no longer matches this transcript, which
+// still holds the discarded context's words, so desktop scripts go to
+// the user for the rest of the session (cleared).
+func (t *transcript) markCleared() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.cleared = true
+}
+
+// wasCleared reports whether a /clear was accepted in the session.
+func (t *transcript) wasCleared() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	return t.held
+	return t.cleared
 }
 
 // answeredText is the user's answers to the agent's questions, as Codex
@@ -340,16 +224,15 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if !alone && !always {
 			return askNext(ctx, next, p)
 		}
-		transcript, conv, current := t.view(ctx)
 		start := time.Now()
 		if emit != nil {
 			emit(engine.AutoReviewing{At: start, Command: p.Command})
 		}
-		v, err := rv.Review(ctx, reviewRequest(transcript, conv, req, p, mode, run()))
+		v, err := rv.Review(ctx, reviewRequest(t, req, p, mode, run()))
 		if err != nil {
 			v = review.Verdict{Outcome: "error", Reason: err.Error()}
 		}
-		v, settled := desktop.settle(ctx, v, current())
+		v, settled := desktop.settle(ctx, v)
 		if emit != nil {
 			emit(engine.AutoReviewed{
 				At: time.Now(), Command: p.Command, Outcome: string(v.Outcome), Risk: string(v.Risk), Reason: v.Reason,
@@ -388,8 +271,8 @@ func askNext(ctx context.Context, next approval.Ask, p approval.Prompt) approval
 }
 
 // reviewRequest is what the reviewer judges: the action with the
-// session's transcript, in the session's review conversation (view).
-func reviewRequest(transcript review.Transcript, conv *review.Conversation, req core.Request, p approval.Prompt, mode approval.Mode, tools reviewTools) review.Request {
+// session's transcript, in the session's review conversation.
+func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode approval.Mode, tools reviewTools) review.Request {
 	action := review.Action{Tool: "Bash", Command: p.Command, Cwd: p.Cwd, Justification: p.Justification}
 	if mode != "" {
 		action.SandboxMode = string(mode.Sandbox())
@@ -404,7 +287,7 @@ func reviewRequest(transcript review.Transcript, conv *review.Conversation, req 
 		action.SandboxPermissions = permEscalated
 	}
 
-	out := review.Request{Action: action, Transcript: transcript, SessionID: req.SessionID, Conversation: conv, Run: tools.run}
+	out := review.Request{Action: action, Transcript: t.snapshot(), SessionID: req.SessionID, Conversation: &t.conv, Run: tools.run}
 	desktopReview(p.ComputerUse).mark(&out, p.Escalation, tools.read)
 
 	return out

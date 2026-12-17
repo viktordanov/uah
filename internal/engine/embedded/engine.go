@@ -323,7 +323,7 @@ func (e *Engine) Start(ctx context.Context, req core.Request, opts engine.Option
 	if err := codexauth.BeforeRun(ctx, req.Provider, e.cfg.Getenv); err != nil {
 		return nil, fmt.Errorf("failed to start run: %w", err)
 	}
-	ls := &lockedSink{sink: sink}
+	ls := &lockedSink{sink: sink, tap: e.transcript(req.SessionID).observe}
 	r, err := e.h.Start(context.WithValue(ctx, startKey{}, startValue{opts: opts, emit: ls.emit}), req, ls.emit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start run: %w", err)
@@ -427,6 +427,7 @@ func (r *run) Wait() (core.Result, error) {
 type lockedSink struct {
 	mu       sync.Mutex
 	sink     core.Sink
+	tap      func(core.Event) // sees every event first
 	finished bool
 }
 
@@ -438,6 +439,9 @@ func (s *lockedSink) emit(e core.Event) {
 	}
 	if _, ok := e.(core.RunFinished); ok {
 		s.finished = true
+	}
+	if s.tap != nil {
+		s.tap(e)
 	}
 	s.sink(e)
 }

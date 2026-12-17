@@ -48,8 +48,8 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 					return approval.DeclineBecause("Desktop command too long to review in full. Submit a shorter command or put the script in a file the reviewer can inspect.")
 				}
 				// The user decides what the reviewer cannot judge.
-				if w.e.transcript(w.l.Request.SessionID).holding() {
-					return approval.AskUserBecause("Auto did not decide: a /clear kept a message the auto-reviewer cannot see.")
+				if w.e.transcript(w.l.Request.SessionID).wasCleared() {
+					return approval.AskUserBecause("Auto did not decide: context was cleared in this session, so desktop scripts need your approval.")
 				}
 				if what := unreadable(scriptText(p.Input)); what != "" {
 					return approval.AskUserBecause("Auto did not decide: the command " + what + ".")
@@ -245,16 +245,17 @@ func readPinned(f review.FileEvidence) ([]byte, bool) {
 // desktop script: code it runs that no one can read in advance. A match
 // sends the script to the user; false positives only cost a prompt. It is
 // a convenience filter, not a boundary against a deliberately adversarial
-// model; the per-app grants only the user gives are.
+// model; the per-app grants only the user gives are. A code flag counts
+// anywhere among an interpreter's arguments in the same command.
 var dynamicCode = []struct {
 	what string
 	re   *regexp.Regexp
 }{
 	{"evaluates code (eval)", regexp.MustCompile(`\beval\b`)},
 	{"runs code from a string (exec, compile)", regexp.MustCompile(`\b(?:exec|compile)\s*\(`)},
-	{"runs code from a string (node -e)", regexp.MustCompile(`\bnode\s+(?:-e|-p|--eval|--print)\b`)},
-	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\s+-[A-Za-z]*c\b`)},
-	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\s+-[A-Za-z]*c\s+[^'\s]`)},
+	{"runs code from a string (node -e)", regexp.MustCompile(`\bnode\b[^\n;|&]*?\s(?:-e|-p|--eval|--print)\b`)},
+	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\b[^\n;|&]*?\s-[A-Za-z]*c\b`)},
+	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\b[^\n;|&]*?\s-[A-Za-z]*c\s+[^'\s]`)},
 	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`)},
 	{"decodes base64", regexp.MustCompile(`\bbase64\s+(?:-[A-Za-z]*[dD]|--decode)\b|\bb64decode\b|\batob\s*\(`)},
 }
@@ -508,19 +509,13 @@ func (d desktopReview) mark(r *review.Request, escalated bool, read review.Reade
 }
 
 // settle checks an allowing verdict on a desktop script before it is
-// reported: a review from a context a /clear discarded (not current)
-// cannot approve, a file it read that changed refuses, and one that runs
+// reported: a file it read that changed refuses, and one that runs
 // unreadable code (dynamicCode) or that it read only in part leaves the
 // script to the user. Otherwise it pins the files the reviewer read to the
 // approval. A non-empty answer overrides the verdict's.
-func (d desktopReview) settle(ctx context.Context, v review.Verdict, current bool) (review.Verdict, approval.Answer) {
+func (d desktopReview) settle(ctx context.Context, v review.Verdict) (review.Verdict, approval.Answer) {
 	if !d || v.Outcome != review.Allow {
 		return v, ""
-	}
-	if !current {
-		v.Outcome, v.Reason = review.Deny, "a /clear discarded the context this desktop command was reviewed in"
-
-		return v, approval.DeclineBecause(v.Reason + "; submit it again.")
 	}
 	what, err := unreadablePinned(v.Evidence)
 	switch {
