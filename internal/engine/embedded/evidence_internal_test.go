@@ -124,3 +124,19 @@ func TestReviewReader(t *testing.T) {
 	_, _, _, err = read(t.Context(), "big")
 	require.ErrorIs(t, err, review.ErrFileTooLarge)
 }
+
+// TestRequestScriptsSnapshotOnce: a response's Bash calls request desktop
+// access under the mode it arrived in, even if the mode changes while
+// their decisions start.
+func TestRequestScriptsSnapshotOnce(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	mode := &modeCell{mode: approval.ModeWorkspace}
+	_, before := mode.snapshot()
+	mark := c.requestScripts(mode)
+	mode.set(approval.ModeYolo)
+	request, ok := scriptRequestOf(mark(t.Context()))
+	require.True(t, ok)
+	require.Equal(t, before, request.revision)
+}

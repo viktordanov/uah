@@ -62,7 +62,7 @@ type desktopScript struct {
 
 func (c *commands) attachDesktop(prefetch *prefetcher, comp *compactor, mode *modeCell, finished func(core.ToolFinished, string)) {
 	if c.computer != nil {
-		prefetch.scriptContext = func(ctx context.Context) context.Context { return c.requestScript(ctx, mode) }
+		prefetch.scriptContext = func() func(context.Context) context.Context { return c.requestScripts(mode) }
 		comp.forgetDesktop = c.forgetDesktop
 	}
 	c.desktopFinished = finished

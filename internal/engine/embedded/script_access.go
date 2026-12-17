@@ -64,13 +64,21 @@ type scriptRequestKey struct{}
 type scriptRequest struct{ generation, revision uint64 }
 
 func (c *commands) requestScript(ctx context.Context, mode *modeCell) context.Context {
+	return c.requestScripts(mode)(ctx)
+}
+
+// requestScripts takes the desktop generation and permission mode once for
+// a response, so each of its Bash calls requests under the same ones, even
+// if the mode changes while its siblings' decisions start.
+func (c *commands) requestScripts(mode *modeCell) func(context.Context) context.Context {
 	_, revision := mode.snapshot()
 	generation := c.computer.Generation()
 	if c.clearing != nil && c.clearing() {
-		return ctx
+		return func(ctx context.Context) context.Context { return ctx }
 	}
+	request := scriptRequest{generation, revision}
 
-	return context.WithValue(ctx, scriptRequestKey{}, scriptRequest{generation, revision})
+	return func(ctx context.Context) context.Context { return context.WithValue(ctx, scriptRequestKey{}, request) }
 }
 
 // A clear withdraws shell and desktop prompts together, including any

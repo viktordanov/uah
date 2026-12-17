@@ -83,7 +83,9 @@ func reviewReader(shell, workspace string) review.Reader {
 		if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() {
 			return "", "", nil, errors.New("not a regular file")
 		}
-		cmd := exec.CommandContext(ctx, shell, "-c", "exec cat -- "+shellQuote(resolved))
+		// Read one byte past the cap at most: that byte already shows the
+		// file cannot be pinned.
+		cmd := exec.CommandContext(ctx, shell, "-c", fmt.Sprintf("exec head -c %d -- %s", maxReviewOutput+1, shellQuote(resolved)))
 		cmd.Dir = workspace
 		out := &capped{max: maxReviewOutput}
 		errOut := &capped{max: 4096}
