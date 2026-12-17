@@ -17,6 +17,12 @@ const (
 	schemaType = "type"
 )
 
+// desktopNote ends Bash's description only when the run offers scripted
+// Computer Use; the shared bridge context never names it.
+const desktopNote = " To script predictable desktop actions, set computer_use:true and a justification on this foreground call; " +
+	"only that command can list and call `uah tool call computer_use`. Run actions sequentially, start with `inspect`, " +
+	"stop on errors and check each result. Use the direct computer_use tool for images."
+
 func bashWithDesktop(t llm.Tool) llm.Tool {
 	params := maps.Clone(t.Parameters)
 	props, _ := params["properties"].(map[string]any)
@@ -25,7 +31,7 @@ func bashWithDesktop(t llm.Tool) llm.Tool {
 	props[argJustification] = property(jsonString, "For computer_use or require_escalated, explain why this command needs the requested access.")
 	params["properties"] = props
 	t.Parameters = params
-	t.Description += " For desktop scripts, set computer_use:true with justification on Bash before running `uah tool call computer_use`."
+	t.Description += desktopNote
 
 	return t
 }

@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/viktordanov/uah-core/harness/operation"
@@ -76,8 +77,13 @@ func (c *commands) forgetDesktop() {
 }
 
 func (c *commands) scriptAvailable(ctx context.Context) bool {
-	request, ok := ctx.Value(scriptRequestKey{}).(scriptRequest)
+	request, ok := scriptRequestOf(ctx)
 	return c != nil && c.computer != nil && c.askScript != nil && ok && request.generation == c.computer.Generation()
+}
+
+func scriptRequestOf(ctx context.Context) (scriptRequest, bool) {
+	request, ok := ctx.Value(scriptRequestKey{}).(scriptRequest)
+	return request, ok
 }
 
 // Register the same cancellation for a clear and for a mode change. Both
@@ -113,7 +119,8 @@ func (c *commands) scriptDecision(ctx context.Context, mode *modeCell) (context.
 	}
 }
 
-func (c *commands) approveScript(ctx context.Context, command, reason, args string, unsandboxed bool) (*mcp.ComputerCommand, string) {
+func (c *commands) approveScript(ctx context.Context, command, reason, args, cwd string, unsandboxed bool, mode *modeCell) (*approvedCommand, string) {
+	request, _ := scriptRequestOf(ctx)
 	script := c.computer.NewCommand(command)
 	if ctx.Err() != nil {
 		return nil, "desktop context changed before approval"
@@ -133,10 +140,42 @@ func (c *commands) approveScript(ctx context.Context, command, reason, args stri
 		return nil, "computer use from this command not approved"
 	}
 
-	return script, ""
+	return &approvedCommand{command: command, args: args, cwd: cwd, generation: request.generation, revision: request.revision, mode: mode, script: script}, ""
 }
 
 const scriptChanged = "Desktop context or permission mode changed before command submission; submit a fresh command."
+
+var errDesktopChanged = errors.New(scriptChanged)
+
+// approvedCommand is what was approved for one desktop Bash call: the
+// exact command and arguments, where it runs, the desktop generation and
+// permission mode revision of the request, and the files an Auto reviewer
+// read. check is the gate at submission, and the shell's Add hands the
+// same record to bindScript. It lives in memory only: a restored session
+// never has one.
+type approvedCommand struct {
+	command, args, cwd string
+	generation         uint64 // of the request, before hooks
+	revision           uint64 // permission mode revision of the request
+	mode               *modeCell
+	script             *mcp.ComputerCommand
+}
+
+// live reports whether the desktop context the request was made in is
+// still the current one.
+func (a *approvedCommand) live() bool {
+	return a.script.Generation() == a.generation && a.script.Current()
+}
+
+// check refuses the command if anything it was approved under changed.
+// Callers hold the mode's lock or accept a later recheck at Submit.
+func (a *approvedCommand) check(revision uint64) error {
+	if !a.live() || revision != a.revision {
+		return errDesktopChanged
+	}
+
+	return nil
+}
 
 // Submit generates the operation ID. Only a shell with this exact ID
 // receives access at Add, never another invocation of the same command.
@@ -144,10 +183,8 @@ type desktopSubmit struct {
 	tool.Context
 
 	commands *commands
-	command  *mcp.ComputerCommand
-	mode     *modeCell
-	revision uint64
-	stale    bool
+	approved *approvedCommand
+	stale    error
 }
 
 func (s *desktopSubmit) Submit(spec operation.Spec) operation.ID {
@@ -155,19 +192,20 @@ func (s *desktopSubmit) Submit(spec operation.Spec) operation.ID {
 	// the coordinator's in-memory append with both /clear and mode changes.
 	s.commands.mu.Lock()
 	defer s.commands.mu.Unlock()
-	s.mode.mu.Lock()
-	defer s.mode.mu.Unlock()
-	if s.mode.revision != s.revision || !s.command.Current() {
-		s.stale = true
+	mode := s.approved.mode
+	mode.mu.Lock()
+	defer mode.mu.Unlock()
+	if err := s.approved.check(mode.revision); err != nil {
+		s.stale = err
 
 		return ""
 	}
 	id := s.Context.Submit(spec)
 	if spec.Type == operation.TypeShell {
 		if s.commands.approved == nil {
-			s.commands.approved = make(map[operation.ID]*mcp.ComputerCommand)
+			s.commands.approved = make(map[operation.ID]*approvedCommand)
 		}
-		s.commands.approved[id] = s.command
+		s.commands.approved[id] = s.approved
 	}
 
 	return id

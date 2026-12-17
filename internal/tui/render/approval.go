@@ -156,6 +156,7 @@ func (c *Cache) approvalPages(a state.Approval, w, h int) *approvalLayout {
 	}
 	a.Prefix = slices.Clone(a.Prefix)
 	p := &approvalLayout{request: a, width: w, height: h}
+	a = shownApproval(a)
 	inner := max(w-4, 1)
 	if a.ComputerUse {
 		p.desktop(a, inner)
@@ -310,4 +311,17 @@ func (c *Cache) approvalScreen(s state.State, f Frame, above int) ([]string, boo
 	}
 
 	return panel, true
+}
+
+// shownApproval is the request as the panel shows it: the model and
+// tools write its text (state.Escaped).
+func shownApproval(a state.Approval) state.Approval {
+	a.Command, a.Justification, a.GrantRoot, a.MCPTool = state.Escaped(a.Command), state.Escaped(a.Justification), state.Escaped(a.GrantRoot), state.Escaped(a.MCPTool)
+	a.ComputerAccess.ID = state.Escaped(a.ComputerAccess.ID)
+	a.Prefix = slices.Clone(a.Prefix)
+	for i, w := range a.Prefix {
+		a.Prefix[i] = state.Escaped(w)
+	}
+
+	return a
 }

@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -85,4 +86,48 @@ func TestApprovedBackgroundCommand(t *testing.T) {
 	var plan shellPlan
 	require.NoError(t, json.Unmarshal(state.Plan.Data, &plan))
 	require.Equal(t, "echo one", plan.Command)
+}
+
+// TestAmbiguousBashArguments: a Bash argument repeated in another case
+// is refused before any approval or shell, sandboxed or not, so no
+// reader can take the other command or background flag for the real one.
+func TestAmbiguousBashArguments(t *testing.T) {
+	for _, arguments := range []string{
+		`{"command":"echo one","Command":"echo two"}`,
+		`{"command":"echo one","Background":true}`,
+		`{"command":"echo one","background":true,"Command":"echo two"}`,
+	} {
+		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
+		tc := &shellPlanContext{}
+		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
+		assert.Contains(t, status.Error, "another case", arguments)
+		assert.Empty(t, tc.specs, arguments)
+
+		status = plainBackground{shell: "/bin/sh", dir: t.TempDir(), offered: true}.Translate(tc, call)
+		assert.Contains(t, status.Error, "another case", arguments)
+		assert.Empty(t, tc.specs, arguments)
+	}
+}
+
+// TestBashRefusedOnBothPaths: the plain path (no sandbox configured) and
+// the sandboxed one refuse the same calls before any shell starts:
+// arguments the runner would refuse or read otherwise, and computer_use
+// without a desktop bridge.
+func TestBashRefusedOnBothPaths(t *testing.T) {
+	for _, arguments := range []string{
+		`{"command":"sleep 30","background":true,"computer_use":"yes"}`,
+		`{"command":"echo hi","computer_use":true,"justification":"read notes"}`,
+		`{"command":"echo hi","background":true,"computer_use":true,"justification":"read notes"}`,
+		`{"command":"echo hi","max_output_length":0}`,
+		`{"command":""}`,
+		`not json`,
+	} {
+		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
+		tc := &shellPlanContext{}
+		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
+		assert.NotEmpty(t, status.Error, "sandboxed %s", arguments)
+		status = plainBackground{shell: "/bin/sh", dir: t.TempDir(), offered: true}.Translate(tc, call)
+		assert.NotEmpty(t, status.Error, "plain %s", arguments)
+		assert.Empty(t, tc.specs, arguments)
+	}
 }

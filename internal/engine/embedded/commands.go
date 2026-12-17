@@ -39,7 +39,7 @@ type commands struct {
 	clearing        func() bool
 	history         *toolHistory
 	scripts         map[operation.ID]*desktopScript
-	approved        map[operation.ID]*mcp.ComputerCommand
+	approved        map[operation.ID]*approvedCommand
 	pendingScripts  map[context.Context]context.CancelFunc
 	askScript       approval.Ask
 	bound           chan struct{} // wakes early socket clients when a shell starts or exits
@@ -197,13 +197,13 @@ func (c *commands) bindScript(op operation.Operation) *desktopScript {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	command := c.approved[op.ID]
+	approved := c.approved[op.ID]
 	delete(c.approved, op.ID)
-	if command == nil || !command.Current() || c.scripts[op.ID] != nil {
+	if approved == nil || !approved.live() || c.scripts[op.ID] != nil {
 		return nil
 	}
 	ctx, stop := context.WithCancel(c.ctx)
-	s := &desktopScript{id: op.ID, command: command, ctx: ctx, stop: stop}
+	s := &desktopScript{id: op.ID, command: approved.script, ctx: ctx, stop: stop}
 	c.scripts[op.ID] = s
 
 	return s

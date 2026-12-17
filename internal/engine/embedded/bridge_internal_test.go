@@ -63,7 +63,8 @@ func TestBridge_ClearBeforeShellStart(t *testing.T) {
 	c.clearing = comp.clearing
 	op := shellStatus(t, "turn", "call", "ok").Operations[0]
 	op.Status = operation.StatusReady
-	c.approved = map[operation.ID]*mcp.ComputerCommand{op.ID: c.computer.NewCommand("check.sh")}
+	script := c.computer.NewCommand("check.sh")
+	c.approved = map[operation.ID]*approvedCommand{op.ID: {command: "check.sh", generation: script.Generation(), script: script}}
 	comp.reserveClear()
 	m := &commandManager{Manager: &fakeOperations{}, c: c}
 	require.NoError(t, m.Add(op))
@@ -401,4 +402,22 @@ func TestScriptModeChangeDuringShellApproval(t *testing.T) {
 	require.Contains(t, status.Error, "mode changed")
 	require.Empty(t, tc.specs)
 	require.Zero(t, prompts.Load())
+}
+
+// TestApprovedCommandCheck: the one check before submission refuses a
+// command once the desktop context it was requested in has changed, even
+// when its approval was created after the change.
+func TestApprovedCommandCheck(t *testing.T) {
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	requested := computer.Generation()
+	script := computer.NewCommand("check.sh")
+	approved := &approvedCommand{command: "check.sh", generation: requested, script: script}
+	require.NoError(t, approved.check(0))
+
+	computer.ForgetObservation()
+	require.ErrorIs(t, approved.check(0), errDesktopChanged, "a clear after approval")
+
+	late := &approvedCommand{command: "check.sh", generation: requested, script: computer.NewCommand("check.sh")}
+	require.ErrorIs(t, late.check(0), errDesktopChanged, "approved after a clear that followed the request")
 }
