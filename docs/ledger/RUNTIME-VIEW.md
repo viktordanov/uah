@@ -49,10 +49,10 @@ Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and
 | 194 | UAH middleware | `[done]` | Bounded idle input confirmed with 1 and 32 MiB requests |
 | P11 | [Worker costs](P11-many-instances/README.md) | `[done]` | [Matched process measurements](P11-many-instances/method.md) and paired trial |
 | P12 | [Allocation pressure](P12-allocations/README.md) | `[wait]` | Compare the [optional trial](P12-allocations/README.md#try-it) with P11 before adopting core `1eafdc1` |
-| P13 | History replay | `[run]` | Compare a single read, incremental replay and deferred decoding |
-| P14 | Idle memory | `[run]` | Measure what stays resident and test simpler ownership |
-| P15 | Active execution | `[run]` | Profile request copies and streamed text |
-| P16 | Concurrent workers | `[run]` | Check the combined build against P12 |
+| P13 | History replay | `[run]` | Check uagent `1eaff9c` in the combined build |
+| P14 | Idle memory | `[run]` | Recheck idle savings between spaced prompts |
+| P15 | Active execution | `[run]` | Compare complete terminal frames and streamed answers |
+| P16 | Concurrent workers | `[run]` | Repeat the baseline with the selected changes |
 | 192 | Integration and local trial | `[done]` | Both core selections passed product checks at `2bb6edb3`. Adoption and [recovery across both runners](192-runtime-integration/results.md#correctness-and-review) passed on the local pair |
 
 The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisites. Core and product work met after the standalone checks. A single independent review plus one focused recheck caught four problems. The ledger items stay open for the owner's decision.
@@ -72,7 +72,7 @@ The four local trials share P12 at UAH `1eafd7be` and core `1eafdc1`. They use a
 | `ledger/P13-replay` | `$W/ledger-P13-replay` | `$W/core-P13-replay` | `$W/uagent-P13-replay` from v0.10.0 |
 | `ledger/P14-idle` | `$W/ledger-P14-idle` | P12 | v0.10.0 |
 | `ledger/P15-active` | `$W/ledger-P15-active` | `$W/core-P15-active` | v0.10.0 |
-| `ledger/P16-scale` | `$W/ledger-P16-scale` | `$W/core-P16-scale` | v0.10.0 |
+| `ledger/P16-scale` | `$W/ledger-P16-scale` | `$W/core-P16-scale` | P13 `1eaf01a` for the combined comparison |
 
 ## Worktree map
 

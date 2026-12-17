@@ -18,10 +18,10 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P10 | Connections and resume latency | ready for review | Keep session reuse and revisit if connection setup dominates |
 | P11 | Cost of many concurrent instances | ready for review | Compare [worker memory and CPU](P11-many-instances/README.md) and try the paired build |
 | P12 | Allocation pressure during resume | ready for review | Owner can [try the local build](P12-allocations/README.md#try-it) and decide whether to include it in v1.24 |
-| P13 | History replay | in progress | Compare a single read, incremental replay and deferred decoding |
-| P14 | Idle memory | in progress | Measure what stays resident and test simpler ownership |
-| P15 | Active execution | in progress | Profile request copies and streamed text |
-| P16 | Concurrent workers | in progress | Check the combined build against P12 |
+| P13 | History replay | in progress | Check uagent `1eaff9c` in the combined build |
+| P14 | Idle memory | in progress | Recheck idle savings between spaced prompts |
+| P15 | Active execution | in progress | Compare complete terminal frames and streamed answers |
+| P16 | Concurrent workers | in progress | Repeat the baseline with the selected changes |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -150,17 +150,25 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Intent.** Reduce repeated history reads and decoding without weakening validation, recovery or the session lock.
 
+**Progress.** 2026-12-17 · On `ledger/P13-replay`, uagent `1eaff9c` cut a 36 MB operation scan from 20 to 14 ms and passed 16,000 compatibility cases. The final scanner avoids caching recovery state. Separate trials of a shared pass and reusable terminal payloads did not justify the added recovery logic.
+
 ### P14 · Idle memory
 
 **Intent.** Lower per-process overhead in many idle instances. Check shared data, lazy initialization and garbage collection.
+
+**Progress.** 2026-12-17 · `ledger/P14-idle` traced retained input to the headless result, parent request and approval history. Initializers in two dependencies account for most startup allocation. The trial leaves those dependencies untouched.
 
 ### P15 · Active execution
 
 **Intent.** Reduce repeated work in request construction and streaming. Keep the same model input and visible output. Consider small Rust components where a measured bottleneck warrants one.
 
+**Progress.** 2026-12-17 · `ledger/P15-active` traced repeated text copying in the model event queue and the TUI. A WebSocket writer saved client allocations but turned one compressed frame into 1,429 fragments. The trial keeps the existing writer.
+
 ### P16 · Concurrent workers
 
 **Intent.** Measure 16, 32 and 64 simultaneous instances, sustained turns and interrupted sessions. Keep P12 available and discard experiments whose benefits do not justify their complexity.
+
+**Progress.** 2026-12-17 · `ledger/P16-scale` at `1eaf9f81` checks request bodies by worker and turn against three loopback transports. The P12 baseline reached 64 active workers. All 64 blocked a second writer and reopened twice after interruption.
 
 ### 116 · A new name for uah
 
