@@ -244,13 +244,24 @@ func (a *approvedCommand) live() bool {
 
 // check refuses the command if anything it was approved under changed:
 // the desktop context, the permission mode (revision is its current one),
-// or a file the reviewer read. Submit checks again under the mode's lock.
+// or a file the reviewer read. Submit checks the context and mode again
+// under the locks, without file I/O there.
 func (a *approvedCommand) check(revision uint64) error {
+	if err := a.current(revision); err != nil {
+		return err
+	}
+
+	return verifyEvidence(a.evidence)
+}
+
+// current reports whether the desktop context and permission mode are
+// still the ones the command was approved under.
+func (a *approvedCommand) current(revision uint64) error {
 	if !a.live() || revision != a.revision {
 		return errDesktopChanged
 	}
 
-	return verifyEvidence(a.evidence)
+	return nil
 }
 
 // Submit generates the operation ID. Only a shell with this exact ID
@@ -271,7 +282,7 @@ func (s *desktopSubmit) Submit(spec operation.Spec) operation.ID {
 	mode := s.approved.mode
 	mode.mu.Lock()
 	defer mode.mu.Unlock()
-	if err := s.approved.check(mode.revision); err != nil {
+	if err := s.approved.current(mode.revision); err != nil {
 		s.stale = err
 
 		return ""
