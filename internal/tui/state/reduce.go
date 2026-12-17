@@ -96,7 +96,18 @@ func reduce(s State, ev any) (State, []Effect) {
 	if s.onUsage(ev) {
 		return s, nil
 	}
-	for _, on := range []func(*State, any) ([]Effect, bool){(*State).onQuestions, (*State).onAdvisor, (*State).onCache, (*State).onImages, (*State).onEditor, (*State).onConfig, (*State).onModelPicker, (*State).onMenu, (*State).onHistory, (*State).onKeys} {
+
+	return reduceControls(s, ev)
+}
+
+// Keep the indirect calls here so that streaming events and ticks can
+// update their state without moving a copy to the heap.
+func reduceControls(s State, ev any) (State, []Effect) {
+	for _, on := range []func(*State, any) ([]Effect, bool){
+		(*State).onQuestions, (*State).onAdvisor, (*State).onCache,
+		(*State).onImages, (*State).onEditor, (*State).onConfig, (*State).onModelPicker,
+		(*State).onMenu, (*State).onHistory, (*State).onKeys,
+	} {
 		if effects, ok := on(&s, ev); ok {
 			return s, effects
 		}
