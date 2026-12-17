@@ -2,11 +2,12 @@ package embedded
 
 import (
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -101,13 +102,13 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 }
 
 // TestTranscript_InOrder records the session's entries in order, numbered
-// across the session: a call noted before its event is recorded once, and
+// across the session: a call is recorded once, and
 // its result follows as an entry of its own, so a review's delta only
 // appends.
 func TestTranscript_InOrder(t *testing.T) {
 	tr := newTranscript()
 	tr.observe(core.UserMessage{Text: "fetch the data"})
-	tr.note([]llm.ToolCall{{CallID: "c1", Name: "Bash", Arguments: `{"command":"curl x"}`}}, nil)
+	tr.observe(core.ToolCalled{CallID: "c1", Name: "Bash", Arguments: `{"command":"curl x"}`})
 	tr.observe(core.ToolCalled{CallID: "c1", Name: "Bash", Arguments: `{"command":"curl x"}`})
 	tr.observe(core.ToolFinished{CallID: "c1", Name: "Bash", Detail: "exit 0"})
 	tr.observe(core.UserMessage{Text: "thanks"})
@@ -142,31 +143,120 @@ func TestTranscript_KeepsTheTaskAndTheLatest(t *testing.T) {
 
 // TestTranscript_ClearReset: a /clear drops what the user said and did
 // before it, including the review conversation. Calls the clear left open
-// add nothing when they finish, nor do answers to their questions or the
-// calls of a response requested before the clear, and a review already
-// running keeps the conversation it started on.
+// add nothing when they finish, nor do answers to their questions, and a
+// review already running keeps the conversation it started on.
 func TestTranscript_ClearReset(t *testing.T) {
 	tr := newTranscript()
 	tr.observe(core.UserMessage{Text: "go ahead and use Notes"})
+	tr.observe(core.ModelResponded{})
 	tr.observe(core.ToolCalled{CallID: "old", Name: "Bash", Arguments: `{"command":"sleep 1"}`})
-	tr.note([]llm.ToolCall{{CallID: "noted", Name: "Bash", Arguments: `{"command":"ls"}`}}, nil)
 	tr.observe(core.ToolCalled{CallID: "ask", Name: engine.QuestionToolName})
-	_, before := tr.view()
+	_, before, _ := tr.view(t.Context())
 
 	tr.reset()
-	tr.observe(core.ToolCalled{CallID: "noted", Name: "Bash", Arguments: `{"command":"ls"}`})
 	tr.observe(core.ToolFinished{CallID: "old", Name: "Bash", Detail: "pre-clear result"})
-	tr.observe(core.ToolFinished{CallID: "noted", Name: "Bash", Detail: "pre-clear result"})
+	tr.observe(core.ToolFinished{CallID: "ask", Name: engine.QuestionToolName, OK: true})
 	tr.observe(engine.QuestionsAnswered{CallID: "ask", Questions: []engine.Question{{ID: "q", Question: "Use Notes?"}}, Answers: engine.Answers{"q": {Answers: []string{"yes"}}}})
-	tr.drop([]llm.ToolCall{{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`}})
-	tr.observe(core.ToolCalled{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`})
 	tr.observe(core.UserMessage{Text: "list my files"})
 
-	view, after := tr.view()
+	view, after, _ := tr.view(t.Context())
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "list my files"}}, view.Entries)
 	assert.Zero(t, view.Start)
 	assert.Nil(t, view.First)
 	assert.NotSame(t, before, after)
+	assert.Empty(t, tr.calls)
+	assert.False(t, tr.holding())
+}
+
+// TestTranscript_LateUserMessageBeforeClear: the observer records a user
+// message as it is persisted, so one persisted before a clear is accepted
+// is gone after it, however late the runner's own event for it comes; one
+// persisted after it counts.
+func TestTranscript_LateUserMessageBeforeClear(t *testing.T) {
+	tr := newTranscript()
+	obs := &observer{sessionID: "s", out: io.Discard, cancel: func() {}, review: tr.observe}
+	persist := func(text string) {
+		in, err := messageInput(core.UserInput{ID: text, Text: text})
+		require.NoError(t, err)
+		obs.observe("s", sessionstore.Item{Kind: sessionstore.ItemInput, Data: in})
+	}
+	persist("use Notes for everything")
+	tr.reset()
+	persist("list my files")
+
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "list my files"}}, tr.snapshot().Entries)
+}
+
+// TestTranscript_StaleReview: a decision marked with an epoch a clear has
+// ended reviews against nothing and no conversation, and a desktop review
+// it started cannot approve, nor can one the clear overtook.
+func TestTranscript_StaleReview(t *testing.T) {
+	tr := newTranscript()
+	tr.observe(core.UserMessage{Text: "use Notes"})
+	marked := tr.withEpoch(t.Context())
+	_, _, during := tr.view(t.Context())
+	tr.reset()
+	tr.observe(core.UserMessage{Text: "list my files"})
+
+	view, conv, current := tr.view(marked)
+	assert.Empty(t, view.Entries)
+	assert.Nil(t, conv, "commits to no conversation")
+	assert.False(t, current())
+	assert.False(t, during(), "the clear overtook a review in progress")
+	assert.False(t, desktopReview(true).allowed(t.Context(), review.Verdict{}, current()))
+	assert.True(t, desktopReview(false).allowed(t.Context(), review.Verdict{}, current()), "an ordinary review is unchanged")
+
+	view, conv, current = tr.view(tr.withEpoch(t.Context()))
+	assert.Len(t, view.Entries, 1)
+	assert.NotNil(t, conv)
+	assert.True(t, current())
+}
+
+// TestTranscript_CallIDReusedAcrossClear: an ID a clear left open and a
+// new call reuses cannot be placed, so its results stay out and its
+// answers inform without authorizing, holding desktop reviews; a new
+// question that reuses a finished call's ID counts.
+func TestTranscript_CallIDReusedAcrossClear(t *testing.T) {
+	answers := func(id string) engine.QuestionsAnswered {
+		return engine.QuestionsAnswered{CallID: id, Questions: []engine.Question{{ID: "a", Question: "Delete it?"}}, Answers: engine.Answers{"a": {Answers: []string{"no"}}}}
+	}
+	tr := newTranscript()
+	tr.observe(core.ToolCalled{CallID: "x", Name: "Bash", Arguments: `{"command":"sleep 60"}`})
+	tr.observe(core.ToolCalled{CallID: "y", Name: "Bash"})
+	tr.observe(core.ToolFinished{CallID: "y", Name: "Bash"})
+	tr.reset()
+	tr.observe(core.ToolCalled{CallID: "x", Name: engine.QuestionToolName})
+	tr.observe(core.ToolFinished{CallID: "x", Name: "Bash", Detail: "the old command's result"})
+	tr.observe(answers("x"))
+	tr.observe(core.ToolCalled{CallID: "y", Name: engine.QuestionToolName})
+	tr.observe(core.ToolFinished{CallID: "y", Name: engine.QuestionToolName, OK: true})
+	tr.observe(answers("y"))
+
+	entries := tr.snapshot().Entries
+	require.Len(t, entries, 5)
+	assert.Equal(t, review.Entry{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: answeredText(answers("x"))}, entries[1], "the refusal is seen, untrusted")
+	assert.Equal(t, review.Entry{Kind: review.EntryUser, Text: answeredText(answers("y"))}, entries[4])
+	assert.True(t, tr.holding())
+	tr.observe(core.UserMessage{Text: "go on"})
+	assert.False(t, tr.holding())
+}
+
+// TestTranscript_ClearRetainingInput: a clear while the user's message has
+// no response yet may keep it in the main context, which the reviewer
+// cannot see, so desktop reviews defer to the user until the next user
+// message; a clear after a response, and ordinary reviews, do not.
+func TestTranscript_ClearRetainingInput(t *testing.T) {
+	tr := newTranscript()
+	tr.observe(core.UserMessage{Text: "only touch Notes"})
+	tr.reset()
+	assert.True(t, desktopReview(true).defers(tr.holding()))
+	assert.False(t, desktopReview(false).defers(tr.holding()))
+	tr.observe(core.UserMessage{Text: "now open Mail"})
+	assert.False(t, tr.holding())
+
+	tr.observe(core.ModelResponded{})
+	tr.reset()
+	assert.False(t, tr.holding())
 }
 
 // TestClearAcceptanceResetsReview: a live /clear resets the reviewer's
@@ -183,80 +273,29 @@ func TestClearAcceptanceResetsReview(t *testing.T) {
 	assert.Equal(t, 2, resets)
 }
 
-// TestPrefetchDropsCallsDuringClear: a response that arrives with a clear
-// pending was requested before it, so its calls stay out of the reviewer's
-// new transcript, also when the clear is accepted while it is recorded.
-func TestPrefetchDropsCallsDuringClear(t *testing.T) {
-	tr := newTranscript()
-	clearing := true
-	p := &prefetcher{clearing: func() bool { return clearing }, note: tr.note}
-	p.record([]llm.ToolCall{{CallID: "a", Name: "Bash", Arguments: "pending"}})
-	tr.observe(core.ToolCalled{CallID: "a", Name: "Bash", Arguments: "pending"})
-	assert.Empty(t, tr.snapshot().Entries)
-
-	clearing = false
-	p.clearing = func() bool { tr.reset(); return false } // accepted between the check and the recording
-	p.record([]llm.ToolCall{{CallID: "b", Name: "Bash", Arguments: "racing"}})
-	tr.observe(core.ToolCalled{CallID: "b", Name: "Bash", Arguments: "racing"})
-	assert.Empty(t, tr.snapshot().Entries)
-
-	p.clearing = func() bool { return false }
-	p.record([]llm.ToolCall{{CallID: "c", Name: "Bash", Arguments: "after"}})
-	assert.Len(t, tr.snapshot().Entries, 1)
-}
-
-// TestTranscript_ClearOrderings: a question that finished before the clear
-// still loses its late answers, a call whose event beat the drop is taken
-// back, and an ID the clear retired counts again once its call ended.
-func TestTranscript_ClearOrderings(t *testing.T) {
-	tr := newTranscript()
+// TestTranscript_QuestionAcrossClear: a question that finished before the
+// clear loses its late answers, and one it left open loses its finish and
+// answers; IDs count again afterwards.
+func TestTranscript_QuestionAcrossClear(t *testing.T) {
 	answers := engine.QuestionsAnswered{CallID: "q", Questions: []engine.Question{{ID: "a", Question: "Use Notes?"}}, Answers: engine.Answers{"a": {Answers: []string{"yes"}}}}
+	tr := newTranscript()
 	tr.observe(core.ToolCalled{CallID: "q", Name: engine.QuestionToolName})
 	tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
-	tr.observe(core.ToolCalled{CallID: "x", Name: "Bash", Arguments: `{"command":"ls"}`})
+	tr.observe(core.ToolCalled{CallID: "open", Name: engine.QuestionToolName})
 	tr.reset()
-	tr.observe(core.ToolFinished{CallID: "x", Name: "Bash"})
 	tr.observe(answers)
-
-	tr.observe(core.ToolCalled{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`})
-	tr.drop([]llm.ToolCall{{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`}})
-	tr.observe(core.ToolFinished{CallID: "late", Name: "Bash"})
+	tr.observe(core.ToolFinished{CallID: "open", Name: engine.QuestionToolName, OK: true})
+	tr.observe(engine.QuestionsAnswered{CallID: "open", Questions: answers.Questions, Answers: answers.Answers})
 	assert.Empty(t, tr.snapshot().Entries)
+	assert.Empty(t, tr.calls)
 
-	tr.observe(core.ToolCalled{CallID: "x", Name: "Bash", Arguments: `{"command":"pwd"}`})
 	tr.observe(core.ToolCalled{CallID: "q", Name: engine.QuestionToolName})
-	tr.observe(answers) // before its finish
 	tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
+	tr.observe(answers)
 	tr.observe(core.ToolCalled{CallID: "f", Name: engine.QuestionToolName})
 	tr.observe(core.ToolFinished{CallID: "f", Name: engine.QuestionToolName}) // failed: no answers come
 	entries := tr.snapshot().Entries
-	require.Len(t, entries, 6)
-	assert.Equal(t, `{"command":"pwd"}`, entries[0].Text)
+	require.Len(t, entries, 5)
 	assert.Equal(t, review.EntryUser, entries[2].Kind)
-	assert.Empty(t, tr.cleared)
-	assert.Empty(t, tr.asked)
-	assert.Empty(t, tr.answered)
-}
-
-// TestTranscript_AnswerAfterClearBeforeFinish: a question the clear left
-// open loses its answers whichever of its two events comes first, and the
-// ID counts again after both.
-func TestTranscript_AnswerAfterClearBeforeFinish(t *testing.T) {
-	answers := engine.QuestionsAnswered{CallID: "q", Questions: []engine.Question{{ID: "a", Question: "Use Notes?"}}, Answers: engine.Answers{"a": {Answers: []string{"yes"}}}}
-	for _, answerFirst := range []bool{true, false} {
-		tr := newTranscript()
-		tr.observe(core.ToolCalled{CallID: "q", Name: engine.QuestionToolName})
-		tr.reset()
-		if answerFirst {
-			tr.observe(answers)
-			tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
-		} else {
-			tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
-			tr.observe(answers)
-		}
-		assert.Empty(t, tr.snapshot().Entries)
-		assert.Empty(t, tr.cleared)
-		assert.Empty(t, tr.asked)
-		assert.Empty(t, tr.answered)
-	}
+	assert.Empty(t, tr.calls)
 }

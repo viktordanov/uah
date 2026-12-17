@@ -434,9 +434,20 @@ func (d desktopReview) mark(r *review.Request, escalated bool, read review.Reade
 	r.Read = read
 }
 
-// allowed pins the files the reviewer read to the approval.
-func (d desktopReview) allowed(ctx context.Context, v review.Verdict) {
-	if d {
-		pinEvidence(ctx, v.Evidence)
+// defers reports whether the user decides instead of the reviewer: the
+// transcript holds input the reviewer cannot see (transcript.holding).
+func (d desktopReview) defers(holding bool) bool { return bool(d) && holding }
+
+// allowed pins the files the reviewer read to the approval. A review from
+// a context a /clear discarded (not current) cannot approve.
+func (d desktopReview) allowed(ctx context.Context, v review.Verdict, current bool) bool {
+	if !d {
+		return true
 	}
+	if !current {
+		return false
+	}
+	pinEvidence(ctx, v.Evidence)
+
+	return true
 }

@@ -54,9 +54,9 @@ type prefetcher struct {
 	// registry resolves the calls, hooks included.
 	registry  tool.Registry
 	sessionID session.ID
-	// note, when set, records a response's calls for the auto-reviewer
-	// before the decisions start, unless a clear is pending (clearing).
-	note     func([]llm.ToolCall, func() bool)
+	// epoch, when set, marks a response's decisions with the auto-reviewer's
+	// epoch, so a clear after it leaves their reviews out of the new one.
+	epoch    func(context.Context) context.Context
 	clearing func() bool
 	// scriptContext snapshots, once per response, the desktop request its
 	// Bash calls make.
@@ -80,8 +80,8 @@ type decision struct {
 	rest   submit
 }
 
-func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, note func([]llm.ToolCall, func() bool)) *prefetcher {
-	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
+func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, epoch func(context.Context) context.Context) *prefetcher {
+	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, epoch: epoch, pending: map[string]*decision{}}
 	// The coordinator also resumes jobs from the previous run. A pending
 	// job may finish before the first response but after its request.
 	if desktop {
@@ -209,7 +209,6 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 		d.cancel()
 		delete(p.pending, id)
 	}
-	p.record(calls)
 	// A steer can arrive during desktop consent. No competing call
 	// may start a hook or run from a request missing the desktop result.
 	if p.desktopAtRequest || p.desktopCount != 0 {
@@ -220,6 +219,10 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// calls before prefetch starts any hooks for them.
 	// One snapshot for the response, before any sibling's decision starts.
 	var script func(context.Context) context.Context
+	base := p.ctx
+	if p.epoch != nil {
+		base = p.epoch(base)
+	}
 	if p.scriptContext != nil && slices.ContainsFunc(calls, func(c llm.ToolCall) bool { return c.Name == tool.BashName }) {
 		script = p.scriptContext()
 	}
@@ -238,7 +241,7 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 		if !ok || !gated {
 			continue
 		}
-		ctx, cancel := context.WithCancel(p.ctx)
+		ctx, cancel := context.WithCancel(base)
 		if call.Name == tool.BashName && script != nil {
 			ctx = script(ctx)
 		}
@@ -279,13 +282,6 @@ func (d *decision) decide(ctx context.Context, g gatedTranslator) {
 		}
 	}()
 	d.rest = g.decide(ctx, d.call)
-}
-
-// record gives the auto-reviewer's transcript a response's calls.
-func (p *prefetcher) record(calls []llm.ToolCall) {
-	if len(calls) > 0 && p.note != nil {
-		p.note(calls, p.clearing)
-	}
 }
 
 // take returns the decision started for the call, unless none was or the

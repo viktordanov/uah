@@ -11,6 +11,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uagent/harness"
 
 	"github.com/viktordanov/uah/internal/engine"
 )
@@ -30,6 +31,11 @@ type observer struct {
 	emit func(core.Event)
 	// early are the items recorded before the run started, written first.
 	early []sessionstore.Item
+	// review, when set, receives the events of each item for the
+	// auto-reviewer's transcript as the item is persisted, before any
+	// later clear is accepted, decoded as the runner decodes them (dec).
+	review func(core.Event)
+	dec    *harness.Decoder
 
 	mu      sync.Mutex
 	failure error
@@ -68,6 +74,7 @@ func (o *observer) write(item sessionstore.Item) []core.Event {
 		return nil
 	}
 	var events []core.Event
+	o.toReview(item.Kind, line)
 	if ev, ok := engine.PatchFromItem(line); ok && once(&o.patched, ev.CallID) {
 		events = append(events, ev)
 	}
@@ -76,12 +83,29 @@ func (o *observer) write(item sessionstore.Item) []core.Event {
 	}
 	if ev, ok := engine.QuestionsFromItem(line); ok && once(&o.answered, ev.CallID) {
 		events = append(events, ev)
+		if o.review != nil {
+			o.review(ev)
+		}
 	}
 	if ev, ok := engine.AnswerFromItem(line); ok {
 		events = append(events, ev)
 	}
 
 	return events
+}
+
+// toReview gives the auto-reviewer's transcript the item's events; write
+// gives it a question's answers after its finish.
+func (o *observer) toReview(kind sessionstore.ItemKind, line []byte) {
+	if o.review == nil || kind != sessionstore.ItemInput && kind != sessionstore.ItemModelResponse && kind != sessionstore.ItemToolCallStatus {
+		return
+	}
+	if o.dec == nil {
+		o.dec = harness.NewDecoder()
+	}
+	for _, ev := range o.dec.Decode(line) {
+		o.review(ev)
+	}
 }
 
 // once records id in seen and reports whether it is new.
