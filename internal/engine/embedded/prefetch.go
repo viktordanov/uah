@@ -56,8 +56,8 @@ type prefetcher struct {
 	// note, when set, records a response's calls for the auto-reviewer
 	// before the decisions start; drop keeps out those of a response
 	// requested before a pending clear.
-	note, drop func([]llm.ToolCall)
-	clearing   func() bool
+	note, drop    func([]llm.ToolCall)
+	clearing      func() bool
 	scriptContext func(context.Context) context.Context
 
 	mu               sync.Mutex

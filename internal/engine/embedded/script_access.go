@@ -211,7 +211,7 @@ func verifyEvidence(files []review.FileEvidence) error {
 
 const scriptChanged = "Desktop context or permission mode changed before command submission; submit a fresh command."
 
-var errDesktopChanged = errors.New(scriptChanged)
+var errDesktopChanged = errors.New("desktop context or permission mode changed before command submission; submit a fresh command")
 
 // approvedCommand is what was approved for one desktop Bash call: the
 // exact command and arguments, where it runs, the desktop generation and
