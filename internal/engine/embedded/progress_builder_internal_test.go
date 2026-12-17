@@ -41,6 +41,23 @@ func TestProgressBuilderLegacyDeadline(t *testing.T) {
 	require.Empty(t, client.reqs)
 }
 
+func TestProgressBuilderPreservesOverlappingResultTypes(t *testing.T) {
+	b := &progressBuilder{Builder: contextbuilder.NewBuilder()}
+	b.AddModelResponse(llm.Response{Output: []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: "Bash"}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "id", Name: toolSearchName, Search: true}},
+	}})
+	answer := factResult("id", "the answer").Data.(llm.ToolResult)
+	answer.CallType = llm.ToolFunction
+	contextbuilder.AddResult(b, answer, false)
+	contextbuilder.AddResult(b, llm.ToolResult{CallID: "id", CallType: llm.ToolSearch}, false)
+	built, err := b.Build()
+	require.NoError(t, err)
+	eager := llm.InputForTools(built.Request.Input, nil)
+	require.Len(t, eager, 3)
+	require.Equal(t, answer, eager[2].Data)
+}
+
 func TestProgressBuilderLegacyOverlap(t *testing.T) {
 	build := func(b contextbuilder.Builder, text string) []llm.Item {
 		t.Helper()

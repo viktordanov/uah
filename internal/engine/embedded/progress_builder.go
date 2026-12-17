@@ -34,6 +34,11 @@ func (b *progressBuilder) progress(ops []operation.Operation) string {
 }
 
 func (b *progressBuilder) AddToolResult(id string, output []llm.ToolResultOutput, running bool) {
+	b.AddResult(llm.ToolResult{CallID: id, Output: output}, running)
+}
+
+func (b *progressBuilder) AddResult(result llm.ToolResult, running bool) {
+	output := result.Output
 	if !running && len(output) == 1 && output[0].Kind == llm.ToolResultText {
 		output = slices.Clone(output)
 		output[0].Kind = terminalText
@@ -42,7 +47,8 @@ func (b *progressBuilder) AddToolResult(id string, output []llm.ToolResultOutput
 		}
 	}
 	b.deadline = false
-	b.Builder.AddToolResult(id, output, running)
+	result.Output = output
+	contextbuilder.AddResult(b.Builder, result, running)
 }
 
 func (b *progressBuilder) Build() (contextbuilder.Result, error) {
