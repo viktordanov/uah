@@ -49,7 +49,9 @@ func TestPreviewContext(t *testing.T) {
 	if _, err := (sandbox.Policy{Mode: sandbox.ReadOnly, Workspace: e.Workspace}).Wrap([]string{"/bin/sh"}); err == nil {
 		assert.Contains(t, p.Subagent, "Sandbox: read-only.")
 		assert.Contains(t, p.Main, "Sandbox: workspace-write.")
-		assert.Contains(t, p.Main, "Additional writable roots: [\""+cache+"\"]")
+		root, err := filepath.EvalSymlinks(cache)
+		require.NoError(t, err)
+		assert.Contains(t, p.Main, "Additional writable roots: [\""+root+"\"]")
 		assert.NotContains(t, p.Subagent, "Additional writable roots:")
 	}
 
