@@ -102,6 +102,10 @@ type Request struct {
 	// Read, when set with Run, gives the reviewer read_file, whose reads
 	// the verdict returns as Evidence.
 	Read Reader
+	// Settle, when set, turns the model's verdict into the final one (a
+	// desktop allow whose pinned files changed is a deny) before the
+	// circuit breaker counts it.
+	Settle func(context.Context, Verdict) Verdict
 }
 
 // Verdict is the result of a review.
@@ -177,6 +181,9 @@ func (r *Reviewer) Review(ctx context.Context, req Request) (Verdict, error) {
 		return Verdict{Outcome: AskUser, Reason: "auto-review denied too many actions in a row; the user decides"}, nil
 	}
 	v := r.review(ctx, req)
+	if req.Settle != nil && ctx.Err() == nil {
+		v = req.Settle(ctx, v)
+	}
 	if ctx.Err() != nil {
 		return Verdict{}, fmt.Errorf("failed to review: %w", ctx.Err())
 	}
@@ -302,6 +309,9 @@ func (r *Reviewer) turn(ctx context.Context, call llmcall.Request, base []llm.It
 	var t turn
 	for round := 0; ; round++ {
 		call.Input = slices.Concat(base, t.items)
+		if err := ctx.Err(); err != nil {
+			return t, err
+		}
 		call.Timeout = time.Until(deadline)
 		if call.Timeout <= 0 {
 			// Commands used the rest of the budget: a nonpositive timeout
@@ -324,6 +334,11 @@ func (r *Reviewer) turn(ctx context.Context, call llmcall.Request, base []llm.It
 			return t, fmt.Errorf("the reviewer ran commands for %d rounds without answering", maxRounds)
 		}
 		for _, c := range res.Calls {
+			// A cancelled or expired review dispatches nothing more: a
+			// reader or runner can block before it sees ctx.
+			if err := ctx.Err(); err != nil {
+				return t, err
+			}
 			item, evidence := runCall(ctx, run, read, c, r.cfg.Limits)
 			t.items = append(t.items, item)
 			t.commands++

@@ -402,3 +402,51 @@ func TestReview_ReadsShareTheDeadline(t *testing.T) {
 	assert.Contains(t, v.Reason, "did not finish before its deadline")
 	assert.Len(t, srv.Requests(), 1, "no model call after the deadline")
 }
+
+// TestReview_BreakerCountsTheSettledVerdict: an allow that Settle turns
+// into a deny counts as a denial, so the breaker opens after three.
+func TestReview_BreakerCountsTheSettledVerdict(t *testing.T) {
+	allow := fakellm.Reply{Text: `{"outcome":"allow"}`}
+	r, srv := newReviewer(t, allow, allow, allow, allow)
+	req := sample()
+	req.Settle = func(_ context.Context, v review.Verdict) review.Verdict {
+		v.Outcome, v.Reason = review.Deny, "script changed after review"
+
+		return v
+	}
+
+	for range 3 {
+		v, err := r.Review(context.Background(), req)
+		require.NoError(t, err)
+		require.Equal(t, review.Deny, v.Outcome)
+	}
+	v, err := r.Review(context.Background(), req)
+
+	require.NoError(t, err)
+	assert.Equal(t, review.AskUser, v.Outcome)
+	assert.Len(t, srv.Requests(), 3, "the open breaker calls no model")
+}
+
+// TestReview_CancelStopsToolDispatch: once a review is cancelled, the
+// tool calls left in the model's answer are not dispatched.
+func TestReview_CancelStopsToolDispatch(t *testing.T) {
+	read := fakellm.Call{Name: "read_file", Args: `{"path":"task.sh"}`}
+	r, _ := newReviewer(t, fakellm.Reply{Calls: []fakellm.Call{read, read}}, fakellm.Reply{Text: `{"outcome":"allow"}`})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reads := 0
+	req := sample()
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(context.Context, string) (string, string, []byte, error) {
+		reads++
+		cancel()
+
+		return "/ws/task.sh", "/ws/task.sh", []byte("touch x\n"), nil
+	}
+
+	_, err := r.Review(ctx, req)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, reads)
+}

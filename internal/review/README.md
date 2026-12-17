@@ -30,7 +30,7 @@ The prompts in `prompts/` are Codex's (rust-v0.156.1, `codex-rs/prompts/template
 | failed (error, timeout, bad answer) | Denied, with risk high |
 | ask_user | The circuit breaker is open: PermissionRequest hooks and the user decide |
 
-The breaker opens after 3 denials in a row or 10 in the last 50 reviews, as in Codex. Unlike Codex, a failed review counts as a denial. `Reset` closes it; the engine calls it at each new user message.
+The breaker opens after 3 denials in a row or 10 in the last 50 reviews, as in Codex. Unlike Codex, a failed review counts as a denial, and the breaker counts the verdict after `Request.Settle` (the engine's desktop check, which turns an allow whose pinned files changed into a deny). The review's deadline bounds every model call and command, so a read_file gets at most what is left of it, and a cancelled or expired review dispatches no further command. `Reset` closes it; the engine calls it at each new user message.
 
 | Setting | Default | Key |
 | --- | --- | --- |

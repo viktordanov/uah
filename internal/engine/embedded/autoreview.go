@@ -229,11 +229,18 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if emit != nil {
 			emit(engine.AutoReviewing{At: start, Command: p.Command})
 		}
-		v, err := rv.Review(ctx, reviewRequest(t, req, p, mode, run()))
-		if err != nil {
-			v = review.Verdict{Outcome: "error", Reason: err.Error()}
+		request := reviewRequest(t, req, p, mode, run())
+		// The breaker counts the settled outcome, not the model's.
+		var settled approval.Answer
+		request.Settle = func(ctx context.Context, v review.Verdict) review.Verdict {
+			v, settled = desktop.settle(ctx, v)
+
+			return v
 		}
-		v, settled := desktop.settle(ctx, v)
+		v, err := rv.Review(ctx, request)
+		if err != nil {
+			v, settled = review.Verdict{Outcome: "error", Reason: err.Error()}, ""
+		}
 		if emit != nil {
 			emit(engine.AutoReviewed{
 				At: time.Now(), Command: p.Command, Outcome: string(v.Outcome), Risk: string(v.Risk), Reason: v.Reason,
