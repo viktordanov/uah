@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/harness"
 )
 
 // DiskReport counts regular files under sessions, runs, and images.

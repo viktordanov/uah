@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	uaharness "github.com/viktordanov/uagent/harness"
 	"github.com/viktordanov/uah-core/harness/operation"
+	uaharness "github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/testing/fakellm"

@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/viktordanov/uagent/core"
-	uaharness "github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/core"
+	uaharness "github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/engine/embedded"

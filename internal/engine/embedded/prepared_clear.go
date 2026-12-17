@@ -6,10 +6,10 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
-	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"

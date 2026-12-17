@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 )
 
 // The sources an Entry comes from: a session's (the TUI, uah exec, a

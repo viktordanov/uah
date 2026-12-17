@@ -90,7 +90,7 @@ func TestUpstreamReturnedRegistrations(t *testing.T) {
 	const enabled = `package wire
 import (
  lists "slices"
- "github.com/viktordanov/uagent/core"
+ "github.com/viktordanov/uah-core/run/core"
  builtin "github.com/viktordanov/uah-core/harness/tool"
 )
 func toolNames(input core.Request, skills bool) []string {

@@ -3,7 +3,7 @@ package session
 import (
 	"time"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 )
 
 // Session events join the run events in one ordered stream.

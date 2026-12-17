@@ -14,7 +14,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/tool/bash"
 	"github.com/viktordanov/uah-core/harness/tool/viewimage"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"

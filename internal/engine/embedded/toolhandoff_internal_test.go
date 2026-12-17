@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
+	"github.com/viktordanov/uah-core/run/core"
 
 	uahsession "github.com/viktordanov/uah/internal/session"
 )

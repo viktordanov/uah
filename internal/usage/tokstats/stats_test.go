@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/usage/tokstats"
 )
@@ -30,11 +30,11 @@ func run(t time.Time, session, model, ws, source string, tok core.Tokens) toksta
 
 func sample() []tokstats.Entry {
 	return []tokstats.Entry{
-		run(at(12, 10), "s1", "astra", "/a", tokstats.SourceTUI, tokens(1000, 800, 100)), // total 300
-		run(at(12, 11), "s1", "astra", "/a", tokstats.SourceTUI, tokens(500, 400, 50)),   // 150
-		run(at(14, 9), "s2", "sol", "/b", tokstats.SourceExec, tokens(2000, 0, 200)),     // 2200
-		run(at(15, 23), "s3", "astra", "/a", tokstats.SourceSubagent, tokens(100, 0, 0)), // 100
-		run(at(16, 1), "s1", "astra", "/a", tokstats.SourceTUI, tokens(400, 100, 100)),   // 400
+		run(at(12, 10), "s1", "astra", "/a", tokstats.SourceTUI, tokens(1000, 800, 100)),                                             // total 300
+		run(at(12, 11), "s1", "astra", "/a", tokstats.SourceTUI, tokens(500, 400, 50)),                                               // 150
+		run(at(14, 9), "s2", "sol", "/b", tokstats.SourceExec, tokens(2000, 0, 200)),                                                 // 2200
+		run(at(15, 23), "s3", "astra", "/a", tokstats.SourceSubagent, tokens(100, 0, 0)),                                             // 100
+		run(at(16, 1), "s1", "astra", "/a", tokstats.SourceTUI, tokens(400, 100, 100)),                                               // 400
 		{At: at(16, 2), Session: "s1", Model: "sol", Workspace: "/a", Source: tokstats.SourceCompaction, Tokens: tokens(300, 0, 50)}, // 350, no run
 	}
 }
