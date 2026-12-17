@@ -171,6 +171,17 @@ func TestHighlightingIsCached(t *testing.T) {
 	assert.Len(t, r.code.lexers, 1)
 }
 
+func TestIndentedFenceAtEOF(t *testing.T) {
+	// Goldmark can represent the indentation after a newline as an
+	// empty segment. There is no synthetic newline to trim from it.
+	r := New(testStyles())
+	for _, draw := range []func(string, int, string, string) []string{r.RenderStreaming, r.Render} {
+		want := draw(" ~~~\n", 40, "● ", "  ")
+		require.Len(t, want, 1)
+		require.Equal(t, want, draw(" ~~~\n ", 40, "● ", "  "))
+	}
+}
+
 func TestOpenFenceKeepsOnlyCompleteRows(t *testing.T) {
 	t.Parallel()
 	st := testStyles()

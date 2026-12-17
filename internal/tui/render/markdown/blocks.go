@@ -155,13 +155,16 @@ func (r *Renderer) marker(l *ast.List, depth, i, width int) string {
 func lines(src []byte, n ast.Node) string {
 	var b strings.Builder
 	segs := n.Lines()
+	size := 0
 	for i := range segs.Len() {
 		seg := segs.At(i)
-		v := seg.Value(src)
-		if seg.ForceNewline && seg.Stop > 0 && src[seg.Stop-1] != '\n' {
-			v = v[:len(v)-1]
-		}
-		b.Write(v)
+		size += seg.Len()
+	}
+	b.Grow(size)
+	for i := range segs.Len() {
+		seg := segs.At(i)
+		seg.ForceNewline = false
+		b.Write(seg.Value(src))
 	}
 
 	return b.String()
