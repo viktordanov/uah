@@ -108,3 +108,26 @@ func TestAmbiguousBashArguments(t *testing.T) {
 		assert.Empty(t, tc.specs, arguments)
 	}
 }
+
+// TestBashRefusedOnBothPaths: the plain path (no sandbox configured) and
+// the sandboxed one refuse the same calls before any shell starts:
+// arguments the runner would refuse or read otherwise, and computer_use
+// without a desktop bridge.
+func TestBashRefusedOnBothPaths(t *testing.T) {
+	for _, arguments := range []string{
+		`{"command":"sleep 30","background":true,"computer_use":"yes"}`,
+		`{"command":"echo hi","computer_use":true,"justification":"read notes"}`,
+		`{"command":"echo hi","background":true,"computer_use":true,"justification":"read notes"}`,
+		`{"command":"echo hi","max_output_length":0}`,
+		`{"command":""}`,
+		`not json`,
+	} {
+		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
+		tc := &shellPlanContext{}
+		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
+		assert.NotEmpty(t, status.Error, "sandboxed %s", arguments)
+		status = plainBackground{shell: "/bin/sh", dir: t.TempDir(), offered: true}.Translate(tc, call)
+		assert.NotEmpty(t, status.Error, "plain %s", arguments)
+		assert.Empty(t, tc.specs, arguments)
+	}
+}

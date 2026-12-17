@@ -214,15 +214,11 @@ func (b sandboxedBash) Translate(ctx tool.Context, call llm.ToolCall) tool.CallS
 
 // decide asks the approver how the command runs, under ctx.
 func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
-	args, err := bashargs.Decode(call.Arguments)
-	if errors.Is(err, bashargs.ErrAmbiguous) {
-		return refuse(tool.ErrorStatus(err.Error()+"; send each argument once, in lowercase", 0))
-	}
-	if err != nil || args.Command == "" {
-		return refuse(tool.ErrorStatus("Bash requires a command and valid arguments", 0))
-	}
-	if args.Desktop && (args.Background || strings.TrimSpace(args.Justification) == "" || !b.commands.scriptAvailable(ctx)) {
-		return refuse(tool.ErrorStatus("computer_use requires a new foreground Bash call with a justification and an active desktop bridge", 0))
+	args, refused := checkBash(call.Arguments, func(args bashargs.Args) bool {
+		return !args.Background && strings.TrimSpace(args.Justification) != "" && b.commands.scriptAvailable(ctx)
+	})
+	if refused != "" {
+		return refuse(tool.ErrorStatus(refused, 0))
 	}
 
 	if args.Desktop {
