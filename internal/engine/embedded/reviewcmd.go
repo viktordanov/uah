@@ -88,16 +88,16 @@ func runReviewCommand(ctx context.Context, shell, command, dir string) (string, 
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return out.String(), -1, fmt.Errorf("stopped: %w", ctx.Err())
+		return reviewOutput(out), -1, fmt.Errorf("stopped: %w", ctx.Err())
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		return out.String(), exit.ExitCode(), nil
+		return reviewOutput(out), exit.ExitCode(), nil
 	}
 	if err != nil {
-		return out.String(), -1, err
+		return reviewOutput(out), -1, err
 	}
 
-	return out.String(), 0, nil
+	return reviewOutput(out), 0, nil
 }
 
 // capped keeps the first max bytes written to it and drops the rest;
@@ -123,3 +123,16 @@ func (c *capped) Write(p []byte) (int, error) {
 }
 
 func (c *capped) String() string { return c.buf.String() }
+
+// droppedReviewOutput ends output past the cap, so the reviewer cannot
+// take the last bytes it kept for the end of the output.
+const droppedReviewOutput = "\n[uah dropped the output after its first 1 MiB; read the rest in smaller parts]"
+
+// reviewOutput is what the reviewer reads of out.
+func reviewOutput(out *capped) string {
+	if out.cut {
+		return out.String() + droppedReviewOutput
+	}
+
+	return out.String()
+}
