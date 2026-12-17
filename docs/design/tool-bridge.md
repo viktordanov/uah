@@ -44,7 +44,7 @@ A code-mode tool needs a language runtime, a sandbox for it, a way for the scrip
 
 The bridge must be explained where the model looks, and context preparation can be turned off, so it is told in two places:
 
-- **Bash's description** ends with one sentence while the run offers the bridge: what `uah tool` does, its three forms, and when to use it (a large or paged result, or calls that depend on each other). It is fixed text, so the prompt cache holds.
+- **Bash's description** ends with one sentence while the run offers the bridge: what `uah tool` does, its three forms, and when to use it (a large or paged result, or calls that depend on each other). It is fixed text, so the prompt cache holds. When the run offers scripted Computer Use, Bash also gets the `computer_use` argument and a fixed sentence on opting in; the shared `harness/tool-bridge` context never names `computer_use`, so MCP-only sessions and subagents are not told about it.
 - **The `harness` block** of the prepared context has a module, `harness/tool-bridge` (`when: {tool_bridge: true}`), with a worked pipeline and the rule of thumb that a direct call is still right for one small lookup.
 
 The MCP tools are still offered directly: the model picks per task.
