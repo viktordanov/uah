@@ -13,9 +13,9 @@ The local preview combines the uagent supervisor and uah-core in one Go module. 
 
 | Repository | Start | Branch | Tested code | Role |
 | --- | --- | --- | --- | --- |
-| uah-core | `1eafdc1f` | `ledger/196-core` | `1eafbb4` | Runtime, supervisor, both commands and the OpenAI binding workflow |
+| uah-core | `1eafdc1f` | `ledger/196-core` | `1eaf03db` | Runtime, supervisor, both commands and the OpenAI binding workflow |
 | uagent | `1eaf01a8` | `ledger/196-compat` | `1eaf013` | Existing import paths and command wrapper |
-| uah | `1eaf5bee` | `ledger/196-runtime` | `1eaf74ec` | One runtime dependency, product wiring and integrated MCP change |
+| uah | `1eaf5bee` | `ledger/196-runtime` | `1eaf07c0` | One runtime dependency, product wiring and integrated MCP change |
 | uah | `1eaf718e` | `ledger/189-mcp` | `1eafdc52` | Merged into the application branch at `981c9fde` |
 
 ```text
@@ -34,13 +34,13 @@ The embedded host runs in process. Standalone `uagent` still supervises a runner
 
 ## Try the preview
 
-Use the local binary `/tmp/uah-196` or rebuild from the application worktree. The local application and compatibility branches both point at the sibling `../ledger-196-core`. Keep that directory in place until the module is released and pinned. The old uagent checkout is unnecessary for building uah.
+Use the local binary `/tmp/uah-196-fixed` or rebuild from the application worktree. The local application and compatibility branches both point at the sibling `../ledger-196-core`. Keep that directory in place until the module is released and pinned. The old uagent checkout is unnecessary for building uah.
 
 ```sh
 GOWORK=off go build -mod=readonly -trimpath -buildvcs=false \
-  -ldflags '-X main.version=dev-196-1eaf74ec' -o /tmp/uah-196 ./cmd/uah
-/tmp/uah-196 --version
-UAH_HOME="$(mktemp -d)" /tmp/uah-196
+  -ldflags '-X main.version=dev-196-1eaf07c0' -o /tmp/uah-196-fixed ./cmd/uah
+/tmp/uah-196-fixed --version
+UAH_HOME="$(mktemp -d)" /tmp/uah-196-fixed
 ```
 
 A fresh home keeps preview history separate. To try [MCP tool search](../../configuration.md#64-tool-search-tool_search), use a home with a configured server and add its exact name to the list. For a server named `docs`, use the following setting.
@@ -64,9 +64,15 @@ The candidate schema `27e732009b7d2ffe7c642241a9c95e1799432550` exposed generate
 
 ## Checks and handoff
 
+The 17 December review found four reproducible problems. Switching models now recounts direct schemas, refreshed provider metadata can disable search, local summaries drop search data before trimming and late function results keep their original call type. A follow-up exposed two more cases. Resuming without search now counts direct schemas even when search was never called. In older inputs that omit the call type, a loaded schema identifies the search reply when the earlier function finishes first.
+
+All original probes passed on the updated code. The final scoped `uah review` reported no findings. The reconnect warning behaved the same on the baseline and candidate, so it needed no change. All three builds and the race suites passed across 58 application, 26 core and 5 compatibility packages. The updated application passed native and Linux lint. The packaging rehearsal and performance samples below are from the earlier preview.
+
 - **Runtime and legacy API.** Core passed `make test check build`, pinned generation and candidate wire and runner tests. Both standalone names installed from a private file proxy. The old import path built unchanged uah sources and passed six integration tests. The compatibility module passed race tests, native and Linux lint, and its pinned Memoria check.
 - **Application.** The full uncached race suite passed all 58 packages with tests. The CI-pinned linter v2.15.0 reported zero issues on macOS and Linux. The installed v2.16.0 reported the same four `errchkjson` findings on the unmodified baseline and candidate in `embedded/images.go`, `tools/agentbench/bench/run.go` and `tools/compactprobe/main.go`. Those files are outside the change.
 - **Rehearsal.** Temporary module versions in a file-only proxy exercised `go mod tidy`, `go mod verify`, `go install`, the application build and all tests without replacements. All four core and four application archives passed checksums and layout checks for arm64 and amd64 on macOS and Linux. Native versions ran on macOS arm64. Other targets were cross-built. No public module, tag, package or release was created.
-- **Limits.** Tests used scripted providers, synthetic history and local MCP servers. Hosted CI and live provider calls remain unverified. Review was local. The [measurement record](measurements.md) separates startup, replay and MCP costs.
+- **Limits.** Tests used scripted providers, synthetic history and local MCP servers. Hosted CI and live provider calls remain unverified. The code reviews used read-only snapshots and OpenAI through `uah review`. The [measurement record](measurements.md) separates startup, replay and MCP costs.
+
+A dry merge with application `main` at `1eaf4494` found three conflicts. Keep both the MCP search and current Computer Use descriptions in `README.md`, use `uah-core/run/core` in `bridge_internal_test.go` and regenerate `memoria.lock` after reviewing the combined sources. The library branches merged cleanly in the dry run.
 
 For a future approved integration, reconcile the local branches with the owner's current work. Follow [release and pinning](../../releasing.md) for uah-core first. Remove the experiment's local replacement and test uah against the published core tag in a fresh checkout. The optional uagent compatibility release needs its own approval and the same exact core pin. Keep all local replacements out of main and out of published modules.

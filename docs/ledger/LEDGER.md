@@ -155,7 +155,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Combine uagent and uah-core in a single library, keep the application separate and automate the repeated work of provider and API changes. Preserve standalone consumers and measure the cost across concurrent sessions.
 
-**Progress.** 2026-12-17 · [Local trial](196-runtime/README.md#try-the-preview) `1eaf74ec` uses the combined core `1eafbb4`. Legacy imports still work through `1eaf013`. Rehearsed installs and packaging locally. [Compared both builds](196-runtime/measurements.md) on identical requests. The v1.24 draft and main branches stay separate.
+**Progress.** 2026-12-17 · [Local trial](196-runtime/README.md#try-the-preview) `1eaf07c0` uses the combined core `1eaf03db`. Legacy imports still work through `1eaf013`. All six [review cases](196-runtime/README.md#checks-and-handoff) pass. Rehearsed installs and packaging locally. [Compared both builds](196-runtime/measurements.md) on identical requests. The v1.24 draft and main branches stay separate.
 
 ## Done
 
