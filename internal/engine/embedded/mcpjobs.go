@@ -20,7 +20,7 @@ type mcpRun struct {
 	dispatched func(id, arguments string)
 	computer   *mcp.Computer // shared with foreground commands through the bridge
 	ready      []string
-	tools      []mcp.Tool
+	tools      runTools
 	resources  []string
 }
 
@@ -29,9 +29,7 @@ func (r mcpRun) offers(plan mcpPlan) bool {
 	case mcp.ComputerTool:
 		return r.computer != nil
 	case "":
-		return slices.ContainsFunc(r.tools, func(t mcp.Tool) bool {
-			return t.Server == plan.Server && t.Tool == plan.Tool
-		})
+		return r.tools.contains(plan.Server, plan.Tool)
 	case opListResources:
 		return slices.Contains(r.resources, mcp.ListResourcesTool)
 	case opListTemplates:

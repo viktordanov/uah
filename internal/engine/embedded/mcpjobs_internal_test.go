@@ -72,7 +72,7 @@ func TestMCPJobs_RequiresOfferedIdentity(t *testing.T) {
 	}, mcp.Options{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
-	run := mcpRun{ready: []string{"ready"}, tools: []mcp.Tool{{Server: "ready", Tool: "echo"}}, resources: []string{mcp.ListResourcesTool}}
+	run := mcpRun{ready: []string{"ready"}, tools: newRunTools([]mcp.Tool{{Server: "ready", Tool: "echo"}}), resources: []string{mcp.ListResourcesTool}}
 	jobs := newMCPJobs(t.Context(), m, run)
 	for _, data := range []string{
 		`{"server":"pending","tool":"echo","arguments":{}}`,

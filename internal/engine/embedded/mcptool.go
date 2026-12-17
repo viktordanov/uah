@@ -52,7 +52,7 @@ type mcpRegistry struct {
 
 	computer *mcp.Computer
 
-	tools []mcp.Tool
+	tools runTools
 	// resources offers Codex's resource tools.
 	resources []tool.Definition
 	gate      mcpGate
@@ -93,17 +93,13 @@ func withMCP(r tool.Registry, run mcpRun, gate mcpGate) tool.Registry {
 }
 
 func (r mcpRegistry) StaticDefinitions() []tool.Definition {
-	defs := append(r.Registry.StaticDefinitions(), r.resources...)
-	tools := r.tools
-	if r.computer != nil {
-		tools = append(slices.Clip(tools), mcp.ComputerDefinition())
+	defs := slices.Grow(r.Registry.StaticDefinitions(), len(r.resources)+len(r.tools.all))
+	defs = append(defs, r.resources...)
+	for _, t := range r.tools.all {
+		defs = append(defs, tool.Definition{Tool: mcpDefinition(t)})
 	}
-	for _, t := range tools {
-		description := t.Description
-		if description == "" {
-			description = fmt.Sprintf("The %s tool of the %s MCP server.", t.Tool, t.Server)
-		}
-		defs = append(defs, tool.Definition{Tool: llm.Tool{Type: llm.ToolFunction, Name: t.Name, Description: description, Parameters: t.InputSchema}})
+	if r.computer != nil {
+		defs = append(defs, tool.Definition{Tool: mcpDefinition(mcp.ComputerDefinition())})
 	}
 
 	return defs
@@ -132,12 +128,12 @@ func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 	if !strings.HasPrefix(name, mcp.Prefix) {
 		return nil, false
 	}
-	i := slices.IndexFunc(r.tools, func(t mcp.Tool) bool { return t.Name == name })
-	if i < 0 {
+	t := r.tools.named(name)
+	if t == nil {
 		return mcpTranslator{name: name}, true
 	}
 
-	return mcpTranslator{name: name, tool: &r.tools[i], gate: r.gate}, true
+	return mcpTranslator{name: name, tool: t, gate: r.gate}, true
 }
 
 // mcpTranslator submits an MCP call as a remote job and reads its result.

@@ -74,13 +74,15 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	gate.approved = scope.mcpApprovals(mp, catalog.Tools)
 	resources := len(catalog.Ready) > 0
 	allowed := scope.mcpTools(mp.tools(catalog.Tools), mp)
-	allowed = slices.DeleteFunc(slices.Clone(allowed), func(t mcp.Tool) bool { return slices.Contains(req.DisallowedTools, t.Name) })
+	// RunCatalog gives us a private slice. All scope and policy filters preserve its order.
+	allowed = slices.DeleteFunc(allowed, func(t mcp.Tool) bool { return slices.Contains(req.DisallowedTools, t.Name) })
+	view := newRunTools(allowed)
 	if policy.Restricted() {
 		gate.servers = mp.allowsServer
-		w.opAllowed = operationAllowed(policy, allowed, mp.allowsServer)
+		w.opAllowed = operationAllowed(policy, view, mp.allowsServer)
 	}
 	disallowed := scope.disallowResources(req.DisallowedTools)
-	w.mcpRun = mcpRun{ready: catalog.Ready, tools: allowed, resources: bridgeResources(resources, disallowed)}
+	w.mcpRun = mcpRun{ready: catalog.Ready, tools: view, resources: bridgeResources(resources, disallowed)}
 	w.mcpRun.computer = w.computer(approvals, req, scope)
 	registry = withMCP(registry, w.mcpRun, gate)
 	if w.bridge != nil {
@@ -96,7 +98,7 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 
 	registry = withPreToolUse(approvals, registry, w.e.cfg.Hooks, req, w.l.SessionsDir)
 
-	registry = withPolicy(registry, policy, allowed, catalog.Tools)
+	registry = withPolicy(registry, policy, view)
 	if scope.closed() {
 		registry = closedRegistry{registry}
 	}

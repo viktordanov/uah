@@ -241,7 +241,7 @@ func TestBridge_ApprovesAToolOncePerCommand(t *testing.T) {
 		return answer
 	}
 	br := &bridge{}
-	s := bridgeState{manager: m, tools: []mcp.Tool{echo}, gate: mcpGate{ask: ask}}
+	s := bridgeState{manager: m, tools: newRunTools([]mcp.Tool{echo}), gate: mcpGate{ask: ask}}
 	call := func(cmd string) toolbridge.Response {
 		ctx := context.WithValue(t.Context(), commandKey{}, cmd)
 
@@ -283,7 +283,7 @@ func TestBridge_KeepsNoHooksAllowance(t *testing.T) {
 	var asks atomic.Int64
 	ask := func(context.Context, approval.Prompt) approval.Answer { asks.Add(1); return approval.Decline }
 	br := &bridge{}
-	s := bridgeState{manager: m, tools: []mcp.Tool{echo}, gate: mcpGate{ask: ask}}
+	s := bridgeState{manager: m, tools: newRunTools([]mcp.Tool{echo}), gate: mcpGate{ask: ask}}
 	ctx := context.WithValue(t.Context(), commandKey{}, "cmd")
 
 	assert.Empty(t, br.approve(context.WithValue(ctx, hookAllowKey{}, true), s, echo, `{"text":"safe"}`), "the hook allows this call")
