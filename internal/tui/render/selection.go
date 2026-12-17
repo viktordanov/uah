@@ -13,18 +13,18 @@ import (
 // mouse into a state.TextPos (At), and draws the selection over the
 // window's lines as fade does, so the cache keeps each item's own lines.
 
-// selectWindow records the window's rows, refs for its last lines (the
-// first pad rows are empty; Cache.windowLines makes refs), and draws the
-// selection over them.
+// selectWindow takes ownership of the frame's lines and their positions.
+// Padding and the pinned prompt have no selectable position.
 func (c *Cache) selectWindow(s state.State, out []string, refs []state.TextPos) {
-	pad := len(out) - len(refs)
-	c.rows, c.window = make([]state.TextPos, len(out)), out
-	copy(c.rows[pad:], refs)
+	c.rows, c.window = refs, out
 	if s.Selection == nil {
 		return
 	}
-	for j := pad; j < len(out); j++ {
-		if from, to, ok := s.SelectedCols(c.rows[j].Key, c.rows[j].Line); ok && !isImageRow(out[j]) {
+	for j, pos := range refs {
+		if pos.Key == "" {
+			continue
+		}
+		if from, to, ok := s.SelectedCols(pos.Key, pos.Line); ok && !isImageRow(out[j]) {
 			out[j] = c.styles.highlight(out[j], from, to, c.styles.selectOn)
 		}
 	}

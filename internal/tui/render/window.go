@@ -16,29 +16,31 @@ type rowPoint struct{ item, line int }
 const exactTailItems = 64
 
 type viewport struct {
-	s          *state.State
-	c          *Cache
-	w, h       int
-	head       []string
-	drawn      map[int][]string
-	pastTop    int
-	pastBottom int
-	gap        bool
-	coldTop    bool
-	exact      int // walk a whole key step even if the composer leaves few transcript rows
+	s             *state.State
+	c             *Cache
+	w, h          int
+	bannerVersion *string // nil when this transcript has no banner
+	drawn         map[int][]string
+	pastTop       int
+	pastBottom    int
+	gap           bool
+	coldTop       bool
+	exact         int // walk a whole key step even if the composer leaves few transcript rows
 }
 
 func (v *viewport) lines(i int) []string {
 	if lines, ok := v.drawn[i]; ok {
 		return lines
 	}
-	lines := v.head
+	var lines []string
 	if i >= 0 {
 		lines = v.c.transcriptLines(v.s, i, v.w)
-	} else if n := len(lines); n > 0 && lines[n-1] == "" {
+	} else if v.bannerVersion != nil {
+		// Draw the banner only when the window reaches it.
+		lines = v.c.styles.banner(*v.s, *v.bannerVersion, v.w)
 		// One blank line between the banner and the first item.
 		if p := v.seek(0, 1); p.item >= 0 && v.lines(p.item)[0] == "" {
-			lines = lines[:n-1]
+			lines = lines[:len(lines)-1]
 		}
 	}
 	v.drawn[i] = lines
@@ -223,15 +225,18 @@ func (v *viewport) atTop(p rowPoint) bool {
 		return false
 	}
 
-	return p.item == -1 || (len(v.head) == 0 && v.seek(p.item-1, -1).item == -2)
+	return p.item == -1 || (v.bannerVersion == nil && v.seek(p.item-1, -1).item == -2)
 }
 
 // transcript returns exactly height lines and remembers the source row
 // of each. Walking back from the target and then forward also fills a
 // window whose target was too close to the beginning.
-func transcript(s state.State, c *Cache, frame Frame, height int, head []string) []string {
+func transcript(s state.State, c *Cache, frame Frame, height int) []string {
 	w := frame.Width
-	v := viewport{s: &s, c: c, w: w, h: height, head: head, drawn: make(map[int][]string), exact: max(4*height, frame.Height)}
+	v := viewport{s: &s, c: c, w: w, h: height, drawn: make(map[int][]string), exact: max(4*height, frame.Height)}
+	if !s.Details && s.SessionID != "" && s.OlderRuns == 0 {
+		v.bannerVersion = &frame.Version
+	}
 	first := v.move(v.endpoint(), 1-height)
 	out := make([]string, 0, height)
 	refs := make([]state.TextPos, 0, height)
@@ -265,9 +270,6 @@ func transcript(s state.State, c *Cache, frame Frame, height int, head []string)
 	} else if s.Backtrack != nil {
 		c.styles.fade(out, from, selected)
 	}
-	if pad := height - len(out); pad > 0 {
-		out = append(make([]string, pad, height), out...)
-	}
 	c.scrolled, c.bottom = v.below(last), state.TextPos{}
 	c.maxScroll, c.pastTop, c.pastBottom, c.first = -1, 0, v.pastBottom, ""
 	c.coldTop = v.coldTop
@@ -278,10 +280,13 @@ func transcript(s state.State, c *Cache, frame Frame, height int, head []string)
 		c.first = refs[0].Key
 		c.bottom = refs[len(refs)-1]
 	}
-	if len(refs) == height && v.pinPrompt(first, out) {
+	if pad := height - len(out); pad > 0 {
+		out = append(make([]string, pad, height), out...)
+		refs = append(make([]state.TextPos, pad, height), refs...)
+	} else if v.pinPrompt(first, out) {
 		// The pin replaces a row, not a row's identity. Leave it out of
 		// selection, links, highlights and image placement just like padding.
-		refs = refs[1:]
+		refs[0] = state.TextPos{}
 	}
 	c.selectWindow(s, out, refs)
 	c.markMatches(s, out)

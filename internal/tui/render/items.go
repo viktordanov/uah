@@ -22,7 +22,7 @@ type Cache struct {
 	// styles are the theme's styles the frames draw with.
 	styles      *Styles
 	entries     map[string]cacheEntry
-	order       list.List // most recently drawn first
+	order       *list.List // most recently drawn first
 	layoutBytes int
 	heights     map[string]itemHeight
 	layout      layoutKey
@@ -78,7 +78,13 @@ type cacheEntry struct {
 // NewCache is a render cache that draws with the theme's styles. A new
 // theme means a new cache, since cached lines carry the old colors.
 func NewCache(t Theme) *Cache {
-	return &Cache{styles: NewStyles(t), entries: map[string]cacheEntry{}, maxScroll: -1}
+	return newCache(NewStyles(t), nil)
+}
+
+// The list's elements point back to it. Keep the list separate so those
+// pointers do not make a whole frame's viewport state escape with it.
+func newCache(styles *Styles, parent *Cache) *Cache {
+	return &Cache{parent: parent, styles: styles, entries: map[string]cacheEntry{}, order: list.New(), maxScroll: -1}
 }
 
 // Styles are the styles the cache's frames draw with.

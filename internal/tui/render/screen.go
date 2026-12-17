@@ -75,11 +75,7 @@ func screen(s state.State, c *Cache, f Frame) (string, int) {
 		return strings.Join(bottom, "\n"), -1
 	}
 	height := max(f.Height-len(top)-len(bottom), 1)
-	var head []string
-	if !s.Details && s.SessionID != "" && s.OlderRuns == 0 {
-		head = c.styles.banner(s, f.Version, f.Width)
-	}
-	body := transcript(s, c, f, height, head)
+	body := transcript(s, c, f, height)
 	lines := make([]string, 0, f.Height)
 	lines = append(lines, top...)
 	lines = append(lines, body...)
