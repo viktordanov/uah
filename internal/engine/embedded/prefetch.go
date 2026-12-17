@@ -54,9 +54,10 @@ type prefetcher struct {
 	registry  tool.Registry
 	sessionID session.ID
 	// note, when set, records a response's calls for the auto-reviewer
-	// before the decisions start.
-	note          func([]llm.ToolCall)
-	clearing      func() bool
+	// before the decisions start; drop keeps out those of a response
+	// requested before a pending clear.
+	note, drop func([]llm.ToolCall)
+	clearing   func() bool
 	scriptContext func(context.Context) context.Context
 
 	mu               sync.Mutex
@@ -206,9 +207,7 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 		d.cancel()
 		delete(p.pending, id)
 	}
-	if len(calls) > 0 && p.note != nil {
-		p.note(calls)
-	}
+	p.record(calls)
 	// A steer can arrive during desktop consent. No competing call
 	// may start a hook or run from a request missing the desktop result.
 	if p.desktopAtRequest || p.desktopCount != 0 {
@@ -273,6 +272,19 @@ func (d *decision) decide(ctx context.Context, g gatedTranslator) {
 		}
 	}()
 	d.rest = g.decide(ctx, d.call)
+}
+
+// record gives the auto-reviewer's transcript a response's calls.
+func (p *prefetcher) record(calls []llm.ToolCall) {
+	switch {
+	case len(calls) == 0:
+	case p.clearing != nil && p.clearing():
+		if p.drop != nil {
+			p.drop(calls)
+		}
+	case p.note != nil:
+		p.note(calls)
+	}
 }
 
 // take returns the decision started for the call, unless none was or the

@@ -42,15 +42,46 @@ type transcript struct {
 	firstAt int
 	// open are the calls recorded and not yet finished, by call ID.
 	open map[string]bool
+	// cleared are calls a /clear left open, or that a response requested
+	// before it made: their late events, answers included, stay out until
+	// the call ends (a question's, until its answers), so a later call
+	// reusing the ID counts. asked are questions that finished well and
+	// whose answers have not arrived, answered those whose answers came
+	// first; a clear in between discards an asked question's answers too.
+	cleared, asked, answered map[string]bool
 	// onUser closes the run's reviewer's circuit breaker at a new user turn;
 	// onUserRun is which run set it (setOnUser).
 	onUser    func()
 	onUserRun uint64
 
-	conv review.Conversation
+	// conv is replaced at a /clear. A review already running keeps the
+	// conversation it started on and cannot write into the new one.
+	conv *review.Conversation
 }
 
-func newTranscript() *transcript { return &transcript{open: map[string]bool{}} }
+func newTranscript() *transcript {
+	return &transcript{
+		open: map[string]bool{}, cleared: map[string]bool{}, asked: map[string]bool{}, answered: map[string]bool{},
+		conv: &review.Conversation{},
+	}
+}
+
+// reset starts the reviewer's view again at a /clear. The user's earlier
+// messages, the calls and the review conversation belong to the context
+// the clear discarded, so they cannot authorize anything after it.
+func (t *transcript) reset() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for id := range t.open {
+		t.cleared[id] = true
+	}
+	for id := range t.asked {
+		t.cleared[id] = true // its answers retire it
+	}
+	t.entries, t.start, t.first, t.firstAt = nil, 0, nil, 0
+	t.open = map[string]bool{}
+	t.conv = &review.Conversation{}
+}
 
 func (t *transcript) observe(e core.Event) {
 	t.mu.Lock()
@@ -74,6 +105,17 @@ func (t *transcript) observe(e core.Event) {
 			t.onUser()
 		}
 	case engine.QuestionsAnswered:
+		finished := t.asked[v.CallID]
+		delete(t.asked, v.CallID)
+		if !finished {
+			t.answered[v.CallID] = true // before its finish, which retires it
+		}
+		if t.cleared[v.CallID] {
+			if finished {
+				delete(t.cleared, v.CallID)
+			}
+			return // answers to a question of the context the clear discarded
+		}
 		// The user's own words, as Codex keeps request_user_input answers
 		// for its guardian (VerifiedAnswer).
 		if text := answeredText(v); text != "" {
@@ -82,6 +124,18 @@ func (t *transcript) observe(e core.Event) {
 	case core.ToolCalled:
 		t.callLocked(v.CallID, v.Name, v.Arguments)
 	case core.ToolFinished:
+		// Only a question that finished well still gets answers.
+		awaiting := v.Name == engine.QuestionToolName && v.OK && !t.answered[v.CallID]
+		delete(t.answered, v.CallID)
+		if awaiting {
+			t.asked[v.CallID] = true
+		}
+		if t.cleared[v.CallID] {
+			if !awaiting {
+				delete(t.cleared, v.CallID)
+			}
+			return
+		}
 		delete(t.open, v.CallID)
 		t.addLocked(review.Entry{Kind: review.EntryResult, Tool: v.Name, Text: cmp.Or(v.Detail, "done")})
 	}
@@ -119,9 +173,31 @@ func (t *transcript) note(calls []llm.ToolCall) {
 	}
 }
 
+// drop keeps a response's calls out: one requested before a pending clear
+// arrives after the reset.
+func (t *transcript) drop(calls []llm.ToolCall) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, c := range calls {
+		t.cleared[c.CallID] = true
+		if !t.open[c.CallID] {
+			continue
+		}
+		// Its event arrived first: take back the call it recorded.
+		delete(t.open, c.CallID)
+		for i, e := range slices.Backward(t.entries) {
+			if e.Kind == review.EntryCall && e.Tool == c.Name && e.Text == c.Arguments {
+				t.entries = slices.Delete(t.entries, i, i+1)
+
+				break
+			}
+		}
+	}
+}
+
 // callLocked records a call once.
 func (t *transcript) callLocked(id, name, arguments string) {
-	if t.open[id] {
+	if t.open[id] || t.cleared[id] {
 		return
 	}
 	t.open[id] = true
@@ -142,6 +218,14 @@ func (t *transcript) addLocked(e review.Entry) {
 }
 
 func (t *transcript) snapshot() review.Transcript {
+	out, _ := t.view()
+
+	return out
+}
+
+// view is the transcript with the conversation it belongs to, taken
+// together so a /clear cannot pair old entries with a new conversation.
+func (t *transcript) view() (review.Transcript, *review.Conversation) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := review.Transcript{Entries: slices.Clone(t.entries), Start: t.start}
@@ -150,7 +234,7 @@ func (t *transcript) snapshot() review.Transcript {
 		out.First, out.FirstAt = &first, t.firstAt
 	}
 
-	return out
+	return out, t.conv
 }
 
 // answeredText is the user's answers to the agent's questions, as Codex
@@ -269,5 +353,7 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 		action.SandboxPermissions = permEscalated
 	}
 
-	return review.Request{Action: action, Transcript: t.snapshot(), SessionID: req.SessionID, Conversation: &t.conv, Run: run}
+	transcript, conv := t.view()
+
+	return review.Request{Action: action, Transcript: transcript, SessionID: req.SessionID, Conversation: conv, Run: run}
 }

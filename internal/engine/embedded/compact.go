@@ -56,8 +56,10 @@ type compactor struct {
 	resetContext func() string
 	// forgetDesktop invalidates app state from discarded tool results.
 	forgetDesktop func()
-	clearID       string // startup baseline, superseded by a live clear
-	emit          func(core.Event)
+	// resetReview starts the auto-reviewer's transcript again at a clear.
+	resetReview func()
+	clearID     string // startup baseline, superseded by a live clear
+	emit        func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger
 	// strategy decides what each compaction does; compaction.Automatic
@@ -148,7 +150,7 @@ func (c *compactor) requestCompaction(t compaction.Trigger, focus, clearID strin
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if t == compaction.TriggerClear {
-		c.invalidateDesktop()
+		c.acceptClear()
 	}
 	if t == compaction.TriggerClear || c.pending != compaction.TriggerClear {
 		c.pending, c.focus, c.pendingClearID = t, focus, clearID
@@ -169,6 +171,16 @@ func (c *compactor) clearing() bool {
 func (c *compactor) invalidateDesktop() {
 	if c.forgetDesktop != nil {
 		c.forgetDesktop()
+	}
+}
+
+// A clear discards the context when it is accepted, not when its job
+// runs: messages sent after /clear belong to the new context. Desktop
+// state and the auto-reviewer's transcript go with the old one.
+func (c *compactor) acceptClear() {
+	c.invalidateDesktop()
+	if c.resetReview != nil {
+		c.resetReview()
 	}
 }
 

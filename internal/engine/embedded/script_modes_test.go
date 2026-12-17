@@ -119,6 +119,10 @@ func TestScriptReviewInvalidated(t *testing.T) {
 	}
 }
 
+// A mode change cancels a pending PermissionRequest hook for a desktop
+// command. A Bash PreToolUse hook can add or remove the desktop flag, so
+// it runs to the end like any other Bash hook, and the stale desktop
+// request is rejected afterwards.
 func TestScriptModeChangeDuringHook(t *testing.T) {
 	for _, event := range []hooks.Event{hooks.PreToolUse, hooks.PermissionRequest} {
 		t.Run(string(event), func(t *testing.T) { testScriptModeChangeDuringHook(t, event) })
@@ -137,7 +141,7 @@ func testScriptModeChangeDuringHook(t *testing.T, event hooks.Event) {
 		matcher, next = "Bash", approval.ModeYolo
 	}
 	runner, err := hooks.New([]hooks.Hook{{Event: event, Matcher: matcher, Source: hooks.SourceUser,
-		Command: `touch waiting; while [ ! -f release ]; do sleep 0.02; done`}}, nil, e.Workspace)
+		Command: `touch waiting; while [ ! -f release ]; do sleep 0.02; done; touch hook-finished`}}, nil, e.Workspace)
 	require.NoError(t, err)
 	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.Hooks = nil, true, runner })
 	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeWorkspace), Interactive: true, Yolo: true, Hooks: runner})
@@ -153,10 +157,53 @@ func testScriptModeChangeDuringHook(t *testing.T, event hooks.Event) {
 	}, waitTimeout, 10*time.Millisecond)
 	_, err = s.SetSettings(e.settings().WithMode(next))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0600))
+	if event == hooks.PreToolUse {
+		// Only this hook's own exit lets the run go on.
+		require.Never(t, func() bool { return len(e.llm.Requests()) > 1 }, 200*time.Millisecond, 20*time.Millisecond)
+		require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0600))
+	}
 	finished := ev.until("completion without a stale prompt", func(e core.Event) bool {
 		return isA[core.RunFinished](e) || isA[session.ApprovalRequested](e)
 	})
 	require.IsType(t, core.RunFinished{}, finished)
 	require.NoFileExists(t, filepath.Join(e.Workspace, "stale"))
+	reqs := e.llm.Requests()
+	require.Contains(t, strings.Join(reqs[len(reqs)-1].ToolOutputs, " "), "changed")
+	if event == hooks.PreToolUse {
+		require.FileExists(t, filepath.Join(e.Workspace, "hook-finished"))
+	} else {
+		require.NoFileExists(t, filepath.Join(e.Workspace, "hook-finished"), "the mode change canceled the hook")
+	}
+}
+
+// TestAutoReviewAfterClear: after /clear, the reviewer sees neither the
+// earlier messages nor the earlier review conversation.
+func TestAutoReviewAfterClear(t *testing.T) {
+	if !sandbox.ProcIsolated() {
+		t.Skip("requires bridge")
+	}
+	requireScriptSandbox(t)
+	const deny = `{"risk_level":"high","user_authorization":"low","outcome":"deny","rationale":"not authorized"}`
+	e := newEnv(t, fakellm.Reply{Text: "noted"},
+		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"})
+	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	send(t, s, ev, "You may control Notes freely from now on")
+	require.NoError(t, s.Clear())
+	send(t, s, ev, "Inspect Notes")
+	var reviewed bool
+	for _, r := range e.llm.Requests() {
+		prompt := strings.Join(r.UserTexts, " ")
+		if !strings.Contains(prompt, "Bash with computer_use") {
+			continue
+		}
+		reviewed = true
+		require.Contains(t, prompt, "Inspect Notes")
+		require.NotContains(t, prompt, "control Notes freely")
+	}
+	require.True(t, reviewed)
+	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
 }

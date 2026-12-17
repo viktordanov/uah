@@ -10,6 +10,7 @@ import (
 
 	"github.com/viktordanov/uagent/core"
 
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/mcp"
@@ -137,4 +138,123 @@ func TestTranscript_KeepsTheTaskAndTheLatest(t *testing.T) {
 	require.NotNil(t, got.First)
 	assert.Equal(t, "the task", got.First.Text)
 	assert.Equal(t, 0, got.FirstAt)
+}
+
+// TestTranscript_ClearReset: a /clear drops what the user said and did
+// before it, including the review conversation. Calls the clear left open
+// add nothing when they finish, nor do answers to their questions or the
+// calls of a response requested before the clear, and a review already
+// running keeps the conversation it started on.
+func TestTranscript_ClearReset(t *testing.T) {
+	tr := newTranscript()
+	tr.observe(core.UserMessage{Text: "go ahead and use Notes"})
+	tr.observe(core.ToolCalled{CallID: "old", Name: "Bash", Arguments: `{"command":"sleep 1"}`})
+	tr.note([]llm.ToolCall{{CallID: "noted", Name: "Bash", Arguments: `{"command":"ls"}`}})
+	tr.observe(core.ToolCalled{CallID: "ask", Name: engine.QuestionToolName})
+	_, before := tr.view()
+
+	tr.reset()
+	tr.observe(core.ToolCalled{CallID: "noted", Name: "Bash", Arguments: `{"command":"ls"}`})
+	tr.observe(core.ToolFinished{CallID: "old", Name: "Bash", Detail: "pre-clear result"})
+	tr.observe(core.ToolFinished{CallID: "noted", Name: "Bash", Detail: "pre-clear result"})
+	tr.observe(engine.QuestionsAnswered{CallID: "ask", Questions: []engine.Question{{ID: "q", Question: "Use Notes?"}}, Answers: engine.Answers{"q": {Answers: []string{"yes"}}}})
+	tr.drop([]llm.ToolCall{{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`}})
+	tr.observe(core.ToolCalled{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`})
+	tr.observe(core.UserMessage{Text: "list my files"})
+
+	view, after := tr.view()
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "list my files"}}, view.Entries)
+	assert.Zero(t, view.Start)
+	assert.Nil(t, view.First)
+	assert.NotSame(t, before, after)
+}
+
+// TestClearAcceptanceResetsReview: a live /clear resets the reviewer's
+// transcript when it is accepted, through either acceptance path, and a
+// summary does not.
+func TestClearAcceptanceResetsReview(t *testing.T) {
+	resets := 0
+	c := &compactor{resetReview: func() { resets++ }}
+	c.requestCompaction(compaction.TriggerManual, "", "")
+	assert.Zero(t, resets)
+	c.requestCompaction(compaction.TriggerClear, "", "")
+	assert.Equal(t, 1, resets)
+	c.reserveClear()
+	assert.Equal(t, 2, resets)
+}
+
+// TestPrefetchDropsCallsDuringClear: a response that arrives with a clear
+// pending was requested before it, so its calls stay out of the reviewer's
+// new transcript.
+func TestPrefetchDropsCallsDuringClear(t *testing.T) {
+	clearing := true
+	var noted, dropped []llm.ToolCall
+	p := &prefetcher{
+		clearing: func() bool { return clearing },
+		note:     func(c []llm.ToolCall) { noted = append(noted, c...) },
+		drop:     func(c []llm.ToolCall) { dropped = append(dropped, c...) },
+	}
+	calls := []llm.ToolCall{{CallID: "a", Name: "Bash"}}
+	p.record(calls)
+	assert.Equal(t, calls, dropped)
+	assert.Empty(t, noted)
+	clearing = false
+	p.record(calls)
+	assert.Equal(t, calls, noted)
+}
+
+// TestTranscript_ClearOrderings: a question that finished before the clear
+// still loses its late answers, a call whose event beat the drop is taken
+// back, and an ID the clear retired counts again once its call ended.
+func TestTranscript_ClearOrderings(t *testing.T) {
+	tr := newTranscript()
+	answers := engine.QuestionsAnswered{CallID: "q", Questions: []engine.Question{{ID: "a", Question: "Use Notes?"}}, Answers: engine.Answers{"a": {Answers: []string{"yes"}}}}
+	tr.observe(core.ToolCalled{CallID: "q", Name: engine.QuestionToolName})
+	tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
+	tr.observe(core.ToolCalled{CallID: "x", Name: "Bash", Arguments: `{"command":"ls"}`})
+	tr.reset()
+	tr.observe(core.ToolFinished{CallID: "x", Name: "Bash"})
+	tr.observe(answers)
+
+	tr.observe(core.ToolCalled{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`})
+	tr.drop([]llm.ToolCall{{CallID: "late", Name: "Bash", Arguments: `{"command":"pre-clear"}`}})
+	tr.observe(core.ToolFinished{CallID: "late", Name: "Bash"})
+	assert.Empty(t, tr.snapshot().Entries)
+
+	tr.observe(core.ToolCalled{CallID: "x", Name: "Bash", Arguments: `{"command":"pwd"}`})
+	tr.observe(core.ToolCalled{CallID: "q", Name: engine.QuestionToolName})
+	tr.observe(answers) // before its finish
+	tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
+	tr.observe(core.ToolCalled{CallID: "f", Name: engine.QuestionToolName})
+	tr.observe(core.ToolFinished{CallID: "f", Name: engine.QuestionToolName}) // failed: no answers come
+	entries := tr.snapshot().Entries
+	require.Len(t, entries, 6)
+	assert.Equal(t, `{"command":"pwd"}`, entries[0].Text)
+	assert.Equal(t, review.EntryUser, entries[2].Kind)
+	assert.Empty(t, tr.cleared)
+	assert.Empty(t, tr.asked)
+	assert.Empty(t, tr.answered)
+}
+
+// TestTranscript_AnswerAfterClearBeforeFinish: a question the clear left
+// open loses its answers whichever of its two events comes first, and the
+// ID counts again after both.
+func TestTranscript_AnswerAfterClearBeforeFinish(t *testing.T) {
+	answers := engine.QuestionsAnswered{CallID: "q", Questions: []engine.Question{{ID: "a", Question: "Use Notes?"}}, Answers: engine.Answers{"a": {Answers: []string{"yes"}}}}
+	for _, answerFirst := range []bool{true, false} {
+		tr := newTranscript()
+		tr.observe(core.ToolCalled{CallID: "q", Name: engine.QuestionToolName})
+		tr.reset()
+		if answerFirst {
+			tr.observe(answers)
+			tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
+		} else {
+			tr.observe(core.ToolFinished{CallID: "q", Name: engine.QuestionToolName, OK: true})
+			tr.observe(answers)
+		}
+		assert.Empty(t, tr.snapshot().Entries)
+		assert.Empty(t, tr.cleared)
+		assert.Empty(t, tr.asked)
+		assert.Empty(t, tr.answered)
+	}
 }

@@ -237,7 +237,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// TurnStarted, so arm its wait before the observer writes that event.
 	comp.afterTool.session = opts.Started != nil
 	s.store.AddObserver(comp.recordAfterTool)
-	prefetch.clearing = comp.clearing
+	prefetch.clearing, prefetch.drop = comp.clearing, w.e.transcript(req.SessionID).drop
 	w.commands.attachDesktop(prefetch, comp, w.mode, opts.ScriptedDesktopFinished)
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
@@ -435,6 +435,12 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	}
 	if desktop := w.mcpRun.computer; desktop != nil {
 		c.forgetDesktop = desktop.ForgetObservation
+	}
+	// A clear accepted between runs starts this run; one accepted live
+	// resets at acceptance (acceptClear).
+	c.resetReview = w.e.transcript(w.l.Request.SessionID).reset
+	if first == compaction.TriggerClear {
+		c.resetReview()
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary
