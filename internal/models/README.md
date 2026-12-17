@@ -98,7 +98,7 @@ Today, `compaction.EstimateTokens` reads the default row's `BytesPerToken`, `/co
 <!-- memoria:section id="sources" files="source.go providers.go" -->
 ## Sources
 
-A `Source` lists one provider's models for one login. `NewSource` builds it from the engine's configuration: the base URL (`--base-url`, `UAH_LLM_BASE_URL`), then `UAH_LLM_API_KEY`, then the provider's key variable. A test keeps `Endpoints` equal to the engine's provider table.
+A `Source` lists one provider's models for one login. `NewSource` builds it from the engine's configuration: the base URL (`--base-url`, `UAH_LLM_BASE_URL`), then `UAH_LLM_API_KEY`, then the provider's key variable. `Endpoints` derives from `provider.All()` in uah-core. A test checks it against the engine's provider table.
 
 | Provider | Request | Notes |
 | --- | --- | --- |
@@ -141,6 +141,6 @@ Both return an `*UnavailableError` that matches `ErrUnavailable`, with the sugge
 <!-- memoria:section id="extending" files="source.go modelstest/modelstest.go" -->
 ## Extension points
 
-- A new provider needs an `Endpoints` entry, a case in `NewSource`, and a parser for its list; the parity test fails until the engine's provider table agrees.
+- Add provider defaults in uah-core's `harness/llm/provider`. `NewSource` uses `/models` and `parseOpenAI` by default. Give it a dedicated path only for a different protocol or login. Verify the provider and model list tests.
 - Tests use `modelstest`: a fixed `Source` and a manager with a temporary cache, so they never call the network.
 <!-- /memoria:section -->

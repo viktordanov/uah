@@ -49,9 +49,13 @@ Many other parts follow Codex's behavior (configuration keys, rules, approvals, 
 | --- | --- |
 | `tools/agentbench/testdata/tasks/go-large-repo-bug/repo/` | The whole module at v1.22.4, **modified**: three lines removed from `encoding/httpbinding/path_replace.go` (the `len(path) < newLen` branch of `replacePathElement`), the bug the task plants. The task's `solution/` restores the file as published, and its `check/` holds a copy of `encoding/httpbinding/path_replace_test.go` as published and a test of uah's own |
 
+## uagent
+
+The supervisor under `uah-core/run` comes from [uagent](https://github.com/viktordanov/uagent), Copyright 2026 Viktor Danov. It retains the Apache License, Version 2.0 ([LICENSE](LICENSE)) and its notice ([NOTICE](NOTICE)).
+
 ## unreal-agent
 
-<https://github.com/unreallabsai/unreal-agent>, v0.1.1. uah's runtime, [uah-core](https://github.com/viktordanov/uah-core) (used as a library throughout), started from unreal-agent v0.2.0 and is distributed under the MIT License below, with this notice kept. Adapted in uah:
+<https://github.com/unreallabsai/unreal-agent>, v0.1.1. The coordinator and agent loop in [uah-core](https://github.com/viktordanov/uah-core) started from unreal-agent v0.2.0 and retain the MIT License below. The following files in uah also draw on unreal-agent.
 
 | uah | From unreal-agent |
 | --- | --- |
@@ -62,6 +66,7 @@ Many other parts follow Codex's behavior (configuration keys, rules, approvals, 
 MIT License
 
 Copyright (c) 2026 Unreal Labs
+Copyright (c) 2026 Viktor Danov
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

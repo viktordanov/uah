@@ -2,6 +2,8 @@
 
 Status: decided and built 2026-09-24 (ledger item 5); validated and hardened, with OAuth, `uah mcp`, and the `/mcp` panel, the same day. Resources, prompts, restarts, tool list changes, and reconnecting after a login were built 2026-10-04 (ledger item 123; see [Resources, prompts, restarts, and logins](#resources-prompts-restarts-and-logins)). Codex facts are from openai/codex at rust-v0.156.1 (`codex-rs/`), and for the 2026-10-04 work from openai/codex main at b741e48 (2026-10-03); runner facts are from unreal-agent v0.1.1 (`RN/`); SDK facts are from `github.com/modelcontextprotocol/go-sdk` v1.8.0.
 
+[Item 189](../ledger/189-mcp-upgrade/README.md) updates the SDK to v1.9.1 and adds optional client-side discovery. The original comparisons below describe the versions examined at the time.
+
 The rule, as for the sandbox: do what Codex does, unless the runner forces a difference.
 
 1. [How Codex does it](#how-codex-does-it)
@@ -41,7 +43,8 @@ The rule, as for the sandbox: do what Codex does, unless the runner forces a dif
 
 The runner's `tool.Registry` is an interface, and the coordinator uses only `Resolve(name)` to find a call's translator and the builder's tool list (filled from `StaticDefinitions`) to offer tools. So uah wraps the registry, as it already does for the sandbox and PreToolUse hooks:
 
-- `StaticDefinitions` appends one definition per MCP tool: the qualified name, the server's description, and its input schema as the parameters.
+- `runTools` holds one filtered catalog for definitions, script lookup, policy and actual calls. By default, `StaticDefinitions` appends each tool's qualified name, description and schema. [Tool search](../configuration.md#64-tool-search-tool_search) can replace eligible definitions with one client-executed search tool on supported models. Startup and server readiness stay the same.
+- A search returns at most eight tools from the local catalog. Its recorded operation holds only the exposed name and raw server and tool names. Resuming rebuilds schemas from current, permitted entries with the same identity. Discovery never runs an MCP call or grants permission.
 - `Resolve` returns an MCP translator for any `mcp__` name. For a name no server offers now, `Translate` reports that it is not available, but `TranslateResult` still reads stored results, so a session with past MCP calls resumes after its server is removed.
 - PreToolUse wraps the MCP registry, so hooks see `mcp__<server>__<tool>` and matchers apply.
 

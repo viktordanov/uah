@@ -14,11 +14,13 @@ Before each Memoria command and commit, move untracked documentation folders suc
 
 ## 1. Release changed libraries
 
-Release a library only when uah needs unpublished changes. A feature bumps the minor version of either pre-1.0 library. Start from a clean `main`, fetch, verify `origin/main` and merge the approved branch with `--ff-only`.
+Release uah-core first when uah needs unpublished runtime changes. The supervisor and runner now share that tag. A pre-1.0 feature bumps the minor version. Start from a clean `main`, fetch, verify `origin/main` and merge the approved branch with `--ff-only`.
+
+The legacy uagent module is optional for old importers. Publish it only with separate approval. First remove its local replacement, pin the released uah-core version and tidy. Uah itself depends only on uah-core.
 
 | Repository | Before pushing main | After pushing the annotated tag |
 | --- | --- | --- |
-| [uah-core](https://github.com/viktordanov/uah-core) | `make test check`, then `make build` | **Let the Release workflow publish.** Check for four runner archives and `SHA256SUMS`, then use `gh release edit` to replace the notes. Creating the release by hand blocks the upload. |
+| [uah-core](https://github.com/viktordanov/uah-core) | `make test check build openai-check` | **Let the Release workflow publish.** Check `SHA256SUMS` and all four archives for `uah-core-runner`, `uagent`, `LICENSE`, `LICENSE-uagent` and `NOTICE-uagent`. Then use `gh release edit` to replace the notes. Creating the release by hand blocks the upload. |
 | [uagent](https://github.com/viktordanov/uagent) | `go build ./...`, `go test -race ./...`, `golangci-lint run ./...` and `memoria check` | Create the release with `gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"`. |
 
 Push `main` and wait for CI. On uagent also wait for Memoria documentation. Tag the tested commit on `main` and push the annotated tag. After publication set `module` to the full path, e.g. `github.com/viktordanov/uah-core`. Check from an empty directory to exclude local replacements. A new tag can take a few minutes to reach the proxy.
@@ -31,7 +33,7 @@ GOWORK=off GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$module
 
 Keep the disposable home and build cache outside `/tmp` and the workspace. Sandbox tests need a directory they cannot write to. Use a separate, canonical `TMPDIR`.
 
-Remove local replacements with `go mod edit -dropreplace "$module"`. With `GOWORK=off`, run `go get` for each exact version, then `go mod tidy`. Account for every change in `go.mod` and `go.sum`. Leave no `replace` lines.
+In uah, set `module=github.com/viktordanov/uah-core`. Remove the local replacement with `go mod edit -dropreplace "$module"`. With `GOWORK=off`, run `go get "$module@$tag"` for the exact core release, then `go mod tidy`. Account for every change in `go.mod` and `go.sum`. Leave no `replace` lines. Confirm `go list -m all` has no separate `github.com/viktordanov/uagent` dependency.
 
 Create the fresh clone outside `/tmp`, away from sibling libraries and any parent `go.work`. The sandbox fixture needs the checkout and `/tmp` to be separate roots. The agentbench services start with their own environment and can discover an enclosing Go workspace. Copy in any uncommitted pins and checksums. Run `go build ./...` and `go test ./...` with `GOWORK=off GOFLAGS=-mod=readonly`. Commit the pins, repeat the [integration checks](agents/changes.md) and affected benchmarks, then merge locally.
 

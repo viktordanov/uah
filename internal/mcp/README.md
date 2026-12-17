@@ -16,7 +16,7 @@ This package owns everything MCP that is not engine or UI wiring: the configurat
 7. [Configuration and Codex](#configuration-and-codex)
 8. [Extending](#extending)
 
-Behavior follows Codex (openai/codex rust-v0.156.1) unless the runner (uah-core v0.9.1) forces a difference; the decisions and the validation are in [the MCP design record](../../docs/design/mcp.md).
+The [MCP design record](../../docs/design/mcp.md) tracks the original Codex comparison, the move to Go SDK v1.9.1 and the rules for retiring a disconnected session.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="lifecycle" files="manager.go catalog.go server.go status.go transport.go stderr.go" -->
@@ -38,7 +38,7 @@ A manager belongs to one engine, which `internal/app` builds for each session it
 <!-- memoria:section id="calls" files="call.go result.go names.go" -->
 ## How a call flows
 
-1. The embedded engine's registry offers each tool from `Manager.RunCatalog` under its qualified name: `mcp__<server>__<tool>`, each part cut to `[A-Za-z0-9_]`, at most 64 characters, with 12 hex digits of a SHA-1 when a name is too long or collides (`Qualify`, in server and tool order). Such a name follows the tool list: after a change, the plain name can go to the other tool of a collision, so a tool policy authorizes MCP tools by their server and raw name instead ([tool policy](../../docs/configuration.md#4-tool-policy)).
+1. The embedded engine filters `Manager.RunCatalog` once. It resolves both direct and discovered tools by the same qualified name, `mcp__<server>__<tool>`, each part cut to `[A-Za-z0-9_]`, at most 64 characters, with 12 hex digits of a SHA-1 when a name is too long or collides (`Qualify`, in server and tool order). Such a name follows the tool list: after a change, the plain name can go to the other tool of a collision, so a tool policy authorizes MCP tools by their server and raw name instead ([tool policy](../../docs/configuration.md#4-tool-policy)).
 2. When the model calls one, the engine's translator checks that the arguments are a JSON object, applies the approval mode, and submits a runner remote job (plan `uah.mcp_call`) instead of running the call itself, so the coordinator never waits on a server.
 3. The engine's remote job handler calls `Manager.Call` on its own goroutine. A server without `supports_parallel_tool_calls` takes one call at a time; `tool_timeout_sec` (default 300 s) starts when the call is made, so it also bounds the wait for the server's turn and for a restart or reconnect under way (`await`).
 4. `send` sends `tools/call` through the SDK. An expired HTTP session (404) gets one retry on a new session. A closed connection may have lost the reply to a successful call, so `send` marks that session down immediately and returns the error. The next request waits for the restart. A canceled job cancels the call's context, and the SDK tells the server.

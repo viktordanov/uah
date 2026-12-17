@@ -17,11 +17,11 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 189 | MCP, skills and plugin hooks | in progress | Agent: upgrade the SDK and verify selective discovery, approvals and speed |
+| 189 | MCP tool discovery | ready for review | Owner reviews the local opt-in behavior with item 196 |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
 | 192 | Runtime integration for v1.24 | in progress | Owner sets the release scope. Update the [draft](RELEASE-1.24.md) as changes land |
-| 196 | One reusable runtime | in progress | Agent: verify the supervisor move, provider catalog and API update checks |
+| 196 | One reusable runtime | ready for review | Owner reviews the local preview and future integration order |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 
@@ -119,11 +119,11 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
-**Intent.** Study server-side background tasks, deferred tools, grouped skills and plugin hooks together. Keep implementation for a future general MCP upgrade.
+**Intent.** Upgrade the MCP SDK, share one filtered catalog, and make selected tool definitions available on demand. Preserve approvals, tool identity and direct calls by default.
 
 **Progress.** 2026-12-16 · Compared SDK and protocol support with Codex. Keep accepted tasks out of retries, qualify skills before deduplication and require explicit hook trust.
 
-2026-12-17 · The owner approved the SDK upgrade, shared tool handling, selective discovery and performance checks. Keep plugins and MCP background jobs out of scope. Use one filtered catalog for the model and `uah tool`. Preserve identity and approvals. Integrate with [196](196-runtime/README.md) after the v1.24 work.
+2026-12-17 · Integrated `ledger/189-mcp` into [196](196-runtime/README.md) at `981c9fde`. [Measurements](196-runtime/measurements.md) cover 80 restart checks and a 95% smaller tools array on a large fixture. The owner excluded plugins and MCP background jobs. Grouped skills remain research.
 
 ### 190 · Multiple logins
 
@@ -155,7 +155,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Combine uagent and uah-core in a single library, keep the application separate and automate the repeated work of provider and API changes. Preserve standalone consumers and measure the cost across concurrent sessions.
 
-**Progress.** 2026-12-17 · Started `ledger/196-runtime`, `ledger/196-core` and `ledger/196-compat` from the local main branches. Keep these changes separate from the v1.24 draft.
+**Progress.** 2026-12-17 · [Local trial](196-runtime/README.md#try-the-preview) `1eaf74ec` uses the combined core `1eafbb4`. Legacy imports still work through `1eaf013`. Rehearsed installs and packaging locally. [Compared both builds](196-runtime/measurements.md) on identical requests. The v1.24 draft and main branches stay separate.
 
 ## Done
 

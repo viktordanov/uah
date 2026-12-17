@@ -11,3 +11,10 @@ Labs, licensed under the MIT License. uah runs on uah-core
 (https://github.com/viktordanov/uah-core), which derives from unreal-agent
 under the same license. THIRD_PARTY_NOTICES.md lists the files and carries
 the licenses.
+
+The supervisor in uah-core/run comes from uagent.
+
+uagent (github.com/viktordanov/uagent)
+Copyright 2026 Viktor Danov
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE).
