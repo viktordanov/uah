@@ -80,15 +80,12 @@ func backgroundRequested(arguments string) bool {
 
 // startShell submits a Bash call's command as a background shell run by
 // shellPath.
-func startShell(tc tool.Context, call llm.ToolCall, shellPath, dir string) tool.CallStatus {
-	var args struct {
-		Command string `json:"command"`
-	}
-	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || args.Command == "" {
+func startShell(tc tool.Context, callID, command, shellPath, dir string) tool.CallStatus {
+	if command == "" {
 		return tool.ErrorStatus(`bash argument "command" must be set`, 0)
 	}
 
-	return submitShellPlan(tc, shellPlan{Op: shellOpStart, Shell: shellPath, Command: args.Command, Directory: dir, CallID: call.CallID})
+	return submitShellPlan(tc, shellPlan{Op: shellOpStart, Shell: shellPath, Command: command, Directory: dir, CallID: callID})
 }
 
 func submitShellPlan(tc tool.Context, plan shellPlan) tool.CallStatus {
@@ -286,7 +283,14 @@ type plainBackground struct {
 
 func (b plainBackground) Translate(tc tool.Context, call llm.ToolCall) tool.CallStatus {
 	if b.offered && backgroundRequested(call.Arguments) {
-		return startShell(tc, call, b.shell, b.dir)
+		var args struct {
+			Command string `json:"command"`
+		}
+		if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
+			return tool.ErrorStatus("invalid arguments", 0)
+		}
+
+		return startShell(tc, call.CallID, args.Command, b.shell, b.dir)
 	}
 
 	return b.Translator.Translate(tc, call)

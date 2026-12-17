@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
+
+	"github.com/viktordanov/uah/internal/approval"
 )
 
 type shellPlanContext struct {
@@ -68,4 +70,19 @@ func TestShellWaitTimeoutIgnoresOtherOrInvalidCalls(t *testing.T) {
 		_, ok := shellWaitTimeout(call, time.Hour)
 		assert.False(t, ok, call.Arguments)
 	}
+}
+
+func TestApprovedBackgroundCommand(t *testing.T) {
+	tc := &shellPlanContext{}
+	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}
+	call := llm.ToolCall{Arguments: `{"command":"echo one","Command":"echo two","background":true}`}
+	run := b.submitCommand(call, "echo one", nil, "", true, approval.Decision{Run: approval.Unsandboxed})
+	require.Empty(t, run(tc).Error)
+	require.Len(t, tc.specs, 1)
+	spec := tc.specs[0]
+	state, err := operation.DecodeRemoteJobState(operation.Operation{Type: spec.Type, Version: spec.Version, State: spec.State, MaxOutputLength: spec.MaxOutputLength})
+	require.NoError(t, err)
+	var plan shellPlan
+	require.NoError(t, json.Unmarshal(state.Plan.Data, &plan))
+	require.Equal(t, "echo one", plan.Command)
 }

@@ -280,7 +280,7 @@ func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *
 	case approval.Unsandboxed:
 		return b.withCache(command, script, func(tc tool.Context) tool.CallStatus {
 			if background {
-				return startShell(tc, call, b.plainShell, b.cwd)
+				return startShell(tc, call.CallID, command, b.plainShell, b.cwd)
 			}
 
 			return b.Translator.Translate(tc, call)
@@ -294,7 +294,7 @@ func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *
 				return tool.ErrorStatus(err.Error(), 0)
 			}
 			if background {
-				return startShell(tc, call, cmp.Or(box.shell, b.plainShell), b.cwd)
+				return startShell(tc, call.CallID, command, cmp.Or(box.shell, b.plainShell), b.cwd)
 			}
 
 			return box.Translate(tc, call)
