@@ -1,16 +1,58 @@
 # Release uah
 
-<!-- memoria:export id="summary" -->
 Publish any changed libraries and test uah against their release tags. Push `main` first and tag the exact commit that passes hosted checks.
-<!-- /memoria:export -->
 
-Confirm the approved versions and starting commits. For each repository set `version` without the leading `v`, `tag="v$version"` and `notes` to its notes file. Use an empty scratch directory `S` outside the checkout.
+Use a clean release worktree. Leave other sessions and their untracked files in place. Confirm the scope, versions and starting commits with the owner. Preparation is local. Get release approval before pushing.
 
-Stop and report a failed check. If a test fails before tagging, get approval for the fix, repeat the local checks and push the corrected commit to `main` for fresh CI. Rerun a hosted job only once and only for a documented infrastructure failure.
+| When | Work that can overlap |
+| --- | --- |
+| While changes land | Draft the notes, refresh minor release artwork and check which libraries need a tag. |
+| During library CI | Finish the application diff and collect benchmark evidence. Wait for the public modules before pinning. |
+| During main CI and archive builds | Check the tap and AUR checkouts and copy both recipes to scratch. |
+| After verifying the release | Use the same four archives for Homebrew and AUR. Run the package checks independently. |
 
-Never move a published tag. A code fix after tagging needs an approved patch release.
+Stop and report a failed check. Get approval for a fix, then repeat the checks on the corrected commit. Rerun a hosted job only once and only for a documented infrastructure failure. Never move a published tag. A code fix after tagging needs an approved patch release.
 
-Before each Memoria command and commit, move untracked documentation folders such as `docs/assets/showcase/` to scratch. Restore them on exit.
+## Release checklist
+
+Copy this template to `docs/ledger/RELEASE-X.Y.md` for `vX.Y.Z`, including a patch release. Replace the version placeholders and write the public text below the marker. Finish edits to the tracked draft before testing the candidate. Keep later checkmarks, timings and run links in a scratch copy so progress updates never change the tested commit.
+
+```markdown
+# uah vX.Y.Z · release draft
+
+- [ ] Scope and library pins confirmed. Record the previous tag and any exclusions.
+- [ ] Changelog, measurements and title checked against the final diff.
+- [ ] Candidate commit recorded. Preflight, build, tests, lint, Memoria and host archive passed.
+- [ ] Publication approved. Main CI and documentation passed on that commit. Check agentbench if triggered.
+- [ ] Tag and release body verified. All four archives and checksums verified.
+- [ ] Homebrew tested and published. AUR built and staged. Record signing status separately.
+- [ ] Ledger updated, draft links replaced, draft removed and scratch cleaned.
+
+<!-- release-notes -->
+
+## Changes
+
+- **Describe what changed for the user.** Add a short example where useful.
+
+**Full Changelog** [vPREVIOUS...vX.Y.Z](https://github.com/viktordanov/uah/compare/vPREVIOUS...vX.Y.Z)
+```
+
+### Write the notes and refresh the title
+
+Use the previous release’s sections. Compare against the last shipped tag, remove anything already released and explain new defaults. Name the builds and fixtures behind performance numbers. Link to evidence that will survive removal of the draft.
+
+For each repository set `version` without the leading `v`, `tag="v$version"` and `notes` to its own public notes file. Use a fresh scratch directory `S` outside the checkout. Run commands from the corresponding repository root.
+
+For a minor release, update the version in [title.html](assets/title.html). Check the [model](../internal/app/catalog_defaults.go) and [effort](../internal/app/resolve.go). Render and measure it from the repository root on macOS.
+
+```sh
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+  --user-data-dir="$S/title-profile" --hide-scrollbars --force-device-scale-factor=2 --window-size=1130,961 \
+  --default-background-color=00000000 --screenshot="$S/title.png" "file://$PWD/docs/assets/title.html"
+sips -g pixelWidth -g pixelHeight "$S/title.png"
+```
+
+Check for 2260 × 1922 pixels. Inspect the version, footer and edges before copying the file to `docs/assets/uah.png`.
 
 ## 1. Release changed libraries
 
@@ -33,57 +75,70 @@ Keep the disposable home and build cache outside `/tmp` and the workspace. Sandb
 
 Remove local replacements with `go mod edit -dropreplace "$module"`. With `GOWORK=off`, run `go get` for each exact version, then `go mod tidy`. Account for every change in `go.mod` and `go.sum`. Leave no `replace` lines.
 
-Create the fresh clone outside `/tmp`, away from sibling libraries and any parent `go.work`. The sandbox fixture needs the checkout and `/tmp` to be separate roots. The agentbench services start with their own environment and can discover an enclosing Go workspace. Copy in any uncommitted pins and checksums. Run `go build ./...` and `go test ./...` with `GOWORK=off GOFLAGS=-mod=readonly`. Commit the pins, repeat the [integration checks](agents/changes.md) and affected benchmarks, then merge locally.
+For changed pins, verify them in a fresh clone outside `/tmp`, away from sibling libraries and any parent `go.work`. The sandbox fixture needs the checkout and `/tmp` to be separate roots. The agentbench services can discover an enclosing Go workspace. Copy in the proposed pins and checksums. Run `go build ./...` and `go test ./...` there with `GOWORK=off GOFLAGS=-mod=readonly`.
+
+Commit the final pins, notes and any title updates with their [Memoria reviews](documentation/memoria.md#review-loop). If the pins are unchanged, go straight from preparing the release to checking the completed candidate.
 
 ## 3. Check the release candidate
 
-On the integration branch, fetch and verify `git merge-base --is-ancestor origin/main HEAD`. Review `git status -sb`. Packaging works with macOS's own tar; it uses GNU tar where there is one, as in CI.
+Set `version` back to the application release. [Preflight](../scripts/release-check.sh) reads local Git refs, the module, the minor version title and the committed draft. Fetch first so it can check both main branches and the previous tag. It prints the candidate commit and required workflows to stderr. Only `--notes` emits the public text on stdout.
 
 ```sh
+git fetch origin --tags
+git status -sb
+tag="v${version:?set the uah version without v}"
+candidate=$(git rev-parse HEAD)
+notes="${S:?set the scratch path}/$tag-$candidate.md"
+scripts/release-check.sh "$version" --notes > "$notes"
+```
+
+Review the extracted text. Use the same [integration checks](agents/changes.md#finish-and-hand-off) for the release, including affected benchmarks. Record each result once for that commit, command and environment. Repeat on a new commit. Run the commands in a dedicated shell.
+
+```sh
+export GOWORK=off GOFLAGS=-mod=readonly
+go build ./...
 go test -race -count=1 ./...
 golangci-lint run ./...
 GOOS=linux golangci-lint run ./...
 scripts/memoria-pin check
+git merge-tree --write-tree main "$candidate"
+```
+
+## 4. Test the archives
+
+Build from this checkout with the host’s tar. Check the host archive in a fresh directory. Only published archives supply package hashes.
+
+```sh
 scripts/package-release.sh --version "$version" --output "$S/dist"
 ```
 
 Unpack the archive for the host and run its `uah --version`. Expect `uah version v$version`.
 
-## 4. Write the notes and refresh the title
-
-Draft the notes and render the title while the release branch settles. Keep the public text in scratch, separate from handoff instructions. Use only changes since the previous tag. Follow the previous release’s sections. Start each bullet with a **bold sentence about what the user sees**. Explain new defaults, name measurement fixtures and end with the **Full Changelog** compare link.
-
-For a minor release, update the version in [title.html](assets/title.html). Check the [model](../internal/app/catalog_defaults.go) and [effort](../internal/app/resolve.go). Render and measure it from the repository root on macOS.
-
-```sh
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
-  --hide-scrollbars --force-device-scale-factor=2 --window-size=1130,961 \
-  --default-background-color=00000000 --screenshot="$S/title.png" "file://$PWD/docs/assets/title.html"
-sips -g pixelWidth -g pixelHeight "$S/title.png"
-```
-
-Check for 2260 × 1922 pixels. Inspect the version, footer and edges before copying the file to `docs/assets/uah.png`.
-
-Follow the [Memoria review loop](documentation/memoria.md#review-loop) until `scripts/memoria-pin check` passes. Commit both title files with the generated `memoria.lock`.
-
 ## 5. Publish main, then the tag
 
-Fetch again and verify both local and remote `main` are ancestors of the tested commit. Fast-forward `main` to it and push only `main`. Match the branch **and commit** in `gh run list`. Wait for **CI** and **Memoria documentation** with `gh run watch "$id" --exit-status`. Watch **agentbench tasks** too if its workflow or `tools/agentbench/` changed.
+Fetch again and run `scripts/release-check.sh "$version"`. Match its commit with `$candidate`. Fast-forward a clean `main` to that exact commit and push only `main`. Match the branch **and commit** in `gh run list`. Wait for **CI** and **Memoria documentation** with `gh run watch "$id" --exit-status`. Watch **agentbench tasks** too if its workflow or `tools/agentbench/` changed in the push.
+
+After the checks pass, verify that both main refs still point to the tested commit. Tag the recorded commit explicitly.
 
 ```sh
-git tag -a "$tag" -m "uah $tag" main
-git push origin "$tag"
-gh run list --branch "$tag" --workflow "Release assets"
+git fetch origin --tags &&
+  test "$(git rev-parse refs/heads/main)" = "$candidate" &&
+  test "$(git rev-parse refs/remotes/origin/main)" = "$candidate" &&
+  git tag -a "$tag" "$candidate" -m "uah $tag" &&
+  git push origin "$tag"
 ```
 
-While the tag builds, check both package checkouts and prepare the [package preview](../tools/packagepreview/README.md) with copies of their current recipes. Fill hashes only from verified published archives.
+Poll `gh run list --branch "$tag" --workflow "Release assets"` until the run appears. Let the workflow create the release. Wait for the assets and the tag’s Memoria run. Replace the generated text with the reviewed body and verify it on GitHub before updating either package.
 
-Poll until the tag’s **Release assets** run appears. Watch it to completion, then run `gh release edit "$tag" --notes-file "$notes"`. Verify the notes and the tag’s **Memoria documentation** run.
+```sh
+test -s "$notes" && gh release edit "$tag" --notes-file "$notes"
+gh release view "$tag" --json tagName,body,assets
+```
 
 ## 6. Verify packages and report
 
-Follow [Homebrew and AUR](releasing-packages.md#1-get-the-checksums-from-the-release). Verify all four published archives by filename. Audit, upgrade and test Homebrew before pushing the tap. Leave only `PKGBUILD` and `.SRCINFO` staged on `minima` for the owner to sign.
+Follow [Homebrew and AUR](releasing-packages.md). Verify all four published archives by filename. Audit, upgrade and test Homebrew before pushing the tap. Leave only `PKGBUILD` and `.SRCINFO` staged on `minima` for the owner to sign.
 
-After verifying the published release body, replace incoming links to the temporary release draft with the release URL and delete the draft in the ledger follow-up. Keep the measurements and their reproduction steps. Run Memoria again and leave the published tag in place.
+After verifying the tag, published notes and archives, replace links to the draft with the release URL and delete the draft in the ledger follow-up. Check `git grep -F "RELEASE-${version%.*}.md" -- '*.md'` for remaining references. Keep the measurements and reproduction steps. Review Memoria again. Remove owned scratch and accepted worktrees when they are no longer in use.
 
-Record the releases in the ledger. Give the owner the tags, commits, release links, workflow IDs and reruns, proxy and checksum results, measurements, package status, signing commands, known gaps and local-only commits.
+Record the tags, commits, release links, workflow IDs and reruns, proxy and checksum results, measurements, package status, signing commands, gaps and local-only commits in the handoff. Include elapsed time for local checks, CI, packaging and distribution so the next release can target the longest wait.

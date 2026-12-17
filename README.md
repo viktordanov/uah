@@ -262,7 +262,7 @@ This repository's own [.uah/config.toml](.uah/config.toml) is a working project 
 
 ---
 
-<!-- memoria:section id="development" files="AGENTS.md scripts/memoria-pin .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
+<!-- memoria:section id="development" files="AGENTS.md scripts/memoria-pin scripts/release-check.sh .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
 ## Development
 
 Start with the [agent index](AGENTS.md), [trace a turn through the modules](docs/agents/modules.md) or [make and verify a change](docs/agents/changes.md).
@@ -279,7 +279,7 @@ scripts/memoria-pin check    # check docs with the CI version of Memoria (Python
 ```
 <!-- /memoria:export -->
 
-Follow [Release uah](docs/releasing.md) to check the library versions, run the release checks and publish. For a minor version, [refresh the title image](docs/releasing.md#4-write-the-notes-and-refresh-the-title) from [title.html](docs/assets/title.html).
+Start with the [release checklist](docs/releasing.md#release-checklist). Before building, [scripts/release-check.sh](scripts/release-check.sh) checks the local candidate and extracts the public notes with `--notes`. For a minor version, [refresh the title image](docs/releasing.md#write-the-notes-and-refresh-the-title) from [title.html](docs/assets/title.html).
 
 Pushing a `v1.2.3` tag builds the release archives for macOS and Linux (arm64 and x86_64) with [scripts/package-release.sh](scripts/package-release.sh) and attaches them to the GitHub release, each with a `.sha256` file. Two builds of the same commit with the same Go version and the same tar give the same bytes. The script runs with GNU tar, as in CI, or with macOS's own tar. To rebuild an existing tag, run the Release assets workflow with the tag.
 

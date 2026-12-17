@@ -1,6 +1,16 @@
 # uah v1.24.0 · release draft
 
-Unreleased. This draft covers local main through #20 (`1eaf4494`). Check the final diff from the latest published tag before using it. Update the desktop approval text if #21 lands, and include MCP search and the combined runtime only if those changes ship. Publish from **Conversations** through **Full Changelog**. After verifying publication, replace links to this draft with the release URL and delete the draft. [Evidence](192-runtime-integration/release-checks.md) · [Procedure](../releasing.md)
+**Preparing locally.** [Procedure](../releasing.md) · [Evidence](192-runtime-integration/release-checks.md)
+
+- [ ] Confirm scope against v1.23.3. Current copy covers #19 and #20 through `1eaf4494`. Recheck #21 after it lands. Include MCP search and the shared runtime only if they ship. Verify the final library pins.
+- [x] Drafted the changelog, rechecked the 16-worker comparison and rendered the 1.24 title.
+- [ ] Reconcile the final diff and defaults. Record the candidate commit and run preflight, build, tests, lint, Memoria, affected benchmarks and the host archive check.
+- [ ] Confirm publication approval. Verify main CI, documentation and any agentbench run on that commit.
+- [ ] Verify the tag, published body, four archives and checksums.
+- [ ] Test and publish Homebrew. Build and stage the AUR update for owner signing.
+- [ ] Record results and package status in the ledger. Replace draft links, delete this file, recheck Memoria and clean owned scratch.
+
+<!-- release-notes -->
 
 ## Conversations
 
