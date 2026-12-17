@@ -33,7 +33,7 @@ Keep the disposable home and build cache outside `/tmp` and the workspace. Sandb
 
 Remove local replacements with `go mod edit -dropreplace "$module"`. With `GOWORK=off`, run `go get` for each exact version, then `go mod tidy`. Account for every change in `go.mod` and `go.sum`. Leave no `replace` lines.
 
-In a fresh clone without sibling libraries, copy in any uncommitted pins and checksums. Run `go build ./...` and `go test ./...` with `GOWORK=off GOFLAGS=-mod=readonly`. Commit the pins, repeat the [integration checks](agents/changes.md) and affected benchmarks, then merge locally.
+Create the fresh clone outside `/tmp`, away from sibling libraries and any parent `go.work`. The sandbox fixture needs the checkout and `/tmp` to be separate roots. The agentbench services start with their own environment and can discover an enclosing Go workspace. Copy in any uncommitted pins and checksums. Run `go build ./...` and `go test ./...` with `GOWORK=off GOFLAGS=-mod=readonly`. Commit the pins, repeat the [integration checks](agents/changes.md) and affected benchmarks, then merge locally.
 
 ## 3. Check the release candidate
 

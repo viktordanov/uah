@@ -11,31 +11,16 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | # | Item | Status | Next |
 |---|---|---|---|
 | P1 | Calibrate the performance harness against real use | in progress | Synthetic controls are complete. Keep live startup and real-use calibration separate |
-| P4 | Measure the cost per command | ready for review | Keep the durability policy and review the [per-command results](192-runtime-integration/results.md#command-cost) |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
-| P9 | Memory-mapped history | ready for review | Try the bounded reader and weigh [jump latency against memory](192-runtime-integration/results.md#history) |
-| P10 | Connections and resume latency | ready for review | Keep session reuse and revisit if connection setup dominates |
-| P11 | Cost of many concurrent instances | ready for review | Compare [worker memory and CPU](P11-many-instances/README.md) and try the paired build |
-| P12 | Allocation pressure during resume | ready for review | Owner can [try the local build](P12-allocations/README.md#try-it) and decide whether to include it in v1.24 |
-| P13 | History replay | ready for review | Review the [scanner and recovery checks](P16-scale/README.md#what-changed-in-the-code) before choosing the uagent release |
-| P14 | Idle memory | ready for review | Review the [large-paste results](P16-scale/README.md#large-pasted-prompts) at 16 and 64 workers |
-| P15 | Active execution | ready for review | Review [streaming and frame costs](P16-scale/README.md#sixteen-active-terminals) and short-reply tradeoffs |
-| P16 | Concurrent workers | ready for review | Try the [combined build](P16-scale/README.md#try-it) and decide which libraries to include |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 186 | Background compaction | ready for review | Try opt-in preparation and weigh the cost of unused summaries |
-| 187 | In-memory side conversations | ready for review | Try a side follow-up, Esc and a main turn in the [local demo](192-runtime-integration/handoff.md#try-it) |
-| 188 | Headless runs | ready for review | Try the scripted goal and review the pipe behavior |
-| 189 | MCP, skills and plugin hooks | researched | Defer implementation to a general MCP upgrade |
+| 189 | MCP, skills and plugin hooks | researched | Proposed next study covers tool visibility, approval parity and schema cost |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
-| 192 | Runtime integration for v1.24 | ready for review | Try the [local pair](192-runtime-integration/handoff.md) and decide on the separate release |
-| 193 | Session storage and checkpoint replay | ready for review | Review [paired replay and fork measurements](192-runtime-integration/results.md) before the library release |
-| 194 | Provider and model capabilities | ready for review | Review the five shared provider defaults and transport measurements |
-| 195 | Tool operations and recovery | ready for review | Review unknown outcomes and two-runner recovery before releasing core |
+| 192 | Runtime integration for v1.24 | in progress | Owner sets the release scope. Update the [draft](RELEASE-1.24.md) as changes land |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 
@@ -83,17 +68,6 @@ Ideas and owner decisions that are not items. The owner promotes one to an item.
 - 2026-12-16 · `4eab06b9` added compacted, missing-checkpoint, interrupted and long synthetic controls. Opening with a checkpoint took 42 ms against 228 ms without one in the first five-sample run.
 - 2026-12-16 · [Local results](192-runtime-integration/results.md#isolating-fork-and-resume-work) · The same compacted input took 41.5 → 41.8 ms to first request with its checkpoint and 221.5 → 149.0 ms without it. The interrupted tool ran once across both runners.
 
-### P4 · Measure the cost per command
-
-[Runtime view](RUNTIME-VIEW.md).
-
-**Intent.** Measure the sandbox start and the fsyncs per command, which add up when a turn runs dozens of commands; fix only if it shows.
-
-**Progress.**
-- 2026-10-01 · Added (5 to 7 fsyncs per command then). Item 88 cut a turn's syncs from 51 to 21; the sandbox start is not measured.
-- 2026-12-16 · `4eab06b9` records CPU, log bytes, syncs and delivery cost for one command and a burst of eight. Durability stays unchanged.
-- 2026-12-16 · [Local results](192-runtime-integration/results.md#command-cost) · Single and batched tests kept 6 and 3.375 syncs per command. The isolated sandbox took about 18 ms on both. Retain the current sync policy.
-
 ### P7 · An agent-level harness and improvement loop
 
 Harness: [tools/agentbench](../../tools/agentbench/README.md).
@@ -111,72 +85,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-10-02 · Added (1eaffac1).
-
-### P9 · Memory-mapped history
-
-[P9 study](P9-mapped-history/README.md) · [Runtime view](RUNTIME-VIEW.md).
-
-**Intent.** Measure how close browsing any session can get to zero extra heap and allocation churn. Compare memory mapping of the current JSONL records with the existing paged reader. Count resident pages as well as Go heap.
-
-**Progress.** 2026-12-16 · On 197 synthetic runs, borrowing lines and mapping each cut total allocation in half. Both retained about 4.4 MiB. `9e46e67f` merged the borrowed reader and bounded TUI pages. On 1,962 runs the UI retained 3.3 MB of live heap against 39.5 MB. Widely spaced jumps reread evicted runs and take longer.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#history) · On the larger history, peak RSS fell from 142 to 51 MB. Distant jumps took 12.7 ms at the median. Ordered matches and sampled frames agreed.
-
-### P10 · Connections and resume latency
-
-[P10 study](P10-resume-latency/README.md) · [Runtime view](RUNTIME-VIEW.md).
-
-**Intent.** Revisit connection reuse and faster resumes periodically. Separate opening a session, preparing its first request and waiting for the first reply.
-
-**Progress.** 2026-12-16 · Compared connection lifetimes and fallback with Codex. `5318bf9c` added timing from open to first painted text. The initial local experiment saw no pre-submit dials and exactly one generation per submit in 560 pairs. A warm tail difference disappeared in a 100-pair repeat. No reason to preconnect.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#first-visible-answer) · 360 cold and warm pairs made no requests before submit. Cold first text on replay without a checkpoint fell from 299 to 243 ms. With a checkpoint it stayed near 114 ms.
-
-### P11 · Cost of many concurrent instances
-
-[Runtime view](RUNTIME-VIEW.md).
-
-**Intent.** Keep many UAH instances working quickly as features grow. Reduce each instance's overhead. Prefer maintainable code and a clear developer workflow. Discard unsuccessful optimizations and consider Rust for small modules.
-
-**Progress.** 2026-12-17 · [Worker comparison](P11-many-instances/README.md) · Sixteen long-session workers settled at 421 MiB, down from 1,572 MiB on v1.23.3. Their second turn still peaked at 2.14 GiB. Eight medium workers held near 185 MiB across 32 turns. Their [request bodies matched](P11-many-instances/method.md#sustained-workers) the release. Keep the Go reader and the [repeatable process test](../../tools/perf/README.md#compare-concurrent-processes). The extra digest work on the first idle continuation is the main socket tradeoff.
-
-### P12 · Allocation pressure during resume
-
-**Intent.** Find how much allocation work remains after P11. Try an arena for short-lived data and compare simpler Go changes. Check the effect on many active workers, recovery and model input.
-
-**Progress.** 2026-12-17 · [Measurements](P12-allocations/README.md) · With 16 long histories, core `1eafdc1` cut allocated bytes per worker by 12.6% and the second peak by 227 MiB from P11. The simpler version avoided the extra idle memory seen with shared replay buffers. The local `ledger/P12-allocations` branches include a fix for a crash reading a null item.
-
-### P13 · History replay
-
-**Intent.** Reduce repeated history reads and decoding without weakening validation, recovery or the session lock.
-
-**Progress.**
-- 2026-12-17 · On `ledger/P13-replay`, uagent `1eaff9c` cut a 36 MB operation scan from 20 to 14 ms and passed 16,000 compatibility cases. The final scanner avoids caching recovery state. Separate trials of a shared pass and reusable terminal payloads did not justify the added recovery logic.
-- 2026-12-17 · The selected [single-pass decoder](P16-scale/trial/scanner.csv) is in uagent `1eaff9c`. Its branch ends at `1eaf01a` with the documentation review. The combined build uses it without a new cache or a change to the session format.
-
-### P14 · Idle memory
-
-**Intent.** Lower per-process overhead in many idle instances. Check shared data, lazy initialization and garbage collection.
-
-**Progress.**
-- 2026-12-17 · `ledger/P14-idle` traced retained input to the headless result, parent request and approval history. Initializers in two dependencies account for most startup allocation. The trial leaves those dependencies untouched.
-- 2026-12-17 · UAH merged `1eafed16` into P16 at `070136d1`. Large prompts leave fewer references in the CLI, parent settings and approval transcript. Six pastes per worker lowered idle footprint by 17% at 16 workers and 4% at 64. Short inputs showed little benefit.
-
-### P15 · Active execution
-
-**Intent.** Reduce repeated work in request construction and streaming. Keep the same model input and visible output. Consider small Rust components where a measured bottleneck warrants one.
-
-**Progress.**
-- 2026-12-17 · `ledger/P15-active` traced repeated text copying in the model event queue and the TUI. A WebSocket writer saved client allocations but turned one compressed frame into 1,429 fragments. The trial keeps the existing writer.
-- 2026-12-17 · UAH merged `1eaf7361` into P16 at `a23058b9`. In 16 terminals a burst allocated 54% fewer bytes. All 940 fixed frames matched. An indented blank line at the end of a code fence no longer causes a panic. The transport and core implementations stayed on P12.
-
-### P16 · Concurrent workers
-
-**Intent.** Measure 16, 32 and 64 simultaneous instances, sustained turns and interrupted sessions. Keep P12 available and discard experiments whose benefits do not justify their complexity.
-
-**Progress.**
-- 2026-12-17 · `ledger/P16-scale` at `1eaf9f81` checks request bodies by worker and turn against three loopback transports. The P12 baseline reached 64 active workers. All 64 blocked a second writer and reopened twice after interruption.
-- 2026-12-17 · UAH `1eafcd6c`, uah-core `1eafdc1` and uagent `1eaf01a` passed the [combined trial](P16-scale/README.md). The first four-turn groups used 2–3% less CPU. The checks compared 15,744 requests and reopened 224 interrupted sessions twice each. A path test exposed duplicate startup rules, now fixed. Local only. Publishing still needs approval.
 
 ### 116 · A new name for uah
 
@@ -206,42 +114,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Added.
 
-### 186 · Background compaction
-
-[Compaction view](COMPACTION-VIEW.md) · [Runtime view](RUNTIME-VIEW.md).
-
-**Intent.** Let work continue while a summary is prepared. Keep a single coherent conversation, including messages and results that arrive during preparation. Watch memory and the cost of unused summaries.
-
-**Progress.** 2026-12-16 · `ledger/186-compaction-stability` reproduced extra speculative retries and late elision. `1eaff3d8` passed focused race tests and joined at `e40b0d1f`. A useful scripted 120 ms summary saved about 119 ms after the tool, while stopping early cost one extra call. Keep preparation opt-in. Review found a second attempt on Codex compression rejection. `604c60e9` keeps the response and foreground policy intact.
-
-2026-12-16 · Local preview `1eafc98a` on `feat/conversation-improvements`. [Enable it for one run](../guide.md#38-compaction-and-context) with `UAH_BACKGROUND_COMPACTION=on`. Tests held the summary open during tool use and steering, then verified the new messages survived resume. The usual trigger still decides when to compact. Discarded summaries can cost tokens. Live savings and cost remain unmeasured.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#background-compaction) · The integrated pair preserved the tail through restart. With a prepared summary the scripted wait fell from 140 to 21 ms. Keep the extra request opt-in.
-
-### 187 · In-memory side conversations
-
-[Runtime view](RUNTIME-VIEW.md).
-
-**Intent.** Ask a side question with `/btw` and ask follow-ups there. Keep the entire exchange in bounded memory only. Leave the main conversation alone. No saved side session, resume or fork from it.
-
-**Progress.** 2026-12-16 · `2bb6edb3` bounded paste, undo and network response memory. Tests found no side marker in saved data, compaction, export, fork, resume or the next main turn. `afc196a0` keeps Unicode-separated side questions out of prompt history and steering. The focused recheck exposed three control separators lost in paste cleanup. `54292892` preserves their word boundary through Enter. The test verifies the exact side question and unchanged main history.
-
-2026-12-16 · Local preview `1eaf70b2`. [`/btw`](../guide.md#313-side-questions) keeps a fixed excerpt of up to 12 KiB and up to six exchanges within 32 KiB. Esc cancels and forgets the panel. Tests checked saved files and the next main request for side text. Model requests still follow the provider's retention policy.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#side-conversations) · The 32-cycle test left a median 664 extra heap bytes after GC. The two terminal trials kept follow-ups in the panel and the side marker out of the next main request.
-
-### 188 · Headless runs
-
-[Runtime view](RUNTIME-VIEW.md).
-
-**Intent.** Pick the inexpensive local improvements for `uah exec` and `uah review` from the Codex comparison. Exclude cloud and voice.
-
-**Progress.** 2026-12-16 · `ed831592` merged real pipe checks and a fix for interrupts while awaiting stdin and for closed stdout. Exec and review exit 130 on interrupt and 1 on output failure. `eb5646b3` also keeps completed goal and review output available for `-o` on a failed stdout write. Incomplete goals leave the file empty.
-
-2026-12-16 · Local preview `1eaf1540`. [Headless runs](../guide.md#6-headless-uah-exec) support `exec --goal`, `--subagents on|off`, more JSON progress events and a leading `-` to append piped input in exec or review. Tests cover completion, goals that hit their turn limit and tool restrictions. All three previews are together at `041fb440` on `feat/conversation-improvements`. No release.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#headless-scripts) · Real pipe tests passed with core `1eafc93`. The demo completed a goal in three requests with one final answer on stdout and in the output file.
-
 ### 189 · MCP, skills and plugin hooks
 
 Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
@@ -250,11 +122,13 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Progress.** 2026-12-16 · Compared SDK and protocol support with Codex. Keep accepted tasks out of retries, qualify skills before deduplication and require explicit hook trust.
 
+2026-12-17 · Proposed next step after 192. Measure schema bytes and first-call latency before changing how tools load. Use one filtered catalog for the model and `uah tool`. Preserve call identity and approvals. Verify typed task support in the Go SDK before enabling background calls. This work remains outside the runtime release draft.
+
 ### 190 · Multiple logins
 
 **Intent.** Explore keeping multiple logins available without confusing the active account or the account used by an existing session.
 
-**Progress.** 2026-12-16 · Start with explicit named profiles. Pin each open session to one identity. Keep its credentials, limits, sockets and continuation state separate. Ask before changing the account that will receive existing history. See [P10](P10-resume-latency/research.md).
+**Progress.** 2026-12-16 · Start with explicit named profiles. Pin each open session to one identity. Keep its credentials, limits, sockets and continuation state separate. Ask before changing the account that will receive existing history. See [P10](../design/P10-resume-latency/research.md).
 
 ### 191 · Git worktrees
 
@@ -268,43 +142,11 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Intent.** Strengthen a separate uah-core, propagate proven changes to UAH and stabilize 186–188 and P9 in parallel. Compare identical workloads at both ends. Keep the work readable, limit reviews and plan cleanup and publication.
 
-**Progress.** 2026-12-16 · Local baseline `1eaf9e32` combines main `1eaf704c` and previews `1eafdf389`. Recorded 22 scenarios per build and 12 core benchmarks. [Measurements](192-runtime-integration/measurement.md) point to large forks and replay. The owner approved local implementation on `feat/runtime-1.24`, prioritizing Go performance. Publishing stays separate. Added isolated worktrees from `4eab06b9` for product tests on released pins and `ledger/192-propagation` for local library adoption. Core `a29827d` passed standalone tests, checks and build. UAH `5318bf9c` passed runner parity with both the released and candidate core before switching shared paths. Keep uagent v0.10.0.
+**Progress.** 2026-12-16 · Combined main and the accepted preview at `1eaf9e32`. The [baseline](192-runtime-integration/measurement.md) covered 22 scenarios and 12 core benchmarks. Initial integration and one focused recheck caught four issues. The [first comparison](192-runtime-integration/results.md) covers the fixes and tradeoffs.
 
-2026-12-16 · `2bb6edb3` passed the product fixtures on both dependency selections. `514ffb70` adopted the local core. One integrated review found three issues in 186–188. Each has a failing regression test that now passes. Core `1eafc93` passed standalone tests, vet, format and build. The UAH build, race suite and both lint targets passed at `d1e5ac27`. One focused recheck prompted a paste correction in `54292892`. The temporary Go workspace keeps published module files untouched.
+2026-12-17 · Adopted P4, P9–P16, 186–188 and 193–195. [Sixteen long sessions](192-runtime-integration/release-checks.md#from-v1233-to-the-combined-preview) used 414 MiB after the second turn against 1,382 MiB on v1.23.3. Short sessions saved less. Keep the Go implementation and leave background compaction opt-in.
 
-2026-12-16 · [Local results](192-runtime-integration/results.md#current-main-and-checks) · The matched comparison at `1eafb061` reduced large resume time by 26% and full fork allocation by 36%. After main moved to `1eaf45dd`, `1eafff50` passed all 22 scenarios, race, build, both lint targets and [the trial](192-runtime-integration/handoff.md). Keep both integration branches local.
-
-2026-12-17 · [P11](P11-many-instances/README.md) updated the pair to UAH `44636c25` and uah-core `1aad564`. UAH includes the owner's v1.23.3 changes through `1eafba9d`. The [local handoff](192-runtime-integration/handoff.md) now points at this build. Publication and library pins remain separate.
-
-### 193 · Session storage and checkpoint replay
-
-[Runtime view](RUNTIME-VIEW.md) · Local part of 192.
-
-**Intent.** Keep one durable log and a disposable checkpoint. Reduce repeated reading and copying during resume and fork without losing a record or repeating a tool.
-
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#193-session-storage) starts with byte parity and interrupted writes. Core `f5e7751` streams tagged data and staged forks, and invalidates stale append positions. A 1,000-round fork allocated 2.25 MB against 46.27 MB in core. Race checks covered changed logs and interrupted publication. Core `a29827d` skips output when reading a shell exit and avoids decoding the same result twice. UAH `514ffb70` uses core's encoder for one record at a time and streams fork records through a 64 KiB staging buffer.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#standalone-and-transport-measurements) · The 90-run core replay fell from 131 to 72 ms. An embedded fork allocated 61 MB against 315 MB while preserving all 6,294 rows.
-
-### 194 · Provider and model capabilities
-
-[Runtime view](RUNTIME-VIEW.md) · Local part of 192.
-
-**Intent.** Let each runner use the same provider facts and request behavior. Support changes in models, tools and compaction without spreading provider checks through UAH.
-
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#194-provider-behavior) starts with current adapters, unsupported features and cold versus incremental encoding. Core `41f51d7` shares defaults for five providers and streams encoded input across retries. A local 1,000-turn WebSocket follow-up allocated 343 KB against 49.9 MB. Core `0f04ee0` stabilizes the retry check by draining the test request before disconnecting. UAH `2970990f` compresses from the replayable reader and avoids an extra copy in compaction. With a 32 MiB input, core `ddb7437` reduced idle heap after clearing the cache from 33.59 MB to 29 KB across 20 local samples per revision. All three follow-ups still used the previous response ID.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#host-side-request-preparation) · Provider parity passed with the local core. Preparing a 4 MiB compressed body allocated 2.17 MB against 14.03 MB and took 0.62 ms longer.
-
-### 195 · Tool operations and recovery
-
-[Runtime view](RUNTIME-VIEW.md) · Local part of 192.
-
-**Intent.** Give interrupted tool work a predictable outcome. Preserve proof of acceptance and avoid repeating effects. Keep protocol and plugin policy in UAH.
-
-**Progress.** 2026-12-16 · [Plan](192-runtime-integration/plan.md#195-tool-recovery) uses local tools and [189](189-mcp-upgrade/README.md) as examples. The MCP upgrade remains separate. Core `ledger/195-tool-recovery` reproduced a repeated shell effect after restart, then verified one effect and one unknown outcome. Core `c0aa057` keeps the first terminal outcome and releases finished operation state. Race tests include conflicting late events and multiple operations. `TestEmbedded_CommandRecoveryAcrossRunners` now passes in both directions at UAH `514ffb70`. The released core repeated the shell effect.
-
-2026-12-16 · [Local results](192-runtime-integration/results.md#correctness-and-review) · Each runner reopened the ambiguous operation first in turn. Both preserved the same unknown outcome after two restarts without repeating the command.
+2026-12-17 · The owner approved local application integration and both library releases. [uah-core v0.13.0 and uagent v0.10.1](192-runtime-integration/release-checks.md) shipped. UAH `ledger/192-release-124` pins both at `1eafc1b4` on top of `ledger/P16-scale` (`1eaf6823`). [UAH v1.24](RELEASE-1.24.md) remains unpublished. Recheck the final release candidate before tagging.
 
 ## Done
 
@@ -312,6 +154,21 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-17 | 195 | [Interrupted commands](192-runtime-integration/results.md#correctness-and-review) | Keep the first terminal outcome and avoid repeating uncertain effects (core `c0aa057`, UAH `514ffb70`). |
+| 2026-12-17 | 194 | [Provider capabilities](192-runtime-integration/results.md#host-side-request-preparation) | Share provider defaults and reuse request input (core `41f51d7`, UAH `2970990f`). |
+| 2026-12-17 | 193 | [Session storage](192-runtime-integration/results.md#standalone-and-transport-measurements) | Stream child logs and invalidate stale append positions (core `f5e7751`, UAH `514ffb70`). |
+| 2026-12-17 | 188 | [Headless runs](192-runtime-integration/results.md#headless-scripts) | Complete goals and preserve answers when output pipes close (`ed831592`, `eb5646b3`). |
+| 2026-12-17 | 187 | [Side questions](192-runtime-integration/results.md#side-conversations) | Keep `/btw` follow-ups in memory and out of history (`2bb6edb3`, `54292892`). |
+| 2026-12-17 | 186 | [Background compaction](192-runtime-integration/results.md#background-compaction) | Prepare one opt-in summary and preserve new results (`e40b0d1f`, `604c60e9`). |
+| 2026-12-17 | P16 | [Concurrent workers](../design/P16-scale/README.md) | Compared up to 64 workers and fixed duplicate workspace instructions (`1eafcd6c`). |
+| 2026-12-17 | P15 | [Streaming](../design/P16-scale/README.md) | Reuse unchanged Markdown rows and avoid copying whole replies (`a23058b9`). |
+| 2026-12-17 | P14 | [Idle memory](../design/P16-scale/README.md) | Release prompt references between turns (`070136d1`). |
+| 2026-12-17 | P13 | [Operation replay](../design/P16-scale/README.md) | Decode recovery records once in uagent v0.10.1 (`1eaff9c`). |
+| 2026-12-17 | P12 | [Allocation pressure](../design/P12-allocations/README.md) | Reuse bounded buffers in uah-core v0.13.0 (`1eafdc1`). |
+| 2026-12-17 | P11 | [Per-worker costs](../design/P11-many-instances/README.md) | Release idle input and keep connections reusable (`44636c25`, core `1aad564`). |
+| 2026-12-17 | P10 | [Resume timing](192-runtime-integration/results.md#first-visible-answer) | Measured cold and warm starts. Keep connections lazy (`5318bf9c`). |
+| 2026-12-17 | P9 | [History paging](192-runtime-integration/results.md#history) | Bound retained pages and borrow lines when scanning (`9e46e67f`). |
+| 2026-12-17 | P4 | [Command costs](192-runtime-integration/results.md#command-cost) | Measured sandbox startup and syncs. Keep the durability policy (`4eab06b9`). |
 | 2026-12-13 | 185 | [Resume saved reviews](../guide.md#51-resume-a-session) | Open a saved review from the picker or by ID. Released in [v1.22.1](#release-v1221) (1eafae12, merge 16266d95). |
 | 2026-12-13 | 184 | [Steady transcript](../guide.md#59-compact-transcript) | Expand live parallel commands. Answers stay in place when work finishes. Released in [v1.22.1](#release-v1221) (1eaf2fb0, merge e998f532). |
 | 2026-12-13 | 183 | [Compact transcript](../guide.md#59-compact-transcript) | Click to expand commands and edits, pin the current prompt, or press Ctrl+T for all details. Tested at four terminal sizes. Released in [v1.22.1](#release-v1221) (1eaf50a9, merge 61de5d9e). |

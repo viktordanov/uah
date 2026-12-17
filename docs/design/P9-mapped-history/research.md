@@ -1,6 +1,6 @@
 # P9 · Memory-mapped history
 
-Researched at `1eafec5ec559120f715052573ea12bb20c3eae14` on 2026-12-16 for [P9](../LEDGER.md#p9--memory-mapped-history).
+Researched at `1eafec5ec559120f715052573ea12bb20c3eae14` on 2026-12-16 for [P9](../../ledger/192-runtime-integration/results.md#history).
 
 ## Summary
 
@@ -46,7 +46,7 @@ Start with borrowed lines and bounded decoded pages. Defer a separate display fi
 
 ## Verification
 
-Run `python3 docs/ledger/P9-mapped-history/measure.py` from a checkout containing the baseline commit. It exports the baseline, applies the probe only there, compiles once and uses isolated homes and the local fake server. All files disappear with the temporary directory. The recorded run used an existing disposable export and the script's optional fixture-directory argument. The only mapped files were synthetic and immutable. No private sessions, provider calls or product changes. The single machine and warm workload do not establish cold-start or production latency.
+Run `python3 docs/design/P9-mapped-history/measure.py` from a checkout containing the baseline commit. It exports the baseline, applies the probe only there, compiles once and uses isolated homes and the local fake server. All files disappear with the temporary directory. The recorded run used an existing disposable export and the script's optional fixture-directory argument. The only mapped files were synthetic and immutable. No private sessions, provider calls or product changes. The single machine and warm workload do not establish cold-start or production latency.
 
 ## Size and risk
 

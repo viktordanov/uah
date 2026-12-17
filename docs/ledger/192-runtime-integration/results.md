@@ -136,11 +136,11 @@ We discarded a two-pass digest that made the large append slower. The [accepted 
 
 All 360 pairs opened offline, generated once per submit and reused the connection on the follow-up. The 720 generations include no speculative requests. Missing-checkpoint restore dropped from 152 to 108 ms on the first submit. The cold answer arrived about 57 ms sooner on screen. There is little change with a valid checkpoint.
 
-The one-frame swings on short warm turns are inconclusive. The [earlier study](../P10-resume-latency/research.md) guided a separate 100-pair socket repeat per build during development. A warm tail difference did not persist. Only the artificially delayed handshake was consistently expensive compared with normal connection setup. Keep existing session reuse. Neither login nor a cold OS file cache was timed.
+The one-frame swings on short warm turns are inconclusive. The [earlier study](../../design/P10-resume-latency/research.md) guided a separate 100-pair socket repeat per build during development. A warm tail difference did not persist. Only the artificially delayed handshake was consistently expensive compared with normal connection setup. Keep existing session reuse. Neither login nor a cold OS file cache was timed.
 
 ## History
 
-Keep the borrowed line reader and evict decoded pages outside the working window. The [mapping study](../P9-mapped-history/research.md) found similar allocation with a reusable reader and a mapping. A live log can be shortened. The reader needs no mapped window to invalidate.
+Keep the borrowed line reader and evict decoded pages outside the working window. The [mapping study](../../design/P9-mapped-history/research.md) found similar allocation with a reusable reader and a mapping. A live log can be shortened. The reader needs no mapped window to invalidate.
 
 The [UI traversal](trial/history.csv) used the same files in paired processes. The ordered search keys, sampled terminal frames and return to the original tail matched. Median values below cover five processes per build and size.
 

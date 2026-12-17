@@ -81,7 +81,7 @@ Item 114 recorded **38% longer short tasks** for fully deferred MCP tools (`git 
 
 ### P9 Bounded history
 
-The [earlier study](../P9-mapped-history/research.md) cut full replay allocation from 62.62 to 30.92 MiB with borrowed lines. Mapping gave 30.95 MiB and more minor faults. All three kept about 4.4 MiB. That study omits layout, search and the cost of retaining every page as the user scrolls.
+The [earlier study](../../design/P9-mapped-history/research.md) cut full replay allocation from 62.62 to 30.92 MiB with borrowed lines. Mapping gave 30.95 MiB and more minor faults. All three kept about 4.4 MiB. That study omits layout, search and the cost of retaining every page as the user scrolls.
 
 1. In `internal/session` start with a 64 KiB borrowed line reader. Decode before refilling, handle oversized records, split UTF-8, EOF without newline and cancellation, and prove no slice survives reuse.
 2. In `internal/tui/state` and `internal/tui/bubble` retain the visible pages, one neighbor each side and the live tail. Track selection, expanded groups, search, scroll anchor and pinned prompt by stable identities. Stream search over evicted pages. Invalidate affected pages on append, compaction, import, rewind, fork and repair.
@@ -111,7 +111,7 @@ A completed `--goal` produces one final answer on plain stdout and in the output
 
 ### P10 Visible resume latency
 
-Use the [connection study](../P10-resume-latency/research.md) to trace open, submit, restore, encode, connect, first request, first streamed text and first painted answer. Separate cold and reused connections, HTTP fallback and simulated slow handshakes. Compare valid and missing checkpoints with a deterministic local endpoint. Report p50/p95 across repeated trials and the number of sends. Opening a transcript alone must stay offline. No speculative model send. Only propose handshake overlap if connection setup dominates. Tie any later reuse to the session, endpoint and login generation.
+Use the [connection study](../../design/P10-resume-latency/research.md) to trace open, submit, restore, encode, connect, first request, first streamed text and first painted answer. Separate cold and reused connections, HTTP fallback and simulated slow handshakes. Compare valid and missing checkpoints with a deterministic local endpoint. Report p50/p95 across repeated trials and the number of sends. Opening a transcript alone must stay offline. No speculative model send. Only propose handshake overlap if connection setup dominates. Tie any later reuse to the session, endpoint and login generation.
 
 ## Integration and review limits
 

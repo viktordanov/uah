@@ -1,6 +1,6 @@
 # P12 · Allocation pressure during resume
 
-[Ledger](../LEDGER.md#p12--allocation-pressure-during-resume) · [Methods and samples](method.md) · [Previous trial](../P11-many-instances/README.md)
+[Integration checks](../../ledger/192-runtime-integration/release-checks.md) · [Methods and samples](method.md) · [Previous trial](../P11-many-instances/README.md)
 
 **Keep the simpler Go changes.** Sixteen workers with 10,002 records each used 314 MiB less at the first peak and 227 MiB less at the second. Each worker allocated 12.6% fewer bytes and made 7.6% fewer allocations. CPU time and idle memory changed little.
 
@@ -18,7 +18,7 @@ Run the offline demo on the test Mac. It opens a generated history in a temporar
 /tmp/uah-1.24-alloc/demo
 ```
 
-The two local `ledger/P12-allocations` branches start from P11. UAH used the same application code at `76f554c8`. Only uah-core changed at runtime, from `1aad564` to `1eafdc1`. The P11 trial and release pins remain in place. The [runtime view](../RUNTIME-VIEW.md) shows where the branches fit.
+The two local `ledger/P12-allocations` branches start from P11. UAH used the same application code at `76f554c8`. Only uah-core changed at runtime, from `1aad564` to `1eafdc1`. The selected core revision shipped in v0.13.0. The [runtime view](../../ledger/RUNTIME-VIEW.md) shows where the branches fit.
 
 ## What the trial saves
 

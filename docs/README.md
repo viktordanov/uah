@@ -60,6 +60,11 @@ Design:
 42. [Persistent mode](design/persistent-mode.md): Codex's effort `persistent` (the `disabled` effort on the wire, the developer messages that turn it on and off, the turn's 24-hour budget and its renewal, compaction, children), and how uah sends the same messages from the session, adapted to its tools.
 43. [GPT-6.3 Astra and Codex 0.177](design/gpt-6-3.md): what uah changed for gpt-6.3-astra, what was checked against Codex 0.177, the real calls, and the default-model options.
 44. [Images in the transcript](design/inline-images.md): how Codex draws images, and uah's kitty placeholder cells, thumbnails above the prompt, previews under your messages, and the Open decisions.
+45. [Mapped history study](design/P9-mapped-history/README.md) compares replay and seeking on a synthetic session.
+46. [Connection study](design/P10-resume-latency/README.md) traces the time to the first visible answer after a resume.
+47. [Concurrent workers](design/P11-many-instances/README.md) compares memory, CPU and response times with v1.23.3 and the first v1.24 preview.
+48. [Allocation pressure](design/P12-allocations/README.md) compares ordinary Go buffer reuse and experimental arenas when resuming long sessions.
+49. [Worker and terminal trials](design/P16-scale/README.md) compare P12 with improved recovery scanning, input retention and rendering in up to 64 workers.
 
 Reference:
 
@@ -74,14 +79,10 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md) covers the earlier fixes, verified tool outcomes (173), checkpoint resume (P3) and background compaction (186).
-6. [Mapped history study](ledger/P9-mapped-history/README.md) compares replay and seeking on a synthetic session.
-7. [Connection study](ledger/P10-resume-latency/README.md) traces the time to the first visible answer after a resume.
-8. [MCP upgrade study](ledger/189-mcp-upgrade/README.md) covers tasks, deferred tools, grouped skills and plugin hooks.
-9. [Runtime view](ledger/RUNTIME-VIEW.md) shows the v1.24 dependencies, parallel tracks and worktrees.
-10. [Runtime integration](ledger/192-runtime-integration/README.md) includes the plan, reproducible measurements, release order and cleanup.
-11. [Concurrent workers](ledger/P11-many-instances/README.md) compares memory, CPU and response times with v1.23.3 and the first v1.24 preview.
-12. [Allocation pressure](ledger/P12-allocations/README.md) compares ordinary Go buffer reuse and experimental arenas when resuming long sessions.
-13. [Worker and terminal trials](ledger/P16-scale/README.md) compare P12 with improved recovery scanning, input retention and rendering in up to 64 workers.
+6. [MCP upgrade study](ledger/189-mcp-upgrade/README.md) covers tasks, deferred tools, grouped skills and plugin hooks.
+7. [Runtime view](ledger/RUNTIME-VIEW.md) shows the v1.24 dependencies, parallel tracks and worktrees.
+8. [Runtime integration](ledger/192-runtime-integration/README.md) includes the plan, reproducible measurements, release order and cleanup.
+9. [v1.24 draft](ledger/RELEASE-1.24.md) collects changes for the next release and links to the application checks.
 
 Maintenance:
 

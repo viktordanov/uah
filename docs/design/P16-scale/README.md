@@ -1,6 +1,6 @@
 # P13–P16 · Concurrent workers
 
-[Ledger](../LEDGER.md#p16--concurrent-workers) · [Method and samples](method.md) · [P12 comparison build](../P12-allocations/README.md)
+[Integration checks](../../ledger/192-runtime-integration/release-checks.md) · [Method and samples](method.md) · [P12 comparison build](../P12-allocations/README.md)
 
 **Keep the Go changes and stop here.** The largest savings came from reusing rendered text during streaming and releasing input between large prompts. Ordinary headless workers used about 2–3% less CPU in the four-turn groups. Some groups finished later or peaked higher. These results do not justify a rewrite or a claim that every response is faster.
 
@@ -19,7 +19,7 @@ On the test Mac, use the local demo. The first command streams a scripted answer
 /tmp/uah-1.24-scale/demo check
 ```
 
-The previous trials remain available. The [runtime view](../RUNTIME-VIEW.md) shows the branches and local workspace. The trial does not install or publish anything.
+The previous trials remain available. The [runtime view](../../ledger/RUNTIME-VIEW.md) shows the branches and local workspace. The trial does not install or publish anything.
 
 ## What changes at scale
 
@@ -103,11 +103,4 @@ The [interruption tests](trial/interruptions.csv) covered 224 sessions in both d
 
 The combined CLI and offline demo passed local checks, including the full race suites, vet, rendering and memory limits. The two repositories with lint gates passed the pinned macOS and Linux lint configurations. No live model or external review was used in this round.
 
-**Open.** The owner decides whether to include the combined build in v1.24. The local previews and current release pins remain available until then.
-
-1. Review the [branch map](../RUNTIME-VIEW.md) and try the paired build. P12 can still be evaluated separately. P16 includes P14 and P15. P13 is the uagent branch used alongside it.
-2. After explicit approval, compare the current main branches and release heads with the tested revisions. Reconcile any owner changes on integration branches and rerun the affected checks. The core and product branches here already include their prior P11 and P12 histories.
-3. Follow the [library release procedure](../../releasing.md) for the approved uagent and uah-core commits. Both need published versions before UAH can consume the complete trial outside a workspace. Verify each tag and artifact.
-4. Pin both exact versions in UAH with `GOWORK=off`. Review the module diff and repeat build, race, lint, documentation, standalone runner and embedded recovery checks. Follow the [v1.24 handoff](../192-runtime-integration/handoff.md) with both library pins, then the [package runbook](../../releasing-packages.md) after the owner authorizes publishing.
-
-The local branches leave the released module versions unchanged. No release tags or package changes are part of this trial.
+The owner selected the combined build for local main. The [integration checks](../../ledger/192-runtime-integration/release-checks.md) record the released library versions, checksum verification and the new application pins. The [v1.24 draft](../../ledger/RELEASE-1.24.md) stays open until the application release.
