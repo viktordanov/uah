@@ -51,7 +51,7 @@ Unpack the archive for the host and run its `uah --version`. Expect `uah version
 
 ## 4. Write the notes and refresh the title
 
-Use only changes since the previous tag. Follow the previous release’s sections. Start each bullet with a **bold sentence about what the user sees**. Explain new defaults, name measurement fixtures and end with the **Full Changelog** compare link.
+Draft the notes and render the title while the release branch settles. Keep the public text in scratch, separate from handoff instructions. Use only changes since the previous tag. Follow the previous release’s sections. Start each bullet with a **bold sentence about what the user sees**. Explain new defaults, name measurement fixtures and end with the **Full Changelog** compare link.
 
 For a minor release, update the version in [title.html](assets/title.html). Check the [model](../internal/app/catalog_defaults.go) and [effort](../internal/app/resolve.go). Render and measure it from the repository root on macOS.
 
@@ -76,10 +76,14 @@ git push origin "$tag"
 gh run list --branch "$tag" --workflow "Release assets"
 ```
 
+While the tag builds, check both package checkouts and prepare the [package preview](../tools/packagepreview/README.md) with copies of their current recipes. Fill hashes only from verified published archives.
+
 Poll until the tag’s **Release assets** run appears. Watch it to completion, then run `gh release edit "$tag" --notes-file "$notes"`. Verify the notes and the tag’s **Memoria documentation** run.
 
 ## 6. Verify packages and report
 
 Follow [Homebrew and AUR](releasing-packages.md#1-get-the-checksums-from-the-release). Verify all four published archives by filename. Audit, upgrade and test Homebrew before pushing the tap. Leave only `PKGBUILD` and `.SRCINFO` staged on `minima` for the owner to sign.
+
+After verifying the published release body, replace incoming links to the temporary release draft with the release URL and delete the draft in the ledger follow-up. Keep the measurements and their reproduction steps. Run Memoria again and leave the published tag in place.
 
 Record the releases in the ledger. Give the owner the tags, commits, release links, workflow IDs and reruns, proxy and checksum results, measurements, package status, signing commands, known gaps and local-only commits.
