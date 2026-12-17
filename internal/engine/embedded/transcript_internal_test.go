@@ -335,12 +335,14 @@ type writerFunc func([]byte)
 func (f writerFunc) Write(p []byte) (int, error) { f(p); return len(p), nil }
 
 // TestScriptPermission_HeldGoesToTheUser: while the transcript holds input
-// the reviewer cannot see, an Auto script goes to the user's prompt, past
-// the PermissionRequest hooks once, not to the reviewer.
+// the reviewer cannot see, an Auto script goes to the user's prompt (the
+// session shows it after the PermissionRequest hooks, once), not to the
+// reviewer.
 func TestScriptPermission_HeldGoesToTheUser(t *testing.T) {
 	var prompts []approval.Prompt
 	w := &wiring{e: New(Config{}), mode: &modeCell{mode: approval.ModeAuto}, l: harness.Launch{Request: core.Request{SessionID: "s"}}}
 	w.askHuman = func(_ context.Context, p approval.Prompt) approval.Answer { prompts = append(prompts, p); return approval.Decline }
+	w.reviewScript = func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }
 	ask := w.scriptPermission("")
 	ask(t.Context(), approval.Prompt{ComputerUse: true})
 	w.e.transcript("s").observe(core.UserMessage{Text: "only touch Notes"})
@@ -348,8 +350,9 @@ func TestScriptPermission_HeldGoesToTheUser(t *testing.T) {
 	ask(t.Context(), approval.Prompt{ComputerUse: true})
 
 	require.Len(t, prompts, 2)
-	assert.NotNil(t, prompts[0].ScriptDecision, "the reviewer decides")
-	assert.Nil(t, prompts[1].ScriptDecision, "the user decides")
+	reason, ok := prompts[1].ScriptDecision(t.Context()).AskReason()
+	assert.True(t, ok, "the user decides")
+	assert.Contains(t, reason, "/clear")
 }
 
 // TestPrefetchSnapshotsBeforePublishing: a response's desktop request is

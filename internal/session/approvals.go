@@ -126,7 +126,12 @@ func (s *Session) askFunc(anytime bool) approval.Ask {
 			if ctx.Err() != nil {
 				return approval.Decline
 			}
-			return p.ScriptDecision(ctx)
+			answer := p.ScriptDecision(ctx)
+			reason, ok := answer.AskReason()
+			if !ok {
+				return answer
+			}
+			p.ScriptDecision, p.Justification = nil, reason+"\n\n"+p.Justification
 		}
 
 		return s.ask(ctx, p, anytime)

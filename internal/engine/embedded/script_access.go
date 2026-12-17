@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -35,9 +36,6 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 		case approval.ModeYolo:
 			p.ScriptDecision = func(context.Context) approval.Answer { return approval.Approve }
 		case approval.ModeAuto:
-			if w.e.transcript(w.l.Request.SessionID).holding() {
-				break // the reviewer cannot see input the main agent kept: the user decides
-			}
 			p.ScriptDecision = func(ctx context.Context) approval.Answer {
 				if _, now := w.mode.snapshot(); now != revision || w.reviewScript == nil {
 					return approval.Decline
@@ -49,9 +47,26 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 				if limits.ActionBytes > 0 && (len(p.Input) > limits.ActionBytes || len(p.Justification) > limits.ActionBytes) {
 					return approval.DeclineBecause("Desktop command too long to review in full. Submit a shorter command or put the script in a file the reviewer can inspect.")
 				}
+				// The user decides what the reviewer cannot judge.
+				if w.e.transcript(w.l.Request.SessionID).holding() {
+					return approval.AskUserBecause("Auto did not decide: a /clear kept a message the auto-reviewer cannot see.")
+				}
+				if what := unreadable(string(p.Input)); what != "" {
+					return approval.AskUserBecause("Auto did not decide: the command " + what + ".")
+				}
 				p.ScriptDecision = nil
+				answer := w.reviewScript(ctx, p)
+				if !answer.Approved() {
+					return answer
+				}
+				switch what, err := unreadablePinned(ctx); {
+				case err != nil:
+					return approval.DeclineBecause(err.Error())
+				case what != "":
+					return approval.AskUserBecause("Auto did not decide: " + what + ".")
+				}
 
-				return w.reviewScript(ctx, p)
+				return answer
 			}
 		case approval.ModeReadOnly, approval.ModeWorkspace:
 		}
@@ -206,29 +221,83 @@ var errScriptChanged = errors.New("script changed after review; submit again")
 // reviewer's cap, so a file that grew past it differs.
 func verifyEvidence(files []review.FileEvidence) error {
 	for _, f := range files {
-		resolved, err := filepath.EvalSymlinks(f.Path)
-		if err != nil || resolved != f.Resolved {
-			return errScriptChanged
-		}
-		// Never block on a FIFO or device that replaced the file.
-		file, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			return errScriptChanged
-		}
-		if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-			_ = file.Close()
-
-			return errScriptChanged
-		}
-		h := sha256.New()
-		_, err = io.Copy(h, io.LimitReader(file, maxReviewOutput+1))
-		_ = file.Close()
-		if err != nil || hex.EncodeToString(h.Sum(nil)) != f.Hash {
+		if _, ok := readPinned(f); !ok {
 			return errScriptChanged
 		}
 	}
 
 	return nil
+}
+
+// readPinned is a pinned file's content, if its path still resolves to the
+// same file and the content still hashes the same.
+func readPinned(f review.FileEvidence) ([]byte, bool) {
+	resolved, err := filepath.EvalSymlinks(f.Path)
+	if err != nil || resolved != f.Resolved {
+		return nil, false
+	}
+	// Never block on a FIFO or device that replaced the file.
+	file, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxReviewOutput+1))
+	sum := sha256.Sum256(data)
+
+	return data, err == nil && hex.EncodeToString(sum[:]) == f.Hash
+}
+
+// dynamicCode is a deterministic check before and after an Auto review of a
+// desktop script: code it runs that no one can read in advance. A match
+// sends the script to the user; false positives only cost a prompt. It is
+// a convenience filter, not a boundary against a deliberately adversarial
+// model; the per-app grants only the user gives are.
+var dynamicCode = []struct {
+	what string
+	re   *regexp.Regexp
+}{
+	{"evaluates code (eval)", regexp.MustCompile(`\beval\b`)},
+	{"runs code from a string (exec, compile)", regexp.MustCompile(`\b(?:exec|compile)\s*\(`)},
+	{"runs code from a string (node -e)", regexp.MustCompile(`\bnode\s+(?:-e|-p|--eval|--print)\b`)},
+	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\s+-[A-Za-z]*c\b`)},
+	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\s+-[A-Za-z]*c\s+[^'\s]`)},
+	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`)},
+	{"decodes base64", regexp.MustCompile(`\bbase64\s+(?:-[A-Za-z]*d|--decode)\b|\bb64decode\b|\batob\s*\(`)},
+}
+
+// unreadable reports what a text does that dynamicCode flags, or "".
+func unreadable(text string) string {
+	for _, p := range dynamicCode {
+		if p.re.MatchString(text) {
+			return p.what
+		}
+	}
+
+	return ""
+}
+
+// unreadablePinned reports what a file the reviewer read (pinned in ctx)
+// does that dynamicCode flags, or errScriptChanged.
+func unreadablePinned(ctx context.Context) (string, error) {
+	s, ok := ctx.Value(evidenceKey{}).(*evidenceSink)
+	if !ok {
+		return "", nil
+	}
+	for _, f := range s.take() {
+		data, ok := readPinned(f)
+		if !ok {
+			return "", errScriptChanged
+		}
+		if what := unreadable(string(data)); what != "" {
+			return f.Path + " " + what, nil
+		}
+	}
+
+	return "", nil
 }
 
 const scriptChanged = "Desktop context or permission mode changed before command submission; submit a fresh command."

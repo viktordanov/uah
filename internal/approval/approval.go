@@ -168,6 +168,17 @@ const declinePrefix = "decline: "
 // auto-reviewer's, instead of "the user declined".
 func DeclineBecause(reason string) Answer { return Answer(declinePrefix + reason) }
 
+// askPrefix starts a ScriptDecision's answer that leaves the script to
+// the user, with the reason shown in the prompt.
+const askPrefix = "ask: "
+
+// AskUserBecause is a ScriptDecision's answer that shows the user the
+// script prompt after all, with the reason.
+func AskUserBecause(reason string) Answer { return Answer(askPrefix + reason) }
+
+// AskReason is the reason an AskUserBecause answer carries.
+func (a Answer) AskReason() (string, bool) { return strings.CutPrefix(string(a), askPrefix) }
+
 // Approved reports whether the answer lets the command run.
 func (a Answer) Approved() bool {
 	return a == Approve || a == ApprovePrefix || a == ApproveTool || a == ApproveGrant ||
