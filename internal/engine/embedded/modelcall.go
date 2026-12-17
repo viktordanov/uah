@@ -62,6 +62,7 @@ type modelCall struct {
 
 	mu       sync.Mutex
 	pending  []core.Event
+	batch    strings.Builder // only the last pending event can grow
 	closed   bool
 	streamed bool            // text went out since the last reset
 	retrying bool            // a Reconnecting event is showing
@@ -156,6 +157,7 @@ func (s *switcher) observe(ctx context.Context, kind string) (context.Context, f
 			c.mu.Lock()
 			events := c.pending
 			c.pending = nil
+			c.batch.Reset()
 			c.mu.Unlock()
 			for _, e := range events {
 				c.emit(e)
@@ -198,12 +200,13 @@ func (c *modelCall) pushLocked(e core.Event) {
 		return
 	}
 	if n := len(c.pending); n > 0 {
-		if merged, ok := mergeDelta(c.pending[n-1], e); ok {
+		if merged, ok := c.mergeDelta(c.pending[n-1], e); ok {
 			c.pending[n-1] = merged
 
 			return
 		}
 	}
+	c.batch.Reset()
 	c.pending = append(c.pending, e)
 	select {
 	case c.wake <- struct{}{}:
@@ -212,17 +215,17 @@ func (c *modelCall) pushLocked(e core.Event) {
 }
 
 // mergeDelta joins deltas of the same text; a ModelProgress replaces one.
-func mergeDelta(prev, next core.Event) (core.Event, bool) {
+func (c *modelCall) mergeDelta(prev, next core.Event) (core.Event, bool) {
 	switch p := prev.(type) {
 	case engine.TextDelta:
 		if n, ok := next.(engine.TextDelta); ok && n.ItemID == p.ItemID {
-			p.Text += n.Text
+			p.Text = c.joinText(p.Text, n.Text)
 
 			return p, true
 		}
 	case engine.ReasoningDelta:
 		if n, ok := next.(engine.ReasoningDelta); ok && n.ItemID == p.ItemID && n.Part == p.Part {
-			p.Text += n.Text
+			p.Text = c.joinText(p.Text, n.Text)
 
 			return p, true
 		}
@@ -233,6 +236,18 @@ func mergeDelta(prev, next core.Event) (core.Event, bool) {
 	}
 
 	return nil, false
+}
+
+// Grow the pending text without copying its entire prefix on each delta.
+// A new event or a handoff to the pump releases this buffer.
+func (c *modelCall) joinText(prev, next string) string {
+	if c.batch.Len() == 0 {
+		c.batch.Grow(len(prev) + len(next))
+		c.batch.WriteString(prev)
+	}
+	c.batch.WriteString(next)
+
+	return c.batch.String()
 }
 
 // progressLocked reports a turn's phase, unless forced at most every
