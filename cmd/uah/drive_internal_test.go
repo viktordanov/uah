@@ -54,8 +54,7 @@ func TestDriveWaitsForARunANotificationStarted(t *testing.T) {
 		}
 	}()
 	var stdout bytes.Buffer
-	out := runOutput{stdout: &stdout}
+	out := runOutput{stdout: &stdout, lastFile: "answer"}
 	require.NoError(t, drive(context.Background(), s, lines, false, &out))
-	require.NotNil(t, out.last)
-	assert.Equal(t, "it finished", out.last.Answer)
+	assert.Equal(t, "it finished", out.lastAnswer)
 }

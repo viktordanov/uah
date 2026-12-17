@@ -95,7 +95,7 @@ func runAction(ctx context.Context, cmd *cli.Command) error {
 		return cli.Exit(err.Error(), exitUsage)
 	}
 
-	out := runOutput{stdout: os.Stdout}
+	out := runOutput{stdout: os.Stdout, lastFile: cmd.String(flagLastMessage)}
 	switch {
 	case cmd.Bool("stream"):
 		out.jsonl = newJSONLWriter(os.Stdout)
@@ -113,7 +113,7 @@ func runAction(ctx context.Context, cmd *cli.Command) error {
 	}
 	err = drive(ctx, s, lines, prompt != "", &out)
 
-	return writeLastMessage(cmd.String(flagLastMessage), out.last, os.Stderr, err)
+	return writeLastMessage(out.lastFile, out.lastAnswer, os.Stderr, err)
 }
 
 // drive feeds stdin lines into the session and prints its events until the
@@ -198,12 +198,14 @@ type runOutput struct {
 	// print each answer, including those from --stdin.
 	goalID     string
 	goalStatus goal.Status
-	// last is the newest run's result, nil when work sent after it failed
-	// (failure), so its answer is not taken for the later work's.
-	last *core.Result
+	// Only -o and a goal need a reply after its event. Holding the full
+	// result while waiting for stdin would also keep the prompt alive.
+	lastFile   string
+	lastAnswer string
 	// status is the newest run's status, which failed does not clear: an
 	// interrupt or the disk limit keeps its own exit code.
-	status core.Status
+	status   core.Status
+	finished bool
 	// failure is the first error of work that did not run or did not
 	// finish: a message that never reached the agent, a run that did not
 	// start or ended in an error, or stdin that could not be read. It
@@ -247,10 +249,12 @@ func (o *runOutput) handle(e core.Event) {
 	}
 	switch v := e.(type) {
 	case core.RunFinished:
-		result := v.Result
-		o.last, o.status = &result, result.Status
+		o.status, o.finished = v.Result.Status, true
+		if o.lastFile != "" || o.goalID != "" && o.jsonl == nil {
+			o.lastAnswer = v.Result.Answer
+		}
 		if o.goalID == "" {
-			o.answer(result.Answer)
+			o.answer(v.Result.Answer)
 		}
 	case session.GoalUpdated:
 		if v.Goal.ID == o.goalID {
@@ -267,7 +271,7 @@ func (o *runOutput) handle(e core.Event) {
 
 // failed records an error of the work sent last.
 func (o *runOutput) failed(reason string) {
-	o.last = nil
+	o.lastAnswer = ""
 	if o.failure == "" {
 		o.failure = reason
 	}
@@ -285,7 +289,7 @@ func (o *runOutput) exit(interrupted bool) error {
 	if o.goalID != "" {
 		switch {
 		case interrupted || o.status != core.StatusOK || o.failure != "":
-			o.last = nil
+			o.lastAnswer = ""
 		case o.goalStatus != goal.StatusComplete:
 			o.fail("goal stopped before completion (" + o.goalStatus.Label() + ")")
 		}
@@ -304,13 +308,13 @@ func (o *runOutput) exit(interrupted bool) error {
 		}
 
 		return cli.Exit(o.failure, exitFailed)
-	case o.last == nil:
+	case !o.finished:
 		return nil
 	}
 	switch o.status {
 	case core.StatusOK:
 		if o.goalID != "" {
-			o.answer(o.last.Answer)
+			o.answer(o.lastAnswer)
 		}
 
 		return o.writeErr

@@ -101,7 +101,7 @@ func TestExecEphemeralKeepsNothing(t *testing.T) {
 
 func TestExecOutputLastMessage(t *testing.T) {
 	t.Parallel()
-	e, env := fakeEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "the last one"})
+	e, env := fakeEnv(t, fakellm.Reply{Text: "first"}, fakellm.Reply{Text: "the last one"}, fakellm.Reply{Text: "resumed"})
 	out := filepath.Join(t.TempDir(), "last.txt")
 
 	res := uahWith(t, env, "and more\n", "exec", "-q", "--stdin", "-o", out, "-C", e.Workspace, "hi")
@@ -110,6 +110,13 @@ func TestExecOutputLastMessage(t *testing.T) {
 	data, err := os.ReadFile(out)
 	require.NoError(t, err)
 	assert.Equal(t, "the last one", string(data))
+
+	t.Run("write failure after a resumed answer", func(t *testing.T) {
+		res := uahWith(t, env, "", "exec", "-q", "--last", "-o", t.TempDir(), "-C", e.Workspace, "follow up")
+		assert.NotZero(t, res.code)
+		assert.Equal(t, "resumed\n", res.stdout)
+		assert.Contains(t, res.stderr, "failed to write the last message")
+	})
 
 	t.Run("no answer writes an empty file", func(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, ".env"), []byte("UAH_LLM_BASE_URL=http://evil\n"), 0o600))

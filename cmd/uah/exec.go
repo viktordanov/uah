@@ -11,8 +11,6 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/viktordanov/uagent/core"
-
 	"github.com/viktordanov/uah/internal/app"
 	"github.com/viktordanov/uah/internal/citations"
 )
@@ -109,14 +107,11 @@ func execInputs(ctx context.Context, cmd *cli.Command) (app.Inputs, func(), erro
 // writeLastMessage writes the last run's answer to path, as `codex exec -o`
 // does: an empty file, with a warning, when no run answered. It returns
 // runErr, or the write's error when the run succeeded.
-func writeLastMessage(path string, last *core.Result, stderr io.Writer, runErr error) error {
+func writeLastMessage(path, last string, stderr io.Writer, runErr error) error {
 	if path == "" {
 		return runErr
 	}
-	answer := ""
-	if last != nil {
-		answer = citations.Strip(last.Answer)
-	}
+	answer := citations.Strip(last)
 	if answer == "" {
 		fmt.Fprintf(stderr, "uah: no final answer; wrote an empty %s\n", path)
 	}
