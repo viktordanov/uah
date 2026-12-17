@@ -10,15 +10,19 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/review"
+	"github.com/viktordanov/uah/internal/sandbox"
 )
 
 // Only a command can use this path. App access always goes through
@@ -304,4 +308,135 @@ func (s *desktopSubmit) Submit(spec operation.Spec) operation.ID {
 	}
 
 	return id
+}
+
+// desktopGate decides Bash calls with computer_use. It is nil when the
+// run offers no Computer Use (no flag, headless, a subagent, a closed
+// scope): checkBash then refuses every such call, and the shell tools
+// run no desktop code.
+type desktopGate struct {
+	commands *commands
+	mode     *modeCell
+}
+
+// desktopGate is the run's gate, nil without a desktop.
+func (c *commands) desktopGate(mode *modeCell) *desktopGate {
+	if c == nil || c.computer == nil {
+		return nil
+	}
+
+	return &desktopGate{commands: c, mode: mode}
+}
+
+// admits reports whether a call may use the desktop: a new foreground
+// call with a justification, under its response's live desktop request.
+func (g *desktopGate) admits(ctx context.Context, args bashargs.Args) bool {
+	return g != nil && !args.Background && strings.TrimSpace(args.Justification) != "" && g.commands.scriptAvailable(ctx)
+}
+
+// refusalError is a desktop call's refusal, its text as the model reads it.
+type refusalError string
+
+func (r refusalError) Error() string { return string(r) }
+
+// begin starts a call's decision. For a desktop call it returns the gate
+// and a context that a /clear or a mode change cancels, which withdraws
+// its hooks and prompts; for any other call nil and ctx. Call done when
+// the decision ends.
+func (g *desktopGate) begin(ctx context.Context, args bashargs.Args) (desktop *desktopGate, _ context.Context, done context.CancelFunc, _ error) {
+	if g == nil || !args.Desktop {
+		return nil, ctx, func() {}, nil
+	}
+	ctx, cancel := g.commands.scriptDecision(ctx, g.mode)
+	if ctx.Err() != nil {
+		return g, ctx, cancel, refusalError("desktop context changed before approval")
+	}
+
+	return g, ctx, cancel, nil
+}
+
+// ownKill reports whether the call may take the shortcut for a kill of
+// the session's own commands: never a desktop call, which is approved as
+// a script.
+func (g *desktopGate) ownKill() bool { return g == nil }
+
+// decide approves the desktop script once the shell's approval d allowed
+// the command, under the mode revision the decision started with. The
+// record it returns is the launch guard (nil for any other call), which
+// withCache checks right before the launch.
+func (g *desktopGate) decide(ctx context.Context, call llm.ToolCall, args bashargs.Args, cwd string, d approval.Decision, sandboxed bool, revision uint64) (*approvedCommand, error) {
+	if g == nil {
+		return nil, nil //nolint:nilnil // no guard: the call does not use the desktop
+	}
+	if _, now := g.mode.snapshot(); now != revision {
+		return nil, refusalError(scriptChanged)
+	}
+	approved, reason := g.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments, cwd, d.Run == approval.Unsandboxed || !sandboxed, g.mode)
+	if approved == nil {
+		return nil, refusalError(reason)
+	}
+
+	return approved, nil
+}
+
+// ready refuses before launch preparation if the desktop context already
+// changed. A nil guard is ready.
+func (a *approvedCommand) ready() error {
+	if a != nil && !a.live() {
+		return errDesktopChanged
+	}
+
+	return nil
+}
+
+// launch runs the prepared launch. A desktop guard is checked first,
+// after preparation that can block, and again in Submit with the mode
+// locked, so a /clear or a mode change cannot slip in before the
+// coordinator records the shell.
+func (a *approvedCommand) launch(tc tool.Context, c *commands, run submit) tool.CallStatus {
+	if a == nil {
+		return run(tc)
+	}
+	_, now := a.mode.snapshot()
+	if err := a.check(now); err != nil {
+		return tool.ErrorStatus(err.Error(), 0)
+	}
+	guard := &desktopSubmit{Context: tc, commands: c, approved: a}
+	status := run(guard)
+	if guard.stale != nil {
+		return tool.ErrorStatus(guard.stale.Error(), 0)
+	}
+
+	return status
+}
+
+// desktopReview is what an Auto review does differently for a Bash call
+// with computer_use (true) than for any other prompt.
+type desktopReview bool
+
+// declines reports whether the call is declined without a review: only
+// Auto's reviewer approves a desktop script; no one else is asked.
+func (d desktopReview) declines(reviewerDecides bool) bool { return bool(d) && !reviewerDecides }
+
+// mark labels the review as a desktop script's and gives it read_file:
+// only a desktop approval pins what read_file read. Its instructions
+// differ, so it never shares a conversation (and its tools) with an
+// ordinary review.
+func (d desktopReview) mark(r *review.Request, escalated bool, read review.Reader) {
+	if !d {
+		return
+	}
+	r.Action.Tool = "Bash with computer_use"
+	if escalated {
+		r.Action.SandboxMode = string(sandbox.FullAccess)
+	}
+	r.Action.DesktopScript = true
+	r.Read = read
+}
+
+// allowed pins the files the reviewer read to the approval.
+func (d desktopReview) allowed(ctx context.Context, v review.Verdict) {
+	if d {
+		pinEvidence(ctx, v.Evidence)
+	}
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/review"
-	"github.com/viktordanov/uah/internal/sandbox"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -302,7 +301,8 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 	return func(ctx context.Context, p approval.Prompt) approval.Answer {
 		current := mode.get()
 		alone := current.ReviewerDecides()
-		if p.ComputerUse && !alone {
+		desktop := desktopReview(p.ComputerUse)
+		if desktop.declines(alone) {
 			return approval.Decline
 		}
 		if !alone && !always {
@@ -328,9 +328,7 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		}
 		switch v.Outcome {
 		case review.Allow:
-			if p.ComputerUse {
-				pinEvidence(ctx, v.Evidence)
-			}
+			desktop.allowed(ctx, v)
 
 			return approval.Approve
 		case review.Deny:
@@ -367,25 +365,13 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 	if p.Tool != "" {
 		action.Tool, action.Command = p.Tool, string(p.Input)
 	}
-	if p.ComputerUse {
-		action.Tool = "Bash with computer_use"
-		if p.Escalation {
-			action.SandboxMode = string(sandbox.FullAccess)
-		}
-		action.DesktopScript = true
-	}
 	if p.Escalation {
 		action.SandboxPermissions = permEscalated
 	}
 
 	transcript, conv := t.view()
 	out := review.Request{Action: action, Transcript: transcript, SessionID: req.SessionID, Conversation: conv, Run: tools.run}
-	if p.ComputerUse {
-		// Only a desktop approval pins what read_file read. Its
-		// instructions differ, so it never shares a conversation (and
-		// its tools) with an ordinary review.
-		out.Read = tools.read
-	}
+	desktopReview(p.ComputerUse).mark(&out, p.Escalation, tools.read)
 
 	return out
 }
