@@ -1,6 +1,6 @@
 ---
 name: uah-customization
-description: How uah itself works and how to customize it - the prepared context a session starts with (context modules, `uah context`), prompts, hooks, skills, the advisor (`[advisor]`, `claude -p`), subagent questions (`[questions]`), MCP tool search (`[tool_search]`), and configuration layers. Use when the user asks about uah's behavior, a setting, or what a new version can do, or wants to add or change a context module, prompt, hook, skill, the advisor, or a setting.
+description: How uah itself works and how to customize it - the prepared context a session starts with (context modules, `uah context`), prompts, hooks, skills, the advisor (`[advisor]`, `claude -p`), subagent questions (`[questions]`), and configuration layers. Use when the user asks about uah's behavior, a setting, or what a new version can do, or wants to add or change a context module, prompt, hook, skill, the advisor, or a setting.
 ---
 
 # uah: context preparation and customization
