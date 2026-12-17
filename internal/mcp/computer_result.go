@@ -79,11 +79,16 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 	// data even after the policy heading. Confirmation rules are local
 	// in the tool description, so drop the whole block here.
 	if input.Action == actionListApps {
-		c.receivedResult = true
+		// A failed listing can precede the first manual. Without the
+		// manual, leave detection armed for the next app observation.
+		before := len(result.Content)
+		takeComputerPolicy(result)
+		if len(result.Content) < before {
+			c.receivedResult = true
+		}
 		if result.IsError {
 			return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
 		}
-		takeComputerPolicy(result)
 
 		return discoveredApps(result), nil
 	}
@@ -132,6 +137,7 @@ func discoveredApps(result *sdk.CallToolResult) Result {
 		if *running {
 			return 2
 		}
+
 		return 1
 	}
 	slices.SortFunc(apps, func(a, b appRecord) int {

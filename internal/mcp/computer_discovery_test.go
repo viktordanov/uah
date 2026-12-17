@@ -80,3 +80,30 @@ func TestComputerDiscoveryOrder(t *testing.T) {
 		require.Equal(t, Result{Text: ordered}, discoveredApps(discoveryReply(list)))
 	}
 }
+
+func TestComputerDiscoveryLateManual(t *testing.T) {
+	var attempts atomic.Int32
+	c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		switch attempts.Add(1) {
+		case 1:
+			return idleError(), nil
+		case 2:
+			out := discoveryReply("list failed")
+			out.IsError = true
+			return out, nil
+		default:
+			if err := idleForm(t, ctx, r, "get_app_state", "accept"); err != nil {
+				return nil, err
+			}
+			return discoveryReply(freshManual), nil
+		}
+	}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+	out, err := c.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`))
+	require.NoError(t, err)
+	require.True(t, out.IsError)
+	out, err = c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+	require.NoError(t, err)
+	require.True(t, out.IsError)
+	require.NotContains(t, out.Text, "JavaScript")
+	require.Empty(t, c.observed)
+}
