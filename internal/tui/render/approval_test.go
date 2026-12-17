@@ -239,3 +239,21 @@ func TestScreen_ApprovalLongPath(t *testing.T) {
 		}
 	}
 }
+
+// TestApprovalEscapesControls: the model writes a prompt's text, so a
+// terminal sequence or bidirectional override in it shows as an escape and
+// never reaches the terminal, on the desktop and the shell panel alike.
+func TestApprovalEscapesControls(t *testing.T) {
+	const why = "tidy notes\x1b[2J\x1b]8;;https://example.invalid\x07link\x9b31m"
+	for _, request := range []session.ApprovalRequested{
+		{ID: "cu", ComputerUse: true, Command: "Allow Computer Use from this command?\n\"python3 notes.py‮\"", Justification: why},
+		{ID: "sh", Command: "echo hi\x1b[8m", Justification: why, ProposedPrefix: []string{"echo\x1b[31m"}},
+	} {
+		raw := screenAt(apply(base(), request), "", 120)
+		for _, bad := range []string{"\x1b[2J", "\x1b]8;;https", "\x07", "\x9b", "‮", "\x1b[8m", "\x1b[31m"} {
+			assert.NotContains(t, raw, bad, request.ID)
+		}
+		plain := ansi.Strip(raw)
+		assert.Contains(t, plain, `\x1b[2J`, request.ID)
+	}
+}
