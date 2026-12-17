@@ -2,12 +2,15 @@ package embedded
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
@@ -209,8 +212,13 @@ func TestTranscript_StaleReview(t *testing.T) {
 	assert.Nil(t, conv, "commits to no conversation")
 	assert.False(t, current())
 	assert.False(t, during(), "the clear overtook a review in progress")
-	assert.False(t, desktopReview(true).allowed(t.Context(), review.Verdict{}, current()))
-	assert.True(t, desktopReview(false).allowed(t.Context(), review.Verdict{}, current()), "an ordinary review is unchanged")
+	allow := review.Verdict{Outcome: review.Allow}
+	v, answer := desktopReview(true).settle(t.Context(), allow, current())
+	assert.Equal(t, review.Deny, v.Outcome, "reported as refused")
+	assert.False(t, answer.Approved())
+	v, answer = desktopReview(false).settle(t.Context(), allow, current())
+	assert.Equal(t, review.Allow, v.Outcome, "an ordinary review is unchanged")
+	assert.Empty(t, answer)
 
 	view, conv, current = tr.view(tr.withEpoch(t.Context()))
 	assert.Len(t, view.Entries, 1)
@@ -355,19 +363,46 @@ func TestScriptPermission_HeldGoesToTheUser(t *testing.T) {
 	assert.Contains(t, reason, "/clear")
 }
 
-// TestPrefetchSnapshotsBeforePublishing: a response's desktop request is
-// taken as it is persisted, before the observer shows its calls, so a
-// mode change after that does not apply to them.
+// TestPrefetchSnapshotsBeforePublishing: a response's desktop request and
+// review epoch are taken as it is persisted, before the observer shows its
+// calls, so a mode change or a clear after that does not apply to them.
 func TestPrefetchSnapshotsBeforePublishing(t *testing.T) {
 	c := newCommands(t.Context(), 0)
 	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer c.computer.Close()
 	mode := &modeCell{mode: approval.ModeWorkspace}
 	_, before := mode.snapshot()
-	p := &prefetcher{sessionID: "s", scriptContext: func() func(context.Context) context.Context { return c.requestScripts(mode) }}
+	tr := newTranscript()
+	p := &prefetcher{ctx: t.Context(), sessionID: "s", epoch: tr.withEpoch, scriptContext: func() func(context.Context) context.Context { return c.requestScripts(mode) }}
 	p.snapshot("s", sessionstore.Item{Kind: sessionstore.ItemModelResponse})
 	mode.set(approval.ModeAuto)
+	tr.reset()
 	request, ok := scriptRequestOf(p.script(t.Context()))
 	require.True(t, ok)
 	assert.Equal(t, before, request.revision)
+	_, conv, _ := tr.view(p.base)
+	assert.Nil(t, conv, "the response's reviews belong to the old epoch")
+}
+
+// TestObserver_AnswersOncePerTurn: a later turn that reuses a question's
+// ID still gives the reviewer its answers.
+func TestObserver_AnswersOncePerTurn(t *testing.T) {
+	tr := newTranscript()
+	obs := &observer{sessionID: "s", out: io.Discard, cancel: func() {}, review: tr.observe}
+	answer := func(turn string, text string) {
+		plan, err := json.Marshal(engine.QuestionPlan{Questions: []engine.Question{{ID: "a", Question: "Delete it?"}}, Answers: engine.Answers{"a": {Answers: []string{text}}}})
+		require.NoError(t, err)
+		tr.observe(core.ToolCalled{CallID: "q", Name: engine.QuestionToolName})
+		obs.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{
+			TurnID: session.TurnID(turn), CallID: "q",
+			Operations: []operation.Operation{{ID: operation.ID(turn), Type: "remote_job", Status: "completed", State: []byte(`{"Plan":{"Type":"` + engine.QuestionPlanType + `","Data":` + string(plan) + `}}`)}},
+		}})
+	}
+	answer("t1", "yes")
+	tr.reset()
+	answer("t2", "no")
+
+	entries := tr.snapshot().Entries
+	require.NotEmpty(t, entries)
+	assert.Contains(t, entries[len(entries)-1].Text, "Answer: no")
 }

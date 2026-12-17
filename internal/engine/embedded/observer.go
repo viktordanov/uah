@@ -34,7 +34,7 @@ type observer struct {
 	// review, when set, receives the events of each item for the
 	// auto-reviewer's transcript as the item is persisted, before any
 	// later clear is accepted, decoded as the runner decodes them (dec).
-	review func(core.Event)
+	review func(...core.Event)
 	dec    *harness.Decoder
 
 	mu      sync.Mutex
@@ -69,7 +69,7 @@ func (o *observer) reviewEarly() {
 	defer o.mu.Unlock()
 	for _, it := range o.early {
 		if line, err := json.Marshal(it); err == nil {
-			o.toReview(it.Kind, line)
+			o.toReview(it, line)
 		}
 	}
 }
@@ -84,7 +84,7 @@ func (o *observer) write(item sessionstore.Item, review bool) []core.Event {
 	}
 	line, err := json.Marshal(item)
 	if err == nil && review {
-		o.toReview(item.Kind, line) // before the write, which can block
+		o.toReview(item, line) // before the write, which can block
 	}
 	if err == nil {
 		_, err = o.out.Write(append(line, '\n'))
@@ -114,19 +114,21 @@ func (o *observer) write(item sessionstore.Item, review bool) []core.Event {
 
 // toReview gives the auto-reviewer's transcript the item's events, a
 // question's answers once and after its finish.
-func (o *observer) toReview(kind sessionstore.ItemKind, line []byte) {
-	if o.review == nil || kind != sessionstore.ItemInput && kind != sessionstore.ItemModelResponse && kind != sessionstore.ItemToolCallStatus {
+func (o *observer) toReview(item sessionstore.Item, line []byte) {
+	if o.review == nil || item.Kind != sessionstore.ItemInput && item.Kind != sessionstore.ItemModelResponse && item.Kind != sessionstore.ItemToolCallStatus {
 		return
 	}
 	if o.dec == nil {
 		o.dec = harness.NewDecoder()
 	}
-	for _, ev := range o.dec.Decode(line) {
-		o.review(ev)
+	events := o.dec.Decode(line)
+	// Once per question: its turn and call, since a later turn can
+	// reuse the ID.
+	status, _ := item.Data.(sessionstore.ToolCallStatus)
+	if ev, ok := engine.QuestionsFromItem(line); ok && once(&o.reviewed, string(status.TurnID)+"\x00"+ev.CallID) {
+		events = append(events, ev)
 	}
-	if ev, ok := engine.QuestionsFromItem(line); ok && once(&o.reviewed, ev.CallID) {
-		o.review(ev)
-	}
+	o.review(events...)
 }
 
 // once records id in seen and reports whether it is new.

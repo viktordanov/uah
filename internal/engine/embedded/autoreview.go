@@ -104,9 +104,17 @@ func (t *transcript) end(id string) {
 	maps.DeleteFunc(t.calls, func(k reviewedCall, _ bool) bool { return k.id == id })
 }
 
-func (t *transcript) observe(e core.Event) {
+// observe records events, those of one item together, so no clear splits
+// them between epochs.
+func (t *transcript) observe(events ...core.Event) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	for _, e := range events {
+		t.observeLocked(e)
+	}
+}
+
+func (t *transcript) observeLocked(e core.Event) {
 	switch v := e.(type) {
 	case core.UserMessage:
 		v.Text = session.UserText(v.ID, v.Text)
@@ -341,6 +349,7 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if err != nil {
 			v = review.Verdict{Outcome: "error", Reason: err.Error()}
 		}
+		v, settled := desktop.settle(ctx, v, current())
 		if emit != nil {
 			emit(engine.AutoReviewed{
 				At: time.Now(), Command: p.Command, Outcome: string(v.Outcome), Risk: string(v.Risk), Reason: v.Reason,
@@ -351,12 +360,11 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if err != nil {
 			return approval.Decline
 		}
+		if settled != "" {
+			return settled
+		}
 		switch v.Outcome {
 		case review.Allow:
-			if !desktop.allowed(ctx, v, current()) {
-				return approval.DeclineBecause("a /clear discarded the context this desktop command was reviewed in; submit it again.")
-			}
-
 			return approval.Approve
 		case review.Deny:
 			return approval.DeclineBecause("the auto-reviewer denied this (" + string(v.Risk) + " risk): " + v.Reason + ". Do not retry it; tell the user if it is needed.")

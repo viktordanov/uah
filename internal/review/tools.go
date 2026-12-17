@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,6 +104,9 @@ func execCall(ctx context.Context, run Runner, call llm.ToolCall, l Limits) stri
 // neither the path nor the file changed before the action runs.
 type FileEvidence struct {
 	Path, Resolved, Hash string
+	// Partial is set when the read showed a line only in part: one longer
+	// than the output budget, which no offset can page through.
+	Partial bool
 }
 
 // ErrFileTooLarge is a Reader's error for a file larger than it reads.
@@ -163,6 +167,7 @@ func readCall(ctx context.Context, read Reader, call llm.ToolCall, l Limits) (st
 	shown := ""
 	if first <= last {
 		shown = strings.Join(lines[first-1:last], "")
+		evidence.Partial = l.OutputBytes > 0 && slices.ContainsFunc(lines[first-1:last], func(s string) bool { return len(s) > l.OutputBytes })
 	}
 	head := fmt.Sprintf("File: %s (%d lines, showing %d-%d)\n", resolved, len(lines), first, last)
 

@@ -51,22 +51,12 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 				if w.e.transcript(w.l.Request.SessionID).holding() {
 					return approval.AskUserBecause("Auto did not decide: a /clear kept a message the auto-reviewer cannot see.")
 				}
-				if what := unreadable(string(p.Input)); what != "" {
+				if what := unreadable(scriptText(p.Input)); what != "" {
 					return approval.AskUserBecause("Auto did not decide: the command " + what + ".")
 				}
 				p.ScriptDecision = nil
-				answer := w.reviewScript(ctx, p)
-				if !answer.Approved() {
-					return answer
-				}
-				switch what, err := unreadablePinned(ctx); {
-				case err != nil:
-					return approval.DeclineBecause(err.Error())
-				case what != "":
-					return approval.AskUserBecause("Auto did not decide: " + what + ".")
-				}
 
-				return answer
+				return w.reviewScript(ctx, p)
 			}
 		case approval.ModeReadOnly, approval.ModeWorkspace:
 		}
@@ -266,7 +256,7 @@ var dynamicCode = []struct {
 	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\s+-[A-Za-z]*c\b`)},
 	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\s+-[A-Za-z]*c\s+[^'\s]`)},
 	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`)},
-	{"decodes base64", regexp.MustCompile(`\bbase64\s+(?:-[A-Za-z]*d|--decode)\b|\bb64decode\b|\batob\s*\(`)},
+	{"decodes base64", regexp.MustCompile(`\bbase64\s+(?:-[A-Za-z]*[dD]|--decode)\b|\bb64decode\b|\batob\s*\(`)},
 }
 
 // unreadable reports what a text does that dynamicCode flags, or "".
@@ -280,17 +270,28 @@ func unreadable(text string) string {
 	return ""
 }
 
-// unreadablePinned reports what a file the reviewer read (pinned in ctx)
-// does that dynamicCode flags, or errScriptChanged.
-func unreadablePinned(ctx context.Context) (string, error) {
-	s, ok := ctx.Value(evidenceKey{}).(*evidenceSink)
-	if !ok {
-		return "", nil
+// scriptText is the command a script prompt's arguments run, and its
+// justification; the raw arguments if they do not decode.
+func scriptText(input []byte) string {
+	args, err := bashargs.Decode(string(input))
+	if err != nil {
+		return string(input)
 	}
-	for _, f := range s.take() {
+
+	return args.Command + "\n" + args.Justification
+}
+
+// unreadablePinned reports what a file the reviewer read does that
+// dynamicCode flags, or that the reviewer saw it only in part, or
+// errScriptChanged.
+func unreadablePinned(files []review.FileEvidence) (string, error) {
+	for _, f := range files {
 		data, ok := readPinned(f)
-		if !ok {
+		switch {
+		case !ok:
 			return "", errScriptChanged
+		case f.Partial:
+			return "the auto-reviewer could not read all of " + f.Path, nil
 		}
 		if what := unreadable(string(data)); what != "" {
 			return f.Path + " " + what, nil
@@ -506,16 +507,33 @@ func (d desktopReview) mark(r *review.Request, escalated bool, read review.Reade
 	r.Read = read
 }
 
-// allowed pins the files the reviewer read to the approval. A review from
-// a context a /clear discarded (not current) cannot approve.
-func (d desktopReview) allowed(ctx context.Context, v review.Verdict, current bool) bool {
-	if !d {
-		return true
+// settle checks an allowing verdict on a desktop script before it is
+// reported: a review from a context a /clear discarded (not current)
+// cannot approve, a file it read that changed refuses, and one that runs
+// unreadable code (dynamicCode) or that it read only in part leaves the
+// script to the user. Otherwise it pins the files the reviewer read to the
+// approval. A non-empty answer overrides the verdict's.
+func (d desktopReview) settle(ctx context.Context, v review.Verdict, current bool) (review.Verdict, approval.Answer) {
+	if !d || v.Outcome != review.Allow {
+		return v, ""
 	}
 	if !current {
-		return false
+		v.Outcome, v.Reason = review.Deny, "a /clear discarded the context this desktop command was reviewed in"
+
+		return v, approval.DeclineBecause(v.Reason + "; submit it again.")
+	}
+	what, err := unreadablePinned(v.Evidence)
+	switch {
+	case err != nil:
+		v.Outcome, v.Reason = review.Deny, err.Error()
+
+		return v, approval.DeclineBecause(err.Error())
+	case what != "":
+		v.Outcome, v.Reason = review.AskUser, what
+
+		return v, approval.AskUserBecause("Auto did not decide: " + what + ".")
 	}
 	pinEvidence(ctx, v.Evidence)
 
-	return true
+	return v, ""
 }

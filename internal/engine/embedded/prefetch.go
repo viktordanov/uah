@@ -62,6 +62,8 @@ type prefetcher struct {
 	// response (script).
 	scriptContext func() func(context.Context) context.Context
 	script        func(context.Context) context.Context
+	// base is the response's decisions' context, with its epoch (snapshot).
+	base context.Context
 
 	mu               sync.Mutex
 	pending          map[string]*decision
@@ -126,17 +128,30 @@ func desktopOperation(op operation.Operation) bool {
 
 // observe starts the decisions when the coordinator stores a model
 // response, just before it translates the response's calls.
-// snapshot takes the desktop request of a response as it is persisted,
-// before the observer shows its calls: a mode change after that cannot
-// apply to them.
+// snapshot takes the desktop request and the reviewer's epoch of a
+// response as it is persisted, before the observer shows its calls: a
+// mode change or a clear after that cannot apply to them.
 func (p *prefetcher) snapshot(id session.ID, item sessionstore.Item) {
-	if id != p.sessionID || item.Kind != sessionstore.ItemModelResponse || p.scriptContext == nil {
+	if id != p.sessionID || item.Kind != sessionstore.ItemModelResponse {
 		return
 	}
-	script := p.scriptContext()
+	var script func(context.Context) context.Context
+	if p.scriptContext != nil {
+		script = p.scriptContext()
+	}
+	base := p.marked()
 	p.mu.Lock()
-	p.script = script
+	p.script, p.base = script, base
 	p.mu.Unlock()
+}
+
+// marked is the decisions' context with the reviewer's current epoch.
+func (p *prefetcher) marked() context.Context {
+	if p.epoch == nil {
+		return p.ctx
+	}
+
+	return p.epoch(p.ctx)
 }
 
 func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
@@ -232,11 +247,10 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
 	// One snapshot for the response, before any sibling's decision starts.
-	script := p.script
-	p.script = nil
-	base := p.ctx
-	if p.epoch != nil {
-		base = p.epoch(base)
+	script, base := p.script, p.base
+	p.script, p.base = nil, nil
+	if base == nil {
+		base = p.marked()
 	}
 	for _, call := range scheduled(calls) {
 		desktop := p.running != nil && call.Name == mcp.ComputerTool

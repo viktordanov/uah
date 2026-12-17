@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,4 +42,17 @@ func TestReadCall(t *testing.T) {
 	item, ev := runCall(t.Context(), nil, nil, llm.ToolCall{Name: "read_file", Arguments: `{"path":"task.sh"}`}, DefaultLimits)
 	require.Nil(t, ev, "no reader, no read_file")
 	require.Contains(t, item.Data.(llm.ToolResult).Output[0].Value, "unsupported call")
+}
+
+// TestReadCallPartial: a line longer than the output budget, which no
+// offset can page through, marks the read partial.
+func TestReadCallPartial(t *testing.T) {
+	read := func(_ context.Context, path string) (string, string, []byte, error) {
+		return path, path, []byte("short\n" + strings.Repeat("x", 64) + "\n"), nil
+	}
+	_, ev := readCall(t.Context(), read, llm.ToolCall{Arguments: `{"path":"a"}`}, Limits{OutputBytes: 32})
+	require.NotNil(t, ev)
+	require.True(t, ev.Partial)
+	_, ev = readCall(t.Context(), read, llm.ToolCall{Arguments: `{"path":"a","limit":1}`}, Limits{OutputBytes: 32})
+	require.False(t, ev.Partial)
 }
