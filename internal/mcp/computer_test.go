@@ -219,7 +219,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	_, err = script.Call(ctx, key, sent)
 	require.NoError(t, err)
 	assert.Contains(t, <-calls, "pressKey")
-	assert.EqualValues(t, 1, scripts.Load())
+	assert.Zero(t, scripts.Load())
 	_, err = c.NewCommand("calculator.sh").Call(ctx, key, sent)
 	require.ErrorContains(t, err, "inspect")
 	_, err = c.Call(ctx, key)
@@ -539,57 +539,6 @@ func TestComputerRecipientNamedAfterApp(t *testing.T) {
 	target := observedApp{display: "Notes"}
 	p := target.prompt(approval.Prompt{Command: "uah tool: Read \"com.apple.Notes\"\nCommand: \"Notes\""})
 	require.Contains(t, p.Command, `"Notes": uah tool: Read "com.apple.Notes"`)
-}
-
-func TestComputerListRecipient(t *testing.T) {
-	var prompts []approval.Prompt
-	c := NewComputer(t.Context(), "test", func(_ context.Context, p approval.Prompt) approval.Answer {
-		prompts = append(prompts, p)
-		return approval.Approve
-	}, nil)
-	defer c.Close()
-	for _, caller := range []*ComputerCommand{nil, c.NewCommand("'./report  daily.sh'"), c.NewCommand("'./report daily.sh'")} {
-		_, _, err := c.prepareCall(t.Context(), json.RawMessage(`{"action":"list_apps"}`), caller, &computerInput{})
-		require.NoError(t, err)
-	}
-	require.Len(t, prompts, 2)
-	require.Contains(t, prompts[0].Command, `"'./report  daily.sh'"`)
-	require.Contains(t, prompts[1].Command, `"'./report daily.sh'"`)
-}
-
-func TestComputerCommandCanceledConsent(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var asked int
-	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer {
-		asked++
-		if asked == 1 {
-			cancel()
-		}
-		return approval.Decline
-	}, nil)
-	defer c.Close()
-	script := c.NewCommand("check.sh")
-	args := json.RawMessage(`{"action":"list_apps"}`)
-	_, err := script.Call(ctx, args, nil)
-	require.ErrorIs(t, err, context.Canceled)
-	for range 2 {
-		_, err = script.Call(t.Context(), args, nil)
-		require.ErrorContains(t, err, "not approved")
-	}
-	require.Equal(t, 2, asked, "only the explicit decline should stick")
-}
-
-func TestComputerCommandDenial(t *testing.T) {
-	var asked int
-	c := NewComputer(t.Context(), "session", func(context.Context, approval.Prompt) approval.Answer { asked++; return approval.Decline }, nil)
-	defer c.Close()
-	script := c.NewCommand("check.sh")
-	for range 2 {
-		_, err := script.Call(t.Context(), json.RawMessage(`{"action":"list_apps"}`), nil)
-		require.ErrorContains(t, err, "not approved")
-	}
-	require.Equal(t, 1, asked)
 }
 
 func TestComputerRefusalBeforeLaunch(t *testing.T) {

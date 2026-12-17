@@ -74,3 +74,25 @@ func TestReduce_ShellsAreTheSessions(t *testing.T) {
 	_, eff := apply(s, state.Quit{})
 	assert.Equal(t, []state.Effect{state.EffQuit{}}, eff, "nothing left to confirm")
 }
+
+// TestReduce_BashArgumentsAsRun: the transcript reads a Bash call as the
+// runner does. A name repeated in another case is refused there, so the
+// line shows the runner's label, never the other command, and never
+// marks a foreground command as a background one.
+func TestReduce_BashArgumentsAsRun(t *testing.T) {
+	for _, tc := range []struct {
+		arguments, command string
+		background         bool
+	}{
+		{`{"command":"echo one","background":true}`, "echo one", true},
+		{`{"command":"echo one","background":false}`, "echo one", false},
+		{`{"command":"echo one","Command":"echo two"}`, "label", false},
+		{`{"Command":"echo two","command":"echo one"}`, "label", false},
+		{`{"command":"echo one","Background":true}`, "label", false},
+	} {
+		s, _ := apply(opened(), core.ToolCalled{CallID: "c1", Name: state.BashToolName, Label: "label", Arguments: tc.arguments})
+		it := s.Items[len(s.Items)-1]
+		assert.Equal(t, tc.command, it.Command, tc.arguments)
+		assert.Equal(t, tc.background, it.Verb == "BG", tc.arguments)
+	}
+}

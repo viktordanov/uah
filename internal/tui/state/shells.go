@@ -35,16 +35,6 @@ const (
 	verbBackground = "BG"
 )
 
-// background reports whether a Bash call's arguments start a background
-// shell.
-func background(arguments string) bool {
-	var args struct {
-		Background bool `json:"background"`
-	}
-
-	return json.Unmarshal([]byte(arguments), &args) == nil && args.Background
-}
-
 // shellCallParts are a wait_shell's or kill_shell's line: WAIT shell-1,
 // shell-2 or KILL shell-1, not its JSON.
 func shellCallParts(name, arguments string) (string, []cmdparse.Part) {

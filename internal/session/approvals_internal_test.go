@@ -26,6 +26,11 @@ func TestCanceledApprovalResolution(t *testing.T) {
 	require.Equal(t, approval.Decline, <-reply)
 	require.Equal(t, approval.Decline, (<-s.out).(ApprovalResolved).Decision)
 
+	// A hook that finishes after cancellation must not open another prompt.
+	s.onAsk(cmdAsk{ctx: ctx, id: "expired hook", anytime: true, reply: reply})
+	require.Empty(t, s.out)
+	require.Equal(t, approval.Decline, <-reply)
+
 	// A new rule, unlike a desktop reset, withdraws a prompt as allowed.
 	allowed, allow := context.WithCancelCause(t.Context())
 	s.onAsk(cmdAsk{ctx: allowed, id: "rule", anytime: true, reply: reply})

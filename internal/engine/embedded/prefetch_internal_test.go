@@ -98,6 +98,18 @@ func TestPrefetcher_DecidesOnce(t *testing.T) {
 	assert.Equal(t, int32(2), decided.Load())
 }
 
+// TestPrefetcher_RepeatedCallID pins that a response repeating a call ID
+// decides only its last call, the one the coordinator keeps, so no
+// prompt opens for a call that never runs.
+func TestPrefetcher_RepeatedCallID(t *testing.T) {
+	p, r, decided := newTestPrefetcher(t.Context())
+	first, last := llm.ToolCall{CallID: "1", Name: "gated", Arguments: "wait"}, llm.ToolCall{CallID: "1", Name: "gated", Arguments: "b"}
+	storeResponse(p, first, last)
+
+	assert.Equal(t, "decided b", translate(t, r, last))
+	assert.Equal(t, int32(1), decided.Load())
+}
+
 // TestPrefetcher_FallsBack pins that a call no decision was started for,
 // such as one a resumed session left untranslated, or one whose arguments
 // differ from the stored call's, is decided in Translate.

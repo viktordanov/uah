@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -9,6 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/mcp"
 )
 
 type shellPlanContext struct {
@@ -68,4 +72,82 @@ func TestShellWaitTimeoutIgnoresOtherOrInvalidCalls(t *testing.T) {
 		_, ok := shellWaitTimeout(call, time.Hour)
 		assert.False(t, ok, call.Arguments)
 	}
+}
+
+func TestApprovedBackgroundCommand(t *testing.T) {
+	tc := &shellPlanContext{}
+	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}
+	call := llm.ToolCall{Arguments: `{"command":"echo one","Command":"echo two","background":true}`}
+	run := b.submitCommand(call, "echo one", nil, "", true, approval.Decision{Run: approval.Unsandboxed})
+	require.Empty(t, run(tc).Error)
+	require.Len(t, tc.specs, 1)
+	spec := tc.specs[0]
+	state, err := operation.DecodeRemoteJobState(operation.Operation{Type: spec.Type, Version: spec.Version, State: spec.State, MaxOutputLength: spec.MaxOutputLength})
+	require.NoError(t, err)
+	var plan shellPlan
+	require.NoError(t, json.Unmarshal(state.Plan.Data, &plan))
+	require.Equal(t, "echo one", plan.Command)
+}
+
+// TestAmbiguousBashArguments: a Bash argument repeated in another case
+// is refused before any approval or shell, sandboxed or not, so no
+// reader can take the other command or background flag for the real one.
+func TestAmbiguousBashArguments(t *testing.T) {
+	for _, arguments := range []string{
+		`{"command":"echo one","Command":"echo two"}`,
+		`{"command":"echo one","Background":true}`,
+		`{"command":"echo one","background":true,"Command":"echo two"}`,
+	} {
+		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
+		tc := &shellPlanContext{}
+		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
+		assert.Contains(t, status.Error, "another case", arguments)
+		assert.Empty(t, tc.specs, arguments)
+
+		status = plainBackground{shell: "/bin/sh", dir: t.TempDir(), offered: true}.Translate(tc, call)
+		assert.Contains(t, status.Error, "another case", arguments)
+		assert.Empty(t, tc.specs, arguments)
+	}
+}
+
+// TestBashRefusedOnBothPaths: the plain path (no sandbox configured) and
+// the sandboxed one refuse the same calls before any shell starts:
+// arguments the runner would refuse or read otherwise, and computer_use
+// without a desktop bridge.
+func TestBashRefusedOnBothPaths(t *testing.T) {
+	for _, arguments := range []string{
+		`{"command":"sleep 30","background":true,"computer_use":"yes"}`,
+		`{"command":"echo hi","computer_use":true,"justification":"read notes"}`,
+		`{"command":"echo hi","background":true,"computer_use":true,"justification":"read notes"}`,
+		`{"command":"echo hi","max_output_length":0}`,
+		`{"command":""}`,
+		`not json`,
+	} {
+		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
+		tc := &shellPlanContext{}
+		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
+		assert.NotEmpty(t, status.Error, "sandboxed %s", arguments)
+		status = plainBackground{shell: "/bin/sh", dir: t.TempDir(), offered: true}.Translate(tc, call)
+		assert.NotEmpty(t, status.Error, "plain %s", arguments)
+		assert.Empty(t, tc.specs, arguments)
+	}
+}
+
+// TestDesktopCheckAfterPreparation: a clear while the command's cache is
+// prepared refuses the desktop command before its shell is submitted.
+func TestDesktopCheckAfterPreparation(t *testing.T) {
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	script := computer.NewCommand("echo one")
+	approved := &approvedCommand{command: "echo one", generation: script.Generation(), script: script}
+	tc := &shellPlanContext{}
+	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir(), commands: newCommands(t.Context(), 0)}
+	b.cache = func(string) error {
+		computer.ForgetObservation()
+		return nil
+	}
+	call := llm.ToolCall{Arguments: `{"command":"echo one","background":true}`}
+	run := b.submitCommand(call, "echo one", approved, "", true, approval.Decision{Run: approval.Unsandboxed})
+	require.Equal(t, errDesktopChanged.Error(), run(tc).Error)
+	require.Empty(t, tc.specs, "no shell submitted")
 }

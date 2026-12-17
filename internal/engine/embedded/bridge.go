@@ -400,10 +400,13 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req *toolbridge.R
 // Desktop calls use the run's app consent path, never the MCP approval
 // cache. A hook can block or rewrite a call but cannot authorize it.
 func (br *bridge) callComputer(ctx context.Context, s bridgeState, req *toolbridge.Request) toolbridge.Response {
+	if s.desktop == nil {
+		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
+	}
 	peer, _ := ctx.Value(commandKey{}).(string)
 	script := s.desktop.scriptFor(ctx, peer)
 	if script == nil {
-		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool)}
+		return toolbridge.Response{Error: unknownTool(mcp.ComputerTool) + "; request computer_use:true with a justification on a fresh foreground Bash call"}
 	}
 	// Mark before rechecking the generation. A concurrent clear
 	// either sees this shell or stops the request before the first hook.
@@ -449,20 +452,29 @@ func bridgeResult(r mcp.Result, err error) toolbridge.Response {
 
 // bridgeNote ends Bash's description while the run offers the bridge, so
 // the model knows of `uah tool` also without the prepared context.
-const bridgeNote = " Inside a command, `uah tool` calls MCP tools and, when listed, `computer_use`: `uah tool list`, `uah tool describe <name>`, " +
+const bridgeNote = " Inside a command, `uah tool` calls MCP tools: `uah tool list`, `uah tool describe <name>`, " +
 	"`uah tool call <name> '<json>'`, so a script can call them and filter or join their results (jq, python) before you read them. " +
 	"Use it when a result is large or paged, or when one call's result feeds the next."
 
 // withBridgeNote adds bridgeNote to Bash's description.
-func withBridgeNote(r tool.Registry) tool.Registry { return bridgeNoteRegistry{r} }
+func withBridgeNote(r tool.Registry, desktop bool) tool.Registry {
+	return bridgeNoteRegistry{r, desktop}
+}
 
-type bridgeNoteRegistry struct{ tool.Registry }
+type bridgeNoteRegistry struct {
+	tool.Registry
+
+	desktop bool
+}
 
 func (r bridgeNoteRegistry) StaticDefinitions() []tool.Definition {
 	defs := r.Registry.StaticDefinitions()
 	for i, d := range defs {
 		if d.Tool.Name == tool.BashName {
 			defs[i].Tool.Description += bridgeNote
+			if r.desktop {
+				defs[i].Tool = bashWithDesktop(defs[i].Tool)
+			}
 		}
 	}
 

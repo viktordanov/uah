@@ -14,10 +14,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
-	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
@@ -62,6 +62,8 @@ func TestBridge_ClearBeforeShellStart(t *testing.T) {
 	c.clearing = comp.clearing
 	op := shellStatus(t, "turn", "call", "ok").Operations[0]
 	op.Status = operation.StatusReady
+	script := c.computer.NewCommand("check.sh")
+	c.approved = map[operation.ID]*approvedCommand{op.ID: {command: "check.sh", generation: script.Generation(), script: script}}
 	comp.reserveClear()
 	m := &commandManager{Manager: &fakeOperations{}, c: c}
 	require.NoError(t, m.Add(op))
@@ -116,7 +118,7 @@ func TestBridge_ClearDuringFirstDesktopHook(t *testing.T) {
 
 func TestBridge_DesktopScope(t *testing.T) {
 	prompt := make(chan approval.Prompt, 1)
-	computer := mcp.NewComputer(t.Context(), "test", func(ctx context.Context, p approval.Prompt) approval.Answer {
+	computer := fixtureComputer(t.Context(), "test", func(ctx context.Context, p approval.Prompt) approval.Answer {
 		prompt <- p
 		<-ctx.Done()
 		return approval.Decline
@@ -142,20 +144,20 @@ func TestBridge_DesktopScope(t *testing.T) {
 	computer.ForgetObservation()
 	require.Contains(t, br.answer(client, req).Error, "no tool", "an invalidated command cannot trigger the hook")
 	c.scripts["active"].command = computer.NewCommand("check.sh")
-	runner, err = hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"action":"list_apps"}}}'`}}, nil, t.TempDir())
+	runner, err = hooks.New([]hooks.Hook{{Event: hooks.PreToolUse, Source: hooks.SourceUser, Matcher: mcp.ComputerTool, Command: `echo '{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"action":"inspect","app":"Notes"}}}'`}}, nil, t.TempDir())
 	require.NoError(t, err)
 	br.state.hooks = runner
 	var transcript string
 	br.state.notify = func(e core.Event) { transcript = e.(engine.ToolBridgeCalled).Arguments }
-	req.Arguments = json.RawMessage(`{"action":"inspect","app":"Notes"}`)
+	req.Arguments = json.RawMessage(`{"action":"list_apps"}`)
 	done := make(chan toolbridge.Response, 1)
 	go func() { done <- br.answer(client, req) }()
 	select {
 	case p := <-prompt:
 		require.Contains(t, p.Command, "check.sh")
-		require.JSONEq(t, `{"action":"list_apps"}`, string(p.Input))
+		require.JSONEq(t, `{"action":"inspect","app":"Notes"}`, string(p.Input))
 	case <-time.After(5 * time.Second):
-		t.Fatal("expected foreground command consent")
+		t.Fatal("expected app consent")
 	}
 	// A normal Bash deadline may wake the model while this prompt is
 	// open. Neither a direct call nor a second script can race it.
@@ -168,8 +170,8 @@ func TestBridge_DesktopScope(t *testing.T) {
 	c.mu.Unlock()
 	select {
 	case resp := <-done:
-		require.Contains(t, resp.Error, "canceled")
-		require.JSONEq(t, `{"action":"list_apps"}`, transcript)
+		require.Regexp(t, "withdrawn|canceled", resp.Error)
+		require.JSONEq(t, `{"action":"inspect","app":"Notes"}`, transcript)
 	case <-time.After(time.Second):
 		t.Fatal("command exit did not cancel approval")
 	}
@@ -289,4 +291,58 @@ func TestBridge_KeepsNoHooksAllowance(t *testing.T) {
 	assert.Empty(t, br.approve(context.WithValue(ctx, hookAllowKey{}, true), s, echo, `{"text":"safe"}`), "the hook allows this call")
 	assert.NotEmpty(t, br.approve(ctx, s, echo, `{"text":"other"}`), "the next call asks, and is declined")
 	assert.EqualValues(t, 1, asks.Load())
+}
+
+func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	seen := make(chan struct{}, 2)
+	c.askScript = func(ctx context.Context, _ approval.Prompt) approval.Answer {
+		seen <- struct{}{}
+		<-ctx.Done()
+		return approval.Approve
+	}
+	done := make(chan string, 2)
+	ctx := c.requestScript(t.Context())
+	// One command awaits shell escalation and the other awaits the script grant.
+	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
+		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
+		go func() {
+			call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
+			done <- b.decide(ctx, call)(&shellPlanContext{}).Error
+		}()
+	}
+	for range 2 {
+		<-seen
+	}
+	c.forgetDesktop()
+	for range 2 {
+		select {
+		case got := <-done:
+			require.NotEmpty(t, got)
+		case <-time.After(time.Second):
+			t.Fatal("stale approval still active")
+		}
+	}
+	require.False(t, c.scriptAvailable(ctx))
+	require.True(t, c.scriptAvailable(c.requestScript(t.Context())))
+}
+
+// TestApprovedCommandCheck: the one check before submission refuses a
+// command once the desktop context it was requested in has changed, even
+// when its approval was created after the change.
+func TestApprovedCommandCheck(t *testing.T) {
+	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer computer.Close()
+	requested := computer.Generation()
+	script := computer.NewCommand("check.sh")
+	approved := &approvedCommand{command: "check.sh", generation: requested, script: script}
+	require.NoError(t, approved.check())
+
+	computer.ForgetObservation()
+	require.ErrorIs(t, approved.check(), errDesktopChanged, "a clear after approval")
+
+	late := &approvedCommand{command: "check.sh", generation: requested, script: computer.NewCommand("check.sh")}
+	require.ErrorIs(t, late.check(), errDesktopChanged, "approved after a clear that followed the request")
 }

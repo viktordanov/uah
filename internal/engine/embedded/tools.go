@@ -54,7 +54,7 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	}
 	registry := withShells(tool.NewRegistry(translators, toolNames(req, len(skills) > 0)...), background, req.DisallowedTools, w.e.cfg.MaxWait)
 	if w.bridge != nil {
-		registry = withBridgeNote(registry) // before the sandbox layer reads Bash's definition
+		registry = withBridgeNote(registry, w.offersComputer(scope, req.DisallowedTools, req.SessionID)) // before the sandbox layer reads Bash's definition
 	}
 	if sandboxed && b.available() {
 		registry = w.withSandbox(registry, req)
@@ -256,6 +256,7 @@ func (w *wiring) updateBridge(req core.Request, gate mcpGate) {
 	var desktop *commands
 	if c := w.mcpRun.computer; c != nil {
 		w.commands.computer, desktop = c, w.commands
+		w.commands.askScript = w.askHuman
 		br := w.bridge
 		w.closers = append(w.closers, closer{close: func() error {
 			br.mu.Lock()

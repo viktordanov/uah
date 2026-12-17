@@ -18,7 +18,8 @@ import (
 const toolUsage = `usage: uah tool list | describe <name> | call <name> [json | -]
 
 Inside a command of a uah session, call MCP tools and resources or, in
-a foreground command with --computer-use enabled, computer_use:
+a foreground command granted desktop access (Bash computer_use: true
+with justification, --computer-use enabled), computer_use:
 
   uah tool list                      the tools you may call, one per line
   uah tool describe <name>           a tool's description and input schema, as JSON
