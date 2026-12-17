@@ -33,6 +33,7 @@ const keepEntries = 200
 // continues across the session's runs.
 type transcript struct {
 	mu      sync.Mutex
+	limits  review.Limits
 	entries []review.Entry
 	// start is the number of entries[0] in the session.
 	start int
@@ -49,26 +50,31 @@ type transcript struct {
 	conv review.Conversation
 }
 
-func newTranscript() *transcript { return &transcript{open: map[string]bool{}} }
+func newTranscript(limits review.Limits) *transcript {
+	return &transcript{open: map[string]bool{}, limits: limits}
+}
 
 func (t *transcript) observe(e core.Event) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch v := e.(type) {
 	case core.UserMessage:
-		v.Text = session.UserText(v.ID, v.Text)
-		if v.Text == "" {
+		text := session.UserText(v.ID, v.Text)
+		if text == "" {
 			return
 		}
-		if contextprep.IsPrepared(v.Text) {
+		if contextprep.IsPrepared(text) {
 			return // uah's, not the user's, in a session from before the developer role
 		}
-		if kind, _ := goal.Parse(v.Text); kind != goal.KindNone && kind != goal.KindUser {
+		if kind, _ := goal.Parse(text); kind != goal.KindNone && kind != goal.KindUser {
 			return // the goal's continuation or steering, uah's; the user's goal change stays
 		}
 		// The user's words without the MCP resources the message names,
 		// which a server wrote.
-		t.addLocked(review.Entry{Kind: review.EntryUser, Text: mcp.WithoutResources(v.Text)})
+		if len(text) < len(v.Text) {
+			text = strings.Clone(text) // leave any attached report behind
+		}
+		t.addLocked(review.Entry{Kind: review.EntryUser, Text: mcp.WithoutResources(text)})
 		if t.onUser != nil {
 			t.onUser()
 		}
@@ -130,6 +136,7 @@ func (t *transcript) callLocked(id, name, arguments string) {
 // addLocked appends an entry, keeping the first user message and the
 // latest keepEntries.
 func (t *transcript) addLocked(e review.Entry) {
+	e = e.Bounded(t.limits)
 	if t.first == nil && e.Kind == review.EntryUser {
 		t.first, t.firstAt = &e, t.start+len(t.entries)
 	}
