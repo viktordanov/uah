@@ -345,7 +345,7 @@ func (e *Engine) Start(ctx context.Context, req core.Request, opts engine.Option
 
 // transcript is the session's auto-review transcript.
 func (e *Engine) transcript(sessionID string) *transcript {
-	t, _ := e.transcripts.LoadOrStore(sessionID, newTranscript())
+	t, _ := e.transcripts.LoadOrStore(sessionID, newTranscript(e.cfg.Review.Limits))
 
 	return t.(*transcript) //nolint:forcetypeassert // the map holds only transcripts
 }

@@ -26,6 +26,34 @@ type Entry struct {
 	// Tool is the tool's name, for a call or a result.
 	Tool string
 	Text string
+	// cutAt is the limit already applied to Text. The omission marker
+	// itself may push the stored text past that limit.
+	cutAt int
+}
+
+func (l Limits) entryBytes(kind Kind) int {
+	if kind == EntryUser {
+		return l.UserMessageBytes
+	}
+
+	return l.CallBytes
+}
+
+// Bounded limits an entry to what a reviewer can see, leaving the full
+// event intact for the session, the tools and the provider.
+func (e Entry) Bounded(l Limits) Entry {
+	limit := l.effective().entryBytes(e.Kind)
+	if limit <= 0 || len(e.Text) <= limit || e.cutAt == limit {
+		return e
+	}
+	text := strings.TrimSpace(e.Text)
+	if len(text) <= limit {
+		e.Text = strings.Clone(text) // release the surrounding whitespace
+	} else {
+		e.Text, e.cutAt = truncate(text, limit), limit
+	}
+
+	return e
 }
 
 // Transcript is what a session's reviews see of it, oldest first, numbered
@@ -125,12 +153,16 @@ func render(entries []numbered, dropped int, task bool, l Limits) string {
 
 // line is an entry as the reviewer reads it.
 func line(e numbered, l Limits) string {
+	text := e.Text
+	if limit := l.entryBytes(e.Kind); e.cutAt == 0 || e.cutAt != limit {
+		text = truncate(strings.TrimSpace(text), limit)
+	}
 	switch e.Kind {
 	case EntryUser:
-		return fmt.Sprintf("[%d] user: %s\n", e.at+1, truncate(strings.TrimSpace(e.Text), l.UserMessageBytes))
+		return fmt.Sprintf("[%d] user: %s\n", e.at+1, text)
 	case EntryResult:
-		return fmt.Sprintf("[%d] tool %s result: %s\n", e.at+1, e.Tool, truncate(strings.TrimSpace(e.Text), l.CallBytes))
+		return fmt.Sprintf("[%d] tool %s result: %s\n", e.at+1, e.Tool, text)
 	default:
-		return fmt.Sprintf("[%d] tool %s call: %s\n", e.at+1, e.Tool, truncate(strings.TrimSpace(e.Text), l.CallBytes))
+		return fmt.Sprintf("[%d] tool %s call: %s\n", e.at+1, e.Tool, text)
 	}
 }

@@ -136,6 +136,10 @@ type Config struct {
 	Limits  Limits
 }
 
+// A partially specified budget keeps its zero fields, including unlimited
+// individual entries. Only the entirely empty budget selects the defaults.
+func (l Limits) effective() Limits { return cmp.Or(l, DefaultLimits) }
+
 // Reviewer reviews actions over one model adapter. It is safe for
 // concurrent use.
 type Reviewer struct {
@@ -151,9 +155,7 @@ func New(adapter llm.Adapter, cfg Config) *Reviewer {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = DefaultTimeout
 	}
-	if cfg.Limits == (Limits{}) {
-		cfg.Limits = DefaultLimits
-	}
+	cfg.Limits = cfg.Limits.effective()
 
 	return &Reviewer{adapter: adapter, cfg: cfg}
 }
