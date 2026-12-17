@@ -23,8 +23,17 @@ func quoted(s string) string {
 	return string(b)
 }
 
+func requireScriptSandbox(t *testing.T) {
+	t.Helper()
+	policy := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: t.TempDir()}
+	if _, err := policy.Wrap([]string{"/bin/sh"}); err != nil {
+		t.Skipf("no sandbox here: %v", err)
+	}
+}
+
 func testScriptOptIn(t *testing.T, bin string) {
 	t.Helper()
+	requireScriptSandbox(t)
 	const cmd = `./uah tool call computer_use '{"action":"list_apps"}'`
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{
 		call("Bash", `{"command":`+quoted(cmd)+`}`),
@@ -65,6 +74,7 @@ func TestScriptHookRequest(t *testing.T) {
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
+	requireScriptSandbox(t)
 	for _, add := range []bool{false, true} {
 		before, after := desktopBash("touch initial"), call("Bash", `{"command":"touch ordinary"}`)
 		if add {
