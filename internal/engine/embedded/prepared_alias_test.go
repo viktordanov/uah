@@ -74,7 +74,6 @@ func TestPreparedDirectoryReplaced(t *testing.T) {
 			parent := t.TempDir()
 			root := filepath.Join(parent, "repo")
 			workspace := filepath.Join(root, "work")
-			target := filepath.Join(workspace, "api", "item.go")
 			setup := func(dir, body string) {
 				require.NoError(t, os.MkdirAll(filepath.Join(dir, "api"), 0700))
 				for _, f := range []string{"AGENTS.md", "api/AGENTS.md"} {
@@ -85,6 +84,11 @@ func TestPreparedDirectoryReplaced(t *testing.T) {
 			w := wiring{e: New(Config{ContextPreparation: true, InstructionScope: instructions.Scope{Root: root}})}
 			req := core.Request{Workspace: workspace}
 			source := w.ruleSource(req)
+			target := filepath.Join(source.Workspace, "api", "item.go")
+			before, err := source.nested([]string{target})
+			require.NoError(t, err)
+			require.Len(t, before, 1)
+			require.Contains(t, before[0].Text, "trusted")
 			text, err := source.workspaceText()
 			require.NoError(t, err)
 			require.Contains(t, text, "trusted")

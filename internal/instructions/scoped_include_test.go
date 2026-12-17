@@ -254,7 +254,7 @@ func TestStartupRelativeIncludeAliases(t *testing.T) {
 
 func TestScopedStartupSameParentLink(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := physicalScopeRoot(t)
 	user := scopedFile(t, root, "user.md", "@a/link.md")
 	guide := scopedFile(t, root, "a/guide.md", "@local.md")
 	scopedFile(t, root, "a/local.md", "startup-only rule")

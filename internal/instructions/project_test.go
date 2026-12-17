@@ -14,6 +14,16 @@ import (
 	"github.com/viktordanov/uah/internal/instructions"
 )
 
+// The engine passes a physical root to the scoped reader. Keep that
+// contract even if the system temporary directory is itself a symlink.
+func physicalScopeRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	return root
+}
+
 // Compare the project sections directly with startup, including the
 // placeholders for instruction files and the exhausted include budget.
 func TestScopeProjectIncludes(t *testing.T) {
@@ -46,7 +56,7 @@ func TestScopeProjectIncludes(t *testing.T) {
 
 func TestScopeGlobalIncludes(t *testing.T) {
 	t.Parallel()
-	root, home := t.TempDir(), t.TempDir()
+	root, home := physicalScopeRoot(t), t.TempDir()
 	shared := scopedFile(t, root, "guide.md", "shared")
 	private := scopedFile(t, home, "private.md", strings.Repeat("x", instructions.MaxIncludeBytes-len("shared")))
 	owner := scopedFile(t, root, "owned.md", "@"+shared+"\n@private.md")
@@ -113,7 +123,7 @@ func TestScopeGlobalIncludes(t *testing.T) {
 // or a second checkout via a link.
 func TestScopeWorkspaceChain(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := physicalScopeRoot(t)
 	ws := filepath.Join(root, ".agents", "demo")
 	scopedFile(t, root, ".git/HEAD", "marker")
 	shared := scopedFile(t, ws, "policy.md", "shared once")

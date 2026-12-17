@@ -251,7 +251,7 @@ func TestScopedTailShallowerThanVisible(t *testing.T) {
 
 func TestScopedTailStartupOwner(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := physicalScopeRoot(t)
 	user := scopedFile(t, root, "user.md", "@fixed.md")
 	fixed := scopedFile(t, root, "fixed.md", "frozen at startup")
 	scopedFile(t, root, "AGENTS.md", "root\n@user.md\n@fixed.md")
