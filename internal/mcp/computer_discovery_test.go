@@ -1,11 +1,16 @@
 package mcp
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/approval"
 )
 
 func discoveryReply(texts ...string) *sdk.CallToolResult {
@@ -24,5 +29,44 @@ func TestComputerDiscoveryGuidance(t *testing.T) {
 		out, err := c.publish(t.Context(), computerInput{Action: actionListApps}, observedApp{}, discoveryReply(manual+`{"useCount":12,"lastUsedDate":"private"}`, list))
 		require.NoError(t, err)
 		require.Equal(t, Result{Text: list}, out)
+	}
+}
+
+func TestComputerDiscoveryRecovery(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		var attempts atomic.Int32
+		c := idleComputer(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			switch attempts.Add(1) {
+			case 1:
+				bad := discoveryReply(freshManual+"private", "broken")
+				bad.IsError = failed
+				return bad, nil
+			case 2:
+				return discoveryReply(`[{"id":"a"}]`), nil
+			case 3:
+				return idleError(), nil
+			default:
+				if err := idleForm(t, ctx, r, "get_app_state", "accept"); err != nil {
+					return nil, err
+				}
+				return discoveryReply(freshManual, "new tree"), nil
+			}
+		}, func(context.Context, approval.Prompt) approval.Answer { return approval.Approve })
+		c.receivedResult = false
+		list := json.RawMessage(`{"action":"list_apps"}`)
+		out, err := c.Call(t.Context(), list)
+		require.NoError(t, err)
+		require.True(t, out.IsError)
+		require.NotContains(t, out.Text, "private")
+		require.True(t, c.receivedResult)
+		out, err = c.Call(t.Context(), list)
+		require.NoError(t, err)
+		require.Equal(t, Result{Text: `[{"id":"a"}]`}, out)
+		out, err = c.Call(t.Context(), json.RawMessage(`{"action":"inspect","app":"Notes"}`))
+		require.NoError(t, err)
+		require.Contains(t, out.Text, "Confirmations Policy")
+		require.Contains(t, out.Text, "new tree")
+		require.NotContains(t, out.Text, "private")
+		require.EqualValues(t, 4, attempts.Load())
 	}
 }

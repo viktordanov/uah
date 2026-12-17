@@ -78,10 +78,10 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 	// data even after the policy heading. Confirmation rules are local
 	// in the tool description, so drop the whole block here.
 	if input.Action == actionListApps {
+		c.receivedResult = true
 		if result.IsError {
 			return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
 		}
-		c.receivedResult = true
 		takeComputerPolicy(result)
 
 		return discoveredApps(result), nil
