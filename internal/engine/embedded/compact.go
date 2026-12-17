@@ -59,8 +59,8 @@ type compactor struct {
 	// markDiscarded tells the auto-reviewer's transcript that a clear
 	// discarded context, so desktop scripts go to the user from then on.
 	markDiscarded func()
-	clearID     string // startup baseline, superseded by a live clear
-	emit        func(core.Event)
+	clearID       string // startup baseline, superseded by a live clear
+	emit          func(core.Event)
 	// logger gets a line per compaction with its stats (nil: none).
 	logger *slog.Logger
 	// strategy decides what each compaction does; compaction.Automatic
