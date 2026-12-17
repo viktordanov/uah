@@ -7,7 +7,7 @@
 
 The harness drives uah's real stack: `app.Setup` and `session.Open` as `uah` resumes a session, the embedded engine with its sandbox, and the TUI on `term`'s real loop and renderer, headless. The model is [`testing/fakellm`](../../testing/fakellm/fakellm.go), so no run needs a network, a login, or tokens. Every scenario runs in its own scratch home, and the process environment points `HOME`, `UAH_HOME`, `CODEX_HOME`, and the XDG directories there and clears the variables that change what uah does (`home.Variables`: the provider, model, endpoint, key, sandbox, approval policy, and the rest), so the harness never reads `~/.uah`, `~/.codex`, the user's configuration, or settings exported in the shell.
 
-1. [Run it](#run-it) and [compare concurrent processes](#compare-concurrent-processes)
+1. [Run it](#run-it), [isolate a runtime cost](#isolate-a-runtime-cost) or [compare concurrent processes](#compare-concurrent-processes)
 2. [Scenarios](#scenarios)
 3. [What a sample measures](#what-a-sample-measures)
 4. [How fixtures are built](#how-fixtures-are-built)
@@ -18,7 +18,7 @@ The harness drives uah's real stack: `app.Setup` and `session.Open` as `uah` res
 It is a command under `tools/` rather than a hidden `uah` subcommand, as `uah compaction eval` is, because it needs nothing of the user's: the fake model and the fixture builder are test code, and `go run` keeps them out of the shipped binary.
 <!-- /memoria:section -->
 
-<!-- memoria:section id="usage" files="main.go perf/run.go perf/report.go perf/compare.go" -->
+<!-- memoria:section id="usage" files="main.go perf/run.go perf/report.go perf/compare.go perf/instances_internal_test.go perf/runtime_internal_test.go" -->
 ## Run it
 
 Run every command from the repository root.
@@ -27,7 +27,7 @@ Run every command from the repository root.
 go run ./tools/perf                         # every scenario, small, medium, and large: about 2 minutes on main
 go run ./tools/perf -sizes small -run 'load|tui'   # a subset (the regular expression matches scenario names)
 go run ./tools/perf -count 3                # each scenario three times; the report keeps the medians
-go run ./tools/perf -baseline tools/perf/baseline.json   # run, then compare; exit status 3 on a regression
+go run ./tools/perf -baseline old.json              # run and compare with a saved report
 go run ./tools/perf -compare old.json new.json           # compare two saved reports without running
 go run ./tools/perf -run 'turn/large' -cpuprofile -memprofile   # profiles of each scenario that runs
 go run ./tools/perf -run leak -goroutines   # the stacks of the goroutines each scenario leaves behind
@@ -37,9 +37,37 @@ Each run prints a table and a line of each scenario's own measurements, and save
 
 A comparison lists each metric that moved by more than `-threshold` (default 0.25, that is 25%) and by more than the metric's floor, as `REGRESSION` or `better`; `-all` lists every metric. The floors keep noise on small numbers out: 30 ms for `cpu_ms` and `child_cpu_ms` (a small turn's CPU time moves between 80 and 125 ms from run to run of one commit), 5 ms for other times, 1 MB for sizes, 3 goroutines, 1 connection, 20,000 allocations, 200 wakeups. Metrics that depend on the scenarios before (`goroutines_before`, `goroutines_after`) or describe the run (`events`, `views`, `request_mb`, `server_ms`) are never compared.
 
-Numbers vary with the machine and its load. Compare runs from one machine, with `-count 3` when the change is small.
+For a change under review, collect a fresh baseline. Use the same Go version, hardware and scenario selection in both checkouts. In one shell, set `BASE` and `CANDIDATE` to the two checkout paths.
+
+```sh
+reports=$(mktemp -d)
+(cd "$BASE" && go run ./tools/perf -count 3 -run '^load/small$' -out "$reports/base.json")
+(cd "$CANDIDATE" && go run ./tools/perf -count 3 -run '^load/small$' -out "$reports/candidate.json")
+go run ./tools/perf -compare "$reports/base.json" "$reports/candidate.json"
+```
+
+Each invocation records a new workload. Check session size and request bytes, even when record counts match. For small differences, [compare two binaries on a shared fixture](#compare-concurrent-processes). The [runtime study](../../docs/ledger/192-runtime-integration/release-checks.md#matched-benchmarks-on-the-pins) shows how to investigate a warning.
+
+Check the scenario names and metric sets first. The comparison sees only common metrics. A regression returns exit code 3 from the compiled harness. `go run` prints that exit status and exits with its own code.
 
 For **idle memory**, run each measurement in a fresh process. For example, repeat `go run ./tools/perf -count 1 -run '^memory/large$'`. A delayed cleanup from a previous scenario can make even a correct `live_mb` delta negative. Compare medians across launches. Use the concurrent check below for the absolute footprint of each group.
+
+### Isolate a runtime cost
+
+Use these Go benchmarks after the scenario report identifies where time or memory moved.
+
+| Symptom | Check |
+| --- | --- |
+| Slow resume | `BenchmarkRuntimeResume` includes the first answer. Compare the compacted log with and without its checkpoint. |
+| Expensive shell commands | `BenchmarkRuntimeCommands` uses a warm session. `BenchmarkRuntimeLaunch` isolates the wrapped shell. |
+| Large MCP catalog | `BenchmarkMCPRun` measures offering and looking up tools. `BenchmarkMCPSearch` measures finding matches. |
+
+```sh
+go test ./tools/perf/perf -run '^$' -bench '^BenchmarkRuntime' -benchmem -benchtime=1x -count=5
+go test ./internal/engine/embedded -run '^$' -bench '^BenchmarkMCP' -benchmem -count=5
+```
+
+For changes in the library itself, run the [core benchmarks](https://github.com/viktordanov/uah-core/blob/main/CONTRIBUTING.md#measure-a-change) on both revisions.
 
 ### Compare concurrent processes
 
@@ -149,7 +177,7 @@ A session with an operation that never finished is skipped: resuming it would ca
 <!-- memoria:section id="baseline" files="baseline.json" -->
 ## Baseline
 
-[baseline.json](baseline.json) is the report of `go run ./tools/perf -count 3` at 1eaf7e6 (lane tuicore on main after 1.8.5: the TUI on uah's own terminal layer, `internal/tui/term`, instead of Bubble Tea), the medians of three runs on an Apple M4 Max (14 cores), macOS 27.2, Go 1.27.1, in the workspace-write sandbox. Compare a change with it on a similar machine: `go run ./tools/perf -baseline tools/perf/baseline.json`. Replace it, with a new commit and this paragraph, when a change moves the numbers on purpose.
+[baseline.json](baseline.json) is the report of `go run ./tools/perf -count 3` at 1eaf7e6 (lane tuicore on main after 1.8.5: the TUI on uah's own terminal layer, `internal/tui/term`, instead of Bubble Tea), the medians of three runs on an Apple M4 Max (14 cores), macOS 27.2, Go 1.27.1, in the workspace-write sandbox. Keep it as a historical reference. [Collect a fresh baseline](#run-it) on the revision you are changing.
 
 | Scenario | Wall ms | CPU ms | Alloc MB | Peak heap MB | Goroutines left | Conns after | Its own |
 | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -17,11 +17,11 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 189 | MCP tool discovery | ready for review | Owner reviews the local opt-in behavior with item 196 |
+| 189 | MCP tool discovery | integrated | Verify the opt-in path with item 196 in v1.24 |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
-| 192 | Runtime integration for v1.24 | in progress | Owner sets the release scope. Update the [draft](RELEASE-1.24.md) as changes land |
-| 196 | One reusable runtime | ready for review | Owner reviews the local preview and future integration order |
+| 192 | Runtime integration for v1.24 | in progress | Verify and publish the [release candidate](RELEASE-1.24.md) |
+| 196 | One reusable runtime | integrated | Verify the v0.14.0 pin and retire the legacy repository after publication |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 

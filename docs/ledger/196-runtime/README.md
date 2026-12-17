@@ -2,7 +2,7 @@
 
 [Ledger](../LEDGER.md#196--one-reusable-runtime) · [MCP decisions](../189-mcp-upgrade/README.md) · [Measurements](measurements.md) · [Raw samples](measurements.json)
 
-The local preview combines the uagent supervisor and uah-core in one Go module. The uah product stays separate. This work follows the [v1.24 draft](../RELEASE-1.24.md) and has no assigned release version.
+[uah-core v0.14.0](https://github.com/viktordanov/uah-core/releases/tag/v0.14.0) combines the uagent supervisor and the runtime in one Go module. The uah product stays separate. The [v1.24 draft](../RELEASE-1.24.md) includes this migration and MCP discovery.
 
 1. [Local branches](#local-branches)
 2. [Try the preview](#try-the-preview)
@@ -14,7 +14,7 @@ The local preview combines the uagent supervisor and uah-core in one Go module. 
 | Repository | Start | Branch | Tested code | Role |
 | --- | --- | --- | --- | --- |
 | uah-core | `1eafdc1f` | `ledger/196-core` | `1eaf03db` | Runtime, supervisor, both commands and the OpenAI binding workflow |
-| uagent | `1eaf01a8` | `ledger/196-compat` | `1eaf013` | Existing import paths and command wrapper |
+| uagent | `1eaf01a8` | `ledger/196-compat` | `1eaf013` | Local experiment with the old import paths. Excluded from the release |
 | uah | `1eaf5bee` | `ledger/196-runtime` | `1eaf07c0` | One runtime dependency, product wiring and integrated MCP change |
 | uah | `1eaf718e` | `ledger/189-mcp` | `1eafdc52` | Merged into the application branch at `981c9fde` |
 
@@ -27,20 +27,20 @@ uah
     |-- harness/llm/               provider defaults and Responses clients
     `-- cmd/                       uagent and uah-core-runner
 
-legacy uagent imports --> uah-core/run
+new imports for uagent users --> uah-core/run
 ```
 
-The embedded host runs in process. Standalone `uagent` still supervises a runner. Both use the same event types, locks and records. Old library users can continue with the compatibility module or replace the import prefix `github.com/viktordanov/uagent/` with `github.com/viktordanov/uah-core/run/`. Keep the supervisor's Apache License 2.0 and notice alongside the MIT runtime license.
+The embedded host runs in process. Standalone `uagent` still supervises a runner. Both use the same event types, locks and records. Old library users can stay on [uagent v0.10.1](https://github.com/viktordanov/uagent/releases/tag/v0.10.1) or replace the import prefix `github.com/viktordanov/uagent/` with `github.com/viktordanov/uah-core/run/`. Keep the supervisor's Apache License 2.0 and notice alongside the MIT runtime license.
 
 ## Try the preview
 
-Use the local binary `/tmp/uah-196-fixed` or rebuild from the application worktree. The local application and compatibility branches both point at the sibling `../ledger-196-core`. Keep that directory in place until the module is released and pinned. The old uagent checkout is unnecessary for building uah.
+Build against the version in `go.mod` from the uah checkout. No sibling repository is required.
 
 ```sh
-GOWORK=off go build -mod=readonly -trimpath -buildvcs=false \
-  -ldflags '-X main.version=dev-196-1eaf07c0' -o /tmp/uah-196-fixed ./cmd/uah
-/tmp/uah-196-fixed --version
-UAH_HOME="$(mktemp -d)" /tmp/uah-196-fixed
+trial=$(mktemp -d)
+GOWORK=off go build -mod=readonly -trimpath -o "$trial/uah" ./cmd/uah
+"$trial/uah" --version
+UAH_HOME="$trial/home" "$trial/uah"
 ```
 
 A fresh home keeps preview history separate. To try [MCP tool search](../../configuration.md#64-tool-search-tool_search), use a home with a configured server and add its exact name to the list. For a server named `docs`, use the following setting.
@@ -71,8 +71,6 @@ All original probes passed on the updated code. The final scoped `uah review` re
 - **Runtime and legacy API.** Core passed `make test check build`, pinned generation and candidate wire and runner tests. Both standalone names installed from a private file proxy. The old import path built unchanged uah sources and passed six integration tests. The compatibility module passed race tests, native and Linux lint, and its pinned Memoria check.
 - **Application.** The full uncached race suite passed all 58 packages with tests. The CI-pinned linter v2.15.0 reported zero issues on macOS and Linux. The installed v2.16.0 reported the same four `errchkjson` findings on the unmodified baseline and candidate in `embedded/images.go`, `tools/agentbench/bench/run.go` and `tools/compactprobe/main.go`. Those files are outside the change.
 - **Rehearsal.** Temporary module versions in a file-only proxy exercised `go mod tidy`, `go mod verify`, `go install`, the application build and all tests without replacements. All four core and four application archives passed checksums and layout checks for arm64 and amd64 on macOS and Linux. Native versions ran on macOS arm64. Other targets were cross-built. No public module, tag, package or release was created.
-- **Limits.** Tests used scripted providers, synthetic history and local MCP servers. Hosted CI and live provider calls remain unverified. The code reviews used read-only snapshots and OpenAI through `uah review`. The [measurement record](measurements.md) separates startup, replay and MCP costs.
+- **Limits.** Tests used scripted providers, synthetic history and local MCP servers. The rehearsal excluded hosted CI and live provider calls. The code reviews used read-only snapshots and OpenAI through `uah review`. The [measurement record](measurements.md) separates startup, replay and MCP costs.
 
-A dry merge with application `main` at `1eaf4494` found three conflicts. Keep both the MCP search and current Computer Use descriptions in `README.md`, use `uah-core/run/core` in `bridge_internal_test.go` and regenerate `memoria.lock` after reviewing the combined sources. The library branches merged cleanly in the dry run.
-
-For a future approved integration, reconcile the local branches with the owner's current work. Follow [release and pinning](../../releasing.md) for uah-core first. Remove the experiment's local replacement and test uah against the published core tag in a fresh checkout. The optional uagent compatibility release needs its own approval and the same exact core pin. Keep all local replacements out of main and out of published modules.
+The release integration at `1eaf1231` combines #21 with the runtime branch. It pins the [tested core](https://github.com/viktordanov/uah-core/actions/runs/50180804426) at `1eafb2de` through the public module proxy and drops the local replacement. The old module ends at v0.10.1. Use [the release guide](../../releasing.md) for future version changes.

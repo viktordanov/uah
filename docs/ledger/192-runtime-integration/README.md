@@ -5,7 +5,7 @@
 - [release-checks.md](release-checks.md) records the verified library tags, checks, pins and remaining steps for the [v1.24 draft](../RELEASE-1.24.md).
 - [trial/release-core.csv](trial/release-core.csv) preserves five observations per case and tag for both core versions.
 - [trial/release-scenarios.csv](trial/release-scenarios.csv) records three independent runs and eight groups sharing one synthetic history.
-- [trial/release-workers.csv](trial/release-workers.csv) preserves all 16 groups in the direct v1.23.3 comparison.
+- [trial/release-workers.csv](trial/release-workers.csv) preserves the first comparison with v1.23.3. [trial/release-recheck.csv](trial/release-recheck.csv) repeats it after #19 and #20.
 - [P11](../../design/P11-many-instances/README.md) and [P13–P16](../../design/P16-scale/README.md) compare earlier stages with the combined build.
 - [results.md](results.md) compares the original builds, including memory costs and limits.
 - [handoff.md](handoff.md) explains how to rebuild the earlier P11 trial and finish the application release.

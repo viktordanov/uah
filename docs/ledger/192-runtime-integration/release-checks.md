@@ -85,6 +85,25 @@ GOWORK=off GOMAXPROCS=2 go test -mod=readonly -count=1 -v \
   -instances-transport openai -instances-size large -instances 16
 ```
 
+### Recheck after #19 and #20
+
+On 17–18 December 2026 we repeated the [process comparison](#from-v1233-to-the-combined-preview) against local main at `1eaf4494`. We built both v1.23.3 and main with Go 1.27.5, `CGO_ENABLED=0`, `GOWORK=off`, `-trimpath`, `-buildvcs=false` and `-ldflags '-s -w'`, setting the version on each binary. We used the same M4 Max on AC, the same driver for both builds, two Go processors per worker and the same group order. The [16 accepted groups](trial/release-recheck.csv) contain 512 scripted requests. All body hashes matched by size, worker and turn.
+
+| All 16 workers | 10,002 records each | 108 records each |
+| --- | ---: | ---: |
+| Before the first prompt, MiB | 362.6 → 327.4 | 286.2 → 251.4 |
+| Idle after one answer, MiB | 1,173.1 → 408.9 | 339.8 → 299.2 |
+| Idle after two answers, MiB | 1,394.2 → 415.2 | 347.8 → 310.3 |
+| Peak during first turn, MiB | 2,472.7 → 1,663.8 | 349.0 → 305.9 |
+| Peak during second turn, MiB | 3,049.3 → 1,698.4 | 372.6 → 320.9 |
+| Total CPU through exit, s | 12.05 → 8.54 | 2.13 → 1.82 |
+| First prompt to last answer, ms | 555.1 → 426.9 | 198.8 → 177.0 |
+| Second prompt to last answer, ms | 599.3 → 427.4 | 177.9 → 142.0 |
+
+The columns compare v1.23.3 → `1eaf4494`. In the long case the workers used **70% less memory** after the second answer and **29% less CPU** through exit. The idle footprint fell by 979 MiB across 16 processes. The values above and the earlier trial come from different recordings. Compare builds within a trial.
+
+One additional long comparison crossed local midnight. All 32 request hashes changed in its fifth group. The [session environment](../../../internal/instructions/environment.go) includes the local date. We discarded that entire comparison and reran all eight groups after midnight with the original equality checks. Avoid crossing midnight when repeating the test.
+
 ## Remaining release work
 
-Reconcile the [draft](../RELEASE-1.24.md) with the actual diff from the latest shipped tag once the release scope is settled. Refresh the title, repeat [all application checks](../../releasing.md#3-check-the-release-candidate) on that commit and obtain approval before publishing UAH. Hosted UAH checks, the tag, assets, Homebrew and AUR remain for that release. The MCP study remains separate.
+Reconcile the [draft](../RELEASE-1.24.md) with the final diff from the last shipped tag. Check the desktop approval rules against the merged version of #21. Include tool search and the shared runtime only if the release contains them. Confirm the title still matches the defaults and repeat [the release checks](../../releasing.md#3-check-the-release-candidate) on the final commit. Publishing requires separate approval.

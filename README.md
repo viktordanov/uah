@@ -263,7 +263,7 @@ This repository's own [.uah/config.toml](.uah/config.toml) is a working project 
 
 ---
 
-<!-- memoria:section id="development" files="AGENTS.md scripts/memoria-pin .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
+<!-- memoria:section id="development" files="AGENTS.md scripts/memoria-pin scripts/release-check.sh .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
 ## Development
 
 Start with the [agent index](AGENTS.md), [trace a turn through the modules](docs/agents/modules.md) or [make and verify a change](docs/agents/changes.md).
@@ -282,7 +282,7 @@ scripts/memoria-pin check    # check docs with the CI version of Memoria (Python
 ```
 <!-- /memoria:export -->
 
-Follow [Release uah](docs/releasing.md) to check the library versions, run the release checks and publish. For a minor version, [refresh the title image](docs/releasing.md#4-write-the-notes-and-refresh-the-title) from [title.html](docs/assets/title.html).
+Start with the [release checklist](docs/releasing.md#release-checklist). Before building, [scripts/release-check.sh](scripts/release-check.sh) checks the local candidate and extracts the public notes with `--notes`. For a minor version, [refresh the title image](docs/releasing.md#write-the-notes-and-refresh-the-title) from [title.html](docs/assets/title.html).
 
 Pushing a `v1.2.3` tag builds the release archives for macOS and Linux (arm64 and x86_64) with [scripts/package-release.sh](scripts/package-release.sh) and attaches them to the GitHub release, each with a `.sha256` file. Two builds of the same commit with the same Go version and the same tar give the same bytes. The script runs with GNU tar, as in CI, or with macOS's own tar. To rebuild an existing tag, run the Release assets workflow with the tag.
 
@@ -296,10 +296,10 @@ The task guides for using uah, the configuration reference, the context preparat
 
 [`bench/tui`](bench/tui/README.md) is a separate Go module with the benchmark behind first choosing Bubble Tea v2, which uah has since replaced with its own terminal layer ([TUI design](docs/design/tui.md#framework-revised-our-own-terminal-layer)). `go test -run '^$' -bench Markdown -benchmem ./internal/tui/render` measures the Markdown renderer. `uah compaction eval [session file or directory]`, a hidden command, compares the compaction strategies on recorded sessions and prints tables of numbers only; its tests hold the strategies to their bounds on a synthetic session ([internal/compaction](internal/compaction/README.md#measuring-compaction)). `uah compaction probe <plan.json>`, also hidden, asks a model questions after each compaction and has a judge score the answers, with real calls on the compaction lab's session copies; `--v1` checks offline that each probe sends the expected request ([probes](internal/compaction/README.md#probes-with-real-calls)).
 
-[`tools`](tools/README.md) lists every harness that measures uah, with how to run each and where its results go. `go run ./tools/perf` is the performance harness ([tools/perf](tools/perf/README.md)); compare a change with its baseline with `go run ./tools/perf -baseline tools/perf/baseline.json`:
+[`tools`](tools/README.md) lists every harness that measures uah, with how to run each and where its results go. For performance changes, [compare the base and candidate](tools/perf/README.md#run-it) on the same workload.
 
 <!-- memoria:import src="tools/README.md#summary" -->
-The harnesses that measure uah rather than test it: the performance harness (`go run ./tools/perf`), the agent benchmark against Codex (`go run ./tools/agentbench`), the compaction evaluation, and the TUI framework benchmark, with what each measures, how to run it, and where its results go.
+Use the performance harness to measure local costs and the agent benchmark to compare answers on coding tasks. The maintenance guides cover changes to models, API bindings and packages.
 <!-- /memoria:import -->
 
 ### Code map

@@ -2,7 +2,7 @@
 # Agent benchmark
 
 <!-- memoria:export id="summary" -->
-`go run ./tools/agentbench` runs a suite of small coding tasks with `uah exec` and `codex exec` on the same model and effort, checks each result, records each run's timeline (model requests, tool calls, their overlap, tokens), and writes JSON results and a markdown report that compares uah with Codex. It makes real model calls, except with `-dry`.
+`go run ./tools/agentbench` runs a suite of small coding tasks with `uah exec` and `codex exec` on the same model and effort, checks each result, records each run's timeline (model requests, tool calls, their overlap, tokens), and writes JSON results and a markdown report that compares uah with Codex. Running tasks uses real model calls. Use `-list` to inspect tasks or `-dry` to validate fixtures offline.
 <!-- /memoria:export -->
 
 The [performance harness](../perf/README.md) measures what uah costs around a fake model. This harness measures the agent: how long a task takes, how much of that time the model, the tools, or nothing was busy, and whether async tool calls bought anything over Codex's mostly serial loop. It is ledger item P7: the first half, the harness; the improvement loop runs on its results.
@@ -31,13 +31,25 @@ The uah binary is built from the working tree into the scratch directory at the 
 <!-- memoria:section id="usage" files="main.go bench/run.go bench/dry.go bench/ownerenv.go bench/harness.go" -->
 ## Run it
 
-Run every command from the repository root.
+Run from the repository root. Start offline. The dry run executes each fixture's checks on both the original files and the reference solution.
 
 ```sh
 go run ./tools/agentbench -list                     # the tasks, their tags, and what each exercises
-go run ./tools/agentbench -dry                      # validate every task: no model calls, about a minute
-go run ./tools/agentbench -tasks 'fix|slow' -effort low -repeat 1    # a subset on both harnesses
-go run ./tools/agentbench -repeat 3 -parallel 2 -max-runs 150        # the full suite
+go run ./tools/agentbench -dry                      # validate fixtures without model calls
+go run ./tools/agentbench -list -tasks '^ci-log-triage$'  # check one selection
+```
+
+The following example makes **real model calls**. It limits a fresh comparison to one task on each harness.
+
+```sh
+go run ./tools/agentbench -tasks '^ci-log-triage$' -max-runs 2
+```
+
+For a larger comparison, count one run per selected harness, task and repeat. Tasks tagged `uah-only` run only on UAH. The limit applies to runs still to do after resuming. Keep the cap within your budget and narrow the selection if needed.
+
+Read existing results without starting another run.
+
+```sh
 go run ./tools/agentbench -report                   # rewrite the report from the results file
 go run ./tools/agentbench -remeasure                # parse the saved runs again (after a parser or price change), then report
 go run ./tools/agentbench -turns -out R.jsonl        # the per-turn report of multi-message runs, and their requests
@@ -147,7 +159,7 @@ Codex cannot take a follow-up without keeping its session: `codex exec` takes on
 
 To add a task: write `repo/` as a user's repository would be (a README, tests that a developer would have), a `prompt` as the user would type it, without naming the hidden tests, a `check` that is deterministic and needs no network, and the `solution/` that passes it. Name each README in `repo/` and `solution/` `README.fixture.md`: the harness copies it into the workspace as `README.md` (`copyFixture`, `TestFixtureReadmes`), and Memoria, which takes every `README.md` for a document of uah's, does not track it. Then run `go run ./tools/agentbench -dry -tasks '^<name>$'`.
 
-Use `-list` to see the current task count and tags. The tag `slow` marks a task whose tests take 10 to 60 s, where a good agent works while they run; `subagents` marks work that splits across subagents (the `go-subagents-*` tasks ask for them, as a user must: uah, as Codex, spawns only when asked); `archetype` marks the ten taken from the kinds of work the owner's own sessions do most, as the mining of those sessions found them (P7), where the model's time, not the tools', is most of the wall time. Five are larger than the rest, as real sessions are: `large-repo` works in a vendored open-source project of a few hundred files where the agent must search for the place to change; `follow-up` marks several prompts in one session (and `uah-only`), and `chat` the five of six or seven messages written to measure what a chat's user turns cost (the [per-turn report](#the-per-turn-report)); `large-input` gives the agent megabytes to read; and `compaction` marks a session long enough to fill uah's context past its automatic compaction limit (90% of the model's window, about 245,000 tokens for gpt-6.1-sol). In the owner's sessions a compaction came only after 13 to 64 prompts and 145 to 414 model requests, so the long task is several prompts, each needing wide reading, in one context: a single prompt of logs did not do it, as the agent extracts what it needs with a script.
+Use `-list` to see the current tasks and tags. The tag `slow` marks a task whose tests take 10 to 60 s, where a good agent works while they run; `subagents` marks work that splits across subagents (the `go-subagents-*` tasks ask for them, as a user must: uah, as Codex, spawns only when asked); `archetype` marks the ten taken from the kinds of work the owner's own sessions do most, as the mining of those sessions found them (P7), where the model's time, not the tools', is most of the wall time. Five are larger than the rest, as real sessions are: `large-repo` works in a vendored open-source project of a few hundred files where the agent must search for the place to change; `follow-up` marks several prompts in one session (and `uah-only`), and `chat` the five of six or seven messages written to measure what a chat's user turns cost (the [per-turn report](#the-per-turn-report)); `large-input` gives the agent megabytes to read; and `compaction` marks a session long enough to fill uah's context past its automatic compaction limit (90% of the model's window, about 245,000 tokens for gpt-6.1-sol). In the owner's sessions a compaction came only after 13 to 64 prompts and 145 to 414 model requests, so the long task is several prompts, each needing wide reading, in one context: a single prompt of logs did not do it, as the agent extracts what it needs with a script.
 
 | Task | Tags | Exercises |
 | --- | --- | --- |
@@ -345,7 +357,7 @@ The cache outlived pauses of up to 30 minutes as often as short ones (about 9 in
 
 The estimate is uncached input, cached input, and output tokens at the `-price-*` rates, $1.25, $0.125, and $10 per million by default. Those are placeholders: no price for gpt-6.1-sol is published to the harness, and both CLIs here run on a ChatGPT login, where runs use the plan's limits rather than money. Use the token counts for comparisons; set the rates when an API price applies.
 
-As a scale, each smoke pass (two tasks, both harnesses, effort low, 4 runs) took 40 to 95 s a run, about 510,000 input tokens (85% cached) and 3,000 to 5,000 output tokens in all: under $0.20 at the default rates. A full pass of 35 tasks × 2 harnesses × 3 repeats is 210 runs (raise `-max-runs`): at low effort about 27 million input tokens, $10, and 4 hours at `-parallel 1`; at high effort expect two to four times the tokens and the time.
+In earlier smoke tests, two tasks on both harnesses took 40 to 95 seconds per run at low effort. The four runs together used about 510,000 input tokens (85% cached) and 3,000 to 5,000 output tokens. Estimate a larger comparison from a small sample of the same tasks and effort. [Check the selection](#run-it) before setting the run limit.
 <!-- /memoria:section -->
 
 ## The test
