@@ -52,13 +52,16 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 // hook or sandbox prompt. A restored call has no such request.
 type scriptRequestKey struct{}
 
-func (c *commands) requestScript(ctx context.Context) context.Context {
+type scriptRequest struct{ generation, revision uint64 }
+
+func (c *commands) requestScript(ctx context.Context, mode *modeCell) context.Context {
+	_, revision := mode.snapshot()
 	generation := c.computer.Generation()
 	if c.clearing != nil && c.clearing() {
 		return ctx
 	}
 
-	return context.WithValue(ctx, scriptRequestKey{}, generation)
+	return context.WithValue(ctx, scriptRequestKey{}, scriptRequest{generation, revision})
 }
 
 // A clear withdraws shell and desktop prompts together, including any
@@ -73,8 +76,8 @@ func (c *commands) forgetDesktop() {
 }
 
 func (c *commands) scriptAvailable(ctx context.Context) bool {
-	generation, ok := ctx.Value(scriptRequestKey{}).(uint64)
-	return c != nil && c.computer != nil && c.askScript != nil && ok && generation == c.computer.Generation()
+	request, ok := ctx.Value(scriptRequestKey{}).(scriptRequest)
+	return c != nil && c.computer != nil && c.askScript != nil && ok && request.generation == c.computer.Generation()
 }
 
 // Register the same cancellation for a clear and for a mode change. Both
@@ -82,8 +85,11 @@ func (c *commands) scriptAvailable(ctx context.Context) bool {
 func (c *commands) scriptDecision(ctx context.Context, mode *modeCell) (context.Context, context.CancelFunc) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	mode.mu.Lock()
+	defer mode.mu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
-	if !c.scriptAvailable(ctx) {
+	request, _ := ctx.Value(scriptRequestKey{}).(scriptRequest)
+	if !c.scriptAvailable(ctx) || request.revision != mode.revision {
 		cancel()
 		return ctx, cancel
 	}
@@ -91,12 +97,10 @@ func (c *commands) scriptDecision(ctx context.Context, mode *modeCell) (context.
 		c.pendingScripts = make(map[context.Context]context.CancelFunc)
 	}
 	c.pendingScripts[ctx] = cancel
-	mode.mu.Lock()
 	if mode.pendingScripts == nil {
 		mode.pendingScripts = make(map[context.Context]context.CancelFunc)
 	}
 	mode.pendingScripts[ctx] = cancel
-	mode.mu.Unlock()
 
 	return ctx, func() {
 		cancel()

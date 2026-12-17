@@ -119,17 +119,28 @@ func TestScriptReviewInvalidated(t *testing.T) {
 	}
 }
 
-func TestScriptModeChangeDuringPermissionHook(t *testing.T) {
+func TestScriptModeChangeDuringHook(t *testing.T) {
+	for _, event := range []hooks.Event{hooks.PreToolUse, hooks.PermissionRequest} {
+		t.Run(string(event), func(t *testing.T) { testScriptModeChangeDuringHook(t, event) })
+	}
+}
+
+func testScriptModeChangeDuringHook(t *testing.T, event hooks.Event) {
+	t.Helper()
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
 	requireScriptSandbox(t)
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch stale")}}, fakellm.Reply{Text: "done"})
-	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PermissionRequest, Matcher: "computer_use", Source: hooks.SourceUser,
+	matcher, next := "computer_use", approval.ModeAuto
+	if event == hooks.PreToolUse {
+		matcher, next = "Bash", approval.ModeYolo
+	}
+	runner, err := hooks.New([]hooks.Hook{{Event: event, Matcher: matcher, Source: hooks.SourceUser,
 		Command: `touch waiting; while [ ! -f release ]; do sleep 0.02; done`}}, nil, e.Workspace)
 	require.NoError(t, err)
 	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.Hooks = nil, true, runner })
-	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeWorkspace), Interactive: true, Hooks: runner})
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeWorkspace), Interactive: true, Yolo: true, Hooks: runner})
 	require.NoError(t, err)
 	defer s.Close()
 	ev := &events{t: t, s: s}
@@ -140,12 +151,12 @@ func TestScriptModeChangeDuringPermissionHook(t *testing.T) {
 
 		return err == nil
 	}, waitTimeout, 10*time.Millisecond)
-	_, err = s.SetSettings(e.settings().WithMode(approval.ModeAuto))
+	_, err = s.SetSettings(e.settings().WithMode(next))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0600))
-	event := ev.until("completion without a stale prompt", func(e core.Event) bool {
+	finished := ev.until("completion without a stale prompt", func(e core.Event) bool {
 		return isA[core.RunFinished](e) || isA[session.ApprovalRequested](e)
 	})
-	require.IsType(t, core.RunFinished{}, event)
+	require.IsType(t, core.RunFinished{}, finished)
 	require.NoFileExists(t, filepath.Join(e.Workspace, "stale"))
 }

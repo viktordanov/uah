@@ -304,7 +304,7 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 		return approval.Approve
 	}
 	done := make(chan string, 2)
-	ctx := c.requestScript(t.Context())
+	ctx := c.requestScript(t.Context(), &modeCell{})
 	// One command awaits shell escalation and the other awaits the script grant.
 	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
 		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
@@ -326,7 +326,7 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 		}
 	}
 	require.False(t, c.scriptAvailable(ctx))
-	require.True(t, c.scriptAvailable(c.requestScript(t.Context())))
+	require.True(t, c.scriptAvailable(c.requestScript(t.Context(), &modeCell{})))
 }
 
 func TestScriptModeChangeAfterDecision(t *testing.T) {
@@ -337,7 +337,7 @@ func TestScriptModeChangeAfterDecision(t *testing.T) {
 		c.askScript = func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }
 		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
 		call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
-		run := b.decide(c.requestScript(t.Context()), call)
+		run := b.decide(c.requestScript(t.Context(), b.mode), call)
 		b.mode.set(approval.ModeReadOnly)
 		tc := &shellPlanContext{}
 		require.Contains(t, run(tc).Error, "mode changed")
@@ -368,7 +368,7 @@ func TestScriptInvalidatedDuringPreparation(t *testing.T) {
 			}
 			call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
 			tc := &shellPlanContext{}
-			status := b.decide(c.requestScript(t.Context()), call)(tc)
+			status := b.decide(c.requestScript(t.Context(), b.mode), call)(tc)
 			require.Empty(t, tc.specs)
 			require.Empty(t, c.approved)
 			require.Empty(t, status.WaitingFor)
@@ -397,7 +397,7 @@ func TestScriptModeChangeDuringShellApproval(t *testing.T) {
 	}
 	call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test","sandbox_permissions":"require_escalated"}`}
 	tc := &shellPlanContext{}
-	status := b.decide(c.requestScript(t.Context()), call)(tc)
+	status := b.decide(c.requestScript(t.Context(), b.mode), call)(tc)
 	require.Contains(t, status.Error, "mode changed")
 	require.Empty(t, tc.specs)
 	require.Zero(t, prompts.Load())

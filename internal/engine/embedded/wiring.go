@@ -238,7 +238,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	comp.afterTool.session = opts.Started != nil
 	s.store.AddObserver(comp.recordAfterTool)
 	prefetch.clearing = comp.clearing
-	w.commands.attachDesktop(prefetch, comp, opts.ScriptedDesktopFinished)
+	w.commands.attachDesktop(prefetch, comp, w.mode, opts.ScriptedDesktopFinished)
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
