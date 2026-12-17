@@ -217,7 +217,16 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// Desktop calls must run alone. A sibling job can wake the model
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
-	for _, call := range calls {
+	// The coordinator keeps the last call of a repeated ID. Decide only
+	// that one, so no prompt or hook runs for a call that never will.
+	last := make(map[string]int, len(calls))
+	for i, call := range calls {
+		last[call.CallID] = i
+	}
+	for i, call := range calls {
+		if last[call.CallID] != i {
+			continue
+		}
 		desktop := p.running != nil && call.Name == mcp.ComputerTool
 		if desktop && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
 			continue
