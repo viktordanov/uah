@@ -75,7 +75,7 @@ func (c *compactor) reserveClear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.cancelBackgroundLocked()
-	c.invalidateDesktop()
+	c.acceptClear()
 	if c.clear == nil || c.clear.ready == nil {
 		c.clear = &liveClear{ready: make(chan struct{})}
 	}

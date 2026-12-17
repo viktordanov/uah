@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/viktordanov/uah-core/harness/llm"
@@ -185,15 +184,6 @@ func (w *wiring) sandboxedBash(req core.Request, opsDir, realShell string) (tool
 // available reports whether this system has a sandbox.
 func (b sandboxedBash) available() bool { return b.boxes != nil }
 
-// current is the sandbox mode the next command runs in and its
-// translator: the unsandboxed one in yolo mode or without a sandbox.
-func (b sandboxedBash) current() (sandbox.Mode, sandboxShell, error) {
-	mode := b.mode.get().Sandbox()
-	box, err := b.box(mode)
-
-	return mode, box, err
-}
-
 // box is the mode's translator for the grants as they are now.
 func (b sandboxedBash) box(mode sandbox.Mode) (sandboxShell, error) {
 	if b.boxes != nil {
@@ -213,27 +203,26 @@ func (b sandboxedBash) Translate(ctx tool.Context, call llm.ToolCall) tool.CallS
 
 // decide asks the approver how the command runs, under ctx.
 func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
-	args, refused := checkBash(call.Arguments, func(args bashargs.Args) bool {
-		return !args.Background && strings.TrimSpace(args.Justification) != "" && b.commands.scriptAvailable(ctx)
-	})
+	gate := b.commands.desktopGate(b.mode)
+	args, refused := checkBash(ctx, call.Arguments, gate)
 	if refused != "" {
 		return refuse(tool.ErrorStatus(refused, 0))
 	}
-
-	if args.Desktop {
-		var cancel context.CancelFunc
-		ctx, cancel = b.commands.scriptDecision(ctx)
-		defer cancel()
-		if ctx.Err() != nil {
-			return refuse(tool.ErrorStatus("desktop context changed before approval", 0))
-		}
+	desktop, ctx, done, err := gate.begin(ctx, args)
+	defer done()
+	if err != nil {
+		return refuse(tool.ErrorStatus(err.Error(), 0))
 	}
 
-	return b.decideCommand(ctx, call, args)
+	return b.decideCommand(ctx, call, args, desktop)
 }
 
-func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, args bashargs.Args) submit {
-	mode, box, err := b.current()
+// decideCommand decides the call; desktop is its gate when it uses the
+// desktop, else nil.
+func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, args bashargs.Args, desktop *desktopGate) submit {
+	permission, revision := b.mode.snapshot()
+	mode := permission.Sandbox()
+	box, err := b.box(mode)
 	sandboxed := box.shell != ""
 	escalated := args.Permissions == permEscalated && sandboxed
 	if err == nil && escalated && b.grantWorktrees(mode, args.Command) {
@@ -246,13 +235,13 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 		return refuse(tool.ErrorStatus(err.Error(), 0))
 	}
 	background := b.background && args.Background
-	if run, ok := b.killOwn(call, args.Command, sandboxed); ok && !background && !args.Desktop {
+	if run, ok := b.killOwn(call, args.Command, sandboxed); ok && !background && desktop.ownKill() {
 		return run
 	}
 	d := b.approver.Decide(ctx, approval.Request{
 		Command: args.Command, Cwd: b.cwd, Justification: args.Justification, PrefixRule: args.PrefixRule,
 		Escalated: escalated,
-		NoSandbox: !sandboxed && mode != sandbox.FullAccess, Bypass: b.mode.get().AsksNoOne(),
+		NoSandbox: !sandboxed && mode != sandbox.FullAccess, Bypass: permission.AsksNoOne(),
 		Approved: hookAllowed(ctx),
 	}, b.ask)
 	if d.Run == approval.Deny {
@@ -262,22 +251,20 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 		_, _ = fmt.Fprintf(b.warn, "embedded: %s\n", d.Reason)
 	}
 
-	var script *approvedCommand
-	if args.Desktop {
-		var reason string
-		script, reason = b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments, b.cwd)
-		if script == nil {
-			return refuse(tool.ErrorStatus(reason, 0))
-		}
+	guard, err := desktop.decide(ctx, call, args, b.cwd, d, sandboxed, revision)
+	if err != nil {
+		return refuse(tool.ErrorStatus(err.Error(), 0))
 	}
 
-	return b.submitCommand(call, args.Command, script, mode, background, d)
+	return b.submitCommand(call, args.Command, guard, mode, background, d)
 }
 
-func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *approvedCommand, mode sandbox.Mode, background bool, d approval.Decision) submit {
+// submitCommand launches the approved command; guard is a desktop
+// call's launch guard, else nil.
+func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, guard *approvedCommand, mode sandbox.Mode, background bool, d approval.Decision) submit {
 	switch d.Run {
 	case approval.Unsandboxed:
-		return b.withCache(command, script, func() (submit, error) {
+		return b.withCache(command, guard, func() (submit, error) {
 			return func(tc tool.Context) tool.CallStatus {
 				if background {
 					return startShell(tc, call.CallID, command, b.plainShell, b.cwd)
@@ -289,7 +276,7 @@ func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *
 	case approval.Sandboxed:
 		// The shell for the grants when the command starts, not when it
 		// was decided: one dropped meanwhile must not reach it.
-		return b.withCache(command, script, func() (submit, error) {
+		return b.withCache(command, guard, func() (submit, error) {
 			box, err := b.box(mode)
 			if err != nil {
 				return nil, err
@@ -310,13 +297,13 @@ func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *
 }
 
 // Prepare a requested cache only when an approved command actually
-// starts. Prefetch and denied requests leave scratch untouched. A desktop
-// approval is checked after that preparation and the shell's, which can
-// block, right before the launch submits the shell.
-func (b sandboxedBash) withCache(command string, script *approvedCommand, prepare func() (submit, error)) submit {
+// starts. Prefetch and denied requests leave scratch untouched. The
+// launch guard is checked after that preparation and the shell's, which
+// can block, right before the launch submits the shell.
+func (b sandboxedBash) withCache(command string, guard *approvedCommand, prepare func() (submit, error)) submit {
 	return func(tc tool.Context) tool.CallStatus {
-		if script != nil && !script.live() {
-			return tool.ErrorStatus(errDesktopChanged.Error(), 0)
+		if err := guard.ready(); err != nil {
+			return tool.ErrorStatus(err.Error(), 0)
 		}
 		if b.cache != nil {
 			if err := b.cache(command); err != nil {
@@ -327,14 +314,8 @@ func (b sandboxedBash) withCache(command string, script *approvedCommand, prepar
 		if err != nil {
 			return tool.ErrorStatus(err.Error(), 0)
 		}
-		if script != nil {
-			if err := script.check(); err != nil {
-				return tool.ErrorStatus(err.Error(), 0)
-			}
-			tc = desktopSubmit{Context: tc, commands: b.commands, approved: script}
-		}
 
-		return launch(tc)
+		return guard.launch(tc, b.commands, launch)
 	}
 }
 

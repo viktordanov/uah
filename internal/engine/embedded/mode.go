@@ -22,9 +22,10 @@ import (
 // command, the switcher for each model request, and the ask for each
 // approval, so Run.SetMode applies from the next of each.
 type modeCell struct {
-	mu       sync.Mutex
-	mode     approval.Mode
-	revision uint64
+	mu             sync.Mutex
+	mode           approval.Mode
+	revision       uint64
+	pendingScripts map[context.Context]context.CancelFunc
 }
 
 // newModeCell starts with the run's mode, else the configured sandbox's.
@@ -57,6 +58,9 @@ func (c *modeCell) set(m approval.Mode) {
 	if c.mode != m {
 		c.mode = m
 		c.revision++
+		for _, cancel := range c.pendingScripts {
+			cancel()
+		}
 	}
 }
 

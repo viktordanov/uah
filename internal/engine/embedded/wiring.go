@@ -78,7 +78,9 @@ type wiring struct {
 	// notify reaches the session after the run ends (nil: emit only).
 	notify func(core.Event)
 	ask    approval.Ask
-	// askHuman never delegates desktop access to the reviewer or scope rules.
+	// reviewScript is the reviewer before command allow rules or scope grants.
+	reviewScript approval.Ask
+	// askHuman keeps application consent independent in all modes.
 	askHuman approval.Ask
 	// askAnytime asks the user also after the run ends: subagents' approvals
 	// go to it, after their own auto-review.
@@ -179,6 +181,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if w.e.cfg.AutoReview || w.ask != nil || w.mode.get().ReviewerDecides() {
 		w.ask = w.reviewedAsk(sw, req) //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 	}
+	w.reviewScript = w.ask
 	if sc := w.e.scope(req.SessionID); sc != nil && sc.NeverAsk {
 		w.ask = neverAsk
 	} else if sc != nil && len(sc.Approve) > 0 {
@@ -236,7 +239,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	comp.afterTool.session = opts.Started != nil
 	s.store.AddObserver(comp.recordAfterTool)
 	prefetch.clearing = comp.clearing
-	w.commands.attachDesktop(prefetch, comp, opts.ScriptedDesktopFinished)
+	w.commands.attachDesktop(prefetch, comp, w.mode, opts.ScriptedDesktopFinished)
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)
 	if err != nil {
@@ -253,6 +256,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		builder.AddTool(t)
 	}
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
+	snapshotID := s.store.AddObserver(prefetch.snapshot)
 	observerID := s.store.AddObserver(obs.observe)
 	historyID := s.store.AddObserver(comp.history.record)
 	deliveryID := s.store.AddObserver(agentCalls.observe)
@@ -283,6 +287,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		agentCalls.releaseWaits()
 		s.store.RemoveObserver(historyID)
 		s.store.RemoveObserver(observerID)
+		s.store.RemoveObserver(snapshotID)
 	})
 
 	return a, nil
@@ -438,6 +443,12 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	}
 	if desktop := w.mcpRun.computer; desktop != nil {
 		c.forgetDesktop = desktop.ForgetObservation
+	}
+	// A clear accepted between runs starts this run; a live one is
+	// recorded at acceptance (acceptClear).
+	c.markDiscarded = w.e.transcript(w.l.Request.SessionID).markDiscarded
+	if first == compaction.TriggerClear {
+		c.markDiscarded()
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary

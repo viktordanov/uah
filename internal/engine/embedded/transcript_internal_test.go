@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -8,10 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uagent/harness"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/mcp"
@@ -165,7 +169,7 @@ func TestTranscript_BoundedHistoryRendersTheSameReview(t *testing.T) {
 			tr.observe(core.UserMessage{ID: "uah-submitted-4-id", Text: "task\n\nattached report"})
 			// A completed call's ID can be reused. Tool names are never cut.
 			tr.observe(core.ToolCalled{CallID: "a", Name: "mcp__docs__read", Arguments: "next"})
-			got := reviewRequest(tr, core.Request{}, approval.Prompt{Command: long}, "", nil)
+			got := reviewRequest(tr, core.Request{}, approval.Prompt{Command: long}, "", reviewTools{})
 			assert.Equal(t, long, got.Action.Command)
 			want := got
 			want.Transcript = review.Transcript{Entries: []review.Entry{
@@ -200,4 +204,67 @@ func TestTranscript_BoundedHistoryRendersTheSameReview(t *testing.T) {
 			assert.Equal(t, got.Transcript.Entries[0], *tail.First)
 		})
 	}
+}
+
+// TestClearAcceptanceMarksCleared: a clear is recorded when it is
+// accepted, live or when it starts a run, and stays.
+func TestClearAcceptanceMarksCleared(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	c := &compactor{markDiscarded: tr.markDiscarded}
+	c.requestCompaction(compaction.TriggerManual, "", "")
+	assert.False(t, tr.discardedContext(), "compaction is no clear")
+	c.requestCompaction(compaction.TriggerClear, "", "")
+	assert.True(t, tr.discardedContext())
+	tr.observe(core.UserMessage{Text: "new task"})
+	assert.True(t, tr.discardedContext(), "sticky for the session")
+}
+
+// TestScriptPermission_ClearedGoesToTheUser: after a /clear in the
+// session, an Auto script goes to the user's prompt (the session shows it
+// after the PermissionRequest hooks, once), never to the reviewer, whose
+// transcript still holds the discarded context. YOLO is unaffected.
+func TestScriptPermission_ClearedGoesToTheUser(t *testing.T) {
+	var prompts []approval.Prompt
+	reviews := 0
+	w := &wiring{e: New(Config{}), mode: &modeCell{mode: approval.ModeAuto}, l: harness.Launch{Request: core.Request{SessionID: "s"}}}
+	w.askHuman = func(_ context.Context, p approval.Prompt) approval.Answer {
+		prompts = append(prompts, p)
+		return approval.Decline
+	}
+	w.reviewScript = func(context.Context, approval.Prompt) approval.Answer { reviews++; return approval.Approve }
+	ask := w.scriptPermission("")
+	ask(t.Context(), approval.Prompt{ComputerUse: true})
+	require.Len(t, prompts, 1)
+	assert.Equal(t, approval.Approve, prompts[0].ScriptDecision(t.Context()), "before the clear the reviewer decides")
+	w.e.transcript("s").observe(core.UserMessage{Text: "send those emails from Mail"})
+	w.e.transcript("s").markDiscarded()
+	ask(t.Context(), approval.Prompt{ComputerUse: true})
+
+	require.Len(t, prompts, 2)
+	reason, ok := prompts[1].ScriptDecision(t.Context()).AskReason()
+	assert.True(t, ok, "the user decides")
+	assert.Contains(t, reason, "cleared")
+	assert.Equal(t, 1, reviews, "no review after the clear")
+
+	w.mode.set(approval.ModeYolo)
+	ask(t.Context(), approval.Prompt{ComputerUse: true})
+	require.Len(t, prompts, 3)
+	assert.Equal(t, approval.Approve, prompts[2].ScriptDecision(t.Context()))
+}
+
+// TestPrefetchSnapshotsBeforePublishing: a response's desktop request is
+// taken as it is persisted, before the observer shows its calls, so a
+// mode change after that does not apply to them.
+func TestPrefetchSnapshotsBeforePublishing(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	mode := &modeCell{mode: approval.ModeWorkspace}
+	_, before := mode.snapshot()
+	p := &prefetcher{ctx: t.Context(), sessionID: "s", scriptContext: func() func(context.Context) context.Context { return c.requestScripts(mode) }}
+	p.snapshot("s", sessionstore.Item{Kind: sessionstore.ItemModelResponse})
+	mode.set(approval.ModeAuto)
+	request, ok := scriptRequestOf(p.script(t.Context()))
+	require.True(t, ok)
+	assert.Equal(t, before, request.revision)
 }

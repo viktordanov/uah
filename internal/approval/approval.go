@@ -119,7 +119,9 @@ func ValidComputerID(id string) bool {
 
 // Prompt is what the user is asked.
 type Prompt struct {
-	// ComputerUse requires the user's consent, even if a hook allows it.
+	// A hook cannot grant Computer Use. For an explicit script request
+	// the engine can supply a mode decision after hooks; never for an app.
+	ScriptDecision func(context.Context) Answer `json:"-"`
 	ComputerUse    bool
 	ComputerAccess ComputerAccess
 	Command        string
@@ -165,6 +167,17 @@ const declinePrefix = "decline: "
 // DeclineBecause declines with a reason the model hears, such as an
 // auto-reviewer's, instead of "the user declined".
 func DeclineBecause(reason string) Answer { return Answer(declinePrefix + reason) }
+
+// askPrefix starts a ScriptDecision's answer that leaves the script to
+// the user, with the reason shown in the prompt.
+const askPrefix = "ask: "
+
+// AskUserBecause is a ScriptDecision's answer that shows the user the
+// script prompt after all, with the reason.
+func AskUserBecause(reason string) Answer { return Answer(askPrefix + reason) }
+
+// AskReason is the reason an AskUserBecause answer carries.
+func (a Answer) AskReason() (string, bool) { return strings.CutPrefix(string(a), askPrefix) }
 
 // Approved reports whether the answer lets the command run.
 func (a Answer) Approved() bool {

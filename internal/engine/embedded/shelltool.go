@@ -275,7 +275,7 @@ type plainBackground struct {
 // Translate runs the call as a background shell or a foreground command.
 // Without a sandbox there is no desktop bridge, so computer_use is refused.
 func (b plainBackground) Translate(tc tool.Context, call llm.ToolCall) tool.CallStatus {
-	args, refused := checkBash(call.Arguments, nil)
+	args, refused := checkBash(context.Background(), call.Arguments, nil)
 	if refused != "" {
 		return tool.ErrorStatus(refused, 0)
 	}
@@ -289,8 +289,8 @@ func (b plainBackground) Translate(tc tool.Context, call llm.ToolCall) tool.Call
 // checkBash reads a Bash call before either launch path, plain or
 // sandboxed, so both refuse the same calls before any hook, prompt or
 // shell: arguments the runner would refuse or read otherwise, and
-// computer_use unless desktop allows it (nil allows none).
-func checkBash(arguments string, desktop func(bashargs.Args) bool) (bashargs.Args, string) {
+// computer_use unless the desktop gate admits it (nil admits none).
+func checkBash(ctx context.Context, arguments string, desktop *desktopGate) (bashargs.Args, string) {
 	args, err := bashargs.Decode(arguments)
 	switch {
 	case errors.Is(err, bashargs.ErrAmbiguous):
@@ -299,7 +299,7 @@ func checkBash(arguments string, desktop func(bashargs.Args) bool) (bashargs.Arg
 		return args, "invalid Bash arguments: " + err.Error()
 	case args.Command == "":
 		return args, `bash argument "command" must be set`
-	case args.Desktop && (desktop == nil || !desktop(args)):
+	case args.Desktop && !desktop.admits(ctx, args):
 		return args, "computer_use requires a new foreground Bash call with a justification and an active desktop bridge"
 	}
 

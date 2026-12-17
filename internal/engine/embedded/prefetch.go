@@ -55,9 +55,13 @@ type prefetcher struct {
 	sessionID session.ID
 	// note, when set, records a response's calls for the auto-reviewer
 	// before the decisions start.
-	note          func([]llm.ToolCall)
-	clearing      func() bool
-	scriptContext func(context.Context) context.Context
+	note     func([]llm.ToolCall)
+	clearing func() bool
+	// scriptContext snapshots, once per response, the desktop request its
+	// Bash calls make; snapshot takes it before the observer publishes the
+	// response (script).
+	scriptContext func() func(context.Context) context.Context
+	script        func(context.Context) context.Context
 
 	mu               sync.Mutex
 	pending          map[string]*decision
@@ -118,6 +122,19 @@ func desktopOperation(op operation.Operation) bool {
 	var plan mcpPlan
 
 	return json.Unmarshal(state.Plan.Data, &plan) == nil && plan.Op == mcp.ComputerTool
+}
+
+// snapshot takes the desktop request of a response as it is persisted,
+// before the observer shows its calls: a mode change after that cannot
+// apply to them.
+func (p *prefetcher) snapshot(id session.ID, item sessionstore.Item) {
+	if id != p.sessionID || item.Kind != sessionstore.ItemModelResponse || p.scriptContext == nil {
+		return
+	}
+	script := p.scriptContext()
+	p.mu.Lock()
+	p.script = script
+	p.mu.Unlock()
 }
 
 // observe starts the decisions when the coordinator stores a model
@@ -217,6 +234,9 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// Desktop calls must run alone. A sibling job can wake the model
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
+	// One snapshot for the response, before any sibling's decision starts.
+	script := p.script
+	p.script = nil
 	for _, call := range scheduled(calls) {
 		desktop := p.running != nil && call.Name == mcp.ComputerTool
 		if desktop && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
@@ -233,8 +253,8 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(p.ctx)
-		if call.Name == tool.BashName && p.scriptContext != nil {
-			ctx = p.scriptContext(ctx)
+		if call.Name == tool.BashName && script != nil {
+			ctx = script(ctx)
 		}
 		d := &decision{call: call, cancel: cancel, done: make(chan struct{})}
 		p.pending[call.CallID] = d

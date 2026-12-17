@@ -323,3 +323,151 @@ func TestReview_RunsReadOnlyCommands(t *testing.T) {
 	assert.Contains(t, reqs[1].ToolOutputs[0], "Process exited with code 0")
 	assert.Contains(t, reqs[1].ToolOutputs[0], "main.o")
 }
+
+// TestReview_DesktopEvidence: a desktop review's verdict carries the file
+// reads of every attempt, also one whose answer was malformed, and the
+// next desktop review starts a conversation of its own, so no earlier
+// read_file result stands in for a pinned one.
+func TestReview_DesktopEvidence(t *testing.T) {
+	allow := fakellm.Reply{Text: `{"outcome":"allow"}`}
+	r, srv := newReviewer(t, fakellm.Reply{Calls: []fakellm.Call{{Name: "read_file", Args: `{"path":"task.sh"}`}}},
+		fakellm.Reply{Text: "allow"}, allow, allow)
+	req := sample()
+	req.Conversation = &review.Conversation{}
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(context.Context, string) (string, string, []byte, error) {
+		return "/ws/task.sh", "/ws/task.sh", []byte("touch x\n"), nil
+	}
+	ctx := context.Background()
+
+	v, err := r.Review(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, review.Allow, v.Outcome)
+	require.Len(t, v.Evidence, 1, "the malformed attempt's read")
+	assert.False(t, v.Evidence[0].Partial)
+
+	v, err = r.Review(ctx, req)
+	require.NoError(t, err)
+	assert.False(t, v.Delta, "a fresh conversation")
+	assert.Empty(t, v.Evidence)
+	reqs := srv.Requests()
+	assert.Len(t, reqs[len(reqs)-1].UserTexts, 1)
+}
+
+// TestReview_CoverageIsTheDecidingAttempts: reads of an attempt whose
+// answer was malformed do not add to what the retry saw.
+func TestReview_CoverageIsTheDecidingAttempts(t *testing.T) {
+	read := func(args string) fakellm.Reply {
+		return fakellm.Reply{Calls: []fakellm.Call{{Name: "read_file", Args: args}}}
+	}
+	r, _ := newReviewer(t, read(`{"path":"task.sh","limit":1}`), fakellm.Reply{Text: "allow"},
+		read(`{"path":"task.sh","offset":2}`), fakellm.Reply{Text: `{"outcome":"allow"}`})
+	req := sample()
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(context.Context, string) (string, string, []byte, error) {
+		return "/ws/task.sh", "/ws/task.sh", []byte("one\ntwo\n"), nil
+	}
+
+	v, err := r.Review(context.Background(), req)
+	require.NoError(t, err)
+	require.Len(t, v.Evidence, 1, "one check per path and content")
+	assert.True(t, v.Evidence[0].Partial, "the retry saw only line 2; the earlier read only pins the hash")
+}
+
+// TestReview_ReadsShareTheDeadline: a read_file runs within what is left
+// of the review's deadline, and a review whose commands used it up denies
+// without calling the model again.
+func TestReview_ReadsShareTheDeadline(t *testing.T) {
+	srv := fakellm.New(t, fakellm.Reply{Calls: []fakellm.Call{{Name: "read_file", Args: `{"path":"task.sh"}`}}},
+		fakellm.Reply{Text: `{"outcome":"allow"}`})
+	r := review.New(client(t, srv), review.Config{Model: "m", Timeout: 300 * time.Millisecond})
+	req := sample()
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(ctx context.Context, _ string) (string, string, []byte, error) {
+		<-ctx.Done()
+
+		return "/ws/task.sh", "/ws/task.sh", []byte("touch x\n"), nil
+	}
+	start := time.Now()
+
+	v, err := r.Review(context.Background(), req)
+
+	require.NoError(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second, "the read stops at the review's deadline, not after its own 10 seconds")
+	assert.Equal(t, review.Deny, v.Outcome)
+	assert.True(t, v.Failed)
+	assert.Contains(t, v.Reason, "did not finish before its deadline")
+	assert.Len(t, srv.Requests(), 1, "no model call after the deadline")
+}
+
+// TestReview_BreakerCountsTheSettledVerdict: an allow that Settle turns
+// into a deny counts as a denial, so the breaker opens after three.
+func TestReview_BreakerCountsTheSettledVerdict(t *testing.T) {
+	allow := fakellm.Reply{Text: `{"outcome":"allow"}`}
+	r, srv := newReviewer(t, allow, allow, allow, allow)
+	req := sample()
+	req.Settle = func(_ context.Context, v review.Verdict) review.Verdict {
+		v.Outcome, v.Reason = review.Deny, "script changed after review"
+
+		return v
+	}
+
+	for range 3 {
+		v, err := r.Review(context.Background(), req)
+		require.NoError(t, err)
+		require.Equal(t, review.Deny, v.Outcome)
+	}
+	v, err := r.Review(context.Background(), req)
+
+	require.NoError(t, err)
+	assert.Equal(t, review.AskUser, v.Outcome)
+	assert.Len(t, srv.Requests(), 3, "the open breaker calls no model")
+}
+
+// TestReview_CancelStopsToolDispatch: once a review is cancelled, the
+// tool calls left in the model's answer are not dispatched.
+func TestReview_CancelStopsToolDispatch(t *testing.T) {
+	read := fakellm.Call{Name: "read_file", Args: `{"path":"task.sh"}`}
+	r, _ := newReviewer(t, fakellm.Reply{Calls: []fakellm.Call{read, read}}, fakellm.Reply{Text: `{"outcome":"allow"}`})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reads := 0
+	req := sample()
+	req.Action.DesktopScript = true
+	req.Run = func(context.Context, string, string) (string, int, error) { return "", 0, nil }
+	req.Read = func(context.Context, string) (string, string, []byte, error) {
+		reads++
+		cancel()
+
+		return "/ws/task.sh", "/ws/task.sh", []byte("touch x\n"), nil
+	}
+
+	_, err := r.Review(ctx, req)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, reads)
+}
+
+// TestReview_SettleKeepsTheDeadline: settlement runs within the review's
+// deadline, and an allow that settles after it is a fail-closed deny.
+func TestReview_SettleKeepsTheDeadline(t *testing.T) {
+	srv := fakellm.New(t, fakellm.Reply{Text: `{"outcome":"allow"}`})
+	r := review.New(client(t, srv), review.Config{Model: "codex-auto-review", Effort: llm.ReasoningEffortLow, Timeout: 200 * time.Millisecond})
+	req := sample()
+	req.Settle = func(ctx context.Context, v review.Verdict) review.Verdict {
+		_, ok := ctx.Deadline()
+		assert.True(t, ok, "settlement gets the review's deadline")
+		<-ctx.Done()
+
+		return v
+	}
+
+	v, err := r.Review(context.Background(), req)
+
+	require.NoError(t, err)
+	assert.Equal(t, review.Deny, v.Outcome)
+	assert.True(t, v.Failed)
+}

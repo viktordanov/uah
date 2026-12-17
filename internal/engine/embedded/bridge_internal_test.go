@@ -18,6 +18,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/tool/bash"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
@@ -304,7 +305,7 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 		return approval.Approve
 	}
 	done := make(chan string, 2)
-	ctx := c.requestScript(t.Context())
+	ctx := c.requestScript(t.Context(), &modeCell{})
 	// One command awaits shell escalation and the other awaits the script grant.
 	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
 		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
@@ -326,7 +327,81 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 		}
 	}
 	require.False(t, c.scriptAvailable(ctx))
-	require.True(t, c.scriptAvailable(c.requestScript(t.Context())))
+	require.True(t, c.scriptAvailable(c.requestScript(t.Context(), &modeCell{})))
+}
+
+func TestScriptModeChangeAfterDecision(t *testing.T) {
+	for _, mode := range []approval.Mode{approval.ModeAuto, approval.ModeYolo} {
+		c := newCommands(t.Context(), 0)
+		c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+		t.Cleanup(func() { c.computer.Close() })
+		c.askScript = func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }
+		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
+		call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
+		run := b.decide(c.requestScript(t.Context(), b.mode), call)
+		b.mode.set(approval.ModeReadOnly)
+		tc := &shellPlanContext{}
+		require.Contains(t, run(tc).Error, "mode changed")
+		require.Empty(t, tc.specs)
+	}
+}
+
+func TestScriptInvalidatedDuringPreparation(t *testing.T) {
+	for _, change := range []string{"mode", "clear"} {
+		t.Run(change, func(t *testing.T) {
+			c := newCommands(t.Context(), 0)
+			c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+			defer c.computer.Close()
+			c.askScript = func(context.Context, approval.Prompt) approval.Answer { return approval.Approve }
+			mode := &modeCell{mode: approval.ModeYolo}
+			b := sandboxedBash{
+				Translator: bash.New(bash.Config{Shell: "/bin/sh", Directory: t.TempDir(), BaseDirectory: t.TempDir()}),
+				mode:       mode, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}),
+				cache: func(string) error {
+					if change == "mode" {
+						mode.set(approval.ModeReadOnly)
+					} else {
+						c.forgetDesktop()
+					}
+
+					return nil
+				},
+			}
+			call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
+			tc := &shellPlanContext{}
+			status := b.decide(c.requestScript(t.Context(), b.mode), call)(tc)
+			require.Empty(t, tc.specs)
+			require.Empty(t, c.approved)
+			require.Empty(t, status.WaitingFor)
+			require.Contains(t, status.Error, "changed")
+		})
+	}
+}
+
+func TestScriptModeChangeDuringShellApproval(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	var prompts atomic.Int64
+	c.askScript = func(context.Context, approval.Prompt) approval.Answer {
+		prompts.Add(1)
+
+		return approval.Approve
+	}
+	mode := &modeCell{mode: approval.ModeAuto}
+	b := sandboxedBash{mode: mode, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}),
+		ask: func(context.Context, approval.Prompt) approval.Answer {
+			mode.set(approval.ModeWorkspace)
+
+			return approval.Approve
+		},
+	}
+	call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test","sandbox_permissions":"require_escalated"}`}
+	tc := &shellPlanContext{}
+	status := b.decide(c.requestScript(t.Context(), b.mode), call)(tc)
+	require.Contains(t, status.Error, "mode changed")
+	require.Empty(t, tc.specs)
+	require.Zero(t, prompts.Load())
 }
 
 // TestApprovedCommandCheck: the one check before submission refuses a

@@ -88,3 +88,15 @@ func TestClearBlocksStartingDesktopGrant(t *testing.T) {
 	s.onAsk(ask)
 	require.Equal(t, approval.ApproveAppSession, <-reply)
 }
+
+func TestCanceledScriptSkipsAutoDecision(t *testing.T) {
+	s := Session{interactive: true}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	answer := s.askFunc(false)(ctx, approval.Prompt{ComputerUse: true, ScriptDecision: func(context.Context) approval.Answer {
+		t.Fatal("started a canceled script review")
+
+		return approval.Approve
+	}})
+	require.Equal(t, approval.Decline, answer)
+}

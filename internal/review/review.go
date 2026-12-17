@@ -63,6 +63,8 @@ const (
 
 // Action is what the agent wants to do.
 type Action struct {
+	// DesktopScript requests the additional review policy for desktop-capable Bash.
+	DesktopScript bool
 	// Tool is the tool name, such as Bash.
 	Tool    string
 	Command string
@@ -97,6 +99,13 @@ type Request struct {
 	// Run, when set, runs the reviewer's read-only commands; without it,
 	// the reviewer has no tools.
 	Run Runner
+	// Read, when set with Run, gives the reviewer read_file, whose reads
+	// the verdict returns as Evidence.
+	Read Reader
+	// Settle, when set, turns the model's verdict into the final one (a
+	// desktop allow whose pinned files changed is a deny) before the
+	// circuit breaker counts it.
+	Settle func(context.Context, Verdict) Verdict
 }
 
 // Verdict is the result of a review.
@@ -119,6 +128,9 @@ type Verdict struct {
 	Delta    bool
 	Forked   bool
 	Commands int
+	// Evidence is the files the reviewer read with read_file in the
+	// review that decided, latest read of a path last.
+	Evidence []FileEvidence
 }
 
 // Config is the reviewer's model, budget, and policy.
@@ -170,9 +182,23 @@ func (r *Reviewer) Review(ctx context.Context, req Request) (Verdict, error) {
 	if open {
 		return Verdict{Outcome: AskUser, Reason: "auto-review denied too many actions in a row; the user decides"}, nil
 	}
-	v := r.review(ctx, req)
+	// The deadline bounds the whole review, settlement included: every
+	// model call and every command, a read_file among them, runs within
+	// what is left of it.
+	deadline := time.Now().Add(r.cfg.Timeout)
+	rctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	v := r.review(rctx, req, deadline)
+	if req.Settle != nil && rctx.Err() == nil {
+		v = req.Settle(rctx, v)
+	}
 	if ctx.Err() != nil {
 		return Verdict{}, fmt.Errorf("failed to review: %w", ctx.Err())
+	}
+	if err := rctx.Err(); err != nil && !v.Failed {
+		late := failed(err, v.Usage)
+		late.Delta, late.Forked, late.Commands = v.Delta, v.Forked, v.Commands
+		v = late
 	}
 	r.mu.Lock()
 	r.breaker.Record(v.Outcome == Deny)
@@ -188,10 +214,16 @@ func (r *Reviewer) Reset() {
 	r.mu.Unlock()
 }
 
-func (r *Reviewer) review(ctx context.Context, req Request) Verdict {
+func (r *Reviewer) review(ctx context.Context, req Request, deadline time.Time) Verdict {
 	instructions := Instructions(cmp.Or(req.Policy, r.cfg.Policy), req.Run != nil)
+	if req.Action.DesktopScript {
+		instructions += `
+The foreground Bash command and its children request Computer Use access. They can read and control apps through uah tool using existing grants. Assess the actual script: read it, and every file its behavior depends on, with read_file in this review. uah pins only the files read_file read: if one changes before the command runs, the approval is refused. Files you only read with exec_command are not pinned. If an output was truncated or dropped, read the omitted part in smaller pieces before you decide. Deny if the behavior or purpose cannot be established, including when you could not read all of the script. This decision cannot grant app permission.`
+	}
+	// A desktop review starts a conversation of its own: an earlier
+	// review's read_file results would be file contents no hash pins.
 	conv := req.Conversation
-	if conv == nil {
+	if conv == nil || req.Action.DesktopScript {
 		conv = &Conversation{}
 	}
 	cp, trunk := conv.begin(settingsKey(r.cfg, instructions))
@@ -210,19 +242,28 @@ func (r *Reviewer) review(ctx context.Context, req Request) Verdict {
 	}
 	base = append(base, llmcall.Message(llm.RoleUser, msg))
 	call := llmcall.Request{Model: r.cfg.Model, Effort: r.cfg.Effort, Instructions: instructions}
-	if req.Run != nil {
+	read := req.Read
+	switch {
+	case req.Run == nil:
+		read = nil
+	case read != nil:
+		call.Tools = []llm.Tool{execTool, readTool}
+	default:
 		call.Tools = []llm.Tool{execTool}
 	}
 	if req.SessionID != "" {
 		call.CacheKey = "uah-review-" + req.SessionID
 	}
-	deadline := time.Now().Add(r.cfg.Timeout)
 	var usage llm.Usage
 	var err error
 	commands := 0
+	// earlier is the file reads of attempts whose answer could not be
+	// parsed. A retry starts without their results, so they count for
+	// change and code checks but not for coverage.
+	var earlier []FileEvidence
 	for range maxAttempts {
 		var t turn
-		t, err = r.turn(ctx, call, base, req.Run, deadline)
+		t, err = r.turn(ctx, call, base, req.Run, read, deadline)
 		usage = addUsage(usage, t.usage)
 		commands += t.commands
 		if err != nil && !errors.Is(err, llmcall.ErrNoText) {
@@ -231,13 +272,19 @@ func (r *Reviewer) review(ctx context.Context, req Request) Verdict {
 		if err == nil {
 			var v Verdict
 			if v, err = Parse(t.text); err == nil {
-				v.Usage, v.Delta, v.Forked, v.Commands = usage, delta, !trunk, commands
+				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, distinct(append(covered(t.evidence), earlier...))
 				next = &checkpoint{
 					key: cp.key, history: append(base, t.items...), cursor: req.Transcript.End(),
 					reviews: cp.reviews + 1, reminded: delta || cp.reminded, tokens: t.lastInput,
 				}
 
 				return v
+			}
+		}
+		for _, f := range t.evidence {
+			if f.Hash != "" { // not a file over the reader's cap
+				f.Partial = false
+				earlier = append(earlier, f)
 			}
 		}
 		if time.Until(deadline) <= 0 {
@@ -258,17 +305,27 @@ type turn struct {
 	text     string
 	usage    llm.Usage
 	commands int
+	// evidence is the attempt's file reads.
+	evidence []FileEvidence
 	// lastInput is the last call's input tokens.
 	lastInput int64
 }
 
 // turn calls the model on base until it answers in text, running the
 // commands it asks for on the way.
-func (r *Reviewer) turn(ctx context.Context, call llmcall.Request, base []llm.Item, run Runner, deadline time.Time) (turn, error) {
+func (r *Reviewer) turn(ctx context.Context, call llmcall.Request, base []llm.Item, run Runner, read Reader, deadline time.Time) (turn, error) {
 	var t turn
 	for round := 0; ; round++ {
 		call.Input = slices.Concat(base, t.items)
+		if err := ctx.Err(); err != nil {
+			return t, err
+		}
 		call.Timeout = time.Until(deadline)
+		if call.Timeout <= 0 {
+			// Commands used the rest of the budget: a nonpositive timeout
+			// would be llmcall's default, so the review fails closed here.
+			return t, context.DeadlineExceeded
+		}
 		res, err := llmcall.Call(ctx, r.adapter, call)
 		t.usage = addUsage(t.usage, res.Usage)
 		t.lastInput = res.Usage.InputTokens
@@ -285,8 +342,17 @@ func (r *Reviewer) turn(ctx context.Context, call llmcall.Request, base []llm.It
 			return t, fmt.Errorf("the reviewer ran commands for %d rounds without answering", maxRounds)
 		}
 		for _, c := range res.Calls {
-			t.items = append(t.items, runCall(ctx, run, c, r.cfg.Limits))
+			// A cancelled or expired review dispatches nothing more: a
+			// reader or runner can block before it sees ctx.
+			if err := ctx.Err(); err != nil {
+				return t, err
+			}
+			item, evidence := runCall(ctx, run, read, c, r.cfg.Limits)
+			t.items = append(t.items, item)
 			t.commands++
+			if evidence != nil {
+				t.evidence = append(t.evidence, *evidence)
+			}
 		}
 	}
 }

@@ -139,9 +139,10 @@ func TestDesktopCheckAfterPreparation(t *testing.T) {
 	computer := mcp.NewComputer(t.Context(), "test", nil, nil)
 	defer computer.Close()
 	script := computer.NewCommand("echo one")
-	approved := &approvedCommand{command: "echo one", generation: script.Generation(), script: script}
+	mode := &modeCell{}
+	approved := &approvedCommand{command: "echo one", generation: script.Generation(), script: script, mode: mode}
 	tc := &shellPlanContext{}
-	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir(), commands: newCommands(t.Context(), 0)}
+	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir(), commands: newCommands(t.Context(), 0), mode: mode}
 	b.cache = func(string) error {
 		computer.ForgetObservation()
 		return nil

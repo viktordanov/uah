@@ -46,6 +46,9 @@ type transcript struct {
 	// onUserRun is which run set it (setOnUser).
 	onUser    func()
 	onUserRun uint64
+	// discarded is set at the session's first accepted /clear or rewind
+	// (markDiscarded) and never unset.
+	discarded bool
 
 	conv review.Conversation
 }
@@ -159,6 +162,25 @@ func (t *transcript) snapshot() review.Transcript {
 	return out
 }
 
+// markDiscarded records that a /clear or a rewind discarded context in
+// the session. The main agent's context then no longer matches this
+// transcript, which still holds the discarded words, so desktop scripts
+// go to the user for the rest of the session (discardedContext).
+func (t *transcript) markDiscarded() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.discarded = true
+}
+
+// discardedContext reports whether a /clear or a rewind discarded
+// context in the session.
+func (t *transcript) discardedContext() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.discarded
+}
+
 // answeredText is the user's answers to the agent's questions, as Codex
 // words a verified answer: each question, the chosen option's description,
 // and the answer; "" when nothing was answered.
@@ -196,12 +218,17 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 	t := w.e.transcript(req.SessionID)
 	unset := t.setOnUser(rv.Reset)
 	w.closers = append(w.closers, closer{close: func() error { unset(); return nil }})
-	next, emit, mode, always := w.ask, w.emit, w.mode, w.e.cfg.AutoReview
+	next, emit, modes, always := w.ask, w.emit, w.mode, w.e.cfg.AutoReview
 	// The reviewer's commands are set up at its first review.
-	run := sync.OnceValue(func() review.Runner { return w.reviewCommands(req) })
+	run := sync.OnceValue(func() reviewTools { return w.reviewCommands(req) })
 
 	return func(ctx context.Context, p approval.Prompt) approval.Answer {
-		alone := mode.get().ReviewerDecides()
+		mode := modes.get()
+		alone := mode.ReviewerDecides()
+		desktop := desktopReview(p.ComputerUse)
+		if desktop.declines(alone) {
+			return approval.Decline
+		}
 		if !alone && !always {
 			return askNext(ctx, next, p)
 		}
@@ -209,9 +236,17 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if emit != nil {
 			emit(engine.AutoReviewing{At: start, Command: p.Command})
 		}
-		v, err := rv.Review(ctx, reviewRequest(t, req, p, mode.get(), run()))
+		request := reviewRequest(t, req, p, mode, run())
+		// The breaker counts the settled outcome, not the model's.
+		var settled approval.Answer
+		request.Settle = func(ctx context.Context, v review.Verdict) review.Verdict {
+			v, settled = desktop.settle(ctx, v)
+
+			return v
+		}
+		v, err := rv.Review(ctx, request)
 		if err != nil {
-			v = review.Verdict{Outcome: "error", Reason: err.Error()}
+			v, settled = review.Verdict{Outcome: "error", Reason: err.Error()}, ""
 		}
 		if emit != nil {
 			emit(engine.AutoReviewed{
@@ -222,6 +257,11 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		}
 		if err != nil {
 			return approval.Decline
+		}
+		// A review that failed after settling (its deadline passed) is a
+		// deny, whatever the settlement said.
+		if settled != "" && !v.Failed {
+			return settled
 		}
 		switch v.Outcome {
 		case review.Allow:
@@ -249,7 +289,7 @@ func askNext(ctx context.Context, next approval.Ask, p approval.Prompt) approval
 
 // reviewRequest is what the reviewer judges: the action with the
 // session's transcript, in the session's review conversation.
-func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode approval.Mode, run review.Runner) review.Request {
+func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode approval.Mode, tools reviewTools) review.Request {
 	action := review.Action{Tool: "Bash", Command: p.Command, Cwd: p.Cwd, Justification: p.Justification}
 	if mode != "" {
 		action.SandboxMode = string(mode.Sandbox())
@@ -264,5 +304,8 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 		action.SandboxPermissions = permEscalated
 	}
 
-	return review.Request{Action: action, Transcript: t.snapshot(), SessionID: req.SessionID, Conversation: &t.conv, Run: run}
+	out := review.Request{Action: action, Transcript: t.snapshot(), SessionID: req.SessionID, Conversation: &t.conv, Run: tools.run}
+	desktopReview(p.ComputerUse).mark(&out, p.Escalation, tools.read)
+
+	return out
 }
