@@ -81,6 +81,7 @@ Work:
 10. [Runtime integration](ledger/192-runtime-integration/README.md) includes the plan, reproducible measurements, release order and cleanup.
 11. [Concurrent workers](ledger/P11-many-instances/README.md) compares memory, CPU and response times with v1.23.3 and the first v1.24 preview.
 12. [Allocation pressure](ledger/P12-allocations/README.md) compares ordinary Go buffer reuse and experimental arenas when resuming long sessions.
+13. [Worker and terminal trials](ledger/P16-scale/README.md) compare P12 with improved recovery scanning, input retention and rendering in up to 64 workers.
 
 Maintenance:
 

@@ -26,10 +26,10 @@ Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and
 +-- [done]   P11  Include v1.23.3, isolate benchmark costs and defer width tables
 +-- [done]   P11  UAH 44636c25 + core 1aad564, repeat process comparisons
 +-- [wait]   P12  Optional trial of lower replay allocations and a null item fix
-+-- [run]    P13  History replay
-+-- [run]    P14  Idle memory
-+-- [run]    P15  Active execution
-+-- [run]    P16  Concurrent workers
++-- [wait]   P13  uagent 1eaf01a, decode operation records once
++-- [wait]   P14  UAH 070136d1, release input after each turn
++-- [wait]   P15  UAH a23058b9, stream text and reuse rows
++-- [wait]   P16  UAH 1eafcd6c + core 1eafdc1 + uagent 1eaf01a
 +-- [wait]   Owner tries the paired build
 +-- [wait]   Separate publishing approval
 `-- [later]  Changed libraries -> exact pins -> repeat gates -> UAH -> packages
@@ -49,10 +49,10 @@ Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and
 | 194 | UAH middleware | `[done]` | Bounded idle input confirmed with 1 and 32 MiB requests |
 | P11 | [Worker costs](P11-many-instances/README.md) | `[done]` | [Matched process measurements](P11-many-instances/method.md) and paired trial |
 | P12 | [Allocation pressure](P12-allocations/README.md) | `[wait]` | Compare the [optional trial](P12-allocations/README.md#try-it) with P11 before adopting core `1eafdc1` |
-| P13 | History replay | `[run]` | Check uagent `1eaff9c` in the combined build |
-| P14 | Idle memory | `[run]` | Recheck idle savings between spaced prompts |
-| P15 | Active execution | `[run]` | Compare complete terminal frames and streamed answers |
-| P16 | Concurrent workers | `[run]` | Repeat the baseline with the selected changes |
+| P13 | [History replay](P16-scale/README.md) | `[wait]` | Review the [scanner and recovery checks](P16-scale/README.md#what-changed-in-the-code) before choosing the uagent release |
+| P14 | [Idle memory](P16-scale/README.md) | `[wait]` | Review the [large-paste results](P16-scale/README.md#large-pasted-prompts) at 16 and 64 workers |
+| P15 | [Active execution](P16-scale/README.md) | `[wait]` | Review [streaming and frame costs](P16-scale/README.md#sixteen-active-terminals) and short-reply tradeoffs |
+| P16 | [Concurrent workers](P16-scale/README.md) | `[wait]` | Try the [combined build](P16-scale/README.md#try-it) and decide which libraries to include |
 | 192 | Integration and local trial | `[done]` | Both core selections passed product checks at `2bb6edb3`. Adoption and [recovery across both runners](192-runtime-integration/results.md#correctness-and-review) passed on the local pair |
 
 The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisites. Core and product work met after the standalone checks. A single independent review plus one focused recheck caught four problems. The ledger items stay open for the owner's decision.
@@ -65,14 +65,19 @@ The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisi
 
 ### Parallel trials
 
-The four local trials share P12 at UAH `1eafd7be` and core `1eafdc1`. They use a single synthetic recording. P13, P14 and P15 run independently. P16 measures the baseline first, then combines only verified changes. Time comparisons run one at a time.
+The [P13–P16 trial](P16-scale/README.md) starts at P12, UAH `1eafd7be` and core `1eafdc1`. P13, P14 and P15 ran independently. The combined comparison used one generated recording and ran one timed group at a time. P16 includes both UAH changes and a fix for repeated instructions in a workspace with two names.
 
-| Branch | UAH | Core | uagent |
-| --- | --- | --- | --- |
-| `ledger/P13-replay` | `$W/ledger-P13-replay` | `$W/core-P13-replay` | `$W/uagent-P13-replay` from v0.10.0 |
-| `ledger/P14-idle` | `$W/ledger-P14-idle` | P12 | v0.10.0 |
-| `ledger/P15-active` | `$W/ledger-P15-active` | `$W/core-P15-active` | v0.10.0 |
-| `ledger/P16-scale` | `$W/ledger-P16-scale` | `$W/core-P16-scale` | P13 `1eaf01a` for the combined comparison |
+| Work | Local branch and worktree | Selected revision |
+| --- | --- | --- |
+| Operation recovery | uagent `ledger/P13-replay` at `$W/uagent-P13-replay` | `1eaf01a` with code at `1eaff9c` |
+| Idle memory | UAH `ledger/P14-idle` merged locally into P16 | `1eafed16` via `070136d1` |
+| Streaming and rendering | UAH `ledger/P15-active` merged locally into P16 | `1eaf7361` via `a23058b9` |
+| Combined application | UAH `ledger/P16-scale` at `$W/ledger-P16-scale` | `1eafcd6c` followed by documentation |
+| Shared library | uah-core `ledger/P12-allocations` at `$W/core-P12-allocations` | `1eafdc1`, unchanged since P12 |
+
+The [local demo](P16-scale/README.md#try-it) uses these three surviving worktrees through `/tmp/uah-1.24-scale/workspace/go.work`. The P11 and P12 trials remain separate. The merged UAH item worktrees and unused copies of the app and core were retired. No owner branch or release tag changed.
+
+For adoption, follow the [updated order](P16-scale/README.md#recovery-and-release). P16 would also require the tested uagent change. Release the two libraries with approval, pin both in UAH, then repeat the release checks outside the local workspace.
 
 ## Worktree map
 

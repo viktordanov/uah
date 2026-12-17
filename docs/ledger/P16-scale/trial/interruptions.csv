@@ -1,0 +1,7 @@
+case,writer,reader,workers,blocked,SIGINT,SIGTERM,SIGKILL,last_exit_ms,reopens,inputs_verified
+interrupt-AB16,A,B,16,16,6,5,5,39.16,32,64
+interrupt-BA16,B,A,16,16,6,5,5,38.65,32,64
+interrupt-AB32,A,B,32,32,11,11,10,73.95,64,128
+interrupt-BA32,B,A,32,32,11,11,10,75.69,64,128
+interrupt-AB64,A,B,64,64,22,21,21,183.5,128,256
+interrupt-BA64,B,A,64,64,22,21,21,178.25,128,256
