@@ -53,7 +53,7 @@ var askStreamIdle time.Duration
 func askUntil(t *testing.T, url string, headerTimeout time.Duration, diag io.Writer, stop func(core.Event) bool) ([]core.Event, error) {
 	t.Helper()
 	const attempts = 3
-	ra, err := newClient(remoteHTTPClient(nil, headerTimeout), ClientConfig{MaxAttempts: attempts}, responsesapi.Config{
+	ra, err := newClient("openai", remoteHTTPClient(nil, headerTimeout), ClientConfig{MaxAttempts: attempts}, responsesapi.Config{
 		Endpoint: url + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}},
 	})
 	require.NoError(t, err)

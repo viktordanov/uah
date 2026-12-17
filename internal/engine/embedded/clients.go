@@ -1,12 +1,8 @@
 package embedded
 
-// The providers' Responses clients, built as unreal-agent-runner v0.1.1
-// builds them (harness/llm/clients/*/client.go and the HTTP client of
-// harness/primitives/remote.go, MIT License, Copyright (c) 2026 Unreal
-// Labs; see THIRD_PARTY_NOTICES.md) but over an *http.Client uah makes,
-// whose transport sees each attempt of a model request (transport.go). The
-// runner's constructors make their own and take no transport. The request
-// each client sends is the runner's (TestClients_MatchTheRunner).
+// The runtime builds the Responses configuration. UAH supplies the
+// transport, login refresh, run state and model-specific policy. The wire
+// requests are compared with the standalone clients in TestClients_MatchTheRunner.
 
 import (
 	"context"
@@ -14,17 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm"
-	"github.com/viktordanov/uah-core/harness/llm/clients/fireworks"
-	"github.com/viktordanov/uah-core/harness/llm/clients/ollama"
+	"github.com/viktordanov/uah-core/harness/llm/clients"
 	"github.com/viktordanov/uah-core/harness/llm/clients/openaicodex"
+	"github.com/viktordanov/uah-core/harness/llm/provider"
 	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
 	"github.com/viktordanov/uah-core/harness/primitives"
 
@@ -86,7 +80,7 @@ func codexHTTPClient(c ClientConfig, login *codexauth.Login, baseURL string) *ht
 // priority processing service_tier "priority", and for effort ultra and
 // persistent the reasoning field as the runner's encoder writes it for the
 // other efforts.
-func newClient(hc *http.Client, c ClientConfig, config responsesapi.Config) (remoteAdapter, error) {
+func newClient(name string, hc *http.Client, c ClientConfig, config responsesapi.Config) (*clients.ResponsesClient, error) {
 	if c.side {
 		hc.Transport = sideTransport{base: hc.Transport}
 	}
@@ -111,70 +105,29 @@ func newClient(hc *http.Client, c ClientConfig, config responsesapi.Config) (rem
 		// (resolve_reasoning_effort, protocol/src/openai_models/reasoning_effort.rs).
 		config.Extensions["reasoning"] = jsontext.Value(`{"effort":"disabled","summary":"auto"}`)
 	}
-	adapter, err := responsesapi.NewAdapter(remote, config)
+	return clients.OpenResponses(name, remote, config)
+}
+
+func responsesClient(name string, c ClientConfig) (Client, error) {
+	config, err := clients.ResponsesConfig(name, c.APIKey, c.BaseURL)
 	if err != nil {
-		_ = remote.Close()
-
-		return remoteAdapter{}, err // the provider wraps it
+		return nil, err
 	}
-
-	return remoteAdapter{Adapter: adapter, remote: remote}, nil
-}
-
-// keyedClient is the client of a provider with an API key: openai,
-// openrouter, and fireworks, which name themselves in their errors.
-func keyedClient(name string, c ClientConfig, cache responsesapi.CacheKeyPlacement, extensions map[string]jsontext.Value) (remoteAdapter, error) {
-	if strings.TrimSpace(c.APIKey) == "" {
-		return remoteAdapter{}, errors.New(name + " API key must be set")
+	if name == provider.OpenRouter && c.side {
+		// A side conversation never shares the main session's cache hints.
+		config.Extensions = nil
+		config.CacheKeyPlacement = responsesapi.CacheKeyPlacement{}
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	if baseURL == "" {
-		return remoteAdapter{}, errors.New(name + " base URL must be set")
+	timeout := headerTimeout(config.Endpoint)
+	if name == provider.Ollama {
+		timeout = 0
 	}
-
-	return newClient(remoteHTTPClient(c.transports, headerTimeout(baseURL)), c, responsesapi.Config{
-		Endpoint:          baseURL + "/responses",
-		Headers:           map[string][]string{"Authorization": {"Bearer " + c.APIKey}, headerContentType: {contentJSON}},
-		CacheKeyPlacement: cache,
-		Extensions:        extensions,
-	})
-}
-
-func openaiClient(c ClientConfig) (Client, error) {
-	return keyedClient("OpenAI", c, responsesapi.CacheKeyPlacement{UsePromptCacheKeyField: true}, nil)
-}
-
-// openrouterClient asks for OpenRouter's one-hour prompt caching, as the
-// runner's client does.
-func openrouterClient(c ClientConfig) (Client, error) {
-	if c.side {
-		return keyedClient("OpenRouter", c, responsesapi.CacheKeyPlacement{}, nil)
-	}
-	return keyedClient("OpenRouter", c, responsesapi.CacheKeyPlacement{Header: "x-session-id"},
-		map[string]jsontext.Value{"cache_control": jsontext.Value(`{"type":"ephemeral","ttl":"1h"}`)})
-}
-
-// fireworksClient keeps the runner's client's usage conversion, which
-// wraps any adapter.
-func fireworksClient(c ClientConfig) (Client, error) {
-	ra, err := keyedClient("fireworks", c, responsesapi.CacheKeyPlacement{Header: "x-session-affinity"}, nil)
+	client, err := newClient(name, remoteHTTPClient(c.transports, timeout), c, config)
 	if err != nil {
 		return nil, err
 	}
 
-	return remoteAdapter{Adapter: &fireworks.Client{Adapter: ra.Adapter}, remote: ra.remote}, nil
-}
-
-func ollamaClient(c ClientConfig) (Client, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = ollama.BaseURL
-	}
-
-	return newClient(remoteHTTPClient(c.transports, 0), c, responsesapi.Config{
-		Endpoint: baseURL + "/responses",
-		Headers:  map[string][]string{headerContentType: {contentJSON}},
-	})
+	return client, nil
 }
 
 // codexClient is the openai-codex client: ChatGPT subscription credentials
@@ -184,7 +137,7 @@ func codexClient(c ClientConfig) (Client, error) {
 	if err != nil {
 		return nil, err // the provider wraps it
 	}
-	baseURL, err := codexBaseURL(c.BaseURL)
+	baseURL, err := openaicodex.ValidateBaseURL(c.BaseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +147,7 @@ func codexClient(c ClientConfig) (Client, error) {
 	if _, err := login.Check(); err != nil {
 		return nil, err // the provider wraps it
 	}
-	ra, err := newClient(codexHTTPClient(c, login, baseURL), c, responsesapi.Config{
+	ra, err := newClient(provider.Codex, codexHTTPClient(c, login, baseURL), c, responsesapi.Config{
 		Endpoint: baseURL + "/responses",
 		Headers: map[string][]string{
 			headerContentType: {contentJSON},
@@ -207,30 +160,14 @@ func codexClient(c ClientConfig) (Client, error) {
 		return nil, err
 	}
 
-	return codexAdapter{remoteAdapter: ra, fromFile: login.FromFile()}, nil
-}
-
-// codexBaseURL accepts the ChatGPT backend or a loopback endpoint, as the
-// runner's client does.
-func codexBaseURL(value string) (string, error) {
-	value = strings.TrimRight(strings.TrimSpace(value), "/")
-	if value == "" || value == openaicodex.BaseURL {
-		return openaicodex.BaseURL, nil
-	}
-	parsed, err := url.Parse(value)
-	if err == nil && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == "" &&
-		(parsed.Scheme == "http" || parsed.Scheme == "https") && net.ParseIP(parsed.Hostname()) != nil && loopback(parsed.Hostname()) {
-		return value, nil
-	}
-
-	return "", errors.New("codex base URL must be " + openaicodex.BaseURL + " or an explicit loopback IP endpoint")
+	return codexAdapter{ResponsesClient: ra, fromFile: login.FromFile()}, nil
 }
 
 // codexAdapter checks and explains as openaicodex.Client.Respond does. A
 // 401 from a login uah refreshes, or a refresh the token endpoint refused,
 // says to sign in again (codexauth.ErrLoginExpired).
 type codexAdapter struct {
-	remoteAdapter
+	*clients.ResponsesClient
 
 	fromFile bool
 }

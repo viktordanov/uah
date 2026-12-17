@@ -95,7 +95,7 @@ func TestPreparedContextClearBeforeProvider(t *testing.T) {
 	finish := sync.OnceFunc(func() { close(reply) })
 	defer finish()
 	srv := fakellm.New(t, fakellm.Reply{Text: "done", Gate: reply})
-	client, err := newClient(remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
+	client, err := newClient("openai", remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
 		Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}},
 	})
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestDesktopHoldCommitsClearBeforeLocalResponse(t *testing.T) {
 func TestPreparedContextRebuiltLiveClear(t *testing.T) {
 	for _, rebuilt := range []bool{false, true} {
 		srv := fakellm.New(t, fakellm.Reply{Text: "ok"})
-		client, err := newClient(remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}}})
+		client, err := newClient("openai", remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}}})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = client.Close() })
 		sw, err := newSwitcher("m", variant{}, 1, func(variant) (Client, error) { return client, nil })
@@ -275,7 +275,7 @@ func TestPreparedContextFailedClearWaiters(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	srv := fakellm.New(t, fakellm.Reply{Text: "fresh"})
-	client, err := newClient(remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
+	client, err := newClient("openai", remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
 		Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}},
 	})
 	require.NoError(t, err)

@@ -57,7 +57,7 @@ func TestPreparedContextOverflowCandidate(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			srv := fakellm.New(t, fakellm.Reply{Text: "done"})
-			client, err := newClient(remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
+			client, err := newClient("openai", remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
 				Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}},
 			})
 			require.NoError(t, err)

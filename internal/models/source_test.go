@@ -14,9 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/llm/provider"
 
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/models"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // env serves a map as getenv.
@@ -208,8 +210,16 @@ func TestNewSource_Identity(t *testing.T) {
 // variables in step with the engine's provider table.
 func TestEndpoints_MatchTheEngine(t *testing.T) {
 	providers := embedded.DefaultProviders()
+	require.Equal(t, provider.Names(), session.Providers)
+	require.Len(t, providers, len(session.Providers))
 	require.Len(t, models.Endpoints, len(providers))
 	for _, p := range providers {
+		require.Contains(t, session.Providers, p.Name)
+		assert.Equal(t, p.Priority, embedded.Priority(p.Name))
+		opts := session.Settings{Provider: p.Name, Model: "fixture", Workspace: t.TempDir()}
+		require.NoError(t, opts.Validate(), p.Name)
+		opts.ServiceTier = "priority"
+		assert.Equal(t, p.Priority, opts.Validate() == nil, p.Name)
 		ep, ok := models.Endpoints[p.Name]
 		require.True(t, ok, p.Name)
 		assert.Equal(t, p.BaseURL, ep.BaseURL, p.Name)

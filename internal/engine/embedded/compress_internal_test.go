@@ -32,7 +32,7 @@ import (
 func askZstd(t *testing.T, url, text string, diag *bytes.Buffer) {
 	t.Helper()
 	hc := &http.Client{Transport: callTransport{base: zstdTransport{base: modelTransport(0)}}}
-	ra, err := newClient(hc, ClientConfig{MaxAttempts: 1}, responsesapi.Config{
+	ra, err := newClient("openai", hc, ClientConfig{MaxAttempts: 1}, responsesapi.Config{
 		Endpoint: url + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}},
 	})
 	require.NoError(t, err)

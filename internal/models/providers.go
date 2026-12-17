@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/viktordanov/uah-core/harness/llm/clients/openaicodex"
+
 	"github.com/viktordanov/uah/internal/engine/codexauth"
 )
 
@@ -30,7 +32,7 @@ func NewCodexExportSource(base string, getenv func(string) string) (Source, erro
 // headers the engine sends to {base}/responses. The login's transport sets
 // the credentials on each request and refreshes them as the engine does.
 func newCodexSource(base string, getenv func(string) string, parse func([]byte) ([]Model, error)) (Source, error) {
-	base, err := codexBaseURL(base)
+	base, err := openaicodex.ValidateBaseURL(base)
 	if err != nil {
 		return nil, err
 	}
