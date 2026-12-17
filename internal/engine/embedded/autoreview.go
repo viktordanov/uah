@@ -251,7 +251,9 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if err != nil {
 			return approval.Decline
 		}
-		if settled != "" {
+		// A review that failed after settling (its deadline passed) is a
+		// deny, whatever the settlement said.
+		if settled != "" && !v.Failed {
 			return settled
 		}
 		switch v.Outcome {
