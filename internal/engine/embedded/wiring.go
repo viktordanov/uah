@@ -237,7 +237,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// TurnStarted, so arm its wait before the observer writes that event.
 	comp.afterTool.session = opts.Started != nil
 	s.store.AddObserver(comp.recordAfterTool)
-	prefetch.clearing, prefetch.drop = comp.clearing, w.e.transcript(req.SessionID).drop
+	prefetch.clearing = comp.clearing
 	w.commands.attachDesktop(prefetch, comp, w.mode, opts.ScriptedDesktopFinished)
 	w.closers = append(w.closers, closer{close: comp.stop})
 	a, err := w.newAgent(runCtx, cancel, sw, s.restored, req.Effort, s.messages, s.early != nil)

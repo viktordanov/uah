@@ -54,9 +54,8 @@ type prefetcher struct {
 	registry  tool.Registry
 	sessionID session.ID
 	// note, when set, records a response's calls for the auto-reviewer
-	// before the decisions start; drop keeps out those of a response
-	// requested before a pending clear.
-	note, drop    func([]llm.ToolCall)
+	// before the decisions start, unless a clear is pending (clearing).
+	note          func([]llm.ToolCall, func() bool)
 	clearing      func() bool
 	scriptContext func(context.Context) context.Context
 
@@ -78,7 +77,7 @@ type decision struct {
 	rest   submit
 }
 
-func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, note func([]llm.ToolCall)) *prefetcher {
+func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, note func([]llm.ToolCall, func() bool)) *prefetcher {
 	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
 	// The coordinator also resumes jobs from the previous run. A pending
 	// job may finish before the first response but after its request.
@@ -276,14 +275,8 @@ func (d *decision) decide(ctx context.Context, g gatedTranslator) {
 
 // record gives the auto-reviewer's transcript a response's calls.
 func (p *prefetcher) record(calls []llm.ToolCall) {
-	switch {
-	case len(calls) == 0:
-	case p.clearing != nil && p.clearing():
-		if p.drop != nil {
-			p.drop(calls)
-		}
-	case p.note != nil:
-		p.note(calls)
+	if len(calls) > 0 && p.note != nil {
+		p.note(calls, p.clearing)
 	}
 }
 

@@ -57,6 +57,8 @@ type transcript struct {
 	// conv is replaced at a /clear. A review already running keeps the
 	// conversation it started on and cannot write into the new one.
 	conv *review.Conversation
+	// gen counts resets, so a response recorded across one is dropped.
+	gen uint64
 }
 
 func newTranscript() *transcript {
@@ -81,6 +83,7 @@ func (t *transcript) reset() {
 	t.entries, t.start, t.first, t.firstAt = nil, 0, nil, 0
 	t.open = map[string]bool{}
 	t.conv = &review.Conversation{}
+	t.gen++
 }
 
 func (t *transcript) observe(e core.Event) {
@@ -165,9 +168,23 @@ func (t *transcript) setOnUser(reset func()) (unset func()) {
 // note records a model response's calls before their events arrive: the
 // calls' approvals start at once (prefetch.go), and each review sees all
 // of the response's calls, as a review in turn after the events would.
-func (t *transcript) note(calls []llm.ToolCall) {
+//
+// clearing reports a pending clear: a response that arrives then was
+// requested before it, so its calls stay out (drop). A clear accepted
+// between that check and the recording resets the transcript, which the
+// reset count shows, so they stay out then too.
+func (t *transcript) note(calls []llm.ToolCall, clearing func() bool) {
+	t.mu.Lock()
+	gen := t.gen
+	t.mu.Unlock()
+	pending := clearing != nil && clearing()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if pending || t.gen != gen {
+		t.dropLocked(calls)
+
+		return
+	}
 	for _, c := range calls {
 		t.callLocked(c.CallID, c.Name, c.Arguments)
 	}
@@ -178,6 +195,10 @@ func (t *transcript) note(calls []llm.ToolCall) {
 func (t *transcript) drop(calls []llm.ToolCall) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.dropLocked(calls)
+}
+
+func (t *transcript) dropLocked(calls []llm.ToolCall) {
 	for _, c := range calls {
 		t.cleared[c.CallID] = true
 		if !t.open[c.CallID] {
@@ -358,6 +379,13 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 	}
 
 	transcript, conv := t.view()
+	out := review.Request{Action: action, Transcript: transcript, SessionID: req.SessionID, Conversation: conv, Run: tools.run}
+	if p.ComputerUse {
+		// Only a desktop approval pins what read_file read. Its
+		// instructions differ, so it never shares a conversation (and
+		// its tools) with an ordinary review.
+		out.Read = tools.read
+	}
 
-	return review.Request{Action: action, Transcript: transcript, SessionID: req.SessionID, Conversation: conv, Run: tools.run, Read: tools.read}
+	return out
 }

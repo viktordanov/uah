@@ -107,7 +107,7 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 func TestTranscript_InOrder(t *testing.T) {
 	tr := newTranscript()
 	tr.observe(core.UserMessage{Text: "fetch the data"})
-	tr.note([]llm.ToolCall{{CallID: "c1", Name: "Bash", Arguments: `{"command":"curl x"}`}})
+	tr.note([]llm.ToolCall{{CallID: "c1", Name: "Bash", Arguments: `{"command":"curl x"}`}}, nil)
 	tr.observe(core.ToolCalled{CallID: "c1", Name: "Bash", Arguments: `{"command":"curl x"}`})
 	tr.observe(core.ToolFinished{CallID: "c1", Name: "Bash", Detail: "exit 0"})
 	tr.observe(core.UserMessage{Text: "thanks"})
@@ -149,7 +149,7 @@ func TestTranscript_ClearReset(t *testing.T) {
 	tr := newTranscript()
 	tr.observe(core.UserMessage{Text: "go ahead and use Notes"})
 	tr.observe(core.ToolCalled{CallID: "old", Name: "Bash", Arguments: `{"command":"sleep 1"}`})
-	tr.note([]llm.ToolCall{{CallID: "noted", Name: "Bash", Arguments: `{"command":"ls"}`}})
+	tr.note([]llm.ToolCall{{CallID: "noted", Name: "Bash", Arguments: `{"command":"ls"}`}}, nil)
 	tr.observe(core.ToolCalled{CallID: "ask", Name: engine.QuestionToolName})
 	_, before := tr.view()
 
@@ -185,22 +185,24 @@ func TestClearAcceptanceResetsReview(t *testing.T) {
 
 // TestPrefetchDropsCallsDuringClear: a response that arrives with a clear
 // pending was requested before it, so its calls stay out of the reviewer's
-// new transcript.
+// new transcript, also when the clear is accepted while it is recorded.
 func TestPrefetchDropsCallsDuringClear(t *testing.T) {
+	tr := newTranscript()
 	clearing := true
-	var noted, dropped []llm.ToolCall
-	p := &prefetcher{
-		clearing: func() bool { return clearing },
-		note:     func(c []llm.ToolCall) { noted = append(noted, c...) },
-		drop:     func(c []llm.ToolCall) { dropped = append(dropped, c...) },
-	}
-	calls := []llm.ToolCall{{CallID: "a", Name: "Bash"}}
-	p.record(calls)
-	assert.Equal(t, calls, dropped)
-	assert.Empty(t, noted)
+	p := &prefetcher{clearing: func() bool { return clearing }, note: tr.note}
+	p.record([]llm.ToolCall{{CallID: "a", Name: "Bash", Arguments: "pending"}})
+	tr.observe(core.ToolCalled{CallID: "a", Name: "Bash", Arguments: "pending"})
+	assert.Empty(t, tr.snapshot().Entries)
+
 	clearing = false
-	p.record(calls)
-	assert.Equal(t, calls, noted)
+	p.clearing = func() bool { tr.reset(); return false } // accepted between the check and the recording
+	p.record([]llm.ToolCall{{CallID: "b", Name: "Bash", Arguments: "racing"}})
+	tr.observe(core.ToolCalled{CallID: "b", Name: "Bash", Arguments: "racing"})
+	assert.Empty(t, tr.snapshot().Entries)
+
+	p.clearing = func() bool { return false }
+	p.record([]llm.ToolCall{{CallID: "c", Name: "Bash", Arguments: "after"}})
+	assert.Len(t, tr.snapshot().Entries, 1)
 }
 
 // TestTranscript_ClearOrderings: a question that finished before the clear

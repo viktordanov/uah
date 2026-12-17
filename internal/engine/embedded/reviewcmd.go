@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -79,6 +80,9 @@ func reviewReader(shell, workspace string) review.Reader {
 		if err != nil {
 			return "", "", nil, err
 		}
+		if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() {
+			return "", "", nil, errors.New("not a regular file")
+		}
 		cmd := exec.CommandContext(ctx, shell, "-c", "exec cat -- "+shellQuote(resolved))
 		cmd.Dir = workspace
 		out := &capped{max: maxReviewOutput}
@@ -99,9 +103,13 @@ func reviewReader(shell, workspace string) review.Reader {
 }
 
 // resolvePinned is path made absolute against the workspace, and the file
-// it resolves to through symlinks.
+// it resolves to through symlinks. The path is not cleaned: the shell
+// follows link/.. through the link's target, and so does EvalSymlinks.
 func resolvePinned(workspace, path string) (asked, resolved string, err error) {
-	asked = filepath.Clean(resolveDir(workspace, path))
+	asked = path
+	if !filepath.IsAbs(path) {
+		asked = workspace + string(filepath.Separator) + path
+	}
 	resolved, err = filepath.EvalSymlinks(asked)
 
 	return asked, resolved, err

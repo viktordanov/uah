@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -63,6 +64,11 @@ func TestApprovedCommandEvidence(t *testing.T) {
 	require.ErrorIs(t, record(pinned(t, other), review.FileEvidence{Path: script, Resolved: script, Hash: ev.Hash}).check(0), errScriptChanged, "a missing file")
 
 	require.ErrorIs(t, record(pinned(t, other)).check(1), errDesktopChanged, "a mode change")
+
+	ev = pinned(t, other)
+	require.NoError(t, os.Remove(other))
+	require.NoError(t, syscall.Mkfifo(other, 0o600))
+	require.ErrorIs(t, record(ev).check(0), errScriptChanged, "a FIFO in its place, without blocking")
 }
 
 // TestYoloScriptHasNoEvidence: an approval without a reviewer pins no
@@ -101,6 +107,16 @@ func TestReviewReader(t *testing.T) {
 	require.Equal(t, filepath.Join(ws, "task.sh"), asked)
 	require.Equal(t, pinned(t, asked).Resolved, resolved)
 	require.Equal(t, "echo hi\n", string(data))
+
+	// link/.. follows the link's target, as the shell does.
+	other := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(other, "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "task.sh"), []byte("echo other\n"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join(other, "sub"), filepath.Join(ws, "link")))
+	_, resolved, data, err = read(t.Context(), "link/../task.sh")
+	require.NoError(t, err)
+	require.Equal(t, pinned(t, filepath.Join(other, "task.sh")).Resolved, resolved)
+	require.Equal(t, "echo other\n", string(data))
 
 	_, _, _, err = read(t.Context(), filepath.Join(hidden, "secret"))
 	require.Error(t, err, "the sandbox hides it from read_file as from the reviewer's commands")

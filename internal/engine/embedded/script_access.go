@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
@@ -194,8 +195,14 @@ func verifyEvidence(files []review.FileEvidence) error {
 		if err != nil || resolved != f.Resolved {
 			return errScriptChanged
 		}
-		file, err := os.Open(resolved)
+		// Never block on a FIFO or device that replaced the file.
+		file, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
+			return errScriptChanged
+		}
+		if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
+
 			return errScriptChanged
 		}
 		h := sha256.New()
