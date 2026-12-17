@@ -2,7 +2,10 @@ package review
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -53,22 +56,34 @@ func schema(text string) map[string]any {
 	return out
 }
 
-// runCall runs one of the reviewer's tool calls and returns its result.
-func runCall(ctx context.Context, run Runner, call llm.ToolCall, l Limits) llm.Item {
+// runCall runs one of the reviewer's tool calls and returns its result,
+// with the evidence of a file read.
+func runCall(ctx context.Context, run Runner, read Reader, call llm.ToolCall, l Limits) (llm.Item, *FileEvidence) {
 	result := func(text string) llm.Item {
 		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{
 			CallID: call.CallID, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}},
 		}}
 	}
-	if call.Name != execTool.Name {
-		return result("unsupported call: " + call.Name)
+	switch {
+	case call.Name == readTool.Name && read != nil:
+		text, evidence := readCall(ctx, read, call, l)
+
+		return result(text), evidence
+	case call.Name != execTool.Name || run == nil:
+		return result("unsupported call: " + call.Name), nil
 	}
+
+	return result(execCall(ctx, run, call, l)), nil
+}
+
+// execCall runs an exec_command call and returns its result text.
+func execCall(ctx context.Context, run Runner, call llm.ToolCall, l Limits) string {
 	var args struct {
 		Cmd     string `json:"cmd"`
 		Workdir string `json:"workdir"`
 	}
 	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || strings.TrimSpace(args.Cmd) == "" {
-		return result("failed to parse function arguments: want {\"cmd\": \"...\"}")
+		return "failed to parse function arguments: want {\"cmd\": \"...\"}"
 	}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, CommandTimeout)
@@ -76,8 +91,80 @@ func runCall(ctx context.Context, run Runner, call llm.ToolCall, l Limits) llm.I
 	out, exit, err := run(ctx, args.Cmd, args.Workdir)
 	wall := time.Since(start).Seconds()
 	if err != nil {
-		return result(fmt.Sprintf("Wall time: %.1f seconds\nThe command failed: %v\nOutput:\n%s", wall, err, truncate(out, l.OutputBytes)))
+		return fmt.Sprintf("Wall time: %.1f seconds\nThe command failed: %v\nOutput:\n%s", wall, err, truncate(out, l.OutputBytes))
 	}
 
-	return result(fmt.Sprintf("Process exited with code %d\nWall time: %.1f seconds\nOutput:\n%s", exit, wall, truncate(out, l.OutputBytes)))
+	return fmt.Sprintf("Process exited with code %d\nWall time: %.1f seconds\nOutput:\n%s", exit, wall, truncate(out, l.OutputBytes))
+}
+
+// FileEvidence is a file the reviewer read with read_file: the absolute
+// path it asked for, the file that path resolved to, and the SHA-256 of
+// the whole file it read. An approval that relied on it can check that
+// neither the path nor the file changed before the action runs.
+type FileEvidence struct {
+	Path, Resolved, Hash string
+}
+
+// ErrFileTooLarge is a Reader's error for a file larger than it reads.
+var ErrFileTooLarge = errors.New("the file is larger than 1 MiB")
+
+// Reader reads one whole file for the reviewer, read-only as its commands
+// run: path is absolute or relative to the workspace. It returns the
+// absolute path asked for, the path it resolved to, and the content.
+type Reader func(ctx context.Context, path string) (asked, resolved string, data []byte, err error)
+
+// readSchema is the parameters of readTool.
+const readSchema = `{"type":"object","properties":{` +
+	`"path":{"type":"string","description":"File to read: absolute, or relative to the workspace."},` +
+	`"offset":{"type":"integer","description":"Optional first line to show, from 1."},` +
+	`"limit":{"type":"integer","description":"Optional number of lines to show."}` +
+	`},"required":["path"],"additionalProperties":false}`
+
+// readTool reads a file and pins what was read for the approval.
+var readTool = llm.Tool{
+	Type: llm.ToolFunction,
+	Name: "read_file",
+	Description: "Reads a file in the coding agent's environment, read-only, and returns its lines (offset and limit select a range). " +
+		"uah records the file's hash: an approval that relies on it is refused if the file changes before the action runs.",
+	Parameters: schema(readSchema),
+}
+
+// readCall runs a read_file call and returns its result and, when the
+// file was read, its evidence.
+func readCall(ctx context.Context, read Reader, call llm.ToolCall, l Limits) (string, *FileEvidence) {
+	var args struct {
+		Path   string `json:"path"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
+	}
+	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || strings.TrimSpace(args.Path) == "" {
+		return "failed to parse function arguments: want {\"path\": \"...\"}", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, CommandTimeout)
+	defer cancel()
+	asked, resolved, data, err := read(ctx, args.Path)
+	switch {
+	case errors.Is(err, ErrFileTooLarge):
+		return "uah did not read " + args.Path + ": " + err.Error() + ". Its content cannot be pinned; deny an action that depends on it.", nil
+	case err != nil:
+		return "uah could not read " + args.Path + ": " + err.Error(), nil
+	}
+	sum := sha256.Sum256(data)
+	evidence := &FileEvidence{Path: asked, Resolved: resolved, Hash: hex.EncodeToString(sum[:])}
+	lines := strings.SplitAfter(string(data), "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	first := max(args.Offset, 1)
+	last := len(lines)
+	if args.Limit > 0 {
+		last = min(last, first-1+args.Limit)
+	}
+	shown := ""
+	if first <= last {
+		shown = strings.Join(lines[first-1:last], "")
+	}
+	head := fmt.Sprintf("File: %s (%d lines, showing %d-%d)\n", resolved, len(lines), first, last)
+
+	return head + truncate(shown, l.OutputBytes), evidence
 }

@@ -2,8 +2,15 @@ package embedded
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
 
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
@@ -125,7 +132,8 @@ func (c *commands) approveScript(ctx context.Context, command, reason, args, cwd
 	if ctx.Err() != nil {
 		return nil, "desktop context changed before approval"
 	}
-	answer := c.askScript(ctx, approval.Prompt{
+	pinned := &evidenceSink{}
+	answer := c.askScript(context.WithValue(ctx, evidenceKey{}, pinned), approval.Prompt{
 		Tool: mcp.ComputerTool, Escalation: unsandboxed, ComputerUse: true, Input: []byte(args),
 		Command:       fmt.Sprintf("Allow Computer Use from this command?\n%q", command),
 		Justification: "This command and its children can read and control apps using your app permissions. Results go to the command. Reason: " + reason,
@@ -140,7 +148,65 @@ func (c *commands) approveScript(ctx context.Context, command, reason, args, cwd
 		return nil, "computer use from this command not approved"
 	}
 
-	return &approvedCommand{command: command, args: args, cwd: cwd, generation: request.generation, revision: request.revision, mode: mode, script: script}, ""
+	return &approvedCommand{
+		command: command, args: args, cwd: cwd, generation: request.generation, revision: request.revision,
+		mode: mode, script: script, evidence: pinned.take(),
+	}, ""
+}
+
+// evidenceKey carries the sink for an Auto reviewer's file reads from a
+// desktop request to its review.
+type evidenceKey struct{}
+
+// evidenceSink holds the files the reviewer that approved a desktop
+// command read with read_file. YOLO and a person leave it empty.
+type evidenceSink struct {
+	mu    sync.Mutex
+	files []review.FileEvidence
+}
+
+func (s *evidenceSink) take() []review.FileEvidence {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return slices.Clone(s.files)
+}
+
+// pinEvidence records an allowing review's file reads for the desktop
+// request ctx belongs to.
+func pinEvidence(ctx context.Context, files []review.FileEvidence) {
+	if s, ok := ctx.Value(evidenceKey{}).(*evidenceSink); ok {
+		s.mu.Lock()
+		s.files = slices.Clone(files)
+		s.mu.Unlock()
+	}
+}
+
+// errScriptChanged refuses a command whose reviewed files changed.
+var errScriptChanged = errors.New("script changed after review; submit again")
+
+// verifyEvidence checks that each pinned path still resolves to the same
+// file with the same content. It reads at most one byte past the
+// reviewer's cap, so a file that grew past it differs.
+func verifyEvidence(files []review.FileEvidence) error {
+	for _, f := range files {
+		resolved, err := filepath.EvalSymlinks(f.Path)
+		if err != nil || resolved != f.Resolved {
+			return errScriptChanged
+		}
+		file, err := os.Open(resolved)
+		if err != nil {
+			return errScriptChanged
+		}
+		h := sha256.New()
+		_, err = io.Copy(h, io.LimitReader(file, maxReviewOutput+1))
+		_ = file.Close()
+		if err != nil || hex.EncodeToString(h.Sum(nil)) != f.Hash {
+			return errScriptChanged
+		}
+	}
+
+	return nil
 }
 
 const scriptChanged = "Desktop context or permission mode changed before command submission; submit a fresh command."
@@ -159,6 +225,8 @@ type approvedCommand struct {
 	revision           uint64 // permission mode revision of the request
 	mode               *modeCell
 	script             *mcp.ComputerCommand
+	// evidence is what an Auto reviewer read with read_file.
+	evidence []review.FileEvidence
 }
 
 // live reports whether the desktop context the request was made in is
@@ -167,14 +235,15 @@ func (a *approvedCommand) live() bool {
 	return a.script.Generation() == a.generation && a.script.Current()
 }
 
-// check refuses the command if anything it was approved under changed.
-// Callers hold the mode's lock or accept a later recheck at Submit.
+// check refuses the command if anything it was approved under changed:
+// the desktop context, the permission mode (revision is its current one),
+// or a file the reviewer read. Submit checks again under the mode's lock.
 func (a *approvedCommand) check(revision uint64) error {
 	if !a.live() || revision != a.revision {
 		return errDesktopChanged
 	}
 
-	return nil
+	return verifyEvidence(a.evidence)
 }
 
 // Submit generates the operation ID. Only a shell with this exact ID

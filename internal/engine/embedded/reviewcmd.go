@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,9 +34,9 @@ const maxReviewOutput = 1 << 20
 // (operations/<session>/review-tmp), the only place it can write. Without a
 // configured or available sandbox, or under a tool policy that does not
 // allow Bash, the reviewer gets no commands.
-func (w *wiring) reviewCommands(req core.Request) review.Runner {
+func (w *wiring) reviewCommands(req core.Request) reviewTools {
 	if w.e.cfg.Sandbox == nil || req.Workspace == "" || !w.e.cfg.Tools.Allows(tool.BashName) {
-		return nil
+		return reviewTools{}
 	}
 	p := sandbox.Policy{
 		Mode: sandbox.ReadOnly, Workspace: req.Workspace,
@@ -48,17 +49,67 @@ func (w *wiring) reviewCommands(req core.Request) review.Runner {
 			_, _ = fmt.Fprintf(w.l.Stderr, "embedded: the auto-reviewer runs no commands: %v\n", err)
 		}
 
-		return nil
+		return reviewTools{}
 	}
 	workspace := req.Workspace
-
-	return func(ctx context.Context, command, workdir string) (string, int, error) {
+	run := func(ctx context.Context, command, workdir string) (string, int, error) {
 		if err := w.cacheLease.PrepareGoCache(w.l.SessionsDir, req.SessionID, uahsession.ReviewTempDirName, command); err != nil {
 			return "", -1, err
 		}
 
 		return runReviewCommand(ctx, shell, command, resolveDir(workspace, workdir))
 	}
+
+	return reviewTools{run: run, read: reviewReader(shell, workspace)}
+}
+
+// reviewTools are the reviewer's command runner and file reader; both
+// are nil without a sandbox.
+type reviewTools struct {
+	run  review.Runner
+	read review.Reader
+}
+
+// reviewReader reads a whole file for the reviewer's read_file through
+// the same read-only sandbox as its commands, so it sees what they may
+// see. The path resolves outside the sandbox; the content comes from it.
+func reviewReader(shell, workspace string) review.Reader {
+	return func(ctx context.Context, path string) (string, string, []byte, error) {
+		asked, resolved, err := resolvePinned(workspace, path)
+		if err != nil {
+			return "", "", nil, err
+		}
+		cmd := exec.CommandContext(ctx, shell, "-c", "exec cat -- "+shellQuote(resolved))
+		cmd.Dir = workspace
+		out := &capped{max: maxReviewOutput}
+		errOut := &capped{max: 4096}
+		cmd.Stdout, cmd.Stderr = out, errOut
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		cmd.WaitDelay = time.Second
+		if err := cmd.Run(); err != nil {
+			return "", "", nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(errOut.String()))
+		}
+		if out.cut {
+			return "", "", nil, review.ErrFileTooLarge
+		}
+
+		return asked, resolved, out.buf.Bytes(), nil
+	}
+}
+
+// resolvePinned is path made absolute against the workspace, and the file
+// it resolves to through symlinks.
+func resolvePinned(workspace, path string) (asked, resolved string, err error) {
+	asked = filepath.Clean(resolveDir(workspace, path))
+	resolved, err = filepath.EvalSymlinks(asked)
+
+	return asked, resolved, err
+}
+
+// shellQuote quotes s as one POSIX shell word.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // resolveDir is workdir, relative to the workspace, or the workspace.

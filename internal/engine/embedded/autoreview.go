@@ -276,7 +276,7 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 	w.closers = append(w.closers, closer{close: func() error { unset(); return nil }})
 	next, emit, mode, always := w.ask, w.emit, w.mode, w.e.cfg.AutoReview
 	// The reviewer's commands are set up at its first review.
-	run := sync.OnceValue(func() review.Runner { return w.reviewCommands(req) })
+	run := sync.OnceValue(func() reviewTools { return w.reviewCommands(req) })
 
 	return func(ctx context.Context, p approval.Prompt) approval.Answer {
 		current := mode.get()
@@ -307,6 +307,10 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		}
 		switch v.Outcome {
 		case review.Allow:
+			if p.ComputerUse {
+				pinEvidence(ctx, v.Evidence)
+			}
+
 			return approval.Approve
 		case review.Deny:
 			return approval.DeclineBecause("the auto-reviewer denied this (" + string(v.Risk) + " risk): " + v.Reason + ". Do not retry it; tell the user if it is needed.")
@@ -331,7 +335,7 @@ func askNext(ctx context.Context, next approval.Ask, p approval.Prompt) approval
 
 // reviewRequest is what the reviewer judges: the action with the
 // session's transcript, in the session's review conversation.
-func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode approval.Mode, run review.Runner) review.Request {
+func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode approval.Mode, tools reviewTools) review.Request {
 	action := review.Action{Tool: "Bash", Command: p.Command, Cwd: p.Cwd, Justification: p.Justification}
 	if mode != "" {
 		action.SandboxMode = string(mode.Sandbox())
@@ -355,5 +359,5 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 
 	transcript, conv := t.view()
 
-	return review.Request{Action: action, Transcript: transcript, SessionID: req.SessionID, Conversation: conv, Run: run}
+	return review.Request{Action: action, Transcript: transcript, SessionID: req.SessionID, Conversation: conv, Run: tools.run, Read: tools.read}
 }
