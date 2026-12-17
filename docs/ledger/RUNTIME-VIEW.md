@@ -26,6 +26,10 @@ Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and
 +-- [done]   P11  Include v1.23.3, isolate benchmark costs and defer width tables
 +-- [done]   P11  UAH 44636c25 + core 1aad564, repeat process comparisons
 +-- [wait]   P12  Optional trial of lower replay allocations and a null item fix
++-- [run]    P13  History replay
++-- [run]    P14  Idle memory
++-- [run]    P15  Active execution
++-- [run]    P16  Concurrent workers
 +-- [wait]   Owner tries the paired build
 +-- [wait]   Separate publishing approval
 `-- [later]  Changed libraries -> exact pins -> repeat gates -> UAH -> packages
@@ -45,6 +49,10 @@ Started 2026-12-16, last updated 2026-12-17. [Ledger](LEDGER.md) owns intent and
 | 194 | UAH middleware | `[done]` | Bounded idle input confirmed with 1 and 32 MiB requests |
 | P11 | [Worker costs](P11-many-instances/README.md) | `[done]` | [Matched process measurements](P11-many-instances/method.md) and paired trial |
 | P12 | [Allocation pressure](P12-allocations/README.md) | `[wait]` | Compare the [optional trial](P12-allocations/README.md#try-it) with P11 before adopting core `1eafdc1` |
+| P13 | History replay | `[run]` | Compare a single read, incremental replay and deferred decoding |
+| P14 | Idle memory | `[run]` | Measure what stays resident and test simpler ownership |
+| P15 | Active execution | `[run]` | Profile request copies and streamed text |
+| P16 | Concurrent workers | `[run]` | Check the combined build against P12 |
 | 192 | Integration and local trial | `[done]` | Both core selections passed product checks at `2bb6edb3`. Adoption and [recovery across both runners](192-runtime-integration/results.md#correctness-and-review) passed on the local pair |
 
 The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisites. Core and product work met after the standalone checks. A single independent review plus one focused recheck caught four problems. The ledger items stay open for the owner's decision.
@@ -54,6 +62,17 @@ The [plan](192-runtime-integration/plan.md#parallel-work) records the prerequisi
 [P11](P11-many-instances/README.md) compares the updated trial with v1.23.3 and the original local trial. It started at UAH `1eafe30a` and core `1eafc93`. The updated trial incorporates local main at `1eafba9d`. The [process test](../../tools/perf/README.md#compare-concurrent-processes) can compare any two compatible UAH binaries on the same fixtures.
 
 [P12](P12-allocations/README.md) starts at the P11 integration tips. Only the core library changes at runtime. Both repositories have a separate `ledger/P12-allocations` branch. The candidate lives at `$W/core-P12-allocations` and the measurements at `$W/ledger-P12-allocations`. Adoption would bring both branches into `feat/runtime-1.24` before the [library and product release checks](192-runtime-integration/handoff.md). The P11 trial and pins stay in place until that decision.
+
+### Parallel trials
+
+The four local trials share P12 at UAH `1eafd7be` and core `1eafdc1`. They use a single synthetic recording. P13, P14 and P15 run independently. P16 measures the baseline first, then combines only verified changes. Time comparisons run one at a time.
+
+| Branch | UAH | Core | uagent |
+| --- | --- | --- | --- |
+| `ledger/P13-replay` | `$W/ledger-P13-replay` | `$W/core-P13-replay` | `$W/uagent-P13-replay` from v0.10.0 |
+| `ledger/P14-idle` | `$W/ledger-P14-idle` | P12 | v0.10.0 |
+| `ledger/P15-active` | `$W/ledger-P15-active` | `$W/core-P15-active` | v0.10.0 |
+| `ledger/P16-scale` | `$W/ledger-P16-scale` | `$W/core-P16-scale` | v0.10.0 |
 
 ## Worktree map
 

@@ -18,6 +18,10 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P10 | Connections and resume latency | ready for review | Keep session reuse and revisit if connection setup dominates |
 | P11 | Cost of many concurrent instances | ready for review | Compare [worker memory and CPU](P11-many-instances/README.md) and try the paired build |
 | P12 | Allocation pressure during resume | ready for review | Owner can [try the local build](P12-allocations/README.md#try-it) and decide whether to include it in v1.24 |
+| P13 | History replay | in progress | Compare a single read, incremental replay and deferred decoding |
+| P14 | Idle memory | in progress | Measure what stays resident and test simpler ownership |
+| P15 | Active execution | in progress | Profile request copies and streamed text |
+| P16 | Concurrent workers | in progress | Check the combined build against P12 |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -141,6 +145,22 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Intent.** Find how much allocation work remains after P11. Try an arena for short-lived data and compare simpler Go changes. Check the effect on many active workers, recovery and model input.
 
 **Progress.** 2026-12-17 · [Measurements](P12-allocations/README.md) · With 16 long histories, core `1eafdc1` cut allocated bytes per worker by 12.6% and the second peak by 227 MiB from P11. The simpler version avoided the extra idle memory seen with shared replay buffers. The local `ledger/P12-allocations` branches include a fix for a crash reading a null item.
+
+### P13 · History replay
+
+**Intent.** Reduce repeated history reads and decoding without weakening validation, recovery or the session lock.
+
+### P14 · Idle memory
+
+**Intent.** Lower per-process overhead in many idle instances. Check shared data, lazy initialization and garbage collection.
+
+### P15 · Active execution
+
+**Intent.** Reduce repeated work in request construction and streaming. Keep the same model input and visible output. Consider small Rust components where a measured bottleneck warrants one.
+
+### P16 · Concurrent workers
+
+**Intent.** Measure 16, 32 and 64 simultaneous instances, sustained turns and interrupted sessions. Keep P12 available and discard experiments whose benefits do not justify their complexity.
 
 ### 116 · A new name for uah
 
