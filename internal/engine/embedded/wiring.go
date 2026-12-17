@@ -255,6 +255,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		builder.AddTool(t)
 	}
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early, review: w.e.transcript(string(s.id)).observe}
+	obs.reviewEarly() // now: a clear the session forwards at startup follows them
+	snapshotID := s.store.AddObserver(prefetch.snapshot)
 	observerID := s.store.AddObserver(obs.observe)
 	historyID := s.store.AddObserver(comp.history.record)
 	deliveryID := s.store.AddObserver(agentCalls.observe)
@@ -285,6 +287,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		agentCalls.releaseWaits()
 		s.store.RemoveObserver(historyID)
 		s.store.RemoveObserver(observerID)
+		s.store.RemoveObserver(snapshotID)
 	})
 
 	return a, nil
@@ -554,8 +557,8 @@ func (w *wiring) launch(ctx context.Context, a *agent, coord coordinator.Coordin
 			case <-ctx.Done():
 			}
 		}
-		for _, it := range obs.early { // once the output is read
-			obs.observe(obs.sessionID, it)
+		for _, it := range obs.early { // once the output is read; reviewEarly recorded them
+			obs.replay(it)
 		}
 		err := runCoordinator(ctx, coord)
 		a.llm.settle(5 * time.Second) // a canceled request ends promptly

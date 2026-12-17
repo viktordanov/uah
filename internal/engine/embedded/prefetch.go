@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
@@ -59,8 +58,10 @@ type prefetcher struct {
 	epoch    func(context.Context) context.Context
 	clearing func() bool
 	// scriptContext snapshots, once per response, the desktop request its
-	// Bash calls make.
+	// Bash calls make; snapshot takes it before the observer publishes the
+	// response (script).
 	scriptContext func() func(context.Context) context.Context
+	script        func(context.Context) context.Context
 
 	mu               sync.Mutex
 	pending          map[string]*decision
@@ -125,6 +126,19 @@ func desktopOperation(op operation.Operation) bool {
 
 // observe starts the decisions when the coordinator stores a model
 // response, just before it translates the response's calls.
+// snapshot takes the desktop request of a response as it is persisted,
+// before the observer shows its calls: a mode change after that cannot
+// apply to them.
+func (p *prefetcher) snapshot(id session.ID, item sessionstore.Item) {
+	if id != p.sessionID || item.Kind != sessionstore.ItemModelResponse || p.scriptContext == nil {
+		return
+	}
+	script := p.scriptContext()
+	p.mu.Lock()
+	p.script = script
+	p.mu.Unlock()
+}
+
 func (p *prefetcher) observe(id session.ID, item sessionstore.Item) {
 	if id != p.sessionID || (p.running == nil && item.Kind != sessionstore.ItemModelResponse) {
 		return
@@ -218,13 +232,11 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
 	// One snapshot for the response, before any sibling's decision starts.
-	var script func(context.Context) context.Context
+	script := p.script
+	p.script = nil
 	base := p.ctx
 	if p.epoch != nil {
 		base = p.epoch(base)
-	}
-	if p.scriptContext != nil && slices.ContainsFunc(calls, func(c llm.ToolCall) bool { return c.Name == tool.BashName }) {
-		script = p.scriptContext()
 	}
 	for _, call := range scheduled(calls) {
 		desktop := p.running != nil && call.Name == mcp.ComputerTool

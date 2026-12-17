@@ -40,30 +40,52 @@ type observer struct {
 	mu      sync.Mutex
 	failure error
 	// patched, output, and answered are the calls whose events were
-	// emitted.
-	patched, output, answered map[string]bool
+	// emitted; reviewed those whose answers went to review.
+	patched, output, answered, reviewed map[string]bool
 }
 
 func (o *observer) observe(id session.ID, item sessionstore.Item) {
 	if id != o.sessionID {
 		return
 	}
-	for _, ev := range o.write(item) {
+	o.emitAll(o.write(item, true))
+}
+
+// replay writes an item the auto-reviewer's transcript already has.
+func (o *observer) replay(item sessionstore.Item) { o.emitAll(o.write(item, false)) }
+
+func (o *observer) emitAll(events []core.Event) {
+	for _, ev := range events {
 		if o.emit != nil {
 			o.emit(ev)
 		}
 	}
 }
 
+// reviewEarly gives the auto-reviewer's transcript the items recorded
+// before the run started.
+func (o *observer) reviewEarly() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, it := range o.early {
+		if line, err := json.Marshal(it); err == nil {
+			o.toReview(it.Kind, line)
+		}
+	}
+}
+
 // write writes the item and returns the patch it completes, the output it
 // finishes, and the answers it records, each once per call.
-func (o *observer) write(item sessionstore.Item) []core.Event {
+func (o *observer) write(item sessionstore.Item, review bool) []core.Event {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.failure != nil {
 		return nil
 	}
 	line, err := json.Marshal(item)
+	if err == nil && review {
+		o.toReview(item.Kind, line) // before the write, which can block
+	}
 	if err == nil {
 		_, err = o.out.Write(append(line, '\n'))
 	}
@@ -74,7 +96,6 @@ func (o *observer) write(item sessionstore.Item) []core.Event {
 		return nil
 	}
 	var events []core.Event
-	o.toReview(item.Kind, line)
 	if ev, ok := engine.PatchFromItem(line); ok && once(&o.patched, ev.CallID) {
 		events = append(events, ev)
 	}
@@ -83,9 +104,6 @@ func (o *observer) write(item sessionstore.Item) []core.Event {
 	}
 	if ev, ok := engine.QuestionsFromItem(line); ok && once(&o.answered, ev.CallID) {
 		events = append(events, ev)
-		if o.review != nil {
-			o.review(ev)
-		}
 	}
 	if ev, ok := engine.AnswerFromItem(line); ok {
 		events = append(events, ev)
@@ -94,8 +112,8 @@ func (o *observer) write(item sessionstore.Item) []core.Event {
 	return events
 }
 
-// toReview gives the auto-reviewer's transcript the item's events; write
-// gives it a question's answers after its finish.
+// toReview gives the auto-reviewer's transcript the item's events, a
+// question's answers once and after its finish.
 func (o *observer) toReview(kind sessionstore.ItemKind, line []byte) {
 	if o.review == nil || kind != sessionstore.ItemInput && kind != sessionstore.ItemModelResponse && kind != sessionstore.ItemToolCallStatus {
 		return
@@ -104,6 +122,9 @@ func (o *observer) toReview(kind sessionstore.ItemKind, line []byte) {
 		o.dec = harness.NewDecoder()
 	}
 	for _, ev := range o.dec.Decode(line) {
+		o.review(ev)
+	}
+	if ev, ok := engine.QuestionsFromItem(line); ok && once(&o.reviewed, ev.CallID) {
 		o.review(ev)
 	}
 }

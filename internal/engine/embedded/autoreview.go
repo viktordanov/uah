@@ -138,15 +138,16 @@ func (t *transcript) observe(e core.Event) {
 	}
 }
 
-// answeredLocked records a question's answers as the user's words, as
-// Codex keeps request_user_input answers for its guardian
-// (VerifiedAnswer), unless the question was the discarded context's.
+// answeredLocked records the answers to a question of this epoch as the
+// user's words, as Codex keeps request_user_input answers for its
+// guardian (VerifiedAnswer), and drops those of the discarded context's.
 func (t *transcript) answeredLocked(v engine.QuestionsAnswered) {
 	now, old := t.place(v.CallID)
 	text := answeredText(v)
 	switch {
-	case now && old:
-		// The question cannot be placed: its answers inform the reviewer
+	case now == old:
+		// The question cannot be placed (open in both epochs, or in
+		// neither, as after a restart): its answers inform the reviewer
 		// but authorize nothing.
 		t.held = true
 		if text != "" {
@@ -328,7 +329,7 @@ func (w *wiring) reviewedAsk(sw *switcher, req core.Request) approval.Ask {
 		if desktop.declines(alone) {
 			return approval.Decline
 		}
-		if !alone && !always || desktop.defers(t.holding()) {
+		if !alone && !always {
 			return askNext(ctx, next, p)
 		}
 		transcript, conv, current := t.view(ctx)

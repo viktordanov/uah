@@ -1,6 +1,7 @@
 package embedded
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"testing"
@@ -10,7 +11,9 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uagent/harness"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
@@ -89,6 +92,8 @@ func TestTranscript_LeavesOutMentionedResources(t *testing.T) {
 // verified answers: the question, the chosen option, and the answer.
 func TestTranscript_KeepsAnswers(t *testing.T) {
 	tr := newTranscript()
+	tr.observe(core.ToolCalled{Name: engine.QuestionToolName})
+	tr.observe(core.ToolCalled{CallID: "b", Name: engine.QuestionToolName})
 	tr.observe(engine.QuestionsAnswered{
 		Questions: []engine.Question{
 			{ID: "drop", Question: "Drop the old table?", Options: []engine.QuestionOption{{Label: "Drop it", Description: "Deletes users_old."}, {Label: "Keep it", Description: "Leaves it."}}},
@@ -96,9 +101,10 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 		},
 		Answers: engine.Answers{"drop": {Answers: []string{"Drop it", "user_note: after the backup"}}, "skipped": {Answers: []string{}}},
 	})
-	tr.observe(engine.QuestionsAnswered{Questions: []engine.Question{{ID: "a", Question: "Which?"}}, Answers: engine.Answers{}})
+	tr.observe(engine.QuestionsAnswered{CallID: "b", Questions: []engine.Question{{ID: "a", Question: "Which?"}}, Answers: engine.Answers{}})
 
-	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "Question: Drop the old table?\nDrop it: Deletes users_old.\nAnswer: Drop it\nuser_note: after the backup"}}, tr.snapshot().Entries)
+	assert.Equal(t, review.Entry{Kind: review.EntryUser, Text: "Question: Drop the old table?\nDrop it: Deletes users_old.\nAnswer: Drop it\nuser_note: after the backup"}, tr.snapshot().Entries[2])
+	assert.Len(t, tr.snapshot().Entries, 3)
 }
 
 // TestTranscript_InOrder records the session's entries in order, numbered
@@ -231,11 +237,13 @@ func TestTranscript_CallIDReusedAcrossClear(t *testing.T) {
 	tr.observe(core.ToolCalled{CallID: "y", Name: engine.QuestionToolName})
 	tr.observe(core.ToolFinished{CallID: "y", Name: engine.QuestionToolName, OK: true})
 	tr.observe(answers("y"))
+	tr.observe(answers("unknown")) // as after a restart: unplaced
 
 	entries := tr.snapshot().Entries
-	require.Len(t, entries, 5)
+	require.Len(t, entries, 6)
 	assert.Equal(t, review.Entry{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: answeredText(answers("x"))}, entries[1], "the refusal is seen, untrusted")
 	assert.Equal(t, review.Entry{Kind: review.EntryUser, Text: answeredText(answers("y"))}, entries[4])
+	assert.Equal(t, review.EntryResult, entries[5].Kind)
 	assert.True(t, tr.holding())
 	tr.observe(core.UserMessage{Text: "go on"})
 	assert.False(t, tr.holding())
@@ -243,14 +251,13 @@ func TestTranscript_CallIDReusedAcrossClear(t *testing.T) {
 
 // TestTranscript_ClearRetainingInput: a clear while the user's message has
 // no response yet may keep it in the main context, which the reviewer
-// cannot see, so desktop reviews defer to the user until the next user
-// message; a clear after a response, and ordinary reviews, do not.
+// cannot see, so desktop scripts go to the user until the next user
+// message (scriptPermission); a clear after a response does not.
 func TestTranscript_ClearRetainingInput(t *testing.T) {
 	tr := newTranscript()
 	tr.observe(core.UserMessage{Text: "only touch Notes"})
 	tr.reset()
-	assert.True(t, desktopReview(true).defers(tr.holding()))
-	assert.False(t, desktopReview(false).defers(tr.holding()))
+	assert.True(t, tr.holding())
 	tr.observe(core.UserMessage{Text: "now open Mail"})
 	assert.False(t, tr.holding())
 
@@ -298,4 +305,66 @@ func TestTranscript_QuestionAcrossClear(t *testing.T) {
 	require.Len(t, entries, 5)
 	assert.Equal(t, review.EntryUser, entries[2].Kind)
 	assert.Empty(t, tr.calls)
+}
+
+// TestObserver_ReviewsBeforeTheWriteAndEarlyFirst: the transcript has an
+// item before its write, which can block, and the items recorded before
+// the run, before a clear the session forwards at startup; replaying
+// them does not record them again.
+func TestObserver_ReviewsBeforeTheWriteAndEarlyFirst(t *testing.T) {
+	tr := newTranscript()
+	in, err := messageInput(core.UserInput{ID: "u1", Text: "only touch Notes"})
+	require.NoError(t, err)
+	early := sessionstore.Item{Kind: sessionstore.ItemInput, Data: in}
+	var seen int
+	obs := &observer{sessionID: "s", out: writerFunc(func([]byte) { seen = len(tr.snapshot().Entries) }), cancel: func() {}, review: tr.observe, early: []sessionstore.Item{early}}
+	obs.reviewEarly()
+	tr.reset() // the startup /clear
+	assert.True(t, tr.holding(), "the early message had no response")
+	obs.replay(early)
+	assert.Empty(t, tr.snapshot().Entries)
+
+	next, err := messageInput(core.UserInput{ID: "u2", Text: "list my files"})
+	require.NoError(t, err)
+	obs.observe("s", sessionstore.Item{Kind: sessionstore.ItemInput, Data: next})
+	assert.Equal(t, 1, seen, "recorded before the write")
+}
+
+type writerFunc func([]byte)
+
+func (f writerFunc) Write(p []byte) (int, error) { f(p); return len(p), nil }
+
+// TestScriptPermission_HeldGoesToTheUser: while the transcript holds input
+// the reviewer cannot see, an Auto script goes to the user's prompt, past
+// the PermissionRequest hooks once, not to the reviewer.
+func TestScriptPermission_HeldGoesToTheUser(t *testing.T) {
+	var prompts []approval.Prompt
+	w := &wiring{e: New(Config{}), mode: &modeCell{mode: approval.ModeAuto}, l: harness.Launch{Request: core.Request{SessionID: "s"}}}
+	w.askHuman = func(_ context.Context, p approval.Prompt) approval.Answer { prompts = append(prompts, p); return approval.Decline }
+	ask := w.scriptPermission("")
+	ask(t.Context(), approval.Prompt{ComputerUse: true})
+	w.e.transcript("s").observe(core.UserMessage{Text: "only touch Notes"})
+	w.e.transcript("s").reset()
+	ask(t.Context(), approval.Prompt{ComputerUse: true})
+
+	require.Len(t, prompts, 2)
+	assert.NotNil(t, prompts[0].ScriptDecision, "the reviewer decides")
+	assert.Nil(t, prompts[1].ScriptDecision, "the user decides")
+}
+
+// TestPrefetchSnapshotsBeforePublishing: a response's desktop request is
+// taken as it is persisted, before the observer shows its calls, so a
+// mode change after that does not apply to them.
+func TestPrefetchSnapshotsBeforePublishing(t *testing.T) {
+	c := newCommands(t.Context(), 0)
+	c.computer = mcp.NewComputer(t.Context(), "test", nil, nil)
+	defer c.computer.Close()
+	mode := &modeCell{mode: approval.ModeWorkspace}
+	_, before := mode.snapshot()
+	p := &prefetcher{sessionID: "s", scriptContext: func() func(context.Context) context.Context { return c.requestScripts(mode) }}
+	p.snapshot("s", sessionstore.Item{Kind: sessionstore.ItemModelResponse})
+	mode.set(approval.ModeAuto)
+	request, ok := scriptRequestOf(p.script(t.Context()))
+	require.True(t, ok)
+	assert.Equal(t, before, request.revision)
 }

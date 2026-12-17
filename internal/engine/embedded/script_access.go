@@ -35,6 +35,9 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 		case approval.ModeYolo:
 			p.ScriptDecision = func(context.Context) approval.Answer { return approval.Approve }
 		case approval.ModeAuto:
+			if w.e.transcript(w.l.Request.SessionID).holding() {
+				break // the reviewer cannot see input the main agent kept: the user decides
+			}
 			p.ScriptDecision = func(ctx context.Context) approval.Answer {
 				if _, now := w.mode.snapshot(); now != revision || w.reviewScript == nil {
 					return approval.Decline
@@ -433,10 +436,6 @@ func (d desktopReview) mark(r *review.Request, escalated bool, read review.Reade
 	r.Action.DesktopScript = true
 	r.Read = read
 }
-
-// defers reports whether the user decides instead of the reviewer: the
-// transcript holds input the reviewer cannot see (transcript.holding).
-func (d desktopReview) defers(holding bool) bool { return bool(d) && holding }
 
 // allowed pins the files the reviewer read to the approval. A review from
 // a context a /clear discarded (not current) cannot approve.
