@@ -280,7 +280,7 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 	var script *mcp.ComputerCommand
 	if args.Desktop {
 		var reason string
-		script, reason = b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments)
+		script, reason = b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments, d.Run == approval.Unsandboxed || !sandboxed)
 		if script == nil {
 			return refuse(tool.ErrorStatus(reason, 0))
 		}

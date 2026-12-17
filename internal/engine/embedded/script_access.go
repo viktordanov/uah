@@ -83,7 +83,7 @@ func (c *commands) scriptAvailable(ctx context.Context) bool {
 	return c != nil && c.computer != nil && c.askScript != nil && current != nil && current.Err() == nil
 }
 
-func (c *commands) approveScript(ctx context.Context, command, reason, args string) (*mcp.ComputerCommand, string) {
+func (c *commands) approveScript(ctx context.Context, command, reason, args string, unsandboxed bool) (*mcp.ComputerCommand, string) {
 	current, _ := ctx.Value(scriptRequestKey{}).(context.Context)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -94,7 +94,7 @@ func (c *commands) approveScript(ctx context.Context, command, reason, args stri
 		return nil, "desktop context changed before approval"
 	}
 	answer := c.askScript(ctx, approval.Prompt{
-		Tool: mcp.ComputerTool, ComputerUse: true, Input: []byte(args),
+		Tool: mcp.ComputerTool, Escalation: unsandboxed, ComputerUse: true, Input: []byte(args),
 		Command:       fmt.Sprintf("Allow Computer Use from this command?\n%q", command),
 		Justification: "This command and its children can read and control apps using your app permissions. Results go to the command. Reason: " + reason,
 	})

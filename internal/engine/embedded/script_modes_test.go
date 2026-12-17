@@ -13,6 +13,7 @@ import (
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/review"
+	"github.com/viktordanov/uah/internal/rules"
 	"github.com/viktordanov/uah/internal/sandbox"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
@@ -27,7 +28,10 @@ func testAutoScript(t *testing.T, bin string) {
 	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash(cmd)}}, fakellm.Reply{Text: allow},
 		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"})
 	require.NoError(t, os.Symlink(bin, filepath.Join(e.Workspace, "uah")))
-	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
+	eng := bridgeEngine(t, e, func(c *embedded.Config) {
+		c.MCP, c.ComputerUse = nil, true
+		c.Approver = approval.New(approval.Config{Policy: approval.OnRequest, Rules: []rules.Rule{{Pattern: [][]string{{"touch"}}, Decision: rules.Allow}}})
+	})
 	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
 	require.NoError(t, err)
 	defer s.Close()
@@ -46,6 +50,8 @@ func testAutoScript(t *testing.T, bin string) {
 	for _, want := range []string{"shopping list", "Inspect Notes", "uah tool call computer_use", "children", e.Workspace, "Bash with computer_use"} {
 		require.Contains(t, prompt, want)
 	}
+	require.Contains(t, prompt, "workspace-write")
+	require.Contains(t, strings.Join(reqs[3].UserTexts, " "), "danger-full-access")
 	require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "fake tree")
 	require.Contains(t, strings.Join(reqs[4].ToolOutputs, " "), "not authorized")
 }

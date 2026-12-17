@@ -305,7 +305,7 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 	done := make(chan *mcp.ComputerCommand, 2)
 	ctx := c.requestScript(t.Context())
 	for range 2 {
-		go func() { script, _ := c.approveScript(ctx, "check.sh", "why", "{}"); done <- script }()
+		go func() { script, _ := c.approveScript(ctx, "check.sh", "why", "{}", false); done <- script }()
 	}
 	for range 2 {
 		<-seen

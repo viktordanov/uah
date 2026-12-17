@@ -18,6 +18,7 @@ import (
 	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/review"
+	"github.com/viktordanov/uah/internal/sandbox"
 	"github.com/viktordanov/uah/internal/session"
 )
 
@@ -259,6 +260,9 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 	}
 	if p.ComputerUse {
 		action.Tool = "Bash with computer_use"
+		if p.Escalation {
+			action.SandboxMode = string(sandbox.FullAccess)
+		}
 		action.Rule = "Assess desktop access for this foreground command and its children. They can read and control apps through uah tool using existing grants. Assess the actual script, including referenced files using read-only tools. Deny if its behavior or purpose cannot be established. This decision cannot grant app permission."
 	}
 	if p.Escalation {
