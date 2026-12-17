@@ -16,7 +16,7 @@ This package owns everything MCP that is not engine or UI wiring: the configurat
 7. [Configuration and Codex](#configuration-and-codex)
 8. [Extending](#extending)
 
-Behavior follows Codex (openai/codex rust-v0.156.1) unless the runner (uah-core v0.9.1) forces a difference; the decisions and the validation are in [the MCP design record](../../docs/design/mcp.md).
+The [MCP design record](../../docs/design/mcp.md) tracks the original Codex comparison, the move to Go SDK v1.9.1 and the rules for retiring a disconnected session.
 <!-- /memoria:section -->
 
 <!-- memoria:section id="lifecycle" files="manager.go catalog.go server.go status.go transport.go stderr.go" -->
@@ -25,6 +25,8 @@ Behavior follows Codex (openai/codex rust-v0.156.1) unless the runner (uah-core 
 An interactive session starts all enabled servers in the background. A headless run starts only those its role and tool policy can use. Each server connects on its own goroutine and lists its tools and prompts within `startup_timeout_sec` (default 30 s). Its state goes from `starting` to `ready`, `failed` or `needs_login`. A disabled server stays `disabled`. A server that stopped can be `restarting`.
 
 The engine calls `Manager.RunCatalog` once per run. It waits for the required servers in scope and for servers the request names. All other eligible servers share one 250 ms grace period, including time spent waiting for required servers. A slow connection keeps starting after that deadline. Each completed dial wakes waiting runs. If a login changed while the first connection was starting, the run checks it once and any optional retry shares the same deadline. The run takes a snapshot of ready servers and tools, reports the pending names and uses the same snapshot for every model request and bridge call. Later runs pick up new arrivals. A failed required server in scope prevents the run from starting. `Tools` and `Started` still wait for all initial connections for diagnostics and interactive startup reports.
+
+The manager marks a ready server's tools eligible for search only when `Options.SearchServers` names it and this request did not. It sets `Tool.Deferred` on the run's copy. The engine filters the copy by policy, role and request before deciding whether the selected model can search it. The bridge and restored operations use the full filtered copy. See [tool search](../../docs/configuration.md#64-tool-search-tool_search).
 
 A stdio server gets only Codex's basic variables (`HOME`, `PATH`, `USER`, and a few more), then `env_vars` by name, then `env`, and runs in `cwd` or the workspace. Its standard error is logged a line at a time ("MCP server stderr", with the server's name) and never reaches the screen. An HTTP server gets `http_headers`, `env_http_headers`, and the bearer token from `bearer_token_env_var`. These headers go only to the server's origin (its scheme, host, and port), and the client follows a redirect only within that origin, as Codex's does: a redirect to another host, another port, or from https to http fails the request before anything is sent there, so neither the configured headers nor the OAuth token or session ID the SDK sets reach another origin (`serverClient`, `sameOriginRedirect`).
 
@@ -36,10 +38,10 @@ A manager belongs to one engine, which `internal/app` builds for each session it
 <!-- memoria:section id="calls" files="call.go result.go names.go" -->
 ## How a call flows
 
-1. The embedded engine's registry offers each tool from `Manager.RunCatalog` under its qualified name: `mcp__<server>__<tool>`, each part cut to `[A-Za-z0-9_]`, at most 64 characters, with 12 hex digits of a SHA-1 when a name is too long or collides (`Qualify`, in server and tool order). Such a name follows the tool list: after a change, the plain name can go to the other tool of a collision, so a tool policy authorizes MCP tools by their server and raw name instead ([tool policy](../../docs/configuration.md#4-tool-policy)).
+1. The embedded engine filters `Manager.RunCatalog` once. It resolves both direct and discovered tools by the same qualified name, `mcp__<server>__<tool>`, each part cut to `[A-Za-z0-9_]`, at most 64 characters, with 12 hex digits of a SHA-1 when a name is too long or collides (`Qualify`, in server and tool order). Such a name follows the tool list: after a change, the plain name can go to the other tool of a collision, so a tool policy authorizes MCP tools by their server and raw name instead ([tool policy](../../docs/configuration.md#4-tool-policy)).
 2. When the model calls one, the engine's translator checks that the arguments are a JSON object, applies the approval mode, and submits a runner remote job (plan `uah.mcp_call`) instead of running the call itself, so the coordinator never waits on a server.
 3. The engine's remote job handler calls `Manager.Call` on its own goroutine. A server without `supports_parallel_tool_calls` takes one call at a time; `tool_timeout_sec` (default 300 s) starts when the call is made, so it also bounds the wait for the server's turn and for a restart or reconnect under way (`await`).
-4. `send` sends `tools/call` through the SDK. When the request never reached the server, it is sent once more: on a new session after a 404, or after the restart when the connection had already ended. A call in flight when the server stopped fails and is not repeated. A canceled job cancels the call's context, and the SDK tells the server.
+4. `send` sends `tools/call` through the SDK. An expired HTTP session (404) gets one retry on a new session. A closed connection may have lost the reply to a successful call, so `send` marks that session down immediately and returns the error. The next request waits for the restart. A canceled job cancels the call's context, and the SDK tells the server.
 5. `convert` turns the result into text and images, as Codex does: structured content replaces the content as JSON text, images become `data:` URLs, and `isError` fails the job with the text. The runner bounds the text (40,000 characters, head and tail) before the model sees it.
 
 A job that was still running when uah stopped fails as interrupted on resume instead of calling the tool twice.
@@ -117,7 +119,7 @@ Logins are stored as Codex stores them, under the server's name and a hash of it
 <!-- memoria:section id="extending" files="manager.go server.go" -->
 ## Extending
 
-- **Another request to a server.** Use `Manager.request`, which waits for a restart, retries an unsent request, and marks a 401, and add the engine's side as another `op` of the MCP remote job plan.
+- **Another request to a server.** Use `Manager.request`, which waits for a restart, retries a rejected HTTP session, and marks a 401, and add the engine's side as another `op` of the MCP remote job plan.
 - **A new transport.** `Manager.transport` returns the SDK transport for a configuration; add the case and its keys in `ServerConfig.validateTransport`.
 - **Another credential store.** Implement `CredentialStore` and add a mode to `NewCredentialStore`.
 - **Restarts.** `stopped` decides; `restart` and `restartDelay` hold the policy, and `await` is where calls wait.

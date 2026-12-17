@@ -19,7 +19,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/tool"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"

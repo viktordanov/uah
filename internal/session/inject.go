@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 )
 
 // InjectedIDPrefix identifies a notification in the session log even

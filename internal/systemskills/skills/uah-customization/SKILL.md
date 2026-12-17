@@ -133,6 +133,17 @@ group_tool_calls = false
 pin_prompt = false
 ```
 
+## MCP tool search
+
+For a large, rarely used MCP server, check its configured name with `uah mcp list`. Put only existing server names in `[tool_search]`. For a server named `docs`, use this example.
+
+```toml
+[tool_search]
+defer_servers = ["docs"]
+```
+
+Off by default. A supported OpenAI or Codex model can ask for up to eight matching tool definitions at a time. This can add a model turn. Servers still connect normally and approvals stay in effect. Naming the server or a qualified tool in the prompt keeps that server's eligible tools direct. Other models get the direct definitions. A later layer replaces the list. Set `defer_servers = []` to disable discovery.
+
 ## Background compaction
 
 Use `UAH_BACKGROUND_COMPACTION=on uah` to try preparing a summary while a long run continues. This switch is off by default. It leaves the normal compaction threshold in place. A summary can cost tokens even when the run finishes before using it. See [the guide](https://github.com/viktordanov/uah/blob/main/docs/guide.md#38-compaction-and-context).

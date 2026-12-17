@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/viktordanov/uagent/core"
-	"github.com/viktordanov/uagent/harness"
-	"github.com/viktordanov/uagent/testing/fixtures"
+	"github.com/viktordanov/uah-core/run/core"
+	"github.com/viktordanov/uah-core/run/harness"
+	"github.com/viktordanov/uah-core/run/testing/fixtures"
 
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/store"

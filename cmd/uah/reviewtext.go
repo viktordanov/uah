@@ -16,7 +16,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/cmdparse"

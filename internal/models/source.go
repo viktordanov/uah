@@ -7,29 +7,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
-	"github.com/viktordanov/uah-core/harness/llm/clients/ollama"
-	"github.com/viktordanov/uah-core/harness/llm/clients/openaicodex"
+	"github.com/viktordanov/uah-core/harness/llm/provider"
 )
 
 // The providers uah runs, as the engine names them.
 const (
-	ProviderCodex      = "openai-codex"
-	ProviderOpenAI     = "openai"
-	ProviderOpenRouter = "openrouter"
-	ProviderFireworks  = "fireworks"
-	ProviderOllama     = "ollama"
+	ProviderCodex      = provider.Codex
+	ProviderOpenAI     = provider.OpenAI
+	ProviderOpenRouter = provider.OpenRouter
+	ProviderFireworks  = provider.Fireworks
+	ProviderOllama     = provider.Ollama
 )
 
 // EnvAPIKey overrides every provider's key variable, as in the engine.
 const EnvAPIKey = "UAH_LLM_API_KEY"
 
-// Endpoint is how uah reaches a provider: the engine's provider table
-// (internal/engine/embedded/providers.go), which a test keeps in step.
+// Endpoint describes how UAH can list a provider’s models.
 type Endpoint struct {
 	BaseURL string
 	// KeyEnv is the API key variable; empty when the provider needs none or
@@ -40,12 +37,15 @@ type Endpoint struct {
 }
 
 // Endpoints are the providers' default base URLs and key variables.
-var Endpoints = map[string]Endpoint{
-	ProviderCodex:      {BaseURL: openaicodex.BaseURL},
-	ProviderOpenAI:     {BaseURL: "https://api.openai.com/v1", KeyEnv: "OPENAI_API_KEY"},
-	ProviderOpenRouter: {BaseURL: "https://openrouter.ai/api/v1", KeyEnv: "OPENROUTER_API_KEY", KeyOptional: true},
-	ProviderFireworks:  {BaseURL: "https://api.fireworks.ai/inference/v1", KeyEnv: "FIREWORKS_API_KEY"},
-	ProviderOllama:     {BaseURL: ollama.BaseURL},
+var Endpoints = endpoints()
+
+func endpoints() map[string]Endpoint {
+	all := provider.All()
+	result := make(map[string]Endpoint, len(all))
+	for _, p := range all {
+		result[p.Name] = Endpoint{BaseURL: p.BaseURL, KeyEnv: p.APIKeyEnvironment, KeyOptional: p.Name == provider.OpenRouter}
+	}
+	return result
 }
 
 // Source lists one provider's models for one login.
@@ -125,22 +125,6 @@ func identity(parts ...string) string {
 // noRedirects is a client that never forwards credentials through a redirect.
 func noRedirects() *http.Client {
 	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-}
-
-// codexBaseURL accepts the ChatGPT backend or a loopback test server, as the
-// runner's openaicodex client does, so the token goes nowhere else.
-func codexBaseURL(value string) (string, error) {
-	if value == openaicodex.BaseURL {
-		return value, nil
-	}
-	u, err := url.Parse(value)
-	if err == nil && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Scheme == "http" || u.Scheme == "https") {
-		if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
-			return value, nil
-		}
-	}
-
-	return "", errors.New("codex base URL must be " + openaicodex.BaseURL + " or an explicit loopback IP endpoint")
 }
 
 // httpSource is a GET that returns a list.

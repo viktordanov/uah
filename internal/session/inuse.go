@@ -4,7 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/harness"
 )
 
 // InUse reports whether a run holds the session's lock now, in this

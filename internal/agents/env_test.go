@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/approval"

@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/viktordanov/uagent/core"
-	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/core"
+	"github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/session"

@@ -14,9 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/llm/provider"
 
 	"github.com/viktordanov/uah/internal/engine/embedded"
 	"github.com/viktordanov/uah/internal/models"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // env serves a map as getenv.
@@ -80,9 +82,9 @@ func TestSources(t *testing.T) {
 		},
 		"openai: /v1/models, with bundled metadata for known models": {
 			provider: models.ProviderOpenAI, path: "/v1/models", baseSuffix: "/v1", vars: map[string]string{"OPENAI_API_KEY": "sk-test"},
-			body: `{"object":"list","data":[{"id":"whisper-1","object":"model"},{"id":"gpt-5.5","object":"model"}]}`,
+			body: `{"object":"list","data":[{"id":"whisper-1","object":"model"},{"id":"gpt-5.5","object":"model","supports_search_tool":false}]}`,
 			want: []models.Model{
-				{ID: "gpt-5.5", DisplayName: "GPT-5.5", ContextWindow: 272000, DefaultEffort: "medium", Priority: 16},
+				{ID: "gpt-5.5", DisplayName: "GPT-5.5", ContextWindow: 272000, DefaultEffort: "medium", Priority: 16, SearchTool: new(false)},
 				{ID: "whisper-1"},
 			},
 			headers: map[string]string{"Authorization": "Bearer sk-test"},
@@ -124,7 +126,7 @@ func TestSources(t *testing.T) {
 				require.Len(t, enriched, 2)
 				for i, m := range enriched {
 					assert.Equal(t, c.want[i], models.Model{
-						ID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow, DefaultEffort: m.DefaultEffort, Priority: m.Priority,
+						ID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow, DefaultEffort: m.DefaultEffort, Priority: m.Priority, SearchTool: m.SearchTool,
 					})
 				}
 			} else {
@@ -208,8 +210,16 @@ func TestNewSource_Identity(t *testing.T) {
 // variables in step with the engine's provider table.
 func TestEndpoints_MatchTheEngine(t *testing.T) {
 	providers := embedded.DefaultProviders()
+	require.Equal(t, provider.Names(), session.Providers)
+	require.Len(t, providers, len(session.Providers))
 	require.Len(t, models.Endpoints, len(providers))
 	for _, p := range providers {
+		require.Contains(t, session.Providers, p.Name)
+		assert.Equal(t, p.Priority, embedded.Priority(p.Name))
+		opts := session.Settings{Provider: p.Name, Model: "fixture", Workspace: t.TempDir()}
+		require.NoError(t, opts.Validate(), p.Name)
+		opts.ServiceTier = "priority"
+		assert.Equal(t, p.Priority, opts.Validate() == nil, p.Name)
 		ep, ok := models.Endpoints[p.Name]
 		require.True(t, ok, p.Name)
 		assert.Equal(t, p.BaseURL, ep.BaseURL, p.Name)

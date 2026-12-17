@@ -94,7 +94,9 @@ type SummaryCall struct {
 // deadline of its own: a summary of a long history at a high effort can take
 // many minutes, and the adapter ends a stalled stream.
 func Summarize(ctx context.Context, call SummaryCall, view []llm.Item) (Summary, error) {
-	system, input := SummaryRequest(view, call.Prompt)
+	// Summaries offer no tools. Remove discovery before trimming so a
+	// discarded schema cannot displace a useful result.
+	system, input := SummaryRequest(llm.InputForTools(view, nil), call.Prompt)
 	history, prompt := input[:len(input)-1], input[len(input)-1]
 	est := call.Estimate
 	est.Tools = 0

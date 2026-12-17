@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/sessionfile"
 )

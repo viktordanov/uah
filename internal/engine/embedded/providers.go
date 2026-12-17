@@ -6,8 +6,8 @@ import (
 
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/llm/clients"
+	"github.com/viktordanov/uah-core/harness/llm/provider"
 	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
-	"github.com/viktordanov/uah-core/harness/primitives"
 	"github.com/viktordanov/uah/internal/engine/codexauth"
 )
 
@@ -67,26 +67,15 @@ var errNoPriority = errors.New("this provider has no priority processing")
 // Priority reports whether the named provider of DefaultProviders accepts
 // priority processing, for checks made before an engine exists.
 func Priority(name string) bool {
-	for _, p := range DefaultProviders() {
-		if p.Name == name {
-			return p.Priority
-		}
-	}
-
-	return false
+	p, _ := provider.Lookup(name)
+	return p.Priority
 }
 
 // AdvisorProvider reports whether the named provider of DefaultProviders
 // runs the advisor's model backend, for checks made before an engine
 // exists.
 func AdvisorProvider(name string) bool {
-	for _, p := range DefaultProviders() {
-		if p.Name == name {
-			return p.Advisor
-		}
-	}
-
-	return false
+	return name == codexauth.Provider
 }
 
 // DefaultProviders are the runner's providers, with clients whose retries
@@ -95,50 +84,22 @@ func DefaultProviders() []Provider {
 	catalog := clients.DefaultProviders()
 	providers := make([]Provider, 0, len(catalog))
 	for _, p := range catalog {
-		var build func(ClientConfig) (Client, error)
-		switch p.Name {
-		case "ollama":
-			build = ollamaClient
-		case "openai":
-			build = openaiClient
-		case codexauth.Provider:
-			build = codexClient
-		case "openrouter":
-			build = openrouterClient
-		case "fireworks":
-			build = fireworksClient
-		default:
-			continue // a core provider also needs a host client
-		}
-		if !p.Priority {
-			build = noPriority(build)
-		}
 		providers = append(providers, Provider{
 			Name: p.Name, BaseURL: p.BaseURL, DefaultModel: p.DefaultModel, APIKeyEnv: p.APIKeyEnvironment,
 			Priority: p.Priority, WebSearch: p.WebSearch, RemoteCompaction: p.RemoteCompaction,
-			Advisor: p.Name == codexauth.Provider, NewClient: build,
+			Advisor: AdvisorProvider(p.Name),
+			NewClient: func(c ClientConfig) (Client, error) {
+				if c.ServiceTier != "" && !p.Priority {
+					return nil, errNoPriority
+				}
+				if p.Name == codexauth.Provider {
+					return codexClient(c)
+				}
+
+				return responsesClient(p.Name, c)
+			},
 		})
 	}
 
 	return providers
 }
-
-// noPriority refuses priority processing, for a provider without it.
-func noPriority(build func(ClientConfig) (Client, error)) func(ClientConfig) (Client, error) {
-	return func(c ClientConfig) (Client, error) {
-		if c.ServiceTier != "" {
-			return nil, errNoPriority
-		}
-
-		return build(c)
-	}
-}
-
-// remoteAdapter is a Responses adapter and the remote client it closes.
-type remoteAdapter struct {
-	llm.Adapter
-
-	remote *primitives.RemoteClient
-}
-
-func (a remoteAdapter) Close() error { return a.remote.Close() }

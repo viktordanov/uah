@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/viktordanov/uah-core/harness/llm/clients/openaicodex"
+	"github.com/viktordanov/uah-core/harness/llm/provider"
 )
 
 // Provider is the provider whose credentials this package serves.
-const Provider = "openai-codex"
+const Provider = provider.Codex
 
 const (
 	// refreshWindow and refreshInterval are when Codex refreshes a token

@@ -196,6 +196,7 @@
         "supported_reasoning_levels",
         "minimal_client_version",
         "supports_reasoning_effort_updates",
+        "supports_search_tool",
         "service_tiers",
         "support_verbosity",
         "default_verbosity",

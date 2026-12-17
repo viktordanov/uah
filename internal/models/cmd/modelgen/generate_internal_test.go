@@ -219,3 +219,14 @@ func TestExpectationsUseEffectiveVerbosity(t *testing.T) {
 	}
 	require.Equal(t, "high", rows[0].DefaultVerbosity, "retain source metadata")
 }
+
+func TestSearchSupportUsesOnlyMissingMetadata(t *testing.T) {
+	stable := []byte(`{"models":[{"slug":"shared","context_window":100,"supports_search_tool":true},{"slug":"new","context_window":100,"supports_search_tool":true}]}`)
+	provider := []byte(strings.Replace(exportList, `"id":"new"`, `"id":"new","supports_search_tool":false`, 1))
+	out, _, err := combine(io.Discard, stable, provider, []byte(priorList))
+	require.NoError(t, err)
+	require.Equal(t, "new", out[0].ID)
+	require.Equal(t, new(false), out[0].SearchTool)
+	require.Equal(t, new(true), out[1].SearchTool)
+	require.Nil(t, out[2].SearchTool)
+}

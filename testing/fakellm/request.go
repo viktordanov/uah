@@ -17,6 +17,7 @@ func parseRequest(body []byte) Request {
 			Verbosity string `json:"verbosity"`
 		} `json:"text"`
 		Tools []struct {
+			Type       string          `json:"type"`
 			Name       string          `json:"name"`
 			Parameters json.RawMessage `json:"parameters"`
 		} `json:"tools"`
@@ -40,6 +41,9 @@ func parseRequest(body []byte) Request {
 	_ = json.Unmarshal(body, &items)
 	req := Request{Model: raw.Model, ServiceTier: raw.ServiceTier, Effort: raw.Reasoning.Effort, Verbosity: raw.Text.Verbosity, Tools: map[string]string{}, Input: items.Input, ToolDefs: items.Tools, CacheKey: raw.CacheKey}
 	for _, t := range raw.Tools {
+		if t.Type == "tool_search" {
+			t.Name = t.Type
+		}
 		req.Tools[t.Name] = string(t.Parameters)
 		req.ToolNames = append(req.ToolNames, t.Name)
 	}

@@ -66,7 +66,7 @@ func FakeRunner(tb testing.TB) string {
 			return
 		}
 		buildPath = filepath.Join(dir, "fakerunner")
-		build := exec.CommandContext(context.Background(), "go", "build", "-o", buildPath, "github.com/viktordanov/uagent/testing/fakerunner")
+		build := exec.CommandContext(context.Background(), "go", "build", "-o", buildPath, "github.com/viktordanov/uah-core/run/testing/fakerunner")
 		// A test may point HOME at a temporary directory; the build keeps the
 		// real one, so Go's module cache (read-only files) stays out of it.
 		build.Env = append(os.Environ(), "HOME="+realHome)

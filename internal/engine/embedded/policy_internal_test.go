@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/operation"
+	"github.com/viktordanov/uah-core/run/core"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/toolpolicy"
@@ -35,7 +35,7 @@ func policyRun(t *testing.T, p toolpolicy.Policy, servers []string, raw [][2]str
 	for _, tl := range allowed {
 		out.offered = append(out.offered, tl.Server+"/"+tl.Tool)
 	}
-	out.r = withPolicy(nil, p, allowed, tools).(policyRegistry)
+	out.r = withPolicy(nil, p, newRunTools(allowed)).(policyRegistry)
 
 	return out
 }
@@ -137,7 +137,7 @@ func TestPolicyOperations(t *testing.T) {
 	allowed := mcp.Qualify([]mcp.Tool{{Server: "docs", Tool: "search"}, {Server: "files", Tool: "read"}})
 	mp := newMCPPolicy(p, []string{"docs", "files"}, nil)
 	f := &fakeOperations{}
-	m := withPolicyOperations(f, operationAllowed(p, mp.tools(allowed), mp.allowsServer))
+	m := withPolicyOperations(f, operationAllowed(p, newRunTools(mp.tools(allowed)), mp.allowsServer))
 
 	ops := map[string]operation.Operation{
 		"search":         remote(mcpPlanType, `{"server":"docs","tool":"search"}`),
@@ -184,7 +184,7 @@ func TestPolicyOperations_Shells(t *testing.T) {
 		{[]string{"wait_shell", "kill_shell"}, false, true, true},
 	}
 	for _, c := range cases {
-		allowed := operationAllowed(toolpolicy.Policy{Allow: c.allow}, nil, func(string) bool { return false })
+		allowed := operationAllowed(toolpolicy.Policy{Allow: c.allow}, runTools{}, func(string) bool { return false })
 		assert.Equal(t, c.start, allowed(start), "start under %v", c.allow)
 		assert.Equal(t, c.wait, allowed(wait), "wait under %v", c.allow)
 		assert.Equal(t, c.kill, allowed(kill), "kill under %v", c.allow)

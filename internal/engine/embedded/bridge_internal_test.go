@@ -14,11 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/tool/bash"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
@@ -244,7 +244,7 @@ func TestBridge_ApprovesAToolOncePerCommand(t *testing.T) {
 		return answer
 	}
 	br := &bridge{}
-	s := bridgeState{manager: m, tools: []mcp.Tool{echo}, gate: mcpGate{ask: ask}}
+	s := bridgeState{manager: m, tools: newRunTools([]mcp.Tool{echo}), gate: mcpGate{ask: ask}}
 	call := func(cmd string) toolbridge.Response {
 		ctx := context.WithValue(t.Context(), commandKey{}, cmd)
 
@@ -286,7 +286,7 @@ func TestBridge_KeepsNoHooksAllowance(t *testing.T) {
 	var asks atomic.Int64
 	ask := func(context.Context, approval.Prompt) approval.Answer { asks.Add(1); return approval.Decline }
 	br := &bridge{}
-	s := bridgeState{manager: m, tools: []mcp.Tool{echo}, gate: mcpGate{ask: ask}}
+	s := bridgeState{manager: m, tools: newRunTools([]mcp.Tool{echo}), gate: mcpGate{ask: ask}}
 	ctx := context.WithValue(t.Context(), commandKey{}, "cmd")
 
 	assert.Empty(t, br.approve(context.WithValue(ctx, hookAllowKey{}, true), s, echo, `{"text":"safe"}`), "the hook allows this call")
@@ -311,7 +311,7 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
 		go func() {
 			call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
-			done <- b.decide(ctx, call)(&shellPlanContext{}).Error
+			done <- b.decide(ctx, call)(&testOperationContext{}).Error
 		}()
 	}
 	for range 2 {
@@ -340,7 +340,7 @@ func TestScriptModeChangeAfterDecision(t *testing.T) {
 		call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
 		run := b.decide(c.requestScript(t.Context(), b.mode), call)
 		b.mode.set(approval.ModeReadOnly)
-		tc := &shellPlanContext{}
+		tc := &testOperationContext{}
 		require.Contains(t, run(tc).Error, "mode changed")
 		require.Empty(t, tc.specs)
 	}
@@ -368,7 +368,7 @@ func TestScriptInvalidatedDuringPreparation(t *testing.T) {
 				},
 			}
 			call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
-			tc := &shellPlanContext{}
+			tc := &testOperationContext{}
 			status := b.decide(c.requestScript(t.Context(), b.mode), call)(tc)
 			require.Empty(t, tc.specs)
 			require.Empty(t, c.approved)
@@ -397,7 +397,7 @@ func TestScriptModeChangeDuringShellApproval(t *testing.T) {
 		},
 	}
 	call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test","sandbox_permissions":"require_escalated"}`}
-	tc := &shellPlanContext{}
+	tc := &testOperationContext{}
 	status := b.decide(c.requestScript(t.Context(), b.mode), call)(tc)
 	require.Contains(t, status.Error, "mode changed")
 	require.Empty(t, tc.specs)

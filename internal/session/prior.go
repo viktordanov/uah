@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/viktordanov/uagent/core"
-	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/core"
+	"github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/sessionfile"
 )

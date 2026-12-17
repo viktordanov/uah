@@ -13,7 +13,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
-	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/harness"
 )
 
 // failingStore refuses every operation write.

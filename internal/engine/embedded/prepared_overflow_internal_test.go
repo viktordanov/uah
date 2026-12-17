@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/llm/responsesapi"
 	"github.com/viktordanov/uah-core/harness/tool"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/compaction"
@@ -57,7 +57,7 @@ func TestPreparedContextOverflowCandidate(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			srv := fakellm.New(t, fakellm.Reply{Text: "done"})
-			client, err := newClient(remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
+			client, err := newClient("openai", remoteHTTPClient(nil, 0), ClientConfig{MaxAttempts: 1}, responsesapi.Config{
 				Endpoint: srv.URL + "/responses", Headers: map[string][]string{headerContentType: {contentJSON}},
 			})
 			require.NoError(t, err)

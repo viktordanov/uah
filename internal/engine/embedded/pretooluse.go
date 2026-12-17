@@ -8,7 +8,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/tool"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/hooks"
 	"github.com/viktordanov/uah/internal/mcp"
@@ -42,6 +42,10 @@ func (r hookedRegistry) Resolve(name string) (tool.Translator, bool) {
 	t, ok := r.Registry.Resolve(name)
 	if !ok || !r.hooks.Has(hooks.PreToolUse, name) {
 		return t, ok
+	}
+
+	if search, ok := t.(searchTranslator); ok && search.search == nil {
+		return t, true // unavailable searches are for replay only
 	}
 
 	// Keep the translator for replay, but never pass an unavailable

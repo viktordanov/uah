@@ -95,3 +95,17 @@ func TestMCPServers(t *testing.T) {
 	assert.Equal(t, "file", cfg.MCPOAuthCredentialsStore)
 	assert.Equal(t, 5555, cfg.MCPOAuthCallbackPort)
 }
+
+func TestToolSearchLayerReplacesList(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	file := filepath.Join(root, "config.toml")
+	write(t, file, "[tool_search]\ndefer_servers = [\"docs\", \"tracker\"]\n[projects.\""+ws+"\"]\ntrusted = true\n")
+	cfg, _, err := config.Load(file, ws)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"docs", "tracker"}, cfg.ToolSearch.DeferServers)
+	write(t, config.ProjectFile(ws), "[tool_search]\ndefer_servers = []\n")
+	cfg, _, err = config.Load(file, ws)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.ToolSearch.DeferServers)
+}

@@ -136,33 +136,20 @@ type policyRegistry struct {
 	tool.Registry
 
 	policy toolpolicy.Policy
-	// mcp are the run's MCP tools by name, each with whether the policy
-	// allows it (mcpPolicy).
-	mcp map[string]bool
+	mcp    runTools
 }
 
-// withPolicy wraps the registry when the policy restricts anything:
-// allowed are the run's MCP tools the policy allows (mcpPolicy.tools),
-// tools all of them. A call resolves through the run's own table, so an
-// exposed name means the same tool for the whole run.
-func withPolicy(r tool.Registry, p toolpolicy.Policy, allowed, tools []mcp.Tool) tool.Registry {
+func withPolicy(r tool.Registry, p toolpolicy.Policy, allowed runTools) tool.Registry {
 	if !p.Restricted() {
 		return r
 	}
-	names := map[string]bool{}
-	for _, t := range tools {
-		names[t.Name] = false
-	}
-	for _, t := range allowed {
-		names[t.Name] = true
-	}
 
-	return policyRegistry{Registry: r, policy: p, mcp: names}
+	return policyRegistry{Registry: r, policy: p, mcp: allowed}
 }
 
 func (r policyRegistry) allows(name string) bool {
-	if allowed, ok := r.mcp[name]; ok || strings.HasPrefix(name, mcp.Prefix) {
-		return allowed // a name no tool of the run has allows nothing
+	if strings.HasPrefix(name, mcp.Prefix) {
+		return r.mcp.named(name) != nil
 	}
 
 	return r.policy.Allows(name)
@@ -198,6 +185,11 @@ func (r policyRegistry) Resolve(name string) (tool.Translator, bool) {
 // offered reports whether the run offers the tool: the policy allows it
 // and the registry defines it.
 func (r policyRegistry) offered(name string) bool {
+	// The run's MCP view already contains exactly the permitted tools.
+	if strings.HasPrefix(name, mcp.Prefix) {
+		return r.mcp.named(name) != nil
+	}
+
 	return r.allows(name) && slices.ContainsFunc(r.Registry.StaticDefinitions(), func(d tool.Definition) bool { return d.Tool.Name == name })
 }
 
@@ -247,12 +239,7 @@ func (m policyOperations) Add(op operation.Operation) error {
 // plans, an MCP call by its identity in the run's table, a resource
 // request by its server, and an advisor call by its tool. The goal and question jobs carry a result the
 // session already applied, and a value operation runs nothing.
-func operationAllowed(p toolpolicy.Policy, mcpAllowed []mcp.Tool, servers func(string) bool) func(operation.Operation) bool {
-	identities := map[[2]string]bool{}
-	for _, t := range mcpAllowed {
-		identities[[2]string{t.Server, t.Tool}] = true
-	}
-
+func operationAllowed(p toolpolicy.Policy, mcpAllowed runTools, servers func(string) bool) func(operation.Operation) bool {
 	return func(op operation.Operation) bool {
 		switch op.Type {
 		case operation.TypeShell:
@@ -275,7 +262,7 @@ func operationAllowed(p toolpolicy.Policy, mcpAllowed []mcp.Tool, servers func(s
 			if json.Unmarshal(state.Plan.Data, &plan) != nil {
 				return false
 			}
-			return plan.allowed(p, identities, servers)
+			return plan.allowed(p, mcpAllowed, servers)
 		case agentPlanType:
 			var plan agentPlan
 			return json.Unmarshal(state.Plan.Data, &plan) == nil && p.Allows(plan.Tool)
@@ -291,12 +278,12 @@ func operationAllowed(p toolpolicy.Policy, mcpAllowed []mcp.Tool, servers func(s
 	}
 }
 
-func (plan mcpPlan) allowed(p toolpolicy.Policy, identities map[[2]string]bool, servers func(string) bool) bool {
+func (plan mcpPlan) allowed(p toolpolicy.Policy, tools runTools, servers func(string) bool) bool {
 	switch plan.Op {
 	case mcp.ComputerTool:
 		return p.Allows(mcp.ComputerTool)
 	case "":
-		return identities[[2]string{plan.Server, plan.Tool}]
+		return tools.contains(plan.Server, plan.Tool)
 	case opListResources:
 		return p.Allows(mcp.ListResourcesTool) && servers(plan.Server)
 	case opListTemplates:

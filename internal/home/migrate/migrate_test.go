@@ -15,9 +15,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/viktordanov/uagent/core"
-	uaharness "github.com/viktordanov/uagent/harness"
-	"github.com/viktordanov/uagent/testing/fixtures"
+	"github.com/viktordanov/uah-core/run/core"
+	uaharness "github.com/viktordanov/uah-core/run/harness"
+	"github.com/viktordanov/uah-core/run/testing/fixtures"
 
 	"github.com/viktordanov/uah/internal/home"
 	"github.com/viktordanov/uah/internal/home/migrate"

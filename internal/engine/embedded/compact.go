@@ -17,7 +17,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
@@ -105,6 +105,7 @@ type compactor struct {
 	clear          *liveClear
 	afterTool      afterToolDelivery
 	used           int64 // the last response's total tokens; 0 when unknown
+	usedSearch     bool  // whether that total included discovery instead of direct definitions
 	// reasoned are the reasoning tokens behind the session's reasoning
 	// items, from its responses, for the estimates (compaction.Estimator).
 	reasoned compaction.Reasoned
@@ -230,10 +231,15 @@ func (c *compactor) Respond(ctx context.Context, req llm.Request, opts llm.Reque
 		return llm.Response{}, err
 	}
 	defer c.endResponse(ctx)
+	if d := c.next.discovery; d != nil {
+		// Attribute the provider count to the actual tool set after a live switch.
+		req.Tools = d.forModel(req.Tools, c.next.currentModel())
+	}
 	resp, err := c.next.Respond(c.withItem(ctx), req, opts)
 	if err == nil {
 		c.mu.Lock()
 		c.used = resp.Usage.InputTokens + resp.Usage.OutputTokens
+		c.usedSearch = c.next.discovery != nil && offersSearch(req.Tools)
 		c.responded = true
 		c.reasonedLocked().Add(resp.Output, resp.Usage)
 		if n, ok := compaction.ReportedToolTokens(resp.Usage); ok {
@@ -334,7 +340,7 @@ func (c *compactor) dueLocked(input []llm.Item, tools []llm.Tool) (compaction.Tr
 		// again instead of overflowing the window.
 		last = 0
 	}
-	used := c.estimatorLocked(tools).InUse(compaction.ProjectGoalSkills(view), last)
+	used := c.inUseLocked(compaction.ProjectGoalSkills(view), tools, last)
 	if c.pending != "" {
 		return c.pending, used, true
 	}
@@ -367,25 +373,56 @@ type compactionAsk struct {
 	used      int64
 }
 
+// A provider total already includes its tool definitions. Recount after
+// switching between search and direct tools, even without token attribution.
+// On resume we don't know which catalog the last response saw.
+func (c *compactor) inUseLocked(view []llm.Item, tools []llm.Tool, last int64) int64 {
+	est, offered := c.estimateToolsLocked(tools, true)
+	if c.next.discovery != nil {
+		if !c.responded || c.usedSearch != offersSearch(offered) {
+			last = 0
+		}
+		view = llm.InputForTools(view, offered)
+	} else if !c.responded && offersMCP(offered) {
+		// A direct start has no discovery object, even if the previous
+		// model offered search. Recount the actual schemas. When nothing
+		// was filtered, keep a larger measured total as a lower bound.
+		direct := llm.InputForTools(view, offered)
+		if len(direct) == len(view) && last > 0 {
+			return max(est.Request(direct), est.InUse(view, last))
+		}
+		view, last = direct, 0
+	}
+
+	return est.InUse(view, last)
+}
+
 // estimatorLocked estimates requests to the current model that offer
 // tools, with the reasoning tokens of the session's responses, and the
 // tokens the last response reported for the same tools (else the tools'
 // estimate). It holds c.mu.
 func (c *compactor) estimatorLocked(tools []llm.Tool) compaction.Estimator {
-	return c.estimateToolsLocked(tools, true)
+	est, _ := c.estimateToolsLocked(tools, true)
+
+	return est
 }
 
 // A resumed response's attribution without a tool key can guide
 // compaction, but cannot establish the size of the final Bash schema.
-func (c *compactor) estimateToolsLocked(tools []llm.Tool, allowUnkeyed bool) compaction.Estimator {
+func (c *compactor) estimateToolsLocked(tools []llm.Tool, allowUnkeyed bool) (compaction.Estimator, []llm.Tool) {
 	est := compaction.Estimator{Model: c.next.currentModel(), Reasoned: c.reasoned}
-	if c.toolsKnown && (allowUnkeyed && c.toolKey == "" || c.toolKey == toolsKey(tools)) {
+	if d := c.next.discovery; d != nil {
+		tools = d.forModel(tools, est.Model)
+		allowUnkeyed = false // an older turn may have offered a very different catalog
+	}
+	if c.toolsKnown && (c.toolKey != "" && c.toolKey == toolsKey(tools) ||
+		c.toolKey == "" && allowUnkeyed && !offersMCP(tools)) {
 		est.Tools = c.toolTokens
 	} else {
 		est.Tools = compaction.ToolTokens(tools)
 	}
 
-	return est
+	return est, tools
 }
 
 // toolsKey identifies a request's tool definitions.
@@ -507,7 +544,7 @@ func (c *compactor) overflow(input []llm.Item, tools []llm.Tool) error {
 	failed := c.failed
 	var est compaction.Estimator
 	if failed != nil {
-		est = c.estimateToolsLocked(tools, false)
+		est, tools = c.estimateToolsLocked(tools, false)
 	}
 	est.Reasoned = maps.Clone(est.Reasoned) // the estimate runs without c.mu
 	c.mu.Unlock()
@@ -515,7 +552,7 @@ func (c *compactor) overflow(input []llm.Item, tools []llm.Tool) error {
 		return nil
 	}
 	window := compaction.ContextWindow(c.next.currentModel(), c.window, c.windows)
-	if used := est.Request(input); used > window {
+	if used := est.Request(llm.InputForTools(input, tools)); used > window {
 		return fmt.Errorf("%w: it is about %d tokens, the window %d, and compacting it failed (%w); the request was not sent", errTooLarge, used, window, failed)
 	}
 

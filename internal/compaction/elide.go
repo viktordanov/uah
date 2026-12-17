@@ -343,5 +343,7 @@ func Stub(call llm.ToolCall, r llm.ToolResult) llm.ToolResult {
 	size := EstimateTokens([]llm.Item{{Type: llm.ItemToolResult, Data: r}})
 	text := fmt.Sprintf("[uah elided this output to save context: %s, %s tokens. Run it again if you need it.]", what, Commas(size))
 
-	return llm.ToolResult{CallID: r.CallID, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}}
+	r.Output = []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: text}}
+
+	return r
 }

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"strings"
 
-	"github.com/viktordanov/uagent/stream"
+	"github.com/viktordanov/uah-core/run/stream"
 
 	"github.com/viktordanov/uah/internal/codereview"
 )

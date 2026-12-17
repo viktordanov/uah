@@ -63,11 +63,12 @@ uah is a pure core with well-organized infrastructure around it, not layered DDD
 
 ## The runtime: uah-core
 
-uah-core (`github.com/viktordanov/uah-core`) is uah's own runtime: the coordinator, the durable operations, the session store, and the Responses client. It is derived from [unreal-agent](https://github.com/unreallabsai/unreal-agent) (MIT License); the [engine README](../../internal/engine/README.md#uah-core) lists what changed since.
+uah-core (`github.com/viktordanov/uah-core`) supplies the supervisor, coordinator, durable operations, session store and Responses client. The loop derives from [unreal-agent](https://github.com/unreallabsai/unreal-agent) (MIT License). The supervisor comes from uagent (Apache License 2.0). See [runtime changes](../../internal/engine/README.md#uah-core) and [notices](../../THIRD_PARTY_NOTICES.md).
 
 - A change to the runtime is made in uah-core and tagged there, and uah takes the tag in `go.mod`. uah does not patch uah-core at runtime and keeps no copy of its code.
 - uah wires uah-core's packages itself, in `internal/engine/embedded`, as `uah-core-runner` wires them. The equivalence test (`TestEmbedded_MatchesTheRunner`) gives both the same script and requires the same events and session items.
-- uagent (`github.com/viktordanov/uagent`) supplies the event types, the harness, the session lock, and the run records.
+- The uagent supervisor lives under `uah-core/run` (checked at `1eafbb4`). Its `core`, `harness` and `stream` packages own the event types, session lock, run records and output stream. The original uagent module forwards its public API for old consumers. The CLI and embedded engine need no separate supervisor process.
+- `harness/llm/provider` in uah-core owns provider defaults. Both hosts use the core Responses clients. Uah owns login, model selection, MCP discovery, tool policy and approval.
 
 ## Import directions
 

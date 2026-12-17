@@ -15,11 +15,11 @@ import (
 	"github.com/viktordanov/uah/internal/mcp"
 )
 
-type shellPlanContext struct {
+type testOperationContext struct {
 	specs []operation.Spec
 }
 
-func (c *shellPlanContext) Submit(spec operation.Spec) operation.ID {
+func (c *testOperationContext) Submit(spec operation.Spec) operation.ID {
 	c.specs = append(c.specs, spec)
 
 	return "wait-1"
@@ -43,7 +43,7 @@ func TestShellWaitTimeout(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			call := llm.ToolCall{Name: toolWaitShell, Arguments: `{"shell_ids":["shell-1"]` + tt.extra + `}`}
-			ctx := &shellPlanContext{}
+			ctx := &testOperationContext{}
 			status := (shellTranslator{name: toolWaitShell, offered: true, maxWait: tt.maxWait}).Translate(ctx, call)
 			require.Empty(t, status.Error)
 			require.Len(t, ctx.specs, 1)
@@ -75,7 +75,7 @@ func TestShellWaitTimeoutIgnoresOtherOrInvalidCalls(t *testing.T) {
 }
 
 func TestApprovedBackgroundCommand(t *testing.T) {
-	tc := &shellPlanContext{}
+	tc := &testOperationContext{}
 	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}
 	call := llm.ToolCall{Arguments: `{"command":"echo one","Command":"echo two","background":true}`}
 	run := b.submitCommand(call, "echo one", nil, "", true, approval.Decision{Run: approval.Unsandboxed})
@@ -99,7 +99,7 @@ func TestAmbiguousBashArguments(t *testing.T) {
 		`{"command":"echo one","background":true,"Command":"echo two"}`,
 	} {
 		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
-		tc := &shellPlanContext{}
+		tc := &testOperationContext{}
 		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
 		assert.Contains(t, status.Error, "another case", arguments)
 		assert.Empty(t, tc.specs, arguments)
@@ -124,7 +124,7 @@ func TestBashRefusedOnBothPaths(t *testing.T) {
 		`not json`,
 	} {
 		call := llm.ToolCall{CallID: "c1", Arguments: arguments}
-		tc := &shellPlanContext{}
+		tc := &testOperationContext{}
 		status := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir()}.decide(context.Background(), call)(tc)
 		assert.NotEmpty(t, status.Error, "sandboxed %s", arguments)
 		status = plainBackground{shell: "/bin/sh", dir: t.TempDir(), offered: true}.Translate(tc, call)
@@ -141,7 +141,7 @@ func TestDesktopCheckAfterPreparation(t *testing.T) {
 	script := computer.NewCommand("echo one")
 	mode := &modeCell{}
 	approved := &approvedCommand{command: "echo one", generation: script.Generation(), script: script, mode: mode}
-	tc := &shellPlanContext{}
+	tc := &testOperationContext{}
 	b := sandboxedBash{plainShell: "/bin/sh", cwd: t.TempDir(), commands: newCommands(t.Context(), 0), mode: mode}
 	b.cache = func(string) error {
 		computer.ForgetObservation()

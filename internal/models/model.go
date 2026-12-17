@@ -56,6 +56,9 @@ type Model struct {
 	// its place in the history on, so the request keeps its effort and its
 	// prompt cache.
 	EffortUpdates bool `json:"supports_reasoning_effort_updates,omitempty"`
+	// SearchTool is Codex's supports_search_tool. An explicit false
+	// wins over the stable catalog when a provider disables discovery.
+	SearchTool *bool `json:"supports_search_tool,omitempty"`
 	// Persistent is the model's persistent mode, from Codex's
 	// model_messages (nil: none).
 	Persistent *Persistent `json:"persistent,omitempty"`
@@ -163,14 +166,22 @@ func (c Catalog) IDs() []string {
 	return ids
 }
 
+func (c Catalog) exact(id string) (Model, bool) {
+	for _, m := range c.Models {
+		if m.ID == id {
+			return m, true
+		}
+	}
+
+	return Model{}, false
+}
+
 // Lookup finds the model by exact ID. Unknown, it returns up to three near
 // misses: the same words in another order (gpt-luna-6 → gpt-6-luna), then
 // small edit distances.
 func (c Catalog) Lookup(id string) (Model, bool, []string) {
-	for _, m := range c.Models {
-		if m.ID == id {
-			return m, true, nil
-		}
+	if m, ok := c.exact(id); ok {
+		return m, true, nil
 	}
 	ids := make([]string, 0, len(c.Models))
 	for _, m := range c.Models {

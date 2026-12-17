@@ -9,7 +9,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/viktordanov/uagent/harness"
+	"github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/app"
 	"github.com/viktordanov/uah/internal/session"

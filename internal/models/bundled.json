@@ -160,7 +160,8 @@
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low",
-      "supports_reasoning_effort_updates": true
+      "supports_reasoning_effort_updates": true,
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-6.2-astra",
@@ -233,7 +234,8 @@
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low",
-      "supports_reasoning_effort_updates": true
+      "supports_reasoning_effort_updates": true,
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-reserve",
@@ -380,7 +382,8 @@
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low",
-      "supports_reasoning_effort_updates": true
+      "supports_reasoning_effort_updates": true,
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-6.1-sol",
@@ -456,7 +459,8 @@
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low",
-      "supports_reasoning_effort_updates": true
+      "supports_reasoning_effort_updates": true,
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-6-astra",
@@ -532,7 +536,8 @@
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low",
-      "supports_reasoning_effort_updates": true
+      "supports_reasoning_effort_updates": true,
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-6-sol",
@@ -608,7 +613,8 @@
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low",
-      "supports_reasoning_effort_updates": true
+      "supports_reasoning_effort_updates": true,
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-6-luna",
@@ -680,7 +686,8 @@
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
       "default_verbosity": "low",
-      "supports_reasoning_effort_updates": true
+      "supports_reasoning_effort_updates": true,
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-5.6-sol",
@@ -755,7 +762,8 @@
       "minimal_client_version": "0.144.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-5.6-terra",
@@ -830,7 +838,8 @@
       "minimal_client_version": "0.144.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-5.6-luna",
@@ -901,7 +910,8 @@
       "minimal_client_version": "0.144.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_search_tool": true
     },
     {
       "slug": "codex-auto-review",
@@ -969,7 +979,8 @@
       "minimal_client_version": "0.98.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-daybreak-blue-latest",
@@ -1033,7 +1044,8 @@
       "minimal_client_version": "0.144.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-daybreak-red-latest",
@@ -1097,7 +1109,8 @@
       "minimal_client_version": "0.142.2",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "high"
+      "default_verbosity": "high",
+      "supports_search_tool": true
     },
     {
       "slug": "gpt-5.5",
@@ -1161,7 +1174,8 @@
       "minimal_client_version": "0.124.0",
       "apply_patch_tool_type": "freeform",
       "support_verbosity": true,
-      "default_verbosity": "low"
+      "default_verbosity": "low",
+      "supports_search_tool": true
     }
   ]
 }

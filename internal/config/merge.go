@@ -91,15 +91,22 @@ func merge(base, over Config) Config {
 		base.Questions.Subagents = over.Questions.Subagents
 	}
 	base.Hooks = mergeMap(base.Hooks, over.Hooks, func(a, b []Hook) []Hook { return slices.Concat(a, b) })
+	mergeMCP(&base, over)
+	base.Projects = mergeMap(base.Projects, over.Projects, func(_, b Project) Project { return b })
+
+	return base
+}
+
+func mergeMCP(base *Config, over Config) {
 	base.MCPServers = mergeMap(base.MCPServers, over.MCPServers, func(_, b mcp.ServerConfig) mcp.ServerConfig { return b })
+	if over.ToolSearch.DeferServers != nil {
+		base.ToolSearch.DeferServers = slices.Clone(over.ToolSearch.DeferServers)
+	}
 	set(&base.MCPOAuthCredentialsStore, over.MCPOAuthCredentialsStore)
 	set(&base.MCPOAuthCallbackURL, over.MCPOAuthCallbackURL)
 	if over.MCPOAuthCallbackPort != 0 {
 		base.MCPOAuthCallbackPort = over.MCPOAuthCallbackPort
 	}
-	base.Projects = mergeMap(base.Projects, over.Projects, func(_, b Project) Project { return b })
-
-	return base
 }
 
 // mergeToolPolicy narrows the tool policy with a layer's: the allowlists

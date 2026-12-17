@@ -56,9 +56,13 @@ func TestElidable(t *testing.T) {
 
 func TestElide_StubsAndStaysPut(t *testing.T) {
 	items := history(bash("c1", "go test ./...", strings.Repeat("y", 8_000)+"\nExit code: 1"), bash("c2", "ls", "a"))
+	r := items[1].Data.(llm.ToolResult)
+	r.CallType = llm.ToolFunction
+	items[1].Data = r
 	out := compaction.Elide(items, []string{"c1"})
 	require.Len(t, out, 4)
 	stub := out[1].Data.(llm.ToolResult)
+	assert.Equal(t, r.CallType, stub.CallType)
 	assert.Equal(t, "[uah elided this output to save context: Bash `go test ./...`, 2,004 tokens. Run it again if you need it.]", compaction.ResultText(stub))
 	assert.Equal(t, items[3], out[3])
 	assert.Equal(t, strings.Repeat("y", 8_000)+"\nExit code: 1", compaction.ResultText(items[1].Data.(llm.ToolResult)), "the input is not changed")

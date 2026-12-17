@@ -15,8 +15,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/viktordanov/uagent/core"
-	"github.com/viktordanov/uagent/harness"
 	"github.com/viktordanov/uah-core/harness/contextbuilder"
 	"github.com/viktordanov/uah-core/harness/coordinator"
 	"github.com/viktordanov/uah-core/harness/inbox"
@@ -25,6 +23,8 @@ import (
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 	"github.com/viktordanov/uah-core/harness/tool"
+	"github.com/viktordanov/uah-core/run/core"
+	"github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/mcp"

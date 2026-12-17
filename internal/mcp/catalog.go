@@ -51,7 +51,7 @@ func (m *Manager) RunCatalog(ctx context.Context, want map[string]bool) (Catalog
 		m.mu.Lock()
 		ch := m.waiting(names, want, checked, grace != nil)
 		if ch == nil {
-			catalog, err := m.catalog(names)
+			catalog, err := m.catalog(names, want)
 			m.mu.Unlock()
 
 			return catalog, err
@@ -96,12 +96,12 @@ func (m *Manager) waiting(names []string, want map[string]bool, checked map[*ser
 }
 
 // catalog copies only the ready servers' definitions. The caller holds mu.
-func (m *Manager) catalog(names []string) (Catalog, error) {
+func (m *Manager) catalog(names []string, named map[string]bool) (Catalog, error) {
 	if m.closed {
 		return Catalog{}, ErrClosed
 	}
 	var out Catalog
-	ready := map[string]bool{}
+	deferred := map[string]bool{} // entries only for ready servers
 	for _, name := range names {
 		s := m.servers[name]
 		switch {
@@ -110,7 +110,7 @@ func (m *Manager) catalog(names []string) (Catalog, error) {
 			out.Pending = append(out.Pending, name)
 		case s.state == StateReady:
 			out.Ready = append(out.Ready, name)
-			ready[name] = true
+			deferred[name] = !named[name] && slices.Contains(m.opts.SearchServers, name)
 		case s.cfg.Required:
 			return Catalog{}, fmt.Errorf("the required MCP server %s failed to start: %w", name, s.err)
 		default:
@@ -118,7 +118,8 @@ func (m *Manager) catalog(names []string) (Catalog, error) {
 		}
 	}
 	for _, t := range m.definitions() {
-		if ready[t.Server] {
+		if search, ready := deferred[t.Server]; ready {
+			t.Deferred = search
 			out.Tools = append(out.Tools, t)
 		}
 	}

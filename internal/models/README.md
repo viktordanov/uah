@@ -25,6 +25,8 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 
 `bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it. The bundle keeps provider models first, stable fallbacks next and retained entries last. A model the file lacks is unknown to a session without a cached list: it gets no effort updates, no verbosity, and the default window (B5 was gpt-6.2-astra).
 
+For client-executed MCP tool search, `Manager.ToolSearch` reads `supports_search_tool` only for OpenAI and Codex. An explicit false disables search. A missing flag can fall back to the offline catalog. The generator fills missing flags in older provider exports from the pinned stable file for exact matching IDs. A model unknown to both stays on direct tools.
+
 ### Refresh the bundled catalog
 
 `cmd/modelgen` reads local files. It writes no credentials or provider cache and makes no network requests. Run it from the repository root. Set `work` to an empty directory outside the checkout for the two inputs. The [source record](catalog-sources.json) holds the provider date, the stable tag and commit, both file hashes, the digest of retained model metadata, the reviewed fields and the owner's model choices.
@@ -96,7 +98,7 @@ Today, `compaction.EstimateTokens` reads the default row's `BytesPerToken`, `/co
 <!-- memoria:section id="sources" files="source.go providers.go" -->
 ## Sources
 
-A `Source` lists one provider's models for one login. `NewSource` builds it from the engine's configuration: the base URL (`--base-url`, `UAH_LLM_BASE_URL`), then `UAH_LLM_API_KEY`, then the provider's key variable. A test keeps `Endpoints` equal to the engine's provider table.
+A `Source` lists one provider's models for one login. `NewSource` builds it from the engine's configuration: the base URL (`--base-url`, `UAH_LLM_BASE_URL`), then `UAH_LLM_API_KEY`, then the provider's key variable. `Endpoints` derives from `provider.All()` in uah-core. A test checks it against the engine's provider table.
 
 | Provider | Request | Notes |
 | --- | --- | --- |
@@ -139,6 +141,6 @@ Both return an `*UnavailableError` that matches `ErrUnavailable`, with the sugge
 <!-- memoria:section id="extending" files="source.go modelstest/modelstest.go" -->
 ## Extension points
 
-- A new provider needs an `Endpoints` entry, a case in `NewSource`, and a parser for its list; the parity test fails until the engine's provider table agrees.
+- Add provider defaults in uah-core's `harness/llm/provider`. `NewSource` uses `/models` and `parseOpenAI` by default. Give it a dedicated path only for a different protocol or login. Verify the provider and model list tests.
 - Tests use `modelstest`: a fixed `Source` and a manager with a temporary cache, so they never call the network.
 <!-- /memoria:section -->

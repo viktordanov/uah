@@ -7,7 +7,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/viktordanov/uagent/core"
+	"github.com/viktordanov/uah-core/harness/llm/provider"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 )
@@ -62,14 +63,13 @@ func FollowUpEffort(effort, value string) string {
 	return Efforts[max(i-AdaptiveSteps(value), 0)]
 }
 
-// Providers are the backends the runner supports.
 const (
 	tierUltraFast = "ultrafast"
 	tierPriority  = "priority"
-	providerCodex = "openai-codex"
 )
 
-var Providers = []string{"openai", providerCodex, "openrouter", "fireworks", "ollama"}
+// Providers lists the supported backends in picker order.
+var Providers = provider.Names()
 
 // Settings are what a session sends with every run. Changing them applies
 // live when the engine supports it, and otherwise from the next run.
@@ -108,7 +108,8 @@ type Settings struct {
 
 // Validate checks values without asking the provider which models exist.
 func (s Settings) Validate() error {
-	if !slices.Contains(Providers, s.Provider) {
+	backend, ok := provider.Lookup(s.Provider)
+	if !ok {
 		return fmt.Errorf("invalid provider %q (want %s)", s.Provider, strings.Join(Providers, ", "))
 	}
 	if s.Effort != "" && !slices.Contains(SessionEfforts, s.Effort) {
@@ -120,10 +121,10 @@ func (s Settings) Validate() error {
 	if s.ServiceTier == tierUltraFast && s.DisableUltrafast {
 		return errors.New("ultrafast is disabled by workspace configuration")
 	}
-	if s.ServiceTier == tierUltraFast && s.Provider != providerCodex {
+	if s.ServiceTier == tierUltraFast && s.Provider != provider.Codex {
 		return errors.New("ultrafast requires openai-codex")
 	}
-	if s.ServiceTier == tierPriority && s.Provider != "openai" && s.Provider != providerCodex {
+	if s.ServiceTier == tierPriority && !backend.Priority {
 		return errors.New("priority requires an OpenAI provider")
 	}
 	if s.ServiceTier != "" && s.ServiceTier != tierPriority && s.ServiceTier != tierUltraFast {
