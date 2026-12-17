@@ -164,7 +164,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 		r, err := c.Call(ctx, arg)
 		require.NoError(t, err)
 		require.True(t, r.IsError)
-		require.Contains(t, r.Text, "Confirm before sending.")
+		require.NotContains(t, r.Text, "Confirm before sending.")
 		require.NotContains(t, r.Text, "cua_repl")
 		require.Empty(t, r.Images)
 		require.NotContains(t, r.Text, "tree")
@@ -179,7 +179,7 @@ func testComputerProtocol(t *testing.T, empty string) {
 	}
 	r, err := c.Call(ctx, json.RawMessage(`{"action":"screenshot","app":"Calculator"}`))
 	require.NoError(t, err)
-	require.Equal(t, "# Computer Use Confirmations Policy\nConfirm before sending.\n", r.Text, "no stale element IDs from getApp")
+	require.Empty(t, r.Text, "no manual and no stale element IDs from getApp")
 	require.Equal(t, []string{"data:image/png;base64,cG5n"}, r.Images)
 	assert.Contains(t, <-calls, "getScreenshot")
 	click := json.RawMessage(`{"action":"click","app":"Calculator","element":7}`)

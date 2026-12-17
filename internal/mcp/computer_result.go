@@ -75,15 +75,13 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 			return Result{}, err
 		}
 	}
-	// Discovery returns only app records. The manual can contain usage
-	// data even after the policy heading. Confirmation rules are local
-	// in the tool description, so drop the whole block here.
+	// The plugin's manual can contain usage data even after the policy
+	// heading, so no path forwards any of it. The tool description carries
+	// the confirmation rules. Discovery returns only app records.
 	if input.Action == actionListApps {
 		// A failed listing can precede the first manual. Without the
 		// manual, leave detection armed for the next app observation.
-		before := len(result.Content)
-		takeComputerPolicy(result)
-		if len(result.Content) < before {
+		if dropComputerManual(result) {
 			c.receivedResult = true
 		}
 		if result.IsError {
@@ -92,16 +90,14 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 
 		return discoveredApps(result), nil
 	}
-	var policy string
+	// Only the first result carries the manual; later text is app data.
 	if !c.receivedResult {
-		policy = takeComputerPolicy(result)
+		dropComputerManual(result)
 	}
 	c.receivedResult = true
 	out := input.result(result)
 	if input.observes() && !out.IsError {
-		c.observed = input.observed(app, &out, policy)
-	} else if policy != "" {
-		out.Text = policy + "\n" + out.Text
+		c.observed = input.observed(app, &out)
 	}
 
 	return out, nil
@@ -208,39 +204,32 @@ func (a computerInput) observationError(items []sdk.Content) string {
 
 const computerManualPrefix = "## Computer Use\n\nControl native apps and browsers"
 
-// The first result has the private JS manual and confirmation policy in
-// one block. Keep the whole block if its policy boundary ever changes.
-func takeComputerPolicy(result *sdk.CallToolResult) string {
-	const heading = "# Computer Use Confirmations Policy"
+// The first result has the plugin's private JS manual and confirmation
+// policy in one block. dropComputerManual removes it and reports whether
+// it was there.
+func dropComputerManual(result *sdk.CallToolResult) bool {
 	for i, item := range result.Content {
 		text, ok := item.(*sdk.TextContent)
-		if !ok || !strings.HasPrefix(text.Text, computerManualPrefix) ||
-			!strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
-			continue
-		}
-		result.Content = slices.Delete(result.Content, i, i+1)
-		if _, policy, ok := strings.Cut(text.Text, "\n"+heading); ok {
-			return heading + policy
-		}
+		if ok && strings.HasPrefix(text.Text, computerManualPrefix) &&
+			strings.Contains(text.Text, "Use `cua_repl` (JavaScript)") {
+			result.Content = slices.Delete(result.Content, i, i+1)
 
-		return text.Text
+			return true
+		}
 	}
 
-	return ""
+	return false
 }
 
-// Remote jobs bound the final text, including the confirmation policy.
-// A partial tree is not a baseline for incremental accessibility updates.
-func (a computerInput) observed(app observedApp, out *Result, policy string) observedApp {
+// Remote jobs bound the final text. A partial tree is not a baseline for
+// incremental accessibility updates.
+func (a computerInput) observed(app observedApp, out *Result) observedApp {
 	tree := strings.TrimSpace(out.Text) != ""
 	if a.Action == actionCombined && (!tree || len(out.Images) == 0) {
 		*out = Result{IsError: true, Text: "The desktop plugin returned an incomplete capture. Inspect or capture this app again before sending input."}
 	} else if !tree && len(out.Images) == 0 {
 		out.IsError = true
 		out.Text = "The desktop plugin returned no app state. Inspect or capture this app before sending input."
-	}
-	if policy != "" {
-		out.Text = policy + "\n" + out.Text
 	}
 	if out.IsError {
 		return observedApp{}

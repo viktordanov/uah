@@ -154,7 +154,7 @@ func TestComputerIdleRead(t *testing.T) {
 			assert.Equal(t, tc.name != "screenshot", strings.Contains(out.Text, "fresh observation"))
 			assert.Equal(t, tc.name == "combined" || tc.name == "screenshot", len(out.Images) == 1)
 			assert.NotContains(t, out.Text, "stale")
-			assert.Equal(t, tc.name != "list", strings.Contains(out.Text, "Confirmations Policy"))
+			assert.NotContains(t, out.Text, "Confirmations Policy")
 			assert.NotContains(t, out.Text, "JavaScript")
 			assert.Equal(t, tc.name == "inspect" || tc.name == "combined", c.observed.hasTree)
 			assert.Equal(t, tc.name != "list", c.observed.access.ID == "com.apple.Notes")
