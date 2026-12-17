@@ -171,6 +171,17 @@ func TestHighlightingIsCached(t *testing.T) {
 	assert.Len(t, r.code.lexers, 1)
 }
 
+func TestIndentedFenceAtEOF(t *testing.T) {
+	// Goldmark can represent the indentation after a newline as an
+	// empty segment. There is no synthetic newline to trim from it.
+	r := New(testStyles())
+	for _, draw := range []func(string, int, string, string) []string{r.RenderStreaming, r.Render} {
+		want := draw(" ~~~\n", 40, "● ", "  ")
+		require.Len(t, want, 1)
+		require.Equal(t, want, draw(" ~~~\n ", 40, "● ", "  "))
+	}
+}
+
 func TestOpenFenceKeepsOnlyCompleteRows(t *testing.T) {
 	t.Parallel()
 	st := testStyles()
@@ -195,8 +206,15 @@ func TestOpenFenceKeepsOnlyCompleteRows(t *testing.T) {
 	assert.Equal(t, 8, draws, "only the two new complete lines")
 	assert.Empty(t, r.code.lines, "open even after a newline")
 
+	partial := r.RenderStreaming(src+"~~", 40, "", "")
 	closed := src + "~~~"
 	got := r.RenderStreaming(closed, 40, "", "")
+	require.Len(t, partial, len(got)+1, "the last partial line became the closing fence")
+	assert.Contains(t, partial[len(got)], "~~", "earlier frames stay unchanged")
+	out := r.docs[0].out
+	for _, row := range out[len(out):cap(out)] {
+		assert.Empty(t, row, "a shorter layout releases rows outside its length")
+	}
 	assert.Equal(t, New(st).Render(closed, 40, "", ""), got, "highlight on closure while still streaming")
 	assert.Empty(t, r.docs[0].preview, "closure releases the preview rows")
 	assert.Len(t, r.code.lines, 1)
@@ -208,6 +226,7 @@ func TestStreamingCodeMatchesFreshAfterEveryChange(t *testing.T) {
 	st := testStyles()
 	st.CodeStyle = codeStyle(t)
 	for _, src := range []string{
+		"See [code][ref]\n\n> ~~~go\n> var x = 1\n> ~~~\n\n[ref]: https://example.net\n\n~~~go\n\tprintln(\"三\")\n~~~",
 		"~~~~go\nvar answer = `first\n~~~\nsecond`\n~~~~\n\nnext",
 		"> ~~~go\n> func hello() {\n> \tprintln(42)\n> }\n> ~~~",
 		"- example\n\n  ~~~go\n  var a = true\n  ~~~",
@@ -215,6 +234,7 @@ func TestStreamingCodeMatchesFreshAfterEveryChange(t *testing.T) {
 		"~~~go\nfunc hello() {\n~~~\n\n~~~go\nfunc hello() {\n\treturn\n}\n~~~",
 	} {
 		live, full := New(st), New(st)
+		var last, snapshot []string
 		for i := range len(src) + 1 {
 			w := 40
 			if i%7 == 0 {
@@ -224,6 +244,8 @@ func TestStreamingCodeMatchesFreshAfterEveryChange(t *testing.T) {
 			want := full.RenderStreaming(src[:i], w, "● ", "  ")
 			got := live.RenderStreaming(src[:i], w, "● ", "  ")
 			require.Equal(t, want, got, "prefix %q, width %d", src[:i], w)
+			require.Equal(t, snapshot, last, "growing the block changed an earlier frame")
+			last, snapshot = got, want
 		}
 		assert.Equal(t, fresh(full, src, 40), live.Render(src, 40, "● ", "  "))
 	}

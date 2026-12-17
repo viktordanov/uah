@@ -43,9 +43,12 @@ func (s *State) onShell(ev any) (effects []Effect, ok bool) {
 	case LeaveShell:
 		s.Shell = false
 	case NewSession:
-		s.Shell = false
-		next, effects := s.command("/new")
-		*s = next
+		// Limit the indirect command handler's state to this shortcut.
+		// Taking the main state's address here would move every event
+		// handled by this dispatcher to the heap.
+		next := *s
+		next.Shell = false
+		*s, effects = next.command("/new")
 
 		return effects, true
 	case Esc:

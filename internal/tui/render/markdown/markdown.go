@@ -138,7 +138,11 @@ func (r *Renderer) render(text string, w int, first, rest string, streaming bool
 	if d.out == nil || d.source.String() != text || d.streaming != streaming {
 		d.streaming = streaming
 		d.preview.used = false
-		d.out = r.update(d, text)
+		out := r.update(d, text)
+		if len(out) < len(d.out) {
+			clear(d.out[len(out):]) // release any old rows outside the shorter layout
+		}
+		d.out = out
 		if !d.preview.used {
 			d.preview = codePreview{} // the fence closed or the answer ended
 		}
@@ -192,7 +196,7 @@ func (r *Renderer) update(d *doc, text string) []string {
 		src = []byte(text)
 		blocks, _ = r.parse(src)
 
-		return orFirst(r.join(d, nil, src, blocks), d.first)
+		return orFirst(r.join(d, d.out[:0], src, blocks), d.first)
 	}
 	if n := len(blocks); n > 1 {
 		if start := lineStart(src, blocks[n-1].Pos()); start > 0 {
@@ -202,7 +206,11 @@ func (r *Renderer) update(d *doc, text string) []string {
 		}
 	}
 
-	return orFirst(r.join(d, slices.Clip(d.lines), src, blocks), d.first)
+	// Keep the cached rows private. Callers receive their own slice.
+	out := d.out[:0]
+	out = append(out, d.lines...)
+
+	return orFirst(r.join(d, out, src, blocks), d.first)
 }
 
 // orFirst is lines, or the first prefix alone for none.
@@ -244,16 +252,29 @@ func (r *Renderer) join(d *doc, out []string, src []byte, blocks []ast.Node) []s
 		if len(out) > 0 {
 			out = append(out, d.rest)
 		}
+		out = slices.Grow(out, len(lines))
 		for _, l := range lines {
-			prefix := d.rest
-			if len(out) == 0 {
-				prefix = d.first
-			}
-			out = append(out, prefix+l)
+			out = append(out, d.row(len(out), l))
 		}
 	}
 
 	return out
+}
+
+// A growing block often returns the same styled lines on every delta.
+// Keep the prefixed line when both the position and text still match.
+func (d *doc) row(at int, line string) string {
+	prefix := d.rest
+	if at == 0 {
+		prefix = d.first
+	}
+	if at < len(d.out) {
+		if prior, ok := strings.CutPrefix(d.out[at], prefix); ok && prior == line {
+			return d.out[at]
+		}
+	}
+
+	return prefix + line
 }
 
 // lineStart is the start of the line holding pos, or -1 for no position.

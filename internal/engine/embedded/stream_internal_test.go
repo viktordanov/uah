@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,4 +76,82 @@ func TestAttemptBody(t *testing.T) {
 	}
 	assert.Equal(t, "Hello", strings.Join(text, ""), "the deltas, in order, whether the pump merged them or not")
 	assert.Equal(t, []string{"why"}, reasons)
+}
+
+func TestPendingDeltasKeepTheirBoundaries(t *testing.T) {
+	txt := func(id, text string) engine.TextDelta { return engine.TextDelta{ItemID: id, Text: text} }
+	why := func(part int, text string) engine.ReasoningDelta {
+		return engine.ReasoningDelta{ItemID: "r", Part: part, Text: text}
+	}
+	c := &modelCall{emit: func(core.Event) {}}
+	for _, event := range []core.Event{
+		txt("a", "one"), txt("a", " two"), txt("a", " 三"),
+		txt("b", "four"), txt("b", "!"),
+		why(0, "why"), why(0, "?"), why(1, "how"), why(1, " so"), why(1, "?"),
+		engine.ModelProgress{Bytes: 1},
+		engine.ModelProgress{Bytes: 2},
+		txt("b", "a"), txt("b", "b"),
+		engine.StreamReset{},
+		txt("b", "c"), txt("b", "d"),
+	} {
+		c.pushLocked(event)
+	}
+	require.Equal(t, []core.Event{
+		txt("a", "one two 三"), txt("b", "four!"), why(0, "why?"), why(1, "how so?"),
+		engine.ModelProgress{Bytes: 2},
+		txt("b", "ab"),
+		engine.StreamReset{},
+		txt("b", "cd"),
+	}, c.pending)
+}
+
+func TestDeltaHandoff(t *testing.T) {
+	// Hand off a batch while the same answer is still growing. The next
+	// batch must contain only the new text.
+	sent := make(chan core.Event, 5) // four deltas and the final progress event
+	sw := &switcher{stream: func(e core.Event) { sent <- e }}
+	ctx, finish := sw.observe(t.Context(), kindTurn)
+	defer func() { assert.NoError(t, finish(nil)) }()
+	c, ok := ctx.Value(callKey{}).(*modelCall)
+	require.True(t, ok)
+	var batches []core.Event
+	for _, pair := range [][2]string{{"first", " batch"}, {"second", " batch"}} {
+		c.mu.Lock()
+		for _, word := range pair {
+			c.pushLocked(engine.TextDelta{ItemID: "a", Text: word})
+		}
+		c.mu.Unlock()
+
+		select {
+		case got := <-sent:
+			batches = append(batches, got)
+		case <-time.After(5 * time.Second):
+			t.Fatal("event pump did not deliver a batch")
+		}
+	}
+	require.Equal(t, []core.Event{
+		engine.TextDelta{ItemID: "a", Text: "first batch"},
+		engine.TextDelta{ItemID: "a", Text: "second batch"},
+	}, batches)
+}
+
+// BenchmarkPendingDeltas holds the consumer still for the duration of a burst.
+func BenchmarkPendingDeltas(b *testing.B) {
+	const piece = "hello world "
+	var delta core.Event = engine.TextDelta{ItemID: "a", Text: piece}
+	want := strings.Repeat(piece, 400)
+	b.SetBytes(int64(len(want)))
+	b.ReportAllocs()
+	for b.Loop() {
+		c := &modelCall{emit: func(core.Event) {}}
+		for range 400 {
+			c.pushLocked(delta)
+		}
+		if len(c.pending) != 1 {
+			b.Fatal("unmerged deltas")
+		}
+		if d, ok := c.pending[0].(engine.TextDelta); !ok || d.Text != want {
+			b.Fatal("merged text changed")
+		}
+	}
 }
