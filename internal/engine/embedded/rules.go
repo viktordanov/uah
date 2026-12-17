@@ -66,6 +66,17 @@ func (w *wiring) ruleSource(req core.Request) *ruleSource {
 	} else if project.Root == workspace && alias != workspace {
 		project.DisplayRoot = alias
 	}
+	// Two spellings can name the same root. Relative include labels
+	// must match the startup heading or unchanged rules look new.
+	if project.Root == workspace && projectAlias != alias {
+		for _, file := range cfg.InstructionFiles {
+			if dir := filepath.Dir(file); dir == alias || dir == projectAlias {
+				project.DisplayRoot = dir
+
+				break
+			}
+		}
+	}
 
 	return &ruleSource{Project: project, Workspace: workspace, UnverifiedChain: unverified, alias: alias, projectAlias: projectAlias, servers: cfg.taskServers()}
 }

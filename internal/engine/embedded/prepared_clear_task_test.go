@@ -124,6 +124,12 @@ func TestPreparedContextLiveClearTask(t *testing.T) {
 }
 
 func TestPreparedContextAliasHeading(t *testing.T) {
+	for _, heading := range []string{"single", "workspace", "project"} {
+		t.Run(heading, func(t *testing.T) { checkAliasHeading(t, heading) })
+	}
+}
+
+func checkAliasHeading(t *testing.T, heading string) {
 	e := newEnv(t, fakellm.Reply{Text: "one"}, fakellm.Reply{Text: "two"}, fakellm.Reply{Text: "three"})
 	ruleFile(t, e.Workspace, "AGENTS.md", "@guide.md\n@guide.md")
 	ruleFile(t, e.Workspace, "guide.md", "original policy")
@@ -132,7 +138,16 @@ func TestPreparedContextAliasHeading(t *testing.T) {
 	cfg := preparedConfig(e)
 	cfg.Sandbox.Workspace = alias
 	cfg.InstructionScope.Root = e.Workspace
-	file := filepath.Join(alias, "AGENTS.md")
+	display := alias
+	if heading != "single" {
+		project := filepath.Join(t.TempDir(), "project")
+		require.NoError(t, os.Symlink(e.Workspace, project))
+		cfg.InstructionScope.Root = project
+		if heading == "project" {
+			display = project
+		}
+	}
+	file := filepath.Join(display, "AGENTS.md")
 	cfg.InstructionFiles = []string{file}
 	assembled, _, _, err := instructions.Assemble([]instructions.File{{Path: file}}, 0)
 	require.NoError(t, err)
