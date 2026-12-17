@@ -217,16 +217,7 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	// Desktop calls must run alone. A sibling job can wake the model
 	// before consent or race an input action. Reject just the desktop
 	// calls before prefetch starts any hooks for them.
-	// The coordinator keeps the last call of a repeated ID. Decide only
-	// that one, so no prompt or hook runs for a call that never will.
-	last := make(map[string]int, len(calls))
-	for i, call := range calls {
-		last[call.CallID] = i
-	}
-	for i, call := range calls {
-		if last[call.CallID] != i {
-			continue
-		}
+	for _, call := range scheduled(calls) {
 		desktop := p.running != nil && call.Name == mcp.ComputerTool
 		if desktop && (len(calls) > 1 || p.busyAtRequest || len(p.running) > 0) {
 			continue
@@ -249,6 +240,27 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 		p.pending[call.CallID] = d
 		go d.decide(ctx, g)
 	}
+}
+
+// scheduled are the calls the coordinator runs: the last of each
+// repeated ID. Only those are decided, so no prompt or hook runs for a
+// call that never will.
+func scheduled(calls []llm.ToolCall) []llm.ToolCall {
+	last := make(map[string]int, len(calls))
+	for i, call := range calls {
+		last[call.CallID] = i
+	}
+	if len(last) == len(calls) {
+		return calls
+	}
+	out := make([]llm.ToolCall, 0, len(last))
+	for i, call := range calls {
+		if last[call.CallID] == i {
+			out = append(out, call)
+		}
+	}
+
+	return out
 }
 
 // decide makes the call's decision. A panic refuses the call rather than
