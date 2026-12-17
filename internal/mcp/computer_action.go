@@ -41,7 +41,7 @@ func (a *computerInput) prepare(args json.RawMessage, previous observedApp) (pro
 	// delivering a tree. A new binding or failed observation resets it too.
 	a.Diff = a.Diff && previous.hasTree && previous.name == a.App
 	if a.Action == actionListApps {
-		return "List Mac applications", []string{"await cua.listApps()"}, nil
+		return "List Mac applications", []string{`await nodeRepl.write(JSON.stringify(await cua.listApps({emit:false})))`}, nil
 	}
 	if a.Action == actionType {
 		return fmt.Sprintf("In %q type %q", a.App, a.Text), a.typeSteps(), nil

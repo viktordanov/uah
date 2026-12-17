@@ -22,14 +22,14 @@ import (
 )
 
 func TestResumeInterruptedDesktop(t *testing.T) {
-	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"list_apps"}`)}},
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}},
 		fakellm.Reply{Text: "declined"}, fakellm.Reply{Text: "resumed"})
 	cfg := preparedConfig(e)
 	cfg.ComputerUse = true
 	cfg.Approver = approval.New(approval.Config{Policy: approval.OnRequest})
 	settings := e.settings().WithMode(approval.ModeWorkspace)
 	s, ev := openInteractivePrepared(t, cfg, settings)
-	_, err := s.Submit("list apps")
+	_, err := s.Submit("inspect Notes")
 	require.NoError(t, err)
 	p := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
 	require.NoError(t, s.Resolve(p.ID, approval.Decline))

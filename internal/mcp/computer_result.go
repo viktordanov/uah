@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -73,7 +74,7 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 			return Result{}, err
 		}
 	}
-	// List approval covers application names, not arbitrary diagnostics
+	// Discovery covers application names, not arbitrary diagnostics
 	// or partial structured app state. Only return local failure text.
 	if input.Action == actionListApps && result.IsError {
 		return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
@@ -93,9 +94,33 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 	return out, nil
 }
 
+// Only forward discovery fields. In particular, keep last-used timestamps,
+// usage counts, diagnostics and unrelated content out of the conversation.
+func discoveredApps(result *sdk.CallToolResult) Result {
+	bad := Result{IsError: true, Text: "Computer Use could not read the application list"}
+	if len(result.Content) != 1 {
+		return bad
+	}
+	text, ok := result.Content[0].(*sdk.TextContent)
+	var apps []struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"displayName,omitempty"`
+		Running     *bool  `json:"isRunning,omitempty"`
+	}
+	if !ok || json.Unmarshal([]byte(text.Text), &apps) != nil || apps == nil {
+		return bad
+	}
+	data, _ := json.Marshal(apps) //nolint:errchkjson // strings and booleans only
+
+	return Result{Text: string(data)}
+}
+
 // Only the Mac binding's displayed state and image count as observations.
 // Generic MCP conversion also renders structured metadata and empty images.
 func (a computerInput) result(result *sdk.CallToolResult) Result {
+	if a.Action == actionListApps {
+		return discoveredApps(result)
+	}
 	if !a.observes() {
 		return convert(result)
 	}

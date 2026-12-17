@@ -526,7 +526,7 @@ The agent must inspect the app's accessibility tree, take a screenshot, or reque
 
 The agent can also type, press shortcuts, select a specific occurrence of text, position the cursor, replace a field's value, and invoke actions an element offers, such as **Show Menu**. For formatted content, ask it to paste plain text, Markdown or HTML. The Mac plugin temporarily uses the clipboard and restores its previous contents.
 
-Listing applications is a separate one-time request. For a known app, ask the agent to inspect it directly. Screen contents and tool arguments can go to the model and into session history. Desktop actions run outside the shell sandbox.
+With `--computer-use`, `list_apps` returns application names, IDs and running status without a separate prompt. It does not grant access to any app. For a known app, ask the agent to inspect it directly. Screen contents and tool arguments can go to the model and into session history. Desktop actions run outside the shell sandbox.
 
 The approval shows the requested action and the app's macOS bundle ID. Choose **y** for one action, **s** for this session or **a** for all sessions. Check the highlighted choice, then press **Enter** separately to confirm. Holding a key cannot grant access. Press **n**, **Esc** or **Ctrl+C** to decline immediately. The desktop plugin may disallow permanent access for some apps. A grant covers reading and controlling that app, including all tabs in a browser. Other apps need their own approval.
 

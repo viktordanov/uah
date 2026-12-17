@@ -113,6 +113,8 @@ func (w *wiring) offersComputer(scope *scope, disallowed []string, sessionID str
 		w.e.cfg.Tools.Allows(mcp.ComputerTool)
 }
 
+var newComputer = mcp.NewComputer
+
 func (w *wiring) computer(approvals context.Context, req core.Request, scope *scope) *mcp.Computer {
 	if !w.offersComputer(scope, req.DisallowedTools, req.SessionID) {
 		return nil
@@ -131,7 +133,7 @@ func (w *wiring) computer(approvals context.Context, req core.Request, scope *sc
 
 		return answer
 	}
-	c := mcp.NewComputer(approvals, req.SessionID, confirm, func(path string) bool {
+	c := newComputer(approvals, req.SessionID, confirm, func(path string) bool {
 		if w.e.cfg.Sandbox == nil {
 			return true
 		}

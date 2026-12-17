@@ -403,8 +403,8 @@ func (c *Computer) authorize(ctx context.Context, input computerInput, call *com
 		// getApp may bind before a screenshot fails.
 		c.observed = observedApp{}
 		return nil
-	case input.App == "":
-		call.prompt.Justification = "Share the Mac application list. " + call.prompt.Justification
+	case input.Action == actionListApps:
+		return nil
 	case input.App != c.observed.name || c.observed.access.ID == "":
 		return errors.New("inspect this app successfully in the current run before sending input")
 	default:
