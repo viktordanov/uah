@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -109,11 +110,12 @@ func discoveredApps(result *sdk.CallToolResult) Result {
 		return bad
 	}
 	text, ok := result.Content[0].(*sdk.TextContent)
-	var apps []struct {
+	type appRecord struct {
 		ID          string `json:"id"`
 		DisplayName string `json:"displayName,omitempty"`
 		Running     *bool  `json:"isRunning,omitempty"`
 	}
+	var apps []appRecord
 	if !ok || json.Unmarshal([]byte(text.Text), &apps) != nil || apps == nil {
 		return bad
 	}
@@ -122,6 +124,19 @@ func discoveredApps(result *sdk.CallToolResult) Result {
 			return bad
 		}
 	}
+	// The server may rank by usage. Break ties on all visible fields.
+	rank := func(running *bool) int {
+		if running == nil {
+			return 0
+		}
+		if *running {
+			return 2
+		}
+		return 1
+	}
+	slices.SortFunc(apps, func(a, b appRecord) int {
+		return cmp.Or(strings.Compare(a.ID, b.ID), strings.Compare(a.DisplayName, b.DisplayName), rank(a.Running)-rank(b.Running))
+	})
 	data, _ := json.Marshal(apps) //nolint:errchkjson // strings and booleans only
 
 	return Result{Text: string(data)}

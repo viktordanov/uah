@@ -70,3 +70,13 @@ func TestComputerDiscoveryRecovery(t *testing.T) {
 		require.EqualValues(t, 4, attempts.Load())
 	}
 }
+
+func TestComputerDiscoveryOrder(t *testing.T) {
+	const first = `{"id":"a","displayName":"A","isRunning":false}`
+	const second = `{"id":"a","displayName":"A","isRunning":true}`
+	const third = `{"id":"b"}`
+	const ordered = `[` + first + `,` + second + `,` + third + `]`
+	for _, list := range []string{ordered, `[` + third + `,` + second + `,` + first + `]`} {
+		require.Equal(t, Result{Text: ordered}, discoveredApps(discoveryReply(list)))
+	}
+}
