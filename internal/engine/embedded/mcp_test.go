@@ -665,22 +665,30 @@ func TestEmbedded_DiscoveryWithoutApproval(t *testing.T) {
 	require.JSONEq(t, `[{"id":"org.discovery","displayName":"Notes"}]`, out[0])
 }
 
-func TestEmbedded_DeclinedAppWasDispatched(t *testing.T) {
-	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}}, fakellm.Reply{Text: "stopped"})
-	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PostToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `echo ran > post-ran`}, {Event: hooks.Stop, Source: hooks.SourceUser, Command: `echo done > hook-barrier`}}, nil, e.Workspace)
+func TestEmbedded_DeclinedInputSkipsPostHook(t *testing.T) {
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"inspect","app":"Notes"}`)}},
+		fakellm.Reply{Calls: []fakellm.Call{call("computer_use", `{"action":"key","app":"Notes","text":"Return"}`)}}, fakellm.Reply{Text: "done"})
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PostToolUse, Matcher: "computer_use", Source: hooks.SourceUser, Command: `cat >> dispatched`}, {Event: hooks.Stop, Source: hooks.SourceUser, Command: `echo done > hook-barrier`}}, nil, e.Workspace)
 	require.NoError(t, err)
-	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, ComputerUse: true, Hooks: runner})
+	cfg := preparedConfig(e)
+	cfg.ComputerUse, cfg.Hooks = true, runner
+	eng := embedded.New(cfg)
 	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings(), Interactive: true, Hooks: runner})
 	require.NoError(t, err)
 	defer s.Close()
 	ev := &events{t: t, s: s}
-	_, err = s.Submit("inspect Notes")
+	_, err = s.Submit("inspect Notes and press Return")
 	require.NoError(t, err)
-	prompt := ev.until("desktop approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
-	require.NoError(t, s.Resolve(prompt.ID, approval.Decline))
+	for _, a := range []approval.Answer{approval.Approve, approval.Decline} {
+		p := ev.until("app approval", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+		require.NoError(t, s.Resolve(p.ID, a))
+	}
 	ev.until("hooks finished", isA[session.Idle])
 	require.FileExists(t, filepath.Join(e.Workspace, "hook-barrier"))
-	require.FileExists(t, filepath.Join(e.Workspace, "post-ran"))
+	data, err := os.ReadFile(filepath.Join(e.Workspace, "dispatched"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"inspect"`)
+	require.NotContains(t, string(data), `"key"`)
 }
 
 func TestEmbedded_SteerDuringComputerUse(t *testing.T) {

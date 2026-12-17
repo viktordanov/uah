@@ -29,9 +29,5 @@ func fixtureComputer(ctx context.Context, id string, confirm approval.Ask, _ fun
 		}
 		return &sdk.CallToolResult{IsError: reply.Action != "accept", Content: []sdk.Content{&sdk.TextContent{Text: "fake tree"}}}, nil
 	})
-	client, peer := sdk.NewInMemoryTransports()
-	if _, err := server.Connect(ctx, peer, nil); err != nil {
-		panic(err)
-	}
-	return mcp.NewComputerWithTransport(ctx, id, confirm, client)
+	return mcp.NewComputerWithServer(ctx, id, confirm, server)
 }

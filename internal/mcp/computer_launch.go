@@ -66,12 +66,17 @@ func CheckComputer() error {
 	return err
 }
 
-// NewComputerWithTransport lets engine integration tests run the same
+// NewComputerWithServer lets engine integration tests run the same
 // permission protocol against an in-memory server without a Mac launcher.
-func NewComputerWithTransport(run context.Context, sessionID string, confirm approval.Ask, transport sdk.Transport) *Computer {
+func NewComputerWithServer(run context.Context, sessionID string, confirm approval.Ask, server *sdk.Server) *Computer {
 	c := NewComputer(run, sessionID, confirm, nil)
 	c.launch = func() (*computerLaunch, error) {
-		return &computerLaunch{transport: transport, release: func(context.Context, string, string) error { return nil }}, nil
+		client, peer := sdk.NewInMemoryTransports()
+		if _, err := server.Connect(run, peer, nil); err != nil {
+			return nil, err
+		}
+
+		return &computerLaunch{transport: client, release: func(context.Context, string, string) error { return nil }}, nil
 	}
 
 	return c
