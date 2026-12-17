@@ -1,0 +1,15 @@
+build,symbol,flat,flat_pct,cumulative,cumulative_pct
+base,runtime.madvise,0.72s,16.40,0.72s,16.40
+base,runtime.memclrNoHeapPointers,0.74s,16.86,0.74s,16.86
+base,runtime.memmove,0.39s,8.88,0.39s,8.88
+base,syscall.rawsyscalln,1.39s,31.66,1.39s,31.66
+base,github.com/viktordanov/uagent/harness.scanGroups,0,0,0.62s,14.12
+base,github.com/viktordanov/uah-core/harness/sessionstore/localfile.decodeRecords,0,0,0.62s,14.12
+base,github.com/viktordanov/uah-core/harness/llm/responsesapi.(*InputCache).encode,0,0,0.21s,4.78
+trial,runtime.madvise,0.80s,18.10,0.80s,18.10
+trial,runtime.memclrNoHeapPointers,0.39s,8.82,0.39s,8.82
+trial,runtime.memmove,0.52s,11.76,0.52s,11.76
+trial,syscall.rawsyscalln,1.44s,32.58,1.44s,32.58
+trial,github.com/viktordanov/uagent/harness.scanGroups,0,0,0.58s,13.12
+trial,github.com/viktordanov/uah-core/harness/sessionstore/localfile.decodeRecords,0,0,0.59s,13.35
+trial,github.com/viktordanov/uah-core/harness/llm/responsesapi.(*InputCache).encode,0,0,0.24s,5.43

@@ -17,6 +17,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P9 | Memory-mapped history | ready for review | Try the bounded reader and weigh [jump latency against memory](192-runtime-integration/results.md#history) |
 | P10 | Connections and resume latency | ready for review | Keep session reuse and revisit if connection setup dominates |
 | P11 | Cost of many concurrent instances | ready for review | Compare [worker memory and CPU](P11-many-instances/README.md) and try the paired build |
+| P12 | Allocation pressure during resume | ready for review | Owner can [try the local build](P12-allocations/README.md#try-it) and decide whether to include it in v1.24 |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -134,6 +135,12 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Intent.** Keep many UAH instances working quickly as features grow. Reduce each instance's overhead. Prefer maintainable code and a clear developer workflow. Discard unsuccessful optimizations and consider Rust for small modules.
 
 **Progress.** 2026-12-17 · [Worker comparison](P11-many-instances/README.md) · Sixteen long-session workers settled at 421 MiB, down from 1,572 MiB on v1.23.3. Their second turn still peaked at 2.14 GiB. Eight medium workers held near 185 MiB across 32 turns. Their [request bodies matched](P11-many-instances/method.md#sustained-workers) the release. Keep the Go reader and the [repeatable process test](../../tools/perf/README.md#compare-concurrent-processes). The extra digest work on the first idle continuation is the main socket tradeoff.
+
+### P12 · Allocation pressure during resume
+
+**Intent.** Find how much allocation work remains after P11. Try an arena for short-lived data and compare simpler Go changes. Check the effect on many active workers, recovery and model input.
+
+**Progress.** 2026-12-17 · [Measurements](P12-allocations/README.md) · With 16 long histories, core `1eafdc1` cut allocated bytes per worker by 12.6% and the second peak by 227 MiB from P11. The simpler version avoided the extra idle memory seen with shared replay buffers. The local `ledger/P12-allocations` branches include a fix for a crash reading a null item.
 
 ### 116 · A new name for uah
 
