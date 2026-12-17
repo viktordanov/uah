@@ -303,10 +303,15 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 		<-ctx.Done()
 		return approval.Approve
 	}
-	done := make(chan *mcp.ComputerCommand, 2)
+	done := make(chan string, 2)
 	ctx := c.requestScript(t.Context())
-	for range 2 {
-		go func() { script, _ := c.approveScript(ctx, "check.sh", "why", "{}", false); done <- script }()
+	// One command awaits shell escalation and the other awaits the script grant.
+	for _, mode := range []approval.Mode{approval.ModeWorkspace, approval.ModeYolo} {
+		b := sandboxedBash{mode: &modeCell{mode: mode}, commands: c, approver: approval.New(approval.Config{Policy: approval.OnRequest}), ask: c.askScript}
+		go func() {
+			call := llm.ToolCall{Arguments: `{"command":"echo test","computer_use":true,"justification":"test"}`}
+			done <- b.decide(ctx, call)(&shellPlanContext{}).Error
+		}()
 	}
 	for range 2 {
 		<-seen
@@ -315,7 +320,7 @@ func TestBridge_ClearParallelScriptDecisions(t *testing.T) {
 	for range 2 {
 		select {
 		case got := <-done:
-			require.Nil(t, got)
+			require.NotEmpty(t, got)
 		case <-time.After(time.Second):
 			t.Fatal("stale approval still active")
 		}
