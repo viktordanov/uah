@@ -85,6 +85,9 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 	}
 	c.receivedResult = true
 	out := input.result(result)
+	if input.Action == actionListApps && out.IsError {
+		return out, nil
+	}
 	if input.observes() && !out.IsError {
 		c.observed = input.observed(app, &out, policy)
 	} else if policy != "" {
@@ -109,6 +112,11 @@ func discoveredApps(result *sdk.CallToolResult) Result {
 	}
 	if !ok || json.Unmarshal([]byte(text.Text), &apps) != nil || apps == nil {
 		return bad
+	}
+	for _, app := range apps {
+		if strings.TrimSpace(app.ID) == "" {
+			return bad
+		}
 	}
 	data, _ := json.Marshal(apps) //nolint:errchkjson // strings and booleans only
 

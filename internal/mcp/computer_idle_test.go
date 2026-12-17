@@ -456,3 +456,15 @@ func TestComputerIdleBudget(t *testing.T) {
 		assert.EqualValues(t, 2, sent.Load())
 	})
 }
+
+func TestComputerDiscoveryRejectsMalformedList(t *testing.T) {
+	for _, text := range []string{freshManual + `[{"id":"a","useCount":12}]`, `[null]`, `[{}]`, `[{"useCount":12}]`, `null`} {
+		c := new(Computer)
+		c.lifetime = t.Context()
+		out, err := c.publish(t.Context(), computerInput{Action: actionListApps}, observedApp{}, &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}})
+		require.NoError(t, err)
+		require.True(t, out.IsError)
+		require.Equal(t, "Computer Use could not read the application list", out.Text)
+	}
+	require.Equal(t, "[]", discoveredApps(&sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "[]"}}}).Text)
+}
