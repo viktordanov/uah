@@ -372,7 +372,6 @@ func TestReview_CoverageIsTheDecidingAttempts(t *testing.T) {
 
 	v, err := r.Review(context.Background(), req)
 	require.NoError(t, err)
-	require.Len(t, v.Evidence, 2)
-	assert.True(t, v.Evidence[0].Partial, "the retry saw only line 2")
-	assert.False(t, v.Evidence[1].Partial, "the earlier read only pins the hash")
+	require.Len(t, v.Evidence, 1, "one check per path and content")
+	assert.True(t, v.Evidence[0].Partial, "the retry saw only line 2; the earlier read only pins the hash")
 }

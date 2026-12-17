@@ -257,16 +257,17 @@ var dynamicCode = []struct {
 	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\b`)},
 	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\s+[^'\s]`)},
 	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`)},
-	{"decodes base64", regexp.MustCompile(`\bbase64\b[^\n;|&]*?\s(?:-[A-Za-z]*[dD][A-Za-z]*|--decode)\b|\bb64decode\b|\batob\s*\(`)},
+	{"decodes base64", regexp.MustCompile(`\bbase64\b[^\n;|&]*?\s(?:-[A-Za-z]*[dD][A-Za-z]*|--decode)\b|b(?:64|32)decode\b|\batob\s*\(|\bBuffer\.from\s*\([^)]*base64`)},
 }
 
 // continued is a shell line continuation.
 var continued = regexp.MustCompile(`\\\r?\n`)
 
 // unreadable reports what a text does that dynamicCode flags, or "".
-// A backslash-newline continues a shell command on the next line.
+// A backslash-newline is removed, as the shell removes it, also inside a
+// word.
 func unreadable(text string) string {
-	text = continued.ReplaceAllString(text, " ")
+	text = continued.ReplaceAllString(text, "")
 	for _, p := range dynamicCode {
 		if p.re.MatchString(text) {
 			return p.what
@@ -290,8 +291,11 @@ func scriptText(input []byte) string {
 // unreadablePinned reports what a file the reviewer read does that
 // dynamicCode flags, or that the reviewer saw it only in part, or
 // errScriptChanged.
-func unreadablePinned(files []review.FileEvidence) (string, error) {
+func unreadablePinned(ctx context.Context, files []review.FileEvidence) (string, error) {
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if f.Partial {
 			return "the auto-reviewer could not read all of " + f.Path, nil
 		}
@@ -522,7 +526,7 @@ func (d desktopReview) settle(ctx context.Context, v review.Verdict) (review.Ver
 	if !d || v.Outcome != review.Allow {
 		return v, ""
 	}
-	what, err := unreadablePinned(v.Evidence)
+	what, err := unreadablePinned(ctx, v.Evidence)
 	switch {
 	case err != nil:
 		v.Outcome, v.Reason = review.Deny, err.Error()

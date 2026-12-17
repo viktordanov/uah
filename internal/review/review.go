@@ -253,7 +253,7 @@ The foreground Bash command and its children request Computer Use access. They c
 		if err == nil {
 			var v Verdict
 			if v, err = Parse(t.text); err == nil {
-				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, append(covered(t.evidence), earlier...)
+				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, distinct(append(covered(t.evidence), earlier...))
 				next = &checkpoint{
 					key: cp.key, history: append(base, t.items...), cursor: req.Transcript.End(),
 					reviews: cp.reviews + 1, reminded: delta || cp.reminded, tokens: t.lastInput,

@@ -76,6 +76,7 @@ func TestReadCallPartial(t *testing.T) {
 	for _, f := range covered(pages) {
 		require.False(t, f.Partial, "paged through")
 	}
+	require.Len(t, distinct(covered(pages)), 1, "one check per path and content")
 	changed := call(`{"path":"a"}`)
 	changed.Hash = "other"
 	require.True(t, covered(append(pages, changed))[len(pages)].Partial, "pages of other content do not count")

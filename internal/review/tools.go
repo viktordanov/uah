@@ -113,6 +113,23 @@ type FileEvidence struct {
 	lines, first, last int
 }
 
+// distinct drops repeated reads of one path at one content, keeping the
+// first, so a file read in many pages is checked once.
+func distinct(files []FileEvidence) []FileEvidence {
+	type key struct{ path, resolved, hash string }
+	seen := map[key]bool{}
+
+	return slices.DeleteFunc(files, func(f FileEvidence) bool {
+		k := key{f.Path, f.Resolved, f.Hash}
+		if seen[k] {
+			return true
+		}
+		seen[k] = true
+
+		return false
+	})
+}
+
 // covered sets Partial on each file the reads together did not show in
 // full. Reads of one file at one content (Resolved, Hash) add up, so the
 // reviewer can page through a file longer than the output budget.
