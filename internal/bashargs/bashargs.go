@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/viktordanov/uah-core/harness/tool"
 )
 
 // Args are the Bash arguments uah reads. Other members pass through.
@@ -48,6 +50,13 @@ func Decode(arguments string) (Args, error) {
 	var args Args
 	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
 		return Args{}, err
+	}
+	// The runner's own checks, so nothing it would refuse is approved.
+	if _, err := tool.ParseMaxOutputLength(members["max_output_length"]); err != nil {
+		return Args{}, fmt.Errorf("bash argument: %w", err)
+	}
+	if strings.IndexByte(args.Command, 0) >= 0 {
+		return Args{}, errors.New(`bash argument "command" contains a NUL byte`)
 	}
 
 	return args, nil

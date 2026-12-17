@@ -30,7 +30,10 @@ func TestDecodeRefusesAmbiguousNames(t *testing.T) {
 		assert.Empty(t, bashargs.Command(arguments), arguments)
 		assert.False(t, bashargs.Background(arguments), arguments)
 	}
-	for _, arguments := range []string{`{"command":"echo one","command":"echo two"}`, `not json`, `{"command":1}`} {
+	for _, arguments := range []string{
+		`{"command":"echo one","command":"echo two"}`, `not json`, `{"command":1}`,
+		`{"command":"echo one","max_output_length":0}`, `{"command":"echo one","max_output_length":"big"}`, `{"command":"echo \u0000 one"}`,
+	} {
 		_, err := bashargs.Decode(arguments)
 		require.Error(t, err, arguments)
 		assert.Empty(t, bashargs.Command(arguments), arguments)
