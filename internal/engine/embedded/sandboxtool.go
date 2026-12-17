@@ -222,7 +222,7 @@ func (b sandboxedBash) decide(ctx context.Context, call llm.ToolCall) submit {
 
 	if args.Desktop {
 		var cancel context.CancelFunc
-		ctx, cancel = b.commands.scriptDecision(ctx)
+		ctx, cancel = b.commands.scriptDecision(ctx, b.mode)
 		defer cancel()
 		if ctx.Err() != nil {
 			return refuse(tool.ErrorStatus("desktop context changed before approval", 0))
@@ -254,7 +254,7 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 	d := b.approver.Decide(ctx, approval.Request{
 		Command: args.Command, Cwd: b.cwd, Justification: args.Justification, PrefixRule: args.PrefixRule,
 		Escalated: escalated,
-		NoSandbox: !sandboxed && mode != sandbox.FullAccess, Bypass: b.mode.get().AsksNoOne(),
+		NoSandbox: !sandboxed && mode != sandbox.FullAccess, Bypass: permission.AsksNoOne(),
 		Approved: hookAllowed(ctx),
 	}, b.ask)
 	if d.Run == approval.Deny {

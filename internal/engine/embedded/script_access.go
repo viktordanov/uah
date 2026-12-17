@@ -77,7 +77,9 @@ func (c *commands) scriptAvailable(ctx context.Context) bool {
 	return c != nil && c.computer != nil && c.askScript != nil && ok && generation == c.computer.Generation()
 }
 
-func (c *commands) scriptDecision(ctx context.Context) (context.Context, context.CancelFunc) {
+// Register the same cancellation for a clear and for a mode change. Both
+// must withdraw outstanding hooks and prompts before the session can resolve them.
+func (c *commands) scriptDecision(ctx context.Context, mode *modeCell) (context.Context, context.CancelFunc) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
@@ -89,12 +91,21 @@ func (c *commands) scriptDecision(ctx context.Context) (context.Context, context
 		c.pendingScripts = make(map[context.Context]context.CancelFunc)
 	}
 	c.pendingScripts[ctx] = cancel
+	mode.mu.Lock()
+	if mode.pendingScripts == nil {
+		mode.pendingScripts = make(map[context.Context]context.CancelFunc)
+	}
+	mode.pendingScripts[ctx] = cancel
+	mode.mu.Unlock()
 
 	return ctx, func() {
 		cancel()
 		c.mu.Lock()
 		delete(c.pendingScripts, ctx)
 		c.mu.Unlock()
+		mode.mu.Lock()
+		delete(mode.pendingScripts, ctx)
+		mode.mu.Unlock()
 	}
 }
 

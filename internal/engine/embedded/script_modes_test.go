@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uagent/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
@@ -115,4 +117,35 @@ func TestScriptReviewInvalidated(t *testing.T) {
 			require.NoFileExists(t, filepath.Join(e.Workspace, "stale"))
 		})
 	}
+}
+
+func TestScriptModeChangeDuringPermissionHook(t *testing.T) {
+	if !sandbox.ProcIsolated() {
+		t.Skip("requires bridge")
+	}
+	requireScriptSandbox(t)
+	e := newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch stale")}}, fakellm.Reply{Text: "done"})
+	runner, err := hooks.New([]hooks.Hook{{Event: hooks.PermissionRequest, Matcher: "computer_use", Source: hooks.SourceUser,
+		Command: `touch waiting; while [ ! -f release ]; do sleep 0.02; done`}}, nil, e.Workspace)
+	require.NoError(t, err)
+	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.Hooks = nil, true, runner })
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeWorkspace), Interactive: true, Hooks: runner})
+	require.NoError(t, err)
+	defer s.Close()
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("test a pending permission hook")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(e.Workspace, "waiting"))
+
+		return err == nil
+	}, waitTimeout, 10*time.Millisecond)
+	_, err = s.SetSettings(e.settings().WithMode(approval.ModeAuto))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "release"), nil, 0600))
+	event := ev.until("completion without a stale prompt", func(e core.Event) bool {
+		return isA[core.RunFinished](e) || isA[session.ApprovalRequested](e)
+	})
+	require.IsType(t, core.RunFinished{}, event)
+	require.NoFileExists(t, filepath.Join(e.Workspace, "stale"))
 }
