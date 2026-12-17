@@ -169,7 +169,7 @@ func (s *State) attachApproval(command, note string) bool {
 			continue
 		}
 		if (it.Command != "" && oneLine(it.Command) == want) || (strings.HasPrefix(name, "mcp__") && it.Name == name) {
-			s.update(it.Key, func(it *Item) { it.Note = note })
+			s.update(it.Key, func(it *Item) { it.Note = Escaped(note) })
 
 			return true
 		}

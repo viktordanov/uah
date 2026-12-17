@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 // File paths in the transcript are links ([tui] file_links): the paths of
@@ -106,22 +104,6 @@ func (m LinkWords) Candidates() []string {
 	}
 
 	return linkWords(m.Text)
-}
-
-// Printable is text with its control characters as U+FFFD, so a path or
-// an error that names one cannot send the terminal a command.
-func Printable(text string) string {
-	if !strings.ContainsFunc(text, unicode.IsControl) {
-		return text
-	}
-
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return utf8.RuneError
-		}
-
-		return r
-	}, text)
 }
 
 // LinkWaiting reports whether a clicked link waits for the double click's

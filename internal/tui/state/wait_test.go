@@ -221,6 +221,7 @@ func TestCurrentWait_ShortPaths(t *testing.T) {
 		"an approval":               {session.ApprovalRequested{At: t0, ID: "a1", Command: "cat /home/ada/notes/a.md\n  /workspace/b.go"}, "Waiting for approval · cat ~/notes/a.md b.go"},
 		"a hook":                    {session.HookRan{At: t0, Event: "PreToolUse", Command: "/home/ada/bin/check.sh", Outcome: "running"}, "Running PreToolUse hook · ~/bin/check.sh"},
 		"an auto-review of a write": {engine.AutoReviewing{At: t0, Command: "rm -rf /workspace/build"}, "Auto-reviewing the command · rm -rf build"},
+		"an approval with controls": {session.ApprovalRequested{At: t0, ID: "a2", Command: "echo \x1b]0;title\x07 \u202ehi"}, "Waiting for approval · echo ␛]0;title␇ ⟨U+202E⟩hi"},
 	} {
 		s := opened()
 		s.Home = "/home/ada"

@@ -365,7 +365,7 @@ func (s *State) expireConfirmations() {
 const LevelDebug = "debug"
 
 func (s *State) notice(level, text string) {
-	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text})
+	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: Escaped(text)})
 }
 
 func (s *State) nextKey(prefix string) string {

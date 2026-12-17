@@ -108,7 +108,7 @@ func toolParts(it state.Item) []cmdparse.Part {
 func (st *Styles) parts(parts []cmdparse.Part) string {
 	var b strings.Builder
 	for _, p := range parts {
-		text := strings.ReplaceAll(untab(p.Text), "\n", " ")
+		text := strings.ReplaceAll(untab(state.Escaped(p.Text)), "\n", " ")
 		switch p.Style {
 		case cmdparse.Dim:
 			b.WriteString(st.dim.Render(text))

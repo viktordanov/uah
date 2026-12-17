@@ -313,43 +313,15 @@ func (c *Cache) approvalScreen(s state.State, f Frame, above int) ([]string, boo
 	return panel, true
 }
 
-// shownApproval is the request as the panel shows it. The model and
-// tools write its text, so a control or bidirectional character shows as
-// an escape: none can move the cursor, restyle, or reorder the consent
-// text the user reads. Line breaks and tabs keep their meaning.
+// shownApproval is the request as the panel shows it: the model and
+// tools write its text (state.Escaped).
 func shownApproval(a state.Approval) state.Approval {
-	a.Command, a.Justification, a.GrantRoot, a.MCPTool = panelText(a.Command), panelText(a.Justification), panelText(a.GrantRoot), panelText(a.MCPTool)
-	a.ComputerAccess.ID = panelText(a.ComputerAccess.ID)
+	a.Command, a.Justification, a.GrantRoot, a.MCPTool = state.Escaped(a.Command), state.Escaped(a.Justification), state.Escaped(a.GrantRoot), state.Escaped(a.MCPTool)
+	a.ComputerAccess.ID = state.Escaped(a.ComputerAccess.ID)
 	a.Prefix = slices.Clone(a.Prefix)
 	for i, w := range a.Prefix {
-		a.Prefix[i] = panelText(w)
+		a.Prefix[i] = state.Escaped(w)
 	}
 
 	return a
-}
-
-func panelText(s string) string {
-	if !strings.ContainsFunc(s, unsafeRune) {
-		return s
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case !unsafeRune(r):
-			b.WriteRune(r)
-		case r < 0x100:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		default:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		}
-	}
-
-	return b.String()
-}
-
-// unsafeRune reports a C0 or C1 control other than a line break or tab, DEL,
-// or a bidirectional embedding, override or isolate.
-func unsafeRune(r rune) bool {
-	return r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r <= 0x9f ||
-		r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
 }

@@ -157,9 +157,11 @@ func (s *State) interrupt() []Effect {
 }
 
 // shownCommand is a command on one line, with its paths under the
-// workspace or the home directory shortened as tool lines show them.
+// workspace or the home directory shortened as tool lines show them,
+// and its controls escaped (Escaped): it reaches the status line and
+// the terminal title.
 func (s State) shownCommand(command string) string {
-	return oneLine(cmdparse.Relative(command, s.pathEnv()))
+	return oneLine(Escaped(cmdparse.Relative(command, s.pathEnv())))
 }
 
 // joinDetail joins the parts that are not empty with " · ".

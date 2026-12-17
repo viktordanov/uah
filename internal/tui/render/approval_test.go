@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/viktordanov/uagent/core"
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
@@ -244,16 +245,27 @@ func TestScreen_ApprovalLongPath(t *testing.T) {
 // terminal sequence or bidirectional override in it shows as an escape and
 // never reaches the terminal, on the desktop and the shell panel alike.
 func TestApprovalEscapesControls(t *testing.T) {
-	const why = "tidy notes\x1b[2J\x1b]8;;https://example.invalid\x07link\x9b31m"
+	const why = "tidy notes\x1b[2J\x1b]8;;https://example.invalid\x07link\u009b31m"
 	for _, request := range []session.ApprovalRequested{
 		{ID: "cu", ComputerUse: true, Command: "Allow Computer Use from this command?\n\"python3 notes.py‮\"", Justification: why},
 		{ID: "sh", Command: "echo hi\x1b[8m", Justification: why, ProposedPrefix: []string{"echo\x1b[31m"}},
 	} {
 		raw := screenAt(apply(base(), request), "", 120)
-		for _, bad := range []string{"\x1b[2J", "\x1b]8;;https", "\x07", "\x9b", "‮", "\x1b[8m", "\x1b[31m"} {
+		for _, bad := range []string{"\x1b[2J", "\x1b]8;;https", "\x07", "\u009b", "‮", "\x1b[8m", "\x1b[31m"} {
 			assert.NotContains(t, raw, bad, request.ID)
 		}
 		plain := ansi.Strip(raw)
-		assert.Contains(t, plain, `\x1b[2J`, request.ID)
+		assert.Contains(t, plain, "␛[2J", request.ID)
+		assert.Contains(t, plain, "⟨U+009B⟩31m", request.ID)
 	}
+}
+
+// TestToolLineEscapesControls: a Bash call's command reaches its
+// transcript line with controls escaped, as the approval shows it.
+func TestToolLineEscapesControls(t *testing.T) {
+	s := apply(base(), core.ToolCalled{CallID: "c1", Name: state.BashToolName, Arguments: `{"command":"echo \u001b[2J\u001b]0;pwned\u0007 hi"}`})
+	raw := screenAt(s, "", 80)
+	assert.NotContains(t, raw, "\x1b[2J")
+	assert.NotContains(t, raw, "\x1b]0;")
+	assert.Contains(t, ansi.Strip(raw), "␛[2J␛]0;pwned␇ hi")
 }
