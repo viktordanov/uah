@@ -20,7 +20,6 @@ import (
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/bashargs"
-	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/sandbox"
 	uahsession "github.com/viktordanov/uah/internal/session"
 )
@@ -263,10 +262,10 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 		_, _ = fmt.Fprintf(b.warn, "embedded: %s\n", d.Reason)
 	}
 
-	var script *mcp.ComputerCommand
+	var script *approvedCommand
 	if args.Desktop {
 		var reason string
-		script, reason = b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments)
+		script, reason = b.commands.approveScript(ctx, args.Command, args.Justification, call.Arguments, b.cwd)
 		if script == nil {
 			return refuse(tool.ErrorStatus(reason, 0))
 		}
@@ -275,7 +274,7 @@ func (b sandboxedBash) decideCommand(ctx context.Context, call llm.ToolCall, arg
 	return b.submitCommand(call, args.Command, script, mode, background, d)
 }
 
-func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *mcp.ComputerCommand, mode sandbox.Mode, background bool, d approval.Decision) submit {
+func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *approvedCommand, mode sandbox.Mode, background bool, d approval.Decision) submit {
 	switch d.Run {
 	case approval.Unsandboxed:
 		return b.withCache(command, script, func(tc tool.Context) tool.CallStatus {
@@ -307,13 +306,13 @@ func (b sandboxedBash) submitCommand(call llm.ToolCall, command string, script *
 
 // Prepare a requested cache only when an approved command actually
 // starts. Prefetch and denied requests leave scratch untouched.
-func (b sandboxedBash) withCache(command string, script *mcp.ComputerCommand, run submit) submit {
+func (b sandboxedBash) withCache(command string, script *approvedCommand, run submit) submit {
 	return func(tc tool.Context) tool.CallStatus {
 		if script != nil {
-			if !script.Current() {
-				return tool.ErrorStatus("desktop context changed before command submission", 0)
+			if err := script.check(); err != nil {
+				return tool.ErrorStatus(err.Error(), 0)
 			}
-			tc = desktopSubmit{Context: tc, commands: b.commands, command: script}
+			tc = desktopSubmit{Context: tc, commands: b.commands, approved: script}
 		}
 		if b.cache != nil {
 			if err := b.cache(command); err != nil {

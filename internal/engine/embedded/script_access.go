@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/viktordanov/uah-core/harness/operation"
@@ -36,8 +37,42 @@ func (c *commands) forgetDesktop() {
 }
 
 func (c *commands) scriptAvailable(ctx context.Context) bool {
-	generation, ok := ctx.Value(scriptRequestKey{}).(uint64)
+	generation, ok := requestGeneration(ctx)
 	return c != nil && c.computer != nil && c.askScript != nil && ok && generation == c.computer.Generation()
+}
+
+func requestGeneration(ctx context.Context) (uint64, bool) {
+	generation, ok := ctx.Value(scriptRequestKey{}).(uint64)
+	return generation, ok
+}
+
+var errDesktopChanged = errors.New("desktop context changed before command submission")
+
+// approvedCommand is what was approved for one desktop Bash call: the
+// exact command and arguments, where it runs, and the desktop context of
+// the request. check is the one gate before the shell is submitted, and
+// the shell's Add hands the same record to bindScript. A later decision
+// (a mode revision, the files a reviewer read) belongs here and in check.
+// It lives in memory only: a restored session never has one.
+type approvedCommand struct {
+	command, args, cwd string
+	generation         uint64 // of the request, before hooks
+	script             *mcp.ComputerCommand
+}
+
+// live reports whether the desktop context the request was made in is
+// still the current one.
+func (a *approvedCommand) live() bool {
+	return a.script.Generation() == a.generation && a.script.Current()
+}
+
+// check refuses the command if anything it was approved under changed.
+func (a *approvedCommand) check() error {
+	if !a.live() {
+		return errDesktopChanged
+	}
+
+	return nil
 }
 
 func (c *commands) scriptDecision(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -61,7 +96,8 @@ func (c *commands) scriptDecision(ctx context.Context) (context.Context, context
 	}
 }
 
-func (c *commands) approveScript(ctx context.Context, command, reason, args string) (*mcp.ComputerCommand, string) {
+func (c *commands) approveScript(ctx context.Context, command, reason, args, cwd string) (*approvedCommand, string) {
+	generation, _ := requestGeneration(ctx)
 	script := c.computer.NewCommand(command)
 	if ctx.Err() != nil {
 		return nil, "desktop context changed before approval"
@@ -81,7 +117,7 @@ func (c *commands) approveScript(ctx context.Context, command, reason, args stri
 		return nil, "computer use from this command not approved"
 	}
 
-	return script, ""
+	return &approvedCommand{command: command, args: args, cwd: cwd, generation: generation, script: script}, ""
 }
 
 // Submit generates the operation ID. Only a shell with this exact ID
@@ -90,7 +126,7 @@ type desktopSubmit struct {
 	tool.Context
 
 	commands *commands
-	command  *mcp.ComputerCommand
+	approved *approvedCommand
 }
 
 func (s desktopSubmit) Submit(spec operation.Spec) operation.ID {
@@ -98,9 +134,9 @@ func (s desktopSubmit) Submit(spec operation.Spec) operation.ID {
 	if spec.Type == operation.TypeShell {
 		s.commands.mu.Lock()
 		if s.commands.approved == nil {
-			s.commands.approved = make(map[operation.ID]*mcp.ComputerCommand)
+			s.commands.approved = make(map[operation.ID]*approvedCommand)
 		}
-		s.commands.approved[id] = s.command
+		s.commands.approved[id] = s.approved
 		s.commands.mu.Unlock()
 	}
 

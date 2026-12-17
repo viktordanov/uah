@@ -26,6 +26,9 @@ func (s *ComputerCommand) Call(ctx context.Context, args json.RawMessage, dispat
 	return s.computer.call(ctx, args, dispatched, s.generation, s)
 }
 
+// Generation is the desktop context the command was created in.
+func (s *ComputerCommand) Generation() uint64 { return s.generation }
+
 // Current checks discovery and preflight; beginAction checks again at dispatch.
 func (s *ComputerCommand) Current() bool {
 	return s.generation == s.computer.Generation() && s.computer.lifetime.Err() == nil
