@@ -1,6 +1,7 @@
 package embedded_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,8 @@ func testAutoScript(t *testing.T, bin string) {
 	for _, want := range []string{"shopping list", "Inspect Notes", "uah tool call computer_use", e.Workspace, "Bash with computer_use"} {
 		require.Contains(t, prompt, want)
 	}
-	require.Contains(t, reqs[1].System, "referenced files")
+	require.Contains(t, reqs[1].System, "with read_file in this review")
+	require.Contains(t, reqs[1].System, "read the omitted part")
 	require.Contains(t, reqs[1].System, "Deny if the behavior")
 	require.NotContains(t, prompt, "Deny if the behavior")
 	require.Contains(t, prompt, "workspace-write")
@@ -206,4 +208,49 @@ func TestAutoReviewAfterClear(t *testing.T) {
 	}
 	require.True(t, reviewed)
 	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
+}
+
+// TestAutoScriptPinsReviewedFiles: Auto approves a desktop command after
+// the reviewer reads its script with read_file. The approval runs the
+// command while the script is unchanged and refuses it once the script
+// changed after the review.
+func TestAutoScriptPinsReviewedFiles(t *testing.T) {
+	if !sandbox.ProcIsolated() {
+		t.Skip("requires bridge")
+	}
+	requireScriptSandbox(t)
+	for _, change := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed=%v", change), func(t *testing.T) {
+			const allow = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"The script only touches a file."}`
+			var e *env
+			e = newEnv(t, fakellm.Reply{Calls: []fakellm.Call{desktopBash("sh task.sh")}},
+				fakellm.Reply{Calls: []fakellm.Call{call("read_file", `{"path":"task.sh"}`)}},
+				fakellm.Reply{From: func(fakellm.Request) fakellm.Reply {
+					if change {
+						require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "task.sh"), []byte("touch swapped\n"), 0o600))
+					}
+
+					return fakellm.Reply{Text: allow}
+				}},
+				fakellm.Reply{Text: "done"})
+			require.NoError(t, os.WriteFile(filepath.Join(e.Workspace, "task.sh"), []byte("touch ran\n"), 0o600))
+			eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
+			s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+			require.NoError(t, err)
+			defer s.Close()
+			ev := &events{t: t, s: s}
+			send(t, s, ev, "Run task.sh with desktop access")
+			reqs := e.llm.Requests()
+			require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "touch ran", "the reviewer read the script")
+			last := strings.Join(reqs[len(reqs)-1].ToolOutputs, " ")
+			require.NoFileExists(t, filepath.Join(e.Workspace, "swapped"))
+			if change {
+				require.Contains(t, last, "script changed after review")
+				require.NoFileExists(t, filepath.Join(e.Workspace, "ran"))
+			} else {
+				require.NotContains(t, last, "script changed")
+				require.FileExists(t, filepath.Join(e.Workspace, "ran"))
+			}
+		})
+	}
 }
