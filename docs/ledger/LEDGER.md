@@ -17,10 +17,11 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 189 | MCP, skills and plugin hooks | researched | Proposed next study covers tool visibility, approval parity and schema cost |
+| 189 | MCP, skills and plugin hooks | in progress | Agent: upgrade the SDK and verify selective discovery, approvals and speed |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
 | 192 | Runtime integration for v1.24 | in progress | Owner sets the release scope. Update the [draft](RELEASE-1.24.md) as changes land |
+| 196 | One reusable runtime | in progress | Agent: verify the supervisor move, provider catalog and API update checks |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 
@@ -122,7 +123,7 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Progress.** 2026-12-16 · Compared SDK and protocol support with Codex. Keep accepted tasks out of retries, qualify skills before deduplication and require explicit hook trust.
 
-2026-12-17 · Proposed next step after 192. Measure schema bytes and first-call latency before changing how tools load. Use one filtered catalog for the model and `uah tool`. Preserve call identity and approvals. Verify typed task support in the Go SDK before enabling background calls. This work remains outside the runtime release draft.
+2026-12-17 · The owner approved the SDK upgrade, shared tool handling, selective discovery and performance checks. Keep plugins and MCP background jobs out of scope. Use one filtered catalog for the model and `uah tool`. Preserve identity and approvals. Integrate with [196](196-runtime/README.md) after the v1.24 work.
 
 ### 190 · Multiple logins
 
@@ -147,6 +148,14 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 2026-12-17 · Adopted P4, P9–P16, 186–188 and 193–195. [Sixteen long sessions](192-runtime-integration/release-checks.md#from-v1233-to-the-combined-preview) used 414 MiB after the second turn against 1,382 MiB on v1.23.3. Short sessions saved less. Keep the Go implementation and leave background compaction opt-in.
 
 2026-12-17 · The owner approved local application integration and both library releases. [uah-core v0.13.0 and uagent v0.10.1](192-runtime-integration/release-checks.md) shipped. UAH `ledger/192-release-124` pins both at `1eafc1b4` on top of `ledger/P16-scale` (`1eaf6823`). [UAH v1.24](RELEASE-1.24.md) remains unpublished. Recheck the final release candidate before tagging.
+
+### 196 · One reusable runtime
+
+[Plan and checks](196-runtime/README.md).
+
+**Intent.** Combine uagent and uah-core in a single library, keep the application separate and automate the repeated work of provider and API changes. Preserve standalone consumers and measure the cost across concurrent sessions.
+
+**Progress.** 2026-12-17 · Started `ledger/196-runtime`, `ledger/196-core` and `ledger/196-compat` from the local main branches. Keep these changes separate from the v1.24 draft.
 
 ## Done
 

@@ -79,10 +79,11 @@ Work:
 3. [Research brief](ledger/RESEARCH.md): how a research agent works on a ledger item, and the format of its `research.md`.
 4. [Bugs view](ledger/BUGS-VIEW.md): the Bugs list, small fixes that wait.
 5. [Compaction view](ledger/COMPACTION-VIEW.md) covers the earlier fixes, verified tool outcomes (173), checkpoint resume (P3) and background compaction (186).
-6. [MCP upgrade study](ledger/189-mcp-upgrade/README.md) covers tasks, deferred tools, grouped skills and plugin hooks.
+6. [MCP upgrade](ledger/189-mcp-upgrade/README.md) separates the wider study from the SDK, catalog and discovery changes.
 7. [Runtime view](ledger/RUNTIME-VIEW.md) shows the v1.24 dependencies, parallel tracks and worktrees.
 8. [Runtime integration](ledger/192-runtime-integration/README.md) includes the plan, reproducible measurements, release order and cleanup.
 9. [v1.24 draft](ledger/RELEASE-1.24.md) collects changes for the next release and links to the application checks.
+10. [One reusable runtime](ledger/196-runtime/README.md) tracks the supervisor move into uah-core, provider and API updates, and MCP integration after v1.24.
 
 Maintenance:
 
