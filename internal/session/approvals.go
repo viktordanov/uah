@@ -121,6 +121,11 @@ func (s *Session) askFunc(anytime bool) approval.Ask {
 		}
 
 		if p.ComputerUse && p.ComputerAccess.ID == "" && p.ScriptDecision != nil {
+			// A canceled hook may fail open. Automated decisions bypass
+			// onAsk, so check for withdrawal here too.
+			if ctx.Err() != nil {
+				return approval.Decline
+			}
 			return p.ScriptDecision(ctx)
 		}
 
