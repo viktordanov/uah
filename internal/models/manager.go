@@ -244,10 +244,14 @@ func (m *Manager) ToolSearch(provider, model string) bool {
 	if provider != ProviderOpenAI && provider != ProviderCodex {
 		return false
 	}
-	md, _ := m.Loaded(provider).exact(model)
-	if md.SearchTool == nil {
-		md, _ = Bundled(provider).exact(model)
+	if active := m.active.Load(); active != nil && provider == m.opts.Provider {
+		if md, ok := active.exact(model); ok && md.SearchTool != nil {
+			return *md.SearchTool
+		}
 	}
+	// This lookup runs on every request. Read a single entry without
+	// cloning the whole bundled catalog or holding stale provider data.
+	md, _ := (Catalog{Models: bundledOnce()}).exact(model)
 
 	return md.SearchTool != nil && *md.SearchTool
 }

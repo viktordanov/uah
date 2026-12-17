@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -63,6 +64,10 @@ func (w *wiring) toolSearch(req core.Request, scope *scope, tools runTools) *too
 	}
 }
 
+func offersSearch(tools []llm.Tool) bool {
+	return slices.ContainsFunc(tools, func(t llm.Tool) bool { return t.Type == llm.ToolSearch })
+}
+
 func (s *toolSearch) definition() llm.Tool {
 	return llm.Tool{
 		Type: llm.ToolSearch, Name: toolSearchName,
@@ -75,14 +80,14 @@ func (s *toolSearch) definition() llm.Tool {
 	}
 }
 
-// A live model switch can take effect in the middle of a run. Replace
-// the search tool only where it was offered, never in a tool-free request.
+// A model switch or a catalog refresh can disable search mid-run, even
+// for the starting model. Replace it only where it was offered.
 func (s *toolSearch) forModel(tools []llm.Tool, model string) []llm.Tool {
-	if s == nil || model == s.model || s.supported(model) {
+	if s == nil {
 		return tools
 	}
 	i := slices.IndexFunc(tools, func(t llm.Tool) bool { return t.Type == llm.ToolSearch })
-	if i < 0 {
+	if i < 0 || s.supported(cmp.Or(model, s.model)) {
 		return tools
 	}
 	out := make([]llm.Tool, 0, len(tools)-1+s.count)

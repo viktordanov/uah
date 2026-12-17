@@ -12,6 +12,8 @@ import (
 
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/models"
+	"github.com/viktordanov/uah/internal/models/modelstest"
 )
 
 func TestToolSearchRankingAndLimit(t *testing.T) {
@@ -92,7 +94,7 @@ func TestToolSearchSwitchAndEstimate(t *testing.T) {
 	}
 	search := &toolSearch{
 		tools: newRunTools(items), count: len(items) - 1, servers: []string{"docs"},
-		model: "first", supported: func(model string) bool { return model == "second" },
+		model: "first", supported: func(model string) bool { return model == "first" || model == "second" },
 	}
 	base := tool.NewRegistry(tool.StaticTranslators{})
 	r := withMCP(base, mcpRun{tools: search.tools, search: search}, mcpGate{})
@@ -115,4 +117,55 @@ func TestToolSearchSwitchAndEstimate(t *testing.T) {
 	require.Equal(t, compaction.ToolTokens(direct), c.estimatorLocked(tools).Tools)
 	sw.setModel("first")
 	require.Equal(t, int64(7), c.estimatorLocked(tools).Tools)
+}
+
+func TestToolSearchRechecksTheStartingModel(t *testing.T) {
+	const model = "gpt-6.2-sol"
+	m := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{
+		Models: []models.Model{{ID: model, SearchTool: new(false)}},
+	})
+	items := benchmarkMCPTools(1)
+	items[0].Deferred = true
+	s := &toolSearch{
+		tools: newRunTools(items), count: 1, model: model,
+		supported: func(id string) bool { return m.ToolSearch(models.ProviderCodex, id) },
+	}
+	tools := []llm.Tool{s.definition()}
+	require.Equal(t, tools, s.forModel(tools, model))
+	m.Catalog(t.Context(), models.ProviderCodex, models.Online)
+	require.False(t, s.supported(model))
+	require.Equal(t, []llm.Tool{mcpDefinition(items[0])}, s.forModel(tools, model))
+}
+
+func TestToolSearchSwitchRecountsTheRequest(t *testing.T) {
+	items := benchmarkMCPTools(512)
+	for i := range items {
+		items[i].Deferred = true
+	}
+	sw, err := newSwitcher("first", variant{}, 1, func(variant) (Client, error) { return reasoningClient{}, nil })
+	require.NoError(t, err)
+	sw.discovery = &toolSearch{
+		tools: newRunTools(items), count: len(items), model: "first",
+		supported: func(id string) bool { return id == "first" },
+	}
+	c := &compactor{ctx: t.Context(), next: sw, window: 32_000, settings: compaction.Settings{Percent: 90}}
+	req := llm.Request{Tools: []llm.Tool{sw.discovery.definition()}, Input: []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}},
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "start"}},
+	}}
+	resp, err := c.Respond(t.Context(), req, llm.RequestOptions{})
+	require.NoError(t, err)
+	view := append(req.Input, resp.Output...)
+	view = append(view, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: strings.Repeat("x", 48_000)}})
+	_, _, due := c.dueLocked(view, req.Tools)
+	require.False(t, due)
+
+	sw.setModel("direct")
+	est := c.estimatorLocked(req.Tools)
+	require.Less(t, est.Tools, c.autoLimit())
+	require.Greater(t, est.Request(view), c.window)
+	trigger, used, due := c.dueLocked(view, req.Tools)
+	require.True(t, due)
+	require.Equal(t, compaction.TriggerAuto, trigger)
+	require.Equal(t, est.Request(view), used)
 }
