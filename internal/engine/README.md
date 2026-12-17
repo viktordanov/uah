@@ -141,7 +141,7 @@ Every opened resource adds a closer; a failed start closes them in reverse, and 
 
 A finished run releases its wiring, model client and decoded conversation. The advisor and patch rules can read the last request while tools run. At shutdown the recorder in `context.go` keeps only the provider's input total and a [context snapshot](../contextusage/snapshot.go). It stores byte counts per item, hashes of user and developer text for rewind, and the system prompt and tool definitions to split on demand. A late response cannot overwrite a later run's snapshot.
 
-The auto-review transcript stays with the session. Its breaker callback is scoped to the run, and the subagent manager keeps only the parent settings and mode it needs. Capturing the whole run in either callback would also keep its decoded history alive.
+The session keeps a separate [auto-review transcript](../review/README.md) with the reviewer’s per-entry limits applied as each entry arrives. The sink still receives each original event. The breaker callback lasts one run. The subagent manager keeps the parent’s settings and callbacks and drops the prompt and messages from its copy. Holding the whole run in either callback would keep its decoded history alive.
 
 With `Config.ReturnMemory`, which `internal/app` sets, the engine asks Go to return free pages to the OS one second after the last run ends, including subagents. A new run defers the release. See `memory.go`, `TestEmbedded_FinishedRunIsFreed` and the [memory scenario](../../tools/perf/README.md#scenarios).
 
