@@ -263,7 +263,7 @@ func reviewRequest(t *transcript, req core.Request, p approval.Prompt, mode appr
 		if p.Escalation {
 			action.SandboxMode = string(sandbox.FullAccess)
 		}
-		action.Rule = "Assess desktop access for this foreground command and its children. They can read and control apps through uah tool using existing grants. Assess the actual script, including referenced files using read-only tools. Deny if its behavior or purpose cannot be established. This decision cannot grant app permission."
+		action.DesktopScript = true
 	}
 	if p.Escalation {
 		action.SandboxPermissions = permEscalated

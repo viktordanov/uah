@@ -63,6 +63,8 @@ const (
 
 // Action is what the agent wants to do.
 type Action struct {
+	// DesktopScript requests the additional review policy for desktop-capable Bash.
+	DesktopScript bool
 	// Tool is the tool name, such as Bash.
 	Tool    string
 	Command string
@@ -188,6 +190,10 @@ func (r *Reviewer) Reset() {
 
 func (r *Reviewer) review(ctx context.Context, req Request) Verdict {
 	instructions := Instructions(cmp.Or(req.Policy, r.cfg.Policy), req.Run != nil)
+	if req.Action.DesktopScript {
+		instructions += `
+The foreground Bash command and its children request Computer Use access. They can read and control apps through uah tool using existing grants. Assess the actual script, including referenced files using read-only tools. Deny if the behavior or purpose cannot be established. This decision cannot grant app permission.`
+	}
 	conv := req.Conversation
 	if conv == nil {
 		conv = &Conversation{}

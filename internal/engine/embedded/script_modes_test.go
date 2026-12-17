@@ -47,9 +47,12 @@ func testAutoScript(t *testing.T, bin string) {
 	reqs := e.llm.Requests()
 	require.Len(t, reqs, 5)
 	prompt := strings.Join(reqs[1].UserTexts, " ")
-	for _, want := range []string{"shopping list", "Inspect Notes", "uah tool call computer_use", "children", e.Workspace, "Bash with computer_use"} {
+	for _, want := range []string{"shopping list", "Inspect Notes", "uah tool call computer_use", e.Workspace, "Bash with computer_use"} {
 		require.Contains(t, prompt, want)
 	}
+	require.Contains(t, reqs[1].System, "referenced files")
+	require.Contains(t, reqs[1].System, "Deny if the behavior")
+	require.NotContains(t, prompt, "Deny if the behavior")
 	require.Contains(t, prompt, "workspace-write")
 	require.Contains(t, strings.Join(reqs[3].UserTexts, " "), "danger-full-access")
 	require.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "fake tree")

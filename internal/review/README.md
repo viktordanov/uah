@@ -43,6 +43,8 @@ The breaker opens after 3 denials in a row or 10 in the last 50 reviews, as in C
 
 ## The review conversation
 
+A desktop script request adds instructions to assess the command and its children, inspect referenced files with the read-only tools and deny when the behavior or purpose cannot be established. The command and its justification remain untrusted evidence. The different instructions change the conversation key when switching between ordinary and desktop script reviews.
+
 `Conversation` is Codex's guardian trunk (openai/codex `main` at b741e48, 2026-10-03: `codex-rs/ext/guardian-reviewer/src/pool.rs`, `conversation.rs`). It holds the last finished review's checkpoint: the conversation after the instructions (each review's user message, the model's output items, the commands' results), the number of transcript entries reviewed (Codex's `TranscriptCursor`), and the last request's input tokens.
 
 - **One at a time, forks for the rest.** A review that finds the conversation free takes it, continues it, and on success makes its result the new checkpoint. A review that starts while another holds it continues a copy of the last checkpoint and is dropped when it ends, as Codex runs a busy trunk's reviews in ephemeral forks of the committed trunk. So the parallel approvals of one response (`internal/engine/embedded/prefetch.go`) neither wait for each other nor change what the next review continues, and their requests still share the checkpoint's prefix in the prompt cache.
