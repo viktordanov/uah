@@ -74,10 +74,17 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 			return Result{}, err
 		}
 	}
-	// Discovery covers application names, not arbitrary diagnostics
-	// or partial structured app state. Only return local failure text.
-	if input.Action == actionListApps && result.IsError {
-		return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
+	// Discovery returns only app records. The manual can contain usage
+	// data even after the policy heading. Confirmation rules are local
+	// in the tool description, so drop the whole block here.
+	if input.Action == actionListApps {
+		if result.IsError {
+			return Result{IsError: true, Text: "Computer Use could not list applications; discarded the failed result"}, nil
+		}
+		c.receivedResult = true
+		takeComputerPolicy(result)
+
+		return discoveredApps(result), nil
 	}
 	var policy string
 	if !c.receivedResult {
@@ -85,9 +92,6 @@ func (c *Computer) publish(ctx context.Context, input computerInput, app observe
 	}
 	c.receivedResult = true
 	out := input.result(result)
-	if input.Action == actionListApps && out.IsError {
-		return out, nil
-	}
 	if input.observes() && !out.IsError {
 		c.observed = input.observed(app, &out, policy)
 	} else if policy != "" {
@@ -126,9 +130,6 @@ func discoveredApps(result *sdk.CallToolResult) Result {
 // Only the Mac binding's displayed state and image count as observations.
 // Generic MCP conversion also renders structured metadata and empty images.
 func (a computerInput) result(result *sdk.CallToolResult) Result {
-	if a.Action == actionListApps {
-		return discoveredApps(result)
-	}
 	if !a.observes() {
 		return convert(result)
 	}
