@@ -1,8 +1,8 @@
 # View of the ledger for the UAH v1.24 runtime
 
-[Ledger item 192](LEDGER.md#192--runtime-integration-for-v124) · [Draft](RELEASE-1.24.md) · [Released libraries and application checks](192-runtime-integration/release-checks.md) · [Execution plan](192-runtime-integration/plan.md)
+[Ledger item 192](LEDGER.md#192--runtime-integration-for-v124) · [Release](https://github.com/viktordanov/uah/releases/tag/v1.24.0) · [Released libraries and application checks](192-runtime-integration/release-checks.md) · [Execution plan](192-runtime-integration/plan.md)
 
-The owner selected the combined build for local main on 17 December 2026. **Keep uah-core separate.** The library owns durable sessions, provider behavior and safe tool execution. UAH owns UI, permissions and conversation policy. Publishing UAH requires a separate decision.
+The owner selected the combined build for local main on 17 December 2026. **Keep uah-core separate.** The library owns durable sessions, provider behavior and safe tool execution. UAH owns UI, permissions and conversation policy. The worktree tables record the development history.
 
 ```text
 192  UAH v1.24.0
@@ -16,8 +16,9 @@ The owner selected the combined build for local main on 17 December 2026. **Keep
 +-- [done]   P16 combined workers and recovery tests on 1eafcd6c
 +-- [done]   uah-core v0.13.0 + uagent v0.10.1 -> UAH pins 1eafc1b4
 +-- [done]   Local integration on ledger/192-release-124
-+-- [wait]   Owner confirms final UAH release scope and publication
-`-- [later]  Verify final tree -> hosted checks -> tag -> packages
++-- [done]   189 MCP discovery + 196 supervisor -> uah-core v0.14.0
++-- [done]   UAH v1.24.0, four verified archives and Homebrew
+`-- [owner]  Sign and push the staged AUR update
 ```
 
 ## Decisions and order
@@ -30,13 +31,13 @@ The owner selected the combined build for local main on 17 December 2026. **Keep
 | P9, P10 | Bound history pages. Keep connections lazy. | [Browsing](192-runtime-integration/results.md#history) · [Resume](192-runtime-integration/results.md#first-visible-answer) |
 | P11, P12 | Release idle input and keep bounded Go buffers. | [Worker costs](../design/P11-many-instances/README.md) · [Allocations](../design/P12-allocations/README.md) |
 | P13–P16 | Use the uagent v0.10.1 decoder with the UAH input and rendering changes. | [Concurrent workers](../design/P16-scale/README.md) · [Combined comparison](192-runtime-integration/release-checks.md#from-v1233-to-the-combined-preview) |
-| 192 | Pin both published modules with the Go workspace disabled. Keep the application local. | [Release checks](192-runtime-integration/release-checks.md) |
+| 189, 192, 196 | Pin a single runtime module. Use direct tools by default. | [Release checks](192-runtime-integration/release-checks.md) |
 
 ## Many concurrent instances
 
 [P11](../design/P11-many-instances/README.md) incorporated local main through `1eafba9d`. [P12](../design/P12-allocations/README.md) changed only core at runtime. [P13–P16](../design/P16-scale/README.md) started at UAH `1eafd7be` and core `1eafdc1`. P13, P14 and P15 ran independently. The [process test](../../tools/perf/README.md#compare-concurrent-processes) compared builds with one timed group at a time. P16 also corrected repeated instructions in a workspace with two names.
 
-`W` is `~/Projects/Code/uah-worktrees`. These are the trial and integration locations.
+`W` is `~/Projects/Code/uah-worktrees`. The paths below identify former trial and integration locations. Use the commit IDs to reproduce them.
 
 | Work | Local branch and worktree | Selected revision |
 | --- | --- | --- |
@@ -47,7 +48,7 @@ The owner selected the combined build for local main on 17 December 2026. **Keep
 | Shared library | uah-core `ledger/P12-allocations` at `$W/core-P12-allocations` | `1eafdc1` |
 | Local integration | UAH `ledger/192-release-124` at `$W/ledger-192-release-124` | `1eaf6823` followed by library pins `1eafc1b4` and documentation |
 
-The [local demo](../design/P16-scale/README.md#try-it) uses `/tmp/uah-1.24-scale/workspace/go.work` to rebuild from the three trial trees. The application on local main builds directly from the published dependencies. The P11 and P12 previews remain separate.
+The [process comparison](../design/P16-scale/README.md#try-it) now uses the checked-in harness. The application builds directly from its published dependency with `GOWORK=off`.
 
 ## Worktree map
 
@@ -81,4 +82,4 @@ The table records the earlier work on `feat/runtime-1.24` at `$W/runtime-1.24` a
 | P11 | Lead | UAH | `ledger/P11-startup` | Load Unicode width tables on demand | `f4f5f5a6` | `44636c25` |
 | P11 | Lead | UAH | `ledger/P11-editor-wrap` | Check wrapped draft warnings under long temporary paths | `44636c25` | `2418dd19` |
 
-[189](LEDGER.md#189--mcp-skills-and-plugin-hooks) supplies constraints only. [190](LEDGER.md#190--multiple-logins) and [191](LEDGER.md#191--git-worktrees) stay in the backlog. The worktrees above organize development. They add no product behavior.
+[189](LEDGER.md#189--mcp-skills-and-plugin-hooks) shipped opt-in discovery and connection handling. Plugins and MCP background jobs were excluded. [190](LEDGER.md#190--multiple-logins) and [191](LEDGER.md#191--git-worktrees) stay in the backlog. The worktrees above organize development. They add no product behavior.

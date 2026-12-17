@@ -12,13 +12,9 @@
 
 ## Try it
 
-Run the offline demo on the test Mac. It opens a generated history in a temporary home. Use `/quit` to leave. Add `check` to exercise long resume, background compaction and a headless goal without opening the UI.
+The original demo was temporary. Use the [concurrent process test](../../../tools/perf/README.md#compare-concurrent-processes) for a matched comparison and the [offline checks](../../ledger/192-runtime-integration/handoff.md) to verify background compaction and a headless goal.
 
-```sh
-/tmp/uah-1.24-alloc/demo
-```
-
-The two local `ledger/P12-allocations` branches start from P11. UAH used the same application code at `76f554c8`. Only uah-core changed at runtime, from `1aad564` to `1eafdc1`. The selected core revision shipped in v0.13.0. The [runtime view](../../ledger/RUNTIME-VIEW.md) shows where the branches fit.
+The two `ledger/P12-allocations` branches started from P11. UAH used the same application code at `76f554c8`. Only uah-core changed at runtime, from `1aad564` to `1eafdc1`. The selected core revision shipped in v0.13.0. The [runtime view](../../ledger/RUNTIME-VIEW.md) shows where the branches fit.
 
 ## What the trial saves
 

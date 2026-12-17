@@ -39,7 +39,7 @@ Use the same recording for both builds. The CLI drivers take the saved `02-tui-m
 | Seed session | `66876ba0d7070a348a4c34f9207ab545f8769248add44c235c625cae641acfb9` |
 | 38.2 MiB log for the standalone store | `7ddcdb55294ab24ab75913dd67546a37f1c321af157d2436c41e8c7c3ce87c38` |
 
-The local trial at `/tmp/uah-1.24-alloc` contains the measurement code in `evidence/probes`. Apply each patch to disposable copies, or use Go build overlays. Keep the measurement code out of the CLI you try. Never use a real session for these tests.
+The probe and patch names below refer to the original local trial kit. The linked CSV files preserve the measurements. For a new comparison, start with the [concurrent process test](../../../tools/perf/README.md#compare-concurrent-processes) and apply any extra instrumentation to disposable copies or Go build overlays. Keep the measurement code out of the CLI you try. Never use a real session for these tests.
 
 ## Selected build
 
@@ -85,7 +85,7 @@ Compare `d` with `e` to isolate the encoder. Reusing the buffer saved 32 MiB ove
 
 ## Recovery checks
 
-The local kit includes two extra test files. Run `interleave_test.go` inside core's `harness/sessionstore/localfile` and `p12_mixed_test.go` inside UAH's `internal/engine/embedded`. Use the race detector. Set `P11_RUNNER` and `P12_RUNNER` to the two standalone binaries.
+The original kit included two extra test files. Run `interleave_test.go` inside core's `harness/sessionstore/localfile` and `p12_mixed_test.go` inside UAH's `internal/engine/embedded`. Use the race detector. Set `P11_RUNNER` and `P12_RUNNER` to the two standalone binaries.
 
 The standalone writer persists the terminal operation before the tool status. The embedded writer can store the output in the status followed by a small marker. Cut each at its first durable copy, a partial next record and the end of that record. Resume with the other engine and then the original writer. Check both captured results byte for byte and check the file recording the two commands' side effects.
 

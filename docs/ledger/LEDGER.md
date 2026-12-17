@@ -17,11 +17,8 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
 | 168 | Audio input | open | Not started |
-| 189 | MCP tool discovery | integrated | Verify the opt-in path with item 196 in v1.24 |
 | 190 | Multiple logins | open | Study explicit account selection and isolation |
 | 191 | Git worktrees | open | Explore how to show, branch and move work |
-| 192 | Runtime integration for v1.24 | in progress | Verify and publish the [release candidate](RELEASE-1.24.md) |
-| 196 | One reusable runtime | integrated | Verify the v0.14.0 pin and retire the legacy repository after publication |
 
 Status: `open` · `researching` · `researched` · `in progress` · `ready for review` (prepared work waiting for the owner's opinion) · `done` · `dropped`. Numbers are never reused. The `P` prefix marks performance work. **(from Claude)** marks intent the owner has not stated.
 
@@ -115,16 +112,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-12-12 · Added.
 
-### 189 · MCP, skills and plugin hooks
-
-Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
-
-**Intent.** Upgrade the MCP SDK, share one filtered catalog, and make selected tool definitions available on demand. Preserve approvals, tool identity and direct calls by default.
-
-**Progress.** 2026-12-16 · Compared SDK and protocol support with Codex. Keep accepted tasks out of retries, qualify skills before deduplication and require explicit hook trust.
-
-2026-12-17 · Integrated `ledger/189-mcp` into [196](196-runtime/README.md) at `981c9fde`. [Measurements](196-runtime/measurements.md) cover 80 restart checks and a 95% smaller tools array on a large fixture. The owner excluded plugins and MCP background jobs. Grouped skills remain research.
-
 ### 190 · Multiple logins
 
 **Intent.** Explore keeping multiple logins available without confusing the active account or the account used by an existing session.
@@ -137,32 +124,15 @@ Folder: [189-mcp-upgrade](189-mcp-upgrade/README.md).
 
 **Progress.** 2026-12-16 · Show the worktree root and branch in the footer and picker, including detached HEAD. Offer a clean new branch in a sibling tree. Make moving an explicit handoff at an idle boundary, with a preview of dirty files, running tools and new workspace trust. Keep original history anchored to its tree. Never auto-stash, delete a tree or transfer permissions silently.
 
-### 192 · Runtime integration for v1.24
-
-[View and worktrees](RUNTIME-VIEW.md) · [Plan and evidence](192-runtime-integration/README.md).
-
-**Intent.** Strengthen a separate uah-core, propagate proven changes to UAH and stabilize 186–188 and P9 in parallel. Compare identical workloads at both ends. Keep the work readable, limit reviews and plan cleanup and publication.
-
-**Progress.** 2026-12-16 · Combined main and the accepted preview at `1eaf9e32`. The [baseline](192-runtime-integration/measurement.md) covered 22 scenarios and 12 core benchmarks. Initial integration and one focused recheck caught four issues. The [first comparison](192-runtime-integration/results.md) covers the fixes and tradeoffs.
-
-2026-12-17 · Adopted P4, P9–P16, 186–188 and 193–195. [Sixteen long sessions](192-runtime-integration/release-checks.md#from-v1233-to-the-combined-preview) used 414 MiB after the second turn against 1,382 MiB on v1.23.3. Short sessions saved less. Keep the Go implementation and leave background compaction opt-in.
-
-2026-12-17 · The owner approved local application integration and both library releases. [uah-core v0.13.0 and uagent v0.10.1](192-runtime-integration/release-checks.md) shipped. UAH `ledger/192-release-124` pins both at `1eafc1b4` on top of `ledger/P16-scale` (`1eaf6823`). [UAH v1.24](RELEASE-1.24.md) remains unpublished. Recheck the final release candidate before tagging.
-
-### 196 · One reusable runtime
-
-[Plan and checks](196-runtime/README.md).
-
-**Intent.** Combine uagent and uah-core in a single library, keep the application separate and automate the repeated work of provider and API changes. Preserve standalone consumers and measure the cost across concurrent sessions.
-
-**Progress.** 2026-12-17 · [Local trial](196-runtime/README.md#try-the-preview) `1eaf07c0` uses the combined core `1eaf03db`. Legacy imports still work through `1eaf013`. All six [review cases](196-runtime/README.md#checks-and-handoff) pass. Rehearsed installs and packaging locally. [Compared both builds](196-runtime/measurements.md) on identical requests. The v1.24 draft and main branches stay separate.
-
 ## Done
 
 Newest first. The hash is the commit that recorded the item done, usually the change itself or the merge that brought it to `main`; the old ledger's full row is in `git show 1eaf20aa:docs/ledger.md`.
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-18 | 196 | [One runtime](196-runtime/README.md) | Ship both commands from uah-core v0.14.0 (`1eafb2de`). |
+| 2026-12-18 | 192 | [Runtime integration](RUNTIME-VIEW.md) | Ship v1.24.0 with the shared runtime and #19–21 (`1eaf6b73`). |
+| 2026-12-18 | 189 | [MCP discovery](189-mcp-upgrade/README.md) | Share the filtered catalog and defer selected tools in v1.24.0 (`1eaf1231`). |
 | 2026-12-17 | 195 | [Interrupted commands](192-runtime-integration/results.md#correctness-and-review) | Keep the first terminal outcome and avoid repeating uncertain effects (core `c0aa057`, UAH `514ffb70`). |
 | 2026-12-17 | 194 | [Provider capabilities](192-runtime-integration/results.md#host-side-request-preparation) | Share provider defaults and reuse request input (core `41f51d7`, UAH `2970990f`). |
 | 2026-12-17 | 193 | [Session storage](192-runtime-integration/results.md#standalone-and-transport-measurements) | Stream child logs and invalidate stale append positions (core `f5e7751`, UAH `514ffb70`). |
@@ -362,6 +332,22 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 3 | Sandbox phase 3: auto-review and the one-shot model call | `internal/review` on `codex-auto-review`, fail-closed; `internal/llmcall` (35c44973) |
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
+
+### Release v1.24.0
+
+18 December 2026 · [Release notes and benchmarks](https://github.com/viktordanov/uah/releases/tag/v1.24.0) · [Checks and distribution](192-runtime-integration/release-checks.md#application-release) · [Runtime view](RUNTIME-VIEW.md)
+
+#### 196 · One reusable runtime
+
+[uah-core v0.14.0](https://github.com/viktordanov/uah-core/releases/tag/v0.14.0) owns the supervisor, runner and shared provider defaults. [uagent](https://github.com/viktordanov/uagent) ends at v0.10.1. The [migration guide](196-runtime/README.md) records the six review cases, import paths and binding workflow.
+
+#### 192 · Runtime integration for v1.24
+
+[UAH v1.24.0](https://github.com/viktordanov/uah/releases/tag/v1.24.0) combines bounded browsing, memory-only side conversations, optional background summaries and headless changes with [#19](https://github.com/viktordanov/uah/pull/19), [#20](https://github.com/viktordanov/uah/pull/20) and [#21](https://github.com/viktordanov/uah/pull/21). The [measurements](192-runtime-integration/README.md) retain separate baselines for the application, the library and concurrent workers.
+
+#### 189 · MCP, skills and plugin hooks
+
+[Opt-in discovery](189-mcp-upgrade/README.md) and connection handling shipped with the SDK upgrade. Direct calls remain the default. Grouped skills remain research. Plugins and MCP background jobs were excluded.
 
 ### Release v1.23.3
 

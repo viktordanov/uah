@@ -72,7 +72,7 @@ GOWORK=off GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$module
 
 ## 2. Pin and test
 
-Keep the disposable home and build cache outside `/tmp` and the workspace. Sandbox tests need a directory they cannot write to. Use a separate, canonical `TMPDIR`.
+Keep the disposable home and build cache outside `/tmp` and the workspace. Sandbox tests need a directory they cannot write to. Use a separate, canonical `TMPDIR`. Keep `node` on the isolated `PATH` for the [agentbench checks](../tools/agentbench/bench/dry_internal_test.go). The `node-fix-module` and `fullstack-go-js` fixtures run `node --test`.
 
 In uah, set `module=github.com/viktordanov/uah-core`. Remove the local replacement with `go mod edit -dropreplace "$module"`. With `GOWORK=off`, run `go get "$module@$tag"` for the exact core release, then `go mod tidy`. Account for every change in `go.mod` and `go.sum`. Leave no `replace` lines. Confirm `go list -m all` has no separate `github.com/viktordanov/uagent` dependency.
 

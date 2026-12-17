@@ -12,14 +12,13 @@
 
 ## Try it
 
-On the test Mac, use the local demo. The first command streams a scripted answer with a code block. The second runs the offline checks without a terminal. The helper uses disposable directories. Run `/tmp/uah-1.24-scale/demo` without arguments to browse a 10,002-record session and try `/btw` with a follow-up. Press Esc to return to the main conversation. Use `/quit` to leave.
+The original P16 demo was temporary. Use the [concurrent process test](../../../tools/perf/README.md#compare-concurrent-processes) for a matched comparison. To repeat the streaming and side conversation checks offline, run these tests from the release checkout.
 
 ```sh
-/tmp/uah-1.24-scale/demo stream
-/tmp/uah-1.24-scale/demo check
+go test -count=1 ./internal/tui/state ./internal/tui/bubble -run 'Stream|Side'
 ```
 
-The previous trials remain available. The [runtime view](../../ledger/RUNTIME-VIEW.md) shows the branches and local workspace. The trial does not install or publish anything.
+The [runtime view](../../ledger/RUNTIME-VIEW.md) records the trial commits. The released application builds with `GOWORK=off` and the public uah-core tag.
 
 ## What changes at scale
 
@@ -103,4 +102,4 @@ The [interruption tests](trial/interruptions.csv) covered 224 sessions in both d
 
 The combined CLI and offline demo passed local checks, including the full race suites, vet, rendering and memory limits. The two repositories with lint gates passed the pinned macOS and Linux lint configurations. No live model or external review was used in this round.
 
-The owner selected the combined build for local main. The [integration checks](../../ledger/192-runtime-integration/release-checks.md) record the released library versions, checksum verification and the new application pins. The [v1.24 draft](../../ledger/RELEASE-1.24.md) stays open until the application release.
+The owner selected the combined build for local main. The [integration checks](../../ledger/192-runtime-integration/release-checks.md) record the released library versions, checksum verification and the new application pins. The [v1.24 release notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) include the comparisons.

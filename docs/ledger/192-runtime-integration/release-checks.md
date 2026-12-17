@@ -1,6 +1,6 @@
-# Runtime integration for the v1.24 draft
+# Runtime integration for v1.24
 
-The owner selected the combined Go build for local integration. Both libraries have shipped. The application is still in development. [Release draft](../RELEASE-1.24.md) · [Runtime view](../RUNTIME-VIEW.md) · [Earlier stages](results.md)
+The owner selected the combined Go build for local integration. The tables below describe the measured builds. [Release notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) · [Runtime view](../RUNTIME-VIEW.md) · [Earlier stages](results.md)
 
 ## Library releases
 
@@ -104,6 +104,56 @@ The columns compare v1.23.3 → `1eaf4494`. In the long case the workers used **
 
 One additional long comparison crossed local midnight. All 32 request hashes changed in its fifth group. The [session environment](../../../internal/instructions/environment.go) includes the local date. We discarded that entire comparison and reran all eight groups after midnight with the original equality checks. Avoid crossing midnight when repeating the test.
 
-## Remaining release work
+### Final comparison with v1.23.3
 
-Reconcile the [draft](../RELEASE-1.24.md) with the final diff from the last shipped tag. Check the desktop approval rules against the merged version of #21. Include tool search and the shared runtime only if the release contains them. Confirm the title still matches the defaults and repeat [the release checks](../../releasing.md#3-check-the-release-candidate) on the final commit. Publishing requires separate approval.
+On 18 December 2026 the [same test](../../../tools/perf/README.md#compare-concurrent-processes) compared v1.23.3 (`1eaf6ca2`) with the release commit (`1eaf6b73`, including #21 and uah-core v0.14.0). Both macOS arm64 binaries used Go 1.27.5, `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` and the release linker flags. The M4 Max was on AC power. The driver used four Go processors and each worker used two.
+
+These are medians of [four groups per build and history size](trial/release-final.csv). Each group ran 16 workers with the OpenAI HTTP loopback server and two prompts per worker. Within each size, all eight groups sent identical request bodies by worker and turn. Memory is the sum of macOS physical footprints. Peak readings can miss short spikes. Turn time ends at the last answer in the group. CPU includes startup through exit.
+
+| All 16 workers, v1.23.3 → v1.24.0 | 10,002 records each | 108 records each |
+| --- | ---: | ---: |
+| Before the first prompt, MiB | 361.3 → 325.0 | 286.1 → 251.0 |
+| Idle after one answer, MiB | 1,426.3 → 403.3 | 341.5 → 299.1 |
+| Idle after two answers, MiB | 1,648.6 → 411.3 | 352.6 → 306.1 |
+| First turn peak, MiB | 2,776.1 → 1,682.3 | 349.3 → 306.6 |
+| Second turn peak, MiB | 3,316.2 → 1,748.9 | 374.5 → 322.1 |
+| First turn, ms | 551.7 → 406.3 | 194.3 → 167.0 |
+| Second turn, ms | 556.6 → 407.7 | 165.9 → 161.4 |
+| Total CPU, s | 13.24 → 9.84 | 2.33 → 2.16 |
+
+Long sessions used 75% less memory after two answers and 26% less CPU. Short sessions saved 13% and 7%. The [earlier comparison](#recheck-after-19-and-20) in the release notes used a separate fixture and an earlier build. Compare values within each run. These figures do not predict model response time.
+
+A separate two-turn check used four workers on each of OpenAI HTTP, Codex HTTP and Codex WebSocket. The HTTP and WebSocket requests matched byte for byte except for the [streaming zstd encoding](results.md). For Codex HTTP the raw hashes differed as expected. A temporary diagnostic in the test server also hashed the bytes immediately after decompression. All eight decoded requests matched. The WebSocket check verified the same connection and previous response ID on the follow-up.
+
+## Application release
+
+| Component | Commit | Checks on main | Tag |
+| --- | --- | --- | --- |
+| [uah-core v0.14.0](https://github.com/viktordanov/uah-core/releases/tag/v0.14.0) | [`1eafb2de`](https://github.com/viktordanov/uah-core/commit/1eafb2de40c3aee03aa9783faeed89e8ce8b23a0) | [CI](https://github.com/viktordanov/uah-core/actions/runs/50180804426) | [Release](https://github.com/viktordanov/uah-core/actions/runs/50181228868) |
+| [UAH v1.24.0](https://github.com/viktordanov/uah/releases/tag/v1.24.0) | [`1eaf6b73`](https://github.com/viktordanov/uah/commit/1eaf6b73283f2769ffaa4fc8772558fdfd83a192) | [CI](https://github.com/viktordanov/uah/actions/runs/50184679817) · [Memoria](https://github.com/viktordanov/uah/actions/runs/50184679837) · [Tasks](https://github.com/viktordanov/uah/actions/runs/50184679780) | [Archives](https://github.com/viktordanov/uah/actions/runs/50185776639) · [Memoria](https://github.com/viktordanov/uah/actions/runs/50185776760) |
+| [uagent migration notice](https://github.com/viktordanov/uagent/blob/1eaf9edc05213ef72b7551ac936ecc7595c78189/README.md) | [`1eaf9ed`](https://github.com/viktordanov/uagent/commit/1eaf9edc05213ef72b7551ac936ecc7595c78189) | [CI](https://github.com/viktordanov/uagent/actions/runs/50184758436) · [Memoria](https://github.com/viktordanov/uagent/actions/runs/50184758509) | [v0.10.1](https://github.com/viktordanov/uagent/releases/tag/v0.10.1) remains the last release |
+
+- The [first core run](https://github.com/viktordanov/uah-core/actions/runs/50179496485) found a mistaken recovery assertion. The saved input also reproduced on v0.13.0. The [regression test](https://github.com/viktordanov/uah-core/commit/1eafb2de40c3aee03aa9783faeed89e8ce8b23a0) now expects one unknown outcome for each interrupted call and no repeat execution. Production behavior stayed the same. The fixed commit passed all seven jobs.
+- The public Go proxy resolved v0.14.0 to `1eafb2de`. The [application pin](https://github.com/viktordanov/uah/blob/v1.24.0/go.mod) has no local replacements or separate uagent module. Both standalone programs and the embedded CLI executed a scripted tool call on macOS arm64. This exercised local responders and synthetic histories. No live desktop action or live model was required.
+- The fresh clone and race suite each passed 59 packages with tests. The isolated test environment needs Node on `PATH` for two agentbench fixtures. After restoring that path both full runs passed. `go vet`, golangci-lint v2.15.0 on Darwin and Linux, all 41 documentation checks and the packaging rehearsal passed.
+- All four core archives matched `SHA256SUMS`. All four application archives matched their individual sidecars. GitHub digests, contents, license files and build targets matched for both releases. GitHub used Go 1.27.4 for UAH. Local measurements used 1.27.5. The binaries differ, with the same modules and build flags for each target. The published macOS arm64 CLI passed the scripted tool check. CI executed the x86-64 Linux binary.
+- The [Homebrew formula](https://github.com/viktordanov/homebrew-tap/commit/1eafcdee039ee313ac6b6f6a2f5bcf8b15a35dfa) passed strict audit, upgrade from 1.23.3 and `brew test`. The installed macOS arm64 binary matched the published download byte for byte.
+- Arch built `uah-bin 1.24.0-1` on x86-64. At handoff only `PKGBUILD` and `.SRCINFO` were staged for the [maintainer’s signed commit and push](../../releasing-packages.md#3-build-on-arch-and-hand-off-the-signed-aur-push).
+- The [uagent repository](https://github.com/viktordanov/uagent) was archived after verifying the migration notice and both replacements. It retains all 21 tags. The compatibility experiment at `1eaf013` stays local.
+
+### Time spent on the release checks
+
+The local checks used four Go processors. These durations overlap. The hosted runs include queue time and needed no reruns.
+
+| UAH check | Elapsed |
+| --- | ---: |
+| Clean build and full tests | 4 s + 3 min 17 s |
+| Full race suite | 3 min 50 s |
+| Vet, macOS lint, Linux lint | 21 s, 22 s, 64 s |
+| Local archive rehearsal | 1 min 54 s |
+| Main CI, agentbench tasks, documentation | 6 min 33 s, 2 min 16 s, 8 s |
+| Tag archives and documentation | 3 min 56 s, 12 s |
+| Homebrew audit, upgrade and test | 7 s + 5 s + 2 s |
+| Arch build and staging | 11 s |
+
+Main CI and the tag build took about ten and a half minutes in sequence. Check the package repositories and rehearse the recipes during that wait. Generate the final recipes from the published downloads, then run the two package checks in parallel.

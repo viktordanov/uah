@@ -71,4 +71,4 @@ After PR #18 arrived, the [updated main](owner.json) at `1eaf45dd` and [join](jo
 - [Compaction](compaction.csv) records a 120 ms summary during a 180 ms turn, a 260 ms summary during a 100 ms turn and a session that ends early. Each cell has five observations. Times and tokens are scripted. The `final` rows are the paired build. Earlier rows isolate the stabilization change.
 - [Socket retention](socket.csv) compares core `a29827d` and `1eafed6` on either side of the large-input change, with 20 samples per build and size. Measure post-GC live bytes before and after clearing the adapter's input cache, then after closing the socket. Verify incremental sends independently.
 
-Local raw logs, exact probes and reporting scripts are under `/tmp/uah-1.24-preview/evidence` on the development machine. Treat this as a temporary convenience. The tables here preserve the comparison without depending on that directory.
+The tables preserve the comparison independently of the temporary probes. For the shipped revision see the [final worker comparison](../release-checks.md#final-comparison-with-v1233) and [raw samples](release-final.csv).

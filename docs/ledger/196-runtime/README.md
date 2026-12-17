@@ -2,7 +2,7 @@
 
 [Ledger](../LEDGER.md#196--one-reusable-runtime) · [MCP decisions](../189-mcp-upgrade/README.md) · [Measurements](measurements.md) · [Raw samples](measurements.json)
 
-[uah-core v0.14.0](https://github.com/viktordanov/uah-core/releases/tag/v0.14.0) combines the uagent supervisor and the runtime in one Go module. The uah product stays separate. The [v1.24 draft](../RELEASE-1.24.md) includes this migration and MCP discovery.
+[uah-core v0.14.0](https://github.com/viktordanov/uah-core/releases/tag/v0.14.0) combines the uagent supervisor and the runtime in one Go module. The uah product stays separate. [UAH v1.24.0](https://github.com/viktordanov/uah/releases/tag/v1.24.0) includes this migration and MCP discovery.
 
 1. [Local branches](#local-branches)
 2. [Try the preview](#try-the-preview)
@@ -10,6 +10,8 @@
 4. [Checks and handoff](#checks-and-handoff)
 
 ## Local branches
+
+These revisions identify the development builds. The release uses the public module tag.
 
 | Repository | Start | Branch | Tested code | Role |
 | --- | --- | --- | --- | --- |

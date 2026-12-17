@@ -15,7 +15,7 @@ The trials used a 14-core Mac with 36 GiB of physical memory, Darwin 27.4.0, Go 
 
 A's harness adds the same test server and request checks as B. The CLI came from the previous trial unchanged. The two standalone runner binaries have the same SHA-256 digest. The local Go workspace supplies both libraries to B. The source module pins still refer to published versions.
 
-The local evidence bundle lives at `/tmp/uah-1.24-scale/evidence`. Run `python3 -B verify.py` there to check the raw samples and reproduce the tables in memory. The [in-tree process test](../../../tools/perf/README.md#compare-concurrent-processes) can compare other compatible builds. The bundle includes the additional probes and their commands.
+The linked samples preserve the results from the original local probes. Use the [in-tree process test](../../../tools/perf/README.md#compare-concurrent-processes) to compare other compatible builds.
 
 ## Shared inputs
 
