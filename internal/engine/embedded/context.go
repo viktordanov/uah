@@ -138,7 +138,9 @@ func (l *lastRequests) transcript(sessionID, callID string) (advisorTranscript, 
 	for _, tool := range last.req.Tools {
 		t.tools = append(t.tools, tool.Name)
 	}
-	t.items = withoutPersistentMode(withPendingResults(slices.Concat(history, last.output[:at+1]), callID))
+	// Both advisor backends read the conversation without tool schemas.
+	items := llm.InputForTools(slices.Concat(history, last.output[:at+1]), nil)
+	t.items = withoutPersistentMode(withPendingResults(items, callID))
 
 	return t, true
 }

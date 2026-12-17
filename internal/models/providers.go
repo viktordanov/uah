@@ -71,6 +71,7 @@ type openAIList struct {
 		Description   string `json:"description"`
 		ContextLength int64  `json:"context_length"`
 		ContextWindow int64  `json:"context_window"`
+		SearchTool    *bool  `json:"supports_search_tool"`
 		TopProvider   struct {
 			ContextLength int64 `json:"context_length"`
 		} `json:"top_provider"`
@@ -99,7 +100,7 @@ func parseOpenAI(body []byte) ([]Model, error) {
 		if window == 0 {
 			window = d.TopProvider.ContextLength
 		}
-		out = append(out, Model{ID: d.ID, DisplayName: d.Name, Description: d.Description, ContextWindow: window})
+		out = append(out, Model{ID: d.ID, DisplayName: d.Name, Description: d.Description, ContextWindow: window, SearchTool: d.SearchTool})
 	}
 	SortModels(out)
 
@@ -145,7 +146,10 @@ func enrich(provider string, list []Model) []Model {
 		if m.ContextWindow != 0 {
 			continue
 		}
-		if b, ok, _ := bundled.Lookup(m.ID); ok {
+		if b, ok := bundled.exact(m.ID); ok {
+			// Store only the provider flag. ToolSearch applies the current
+			// bundled default even when the cache outlives a release.
+			b.SearchTool = m.SearchTool
 			if m.ServiceTiers != nil {
 				b.ServiceTiers = m.ServiceTiers
 				b.DefaultServiceTier = m.DefaultServiceTier

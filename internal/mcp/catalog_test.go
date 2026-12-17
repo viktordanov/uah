@@ -146,3 +146,24 @@ func TestReadResourceBeforeFirstRun(t *testing.T) {
 	assert.Equal(t, "hello from the resource", got.Contents[0].Text)
 	assert.Zero(t, opened.Load())
 }
+
+func TestRunCatalogExplicitRequestsStayDirect(t *testing.T) {
+	t.Parallel()
+	url, _ := countingServer(t)
+	servers := map[string]mcp.ServerConfig{"docs": {URL: url}, "other": {URL: url}}
+	m, err := mcp.NewManager(servers, mcp.Options{Workspace: t.TempDir(), SearchServers: []string{"docs", "absent"}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = m.Close() })
+	_, err = m.Tools(t.Context())
+	require.NoError(t, err)
+	first, err := m.RunCatalog(t.Context(), map[string]bool{"docs": false, "other": false})
+	require.NoError(t, err)
+	require.Len(t, first.Tools, 2)
+	require.True(t, first.Tools[0].Deferred)
+	require.False(t, first.Tools[1].Deferred)
+	next, err := m.RunCatalog(t.Context(), map[string]bool{"docs": true})
+	require.NoError(t, err)
+	require.Len(t, next.Tools, 1)
+	require.False(t, next.Tools[0].Deferred)
+	require.True(t, first.Tools[0].Deferred, "the prior run must keep its own snapshot")
+}

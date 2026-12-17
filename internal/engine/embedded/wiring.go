@@ -201,7 +201,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	approvals, stopApprovals := context.WithCancel(runCtx)
 	w.closers = append(w.closers, closer{close: func() error { stopApprovals(); return nil }})
 
-	registry, err := w.tools(ctx, runCtx, approvals, req, s.id)
+	toolRequest := req
+	toolRequest.Model = model // include the provider default when no model was named
+	registry, err := w.tools(ctx, runCtx, approvals, toolRequest, s.id)
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +214,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 			return nil, err
 		}
 	}
+	sw.discovery = w.mcpRun.search
 	sw.permissions = w.permissionRequest(req)
 	sw.images = w.e.pastedImages
 	sw.stream, sw.text, sw.diag, sw.logger = w.emit, opts.Stream, w.l.Stderr, w.e.cfg.Logger

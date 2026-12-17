@@ -36,6 +36,7 @@ type bundledModel struct {
 	SupportVerbosity   bool             `json:"support_verbosity,omitempty"`
 	DefaultVerbosity   string           `json:"default_verbosity,omitempty"`
 	EffortUpdates      bool             `json:"supports_reasoning_effort_updates,omitempty"`
+	SearchTool         *bool            `json:"supports_search_tool,omitempty"`
 	ModelMessages      *bundledMessages `json:"model_messages,omitempty"`
 }
 
@@ -53,6 +54,7 @@ func codexShape(m models.Model) bundledModel {
 		DefaultReasoning: m.DefaultEffort, DefaultServiceTier: m.DefaultServiceTier,
 		AvailableInPlans: m.Plans, MinClientVersion: m.MinClientVersion, ApplyPatchToolType: m.ApplyPatchTool,
 		SupportVerbosity: m.SupportsVerbosity, DefaultVerbosity: m.DefaultVerbosity, EffortUpdates: m.EffortUpdates,
+		SearchTool: m.SearchTool,
 	}
 	if m.Hidden {
 		b.Visibility = "hide"

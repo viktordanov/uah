@@ -82,9 +82,9 @@ func TestSources(t *testing.T) {
 		},
 		"openai: /v1/models, with bundled metadata for known models": {
 			provider: models.ProviderOpenAI, path: "/v1/models", baseSuffix: "/v1", vars: map[string]string{"OPENAI_API_KEY": "sk-test"},
-			body: `{"object":"list","data":[{"id":"whisper-1","object":"model"},{"id":"gpt-5.5","object":"model"}]}`,
+			body: `{"object":"list","data":[{"id":"whisper-1","object":"model"},{"id":"gpt-5.5","object":"model","supports_search_tool":false}]}`,
 			want: []models.Model{
-				{ID: "gpt-5.5", DisplayName: "GPT-5.5", ContextWindow: 272000, DefaultEffort: "medium", Priority: 16},
+				{ID: "gpt-5.5", DisplayName: "GPT-5.5", ContextWindow: 272000, DefaultEffort: "medium", Priority: 16, SearchTool: new(false)},
 				{ID: "whisper-1"},
 			},
 			headers: map[string]string{"Authorization": "Bearer sk-test"},
@@ -126,7 +126,7 @@ func TestSources(t *testing.T) {
 				require.Len(t, enriched, 2)
 				for i, m := range enriched {
 					assert.Equal(t, c.want[i], models.Model{
-						ID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow, DefaultEffort: m.DefaultEffort, Priority: m.Priority,
+						ID: m.ID, DisplayName: m.DisplayName, ContextWindow: m.ContextWindow, DefaultEffort: m.DefaultEffort, Priority: m.Priority, SearchTool: m.SearchTool,
 					})
 				}
 			} else {

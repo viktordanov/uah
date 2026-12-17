@@ -44,6 +44,10 @@ func (r hookedRegistry) Resolve(name string) (tool.Translator, bool) {
 		return t, ok
 	}
 
+	if search, ok := t.(searchTranslator); ok && search.search == nil {
+		return t, true // unavailable searches are for replay only
+	}
+
 	// Keep the translator for replay, but never pass an unavailable
 	// desktop call (or its arguments) to user hooks.
 	if desktop, ok := t.(mcpTranslator); ok && name == mcp.ComputerTool && !desktop.computer {

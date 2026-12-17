@@ -84,6 +84,7 @@ func fileSettings(workspace string, l config.Layers, r Resolved, cfg config.Conf
 		overridden(l, "goals.turns_per_run", r.Goals.TurnsPerRun, func(c config.Config) any { return c.Goals.TurnsPerRun }),
 	}...)
 	out = append(out, hookSettings(l, cfg)...)
+	out = append(out, overridden(l, "tool_search.defer_servers", list(cfg.ToolSearch.DeferServers), func(c config.Config) any { return c.ToolSearch.DeferServers }))
 	out = append(out, mcpSettings(l, cfg)...)
 
 	return append(out, one("projects.<workspace>.trusted", l.Trusted, trusted))

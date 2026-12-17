@@ -54,7 +54,8 @@ type switcher struct {
 	text   bool
 	// searches, when set, records the session's web searches and puts
 	// them back into later turn requests (searchlog.go).
-	searches *searchLog
+	searches  *searchLog
+	discovery *toolSearch // selected MCP servers, fixed for this run
 	// verbosity, when set, is the text.verbosity for a model
 	// (Manager.Verbosity); verbosities keeps each model's answer.
 	verbosity   func(model string) llm.Verbosity
@@ -184,6 +185,7 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 		req.Model.ID = model
 	}
 	req.Model.Verbosity = s.verbosityFor(req.Model)
+	req.Tools = s.discovery.forModel(req.Tools, req.Model.ID)
 	if v.ultra || v.persistent {
 		req.Model.ReasoningEffort = "" // the client's extension sends the effort
 	}

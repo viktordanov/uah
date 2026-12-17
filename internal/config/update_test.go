@@ -67,10 +67,15 @@ func TestAddNewSettings(t *testing.T) {
 	assert.Empty(t, added, "the block is found in a file with a NaN")
 
 	readOnly := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(readOnly, []byte("[advisor]\nmodel = \"m\"\n\n[questions]\nsubagents = false\n\n[transcript]\npin_prompt = true\n"), 0o400))
+	var configured strings.Builder
+	for _, setting := range config.NewSettings {
+		configured.WriteString(setting.Examples[0].TOML)
+		configured.WriteByte('\n')
+	}
+	require.NoError(t, os.WriteFile(readOnly, []byte(configured.String()), 0o400))
 	added, err = config.AddNewSettings(readOnly, "main", false)
 	require.NoError(t, err, "a file that needs nothing is only read")
-	assert.False(t, slices.ContainsFunc(added, isAdvisor))
+	assert.Empty(t, added)
 
 	toFolder := filepath.Join(t.TempDir(), "config.toml")
 	dotfiles := filepath.Join(t.TempDir(), "dotfiles") + "/"

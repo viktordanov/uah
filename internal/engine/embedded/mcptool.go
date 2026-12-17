@@ -52,7 +52,8 @@ type mcpRegistry struct {
 
 	computer *mcp.Computer
 
-	tools []mcp.Tool
+	tools  runTools
+	search *toolSearch
 	// resources offers Codex's resource tools.
 	resources []tool.Definition
 	gate      mcpGate
@@ -89,21 +90,26 @@ func withMCP(r tool.Registry, run mcpRun, gate mcpGate) tool.Registry {
 		defs = slices.DeleteFunc(resourceTools(), func(d tool.Definition) bool { return !slices.Contains(run.resources, d.Tool.Name) })
 	}
 
-	return mcpRegistry{Registry: r, tools: run.tools, resources: defs, gate: gate, computer: run.computer}
+	return mcpRegistry{Registry: r, tools: run.tools, search: run.search, resources: defs, gate: gate, computer: run.computer}
 }
 
 func (r mcpRegistry) StaticDefinitions() []tool.Definition {
-	defs := append(r.Registry.StaticDefinitions(), r.resources...)
-	tools := r.tools
-	if r.computer != nil {
-		tools = append(slices.Clip(tools), mcp.ComputerDefinition())
+	extra := len(r.resources) + len(r.tools.all)
+	if r.search != nil {
+		extra += 1 - r.search.count
 	}
-	for _, t := range tools {
-		description := t.Description
-		if description == "" {
-			description = fmt.Sprintf("The %s tool of the %s MCP server.", t.Tool, t.Server)
+	defs := slices.Grow(r.Registry.StaticDefinitions(), extra)
+	defs = append(defs, r.resources...)
+	for _, t := range r.tools.all {
+		if r.search == nil || !t.Deferred {
+			defs = append(defs, tool.Definition{Tool: mcpDefinition(t)})
 		}
-		defs = append(defs, tool.Definition{Tool: llm.Tool{Type: llm.ToolFunction, Name: t.Name, Description: description, Parameters: t.InputSchema}})
+	}
+	if r.search != nil {
+		defs = append(defs, tool.Definition{Tool: r.search.definition()})
+	}
+	if r.computer != nil {
+		defs = append(defs, tool.Definition{Tool: mcpDefinition(mcp.ComputerDefinition())})
 	}
 
 	return defs
@@ -112,6 +118,10 @@ func (r mcpRegistry) StaticDefinitions() []tool.Definition {
 func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 	if t, ok := r.Registry.Resolve(name); ok {
 		return t, ok
+	}
+	if name == toolSearchName {
+		// Old searches still replay when discovery is disabled.
+		return searchTranslator{r.search}, true
 	}
 	if name == mcp.ComputerTool {
 		t := mcpTranslator{name: name, computer: r.computer != nil, gate: r.gate}
@@ -132,12 +142,12 @@ func (r mcpRegistry) Resolve(name string) (tool.Translator, bool) {
 	if !strings.HasPrefix(name, mcp.Prefix) {
 		return nil, false
 	}
-	i := slices.IndexFunc(r.tools, func(t mcp.Tool) bool { return t.Name == name })
-	if i < 0 {
+	t := r.tools.named(name)
+	if t == nil {
 		return mcpTranslator{name: name}, true
 	}
 
-	return mcpTranslator{name: name, tool: &r.tools[i], gate: r.gate}, true
+	return mcpTranslator{name: name, tool: t, gate: r.gate}, true
 }
 
 // mcpTranslator submits an MCP call as a remote job and reads its result.

@@ -27,7 +27,7 @@ func checkFields(fields []string) error {
 		}
 		switch field {
 		case "context_window", "max_context_window", "default_reasoning_level", effortField,
-			"minimal_client_version", "supports_reasoning_effort_updates", tiersField, "support_verbosity",
+			"minimal_client_version", "supports_reasoning_effort_updates", "supports_search_tool", tiersField, "support_verbosity",
 			"default_verbosity", "apply_patch_tool_type", "visibility", "display_name", priorityField, plansField:
 			seen[field] = true
 		default:
@@ -305,7 +305,7 @@ func project(key string, v any) (any, bool) {
 		n, err := strconv.ParseInt(string(raw), 10, bits)
 
 		return n, err == nil
-	case "supports_reasoning_effort_updates", "support_verbosity":
+	case "supports_reasoning_effort_updates", "supports_search_tool", "support_verbosity":
 		b, ok := v.(bool)
 
 		return b, ok

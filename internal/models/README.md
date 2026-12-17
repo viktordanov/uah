@@ -25,6 +25,8 @@ A `Model` keeps the Codex fields that uah uses: the ID and display name, the con
 
 `bundled.json` keeps Codex's shape and only the fields above, so the ChatGPT backend's answer and the bundled file share one parser. It describes OpenAI's models, so only openai-codex and openai fall back to it. The bundle keeps provider models first, stable fallbacks next and retained entries last. A model the file lacks is unknown to a session without a cached list: it gets no effort updates, no verbosity, and the default window (B5 was gpt-6.2-astra).
 
+For client-executed MCP tool search, `Manager.ToolSearch` reads `supports_search_tool` only for OpenAI and Codex. An explicit false disables search. A missing flag can fall back to the offline catalog. The generator fills missing flags in older provider exports from the pinned stable file for exact matching IDs. A model unknown to both stays on direct tools.
+
 ### Refresh the bundled catalog
 
 `cmd/modelgen` reads local files. It writes no credentials or provider cache and makes no network requests. Run it from the repository root. Set `work` to an empty directory outside the checkout for the two inputs. The [source record](catalog-sources.json) holds the provider date, the stable tag and commit, both file hashes, the digest of retained model metadata, the reviewed fields and the owner's model choices.

@@ -237,6 +237,21 @@ func (m *Manager) EffortUpdates(provider, model string) bool {
 	return ok && md.EffortUpdates
 }
 
+// ToolSearch reports support for client-executed Responses tool search.
+// Older metadata exports and identity-only provider rows lack this field.
+// Require an exact ID. A similar name can lack this wire format.
+func (m *Manager) ToolSearch(provider, model string) bool {
+	if provider != ProviderOpenAI && provider != ProviderCodex {
+		return false
+	}
+	md, _ := m.Loaded(provider).exact(model)
+	if md.SearchTool == nil {
+		md, _ = Bundled(provider).exact(model)
+	}
+
+	return md.SearchTool != nil && *md.SearchTool
+}
+
 // Persistent is the provider's model's persistent mode (Model.PersistentMode),
 // from the session's list, which Catalog checked against the login and
 // base URL, else the bundled one; false when the entry does not list the

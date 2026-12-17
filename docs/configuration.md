@@ -494,7 +494,7 @@ The tool policy limits the tools the model may use, for example for a headless, 
 
 A name in `allow` or `deny` is one of these:
 
-1. A built-in tool: `Bash`, `ViewImage`, `SkillUse`, `apply_patch`, `web_search`, `request_user_input`, [`computer_use`](guide.md#312-computer-use-on-macos) (requires `--computer-use` in the macOS TUI), the agent tools `spawn_agent`, `send_input`, `wait_agent`, `close_agent`, and `resume_agent`, the background shell tools `wait_shell` and `kill_shell` (a policy that leaves out `wait_shell` also takes Bash's `background` argument away), the goal tools `get_goal`, `create_goal`, and `update_goal`, the MCP resource tools `list_mcp_resources`, `list_mcp_resource_templates`, and `read_mcp_resource`, and `advisor`.
+1. A built-in tool: `Bash`, `ViewImage`, `SkillUse`, `apply_patch`, `web_search`, [`tool_search`](#64-tool-search-tool_search), `request_user_input`, [`computer_use`](guide.md#312-computer-use-on-macos) (requires `--computer-use` in the macOS TUI), the agent tools `spawn_agent`, `send_input`, `wait_agent`, `close_agent`, and `resume_agent`, the background shell tools `wait_shell` and `kill_shell` (a policy that leaves out `wait_shell` also takes Bash's `background` argument away), the goal tools `get_goal`, `create_goal`, and `update_goal`, the MCP resource tools `list_mcp_resources`, `list_mcp_resource_templates`, and `read_mcp_resource`, and `advisor`.
 2. An MCP tool: `mcp__<server>__<tool>`, where `<server>` is the server's name as the model sees it (`/mcp` lists it) and `<tool>` is the tool's own name as the server lists it, `read-file` say, not the `read_file` of the model's name. uah allows a tool by that identity, never by the name the model sees, so the entry allows nothing while the server has no such tool, and it never passes to another tool when tool lists change.
 3. Every tool of one MCP server: `mcp__<server>__*`, or `mcp__<server>`. The pattern matches the tools of that server only, never of another server whose name starts the same way.
 
@@ -593,7 +593,7 @@ The changes fit the prompt to uah's tools; the [system prompt record](design/sys
 | `functions.request_user_input_async` | Ask in the `final` channel, which ends the turn, or, where a user answers (the TUI), with the blocking `request_user_input` and its options |
 | Interactive visuals, Mermaid, inline visualizations | Codex's own terminal wording: ASCII diagrams, trees, and tables |
 | Skills listed under `## Skills`, read through `skills.list` and `skills.read` | The runner's `<available_skills>` list and `SkillUse` |
-| Apps in the `codex_apps` MCP server, `tool_search`, plugins | Removed; MCP tools keep their `mcp__<server>__<tool>` names |
+| Apps in the `codex_apps` MCP server, `tool_search`, plugins | The base prompt omits these instructions. Optional [MCP tool search](#64-tool-search-tool_search) describes itself when available. MCP tools keep their `mcp__<server>__<tool>` names. |
 | `$CODEX_HOME` | `$UAH_HOME` and `$CODEX_HOME` |
 
 - **Channels:** the `commentary` and `final` channels stay, because the runner keeps each message's Responses `phase` (`final_answer` marks the answer) and sends it back with the history.
@@ -721,6 +721,19 @@ Top-level OAuth keys, merged as override:
 | `mcp_oauth_credentials_store` | string | `auto` | Where logins are kept: `keyring` (the OS keyring, service "uah MCP Credentials"), `file` (`~/.uah/mcp-credentials.json`, 0600), or `auto` (the keyring, else the file, as Codex does) |
 | `mcp_oauth_callback_port` | integer | a port the OS picks | The port `uah mcp login` listens on for the browser's redirect |
 | `mcp_oauth_callback_url` | string | `http://127.0.0.1:<port>/callback` | The redirect URI sent to the authorization server, for a callback that reaches 127.0.0.1 some other way |
+
+### 6.4 Tool search (`[tool_search]`)
+
+Use `defer_servers` to list the exact names of existing MCP servers whose tools the model can look up on demand. The default is `[]`. Each later configuration file that sets this list replaces it, so `defer_servers = []` restores direct tools.
+
+```toml
+[tool_search]
+defer_servers = ["docs"]
+```
+
+This changes the model's prompt. The servers still start and list their tools as usual. On `openai-codex` and `openai`, uah checks `supports_search_tool` for the exact model ID in the active metadata, falling back to the bundled catalog when the field is missing. An explicit false, an unknown capability or another provider keeps direct definitions.
+
+A search runs locally against the filtered catalog for this run. It returns up to eight matching function schemas and can add a model turn. An explicit server or tool reference such as `mcp__docs__search`, a role selecting the server or an explicit tool allowlist keeps its eligible tools direct. The normal tool policy, hooks and approvals still apply. Denying `tool_search` leaves allowed MCP tools directly available. The setting does not affect resources, prompts, Computer Use or `uah tool` scripts.
 
 <sub>[↑ Back to top](#configuration-reference)</sub>
 

@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah-core/run/core"
@@ -83,7 +84,7 @@ type bridge struct {
 type bridgeState struct {
 	desktop   *commands
 	manager   *mcp.Manager
-	tools     []mcp.Tool
+	tools     runTools
 	resources []string
 	ready     []string
 	servers   func(string) bool
@@ -294,12 +295,10 @@ func (br *bridge) answer(ctx context.Context, req toolbridge.Request) toolbridge
 	}
 	switch req.Op {
 	case toolbridge.OpList:
-		return toolbridge.Response{OK: true, Tools: s.list(false)}
+		return toolbridge.Response{OK: true, Tools: s.list()}
 	case toolbridge.OpDescribe:
-		for _, t := range s.list(true) {
-			if t.Name == req.Name {
-				return toolbridge.Response{OK: true, Tool: &t}
-			}
+		if t, ok := s.describe(req.Name); ok {
+			return toolbridge.Response{OK: true, Tool: &t}
 		}
 
 		return toolbridge.Response{Error: unknownTool(req.Name)}
@@ -310,35 +309,52 @@ func (br *bridge) answer(ctx context.Context, req toolbridge.Request) toolbridge
 	return toolbridge.Response{Error: fmt.Sprintf("unknown op %q: list, describe, or call", req.Op)}
 }
 
-// list is the callable tools, by name, with their schemas when full.
-func (s bridgeState) list(full bool) []toolbridge.Tool {
+// list returns names and descriptions. Only describe needs the schema.
+func (s bridgeState) list() []toolbridge.Tool {
 	var out []toolbridge.Tool
-	tools := s.tools
+	if len(s.tools.all)+len(s.resources) > 0 {
+		out = make([]toolbridge.Tool, 0, len(s.tools.all)+len(s.resources))
+	}
+	add := func(t llm.Tool) {
+		out = append(out, toolbridge.Tool{Name: t.Name, Description: t.Description})
+	}
+	for _, t := range s.tools.all {
+		add(mcpDefinition(t))
+	}
 	if s.desktop != nil {
-		tools = append(slices.Clip(tools), mcp.ScriptedComputerDefinition())
+		add(mcpDefinition(mcp.ScriptedComputerDefinition()))
 	}
-	for _, t := range tools {
-		bt := toolbridge.Tool{Name: t.Name, Description: t.Description}
-		if bt.Description == "" {
-			bt.Description = fmt.Sprintf("The %s tool of the %s MCP server.", t.Tool, t.Server)
-		}
-		if full {
-			bt.InputSchema = t.InputSchema
-		}
-		out = append(out, bt)
-	}
-	for _, d := range resourceTools() {
-		if slices.Contains(s.resources, d.Tool.Name) {
-			bt := toolbridge.Tool{Name: d.Tool.Name, Description: d.Tool.Description}
-			if full {
-				bt.InputSchema = d.Tool.Parameters
+	if len(s.resources) > 0 {
+		for _, d := range resourceTools() {
+			if slices.Contains(s.resources, d.Tool.Name) {
+				add(d.Tool)
 			}
-			out = append(out, bt)
 		}
 	}
 	slices.SortFunc(out, func(a, b toolbridge.Tool) int { return strings.Compare(a.Name, b.Name) })
 
 	return out
+}
+
+func (s bridgeState) describe(name string) (toolbridge.Tool, bool) {
+	var def llm.Tool
+	switch {
+	case name == mcp.ComputerTool && s.desktop != nil:
+		def = mcpDefinition(mcp.ScriptedComputerDefinition())
+	case mcp.IsResourceTool(name) && slices.Contains(s.resources, name):
+		for _, d := range resourceTools() {
+			if d.Tool.Name == name {
+				def = d.Tool
+				break
+			}
+		}
+	default:
+		if t := s.tools.named(name); t != nil {
+			def = mcpDefinition(*t)
+		}
+	}
+
+	return toolbridge.Tool{Name: def.Name, Description: def.Description, InputSchema: def.Parameters}, def.Name != ""
 }
 
 func unknownTool(name string) string {
@@ -377,8 +393,8 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req *toolbridge.R
 		return toolbridge.Response{Error: "this session has no MCP servers"}
 	}
 	isResource := mcp.IsResourceTool(req.Name)
-	i := slices.IndexFunc(s.tools, func(t mcp.Tool) bool { return t.Name == req.Name })
-	if i < 0 && (!isResource || !slices.Contains(s.resources, req.Name)) {
+	t := s.tools.named(req.Name)
+	if t == nil && (!isResource || !slices.Contains(s.resources, req.Name)) {
 		return toolbridge.Response{Error: unknownTool(req.Name)}
 	}
 	// The PreToolUse hooks first, as for the model's call.
@@ -389,8 +405,7 @@ func (br *bridge) callTool(ctx context.Context, s bridgeState, req *toolbridge.R
 	if isResource {
 		return callResource(ctx, s, req.Name, args)
 	}
-	t := s.tools[i]
-	if reason := br.approve(ctx, s, t, string(args)); reason != "" {
+	if reason := br.approve(ctx, s, *t, string(args)); reason != "" {
 		return toolbridge.Response{Error: reason}
 	}
 

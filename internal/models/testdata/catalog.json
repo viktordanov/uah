@@ -12,6 +12,7 @@
     "from": "provider",
     "window": 500000,
     "updates": true,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -20,6 +21,7 @@
     "from": "provider",
     "window": 272000,
     "updates": true,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -36,6 +38,7 @@
     "from": "provider",
     "window": 500000,
     "updates": true,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -44,6 +47,7 @@
     "from": "provider",
     "window": 500000,
     "updates": true,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -52,6 +56,7 @@
     "from": "provider",
     "window": 272000,
     "updates": true,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -60,6 +65,7 @@
     "from": "provider",
     "window": 272000,
     "updates": true,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -68,6 +74,7 @@
     "from": "provider",
     "window": 272000,
     "updates": true,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -76,6 +83,7 @@
     "from": "provider",
     "window": 272000,
     "updates": false,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -84,6 +92,7 @@
     "from": "provider",
     "window": 272000,
     "updates": false,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -92,6 +101,7 @@
     "from": "provider",
     "window": 272000,
     "updates": false,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -100,6 +110,7 @@
     "from": "provider",
     "window": 272000,
     "updates": false,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -108,6 +119,7 @@
     "from": "stable",
     "window": 272000,
     "updates": false,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   },
@@ -116,6 +128,7 @@
     "from": "stable",
     "window": 372000,
     "updates": false,
+    "search": true,
     "patch": "freeform",
     "verbosity": "high"
   },
@@ -124,6 +137,7 @@
     "from": "stable",
     "window": 272000,
     "updates": false,
+    "search": true,
     "patch": "freeform",
     "verbosity": "low"
   }

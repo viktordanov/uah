@@ -55,6 +55,8 @@ type Options struct {
 	// ServerFile names the configuration file AlwaysAllow saves a server's
 	// tool approval to; nil or "" saves nothing.
 	ServerFile func(server string) string
+	// SearchServers names servers eligible for discovery on supported models.
+	SearchServers []string
 	// RestartDelay is the wait before the first restart of a server that
 	// stopped (default DefaultRestartDelay); each later one doubles it.
 	RestartDelay time.Duration
@@ -69,6 +71,8 @@ type Tool struct {
 	Description string
 	InputSchema map[string]any
 	ReadOnly    bool
+	// Deferred is a hint for this run only. It never grants or removes access.
+	Deferred bool
 	// AutoAsks is Codex's annotation rule for approval_mode auto: a
 	// destructive tool asks, a read-only one does not, and otherwise it asks
 	// unless marked both non-destructive and closed-world.
@@ -117,6 +121,7 @@ type Manager struct {
 // nothing until a run, Start, Tools, or Status. An invalid server fails it, except
 // that a server with an auth uah does not support only fails to start.
 func NewManager(servers map[string]ServerConfig, opts Options) (*Manager, error) {
+	opts.SearchServers = slices.Clone(opts.SearchServers)
 	unsupported := map[string]error{}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		err := servers[name].Validate()

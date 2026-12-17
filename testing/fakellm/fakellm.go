@@ -103,6 +103,7 @@ type Call struct {
 	Name   string
 	Args   string
 	Custom bool
+	Search bool // a native client-executed search with object arguments
 }
 
 // Request is what the harness sent, reduced to what tests check.
@@ -488,7 +489,8 @@ type (
 		Status    string        `json:"status"`
 		CallID    string        `json:"call_id,omitempty"`
 		Name      string        `json:"name,omitempty"`
-		Arguments string        `json:"arguments,omitempty"`
+		Arguments any           `json:"arguments,omitempty"`
+		Execution string        `json:"execution,omitempty"`
 		Input     string        `json:"input,omitempty"`
 		Role      string        `json:"role,omitempty"`
 		Phase     string        `json:"phase,omitempty"`
@@ -560,7 +562,11 @@ func response(n int, reply Reply) responseBody {
 			item.CallID = call.ID
 		}
 		if call.Custom {
-			item.ID, item.Type, item.Arguments, item.Input = fmt.Sprintf("ctc-%d-%d", n, i), typeCustomCall, "", call.Args
+			item.ID, item.Type, item.Arguments, item.Input = fmt.Sprintf("ctc-%d-%d", n, i), typeCustomCall, nil, call.Args
+		}
+		if call.Search {
+			item.Type, item.Name, item.Execution = "tool_search_call", "", "client"
+			item.Arguments = json.RawMessage(call.Args)
 		}
 		output = append(output, item)
 	}

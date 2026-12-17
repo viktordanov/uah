@@ -259,6 +259,27 @@ func TestVerbosity(t *testing.T) {
 	}
 }
 
+func TestToolSearchModels(t *testing.T) {
+	m := models.New(models.Options{Dir: t.TempDir()})
+	assert.True(t, m.ToolSearch(models.ProviderCodex, "gpt-6.2-sol"))
+	assert.True(t, m.ToolSearch(models.ProviderOpenAI, "gpt-5.5"))
+	assert.False(t, m.ToolSearch(models.ProviderOpenAI, "unlisted"))
+	assert.False(t, m.ToolSearch(models.ProviderOpenAI, "gpt-6.2-sol-custom"))
+	assert.False(t, m.ToolSearch("openrouter", "gpt-6.2-sol"))
+}
+
+func TestToolSearchUsesActiveCatalog(t *testing.T) {
+	m := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{Models: []models.Model{
+		{ID: "gpt-6.3-astra", SearchTool: new(true)},
+		{ID: "gpt-6.2-sol", SearchTool: new(false)},
+		{ID: "gpt-5.5"},
+	}})
+	m.Catalog(t.Context(), models.ProviderCodex, models.Online)
+	assert.True(t, m.ToolSearch(models.ProviderCodex, "gpt-6.3-astra"))
+	assert.False(t, m.ToolSearch(models.ProviderCodex, "gpt-6.2-sol"))
+	assert.True(t, m.ToolSearch(models.ProviderCodex, "gpt-5.5"), "missing field uses the bundled value")
+}
+
 func TestEffortUpdates(t *testing.T) {
 	m := models.New(models.Options{})
 	assert.True(t, m.EffortUpdates(models.ProviderCodex, "gpt-6.1-sol"), "the bundled entry has supports_reasoning_effort_updates")
@@ -301,7 +322,7 @@ func TestBundled_KnowsTheCurrentModels(t *testing.T) {
 	var current []struct {
 		ID, From, Patch, Verbosity string
 		Window                     int64
-		Updates                    bool
+		Updates, Search            bool
 	}
 	require.NoError(t, json.Unmarshal(data, &current))
 	bundled := models.Bundled(models.ProviderCodex)
@@ -316,6 +337,7 @@ func TestBundled_KnowsTheCurrentModels(t *testing.T) {
 			assert.Equal(t, tt.Window, md.ContextWindow)
 			assert.Equal(t, tt.Patch, md.ApplyPatchTool)
 			assert.Equal(t, tt.Updates, m.EffortUpdates(models.ProviderCodex, tt.ID))
+			assert.Equal(t, tt.Search, m.ToolSearch(models.ProviderCodex, tt.ID))
 			verbosity, ignored := m.Verbosity(models.ProviderCodex, tt.ID, "")
 			assert.Equal(t, tt.Verbosity, verbosity)
 			assert.False(t, ignored)

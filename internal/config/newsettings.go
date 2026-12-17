@@ -98,6 +98,16 @@ var NewSettings = []NewSetting{{
 	Ask:        "How do I change the compact transcript?",
 	Anchor:     "113-compact-transcript-transcript",
 	Examples:   []Example{{Title: "Keep individual calls and let prompts scroll away", TOML: "[transcript]\ngroup_tool_calls = false\npin_prompt = false\n"}},
+}, {
+	Key:        "tool_search",
+	Introduced: []string{"tool_search", "tool_search.defer_servers"},
+	Summary: "Let a supported model search a large MCP server for the tools it needs. " +
+		"Other servers keep their tools in the prompt.",
+	Note: "Off by default. Use your existing server names. A search can add a model turn. " +
+		"Naming a server in the prompt keeps its tools available immediately.",
+	Ask:      "How do I keep a large MCP server out of the prompt?",
+	Anchor:   "64-tool-search-tool_search",
+	Examples: []Example{{Title: "Search the docs server on demand", TOML: "[tool_search]\ndefer_servers = [\"docs\"]\n"}},
 }}
 
 // claudeAdvisor is the claude -p advisor of docs/configuration.md, with the

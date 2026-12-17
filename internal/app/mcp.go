@@ -38,7 +38,7 @@ func mcpManager(cfg config.Config, workspace string, logger *slog.Logger, userFi
 	if err != nil {
 		return nil, err
 	}
-	opts := mcp.Options{Workspace: workspace, Logger: logger, Credentials: store}
+	opts := mcp.Options{Workspace: workspace, Logger: logger, Credentials: store, SearchServers: cfg.ToolSearch.DeferServers}
 	if userFile != "" {
 		opts.ServerFile = func(server string) string {
 			path, _ := MCPServerFile(userFile, workspace, server)

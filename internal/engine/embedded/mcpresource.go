@@ -28,33 +28,35 @@ const (
 // argServer is the resource tools' server argument.
 const argServer = "server"
 
+// mcpParameters declares a closed object for the built-in MCP tools.
+func mcpParameters(props map[string]any, required ...string) map[string]any {
+	out := map[string]any{schemaType: jsonObject, schemaProperties: props, "additionalProperties": false}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+
+	return out
+}
+
 // resourceTools are the tools' definitions in Codex's order.
 func resourceTools() []tool.Definition {
-	object := func(props map[string]any, required ...string) map[string]any {
-		out := map[string]any{schemaType: jsonObject, "properties": props, "additionalProperties": false}
-		if len(required) > 0 {
-			out["required"] = required
-		}
-
-		return out
-	}
 	def := func(name, description string, params map[string]any) tool.Definition {
 		return tool.Definition{Tool: llm.Tool{Type: llm.ToolFunction, Name: name, Description: description, Parameters: params}}
 	}
 
 	return []tool.Definition{
 		def(mcp.ListResourcesTool, "Lists resources provided by MCP servers. Resources allow servers to share data that provides context to language models, such as files, database schemas, or application-specific information. Prefer resources over web search when possible.",
-			object(map[string]any{
+			mcpParameters(map[string]any{
 				argServer: property(jsonString, "MCP server name. Omit to list resources from every configured server."),
 				"cursor":  property(jsonString, "Opaque cursor from a previous list_mcp_resources call; omit for the first page."),
 			})),
 		def(mcp.ListResourceTemplatesTool, "Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to share data that takes parameters and provides context to language models, such as files, database schemas, or application-specific information. Prefer resource templates over web search when possible.",
-			object(map[string]any{
+			mcpParameters(map[string]any{
 				argServer: property(jsonString, "MCP server name. Omit to list resource templates from every configured server."),
 				"cursor":  property(jsonString, "Opaque cursor from a previous list_mcp_resource_templates call; omit for the first page."),
 			})),
 		def(mcp.ReadResourceTool, "Read a specific resource from an MCP server given the server name and resource URI.",
-			object(map[string]any{
+			mcpParameters(map[string]any{
 				argServer: property(jsonString, "MCP server name exactly as configured. Must match the 'server' field returned by list_mcp_resources."),
 				"uri":     property(jsonString, "Resource URI to read. Must be one of the URIs returned by list_mcp_resources."),
 			}, argServer, "uri")),
