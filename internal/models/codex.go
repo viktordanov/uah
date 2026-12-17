@@ -54,6 +54,7 @@ type codexModel struct {
 	SupportVerbosity   bool     `json:"support_verbosity"`
 	DefaultVerbosity   string   `json:"default_verbosity"`
 	EffortUpdates      bool     `json:"supports_reasoning_effort_updates"`
+	SearchTool         *bool    `json:"supports_search_tool"`
 	ModelMessages      *struct {
 		PersistentInstructions string            `json:"persistent_instructions"`
 		PersistentTurnBudget   *PersistentBudget `json:"persistent_turn_budget"`
@@ -69,6 +70,7 @@ func (c codexModel) model() Model {
 		Priority: c.Priority, Hidden: c.Visibility != "" && c.Visibility != "list",
 		Plans: c.AvailableInPlans, MinClientVersion: c.MinClientVersion, ApplyPatchTool: c.ApplyPatchToolType,
 		SupportsVerbosity: c.SupportVerbosity, DefaultVerbosity: c.DefaultVerbosity, EffortUpdates: c.EffortUpdates,
+		SearchTool: c.SearchTool,
 	}
 	if m.ContextWindow == 0 {
 		m.ContextWindow = m.MaxContextWindow

@@ -56,6 +56,9 @@ type Model struct {
 	// its place in the history on, so the request keeps its effort and its
 	// prompt cache.
 	EffortUpdates bool `json:"supports_reasoning_effort_updates,omitempty"`
+	// SearchTool is Codex's supports_search_tool. An explicit false
+	// wins over the stable catalog when a provider disables discovery.
+	SearchTool *bool `json:"supports_search_tool,omitempty"`
 	// Persistent is the model's persistent mode, from Codex's
 	// model_messages (nil: none).
 	Persistent *Persistent `json:"persistent,omitempty"`

@@ -18,6 +18,7 @@ type expectation struct {
 	From      string `json:"from"`
 	Window    int64  `json:"window"`
 	Updates   bool   `json:"updates"`
+	Search    bool   `json:"search,omitempty"`
 	Patch     string `json:"patch"`
 	Verbosity string `json:"verbosity"`
 }
@@ -26,6 +27,7 @@ func expected(m models.Model, from string) expectation {
 	row := expectation{
 		ID: m.ID, From: from, Window: m.ContextWindow,
 		Updates: m.EffortUpdates, Patch: m.ApplyPatchTool,
+		Search: m.SearchTool != nil && *m.SearchTool,
 	}
 	if m.SupportsVerbosity {
 		row.Verbosity = m.DefaultVerbosity
@@ -56,6 +58,18 @@ func combine(log io.Writer, tag, export, old []byte) ([]models.Model, []expectat
 	prior, err := models.ParseCodexExport(old)
 	if err != nil {
 		return nil, nil, fmt.Errorf("bundle: %w", err)
+	}
+	// A provider export from before this field was recorded cannot
+	// override the stable flag. Match exact IDs only, and keep an
+	// explicit provider false.
+	search := make(map[string]*bool, len(stable))
+	for _, m := range stable {
+		search[m.ID] = m.SearchTool
+	}
+	for i := range live.Models {
+		if m := &live.Models[i]; m.SearchTool == nil {
+			m.SearchTool = search[m.ID]
+		}
 	}
 	models.SortModels(live.Models)
 
