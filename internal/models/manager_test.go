@@ -264,7 +264,20 @@ func TestToolSearchModels(t *testing.T) {
 	assert.True(t, m.ToolSearch(models.ProviderCodex, "gpt-6.2-sol"))
 	assert.True(t, m.ToolSearch(models.ProviderOpenAI, "gpt-5.5"))
 	assert.False(t, m.ToolSearch(models.ProviderOpenAI, "unlisted"))
+	assert.False(t, m.ToolSearch(models.ProviderOpenAI, "gpt-6.2-sol-custom"))
 	assert.False(t, m.ToolSearch("openrouter", "gpt-6.2-sol"))
+}
+
+func TestToolSearchUsesActiveCatalog(t *testing.T) {
+	m := modelstest.Manager(t, models.ProviderCodex, modelstest.Source{Models: []models.Model{
+		{ID: "gpt-6.3-astra", SearchTool: new(true)},
+		{ID: "gpt-6.2-sol", SearchTool: new(false)},
+		{ID: "gpt-5.5"},
+	}})
+	m.Catalog(t.Context(), models.ProviderCodex, models.Online)
+	assert.True(t, m.ToolSearch(models.ProviderCodex, "gpt-6.3-astra"))
+	assert.False(t, m.ToolSearch(models.ProviderCodex, "gpt-6.2-sol"))
+	assert.True(t, m.ToolSearch(models.ProviderCodex, "gpt-5.5"), "missing field uses the bundled value")
 }
 
 func TestEffortUpdates(t *testing.T) {

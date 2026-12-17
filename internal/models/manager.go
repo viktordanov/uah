@@ -239,14 +239,14 @@ func (m *Manager) EffortUpdates(provider, model string) bool {
 
 // ToolSearch reports support for client-executed Responses tool search.
 // Older metadata exports and identity-only provider rows lack this field.
-// Consult only the active list and the pinned offline metadata.
+// Require an exact ID. A similar name can lack this wire format.
 func (m *Manager) ToolSearch(provider, model string) bool {
 	if provider != ProviderOpenAI && provider != ProviderCodex {
 		return false
 	}
-	md, _ := m.Loaded(provider).Metadata(model)
+	md, _ := m.Loaded(provider).exact(model)
 	if md.SearchTool == nil {
-		md, _ = Bundled(provider).Metadata(model)
+		md, _ = Bundled(provider).exact(model)
 	}
 
 	return md.SearchTool != nil && *md.SearchTool
