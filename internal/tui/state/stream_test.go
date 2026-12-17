@@ -1,6 +1,8 @@
 package state_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -93,4 +95,59 @@ func TestReduce_StreamLeftoversEndWithTheRun(t *testing.T) {
 	s, _ := apply(running(), engine.ReasoningDelta{At: t0, ItemID: "rs", Text: "half a thought"})
 	s, _ = apply(s, core.RunFinished{At: t0, Result: core.Result{Request: core.Request{RunID: "r1"}, Status: core.StatusInterrupted}})
 	assert.Empty(t, kindsAndTexts(s))
+}
+
+func TestReduce_InterleavedDeltas(t *testing.T) {
+	s, _ := apply(running(),
+		engine.TextDelta{At: t0, ItemID: "a", Text: "one "},
+		engine.TextDelta{At: t0, ItemID: "a", Text: "two"},
+		engine.ReasoningDelta{At: t0, ItemID: "r", Part: 0, Text: "why"},
+		engine.ReasoningDelta{At: t0, ItemID: "r", Part: 1, Text: "how"},
+		engine.TextDelta{At: t0, ItemID: "b", Text: "another "},
+		engine.TextDelta{At: t0, ItemID: "b", Text: "answer"},
+	)
+	i := len(s.Items) - 4
+	require.GreaterOrEqual(t, i, 0)
+	old := s.Items[i]
+	s, _ = apply(s,
+		engine.ReasoningDelta{At: t0, ItemID: "r", Part: 1, Text: "?"},
+		engine.TextDelta{At: t0, ItemID: "a", Text: " 三", Final: true},
+		engine.ReasoningDelta{At: t0, ItemID: "r", Part: 0, Text: "..."},
+	)
+	require.Equal(t, "one two", old.Text)
+	assert.True(t, s.Items[i].Final)
+	assert.Equal(t, []string{"answer*:one two 三", "reasoning*:why...", "reasoning*:how?", "answer*:another answer"}, kindsAndTexts(s))
+	s, _ = apply(s,
+		core.AssistantMessage{At: t0, Turn: 1, Text: "recorded"},
+		engine.TextDelta{At: t0, ItemID: "b", Text: "."},
+	)
+	require.Equal(t, "another answer.", s.Items[i+3].Text)
+	s, _ = apply(s,
+		engine.StreamReset{At: t0},
+		engine.TextDelta{At: t0, ItemID: "a", Text: "new"},
+		engine.TextDelta{At: t0, ItemID: "a", Text: " text"},
+	)
+	assert.Equal(t, []string{"answer:recorded", "answer*:new text"}, kindsAndTexts(s))
+}
+
+// BenchmarkStreamedText measures reducing one answer, excluding Markdown and transport.
+func BenchmarkStreamedText(b *testing.B) {
+	const piece = "hello world "
+	for _, n := range []int{32, 400, 4096} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var delta core.Event = engine.TextDelta{At: t0, ItemID: "msg", Text: piece}
+			want := strings.Repeat(piece, n)
+			b.SetBytes(int64(len(want)))
+			b.ReportAllocs()
+			for b.Loop() {
+				s := running()
+				for range n {
+					s, _ = state.Reduce(s, delta)
+				}
+				if got := s.Items[len(s.Items)-1].Text; got != want {
+					b.Fatalf("streamed %d bytes, want %d", len(got), len(want))
+				}
+			}
+		})
+	}
 }

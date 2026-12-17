@@ -3,6 +3,7 @@ package state
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/viktordanov/uagent/core"
 
@@ -22,6 +23,9 @@ type streamed struct {
 	id   string
 	key  string
 	kind Kind
+	// Allocate on the second delta. Moving this slice must not copy a
+	// live builder, and previously displayed strings must stay valid.
+	text *strings.Builder
 }
 
 // onStream handles the engine's streaming events and reports whether ev
@@ -45,7 +49,16 @@ func (s *State) onStream(ev core.Event) bool {
 func (s *State) addStreamed(kind Kind, id, text string, final bool) {
 	i := slices.IndexFunc(s.streaming, func(x streamed) bool { return x.kind == kind && x.id == id })
 	if i >= 0 {
-		if s.update(s.streaming[i].key, func(it *Item) { it.Text += text; it.Final = it.Final || final }) {
+		x := &s.streaming[i]
+		if s.update(x.key, func(it *Item) {
+			if x.text == nil {
+				x.text = new(strings.Builder)
+				x.text.Grow(len(it.Text) + len(text))
+				x.text.WriteString(it.Text)
+			}
+			x.text.WriteString(text)
+			it.Text, it.Final = x.text.String(), it.Final || final
+		}) {
 			return
 		}
 		s.streaming = slices.Delete(s.streaming, i, i+1) // its item is gone, as after /clear
