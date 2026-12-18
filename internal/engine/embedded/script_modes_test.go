@@ -49,6 +49,10 @@ func testAutoScript(t *testing.T, bin string) {
 	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
 	reqs := e.llm.Requests()
 	require.Len(t, reqs, 5)
+	bash := toolDescription(t, reqs[0], "Bash")
+	require.Contains(t, bash, "uah tool call computer_use")
+	require.Contains(t, bash, "verify one item")
+	require.Contains(t, bash, "Stop on errors")
 	prompt := strings.Join(reqs[1].UserTexts, " ")
 	for _, want := range []string{"shopping list", "Inspect Notes", "uah tool call computer_use", e.Workspace, "Bash with computer_use"} {
 		require.Contains(t, prompt, want)

@@ -218,7 +218,9 @@ func (r *Reviewer) review(ctx context.Context, req Request, deadline time.Time) 
 	instructions := Instructions(cmp.Or(req.Policy, r.cfg.Policy), req.Run != nil)
 	if req.Action.DesktopScript {
 		instructions += `
-The foreground Bash command and its children request Computer Use access. They can read and control apps through uah tool using existing grants. Assess the actual script: read it, and every file its behavior depends on, with read_file in this review. uah pins only the files read_file read: if one changes before the command runs, the approval is refused. Files you only read with exec_command are not pinned. If an output was truncated or dropped, read the omitted part in smaller pieces before you decide. Deny if the behavior or purpose cannot be established, including when you could not read all of the script. This decision cannot grant app permission.`
+The foreground Bash command and its children request Computer Use access under existing app grants. This decision cannot grant app permission.
+UAH normally puts its own uah first on the command's PATH. Your inspection shell may resolve a different executable. For the host's uah tool bridge, assess the requested app, actions, data flow and side effects without reading the compiled harness as source. Never trust a name alone. Check wrappers, local executables and command overrides separately.
+Read the full command. Read scripts and every file their behavior depends on with read_file in this review. Changes to files read this way block launch. Files read only through exec_command are not pinned. If output was truncated or dropped, read the omitted part in smaller pieces before deciding. Deny if the behavior or purpose cannot be established, including when you cannot read the full script.`
 	}
 	// A desktop review starts a conversation of its own: an earlier
 	// review's read_file results would be file contents no hash pins.

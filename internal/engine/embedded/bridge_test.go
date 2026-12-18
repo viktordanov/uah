@@ -295,7 +295,9 @@ func TestBridge_CallsTheSessionsMCPTools(t *testing.T) {
 	}
 
 	reqs := e.llm.Requests()
-	assert.Contains(t, toolDescription(t, reqs[0], "Bash"), "`uah tool list`")
+	bash := toolDescription(t, reqs[0], "Bash")
+	assert.Contains(t, bash, "`uah tool list`")
+	assert.NotContains(t, bash, "computer_use", "MCP alone must not advertise desktop scripting")
 
 	stranger, err := toolbridge.Do(t.Context(), dir, toolbridge.Request{Op: toolbridge.OpList})
 	require.NoError(t, err)

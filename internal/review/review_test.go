@@ -318,6 +318,7 @@ func TestReview_RunsReadOnlyCommands(t *testing.T) {
 	reqs := srv.Requests()
 	require.Len(t, reqs, 2)
 	assert.Equal(t, []string{"exec_command"}, reqs[0].ToolNames)
+	assert.NotContains(t, reqs[0].System, "uah tool", "ordinary reviews get no desktop guidance")
 	assert.Contains(t, reqs[0].System, "you can only run read-only commands, with `exec_command`")
 	require.Len(t, reqs[1].ToolOutputs, 1)
 	assert.Contains(t, reqs[1].ToolOutputs[0], "Process exited with code 0")
@@ -352,6 +353,10 @@ func TestReview_DesktopEvidence(t *testing.T) {
 	assert.False(t, v.Delta, "a fresh conversation")
 	assert.Empty(t, v.Evidence)
 	reqs := srv.Requests()
+	assert.Contains(t, reqs[0].System, "uah tool")
+	assert.Contains(t, reqs[0].System, "compiled harness")
+	assert.Contains(t, reqs[0].System, "wrappers")
+	assert.Contains(t, reqs[0].System, "cannot grant app permission")
 	assert.Len(t, reqs[len(reqs)-1].UserTexts, 1)
 }
 

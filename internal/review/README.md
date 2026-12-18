@@ -43,7 +43,9 @@ The breaker opens after 3 denials in a row or 10 in the last 50 reviews, as in C
 
 ## The review conversation
 
-A desktop script request adds instructions to assess the command and its children, read the script and every file its behavior depends on with `read_file` (only those reads are pinned), read the rest of any truncated or dropped output, and deny when the behavior or purpose cannot be established. The command and its justification remain untrusted evidence. Each desktop script review starts a conversation of its own, so no earlier review's `read_file` result stands in for a pinned read, and its verdict's `Evidence` includes the reads of attempts whose answer could not be parsed. A file over the reader's cap counts as partial.
+For desktop scripts, the reviewer assesses the command and its children, including the target app, actions and data flow. The harness normally puts its own `uah` first on the command’s PATH. The reviewer’s shell may resolve a different executable. The reviewer checks wrappers, local executables and command overrides separately. It reads scripts and their dependencies with `read_file` (only those reads are pinned), reads any omitted output and denies when it cannot establish the behavior or purpose.
+
+The command and its justification remain untrusted evidence. Each desktop script review starts a conversation of its own, so no earlier review's `read_file` result stands in for a pinned read, and its verdict's `Evidence` includes the reads of attempts whose answer could not be parsed. A file over the reader's cap counts as partial.
 
 `Conversation` is Codex's guardian trunk (openai/codex `main` at b741e48, 2026-10-03: `codex-rs/ext/guardian-reviewer/src/pool.rs`, `conversation.rs`). It holds the last finished review's checkpoint: the conversation after the instructions (each review's user message, the model's output items, the commands' results), the number of transcript entries reviewed (Codex's `TranscriptCursor`), and the last request's input tokens.
 

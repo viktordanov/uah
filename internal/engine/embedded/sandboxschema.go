@@ -19,9 +19,11 @@ const (
 
 // desktopNote ends Bash's description only when the run offers scripted
 // Computer Use; the shared bridge context never names it.
-const desktopNote = " To script predictable desktop actions, set computer_use:true and a justification on this foreground call; " +
-	"only that command can list and call `uah tool call computer_use`. Run actions sequentially, start with `inspect`, " +
-	"stop on errors and check each result. Use the direct computer_use tool for images."
+const desktopNote = " For predictable desktop steps, use one foreground call with computer_use:true and a justification. " +
+	"Use the supplied schema. Prefer `uah tool call computer_use '<json>'` without wrappers. Start with `inspect`, " +
+	"run actions sequentially and check each result. For repeated work, verify one item before looping over the remaining authorized targets. " +
+	"Use fresh, unique matches. If needed, poll `inspect` briefly for the expected state. Stop on errors, ambiguity, timeout or required confirmation. " +
+	"Print concise results. Use the direct computer_use tool for images."
 
 func bashWithDesktop(t llm.Tool) llm.Tool {
 	params := maps.Clone(t.Parameters)
