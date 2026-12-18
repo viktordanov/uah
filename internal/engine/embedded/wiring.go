@@ -263,16 +263,8 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		builder.AddTool(t)
 	}
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
-	// The auto-reviewer learns which texts are the user's as the store
-	// records them, before any request can carry them, and takes a request
-	// as its view when the store records the response, before the
-	// prefetcher starts its calls' decisions.
-	// The run's first inputs were stored before the observer. Inputs the
-	// transcript did not see stored (from before the session was reopened,
-	// another process's run, a failed start) are never the user's: their
-	// provenance is unknown (an older release, a subagent's parent model).
-	view.resume(s.opened)
-	view.seed(s.early, s.cuts.Hides)
+	// The auto-reviewer takes a request as its view when the store records
+	// the response, before the prefetcher starts its calls' decisions.
 	viewID := s.store.AddObserver(view.record)
 	snapshotID := s.store.AddObserver(prefetch.snapshot)
 	observerID := s.store.AddObserver(obs.observe)

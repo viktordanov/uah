@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -230,19 +231,19 @@ func TestAutoReviewAfterClear(t *testing.T) {
 	}
 }
 
-// TestAutoReviewSeesAnswersNotReopenedHistory: the reviewer gets the
-// user's answer to the agent's question, read from the stored question
-// job. After a new engine reopens the session, the earlier input and answer
-// have no recorded provenance, so the reviewer does not take them for the
-// user's: it sees only what this process recorded, as a reopened reviewer
-// started empty before.
-func TestAutoReviewSeesAnswersNotReopenedHistory(t *testing.T) {
+// TestAutoReviewStampsSurviveReopen: the reviewer gets the user's message
+// and their answer to the agent's question as the user's, by the stamps
+// the session stores with them. A new engine that reopens the session
+// still trusts them; a log from before stamps (here, the same log without
+// them) does not, though the reviewer still reads them as context.
+func TestAutoReviewStampsSurviveReopen(t *testing.T) {
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
 	requireScriptSandbox(t)
 	deny := `{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"Not asked for."}`
 	e := newEnv(t, askCall(migrationQuestions), fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"},
+		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"},
 		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"})
 	reviews := func() []string {
 		var out []string
@@ -272,18 +273,40 @@ func TestAutoReviewSeesAnswersNotReopenedHistory(t *testing.T) {
 	id := s.ID()
 	require.NoError(t, s.Close())
 
-	eng = bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.AskUser = nil, true, true })
-	s, err = session.Open(t.Context(), eng, session.Options{ID: id, Resumed: true, Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
-	require.NoError(t, err)
-	defer s.Close()
-	ev = &events{t: t, s: s}
-	_, err = s.Submit("Try again")
-	require.NoError(t, err)
-	ev.finished()
+	reopen := func(text string) string {
+		t.Helper()
+		eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.AskUser = nil, true, true })
+		s, err := session.Open(t.Context(), eng, session.Options{ID: id, Resumed: true, Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+		require.NoError(t, err)
+		defer s.Close()
+		ev := &events{t: t, s: s}
+		_, err = s.Submit(text)
+		require.NoError(t, err)
+		ev.finished()
+		all := reviews()
+
+		return all[len(all)-1]
+	}
+	again := reopen("Try again")
 	require.Len(t, reviews(), 2)
-	require.NotContains(t, reviews()[1], "Plan the migration in Notes", "the reopened session's earlier words are not the user's")
-	require.NotContains(t, reviews()[1], "Answer: Rename in place")
-	require.Contains(t, reviews()[1], "Try again")
+	require.Contains(t, again, "] user: Plan the migration in Notes", "the reopened session's stamped words are still the user's")
+	require.Contains(t, again, "] user: Question: How should the users table change?")
+	require.Contains(t, again, "] user: Try again")
+
+	// The same log as an older release wrote it: no stamps.
+	path := filepath.Join(e.StateDir, "sessions", id+".session.jsonl")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	stripped := regexp.MustCompile(`,?"(Origin|stamp)":"[^"]*"`).ReplaceAll(data, nil)
+	require.NotEqual(t, data, stripped)
+	require.NoError(t, os.WriteFile(path, stripped, 0o600))
+	old := reopen("One more time")
+	require.Len(t, reviews(), 3)
+	require.NotContains(t, old, "] user: Plan the migration in Notes", "an unstamped log's words are not the user's")
+	require.Contains(t, old, "] context: Plan the migration in Notes", "but the reviewer still reads them")
+	require.NotContains(t, old, "] user: Question:")
+	require.Contains(t, old, "Rename in place", "the answer is still visible, untrusted")
+	require.Contains(t, old, "] user: One more time")
 	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
 }
 

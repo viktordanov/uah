@@ -33,12 +33,19 @@ func TestHashLeavesOutOrigin(t *testing.T) {
 	marked := []llm.Item{
 		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "heartbeat", Origin: llm.OriginHeartbeat}},
 		SummaryMessage("the summary"),
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "the user's", Origin: "user"}},
+		{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "q", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "{}"}}, Origin: "user-answer:00"}},
 	}
 	plain := make([]llm.Item, len(marked))
 	for i, item := range marked {
-		m := item.Data.(llm.Message)
-		m.Origin = ""
-		plain[i] = llm.Item{Type: item.Type, Data: m}
+		switch v := item.Data.(type) {
+		case llm.Message:
+			v.Origin = ""
+			plain[i] = llm.Item{Type: item.Type, Data: v}
+		case llm.ToolResult:
+			v.Origin = ""
+			plain[i] = llm.Item{Type: item.Type, Data: v}
+		}
 	}
 	for _, fingerprint := range []func([]llm.Item) (string, error){Hash, Shape} {
 		got, err := fingerprint(marked)
@@ -79,20 +86,5 @@ func TestShortenedMessagesAreUahs(t *testing.T) {
 		if whole := m.Text == "short"; whole != (m.Origin == "") {
 			t.Fatalf("kept %q has Origin %q", m.Text[:min(len(m.Text), 20)], m.Origin)
 		}
-	}
-}
-
-// TestOrphanResult reads back a note's call ID and output, and only from a
-// note compaction wrote.
-func TestOrphanResult(t *testing.T) {
-	note := orphanNote(llm.ToolResult{CallID: "c1", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "line one\nline two"}}})
-	id, output, ok := OrphanResult(note.Data.(llm.Message))
-	if !ok || id != "c1" || output != "line one\nline two" {
-		t.Fatalf("OrphanResult = %q, %q, %v", id, output, ok)
-	}
-	same := note.Data.(llm.Message)
-	same.Origin = ""
-	if _, _, ok := OrphanResult(same); ok {
-		t.Fatal("a user's message with a note's words is not a note")
 	}
 }

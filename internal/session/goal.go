@@ -364,8 +364,9 @@ func TaskText(id, text string) string {
 }
 
 // hold gives the agent a goal message with the next run, as Inject does.
+// Each records a change the user made (/goal), so it is stamped as theirs.
 func (s *Session) hold(text string) {
-	s.held = append(s.held, core.UserInput{ID: goalRecordPrefix + uuid.NewString(), Text: text})
+	s.held = append(s.held, core.UserInput{ID: goalRecordPrefix + uuid.NewString(), Text: text, Origin: OriginUser})
 }
 
 // changeGoal saves the goal and reports the change.

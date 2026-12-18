@@ -14,7 +14,7 @@ import (
 // or dispatches it directly when there are none to wait for.
 func (s *Session) onSubmit(c cmdSubmit) core.UserInput {
 	checking := s.hooks.jobs != nil && (s.hooks.runner.Has(hooks.UserPromptSubmit, "") || s.hooks.runner.Has(hooks.SessionStart, ""))
-	input := core.UserInput{ID: inputID(c.text, c.userBytes, checking), Text: c.text}
+	input := core.UserInput{ID: inputID(c.text, c.userBytes, checking), Text: c.text, Origin: UserOrigin(c.text, c.userBytes, checking)}
 	s.afterTool[input.ID] = c.when == SendAfterTool
 	s.emit(InputQueued{At: time.Now(), Input: input, AfterTool: s.afterTool[input.ID]})
 	s.hooks.stopStreak = 0

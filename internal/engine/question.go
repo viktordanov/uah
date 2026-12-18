@@ -3,8 +3,12 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -103,6 +107,34 @@ type QuestionPlan struct {
 	Questions []Question `json:"questions"`
 	Answers   Answers    `json:"answers"`
 	Skipped   bool       `json:"skipped,omitempty"`
+	// Stamp is AnswerOrigin of the call the user answered, set only when
+	// the user answered (AskUser), for the call's arguments and the plan's
+	// Result: the result carries it, so the
+	// auto-reviewer trusts the answers. A plan from before it has none.
+	Stamp string `json:"stamp,omitempty"`
+}
+
+// answerOrigin prefixes AnswerOrigin.
+const answerOrigin = "user-answer:"
+
+// AnswerOrigin stamps the result of a request_user_input call the user
+// answered (llm.ToolResult.Origin) with a digest of the call's arguments
+// and the result's text, so the stamp vouches for the answers only beside
+// that very question, and only for that very text: a result shortened or
+// rewritten after it was stamped is not the user's.
+func AnswerOrigin(arguments, result string) string {
+	h := sha256.New()
+	for _, s := range []string{arguments, result} {
+		h.Write([]byte(strconv.Itoa(len(s)) + ":" + s))
+	}
+
+	return answerOrigin + hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// AnsweredBy reports whether a result's Origin says the user answered the
+// call with these arguments with this text.
+func AnsweredBy(origin, arguments, result string) bool {
+	return strings.HasPrefix(origin, answerOrigin) && origin == AnswerOrigin(arguments, result)
 }
 
 // Result is the plan's result for the model.

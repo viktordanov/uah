@@ -18,6 +18,10 @@ const (
 	// EntryResult is a tool call's short result, such as "exit 1", without
 	// its output.
 	EntryResult Kind = "result"
+	// EntryContext is a user-role message the user did not write, such as
+	// a compaction's summary or note, a report or a hook's reason: what the
+	// agent read, untrusted.
+	EntryContext Kind = "context"
 )
 
 // Entry is one entry of a session's transcript.
@@ -156,7 +160,7 @@ func render(entries []numbered, dropped int, task bool, l Limits) string {
 }
 
 // oneLine escapes the line breaks of untrusted text.
-var oneLine = strings.NewReplacer("\r\n", `\n`, "\n", `\n`, "\r", `\r`, "\u2028", `\u2028`, "\u2029", `\u2029`, "\x85", `\x85`)
+var oneLine = strings.NewReplacer("\r\n", `\n`, "\n", `\n`, "\r", `\r`, "\u2028", `\u2028`, "\u2029", `\u2029`, "\u0085", `\u0085`)
 
 // line is an entry as the reviewer reads it.
 func line(e numbered, l Limits) string {
@@ -165,16 +169,20 @@ func line(e numbered, l Limits) string {
 		text = truncate(strings.TrimSpace(text), limit)
 	}
 	if e.Kind != EntryUser {
-		// A call's or result's text is untrusted: on one line, it cannot
-		// start an entry of its own, such as a user line.
+		// Everything but the user's words is untrusted: on one line, with
+		// its tool's name, it cannot start an entry of its own, such as a
+		// user line.
 		text = oneLine.Replace(text)
 	}
+	tool := oneLine.Replace(e.Tool)
 	switch e.Kind {
 	case EntryUser:
 		return fmt.Sprintf("[%d] user: %s\n", e.at+1, text)
+	case EntryContext:
+		return fmt.Sprintf("[%d] context: %s\n", e.at+1, text)
 	case EntryResult:
-		return fmt.Sprintf("[%d] tool %s result: %s\n", e.at+1, e.Tool, text)
+		return fmt.Sprintf("[%d] tool %s result: %s\n", e.at+1, tool, text)
 	default:
-		return fmt.Sprintf("[%d] tool %s call: %s\n", e.at+1, e.Tool, text)
+		return fmt.Sprintf("[%d] tool %s call: %s\n", e.at+1, tool, text)
 	}
 }

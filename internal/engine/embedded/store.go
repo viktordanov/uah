@@ -42,10 +42,7 @@ type runStore struct {
 	boundary       clearBoundary
 	recoveredClear *liveClear
 	// early includes retried notifications persisted by a failed startup.
-	early []sessionstore.Item
-	// opened is the store's last sequence when the run opened it, before
-	// its first inputs.
-	opened   sessionstore.Sequence
+	early    []sessionstore.Item
 	borrowed int // leading notifications already counted in boundary
 }
 
@@ -94,9 +91,8 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	if err := log.open(ctx, id); err != nil {
 		return runStore{}, err
 	}
-	opened := log.head.seq
 	records = survivingClears(records, log.items, cuts)
-	state := runStore{store: ck, log: log, prefix: prefix, id: id, restored: restored, records: records, cuts: cuts, opened: opened}
+	state := runStore{store: ck, log: log, prefix: prefix, id: id, restored: restored, records: records, cuts: cuts}
 	messages = w.startupMessages(ctx, req, &state, messages, opts)
 	var early []sessionstore.Item
 	if !slices.ContainsFunc(restored.Operations, func(op operation.Operation) bool { return !finalOperation(op.Status) }) {

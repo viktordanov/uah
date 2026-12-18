@@ -164,18 +164,26 @@ func (r Record) keepTokens() int {
 }
 
 // Hash fingerprints items with their tool outputs; a record from before
-// Shape applies only to the history whose Hash it has. A message's Origin
-// is left out: it says who wrote the message, not what the history is, and
-// a record saved before messages had one still matches.
+// Shape applies only to the history whose Hash it has. A message's or a
+// result's Origin is left out: it says who wrote it, not what the history
+// is, and a record saved before items had one still matches.
 func Hash(items []llm.Item) (string, error) {
 	sum := sha256.New()
 	for _, item := range items {
 		if ClearProgress(item) {
 			item.ProviderID = ""
 		}
-		if m, ok := item.Data.(llm.Message); ok && m.Origin != "" {
-			m.Origin = ""
-			item.Data = m
+		switch v := item.Data.(type) {
+		case llm.Message:
+			if v.Origin != "" {
+				v.Origin = ""
+				item.Data = v
+			}
+		case llm.ToolResult:
+			if v.Origin != "" {
+				v.Origin = ""
+				item.Data = v
+			}
 		}
 		b, err := json.Marshal(item)
 		if err != nil {
@@ -517,31 +525,9 @@ func orphanNote(r llm.ToolResult) llm.Item {
 
 	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{
 		Role:   llm.RoleUser,
-		Text:   fmt.Sprintf(orphanPrefix+"%s"+orphanSuffix+"%s", r.CallID, strings.Join(text, "\n")),
+		Text:   fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
 		Origin: Origin,
 	}}
-}
-
-const (
-	orphanPrefix = "Output of the earlier tool call "
-	orphanSuffix = ", which the summary covers:\n"
-)
-
-// OrphanResult is the call ID and output of a note compaction wrote for a
-// result whose call the summary covers (orphanNote); ok is false for any
-// other message, also one with the same words that compaction did not
-// write. What it returns is a tool's output: untrusted.
-func OrphanResult(m llm.Message) (callID, output string, ok bool) {
-	if m.Origin != Origin || m.Role != llm.RoleUser {
-		return "", "", false
-	}
-	rest, ok := strings.CutPrefix(m.Text, orphanPrefix)
-	if !ok {
-		return "", "", false
-	}
-	callID, output, ok = strings.Cut(rest, orphanSuffix)
-
-	return callID, output, ok
 }
 
 // CoverableKeeping is Coverable leaving the last calls tool calls, with

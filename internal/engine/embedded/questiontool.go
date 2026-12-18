@@ -168,7 +168,11 @@ func (t questionTranslator) decide(ctx context.Context, call llm.ToolCall) submi
 	case err != nil && !skipped:
 		return refuse(tool.ErrorStatus(questionCanceled, 0))
 	}
-	data, err := json.Marshal(engine.QuestionPlan{Questions: questions, Answers: answers, Skipped: skipped})
+	plan := engine.QuestionPlan{Questions: questions, Answers: answers, Skipped: skipped}
+	if !skipped {
+		plan.Stamp = engine.AnswerOrigin(call.Arguments, plan.Result()) // the user's answers to this very call
+	}
+	data, err := json.Marshal(plan)
 	if err != nil {
 		return refuse(tool.ErrorStatus(fmt.Sprintf("failed to encode the answers: %v", err), 0))
 	}
@@ -235,6 +239,12 @@ func (questionTranslator) TranslateResult(callID string, status tool.CallStatus,
 		text(questionCanceled)
 	case operation.StatusCompleted:
 		text(state.TerminalResult)
+		// The stamp the plan kept when the user answered; a cut result may
+		// not hold every answer, so it vouches for none.
+		var plan engine.QuestionPlan
+		if !state.ResultTruncated && json.Unmarshal(state.Plan.Data, &plan) == nil && !plan.Skipped {
+			result.Origin = plan.Stamp
+		}
 	}
 
 	return result, nil

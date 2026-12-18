@@ -13,9 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
-	"github.com/viktordanov/uah-core/harness/operation"
 	coresession "github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
@@ -23,11 +21,9 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
-	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
-	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/review"
 	"github.com/viktordanov/uah/internal/session"
@@ -38,86 +34,44 @@ import (
 // trims them to its own budget.
 const keepEntries = 200
 
-// keepInputs is how many of the session's latest external inputs the
-// transcript classifies; an older one left in a request is left out.
-const keepInputs = 2000
-
 // keepPending is how many requests sent and not yet stored the transcript
-// holds; keepAnswers how many verified answers.
-const (
-	keepPending = 16
-	keepAnswers = 500
-)
-
-// keepCalls is how many call IDs the transcript remembers seeing, and how
-// many reused ones (transcript.reused).
-const keepCalls = 10000
+// holds.
+const keepPending = 16
 
 // transcript is what the auto-reviewer sees of a session: the latest turn
 // request the session sent, with its response, once the session stores
 // that response (record), so before any of its calls is decided, and never
-// a response the coordinator dropped, such as one a steer superseded. Its
-// user messages and answers to the agent's questions are trusted; its tool
-// calls and their short results, without output, are not. A /clear, a
-// compaction or a rewind changes the next request, so the view follows
-// what the main agent knows with no hook of its own: what the request no
-// longer holds, the reviewer no longer sees, and input a clear keeps is in
-// it.
+// a response the coordinator dropped, such as one a steer superseded. A
+// /clear, a compaction or a rewind changes the next request, so the view
+// follows what the main agent knows with no hook of its own: what the
+// request no longer holds, the reviewer no longer sees, and input a clear
+// keeps is in it.
 //
-// The request's user-role messages are not all the user's: a compaction
-// summary, a report, a hook's reason or a note is uah's. The store records
-// every external input, in order, before a request can carry it (record),
-// with the user's words in it when there are any. A request's message is
-// the latest recorded input with its text: n messages with one text are
-// the last n inputs with it, so an older user message never vouches for
-// newer text of uah's. A message no recorded input explains is left out.
-// The answers to the agent's questions are the user's when the store
-// recorded the question's completed job (the questions the user saw, after
-// any hook's change, and the answers): a request_user_input result in the
-// request counts only with that call ID and that exact text, matched to
-// the jobs as messages are to inputs. A compaction's note of a result
-// whose call it covered is uah's, as the summary is. Only what the store
-// recorded before the request was sent counts.
+// Trust is by stamp alone, never by matching text. A user-role message is
+// the user's only in the span its stamp names (session.UserSpan), which
+// uah sets only on a message the user submitted, as it stores the input;
+// a request_user_input result is the user's answer only when it carries the
+// stamp the plan kept when the user answered that very call
+// (engine.AnsweredBy). The store keeps the stamps, so a reopened session's
+// history has them, and a log from before them has none: nothing in it is
+// the user's. Every other user-role message (a compaction's summary, note
+// or shortened message, a report, a hook's reason, a heartbeat) and every
+// unstamped answer is untrusted context, so a restriction in it still
+// reaches the reviewer and an approval in it authorizes nothing.
 //
 // It also holds the session's review conversation, which continues across
 // the session's runs while the view only grows (Base).
 type transcript struct {
 	mu     sync.Mutex
 	limits review.Limits
-	// inputs are the session's latest external inputs, oldest first;
-	// lastSeq is the store sequence of the last one recorded.
-	inputs  []recordedInput
-	lastSeq sessionstore.Sequence
-	// observed is the last store sequence the transcript saw.
-	observed sessionstore.Sequence
-	// asked are the question jobs the transcript saw submitted, kept after
-	// they complete so a rewind of the completion alone keeps them; askedOrder
-	// bounds them.
-	asked      map[operation.ID]bool
-	askedOrder []operation.ID
 	// pending are the turn requests sent whose responses the session has
 	// not stored yet, oldest first; runs counts the runs that sent them.
 	pending []sentRequest
 	runs    uint64
-	// answers are the verified answers to the agent's questions, by the
-	// digest of the result that carries them, each key's oldest first;
-	// answerOrder is their keys in the order recorded, one per answer.
-	answers     map[[sha256.Size]byte][]recordedAnswer
-	answerOrder [][sha256.Size]byte
-	// calls are the call IDs the transcript saw, in a request's input or
-	// a stored response's output, with the tool (the question tool once
-	// any call with the ID was a question); reused are those more than one
-	// call had, so a result under one may be any of them and verifies no
-	// answer. A rewind, a clear or a reopen forgets neither: an ID once
-	// reused stays so. callOrder and reusedOrder bound them, and an ID
-	// either forgets loses its answers, so none outlives its provenance.
-	calls       map[string]string
-	callOrder   []string
-	reused      map[string]bool
-	reusedOrder []string
 	// details are the calls' short results, by call ID.
 	details map[string]string
-	// viewSeq is the store sequence of the request the view is from.
+	// viewSeq is the store sequence of the request the view is from: an
+	// older request never replaces a newer view.
 	viewSeq sessionstore.Sequence
 	// view is the latest stored request's entries; chain is the digest of
 	// all of their identities, count how many there were.
@@ -130,24 +84,6 @@ type transcript struct {
 	onUserRun uint64
 
 	conv review.Conversation
-}
-
-// recordedInput is an external input as a request carries it: the
-// digests of its text, also without the pasted images' tags the request
-// loses (withImages), and the user's words in it, if any.
-type recordedInput struct {
-	id         string
-	seq        sessionstore.Sequence
-	text, bare [sha256.Size]byte
-	user       *review.Entry
-}
-
-// recordedAnswer is an answered question's text for the reviewer, and the
-// store sequence of its job's status.
-type recordedAnswer struct {
-	seq    sessionstore.Sequence
-	text   string
-	callID string
 }
 
 // sentRequest is a turn request's input, with its response's ID and
@@ -166,213 +102,12 @@ func newTranscript(limits review.Limits) *transcript {
 	return &transcript{limits: limits}
 }
 
-// record follows the session store (a store observer): it records each
-// external input and each answered question, and makes a stored
-// response's request the view.
+// record follows the session store (a store observer): a stored model
+// response makes its request the view (stored).
 func (t *transcript) record(_ coresession.ID, item sessionstore.Item) {
-	t.mu.Lock()
-	t.observed = max(t.observed, item.Sequence)
-	t.mu.Unlock()
-	switch v := item.Data.(type) {
-	case inbox.Input:
-		if v.Kind != inbox.InputExternal {
-			return
-		}
-		var text string
-		if json.Unmarshal(v.Payload, &text) != nil {
-			return
-		}
-		t.input(item.Sequence, string(v.ID), text)
-	case sessionstore.ToolCallStatus:
-		t.answered(item.Sequence, v)
-	case sessionstore.ModelResponse:
+	if v, ok := item.Data.(sessionstore.ModelResponse); ok {
 		t.stored(v.TurnID, v.Response)
 	}
-}
-
-// seed forgets what a rewind hid, also one another process made, and
-// records the inputs and answers among items (the run's first inputs) that
-// the transcript has not recorded yet, without those a rewind hid.
-func (t *transcript) seed(items []sessionstore.Item, hides func(uint64) bool) {
-	t.mu.Lock()
-	t.pruneLocked(hides)
-	last := t.lastSeq
-	t.mu.Unlock()
-	for _, it := range items {
-		if it.Sequence <= last || hides(uint64(it.Sequence)) {
-			continue
-		}
-		switch it.Data.(type) {
-		case inbox.Input, sessionstore.ToolCallStatus:
-			t.record("", it)
-		}
-	}
-}
-
-// resume starts a run whose store held items up to opened: when the
-// transcript did not see all of them (the session was reopened, another
-// process ran it, or a run failed to start after storing its inputs), it
-// cannot tell whose the unseen inputs are, so it forgets every input and
-// answer, and no earlier message is the user's.
-func (t *transcript) resume(opened sessionstore.Sequence) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.observed != opened {
-		t.inputs, t.answers, t.answerOrder, t.asked, t.askedOrder = nil, nil, nil, nil, nil
-	}
-	t.observed, t.lastSeq = opened, opened
-}
-
-// pruneLocked forgets the inputs and answers a rewind hid.
-func (t *transcript) pruneLocked(hides func(uint64) bool) {
-	hidden := func(seq sessionstore.Sequence) bool { return seq != 0 && hides(uint64(seq)) }
-	t.inputs = slices.DeleteFunc(t.inputs, func(in recordedInput) bool { return hidden(in.seq) })
-	for key, as := range t.answers {
-		if as = slices.DeleteFunc(as, func(a recordedAnswer) bool { return hidden(a.seq) }); len(as) == 0 {
-			delete(t.answers, key)
-		} else {
-			t.answers[key] = as
-		}
-	}
-	type occurrence struct {
-		seq sessionstore.Sequence
-		key [sha256.Size]byte
-	}
-	var order []occurrence
-	for key, as := range t.answers {
-		for _, a := range as {
-			order = append(order, occurrence{a.seq, key})
-		}
-	}
-	slices.SortStableFunc(order, func(a, b occurrence) int { return cmp.Compare(a.seq, b.seq) })
-	t.answerOrder = t.answerOrder[:0]
-	for _, o := range order {
-		t.answerOrder = append(t.answerOrder, o.key)
-	}
-}
-
-// answered records the answers of a completed request_user_input job,
-// keyed by the result the request carries.
-//
-// Only a job the transcript saw submitted counts: one restored from before
-// a reopen completes from a plan the user answered then, whose provenance
-// the transcript cannot tell.
-func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.ToolCallStatus) {
-	for _, op := range status.Operations {
-		if op.Type != operation.TypeRemoteJob {
-			continue
-		}
-		state, err := operation.DecodeRemoteJobState(op)
-		if err != nil || state.Plan.Type != engine.QuestionPlanType {
-			continue
-		}
-		if op.Status != operation.StatusCompleted {
-			t.mu.Lock()
-			if t.asked == nil {
-				t.asked = map[operation.ID]bool{}
-			}
-			if !t.asked[op.ID] {
-				t.asked[op.ID] = true
-				t.askedOrder = append(t.askedOrder, op.ID)
-				if drop := len(t.askedOrder) - keepAnswers; drop > 0 {
-					for _, id := range t.askedOrder[:drop] {
-						delete(t.asked, id)
-					}
-					t.askedOrder = slices.Delete(t.askedOrder, 0, drop)
-				}
-			}
-			t.mu.Unlock()
-
-			continue
-		}
-		t.mu.Lock()
-		asked := t.asked[op.ID]
-		t.mu.Unlock()
-		if !asked || state.ResultTruncated {
-			continue // not submitted in this lifetime, or a truncated result that may not hold every answer
-		}
-		var plan engine.QuestionPlan
-		if json.Unmarshal(state.Plan.Data, &plan) != nil {
-			continue
-		}
-		text := answeredText(engine.QuestionsAnswered{Questions: plan.Questions, Answers: plan.Answers})
-		if text == "" {
-			continue
-		}
-		text = review.Entry{Kind: review.EntryUser, Text: text}.Bounded(t.limits).Text
-		result := llm.ToolResult{CallID: status.CallID, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: state.TerminalResult}}}
-		t.mu.Lock()
-		if seq == 0 || seq > t.lastSeq {
-			t.lastSeq = max(t.lastSeq, seq)
-			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text, callID: status.CallID})
-		}
-		t.mu.Unlock()
-	}
-}
-
-func (t *transcript) answerLocked(key [sha256.Size]byte, a recordedAnswer) {
-	if t.answers == nil {
-		t.answers = map[[sha256.Size]byte][]recordedAnswer{}
-	}
-	t.answers[key] = append(t.answers[key], a)
-	t.answerOrder = append(t.answerOrder, key)
-	if drop := len(t.answerOrder) - keepAnswers; drop > 0 {
-		for _, k := range t.answerOrder[:drop] {
-			if as := t.answers[k]; len(as) > 1 {
-				t.answers[k] = as[1:]
-			} else {
-				delete(t.answers, k)
-			}
-		}
-		t.answerOrder = slices.Delete(t.answerOrder, 0, drop)
-	}
-}
-
-// latest is which of n recorded things, oldest first, the j-th of k
-// occurrences in a request is: the last k, in order; negative when fewer
-// than k were recorded and it is one of the older occurrences.
-func latest(n, k, j int) int {
-	return n - k + j
-}
-
-// resultKey is the digest of a result as a request carries it: its call
-// ID and its one text output; zero for any other result.
-func resultKey(r llm.ToolResult) [sha256.Size]byte {
-	if len(r.Output) != 1 || r.Output[0].Kind != llm.ToolResultText {
-		return [sha256.Size]byte{}
-	}
-
-	return sha256.Sum256([]byte(r.CallID + "\x00" + r.Output[0].Value))
-}
-
-// input records an external input.
-func (t *transcript) input(seq sessionstore.Sequence, id, text string) {
-	in := recordedInput{id: id, seq: seq, text: sha256.Sum256([]byte(text))}
-	bare, _ := images.Split(text)
-	in.bare = sha256.Sum256([]byte(bare))
-	if words, _ := images.Split(userWords(id, text)); words != "" {
-		e := review.Entry{Kind: review.EntryUser, Text: words}.Bounded(t.limits)
-		in.user = &e
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if seq != 0 && seq <= t.lastSeq {
-		return // seeded already
-	}
-	t.lastSeq = max(t.lastSeq, seq)
-	t.inputs = append(t.inputs, in)
-	if drop := len(t.inputs) - keepInputs; drop > 0 {
-		t.inputs = slices.Delete(t.inputs, 0, drop)
-	}
-}
-
-// rewound forgets the inputs and answers a rewind dropped, the store
-// sequences from to to, so a later message with the same text as a dropped
-// input is not taken for it.
-func (t *transcript) rewound(from, to uint64) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.pruneLocked(func(seq uint64) bool { return seq >= from && seq <= to })
 }
 
 // userWords is the user's own words in an external input, "" when it
@@ -451,9 +186,8 @@ func (t *transcript) openRun() (sending func(context.Context, llm.Request), seen
 		defer t.mu.Unlock()
 		// A request the coordinator already superseded (canceled), or one
 		// older than the view, must not replace a newer view.
-		t.callsLocked(req.Input, false)
 		if !closed && ctx.Err() == nil && cursor.Sequence >= t.viewSeq {
-			t.viewLocked(req.Input, nil, cursor.Sequence)
+			t.viewLocked(req.Input, nil)
 			t.viewSeq = cursor.Sequence
 		}
 	}
@@ -484,7 +218,6 @@ func (t *transcript) seen(req llm.Request, resp llm.Response) {
 }
 
 func (t *transcript) seenLocked(p sentRequest) {
-	t.callsLocked(p.input, false)
 	t.pending = append(t.pending, p)
 	if drop := len(t.pending) - keepPending; drop > 0 {
 		t.pending = slices.Delete(t.pending, 0, drop)
@@ -500,7 +233,6 @@ func (t *transcript) seenLocked(p sentRequest) {
 func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.callsLocked(resp.Output, true)
 	for i := len(t.pending) - 1; i >= 0; i-- {
 		p := t.pending[i]
 		if turn != "" && p.turn != "" {
@@ -510,81 +242,15 @@ func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 		} else if !sameResponse(p.id, p.output, resp) {
 			continue
 		}
-		t.viewLocked(p.input, p.output, p.seq)
+		t.viewLocked(p.input, p.output)
 		t.viewSeq = max(t.viewSeq, p.seq)
 		t.pending = nil
 
 		return
 	}
 	if slices.ContainsFunc(resp.Output, func(it llm.Item) bool { return it.Type == llm.ItemToolCall }) {
-		t.viewLocked(nil, nil, 0)
+		t.viewLocked(nil, nil)
 		t.pending = nil
-	}
-}
-
-// callsLocked notes the calls among items: one whose ID two of them have,
-// or, when they are new (a stored response's output), one whose ID the
-// transcript saw before, is reused.
-func (t *transcript) callsLocked(items []llm.Item, fresh bool) {
-	here := map[string]bool{}
-	for _, item := range items {
-		v, ok := item.Data.(llm.ToolCall)
-		if !ok || item.Type != llm.ItemToolCall {
-			continue
-		}
-		name, known := t.calls[v.CallID]
-		if here[v.CallID] || (fresh && known) {
-			t.reuseLocked(v.CallID)
-		}
-		here[v.CallID] = true
-		if name != engine.QuestionToolName {
-			if t.calls == nil {
-				t.calls = map[string]string{}
-			}
-			t.calls[v.CallID] = v.Name
-		}
-		if !known {
-			t.callOrder = append(t.callOrder, v.CallID)
-			if drop := len(t.callOrder) - keepCalls; drop > 0 {
-				for _, id := range t.callOrder[:drop] {
-					delete(t.calls, id)
-					t.forgetAnswersLocked(id)
-				}
-				t.callOrder = slices.Delete(t.callOrder, 0, drop)
-			}
-		}
-	}
-}
-
-func (t *transcript) reuseLocked(id string) {
-	if t.reused[id] {
-		return
-	}
-	if t.reused == nil {
-		t.reused = map[string]bool{}
-	}
-	t.reused[id] = true
-	t.reusedOrder = append(t.reusedOrder, id)
-	if drop := len(t.reusedOrder) - keepCalls; drop > 0 {
-		for _, old := range t.reusedOrder[:drop] {
-			delete(t.reused, old)
-			t.forgetAnswersLocked(old)
-		}
-		t.reusedOrder = slices.Delete(t.reusedOrder, 0, drop)
-	}
-}
-
-// forgetAnswersLocked drops the answers recorded under callID.
-func (t *transcript) forgetAnswersLocked(callID string) {
-	dropped := map[[sha256.Size]byte]bool{}
-	for k, as := range t.answers {
-		if as[0].callID == callID {
-			dropped[k] = true
-			delete(t.answers, k)
-		}
-	}
-	if len(dropped) > 0 {
-		t.answerOrder = slices.DeleteFunc(t.answerOrder, func(k [sha256.Size]byte) bool { return dropped[k] })
 	}
 }
 
@@ -597,9 +263,39 @@ func sameResponse(id string, output []llm.Item, resp llm.Response) bool {
 	return len(output) == 0 || &output[0] == &resp.Output[0] || reflect.DeepEqual(output, resp.Output)
 }
 
-// viewLocked makes the request's input and output the view, with what the
-// store recorded up to seq (0: all of it).
-func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Sequence) {
+// itemEntriesLocked is an item's entries, with the calls seen so far by
+// ID (a call adds itself). inInput says the item is in the request's
+// input, and ids counts the input's calls by ID: a stamped answer counts
+// only in the input, beside the one call there with its ID.
+func (t *transcript) itemEntriesLocked(item llm.Item, calls map[string]llm.ToolCall, inInput bool, ids map[string]int) []identified {
+	switch v := item.Data.(type) {
+	case llm.Message:
+		var out []identified
+		for _, e := range messageEntries(v) {
+			out = append(out, identified{e, []string{e.Text}})
+		}
+
+		return out
+	case llm.ToolCall:
+		if item.Type != llm.ItemToolCall {
+			return nil
+		}
+		calls[v.CallID] = v
+
+		return []identified{{review.Entry{Kind: review.EntryCall, Tool: v.Name, Text: v.Arguments}, []string{v.CallID, v.Name, v.Arguments}}}
+	case llm.ToolResult:
+		if item.Type != llm.ItemToolResult {
+			return nil
+		}
+
+		return t.resultEntriesLocked(v, calls[v.CallID], inInput && ids[v.CallID] == 1)
+	}
+
+	return nil
+}
+
+// viewLocked makes the request's input and output the view.
+func (t *transcript) viewLocked(input, output []llm.Item) {
 	prev, prevCount := t.chain, t.count
 	var (
 		chain   [sha256.Size]byte
@@ -608,6 +304,7 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 		firstAt int
 		same    = prevCount == 0
 		calls   = map[string]llm.ToolCall{}
+		ids     = map[string]int{} // how many calls of the input have each ID
 	)
 	add := func(e review.Entry, identity ...string) {
 		h := sha256.New()
@@ -624,30 +321,14 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 			same = true
 		}
 	}
-	items := slices.Concat(input, output)
-	users := t.usersLocked(input, seq)
-	answers := t.answersLocked(items, len(input), seq)
-	for i, item := range items {
-		switch v := item.Data.(type) {
-		case llm.Message:
-			if e := users[i]; e != nil {
-				add(*e, e.Text)
-			} else if e, ok := t.orphanAnswerLocked(v); ok {
-				add(e, "orphan", e.Text)
-			}
-		case llm.ToolCall:
-			if item.Type != llm.ItemToolCall {
-				continue
-			}
-			calls[v.CallID] = v
-			add(review.Entry{Kind: review.EntryCall, Tool: v.Name, Text: v.Arguments}, v.CallID, v.Name, v.Arguments)
-		case llm.ToolResult:
-			if item.Type != llm.ItemToolResult {
-				continue
-			}
-			for _, e := range t.resultEntriesLocked(v, calls[v.CallID].Name, answers[i]) {
-				add(e.Entry, e.identity...)
-			}
+	for _, item := range input {
+		if v, ok := item.Data.(llm.ToolCall); ok && item.Type == llm.ItemToolCall {
+			ids[v.CallID]++
+		}
+	}
+	for i, item := range slices.Concat(input, output) {
+		for _, e := range t.itemEntriesLocked(item, calls, i < len(input), ids) {
+			add(e.Entry, e.identity...)
 		}
 	}
 	// Keep the short results the view can still show.
@@ -668,91 +349,31 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 	t.view, t.chain, t.count = view, chain, len(entries)
 }
 
-// usersLocked are the user's entries of the input's user-role messages,
-// by index: each message is the latest recorded input with its text, n
-// messages with one text the last n inputs with it, of those recorded up
-// to seq (0: all).
-func (t *transcript) usersLocked(input []llm.Item, seq sessionstore.Sequence) map[int]*review.Entry {
-	at := map[[sha256.Size]byte][]int{} // the input indexes of each text
-	for i, item := range input {
-		// A message uah wrote (llm.Message.Origin: a compaction's summary,
-		// note or ledger, a heartbeat) is never an input, so it does not
-		// take one's place in the matching, whatever its words.
-		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleUser && m.Origin == "" {
-			d := sha256.Sum256([]byte(m.Text))
-			at[d] = append(at[d], i)
-		}
-	}
-	if len(at) == 0 {
+// messageEntries are a user-role message's entries: the span its stamp
+// says the user wrote, without the MCP resources the message names, which
+// a server wrote, then the rest as context; all of it as context when it
+// has no user stamp. Other roles' messages are left out.
+func messageEntries(m llm.Message) []review.Entry {
+	if m.Role != llm.RoleUser {
 		return nil
 	}
-	recorded := map[[sha256.Size]byte][]*review.Entry{} // oldest first; nil for uah's
-	for _, in := range t.inputs {
-		if seq != 0 && in.seq > seq {
-			continue // recorded after the request was sent
+	span, ok := session.UserSpan(m.Text, m.Origin)
+	if !ok {
+		if strings.TrimSpace(m.Text) == "" {
+			return nil
 		}
-		recorded[in.text] = append(recorded[in.text], in.user)
-		if in.bare != in.text {
-			recorded[in.bare] = append(recorded[in.bare], in.user)
-		}
+
+		return []review.Entry{{Kind: review.EntryContext, Text: m.Text}}
 	}
-	users := map[int]*review.Entry{}
-	for d, indexes := range at {
-		ins := recorded[d]
-		for j, i := range indexes {
-			if k := latest(len(ins), len(indexes), j); k >= 0 && ins[k] != nil {
-				users[i] = ins[k]
-			}
-		}
+	var out []review.Entry
+	if words := mcp.WithoutResources(strings.Clone(span)); strings.TrimSpace(words) != "" {
+		out = append(out, review.Entry{Kind: review.EntryUser, Text: words})
+	}
+	if rest := strings.TrimSpace(m.Text[len(span):]); rest != "" {
+		out = append(out, review.Entry{Kind: review.EntryContext, Text: rest})
 	}
 
-	return users
-}
-
-// answersLocked are the verified answers the items' request_user_input
-// results carry, by index: each is the latest answer recorded up to seq
-// (0: all) with its text, n with one text the last n answers with it.
-// Results count only in the request's input, the first inputLen items, and
-// only when no other call there has their ID and no other call the
-// transcript saw ever had it (reused).
-func (t *transcript) answersLocked(items []llm.Item, inputLen int, seq sessionstore.Sequence) map[int]string {
-	if len(t.answers) == 0 {
-		return nil
-	}
-	at := map[[sha256.Size]byte][]int{}
-	names := map[string]string{} // each call ID's latest call's tool
-	calls := map[string]int{}    // how many calls of the request's input have each ID
-	for _, item := range items[:inputLen] {
-		if v, ok := item.Data.(llm.ToolCall); ok && item.Type == llm.ItemToolCall {
-			calls[v.CallID]++
-		}
-	}
-	for i, item := range items {
-		switch v := item.Data.(type) {
-		case llm.ToolCall:
-			if item.Type == llm.ItemToolCall {
-				names[v.CallID] = v.Name
-			}
-		case llm.ToolResult:
-			// A result whose call ID more than one call has may not be the
-			// question's: it verifies nothing.
-			if i < inputLen && item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName && calls[v.CallID] == 1 && !t.reused[v.CallID] {
-				d := resultKey(v)
-				at[d] = append(at[d], i)
-			}
-		}
-	}
-	answers := map[int]string{}
-	for d, indexes := range at {
-		recorded := slices.DeleteFunc(slices.Clone(t.answers[d]), func(a recordedAnswer) bool { return seq != 0 && a.seq > seq })
-		for j, i := range indexes {
-			if k := latest(len(recorded), len(indexes), j); k >= 0 {
-				answers[i] = recorded[k].text
-			}
-		}
-	}
-
-	return answers
+	return out
 }
 
 // identified is an entry with its identity in the view's chain.
@@ -762,35 +383,45 @@ type identified struct {
 	identity []string
 }
 
-// resultEntriesLocked are a result's entries: the verified answer it
-// carries, if any, then the result. An answer the transcript cannot verify
-// is still what the main agent reads: the reviewer gets it as the
-// question's result, untrusted, so a restriction in it is not lost, and an
-// approval in it authorizes nothing.
-func (t *transcript) resultEntriesLocked(r llm.ToolResult, tool, answer string) []identified {
-	if answer != "" {
-		return []identified{
-			{review.Entry{Kind: review.EntryUser, Text: answer}, []string{"answer", r.CallID, answer}},
-			{review.Entry{Kind: review.EntryResult, Tool: tool, Text: cmp.Or(t.details[r.CallID], "done")}, []string{r.CallID}},
-		}
+// resultEntriesLocked are a result's entries. A request_user_input result
+// stamped as the user's answer to that call (unique: the one call in the
+// input with its ID) is the user's answers, with the questions the call
+// asked, then its short result. Any other question's result is still what
+// the main agent reads: the reviewer gets its text as the result,
+// untrusted, so a restriction in it is not lost. Other results are short.
+func (t *transcript) resultEntriesLocked(r llm.ToolResult, call llm.ToolCall, unique bool) []identified {
+	short := identified{review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: cmp.Or(t.details[r.CallID], "done")}, []string{r.CallID}}
+	if call.Name != engine.QuestionToolName {
+		return []identified{short}
 	}
-	if text := resultText(r); tool == engine.QuestionToolName && text != "" {
-		return []identified{{review.Entry{Kind: review.EntryResult, Tool: tool, Text: text}, []string{r.CallID, text}}}
+	text := resultText(r)
+	if unique && engine.AnsweredBy(r.Origin, call.Arguments, text) {
+		answer := cmp.Or(answersText(call.Arguments, text), text)
+
+		return []identified{{review.Entry{Kind: review.EntryUser, Text: answer}, []string{"answer", r.CallID, answer}}, short}
+	}
+	if text == "" {
+		return []identified{short}
 	}
 
-	return []identified{{review.Entry{Kind: review.EntryResult, Tool: tool, Text: cmp.Or(t.details[r.CallID], "done")}, []string{r.CallID}}}
+	return []identified{{review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: text}, []string{r.CallID, text}}}
 }
 
-// orphanAnswerLocked is a compaction's note of a question's result whose
-// call the summary covers, as that question's untrusted result: a
-// restriction in the answer still reaches the reviewer.
-func (t *transcript) orphanAnswerLocked(m llm.Message) (review.Entry, bool) {
-	id, output, ok := compaction.OrphanResult(m)
-	if !ok || t.calls[id] != engine.QuestionToolName || output == "" {
-		return review.Entry{}, false
+// answersText is a stamped result's answers with the questions its call
+// asked, as answeredText words them; "" when either does not decode.
+func answersText(arguments, result string) string {
+	questions, err := parseQuestions(arguments)
+	if err != nil {
+		return ""
+	}
+	var answered struct {
+		Answers engine.Answers `json:"answers"`
+	}
+	if json.Unmarshal([]byte(result), &answered) != nil {
+		return ""
 	}
 
-	return review.Entry{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: output}, true
+	return answeredText(engine.QuestionsAnswered{Questions: questions, Answers: answered.Answers})
 }
 
 // resultText is a result's text outputs, one per line.

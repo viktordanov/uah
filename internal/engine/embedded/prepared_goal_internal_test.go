@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/goal"
@@ -32,7 +33,7 @@ func TestPreparedGoalSubmission(t *testing.T) {
 	require.Contains(t, taskPaths(pasted), "complete")
 	require.Equal(t, text, session.TaskText(pasted.ID, text))
 	var tr transcript
-	require.Empty(t, said(&tr, core.UserInput{ID: id, Text: text}))
+	require.Empty(t, users(said(&tr, userItem(text))), "the goal's continuation is uah's")
 	for _, m := range []core.UserInput{
 		{ID: record, Text: goal.UserSet("$triage @docs unrelated/main.go", goal.StatusPaused)},
 		{ID: record, Text: goal.UserCleared()},
@@ -47,9 +48,8 @@ func TestPreparedGoalSubmission(t *testing.T) {
 		require.Zero(t, used)
 	}
 	note := goal.UserSet("$triage @docs unrelated/main.go", goal.StatusPaused)
-	entries := said(&tr, core.UserInput{ID: record, Text: note})
-	require.Len(t, entries, 1)
-	require.Equal(t, note, entries[0].Text)
+	entries := users(said(&tr, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: note, Origin: session.OriginUser}}))
+	require.Equal(t, []string{note}, entries, "the user's goal change, stamped")
 	turn.Text = goal.Continuation(goal.Goal{Objective: "$triage @docs read api/main.go"})
 	require.True(t, mayNameSkill(turn))
 	require.Contains(t, taskPaths(turn), "api/main.go")

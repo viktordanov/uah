@@ -216,7 +216,7 @@ func (s *Session) restoreQueue(sc Sidecar, err error) {
 				n = sc.QueuedUserBytes[i]
 			}
 		}
-		in := core.UserInput{ID: inputID(text, n, false), Text: text}
+		in := core.UserInput{ID: inputID(text, n, false), Text: text, Origin: UserOrigin(text, n, false)}
 		s.queue = append(s.queue, in)
 		s.emit(InputQueued{At: time.Now(), Input: in})
 	}

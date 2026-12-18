@@ -10,6 +10,7 @@ import (
 	"github.com/viktordanov/uah-core/harness/tool"
 
 	"github.com/viktordanov/uah/internal/images"
+	uahsession "github.com/viktordanov/uah/internal/session"
 )
 
 // pastedImages rewrites a request with the images pasted into its user
@@ -65,7 +66,9 @@ func withImages(req llm.Request, dataURL func(ref string) (string, error)) llm.R
 		seen[msg.Text]++
 		occurrence := seen[msg.Text]
 		raw := msg.Text
-		msg.Text = text
+		// The tag lines end the message, so the user's span, if any, is
+		// still its start.
+		msg.Text, msg.Origin = text, uahsession.ClipOrigin(msg.Origin, len(text))
 		item.Data = msg
 		out = append(out, item)
 		for n, img := range imgs {
