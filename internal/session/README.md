@@ -24,7 +24,7 @@ A session owns its settings, a message queue, at most one live run, pending appr
 
 Each run passes the session’s child identity to the engine in `Options.Subagent`. A direct resume checks the saved parent and `subagent` source as well as the ID and launch options. An older child with a plain UUID can therefore hand new tool results to its parent and cannot acquire desktop access on resume.
 
-`Open` starts one goroutine, `loop`, that owns all session state. Methods that change the session (`Submit`, `SteerNow`, `SteerQueued`, `Interrupt`, `Withdraw`, `SetSettings`, `Compact`, `Rewind`, `Resolve`) send a command on the `in` channel and waits for the reply (`call[T]`). Engine callbacks do the same: the run's sink, `Start`'s result, `Wait`'s result, hook results, and approval requests all arrive as messages. So nothing else needs a lock, and `Events()` has exactly one writer.
+`Open` starts one goroutine, `loop`, that owns all session state. Methods that change the session (`Submit`, `SteerNow`, `SteerQueued`, `Interrupt`, `Withdraw`, `SetSettings`, `Compact`, `Rewind`, `Resolve`, `SetName`) send a command on the `in` channel and waits for the reply (`call[T]`). Engine callbacks do the same: the run's sink, `Start`'s result, `Wait`'s result, hook results, and approval requests all arrive as messages. So nothing else needs a lock, and `Events()` has exactly one writer.
 
 The loop tracks where the session is in a run:
 
