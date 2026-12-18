@@ -118,8 +118,10 @@ func galleryTurn(t *testing.T) state.State {
 		core.RunFinished{At: t0.Add(5 * time.Second), Result: core.Result{Request: core.Request{RunID: "20260924-120000-3f2a1b2c"}, Status: core.StatusOK, Wall: 5 * time.Second}},
 		session.Idle{At: t0.Add(5 * time.Second)},
 	)
+	s = apply(s, evs...)
+	s.NoRunFolds = true // the gallery shows the run's calls; TestToolCalls folds it too
 
-	return apply(s, evs...)
+	return s
 }
 
 func galleryScreen(s state.State, theme render.Theme) string {
@@ -146,6 +148,9 @@ func plainScreen(out string) string {
 func TestToolCalls(t *testing.T) {
 	s := galleryTurn(t)
 	golden(t, "tools-compact", plainScreen(galleryScreen(s, render.Amber)))
+	folded := s
+	folded.NoRunFolds = false
+	golden(t, "tools-folded", plainScreen(galleryScreen(folded, render.Amber)))
 	s.NoToolGroups = true // the column layout and its existing theme snapshots
 	golden(t, "tools", plainScreen(galleryScreen(s, render.Amber)))
 	golden(t, "tools-details", plainScreen(galleryScreen(apply(s, state.ToggleDetails{}), render.Amber)))

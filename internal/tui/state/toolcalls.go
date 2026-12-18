@@ -29,12 +29,58 @@ func (it *Item) NoMatches() bool {
 	return it.Verb == cmdparse.LabelSearch && it.Tool == ToolFailed && it.Detail == "exit 1" && it.ErrorLine == ""
 }
 
-func (it *Item) failureCount() int {
-	if it.Tool == ToolFailed && !it.NoMatches() {
-		return 1
+// NotRun reports a call the engine refused to run, which says so in its
+// result: a denial's row counts it, if anything does, not its failure.
+// Only a bridge call and Computer Use say it in the error line, which
+// for a command is its own output.
+func (it *Item) NotRun() bool {
+	if it.Tool != ToolFailed {
+		return false
+	}
+	if refusal(it.Detail) {
+		return true
 	}
 
-	return 0
+	return (strings.HasPrefix(it.Key, "bridge:") || it.Name == ComputerUseToolName) && refusal(it.ErrorLine)
+}
+
+// refusal reports the engine's words for a call it did not run: a denied
+// command, edit or MCP call, a declined Computer Use request, and a
+// declined desktop script (script_access.go).
+func refusal(text string) bool {
+	for _, prefix := range []string{"not run:", "computer use not approved", "desktop app access not approved", "computer use from this command not approved"} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// marks are what an item counts in its group's header: a failed call,
+// a call the auto-reviewer approved (its Note), and a decision row.
+type marks struct{ failed, denied, approved int }
+
+func (it *Item) marks() marks {
+	var m marks
+	switch it.Kind {
+	case KindTool:
+		if it.Tool == ToolFailed && !it.NoMatches() && !it.NotRun() {
+			m.failed = 1
+		}
+		if it.Note != "" {
+			m.approved = 1
+		}
+	case KindNotice:
+		switch it.decision {
+		case decisionDenied:
+			m.denied = 1
+		case decisionApproved:
+			m.approved = 1
+		}
+	}
+
+	return m
 }
 
 // onToolCalled adds a tool call's line.

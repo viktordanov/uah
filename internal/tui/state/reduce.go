@@ -25,6 +25,13 @@ func Reduce(s State, ev any) (State, []Effect) {
 		ev = DraftChanged{}
 	}
 	s, effects := reduce(s, ev)
+	if len(s.waitingFolds) > 0 {
+		s.foldWaiting()
+	}
+	if s.stayOn != "" {
+		s.revealFolded(s.stayOn)
+		s.stayOn = ""
+	}
 	s.follow()
 	s.fitHistory()
 	if len(s.unlinked) > 0 {
@@ -176,6 +183,13 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 	case session.Idle:
 		s.Busy, s.Finishing, s.Live, s.unread = false, false, nil, nil
 	case session.Notice:
+		if e.Message == compactingNext {
+			// The compaction's own line follows; a saved session has only
+			// that, so this one goes in the group of calls as it does.
+			s.routine(e.Level, e.Message)
+
+			break
+		}
 		s.notice(e.Level, e.Message)
 		if e.StartFailed {
 			s.ended = failed(e.Message) // a run that could not start, also one for injected messages alone
@@ -211,6 +225,9 @@ func (s *State) finishRun(r core.Result) {
 			it.Pending = false
 			s.edited(i)
 		}
+	}
+	if r.Status != core.StatusRunning {
+		s.foldRun(r.Request.RunID)
 	}
 	s.Totals.Runs++
 	s.Totals.Add(r.Stats)
@@ -382,6 +399,15 @@ func (s *State) notice(level, text string) {
 	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text})
 }
 
+// routine adds a notice that joins the group of calls before it: a line
+// about the agent's work that needs no action from the user.
+func (s *State) routine(level, text string) string {
+	key := s.nextKey("notice")
+	s.put(Item{Kind: KindNotice, Key: key, Level: level, Text: text, Routine: true})
+
+	return key
+}
+
 func (s *State) nextKey(prefix string) string {
 	s.nextNoticeN++
 	if s.replayPage != 0 {
@@ -400,7 +426,7 @@ func (s *State) resetTranscript() {
 	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
 	s.toBottom()
 	s.OlderRuns, s.replayed, s.contextSet = 0, nil, false
-	s.shells = nil // the session's own; switching stops the old session's
+	s.shells, s.waitingFolds = nil, nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()
 }

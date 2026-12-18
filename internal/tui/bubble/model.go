@@ -64,6 +64,8 @@ type Deps struct {
 	// NoEditGroups, NoAdvisorGroups and NoAgentGroups keep edits, advisor
 	// calls and the agent tools' calls out of the groups of calls.
 	NoEditGroups, NoAdvisorGroups, NoAgentGroups bool
+	// NoRunFolds shows a finished run's work row by row.
+	NoRunFolds bool
 	// Mouse reports the mouse, so the wheel scrolls and a drag selects
 	// transcript text; off, the terminal selects text and its wheel sends
 	// ↑ and ↓.
@@ -183,6 +185,7 @@ type Model struct {
 		x, y    int
 		dragged bool   // motion or wheel movement since this press
 		group   string // group header under the left press, until a drag or release
+		run     bool   // the header under the press is a finished run's, not its first group's
 	}
 	edgeTicking bool
 }
@@ -216,6 +219,7 @@ func New(ctx context.Context, deps Deps) Model {
 	st.Details, st.Mouse, st.Title, st.Windows = deps.Details, deps.Mouse, deps.Title, deps.Windows
 	st.NoToolGroups, st.NoPromptPin = deps.NoToolGroups, deps.NoPromptPin
 	st.NoEditGroups, st.NoAdvisorGroups, st.NoAgentGroups = deps.NoEditGroups, deps.NoAdvisorGroups, deps.NoAgentGroups
+	st.NoRunFolds = deps.NoRunFolds
 	st.Home, _ = os.UserHomeDir()
 	st.Host, _ = os.Hostname()
 	st.FileLinks, st.NoSkillMentions = deps.FileLinks, deps.NoSkillMentions

@@ -21,7 +21,7 @@ func (m Model) onPointer(msg term.Msg) (term.Model, term.Cmd) {
 		m = m.cancelLink()
 	}
 	if m.st.Peek != nil {
-		m.pointer.group = ""
+		m.pointer.group, m.pointer.run = "", false
 		return m.onPeekMouse(msg)
 	}
 	if group, clicked := m.groupClick(msg); clicked {
@@ -37,19 +37,19 @@ func (m Model) onPointer(msg term.Msg) (term.Model, term.Cmd) {
 // A press still starts ordinary text selection. Toggle only on release
 // over the same header, with no drag or intervening scroll.
 func (m *Model) groupClick(msg term.Msg) (state.ToggleToolGroup, bool) {
-	key := m.pointer.group
-	m.pointer.group = ""
+	key, run := m.pointer.group, m.pointer.run
+	m.pointer.group, m.pointer.run = "", false
 	switch e := msg.(type) {
 	case term.MouseClickMsg:
 		if e.Button == term.MouseLeft {
 			if group, ok := m.cache.ToolGroupAt(&m.st, e.X, e.Y); ok {
-				m.pointer.group = group.Key
+				m.pointer.group, m.pointer.run = group.Key, group.Run
 			}
 		}
 	case term.MouseReleaseMsg:
 		if key != "" && e.Button == term.MouseLeft && (m.st.Selection != nil || m.st.ViewShown()) {
 			group, ok := m.cache.ToolGroupAt(&m.st, e.X, e.Y)
-			return group, ok && key == group.Key
+			return group, ok && key == group.Key && run == group.Run // a run's header heads its first group too
 		}
 	}
 

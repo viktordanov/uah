@@ -52,7 +52,7 @@ func TestBridgeCallLine(t *testing.T) {
 		engine.ToolBridgeCalled{At: t0, Name: "mcp__docs__search", Arguments: `{"q":"retry"}`, OK: true, Duration: 1200 * time.Millisecond},
 		engine.ToolBridgeCalled{At: t0, Name: "mcp__docs__get", Arguments: `{"id":"7"}`, Error: "blocked by a PreToolUse hook: no"},
 	)
-	assert.Contains(t, screen(s, ""), "▸ 2 MCP calls · 1 failed")
+	assert.Contains(t, screen(s, ""), "▸ 2 MCP calls 1")
 	s = apply(s, state.ToggleToolGroup{Key: s.Items[len(s.Items)-2].Key})
 	out := screen(s, "")
 	assert.Contains(t, out, "docs · search")

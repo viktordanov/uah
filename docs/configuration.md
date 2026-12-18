@@ -945,7 +945,7 @@ How the TUI draws and handles the mouse, and the prompt history it recalls.
 
 ### 11.3 Compact transcript `[transcript]`
 
-Use **Group tool calls**, **Group file edits**, **Group advisor calls**, **Group agent actions** and **Pin prompt** in `/config` to change the compact view immediately. Each setting works independently. None changes saved sessions or what the model sees.
+Use **Group tool calls**, **Group file edits**, **Group advisor calls**, **Group agent actions**, **Fold finished runs** and **Pin prompt** in `/config` to change the compact view immediately. Each setting works independently. None changes saved sessions or what the model sees.
 
 | Key | Type | Default | Merge | Meaning |
 | --- | --- | --- | --- | --- |
@@ -953,9 +953,10 @@ Use **Group tool calls**, **Group file edits**, **Group advisor calls**, **Group
 | `group_edits` | bool | true | override, can unset | Count applied edits in the group of calls beside them, with their line totals, such as `2 edits (+75 -2)`. An open group shows each edit and the first 12 lines of its diff. False gives each edit its own row with its file summary. |
 | `group_advisor` | bool | true | override, can unset | Count advisor calls in the group of calls beside them. False keeps each advisor call and its advice on their own row. |
 | `group_agents` | bool | true | override, can unset | Count the agent tools' calls (spawn, send, wait, close, resume a subagent) in the group of calls beside them, as agent actions. False keeps each on its own row. |
+| `fold_runs` | bool | false | override, can unset | Fold a finished run's work under one row, such as `▸ Worked for 41m · 10 commands 1 1 · 3 messages`, as Codex folds a turn: its groups of calls, the agent's messages before its final answer, its reasoning, and routine notices. Your messages and answers, the final answer, warnings and errors stay in view where they are, inside the fold. Only a run that ended with a final answer folds. Click the row to open it, or press **Ctrl+T** for every detail. |
 | `pin_prompt` | bool | true | override, can unset | Keep the first line of your prompt at the top after it scrolls out of view. Scroll back to the message to see the original. |
 
-Counts follow the order in which each kind of call first appeared. The current action shares the row with the counts. `+2` means two more calls are in flight. Failed calls count toward the total and have a red failure count. Expand the row to see each call and its result or error. Stopped calls and questions stay visible. An auto-reviewer's approval shows under its command when you expand the group.
+Counts follow the order in which each kind of call first appeared. The current action shares the row with the counts. `+2` means two more calls are in flight. Failed calls count toward the total, and a red number after the counts says how many failed; an amber one counts the denials by the auto-reviewer or you, and a dim `2 approved` the approvals. A declined call is not counted as failed. Expand the row to see each call and its result or error. Stopped calls and questions stay visible. Decisions on calls, a background shell's end and a compaction are rows of the group and show when you expand it.
 
 A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
 
@@ -1113,6 +1114,7 @@ group_tool_calls = true             # click a group of calls or edit to expand i
 group_edits = true                  # false: each edit folds on its own
 group_advisor = true                # false: advisor calls keep their own rows
 group_agents = true                 # false: subagent spawns, messages and waits keep their own rows
+fold_runs = false                   # true: fold a finished run's calls and messages under one row
 pin_prompt = true                   # keep the first line of an offscreen prompt in view
 
 [history]

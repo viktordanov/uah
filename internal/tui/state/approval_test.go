@@ -15,7 +15,7 @@ func TestApproval_ComputerCommandNotice(t *testing.T) {
 	s, _ := apply(state.New(t0), session.ApprovalRequested{At: t0, ID: "cu", ComputerUse: true,
 		Command: "List Mac applications\nCommand: \"'./report  daily.sh'\""},
 		session.ApprovalResolved{At: t0, ID: "cu", Decision: approval.Decline})
-	assert.Equal(t, `✗ declined: List Mac applications Command: "'./report  daily.sh'"`, s.Items[len(s.Items)-1].Text)
+	assert.Equal(t, `declined: List Mac applications Command: "'./report  daily.sh'"`, s.Items[len(s.Items)-1].Text)
 }
 
 func TestApproval_ComputerUse(t *testing.T) {
@@ -50,7 +50,7 @@ func TestApproval(t *testing.T) {
 	assert.Equal(t, []state.Effect{state.EffResolve{ID: "a2", Answer: approval.Decline}}, effects)
 	_, ok = s.PendingApproval()
 	assert.False(t, ok)
-	assert.Equal(t, "✗ declined: git push", s.Items[len(s.Items)-1].Text)
+	assert.Equal(t, "declined: git push", s.Items[len(s.Items)-1].Text)
 }
 
 // An MCP prompt offers "don't ask again for this tool"; a command prompt
@@ -68,7 +68,7 @@ func TestApproval_MCPTool(t *testing.T) {
 	s, effects = apply(s, state.Answer{Answer: approval.ApproveTool})
 	assert.Equal(t, []state.Effect{state.EffResolve{ID: "a2", Answer: approval.ApproveTool}}, effects)
 	s, _ = apply(s, session.ApprovalResolved{At: t0, ID: "a2", Decision: approval.ApproveTool})
-	assert.Equal(t, "✔ approved, and from now on the tool mcp__docs__search: mcp__docs__search {}", s.Items[len(s.Items)-1].Text)
+	assert.Equal(t, "approved, and from now on the tool mcp__docs__search: mcp__docs__search {}", s.Items[len(s.Items)-1].Text)
 }
 
 // A patch prompt with a directory to grant offers "allow writes to it for
@@ -88,5 +88,5 @@ func TestApproval_GrantRoot(t *testing.T) {
 	s, effects = apply(s, state.Answer{Answer: approval.ApproveGrant})
 	assert.Equal(t, []state.Effect{state.EffResolve{ID: "a2", Answer: approval.ApproveGrant}}, effects)
 	s, _ = apply(s, session.ApprovalResolved{At: t0, ID: "a2", Decision: approval.ApproveGrant})
-	assert.Equal(t, "✔ approved, and writes to /work/b for this session: apply_patch /work/b/a.txt", s.Items[len(s.Items)-1].Text)
+	assert.Equal(t, "approved, and writes to /work/b for this session: apply_patch /work/b/a.txt", s.Items[len(s.Items)-1].Text)
 }

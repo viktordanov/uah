@@ -119,7 +119,7 @@ func (s State) agentNames() []string {
 func (s *State) openAgentView(e AgentViewOpened) {
 	st := New(s.Now)
 	st.NoToolGroups, st.NoPromptPin = s.NoToolGroups, s.NoPromptPin
-	st.NoEditGroups, st.NoAdvisorGroups, st.NoAgentGroups = s.NoEditGroups, s.NoAdvisorGroups, s.NoAgentGroups
+	st.NoEditGroups, st.NoAdvisorGroups, st.NoAgentGroups, st.NoRunFolds = s.NoEditGroups, s.NoAdvisorGroups, s.NoAgentGroups, s.NoRunFolds
 	st.SessionID = e.ID // the agent's session is open, even before it has runs
 	st.Priority, st.Yolo, st.Details, st.ShowReasoning, st.Windows, st.Keys = s.Priority, s.Yolo, s.Details, s.ShowReasoning, s.Windows, s.Keys
 	if len(e.History) > 0 {

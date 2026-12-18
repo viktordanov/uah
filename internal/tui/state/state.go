@@ -129,11 +129,19 @@ type State struct {
 	Details bool
 	// NoToolGroups keeps individual calls. NoPromptPin lets a prompt scroll away.
 	NoToolGroups, NoPromptPin bool
+	// NoRunFolds shows a finished run's work row by row rather than folded
+	// under one header (runfolds.go).
+	NoRunFolds bool
 	// NoEditGroups folds each applied edit on its own, and NoAdvisorGroups
 	// and NoAgentGroups keep advisor calls and the agent tools' calls on
 	// their own rows, outside the groups of calls.
 	NoEditGroups, NoAdvisorGroups, NoAgentGroups bool
-	Scroll                                       int // rows below the window, estimated for distant items
+	// compacting is the line of the compaction under way, which its end
+	// updates in place, and compactSince when it began (context.go).
+	compacting   string
+	compactSince time.Time
+
+	Scroll int // rows below the window, estimated for distant items
 	// Anchor, while the window is pinned (scrolled up, or a selection
 	// being dragged), is the transcript line on its bottom row; the
 	// renderer keeps that line there as the transcript grows below it or
@@ -176,6 +184,12 @@ type State struct {
 	// shells are the session's background shells, each as its latest
 	// update, in the order they started (shells.go).
 	shells []engine.ShellUpdated
+	// waitingFolds are finished runs that fold once no selection or
+	// search match is in them (runfolds.go).
+	waitingFolds []string
+	// stayOn is the match a search stayed on, which the fold of a run that
+	// waited on the search leaves open.
+	stayOn string
 	// viewGen numbers the agent views opened (AgentView.Gen).
 	viewGen int
 	// View, when set, shows a subagent's transcript instead of the

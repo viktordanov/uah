@@ -9,7 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/run/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/patch"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -109,15 +112,15 @@ func TestMixedGroupFailureAndLiveCounts(t *testing.T) {
 			core.ToolStarted{At: t0, CallID: id})
 	}
 	wide := draw(100)
-	assert.Contains(t, wide, "▸ 1 command · 1 MCP call · 1 failed · ")
+	assert.Contains(t, wide, "▸ 1 command · 1 MCP call 1 · ")
 	assert.Contains(t, wide, "go test ./... c +1")
 	narrow := draw(38)
-	assert.Contains(t, narrow, "1 failed")
+	assert.Contains(t, narrow, "2 calls 1 · ")
 	assert.Contains(t, narrow, "go test")
 	assert.Contains(t, narrow, "+1")
 	s = apply(s, state.ToggleToolGroup{Key: "call:a"})
 	open := draw(100)
-	assert.Contains(t, open, "▾ 1 command · 1 MCP call · 1 failed · 2 running")
+	assert.Contains(t, open, "▾ 1 command · 1 MCP call 1 · 2 running")
 	assert.Contains(t, open, "path unavailable")
 	assert.Equal(t, 2, strings.Count(open, "go test"))
 }
@@ -141,4 +144,48 @@ func TestGroupShowsApprovalsWhenOpen(t *testing.T) {
 	require.Contains(t, open, "auto-approved · low risk · read-only fetch")
 	assert.Less(t, strings.Index(open, "curl"), strings.Index(open, "auto-approved"))
 	assert.Less(t, strings.Index(open, "auto-approved"), strings.Index(open, "git diff"))
+}
+
+// A decision shows on the header while every call of the group still runs.
+func TestGroupShowsDecisionsWhileEveryCallRuns(t *testing.T) {
+	s := base()
+	for _, id := range []string{"a", "b"} {
+		s = apply(s, core.ToolCalled{At: t0, CallID: id, Name: "Bash", Label: "go test ./... " + id},
+			core.ToolStarted{At: t0, CallID: id})
+	}
+	s = apply(s, engine.AutoReviewed{At: t0, Command: "go test ./... b", Outcome: "deny", Risk: "high", Reason: "no"})
+	cache := render.NewCache(render.Amber)
+	out, _ := render.Screen(s, cache, render.Frame{Width: 100, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	closed := plainScreen(out)
+	assert.Contains(t, closed, "▸ 1 · ")
+	assert.Contains(t, closed, "go test ./... a +1")
+	s = apply(s, state.ToggleToolGroup{Key: "call:a"})
+	out, _ = render.Screen(s, cache, render.Frame{Width: 100, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	assert.Contains(t, plainScreen(out), "▾ Running 2 commands 1")
+}
+
+// A lone edit's header shows the decision its row holds, and a narrow open
+// header drops the approvals before the running count.
+func TestGroupDecisionsOnEditsAndNarrowHeaders(t *testing.T) {
+	s := apply(base(), core.ToolCalled{At: t0, CallID: "p", Name: "apply_patch", Label: "apply_patch"},
+		session.ApprovalRequested{At: t0, ID: "a", Command: "apply_patch /work/b/a.txt"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.ApproveGrant},
+		engine.PatchApplied{CallID: "p", Files: []patch.FileDiff{{Op: "add", Path: "a.txt", Added: 1}}},
+		core.ToolFinished{At: t0, CallID: "p", Name: "apply_patch", OK: true, Detail: "completed"})
+	cache := render.NewCache(render.Amber)
+	out, _ := render.Screen(s, cache, render.Frame{Width: 100, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	assert.Contains(t, plainScreen(out), "· 1 approved")
+
+	s = apply(base(), bash("a", "git status", true, "exit 0", 0, "").events()...)
+	s = apply(s, call{id: "b", name: "mcp__ctx__grep", args: "{}", ok: true}.events()...)
+	s = apply(s, engine.AutoReviewed{At: t0, Command: "git status", Outcome: "allow", Risk: "low", Reason: "read-only"})
+	for _, id := range []string{"c", "d"} {
+		s = apply(s, core.ToolCalled{At: t0, CallID: id, Name: "Bash", Label: "go test ./... " + id},
+			core.ToolStarted{At: t0, CallID: id})
+	}
+	s = apply(s, state.ToggleToolGroup{Key: "call:a"})
+	out, _ = render.Screen(s, cache, render.Frame{Width: 42, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	narrow := plainScreen(out)
+	assert.Contains(t, narrow, "▾ 1 command · 1 MCP call · 2 running")
+	assert.NotContains(t, narrow, "1 approved")
 }

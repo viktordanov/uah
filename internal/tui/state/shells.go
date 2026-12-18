@@ -72,7 +72,7 @@ func (s *State) onShellUpdated(e engine.ShellUpdated) {
 	}
 	s.shells[i] = e
 	if was == engine.ShellRunning && e.State != engine.ShellRunning {
-		s.notice(session.LevelInfo, shellEnded(e))
+		s.routine(session.LevelInfo, shellEnded(e)) // a row of the group of calls it ends in
 	}
 }
 

@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +20,49 @@ func groupStart(s *state.State, i int) int {
 	return i
 }
 
+// foldLine is a finished run's header: how long it worked, its calls with
+// their failures and denials, and the agent's messages. A closed fold's
+// items draw nothing, so the window steps over them one by one: other
+// rows of the run can show between them.
+func (st *Styles) foldLine(f *state.RunFold, w int) string {
+	arrow := "  ▸ "
+	if f.Expanded {
+		arrow = "  ▾ "
+	}
+	sep := st.dim.Render(" · ")
+	parts := []string{st.dim.Render("Worked for " + elapsed(f.Wall))}
+	var calls []string
+	for _, count := range f.Calls.Counts {
+		label := plural(count.Done, count.Label)
+		if count.Label == "edit" {
+			label += " " + st.counts(f.Calls.Added, f.Calls.Removed)
+		}
+		calls = append(calls, st.dim.Render(label))
+	}
+	at := len(parts)
+	if len(calls) > 0 {
+		parts = append(parts, strings.Join(calls, sep)+st.groupMarks(&f.Calls))
+	}
+	if f.Messages > 0 {
+		parts = append(parts, st.dim.Render(plural(f.Messages, "message")))
+	}
+	line := st.dim.Render(arrow) + strings.Join(parts, sep)
+	if ansi.StringWidth(line) > w && len(calls) > 1 {
+		parts[at] = st.dim.Render(plural(f.Calls.Count, "call")) + st.groupMarks(&f.Calls)
+		line = st.dim.Render(arrow) + strings.Join(parts, sep)
+	}
+
+	return ansi.Truncate(line, w, "…")
+}
+
 func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []string {
 	g := v.group
 	// The ungrouped compact layout joins consecutive skill names. An
 	// open group has one row per call, including each of those skills.
 	it.Group, it.MergedInto = nil, ""
+	if it.Kind != state.KindTool {
+		return st.memberLines(it, v, w, now) // a routine notice, never a header
+	}
 	if it.Key != g.First {
 		return st.groupedLines(it, w, now)
 	}
@@ -35,7 +74,7 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	var line string
 	switch {
 	case edit:
-		line = st.dim.Render(arrow) + st.diffSummary(it.Diff)
+		line = st.dim.Render(arrow) + st.diffSummary(it.Diff) + st.groupMarks(g) + st.approvals(g, st.dim.Render(" · "))
 	case v.active != nil:
 		line = st.inlineCall(arrow, g, *v.active, w, now)
 	default:
@@ -61,6 +100,21 @@ func (st *Styles) groupedLines(it state.Item, w int, now time.Time) []string {
 	if len(it.Diff) > 0 {
 		lines = st.patchLines(it, inner, now, compactDiffLines)
 	}
+	pad := strings.Repeat(" ", groupIndent)
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = pad + l
+		}
+	}
+
+	return lines
+}
+
+// memberLines are a routine notice's rows in an open group, at the
+// column of the calls around it.
+func (st *Styles) memberLines(it state.Item, v view, w int, now time.Time) []string {
+	v.group, v.active = nil, nil
+	lines := st.itemLines(it, max(w-groupIndent, 8), now, v)
 	pad := strings.Repeat(" ", groupIndent)
 	for i, l := range lines {
 		if l != "" {
@@ -107,32 +161,56 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 			unit = g.Counts[0].Label
 		}
 
-		return st.dim.Render("Running " + plural(g.Count, unit))
-	}
-	var status []string
-	if g.Failed > 0 {
-		status = append(status, st.bad.Render(fmt.Sprintf("%d failed", g.Failed)))
-	}
-	if g.Expanded && g.Active() > 0 {
-		status = append(status, st.dim.Render(fmt.Sprintf("%d running", g.Active())))
+		return st.dim.Render("Running "+plural(g.Count, unit)) + st.groupMarks(g) + st.approvals(g, st.dim.Render(" · "))
 	}
 	sep := st.dim.Render(" · ")
-	suffix := strings.Join(status, sep)
-	if suffix != "" {
-		room -= ansi.StringWidth(sep + suffix)
+	approved, running := st.approvals(g, sep), ""
+	if g.Expanded && g.Active() > 0 {
+		running = sep + st.dim.Render(fmt.Sprintf("%d running", g.Active()))
 	}
+	marks := st.groupMarks(g)
+	room -= ansi.StringWidth(marks)
 	label := st.completedCalls(g)
-	if ansi.StringWidth(label) > room {
+	fits := func(s string) bool { return ansi.StringWidth(s) <= room }
+	// A narrow header drops the approvals first, then lists a total in
+	// place of the categories, and the running count last.
+	if !fits(label + approved + running) {
+		approved = ""
+	}
+	if !fits(label + running) {
 		label = st.dim.Render(plural(done, "call"))
 	}
-	if ansi.StringWidth(label) > room {
-		return suffix
+	if !fits(label + running) {
+		running = ""
 	}
-	if suffix == "" {
-		return label
+	if !fits(label) {
+		return strings.TrimPrefix(marks, " ")
 	}
 
-	return label + sep + suffix
+	return label + marks + approved + running
+}
+
+// approvals is a group's dim approved count after sep, or "".
+func (st *Styles) approvals(g *state.ToolGroup, sep string) string {
+	if g.Approved == 0 {
+		return ""
+	}
+
+	return sep + st.dim.Render(fmt.Sprintf("%d approved", g.Approved))
+}
+
+// groupMarks are a group's failures in the error color and its denials in
+// the warning color, as bare numbers right after what it did.
+func (st *Styles) groupMarks(g *state.ToolGroup) string {
+	var out string
+	if g.Failed > 0 {
+		out += " " + st.bad.Render(strconv.Itoa(g.Failed))
+	}
+	if g.Denied > 0 {
+		out += " " + st.warn.Render(strconv.Itoa(g.Denied))
+	}
+
+	return out
 }
 
 // Reserve room for the parallel count before shortening the active call.
@@ -149,6 +227,10 @@ func (st *Styles) inlineCall(arrow string, g *state.ToolGroup, it state.Item, w 
 			prefix += summary + st.dim.Render(" · ")
 			room = w - ansi.StringWidth(prefix+spinner+tail)
 		}
+	} else if marks := strings.TrimPrefix(st.groupMarks(g)+st.approvals(g, " "), " "); marks != "" {
+		// Every call still runs, but a decision on one is already made.
+		prefix += marks + st.dim.Render(" · ")
+		room = w - ansi.StringWidth(prefix+spinner+tail)
 	}
 	it.Group = nil
 	body := st.parts(toolParts(it))
@@ -176,21 +258,38 @@ func (c *Cache) ToolGroupAt(s *state.State, x, y int) (state.ToggleToolGroup, bo
 		x -= (c.layout.width - c.view.layout.width) / 2
 		s, c = s.View.St, c.view
 	}
-	if x < 2 || row < 0 || row >= len(c.rows) || c.rows[row].Line != 1 {
+	if x < 2 || row < 0 || row >= len(c.rows) {
 		return none, false
 	}
-	key := c.rows[row].Key
+	key, line := c.rows[row].Key, c.rows[row].Line
 	i := s.Order(key)
-	if i < 0 {
+	if i < 0 || x >= ansi.StringWidth(c.window[row]) {
+		return none, false
+	}
+	toggle := state.ToggleToolGroup{Key: key, Below: len(c.rows) - 1 - row}
+	// A finished run's header is its first item's first row; when it is
+	// open, a group of calls that the item heads follows on the next.
+	if f := s.RunFold(&s.Items[i]); f != nil && f.First == key {
+		if line == 1 {
+			toggle.Run = true
+
+			return toggle, true
+		}
+		if !f.Expanded {
+			return none, false
+		}
+		line--
+	}
+	if line != 1 {
 		return none, false
 	}
 	g := s.ToolGroup(&s.Items[i])
-	if g == nil || g.First != key || x >= ansi.StringWidth(c.window[row]) {
+	if g == nil || g.First != key {
 		return none, false
 	}
 	if _, link := linkAtCell(c.window[row], x); link {
 		return none, false
 	}
 
-	return state.ToggleToolGroup{Key: key, Below: len(c.rows) - 1 - row}, true
+	return toggle, true
 }

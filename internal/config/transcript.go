@@ -6,6 +6,7 @@ type Transcript struct {
 	GroupEdits     *bool `toml:"group_edits"`
 	GroupAdvisor   *bool `toml:"group_advisor"`
 	GroupAgents    *bool `toml:"group_agents"`
+	FoldRuns       *bool `toml:"fold_runs"`
 	PinPrompt      *bool `toml:"pin_prompt"`
 }
 
@@ -22,6 +23,10 @@ func (t Transcript) GroupAdvisorOn() bool { return t.GroupAdvisor == nil || *t.G
 // GroupAgentsOn reports whether the agent tools' calls (spawn, send, wait,
 // close, resume) join the groups of calls.
 func (t Transcript) GroupAgentsOn() bool { return t.GroupAgents == nil || *t.GroupAgents }
+
+// FoldRunsOn reports whether a finished run's work folds under one row,
+// with its final answer in view. It is off unless set.
+func (t Transcript) FoldRunsOn() bool { return t.FoldRuns != nil && *t.FoldRuns }
 
 // PinPromptOn reports whether the first line of an offscreen prompt stays visible.
 func (t Transcript) PinPromptOn() bool { return t.PinPrompt == nil || *t.PinPrompt }

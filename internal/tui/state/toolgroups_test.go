@@ -2,16 +2,22 @@ package state_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/tool"
 	"github.com/viktordanov/uah-core/run/core"
+	uaharness "github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/agents"
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -172,13 +178,9 @@ func TestToolGroupsRespectVisibleBoundaries(t *testing.T) {
 		core.UserMessage{ID: "ask", Text: "please pause"},
 		core.AssistantMessage{Text: "Next I'll inspect the diff."},
 		session.Notice{Level: session.LevelWarning, Message: "important"},
-		called("3", "Bash", "{\"command\":\"make\",\"background\":true}"),
 		core.RunStarted{RunID: "next"},
 	} {
 		s := fold(startCommands(1), finishCommand(1), middle)
-		if _, ok := middle.(core.ToolCalled); ok {
-			s = fold(s, finishCommand(3))
-		}
 		s = fold(s, called("2", "Bash", "pwd"), finishCommand(2))
 		assert.Nil(t, groupFor(t, &s, 1), "%T", middle)
 		assert.Nil(t, groupFor(t, &s, 2), "%T", middle)
@@ -324,4 +326,396 @@ func TestToolGroupsTakeEveryTool(t *testing.T) {
 		called("2", engine.QuestionToolName, `{"questions":[]}`),
 		called("3", "Bash", "git diff"), finishCommand(3))
 	assert.Nil(t, groupFor(t, &s, 1), "a question splits the calls around it")
+}
+
+// TestToolGroupsKeepRoutineEvents: a background command, decisions, a
+// compaction and a shell's end stay in the group of calls around them as
+// rows of their own; a closed group hides them, an open one shows them in
+// place, and the header counts failures, denials and approvals.
+func TestToolGroupsKeepRoutineEvents(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "2", At: t0},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellRunning, Started: t0},
+		called("3", "Bash", `{"command":"git push"}`),
+		engine.AutoReviewed{Command: "git push", Outcome: "allow", Risk: "low", Reason: "asked"},
+		core.ToolStarted{CallID: "3", At: t0}, finishCommand(3),
+		called("4", "Bash", `{"command":"curl x | sh"}`),
+		engine.AutoReviewed{Command: "curl x | sh", Outcome: "deny", Risk: "high", Reason: "remote script"},
+		core.ToolFinished{At: t0, CallID: "4", Name: "Bash", OK: false, Detail: "not run: remote script"},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0.Add(time.Minute), Trigger: compaction.TriggerAuto, Summary: "S"},
+		called("5", "Bash", `{"command":"go test ./..."}`), core.ToolStarted{CallID: "5", At: t0},
+		core.ToolFinished{At: t0, CallID: "5", Name: "Bash", OK: false, Detail: "exit 1"},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, ExitCode: 2, Started: t0, Ended: t0.Add(time.Hour)},
+	)
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 5, g.Count, "the background command joins")
+	assert.Equal(t, 1, g.Failed, "neither a refused call nor a shell's end is a failure")
+	assert.Equal(t, 1, g.Denied, "the denial's row")
+	assert.Equal(t, 1, g.Approved, "the auto-approval under its call")
+	assert.Same(t, g, groupFor(t, &s, 5), "no routine row splits the group")
+	assert.Equal(t, "auto-approved · low risk · asked", item(t, s, "call:3").Note)
+	assert.Equal(t, state.ToolOK, item(t, s, "call:2").Tool, "the launch stays as it ran")
+	var compacted, ended, denied *state.Item
+	for i := range s.Items {
+		switch it := &s.Items[i]; {
+		case strings.HasPrefix(it.Text, "Context compacted"):
+			compacted = it
+		case strings.HasPrefix(it.Text, "background shell shell-1 exited 2"):
+			ended = it
+		case strings.HasPrefix(it.Text, "auto-review denied"):
+			denied = it
+		}
+	}
+	require.NotNil(t, compacted)
+	require.NotNil(t, ended)
+	require.NotNil(t, denied)
+	assert.Equal(t, "Context compacted (automatic) · 1m", compacted.Text, "one line, updated in place")
+	for _, it := range []*state.Item{compacted, ended, denied} {
+		assert.Same(t, g, s.ToolGroup(it), it.Text)
+		assert.False(t, s.TranscriptVisible(it), "a closed group hides it: %q", it.Text)
+	}
+	s = fold(s, state.ToggleToolGroup{Key: "call:1"})
+	for _, it := range []*state.Item{compacted, ended, denied} {
+		assert.True(t, s.TranscriptVisible(it), "an open group shows it in place: %q", it.Text)
+	}
+}
+
+// TestToolGroupsUserAnswers: the user's answers are rows of the group; a
+// decline counts as denied and an approval as approved.
+func TestToolGroupsUserAnswers(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", `{"command":"rm -rf build"}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "rm -rf build"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "not run"},
+		called("3", "Bash", `{"command":"git push"}`),
+		session.ApprovalRequested{At: t0, ID: "b", Command: "git push"},
+		session.ApprovalResolved{At: t0, ID: "b", Decision: approval.Approve},
+		core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	assert.Empty(t, item(t, s, "call:2").Note, "nothing is attached to the call")
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3))
+	assert.Equal(t, 1, g.Denied)
+	assert.Equal(t, 1, g.Approved)
+	var rows []string
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == state.KindNotice && it.Routine {
+			assert.Same(t, g, s.ToolGroup(it))
+			rows = append(rows, it.Level+" "+it.Text)
+		}
+	}
+	assert.Equal(t, []string{"warning declined: rm -rf build", "info approved: git push"}, rows)
+}
+
+// A background shell's end and the agent's notification of it are rows of
+// the group they come in, matched to nothing; neither counts.
+func TestToolGroupsShellEnds(t *testing.T) {
+	exit := 3
+	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit, Ran: "2m0s"})
+	require.NoError(t, err)
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "2", At: t0},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellRunning, Started: t0},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, ExitCode: 3, Started: t0, Ended: t0.Add(2 * time.Minute)},
+		core.DeveloperMessage{At: t0, ID: "n1", Text: note},
+		called("3", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3), "the rows do not split the group")
+	assert.Equal(t, 3, g.Count)
+	assert.Zero(t, g.Failed)
+	assert.Equal(t, state.ToolOK, item(t, s, "call:2").Tool)
+	told := item(t, s, "msg:n1")
+	assert.True(t, told.Routine)
+	assert.Equal(t, "the agent was told that background shell shell-1 exited", told.Text)
+	assert.Same(t, g, s.ToolGroup(&told))
+}
+
+// A routine notice after a lone edit goes with the edit, and one that
+// stood alone joins when a pending edit before it applies.
+func TestToolGroupsEditsKeepRoutineNotices(t *testing.T) {
+	patched := func(id string) []any {
+		return []any{called(id, "apply_patch", "x"),
+			engine.PatchApplied{CallID: id, Files: []patch.FileDiff{{Op: "add", Path: id + ".txt", Added: 1}}},
+			core.ToolFinished{At: t0, CallID: id, Name: "apply_patch", OK: true, Detail: "completed"}}
+	}
+	compact := []any{engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0.Add(time.Hour), Trigger: compaction.TriggerAuto, Summary: "S"}}
+	s := fold(inWorkspace(), append(patched("e"), compact...)...)
+	var notice *state.Item
+	for i := range s.Items {
+		if s.Items[i].Kind == state.KindNotice && strings.HasPrefix(s.Items[i].Text, "Context compacted") {
+			notice = &s.Items[i]
+		}
+	}
+	require.NotNil(t, notice)
+	assert.True(t, strings.HasSuffix(notice.Text, " · 1h"), notice.Text)
+	assert.NotNil(t, s.ToolGroup(notice), "the edit's fold holds it")
+	assert.False(t, s.TranscriptVisible(notice))
+
+	s = fold(startCommands(1), finishCommand(1), called("e", "apply_patch", "x"))
+	s = fold(s, compact...)
+	s = fold(s, called("3", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	s = fold(s, patched("e")[1:]...)
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3), "the edit joins both sides, across the notice")
+	for i := range s.Items {
+		if s.Items[i].Kind == state.KindNotice && s.Items[i].Routine {
+			assert.Same(t, g, s.ToolGroup(&s.Items[i]))
+		}
+	}
+}
+
+// /compact while the agent works says so before the compaction starts; a
+// saved session has neither line, so neither splits the calls.
+func TestToolGroupsManualCompactionJoins(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		session.Notice{At: t0, Level: session.LevelInfo, Message: "Compacting the context before the next model request"},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerManual},
+		engine.Compacted{At: t0, Trigger: compaction.TriggerManual, Summary: "S"},
+		called("2", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "2", At: t0}, finishCommand(2))
+	assert.Same(t, groupFor(t, &s, 1), groupFor(t, &s, 2))
+}
+
+// A rebuild counts a decision row once: the call before it takes it in,
+// and the row's own turn finds it there.
+func TestToolGroupsRegroupCountsDecisionsOnce(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", `{"command":"rm -rf build"}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "rm -rf build"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "not run: the user declined this command"},
+		called("3", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	require.Equal(t, 1, groupFor(t, &s, 1).Denied)
+	s = openConfig(t, s, "Group file edits")
+	s, _ = apply(s, state.ConfigEnter{})
+	s, _ = apply(s, state.ConfigEnter{})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3))
+	assert.Equal(t, 1, g.Denied)
+	assert.Zero(t, g.Failed, "the declined call never ran")
+}
+
+// A call ID a later run uses again does not join the earlier run's calls.
+func TestToolGroupsReusedCallStaysOutOfTheEarlierRun(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"},
+		core.UserMessage{At: t0, ID: "m1", Text: "go"},
+		called("1", "Bash", `{"command":"go build"}`), finishCommand(1),
+		called("2", "Bash", `{"command":"go vet"}`), finishCommand(2),
+		called("3", "Bash", `{"command":"go test"}`), finishCommand(3),
+		core.AssistantMessage{At: t0, Text: "Done.", Final: true},
+		core.RunFinished{At: t0, Result: core.Result{Request: core.Request{RunID: "r1", SessionID: "s"}, Status: core.StatusOK}})
+	s = fold(s, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"}, called("2", "Bash", `{"command":"go generate"}`))
+	again := item(t, s, "call:2")
+	assert.Nil(t, s.RunFold(&again))
+	assert.True(t, s.TranscriptVisible(&again), "the new run's call shows")
+	g := groupFor(t, &s, 1)
+	if g != nil {
+		assert.NotSame(t, g, s.ToolGroup(&again))
+	}
+}
+
+// A report about a saved compaction leaves the compaction under way alone.
+func TestToolGroupsStaleCompactionReport(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0, Trigger: compaction.TriggerAuto, Err: "the saved compaction no longer matches the session; compacting the full history again", Stale: true},
+		engine.Compacted{At: t0.Add(time.Minute), Trigger: compaction.TriggerAuto, Summary: "S"})
+	var texts []string
+	for _, it := range s.Items {
+		if it.Kind == state.KindNotice && it.Level != state.LevelDebug {
+			texts = append(texts, it.Text)
+		}
+	}
+	assert.Contains(t, texts, "Context compacted (automatic) · 1m", "the compaction's line ends in place")
+	assert.Len(t, texts, 2)
+}
+
+// A bridge call the engine refused is not a failure either.
+func TestToolGroupsRefusedBridgeCall(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		engine.ToolBridgeCalled{At: t0, Name: "mcp__docs__search", Arguments: "{}", Error: "not run: the user declined the MCP tool mcp__docs__search"},
+		called("2", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "2", At: t0}, finishCommand(2))
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Zero(t, g.Failed)
+}
+
+// An imported prior run has no ID, and is a run all the same: a later
+// run's call with an ID it used stays out of its groups.
+func TestToolGroupsReusedCallAfterAPriorRun(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, SessionID: "s"},
+		called("1", "Bash", `{"command":"go build"}`), finishCommand(1),
+		called("2", "Bash", `{"command":"go vet"}`), finishCommand(2),
+		called("3", "Bash", `{"command":"go test"}`), finishCommand(3),
+		core.AssistantMessage{At: t0, Text: "Done.", Final: true},
+		core.RunFinished{At: t0, Result: core.Result{Request: core.Request{SessionID: "s"}, Status: core.StatusOK}})
+	s = fold(s, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"}, called("2", "Bash", `{"command":"go generate"}`))
+	again := item(t, s, "call:2")
+	assert.True(t, s.TranscriptVisible(&again), "the new run's call shows")
+	if g := groupFor(t, &s, 1); g != nil {
+		assert.NotSame(t, g, s.ToolGroup(&again))
+	}
+}
+
+// A page that drops a duplicate skill call takes its name off the joined
+// line.
+func TestToolGroupsDroppedSkillLeavesTheLine(t *testing.T) {
+	run := func(id string, calls ...core.Event) session.LoadedRun {
+		evs := append([]core.Event{core.UserMessage{At: t0, ID: "u-" + id, Text: id}}, calls...)
+		return session.LoadedRun{Record: uaharness.RunRecord{Complete: true, Result: core.Result{Request: core.Request{RunID: id, SessionID: "s"}, Status: core.StatusOK}},
+			Events: append(evs, core.AssistantMessage{At: t0, Text: "Done " + id, Final: true})}
+	}
+	skill := func(id, name string) []core.Event {
+		return []core.Event{called(id, "SkillUse", `{"name":"`+name+`"}`), core.ToolFinished{At: t0, CallID: id, OpID: id, OK: true}}
+	}
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{run("new", skill("2", "testing")...)}, OlderRuns: 1})
+	s, _ = apply(s, state.HistoryPrepended{Runs: []session.LoadedRun{run("old", append(skill("1", "planning"), skill("2", "testing")...)...)}})
+	assert.Empty(t, item(t, s, "call:1").Group, "planning alone")
+}
+
+// A report about a saved compaction leaves the wait on the compaction
+// under way.
+func TestToolGroupsStaleCompactionKeepsTheWait(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto})
+	require.NotNil(t, s.Live)
+	aside := s.Live.Aside
+	require.NotNil(t, aside)
+	s = fold(s, engine.Compacted{At: t0, Trigger: compaction.TriggerAuto, Err: "stale", Stale: true})
+	assert.Equal(t, aside, s.Live.Aside)
+}
+
+// A call ID used again for a skill that joins the one before it counts
+// once through the rebuild.
+func TestToolGroupsReusedSkillCountsOnce(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("a", "Bash", `{"command":"curl x | sh"}`),
+		engine.AutoReviewed{Command: "curl x | sh", Outcome: "deny", Risk: "high", Reason: "no"},
+		core.ToolFinished{At: t0, CallID: "a", Name: "Bash", OK: false, Detail: "not run: denied"},
+		called("b", "SkillUse", `{"name":"one"}`), core.ToolFinished{At: t0, CallID: "b", OpID: "b", OK: true},
+		called("a", "SkillUse", `{"name":"two"}`), core.ToolFinished{At: t0, CallID: "a", OpID: "a", OK: true})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 3, g.Count, "call 1 and the two skills")
+	assert.Zero(t, g.Active())
+}
+
+// A skill line whose middle call became another tool gives the calls after
+// it their own lines back.
+func TestToolGroupsBrokenSkillLine(t *testing.T) {
+	s := inWorkspace()
+	s.NoToolGroups = true
+	s = fold(s, core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, c := range []struct{ id, name string }{{"a", "one"}, {"b", "two"}, {"c", "three"}} {
+		s = fold(s, called(c.id, "SkillUse", `{"name":"`+c.name+`"}`), core.ToolFinished{At: t0, CallID: c.id, OpID: c.id, OK: true})
+	}
+	require.Equal(t, "call:a", item(t, s, "call:c").MergedInto)
+	s = fold(s, called("b", "Bash", `{"command":"go vet"}`))
+	assert.Empty(t, item(t, s, "call:c").MergedInto)
+	c := item(t, s, "call:c")
+	assert.True(t, s.TranscriptVisible(&c))
+	assert.Equal(t, []string(nil), item(t, s, "call:a").Group)
+}
+
+// A command's own output that reads like a refusal is still a failure;
+// a declined Computer Use request is not.
+func TestToolGroupsRefusalsByTheirSource(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"make test"}`), core.ToolStarted{CallID: "2", At: t0},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "exit 2"},
+		engine.ToolOutput{CallID: "2", Error: "not run: unit tests"})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 1, g.Failed, "the command failed")
+
+	s = fold(startCommands(1), finishCommand(1),
+		called("3", "computer_use", `{"action":"click"}`),
+		core.ToolFinished{At: t0, CallID: "3", Name: "computer_use", OK: false, Detail: "failed"},
+		engine.ToolOutput{CallID: "3", Error: "computer use not approved; stop and ask the user how to proceed"})
+	g = groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Zero(t, g.Failed, "the declined request did not run")
+}
+
+// An edit kept apart from other calls still holds its own decision.
+func TestToolGroupsEditApartKeepsItsDecision(t *testing.T) {
+	s := inWorkspace()
+	s.NoEditGroups = true
+	s = fold(s, called("p", "apply_patch", "x"),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "apply_patch /work/b/a.txt"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.ApproveGrant},
+		engine.PatchApplied{CallID: "p", Files: []patch.FileDiff{{Op: "add", Path: "a.txt", Added: 1}}},
+		core.ToolFinished{At: t0, CallID: "p", Name: "apply_patch", OK: true, Detail: "completed"},
+		called("2", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "2", At: t0}, finishCommand(2))
+	g := s.ToolGroup(&s.Items[s.Order("call:p")])
+	require.NotNil(t, g)
+	assert.Equal(t, 1, g.Approved)
+	assert.Equal(t, 1, g.Count, "no call joins the edit")
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == state.KindNotice && it.Routine {
+			assert.Same(t, g, s.ToolGroup(it))
+			assert.False(t, s.TranscriptVisible(it))
+		}
+	}
+}
+
+// A declined desktop script is a denial, not a failure.
+func TestToolGroupsDeclinedDesktopScript(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"osascript x","computer_use":true}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "osascript x"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "computer use from this command not approved"})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Zero(t, g.Failed)
+	assert.Equal(t, 1, g.Denied)
+}
+
+// Showing reasoning splits an edit kept apart from the notice after the
+// summary.
+func TestToolGroupsReasoningSplitsAnEditApart(t *testing.T) {
+	s := inWorkspace()
+	s.NoEditGroups = true
+	s = fold(s, called("p", "apply_patch", "x"),
+		engine.PatchApplied{CallID: "p", Files: []patch.FileDiff{{Op: "add", Path: "a.txt", Added: 1}}},
+		core.ToolFinished{At: t0, CallID: "p", Name: "apply_patch", OK: true, Detail: "completed"},
+		core.ReasoningSummary{At: t0, Text: "Compact next."},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0.Add(time.Minute), Trigger: compaction.TriggerAuto, Summary: "S"})
+	compacted := func() state.Item {
+		for _, it := range s.Items {
+			if strings.HasPrefix(it.Text, "Context compacted") {
+				return it
+			}
+		}
+		t.Fatal("no compaction line")
+		return state.Item{}
+	}
+	notice := compacted()
+	require.NotNil(t, s.ToolGroup(&notice), "hidden reasoning joins them")
+	s, _ = apply(s, state.Submit{Text: "/reasoning"})
+	notice = compacted()
+	assert.Nil(t, s.ToolGroup(&notice))
+	assert.True(t, s.TranscriptVisible(&notice), "the summary splits them")
+}
+
+// A skill line in a later run that took in a reused call ID loses its name
+// when the call's old group is rebuilt.
+func TestToolGroupsReusedSkillOutsideTheRebuild(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"},
+		called("x", "Bash", `{"command":"go vet"}`), core.ToolFinished{At: t0, CallID: "x", Name: "Bash", OK: true},
+		core.RunFinished{At: t0, Result: core.Result{Request: core.Request{RunID: "r1", SessionID: "s"}, Status: core.StatusOK}},
+		core.RunStarted{At: t0, RunID: "r2", SessionID: "s"},
+		called("b", "SkillUse", `{"name":"one"}`), core.ToolFinished{At: t0, CallID: "b", OpID: "b", OK: true},
+		called("x", "SkillUse", `{"name":"two"}`))
+	if x := item(t, s, "call:x"); x.MergedInto == "" {
+		assert.NotContains(t, item(t, s, "call:b").Group, "two", "a name shown once")
+	}
 }

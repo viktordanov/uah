@@ -2,6 +2,8 @@ package state
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/viktordanov/uah-core/run/core"
 
@@ -47,9 +49,10 @@ func (s *State) onEngineEvent(ev core.Event) bool {
 		if e.Trigger == compaction.TriggerAuto {
 			text += " (automatic: the context is nearly full)"
 		}
-		s.notice(session.LevelInfo, text)
+		// One line, updated in place when it ends, that joins the group of
+		// calls before it.
+		s.compacting, s.compactSince = s.routine(session.LevelInfo, text), e.At
 	case engine.Compacted:
-		s.live().Aside = nil
 		s.onCompacted(e)
 	case engine.Reconnecting:
 		s.live().Retry = &e
@@ -112,37 +115,92 @@ func cmdCompact(_ *State, args string) []Effect {
 
 // onCompacted reports a compaction that ended.
 func (s *State) onCompacted(e engine.Compacted) {
-	if e.Interrupted {
-		s.notice(session.LevelInfo, "Compaction interrupted")
+	if e.Stale {
+		// About a saved compaction, not the one under way, whose line and
+		// wait stay.
+		s.notice(session.LevelWarning, compactedText(e))
 
 		return
 	}
-	if e.Err != "" {
-		s.notice(session.LevelWarning, e.Trigger.Verb()+" failed: "+e.Err)
-
-		return
-	}
-	s.setContextUsed(0)
-	if e.Stats != nil && e.Stats.Strategy == compaction.StrategyElide {
-		s.notice(session.LevelInfo, fmt.Sprintf("Old tool outputs elided to save context (%d in all)", e.Stats.Elided))
-
-		return
-	}
+	s.live().Aside = nil
 	if e.Trigger == compaction.TriggerClear {
+		if e.Interrupted || e.Err != "" {
+			s.compacted(e, e.Err == "")
+
+			return
+		}
+		s.setContextUsed(0)
 		s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: LevelDebug, Text: "context cleared", contextCut: true})
 
 		return
 	}
-	if e.Stats != nil && e.Stats.Strategy == compaction.StrategyRemote {
-		s.notice(session.LevelInfo, "Context compacted by the provider; your messages stay as written")
+	if e.Err != "" {
+		s.compacted(e, false) // the user may need to act: a line of its own
 
 		return
 	}
-	s.notice(session.LevelInfo, "Context compacted; your messages stay as written")
+	s.compacted(e, true)
+	if e.Interrupted {
+		return
+	}
+	s.setContextUsed(0)
 	if e.Warning != "" {
 		s.notice(session.LevelWarning, e.Warning)
 	}
-	s.notice(LevelDebug, "summary: "+e.Summary)
+	if e.Summary != "" && (e.Stats == nil || e.Stats.Strategy != compaction.StrategyElide) {
+		s.notice(LevelDebug, "summary: "+e.Summary) // a provider's compaction has none
+	}
+}
+
+// compacted turns the compaction's line into how it ended, in place, or
+// adds the line when its start was not seen. Routine lines join the group
+// of calls before them; a failure stands on its own.
+func (s *State) compacted(e engine.Compacted, routine bool) {
+	level, text := session.LevelInfo, compactedText(e)
+	if !routine {
+		level = session.LevelWarning
+	}
+	if e.Err == "" && !e.Interrupted && !s.compactSince.IsZero() && e.At.After(s.compactSince) {
+		took := e.At.Sub(s.compactSince).Round(time.Second).String()
+		if strings.HasSuffix(took, "m0s") {
+			took = strings.TrimSuffix(took, "0s")
+		}
+		if strings.HasSuffix(took, "h0m") {
+			took = strings.TrimSuffix(took, "0m")
+		}
+		text += " · " + took
+	}
+	key := s.compacting
+	s.compacting, s.compactSince = "", time.Time{}
+	if key != "" && s.update(key, func(it *Item) { it.Level, it.Text, it.Routine = level, text, routine }) {
+		return
+	}
+	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text, Routine: routine})
+}
+
+// compactingNext is what the session says when /compact waits for the
+// run's next request (session.onCompact).
+const compactingNext = "Compacting the context before the next model request"
+
+// compactedText says how a compaction ended.
+func compactedText(e engine.Compacted) string {
+	switch {
+	case e.Interrupted:
+		return "Compaction interrupted"
+	case e.Err != "":
+		return e.Trigger.Verb() + " failed: " + e.Err
+	case e.Stats != nil && e.Stats.Strategy == compaction.StrategyElide:
+		return fmt.Sprintf("Old tool outputs elided to save context (%d in all)", e.Stats.Elided)
+	}
+	text := "Context compacted"
+	if e.Stats != nil && e.Stats.Strategy == compaction.StrategyRemote {
+		text += " by the provider"
+	}
+	if e.Trigger == compaction.TriggerAuto {
+		text += " (automatic)"
+	}
+
+	return text
 }
 
 // warnText shows an engine event that has a line of its own as a warning.

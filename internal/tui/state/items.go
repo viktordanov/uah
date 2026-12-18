@@ -87,6 +87,11 @@ type Item struct {
 	Input InputState
 	Final bool
 	Level string // KindNotice: "info", "warning", "error"
+	// Routine is a KindNotice about the agent's work that needs nothing
+	// from the user, such as a decision on a call, a background shell's
+	// end or a compaction: it joins the group of calls before it and shows
+	// only when that group is open (toolgroups.go).
+	Routine bool
 	// Streaming means the model is still writing a KindAssistant or
 	// KindReasoning item (stream.go).
 	Streaming  bool
@@ -139,6 +144,10 @@ type Item struct {
 	Group      []string
 	MergedInto string
 	group      *ToolGroup // compact commands or a patch, independent of SkillUse
+	fold       *RunFold   // a finished run's work under one row (runfolds.go)
+	decision   decision   // which way a routine decision went, which its group counts
+	run        string     // "run:<ID>" of the run that put the item last, which alone can fold it; "" outside runs
+	refolds    int        // fold changes, which change the item's height (HeightVersion)
 
 	// KindContext
 	Context *contextusage.Usage
@@ -161,13 +170,21 @@ type Item struct {
 
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
+	if s.Live != nil {
+		it.run = "run:" + s.Live.RunID // an imported prior run has no ID, and is a run all the same
+	}
 	s.countRunningShell(&it, 1)
 	if i, ok := s.index.at(it.Key); ok {
 		s.countRunningShell(&s.Items[i], -1)
-		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
+		it.Version, it.redraws, it.fold, it.refolds = s.Items[i].Version, s.Items[i].redraws, s.Items[i].fold, s.Items[i].refolds
 		prior := s.Items[i].group
 		s.Items[i] = it
-		s.syncGroup(i, prior, 0)
+		s.syncGroup(i, prior, marks{})
+		if f := s.Items[i].fold; f != nil && s.Items[i].run != "" && s.Items[i].run != "run:"+f.RunID {
+			s.refold(f.RunID, true) // another run's call now: out of the fold at once
+		} else {
+			s.refoldItem(&s.Items[i])
+		}
 		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)
@@ -176,7 +193,7 @@ func (s *State) put(it Item) {
 	}
 	s.index.appendItem(&it, len(s.Items))
 	s.Items = s.itemHead.push(s.Items, it)
-	s.syncGroup(len(s.Items)-1, nil, 0)
+	s.syncGroup(len(s.Items)-1, nil, marks{})
 	s.noteRewindRow(&it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
 	s.noteImages(&s.Items[len(s.Items)-1], true)
@@ -197,9 +214,10 @@ func (s *State) update(key string, fn func(*Item)) bool {
 		return false
 	}
 	s.countRunningShell(&s.Items[i], -1)
-	prior, failures := s.Items[i].group, s.Items[i].failureCount()
+	prior, before := s.Items[i].group, s.Items[i].marks()
 	fn(&s.Items[i])
-	s.syncGroup(i, prior, failures)
+	s.syncGroup(i, prior, before)
+	s.refoldItem(&s.Items[i])
 	s.countRunningShell(&s.Items[i], 1)
 	s.edited(i)
 	s.noteLinks(&s.Items[i])
@@ -222,6 +240,9 @@ func (it *Item) PromptLine() string {
 // TranscriptVisible reports whether this mode shows the item. Rewinds,
 // height estimates and activity tracking must agree without drawing it.
 func (s *State) TranscriptVisible(it *Item) bool {
+	if f := s.RunFold(it); f != nil && (it.Key == f.First || !f.Expanded) {
+		return it.Key == f.First // the header shows, even on a turn or reasoning
+	}
 	switch it.Kind {
 	case KindHistoryPage:
 		return false
@@ -236,7 +257,7 @@ func (s *State) TranscriptVisible(it *Item) bool {
 	case KindReasoning:
 		return s.ShowReasoning
 	case KindNotice:
-		return s.Details || it.Level != LevelDebug
+		return s.noticeVisible(it)
 	case KindTool:
 		if g := s.ToolGroup(it); g != nil {
 			return g.Expanded || g.First == it.Key
@@ -247,6 +268,16 @@ func (s *State) TranscriptVisible(it *Item) bool {
 	}
 
 	return true
+}
+
+// noticeVisible reports whether a notice shows: a routine one only in an
+// open group, a debug one only in the details view.
+func (s *State) noticeVisible(it *Item) bool {
+	if g := s.ToolGroup(it); g != nil {
+		return g.Expanded
+	}
+
+	return s.Details || it.Level != LevelDebug
 }
 
 // ShowsCompletion identifies visible end markers, including commands

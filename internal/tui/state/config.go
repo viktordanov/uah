@@ -222,6 +222,8 @@ func (s *State) save(key string, value any) []Effect {
 	case keyEditGroups, keyAdvisorGroup, keyAgentGroups:
 		*map[string]*bool{keyEditGroups: &s.NoEditGroups, keyAdvisorGroup: &s.NoAdvisorGroups, keyAgentGroups: &s.NoAgentGroups}[key] = value == false
 		s.regroup()
+	case keyRunFolds:
+		s.NoRunFolds = value == false
 	case keyPinPrompt:
 		s.NoPromptPin = value == false
 	case keyMouse:
@@ -281,7 +283,7 @@ func (s *State) configSaved(e ConfigSaved) []Effect {
 // appliesWhen says when a saved key takes effect.
 func appliesWhen(key string, fastLive bool) string {
 	switch {
-	case slices.Contains([]string{keyDetails, keyToolGroups, keyEditGroups, keyAdvisorGroup, keyAgentGroups, keyPinPrompt, keyMouse, keyFileLinks, keyAgentLimit}, key):
+	case slices.Contains([]string{keyDetails, keyToolGroups, keyEditGroups, keyAdvisorGroup, keyAgentGroups, keyRunFolds, keyPinPrompt, keyMouse, keyFileLinks, keyAgentLimit}, key):
 		return "applies now"
 	case key == keyFast && !fastLive:
 		return "applies to new sessions on a provider with fast mode"

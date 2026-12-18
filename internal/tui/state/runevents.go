@@ -37,8 +37,10 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			return
 		}
 		note, ok := s.agentNote(e.Text)
+		routine := false
 		if !ok {
 			note, ok = shellNote(e.Text)
+			routine = ok // a shell's end the agent was told of goes with the calls
 		}
 		if !ok {
 			note, ok = reviewNote(e.Text)
@@ -47,7 +49,7 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			note, ok = preparedNote(e.Text), true // a session from before the developer role
 		}
 		if ok {
-			s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo})
+			s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo, Routine: routine})
 
 			return
 		}
@@ -64,8 +66,10 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			return
 		}
 		note, ok := s.agentNote(e.Text) // a notification sent into the live run
+		routine := false
 		if !ok {
 			note, ok = shellNote(e.Text)
+			routine = ok
 		}
 		if !ok {
 			note, ok = persistentNote(e.Text)
@@ -73,7 +77,7 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 		if !ok {
 			note = preparedNote(e.Text)
 		}
-		s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo})
+		s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo, Routine: routine})
 	case core.TurnStarted:
 		l := s.live()
 		l.Turn, l.Aside = cmp.Or(l.Turn, e.At), nil

@@ -86,35 +86,43 @@ func TestTUI_ConfigSavesToTheUserFile(t *testing.T) {
 func TestTUI_ConfigTranscript(t *testing.T) {
 	d := &withUserFile{Deps: deps(t, "simple.jsonl")}
 	configDeps(t, d)
+	require.NoError(t, os.MkdirAll(filepath.Dir(d.path), 0o700))
+	require.NoError(t, os.WriteFile(d.path, []byte("[transcript]\nfold_runs = true # off by default\n"), 0o600))
 	dr := start(t, d.Deps)
 	dr.send(term.WindowSizeMsg{Width: 100, Height: 40}) // the panel and the save's line above it
 	dr.typeText("hi")
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("• hello")
 	dr.waitIdle()
-	dr.waitFor("▸ Ran 2 commands")
+	dr.waitFor("▸ Worked for 0s · 2 commands")
 	dr.typeText("/config")
 	dr.key(term.KeyEnter, 0)
 	dr.waitFor("saved to")
-	for range 7 {
+	for range 8 {
 		dr.key(term.KeyUp, 0)
 	}
 	dr.waitFor("› Group tool calls")
 	dr.key(term.KeySpace, 0)
 	dr.waitFor("saved transcript.group_tool_calls = false")
-	for _, row := range []string{"Group file edits", "Group advisor calls", "Group agent actions", "Pin prompt"} {
+	for _, row := range []string{"Group file edits", "Group advisor calls", "Group agent actions", "Fold finished runs"} {
 		dr.key(term.KeyDown, 0)
 		dr.waitFor("› " + row)
 	}
+	dr.key(term.KeySpace, 0)
+	dr.waitFor("saved transcript.fold_runs = false")
+	dr.key(term.KeyDown, 0)
+	dr.waitFor("› Pin prompt")
 	dr.key(term.KeySpace, 0)
 	dr.waitFor("saved transcript.pin_prompt = false")
 	dr.key(term.KeyEscape, 0)
 	dr.waitFor("READ           a.txt")
 	assert.NotContains(t, dr.view(), "Ran 2 commands")
+	assert.NotContains(t, dr.view(), "Worked for")
 	data, err := os.ReadFile(d.path)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "[transcript]")
 	assert.Contains(t, string(data), "group_tool_calls = false")
+	assert.Contains(t, string(data), "fold_runs = false")
 	assert.Contains(t, string(data), "pin_prompt = false")
 }
 

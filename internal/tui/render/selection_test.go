@@ -42,6 +42,7 @@ func selectRun(t *testing.T) (s state.State, msg, answer string) {
 	}
 	require.NotEmpty(t, msg)
 	require.NotEmpty(t, answer)
+	s.NoRunFolds = true // the selection crosses the run's call
 
 	return s, msg, answer
 }

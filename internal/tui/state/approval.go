@@ -90,21 +90,22 @@ func (s *State) resolveApproval(e session.ApprovalResolved) {
 		// Flatten prompt lines without changing spaces inside quotes.
 		command = strings.ReplaceAll(a.Command, "\n", " ")
 	}
+	// Each answer is a row of the group of calls it was asked in.
 	switch e.Decision {
 	case approval.Approve:
-		s.notice(session.LevelInfo, "✔ approved: "+command)
+		s.decide(session.LevelInfo, "approved: "+command, decisionApproved)
 	case approval.ApproveAppSession:
-		s.notice(session.LevelInfo, "✔ allowed for this session: "+a.ComputerAccess.ID)
+		s.decide(session.LevelInfo, "allowed for this session: "+a.ComputerAccess.ID, decisionApproved)
 	case approval.ApproveAppAlways:
-		s.notice(session.LevelInfo, "✔ allowed for all sessions: "+a.ComputerAccess.ID)
+		s.decide(session.LevelInfo, "allowed for all sessions: "+a.ComputerAccess.ID, decisionApproved)
 	case approval.ApprovePrefix:
-		s.notice(session.LevelInfo, "✔ approved, and from now on commands that start with `"+strings.Join(a.Prefix, " ")+"`: "+command)
+		s.decide(session.LevelInfo, "approved, and from now on commands that start with `"+strings.Join(a.Prefix, " ")+"`: "+command, decisionApproved)
 	case approval.ApproveTool:
-		s.notice(session.LevelInfo, "✔ approved, and from now on the tool "+a.MCPTool+": "+command)
+		s.decide(session.LevelInfo, "approved, and from now on the tool "+a.MCPTool+": "+command, decisionApproved)
 	case approval.ApproveGrant:
-		s.notice(session.LevelInfo, "✔ approved, and writes to "+a.GrantRoot+" for this session: "+command)
+		s.decide(session.LevelInfo, "approved, and writes to "+a.GrantRoot+" for this session: "+command, decisionApproved)
 	case approval.Decline:
-		s.notice(session.LevelWarning, "✗ declined: "+command)
+		s.decide(session.LevelWarning, "declined: "+command, decisionDenied)
 	}
 }
 
@@ -127,6 +128,22 @@ func (s *State) answer(e Answer) (State, []Effect) {
 	return *s, []Effect{EffResolve{ID: a.ID, Answer: e.Answer}}
 }
 
+// decision is which way a decision on a call went: an approval, or a
+// denial by the auto-reviewer or the user.
+type decision uint8
+
+const (
+	decisionNone decision = iota
+	decisionApproved
+	decisionDenied
+)
+
+// decide adds a decision on a call as a row of the group of calls it
+// was made in.
+func (s *State) decide(level, text string, d decision) {
+	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text, Routine: true, decision: d})
+}
+
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // onAutoReviewed shows the auto-reviewer's verdict: an approval under the
@@ -139,8 +156,8 @@ func (s *State) onAutoReviewed(e engine.AutoReviewed) {
 		if s.attachApproval(e.Command, fmt.Sprintf("auto-approved · %s risk · %s", e.Risk, oneLine(e.Reason))) {
 			return
 		}
-		s.notice(session.LevelInfo, fmt.Sprintf("auto-approved (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason))
+		s.decide(session.LevelInfo, fmt.Sprintf("auto-approved (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason), decisionApproved)
 	case "deny":
-		s.notice(session.LevelWarning, fmt.Sprintf("auto-review denied (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason))
+		s.decide(session.LevelWarning, fmt.Sprintf("auto-review denied (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason), decisionDenied)
 	}
 }

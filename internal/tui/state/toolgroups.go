@@ -14,7 +14,9 @@ type ToolGroup struct {
 	First, Last string
 	Count       int
 	Counts      []ToolCount
-	Failed      int
+	// Failed counts the calls that failed, Denied the rows of denials, and
+	// Approved the rows of approvals and the auto-approved calls.
+	Failed, Denied, Approved int
 	// Added and Removed total the lines of the edits in the group.
 	Added, Removed int
 	Expanded       bool
@@ -71,6 +73,9 @@ func (s *State) ActiveCommand(g *ToolGroup) *Item {
 type ToggleToolGroup struct {
 	Key   string
 	Below int
+	// Run toggles the fold of a finished run whose header is Key, rather
+	// than a group of calls.
+	Run bool
 }
 
 // ToolGroup returns the group as shown in this view, nil for a plain row.
@@ -79,8 +84,18 @@ func (s *State) ToolGroup(it *Item) *ToolGroup {
 	if g == nil || s.Details || s.NoToolGroups {
 		return nil
 	}
-	if g.Count == 1 && len(it.Diff) == 0 {
-		return nil
+	if g.Count == 1 {
+		// One call is a plain row, unless it is an edit, which folds on
+		// its own; a routine notice after it goes with it either way.
+		head := it
+		if it.Key != g.First {
+			if i, ok := s.index.at(g.First); ok {
+				head = &s.Items[i]
+			}
+		}
+		if len(head.Diff) == 0 {
+			return nil
+		}
 	}
 
 	return g
@@ -104,9 +119,15 @@ func (s *State) joinsCalls(it *Item) bool {
 	return it.Name != patch.ToolName || !s.NoEditGroups
 }
 
-// An approval note stays with its call: a folded group hides it, and an
-// open group shows it under the call.
+// An auto-approval's note stays with its call: a folded group hides it,
+// and an open group shows it under the call.
+//
+// A routine notice, such as a decision or a background shell's end,
+// joins the group of calls before it as a row of its own (addToGroup).
 func (s *State) groupable(it *Item) bool {
+	if it.Kind == KindNotice {
+		return it.Routine
+	}
 	if it.Kind != KindTool || len(it.Answers) > 0 {
 		return false
 	}
@@ -114,7 +135,14 @@ func (s *State) groupable(it *Item) bool {
 		return it.Tool == ToolOK && len(it.Diff) > 0 && it.ErrorLine == "" && it.Result == ""
 	}
 
-	return it.Tool != ToolStopped && it.Tool != "" && it.Verb != verbBackground && len(it.Diff) == 0 && s.groupLabel(it) != ""
+	return it.Tool != ToolStopped && it.Tool != "" && len(it.Diff) == 0 && s.groupLabel(it) != ""
+}
+
+// add counts an item's marks into the group, or takes them out.
+func (g *ToolGroup) add(m marks, sign int) {
+	g.Failed += sign * m.failed
+	g.Denied += sign * m.denied
+	g.Approved += sign * m.approved
 }
 
 // regroup rebuilds every group after a grouping setting changes. Open
@@ -131,7 +159,7 @@ func (s *State) regroup() {
 
 // syncGroup runs after a call changes. A late approval can split one
 // batch. Only that batch needs to be rebuilt.
-func (s *State) syncGroup(i int, prior *ToolGroup, failures int) {
+func (s *State) syncGroup(i int, prior *ToolGroup, before marks) {
 	it := &s.Items[i]
 	if prior == nil {
 		if s.groupable(it) {
@@ -141,20 +169,29 @@ func (s *State) syncGroup(i int, prior *ToolGroup, failures int) {
 		return
 	}
 	if it.group == prior && s.groupable(it) {
+		if it.Kind == KindNotice {
+			return // a routine notice changed its text in place
+		}
+		// A search's stderr can arrive after its exit status, and an
+		// approval or a denial before the call starts.
+		after := it.marks()
+		changed := after != before
+		prior.add(before, -1)
+		prior.add(after, 1)
 		pos := slices.Index(prior.active, it.Key)
 		if it.Tool == ToolOK || it.Tool == ToolFailed {
 			if pos >= 0 {
 				prior.active = slices.Delete(prior.active, pos, pos+1)
 				prior.addCount(s.groupLabel(it), 1)
 			}
-			// A search's stderr can arrive after its exit status.
-			delta := it.failureCount() - failures
-			prior.Failed += delta
-			if pos >= 0 || delta != 0 {
+			if pos >= 0 || changed {
 				s.redrawn(s.Order(prior.First))
 			}
 
 			return
+		}
+		if changed {
+			s.redrawn(s.Order(prior.First))
 		}
 		if pos >= 0 {
 			return // already tracked, e.g. a waiting command just started
@@ -175,6 +212,7 @@ func (s *State) stopCommands(g *ToolGroup) {
 }
 
 func (s *State) rebuildGroups(start, end int, expanded bool) {
+	var heads []int // skill lines outside the range that lose a call
 	for i := start; i < end; i++ {
 		if s.Items[i].group != nil {
 			s.Items[i].group = nil
@@ -190,16 +228,73 @@ func (s *State) rebuildGroups(start, end int, expanded bool) {
 		if key := s.Items[i].MergedInto; key != "" {
 			head, ok := s.index.at(key)
 			if !ok || s.Items[i].group == nil || s.Items[i].group != s.Items[head].group {
-				s.unmerge(s.Items[i].Key)
+				// Not through update, which would group the call again
+				// mid-rebuild; renameSkills takes its name off the line.
+				if ok && (head < start || head >= end) {
+					heads = append(heads, head)
+				}
+				s.Items[i].MergedInto = ""
+				s.redrawn(i)
 			}
+		}
+	}
+	s.renameSkills(start, end)
+	for _, h := range heads {
+		s.renameSkills(h, h+1)
+	}
+}
+
+// renameSkills lists each joined skill line's names again from the calls
+// still joined to it, after a call left without unmerging, such as a
+// duplicate a page dropped.
+func (s *State) renameSkills(start, end int) {
+	for i := start; i < end && i < len(s.Items); i++ {
+		head := &s.Items[i]
+		if len(head.Group) == 0 {
+			continue
+		}
+		names := []string{head.Label}
+		j := i + 1
+		for ; j < len(s.Items) && s.Items[j].Kind == KindTool && s.Items[j].Name == head.Name; j++ {
+			if s.Items[j].MergedInto == head.Key { // a failed sibling between left the line
+				names = append(names, s.Items[j].Label)
+			}
+		}
+		for ; j < len(s.Items); j++ {
+			// Past a call that is no longer a skill, a sibling gets its
+			// own line back.
+			if s.Items[j].MergedInto == head.Key {
+				s.Items[j].MergedInto = ""
+				s.redrawn(j)
+			}
+			if s.Items[j].Kind != KindTool {
+				break
+			}
+		}
+		if len(names) == 1 {
+			names = nil
+		}
+		if !slices.Equal(names, head.Group) {
+			head.Group = names
+			s.redrawn(i)
 		}
 	}
 }
 
 func (s *State) addToGroup(i int, expanded bool) {
 	it := &s.Items[i]
+	if it.Kind == KindNotice {
+		// A routine notice never starts a group, so a header is always a
+		// call. Without calls before it, it keeps its own row.
+		if left := s.groupBefore(i); left != nil {
+			s.adopt(left, i)
+		}
+
+		return
+	}
 	it.group = &ToolGroup{First: it.Key, Last: it.Key, Count: 1, Expanded: expanded}
 	if !s.joinsCalls(it) {
+		s.adoptAfter(i) // an edit kept apart still holds its own decision
 		return
 	}
 	for _, f := range it.Diff {
@@ -210,25 +305,102 @@ func (s *State) addToGroup(i int, expanded bool) {
 		it.group.active = []string{it.Key}
 		done = 0
 	}
-	it.group.Failed = it.failureCount()
+	it.group.add(it.marks(), 1)
 	it.group.addCount(s.groupLabel(it), done)
-	if left := s.adjacentGroup(i, -1); left != nil {
+	if left := s.groupBefore(i); left != nil {
 		s.joinGroups(left, it.group)
 	}
-	if right := s.adjacentGroup(i, 1); right != nil {
-		s.joinGroups(it.group, right)
+	s.joinRight(i)
+}
+
+// joinRight takes in what follows call i: routine notices that stood
+// alone, since nothing before them could hold them (an edit that became
+// groupable only when it applied), and the group of calls after them.
+func (s *State) joinRight(i int) {
+	for j := i + 1; j < len(s.Items); j++ {
+		it := &s.Items[j]
+		g := s.Items[i].group
+		switch {
+		case !sameRun(it, &s.Items[i]):
+			return
+		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
+			continue
+		case it.Kind == KindNotice && it.Routine && it.group == nil:
+			s.adopt(g, j)
+		case it.Kind == KindTool && s.joinsCalls(it), it.Kind == KindNotice && it.Routine:
+			if it.group != nil && it.group != g && !s.apart(it.group) {
+				s.joinGroups(g, it.group)
+			}
+
+			return
+		default:
+			return
+		}
 	}
 }
 
-// Only visible updates separate routine calls within a run.
-func (s *State) adjacentGroup(i, dir int) *ToolGroup {
-	for j := i + dir; j >= 0 && j < len(s.Items); j += dir {
-		it := &s.Items[j]
-		switch {
+// adoptAfter takes the routine notices that stand alone after item i into
+// its group, and nothing else.
+func (s *State) adoptAfter(i int) {
+	for j := i + 1; j < len(s.Items) && sameRun(&s.Items[j], &s.Items[i]); j++ {
+		switch it := &s.Items[j]; {
 		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
 			continue
-		case it.Kind == KindTool && s.joinsCalls(it):
+		case it.Kind == KindNotice && it.Routine && it.group == nil:
+			s.adopt(s.Items[i].group, j)
+		default:
+			return
+		}
+	}
+}
+
+// apart reports whether g is an edit's own fold, which no call joins.
+func (s *State) apart(g *ToolGroup) bool {
+	i := s.Order(g.First)
+
+	return i >= 0 && !s.joinsCalls(&s.Items[i])
+}
+
+// sameRun reports whether two items can share a group: a call ID a later
+// run uses again stays out of the earlier run's calls around it.
+func sameRun(a, b *Item) bool { return a.run == "" || b.run == "" || a.run == b.run }
+
+// adopt makes routine notice i a row of group g, which counts its marks.
+func (s *State) adopt(g *ToolGroup, i int) {
+	it := &s.Items[i]
+	if it.group == g {
+		return // a rebuild that took it in from the call before it
+	}
+	it.group = g
+	if s.Order(g.Last) < i {
+		g.Last = it.Key
+	}
+	if m := it.marks(); m != (marks{}) {
+		g.add(m, 1)
+		s.redrawn(s.Order(g.First))
+	}
+	s.redrawn(i)
+}
+
+// Only visible updates separate routine calls within a run. groupBefore
+// is the group of calls before item i that it can join, if any; joinRight
+// looks the other way.
+func (s *State) groupBefore(i int) *ToolGroup {
+	for j := i - 1; j >= 0; j-- {
+		it := &s.Items[j]
+		switch {
+		case !sameRun(it, &s.Items[i]):
+			return nil
+		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
+			continue
+		case it.Kind == KindTool && s.joinsCalls(it), it.Kind == KindNotice && it.Routine:
+			if g := it.group; g != nil && s.apart(g) && s.Items[i].Kind != KindNotice {
+				return nil // a call does not join an edit kept apart
+			}
+
 			return it.group
+		case it.Kind == KindTool && it.group != nil && s.Items[i].Kind == KindNotice && s.apart(it.group):
+			return it.group // a notice goes with the edit before it
 		default:
 			return nil
 		}
@@ -250,8 +422,25 @@ func cmdReasoning(s *State, _ string) []Effect {
 		if s.Items[i].Kind != KindReasoning {
 			continue
 		}
-		if g := s.adjacentGroup(i, -1); g != nil && s.Order(g.Last) > i {
+		if g := s.groupAcross(i); g != nil {
 			s.rebuildGroups(s.Order(g.First), s.Order(g.Last)+1, g.Expanded)
+		}
+	}
+
+	return nil
+}
+
+// groupAcross is the group that spans item i, whatever its kind: an edit
+// kept apart with a notice after i too.
+func (s *State) groupAcross(i int) *ToolGroup {
+	for j := i - 1; j >= 0; j-- {
+		switch it := &s.Items[j]; {
+		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug:
+			continue
+		case it.group != nil && s.Order(it.group.Last) > i:
+			return it.group
+		default:
+			return nil
 		}
 	}
 
@@ -263,10 +452,14 @@ func cmdReasoning(s *State, _ string) []Effect {
 func (s *State) rejoinGroups(start int) {
 	for i := start; i < len(s.Items); i++ {
 		it := &s.Items[i]
+		if it.Kind == KindNotice && it.Routine && it.group == nil {
+			s.addToGroup(i, false) // a line that stood alone can join now
+			continue
+		}
 		if it.group == nil || it.group.First != it.Key || !s.joinsCalls(it) {
 			continue
 		}
-		if left := s.adjacentGroup(i, -1); left != nil {
+		if left := s.groupBefore(i); left != nil {
 			s.joinGroups(left, it.group)
 		}
 	}
@@ -278,8 +471,9 @@ func (s *State) rejoinGroups(start int) {
 func (s *State) joinGroups(left, right *ToolGroup) {
 	joined := ToolGroup{
 		First: left.First, Last: right.Last, Count: left.Count + right.Count,
-		Counts: left.Counts, Failed: left.Failed + right.Failed,
-		Added: left.Added + right.Added, Removed: left.Removed + right.Removed,
+		Counts: left.Counts, Failed: left.Failed + right.Failed, Denied: left.Denied + right.Denied,
+		Approved: left.Approved + right.Approved,
+		Added:    left.Added + right.Added, Removed: left.Removed + right.Removed,
 		Expanded: left.Expanded || right.Expanded,
 		active:   append(left.active, right.active...),
 	}
@@ -293,7 +487,10 @@ func (s *State) joinGroups(left, right *ToolGroup) {
 	for _, g := range []*ToolGroup{keep, move} {
 		first, last := s.Order(g.First), s.Order(g.Last)
 		s.redrawn(first)
-		if g == keep && g.Expanded == joined.Expanded {
+		// A single call's routine notices showed beside it; in a group
+		// they show only when it is open.
+		redraw := g.Expanded != joined.Expanded || g.Count == 1
+		if g == keep && !redraw {
 			continue
 		}
 		for i := first; i <= last; i++ {
@@ -301,7 +498,7 @@ func (s *State) joinGroups(left, right *ToolGroup) {
 				continue
 			}
 			s.Items[i].group = keep
-			if i != first && g.Expanded != joined.Expanded {
+			if i != first && redraw {
 				s.redrawn(i)
 			}
 		}
@@ -310,6 +507,11 @@ func (s *State) joinGroups(left, right *ToolGroup) {
 }
 
 func (s *State) toggleToolGroup(e ToggleToolGroup) {
+	if e.Run {
+		s.toggleRunFold(e)
+
+		return
+	}
 	i, ok := s.index.at(e.Key)
 	if !ok || !s.CanScrollTranscript() {
 		return
@@ -332,7 +534,11 @@ func (s *State) toggleToolGroup(e ToggleToolGroup) {
 	// An opened group that runs past the bottom scrolls into view, as far
 	// as the header at the top (window.go).
 	s.Anchor = TextPos{}
-	s.moveFrom = TextPos{Key: g.First, Line: 1}
+	line := 1
+	if f := s.RunFold(&s.Items[s.Order(g.First)]); f != nil && f.First == g.First {
+		line = 2 // under its run's open fold
+	}
+	s.moveFrom = TextPos{Key: g.First, Line: line}
 	s.moveLines, s.moveEdge = -max(0, e.Below), 0
 	s.moveReveal = ""
 	if g.Expanded {
