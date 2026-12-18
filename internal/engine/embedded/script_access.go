@@ -277,7 +277,9 @@ var continued = regexp.MustCompile(`\\\r?\n`)
 // unreadable reports what a text does that dynamicCode flags, or "".
 // A backslash-newline is removed, as the shell removes it, also inside a
 // word.
-func unreadable(text string) string { return unreadableExcept(text, nil) }
+func unreadable(text string) string {
+	return unreadableExcept(continued.ReplaceAllString(text, ""), nil)
+}
 
 // unreadableCommand is unreadable for a script prompt's arguments: the
 // command, and its justification. Inline code that literalCode finds in
@@ -288,16 +290,18 @@ func unreadableCommand(input []byte) string {
 	if err != nil {
 		return unreadable(string(input))
 	}
-	command := continued.ReplaceAllString(args.Command, "")
+	// The text is joined once, as unreadable joins it: joining again
+	// could close up code a joined backslash left behind. The command
+	// alone joins to the same prefix.
+	text := continued.ReplaceAllString(args.Command+"\n"+args.Justification, "")
 
-	return unreadableExcept(command+"\n"+args.Justification, literalCode(command))
+	return unreadableExcept(text, literalCode(continued.ReplaceAllString(args.Command, "")))
 }
 
-// unreadableExcept is unreadable, where a match of an exempt pattern that
-// starts in one of spans does not count. Every match start is tried, also
-// one inside an earlier match.
+// unreadableExcept is unreadable for a joined text, where a match of an
+// exempt pattern that starts in one of spans does not count. Every match
+// start is tried, also one inside an earlier match.
 func unreadableExcept(text string, spans []span) string {
-	text = continued.ReplaceAllString(text, "")
 	for _, p := range dynamicCode {
 		for from := 0; from < len(text); {
 			m := p.re.FindStringIndex(text[from:])

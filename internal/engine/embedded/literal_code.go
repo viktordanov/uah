@@ -17,6 +17,10 @@ type span struct{ from, to int }
 // single-quoted -c code to the reviewer.
 var literalInterpreter = regexp.MustCompile(`^(?:python(?:3(?:\.[0-9]+)?)?|node)$`)
 
+// stdinShell is a shell, which runs code from its input when it gets no
+// -c, as a pipeline stage can.
+var stdinShell = regexp.MustCompile(`^(?:ba|da|k|z|fi)?sh$`)
+
 // absoluteCommand is a bare absolute path to a command.
 var absoluteCommand = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 
@@ -50,8 +54,9 @@ var leadingOptions = map[string][]string{
 // between statements, no redirections, here-documents or here-strings,
 // no assignments, no subshells, blocks, functions, substitutions or
 // arithmetic, and every stage a simple call. A stage is either an
-// interpreter in literalCall's shape or a call whose words are all bare
-// or plain single-quoted, which expand nothing. Each stage of a pipeline
+// interpreter in literalCall's shape or a call that names no Python, Node
+// or shell (stdinShell) and whose words are all bare or plain
+// single-quoted, which expand nothing. Each stage of a pipeline
 // runs in a process of its own, so nothing another stage does can change
 // what the interpreter's name resolves to or what runs before its code;
 // a sequence could (a function, alias, hash, PATH or NODE_OPTIONS set
@@ -71,6 +76,11 @@ func literalCode(command string) []span {
 			spans = append(spans, code...)
 
 			continue
+		}
+		// Another stage may not be an interpreter, which could run code
+		// from its input, as a bare node or sh does.
+		if name, _ := bare(call.Args[0]); interpreterKind(call.Args[0]) != "" || stdinShell.MatchString(path.Base(name)) {
+			return nil
 		}
 		if !slices.ContainsFunc(call.Args, notPlainWord) {
 			continue
