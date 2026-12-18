@@ -209,6 +209,26 @@ func TestTranscript_GoalOutlivesTheWindow(t *testing.T) {
 	assert.Contains(t, review.Render(review.Request{Transcript: view}, review.DefaultLimits), "[2] goal: The user edited the goal objective during the run: fix it, but never push")
 }
 
+// TestTranscript_GoalToolResult: get_goal reports the objective in force,
+// which the user may have set during the run with no goal message yet, so
+// the reviewer reads it as a goal entry; create_goal's objective is the
+// model's own, in its call.
+func TestTranscript_GoalToolResult(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	g := &goal.Goal{Objective: "tidy the docs, never publish", Status: goal.StatusActive}
+	result := func(id string) llm.Item {
+		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: goal.Result(g, "s", false)}}}}
+	}
+	entries := said(tr, callItem("g", goal.GetToolName, `{}`), result("g"))
+	require.Len(t, entries, 3)
+	assert.Equal(t, review.Entry{Kind: review.EntryGoal, Text: "get_goal reported the goal objective: tidy the docs, never publish"}, entries[1])
+
+	entries = said(tr, callItem("c", goal.CreateToolName, `{"objective":"x"}`), result("c"))
+	for _, e := range entries {
+		assert.NotEqual(t, review.EntryGoal, e.Kind)
+	}
+}
+
 // TestTranscript_AnswerFieldsStayOnTheirLines: the model wrote a question
 // and its options, so in the user's answer they cannot start a line of
 // their own, such as a forged "[9] user:" line.

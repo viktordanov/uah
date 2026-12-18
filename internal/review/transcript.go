@@ -101,10 +101,11 @@ type numbered struct {
 }
 
 // since returns the entries from number from on, and how many before
-// Start the session no longer keeps; full adds First, and both add Goal
-// when it is at from or later.
+// Start the session no longer keeps. A full transcript adds First and
+// Goal; a delta adds each that is at from or later, since it was never
+// sent.
 func (t Transcript) since(from int, full bool) (entries []numbered, dropped int) {
-	if full && t.First != nil && t.FirstAt < t.Start {
+	if t.First != nil && t.FirstAt < t.Start && (full || t.FirstAt >= from) {
 		entries = append(entries, numbered{at: t.FirstAt, Entry: *t.First})
 		dropped--
 	}

@@ -139,3 +139,18 @@ func Result(g *Goal, sessionID string, completed bool) string {
 
 	return string(data)
 }
+
+// ResultObjective is the objective a goal tool's result (Result) reports;
+// "" when text is not such a result or reports no goal.
+func ResultObjective(text string) string {
+	var out struct {
+		Goal *struct {
+			Objective string `json:"objective"`
+		} `json:"goal"`
+	}
+	if json.Unmarshal([]byte(text), &out) != nil || out.Goal == nil {
+		return ""
+	}
+
+	return out.Goal.Objective
+}

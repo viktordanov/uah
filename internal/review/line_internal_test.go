@@ -63,9 +63,9 @@ func TestRenderKeepsTheGoalInForce(t *testing.T) {
 	}
 }
 
-// TestSinceKeepsTheGoalApart: a goal entry that fell out of Entries is
-// rendered in order, in a full transcript and in a delta that has not yet
-// sent it, and is not counted as dropped.
+// TestSinceKeepsTheGoalApart: a goal entry or first user message that
+// fell out of Entries is rendered in order, in a full transcript and in a
+// delta that has not yet sent it, and is not counted as dropped.
 func TestSinceKeepsTheGoalApart(t *testing.T) {
 	first, g := Entry{Kind: EntryUser, Text: "task"}, Entry{Kind: EntryGoal, Text: "objective"}
 	tr := Transcript{Entries: []Entry{{Kind: EntryCall, Tool: "exec", Text: "ls"}}, Start: 10, First: &first, FirstAt: 0, Goal: &g, GoalAt: 5}
@@ -76,6 +76,14 @@ func TestSinceKeepsTheGoalApart(t *testing.T) {
 	entries, dropped = tr.since(3, false)
 	if len(entries) != 2 || entries[0].at != 5 || dropped != 6 {
 		t.Fatalf("delta before the goal: %+v dropped %d", entries, dropped)
+	}
+	// A first user message after the delta's start (a child's first steer
+	// after an unstamped task) was never sent either.
+	late := tr
+	late.FirstAt = 4
+	entries, dropped = late.since(3, false)
+	if len(entries) != 3 || entries[0].at != 4 || entries[1].at != 5 || dropped != 5 {
+		t.Fatalf("delta before the first message: %+v dropped %d", entries, dropped)
 	}
 	entries, dropped = tr.since(7, false)
 	if len(entries) != 1 || dropped != 3 {

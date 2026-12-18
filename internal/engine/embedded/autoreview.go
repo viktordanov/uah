@@ -428,6 +428,23 @@ func goalEntries(text string) []review.Entry {
 	}
 }
 
+// goalResultEntries is the goal entry of a get_goal or update_goal result
+// beside its unique call: the objective in force, which the agent reads
+// at once, even when the user set it during the run and no goal message
+// restates it yet. create_goal's objective is the model's, in its call.
+func goalResultEntries(r llm.ToolResult, call llm.ToolCall, unique bool) []identified {
+	if !unique || (call.Name != goal.GetToolName && call.Name != goal.UpdateToolName) {
+		return nil
+	}
+	objective := goal.ResultObjective(resultText(r))
+	if objective == "" {
+		return nil
+	}
+	text := call.Name + " reported the goal objective: " + objective
+
+	return []identified{{review.Entry{Kind: review.EntryGoal, Text: text}, []string{"goal", r.CallID, text}}}
+}
+
 // identified is an entry with its identity in the view's chain.
 type identified struct {
 	review.Entry
@@ -446,7 +463,7 @@ type identified struct {
 func (t *transcript) resultEntriesLocked(r llm.ToolResult, call llm.ToolCall, unique, question bool) []identified {
 	short := identified{review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: cmp.Or(t.details[r.CallID], "done")}, []string{r.CallID}}
 	if !question {
-		return []identified{short}
+		return append(goalResultEntries(r, call, unique), short)
 	}
 	text := resultText(r)
 	if call.Name == engine.QuestionToolName && unique && engine.AnsweredBy(r.Origin, call.Arguments, text) {
