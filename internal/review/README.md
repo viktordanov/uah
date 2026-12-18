@@ -43,7 +43,7 @@ The breaker opens after 3 denials in a row or 10 in the last 50 reviews, as in C
 
 ## The review conversation
 
-For desktop scripts, the reviewer assesses the command and its children, including the target app, actions and data flow. The harness normally puts its own `uah` first on the command’s PATH. The reviewer’s shell may resolve a different executable. The reviewer checks wrappers, local executables and command overrides separately. It reads scripts and their dependencies with `read_file` (only those reads are pinned), reads any omitted output and denies when it cannot establish the behavior or purpose.
+For desktop scripts, the reviewer assesses the command and its children, including the target app, actions and data flow. The harness normally puts its own `uah` first on the command’s PATH. The reviewer’s shell may resolve a different executable. The reviewer checks wrappers, local executables and command overrides separately. It reads scripts and their dependencies with `read_file` (only those reads are pinned), reads any omitted output and denies when it cannot establish the behavior or purpose. It reviews inline code, such as `python3 -c` or `node -e`, like a script file, and denies code that comes from a variable, a command substitution or another command's output.
 
 The command and its justification remain untrusted evidence. Each desktop script review starts a conversation of its own, so no earlier review's `read_file` result stands in for a pinned read, and its verdict's `Evidence` includes the reads of attempts whose answer could not be parsed. A file over the reader's cap counts as partial.
 
