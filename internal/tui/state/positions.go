@@ -103,6 +103,19 @@ func (head *frontSpace[T]) prepend(rows, earlier []T, more bool) []T {
 	return out
 }
 
+// release clears the first n rows and gives them back to the unused
+// prefix. The caller has already moved anything it keeps from them.
+func (head *frontSpace[T]) release(rows []T, n int) []T {
+	clear(rows[:n])
+	if *head == nil {
+		*head = rows[:n]
+	} else {
+		*head = (*head)[:len(*head)+n]
+	}
+
+	return rows[n:]
+}
+
 func (head *frontSpace[T]) push(rows []T, next T) []T {
 	n := len(*head)
 	if n == 0 || len(rows) < cap(rows) {

@@ -56,6 +56,16 @@ func (s *State) archivePage(e HistoryPrepended, added int) {
 	s.archive.pages = append(s.archive.pages, span)
 }
 
+// span is the page whose cold marker or absent row has key, or nil.
+// Page numbers start at 1, so a missing key maps to no page.
+func (a *historyArchive) span(key string) *historySpan {
+	if page := a.cold[key]; page > 0 {
+		return &a.pages[page-1]
+	}
+
+	return nil
+}
+
 // pageOf returns zero for the live tail.
 func (s *State) pageOf(key string) int {
 	if page := s.archive.cold[key]; page != 0 {
@@ -227,8 +237,8 @@ func (s *State) evictPage(p *historySpan, start int) {
 }
 
 // A page replacement shifts only the older prefix. Preserve the live
-// offsets and invalidate cached layouts for retired rows. Give a freed
-// prefix back to frontSpace so another read can reuse it immediately.
+// offsets and invalidate cached layouts for retired rows. Release a freed
+// prefix to itemHead so another read can reuse it immediately.
 func (s *State) replacePage(start, old int, items []Item) {
 	rows := s.Items
 	delta := len(items) - old
@@ -237,13 +247,7 @@ func (s *State) replacePage(start, old int, items []Item) {
 		copy(rows[:start], rows[delta:delta+start])
 	} else if delta < 0 {
 		copy(rows[-delta:], rows[:start])
-		clear(rows[:-delta])
-		if s.itemHead == nil {
-			s.itemHead = rows[:-delta]
-		} else {
-			s.itemHead = s.itemHead[:len(s.itemHead)-delta]
-		}
-		rows = rows[-delta:]
+		rows = s.itemHead.release(rows, -delta)
 	}
 	copy(rows[start:], items)
 	// A single outlier run can be much larger than the steady window.

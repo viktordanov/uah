@@ -206,7 +206,9 @@ func (r *Renderer) update(d *doc, text string) []string {
 		}
 	}
 
-	// Keep the cached rows private. Callers receive their own slice.
+	// out reuses d.out's array. row reads d.out[at] before append writes
+	// index at, so it still compares each row with the previous layout.
+	// render clones the result, so callers never see this array.
 	out := d.out[:0]
 	out = append(out, d.lines...)
 

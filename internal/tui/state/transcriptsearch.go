@@ -226,7 +226,7 @@ func (s *State) findDocs(step ContinueFind) []Effect {
 	for ; step.next < stop; step.next++ {
 		it := &s.Items[step.next]
 		if it.Kind == KindHistoryPage {
-			span := &s.archive.pages[s.archive.cold[it.Key]-1]
+			span := s.archive.span(it.Key)
 			if span.query == s.Find.Query {
 				// This page was read for the current search. Keep only
 				// matching keys instead of snapshots of every message.
@@ -271,8 +271,8 @@ func (s *State) leaveFind() {
 	at := s.Order(key)
 	for _, k := range slices.Backward(s.rewindTargets()) {
 		i := s.Order(k)
-		if page := s.archive.cold[k]; page > 0 {
-			i = s.Order(s.archive.pages[page-1].marker)
+		if span := s.archive.span(k); span != nil {
+			i = s.Order(span.marker)
 		}
 		if i <= at {
 			s.Backtrack.Key = k
