@@ -13,7 +13,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P1 | Calibrate the performance harness against real use | in progress | Synthetic controls are complete. Keep live startup and real-use calibration separate |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
-| P17 | Session loading and history reuse | in progress | Local trial on `ledger/P17-resume`. Try the interactive picker and decide whether to test prefix reuse in core |
+| P17 | Session loading and history reuse | in progress | Local trial on `ledger/P17-resume`. Try the clearable picker cache and decide whether to test prefix reuse in core |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -93,6 +93,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-18 · [Measurements and decisions](../design/P17-resume/README.md). Local branch `ledger/P17-resume` builds on `1eaf773b0`. The fork check (`1eaffeb4`), prompt reader (`1eaf7221`) and targeted resume (`1eaf538a`) keep the existing file formats and SQLite schema. Twelve paired virtual terminal trials measured 142 → 95 ms to the picker and 264 → 52 ms directly to a transcript.
 - Parallel studies covered history reconstruction, struct layout and worker memory. Keep the idle cache limit. A possible next experiment is avoiding repeated encoding of verified, unchanged input in uah-core. No core changes in this trial.
 - 2026-12-18 · Detached tmux reproduced the wait before any session was selected. The picker now accepts a filter immediately (`1eaf79ff`). With one changed run and a two-second SQLite writer lock, listing from the files (`1eaffbd9`) cut the median wait for rows from 2.15 s to 360 ms in four synthetic pairs. A missing index still needs a rebuild. The [picker measurements](../design/P17-resume/README.md#waiting-for-the-picker) also cover concurrent launches.
+- 2026-12-18 · [Clearable picker cache](../design/P17-resume/README.md#skipping-unchanged-hidden-entries) at `1eafb9d73`. On synthetic libraries the first tmux wait fell from 266 to 197 ms. Four warm pickers used 46% less CPU. Simultaneous rebuilds and an all-visible library cost more. The full race suite, build, vet, both lint targets and documentation checks passed locally. Next experiment in uah-core would compare verified prefix reuse against full encoding while preserving idle eviction.
 
 ### 116 · A new name for uah
 

@@ -43,11 +43,29 @@ Four pairs of launches alternated the previous P17 preview (`1eaf4b83`) and a pr
 
 Two additional experiments used the synthetic library without the terminal. Skipping probes for absent transcripts saved 2 ms across 30 trials. Reading sidecars alongside the run index reduced a single warm listing from 81 to 60 ms across 16 pairs and the first listing on a fresh copy from 286 to 226 ms across four pairs. It added 2.9 MiB of allocation. Across eight rounds of four concurrent launches, median elapsed time changed from 157 to 155 ms while total CPU time rose from 1.03 to 1.24 seconds. Neither experiment is in the preview.
 
+### Skipping unchanged hidden entries
+
+The interactive picker in `1eafb9d73` caches only fingerprints of skipped entries. It still checks the run index, enumerates session names and reads each visible row. [Session lookup](../../../internal/session/README.md#files-and-history) explains how a first run, changed sidecar or newly imported transcript invalidates a hit. Deleting `cache/picker-v1` is safe. Direct IDs, `--last`, the policy check on selection and the SQLite schema are unchanged.
+
+The same Apple M4 Max compared the previous preview `1eaf9d524` with this build. A synthetic library had 4,226 runs, 4,396 sidecars and 2,437 transcripts. The 109,472-byte cache held 3,421 fingerprints. All 992 interactive summaries matched the direct listing field for field, including after clearing, truncating or oversizing the cache. The test directory showed 465 chats and 510 reviews.
+
+| Median wait from the first picker frame to visible rows in tmux | Previous | With cache support |
+| --- | ---: | ---: |
+| First open on a fresh copy, four pairs | 266 ms | 197 ms |
+| Immediate reopen of each copy | 72 ms | 74 ms |
+| Warm library, ten pairs | 72 ms | 63 ms |
+
+Each launch used a new detached 128 × 42 pane and the same workspace. Pairs alternated order. Fresh APFS copies contained an existing SQLite index but no picker cache. The OS file cache was left alone. The fresh gain comes from using four readers while building the cache. Only one picker builds it at a time on a cold start. Other pickers continue with two readers. The gain depends on the number of hidden entries.
+
+Separate process tests used ten alternating pairs per condition without terminal rendering. A warm listing took 74 → 54 ms and allocated 25.5 → 18.3 MiB. Touching a summary and one hidden sidecar before each listing took 78 → 58 ms. Four warm processes finished in 156 → 103 ms with 1.01 → 0.55 CPU seconds and 102 → 73 MiB allocated in total.
+
+There is a cost to building the cache. With four simultaneous opens immediately after deletion, median elapsed time rose from 158 to 171 ms and total CPU time from 1.02 to 1.22 seconds. A library of 2,420 visible chats with nothing to skip took 55 → 57 ms. Keep these controls when comparing later changes.
+
 ## Storage experiments
 
 Earlier storage probes used `9446c555` on the same machine. The run query through an open SQLite connection took 7.14 ms normally and 7.00 ms with a 256 MiB mapping limit. Six paired read-and-decode trials mapped immutable files one at a time. Sidecars took 65 → 92 ms, summaries 80 → 90 ms and requests 139 → 152 ms. A 32-file event sample took 6.2 → 6.3 ms. Mapping prompt history added little over borrowing the buffer. Keep bounded reads for mutable logs and the [recent page path](../../../internal/session/README.md#files-and-history).
 
-A temporary table of sidecar metadata took 124 ms to populate once. Reading those columns and checking file size and time took 17 ms warm. This is a partial query. It excludes detecting new entries, processing changes, recovering deletions, merging runs and resolving imported transcripts. A production cache would need those steps. If a larger trial warrants one, add a rebuildable projection to the existing index. Keep policy, held content and tool grants in the original files. Verify a missing, stale or newer cache against direct file results. No migration or backfill is required for P17.
+A temporary table of sidecar metadata took 124 ms to populate once. Reading those columns and checking file size and time took 17 ms warm. This is a partial query. It excludes detecting new entries, processing changes, recovering deletions, merging runs and resolving imported transcripts. The smaller picker cache avoids copying display metadata into a second index. Policy, held content and tool grants stay in the original files. No migration or backfill is required for P17.
 
 ## Many workers
 
@@ -65,7 +83,7 @@ These smaller regression benchmarks use generated sessions. The library benchmar
 
 ```sh
 go test ./internal/store -run '^$' -bench 'Benchmark(ResumeLibrary|RebuildIndex|LoadSession)$' -benchmem -count=5
-go test ./internal/store -run 'TestResumeLiteralPrefix|TestPickerMatchesFullListing|TestRecentSummaryStatsRebuildAndFileFallback|TestPickerListsChangedRuns|TestReconcileRollsBack'
+go test ./internal/store -run 'TestResumeLiteralPrefix|TestPicker|TestRecentSummaryStatsRebuildAndFileFallback|TestReconcileRollsBack'
 go test ./internal/tui/bubble -run 'TestStartupPicker'
 go test ./internal/app ./internal/history ./internal/engine/embedded -run 'TestPickerWaitsForSelection|TestLoadKeepsOversize|TestCheckpointForkSummary'
 ```
