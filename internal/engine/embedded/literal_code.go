@@ -17,9 +17,14 @@ type span struct{ from, to int }
 // single-quoted -c code to the reviewer.
 var literalInterpreter = regexp.MustCompile(`^(?:python(?:3(?:\.[0-9]+)?)?|node)$`)
 
-// stdinShell is a shell, which runs code from its input when it gets no
-// -c, as a pipeline stage can.
-var stdinShell = regexp.MustCompile(`^(?:ba|da|k|z|fi)?sh$`)
+// dataStages are the commands another pipeline stage may run, by bare
+// name: they read and print data, and neither run code from their input
+// or arguments, as an interpreter, env, xargs, find, sed or awk can, nor
+// write files the interpreter could load, as tee can. uah runs only as
+// uah tool.
+var dataStages = []string{
+	"uah", "cat", "echo", "printf", "jq", "grep", "head", "tail", "sort", "uniq", "cut", "tr", "wc", "column", "rg",
+}
 
 // absoluteCommand is a bare absolute path to a command.
 var absoluteCommand = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
@@ -54,9 +59,8 @@ var leadingOptions = map[string][]string{
 // between statements, no redirections, here-documents or here-strings,
 // no assignments, no subshells, blocks, functions, substitutions or
 // arithmetic, and every stage a simple call. A stage is either an
-// interpreter in literalCall's shape or a call that names no Python, Node
-// or shell (stdinShell) and whose words are all bare or plain
-// single-quoted, which expand nothing. Each stage of a pipeline
+// interpreter in literalCall's shape or a data command (dataStage) whose
+// words are all bare or plain single-quoted, which expand nothing. Each stage of a pipeline
 // runs in a process of its own, so nothing another stage does can change
 // what the interpreter's name resolves to or what runs before its code;
 // a sequence could (a function, alias, hash, PATH or NODE_OPTIONS set
@@ -77,12 +81,7 @@ func literalCode(command string) []span {
 
 			continue
 		}
-		// Another stage may not be an interpreter, which could run code
-		// from its input, as a bare node or sh does.
-		if name, _ := bare(call.Args[0]); interpreterKind(call.Args[0]) != "" || stdinShell.MatchString(path.Base(name)) {
-			return nil
-		}
-		if !slices.ContainsFunc(call.Args, notPlainWord) {
+		if dataStage(call.Args) {
 			continue
 		}
 
@@ -90,6 +89,26 @@ func literalCode(command string) []span {
 	}
 
 	return spans
+}
+
+// dataStage reports whether a pipeline stage's words run a command from
+// dataStages, named bare, with words that are bare or plain
+// single-quoted.
+func dataStage(args []*syntax.Word) bool {
+	name, ok := bare(args[0])
+	if !ok || !slices.Contains(dataStages, name) || slices.ContainsFunc(args, notPlainWord) {
+		return false
+	}
+	if name == "uah" {
+		if len(args) < 2 {
+			return false
+		}
+		sub, _ := bare(args[1])
+
+		return sub == "tool"
+	}
+
+	return true
 }
 
 // notPlainWord reports a word that is neither bare nor plain
