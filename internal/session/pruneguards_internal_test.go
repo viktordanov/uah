@@ -92,7 +92,7 @@ func TestPruneCachesReleasesSharedDescriptor(t *testing.T) {
 	policy := CachePolicy{OlderThan: time.Minute}
 	_, err = PruneCaches(t.Context(), f.state, policy)
 	require.ErrorContains(t, err, "another cache deletion")
-	closeCacheLock(sessions)
+	closeLocked(sessions)
 	report := f.prune(t, policy)
 	require.Equal(t, int64(3), report.Selected)
 	require.FileExists(t, f.payload)

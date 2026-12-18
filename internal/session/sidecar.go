@@ -150,6 +150,8 @@ func ApplySidecars(sessionsDir string, infos []Info) {
 const (
 	parallelListingSize = 128
 	listingReaders      = 2
+	// One process overlaps the extra file reads needed for a cold picker cache.
+	coldPickerReaders = 4
 )
 
 // Two readers overlap metadata reads on large lists. The picker uses

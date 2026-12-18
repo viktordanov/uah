@@ -2,7 +2,6 @@ package session
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -66,7 +65,7 @@ func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
 // row from the child's reference alone. Old transcripts may lack sidecars.
 func cacheParentPresent(dir *os.File, id string) bool {
 	for _, suffix := range []string{sidecarSuffix, sessionFileSuffix} {
-		stamp, err := recordStamp(dir, id+suffix)
+		stamp, err := childStamp(dir, id+suffix)
 		if err == nil && stamp.mode&unix.S_IFMT == unix.S_IFREG && stamp.links == 1 {
 			return true
 		}
@@ -113,7 +112,7 @@ func (lease GoCacheLease) current(sessions *os.File, id string, touch bool) bool
 		return false
 	}
 	held, err := lease()
-	if err != nil || held.Size() != 0 || !privateCacheFile(held) {
+	if err != nil || held.Size() != 0 || !privateFile(held) {
 		return false
 	}
 	file, err := openDiskChild(sessions, id+cacheLeaseSuffix, false)
@@ -154,7 +153,7 @@ func sharedLease(sessions *os.File, id string, create bool) (cacheLease, error) 
 	name := id + cacheLeaseSuffix
 	file, err := openDiskChild(sessions, name, false)
 	if create && errors.Is(err, fs.ErrNotExist) {
-		file, err = createCacheFile(sessions, name)
+		file, err = createPrivateFile(sessions, name)
 		created = err == nil
 		if errors.Is(err, fs.ErrExist) {
 			file, err = openDiskChild(sessions, name, false)
@@ -164,7 +163,7 @@ func sharedLease(sessions *os.File, id string, create bool) (cacheLease, error) 
 		return lease, err
 	}
 	info, err := file.Stat()
-	if err != nil || info.Size() != 0 || !privateCacheFile(info) {
+	if err != nil || info.Size() != 0 || !privateFile(info) {
 		_ = file.Close()
 		return lease, fs.ErrInvalid
 	}
@@ -219,7 +218,7 @@ func (s *Session) DiscardSubagentLease() {
 		return
 	}
 	info, err := file.Stat()
-	if err != nil || !os.SameFile(info, s.createdLease) || !privateCacheFile(info) || info.Size() != 0 {
+	if err != nil || !os.SameFile(info, s.createdLease) || !privateFile(info) || info.Size() != 0 {
 		return
 	}
 	if !(cachePayload{info: info}).namedAt(dir, name) {
@@ -237,17 +236,4 @@ func openCacheSessions(sessionsDir string) (*os.File, error) {
 	defer root.Close()
 
 	return openDiskChild(root, filepath.Base(sessionsDir), true)
-}
-
-func createCacheFile(parent *os.File, name string) (*os.File, error) {
-	if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) {
-		return nil, fs.ErrInvalid
-	}
-	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_RDWR, 0o600)
-	runtime.KeepAlive(parent)
-	if err != nil {
-		return nil, fmt.Errorf("create %s: %w", name, err)
-	}
-
-	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
 }

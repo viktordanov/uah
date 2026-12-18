@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -190,4 +191,89 @@ func (w *diskWalker) measureDir(ctx context.Context, dir *os.File, last time.Tim
 	})
 
 	return total, last, err
+}
+
+// The helpers below are shared by sandbox caches and the picker cache.
+// They name no cache concept: a stamp identifies one version of a file,
+// and a private file belongs to this user and allows no group or other
+// writes.
+
+// An in-place rewrite need not change the directory timestamp, the
+// file's length or its mtime. The OS updates ctime even on chtimes.
+type diskStamp struct {
+	file              diskIdentity
+	changed, modified unix.Timespec
+	size, mode, links int64
+	uid               uint32
+}
+
+func newDiskStamp(st *unix.Stat_t) diskStamp {
+	return diskStamp{
+		file: diskIdentity{int64(st.Dev), st.Ino}, changed: st.Ctim, modified: st.Mtim,
+		size: st.Size, mode: int64(st.Mode), uid: st.Uid, links: int64(st.Nlink),
+	}
+}
+
+func (s diskStamp) modTime() time.Time {
+	return time.Unix(s.modified.Unix())
+}
+
+func stampOf(f *os.File) (diskStamp, error) {
+	var st unix.Stat_t
+	err := unix.Fstat(int(f.Fd()), &st)
+	runtime.KeepAlive(f)
+
+	return newDiskStamp(&st), err
+}
+
+// childStamp does not follow a link at name.
+func childStamp(dir *os.File, name string) (diskStamp, error) {
+	var st unix.Stat_t
+	err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	runtime.KeepAlive(dir)
+
+	return newDiskStamp(&st), err
+}
+
+func privateFile(info fs.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+
+	return ok && stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0 &&
+		(info.IsDir() || info.Mode().IsRegular() && stat.Nlink == 1)
+}
+
+func openPrivateDir(parent *os.File, name string) (*os.File, error) {
+	dir, err := openDiskChild(parent, name, true)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := dir.Stat(); err != nil || !privateFile(info) {
+		_ = dir.Close()
+
+		return nil, fs.ErrPermission
+	}
+
+	return dir, nil
+}
+
+// createPrivateFile creates a new 0600 file and never replaces one.
+func createPrivateFile(parent *os.File, name string) (*os.File, error) {
+	if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) {
+		return nil, fs.ErrInvalid
+	}
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_RDWR, 0o600)
+	runtime.KeepAlive(parent)
+	if err != nil {
+		return nil, fmt.Errorf("create %s: %w", name, err)
+	}
+
+	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
+}
+
+// closeLocked releases a flock before closing f. A concurrent fork can
+// hold a duplicate descriptor until exec, so closing ours alone could
+// leave the next locker seeing a stale lock.
+func closeLocked(f *os.File) {
+	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+	_ = f.Close()
 }

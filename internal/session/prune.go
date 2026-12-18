@@ -89,7 +89,7 @@ func PruneCaches(ctx context.Context, stateDir string, policy CachePolicy) (Cach
 		_ = sessions.Close()
 		return out, fmt.Errorf("lock cache store: %w", err)
 	}
-	defer closeCacheLock(sessions)
+	defer closeLocked(sessions)
 	index, err := indexCaches(ctx, sessions)
 	if err != nil {
 		if policy.Budget != nil {

@@ -159,7 +159,7 @@ func (entry cacheDirectory) marked(dir *os.File) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !privateCacheFile(info) || diskID(info).device != entry.Device {
+	if !privateFile(info) || diskID(info).device != entry.Device {
 		return false, nil
 	}
 	b, err := io.ReadAll(io.LimitReader(marker, 38))

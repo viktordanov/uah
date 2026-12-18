@@ -28,7 +28,7 @@ func (t *cacheTree) subdir(ctx context.Context, parent *os.File, info fs.FileInf
 		return err
 	}
 	defer dir.Close()
-	stamp, err := fileStamp(dir)
+	stamp, err := stampOf(dir)
 	if err != nil || stamp.file != diskID(info) || !stamp.modTime().Equal(info.ModTime()) {
 		return errDiskReplacement
 	}
@@ -37,7 +37,7 @@ func (t *cacheTree) subdir(ctx context.Context, parent *os.File, info fs.FileInf
 	if err := t.visit(ctx, dir, bucket, executableKey); err != nil {
 		return err
 	}
-	if now, err := recordStamp(parent, name); err != nil || now != stamp {
+	if now, err := childStamp(parent, name); err != nil || now != stamp {
 		return errCachePayloadChanged
 	}
 	// Unlinking the program also touches its directory, so an empty
@@ -57,17 +57,17 @@ func (t *cacheTree) subdir(ctx context.Context, parent *os.File, info fs.FileInf
 }
 
 // Check pins explicitly, even on filesystems with coarse timestamps.
-func (stamp cacheRecordStamp) intact(dir *os.File) bool {
-	if current, err := fileStamp(dir); err != nil || current != stamp {
+func (stamp diskStamp) intact(dir *os.File) bool {
+	if current, err := stampOf(dir); err != nil || current != stamp {
 		return false
 	}
-	_, err := recordStamp(dir, cachePin)
+	_, err := childStamp(dir, cachePin)
 
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func (stamp cacheRecordStamp) open(parent *os.File, name string) (*os.File, error) {
-	dir, err := openPrivateCacheDir(parent, name)
+func (stamp diskStamp) open(parent *os.File, name string) (*os.File, error) {
+	dir, err := openPrivateDir(parent, name)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (p cachePayload) parent(root *os.File) (*os.File, error) {
 // Check each distinct path before previewing or deleting the first
 // payload. The sorted walk keeps all targets in a bucket together.
 func (t *cacheTree) pathsCurrent(ctx context.Context, root *os.File) bool {
-	var bucket *cacheRecordStamp
+	var bucket *diskStamp
 	for _, p := range t.targets {
 		if bucket == p.bucketStamp && p.executable == "" {
 			continue

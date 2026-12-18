@@ -1,3 +1,6 @@
+// These tests drive session.PickerFromRuns (internal/session/pickercache.go)
+// through the run index, as the TUI does. Unit tests for the cache itself
+// are in internal/session/pickercache_internal_test.go.
 package store_test
 
 import (
