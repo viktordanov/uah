@@ -76,7 +76,7 @@ var errScratchChanged = errors.New(scratchChanged)
 // errScratchMount stops a measurement or a removal at a directory on
 // another filesystem, such as one a command mounted in its scratch: its
 // files are not the session's to delete.
-var errScratchMount = errors.New("a directory in the scratch is on another filesystem")
+var errScratchMount = errors.New("a directory in the scratch is on another filesystem or mount, or its mount could not be checked")
 
 // PruneScratch previews by default. It holds the same store lock as
 // PruneCaches, and the family locks of each session it cleans for as long
@@ -236,7 +236,9 @@ type scratchBytes struct {
 	removed bool
 	// since is when the removal's measurement began: an entry changed
 	// since then, such as by a process that outlived its session, stops
-	// the removal. A file whose other link it removed changed too.
+	// the removal, a directory included, since one moved in holds
+	// entries no measurement saw. A file whose other link it removed
+	// changed too, by the removal.
 	since time.Time
 }
 
@@ -373,45 +375,18 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 			}
 		}
 	}
-	if policy.Delete {
-		errs = append(errs, out.noteEmptied(sessions, idx, at))
-	}
 
 	return errors.Join(errs...)
 }
 
-// noteEmptied holds a note for the next run of each session whose
-// $TMPDIR (TempDirName, not the reviewer's) it emptied, also in part, so
-// the agent learns that the files it kept there are gone
-// (Sidecar.holdScratchNote). It writes once per session, after all of
-// the scratch: the note changes the sidecar, which the family's locks
-// guard. It locks the family again, so a session that opened since gets
-// no note.
-func (out *ScratchPrune) noteEmptied(sessions *os.File, idx cacheIndex, at time.Time) error {
-	var ids []string
-	for _, item := range out.Items {
-		if item.scratch == TempDirName && (item.Action == cacheDeleted || item.Action == cacheInterrupted && item.took) {
-			ids = append(ids, item.Session)
-		}
-	}
-	slices.Sort(ids)
-	var errs []error
-	for _, id := range slices.Compact(ids) {
-		if err := noteScratchEmptied(sessions, idx, id, at); err != nil {
-			errs = append(errs, fmt.Errorf("noting the emptied scratch for %s: %w", id, err))
-		}
-	}
-
-	return errors.Join(errs...)
-}
-
+// noteScratchEmptied holds a note for the session's next run, while its
+// family is locked, after a removal took anything from its $TMPDIR
+// (TempDirName, not the reviewer's), so the agent learns that the files
+// it kept there are gone (Sidecar.holdScratchNote). The note changes the
+// sidecar, whose new stamp it takes into the index, so the next lock of
+// the family, for the session's other scratch or a relative's, finds it
+// current.
 func noteScratchEmptied(sessions *os.File, idx cacheIndex, id string, at time.Time) error {
-	locks, reason := idx.lockFamilyWith(sessions, id, true)
-	defer locks.close()
-	if reason != "" {
-		return errors.New(reason)
-	}
-
 	err := updateSidecar(sessions.Name(), id, func(sc *Sidecar) bool {
 		sc.holdScratchNote(at)
 
@@ -420,8 +395,6 @@ func noteScratchEmptied(sessions *os.File, idx cacheIndex, id string, at time.Ti
 	if err != nil {
 		return err
 	}
-	// The next note may lock this family again, and the note changed
-	// nothing the index read but the sidecar's stamp.
 	stamp, err := recordStamp(sessions, id+sidecarSuffix)
 	if err != nil {
 		return err
@@ -460,16 +433,18 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 	item.Removed, item.took, item.Action = removed.bytes, removed.removed, cacheDeleted
 	switch {
 	case errors.Is(err, errScratchChanged) && ctx.Err() == nil:
-		item.Action, item.Reason = cacheInterrupted, scratchChanged
-
-		return nil
+		item.Action, item.Reason, err = cacheInterrupted, scratchChanged, nil
 	case err != nil:
-		item.Action, item.Reason = cacheInterrupted, "rerun to inspect the remaining scratch"
-
-		return cmp.Or(ctx.Err(), err)
+		item.Action, item.Reason, err = cacheInterrupted, "rerun to inspect the remaining scratch", cmp.Or(ctx.Err(), err)
+	}
+	// Under the same locks, so the session cannot open before the note.
+	if item.took && item.scratch == TempDirName {
+		if nerr := noteScratchEmptied(sessions, idx, item.Session, time.Now()); nerr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to note the emptied $TMPDIR: %w", nerr))
+		}
 	}
 
-	return nil
+	return err
 }
 
 // reopen opens the scratch directory again under the family's locks and
@@ -638,10 +613,11 @@ func removeScratchEntry(parent *os.File, name string, device int64, skip diskIde
 	if st.Dev != before.Dev || st.Ino != before.Ino {
 		return errScratchChanged
 	}
+	// A directory too: one moved in holds entries no measurement saw.
+	if !count.seen[id] && !time.Unix(st.Ctim.Unix()).Before(count.since) {
+		return errScratchChanged // new or changed since the scratch was measured
+	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		if !count.seen[id] && !time.Unix(st.Ctim.Unix()).Before(count.since) {
-			return errScratchChanged // new or changed since the scratch was measured
-		}
 		if err := unix.Unlinkat(fd, name, 0); err != nil {
 			return ignoreGone(err)
 		}

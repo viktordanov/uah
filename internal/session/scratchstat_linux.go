@@ -13,12 +13,13 @@ func statChanged(st *syscall.Stat_t) time.Time { return time.Unix(st.Ctim.Unix()
 
 // crossesMount reports whether the directory name in dir is the root of
 // a mount other than dir's: a bind mount of a directory on the same
-// filesystem has its own mount but not its own device. A kernel without
-// STATX_MNT_ID (before 5.8) leaves the device check alone.
+// filesystem has its own mount but not its own device. Where statx cannot
+// tell (STATX_MNT_ID came with Linux 5.8), it reports a crossing, so the
+// scratch is skipped rather than emptied through a mount.
 func crossesMount(dir *os.File, name string) bool {
 	here, ok := mountID(dir, ".")
 	if !ok {
-		return false
+		return true
 	}
 	there, ok := mountID(dir, name)
 

@@ -253,6 +253,25 @@ func TestRemoveScratchStopsWhenTheSessionChanges(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dir, cacheRoot, "keep"))
 }
 
+func TestRemoveScratchStopsAtADirectoryMovedIn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	moved := filepath.Join(t.TempDir(), "project")
+	cacheWrite(t, filepath.Join(moved, "src", "main.go"), "package main")
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	ageTree(t, moved, old)
+	since := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	// Its files keep their times; only the directory's change time moves.
+	require.NoError(t, os.Rename(moved, filepath.Join(dir, "project")))
+	f, err := os.Open(dir)
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = removeScratch(f, since, func() bool { return true })
+	require.ErrorIs(t, err, errScratchChanged)
+	assert.FileExists(t, filepath.Join(dir, "project", "src", "main.go"))
+}
+
 func TestRemoveScratchReportsRemovalsWithoutBytes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -413,7 +432,8 @@ func TestScratchStopsAtAnotherFilesystem(t *testing.T) {
 	var last time.Time
 	_, err = measureScratchDir(t.Context(), f, other, diskIdentity{}, &count, &last)
 	require.ErrorIs(t, err, errScratchMount)
-	err = removeScratchEntry(f, "mounted", other, diskIdentity{}, &count, func() bool { return true })
+	removal := scratchBytes{since: time.Now()}
+	err = removeScratchEntry(f, "mounted", other, diskIdentity{}, &removal, func() bool { return true })
 	require.ErrorIs(t, err, errScratchMount)
 	assert.FileExists(t, filepath.Join(dir, "mounted", "file"))
 }
