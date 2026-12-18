@@ -92,7 +92,7 @@ func literalCode(command string) []span {
 // when a command's words take the exemption's shape: a Python or Node
 // name, bare or as an absolute path; leading options from
 // leadingOptions; a code option from codeOptions and its code, the
-// command's only quoted word, in single quotes; then bare words, which
+// command's only quoted word, in single quotes (codeWord); then bare words, which
 // for Node may not be options.
 func literalCall(args []*syntax.Word) []span {
 	kind := interpreterKind(args[0])
@@ -110,7 +110,7 @@ func literalCall(args []*syntax.Word) []span {
 	if i+1 >= len(args) {
 		return nil
 	}
-	if option, ok := bare(args[i]); !ok || !slices.Contains(codeOptions[kind], option) || !singleQuoted(args[i+1]) {
+	if option, ok := bare(args[i]); !ok || !slices.Contains(codeOptions[kind], option) || !codeWord(args[i+1]) {
 		return nil
 	}
 	for _, w := range args[i+2:] {
@@ -159,14 +159,16 @@ func bare(w *syntax.Word) (string, bool) {
 	return lit.Value, true
 }
 
-// singleQuoted reports whether a word is one plain single-quoted string.
-func singleQuoted(w *syntax.Word) bool {
+// codeWord reports whether a word is one plain single-quoted string that
+// is code: not empty and not starting with "-". Node's -p takes an
+// optional expression, so with an empty one or '-' it evaluates its input.
+func codeWord(w *syntax.Word) bool {
 	if len(w.Parts) != 1 {
 		return false
 	}
 	q, ok := w.Parts[0].(*syntax.SglQuoted)
 
-	return ok && !q.Dollar
+	return ok && !q.Dollar && q.Value != "" && !strings.HasPrefix(q.Value, "-")
 }
 
 func spanOf(n syntax.Node) span { return span{int(n.Pos().Offset()), int(n.End().Offset())} }

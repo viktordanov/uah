@@ -187,6 +187,7 @@ func TestAutoScriptDynamicCode(t *testing.T) {
 		`python3() { :; }; python3 -c 'x'`, `alias python3=sh; python3 -c 'x'`, `PATH=/tmp:$PATH; python3 -c 'x'`, `export PATH=/tmp; python3 -c 'x'`,
 		`hash -p /tmp/x python3; python3 -c 'x'`, `python3 -c 'print(1)' <in`, "python3 -c 'x' <<'EOF'\nEOF", `python3 -c 'x' <<< y`,
 		`python3 -c 'bash -c "$X"' && python3 -c "$Y"`, `node -e 'require("child_process").execSync("node -p " + x)'`,
+		`cat expressions.txt | node -p ''`, `cat expressions.txt | node --print '-'`, `node -e '-x'`, `python3 -c ''`,
 	} {
 		reason, ok := decide(approval.ModeAuto, command).AskReason()
 		assert.True(t, ok, command)
@@ -296,6 +297,7 @@ func TestUnreadableCommandDifferential(t *testing.T) {
 		`uah tool computer_use '{"action":"inspect"}' | python3 -c 'import json,sys; print(json.load(sys.stdin))'`,
 	}
 	corpus := append([]string{
+		`cat expressions.txt | node -p ''`, `cat expressions.txt | node --print '-'`, `node -e '-x'`, `python3 -c ''`,
 		`eval "$(cat x)"`, "set -e\npython3 -c \"$CODE\"", `node -e "$(cat x)"`, `bash -c "$CMD"`, `sh -c $(cat x)`, `python3 -c $X`,
 		`bash -ce "$CMD"`, "python3 -\\\nc \"$X\"", "py\\\nthon3 -c $X", "bash \\\n  -c \"$CMD\"", "python3 \\\n\t-c \"$(cat x)\"", `base64 -i payload.b64 -D`, `node -pe "$X"`, `python3 -uc "$X"`, `python3 -u -c "$X"`, `bash -e -c "$CMD"`, `node --no-warnings -e $X`, `python3 -W ignore -c "$X"`, `zsh -l -c $X`, `node --eval="$X"`,
 		`python3 -c 'print(1)'"$X"`, `python3 -c 'x'$Y`, "node -e \"`id`\"", `sh -c -e "$X"`, `bash -c +e "$X"`, `bash -c '-e' "$X"`, `bash -c ''"+e" "$X"`,
