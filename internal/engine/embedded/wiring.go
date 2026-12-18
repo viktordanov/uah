@@ -271,7 +271,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// follow it. A subagent's history is its parent model's words, and a
 	// fork's holds them after the parent's, so a subagent records only
 	// what its runs submit.
-	if !isSubagent(string(s.id)) {
+	if !w.childSession(string(s.id)) {
 		view.seed(s.history, s.cuts.Hides)
 	}
 	view.seed(s.early, s.cuts.Hides)

@@ -161,10 +161,27 @@ func (t *transcript) record(_ coresession.ID, item sessionstore.Item) {
 	}
 }
 
-// seed records the inputs and answers of a session's history that the
+// seed forgets what a rewind hid, also one another process made, and
+// records the inputs and answers of a session's history that the
 // transcript has not recorded yet, without those a rewind hid.
 func (t *transcript) seed(items []sessionstore.Item, hides func(uint64) bool) {
 	t.mu.Lock()
+	hidden := func(seq sessionstore.Sequence) bool { return seq != 0 && hides(uint64(seq)) }
+	t.inputs = slices.DeleteFunc(t.inputs, func(in recordedInput) bool { return hidden(in.seq) })
+	for key, as := range t.answers {
+		if as = slices.DeleteFunc(as, func(a recordedAnswer) bool { return hidden(a.seq) }); len(as) == 0 {
+			delete(t.answers, key)
+		} else {
+			t.answers[key] = as
+		}
+	}
+	t.answerOrder = t.answerOrder[:0]
+	for key, as := range t.answers {
+		for range as {
+			t.answerOrder = append(t.answerOrder, key)
+		}
+	}
+	slices.SortStableFunc(t.answerOrder, func(a, b [sha256.Size]byte) int { return cmp.Compare(t.answers[a][0].seq, t.answers[b][0].seq) })
 	last := t.lastSeq
 	t.mu.Unlock()
 	for _, it := range items {
@@ -186,8 +203,8 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 			continue
 		}
 		state, err := operation.DecodeRemoteJobState(op)
-		if err != nil || state.Plan.Type != engine.QuestionPlanType {
-			continue
+		if err != nil || state.Plan.Type != engine.QuestionPlanType || state.ResultTruncated {
+			continue // a truncated result may not hold every answer
 		}
 		var plan engine.QuestionPlan
 		if json.Unmarshal(state.Plan.Data, &plan) != nil {
@@ -216,7 +233,9 @@ func (t *transcript) answerLocked(key [sha256.Size]byte, a recordedAnswer) {
 	t.answerOrder = append(t.answerOrder, key)
 	if drop := len(t.answerOrder) - keepAnswers; drop > 0 {
 		for _, k := range t.answerOrder[:drop] {
-			if t.answers[k] = t.answers[k][1:]; len(t.answers[k]) == 0 {
+			if as := t.answers[k]; len(as) > 1 {
+				t.answers[k] = as[1:]
+			} else {
 				delete(t.answers, k)
 			}
 		}

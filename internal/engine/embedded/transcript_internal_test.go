@@ -440,6 +440,33 @@ func TestTranscript_Seed(t *testing.T) {
 
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "the parent's task"}, {Kind: review.EntryUser, Text: "keep Mail closed"}}, tr.snapshot().Entries)
 	assert.Len(t, tr.inputs, 2)
+
+	// Another process rewinds past "keep Mail closed": the next run's cuts
+	// hide it, and the transcript forgets it.
+	tr.seed(items, func(seq uint64) bool { return seq >= 2 })
+	send(tr, llm.Request{Input: []llm.Item{userItem("the parent's task"), userItem("keep Mail closed")}}, llm.Response{})
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "the parent's task"}}, tr.snapshot().Entries)
+}
+
+// TestTranscript_TruncatedAnswers: a question job whose result was cut to
+// the output limit may not hold every answer the plan does, so it verifies
+// none.
+func TestTranscript_TruncatedAnswers(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	plan := engine.QuestionPlan{
+		Questions: []engine.Question{{ID: "go", Question: "Publish?", Options: []engine.QuestionOption{{Label: "Yes", Description: "Publish it."}}}},
+		Answers:   engine.Answers{"go": {Answers: []string{"Yes"}}},
+	}
+	it := answeredItem(t, "q", plan)
+	status := it.Data.(sessionstore.ToolCallStatus)
+	state, err := operation.DecodeRemoteJobState(status.Operations[0])
+	require.NoError(t, err)
+	state.ResultTruncated = true
+	status.Operations[0].State, err = json.Marshal(state)
+	require.NoError(t, err)
+	it.Data = status
+	tr.record("", it)
+	assert.Empty(t, tr.answers)
 }
 
 // TestTranscript_ConcurrentRequests: reviews read while requests are
