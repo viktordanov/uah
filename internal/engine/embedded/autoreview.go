@@ -304,6 +304,7 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 		entries []review.Entry
 		first   *review.Entry
 		firstAt int
+		goal    = -1 // the newest goal entry's number
 		same    = prevCount == 0
 		calls   = map[string]llm.ToolCall{}
 		ids     = callIDs{count: map[string]int{}, question: map[string]bool{}}
@@ -317,6 +318,9 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 		h.Sum(chain[:0])
 		if first == nil && e.Kind == review.EntryUser {
 			first, firstAt = &e, len(entries)
+		}
+		if e.Kind == review.EntryGoal {
+			goal = len(entries)
 		}
 		entries = append(entries, e)
 		if len(entries) == prevCount && chain == prev {
@@ -347,6 +351,11 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 	if first != nil && firstAt < start {
 		b := first.Bounded(t.limits)
 		view.First, view.FirstAt = &b, firstAt
+	}
+	if goal >= 0 && goal < start {
+		// The objective in force outlives the window, as the task does.
+		b := entries[goal].Bounded(t.limits)
+		view.Goal, view.GoalAt = &b, goal
 	}
 	if !same {
 		view.Base++ // not the previous view and more: a review starts anew
@@ -499,6 +508,10 @@ func (t *transcript) snapshot() review.Transcript {
 		first := *out.First
 		out.First = &first
 	}
+	if out.Goal != nil {
+		g := *out.Goal
+		out.Goal = &g
+	}
 
 	return out
 }
@@ -519,10 +532,15 @@ func answeredText(e engine.QuestionsAnswered) string {
 		// The model wrote the question and its options, so each field
 		// stays on one line, and every line starts with a fixed prefix:
 		// none can pass for a transcript line of its own.
+		// Only the first answer names a chosen option, as the client sends
+		// it; what follows is the user's note, which must never pick an
+		// option's description.
 		b.WriteString("Question: " + review.OneLine(q.Question))
-		for _, o := range q.Options {
-			if slices.Contains(answers, o.Label) {
-				b.WriteString("\nOption: " + review.OneLine(o.Label) + ": " + review.OneLine(o.Description))
+		if chosen := e.Answers[q.ID].Answers[0]; chosen != "" {
+			for _, o := range q.Options {
+				if o.Label == chosen {
+					b.WriteString("\nOption: " + review.OneLine(o.Label) + ": " + review.OneLine(o.Description))
+				}
 			}
 		}
 		for _, a := range answers {

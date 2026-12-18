@@ -1,7 +1,9 @@
 package review
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -81,6 +83,11 @@ type Transcript struct {
 	// fell out of Entries (FirstAt < Start); else nil.
 	First   *Entry
 	FirstAt int
+	// Goal is the newest goal entry, entry GoalAt, when it fell out of
+	// Entries (GoalAt < Start); else nil. It is the objective in force, so
+	// it is kept like the first message.
+	Goal   *Entry
+	GoalAt int
 }
 
 // End is the number of the entry after the last.
@@ -94,10 +101,16 @@ type numbered struct {
 }
 
 // since returns the entries from number from on, and how many before
-// Start the session no longer keeps; full adds First.
+// Start the session no longer keeps; full adds First, and both add Goal
+// when it is at from or later.
 func (t Transcript) since(from int, full bool) (entries []numbered, dropped int) {
 	if full && t.First != nil && t.FirstAt < t.Start {
 		entries = append(entries, numbered{at: t.FirstAt, Entry: *t.First})
+		dropped--
+	}
+	if t.Goal != nil && t.GoalAt < t.Start && (full || t.GoalAt >= from) {
+		entries = append(entries, numbered{at: t.GoalAt, Entry: *t.Goal})
+		slices.SortFunc(entries, func(a, b numbered) int { return cmp.Compare(a.at, b.at) })
 		dropped--
 	}
 	if from < t.Start {

@@ -62,3 +62,23 @@ func TestRenderKeepsTheGoalInForce(t *testing.T) {
 		t.Fatalf("want a long objective cut at the user limit, marked: %d bytes", len(cut))
 	}
 }
+
+// TestSinceKeepsTheGoalApart: a goal entry that fell out of Entries is
+// rendered in order, in a full transcript and in a delta that has not yet
+// sent it, and is not counted as dropped.
+func TestSinceKeepsTheGoalApart(t *testing.T) {
+	first, g := Entry{Kind: EntryUser, Text: "task"}, Entry{Kind: EntryGoal, Text: "objective"}
+	tr := Transcript{Entries: []Entry{{Kind: EntryCall, Tool: "exec", Text: "ls"}}, Start: 10, First: &first, FirstAt: 0, Goal: &g, GoalAt: 5}
+	entries, dropped := tr.since(0, true)
+	if len(entries) != 3 || entries[0].at != 0 || entries[1].at != 5 || entries[2].at != 10 || dropped != 8 {
+		t.Fatalf("full: %+v dropped %d", entries, dropped)
+	}
+	entries, dropped = tr.since(3, false)
+	if len(entries) != 2 || entries[0].at != 5 || dropped != 6 {
+		t.Fatalf("delta before the goal: %+v dropped %d", entries, dropped)
+	}
+	entries, dropped = tr.since(7, false)
+	if len(entries) != 1 || dropped != 3 {
+		t.Fatalf("delta after the goal was sent: %+v dropped %d", entries, dropped)
+	}
+}
