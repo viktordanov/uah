@@ -174,21 +174,36 @@ func (out *ScratchPrune) collectOperation(ctx context.Context, sessions *os.File
 		return nil //nolint:nilerr // the scratch directories were read; a leftover waits for the next cleanup
 	}
 	for _, name := range names {
-		if !slices.ContainsFunc(ScratchDirNames(), func(s string) bool { return strings.HasPrefix(name, s+scratchAside) }) {
+		if !scratchAsideName(name) {
 			continue
 		}
-		item := ScratchItem{Session: id, Path: filepath.Join("sessions", "operations", id, name), Action: scratchWouldDelete, aside: name}
-		if dir, err := openScratchIn(op, name); err == nil {
-			var count scratchCount
-			err = count.walk(ctx, dir, false)
-			_ = dir.Close()
-			item.Bytes, item.LastUsed, item.Incomplete = count.bytes, count.last, err != nil
+		item := ScratchItem{Session: id, Path: filepath.Join("sessions", "operations", id, name), Action: skipCache, aside: name}
+		dir, err := openScratchIn(op, name)
+		if err != nil {
+			continue // not a directory of the user's on this filesystem: not one a cleanup made
+		}
+		count, err := measureScratch(ctx, dir)
+		_ = dir.Close()
+		item.Bytes, item.LastUsed = count.bytes, count.last
+		if err != nil {
+			item.Incomplete, item.Reason = true, "could not measure all scratch"
 		}
 		out.Scratch += item.Bytes
 		out.Items = append(out.Items, item)
 	}
 
 	return ctx.Err()
+}
+
+// scratchAsideName reports whether name is one moveAside gives.
+func scratchAsideName(name string) bool {
+	for _, scratch := range ScratchDirNames() {
+		if n, ok := strings.CutPrefix(name, scratch+scratchAside); ok && n != "" && strings.Trim(n, "0123456789abcdefghijklmnopqrstuvwxyz") == "" {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (out *ScratchPrune) collect(ctx context.Context, sessions *os.File, idx cacheIndex, op *os.File, id, scratch string) error {
@@ -294,14 +309,14 @@ func managedCacheID(dir *os.File) (diskIdentity, error) {
 	return diskIdentity{int64(st.Dev), st.Ino}, nil
 }
 
-// walk counts, or with remove deletes, everything in dir.
-func (c *scratchCount) walk(ctx context.Context, dir *os.File, remove bool) error {
+// removeAll deletes everything in dir, counting the bytes that went.
+func (c *scratchCount) removeAll(ctx context.Context, dir *os.File) error {
 	info, err := dir.Stat()
 	if err != nil {
 		return err
 	}
 
-	return c.walkDir(ctx, dir, diskID(info).device, diskIdentity{}, remove)
+	return c.walkDir(ctx, dir, diskID(info).device, diskIdentity{}, true)
 }
 
 // walkDir counts the entries of dir, a directory on device, recursively,
@@ -359,11 +374,15 @@ func (c *scratchCount) walkDir(ctx context.Context, dir *os.File, device int64, 
 				errs = append(errs, err)
 				continue
 			}
-		case e.Mode().IsRegular():
+		case e.Mode().IsRegular() && !remove:
 			c.add(id, e.Size(), st.Nlink > 1)
 		}
 		if remove {
-			errs = append(errs, removeEntry(dir, e.Name(), e.IsDir()))
+			err := removeEntry(dir, e.Name(), e.IsDir())
+			if err == nil && e.Mode().IsRegular() {
+				c.add(id, e.Size(), st.Nlink > 1) // only what went
+			}
+			errs = append(errs, err)
 		}
 	}
 
@@ -395,16 +414,17 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 		switch {
 		case item.Reason != "":
 			continue
-		case item.scratch == "":
-			// An aside directory an earlier cleanup left: no session uses it.
-			if policy.Delete {
-				err = item.removeAside(ctx, sessions)
-			}
 		case !item.LastUsed.Before(at.Add(-policy.OlderThan)):
 			item.Action, item.Reason = cacheKeep, cacheTooRecent
 			continue
+		case item.scratch == "":
+			// An aside directory an earlier cleanup left: no session uses it.
+			item.Action = scratchWouldDelete
+			if policy.Delete {
+				err = item.removeAside(ctx, sessions, at.Add(-policy.OlderThan))
+			}
 		default:
-			err = item.clean(ctx, sessions, idx, policy.Delete)
+			err = item.clean(ctx, sessions, idx, policy.Delete, at.Add(-policy.OlderThan))
 		}
 		out.Removed += item.Removed
 		if item.Action == scratchWouldDelete || item.Action == cacheDeleted || item.Action == cacheInterrupted {
@@ -448,7 +468,7 @@ func noteScratchEmptied(sessions *os.File, idx cacheIndex, id string, at time.Ti
 // clean locks the session's family again, checks that the family is as
 // discovery found it, moves the scratch aside and notes it while it holds
 // the locks, and deletes the aside directory after them.
-func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cacheIndex, remove bool) error {
+func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cacheIndex, remove bool, cutoff time.Time) error {
 	locks, reason := idx.lockFamilyWith(sessions, item.Session, true)
 	item.Reason = cmp.Or(reason, cacheChanged)
 	if reason != "" || locks.last.After(item.activity) || !familyCurrent(ctx, sessions, idx, item.Session, &locks) {
@@ -461,7 +481,7 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 		return nil
 	}
 	item.Action = cacheDeleted
-	err := item.moveAside(sessions)
+	err := item.moveAside(sessions, &locks)
 	if err != nil {
 		item.Action, item.Reason = cacheInterrupted, "could not move all scratch aside; rerun to inspect it"
 	}
@@ -470,7 +490,7 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 	}
 	locks.close()
 	if item.aside != "" {
-		err = errors.Join(err, item.removeAside(ctx, sessions))
+		err = errors.Join(err, item.removeAside(ctx, sessions, cutoff))
 	}
 
 	return err
@@ -479,7 +499,9 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 // moveAside makes the directory <scratch>.pruned-<n> beside the scratch
 // directory and renames each entry of the scratch but the managed cache
 // into it. An entry that cannot be renamed, such as a mount point, stays.
-func (item *ScratchItem) moveAside(sessions *os.File) error {
+// It stops when a guarded name changes, such as when a session without a
+// lease to lock opens.
+func (item *ScratchItem) moveAside(sessions *os.File, locks *cacheLocks) error {
 	op, err := openOperation(sessions, item.Session)
 	if err != nil {
 		return err
@@ -498,6 +520,14 @@ func (item *ScratchItem) moveAside(sessions *os.File) error {
 	if err != nil {
 		return err
 	}
+	// Renaming an entry needs write permission on the scratch directory.
+	if info, err := dir.Stat(); err != nil {
+		return err
+	} else if info.Mode().Perm()&0o700 != 0o700 {
+		if err := dir.Chmod(info.Mode().Perm() | 0o700); err != nil {
+			return err
+		}
+	}
 	name := item.scratch + scratchAside + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if err := unix.Mkdirat(int(op.Fd()), name, 0o700); err != nil {
 		return err
@@ -510,6 +540,9 @@ func (item *ScratchItem) moveAside(sessions *os.File) error {
 	defer aside.Close()
 	stayed := 0
 	for _, entry := range names {
+		if !locks.guardsCurrent(sessions) {
+			return errors.New("the session changed during cleanup")
+		}
 		var st unix.Stat_t
 		if err := unix.Fstatat(int(dir.Fd()), entry, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			continue
@@ -532,8 +565,10 @@ func (item *ScratchItem) moveAside(sessions *os.File) error {
 	return nil
 }
 
-// removeAside deletes the aside directory and counts what it held.
-func (item *ScratchItem) removeAside(ctx context.Context, sessions *os.File) error {
+// removeAside deletes the aside directory and counts what went. An aside
+// directory that holds a file modified since cutoff, such as one a process
+// wrote after discovery and before the move, is kept, and so is its file.
+func (item *ScratchItem) removeAside(ctx context.Context, sessions *os.File, cutoff time.Time) error {
 	op, err := openOperation(sessions, item.Session)
 	if err != nil {
 		return err
@@ -543,9 +578,19 @@ func (item *ScratchItem) removeAside(ctx context.Context, sessions *os.File) err
 	if err != nil {
 		return err
 	}
+	defer dir.Close()
+	if seen, err := measureScratch(ctx, dir); err != nil || !seen.last.Before(cutoff) {
+		item.Action, item.Reason = cacheKeep, "moved to "+item.aside+" and kept: it holds a file newer than the cutoff, or one that could not be measured"
+		return nil
+	}
+	// A fresh descriptor reads the directory from its start.
+	again, err := openScratchIn(op, item.aside)
+	if err != nil {
+		return err
+	}
 	var count scratchCount
-	err = count.walk(ctx, dir, true)
-	_ = dir.Close()
+	err = count.removeAll(ctx, again)
+	_ = again.Close()
 	item.Removed, item.Action = count.bytes, cacheDeleted
 	if err == nil {
 		err = removeEntry(op, item.aside, true)
