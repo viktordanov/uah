@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,12 +99,19 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 		{"sessions", "prune", "--caches", "--older-than", "14d", "--dry-run"},
 		{"sessions", "--state-dir", state, "prune", "--caches", "--delete", "--budget", "1G"},
 		{"sessions", "prune", "--state-dir", state, "--caches", "--budget", "512MiB", "--older-than", "48h"},
+		{"sessions", "prune", "--scratch"},
+		{"sessions", "prune", "--scratch", "--older-than", "30d", "--delete", "--json"},
 	} {
 		res := uahWith(t, env, "", args...)
 		assert.Equal(t, 0, res.code, res.stderr)
 	}
 	for _, args := range [][]string{
 		{"sessions", "prune", "--delete"},
+		{"sessions", "prune", "--caches", "--scratch"},
+		{"sessions", "prune", "--scratch", "--budget", "1G"},
+		{"sessions", "prune", "--scratch", "--delete", "--dry-run"},
+		{"sessions", "prune", "--scratch", "--older-than", "0d"},
+		{"sessions", "prune", "--scratch", "--delete", "-C", "."},
 		{"sessions", "prune", "--caches", "--delete", "--dry-run"},
 		{"sessions", "prune", "--caches", "--delete", "--dry-run=false"},
 		{"sessions", "prune", "--caches", "--older-than", "0d"},
@@ -125,4 +135,71 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 	assert.FileExists(t, filepath.Join(home, ".config", "uagent", "config.toml"))
 	_, err := os.Stat(state)
 	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// TestSessionsPruneScratch runs a session whose command leaves files in its
+// $TMPDIR and the managed Go cache, and empties the scratch once the
+// session has been idle long enough: the cache, the session, and the
+// directory itself stay, and the session resumes.
+func TestSessionsPruneScratch(t *testing.T) {
+	t.Parallel()
+	const id = "5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f"
+	const command = `mkdir -p "$TMPDIR/build" && printf hello > "$TMPDIR/build/app" && mkdir -p "$UAH_GO_CACHE" && printf abc > "$UAH_GO_CACHE/entry"`
+	llm := fakellm.New(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "answer"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "again"})
+	e, env := modelEnv(t, llm)
+	p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: e.Workspace}
+	if _, err := p.Wrap([]string{"/bin/sh"}); err != nil {
+		t.Skipf("no sandbox here: %v", err)
+	}
+	run := uahWith(t, env, "", "run", "-q", "--session-id", id, "-C", e.Workspace, "first")
+	require.Equal(t, 0, run.code, run.stderr)
+	sessions := filepath.Join(e.StateDir, "sessions")
+	temp := session.TempDir(sessions, id)
+	app := filepath.Join(temp, "build", "app")
+	require.FileExists(t, app)
+
+	recent := uahWith(t, env, "", "sessions", "prune", "--scratch")
+	require.Equal(t, 0, recent.code, recent.stderr)
+	assert.Contains(t, recent.stdout, "too recent")
+	assert.Contains(t, recent.stdout, "Preview. Would delete 0 of 5 B in session scratch.")
+	time.Sleep(1100 * time.Millisecond)
+	preview := uahWith(t, env, "", "sessions", "prune", "--scratch", "--older-than", "1s", "--json")
+	require.Equal(t, 0, preview.code, preview.stderr)
+	var out session.ScratchPrune
+	require.NoError(t, json.Unmarshal([]byte(preview.stdout), &out))
+	assert.True(t, out.DryRun)
+	assert.Equal(t, int64(5), out.Selected, preview.stdout)
+	require.FileExists(t, app)
+
+	deleted := uahWith(t, env, "", "sessions", "prune", "--scratch", "--older-than", "1s", "--delete")
+	require.Equal(t, 0, deleted.code, deleted.stderr)
+	assert.Contains(t, deleted.stdout, "deleted")
+	assert.Contains(t, deleted.stdout, "Deleted 5 B")
+	assert.NoFileExists(t, app)
+	assert.NoDirExists(t, filepath.Join(temp, "build"))
+	assert.DirExists(t, temp)
+	assert.FileExists(t, filepath.Join(session.GoCachePath(temp), "entry"), "the managed cache is --caches's")
+	resumed := uahWith(t, env, "", "run", "-q", "--session", id, "second")
+	require.Equal(t, 0, resumed.code, resumed.stderr)
+	assert.Contains(t, resumed.stdout, "resumed")
+	again := uahWith(t, env, "", "run", "-q", "--session", id, "third")
+	require.Equal(t, 0, again.code, again.stderr)
+	reqs := llm.Requests()
+	require.Len(t, reqs, 4)
+	note := "this session's $TMPDIR was emptied on " + time.Now().Format(time.DateOnly)
+	for i, want := range []int{0, 0, 1, 1} {
+		assert.Equal(t, want, countContaining(reqs[i], note), "request %d: the agent reads the note once, with the first message after the prune", i)
+	}
+}
+
+// countContaining counts the request's user and developer messages that contain s.
+func countContaining(req fakellm.Request, s string) int {
+	n := 0
+	for _, text := range slices.Concat(req.UserTexts, req.DeveloperTexts) {
+		if strings.Contains(text, s) {
+			n++
+		}
+	}
+
+	return n
 }
