@@ -185,7 +185,9 @@ func (c *pickerCache) noTranscript(id string) bool {
 // reader verifies its keys against the current files in the same way.
 func (c *pickerCache) close() {
 	defer c.sessions.Close()
-	defer c.dir.Close()
+	// Hold a cold build's lock until the rename. A child process can
+	// still have a duplicate descriptor, so unlock before closing.
+	defer closeLocked(c.dir)
 	keys := slices.DeleteFunc(c.next, func(k pickerKey) bool { return k == (pickerKey{}) })
 	if c.old != nil && len(keys) == len(c.old) && !slices.ContainsFunc(keys, func(k pickerKey) bool { return !c.old[k] }) {
 		return
