@@ -273,3 +273,44 @@ func TestPruneScratchHardLinks(t *testing.T) {
 	assert.Equal(t, cacheTooRecent, scratchItem(t, out, rel).Reason)
 	assert.FileExists(t, filepath.Join(temp, "deep", "x"))
 }
+
+// TestPruneScratchKeepsTheCacheUnderAnyCase checks that the managed cache
+// is recognized by identity: on a case-insensitive filesystem, as macOS's
+// default, a cache root spelled UAH-CACHE is the one uah opens as
+// uah-cache, and must stay.
+func TestPruneScratchKeepsTheCacheUnderAnyCase(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	f := cacheSession(t, state, "cased", "", 30*24*time.Hour)
+	temp := TempDir(f.sessions, "cased")
+	require.NoError(t, os.Rename(filepath.Join(temp, cacheRoot), filepath.Join(temp, "UAH-CACHE")))
+	if _, err := os.Stat(filepath.Join(temp, cacheRoot)); err != nil {
+		t.Skip("the filesystem is case-sensitive")
+	}
+	cacheWrite(t, filepath.Join(temp, "scratch"), "abc")
+	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+
+	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), out.Removed)
+	assert.FileExists(t, filepath.Join(temp, "UAH-CACHE", goCacheName, filepath.Base(filepath.Dir(f.payload)), filepath.Base(f.payload)))
+}
+
+func TestScratchStopsAtAnotherFilesystem(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cacheWrite(t, filepath.Join(dir, "mounted", "file"), "abc")
+	f, err := os.Open(dir)
+	require.NoError(t, err)
+	defer f.Close()
+	info, err := f.Stat()
+	require.NoError(t, err)
+	other := diskID(info).device + 1
+	var count scratchBytes
+	var last time.Time
+	_, err = measureScratchDir(t.Context(), f, other, diskIdentity{}, &count, &last)
+	require.ErrorIs(t, err, errScratchMount)
+	err = removeScratchEntry(f, "mounted", other, diskIdentity{}, &count, func() bool { return true })
+	require.ErrorIs(t, err, errScratchMount)
+	assert.FileExists(t, filepath.Join(dir, "mounted", "file"))
+}
