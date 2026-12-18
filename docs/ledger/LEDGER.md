@@ -93,6 +93,7 @@ Folder: [P20-baseline](P20-baseline/README.md)
 
 **Progress.**
 - 2026-12-18 · Baseline at `1eaf6ffe` with uah-core v0.15.2: a one-command turn took 108 ms with `/bin/sh` and 167 ms with fish and its configuration. A saved rewind raised the large resume's first frame from 34 to 94 ms. Cache accounting for `/status` took 88 ms on the large fixture.
+- 2026-12-18 · Storage flushes: on macOS the session log and uah-core v0.16.0's capture files now sync with a write barrier (`F_BARRIERFSYNC`) instead of a full flush. A full flush stays before a call's effects: at dispatch, and for a response with calls when gate hooks are configured. This reverses P4's "keep the durability policy", by the owner's decision on 2026-12-18: a power loss may lose the last tool calls, but recovery still sees a prefix of the session ([state](../design/state.md#syncing-the-session-file)). Sandboxing scripts export temporary and uah variables without `env`. Four interleaved rounds against `1eaf4c03`: a one-command turn 83.6 → 57.5 ms with `/bin/sh` and 150.3 → 116.7 ms with fish; eight commands 221.2 → 76.0 ms and 250.6 → 152.9 ms; a sandboxed `sh -c true` 15.5 → 14.3 ms. Grouping the remaining syncs would save under 15%, so it was left out.
 
 ### 116 · A new name for uah
 
