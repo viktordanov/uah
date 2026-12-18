@@ -112,13 +112,11 @@ func BenchmarkResumeLibrary(b *testing.B) {
 		require.NoError(b, err)
 		require.NoError(b, os.WriteFile(filepath.Join(sessions, sessionID(i)+".uah.json"), data, 0o600))
 	}
-	_, err := store.List(b.Context(), dir)
+	_, err := store.Picker(b.Context(), dir)
 	require.NoError(b, err)
 	b.Run("picker", func(b *testing.B) {
 		for b.Loop() {
-			infos, err := store.List(b.Context(), dir)
-			require.NoError(b, err)
-			got, err := session.PickerSessions(dir, infos)
+			got, err := store.Picker(b.Context(), dir)
 			require.NoError(b, err)
 			require.NotEmpty(b, session.InDir(got, dir))
 		}

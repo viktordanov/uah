@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	listingWait  = 50 * time.Millisecond
 	sessionRows  = `SELECT session_id, started_ns, wall_ns, status, provider, model, effort, workspace, prompt, tokens FROM runs`
 	sessionOrder = ` ORDER BY session_id, started_ns DESC`
 )
@@ -96,8 +97,43 @@ func TokensIn(ctx context.Context, stateDir string) ([]RunTokens, error) {
 	return ix.Tokens(ctx)
 }
 
-// sessions folds run rows, grouped by session and newest first, into Infos.
 func (ix *Index) sessions(ctx context.Context, query string, args ...any) ([]session.Info, error) {
+	infos, err := ix.runSessions(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	session.ApplySidecars(filepath.Join(ix.stateDir, "sessions"), infos)
+	slices.SortStableFunc(infos, func(a, b session.Info) int { return b.LastActivity.Compare(a.LastActivity) })
+
+	return infos, nil
+}
+
+// Picker lists interactive sessions for display only. Resolving a selection
+// uses the normal lookup and checks current session policy.
+func Picker(ctx context.Context, stateDir string) ([]session.Info, error) {
+	ix, err := openIndex(ctx, stateDir, listingWait)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		infos, err := session.Sessions(stateDir)
+		if err != nil {
+			return nil, err
+		}
+
+		return session.PickerSessions(stateDir, infos)
+	}
+	defer ix.Close()
+	infos, err := ix.runSessions(ctx, sessionRows+sessionOrder)
+	if err != nil {
+		return nil, err
+	}
+
+	return session.PickerFromRuns(stateDir, infos)
+}
+
+// runSessions folds indexed runs before consulting sidecars.
+func (ix *Index) runSessions(ctx context.Context, query string, args ...any) ([]session.Info, error) {
 	rows, err := ix.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read sessions: %w", err)
@@ -117,8 +153,6 @@ func (ix *Index) sessions(ctx context.Context, query string, args ...any) ([]ses
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read sessions: %w", err)
 	}
-	session.ApplySidecars(filepath.Join(ix.stateDir, "sessions"), infos)
-	slices.SortStableFunc(infos, func(a, b session.Info) int { return b.LastActivity.Compare(a.LastActivity) })
 
 	return infos, nil
 }
@@ -176,7 +210,7 @@ func ListPrefix(ctx context.Context, stateDir, prefix string) ([]session.Info, e
 		// If another process is still writing, a full listing can use the files
 		// without waiting for the writer to finish. A targeted query normally
 		// costs much less than scanning every file, so keep its usual timeout.
-		wait = 50 * time.Millisecond
+		wait = listingWait
 	}
 	ix, err := openIndex(ctx, stateDir, wait)
 	if err != nil {

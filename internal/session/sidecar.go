@@ -136,24 +136,28 @@ func ReadSidecar(sessionsDir, id string) (sc Sidecar, found bool, err error) {
 // ApplySidecars fills in the listing in place. Opening a session always
 // reads its policy again and rejects an unreadable sidecar.
 func ApplySidecars(sessionsDir string, infos []Info) {
-	readListings(len(infos), func(i int) {
+	readListings(len(infos), listingReaders, func(i int) {
 		if sc, found, err := ReadSidecar(sessionsDir, infos[i].ID); err == nil && found {
 			infos[i].ApplySidecar(sc)
 		}
 	})
 }
 
-// Two readers overlap metadata reads without making concurrent pickers
-// contend as much as a larger pool. Each owns its result slots, so equal
-// timestamps keep their input order.
-func readListings(n int, read func(int)) {
-	if n < 128 {
+const (
+	parallelListingSize = 128
+	listingReaders      = 2
+)
+
+// Two readers overlap metadata reads on large lists. The picker uses
+// more only for the process building its first cache. Each reader owns
+// its result slots, so equal timestamps keep their input order.
+func readListings(n, workers int, read func(int)) {
+	if n < parallelListingSize {
 		for i := range n {
 			read(i)
 		}
 		return
 	}
-	const workers = 2
 	var wg sync.WaitGroup
 	for start := range workers {
 		wg.Go(func() {
@@ -193,13 +197,15 @@ func writeSidecar(sessionsDir, id string, sc Sidecar) error {
 func Interactive(infos []Info) []Info {
 	out := make([]Info, 0, len(infos))
 	for _, in := range infos {
-		if in.Source != SourceRun && in.Source != SourceSubagent {
+		if in.interactive() {
 			out = append(out, in)
 		}
 	}
 
 	return out
 }
+
+func (in Info) interactive() bool { return in.Source != SourceRun && in.Source != SourceSubagent }
 
 // Nested is a session in Tree order with its depth under its parent.
 type Nested struct {

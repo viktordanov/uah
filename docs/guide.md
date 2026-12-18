@@ -637,8 +637,9 @@ uah --session 3f2a      # a session by ID or unique prefix
 ```
 
 - **On quit**, the TUI prints the session's token usage and the command that continues it, `uah resume <id>` on its own line; on a terminal it uses the TUI's colors.
-- **In the TUI**, ctrl+s opens the picker and ctrl+n (or `/new`) starts a new session with a fresh ID. The picker hides ordinary `uah exec` sessions and subagents.
+- **In the TUI**, ctrl+s opens the picker and ctrl+n (or `/new`) starts a new session with a fresh ID. The picker hides ordinary `uah exec` sessions and subagents. You can type a filter or press Tab while the list loads. Enter resumes a session only once a row appears.
 - **Saved reviews** appear under **Reviews** alongside **Chats**. The picker opens on the newest session's tab. Use ← and → to switch tabs, type to filter, and press Tab to include other directories. A review from an older version may appear as **Saved review** if it has no recorded target.
+- **Picker cache.** Large libraries use `cache/picker-v1` under the state directory, normally `~/.uah/cache/picker-v1`. You can delete this file at any time. It holds fingerprints of skipped entries. The next large listing can rebuild it without changing your sessions.
 - **Choosing a new session's ID:** `uah --session-id <uuid>` or `uah exec --session-id <uuid>`, as Claude Code's `--session-id`. The ID must be a UUID that no session has used; `--session-id` never resumes. A session that opened and never ran, such as a launch stopped before its first message, has no history, so `--session-id` takes its ID again and `uah resume <id>` resumes it.
 
 <sub>[↑ Back to top](#using-uah)</sub>

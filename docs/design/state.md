@@ -24,7 +24,7 @@ Status: built, 2026-09-24. The sidecar (with `source`) and the index (`internal/
 
 ## What is stored today
 
-Everything lives under uagent's state directory (`~/.local/state/unreal-agent`), shared by `uagent` and `uah`:
+Paths are relative to the uah state directory, which defaults to `~/.uah`. The [session index](../../internal/store/README.md) and picker cache can both be rebuilt from the stored files.
 
 | Path | Written by | Contents | Role |
 | --- | --- | --- | --- |
@@ -43,6 +43,8 @@ Everything lives under uagent's state directory (`~/.local/state/unreal-agent`),
 | `sessions/<id>.effortupdates.json` | uah (embedded engine) | When the backend rejected the session's effort updates, and its error | Keeps them off on resume and in forks; see [effort updates](../../internal/engine/README.md#adaptive-effort) |
 | `sessions/.uah-fork-v1/` | uah (embedded engine) | Private child ID marker and staged files during a fork | The session log appears last. The next fork recovers an interrupted publication under the directory lock, checking file identity before undoing any sidecar links |
 | `sessions/<id>.forktmp` | uah (embedded engine) | A fork's parent's `$TMPDIR`, which its copied prepared context names | The fork's next run tells it its own `$TMPDIR`, then the file is removed; see [context preparation](../../internal/engine/README.md#context-preparation) |
+| `uah.db` | uah | SQLite index of runs, messages and summary statistics | Listing, search, activity and resume |
+| `cache/picker-v1` | uah | Fingerprints of skipped picker entries | Lets the [interactive picker](../../internal/session/README.md#files-and-history) skip unchanged hidden or empty entries. Deleting the file clears the cache |
 | `logs/uah-tui.log` | uah | TUI diagnostics | Diagnostics |
 | `history.jsonl` (in the home, also with `--state-dir`) | uah (TUI) | One line per prompt sent, in Codex's format, private (0600) and capped by `[history] max_bytes` | ↑ and ctrl+r recall it; see [prompt history](prompt-history.md) |
 

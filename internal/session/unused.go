@@ -35,6 +35,22 @@ func Unused(stateDir string, infos []Info) ([]Info, error) {
 
 func unusedSessions(stateDir string, infos []Info, prefix string, picker bool) ([]Info, error) {
 	sessionsDir := filepath.Join(stateDir, "sessions")
+	ids, err := unusedIDs(sessionsDir, infos, prefix)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]Info, len(ids))
+	readListings(len(ids), listingReaders, func(i int) {
+		out[i] = unused(sessionsDir, ids[i], picker)
+	})
+
+	return slices.DeleteFunc(out, func(in Info) bool { return in.ID == "" }), nil
+}
+
+func unusedIDs(sessionsDir string, infos []Info, prefix string) ([]string, error) {
 	entries, err := os.ReadDir(sessionsDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -58,15 +74,8 @@ func unusedSessions(stateDir string, infos []Info, prefix string, picker bool) (
 		known[id] = true // a session's sidecar and file list it once
 		ids = append(ids, id)
 	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	out := make([]Info, len(ids))
-	readListings(len(ids), func(i int) {
-		out[i] = unused(sessionsDir, ids[i], picker)
-	})
 
-	return slices.DeleteFunc(out, func(in Info) bool { return in.ID == "" }), nil
+	return ids, nil
 }
 
 // sessionFileSuffix names the runner's session file in the sessions
@@ -175,10 +184,13 @@ func withHistory(stateDir string, infos []Info, picker bool) ([]Info, error) {
 	if err != nil {
 		return infos, err
 	}
-	unused = slices.DeleteFunc(unused, func(in Info) bool { return in.LastSequence == 0 && !in.Held })
+	unused = slices.DeleteFunc(unused, func(in Info) bool { return !in.hasHistory() })
 
 	return addSessions(infos, unused), nil
 }
+
+// A session with no run can still contain a transcript or a pending review.
+func (in Info) hasHistory() bool { return in.LastSequence != 0 || in.Held }
 
 func addSessions(infos, extra []Info) []Info {
 	if len(extra) == 0 {

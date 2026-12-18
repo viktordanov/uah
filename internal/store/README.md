@@ -20,7 +20,8 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 
 | Function | Used by |
 | --- | --- |
-| `List` | `uah sessions`, the resume picker, `--last` and shell completion. A full listing waits up to 50 ms for a busy SQLite lock before falling back to the files. Scanning the files takes additional time |
+| `List` | `uah sessions`, `--last` and shell completion. A full listing waits up to 50 ms for a busy SQLite lock before falling back to the files. Scanning the files takes additional time |
+| `Picker` | The interactive session picker uses the same full-list timeout. It groups runs before [checking which sidecars to read](../session/README.md#files-and-history). If the index is unavailable, the picker reads the files directly |
 | `ListPrefix` | `uah resume <id>` and other ID lookups. A nonempty prefix keeps the usual five-second SQLite lock timeout. The query selects matching runs before reading sidecars. It treats the prefix literally, including case and punctuation. The file scan applies the same filter |
 | `Recent` | Resuming the TUI. A single query snapshots run order and usage. The cursor keeps cumulative counters for deferred runs. After each page `OlderStats` covers only completed runs still deferred, even when the reader skipped missing summaries. Only the newest 32 runs supply the opening transcript. If they cannot establish context usage, the meter checks older summaries and reads candidate events one at a time. The cursor holds no database connection. A saved rewind or unavailable index uses full replay |
 | `Load` | An agent view, `uah sessions show`, and the TUI's prompt cache stats. Reads the session's own summaries and events in start order. Falls back to the file scan |

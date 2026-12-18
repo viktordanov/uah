@@ -178,12 +178,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 			return cachestats.Attribute(session.CacheRequests(runs), cachestats.TTL), nil
 		},
 		Sessions: func() ([]session.Info, error) {
-			infos, err := store.List(ctx, st.StateDir)
-			if err != nil {
-				return nil, err
-			}
-
-			return session.PickerSessions(st.StateDir, infos)
+			return store.Picker(ctx, st.StateDir)
 		},
 	}
 	exit, err := bubble.Run(ctx, deps)
