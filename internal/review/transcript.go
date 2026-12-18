@@ -159,6 +159,10 @@ func render(entries []numbered, dropped int, task bool, l Limits) string {
 	return b.String()
 }
 
+// OneLine escapes the line breaks of untrusted text, so it stays on one
+// line of the rendered transcript.
+func OneLine(text string) string { return oneLine.Replace(text) }
+
 // oneLine escapes the line breaks of untrusted text.
 var oneLine = strings.NewReplacer("\r\n", `\n`, "\n", `\n`, "\r", `\r`, "\u2028", `\u2028`, "\u2029", `\u2029`, "\u0085", `\u0085`)
 

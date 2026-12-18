@@ -41,6 +41,13 @@ func TestWithResources(t *testing.T) {
 		"<resource server=\"docs\" uri=\"test://pixel\" mimeType=\"image/png\">[Image #2]</resource>\n"+
 		"<resource server=\"docs\" uri=\"test://missing\" error=\"resources/read failed:"), body)
 
+	// A draft restored from an earlier message holds the server's blocks
+	// from then: they are not the user's, with or without the server.
+	for _, mg := range []*mcp.Manager{m, nil} {
+		got, n := withResources(context.Background(), mg, store, got)
+		assert.Equal(t, words, got[:n])
+	}
+
 	for _, tc := range []struct {
 		mg   *mcp.Manager
 		text string

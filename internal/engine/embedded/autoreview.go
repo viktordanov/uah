@@ -355,10 +355,20 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 }
 
 // messageEntries are a user-role message's entries: the span its stamp
-// says the user wrote, without the MCP resources the message names, which
-// a server wrote, then the rest as context; all of it as context when it
-// has no user stamp. Other roles' messages are left out.
+// says the user wrote, then the rest (the MCP resources its mentions
+// attached, a report, a hook's context) as context; all of it as context
+// when it has no user stamp. A goal's developer message (the user edited
+// the objective during a run) is context too, so a restriction in it
+// reaches the reviewer as soon as the main agent reads it. Other messages
+// are left out.
 func messageEntries(m llm.Message) []review.Entry {
+	if m.Role == llm.RoleDeveloper {
+		if kind, _ := goal.Parse(m.Text); kind != goal.KindNone {
+			return []review.Entry{{Kind: review.EntryContext, Text: m.Text}}
+		}
+
+		return nil
+	}
 	if m.Role != llm.RoleUser {
 		return nil
 	}
@@ -372,12 +382,13 @@ func messageEntries(m llm.Message) []review.Entry {
 	}
 	// The stamp names the user's words exactly: the MCP resources their
 	// mentions attached, a report or a hook's context follow it, as context.
+	// Each is copied, so a kept entry does not hold the whole message.
 	var out []review.Entry
 	if strings.TrimSpace(span) != "" {
-		out = append(out, review.Entry{Kind: review.EntryUser, Text: span})
+		out = append(out, review.Entry{Kind: review.EntryUser, Text: strings.Clone(span)})
 	}
 	if rest := strings.TrimSpace(m.Text[len(span):]); rest != "" {
-		out = append(out, review.Entry{Kind: review.EntryContext, Text: rest})
+		out = append(out, review.Entry{Kind: review.EntryContext, Text: strings.Clone(rest)})
 	}
 
 	return out
@@ -480,11 +491,16 @@ func answeredText(e engine.QuestionsAnswered) string {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString("Question: " + q.Question)
+		// The model wrote the question and its options, so each field
+		// stays on one line: only these lines break the entry.
+		b.WriteString("Question: " + review.OneLine(q.Question))
 		for _, o := range q.Options {
 			if slices.Contains(answers, o.Label) {
-				b.WriteString("\n" + o.Label + ": " + o.Description)
+				b.WriteString("\n" + review.OneLine(o.Label) + ": " + review.OneLine(o.Description))
 			}
+		}
+		for i, a := range answers {
+			answers[i] = review.OneLine(a)
 		}
 		b.WriteString("\nAnswer: " + strings.Join(answers, "\n"))
 	}
