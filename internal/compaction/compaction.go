@@ -47,6 +47,12 @@ var Prompt = strings.TrimSpace(promptFile)
 // compact_prompt can set again.
 var CodexPrompt = strings.TrimSpace(codexPromptFile)
 
+// Origin marks the user-role messages compaction writes (llm.Message.Origin):
+// the summary, a note of a covered call's output, a remote compaction's
+// placeholder and ledger, and the note of the user's messages left out.
+// They are uah's, whatever their words.
+const Origin = "compaction"
+
 // SummaryPrefix starts the message that carries the summary.
 var SummaryPrefix = strings.TrimSpace(prefixFile)
 
@@ -377,9 +383,9 @@ func (r Record) summaryItems() []llm.Item {
 	if len(r.Remote) == 0 {
 		return []llm.Item{SummaryMessage(r.SummaryText())}
 	}
-	out := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: RemotePlaceholder(r)}}}
+	out := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: RemotePlaceholder(r), Origin: Origin}}}
 	if r.Ledger != "" {
-		out = append(out, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: r.Ledger}})
+		out = append(out, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: r.Ledger, Origin: Origin}})
 	}
 
 	return out
@@ -466,7 +472,7 @@ func SummaryMessage(summary string) llm.Item {
 		summary = "(no summary available)"
 	}
 
-	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: SummaryPrefix + "\n" + summary}}
+	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: SummaryPrefix + "\n" + summary, Origin: Origin}}
 }
 
 // detachOrphans turns each tool result whose call is not among items into a
@@ -489,15 +495,6 @@ func detachOrphans(items []llm.Item) []llm.Item {
 	return out
 }
 
-// orphanNotePrefix starts an orphanNote.
-const orphanNotePrefix = "Output of the earlier tool call "
-
-// Synthetic reports whether a user-role message's text is one compaction
-// writes: a summary or a note of a covered call's output.
-func Synthetic(text string) bool {
-	return strings.HasPrefix(text, SummaryPrefix+"\n") || strings.HasPrefix(text, orphanNotePrefix)
-}
-
 // orphanNote carries the output of a tool call that the summary covers. A
 // message carries text only, so an image is named, not sent.
 func orphanNote(r llm.ToolResult) llm.Item {
@@ -512,8 +509,9 @@ func orphanNote(r llm.ToolResult) llm.Item {
 	}
 
 	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{
-		Role: llm.RoleUser,
-		Text: fmt.Sprintf(orphanNotePrefix+"%s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
+		Role:   llm.RoleUser,
+		Text:   fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
+		Origin: Origin,
 	}}
 }
 

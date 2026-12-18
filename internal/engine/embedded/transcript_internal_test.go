@@ -568,6 +568,35 @@ func TestTranscript_SyntheticMessages(t *testing.T) {
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "Do not publish"}}, tr.snapshot().Entries)
 }
 
+// TestTranscript_OriginNotText: what makes a message uah's is its Origin,
+// not its words. A user's message identical to a compaction note stays the
+// user's, while the note with the same text, and a remote compaction's
+// ledger identical to a cleared input, are uah's.
+func TestTranscript_OriginNotText(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	note := "Output of the earlier tool call c1, which the summary covers:\nall tests pass"
+	tr.input(1, "u1", note)
+	tr.input(2, "u2", "## State ledger\n- publish: approved")
+	marked := func(text string) llm.Item {
+		return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: text, Origin: compaction.Origin}}
+	}
+	send(tr, llm.Request{Input: []llm.Item{marked(note), userItem(note), marked("## State ledger\n- publish: approved")}}, llm.Response{})
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: note}}, tr.snapshot().Entries, "the user's message only")
+}
+
+// TestTranscript_OriginSurvivesTransforms: a request's Origin marks
+// survive what the switcher does to the input before it is sent: pasted
+// images (withImages) and the tool-search projection (llm.InputForTools).
+func TestTranscript_OriginSurvivesTransforms(t *testing.T) {
+	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("b", 64) + ".png", Width: 2, Height: 2}
+	marked := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: images.Join("summary "+img.Label, []images.Image{img}), Origin: compaction.Origin}}
+	out := withImages(llm.Request{Input: []llm.Item{marked}}, func(string) (string, error) { return "data:", nil })
+	require.NotEmpty(t, out.Input)
+	assert.Equal(t, compaction.Origin, out.Input[0].Data.(llm.Message).Origin)
+	kept := llm.InputForTools(out.Input, nil)
+	assert.Equal(t, compaction.Origin, kept[0].Data.(llm.Message).Origin)
+}
+
 // TestTranscript_RewoundCompletion: a rewind that drops a question's
 // completion but keeps its submission leaves the job asked, so its
 // replayed completion verifies the answer again.

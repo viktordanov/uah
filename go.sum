@@ -110,8 +110,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/urfave/cli/v3 v3.14.0 h1:a8414NQlHJs0c/iBsulKLzlES0n/lEAskbL2LKpU4/s=
 github.com/urfave/cli/v3 v3.14.0/go.mod h1:vXn6HxPNccJSzQr2QvwVncOKrgYGIHU0HY5h8B2nQj4=
-github.com/viktordanov/uah-core v0.14.0 h1:YsDmgEWFfAbcH4CxpjOdvnbalCAFeY92c93Y2cIT9xc=
-github.com/viktordanov/uah-core v0.14.0/go.mod h1:9ZuS2pOKjmU5wxwtjKzFgOQFR6A65umNkS9ltokMYP4=
+github.com/viktordanov/uah-core v0.15.0 h1:j5BpV6/IjhSIK77tIAstu88+e8Dcr+iT06+2b5CtNdQ=
+github.com/viktordanov/uah-core v0.15.0/go.mod h1:9ZuS2pOKjmU5wxwtjKzFgOQFR6A65umNkS9ltokMYP4=
 github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e h1:JVG44RsyaB9T2KIHavMF/ppJZNG9ZpyihvCd0w101no=
 github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e/go.mod h1:RbqR21r5mrJuqunuUZ/Dhy/avygyECGrLceyNeo4LiM=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

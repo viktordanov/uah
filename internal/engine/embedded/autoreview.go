@@ -23,7 +23,6 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
-	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
@@ -590,9 +589,10 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 func (t *transcript) usersLocked(input []llm.Item, seq sessionstore.Sequence) map[int]*review.Entry {
 	at := map[[sha256.Size]byte][]int{} // the input indexes of each text
 	for i, item := range input {
-		// A compaction's summary or note is never an input, so it does not
-		// take one's place in the matching.
-		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleUser && !compaction.Synthetic(m.Text) {
+		// A message uah wrote (llm.Message.Origin: a compaction's summary,
+		// note or ledger, a heartbeat) is never an input, so it does not
+		// take one's place in the matching, whatever its words.
+		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleUser && m.Origin == "" {
 			d := sha256.Sum256([]byte(m.Text))
 			at[d] = append(at[d], i)
 		}

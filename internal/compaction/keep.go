@@ -290,7 +290,7 @@ func Pinned(covered []llm.Item, maxTokens int) []llm.Item {
 	}
 	if left > 0 {
 		out = append(out, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: fmt.Sprintf(
-			"[uah left out %d of the user's messages here, about %s tokens, to fit; the summary log covers them.]", left, Commas(int64(leftTokens)))}})
+			"[uah left out %d of the user's messages here, about %s tokens, to fit; the summary log covers them.]", left, Commas(int64(leftTokens))), Origin: Origin}})
 	}
 	for _, m := range msgs[tail:] {
 		out = append(out, m.item)

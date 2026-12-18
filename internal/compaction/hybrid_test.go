@@ -27,8 +27,11 @@ func TestPinned_ProtectsTheOldest(t *testing.T) {
 	for i := range 10 {
 		covered = append(covered, msg(llm.RoleUser, fmt.Sprintf("%d%s", i, strings.Repeat("m", 39))), msg(llm.RoleAssistant, "ok")) // 10 tokens each
 	}
-	got := texts(compaction.Pinned(covered, 40))
+	pinned := compaction.Pinned(covered, 40)
+	got := texts(pinned)
 	require.Len(t, got, 5)
+	assert.Equal(t, compaction.Origin, pinned[2].Data.(llm.Message).Origin, "the note is uah's")
+	assert.Empty(t, pinned[1].Data.(llm.Message).Origin, "a kept message stays the user's")
 	assert.True(t, strings.HasPrefix(got[0], "user: 0m"))
 	assert.True(t, strings.HasPrefix(got[1], "user: 1m"))
 	assert.Equal(t, "user: [uah left out 6 of the user's messages here, about 60 tokens, to fit; the summary log covers them.]", got[2])
