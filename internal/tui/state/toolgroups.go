@@ -84,8 +84,18 @@ func (s *State) ToolGroup(it *Item) *ToolGroup {
 	if g == nil || s.Details || s.NoToolGroups {
 		return nil
 	}
-	if g.Count == 1 && len(it.Diff) == 0 {
-		return nil
+	if g.Count == 1 {
+		// One call is a plain row, unless it is an edit, which folds on
+		// its own; a routine notice after it goes with it either way.
+		head := it
+		if it.Key != g.First {
+			if i, ok := s.index.at(g.First); ok {
+				head = &s.Items[i]
+			}
+		}
+		if len(head.Diff) == 0 {
+			return nil
+		}
 	}
 
 	return g
@@ -254,8 +264,34 @@ func (s *State) addToGroup(i int, expanded bool) {
 	if left := s.adjacentGroup(i, -1); left != nil {
 		s.joinGroups(left, it.group)
 	}
-	if right := s.adjacentGroup(i, 1); right != nil {
-		s.joinGroups(it.group, right)
+	s.joinRight(i)
+}
+
+// joinRight takes in what follows call i: routine notices that stood
+// alone, since nothing before them could hold them (an edit that became
+// groupable only when it applied), and the group of calls after them.
+func (s *State) joinRight(i int) {
+	for j := i + 1; j < len(s.Items); j++ {
+		it := &s.Items[j]
+		g := s.Items[i].group
+		switch {
+		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
+			continue
+		case it.Kind == KindNotice && it.Routine && it.group == nil:
+			it.group = g
+			if s.Order(g.Last) < j {
+				g.Last = it.Key
+			}
+			s.redrawn(j)
+		case it.Kind == KindTool && s.joinsCalls(it), it.Kind == KindNotice && it.Routine:
+			if it.group != nil && it.group != g {
+				s.joinGroups(g, it.group)
+			}
+
+			return
+		default:
+			return
+		}
 	}
 }
 
@@ -337,7 +373,10 @@ func (s *State) joinGroups(left, right *ToolGroup) {
 	for _, g := range []*ToolGroup{keep, move} {
 		first, last := s.Order(g.First), s.Order(g.Last)
 		s.redrawn(first)
-		if g == keep && g.Expanded == joined.Expanded {
+		// A single call's routine notices showed beside it; in a group
+		// they show only when it is open.
+		redraw := g.Expanded != joined.Expanded || g.Count == 1
+		if g == keep && !redraw {
 			continue
 		}
 		for i := first; i <= last; i++ {
@@ -345,7 +384,7 @@ func (s *State) joinGroups(left, right *ToolGroup) {
 				continue
 			}
 			s.Items[i].group = keep
-			if i != first && g.Expanded != joined.Expanded {
+			if i != first && redraw {
 				s.redrawn(i)
 			}
 		}

@@ -155,14 +155,41 @@ func (s *State) compacted(e engine.Compacted, routine bool) {
 	}
 	if e.Err == "" && !e.Interrupted && !s.compactSince.IsZero() && e.At.After(s.compactSince) {
 		took := e.At.Sub(s.compactSince).Round(time.Second).String()
-		text += " · " + strings.TrimSuffix(strings.Replace(took, "m0s", "m", 1), "h0m")
+		if strings.HasSuffix(took, "m0s") {
+			took = strings.TrimSuffix(took, "0s")
+		}
+		if strings.HasSuffix(took, "h0m") {
+			took = strings.TrimSuffix(took, "0m")
+		}
+		text += " · " + took
 	}
 	key := s.compacting
 	s.compacting, s.compactSince = "", time.Time{}
+	if key != "" && s.messageSince(key) {
+		// A saved session has only the end, after the message: put the
+		// line there live too, so a resumed session groups it the same.
+		s.update(key, func(it *Item) { it.Level = LevelDebug })
+		key = ""
+	}
 	if key != "" && s.update(key, func(it *Item) { it.Level, it.Text, it.Routine = level, text, routine }) {
 		return
 	}
 	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text, Routine: routine})
+}
+
+// messageSince reports whether a user's message came after item key.
+func (s *State) messageSince(key string) bool {
+	i, ok := s.index.at(key)
+	if !ok {
+		return false
+	}
+	for i++; i < len(s.Items); i++ {
+		if s.Items[i].Kind == KindUser {
+			return true
+		}
+	}
+
+	return false
 }
 
 // compactedText says how a compaction ended.

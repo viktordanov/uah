@@ -98,7 +98,12 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 		if !e.OK {
 			state = ToolFailed
 		}
-		if !s.update("call:"+e.CallID, func(it *Item) { it.Tool, it.Detail, it.Duration = state, e.Detail, e.Duration }) {
+		if !s.update("call:"+e.CallID, func(it *Item) {
+			if it.Ended != "" {
+				return // its background shell ended first, which says more than the launch did
+			}
+			it.Tool, it.Detail, it.Duration = state, e.Detail, e.Duration
+		}) {
 			s.put(Item{Kind: KindTool, Key: "call:" + e.CallID, Name: e.Name, Label: e.Label, Tool: state, Detail: e.Detail, Duration: e.Duration})
 		}
 		if state == ToolFailed {

@@ -16,6 +16,7 @@ import (
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
+	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -387,4 +388,81 @@ func TestToolGroupsUserAnswers(t *testing.T) {
 	require.NotNil(t, g)
 	assert.Equal(t, 1, g.Denied)
 	assert.Equal(t, 0, g.Failed)
+}
+
+// Parallel calls of one MCP tool take their decisions in order, and an
+// edit takes its own.
+func TestToolGroupsDecisionsFindTheirCall(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("m1", "mcp__docs__search", `{"q":"a"}`), called("m2", "mcp__docs__search", `{"q":"b"}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "mcp__docs__search"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
+		session.ApprovalRequested{At: t0, ID: "b", Command: "mcp__docs__search"},
+		session.ApprovalResolved{At: t0, ID: "b", Decision: approval.Approve},
+		called("p", "apply_patch", "x"),
+		session.ApprovalRequested{At: t0, ID: "c", Command: "apply_patch /etc/x"},
+		session.ApprovalResolved{At: t0, ID: "c", Decision: approval.Decline})
+	assert.Equal(t, "declined by you", item(t, s, "call:m1").Note, "the first decision is the first call's")
+	assert.Equal(t, "approved by you", item(t, s, "call:m2").Note)
+	assert.True(t, item(t, s, "call:p").Denied, "an edit takes its decision")
+}
+
+// A background shell that ends before its launch reports keeps its end;
+// a saved session, without shell updates, ends it from the notification.
+func TestToolGroupsShellEnds(t *testing.T) {
+	bg := `{"command":"npm run dev","background":true}`
+	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", bg), core.ToolStarted{CallID: "2", At: t0},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellRunning, Started: t0},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, ExitCode: 2, Started: t0, Ended: t0.Add(time.Second)},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true})
+	assert.Equal(t, state.ToolFailed, item(t, s, "call:2").Tool, "the launch does not undo the exit")
+	assert.Equal(t, 1, groupFor(t, &s, 1).Failed)
+
+	exit := 3
+	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit, Ran: "2m0s"})
+	require.NoError(t, err)
+	s = fold(startCommands(1), finishCommand(1), called("2", "Bash", bg), core.ToolStarted{CallID: "2", At: t0},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true},
+		core.DeveloperMessage{At: t0, ID: "n1", Text: note})
+	it := item(t, s, "call:2")
+	assert.Equal(t, "exited 3", it.Ended)
+	assert.True(t, it.Told)
+	assert.Equal(t, 2*time.Minute, it.Duration)
+	assert.Equal(t, 1, groupFor(t, &s, 1).Failed)
+}
+
+// A routine notice after a lone edit goes with the edit, and one that
+// stood alone joins when a pending edit before it applies.
+func TestToolGroupsEditsKeepRoutineNotices(t *testing.T) {
+	patched := func(id string) []any {
+		return []any{called(id, "apply_patch", "x"),
+			engine.PatchApplied{CallID: id, Files: []patch.FileDiff{{Op: "add", Path: id + ".txt", Added: 1}}},
+			core.ToolFinished{At: t0, CallID: id, Name: "apply_patch", OK: true, Detail: "completed"}}
+	}
+	compact := []any{engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0.Add(time.Hour), Trigger: compaction.TriggerAuto, Summary: "S"}}
+	s := fold(inWorkspace(), append(patched("e"), compact...)...)
+	var notice *state.Item
+	for i := range s.Items {
+		if s.Items[i].Kind == state.KindNotice && strings.HasPrefix(s.Items[i].Text, "Context compacted") {
+			notice = &s.Items[i]
+		}
+	}
+	require.NotNil(t, notice)
+	assert.True(t, strings.HasSuffix(notice.Text, " · 1h"), notice.Text)
+	assert.NotNil(t, s.ToolGroup(notice), "the edit's fold holds it")
+	assert.False(t, s.TranscriptVisible(notice))
+
+	s = fold(startCommands(1), finishCommand(1), called("e", "apply_patch", "x"))
+	s = fold(s, compact...)
+	s = fold(s, called("3", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	s = fold(s, patched("e")[1:]...)
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3), "the edit joins both sides, across the notice")
+	for i := range s.Items {
+		if s.Items[i].Kind == state.KindNotice && s.Items[i].Routine {
+			assert.Same(t, g, s.ToolGroup(&s.Items[i]))
+		}
+	}
 }

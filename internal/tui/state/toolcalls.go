@@ -9,6 +9,7 @@ import (
 	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/cmdparse"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/patch"
 )
 
 // Tool calls read as what they do (the gallery's R6; docs/design/tool-calls.md):
@@ -175,22 +176,35 @@ func errorLine(e engine.ToolOutput) string {
 // attachApproval puts the auto-reviewer's or the user's decision under
 // the call it decided, the latest one with that command, and reports
 // whether it found it. A denial also marks the call Denied.
+//
+// A decision comes before its call runs, so of parallel calls with the
+// same command the earliest that has not finished gets it; else the
+// latest does. MCP calls match by tool name and edits by apply_patch.
 func (s *State) attachApproval(command, note string, denied bool) bool {
 	want := oneLine(command)
 	name, _, _ := strings.Cut(want, " ")
+	pending, latest := "", ""
 	for i := len(s.Items) - 1; i >= 0 && i >= len(s.Items)-maxApprovalLookback; i-- {
-		it := s.Items[i]
+		it := &s.Items[i]
 		if it.Kind != KindTool || it.Note != "" {
 			continue
 		}
-		if (it.Command != "" && oneLine(it.Command) == want) || (strings.HasPrefix(name, "mcp__") && it.Name == name) {
-			s.update(it.Key, func(it *Item) { it.Note, it.Denied = note, denied })
-
-			return true
+		if (it.Command != "" && oneLine(it.Command) == want) || ((strings.HasPrefix(name, "mcp__") || name == patch.ToolName) && it.Name == name) {
+			if latest == "" {
+				latest = it.Key
+			}
+			if it.Tool == ToolCalled || it.Tool == ToolRunning {
+				pending = it.Key
+			}
 		}
 	}
+	key := cmp.Or(pending, latest)
+	if key == "" {
+		return false
+	}
+	s.update(key, func(it *Item) { it.Note, it.Denied = note, denied })
 
-	return false
+	return true
 }
 
 // maxApprovalLookback is how many items back an approval looks for its

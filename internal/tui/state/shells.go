@@ -80,19 +80,27 @@ func (s *State) onShellUpdated(e engine.ShellUpdated) {
 // ended and how long it ran. A line of its own only without that call.
 func (s *State) shellEnded(e engine.ShellUpdated) {
 	if e.CallID != "" && s.update("call:"+e.CallID, func(it *Item) {
-		it.Duration = e.Ended.Sub(e.Started)
-		switch {
-		case e.State == engine.ShellKilled:
-			it.Ended = "stopped"
-		case e.ExitCode != 0:
-			it.Tool, it.Detail, it.Ended = ToolFailed, fmt.Sprintf("exit %d", e.ExitCode), fmt.Sprintf("exited %d", e.ExitCode)
-		default:
-			it.Ended = "exited 0"
-		}
+		endCall(it, e.State == engine.ShellKilled, e.ExitCode, e.Ended.Sub(e.Started))
 	}) {
 		return
 	}
 	s.routine(session.LevelInfo, shellEndedLine(e))
+}
+
+// endCall marks a background call with how its shell ended. A shell that
+// exits with an error fails its call.
+func endCall(it *Item, killed bool, exit int, ran time.Duration) {
+	if ran > 0 {
+		it.Duration = ran
+	}
+	switch {
+	case killed:
+		it.Ended = "stopped"
+	case exit != 0:
+		it.Tool, it.Detail, it.Ended = ToolFailed, fmt.Sprintf("exit %d", exit), fmt.Sprintf("exited %d", exit)
+	default:
+		it.Ended = "exited 0"
+	}
 }
 
 // messageNotice is the line of a notification the agent was sent. A
@@ -122,6 +130,26 @@ func (s *State) tellShell(text string) bool {
 		if u.ID == end.ID && u.CallID != "" {
 			return s.update("call:"+u.CallID, func(it *Item) { it.Told = true })
 		}
+	}
+	// A saved session keeps no shell updates: the latest background call
+	// with the shell's command started it, and the notification says how
+	// it ended.
+	want := oneLine(end.Command)
+	for i := len(s.Items) - 1; i >= 0; i-- {
+		it := &s.Items[i]
+		if it.Kind != KindTool || it.Verb != verbBackground || it.Told || it.Ended != "" || oneLine(it.Command) != want {
+			continue
+		}
+		exit := 0
+		if end.ExitCode != nil {
+			exit = *end.ExitCode
+		}
+		ran, _ := time.ParseDuration(end.Ran)
+
+		return s.update(it.Key, func(it *Item) {
+			endCall(it, end.State == engine.ShellKilled, exit, ran)
+			it.Told = true
+		})
 	}
 
 	return false

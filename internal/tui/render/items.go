@@ -245,6 +245,12 @@ func (st *Styles) toolHeader(it state.Item, now time.Time) (string, string) {
 	case state.ToolStopped:
 		mark, detail = st.warn.Render("■"), st.warn.Render("stopped")
 	}
+	if it.Ended != "" && it.Tool != state.ToolFailed {
+		detail += st.dim.Render(" · " + it.Ended) // how its background shell ended
+	}
+	if it.Told {
+		detail += st.dim.Render(" · the agent was told")
+	}
 
 	return fmt.Sprintf("  %s %s  ", mark, st.tool.Render(it.Name)), detail
 }
