@@ -258,6 +258,61 @@ func TestLinuxShellScriptsStayReadOnly(t *testing.T) {
 	assert.NoDirExists(t, home+".moved")
 }
 
+// TestLinuxBinDirStaysReadOnly checks that a sandboxed command cannot put
+// a program in BinDir, replace one there, or move the directory or one of
+// its parents aside, also when it lies under $TMPDIR, a writable root, as
+// an ephemeral session's does: BinDir goes first on PATH for the commands
+// that run outside the sandbox too. Its siblings stay writable.
+func TestLinuxBinDirStaysReadOnly(t *testing.T) {
+	r := newLinuxRun(t)
+	tmp := filepath.Join(r.base, "tmpdir")
+	ops := filepath.Join(tmp, "sessions", "operations", "id")
+	bin := mkdir(t, ops, "bin")
+	require.NoError(t, os.Symlink("/bin/true", filepath.Join(bin, "uah")))
+	for _, mode := range []sandbox.Mode{sandbox.ReadOnly, sandbox.WorkspaceWrite} {
+		t.Run(string(mode), func(t *testing.T) {
+			p := r.policy(mode, false)
+			p.TempDir, p.BinDir = filepath.Join(ops, "tmp"), bin
+			shell, err := sandbox.Shell(t.TempDir(), p, sandbox.EnvPolicy{}, "/bin/sh")
+			require.NoError(t, err)
+			shRun := func(command string) (int, string) {
+				cmd := exec.Command(shell, "-c", command)
+				cmd.Dir = r.ws
+				out, err := cmd.CombinedOutput()
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					return exit.ExitCode(), string(out)
+				}
+				require.NoError(t, err)
+
+				return 0, string(out)
+			}
+
+			code, out := shRun(`test "$(command -v uah)" = "` + filepath.Join(bin, "uah") + `" && echo x > "$TMPDIR/a"`)
+			require.Equal(t, 0, code, "uah comes first on PATH and $TMPDIR stays writable: %s", out)
+			if mode == sandbox.WorkspaceWrite {
+				code, out = shRun("echo x > " + filepath.Join(ops, "out"))
+				require.Equal(t, 0, code, "BinDir's siblings in a writable root stay writable: %s", out)
+			}
+			for _, command := range []string{
+				"printf '#!/bin/sh\\n' > " + filepath.Join(bin, "git"),
+				"ln -sf /bin/sh " + filepath.Join(bin, "uah"),
+				"rm " + filepath.Join(bin, "uah"),
+				"mv " + bin + " " + bin + ".moved",
+				"mv " + ops + " " + ops + ".moved",
+				"mv " + filepath.Join(tmp, "sessions") + " " + filepath.Join(tmp, "sessions.moved"),
+			} {
+				code, out := shRun(command)
+				assert.NotEqual(t, 0, code, "%s: %s", command, out)
+			}
+			assert.NoFileExists(t, filepath.Join(bin, "git"))
+			target, err := os.Readlink(filepath.Join(bin, "uah"))
+			require.NoError(t, err)
+			assert.Equal(t, "/bin/true", target)
+		})
+	}
+}
+
 // TestLinuxSignals: a sandboxed command can stop its own children, but it
 // cannot see a process an earlier sandboxed command started: each runs in
 // a new PID namespace. The engine runs a kill of the session's own

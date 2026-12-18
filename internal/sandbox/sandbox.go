@@ -78,7 +78,11 @@ type Policy struct {
 	// reachable in any network namespace.
 	Sockets []string
 	// BinDir, when set, goes first on PATH for every command Shell runs:
-	// the session's own commands, such as uah itself for `uah tool`.
+	// the session's own commands, such as uah itself for `uah tool`. It
+	// stays read-only as the ReadOnly paths do, also when it lies in a
+	// writable root, such as an ephemeral session's under $TMPDIR: a
+	// program planted there would run with the next command outside the
+	// sandbox.
 	BinDir string
 	// SetEnv are variables every command Shell runs gets, such as the
 	// session's tool bridge token. Shell hides its scripts, which hold
@@ -166,12 +170,12 @@ type rootLayout struct {
 	readOnly   []string
 }
 
-// layout spells the policy. A ReadOnly path that does not spell might be
-// anywhere, so the layout then has no roots at all; a root that does not
-// spell, or whose protected paths do not, is left out.
+// layout spells the policy. A ReadOnly path, BinDir included, that does
+// not spell might be anywhere, so the layout then has no roots at all; a
+// root that does not spell, or whose protected paths do not, is left out.
 func (p Policy) layout() layout {
 	l := layout{sp: newSpeller()}
-	for _, ro := range p.ReadOnly {
+	for _, ro := range append(slices.Clip(p.ReadOnly), p.BinDir) {
 		if ro == "" {
 			continue
 		}

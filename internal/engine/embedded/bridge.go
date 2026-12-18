@@ -177,8 +177,9 @@ func listenBridge(tempDir, opsDir string) (*bridge, error) {
 }
 
 // bridgeBin makes <opsDir>/bin with a uah link to this executable, so a
-// command finds the same uah first on PATH; "" when it cannot. It lies
-// outside the writable roots, so a sandboxed command cannot replace it.
+// command finds the same uah first on PATH; "" when it cannot. The sandbox
+// keeps it read-only (sandbox.Policy.BinDir), also when the state
+// directory lies in a writable root, as an ephemeral session's does.
 func bridgeBin(opsDir string) string {
 	exe, err := os.Executable()
 	if err != nil {
