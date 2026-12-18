@@ -77,8 +77,11 @@ func (s *State) runSpan(runID string) (lo, hi, end int, ok bool) {
 	}
 	lo, hi = start+1, -1
 	for i := start + 1; i < end; i++ {
-		if it := &s.Items[i]; it.Kind == KindAssistant && it.Final {
+		switch it := &s.Items[i]; {
+		case it.Kind == KindAssistant && it.Final:
 			hi = i
+		case it.Kind == KindTurn:
+			hi = -1 // the model went on after that answer (a goal's continuation)
 		}
 	}
 
@@ -88,9 +91,13 @@ func (s *State) runSpan(runID string) (lo, hi, end int, ok bool) {
 // foldRun folds a finished run's work again from scratch, keeping it open
 // when it was. While a selection or a search match is in the run, the
 // run waits to fold until both are gone (foldWaiting), so neither moves.
-func (s *State) foldRun(runID string) {
+func (s *State) foldRun(runID string) { s.refold(runID, false) }
+
+// refold is foldRun; now folds even under a selection or a search, for
+// items just read in or cut, which nothing on screen showed folded.
+func (s *State) refold(runID string, now bool) {
 	lo, hi, end, ok := s.runSpan(runID)
-	if ok && s.marked(lo, hi) {
+	if ok && !now && s.marked(lo, hi) {
 		if !slices.Contains(s.waitingFolds, runID) {
 			s.waitingFolds = append(s.waitingFolds, runID)
 		}
@@ -107,37 +114,55 @@ func (s *State) foldRun(runID string) {
 		return foldable(it) && (it.run == "" || it.run == runID)
 	}
 	for i := lo; i < hi; i++ {
-		it := &s.Items[i]
-		if !folds(it) {
-			continue
-		}
-		switch it.Kind {
-		case KindTool:
-			f.Calls.Count++
-			f.Calls.addCount(toolNoun(it.Name), 1)
-			f.Calls.add(it.marks(), 1)
-			if it.Name == patch.ToolName {
-				for _, d := range it.Diff {
-					f.Calls.Added, f.Calls.Removed = f.Calls.Added+d.Added, f.Calls.Removed+d.Removed
-				}
-			}
-		case KindAssistant:
-			f.Messages++
-		case KindNotice:
-			f.Calls.add(it.marks(), 1) // a decision counts as it does in its group
+		if folds(&s.Items[i]) {
+			f.count(&s.Items[i])
 		}
 	}
 	if f.Calls.Count == 0 {
 		return // work without a call stays as it is
 	}
+	head := s.foldHead(lo, hi)
 	for i := lo; i < hi; i++ {
 		if folds(&s.Items[i]) {
-			if f.First == "" {
+			if f.First == "" && i >= head {
 				f.First = s.Items[i].Key
 			}
 			s.setFoldOf(i, f)
 		}
 	}
+}
+
+// count adds a folded item to the header's counts.
+func (f *RunFold) count(it *Item) {
+	switch it.Kind {
+	case KindTool:
+		f.Calls.Count++
+		f.Calls.addCount(toolNoun(it.Name), 1)
+		f.Calls.add(it.marks(), 1)
+		if it.Name == patch.ToolName {
+			for _, d := range it.Diff {
+				f.Calls.Added, f.Calls.Removed = f.Calls.Added+d.Added, f.Calls.Removed+d.Removed
+			}
+		}
+	case KindAssistant:
+		f.Messages++
+	case KindNotice:
+		f.Calls.add(it.marks(), 1) // a decision counts as it does in its group
+	}
+}
+
+// foldHead is where in items [lo, hi) the header can start: after the
+// user's message, which a replay puts after the run's start and anything
+// uah sent the model with it; live, it comes before the run. A message
+// after the first call steers, and does not move the header.
+func (s *State) foldHead(lo, hi int) int {
+	for i := lo; i < hi && s.Items[i].Kind != KindTool; i++ {
+		if s.Items[i].Kind == KindUser {
+			return i + 1
+		}
+	}
+
+	return lo
 }
 
 // unfold takes the run's items out of its fold and reports whether the
@@ -177,9 +202,8 @@ func (s *State) marked(lo, hi int) bool {
 		return ok && i >= lo && i < hi
 	}
 	if sel := s.Selection; sel != nil {
-		a, aok := s.index.at(sel.Anchor.Key)
-		h, hok := s.index.at(sel.Head.Key)
-		if aok && hok && min(a, h) < hi && max(a, h) >= lo || in(sel.Anchor.Key) || in(sel.Head.Key) {
+		a, h := s.Order(sel.Anchor.Key), s.Order(sel.Head.Key) // the banner is -1
+		if a >= -1 && h >= -1 && min(a, h) < hi && max(a, h) >= lo || in(sel.Anchor.Key) || in(sel.Head.Key) {
 			return true
 		}
 	}
@@ -208,9 +232,28 @@ func (s *State) refoldItem(it *Item) {
 func (s *State) refoldRange(lo, hi int) {
 	for i := lo; i < hi && i < len(s.Items); i++ {
 		if it := &s.Items[i]; it.Kind == KindRun {
-			s.foldRun(it.RunID)
+			s.refold(it.RunID, true)
 		}
 	}
+}
+
+// refoldCut folds again the runs whose folds a rewind cut into: a run
+// that lost its end or its final answer opens.
+func (s *State) refoldCut() {
+	var runs []string
+	for i := range s.Items {
+		if f := s.Items[i].fold; f != nil && !slices.Contains(runs, f.RunID) {
+			runs = append(runs, f.RunID)
+		}
+	}
+	for _, id := range runs {
+		s.refold(id, true)
+	}
+	s.waitingFolds = slices.DeleteFunc(s.waitingFolds, func(id string) bool {
+		_, ok := s.index.at("done:" + id)
+
+		return !ok
+	})
 }
 
 // toggleRunFold opens or closes a finished run's fold from its header,
@@ -236,11 +279,14 @@ func (s *State) toggleRunFold(e ToggleToolGroup) {
 // setFold opens or closes a fold.
 func (s *State) setFold(f *RunFold, open bool) {
 	f.Expanded = open
-	end, ok := s.index.at("done:" + f.RunID)
-	if !ok {
-		end = len(s.Items) - 1
+	start, end := 0, len(s.Items)-1
+	if i, ok := s.index.at("run:" + f.RunID); ok {
+		start = i
 	}
-	for i := max(0, s.Order(f.First)); i <= end; i++ {
+	if i, ok := s.index.at("done:" + f.RunID); ok {
+		end = i
+	}
+	for i := start; i <= end; i++ {
 		if s.Items[i].fold == f {
 			s.Items[i].refolds++
 			s.redrawn(i)

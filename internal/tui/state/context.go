@@ -116,6 +116,12 @@ func cmdCompact(_ *State, args string) []Effect {
 
 // onCompacted reports a compaction that ended.
 func (s *State) onCompacted(e engine.Compacted) {
+	if e.Stale {
+		// About a saved compaction, not the one under way, whose line stays.
+		s.notice(session.LevelWarning, compactedText(e))
+
+		return
+	}
 	if e.Trigger == compaction.TriggerClear {
 		if e.Interrupted || e.Err != "" {
 			s.compacted(e, e.Err == "")

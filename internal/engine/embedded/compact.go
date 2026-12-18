@@ -532,7 +532,7 @@ func (c *compactor) reportStale(err error, again bool) {
 	if !errors.Is(err, compaction.ErrMismatch) {
 		msg = err.Error()
 	}
-	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, Err: msg})
+	c.emit(engine.Compacted{At: time.Now(), Trigger: trigger, Err: msg, Stale: true})
 }
 
 // overflow stops a request after a failed compaction when its history is

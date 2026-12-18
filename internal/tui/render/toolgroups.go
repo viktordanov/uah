@@ -161,7 +161,7 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 			unit = g.Counts[0].Label
 		}
 
-		return st.dim.Render("Running " + plural(g.Count, unit))
+		return st.dim.Render("Running "+plural(g.Count, unit)) + st.groupMarks(g) + st.approvals(g, st.dim.Render(" · "))
 	}
 	var status []string
 	if g.Approved > 0 {
@@ -189,6 +189,15 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 	}
 
 	return label + marks + suffix
+}
+
+// approvals is a group's dim approved count after sep, or "".
+func (st *Styles) approvals(g *state.ToolGroup, sep string) string {
+	if g.Approved == 0 {
+		return ""
+	}
+
+	return sep + st.dim.Render(fmt.Sprintf("%d approved", g.Approved))
 }
 
 // groupMarks are a group's failures in the error color and its denials in
@@ -219,6 +228,10 @@ func (st *Styles) inlineCall(arrow string, g *state.ToolGroup, it state.Item, w 
 			prefix += summary + st.dim.Render(" · ")
 			room = w - ansi.StringWidth(prefix+spinner+tail)
 		}
+	} else if marks := strings.TrimPrefix(st.groupMarks(g)+st.approvals(g, " "), " "); marks != "" {
+		// Every call still runs, but a decision on one is already made.
+		prefix += marks + st.dim.Render(" · ")
+		room = w - ansi.StringWidth(prefix+spinner+tail)
 	}
 	it.Group = nil
 	body := st.parts(toolParts(it))

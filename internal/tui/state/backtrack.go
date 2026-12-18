@@ -244,6 +244,7 @@ func (s *State) onRewound(e engine.Rewound) {
 
 		return !kept
 	})
+	s.refoldCut()
 	s.toBottom()
 	s.notice(LevelDebug, "went back to before a message; what followed left the context and stays in the session file")
 	s.RefillAfterRewind = s.needsRewindPage(len(s.Items))

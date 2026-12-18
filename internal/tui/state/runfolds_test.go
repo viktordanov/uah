@@ -295,3 +295,58 @@ func TestRunFoldRecountsAndReusedLiveCalls(t *testing.T) {
 	require.NotNil(t, f)
 	assert.Equal(t, 2, f.Calls.Count, "the earlier run's fold no longer counts it")
 }
+
+// A replay puts the user's message after the run's start and what uah
+// sent the model with it: the header still goes after the message.
+func TestRunFoldHeaderAfterTheUsersMessage(t *testing.T) {
+	evs := append([]core.Event{core.DeveloperMessage{At: t0, ID: "d1", Text: "context for the model"}}, steeredRun(true)...)
+	loaded, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{loadedRun("r1", evs...)}})
+	f := loaded.RunFold(&loaded.Items[loaded.Order("call:1")])
+	require.NotNil(t, f)
+	assert.Greater(t, loaded.Order(f.First), loaded.Order("msg:m1"))
+	d := item(t, loaded, "msg:d1")
+	assert.Same(t, f, loaded.RunFold(&d), "uah's note folds")
+	assert.False(t, loaded.TranscriptVisible(&d))
+	loaded = fold(loaded, state.ToggleToolGroup{Key: f.First, Run: true})
+	d = item(t, loaded, "msg:d1")
+	assert.True(t, loaded.TranscriptVisible(&d), "and shows when the fold opens")
+}
+
+// An answer the model went on from, as a goal's continuation does, is not
+// the run's final answer.
+func TestRunFoldNeedsTheLastAnswer(t *testing.T) {
+	evs := append(steeredRun(true), core.TurnStarted{At: t0, Turn: 3}, called("4", "Bash", `{"command":"go test ./..."}`), finishCommand(4))
+	s := liveRun(evs)
+	for i := range s.Items {
+		assert.Nil(t, s.RunFold(&s.Items[i]), s.Items[i].Key)
+	}
+}
+
+// A rewind into a folded run opens what is left of it.
+func TestRunFoldRewind(t *testing.T) {
+	s := liveRun(steeredRun(true))
+	require.NotNil(t, s.RunFold(&s.Items[s.Order("call:1")]))
+	s = fold(s, engine.Rewound{MessageID: "m2"})
+	for i := range s.Items {
+		assert.Nil(t, s.RunFold(&s.Items[i]), s.Items[i].Key)
+	}
+	call := item(t, s, "call:1")
+	assert.True(t, s.TranscriptVisible(&call) || s.ToolGroup(&call) != nil)
+}
+
+// A selection from the banner to the final answer covers the run.
+func TestRunFoldWaitsForASelectionFromTheBanner(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, e := range steeredRun(true) {
+		s = fold(s, e)
+	}
+	final := ""
+	for i := range s.Items {
+		if s.Items[i].Final {
+			final = s.Items[i].Key
+		}
+	}
+	s.Selection = &state.Selection{Anchor: state.TextPos{Key: state.BannerKey, Line: 1}, Head: state.TextPos{Key: final, Line: 1}}
+	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
+	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]))
+}

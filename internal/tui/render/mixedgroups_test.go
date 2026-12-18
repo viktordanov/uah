@@ -142,3 +142,21 @@ func TestGroupShowsApprovalsWhenOpen(t *testing.T) {
 	assert.Less(t, strings.Index(open, "curl"), strings.Index(open, "auto-approved"))
 	assert.Less(t, strings.Index(open, "auto-approved"), strings.Index(open, "git diff"))
 }
+
+// A decision shows on the header while every call of the group still runs.
+func TestGroupShowsDecisionsWhileEveryCallRuns(t *testing.T) {
+	s := base()
+	for _, id := range []string{"a", "b"} {
+		s = apply(s, core.ToolCalled{At: t0, CallID: id, Name: "Bash", Label: "go test ./... " + id},
+			core.ToolStarted{At: t0, CallID: id})
+	}
+	s = apply(s, engine.AutoReviewed{At: t0, Command: "go test ./... b", Outcome: "deny", Risk: "high", Reason: "no"})
+	cache := render.NewCache(render.Amber)
+	out, _ := render.Screen(s, cache, render.Frame{Width: 100, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	closed := plainScreen(out)
+	assert.Contains(t, closed, "▸ 1 · ")
+	assert.Contains(t, closed, "go test ./... a +1")
+	s = apply(s, state.ToggleToolGroup{Key: "call:a"})
+	out, _ = render.Screen(s, cache, render.Frame{Width: 100, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	assert.Contains(t, plainScreen(out), "▾ Running 2 commands 1")
+}

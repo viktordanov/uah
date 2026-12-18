@@ -272,6 +272,8 @@ func (s *State) joinRight(i int) {
 		it := &s.Items[j]
 		g := s.Items[i].group
 		switch {
+		case !sameRun(it, &s.Items[i]):
+			return
 		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
 			continue
 		case it.Kind == KindNotice && it.Routine && it.group == nil:
@@ -287,6 +289,10 @@ func (s *State) joinRight(i int) {
 		}
 	}
 }
+
+// sameRun reports whether two items can share a group: a call ID a later
+// run uses again stays out of the earlier run's calls around it.
+func sameRun(a, b *Item) bool { return a.run == "" || b.run == "" || a.run == b.run }
 
 // adopt makes routine notice i a row of group g, which counts its marks.
 func (s *State) adopt(g *ToolGroup, i int) {
@@ -312,6 +318,8 @@ func (s *State) groupBefore(i int) *ToolGroup {
 	for j := i - 1; j >= 0; j-- {
 		it := &s.Items[j]
 		switch {
+		case !sameRun(it, &s.Items[i]):
+			return nil
 		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
 			continue
 		case it.Kind == KindTool && s.joinsCalls(it), it.Kind == KindNotice && it.Routine:

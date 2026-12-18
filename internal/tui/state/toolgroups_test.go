@@ -499,3 +499,38 @@ func TestToolGroupsRegroupCountsDecisionsOnce(t *testing.T) {
 	assert.Equal(t, 1, g.Denied)
 	assert.Zero(t, g.Failed, "the declined call never ran")
 }
+
+// A call ID a later run uses again does not join the earlier run's calls.
+func TestToolGroupsReusedCallStaysOutOfTheEarlierRun(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"},
+		core.UserMessage{At: t0, ID: "m1", Text: "go"},
+		called("1", "Bash", `{"command":"go build"}`), finishCommand(1),
+		called("2", "Bash", `{"command":"go vet"}`), finishCommand(2),
+		called("3", "Bash", `{"command":"go test"}`), finishCommand(3),
+		core.AssistantMessage{At: t0, Text: "Done.", Final: true},
+		core.RunFinished{At: t0, Result: core.Result{Request: core.Request{RunID: "r1", SessionID: "s"}, Status: core.StatusOK}})
+	s = fold(s, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"}, called("2", "Bash", `{"command":"go generate"}`))
+	again := item(t, s, "call:2")
+	assert.Nil(t, s.RunFold(&again))
+	assert.True(t, s.TranscriptVisible(&again), "the new run's call shows")
+	g := groupFor(t, &s, 1)
+	if g != nil {
+		assert.NotSame(t, g, s.ToolGroup(&again))
+	}
+}
+
+// A report about a saved compaction leaves the compaction under way alone.
+func TestToolGroupsStaleCompactionReport(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0, Trigger: compaction.TriggerAuto, Err: "the saved compaction no longer matches the session; compacting the full history again", Stale: true},
+		engine.Compacted{At: t0.Add(time.Minute), Trigger: compaction.TriggerAuto, Summary: "S"})
+	var texts []string
+	for _, it := range s.Items {
+		if it.Kind == state.KindNotice && it.Level != state.LevelDebug {
+			texts = append(texts, it.Text)
+		}
+	}
+	assert.Contains(t, texts, "Context compacted (automatic) · 1m", "the compaction's line ends in place")
+	assert.Len(t, texts, 2)
+}
