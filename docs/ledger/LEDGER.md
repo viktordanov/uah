@@ -14,7 +14,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
 | P17 | Session loading and history reuse | in progress | Owner to try the clearable picker cache on `ledger/P17-resume`. P18 follows up in core |
-| P18 | Concurrent turns and history costs | in progress | Agent testing the combined changes against main and comparing active workers |
+| P18 | Concurrent turns and history costs | ready for review | Owner to try the combined build and weigh first-call savings against active chains |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -106,6 +106,7 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 - 2026-12-18 · Local trials on `ledger/P18-workers` from P17 at `1eafdfa0` and `ledger/P18-core` from core v0.15.1. Separate branches test encoding, replay and indexing. Compare identical synthetic inputs with 8, 16 and 32 processes.
 - 2026-12-18 · `1eaf4794` adds an opt-in comparison for concurrent turns. The eight-worker control varied by 2% in CPU and 4% in follow-up time.
 - 2026-12-18 · Batched SQLite writes (`1eaf9be2`) cut the picker wait from 382 to 65 ms after 100 timestamps changed. Core `1eaf690` reduced uncached history allocation by 32%. The first encoder prototype regressed during active turns. The [study](P18-workers/README.md) tracks the controls and corrections.
+- 2026-12-18 · Core `1eafca1` restored normal caching after idle. The corrected 64-call chain allocated 1.34% more than stock. At 32 workers the [follow-up peak](P18-workers/README.md#matched-websocket-runs) fell by 177 MiB. The two local branches are `ledger/P18-workers` and `ledger/P18-core`. No release or pin change.
 
 ### 116 · A new name for uah
 
