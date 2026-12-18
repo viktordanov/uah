@@ -45,7 +45,7 @@ func PickerFromRuns(stateDir string, runs []Info) ([]Info, error) {
 	runs = slices.DeleteFunc(runs, empty)
 	extra = slices.DeleteFunc(extra, empty)
 	runs = append(runs, extra...)
-	slices.SortStableFunc(runs, func(a, b Info) int { return b.LastActivity.Compare(a.LastActivity) })
+	slices.SortFunc(runs, ByActivity)
 
 	return runs, nil
 }

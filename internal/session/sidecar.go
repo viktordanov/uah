@@ -156,7 +156,7 @@ const (
 
 // Two readers overlap metadata reads on large lists. The picker uses
 // more only for the process building its first cache. Each reader owns
-// its result slots, so equal timestamps keep their input order.
+// its result slots, so results stay in input order.
 func readListings(n, workers int, read func(int)) {
 	if n < parallelListingSize {
 		for i := range n {
