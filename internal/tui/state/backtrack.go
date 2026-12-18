@@ -157,7 +157,7 @@ func (s *State) rewindTargets() []string {
 	for i := range s.Items {
 		it := &s.Items[i]
 		if it.Kind == KindHistoryPage {
-			out = append(out, s.archive.pages[s.archive.cold[it.Key]-1].users...)
+			out = append(out, s.archive.span(it.Key).users...)
 		} else if it.Kind == KindUser && it.Input == InputDelivered {
 			out = append(out, it.Key)
 		}

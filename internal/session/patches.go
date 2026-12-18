@@ -14,7 +14,7 @@ import (
 	"github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/engine"
-	"github.com/viktordanov/uah/internal/sessionfile"
+	"github.com/viktordanov/uah/internal/lineio"
 )
 
 const replayBufferSize = 64 << 10
@@ -62,7 +62,7 @@ func decodeEvents(ctx context.Context, br *bufio.Reader) ([]core.Event, error) {
 	var calls []callEvent
 	patched, output, answered := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for {
-		line, err := sessionfile.ReadLine(br)
+		line, err := lineio.BorrowLine(br)
 		if canceled := ctx.Err(); canceled != nil {
 			return nil, canceled
 		}

@@ -246,7 +246,7 @@ func rewriteCacheMetadata(t *testing.T, path, body string) {
 	dir, err := os.Open(filepath.Dir(path))
 	require.NoError(t, err)
 	defer dir.Close()
-	store, err := fileStamp(dir)
+	store, err := stampOf(dir)
 	require.NoError(t, err)
 	before, err := os.Stat(path)
 	require.NoError(t, err)
@@ -257,7 +257,7 @@ func rewriteCacheMetadata(t *testing.T, path, body string) {
 	require.NoError(t, err)
 	require.True(t, os.SameFile(before, after))
 	require.Equal(t, before.ModTime(), after.ModTime())
-	now, err := fileStamp(dir)
+	now, err := stampOf(dir)
 	require.NoError(t, err)
 	require.Equal(t, store, now)
 }

@@ -5,52 +5,12 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"runtime"
 	"strings"
-	"time"
-
-	"golang.org/x/sys/unix"
 )
-
-// An in-place rewrite need not change the directory timestamp, the
-// record's length or its mtime. The OS updates ctime even on chtimes.
-type cacheRecordStamp struct {
-	file              diskIdentity
-	changed, modified unix.Timespec
-	size, mode, links int64
-	uid               uint32
-}
-
-func cacheStamp(st *unix.Stat_t) cacheRecordStamp {
-	return cacheRecordStamp{
-		file: diskIdentity{int64(st.Dev), st.Ino}, changed: st.Ctim, modified: st.Mtim,
-		size: st.Size, mode: int64(st.Mode), uid: st.Uid, links: int64(st.Nlink),
-	}
-}
-
-func (s cacheRecordStamp) modTime() time.Time {
-	return time.Unix(s.modified.Unix())
-}
-
-func fileStamp(f *os.File) (cacheRecordStamp, error) {
-	var st unix.Stat_t
-	err := unix.Fstat(int(f.Fd()), &st)
-	runtime.KeepAlive(f)
-
-	return cacheStamp(&st), err
-}
-
-func recordStamp(sessions *os.File, name string) (cacheRecordStamp, error) {
-	var st unix.Stat_t
-	err := unix.Fstatat(int(sessions.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
-	runtime.KeepAlive(sessions)
-
-	return cacheStamp(&st), err
-}
 
 // A sidecar update can trigger another directory scan. Reuse an
 // unchanged registration, including a previously invalid one.
-func (idx cacheIndex) registrationEntries(sessions *os.File, id, name string, stamp cacheRecordStamp) ([]cacheDirectory, error) {
+func (idx cacheIndex) registrationEntries(sessions *os.File, id, name string, stamp diskStamp) ([]cacheDirectory, error) {
 	if idx.records[name] == stamp {
 		return idx.entries[id], nil
 	}
@@ -69,7 +29,7 @@ func (idx cacheIndex) recordsCurrent(ctx context.Context, sessions *os.File) boo
 		if ctx.Err() != nil {
 			return false
 		}
-		now, err := recordStamp(sessions, name)
+		now, err := childStamp(sessions, name)
 		if err != nil || now != before {
 			return false
 		}

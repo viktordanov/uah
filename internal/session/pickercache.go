@@ -31,8 +31,7 @@ func PickerFromRuns(stateDir string, runs []Info) ([]Info, error) {
 	extra := make([]Info, len(ids))
 	workers := listingReaders
 	if cache != nil && cache.old == nil {
-		// One process overlaps the extra file reads needed for a cold cache.
-		workers = 4
+		workers = coldPickerReaders
 	}
 	readListings(n, workers, func(i int) {
 		if i < len(runs) {
@@ -46,7 +45,7 @@ func PickerFromRuns(stateDir string, runs []Info) ([]Info, error) {
 	runs = slices.DeleteFunc(runs, empty)
 	extra = slices.DeleteFunc(extra, empty)
 	runs = append(runs, extra...)
-	slices.SortStableFunc(runs, func(a, b Info) int { return b.LastActivity.Compare(a.LastActivity) })
+	slices.SortFunc(runs, ByActivity)
 
 	return runs, nil
 }
@@ -110,7 +109,7 @@ func openPickerCache(stateDir string, n int) *pickerCache {
 	}
 	defer root.Close()
 	_ = unix.Mkdirat(int(root.Fd()), "cache", 0o700)
-	dir, err := openPrivateCacheDir(root, "cache")
+	dir, err := openPrivateDir(root, "cache")
 	if err != nil {
 		_ = sessions.Close()
 
@@ -135,7 +134,7 @@ func readPickerKeys(dir *os.File, n int) map[pickerKey]bool {
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil || !privateCacheFile(fi) || fi.Size() > int64(n)*sha256.Size || fi.Size()%sha256.Size != 0 {
+	if err != nil || !privateFile(fi) || fi.Size() > int64(n)*sha256.Size || fi.Size()%sha256.Size != 0 {
 		return nil
 	}
 	data := make([]byte, fi.Size())
@@ -156,7 +155,7 @@ func (c *pickerCache) key(id string, indexed bool) pickerKey {
 	if !diskSessionID(id) {
 		return pickerKey{}
 	}
-	s, err := recordStamp(c.sessions, id+sidecarSuffix)
+	s, err := childStamp(c.sessions, id+sidecarSuffix)
 	if err != nil || s.mode&unix.S_IFMT != unix.S_IFREG {
 		return pickerKey{}
 	}
@@ -177,7 +176,7 @@ func (c *pickerCache) key(id string, indexed bool) pickerKey {
 // A transcript can make an empty launch visible without changing its
 // sidecar. A runless hit is good only while there is no transcript.
 func (c *pickerCache) noTranscript(id string) bool {
-	_, err := recordStamp(c.sessions, id+sessionFileSuffix)
+	_, err := childStamp(c.sessions, id+sessionFileSuffix)
 
 	return errors.Is(err, fs.ErrNotExist)
 }
@@ -186,7 +185,9 @@ func (c *pickerCache) noTranscript(id string) bool {
 // reader verifies its keys against the current files in the same way.
 func (c *pickerCache) close() {
 	defer c.sessions.Close()
-	defer c.dir.Close()
+	// Hold a cold build's lock until the rename. A child process can
+	// still have a duplicate descriptor, so unlock before closing.
+	defer closeLocked(c.dir)
 	keys := slices.DeleteFunc(c.next, func(k pickerKey) bool { return k == (pickerKey{}) })
 	if c.old != nil && len(keys) == len(c.old) && !slices.ContainsFunc(keys, func(k pickerKey) bool { return !c.old[k] }) {
 		return
@@ -196,7 +197,7 @@ func (c *pickerCache) close() {
 		data = append(data, key[:]...)
 	}
 	tmp := ".picker-" + uuid.NewString()
-	f, err := createCacheFile(c.dir, tmp)
+	f, err := createPrivateFile(c.dir, tmp)
 	if err != nil {
 		return
 	}

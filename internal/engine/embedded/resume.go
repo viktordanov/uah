@@ -135,9 +135,9 @@ func readPrefixFor(ctx context.Context, dir, id string, fork bool) *restoredPref
 		return nil
 	}
 	snapshot, key := summarySnapshot(dir, id)
-	// An ineligible summary needs a complete fork. Avoid hashing the
-	// entire parent just to discover the checkpoint has no fork plan.
-	if key == "" || fork && !canProjectSummary(snapshot, true) {
+	// Check the summary first. Reading the checkpoint hashes the entire
+	// log, and an ineligible summary leaves nothing to restore from it.
+	if key == "" || !canProjectSummary(snapshot, fork) {
 		return nil
 	}
 	store, err := localfile.New(dir)
@@ -145,7 +145,7 @@ func readPrefixFor(ctx context.Context, dir, id string, fork bool) *restoredPref
 		return nil
 	}
 	cp, err := store.ReadCheckpoint(ctx, session.ID(id), key)
-	if err != nil || !fork && !canProjectSummary(snapshot, false) {
+	if err != nil {
 		return nil
 	}
 
@@ -165,7 +165,7 @@ func decodePrefix(cp *localfile.Checkpoint, key string) *restoredPrefix {
 }
 
 // A projected checkpoint drops turn boundaries needed by cleared desktop
-// calls. Ordinary resumes only inspect the record after finding a checkpoint.
+// calls. A fork also needs a summary it can rebase (forkSummaryEligible).
 // Both resume and fork still validate the complete log against its digest.
 func canProjectSummary(snapshot compaction.LogSnapshot, fork bool) bool {
 	data := bytes.TrimSpace(snapshot)

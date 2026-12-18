@@ -19,7 +19,7 @@ import (
 // read-only disk report must never turn a valid child into a new root.
 type cacheSidecar struct {
 	name   string // basename for descriptor-relative checks before each unlink
-	stamp  cacheRecordStamp
+	stamp  diskStamp
 	parent string
 	child  bool
 	last   time.Time
@@ -48,12 +48,12 @@ func readCacheSidecar(ctx context.Context, sessions *os.File, name string, buf [
 		return cacheSidecar{}, err
 	}
 	defer file.Close()
-	stamp, err := fileStamp(file)
+	stamp, err := stampOf(file)
 	if err != nil {
 		return cacheSidecar{}, err
 	}
 	info, err := file.Stat()
-	if err != nil || !privateCacheFile(info) {
+	if err != nil || !privateFile(info) {
 		return cacheSidecar{}, fs.ErrInvalid
 	}
 	src := io.NewSectionReader(file, 0, stamp.size)
@@ -88,7 +88,7 @@ func readCacheSidecar(ctx context.Context, sessions *os.File, name string, buf [
 			sc.last = when
 		}
 	}
-	now, err := recordStamp(sessions, name)
+	now, err := childStamp(sessions, name)
 	if err != nil || now != stamp {
 		return cacheSidecar{}, errors.New("sidecar changed while reading, retry")
 	}
@@ -140,7 +140,7 @@ func (idx cacheIndex) orphaned(names []string) []string {
 
 func (idx cacheIndex) sidecarCurrent(sessions *os.File, id string) bool {
 	before, known := idx.sidecars[id]
-	now, err := recordStamp(sessions, id+sidecarSuffix)
+	now, err := childStamp(sessions, id+sidecarSuffix)
 	if !known {
 		return errors.Is(err, fs.ErrNotExist)
 	}
@@ -153,7 +153,7 @@ func (idx cacheIndex) sidecarsCurrent(ctx context.Context, sessions *os.File) bo
 		if ctx.Err() != nil {
 			return false
 		}
-		now, err := recordStamp(sessions, sc.name)
+		now, err := childStamp(sessions, sc.name)
 		if err != nil || now != sc.stamp {
 			return false
 		}

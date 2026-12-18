@@ -29,7 +29,7 @@ func (idx cacheIndex) startWatch(ctx context.Context, sessions *os.File) cacheWa
 	if w == nil {
 		return nil
 	}
-	add := func(name string, before cacheRecordStamp) bool {
+	add := func(name string, before diskStamp) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -37,7 +37,7 @@ func (idx cacheIndex) startWatch(ctx context.Context, sessions *os.File) cacheWa
 		if err != nil {
 			return false
 		}
-		stamp, err := fileStamp(file)
+		stamp, err := stampOf(file)
 		if err != nil || stamp != before || !w.add(file) {
 			_ = file.Close()
 
@@ -66,7 +66,7 @@ func (idx cacheIndex) startWatch(ctx context.Context, sessions *os.File) cacheWa
 
 // The sessions directory, family guards and selected owner are always
 // checked directly. Only the two store-wide sweeps can reuse a quiet watch.
-func (idx cacheIndex) metadataCurrent(ctx context.Context, sessions *os.File, id string, l *cacheLocks, stamp cacheRecordStamp) bool {
+func (idx cacheIndex) metadataCurrent(ctx context.Context, sessions *os.File, id string, l *cacheLocks, stamp diskStamp) bool {
 	stable := stamp == l.checked.stamp
 	if l.watch != nil {
 		if stable && l.watch.unchanged() {

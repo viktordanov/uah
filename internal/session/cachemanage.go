@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -143,7 +142,7 @@ func (lease GoCacheLease) registerGoCache(sessionsDir, id, scratch string) error
 	}
 	defer dir.Close()
 	info, err := dir.Stat()
-	if err != nil || !privateCacheFile(info) {
+	if err != nil || !privateFile(info) {
 		return fs.ErrPermission
 	}
 	if !record.matches(dir, scratch, diskID(info)) {
@@ -167,7 +166,7 @@ func (r *cacheRecord) stage(sessions, parent *os.File, scratch string) (string, 
 	}
 	defer dir.Close()
 	info, err := dir.Stat()
-	if err != nil || !privateCacheFile(info) {
+	if err != nil || !privateFile(info) {
 		return "", fs.ErrPermission
 	}
 	if names, err := dir.Readdirnames(1); !errors.Is(err, io.EOF) || len(names) != 0 {
@@ -192,13 +191,6 @@ func (r *cacheRecord) stage(sessions, parent *os.File, scratch string) (string, 
 	return name, saveCacheRecord(sessions, *r)
 }
 
-func privateCacheFile(info fs.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-
-	return ok && stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0 &&
-		(info.IsDir() || info.Mode().IsRegular() && stat.Nlink == 1)
-}
-
 // Walk only fixed components beneath the open sessions directory. Scratch
 // is created by the sandbox. Never follow a link, including on resume.
 func cacheParent(sessions *os.File, id, scratch string, create bool) (*os.File, error) {
@@ -215,26 +207,12 @@ func cacheParent(sessions *os.File, id, scratch string, create bool) (*os.File, 
 				return nil, err
 			}
 		}
-		next, err := openPrivateCacheDir(dir, name)
+		next, err := openPrivateDir(dir, name)
 		_ = dir.Close()
 		if err != nil {
 			return nil, err
 		}
 		dir = next
-	}
-
-	return dir, nil
-}
-
-func openPrivateCacheDir(parent *os.File, name string) (*os.File, error) {
-	dir, err := openDiskChild(parent, name, true)
-	if err != nil {
-		return nil, err
-	}
-	if info, err := dir.Stat(); err != nil || !privateCacheFile(info) {
-		_ = dir.Close()
-
-		return nil, fs.ErrPermission
 	}
 
 	return dir, nil
@@ -251,7 +229,7 @@ func readCacheRecord(sessions *os.File, id string) (cacheRecord, error) {
 	if err != nil {
 		return record, err
 	}
-	if !privateCacheFile(info) || info.Size() > 4096 {
+	if !privateFile(info) || info.Size() > 4096 {
 		return record, fs.ErrInvalid
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 4097))
@@ -286,7 +264,7 @@ func (r cacheRecord) valid(id string) bool {
 }
 
 func writeNewCacheFile(dir *os.File, name string, data []byte) error {
-	file, err := createCacheFile(dir, name)
+	file, err := createPrivateFile(dir, name)
 	if err != nil {
 		return err
 	}

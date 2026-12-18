@@ -31,7 +31,7 @@ const (
 
 type cacheSnapshot struct {
 	newest    time.Time
-	rootStamp cacheRecordStamp
+	rootStamp diskStamp
 	bytes     int64
 	files     int
 	digest    [sha256.Size]byte
@@ -49,7 +49,7 @@ type cacheTree struct {
 }
 
 type cachePayload struct {
-	bucketStamp, executableStamp *cacheRecordStamp
+	bucketStamp, executableStamp *diskStamp
 	bucket                       string
 	key                          string
 	executable                   string
@@ -65,7 +65,7 @@ func inspectCache(ctx context.Context, dir *os.File, device int64, verify bool) 
 	if verify {
 		tree.buffer = make([]byte, 64<<10)
 	}
-	stamp, err := fileStamp(dir)
+	stamp, err := stampOf(dir)
 	if err != nil {
 		return tree, err
 	}
@@ -74,7 +74,7 @@ func inspectCache(ctx context.Context, dir *os.File, device int64, verify bool) 
 	if err != nil {
 		return tree, err
 	}
-	if !privateCacheFile(info) {
+	if !privateFile(info) {
 		tree.reason = unsafeCache
 	}
 	err = tree.visit(ctx, dir, "", "")
@@ -99,7 +99,7 @@ func (t *cacheTree) visit(ctx context.Context, dir *os.File, bucket, executableK
 		if id.device != t.device {
 			return errDiskReplacement
 		}
-		if !privateCacheFile(info) {
+		if !privateFile(info) {
 			// A permissive umask can leave Go's buckets and files group
 			// writable. Count their lengths without opening the payloads.
 			// Any such entry still protects the entire cache from deletion.
@@ -249,7 +249,7 @@ func (p cachePayload) verify(ctx context.Context, file *os.File, buffer []byte) 
 func (p cachePayload) unchanged(f *os.File) bool {
 	info, err := f.Stat()
 
-	return err == nil && privateCacheFile(info) && os.SameFile(p.info, info) &&
+	return err == nil && privateFile(info) && os.SameFile(p.info, info) &&
 		info.Mode() == p.info.Mode() && info.ModTime().Equal(p.info.ModTime()) && info.Size() == p.info.Size()
 }
 
@@ -280,7 +280,7 @@ func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, 
 	defer f.Close()
 	// The budget and ownership checks can outlast the hash. Bind the
 	// digest to this exact file version, including its change time.
-	before, err := fileStamp(f)
+	before, err := stampOf(f)
 	if err != nil || !p.unchanged(f) {
 		return errCachePayloadChanged
 	}
@@ -310,7 +310,7 @@ func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, 
 	}
 	// Check the directory entry without following links. This compares
 	// device and inode as well as permissions, size, mtime and ctime.
-	now, err := recordStamp(dir, name)
+	now, err := childStamp(dir, name)
 	if err != nil || now != before || now.links != 1 {
 		return errCachePayloadChanged
 	}
@@ -321,7 +321,7 @@ func (p cachePayload) unlink(ctx context.Context, root *os.File, buffer []byte, 
 	if err == nil && p.executable == "" {
 		// Removing a direct entry changes its bucket. Share the new stamp
 		// with later targets. A failed stat prevents the next removal.
-		*p.bucketStamp, _ = fileStamp(dir)
+		*p.bucketStamp, _ = stampOf(dir)
 	}
 
 	return err

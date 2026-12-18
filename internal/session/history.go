@@ -91,13 +91,16 @@ func Sessions(stateDir string) ([]Info, error) {
 		infos = append(infos, summarize(id, runs))
 	}
 	ApplySidecars(filepath.Join(stateDir, "sessions"), infos)
-	// Match the indexed listing even when a busy writer forces the file
-	// fallback. The first row is also the session selected by --last.
-	slices.SortFunc(infos, func(a, b Info) int {
-		return cmp.Or(b.LastActivity.Compare(a.LastActivity), strings.Compare(a.ID, b.ID))
-	})
+	slices.SortFunc(infos, ByActivity)
 
 	return infos, nil
+}
+
+// ByActivity orders every session listing: most recently active first,
+// then the lowest session ID. The run index and the file fallback must
+// agree, because the first row is the session --last selects.
+func ByActivity(a, b Info) int {
+	return cmp.Or(b.LastActivity.Compare(a.LastActivity), strings.Compare(a.ID, b.ID))
 }
 
 // summarize folds a session's runs (newest first) into an Info.

@@ -104,7 +104,7 @@ func (ix *Index) sessions(ctx context.Context, query string, args ...any) ([]ses
 		return nil, err
 	}
 	session.ApplySidecars(filepath.Join(ix.stateDir, "sessions"), infos)
-	slices.SortStableFunc(infos, func(a, b session.Info) int { return b.LastActivity.Compare(a.LastActivity) })
+	slices.SortFunc(infos, session.ByActivity)
 
 	return infos, nil
 }

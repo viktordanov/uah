@@ -197,7 +197,7 @@ func addSessions(infos, extra []Info) []Info {
 		return infos
 	}
 	infos = append(slices.Clone(infos), extra...)
-	slices.SortStableFunc(infos, func(a, b Info) int { return b.LastActivity.Compare(a.LastActivity) })
+	slices.SortFunc(infos, ByActivity)
 
 	return infos
 }

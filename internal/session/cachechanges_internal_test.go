@@ -135,7 +135,7 @@ func TestCacheWatchMappedWrite(t *testing.T) {
 	dir, err := openCacheSessions(f.sessions)
 	require.NoError(t, err)
 	defer dir.Close()
-	stamp, err := recordStamp(dir, filepath.Base(p))
+	stamp, err := childStamp(dir, filepath.Base(p))
 	require.NoError(t, err)
 	old := idx.sidecars["child"].stamp
 	t.Logf("watch=%t, ctime updated=%t, mtime updated=%t", locks.watch != nil, old.changed != stamp.changed, old.modified != stamp.modified)
