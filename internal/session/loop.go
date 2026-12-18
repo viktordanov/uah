@@ -148,7 +148,7 @@ func (s *Session) loop() { //nolint:gocyclo // a dispatch switch over a closed s
 	}
 }
 
-func (s *Session) handle(cmd any) (any, error) {
+func (s *Session) handle(cmd any) (any, error) { //nolint:gocyclo // a dispatch switch over a closed set; see docs/documentation/architecture.md
 	if s.closeReply != nil {
 		return nil, ErrClosed
 	}
@@ -197,6 +197,8 @@ func (s *Session) handle(cmd any) (any, error) {
 		return s.continueInRun(), nil
 	case cmdGoalAccept:
 		return s.acceptGoalTurn(c), nil
+	case cmdName:
+		return s.onName(c)
 	}
 
 	return nil, fmt.Errorf("unknown session command %T", cmd)

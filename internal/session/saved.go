@@ -47,6 +47,7 @@ func savedOf(s Settings) Saved {
 // before uah kept them) keeps its newest run's.
 func (in *Info) ApplySidecar(sc Sidecar) {
 	in.Source, in.Parent, in.LastSequence, in.Tools, in.Held = sc.Source, sc.Parent, sc.LastSequence, sc.Tools, len(sc.Held) > 0
+	in.Name = sc.Name
 	if sc.legacyReview() {
 		in.Source = SourceReview
 	}

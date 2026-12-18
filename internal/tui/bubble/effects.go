@@ -102,6 +102,8 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 		return withSession(func(s *session.Session) error { return s.CompactWith(e.Focus) })
 	case state.EffGoal:
 		return withSession(func(s *session.Session) error { return runGoal(s, e) })
+	case state.EffRename:
+		return withSession(func(s *session.Session) error { _, err := s.SetName(e.Name); return err })
 	case state.EffResolve:
 		return withSession(func(s *session.Session) error { return s.Resolve(e.ID, e.Answer) })
 	case state.EffAnswerQuestions:

@@ -293,7 +293,7 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 	opts.Settings, s.settings = settled, settled
 	s.openPersistent(opts.Persistent, sc, opts.InheritsPersistent)
 	s.current.Store(&opts.Settings)
-	s.out <- SessionOpened{At: time.Now(), ID: id, Resumed: opts.Resumed, Engine: eng.Name(), Settings: opts.Settings}
+	s.out <- SessionOpened{At: time.Now(), ID: id, Resumed: opts.Resumed, Engine: eng.Name(), Settings: opts.Settings, Name: sc.Name}
 	if persistentNote != "" {
 		opts.Notices = append(opts.Notices, persistentNote)
 	}

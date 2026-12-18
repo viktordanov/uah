@@ -208,6 +208,25 @@ func TestPickerNewestReview(t *testing.T) {
 	assert.Contains(t, draw(4), "review01")
 }
 
+// TestPickerShowsName: a named session (/rename) shows its name instead of
+// its first message; an unnamed one keeps its first message.
+func TestPickerShowsName(t *testing.T) {
+	infos := []session.Info{
+		{ID: "chat0001", Source: session.SourceTUI, FirstPrompt: "trace the request", Name: "request tracing", Runs: 2, LastActivity: t0},
+		{ID: "chat0002", Source: session.SourceTUI, FirstPrompt: "summarize this project", Runs: 1, LastActivity: t0.Add(-time.Hour)},
+		{ID: "review01", Source: session.SourceReview, FirstPrompt: "changes against 'main'", Name: "main review", LastActivity: t0},
+	}
+	s := apply(base(), state.SessionsLoaded{Sessions: infos, Local: infos})
+	got := screenAt(s, "", 100)
+	assert.Contains(t, got, "request tracing")
+	assert.NotContains(t, got, "trace the request")
+	assert.Contains(t, got, "summarize this project")
+	s = apply(s, state.PickerCategory{Reviews: true})
+	got = screenAt(s, "", 100)
+	assert.Contains(t, got, "main review")
+	assert.NotContains(t, got, "changes against 'main'")
+}
+
 // The session picker fits a narrow terminal: its empty state and its key
 // line are cut to the width, since the terminal does not wrap.
 func TestPickerFitsTheWidth(t *testing.T) {

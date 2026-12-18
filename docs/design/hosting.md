@@ -130,6 +130,7 @@ The runner writes `sessions/<id>.session.jsonl`, and its first line holds only t
 | --- | --- |
 | `workspace` | The absolute workspace path, as `uah sessions` matches it |
 | `first_prompt` | The first user message, cut to 200 characters |
+| `name` | The user's name for the session (`/rename`), when set; listings show it instead of `first_prompt` |
 | `last_activity` | The time of the last item |
 | `last_sequence` | See [A change signal](#a-change-signal) |
 

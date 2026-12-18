@@ -529,10 +529,10 @@ func pickerRow(s state.State, in session.Info) string {
 	if in.Source == session.SourceReview {
 		// Put the target first. A review awaiting its first reply has
 		// neither a main run count nor a main run status to show.
-		return strings.TrimRight(prefix+oneLine(in.FirstPrompt)+"  "+workspace+in.Model, " ")
+		return strings.TrimRight(prefix+oneLine(in.Title())+"  "+workspace+in.Model, " ")
 	}
 
-	return prefix + fmt.Sprintf("%7s  %-11s %-12s ", plural(in.Runs, "run"), in.Status, in.Model) + workspace + oneLine(in.FirstPrompt)
+	return prefix + fmt.Sprintf("%7s  %-11s %-12s ", plural(in.Runs, "run"), in.Status, in.Model) + workspace + oneLine(in.Title())
 }
 
 func plural(n int, noun string) string {

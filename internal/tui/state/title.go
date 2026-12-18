@@ -2,9 +2,10 @@ package state
 
 import "path/filepath"
 
-// WindowTitle is the terminal's title: yolo mode, the session's state, and
-// its workspace's name, such as "uah · yolo · working · api". It is "" when
-// Title is off, and "uah" before a session opens.
+// WindowTitle is the terminal's title: yolo mode, the session's state, its
+// workspace's name, and its name (/rename), such as "uah · yolo · working ·
+// api · fix login". It is "" when Title is off, and "uah" before a session
+// opens.
 func (s State) WindowTitle() string {
 	if !s.Title {
 		return ""
@@ -21,9 +22,12 @@ func (s State) WindowTitle() string {
 	case s.Busy:
 		title += " · working"
 	}
-	if s.Settings.Workspace == "" {
-		return title
+	if s.Settings.Workspace != "" {
+		title += " · " + filepath.Base(s.Settings.Workspace)
+	}
+	if s.SessionName != "" {
+		title += " · " + s.SessionName
 	}
 
-	return title + " · " + filepath.Base(s.Settings.Workspace)
+	return title
 }
