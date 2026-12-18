@@ -169,9 +169,11 @@ func (e *Engine) AdvisorState(sessionID, provider string) engine.AdvisorState {
 	}
 }
 
-// advisorWithheld reports whether the session is a subagent, which gets
-// the advisor only with [advisor] subagents (wiring.offersAdvisor; a
-// forked child has the tool, and its calls are refused).
+// advisorWithheld reports whether the session is a subagent, whose
+// advisor calls are refused without [advisor] subagents
+// (wiring.offersAdvisor offers it the tool, for the prompt cache). A child
+// is one with the subagent prefix or a tree root other than itself, as a
+// resumed child from before the prefix has.
 func (e *Engine) advisorWithheld(sessionID string) bool {
 	child := isSubagent(sessionID) || e.treeRoot(sessionID) != sessionID
 

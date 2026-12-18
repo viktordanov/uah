@@ -69,7 +69,8 @@ func TestParity_ChildSharesTheParentsSystemPrompt(t *testing.T) {
 	parent, child := parentRequest(t, e, 0), requestWith(t, e, "CHILD-P")
 	assert.Equal(t, parent.System, child.System, "the child's system prompt is its parent's")
 	assert.NotContains(t, child.System, instructions.SubagentNote)
-	assert.Equal(t, []string{"CHILD-P task\n\n" + instructions.SubagentNote}, child.UserTexts)
+	assert.Equal(t, []string{"CHILD-P task\n\n" + agents.DepthNote + "\n\n" + instructions.SubagentNote}, child.UserTexts)
+	assert.Equal(t, parent.ToolNames, child.ToolNames, "and so are its tools")
 
 	childIDs := ids(lastParent(e))
 	require.Len(t, childIDs, 1)

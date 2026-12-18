@@ -812,3 +812,36 @@ func TestForkKeepsStamps(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, llm.RoleDeveloper, dev.Role, "a developer message is never the user's, whatever it carries")
 }
+
+// TestTranscript_ViewIsBuiltWhenRead: the requests a run sends only set
+// the view's source; a review's read builds the view from the latest, and
+// the run's end builds it too, so no request's history outlives the run.
+// Base compares the view with the last one built: grown views keep it, a
+// view that is not the last one with entries added starts anew.
+func TestTranscript_ViewIsBuiltWhenRead(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	sending, _, end := tr.openRun()
+	send := func(seq int, items ...llm.Item) {
+		sending(context.WithValue(t.Context(), requestCursor{}, localfile.Cursor{TurnID: "t", Sequence: sessionstore.Sequence(seq)}), llm.Request{Input: items})
+	}
+	send(1, typed("one"))
+	send(2, typed("one"), typed("two"))
+	assert.Empty(t, tr.view.Entries, "nothing built before a read")
+	first := tr.snapshot()
+	require.Len(t, first.Entries, 2)
+	assert.Nil(t, tr.source)
+
+	send(3, typed("one"), typed("two"), typed("three"))
+	send(4, typed("one"), typed("two"), typed("three"), typed("four"))
+	grown := tr.snapshot()
+	require.Len(t, grown.Entries, 4)
+	assert.Equal(t, first.Base, grown.Base, "the view only grew since the last read")
+
+	send(5, typed("other"))
+	send(6, typed("other"), typed("five"))
+	end()
+	assert.Nil(t, tr.source, "the run's end builds the view and drops its source")
+	reset := tr.snapshot()
+	assert.Equal(t, []string{"other", "five"}, []string{reset.Entries[0].Text, reset.Entries[1].Text})
+	assert.Equal(t, grown.Base+1, reset.Base, "a view that does not extend the last read one starts anew")
+}

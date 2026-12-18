@@ -81,9 +81,8 @@ type Manager struct {
 	tmpl     session.Options
 	parents  map[string]engine.AgentParent
 	children map[string]*child
-	// parentIDs and forks remember the sidecars' parents and records' forks.
+	// parentIDs remembers the sidecars' parents.
 	parentIDs map[string]string
-	forks     map[string]bool
 	// reviews are the /review reviewers this process started.
 	reviews map[string]bool
 	// outboxes deliver each parent's updates in order (notify, forward).
@@ -111,7 +110,7 @@ func New(cfg Config) *Manager {
 
 	return &Manager{
 		cfg:     cfg,
-		parents: map[string]engine.AgentParent{}, children: map[string]*child{}, parentIDs: map[string]string{}, forks: map[string]bool{}, reviews: map[string]bool{}, outboxes: map[string]*outbox{}, changed: make(chan struct{}),
+		parents: map[string]engine.AgentParent{}, children: map[string]*child{}, parentIDs: map[string]string{}, reviews: map[string]bool{}, outboxes: map[string]*outbox{}, changed: make(chan struct{}),
 	}
 }
 
@@ -173,19 +172,18 @@ func (e childEngine) Forget(sessionID string) {
 	}
 }
 
-// Attach records the parent's run and offers the tools when the session
-// may spawn: its depth is below MaxDepth. A forked child is offered them at
-// any depth, as its parent was, so its requests keep its parent's prefix;
-// its spawn calls are refused at the limit, as Codex refuses them.
+// Attach records the parent's run and offers the tools whenever
+// subagents nest (MaxDepth above 0). A child at the depth limit is offered
+// them too, so its requests keep its parent's tools and prompt cache; its
+// calls are refused (Call), as Codex refuses spawn calls at the limit.
 func (m *Manager) Attach(p engine.AgentParent) []engine.AgentTool {
 	// Children inherit settings and callbacks from this copy. A fork gets
 	// the conversation from the session, so no child needs this turn's input.
 	p.Request.Prompt, p.Request.Messages = "", nil
 	m.mu.Lock()
 	m.parents[p.SessionID] = p
-	offer := m.cfg.MaxDepth > 0 && (m.depth(p.SessionID) < m.cfg.MaxDepth || m.forked(p.SessionID))
 	m.mu.Unlock()
-	if !offer {
+	if m.cfg.MaxDepth <= 0 {
 		return nil
 	}
 
@@ -239,31 +237,6 @@ func (m *Manager) parentOf(id string) string {
 	m.parentIDs[id] = parent
 
 	return parent
-}
-
-// Forked reports whether a session is a child started with fork_context.
-// The engine offers such a child its parent's request_user_input, which
-// only the main agent may call, so the tools stay its parent's.
-func (m *Manager) Forked(id string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	return m.forked(id)
-}
-
-// forked reports whether a session is a child started with fork_context,
-// from the live children and then the agent records. It holds m.mu.
-func (m *Manager) forked(id string) bool {
-	if c, ok := m.children[id]; ok {
-		return c.forked
-	}
-	if fork, ok := m.forks[id]; ok {
-		return fork
-	}
-	rec, err := readRecord(m.tmpl.SessionsDir, id)
-	m.forks[id] = err == nil && rec.Fork
-
-	return m.forks[id]
 }
 
 // openIn counts the open children in root's tree. It holds m.mu.

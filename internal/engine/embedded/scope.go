@@ -10,6 +10,7 @@ import (
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/rules"
@@ -19,8 +20,9 @@ import (
 var _ engine.Scoper = (*Engine)(nil)
 
 // builtinTools are the tools a scope can leave out through the request's
-// disallowed tools; MCP tools are filtered by name.
-var builtinTools = []string{tool.BashName, tool.ViewImageName, tool.SkillUseName, patch.ToolName, engine.QuestionToolName, toolWaitShell, toolKillShell, toolAdvisor, toolSearchName, mcp.ComputerTool}
+// disallowed tools, with the goal tools and the subagent tools (see
+// disallow); MCP tools are filtered by name.
+var builtinTools = slices.Concat([]string{tool.BashName, tool.ViewImageName, tool.SkillUseName, patch.ToolName, engine.QuestionToolName, toolWaitShell, toolKillShell, toolAdvisor, toolSearchName, mcp.ComputerTool}, goal.ToolNames)
 
 // SetScope narrows a session's tools and pre-approves some of its actions
 // from its next run (engine.Scoper).
@@ -71,10 +73,13 @@ func (s *scope) offers(name string) bool {
 	return s == nil || s.Tools == nil || toolpolicy.Match(s.Tools, name, "")
 }
 
-// disallow adds the built-in tools the scope does not offer to the
-// request's disallowed tools.
-func (s *scope) disallow(disallowed []string) []string {
-	for _, name := range builtinTools {
+// disallow adds the built-in tools and the subagent tools (agents, which
+// only the subagents name) the scope does not offer to the request's
+// disallowed tools. A role's tool list never names a goal or subagent
+// tool, so a scoped child is not offered them. An unscoped child is, for
+// its parent's prompt cache, and their calls are refused.
+func (s *scope) disallow(disallowed, agents []string) []string {
+	for _, name := range slices.Concat(builtinTools, agents) {
 		if !s.offers(name) && !slices.Contains(disallowed, name) {
 			disallowed = append(disallowed, name)
 		}

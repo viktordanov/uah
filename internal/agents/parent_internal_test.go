@@ -36,11 +36,11 @@ func TestAttachKeepsParentSettingsWithoutHoldingTurnInput(t *testing.T) {
 	// A later turn replaces the parent's live settings, even at the depth limit.
 	m.parentIDs["child"] = "root"
 	p.SessionID = "child"
-	require.Empty(t, m.Attach(p))
+	require.NotEmpty(t, m.Attach(p))
 	live := engine.LiveSettings{Model: "next", Effort: "low"}
 	p.Settings = func() engine.LiveSettings { return live }
 	p.Request.Messages = []core.UserInput{{Text: "follow-up"}}
-	require.Empty(t, m.Attach(p))
+	require.NotEmpty(t, m.Attach(p))
 	assert.Nil(t, m.parents["child"].Request.Messages)
 	live.Model = "updated"
 	c := newChild("nested", "child", "", "Ada")
