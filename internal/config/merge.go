@@ -30,6 +30,7 @@ func merge(base, over Config) Config {
 	base.Transcript.GroupEdits = cmp.Or(over.Transcript.GroupEdits, base.Transcript.GroupEdits)
 	base.Transcript.GroupAdvisor = cmp.Or(over.Transcript.GroupAdvisor, base.Transcript.GroupAdvisor)
 	base.Transcript.GroupAgents = cmp.Or(over.Transcript.GroupAgents, base.Transcript.GroupAgents)
+	base.Transcript.FoldRuns = cmp.Or(over.Transcript.FoldRuns, base.Transcript.FoldRuns)
 	base.Transcript.PinPrompt = cmp.Or(over.Transcript.PinPrompt, base.Transcript.PinPrompt)
 	set(&base.History.Persistence, over.History.Persistence)
 	if over.History.MaxBytes != nil {

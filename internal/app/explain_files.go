@@ -67,6 +67,7 @@ func fileSettings(workspace string, l config.Layers, r Resolved, cfg config.Conf
 		overridden(l, "transcript.group_edits", cfg.Transcript.GroupEditsOn(), func(c config.Config) any { return c.Transcript.GroupEdits }),
 		overridden(l, "transcript.group_advisor", cfg.Transcript.GroupAdvisorOn(), func(c config.Config) any { return c.Transcript.GroupAdvisor }),
 		overridden(l, "transcript.group_agents", cfg.Transcript.GroupAgentsOn(), func(c config.Config) any { return c.Transcript.GroupAgents }),
+		overridden(l, "transcript.fold_runs", cfg.Transcript.FoldRunsOn(), func(c config.Config) any { return c.Transcript.FoldRuns }),
 		overridden(l, "transcript.pin_prompt", cfg.Transcript.PinPromptOn(), func(c config.Config) any { return c.Transcript.PinPrompt }),
 		added(l, "tui.details", cfg.TUI.Details, func(c config.Config) any { return c.TUI.Details }),
 		overridden(l, "tui.mouse", cfg.TUI.MouseOn(), func(c config.Config) any { return c.TUI.Mouse }),

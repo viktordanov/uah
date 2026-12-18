@@ -103,6 +103,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		NoEditGroups:    !st.Config.Transcript.GroupEditsOn(),
 		NoAdvisorGroups: !st.Config.Transcript.GroupAdvisorOn(),
 		NoAgentGroups:   !st.Config.Transcript.GroupAgentsOn(),
+		NoRunFolds:      !st.Config.Transcript.FoldRunsOn(),
 		Mouse:           st.Config.TUI.MouseOn(),
 		Title:           st.Config.TUI.TitleOn(),
 		FileLinks:       st.Config.TUI.FileLinksMode(),

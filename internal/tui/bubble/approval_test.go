@@ -83,6 +83,7 @@ func TestTUI_ApproveAnEscalation(t *testing.T) {
 
 func TestTUI_DeclineAnEscalation(t *testing.T) {
 	deps, target := approvalDeps(t)
+	deps.Mouse = true
 	d := start(t, deps)
 	d.typeText("make the file")
 	d.key(term.KeyEnter, 0)
@@ -91,9 +92,11 @@ func TestTUI_DeclineAnEscalation(t *testing.T) {
 	assert.Equal(t, "touch "+sandbox.Quote(target), d.m.(bubble.Model).ApprovalCommand())
 	d.key(term.KeyEscape, 0)
 
-	d.waitFor("declined by you")
 	d.waitFor("done")
 	d.waitIdle()
+	d.waitFor("▸ Worked for") // the finished run folds its declined call
+	d.clickAt(d.at("▸ Worked for"))
+	d.waitFor("declined by you")
 	assert.Empty(t, d.m.(bubble.Model).ApprovalCommand())
 	assert.NoFileExists(t, target)
 	d.typeText("/quit")

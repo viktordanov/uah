@@ -34,9 +34,16 @@ func groupedRun(n int) session.LoadedRun {
 	return r
 }
 
+// groupModel shows a finished run's groups row by row; foldModel folds
+// the run under one row.
 func groupModel(t *testing.T, n int, child bool) *Model {
 	t.Helper()
-	m := New(t.Context(), Deps{Mouse: true})
+	return runModel(t, n, child, Deps{Mouse: true, NoRunFolds: true})
+}
+
+func runModel(t *testing.T, n int, child bool, deps Deps) *Model {
+	t.Helper()
+	m := New(t.Context(), deps)
 	r := []session.LoadedRun{groupedRun(n)}
 	if child {
 		m.st, _ = state.Reduce(m.st, state.AgentViewOpened{ID: "one", Nickname: "Ada", History: r})
@@ -156,7 +163,7 @@ func TestClickGroupOnLastVisibleRow(t *testing.T) {
 }
 
 func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
-	m := New(t.Context(), Deps{Mouse: true})
+	m := New(t.Context(), Deps{Mouse: true, NoRunFolds: true})
 	r := pagedRun("mixed", 6)
 	r.Events = append(r.Events,
 		core.ToolCalled{CallID: "s", Name: "SkillUse", Label: "testing"},
@@ -240,4 +247,39 @@ func TestGroupHeaderSelection(t *testing.T) {
 	pageUpdate(m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
 	groupCell(t, m, "git show rev-5")
 	assert.NotContains(t, m.View().Content, "Ran 5 commands")
+}
+
+// A finished run folds under "Worked for"; a click opens it, and a group
+// of calls that the fold's first item heads is the next row, which opens
+// on its own. Each header stays under the pointer.
+func TestClickRunFold(t *testing.T) {
+	for _, child := range []bool{false, true} {
+		m := runModel(t, 6, child, Deps{Mouse: true})
+		screen := ansi.Strip(m.View().Content)
+		assert.NotContains(t, screen, "Ran 6 commands", "the fold hides the run's groups")
+		assert.NotContains(t, screen, "I found the change.", "and its updates")
+		assert.Contains(t, screen, "Build fixed.", "the final answer stays")
+		x, y := groupCell(t, m, "▸ Worked for 0s · 6 commands · 1 edit (+1 -0) · 1 message")
+		f, ok := m.cache.ToolGroupAt(&m.st, x, y)
+		require.True(t, ok)
+		assert.True(t, f.Run)
+		groupClickAt(m, x, y)
+		_, open := groupCell(t, m, "▾ Worked for")
+		_, group := groupCell(t, m, "▸ Ran 6 commands")
+		assert.Equal(t, open+1, group, "the group's header is the next row")
+		groupCell(t, m, "I found the change.")
+		g, ok := m.cache.ToolGroupAt(&m.st, x+2, group)
+		require.True(t, ok)
+		assert.False(t, g.Run, "the second row opens the group")
+		groupClickAt(m, x+2, group)
+		_, inner := groupCell(t, m, "▾ Ran 6 commands")
+		_, last := groupCell(t, m, "git show rev-6")
+		headerKeeps(t, group, g.Below, inner, last)
+		_, open = groupCell(t, m, "▾ Worked for")
+		assert.Equal(t, inner-1, open)
+		groupClickAt(m, x, open)
+		_, closed := groupCell(t, m, "▸ Worked for")
+		assert.Equal(t, y, closed, "the closed run fits the window as before")
+		assert.NotContains(t, ansi.Strip(m.View().Content), "git show rev-6")
+	}
 }

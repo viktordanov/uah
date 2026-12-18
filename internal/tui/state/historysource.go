@@ -100,6 +100,7 @@ func (s *State) restorePage(e HistoryPrepended) (State, []Effect) {
 	span.n, span.cold = len(items), false
 	if len(items) != len(e.prepared.Items) || s.groupingChanged(e.prepared) {
 		s.rebuildGroups(start, start+len(items), false)
+		s.refoldRange(start, start+len(items))
 	}
 	for i := start; i < start+len(items); i++ {
 		it := &s.Items[i]

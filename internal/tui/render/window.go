@@ -59,6 +59,9 @@ func (v *viewport) seek(i, dir int) rowPoint {
 			}
 			if dir < 0 {
 				i = groupStart(v.s, i)
+			} else if end := foldEnd(v.s, i); end != i {
+				i = end
+				continue
 			} else if g := v.s.ToolGroup(&v.s.Items[i]); g != nil && !g.Expanded && g.First != v.s.Items[i].Key {
 				i = v.s.Order(g.Last)
 				continue

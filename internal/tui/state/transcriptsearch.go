@@ -144,6 +144,7 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 	case FindMove:
 		if len(f.Keys) > 0 {
 			f.At = min(max(f.At+e.Delta, 0), len(f.Keys)-1)
+			s.revealFolded(f.Key())
 		}
 	case FindEnter:
 		if f.Browsing {
@@ -159,7 +160,7 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 	case FindStay:
 		s.Find, s.Backtrack, s.Status = nil, nil, ""
 		s.Anchor, s.Scroll, s.NewBelow = e.At, e.Scroll, false
-		s.anchorLayout = layout{width: e.Width, details: s.Details, reasoning: s.ShowReasoning, noGroups: s.NoToolGroups}
+		s.anchorLayout = layout{width: e.Width, details: s.Details, reasoning: s.ShowReasoning, noGroups: s.NoToolGroups, noFolds: s.NoRunFolds}
 		s.follow()
 
 		return nil, true
@@ -209,6 +210,7 @@ func (s *State) resumeFind(gen int, step *ContinueFind, keys []string) []Effect 
 		return s.findDocs(*step)
 	}
 	f.Keys, f.Searching, f.At = keys, false, len(keys)-1
+	s.revealFolded(f.Key())
 	s.Status = s.findHint()
 
 	return nil

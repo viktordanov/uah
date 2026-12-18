@@ -129,6 +129,9 @@ type State struct {
 	Details bool
 	// NoToolGroups keeps individual calls. NoPromptPin lets a prompt scroll away.
 	NoToolGroups, NoPromptPin bool
+	// NoRunFolds shows a finished run's work row by row rather than folded
+	// under one header (runfolds.go).
+	NoRunFolds bool
 	// NoEditGroups folds each applied edit on its own, and NoAdvisorGroups
 	// and NoAgentGroups keep advisor calls and the agent tools' calls on
 	// their own rows, outside the groups of calls.

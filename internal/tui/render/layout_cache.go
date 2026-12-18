@@ -66,6 +66,7 @@ type layoutKey struct {
 	width, links                 int
 	images                       uint64
 	details, reasoning, noGroups bool
+	noFolds                      bool
 }
 
 // An estimate never supplies an exact row count. Measured items retain
@@ -85,7 +86,7 @@ func (h itemHeight) total() int {
 }
 
 func (c *Cache) layoutFor(s *state.State, width int) layoutKey {
-	return layoutKey{s.SessionID, width, c.styles.linkGen, c.styles.graphics.Gen, s.Details, s.ShowReasoning, s.NoToolGroups}
+	return layoutKey{s.SessionID, width, c.styles.linkGen, c.styles.graphics.Gen, s.Details, s.ShowReasoning, s.NoToolGroups, s.NoRunFolds}
 }
 
 // Row counts are independent of the styled-line LRU. A width or mode
@@ -119,7 +120,7 @@ func (c *Cache) canMeasure(s *state.State, it *state.Item, width int) bool {
 // Other presentation changes (notably image rows) can change the height.
 func heightVersion(it *state.Item) int {
 	if it.Kind == state.KindAssistant {
-		return it.ActivityVersion()
+		return it.HeightVersion()
 	}
 
 	return it.Version

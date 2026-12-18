@@ -14,10 +14,61 @@ import (
 // Jump over a closed group without rendering or measuring the individual
 // calls between this row and the summary.
 func groupStart(s *state.State, i int) int {
+	if f := s.RunFold(&s.Items[i]); f != nil && !f.Expanded && f.First != s.Items[i].Key {
+		if first := s.Order(f.First); first >= 0 && first < i && s.Items[first].Key == f.First {
+			return first
+		}
+	}
 	if g := s.ToolGroup(&s.Items[i]); g != nil && !g.Expanded && g.First != s.Items[i].Key {
 		return s.Order(g.First)
 	}
 	return i
+}
+
+// foldEnd is the last item of the closed fold that hides item i, or i.
+func foldEnd(s *state.State, i int) int {
+	if f := s.RunFold(&s.Items[i]); f != nil && !f.Expanded && f.First != s.Items[i].Key {
+		if last := s.Order(f.Last); last > i {
+			return last
+		}
+	}
+	return i
+}
+
+// foldLine is a finished run's header: how long it worked, its calls with
+// their failures and denials, and the agent's updates.
+func (st *Styles) foldLine(f *state.RunFold, w int) string {
+	arrow := "  ▸ "
+	if f.Expanded {
+		arrow = "  ▾ "
+	}
+	sep := st.dim.Render(" · ")
+	var parts []string
+	if f.Lead {
+		parts = append(parts, st.dim.Render("Worked for "+elapsed(f.Wall)))
+	}
+	var calls []string
+	for _, count := range f.Calls.Counts {
+		label := plural(count.Done, count.Label)
+		if count.Label == "edit" {
+			label += " " + st.counts(f.Calls.Added, f.Calls.Removed)
+		}
+		calls = append(calls, st.dim.Render(label))
+	}
+	at := len(parts)
+	if len(calls) > 0 {
+		parts = append(parts, strings.Join(calls, sep)+st.groupMarks(&f.Calls))
+	}
+	if f.Messages > 0 {
+		parts = append(parts, st.dim.Render(plural(f.Messages, "message")))
+	}
+	line := st.dim.Render(arrow) + strings.Join(parts, sep)
+	if ansi.StringWidth(line) > w && len(calls) > 1 {
+		parts[at] = st.dim.Render(plural(f.Calls.Count, "call")) + st.groupMarks(&f.Calls)
+		line = st.dim.Render(arrow) + strings.Join(parts, sep)
+	}
+
+	return ansi.Truncate(line, w, "…")
 }
 
 func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []string {
@@ -214,21 +265,38 @@ func (c *Cache) ToolGroupAt(s *state.State, x, y int) (state.ToggleToolGroup, bo
 		x -= (c.layout.width - c.view.layout.width) / 2
 		s, c = s.View.St, c.view
 	}
-	if x < 2 || row < 0 || row >= len(c.rows) || c.rows[row].Line != 1 {
+	if x < 2 || row < 0 || row >= len(c.rows) {
 		return none, false
 	}
-	key := c.rows[row].Key
+	key, line := c.rows[row].Key, c.rows[row].Line
 	i := s.Order(key)
-	if i < 0 {
+	if i < 0 || x >= ansi.StringWidth(c.window[row]) {
+		return none, false
+	}
+	toggle := state.ToggleToolGroup{Key: key, Below: len(c.rows) - 1 - row}
+	// A finished run's header is its first item's first row; when it is
+	// open, a group of calls that the item heads follows on the next.
+	if f := s.RunFold(&s.Items[i]); f != nil && f.First == key {
+		if line == 1 {
+			toggle.Run = true
+
+			return toggle, true
+		}
+		if !f.Expanded {
+			return none, false
+		}
+		line--
+	}
+	if line != 1 {
 		return none, false
 	}
 	g := s.ToolGroup(&s.Items[i])
-	if g == nil || g.First != key || x >= ansi.StringWidth(c.window[row]) {
+	if g == nil || g.First != key {
 		return none, false
 	}
 	if _, link := linkAtCell(c.window[row], x); link {
 		return none, false
 	}
 
-	return state.ToggleToolGroup{Key: key, Below: len(c.rows) - 1 - row}, true
+	return toggle, true
 }

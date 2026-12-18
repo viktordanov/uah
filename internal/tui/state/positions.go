@@ -148,6 +148,11 @@ type ItemCursor struct {
 // changes, such as a file link resolving or an image becoming visible.
 func (it *Item) ActivityVersion() int { return it.Version - it.redraws }
 
+// HeightVersion changes when the item's activity does or when its run's
+// fold hides or shows it: a redraw alone, such as resolved file links,
+// keeps the item's height.
+func (it *Item) HeightVersion() int { return it.ActivityVersion() + it.refolds }
+
 // redrawn invalidates the item's styling without reporting new output.
 func (s *State) redrawn(i int) {
 	s.Items[i].redraws++

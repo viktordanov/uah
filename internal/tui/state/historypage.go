@@ -221,6 +221,7 @@ func (s *State) prependItems(older *State, more bool, source *HistorySource) int
 		// A duplicate call or a newly visible summary changes the
 		// boundaries. Re-form only the prepended groups.
 		s.rebuildGroups(0, len(items), false)
+		s.refoldRange(0, len(items))
 	}
 
 	return len(items)

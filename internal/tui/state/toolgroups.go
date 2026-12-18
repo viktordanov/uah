@@ -73,6 +73,9 @@ func (s *State) ActiveCommand(g *ToolGroup) *Item {
 type ToggleToolGroup struct {
 	Key   string
 	Below int
+	// Run toggles the fold of a finished run whose header is Key, rather
+	// than a group of calls.
+	Run bool
 }
 
 // ToolGroup returns the group as shown in this view, nil for a plain row.
@@ -351,6 +354,11 @@ func (s *State) joinGroups(left, right *ToolGroup) {
 }
 
 func (s *State) toggleToolGroup(e ToggleToolGroup) {
+	if e.Run {
+		s.toggleRunFold(e)
+
+		return
+	}
 	i, ok := s.index.at(e.Key)
 	if !ok || !s.CanScrollTranscript() {
 		return
@@ -373,7 +381,11 @@ func (s *State) toggleToolGroup(e ToggleToolGroup) {
 	// An opened group that runs past the bottom scrolls into view, as far
 	// as the header at the top (window.go).
 	s.Anchor = TextPos{}
-	s.moveFrom = TextPos{Key: g.First, Line: 1}
+	line := 1
+	if f := s.RunFold(&s.Items[s.Order(g.First)]); f != nil && f.First == g.First {
+		line = 2 // under its run's open fold
+	}
+	s.moveFrom = TextPos{Key: g.First, Line: line}
 	s.moveLines, s.moveEdge = -max(0, e.Below), 0
 	s.moveReveal = ""
 	if g.Expanded {

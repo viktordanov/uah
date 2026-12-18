@@ -152,6 +152,8 @@ type Item struct {
 	Group      []string
 	MergedInto string
 	group      *ToolGroup // compact commands or a patch, independent of SkillUse
+	fold       *RunFold   // a finished run's work under one row (runfolds.go)
+	refolds    int        // fold changes, which change the item's height (HeightVersion)
 
 	// KindContext
 	Context *contextusage.Usage
@@ -177,7 +179,7 @@ func (s *State) put(it Item) {
 	s.countRunningShell(&it, 1)
 	if i, ok := s.index.at(it.Key); ok {
 		s.countRunningShell(&s.Items[i], -1)
-		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
+		it.Version, it.redraws, it.fold = s.Items[i].Version, s.Items[i].redraws, s.Items[i].fold
 		prior := s.Items[i].group
 		s.Items[i] = it
 		s.syncGroup(i, prior, marks{})
@@ -213,6 +215,7 @@ func (s *State) update(key string, fn func(*Item)) bool {
 	prior, before := s.Items[i].group, s.Items[i].marks()
 	fn(&s.Items[i])
 	s.syncGroup(i, prior, before)
+	s.recountFold(&s.Items[i])
 	s.countRunningShell(&s.Items[i], 1)
 	s.edited(i)
 	s.noteLinks(&s.Items[i])
@@ -235,6 +238,9 @@ func (it *Item) PromptLine() string {
 // TranscriptVisible reports whether this mode shows the item. Rewinds,
 // height estimates and activity tracking must agree without drawing it.
 func (s *State) TranscriptVisible(it *Item) bool {
+	if f := s.RunFold(it); f != nil && !f.Expanded {
+		return it.Key == f.First
+	}
 	switch it.Kind {
 	case KindHistoryPage:
 		return false

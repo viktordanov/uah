@@ -99,12 +99,25 @@ func (c *Cache) ownLines(s *state.State, i, w int) []string {
 		return append(marked, c.styles.imageLines(it.Raw, w)...)
 	}
 
-	g := s.ToolGroup(it)
-	if g != nil && !g.Expanded && g.First != it.Key {
-		return nil
+	f := s.RunFold(it)
+	if f != nil && !f.Expanded {
+		if f.First != it.Key {
+			return nil
+		}
+
+		return []string{c.styles.foldLine(f, w)}
+	}
+	var lines []string
+	if g := s.ToolGroup(it); g == nil || g.Expanded || g.First == it.Key {
+		lines = c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details, group: g, active: s.ActiveCommand(g)})
+	}
+	if f != nil && f.First == it.Key {
+		// The open fold's header comes first; the cached lines stay as
+		// they are.
+		return append([]string{c.styles.foldLine(f, w)}, lines...)
 	}
 
-	return c.lines(it, w, s.Now, view{reasoning: s.ShowReasoning, details: s.Details, group: g, active: s.ActiveCommand(g)})
+	return lines
 }
 
 // focusKey is the item the window holds still on: the search's match, or

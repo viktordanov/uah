@@ -40,6 +40,7 @@ const (
 	keyEditGroups   = "transcript.group_edits"
 	keyAdvisorGroup = "transcript.group_advisor"
 	keyAgentGroups  = "transcript.group_agents"
+	keyRunFolds     = "transcript.fold_runs"
 	keyMouse        = "tui.mouse"
 	keyFileLinks    = "tui.file_links"
 	keyWebSearch    = "web_search"
@@ -97,6 +98,7 @@ var configKeys = []struct {
 	{keyEditGroups, "Group file edits", rowToggle, "Put applied edits in the group of calls beside them. Off, each edit folds on its own."},
 	{keyAdvisorGroup, "Group advisor calls", rowToggle, "Put advisor calls in the group of calls beside them. Off, each advisor call and its advice keep their own row."},
 	{keyAgentGroups, "Group agent actions", rowToggle, "Put subagent spawns, messages, waits and closes in the group of calls beside them. Off, each keeps its own row."},
+	{keyRunFolds, "Fold finished runs", rowToggle, "Fold a finished run's calls and messages under one row, with its final answer in view. Click it to expand it or press ctrl+t for all details."},
 	{keyPinPrompt, "Pin prompt", rowToggle, "Keep the first line of your prompt at the top when it scrolls out of compact view."},
 	{keyMouse, "Mouse", rowToggle, ""},
 	{keyFileLinks, "File links", rowChoice, fileLinksHelp},

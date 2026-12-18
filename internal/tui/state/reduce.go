@@ -212,6 +212,9 @@ func (s *State) finishRun(r core.Result) {
 			s.edited(i)
 		}
 	}
+	if r.Status != core.StatusRunning {
+		s.foldRun(r.Request.RunID)
+	}
 	s.Totals.Runs++
 	s.Totals.Add(r.Stats)
 	if s.replayed != nil {
