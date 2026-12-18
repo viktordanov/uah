@@ -1114,7 +1114,7 @@ group_tool_calls = true             # click a group of calls or edit to expand i
 group_edits = true                  # false: each edit folds on its own
 group_advisor = true                # false: advisor calls keep their own rows
 group_agents = true                 # false: subagent spawns, messages and waits keep their own rows
-fold_runs = true                    # false: a finished run's calls and updates stay in view
+fold_runs = true                    # false: a finished run's calls and messages stay in view
 pin_prompt = true                   # keep the first line of an offscreen prompt in view
 
 [history]

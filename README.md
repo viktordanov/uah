@@ -36,7 +36,7 @@ Contents:
 ## Features
 
 - **[Context preparation](#context-preparation):** Markdown modules supply the session’s shell, sandbox, Git and instruction facts. uah appends corrections as the work changes.
-- **[Compact transcript](docs/guide.md#59-compact-transcript)** keeps your prompt in view and groups tool calls between updates. Click a group or file edit to expand it, or press ctrl+t to see every call and diff.
+- **[Compact transcript](docs/guide.md#59-compact-transcript)** keeps your prompt in view, groups tool calls between updates, and folds a finished run's work under one row above its final answer. Click a group, run or file edit to expand it, or press ctrl+t to see every call and diff.
 - **[Sessions](docs/guide.md#51-resume-a-session):** kept on disk with a SQLite index; resume them (`uah resume`), search them (`uah sessions --search`), [check disk usage](docs/guide.md#54-list-search-and-delete-sessions) (`uah sessions du`), preview disposable build outputs (`uah sessions prune --caches`), [rewind](docs/guide.md#52-rewind-to-an-earlier-message) one to an earlier message, and recall earlier prompts per folder with ↑ and ctrl+r.
 - **[Subagents](docs/guide.md#33-subagents-and-agent-files):** Codex's multi-agent tools (`spawn_agent`, `send_input`, `wait_agent`), run in parallel in the background, with roles from Markdown or TOML agent files, per-subagent model and effort, and `fork_context`.
 - **[Goals](docs/guide.md#32-goals):** `/goal <objective>` continues the agent until it marks the goal complete with `update_goal`, up to 16 goal turns in one run, within a token budget, a cap on continuations, and no-progress guards.
