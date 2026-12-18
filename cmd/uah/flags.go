@@ -135,19 +135,25 @@ const flagNoContextPreparation = "no-context-preparation"
 const flagYolo = "yolo"
 
 // setupFor validates the initial TUI session before opening the screen.
-func setupFor(ctx context.Context, cmd *cli.Command, logOutput io.Writer, launch tuiLaunch) (app.Result, error) {
+// The picker has no session yet: st is nil, and the chosen session's
+// setup errors come when it opens.
+func setupFor(ctx context.Context, cmd *cli.Command, logOutput io.Writer, launch tuiLaunch) (app.Preview, *app.Result, error) {
 	in := inputs(cmd)
 	in.SessionRef, in.Interactive = launch.sessionRef, true
 	if launch.picker {
-		st, err := app.SetupPicker(ctx, in)
+		preview, err := app.SetupPicker(ctx, in)
 		if err != nil {
-			return app.Result{}, exitError(err)
+			return app.Preview{}, nil, exitError(err)
 		}
 
-		return st, nil
+		return preview, nil, nil
+	}
+	st, err := setupWith(ctx, in, logOutput)
+	if err != nil {
+		return app.Preview{}, nil, err
 	}
 
-	return setupWith(ctx, in, logOutput)
+	return st.Preview, &st, nil
 }
 
 // setupWith is setupFor with the inputs already collected.

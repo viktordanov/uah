@@ -228,3 +228,20 @@ func TestSetup_SandboxScriptsStayInTheStateDir(t *testing.T) {
 	ws.Mode = sandbox.WorkspaceWrite
 	assert.False(t, ws.CanWrite(filepath.Join(scripts, "sh-0123")))
 }
+
+// TestSetupPicker_LeavesSessionErrorsToSetup: the picker reads no prompt
+// files, so a missing review policy file fails the chosen session's Setup,
+// which the TUI reports when that session opens, not the picker's.
+func TestSetupPicker_LeavesSessionErrorsToSetup(t *testing.T) {
+	e, in := setupEnv(t)
+	missing := filepath.Join(e.StateDir, "missing-policy.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(in.ConfigPath), 0o700))
+	require.NoError(t, os.WriteFile(in.ConfigPath, []byte("[review]\npolicy_file = \""+missing+"\"\n"), 0o600))
+	in.Interactive = true
+
+	preview, err := app.SetupPicker(context.Background(), in)
+	require.NoError(t, err)
+	assert.NotEmpty(t, preview.StateDir)
+	_, err = app.Setup(context.Background(), in, io.Discard)
+	require.ErrorContains(t, err, "review.policy_file")
+}

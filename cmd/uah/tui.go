@@ -51,11 +51,11 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 	// Before the first session creates the files it looks for.
 	userFile := cmd.String(flagConfig)
 	usedBefore := config.UsedBefore(userFile, cmd.String("state-dir"))
-	st, err := setupFor(ctx, cmd, os.Stderr, launch) // validates flags before the screen takes over
+	preview, st, err := setupFor(ctx, cmd, os.Stderr, launch) // validates flags before the screen takes over
 	if err != nil {
 		return err
 	}
-	logFile, err := openTUILog(st.StateDir)
+	logFile, err := openTUILog(preview.StateDir)
 	if err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 	if err != nil {
 		return err
 	}
-	prompts, err := history.New(home.Dir(), st.Config.History.Persistence, st.Config.History.MaxBytes)
+	prompts, err := history.New(home.Dir(), preview.Config.History.Persistence, preview.Config.History.MaxBytes)
 	if err != nil {
 		return err
 	}
@@ -82,8 +82,12 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		return config.NewSettingsNotice(unseen, userFile, updateCommand(userFile)), unseen, record
 	}}
 	first := "" // a session to resume first; --session-id names a new one
-	if st.Options.Resumed {
-		first = st.Options.ID
+	advisor := tuiAdvisor(nil, "")
+	if st != nil {
+		if st.Options.Resumed {
+			first = st.Options.ID
+		}
+		advisor = tuiAdvisor(st.Engine, st.Options.Settings.Provider)
 	}
 	newID := &takeOnce{value: cmd.String(flagSessionID)}
 	// From here the TUI handles SIGINT and SIGTERM itself (term): it
@@ -96,40 +100,40 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 	// to the chosen session's catalog after the session opens successfully.
 	var activeModels atomic.Pointer[models.Manager]
 	cacheReader := new(session.CacheReader) // the prompt cache accounting kept between asks
-	activeModels.Store(st.Models)
+	activeModels.Store(preview.Models)
 	deps := bubble.Deps{
 		SessionID:       first,
 		Prompt:          launch.prompt,
 		Cwd:             cwd,
 		Picker:          launch.picker,
 		AllSessions:     launch.all,
-		Details:         st.Config.TUI.Details,
-		NoToolGroups:    !st.Config.Transcript.GroupToolCallsOn(),
-		NoPromptPin:     !st.Config.Transcript.PinPromptOn(),
-		NoEditGroups:    !st.Config.Transcript.GroupEditsOn(),
-		NoAdvisorGroups: !st.Config.Transcript.GroupAdvisorOn(),
-		NoAgentGroups:   !st.Config.Transcript.GroupAgentsOn(),
-		NoRunFolds:      !st.Config.Transcript.FoldRunsOn(),
-		Mouse:           st.Config.TUI.MouseOn(),
-		Title:           st.Config.TUI.TitleOn(),
-		FileLinks:       st.Config.TUI.FileLinksMode(),
-		NoSkillMentions: !st.Config.TUI.SkillMentionsOn(),
+		Details:         preview.Config.TUI.Details,
+		NoToolGroups:    !preview.Config.Transcript.GroupToolCallsOn(),
+		NoPromptPin:     !preview.Config.Transcript.PinPromptOn(),
+		NoEditGroups:    !preview.Config.Transcript.GroupEditsOn(),
+		NoAdvisorGroups: !preview.Config.Transcript.GroupAdvisorOn(),
+		NoAgentGroups:   !preview.Config.Transcript.GroupAgentsOn(),
+		NoRunFolds:      !preview.Config.Transcript.FoldRunsOn(),
+		Mouse:           preview.Config.TUI.MouseOn(),
+		Title:           preview.Config.TUI.TitleOn(),
+		FileLinks:       preview.Config.TUI.FileLinksMode(),
+		NoSkillMentions: !preview.Config.TUI.SkillMentionsOn(),
 		Terminal: term.Options{
-			SyncInMultiplexer: st.Config.TUI.SyncInMultiplexer,
-			KeepBlanks:        st.Config.TUI.KeepBlanks,
-			StatusApp:         statusApp(st.Config.TUI.ProgramStatusOn()),
+			SyncInMultiplexer: preview.Config.TUI.SyncInMultiplexer,
+			KeepBlanks:        preview.Config.TUI.KeepBlanks,
+			StatusApp:         statusApp(preview.Config.TUI.ProgramStatusOn()),
 		},
 		History:    &prompts,
 		Version:    buildVersion(),
-		Advisor:    tuiAdvisor(st.Engine, st.Options.Settings.Provider),
+		Advisor:    advisor,
 		Config:     tuiConfig(inputs(cmd), newSettings.newKeys),
 		SaveConfig: tuiSaveConfig(ctx, cmd),
-		Images:     &images.Store{Dir: images.DirIn(st.StateDir)},
+		Images:     &images.Store{Dir: images.DirIn(preview.StateDir)},
 		Clipboard:  clipboard.System(),
 		PasteText:  clipboard.SystemTextReader().ReadText,
 		CopyText:   clipboard.SystemWriter().WriteText,
 		// ctrl+g refuses a draft directory these roots expose.
-		WritableRoots: st.Sandbox.WritableRoots,
+		WritableRoots: preview.Sandbox.WritableRoots,
 		OpenPaged: func(ctx context.Context, id string) (*session.Session, session.HistoryPage, error) {
 			in := inputs(cmd)
 			in.SessionRef, in.NewSessionID, in.Interactive = id, "", true
@@ -168,14 +172,14 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 			return activeModels.Load().Catalog(ctx, provider, models.OnlineIfUncached)
 		},
 		Windows:  func(model string) (int64, bool) { return activeModels.Load().Window(model) },
-		Usage:    st.Usage, // read after each run and on /status, never on a timer
-		Activity: func() (map[string]int, error) { return store.ActivityIn(ctx, st.StateDir, time.Now(), 7*12) },
+		Usage:    preview.Usage, // read after each run and on /status, never on a timer
+		Activity: func() (map[string]int, error) { return store.ActivityIn(ctx, preview.StateDir, time.Now(), 7*12) },
 		// Each /status and /usage reads only the runs that changed since.
 		Cache: func(id string) ([]cachestats.Attributed, error) {
-			return store.CacheStats(ctx, st.StateDir, id, cacheReader)
+			return store.CacheStats(ctx, preview.StateDir, id, cacheReader)
 		},
 		Sessions: func() ([]session.Info, error) {
-			return store.Picker(ctx, st.StateDir)
+			return store.Picker(ctx, preview.StateDir)
 		},
 	}
 	exit, err := bubble.Run(ctx, deps)
