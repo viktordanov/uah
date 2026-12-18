@@ -69,6 +69,7 @@ os.replace(sys.argv[1] + ".tmp", sys.argv[1])
 srv.serve_forever()
 PY
 portfile="$out/refuse.port.$$"
+rm -f "$portfile"
 python3 -I "$out/refuse.py" "$portfile" &
 server=$!
 disown "$server" # cleanup stops it; no job notice
