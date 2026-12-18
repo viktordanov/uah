@@ -1,0 +1,53 @@
+// Baseline probe, copied into internal/engine/embedded/ by ../baseline.sh.
+// Not built in the repository.
+package embedded
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/viktordanov/uah-core/harness/llm"
+
+	"github.com/viktordanov/uah/internal/review"
+)
+
+// baselineInput is a request input with calls tool calls of 600-byte
+// arguments, 1,500-byte results, a short answer after each and a user
+// message every 40 calls: about 1 MB at 1,500 calls.
+func baselineInput(calls int) []llm.Item {
+	in := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: strings.Repeat("s", 22000)}}}
+	arg := `{"command":"` + strings.Repeat("x", 600) + `"}`
+	for i := range calls {
+		if i%40 == 0 {
+			in = append(in, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: strings.Repeat("u", 400)}})
+		}
+		id := fmt.Sprintf("call-%d", i)
+		in = append(in,
+			llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: id, Name: "Bash", Arguments: arg}},
+			llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: strings.Repeat("o", 1500)}}}},
+			llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant, Text: strings.Repeat("a", 200)}})
+	}
+
+	return in
+}
+
+// BenchmarkBaselineReviewView is the auto-reviewer's per-request hook
+// that every run installs (wiring.go: view.openRun), auto-review on or
+// off. A request calls it once as sent; the stored response rebuilds the
+// view once more. A change that skips the hook when auto-review is off
+// should say so and report 0 for that configuration.
+func BenchmarkBaselineReviewView(b *testing.B) {
+	for _, n := range []int{300, 1500} {
+		in := baselineInput(n)
+		b.Run(fmt.Sprintf("calls=%d", n), func(b *testing.B) {
+			tr := newTranscript(review.DefaultLimits)
+			sending, _, _ := tr.openRun()
+			b.ReportAllocs()
+			for b.Loop() {
+				sending(context.Background(), llm.Request{Input: in})
+			}
+		})
+	}
+}

@@ -1,0 +1,176 @@
+// Baseline probe, copied into tools/perf/perf/ by ../baseline.sh. Not
+// built in the repository.
+package perf
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/sandbox"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// baselineShells are the shells measured; a missing one is skipped.
+var baselineShells = []string{"/bin/sh", "/bin/zsh", "/opt/homebrew/bin/fish"}
+
+// BenchmarkBaselineLaunch is uah's wrapped launch (sandbox.Shell) and a
+// plain one of `<shell> -c true`, with the real HOME so each shell reads
+// the owner's startup files as a session's commands do.
+func BenchmarkBaselineLaunch(b *testing.B) {
+	realHome := os.Getenv("BASELINE_REAL_HOME")
+	for _, sh := range baselineShells {
+		if _, err := os.Stat(sh); err != nil {
+			continue
+		}
+		for _, wrapped := range []bool{false, true} {
+			b.Run(fmt.Sprintf("shell=%s/sandboxed=%v", filepath.Base(sh), wrapped), func(b *testing.B) {
+				p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: b.TempDir(), TempDir: b.TempDir()}
+				bin := sh
+				if wrapped {
+					if !Sandboxed(p.Workspace) {
+						b.Skip("workspace-write sandbox unavailable")
+					}
+					var err error
+					bin, err = sandbox.Shell(b.TempDir(), p, sandbox.EnvPolicy{}, sh)
+					require.NoError(b, err)
+				}
+				for b.Loop() {
+					cmd := exec.CommandContext(b.Context(), bin, "-c", "true")
+					cmd.Dir = p.Workspace
+					cmd.Env = []string{"HOME=" + realHome, "PATH=/opt/homebrew/bin:/usr/bin:/bin", "SHELL=" + sh}
+					if err := cmd.Run(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkBaselineCommands is BenchmarkRuntimeCommands with the shell
+// from BASELINE_SHELL (default /bin/sh) and, when BASELINE_REAL_HOME is
+// set, the real HOME without the scratch XDG directories, so a shell reads
+// its startup files as in a session. UAH_HOME and CODEX_HOME stay in the
+// scratch home.
+func BenchmarkBaselineCommands(b *testing.B) {
+	isolateFixture(b)
+	shell := os.Getenv("BASELINE_SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	realHome := os.Getenv("BASELINE_REAL_HOME")
+	for _, count := range []int{1, 8} {
+		b.Run(fmt.Sprintf("shell=%s/calls=%d", filepath.Base(shell), count), func(b *testing.B) {
+			cmds := make([]string, count)
+			for i := range cmds {
+				cmds[i] = probeCommand
+			}
+			var tools time.Duration
+			var syncs int64
+			for b.Loop() {
+				b.StopTimer()
+				e, err := NewEnv(b.TempDir())
+				require.NoError(b, err)
+				if e.Yolo {
+					e.Close()
+					b.Skip("workspace-write sandbox unavailable")
+				}
+				require.NoError(b, os.Setenv("SHELL", shell))
+				if realHome != "" {
+					require.NoError(b, os.Setenv("HOME", realHome))
+					for _, k := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+						require.NoError(b, os.Unsetenv(k)) // the shell's own startup files, as in a session
+					}
+				}
+				s, _, err := e.Open(b.Context(), "", true)
+				require.NoError(b, err)
+				_, err = Turn(s, "Ready?")
+				require.NoError(b, err)
+				e.LLM.Script(fakellm.Reply{Commands: cmds}, fakellm.Reply{Text: "Done."})
+				runtime.GC()
+				synced := embedded.SessionSyncs()
+				b.StartTimer()
+				events, err := Turn(s, "Run the checks.")
+				b.StopTimer()
+				require.NoError(b, err)
+				syncs += embedded.SessionSyncs() - synced
+				start, end := toolSpan(b, events, count)
+				tools += end.Sub(start)
+				require.NoError(b, s.Close())
+				e.Close()
+				b.StartTimer()
+			}
+			b.ReportMetric(ms(b.Elapsed())/float64(b.N), "turn-ms/op")
+			b.ReportMetric(ms(tools)/float64(b.N), "tools-ms/op")
+			b.ReportMetric(float64(syncs)/float64(b.N), "log-syncs/op")
+		})
+	}
+}
+
+// TestBaselineSubagentPrefix spawns one fresh child and writes, as JSON
+// to BASELINE_OUT, how much of the child's first request repeats the
+// parent's latest request from its start: the part a provider's prefix
+// cache can serve. Tools come first in the prompt, so different tools
+// make the shared prefix zero. Tokens are bytes / 4.
+func TestBaselineSubagentPrefix(t *testing.T) {
+	out := os.Getenv("BASELINE_OUT")
+	if out == "" {
+		t.Skip("BASELINE_OUT unset")
+	}
+	isolateFixture(t)
+	e, err := NewEnv(t.TempDir())
+	require.NoError(t, err)
+	defer e.Close()
+	s, _, err := e.Open(t.Context(), "", true)
+	require.NoError(t, err)
+	defer s.Close()
+	e.LLM.Script(fakellm.Reply{Calls: []fakellm.Call{{Name: spawnAgent, Args: `{"message":"CHILD-N look"}`}}}, waitAll(), fakellm.Reply{Text: "done"})
+	e.LLM.Route("CHILD-N", fakellm.Reply{Text: "nothing to do"})
+	_, err = Turn(s, "spawn one")
+	require.NoError(t, err)
+	reqs := e.LLM.Requests()
+	parent := reqs[0]
+	var child *fakellm.Request
+	for i := range reqs {
+		if len(reqs[i].UserTexts) > 0 && bytes.HasPrefix([]byte(reqs[i].UserTexts[0]), []byte("CHILD-N")) {
+			child = &reqs[i]
+		}
+	}
+	require.NotNil(t, child, "no child request")
+	size := func(items []json.RawMessage) (n int) {
+		for _, it := range items {
+			n += len(it)
+		}
+		return n
+	}
+	total := size(child.ToolDefs) + size(child.Input)
+	sameTools := len(child.ToolDefs) == len(parent.ToolDefs)
+	for i := 0; sameTools && i < len(child.ToolDefs); i++ {
+		sameTools = bytes.Equal(child.ToolDefs[i], parent.ToolDefs[i])
+	}
+	shared := 0
+	if sameTools {
+		shared = size(child.ToolDefs)
+		for i := 0; i < len(child.Input) && i < len(parent.Input) && bytes.Equal(child.Input[i], parent.Input[i]); i++ {
+			shared += len(child.Input[i])
+		}
+	}
+	res := map[string]any{
+		"child_tools": len(child.ToolDefs), "parent_tools": len(parent.ToolDefs), "same_tools": sameTools,
+		"child_bytes": total, "shared_prefix_bytes": shared,
+		"cached_tokens_est": shared / 4, "uncached_tokens_est": (total - shared) / 4,
+	}
+	b, err := json.Marshal(res)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(out, b, 0o600))
+}
