@@ -220,7 +220,9 @@ func TestAutoReviewAfterClear(t *testing.T) {
 			require.Len(t, reviews, 1)
 			require.Contains(t, reviews[0], "Inspect Notes")
 			require.NotContains(t, reviews[0], "control Notes freely", "the discarded authorization")
-			if !rewind {
+			if rewind {
+				require.Contains(t, reviews[0], "Hello", "the earlier run's input the rewind kept")
+			} else {
 				require.NotContains(t, reviews[0], "Hello")
 			}
 			require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))

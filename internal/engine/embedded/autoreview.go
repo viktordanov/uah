@@ -83,6 +83,8 @@ type transcript struct {
 	// lastSeq is the store sequence of the last one recorded.
 	inputs  []recordedInput
 	lastSeq sessionstore.Sequence
+	// observed is the last store sequence the transcript saw.
+	observed sessionstore.Sequence
 	// pending are the turn requests sent whose responses the session has
 	// not stored yet, oldest first; runs counts the runs that sent them.
 	pending []sentRequest
@@ -144,6 +146,9 @@ func newTranscript(limits review.Limits) *transcript {
 // external input and each answered question, and makes a stored
 // response's request the view.
 func (t *transcript) record(_ coresession.ID, item sessionstore.Item) {
+	t.mu.Lock()
+	t.observed = max(t.observed, item.Sequence)
+	t.mu.Unlock()
 	switch v := item.Data.(type) {
 	case inbox.Input:
 		if v.Kind != inbox.InputExternal {
@@ -178,6 +183,20 @@ func (t *transcript) seed(items []sessionstore.Item, hides func(uint64) bool) {
 			t.record("", it)
 		}
 	}
+}
+
+// resume starts a run whose store held items up to opened: when the
+// transcript did not see all of them (the session was reopened, another
+// process ran it, or a run failed to start after storing its inputs), it
+// cannot tell whose the unseen inputs are, so it forgets every input and
+// answer, and no earlier message is the user's.
+func (t *transcript) resume(opened sessionstore.Sequence) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.observed != opened {
+		t.inputs, t.answers, t.answerOrder = nil, nil, nil
+	}
+	t.observed, t.lastSeq = opened, opened
 }
 
 // pruneLocked forgets the inputs and answers a rewind hid.
@@ -557,6 +576,12 @@ func (t *transcript) answersLocked(items []llm.Item, seq sessionstore.Sequence) 
 	}
 	at := map[[sha256.Size]byte][]int{}
 	names := map[string]string{} // each call ID's latest call's tool
+	calls := map[string]int{}    // how many calls have each ID
+	for _, item := range items {
+		if v, ok := item.Data.(llm.ToolCall); ok && item.Type == llm.ItemToolCall {
+			calls[v.CallID]++
+		}
+	}
 	for i, item := range items {
 		switch v := item.Data.(type) {
 		case llm.ToolCall:
@@ -564,7 +589,9 @@ func (t *transcript) answersLocked(items []llm.Item, seq sessionstore.Sequence) 
 				names[v.CallID] = v.Name
 			}
 		case llm.ToolResult:
-			if item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName {
+			// A result whose call ID more than one call has may not be the
+			// question's: it verifies nothing.
+			if item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName && calls[v.CallID] == 1 {
 				d := resultKey(v)
 				at[d] = append(at[d], i)
 			}

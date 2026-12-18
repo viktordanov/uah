@@ -267,10 +267,11 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// records them, before any request can carry them, and takes a request
 	// as its view when the store records the response, before the
 	// prefetcher starts its calls' decisions.
-	// The run's first inputs were stored before the observer. Inputs from
-	// before the session was reopened are not recorded: their provenance
-	// is unknown (an older release, a subagent's parent model), so they
-	// are never the user's.
+	// The run's first inputs were stored before the observer. Inputs the
+	// transcript did not see stored (from before the session was reopened,
+	// another process's run, a failed start) are never the user's: their
+	// provenance is unknown (an older release, a subagent's parent model).
+	view.resume(s.opened)
 	view.seed(s.early, s.cuts.Hides)
 	viewID := s.store.AddObserver(view.record)
 	snapshotID := s.store.AddObserver(prefetch.snapshot)

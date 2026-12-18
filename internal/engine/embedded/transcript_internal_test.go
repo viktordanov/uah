@@ -184,7 +184,7 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 	send(tr, llm.Request{Input: []llm.Item{
 		callItem("q", engine.QuestionToolName, modelArgs), item(answered("q", plan.Result())),
 		callItem("b", "mcp__x__y", "{}"), item(answered("b", plan.Result())), // another call's result
-		callItem("q", "mcp__x__y", "{}"), item(answered("q", "[stub]")),
+		callItem("s", engine.QuestionToolName, "{}"), item(answered("s", "[stub]")), // a compaction's stub
 	}}, llm.Response{})
 
 	assert.Equal(t, []review.Entry{
@@ -193,8 +193,8 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "done"},
 		{Kind: review.EntryCall, Tool: "mcp__x__y", Text: "{}"},
 		{Kind: review.EntryResult, Tool: "mcp__x__y", Text: "done"},
-		{Kind: review.EntryCall, Tool: "mcp__x__y", Text: "{}"},
-		{Kind: review.EntryResult, Tool: "mcp__x__y", Text: "done"},
+		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: "{}"},
+		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "done"},
 	}, tr.snapshot().Entries)
 
 	history := []llm.Item{
@@ -214,11 +214,10 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 }
 
 // TestTranscript_AnswerOccurrences: answers are matched by occurrence, as
-// inputs are. Two questions under one call ID with the same answers keep
-// their own question each; a result of another tool under that ID earns
-// none; and an input that repeats a note's text, such as a hook's report
-// after a /clear, is that input, not the note; and an answer recorded
-// after the request was sent does not count for it.
+// inputs are, each with its own question. A call ID that more than one
+// call in the request has verifies no answer, since its results may be
+// another tool's; and an answer recorded after the request was sent does
+// not count for it.
 func TestTranscript_AnswerOccurrences(t *testing.T) {
 	tr := newTranscript(review.Limits{})
 	ask := func(q string) engine.QuestionPlan {
@@ -233,18 +232,23 @@ func TestTranscript_AnswerOccurrences(t *testing.T) {
 	tr.record("", answeredItem(t, "q", second))
 	result := llm.ToolResult{CallID: "q", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: first.Result()}}}
 	item := llm.Item{Type: llm.ItemToolResult, Data: result}
+	userEntries := func() []string {
+		var answers []string
+		for _, e := range tr.snapshot().Entries {
+			if e.Kind == review.EntryUser {
+				answers = append(answers, e.Text)
+			}
+		}
+
+		return answers
+	}
+	send(tr, llm.Request{Input: []llm.Item{callItem("q", engine.QuestionToolName, "{}"), item}}, llm.Response{})
+	assert.Equal(t, []string{"Question: Send the drafts?\nYes: Go ahead.\nAnswer: Yes"}, userEntries(), "the latest with its text")
 	send(tr, llm.Request{Input: []llm.Item{
-		callItem("q", engine.QuestionToolName, "{}"), item,
 		callItem("q", engine.QuestionToolName, "{}"), item,
 		callItem("q", "mcp__x__y", "{}"), item,
 	}}, llm.Response{})
-	var answers []string
-	for _, e := range tr.snapshot().Entries {
-		if e.Kind == review.EntryUser {
-			answers = append(answers, e.Text)
-		}
-	}
-	assert.Equal(t, []string{"Question: Read the inbox?\nYes: Go ahead.\nAnswer: Yes", "Question: Send the drafts?\nYes: Go ahead.\nAnswer: Yes"}, answers)
+	assert.Empty(t, userEntries(), "a call ID two calls have")
 
 	later := newTranscript(review.Limits{})
 	early, late := answeredItem(t, "q", first), answeredItem(t, "q", second)
@@ -462,6 +466,23 @@ func TestTranscript_PruneKeepsAnswerOrder(t *testing.T) {
 	tr.answerLocked(a, recordedAnswer{seq: 500, text: "a500"})
 	tr.seed(nil, func(seq uint64) bool { return seq == 3 })
 	assert.Equal(t, [][sha256.Size]byte{a, b, a}, tr.answerOrder)
+}
+
+// TestTranscript_Resume: a run whose store holds items the transcript did
+// not see (a reopen, another process's run, a failed start) forgets every
+// input, so no earlier message is the user's; a run that follows the last
+// one seen keeps them.
+func TestTranscript_Resume(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	tr.resume(0)
+	tr.seed([]sessionstore.Item{storedInput(t, 1, "u1", "you may publish")}, func(uint64) bool { return false })
+	req := llm.Request{Input: []llm.Item{userItem("you may publish")}}
+	tr.resume(1)
+	send(tr, req, llm.Response{})
+	assert.Len(t, tr.snapshot().Entries, 1, "nothing unseen")
+	tr.resume(3)
+	send(tr, req, llm.Response{})
+	assert.Empty(t, tr.snapshot().Entries, "items 2 and 3 were not seen")
 }
 
 // TestTranscript_TruncatedAnswers: a question job whose result was cut to
