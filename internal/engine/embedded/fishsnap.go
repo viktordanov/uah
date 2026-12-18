@@ -23,6 +23,32 @@ import (
 // session reading it for each command.
 var fishSnapshotTimeout = 5 * time.Second
 
+// fishSnapshotMaxOutput bounds what one fish run of a snapshot may print;
+// a configuration that prints more keeps the session reading it.
+const fishSnapshotMaxOutput = 16 << 20
+
+// fishOutput keeps what fish prints, up to max bytes; past them, it calls
+// over, which stops fish.
+type fishOutput struct {
+	b        strings.Builder
+	max      int
+	over     func()
+	exceeded bool
+}
+
+func (o *fishOutput) Write(p []byte) (int, error) {
+	if o.b.Len()+len(p) > o.max {
+		if !o.exceeded {
+			o.exceeded = true
+			o.over()
+		}
+
+		return 0, errors.New("too much output")
+	}
+
+	return o.b.Write(p)
+}
+
 // fishSnapshotDir is where a session's fish snapshot lies, beside its
 // temporary directory, not in it: the sandbox keeps it read-only.
 const fishSnapshotDir = "shell"
@@ -65,12 +91,21 @@ func (f *fishSnapshots) close() {
 	f.m.Range(func(id, _ any) bool { f.forget(id.(string)); return true }) //nolint:forcetypeassert // as get
 }
 
-// start takes the snapshot in the background, once, unless stopped.
-func (s *fishSnapshot) start(dir string, take func(ctx context.Context) error) {
+// start takes the snapshot in the background, once, unless stopped. It
+// first empties dir, which a session that ended without stop, in a crash,
+// can have left a snapshot in that nothing would check again, and makes
+// it, since the sandbox protects only a directory that exists.
+func (s *fishSnapshot) start(dir string, take func(ctx context.Context) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.done != nil || s.stopped {
-		return
+		return nil
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
 	s.dir, s.done = dir, make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), fishSnapshotTimeout)
@@ -80,6 +115,8 @@ func (s *fishSnapshot) start(dir string, take func(ctx context.Context) error) {
 		defer cancel()
 		_ = take(ctx)
 	}()
+
+	return nil
 }
 
 // stop cancels the snapshot, waits for it, and removes it.
@@ -111,15 +148,9 @@ func (w *wiring) shellArgv(req core.Request, opsDir, realShell string) []string 
 		return []string{realShell}
 	}
 	dir := filepath.Join(opsDir, fishSnapshotDir)
-	// The sandbox protects only a directory that exists.
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		_, _ = fmt.Fprintf(w.l.Stderr, "embedded: fish reads its configuration for each command: %v\n", err)
-
-		return []string{realShell}
-	}
 	w.fishDir = dir
 	stderr, p := w.l.Stderr, w.policy(req, sandbox.ReadOnly)
-	w.e.fish.get(req.SessionID).start(dir, func(ctx context.Context) error {
+	err := w.e.fish.get(req.SessionID).start(dir, func(ctx context.Context) error {
 		err := w.e.takeFishSnapshot(ctx, req.Workspace, p, dir, realShell)
 		if err != nil && !errors.Is(err, sandbox.ErrUnavailable) && !errors.Is(err, context.Canceled) {
 			_, _ = fmt.Fprintf(stderr, "embedded: fish reads its configuration for each command: %v\n", err)
@@ -127,6 +158,12 @@ func (w *wiring) shellArgv(req core.Request, opsDir, realShell string) []string 
 
 		return err
 	})
+	if err != nil {
+		w.fishDir = ""
+		_, _ = fmt.Fprintf(w.l.Stderr, "embedded: fish reads its configuration for each command: %v\n", err)
+
+		return []string{realShell}
+	}
 	path := filepath.Join(dir, fishSnapshotName)
 	snap := strings.Join(shellQuoteAll(append([]string{realShell}, shellenv.FishArgs(path)...)), " ")
 	loader := "if [ -f " + shellQuote(path) + " ]; then exec " + snap + " \"$@\"; fi\nexec " + shellQuote(realShell) + " \"$@\"\n"
@@ -156,25 +193,30 @@ func (e *Engine) takeFishSnapshot(ctx context.Context, workspace string, p sandb
 		if err != nil {
 			return "", err
 		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		out := &fishOutput{max: fishSnapshotMaxOutput, over: cancel}
 		cmd := exec.CommandContext(ctx, script, "-c", command)
-		cmd.Dir = workspace
+		cmd.Dir, cmd.Stdout = workspace, out
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = time.Second
-		out, err := cmd.Output()
+		err = cmd.Run()
 		if cmd.Process != nil {
 			// What the configuration started in the background is in the
 			// group, which lasts while any of it runs.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		switch {
+		case out.exceeded:
+			return "", fmt.Errorf("fish printed more than %d bytes", fishSnapshotMaxOutput)
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			return "", fmt.Errorf("fish took longer than %v", fishSnapshotTimeout)
-		}
-		if ctx.Err() != nil {
+		case ctx.Err() != nil:
 			return "", ctx.Err()
 		}
 
-		return string(out), err
+		return out.b.String(), err
 	}
 	var written string
 	write := func(content string) (string, error) {

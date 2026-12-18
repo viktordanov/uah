@@ -75,7 +75,8 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 
 // fishDumpCommand prints every variable, with its flags and its values
 // escaped for fish (PWD first, which set --names leaves out), then every
-// function that is loaded or fish's own: its name and, with details,
+// event handler in the order fish runs them, then every function that
+// is loaded or fish's own: its name and, with details,
 // where it came from and, unless fish loads it from a file named for it
 // in fish_function_path or it is fish's own, its definition. It empties
 // fish_function_path first, so listing and asking load none of the
@@ -93,6 +94,8 @@ for __uah_n in (set --names)
     set -q $__uah_n[1]; and printf '\x1f%s' (string escape --style=script -- $$__uah_n)
     printf '\x1e'
 end
+printf '\x1d'
+functions --handlers
 printf '\x1d'
 set -l __uah_path $fish_function_path
 set -g fish_function_path
@@ -135,6 +138,9 @@ type fishFunc struct {
 type fishState struct {
 	vars  map[string]fishVar
 	funcs map[string]fishFunc
+	// handlers is what functions --handlers lists: each event's handlers,
+	// in the order they run.
+	handlers string
 }
 
 const pathVar = "PATH"
@@ -173,11 +179,12 @@ func fishDump(ctx context.Context, run FishRun, args []string, details bool) (fi
 
 func parseFishDump(out string) (fishState, bool) {
 	body, _, complete := strings.Cut(out, "\x1c")
-	vars, funcs, ok := strings.Cut(body, "\x1d")
-	if !complete || !ok {
+	vars, rest, ok := strings.Cut(body, "\x1d")
+	handlers, funcs, ok2 := strings.Cut(rest, "\x1d")
+	if !complete || !ok || !ok2 {
 		return fishState{}, false
 	}
-	state := fishState{vars: map[string]fishVar{}, funcs: map[string]fishFunc{}}
+	state := fishState{vars: map[string]fishVar{}, funcs: map[string]fishFunc{}, handlers: handlers}
 	for record := range strings.SplitSeq(vars, "\x1e") {
 		if record == "" {
 			continue
@@ -257,12 +264,17 @@ func fishScript(base, conf fishState) (string, error) {
 	basePath, confPath := base.vars[pathVar], conf.vars[pathVar]
 	b.WriteString("set -l __uah_path\nfor __uah_p in $PATH\n    contains -- $__uah_p " + strings.Join(basePath.values, " ") +
 		"; or set -a __uah_path $__uah_p\nend\nset -gx PATH $__uah_path " + strings.Join(confPath.values, " ") + "\nset -e __uah_path __uah_p\n")
-	// Functions go in name order: two handlers of one event run in that
-	// order, which can differ from the configuration's.
-	for _, name := range slices.Sorted(maps.Keys(conf.funcs)) {
+	handlers := conf.handlerNames()
+	for _, name := range conf.functionOrder() {
 		f := conf.funcs[name]
 		if f.body == "" {
-			continue // one fish_function_path, or fish itself, loads
+			if handlers[name] {
+				// The configuration loaded it from its file, which defined
+				// the handler: load it the same way, in its turn.
+				fmt.Fprintf(&b, "functions -q -- %s\n", fishQuote(name))
+			}
+
+			continue // otherwise fish_function_path, or fish itself, loads it when called
 		}
 		if fishWhere.MatchString(f.body) {
 			return "", fmt.Errorf("%w: function %s asks for its file", ErrFishSnapshot, name)
@@ -292,6 +304,9 @@ func (s fishState) differs(got fishState, snapshot string) string {
 			return "variable " + name
 		}
 	}
+	if got.handlers != s.handlers {
+		return "event handlers"
+	}
 	// A function the snapshot defines comes from it; any other, such as
 	// one the configuration did not change, from where it came before, if
 	// it is loaded yet: one a file defines beside the function it is named
@@ -307,6 +322,44 @@ func (s fishState) differs(got fishState, snapshot string) string {
 	}
 
 	return ""
+}
+
+// functionOrder is the order the snapshot defines the functions in:
+// event handlers as fish runs them, since fish runs one event's handlers
+// in the order they were defined, then the others by name. A handler
+// fish loaded from its file is in it though the dump left it out.
+func (s fishState) functionOrder() []string {
+	var order []string
+	seen := map[string]bool{}
+	for line := range strings.Lines(s.handlers) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] == "Event" {
+			continue
+		}
+		if name := fields[len(fields)-1]; !seen[name] {
+			seen[name] = true
+			order = append(order, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.funcs)) {
+		if !seen[name] {
+			order = append(order, name)
+		}
+	}
+
+	return order
+}
+
+// handlerNames are the functions that handle an event.
+func (s fishState) handlerNames() map[string]bool {
+	names := map[string]bool{}
+	for line := range strings.Lines(s.handlers) {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] != "Event" {
+			names[fields[len(fields)-1]] = true
+		}
+	}
+
+	return names
 }
 
 // fishName reports whether name is a variable name fish accepts, so it

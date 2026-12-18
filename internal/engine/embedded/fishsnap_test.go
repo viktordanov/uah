@@ -151,6 +151,11 @@ func TestEmbedded_FishReadsItsConfigurationWhenTheSnapshotTimesOut(t *testing.T)
 		fakellm.Reply{Commands: []string{fishProbe("second.txt")}},
 		fakellm.Reply{Text: "done"},
 	)
+	// A snapshot an earlier process of the session left, in a crash, is
+	// not read.
+	shell := filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell")
+	require.NoError(t, os.MkdirAll(shell, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(shell, "snapshot.fish"), []byte("set -gx SNAP_VAR stale\n"), 0o600))
 	// The first command runs while the snapshot waits; the second after it
 	// timed out.
 	_, err := e.s.Submit("probe")
@@ -170,7 +175,7 @@ func TestEmbedded_FishReadsItsConfigurationWhenTheSnapshotTimesOut(t *testing.T)
 	runs, err := os.ReadFile(filepath.Join(temp, "config-runs"))
 	require.NoError(t, err)
 	assert.Greater(t, strings.Count(string(runs), "run"), 2, "the snapshot that timed out ran it, and each command again")
-	entries, err := os.ReadDir(filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell"))
+	entries, err := os.ReadDir(shell)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "no snapshot")
 }

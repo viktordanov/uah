@@ -81,6 +81,9 @@ function inline_fn
 end
 umask 0077
 set -g fish_read_limit 12345
+function z_handler --on-event snap_event; echo z; end
+functions -q m_handler
+function a_handler --on-event snap_event; echo a; end
 function ls
     echo my ls
 end
@@ -90,6 +93,9 @@ end
 `)
 	write("conf.d/plugin.fish", "function _plugin_hidden; echo hidden; end\nalias greet 'echo hello'\n")
 	write("functions/autoloaded.fish", "function autoloaded; echo autoloaded; end\n")
+	// A handler in a function file the configuration loads, after the
+	// configuration's own z_handler and before its a_handler.
+	write("functions/m_handler.fish", "function m_handler --on-event snap_event; echo m; end\n")
 	// A function file nothing calls, whose top-level code must not run.
 	unused := filepath.Join(home, "unused-ran")
 	write("functions/unused.fish", "touch "+unused+"\nfunction unused; end\n")
@@ -102,7 +108,7 @@ end
 	path, err := shellenv.FishSnapshot(t.Context(), fishRun(t, fish, env...), writeTo(t.TempDir()))
 	require.NoError(t, err)
 	args := append(shellenv.FishArgs(path), "-c",
-		`echo $SNAP_EXPORTED; count $snap_list; printf '[%s]' $snap_list; echo; inline_fn x; _plugin_hidden; greet; autoloaded; echo $snap_universal; contains -- `+bin+` $PATH; and echo on-path; env | string match 'SNAP_DIRS=*'; umask; ls; echo $fish_read_limit`)
+		`echo $SNAP_EXPORTED; count $snap_list; printf '[%s]' $snap_list; echo; inline_fn x; _plugin_hidden; greet; autoloaded; echo $snap_universal; contains -- `+bin+` $PATH; and echo on-path; env | string match 'SNAP_DIRS=*'; umask; ls; echo $fish_read_limit; emit snap_event`)
 	cmd := exec.Command(fish, args...)
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.Output()
@@ -120,6 +126,9 @@ SNAP_DIRS=/one /two
 0077
 my ls
 12345
+z
+m
+a
 `, string(out))
 	assert.NoFileExists(t, unused, "the snapshot loads no function file nothing calls")
 }
