@@ -20,10 +20,12 @@ var literalInterpreter = regexp.MustCompile(`^(?:python(?:3(?:\.[0-9]+)?)?|node)
 // dataStages are the commands another pipeline stage may run, by bare
 // name: they read and print data, and neither run code from their input
 // or arguments, as an interpreter, env, xargs, find, sed or awk can, nor
-// write files the interpreter could load, as tee can. uah runs only as
-// uah tool.
+// write files the interpreter could load, as tee, sort -o or uniq can
+// (rg --pre and sort --compress-program run programs). uah runs only as
+// uah tool. jq -f reads a jq program from a file, but jq can neither run
+// a program nor write a file, so it stays.
 var dataStages = []string{
-	"uah", "cat", "echo", "printf", "jq", "grep", "head", "tail", "sort", "uniq", "cut", "tr", "wc", "column", "rg",
+	"uah", "cat", "echo", "printf", "jq", "grep", "head", "tail", "cut", "tr", "wc", "column",
 }
 
 // absoluteCommand is a bare absolute path to a command.
@@ -65,12 +67,12 @@ var leadingOptions = map[string][]string{
 // what the interpreter's name resolves to or what runs before its code;
 // a sequence could (a function, alias, hash, PATH or NODE_OPTIONS set
 // first), so it gets no exemption. A command that does not parse gets
-// none either. Matches of the inline-code patterns in these spans do not
+// none either, nor one with a comment (hasComment). Matches of the inline-code patterns in these spans do not
 // count (unreadableCommand); the code itself is still scanned by the
 // other patterns.
 func literalCode(command string) []span {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
-	if err != nil || len(file.Stmts) != 1 {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true)).Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) != 1 || hasComment(file) {
 		return nil
 	}
 	calls := pipelineCalls(file.Stmts[0])
@@ -109,6 +111,23 @@ func dataStage(args []*syntax.Word) bool {
 	}
 
 	return true
+}
+
+// hasComment reports whether a command has a comment. A shell ends a
+// comment at a newline even after a backslash, but joined continuations
+// and the parser both fold the next line into it, which would hide a
+// statement.
+func hasComment(file *syntax.File) bool {
+	found := len(file.Last) > 0
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if _, ok := node.(*syntax.Comment); ok {
+			found = true
+		}
+
+		return !found
+	})
+
+	return found
 }
 
 // notPlainWord reports a word that is neither bare nor plain
