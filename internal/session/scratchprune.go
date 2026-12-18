@@ -223,6 +223,10 @@ func (t scratchTree) same(u scratchTree) bool {
 type scratchBytes struct {
 	seen  map[diskIdentity]bool
 	bytes int64
+	// since is when the removal's measurement began: an entry changed
+	// since then, such as by a process that outlived its session, stops
+	// the removal. A file whose other link it removed changed too.
+	since time.Time
 }
 
 func (c *scratchBytes) add(id diskIdentity, size int64, linked bool) {
@@ -363,15 +367,16 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 }
 
 // noteEmptied holds a note for the next run of each session whose
-// scratch it emptied, also in part, so the agent learns that the files
-// it kept in $TMPDIR are gone (Sidecar.holdScratchNote). It writes once
-// per session, after all of the session's scratch: the note changes the
-// sidecar, which the family's locks guard. It locks the family again,
-// so a session that opened since gets no note, as for a cancelled pass.
+// $TMPDIR (TempDirName, not the reviewer's) it emptied, also in part, so
+// the agent learns that the files it kept there are gone
+// (Sidecar.holdScratchNote). It writes once per session, after all of
+// the scratch: the note changes the sidecar, which the family's locks
+// guard. It locks the family again, so a session that opened since gets
+// no note.
 func (out *ScratchPrune) noteEmptied(sessions *os.File, idx cacheIndex, at time.Time) error {
 	var ids []string
 	for _, item := range out.Items {
-		if item.Action == cacheDeleted || item.Action == cacheInterrupted && item.Removed > 0 {
+		if item.scratch == TempDirName && (item.Action == cacheDeleted || item.Action == cacheInterrupted && item.Removed > 0) {
 			ids = append(ids, item.Session)
 		}
 	}
@@ -393,11 +398,25 @@ func noteScratchEmptied(sessions *os.File, idx cacheIndex, id string, at time.Ti
 		return errors.New(reason)
 	}
 
-	return updateSidecar(sessions.Name(), id, func(sc *Sidecar) bool {
+	err := updateSidecar(sessions.Name(), id, func(sc *Sidecar) bool {
 		sc.holdScratchNote(at)
 
 		return true
 	})
+	if err != nil {
+		return err
+	}
+	// The next note may lock this family again, and the note changed
+	// nothing the index read but the sidecar's stamp.
+	stamp, err := recordStamp(sessions, id+sidecarSuffix)
+	if err != nil {
+		return err
+	}
+	sc := idx.sidecars[id]
+	sc.stamp = stamp
+	idx.sidecars[id] = sc
+
+	return nil
 }
 
 // clean locks the session's family again, checks that the family and the
@@ -411,7 +430,7 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 		return nil
 	}
 	current := scratchCurrent(ctx, sessions, idx, item.Session, &locks)
-	dir, ok := item.reopen(ctx, sessions, cutoff)
+	dir, since, ok := item.reopen(ctx, sessions, cutoff)
 	if !ok {
 		return nil
 	}
@@ -423,7 +442,7 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 	if !remove {
 		return nil
 	}
-	removed, err := removeScratch(dir, current)
+	removed, err := removeScratch(dir, since, current)
 	item.Removed, item.Action = removed, cacheDeleted
 	switch {
 	case errors.Is(err, errScratchChanged) && ctx.Err() == nil:
@@ -441,32 +460,35 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 
 // reopen opens the scratch directory again under the family's locks and
 // measures it: it must be the directory discovery measured, as it was,
-// and still older than cutoff. A detached process can still write it.
-func (item *ScratchItem) reopen(ctx context.Context, sessions *os.File, cutoff time.Time) (*os.File, bool) {
+// and still older than cutoff. A detached process can still write it,
+// so it also returns when the measurement began: the removal stops at an
+// entry changed since then (scratchBytes.since).
+func (item *ScratchItem) reopen(ctx context.Context, sessions *os.File, cutoff time.Time) (*os.File, time.Time, bool) {
+	since := time.Now()
 	dir, err := openScratch(sessions, item.Session, item.scratch)
 	if err != nil {
-		return nil, false
+		return nil, since, false
 	}
 	tree, err := measureScratch(ctx, dir)
 	_ = dir.Close()
 	if err != nil || !tree.same(item.tree) {
-		return nil, false
+		return nil, since, false
 	}
 	if !tree.last.Before(cutoff) {
 		item.Reason = cacheTooRecent
-		return nil, false
+		return nil, since, false
 	}
 	// A fresh descriptor reads the directory from its start.
 	dir, err = openScratch(sessions, item.Session, item.scratch)
 	if err != nil {
-		return nil, false
+		return nil, since, false
 	}
 	if info, err := dir.Stat(); err != nil || diskID(info) != tree.dir {
 		_ = dir.Close()
-		return nil, false
+		return nil, since, false
 	}
 
-	return dir, true
+	return dir, since, true
 }
 
 // scratchRecheck is how often a removal checks the whole store, not only
@@ -561,7 +583,7 @@ func openScratchIn(op *os.File, scratch string) (*os.File, error) {
 // managed cache, and returns the bytes of the regular files it unlinked,
 // counted as measureScratch counts them. It never follows a link, and it
 // stops when current reports a change.
-func removeScratch(dir *os.File, current func() bool) (int64, error) {
+func removeScratch(dir *os.File, since time.Time, current func() bool) (int64, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(int(dir.Fd()), &st); err != nil {
 		return 0, err
@@ -574,7 +596,7 @@ func removeScratch(dir *os.File, current func() bool) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var count scratchBytes
+	count := scratchBytes{since: since}
 	err = removeDirEntries(dir, st, skip, &count, current)
 
 	return count.bytes, err
@@ -595,6 +617,9 @@ func removeScratchEntry(parent *os.File, name string, device int64, skip diskIde
 		return errScratchChanged
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		if !count.seen[id] && !time.Unix(st.Ctim.Unix()).Before(count.since) {
+			return errScratchChanged // new or changed since the scratch was measured
+		}
 		if err := unix.Unlinkat(fd, name, 0); err != nil {
 			return ignoreGone(err)
 		}

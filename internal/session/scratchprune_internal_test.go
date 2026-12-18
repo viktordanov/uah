@@ -236,7 +236,8 @@ func TestRemoveScratchStopsWhenTheSessionChanges(t *testing.T) {
 	require.NoError(t, err)
 	defer f.Close()
 	calls := 0
-	removed, err := removeScratch(f, func() bool { calls++; return calls <= 1 })
+	since := time.Now()
+	removed, err := removeScratch(f, since, func() bool { calls++; return calls <= 1 })
 	require.ErrorIs(t, err, errScratchChanged)
 	assert.Equal(t, int64(2), removed, "one entry goes before the change is seen")
 	left, err := os.ReadDir(dir)
@@ -245,10 +246,30 @@ func TestRemoveScratchStopsWhenTheSessionChanges(t *testing.T) {
 	again, err := os.Open(dir)
 	require.NoError(t, err)
 	defer again.Close()
-	removed, err = removeScratch(again, func() bool { return true })
+	removed, err = removeScratch(again, since, func() bool { return true })
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), removed)
 	assert.FileExists(t, filepath.Join(dir, cacheRoot, "keep"))
+}
+
+func TestRemoveScratchStopsAtAFileChangedSinceTheMeasurement(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cacheWrite(t, filepath.Join(dir, "sub", "old"), "12")
+	since := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	// A process that outlived its session writes after the measurement,
+	// with an old modification time, as an archive's extraction can.
+	fresh := filepath.Join(dir, "sub", "fresh")
+	cacheWrite(t, fresh, "new")
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(fresh, old, old))
+	f, err := os.Open(dir)
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = removeScratch(f, since, func() bool { return true })
+	require.ErrorIs(t, err, errScratchChanged)
+	assert.FileExists(t, fresh)
 }
 
 // scratchPass runs PruneScratch's discovery, lets change alter the store,
@@ -396,4 +417,26 @@ func TestPruneScratchRetriesAfterAnInterruption(t *testing.T) {
 	assert.NotEmpty(t, scratchItem(t, out, filepath.Join("sessions", "operations", "stopped", TempDirName)).Reason)
 	assert.FileExists(t, f.payload, "a cache that cannot be found is never taken for scratch")
 	assert.FileExists(t, filepath.Join(temp, "more"))
+}
+
+func TestPruneScratchNotesEveryEmptiedTMPDIR(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	age := 30 * 24 * time.Hour
+	old := time.Now().Add(-age)
+	parent := cacheSession(t, state, "parent", "", age)
+	cacheSession(t, state, "child", "parent", age)
+	cacheSession(t, state, "reviewed", "", age)
+	sessions := parent.sessions
+	for _, dir := range []string{TempDir(sessions, "parent"), TempDir(sessions, "child"), ReviewTempDir(sessions, "reviewed")} {
+		cacheWrite(t, filepath.Join(dir, "build", "app"), "hello")
+		ageTree(t, dir, old)
+	}
+
+	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: time.Hour, Delete: true})
+	require.NoError(t, err, "a note for the parent leaves the child's family current")
+	assert.Equal(t, int64(15), out.Removed)
+	assert.Len(t, scratchNotes(t, sessions, "parent"), 1)
+	assert.Len(t, scratchNotes(t, sessions, "child"), 1)
+	assert.Empty(t, scratchNotes(t, sessions, "reviewed"), "the reviewer's scratch is not the session's $TMPDIR")
 }
