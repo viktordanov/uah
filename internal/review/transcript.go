@@ -155,11 +155,19 @@ func render(entries []numbered, dropped int, task bool, l Limits) string {
 	return b.String()
 }
 
+// oneLine escapes the line breaks of untrusted text.
+var oneLine = strings.NewReplacer("\r\n", `\n`, "\n", `\n`, "\r", `\r`, "\u2028", `\u2028`, "\u2029", `\u2029`, "\x85", `\x85`)
+
 // line is an entry as the reviewer reads it.
 func line(e numbered, l Limits) string {
 	text := e.Text
 	if limit := l.entryBytes(e.Kind); e.cutAt == 0 || e.cutAt != limit {
 		text = truncate(strings.TrimSpace(text), limit)
+	}
+	if e.Kind != EntryUser {
+		// A call's or result's text is untrusted: on one line, it cannot
+		// start an entry of its own, such as a user line.
+		text = oneLine.Replace(text)
 	}
 	switch e.Kind {
 	case EntryUser:

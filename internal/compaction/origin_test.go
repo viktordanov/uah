@@ -81,3 +81,18 @@ func TestShortenedMessagesAreUahs(t *testing.T) {
 		}
 	}
 }
+
+// TestOrphanResult reads back a note's call ID and output, and only from a
+// note compaction wrote.
+func TestOrphanResult(t *testing.T) {
+	note := orphanNote(llm.ToolResult{CallID: "c1", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "line one\nline two"}}})
+	id, output, ok := OrphanResult(note.Data.(llm.Message))
+	if !ok || id != "c1" || output != "line one\nline two" {
+		t.Fatalf("OrphanResult = %q, %q, %v", id, output, ok)
+	}
+	same := note.Data.(llm.Message)
+	same.Origin = ""
+	if _, _, ok := OrphanResult(same); ok {
+		t.Fatal("a user's message with a note's words is not a note")
+	}
+}

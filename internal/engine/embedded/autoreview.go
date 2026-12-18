@@ -23,6 +23,7 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
@@ -104,11 +105,13 @@ type transcript struct {
 	answers     map[[sha256.Size]byte][]recordedAnswer
 	answerOrder [][sha256.Size]byte
 	// calls are the call IDs the transcript saw, in a request's input or
-	// a stored response's output; reused are those more than one call had,
-	// so a result under one may be any of them and verifies no answer. A
-	// rewind, a clear or a reopen forgets neither: an ID once reused stays
-	// so. callOrder and reusedOrder bound them.
-	calls       map[string]bool
+	// a stored response's output, with the tool (the question tool once
+	// any call with the ID was a question); reused are those more than one
+	// call had, so a result under one may be any of them and verifies no
+	// answer. A rewind, a clear or a reopen forgets neither: an ID once
+	// reused stays so. callOrder and reusedOrder bound them, and an ID
+	// either forgets loses its answers, so none outlives its provenance.
+	calls       map[string]string
 	callOrder   []string
 	reused      map[string]bool
 	reusedOrder []string
@@ -142,8 +145,9 @@ type recordedInput struct {
 // recordedAnswer is an answered question's text for the reviewer, and the
 // store sequence of its job's status.
 type recordedAnswer struct {
-	seq  sessionstore.Sequence
-	text string
+	seq    sessionstore.Sequence
+	text   string
+	callID string
 }
 
 // sentRequest is a turn request's input, with its response's ID and
@@ -300,7 +304,7 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 		t.mu.Lock()
 		if seq == 0 || seq > t.lastSeq {
 			t.lastSeq = max(t.lastSeq, seq)
-			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text})
+			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text, callID: status.CallID})
 		}
 		t.mu.Unlock()
 	}
@@ -528,19 +532,23 @@ func (t *transcript) callsLocked(items []llm.Item, fresh bool) {
 		if !ok || item.Type != llm.ItemToolCall {
 			continue
 		}
-		if here[v.CallID] || (fresh && t.calls[v.CallID]) {
+		name, known := t.calls[v.CallID]
+		if here[v.CallID] || (fresh && known) {
 			t.reuseLocked(v.CallID)
 		}
 		here[v.CallID] = true
-		if !t.calls[v.CallID] {
+		if name != engine.QuestionToolName {
 			if t.calls == nil {
-				t.calls = map[string]bool{}
+				t.calls = map[string]string{}
 			}
-			t.calls[v.CallID] = true
+			t.calls[v.CallID] = v.Name
+		}
+		if !known {
 			t.callOrder = append(t.callOrder, v.CallID)
 			if drop := len(t.callOrder) - keepCalls; drop > 0 {
 				for _, id := range t.callOrder[:drop] {
 					delete(t.calls, id)
+					t.forgetAnswersLocked(id)
 				}
 				t.callOrder = slices.Delete(t.callOrder, 0, drop)
 			}
@@ -560,8 +568,23 @@ func (t *transcript) reuseLocked(id string) {
 	if drop := len(t.reusedOrder) - keepCalls; drop > 0 {
 		for _, old := range t.reusedOrder[:drop] {
 			delete(t.reused, old)
+			t.forgetAnswersLocked(old)
 		}
 		t.reusedOrder = slices.Delete(t.reusedOrder, 0, drop)
+	}
+}
+
+// forgetAnswersLocked drops the answers recorded under callID.
+func (t *transcript) forgetAnswersLocked(callID string) {
+	dropped := map[[sha256.Size]byte]bool{}
+	for k, as := range t.answers {
+		if as[0].callID == callID {
+			dropped[k] = true
+			delete(t.answers, k)
+		}
+	}
+	if len(dropped) > 0 {
+		t.answerOrder = slices.DeleteFunc(t.answerOrder, func(k [sha256.Size]byte) bool { return dropped[k] })
 	}
 }
 
@@ -609,6 +632,8 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 		case llm.Message:
 			if e := users[i]; e != nil {
 				add(*e, e.Text)
+			} else if e, ok := t.orphanAnswerLocked(v); ok {
+				add(e, "orphan", e.Text)
 			}
 		case llm.ToolCall:
 			if item.Type != llm.ItemToolCall {
@@ -620,21 +645,9 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 			if item.Type != llm.ItemToolResult {
 				continue
 			}
-			call := calls[v.CallID]
-			answer := answers[i]
-			if answer != "" {
-				add(review.Entry{Kind: review.EntryUser, Text: answer}, "answer", v.CallID, answer)
+			for _, e := range t.resultEntriesLocked(v, calls[v.CallID].Name, answers[i]) {
+				add(e.Entry, e.identity...)
 			}
-			if text := resultText(v); answer == "" && call.Name == engine.QuestionToolName && text != "" {
-				// An answer the transcript cannot verify is still what the
-				// main agent reads: the reviewer gets it as the question's
-				// result, untrusted, so a restriction in it is not lost,
-				// and an approval in it authorizes nothing.
-				add(review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: text}, v.CallID, text)
-
-				continue
-			}
-			add(review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: cmp.Or(t.details[v.CallID], "done")}, v.CallID)
 		}
 	}
 	// Keep the short results the view can still show.
@@ -740,6 +753,44 @@ func (t *transcript) answersLocked(items []llm.Item, inputLen int, seq sessionst
 	}
 
 	return answers
+}
+
+// identified is an entry with its identity in the view's chain.
+type identified struct {
+	review.Entry
+
+	identity []string
+}
+
+// resultEntriesLocked are a result's entries: the verified answer it
+// carries, if any, then the result. An answer the transcript cannot verify
+// is still what the main agent reads: the reviewer gets it as the
+// question's result, untrusted, so a restriction in it is not lost, and an
+// approval in it authorizes nothing.
+func (t *transcript) resultEntriesLocked(r llm.ToolResult, tool, answer string) []identified {
+	if answer != "" {
+		return []identified{
+			{review.Entry{Kind: review.EntryUser, Text: answer}, []string{"answer", r.CallID, answer}},
+			{review.Entry{Kind: review.EntryResult, Tool: tool, Text: cmp.Or(t.details[r.CallID], "done")}, []string{r.CallID}},
+		}
+	}
+	if text := resultText(r); tool == engine.QuestionToolName && text != "" {
+		return []identified{{review.Entry{Kind: review.EntryResult, Tool: tool, Text: text}, []string{r.CallID, text}}}
+	}
+
+	return []identified{{review.Entry{Kind: review.EntryResult, Tool: tool, Text: cmp.Or(t.details[r.CallID], "done")}, []string{r.CallID}}}
+}
+
+// orphanAnswerLocked is a compaction's note of a question's result whose
+// call the summary covers, as that question's untrusted result: a
+// restriction in the answer still reaches the reviewer.
+func (t *transcript) orphanAnswerLocked(m llm.Message) (review.Entry, bool) {
+	id, output, ok := compaction.OrphanResult(m)
+	if !ok || t.calls[id] != engine.QuestionToolName || output == "" {
+		return review.Entry{}, false
+	}
+
+	return review.Entry{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: output}, true
 }
 
 // resultText is a result's text outputs, one per line.

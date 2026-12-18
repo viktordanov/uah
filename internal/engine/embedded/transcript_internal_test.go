@@ -223,7 +223,9 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 		return ok && strings.Contains(m.Text, "Answer") || ok && strings.Contains(m.Text, `"answers"`)
 	}), "the result became a note")
 	send(tr, llm.Request{Input: note}, llm.Response{})
-	assert.Empty(t, tr.snapshot().Entries, "a compaction's note of a result whose call it covered is uah's")
+	// A compaction's note of a result whose call it covered is uah's: never
+	// the user's answer, but the reviewer still reads it, untrusted.
+	assert.Equal(t, []review.Entry{{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: plan.Result()}}, tr.snapshot().Entries)
 }
 
 // TestTranscript_AnswerOccurrences: answers are matched by occurrence, as
@@ -815,4 +817,47 @@ func TestTranscript_ReusedCallIDRewound(t *testing.T) {
 	require.Len(t, entries, 2)
 	assert.Equal(t, review.EntryResult, entries[1].Kind)
 	assert.Contains(t, entries[1].Text, "never publish this", "the restriction reaches the reviewer")
+}
+
+// TestTranscript_OrphanedQuestionResult: a compaction that covers a
+// question's call but keeps its result writes the result as a note; the
+// reviewer reads the answer in it as the question's untrusted result, so a
+// restriction in it is not lost. A message with the same words that
+// compaction did not write is nothing of the kind.
+func TestTranscript_OrphanedQuestionResult(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	send(tr, llm.Request{Input: []llm.Item{userItem("start")}}, llm.Response{Output: []llm.Item{callItem("x", engine.QuestionToolName, "{}")}})
+	tr.input(1, "u1", "publish the release")
+	words := "Output of the earlier tool call x, which the summary covers:\n{\"answers\":{\"go\":{\"answers\":[\"never publish\"]}}}"
+	note := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: words, Origin: compaction.Origin}}
+	send(tr, llm.Request{Input: []llm.Item{compaction.SummaryMessage("..."), userItem("publish the release"), note, userItem(words)}}, llm.Response{})
+	assert.Equal(t, []review.Entry{
+		{Kind: review.EntryUser, Text: "publish the release"},
+		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: `{"answers":{"go":{"answers":["never publish"]}}}`},
+	}, tr.snapshot().Entries)
+}
+
+// TestTranscript_EvictedCallForgetsAnswers: once the transcript forgets a
+// call ID (keepCalls), the answers recorded under it go too, so a later
+// call that reuses the ID cannot revive one.
+func TestTranscript_EvictedCallForgetsAnswers(t *testing.T) {
+	yes := engine.QuestionPlan{
+		Questions: []engine.Question{{ID: "go", Question: "Publish?", Options: []engine.QuestionOption{{Label: "Yes", Description: "Publishes."}}}},
+		Answers:   engine.Answers{"go": {Answers: []string{"Yes"}}},
+	}
+	tr := newTranscript(review.Limits{})
+	send(tr, llm.Request{Input: []llm.Item{userItem("go")}}, llm.Response{Output: []llm.Item{callItem("x", engine.QuestionToolName, "{}")}})
+	answer(tr, answeredItem(t, "x", yes))
+	churn := make([]llm.Item, 0, keepCalls)
+	for i := range keepCalls {
+		churn = append(churn, callItem(fmt.Sprintf("c%d", i), "Bash", "{}"))
+	}
+	tr.mu.Lock()
+	tr.callsLocked(churn, false)
+	tr.mu.Unlock()
+	send(tr, llm.Request{Input: []llm.Item{userItem("next")}}, llm.Response{Output: []llm.Item{callItem("x", engine.QuestionToolName, `{"refused":true}`)}})
+	send(tr, llm.Request{Input: []llm.Item{callItem("x", engine.QuestionToolName, `{"refused":true}`), questionResult("x", yes)}}, llm.Response{})
+	for _, e := range tr.snapshot().Entries {
+		assert.NotEqual(t, review.EntryUser, e.Kind, "an answer outlived its call ID: %+v", e)
+	}
 }

@@ -4,7 +4,7 @@
 The auto-reviewer is Codex's "auto-review" (guardian): a model judges an action that needs approval before anyone is asked, and may run read-only commands first. Each session keeps one review conversation, and each review appends only what the session did since the last one. It fails closed, and a circuit breaker hands the choice back to the user after repeated denials.
 
 <!-- memoria:export id="summary" -->
-Before a user is asked to approve an action, the auto-reviewer judges it with Codex's review policy, from the user's messages and answers (trusted) and the tool calls and their results without output (untrusted), and may run read-only commands in the read-only sandbox first. A session's reviews continue one conversation, each sending only what is new since the last; the reviewer allows or denies with a reason, denies when the review fails, and leaves the choice to the user after three denials in a row.
+Before a user is asked to approve an action, the auto-reviewer judges it with Codex's review policy, from the user's messages and answers (trusted) and the tool calls and their results without output (untrusted, each kept on one line with its line breaks escaped, so none can pass for a user's line), and may run read-only commands in the read-only sandbox first. A session's reviews continue one conversation, each sending only what is new since the last; the reviewer allows or denies with a reason, denies when the review fails, and leaves the choice to the user after three denials in a row.
 <!-- /memoria:export -->
 
 1. [How a review runs](#how-a-review-runs)

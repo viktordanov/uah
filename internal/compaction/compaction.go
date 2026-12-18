@@ -517,9 +517,31 @@ func orphanNote(r llm.ToolResult) llm.Item {
 
 	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{
 		Role:   llm.RoleUser,
-		Text:   fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
+		Text:   fmt.Sprintf(orphanPrefix+"%s"+orphanSuffix+"%s", r.CallID, strings.Join(text, "\n")),
 		Origin: Origin,
 	}}
+}
+
+const (
+	orphanPrefix = "Output of the earlier tool call "
+	orphanSuffix = ", which the summary covers:\n"
+)
+
+// OrphanResult is the call ID and output of a note compaction wrote for a
+// result whose call the summary covers (orphanNote); ok is false for any
+// other message, also one with the same words that compaction did not
+// write. What it returns is a tool's output: untrusted.
+func OrphanResult(m llm.Message) (callID, output string, ok bool) {
+	if m.Origin != Origin || m.Role != llm.RoleUser {
+		return "", "", false
+	}
+	rest, ok := strings.CutPrefix(m.Text, orphanPrefix)
+	if !ok {
+		return "", "", false
+	}
+	callID, output, ok = strings.Cut(rest, orphanSuffix)
+
+	return callID, output, ok
 }
 
 // CoverableKeeping is Coverable leaving the last calls tool calls, with
