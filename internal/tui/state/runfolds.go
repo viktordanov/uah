@@ -118,8 +118,9 @@ func (s *State) refold(runID string, now bool) {
 	}
 	f := &RunFold{RunID: runID, Expanded: expanded, Wall: s.Items[end].Wall}
 	folds := func(it *Item) bool {
-		// A call ID a later run uses again keeps the earlier run's place.
-		return foldable(it) && (it.run == "" || it.run == "run:"+runID)
+		// A call ID a later run uses again keeps the earlier run's place,
+		// and an answer the model went on from is a message like others.
+		return (foldable(it) || it.Kind == KindAssistant) && (it.run == "" || it.run == "run:"+runID)
 	}
 	for i := lo; i < hi; i++ {
 		if folds(&s.Items[i]) {
@@ -162,9 +163,9 @@ func (f *RunFold) count(it *Item) {
 // foldHead is where in items [lo, hi) the header can start: after the
 // user's message, which a replay puts after the run's start and anything
 // uah sent the model with it; live, it comes before the run. A message
-// after the first call steers, and does not move the header.
+// after the first turn started steers, and does not move the header.
 func (s *State) foldHead(lo, hi int) int {
-	for i := lo; i < hi && s.Items[i].Kind != KindTool; i++ {
+	for i := lo; i < hi && s.Items[i].Kind != KindTool && s.Items[i].Kind != KindTurn; i++ {
 		if s.Items[i].Kind == KindUser {
 			return i + 1
 		}

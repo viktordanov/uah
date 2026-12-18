@@ -212,6 +212,7 @@ func (s *State) stopCommands(g *ToolGroup) {
 }
 
 func (s *State) rebuildGroups(start, end int, expanded bool) {
+	var heads []int // skill lines outside the range that lose a call
 	for i := start; i < end; i++ {
 		if s.Items[i].group != nil {
 			s.Items[i].group = nil
@@ -229,12 +230,18 @@ func (s *State) rebuildGroups(start, end int, expanded bool) {
 			if !ok || s.Items[i].group == nil || s.Items[i].group != s.Items[head].group {
 				// Not through update, which would group the call again
 				// mid-rebuild; renameSkills takes its name off the line.
+				if ok && (head < start || head >= end) {
+					heads = append(heads, head)
+				}
 				s.Items[i].MergedInto = ""
 				s.redrawn(i)
 			}
 		}
 	}
 	s.renameSkills(start, end)
+	for _, h := range heads {
+		s.renameSkills(h, h+1)
+	}
 }
 
 // renameSkills lists each joined skill line's names again from the calls
@@ -415,8 +422,25 @@ func cmdReasoning(s *State, _ string) []Effect {
 		if s.Items[i].Kind != KindReasoning {
 			continue
 		}
-		if g := s.groupBefore(i); g != nil && s.Order(g.Last) > i {
+		if g := s.groupAcross(i); g != nil {
 			s.rebuildGroups(s.Order(g.First), s.Order(g.Last)+1, g.Expanded)
+		}
+	}
+
+	return nil
+}
+
+// groupAcross is the group that spans item i, whatever its kind: an edit
+// kept apart with a notice after i too.
+func (s *State) groupAcross(i int) *ToolGroup {
+	for j := i - 1; j >= 0; j-- {
+		switch it := &s.Items[j]; {
+		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug:
+			continue
+		case it.group != nil && s.Order(it.group.Last) > i:
+			return it.group
+		default:
+			return nil
 		}
 	}
 

@@ -180,7 +180,11 @@ func (s *State) put(it Item) {
 		prior := s.Items[i].group
 		s.Items[i] = it
 		s.syncGroup(i, prior, marks{})
-		s.refoldItem(&s.Items[i])
+		if f := s.Items[i].fold; f != nil && s.Items[i].run != "" && s.Items[i].run != "run:"+f.RunID {
+			s.refold(f.RunID, true) // another run's call now: out of the fold at once
+		} else {
+			s.refoldItem(&s.Items[i])
+		}
 		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)

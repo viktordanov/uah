@@ -664,3 +664,58 @@ func TestToolGroupsEditApartKeepsItsDecision(t *testing.T) {
 		}
 	}
 }
+
+// A declined desktop script is a denial, not a failure.
+func TestToolGroupsDeclinedDesktopScript(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"osascript x","computer_use":true}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "osascript x"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "computer use from this command not approved"})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Zero(t, g.Failed)
+	assert.Equal(t, 1, g.Denied)
+}
+
+// Showing reasoning splits an edit kept apart from the notice after the
+// summary.
+func TestToolGroupsReasoningSplitsAnEditApart(t *testing.T) {
+	s := inWorkspace()
+	s.NoEditGroups = true
+	s = fold(s, called("p", "apply_patch", "x"),
+		engine.PatchApplied{CallID: "p", Files: []patch.FileDiff{{Op: "add", Path: "a.txt", Added: 1}}},
+		core.ToolFinished{At: t0, CallID: "p", Name: "apply_patch", OK: true, Detail: "completed"},
+		core.ReasoningSummary{At: t0, Text: "Compact next."},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0.Add(time.Minute), Trigger: compaction.TriggerAuto, Summary: "S"})
+	compacted := func() state.Item {
+		for _, it := range s.Items {
+			if strings.HasPrefix(it.Text, "Context compacted") {
+				return it
+			}
+		}
+		t.Fatal("no compaction line")
+		return state.Item{}
+	}
+	notice := compacted()
+	require.NotNil(t, s.ToolGroup(&notice), "hidden reasoning joins them")
+	s, _ = apply(s, state.Submit{Text: "/reasoning"})
+	notice = compacted()
+	assert.Nil(t, s.ToolGroup(&notice))
+	assert.True(t, s.TranscriptVisible(&notice), "the summary splits them")
+}
+
+// A skill line in a later run that took in a reused call ID loses its name
+// when the call's old group is rebuilt.
+func TestToolGroupsReusedSkillOutsideTheRebuild(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"},
+		called("x", "Bash", `{"command":"go vet"}`), core.ToolFinished{At: t0, CallID: "x", Name: "Bash", OK: true},
+		core.RunFinished{At: t0, Result: core.Result{Request: core.Request{RunID: "r1", SessionID: "s"}, Status: core.StatusOK}},
+		core.RunStarted{At: t0, RunID: "r2", SessionID: "s"},
+		called("b", "SkillUse", `{"name":"one"}`), core.ToolFinished{At: t0, CallID: "b", OpID: "b", OK: true},
+		called("x", "SkillUse", `{"name":"two"}`))
+	if x := item(t, s, "call:x"); x.MergedInto == "" {
+		assert.NotContains(t, item(t, s, "call:b").Group, "two", "a name shown once")
+	}
+}

@@ -158,6 +158,7 @@ func (s *State) onFind(ev any) ([]Effect, bool) {
 
 		return nil, true
 	case FindStay:
+		s.stayOn = f.Key() // a run that waited on the search folds open around it
 		s.Find, s.Backtrack, s.Status = nil, nil, ""
 		s.Anchor, s.Scroll, s.NewBelow = e.At, e.Scroll, false
 		s.anchorLayout = layout{width: e.Width, details: s.Details, reasoning: s.ShowReasoning, noGroups: s.NoToolGroups, noFolds: s.NoRunFolds}

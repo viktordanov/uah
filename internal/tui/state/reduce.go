@@ -28,6 +28,10 @@ func Reduce(s State, ev any) (State, []Effect) {
 	if len(s.waitingFolds) > 0 {
 		s.foldWaiting()
 	}
+	if s.stayOn != "" {
+		s.revealFolded(s.stayOn)
+		s.stayOn = ""
+	}
 	s.follow()
 	s.fitHistory()
 	if len(s.unlinked) > 0 {

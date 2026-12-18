@@ -45,9 +45,10 @@ func (it *Item) NotRun() bool {
 }
 
 // refusal reports the engine's words for a call it did not run: a denied
-// command, edit or MCP call, and a declined Computer Use request.
+// command, edit or MCP call, a declined Computer Use request, and a
+// declined desktop script (script_access.go).
 func refusal(text string) bool {
-	for _, prefix := range []string{"not run:", "computer use not approved", "desktop app access not approved"} {
+	for _, prefix := range []string{"not run:", "computer use not approved", "desktop app access not approved", "computer use from this command not approved"} {
 		if strings.HasPrefix(text, prefix) {
 			return true
 		}

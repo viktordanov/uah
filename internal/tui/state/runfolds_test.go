@@ -380,3 +380,91 @@ func TestRunFoldAfterAClear(t *testing.T) {
 		core.RunFinished{At: t0, Result: runResult("r1")})
 	assert.NotNil(t, s.RunFold(&s.Items[s.Order("call:2")]))
 }
+
+// An answer the model went on from folds as a message.
+func TestRunFoldTakesEarlierAnswers(t *testing.T) {
+	evs := append(steeredRun(true), core.TurnStarted{At: t0, Turn: 3}, called("4", "Bash", `{"command":"go test ./..."}`), finishCommand(4),
+		core.AssistantMessage{At: t0, Text: "All done.", Final: true})
+	s := liveRun(evs)
+	f := s.RunFold(&s.Items[s.Order("call:1")])
+	require.NotNil(t, f)
+	assert.Equal(t, 2, f.Messages)
+	var shown []string
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == state.KindAssistant && s.TranscriptVisible(it) && it.Key != f.First {
+			shown = append(shown, it.Text)
+		}
+	}
+	assert.Equal(t, []string{"All done."}, shown)
+}
+
+// Live, a message sent before the first call but after the first turn
+// steers: the header stays before it, as on replay.
+func TestRunFoldEarlySteeringKeepsTheHeader(t *testing.T) {
+	send := func(id, text string) []any {
+		return []any{session.InputQueued{At: t0, Input: core.UserInput{ID: id, Text: text}}, session.InputSent{At: t0, IDs: []string{id}}}
+	}
+	run := []core.Event{
+		core.UserMessage{At: t0, ID: "m1", Text: "fix it"},
+		core.TurnStarted{At: t0, Turn: 1},
+		core.UserMessage{At: t0, ID: "m2", Text: "and test it"},
+		called("1", "Bash", `{"command":"go test ./..."}`), finishCommand(1),
+		core.AssistantMessage{At: t0, Text: "Done.", Final: true},
+	}
+	s := fold(inWorkspace(), send("m1", "fix it")...)
+	s = fold(s, core.RunStarted{At: t0, RunID: "r1", SessionID: "s"}, run[0], run[1])
+	s = fold(s, send("m2", "and test it")...)
+	for _, e := range run[2:] {
+		s = fold(s, e)
+	}
+	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
+	loaded, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{loadedRun("r1", run...)}})
+	live := s.RunFold(&s.Items[s.Order("call:1")])
+	replayed := loaded.RunFold(&loaded.Items[loaded.Order("call:1")])
+	require.NotNil(t, live)
+	require.NotNil(t, replayed)
+	assert.Less(t, s.Order(live.First), s.Order("msg:m2"), "live")
+	assert.Less(t, loaded.Order(replayed.First), loaded.Order("msg:m2"), "replay")
+}
+
+// A call ID a later run uses again leaves the earlier run's fold at once,
+// even while a selection holds that run.
+func TestRunFoldReusedCallUnderASelection(t *testing.T) {
+	s := liveRun(steeredRun(true))
+	final := ""
+	for i := range s.Items {
+		if s.Items[i].Final {
+			final = s.Items[i].Key
+		}
+	}
+	s.Selection = &state.Selection{Anchor: state.TextPos{Key: final, Line: 1}, Head: state.TextPos{Key: final, Line: 1}}
+	s = fold(s, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"}, called("2", "Bash", `{"command":"go generate"}`))
+	again := item(t, s, "call:2")
+	assert.Nil(t, s.RunFold(&again))
+	f := s.RunFold(&s.Items[s.Order("call:1")])
+	require.NotNil(t, f)
+	assert.Zero(t, f.Calls.Failed, "the old failure left with the call")
+}
+
+// A search that stays on a match in a run that waited on it leaves the
+// match in view when the run folds.
+func TestRunFoldStayOnAMatch(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, e := range steeredRun(true) {
+		s = fold(s, e)
+	}
+	key := ""
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == state.KindAssistant && !it.Final {
+			key = it.Key
+		}
+	}
+	s.Find = &state.TranscriptSearch{Query: "Looking", Keys: []string{key}, Browsing: true}
+	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
+	require.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]))
+	s = fold(s, state.FindStay{At: state.TextPos{Key: key, Line: 1}, Width: 80})
+	f := s.RunFold(&s.Items[s.Order("call:1")])
+	require.NotNil(t, f, "the run folds")
+	it := item(t, s, key)
+	assert.True(t, s.TranscriptVisible(&it), "open around the match")
+}

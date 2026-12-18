@@ -187,6 +187,9 @@ type State struct {
 	// waitingFolds are finished runs that fold once no selection or
 	// search match is in them (runfolds.go).
 	waitingFolds []string
+	// stayOn is the match a search stayed on, which the fold of a run that
+	// waited on the search leaves open.
+	stayOn string
 	// viewGen numbers the agent views opened (AgentView.Gen).
 	viewGen int
 	// View, when set, shows a subagent's transcript instead of the
