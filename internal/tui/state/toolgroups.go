@@ -291,6 +291,9 @@ func (s *State) joinRight(i int) {
 // adopt makes routine notice i a row of group g, which counts its marks.
 func (s *State) adopt(g *ToolGroup, i int) {
 	it := &s.Items[i]
+	if it.group == g {
+		return // a rebuild that took it in from the call before it
+	}
 	it.group = g
 	if s.Order(g.Last) < i {
 		g.Last = it.Key

@@ -164,7 +164,7 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 		return st.dim.Render("Running " + plural(g.Count, unit))
 	}
 	var status []string
-	if g.Approved > 0 && showApprovals {
+	if g.Approved > 0 {
 		status = append(status, st.dim.Render(fmt.Sprintf("%d approved", g.Approved)))
 	}
 	if g.Expanded && g.Active() > 0 {
@@ -190,9 +190,6 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 
 	return label + marks + suffix
 }
-
-// showApprovals adds a dim count of the approved calls to a group's header.
-var showApprovals = true
 
 // groupMarks are a group's failures in the error color and its denials in
 // the warning color, as bare numbers right after what it did.

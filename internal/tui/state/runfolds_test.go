@@ -208,6 +208,62 @@ func TestRunFoldWaitsForASelectionOrSearch(t *testing.T) {
 	assert.NotNil(t, s.RunFold(&s.Items[s.Order("call:1")]))
 }
 
+// Live, the user's message is put when it is sent, before the run starts,
+// and a message sent during the run is put where it arrives: the run folds
+// as its replay does.
+func TestRunFoldLiveOrder(t *testing.T) {
+	send := func(id, text string) []any {
+		return []any{session.InputQueued{At: t0, Input: core.UserInput{ID: id, Text: text}}, session.InputSent{At: t0, IDs: []string{id}}}
+	}
+	run := steeredRun(true)
+	s := fold(inWorkspace(), send("m1", "fix the build")...)
+	s = fold(s, core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for i, e := range run {
+		if i == 6 {
+			s = fold(s, send("m2", "skip the vendored tests")...)
+		}
+		s = fold(s, e)
+	}
+	s = fold(s, core.RunFinished{At: t0.Add(41 * time.Minute), Result: runResult("r1")})
+	f := s.RunFold(&s.Items[s.Order("call:1")])
+	require.NotNil(t, f, "the first call folds")
+	assert.Same(t, f, s.RunFold(&s.Items[s.Order("call:3")]))
+	assert.Equal(t, 3, f.Calls.Count)
+
+	loaded, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{{
+		Record: uaharness.RunRecord{Complete: true, Result: runResult("r1")},
+		Events: run,
+	}}})
+	keep := func(s state.State) []foldView {
+		var out []foldView
+		for _, v := range foldsOf(s) {
+			if v.Run || v.Key == "msg:m1" || v.Key == "msg:m2" {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	assert.Equal(t, keep(loaded), keep(s))
+}
+
+// A selection from the user's message to the final answer covers the
+// run, though neither end is in its fold.
+func TestRunFoldWaitsForASelectionAcrossIt(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, e := range steeredRun(true) {
+		s = fold(s, e)
+	}
+	final := ""
+	for i := range s.Items {
+		if s.Items[i].Final {
+			final = s.Items[i].Key
+		}
+	}
+	s.Selection = &state.Selection{Anchor: state.TextPos{Key: "msg:m1", Line: 1}, Head: state.TextPos{Key: final, Line: 1}}
+	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
+	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]))
+}
+
 func loadedRun(id string, evs ...core.Event) session.LoadedRun {
 	return session.LoadedRun{Record: uaharness.RunRecord{Complete: true, Result: runResult(id)}, Events: evs}
 }

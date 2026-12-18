@@ -480,3 +480,22 @@ func TestToolGroupsManualCompactionJoins(t *testing.T) {
 		called("2", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "2", At: t0}, finishCommand(2))
 	assert.Same(t, groupFor(t, &s, 1), groupFor(t, &s, 2))
 }
+
+// A rebuild counts a decision row once: the call before it takes it in,
+// and the row's own turn finds it there.
+func TestToolGroupsRegroupCountsDecisionsOnce(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", `{"command":"rm -rf build"}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "rm -rf build"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "not run: the user declined this command"},
+		called("3", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	require.Equal(t, 1, groupFor(t, &s, 1).Denied)
+	s = openConfig(t, s, "Group file edits")
+	s, _ = apply(s, state.ConfigEnter{})
+	s, _ = apply(s, state.ConfigEnter{})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3))
+	assert.Equal(t, 1, g.Denied)
+	assert.Zero(t, g.Failed, "the declined call never ran")
+}

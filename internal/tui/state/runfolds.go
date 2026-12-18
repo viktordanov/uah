@@ -2,12 +2,14 @@ package state
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/patch"
+	"github.com/viktordanov/uah/internal/session"
 )
 
 // RunFold is a finished run's work folded under one row, as Codex folds a
@@ -50,16 +52,20 @@ func foldable(it *Item) bool {
 	case KindAssistant:
 		return !it.Final
 	case KindNotice:
-		return it.Routine || it.Level == LevelDebug
+		// A message of uah's to the model (msg:), such as a subagent's
+		// notification, is the agent's work; other notices, such as a
+		// command's output or a subagent's question, stay.
+		return it.Routine || it.Level == LevelDebug || strings.HasPrefix(it.Key, "msg:") && it.Level == session.LevelInfo
 	}
 
 	return false
 }
 
-// runSpan is the run's items that can fold, [lo, hi): from after its
-// user message to before its final answer; end is its finish. ok is false
-// for a run that has not finished or ended without a final answer, which
-// stays open, as Codex's does.
+// runSpan is the run's items that can fold, [lo, hi): from its start to
+// before its final answer; end is its finish. The user's message is never
+// foldable, whether it came before the run's start (live) or after it
+// (replay). ok is false for a run that has not finished or ended without
+// a final answer, which stays open, as Codex's does.
 func (s *State) runSpan(runID string) (lo, hi, end int, ok bool) {
 	start, ok := s.index.at("run:" + runID)
 	if !ok {
@@ -71,10 +77,7 @@ func (s *State) runSpan(runID string) (lo, hi, end int, ok bool) {
 	}
 	lo, hi = start+1, -1
 	for i := start + 1; i < end; i++ {
-		switch it := &s.Items[i]; {
-		case it.Kind == KindUser && lo == start+1 && hi < 0:
-			lo = i + 1
-		case it.Kind == KindAssistant && it.Final:
+		if it := &s.Items[i]; it.Kind == KindAssistant && it.Final {
 			hi = i
 		}
 	}
@@ -166,15 +169,19 @@ func (s *State) setFoldOf(i int, f *RunFold) {
 }
 
 // marked reports whether the selection or a search match is in items
-// [lo, hi).
+// [lo, hi). A selection covers the items between its ends.
 func (s *State) marked(lo, hi int) bool {
 	in := func(key string) bool {
 		i, ok := s.index.at(key)
 
 		return ok && i >= lo && i < hi
 	}
-	if sel := s.Selection; sel != nil && (in(sel.Anchor.Key) || in(sel.Head.Key)) {
-		return true
+	if sel := s.Selection; sel != nil {
+		a, aok := s.index.at(sel.Anchor.Key)
+		h, hok := s.index.at(sel.Head.Key)
+		if aok && hok && min(a, h) < hi && max(a, h) >= lo || in(sel.Anchor.Key) || in(sel.Head.Key) {
+			return true
+		}
 	}
 
 	return s.Find != nil && slices.ContainsFunc(s.Find.Keys, in)
