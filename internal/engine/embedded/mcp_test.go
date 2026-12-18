@@ -152,10 +152,9 @@ func TestEmbedded_ComputerUseDirectResume(t *testing.T) {
 			}
 			reqs := e.llm.Requests()
 			require.Len(t, reqs, 3)
-			for _, name := range []string{"computer_use", "request_user_input"} {
-				_, offered := reqs[1].Tools[name]
-				assert.Equal(t, tc.main, offered, name)
-			}
+			_, offered := reqs[1].Tools["computer_use"]
+			assert.Equal(t, tc.main, offered, "computer_use")
+			assert.Contains(t, reqs[1].Tools, "request_user_input", "offered to a child too, and refused at the call")
 			if !tc.main {
 				assert.Contains(t, strings.Join(reqs[2].ToolOutputs, " "), "not available")
 			}

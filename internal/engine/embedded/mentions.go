@@ -55,7 +55,7 @@ func (w *wiring) mentionable(req core.Request) bool {
 		return false
 	}
 
-	return !slices.Contains(w.e.scope(req.SessionID).disallow(req.DisallowedTools), tool.SkillUseName)
+	return !slices.Contains(w.e.scope(req.SessionID).disallow(req.DisallowedTools, nil), tool.SkillUseName)
 }
 
 // skillMessages are developer messages with the skills text mentions, in

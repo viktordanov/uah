@@ -19,7 +19,7 @@ Research for ledger item 162, 2026-12-03. No product code changed. Paths are fro
 
 **A subagent's `request_user_input` is refused in two places.**
 
-- A plain child is not offered the tool (`offersQuestions`, `internal/engine/embedded/questiontool.go:117`). It can only ask its parent, in its final answer ([questions](questions.md#the-design), item 2).
+- A plain child is not offered the tool (`offersQuestions`, `internal/engine/embedded/questiontool.go:117`). It can only ask its parent, in its final answer ([questions](questions.md#the-design), item 2). Since 1.24.3 it is offered the tool, for its parent's prompt cache, and its call is refused.
 - A child started with `fork_context` is offered the tool. Thus its tools stay its parent's, and its first request keeps the parent's prompt cache. A call is refused with Codex's text, "request_user_input can only be used by the root thread" (`questiontool.go:41` and `:151`, with `root` set at `tools.go:92`). This copies Codex, which refuses every thread but the root ([questions](questions.md#what-codex-does)).
 
 **The root agent's question.**

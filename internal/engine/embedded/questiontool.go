@@ -109,23 +109,15 @@ func (r questionRegistry) Resolve(name string) (tool.Translator, bool) {
 }
 
 // offersQuestions reports whether the run's session gets the tool: with
-// Config.AskUser (a session a user drives), in the main agent's session;
-// in a subagent's session that has an asker (Options.AskUser, which the
-// subagents give a child only when [questions] subagents is on); and in a
-// child forked from it (Forker), which keeps its parent's tools so its
-// requests keep the parent's prompt cache, and without an asker is
+// Config.AskUser (a session a user drives), in the main agent's session
+// and in every subagent's. A subagent keeps its parent's tools so its
+// requests keep the parent's prompt cache. One with an asker
+// (Options.AskUser, which the subagents give a child only when
+// [questions] subagents is on) asks through its parent; one without is
 // refused at the call, as Codex refuses every thread but the root. A
 // scope or the request can leave it out.
 func (w *wiring) offersQuestions(req core.Request) bool {
-	if !w.e.cfg.AskUser || slices.Contains(req.DisallowedTools, engine.QuestionToolName) {
-		return false
-	}
-	if !w.childSession(req.SessionID) || w.askUser != nil {
-		return true
-	}
-	f, ok := w.e.cfg.Subagents.(interface{ Forked(sessionID string) bool })
-
-	return ok && f.Forked(req.SessionID)
+	return w.e.cfg.AskUser && !slices.Contains(req.DisallowedTools, engine.QuestionToolName)
 }
 
 func isSubagent(sessionID string) bool { return strings.HasPrefix(sessionID, session.SubagentIDPrefix) }

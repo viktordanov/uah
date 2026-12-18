@@ -81,20 +81,12 @@ func (r goalRegistry) Resolve(name string) (tool.Translator, bool) {
 }
 
 // offersGoals reports whether the run's session gets the goal tools: with
-// Config.Goals, in the main agent's session, and in a child forked from
-// it, which keeps its parent's tools so its requests keep the parent's
-// prompt cache, and is refused at the call. A scope or the request can
-// leave them out.
+// Config.Goals, in the main agent's session and in every subagent's,
+// which keeps its parent's tools so its requests keep the parent's prompt
+// cache, and is refused at the call (goalNotRoot). A scope or the request
+// can leave them out.
 func (w *wiring) offersGoals(req core.Request) bool {
-	if !w.e.cfg.Goals || slices.ContainsFunc(goal.ToolNames, func(n string) bool { return slices.Contains(req.DisallowedTools, n) }) {
-		return false
-	}
-	if !isSubagent(req.SessionID) {
-		return true
-	}
-	f, ok := w.e.cfg.Subagents.(interface{ Forked(sessionID string) bool })
-
-	return ok && f.Forked(req.SessionID)
+	return w.e.cfg.Goals && !slices.ContainsFunc(goal.ToolNames, func(n string) bool { return slices.Contains(req.DisallowedTools, n) })
 }
 
 // goalTranslator hands each call to the session, then submits its result
