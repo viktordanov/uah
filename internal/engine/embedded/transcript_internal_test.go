@@ -200,6 +200,45 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: want}}, tr.snapshot().Entries, "a compaction's note of the answer")
 }
 
+// TestTranscript_AnswerOccurrences: answers are matched by occurrence, as
+// inputs are. Two questions under one call ID with the same answers keep
+// their own question each; a result of another tool under that ID earns
+// none; and an input that repeats a note's text, such as a hook's report
+// after a /clear, is that input, not the note.
+func TestTranscript_AnswerOccurrences(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	ask := func(q string) engine.QuestionPlan {
+		return engine.QuestionPlan{
+			Questions: []engine.Question{{ID: "go", Question: q, Options: []engine.QuestionOption{{Label: "Yes", Description: "Go ahead."}}}},
+			Answers:   engine.Answers{"go": {Answers: []string{"Yes"}}},
+		}
+	}
+	first, second := ask("Read the inbox?"), ask("Send the drafts?")
+	require.Equal(t, first.Result(), second.Result())
+	tr.record("", answeredItem(t, "q", first))
+	tr.record("", answeredItem(t, "q", second))
+	result := llm.ToolResult{CallID: "q", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: first.Result()}}}
+	item := llm.Item{Type: llm.ItemToolResult, Data: result}
+	send(tr, llm.Request{Input: []llm.Item{
+		callItem("q", engine.QuestionToolName, "{}"), item,
+		callItem("q", engine.QuestionToolName, "{}"), item,
+		callItem("q", "mcp__x__y", "{}"), item,
+	}}, llm.Response{})
+	var answers []string
+	for _, e := range tr.snapshot().Entries {
+		if e.Kind == review.EntryUser {
+			answers = append(answers, e.Text)
+		}
+	}
+	assert.Equal(t, []string{"Question: Read the inbox?\nYes: Go ahead.\nAnswer: Yes", "Question: Send the drafts?\nYes: Go ahead.\nAnswer: Yes"}, answers)
+
+	send(tr, llm.Request{Input: []llm.Item{userItem(compaction.OrphanNoteText(result))}}, llm.Response{})
+	assert.Len(t, tr.snapshot().Entries, 1, "a compaction's note: the latest answer")
+	tr.input(1, session.InjectedIDPrefix+"report", compaction.OrphanNoteText(result))
+	send(tr, llm.Request{Input: []llm.Item{userItem(compaction.OrphanNoteText(result))}}, llm.Response{})
+	assert.Empty(t, tr.snapshot().Entries, "the report that repeats it")
+}
+
 // TestTranscript_InOrder shows the request's entries in its order,
 // numbered from its start, with the response's calls, so the call under
 // review is there; a result carries the call's short result.
@@ -339,6 +378,10 @@ func TestTranscript_OnlyStoredResponses(t *testing.T) {
 	assert.Equal(t, "but stop now", got[1].Text)
 	tr.stored("", llm.Response{Stop: llm.StopComplete})
 	assert.Equal(t, got, tr.snapshot().Entries, "a made-up response leaves the view")
+	base := tr.snapshot().Base
+	tr.stored("", llm.Response{ID: "lost", Output: []llm.Item{callItem("c3", "Bash", "open -a Mail")}})
+	assert.Empty(t, tr.snapshot().Entries, "calls whose request was lost are reviewed without context")
+	assert.NotEqual(t, base, tr.snapshot().Base)
 }
 
 // TestTranscript_TurnAndRun: with the turn known, a stored response takes

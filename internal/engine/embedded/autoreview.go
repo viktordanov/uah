@@ -87,9 +87,9 @@ type transcript struct {
 	pending []sentRequest
 	runs    uint64
 	// answers are the verified answers to the agent's questions, by the
-	// digest of the result or note that carries them, oldest first in
-	// answerOrder.
-	answers     map[[sha256.Size]byte]string
+	// digest of the result or note that carries them, each key's oldest
+	// first; answerOrder is their keys in the order recorded.
+	answers     map[[sha256.Size]byte][]string
 	answerOrder [][sha256.Size]byte
 	// details are the calls' short results, by call ID.
 	details map[string]string
@@ -199,18 +199,25 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 
 func (t *transcript) answerLocked(key [sha256.Size]byte, text string) {
 	if t.answers == nil {
-		t.answers = map[[sha256.Size]byte]string{}
+		t.answers = map[[sha256.Size]byte][]string{}
 	}
-	if _, ok := t.answers[key]; !ok {
-		t.answerOrder = append(t.answerOrder, key)
-	}
-	t.answers[key] = text
+	t.answers[key] = append(t.answers[key], text)
+	t.answerOrder = append(t.answerOrder, key)
 	if drop := len(t.answerOrder) - keepAnswers; drop > 0 {
 		for _, k := range t.answerOrder[:drop] {
-			delete(t.answers, k)
+			if t.answers[k] = t.answers[k][1:]; len(t.answers[k]) == 0 {
+				delete(t.answers, k)
+			}
 		}
 		t.answerOrder = slices.Delete(t.answerOrder, 0, drop)
 	}
+}
+
+// latest is which of n recorded things, oldest first, the j-th of k
+// occurrences in a request is: the last k, in order; negative when fewer
+// than k were recorded and it is one of the older occurrences.
+func latest(n, k, j int) int {
+	return n - k + j
 }
 
 // resultKey is the digest of a result as a request carries it: its call
@@ -354,9 +361,10 @@ func (t *transcript) seenLocked(p sentRequest) {
 
 // stored makes the request of a stored response the view, and drops the
 // requests held: the latest one sent for the response's turn, else, with
-// no turn known, the latest one with that very response. A response no
-// request was seen for, such as one a desktop hold made up, leaves the
-// view.
+// no turn known, the latest one with that very response. A response with
+// no calls that no request was seen for, such as one a desktop hold made
+// up, leaves the view; one with calls empties it, so the calls are
+// reviewed with no context rather than an earlier one.
 func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -373,6 +381,10 @@ func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 		t.pending = nil
 
 		return
+	}
+	if slices.ContainsFunc(resp.Output, func(it llm.Item) bool { return it.Type == llm.ItemToolCall }) {
+		t.viewLocked(nil, nil)
+		t.pending = nil
 	}
 }
 
@@ -411,13 +423,15 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 			same = true
 		}
 	}
-	users := t.usersLocked(input)
-	for i, item := range slices.Concat(input, output) {
+	items := slices.Concat(input, output)
+	users, inputs := t.usersLocked(input)
+	answers := t.answersLocked(items, inputs)
+	for i, item := range items {
 		switch v := item.Data.(type) {
 		case llm.Message:
 			if e := users[i]; e != nil {
 				add(*e, e.Text)
-			} else if answer := t.answers[sha256.Sum256([]byte(v.Text))]; answer != "" && item.Type == llm.ItemMessage && v.Role == llm.RoleUser {
+			} else if answer := answers[i]; answer != "" {
 				add(review.Entry{Kind: review.EntryUser, Text: answer}, "note", answer) // a compaction's note of an answered question
 			}
 		case llm.ToolCall:
@@ -431,7 +445,7 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 				continue
 			}
 			call := calls[v.CallID]
-			if answer := t.answers[resultKey(v)]; answer != "" {
+			if answer := answers[i]; answer != "" {
 				add(review.Entry{Kind: review.EntryUser, Text: answer}, "answer", v.CallID, answer)
 			}
 			add(review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: cmp.Or(t.details[v.CallID], "done")}, v.CallID)
@@ -457,8 +471,9 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 
 // usersLocked are the user's entries of the input's user-role messages,
 // by index: each message is the latest recorded input with its text, n
-// messages with one text the last n inputs with it.
-func (t *transcript) usersLocked(input []llm.Item) map[int]*review.Entry {
+// messages with one text the last n inputs with it. inputs are the indexes
+// of the messages that are recorded inputs, the user's or not.
+func (t *transcript) usersLocked(input []llm.Item) (users map[int]*review.Entry, inputs map[int]bool) {
 	at := map[[sha256.Size]byte][]int{} // the input indexes of each text
 	for i, item := range input {
 		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleUser {
@@ -467,7 +482,7 @@ func (t *transcript) usersLocked(input []llm.Item) map[int]*review.Entry {
 		}
 	}
 	if len(at) == 0 {
-		return nil
+		return nil, nil
 	}
 	recorded := map[[sha256.Size]byte][]*review.Entry{} // oldest first; nil for uah's
 	for _, in := range t.inputs {
@@ -476,17 +491,61 @@ func (t *transcript) usersLocked(input []llm.Item) map[int]*review.Entry {
 			recorded[in.bare] = append(recorded[in.bare], in.user)
 		}
 	}
-	users := map[int]*review.Entry{}
+	users, inputs = map[int]*review.Entry{}, map[int]bool{}
 	for d, indexes := range at {
 		ins := recorded[d]
 		for j, i := range indexes {
-			if k := len(ins) - len(indexes) + j; k >= 0 && ins[k] != nil {
-				users[i] = ins[k]
+			if k := latest(len(ins), len(indexes), j); k >= 0 {
+				inputs[i] = true
+				if ins[k] != nil {
+					users[i] = ins[k]
+				}
 			}
 		}
 	}
 
-	return users
+	return users, inputs
+}
+
+// answersLocked are the verified answers the items carry, by index: a
+// result of a request_user_input call, and a user-role message no recorded
+// input explains, a compaction's note of one. Each is the latest answer
+// recorded with its text: n with one text are the last n answers with it.
+func (t *transcript) answersLocked(items []llm.Item, inputs map[int]bool) map[int]string {
+	if len(t.answers) == 0 {
+		return nil
+	}
+	at := map[[sha256.Size]byte][]int{}
+	names := map[string]string{} // each call ID's latest call's tool
+	for i, item := range items {
+		switch v := item.Data.(type) {
+		case llm.ToolCall:
+			if item.Type == llm.ItemToolCall {
+				names[v.CallID] = v.Name
+			}
+		case llm.ToolResult:
+			if item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName {
+				d := resultKey(v)
+				at[d] = append(at[d], i)
+			}
+		case llm.Message:
+			if item.Type == llm.ItemMessage && v.Role == llm.RoleUser && !inputs[i] {
+				d := sha256.Sum256([]byte(v.Text))
+				at[d] = append(at[d], i)
+			}
+		}
+	}
+	answers := map[int]string{}
+	for d, indexes := range at {
+		recorded := t.answers[d]
+		for j, i := range indexes {
+			if k := latest(len(recorded), len(indexes), j); k >= 0 {
+				answers[i] = recorded[k]
+			}
+		}
+	}
+
+	return answers
 }
 
 func (t *transcript) snapshot() review.Transcript {
