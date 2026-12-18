@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -73,11 +74,14 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 }
 
 // fishDumpCommand prints every variable, with its flags and its values
-// (PWD first, which set --names leaves out)
-// escaped for fish, then every function's name and, with details, where it
-// came from and, unless fish loads it from a file named for it in
-// fish_function_path or one of fish's own, its definition. The separators (ASCII 0x1c-0x1f)
-// never occur in escaped values.
+// escaped for fish (PWD first, which set --names leaves out), then every
+// function that is loaded or fish's own: its name and, with details,
+// where it came from and, unless fish loads it from a file named for it
+// in fish_function_path or it is fish's own, its definition. It empties
+// fish_function_path first, so listing and asking load none of the
+// user's files, whose top-level code would run: fish then forgets the
+// functions it loaded from them, which load again when called. The
+// separators (ASCII 0x1c-0x1f) never occur in escaped values.
 const fishDumpCommand = `printf 'g\x1fPWD\x1f%s\x1e' (string escape --style=script -- $PWD)
 for __uah_n in (set --names)
     string match -q -- '__uah_*' $__uah_n; and continue
@@ -90,6 +94,8 @@ for __uah_n in (set --names)
     printf '\x1e'
 end
 printf '\x1d'
+set -l __uah_path $fish_function_path
+set -g fish_function_path
 for __uah_f in (functions --all --names)
     printf '%s' $__uah_f
     if set -q __uah_details
@@ -98,7 +104,7 @@ for __uah_f in (functions --all --names)
         if not string match -q -- 'embedded:functions/*' $__uah_d
             and not begin
                 string match -q -- "*/$__uah_f.fish" $__uah_d
-                and contains -- (string replace -r -- '/[^/]*$' '' $__uah_d) $fish_function_path
+                and contains -- (string replace -r -- '/[^/]*$' '' $__uah_d) $__uah_path
             end
             printf '\x1f'
             functions $__uah_f
@@ -140,8 +146,11 @@ var fishVolatile = []string{
 	pathVar, "PWD", "SHLVL", "_", "status", "pipestatus", "status_generation", "fish_pid", "last_pid",
 	"history", "fish_history", "fish_private_mode", "hostname", "version", "FISH_VERSION",
 	"CMD_DURATION", "COLUMNS", "LINES", "fish_kill_signal", "fish_killring", "fish_bind_mode",
-	"fish_read_limit", "fish_trace",
 }
+
+// fishWhere matches a status call that names the file of the code that
+// runs it, which differs in the snapshot.
+var fishWhere = regexp.MustCompile(`\bstatus\s+(-f|-d|--current-filename|--current-dirname|current-filename|current-dirname|filename|dirname)\b`)
 
 // fishDump runs the dump under args, with where each function came from
 // when details is set.
@@ -252,6 +261,9 @@ func fishScript(base, conf fishState) (string, error) {
 		f := conf.funcs[name]
 		if f.body == "" {
 			continue // one fish_function_path, or fish itself, loads
+		}
+		if fishWhere.MatchString(f.body) {
+			return "", fmt.Errorf("%w: function %s asks for its file", ErrFishSnapshot, name)
 		}
 		b.WriteString(f.body)
 		if !strings.HasSuffix(f.body, "\n") {
