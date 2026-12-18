@@ -77,7 +77,7 @@ func (s *State) toolCall(e core.ToolCalled) Item {
 	case e.Name == toolWaitShell || e.Name == toolKillShell:
 		it.Verb, it.Parts = shellCallParts(e.Name, e.Arguments)
 	case isMCP(e.Name):
-		it.Parts = mcpParts(e.Name, e.Arguments)
+		it.Parts, it.args = mcpParts(e.Name, e.Arguments), oneLine(e.Arguments)
 	case e.Name == engine.QuestionToolName:
 		it.Verb, it.Parts = "ASK", []cmdparse.Part{{Text: questionParts(e.Arguments)}}
 	case e.Name == engine.AdvisorToolName:
@@ -179,26 +179,34 @@ func errorLine(e engine.ToolOutput) string {
 //
 // A decision comes before its call runs, so of parallel calls with the
 // same command the earliest that has not finished gets it; else the
-// latest does. MCP calls match by tool name and edits by apply_patch.
+// latest does. An MCP call matches by its tool and arguments, else by its
+// tool alone, and an edit by apply_patch.
 func (s *State) attachApproval(command, note string, denied bool) bool {
 	want := oneLine(command)
-	name, _, _ := strings.Cut(want, " ")
-	pending, latest := "", ""
+	name, rest, _ := strings.Cut(want, " ")
+	var exact, named [2]string // the earliest pending call, the latest call
 	for i := len(s.Items) - 1; i >= 0 && i >= len(s.Items)-maxApprovalLookback; i-- {
 		it := &s.Items[i]
 		if it.Kind != KindTool || it.Note != "" {
 			continue
 		}
-		if (it.Command != "" && oneLine(it.Command) == want) || ((strings.HasPrefix(name, "mcp__") || name == patch.ToolName) && it.Name == name) {
-			if latest == "" {
-				latest = it.Key
-			}
-			if it.Tool == ToolCalled || it.Tool == ToolRunning {
-				pending = it.Key
-			}
+		same := it.Command != "" && oneLine(it.Command) == want
+		byName := (strings.HasPrefix(name, "mcp__") || name == patch.ToolName) && it.Name == name
+		if !same && !byName {
+			continue
+		}
+		tier := &named
+		if same || (rest != "" && it.args == rest) {
+			tier = &exact
+		}
+		if tier[1] == "" {
+			tier[1] = it.Key
+		}
+		if it.Tool == ToolCalled || it.Tool == ToolRunning {
+			tier[0] = it.Key
 		}
 	}
-	key := cmp.Or(pending, latest)
+	key := cmp.Or(exact[0], exact[1], named[0], named[1])
 	if key == "" {
 		return false
 	}

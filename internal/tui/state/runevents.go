@@ -100,7 +100,13 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 		}
 		if !s.update("call:"+e.CallID, func(it *Item) {
 			if it.Ended != "" {
-				return // its background shell ended first, which says more than the launch did
+				// Its background shell ended first, which says more than
+				// the launch: keep its time, and its failure.
+				if it.Tool != ToolFailed {
+					it.Tool, it.Detail = state, e.Detail
+				}
+
+				return
 			}
 			it.Tool, it.Detail, it.Duration = state, e.Detail, e.Duration
 		}) {

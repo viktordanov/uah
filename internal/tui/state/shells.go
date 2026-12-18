@@ -109,19 +109,40 @@ func endCall(it *Item, killed bool, exit int, ran time.Duration) {
 func (s *State) messageNotice(id, text, note string) Item {
 	it := Item{Kind: KindNotice, Key: "msg:" + id, Text: note, Level: session.LevelInfo}
 	if _, shell := engine.ParseShellNotification(text); shell {
-		if s.tellShell(text) {
+		if s.tellShell(text, len(s.Items)) {
 			it.Level = LevelDebug
 		} else {
-			it.Routine = true
+			it.Routine, it.Raw = true, text
+			s.untold = append(s.untold, it.Key)
 		}
 	}
 
 	return it
 }
 
+// retellShells gives the shell notifications without a call another try,
+// after a page read in older items.
+func (s *State) retellShells() {
+	kept := s.untold[:0]
+	for _, key := range s.untold {
+		i, ok := s.index.at(key)
+		if !ok {
+			continue
+		}
+		if !s.tellShell(s.Items[i].Raw, i) {
+			kept = append(kept, key)
+
+			continue
+		}
+		s.update(key, func(it *Item) { it.Level, it.Routine = LevelDebug, false }) // its call says it now
+	}
+	s.untold = kept
+}
+
 // tellShell marks the call that started a shell when the agent is told
-// the shell ended, and reports whether it found the call.
-func (s *State) tellShell(text string) bool {
+// the shell ended, and reports whether it found the call before item
+// before.
+func (s *State) tellShell(text string, before int) bool {
 	end, ok := engine.ParseShellNotification(text)
 	if !ok {
 		return false
@@ -135,9 +156,9 @@ func (s *State) tellShell(text string) bool {
 	// with the shell's command started it, and the notification says how
 	// it ended.
 	want := oneLine(end.Command)
-	for i := len(s.Items) - 1; i >= 0; i-- {
+	for i := before - 1; i >= 0; i-- {
 		it := &s.Items[i]
-		if it.Kind != KindTool || it.Verb != verbBackground || it.Told || it.Ended != "" || oneLine(it.Command) != want {
+		if it.Kind != KindTool || it.Verb != verbBackground || it.Tool != ToolOK || it.Told || it.Ended != "" || oneLine(it.Command) != want {
 			continue
 		}
 		exit := 0

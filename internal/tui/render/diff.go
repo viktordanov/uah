@@ -52,8 +52,23 @@ func (st *Styles) patchLines(it state.Item, w int, now time.Time, limit int) []s
 	head := it
 	head.Label = ""
 	out := []string{ansi.Truncate(st.compactTool(head, w, now)+st.diffSummary(it.Diff), w, "…")}
+	out = append(out, st.editNote(it, w)...)
 
 	return append(out, st.diffBlock(it.Diff, w, limit)...)
+}
+
+// editNote is the decision about an applied edit, under its header: the
+// grant the user gave it, say.
+func (st *Styles) editNote(it state.Item, w int) []string {
+	if it.Note == "" {
+		return nil
+	}
+	style := st.notice
+	if it.Denied {
+		style = st.warn
+	}
+
+	return []string{strings.Repeat(" ", toolIndent) + style.Render(ansi.Truncate(oneLine(it.Note), max(w-toolIndent, 8), "…"))}
 }
 
 // diffSummary is Codex's header: "Edited a.go (+3 -1)", "Added b.go

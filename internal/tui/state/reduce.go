@@ -415,7 +415,7 @@ func (s *State) resetTranscript() {
 	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
 	s.toBottom()
 	s.OlderRuns, s.replayed, s.contextSet = 0, nil, false
-	s.shells = nil // the session's own; switching stops the old session's
+	s.shells, s.untold = nil, nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()
 }

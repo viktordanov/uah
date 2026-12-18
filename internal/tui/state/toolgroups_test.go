@@ -405,6 +405,13 @@ func TestToolGroupsDecisionsFindTheirCall(t *testing.T) {
 	assert.Equal(t, "declined by you", item(t, s, "call:m1").Note, "the first decision is the first call's")
 	assert.Equal(t, "approved by you", item(t, s, "call:m2").Note)
 	assert.True(t, item(t, s, "call:p").Denied, "an edit takes its decision")
+
+	s = fold(startCommands(1), finishCommand(1),
+		called("m1", "mcp__docs__search", `{"q":"one"}`), called("m2", "mcp__docs__search", `{"q":"two"}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: `mcp__docs__search {"q":"two"}`},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
+	assert.True(t, item(t, s, "call:m2").Denied, "the arguments pick the call")
+	assert.False(t, item(t, s, "call:m1").Denied)
 }
 
 // A background shell that ends before its launch reports keeps its end;

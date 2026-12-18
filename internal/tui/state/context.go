@@ -140,8 +140,8 @@ func (s *State) onCompacted(e engine.Compacted) {
 	if e.Warning != "" {
 		s.notice(session.LevelWarning, e.Warning)
 	}
-	if e.Stats == nil || e.Stats.Strategy != compaction.StrategyElide {
-		s.notice(LevelDebug, "summary: "+e.Summary)
+	if e.Summary != "" && (e.Stats == nil || e.Stats.Strategy != compaction.StrategyElide) {
+		s.notice(LevelDebug, "summary: "+e.Summary) // a provider's compaction has none
 	}
 }
 
@@ -168,7 +168,7 @@ func (s *State) compacted(e engine.Compacted, routine bool) {
 	if key != "" && s.messageSince(key) {
 		// A saved session has only the end, after the message: put the
 		// line there live too, so a resumed session groups it the same.
-		s.update(key, func(it *Item) { it.Level = LevelDebug })
+		s.update(key, func(it *Item) { it.Level, it.Text, it.Routine = LevelDebug, "compaction started", false })
 		key = ""
 	}
 	if key != "" && s.update(key, func(it *Item) { it.Level, it.Text, it.Routine = level, text, routine }) {

@@ -151,7 +151,9 @@ func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []strin
 		return []string{st.dim.Render(fmt.Sprintf("  turn %d  %s in · %s out · %s", it.Turn, tokens(it.In), tokens(it.Out), secs(it.Duration)))}
 	case state.KindTool:
 		if len(it.Diff) > 0 {
-			return append([]string{st.toolLine(it, w, now), diffIndent + st.diffSummary(it.Diff)}, st.diffBlock(it.Diff, w, 0)...)
+			lines := append([]string{st.toolLine(it, w, now), diffIndent + st.diffSummary(it.Diff)}, st.editNote(it, w)...)
+
+			return append(lines, st.diffBlock(it.Diff, w, 0)...)
 		}
 
 		return append(st.callLines(it, w, now), st.detailedNotes(it, w)...)
