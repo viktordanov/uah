@@ -194,3 +194,26 @@ func TestShellBinDirAndSetEnv(t *testing.T) {
 		assert.Equal(t, bin+"|abc", string(out), "%+v", env)
 	}
 }
+
+// TestShellExportsWithoutEnv: under the default environment policy the
+// script exports its variables itself, without a process for env, unless
+// a name cannot be exported by the shell.
+func TestShellExportsWithoutEnv(t *testing.T) {
+	scripts, ws := t.TempDir(), t.TempDir()
+	p := sandbox.Policy{Mode: sandbox.FullAccess, Workspace: ws, TempDir: filepath.Join(t.TempDir(), "tmp"), SetEnv: map[string]string{"UAH_TOOL_TOKEN": "it's"}}
+	path, err := sandbox.Shell(scripts, p, sandbox.EnvPolicy{}, "/bin/sh")
+	require.NoError(t, err)
+	script, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(script), "/usr/bin/env")
+	out, err := exec.Command(path, "-c", `printf '%s|%s' "$TMPDIR" "$UAH_TOOL_TOKEN"`).Output()
+	require.NoError(t, err)
+	assert.Equal(t, p.TempDir+"|it's", string(out))
+
+	p.SetEnv["NOT-A-NAME"] = "x"
+	path, err = sandbox.Shell(scripts, p, sandbox.EnvPolicy{}, "/bin/sh")
+	require.NoError(t, err)
+	out, err = exec.Command(path, "-c", `env | grep -c '^NOT-A-NAME=x$'; printf '%s' "$UAH_TOOL_TOKEN"`).Output()
+	require.NoError(t, err)
+	assert.Equal(t, "1\nit's", string(out))
+}

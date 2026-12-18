@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -56,36 +57,59 @@ func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error
 	} else if env.isDefault() && p.TempDir == "" && p.BinDir == "" && len(p.SetEnv) == 0 {
 		return realShell, nil
 	}
-	words := make([]string, 0, len(argv)+8)
-	switch {
-	case !env.isDefault():
-		words = append(words, envWords(env, p.TempDir != "", p.BinDir)...)
-	case p.TempDir != "" || len(p.SetEnv) > 0:
-		words = append(words, "/usr/bin/env")
-	}
+	var vars [][2]string
 	if p.TempDir != "" {
 		for _, name := range tempVars {
 			value := p.TempDir
 			if name == "TMPPREFIX" {
 				value = filepath.Join(p.TempDir, "zsh")
 			}
-			words = append(words, quote(name+"="+value))
+			vars = append(vars, [2]string{name, value})
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.SetEnv)) {
-		words = append(words, quote(name+"="+p.SetEnv[name]))
+		vars = append(vars, [2]string{name, p.SetEnv[name]})
+	}
+	// The default environment policy keeps the inherited variables, so the
+	// script exports its own and execs the sandbox directly, without a
+	// process for env.
+	exports := env.isDefault() && !slices.ContainsFunc(vars, func(v [2]string) bool { return !shellName(v[0]) })
+	lines := ""
+	if p.BinDir != "" { // read when the command runs, also by the env words below
+		lines = "PATH=" + quote(p.BinDir) + "${PATH:+:\"$PATH\"}\nexport PATH\n"
+	}
+	words := make([]string, 0, len(argv)+len(vars)+8)
+	switch {
+	case !env.isDefault():
+		words = append(words, envWords(env, p.TempDir != "", p.BinDir)...)
+	case !exports && len(vars) > 0:
+		words = append(words, "/usr/bin/env")
+	}
+	for _, v := range vars {
+		if exports {
+			lines += "export " + v[0] + "=" + quote(v[1]) + "\n"
+		} else {
+			words = append(words, quote(v[0]+"="+v[1]))
+		}
 	}
 	for _, a := range argv {
 		words = append(words, quote(a))
 	}
-	path := ""
-	if p.BinDir != "" { // read when the command runs, also by the env words above
-		path = "PATH=" + quote(p.BinDir) + "${PATH:+:\"$PATH\"}\nexport PATH\n"
-	}
-	script := "#!/bin/sh\n" + scriptHeader + string(p.Mode) + " sandbox.\n" + path + "exec " + strings.Join(words, " ") + " \"$@\"\n"
+	script := "#!" + scriptShell() + "\n" + scriptHeader + string(p.Mode) + " sandbox.\n" + lines + "exec " + strings.Join(words, " ") + " \"$@\"\n"
 
 	return writeScript(dir, script)
 }
+
+// scriptShell runs the scripts: dash where the system has it, as macOS
+// does, which starts in about two thirds of the time of macOS's /bin/sh
+// (bash); else /bin/sh.
+var scriptShell = sync.OnceValue(func() string {
+	if info, err := os.Stat("/bin/dash"); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		return "/bin/dash"
+	}
+
+	return "/bin/sh"
+})
 
 // scriptHeader starts the second line of every script Shell writes, before
 // the policy's mode.
