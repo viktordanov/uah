@@ -333,6 +333,17 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
 
+### Release v1.24.1
+
+18 December 2026 · [Computer Use scripting](https://github.com/viktordanov/uah/releases/tag/v1.24.1) · [Tagged commit `1eaffb09`](https://github.com/viktordanov/uah/commit/1eaffb092b175a32f7fa58ed4edeb7cb69676684)
+
+The agent gets guidance on checking one item before repeating desktop steps. Auto distinguishes the built-in bridge from wrappers. The [prompt patch](https://github.com/viktordanov/uah/commit/1eaf155334a85b1282c8c7ecdef82a7e41fa5d70) keeps the permission checks and uah-core v0.14.0 unchanged.
+
+- The scoped review found no issues. The race suite passed 59 packages in 3 min 44 s. A simulated desktop completed four inspections with one script review and one app prompt. Separate runs stopped on refusal and on a mismatch.
+- [CI](https://github.com/viktordanov/uah/actions/runs/50194738971) took 4 min 46 s. [Release assets](https://github.com/viktordanov/uah/actions/runs/50195563724) took 2 min 53 s. Both Memoria checks passed on [main](https://github.com/viktordanov/uah/actions/runs/50194738920) and the [tag](https://github.com/viktordanov/uah/actions/runs/50195563619). No workflow needed a rerun.
+- The Go proxy resolved the tag to the tested commit. All four archives matched their SHA-256 files and GitHub digests. The published builds used Go 1.27.4 and the rehearsal used 1.27.5, with matching modules and build flags.
+- Verification and distribution took 1 min 56 s after the archive workflow. [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf6be9b56cc4641cd0efa9cef09437f2bd3624) passed strict audit, upgrade and test. The installed Mac CLI passed a headless tool call. Arch built `uah-bin 1.24.1-1` on x86-64. Both binaries matched the published downloads. At handoff only `PKGBUILD` and `.SRCINFO` were staged on `minima` for the [maintainer’s signature](../releasing-packages.md#3-build-on-arch-and-hand-off-the-signed-aur-push).
+
 ### Release v1.24.0
 
 18 December 2026 · [Release notes and benchmarks](https://github.com/viktordanov/uah/releases/tag/v1.24.0) · [Checks and distribution](192-runtime-integration/release-checks.md#application-release) · [Runtime view](RUNTIME-VIEW.md)
