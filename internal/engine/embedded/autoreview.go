@@ -233,8 +233,7 @@ func (t *transcript) seenLocked(p sentRequest) {
 func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for i := len(t.pending) - 1; i >= 0; i-- {
-		p := t.pending[i]
+	for _, p := range slices.Backward(t.pending) {
 		if turn != "" && p.turn != "" {
 			if p.turn != turn || !sameResponse(p.id, p.output, resp) {
 				continue
