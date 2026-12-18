@@ -57,6 +57,13 @@ func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error
 	} else if env.isDefault() && p.TempDir == "" && p.BinDir == "" && len(p.SetEnv) == 0 {
 		return realShell, nil
 	}
+
+	return writeScript(dir, script(p, env, argv))
+}
+
+// script is the text of the script that runs argv with the policy's
+// variables.
+func script(p Policy, env EnvPolicy, argv []string) string {
 	var vars [][2]string
 	if p.TempDir != "" {
 		for _, name := range tempVars {
@@ -74,9 +81,10 @@ func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error
 	// script exports its own and execs the sandbox directly, without a
 	// process for env.
 	exports := env.isDefault() && !slices.ContainsFunc(vars, func(v [2]string) bool { return !shellName(v[0]) })
-	lines := ""
+	var b strings.Builder
+	b.WriteString("#!" + scriptShell() + "\n" + scriptHeader + string(p.Mode) + " sandbox.\n")
 	if p.BinDir != "" { // read when the command runs, also by the env words below
-		lines = "PATH=" + quote(p.BinDir) + "${PATH:+:\"$PATH\"}\nexport PATH\n"
+		b.WriteString("PATH=" + quote(p.BinDir) + "${PATH:+:\"$PATH\"}\nexport PATH\n")
 	}
 	words := make([]string, 0, len(argv)+len(vars)+8)
 	switch {
@@ -87,7 +95,7 @@ func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error
 	}
 	for _, v := range vars {
 		if exports {
-			lines += "export " + v[0] + "=" + quote(v[1]) + "\n"
+			b.WriteString("export " + v[0] + "=" + quote(v[1]) + "\n")
 		} else {
 			words = append(words, quote(v[0]+"="+v[1]))
 		}
@@ -95,9 +103,9 @@ func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error
 	for _, a := range argv {
 		words = append(words, quote(a))
 	}
-	script := "#!" + scriptShell() + "\n" + scriptHeader + string(p.Mode) + " sandbox.\n" + lines + "exec " + strings.Join(words, " ") + " \"$@\"\n"
+	b.WriteString("exec " + strings.Join(words, " ") + " \"$@\"\n")
 
-	return writeScript(dir, script)
+	return b.String()
 }
 
 // scriptShell runs the scripts: dash where the system has it, as macOS
