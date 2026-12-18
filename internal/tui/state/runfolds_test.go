@@ -241,3 +241,47 @@ func TestRunFoldShellEndsBeforeItsLaunch(t *testing.T) {
 	assert.Equal(t, "exited 0", it.Ended)
 	assert.Equal(t, time.Second, it.Duration)
 }
+
+// Shell notifications read in with a middle page find their launch on an
+// older one.
+func TestRunFoldShellEndThreePages(t *testing.T) {
+	exit := 3
+	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit})
+	require.NoError(t, err)
+	a := loadedRun("a", core.UserMessage{At: t0, ID: "m1", Text: "start it"},
+		called("bg", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "bg", At: t0},
+		core.ToolFinished{At: t0, CallID: "bg", Name: "Bash", OK: true},
+		core.AssistantMessage{At: t0, Text: "Started.", Final: true})
+	b := loadedRun("b", core.UserMessage{At: t0, ID: "m2", Text: "and now?"}, core.DeveloperMessage{At: t0, ID: "n1", Text: note},
+		core.AssistantMessage{At: t0, Text: "It failed.", Final: true})
+	c := loadedRun("c", core.UserMessage{At: t0, ID: "m3", Text: "ok"}, core.AssistantMessage{At: t0, Text: "Done.", Final: true})
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{c}, OlderRuns: 2})
+	s, _ = apply(s, state.HistoryPrepended{Runs: []session.LoadedRun{b}, Remaining: 1})
+	s, _ = apply(s, state.HistoryPrepended{Runs: []session.LoadedRun{a}})
+	assert.Equal(t, "exited 3", item(t, s, "call:bg").Ended)
+}
+
+// A page whose duplicate call was dropped from inside a fold counts what
+// is left; a call ID a later run uses again stays in view.
+func TestRunFoldRecountsAndReusedLiveCalls(t *testing.T) {
+	run := func(id string, calls ...string) session.LoadedRun {
+		evs := []core.Event{core.UserMessage{At: t0, ID: "u-" + id, Text: id}}
+		for _, c := range calls {
+			ok := c != "b"
+			evs = append(evs, called(c, "Bash", `{"command":"go test `+c+`"}`), core.ToolFinished{At: t0, CallID: c, Name: "Bash", OK: ok, Detail: "exit 1"})
+		}
+		return loadedRun(id, append(evs, core.AssistantMessage{At: t0, Text: "Done " + id, Final: true})...)
+	}
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{run("new", "b")}, OlderRuns: 1})
+	s, _ = apply(s, state.HistoryPrepended{Runs: []session.LoadedRun{run("old", "a", "b", "c")}})
+	f := s.RunFold(&s.Items[s.Order("call:a")])
+	require.NotNil(t, f)
+	assert.Equal(t, 2, f.Calls.Count)
+	assert.Equal(t, 0, f.Calls.Failed, "the failed duplicate is the newer run's")
+
+	live := liveRun(steeredRun(true))
+	live = fold(live, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"}, called("1", "Bash", `{"command":"go build"}`))
+	again := item(t, live, "call:1")
+	assert.Nil(t, live.RunFold(&again))
+	assert.True(t, live.TranscriptVisible(&again), "the new run's call shows")
+}

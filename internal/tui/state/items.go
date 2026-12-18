@@ -155,6 +155,7 @@ type Item struct {
 	fold       *RunFold   // a finished run's work under one row (runfolds.go)
 	args       string     // an MCP call's arguments, or an edit's paths, which its approval names
 	shell      string     // the background shell a launch started, from its output
+	ownRun     bool       // a call ID used again after its run folded: never in that run's fold
 	refolds    int        // fold changes, which change the item's height (HeightVersion)
 
 	// KindContext
@@ -186,7 +187,10 @@ func (s *State) put(it Item) {
 		s.Items[i] = it
 		s.syncGroup(i, prior, marks{})
 		if f := s.Items[i].fold; f != nil {
-			s.refoldRun(f.RunID) // what the call is decides whether it folds
+			// A later run that uses the call's ID again keeps its call out
+			// of the earlier run's fold; what the call is decides the rest.
+			s.Items[i].ownRun = s.Live != nil && s.Live.RunID != "" && s.Live.RunID != f.RunID
+			s.refoldRun(f.RunID)
 		}
 		s.edited(i)
 		s.noteLinks(&s.Items[i])

@@ -45,7 +45,7 @@ func (s *State) RunFold(it *Item) *RunFold {
 func foldable(it *Item) bool {
 	switch it.Kind {
 	case KindTool:
-		return len(it.Answers) == 0 && it.Name != engine.QuestionToolName
+		return len(it.Answers) == 0 && it.Name != engine.QuestionToolName && !it.ownRun
 	case KindAgent, KindReasoning, KindTurn:
 		return true
 	case KindAssistant:
@@ -198,9 +198,20 @@ func (s *State) revealFolded(key string) {
 // of the others fold again. Groups are rebuilt for the same reason
 // (rebuildGroups).
 func (s *State) refoldRange(lo, hi int) {
-	broken := map[string]bool{}
+	broken, seen := map[string]bool{}, map[*RunFold]bool{}
 	for i := lo; i < hi; i++ {
-		if f := s.Items[i].fold; f != nil && !broken[f.RunID] && !s.whole(f) {
+		f := s.Items[i].fold
+		if f == nil || seen[f] {
+			continue
+		}
+		seen[f] = true
+		if !s.whole(f) {
+			broken[f.RunID] = true
+
+			continue
+		}
+		f.recount(s) // a dropped duplicate inside it took its counts along
+		if f.Calls.Count == 0 {
 			broken[f.RunID] = true
 		}
 	}

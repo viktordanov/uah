@@ -224,9 +224,17 @@ func (s *State) finishRun(r core.Result) {
 		if s.Find != nil {
 			s.revealFolded(s.Find.Key()) // the match the search is on stays in view
 		}
-		if sel := s.Selection; sel != nil {
-			s.revealFolded(sel.Anchor.Key) // and so does a selection
-			s.revealFolded(sel.Head.Key)
+		if s.Selection != nil {
+			sel := *s.Selection
+			for _, at := range []*TextPos{&sel.Anchor, &sel.Head} {
+				s.revealFolded(at.Key) // and so does a selection
+				if i, ok := s.index.at(at.Key); ok {
+					if f := s.RunFold(&s.Items[i]); f != nil && f.First == at.Key {
+						at.Line++ // under the fold's row, which its item draws first
+					}
+				}
+			}
+			s.Selection = &sel
 		}
 	}
 	s.Totals.Runs++
