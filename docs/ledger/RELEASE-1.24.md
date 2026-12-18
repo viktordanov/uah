@@ -1,6 +1,6 @@
 # uah v1.24.2 · release draft
 
-- [x] Scope confirmed from v1.24.1 through `1eafd929` with published uah-core v0.15.2. The patch keeps the v1.24 artwork.
+- [x] Scope confirmed from v1.24.1 through `1eafd929` plus the cache lock fix, with published uah-core v0.15.2. The patch keeps the v1.24 artwork.
 - [x] Changelog and measurements checked against the application, library and all three performance studies. The headline comparison uses v1.24.0.
 - [ ] Candidate commit recorded. Preflight, build, tests, lint, Memoria and host archive passed.
 - [ ] Publication approved. Main CI and documentation passed on that commit. Check agentbench if triggered.
@@ -15,6 +15,7 @@
 - **Start filtering immediately.** Type or press Tab while `uah resume` loads. Enter opens a session once a row appears. Model refresh, workspace instructions, hooks and engine setup wait until you choose. If setup fails, uah now reports the error and restores the terminal.
 - **Open a specific session faster.** `uah resume <id>` narrows the lookup before reading session files. A busy SQLite writer no longer holds up the full list for its entire timeout. The file fallback includes recently changed runs and breaks ties consistently with the index.
 - **Read fewer files on repeated listings.** Large libraries cache fingerprints of hidden entries in `cache/picker-v1` under the state directory. You can delete this file at any time. Uah still checks every run summary for changes made by other processes. Uah adds the new SQLite index on first use.
+- **Preview cache cleanup again without a false busy error.** `uah sessions prune --caches` explicitly releases its locks when it finishes, even if a process starting at the same time still holds a copy of the file descriptor. Overlapping cleanup operations still block each other.
 
 ## Transcript and approvals
 

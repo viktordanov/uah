@@ -17,7 +17,7 @@ import (
 // Previews and deletions both take exclusive family locks. Serialize
 // them before discovery so another pass can't mistake verification of
 // an old cache for session activity and select a newer cache instead.
-// Locking the open read-only directory creates no file. Close releases it.
+// Locking the open read-only directory creates no file.
 func lockCachePrune(sessions *os.File) error {
 	err := unix.Flock(int(sessions.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	if errors.Is(err, unix.EWOULDBLOCK) {
@@ -25,6 +25,13 @@ func lockCachePrune(sessions *os.File) error {
 	}
 
 	return err
+}
+
+// A concurrent fork can hold a duplicate until exec, so closing our
+// descriptor alone may leave the next prune seeing a stale lock.
+func closeCacheLock(f *os.File) {
+	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+	_ = f.Close()
 }
 
 // Cache ownership must be unique across the store. A child can outlive
@@ -141,7 +148,7 @@ type cacheLocks struct {
 func (l *cacheLocks) close() {
 	l.stopWatching()
 	for _, f := range l.files {
-		_ = f.Close()
+		closeCacheLock(f)
 	}
 }
 

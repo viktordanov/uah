@@ -76,6 +76,28 @@ func TestPruneCachesSerializesDeletion(t *testing.T) {
 	}
 }
 
+// A process starting in parallel can briefly inherit the open file
+// description before exec. A duplicate holds it alive without a timing race.
+func TestPruneCachesReleasesSharedDescriptor(t *testing.T) {
+	t.Parallel()
+	f := cacheSession(t, t.TempDir(), "old", "", time.Hour)
+	sessions, err := openPruneSessions(f.state)
+	require.NoError(t, err)
+	defer sessions.Close()
+	require.NoError(t, lockCachePrune(sessions))
+	dup, err := unix.FcntlInt(sessions.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	require.NoError(t, err)
+	defer unix.Close(dup)
+
+	policy := CachePolicy{OlderThan: time.Minute}
+	_, err = PruneCaches(t.Context(), f.state, policy)
+	require.ErrorContains(t, err, "another cache deletion")
+	closeCacheLock(sessions)
+	report := f.prune(t, policy)
+	require.Equal(t, int64(3), report.Selected)
+	require.FileExists(t, f.payload)
+}
+
 func TestPruneCachesUnreadableMatchingMarker(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"unreadable", "unreadable record", "missing", "mismatch", "unreadable replacement"} {
