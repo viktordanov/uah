@@ -176,6 +176,13 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 	case session.Idle:
 		s.Busy, s.Finishing, s.Live, s.unread = false, false, nil, nil
 	case session.Notice:
+		if e.Message == compactingNext {
+			// The compaction's own line follows; a saved session has only
+			// that, so this one goes in the group of calls as it does.
+			s.routine(e.Level, e.Message)
+
+			break
+		}
 		s.notice(e.Level, e.Message)
 		if e.StartFailed {
 			s.ended = failed(e.Message) // a run that could not start, also one for injected messages alone
@@ -419,7 +426,7 @@ func (s *State) resetTranscript() {
 	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
 	s.toBottom()
 	s.OlderRuns, s.replayed, s.contextSet = 0, nil, false
-	s.shells, s.untold = nil, nil // the session's own; switching stops the old session's
+	s.shells, s.untold, s.tells = nil, nil, nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()
 }

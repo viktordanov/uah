@@ -101,7 +101,7 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 		return out
 	}
 	if edit {
-		return append(out, st.diffBlock(it.Diff, w, 0)...)
+		return append(append(out, st.editNote(it, w)...), st.diffBlock(it.Diff, w, 0)...)
 	}
 
 	return append(out, st.groupedLines(it, w, now)...)

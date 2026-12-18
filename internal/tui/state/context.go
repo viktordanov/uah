@@ -177,6 +177,10 @@ func (s *State) compacted(e engine.Compacted, routine bool) {
 	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text, Routine: routine})
 }
 
+// compactingNext is what the session says when /compact waits for the
+// run's next request (session.onCompact).
+const compactingNext = "Compacting the context before the next model request"
+
 // messageSince reports whether a user's message came after item key.
 func (s *State) messageSince(key string) bool {
 	i, ok := s.index.at(key)

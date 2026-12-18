@@ -473,3 +473,66 @@ func TestToolGroupsEditsKeepRoutineNotices(t *testing.T) {
 		}
 	}
 }
+
+// Arguments decide between calls of one tool, to the space; a prompt for
+// a call not in the transcript yet takes no finished call; an edit's
+// decision goes to the edit of its paths.
+func TestToolGroupsDecisionsByArguments(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("m1", "mcp__docs__search", `{"q":"one two"}`), called("m2", "mcp__docs__search", `{"q":"one  two"}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: `mcp__docs__search {"q":"one  two"}`},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
+	assert.True(t, item(t, s, "call:m2").Denied)
+	assert.False(t, item(t, s, "call:m1").Denied)
+
+	s = fold(startCommands(1), finishCommand(1),
+		called("m1", "mcp__docs__search", `{"q":"one"}`), core.ToolFinished{At: t0, CallID: "m1", Name: "mcp__docs__search", OK: true},
+		session.ApprovalRequested{At: t0, ID: "a", Command: `mcp__docs__search {"q":"bridge"}`},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
+	assert.False(t, item(t, s, "call:m1").Denied, "another call's arguments")
+
+	edit := func(path string) string {
+		return `{"input":"*** Begin Patch\n*** Add File: ` + path + `\n+x\n*** End Patch"}`
+	}
+	s = fold(startCommands(1), finishCommand(1),
+		called("p1", "apply_patch", edit("a.txt")), called("p2", "apply_patch", edit("/outside/b")),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "apply_patch /outside/b"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
+	assert.True(t, item(t, s, "call:p2").Denied, "the edit of the prompt's path")
+	assert.False(t, item(t, s, "call:p1").Denied)
+}
+
+// A notification that comes before its launch reports, and two launches
+// of one command, each end the right call.
+func TestToolGroupsReplayedShellIdentity(t *testing.T) {
+	notify := func(id string, exit int) core.DeveloperMessage {
+		note, err := engine.ShellNotification(engine.ShellEnd{ID: id, Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit})
+		require.NoError(t, err)
+		return core.DeveloperMessage{At: t0, ID: "n-" + id, Text: note}
+	}
+	bg := `{"command":"npm run dev","background":true}`
+	launch := func(call, shell string) []any {
+		return []any{called(call, "Bash", bg), core.ToolStarted{CallID: call, At: t0},
+			engine.ToolOutput{CallID: call, Output: "Background shell " + shell + " started (process group 7)."},
+			core.ToolFinished{At: t0, CallID: call, Name: "Bash", OK: true}}
+	}
+	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", bg), core.ToolStarted{CallID: "2", At: t0}, notify("shell-1", 3),
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true})
+	assert.Equal(t, "exited 3", item(t, s, "call:2").Ended, "the launch reported after the shell ended")
+
+	evs := append(launch("a", "shell-1"), launch("b", "shell-2")...)
+	s = fold(startCommands(1), append(evs, notify("shell-1", 2))...)
+	assert.Equal(t, "exited 2", item(t, s, "call:a").Ended, "the shell's ID picks its launch")
+	assert.Empty(t, item(t, s, "call:b").Ended)
+}
+
+// /compact while the agent works says so before the compaction starts; a
+// saved session has neither line, so neither splits the calls.
+func TestToolGroupsManualCompactionJoins(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		session.Notice{At: t0, Level: session.LevelInfo, Message: "Compacting the context before the next model request"},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerManual},
+		engine.Compacted{At: t0, Trigger: compaction.TriggerManual, Summary: "S"},
+		called("2", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "2", At: t0}, finishCommand(2))
+	assert.Same(t, groupFor(t, &s, 1), groupFor(t, &s, 2))
+}

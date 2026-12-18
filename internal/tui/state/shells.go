@@ -3,6 +3,7 @@ package state
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -109,71 +110,137 @@ func endCall(it *Item, killed bool, exit int, ran time.Duration) {
 func (s *State) messageNotice(id, text, note string) Item {
 	it := Item{Kind: KindNotice, Key: "msg:" + id, Text: note, Level: session.LevelInfo}
 	if _, shell := engine.ParseShellNotification(text); shell {
-		if s.tellShell(text, len(s.Items)) {
+		it.Raw = text
+		if call := s.tellShell(text, len(s.Items)); call != "" {
 			it.Level = LevelDebug
+			s.told(it.Key, call)
 		} else {
-			it.Routine, it.Raw = true, text
-			s.untold = append(s.untold, it.Key)
+			it.Routine = true
+			s.untold = append(slices.Clip(s.untold), it.Key)
 		}
 	}
 
 	return it
 }
 
+// told remembers which call a shell notification ended, so a page that
+// replays the call without the notification gets the end again.
+func (s *State) told(notice, call string) {
+	if s.tells[notice] == call {
+		return
+	}
+	s.tells = maps.Clone(s.tells) // a copied State keeps its own
+	if s.tells == nil {
+		s.tells = map[string]string{}
+	}
+	s.tells[notice] = call
+}
+
+// takeShells keeps a page's shell notifications as the transcript's, as
+// the page's items join it.
+func (s *State) takeShells(page *State) {
+	for _, key := range page.untold {
+		if _, told := s.tells[key]; !told && !slices.Contains(s.untold, key) {
+			s.untold = append(slices.Clip(s.untold), key)
+		}
+	}
+	for notice, call := range page.tells {
+		s.told(notice, call)
+	}
+}
+
 // retellShells gives the shell notifications without a call another try,
-// after a page read in older items.
+// and ends again a call that a page replayed without its notification,
+// after a page joined the transcript or a launch finished.
 func (s *State) retellShells() {
-	kept := s.untold[:0]
+	var kept []string
 	for _, key := range s.untold {
 		i, ok := s.index.at(key)
 		if !ok {
 			continue
 		}
-		if !s.tellShell(s.Items[i].Raw, i) {
+		call := s.tellShell(s.Items[i].Raw, i)
+		if call == "" {
 			kept = append(kept, key)
 
 			continue
 		}
+		s.told(key, call)
 		s.update(key, func(it *Item) { it.Level, it.Routine = LevelDebug, false }) // its call says it now
 	}
 	s.untold = kept
+	for notice, call := range s.tells {
+		n, ok := s.index.at(notice)
+		c, found := s.index.at(call)
+		if !ok || !found || s.Items[c].Told {
+			continue
+		}
+		if end, ok := engine.ParseShellNotification(s.Items[n].Raw); ok {
+			s.update(call, func(it *Item) { endFrom(it, end) })
+		}
+	}
 }
 
 // tellShell marks the call that started a shell when the agent is told
-// the shell ended, and reports whether it found the call before item
-// before.
-func (s *State) tellShell(text string, before int) bool {
+// the shell ended, and returns its key; "" when no call before item
+// before started it.
+func (s *State) tellShell(text string, before int) string {
 	end, ok := engine.ParseShellNotification(text)
 	if !ok {
-		return false
+		return ""
 	}
 	for _, u := range s.shells {
-		if u.ID == end.ID && u.CallID != "" {
-			return s.update("call:"+u.CallID, func(it *Item) { it.Told = true })
+		if u.ID == end.ID && u.CallID != "" && s.update("call:"+u.CallID, func(it *Item) { it.Told = true }) {
+			return "call:" + u.CallID
 		}
 	}
-	// A saved session keeps no shell updates: the latest background call
-	// with the shell's command started it, and the notification says how
-	// it ended.
-	want := oneLine(end.Command)
+	// A saved session keeps no shell updates: the latest launch of that
+	// shell started it, else the latest launch of its command, and the
+	// notification says how it ended.
+	want, byCommand := oneLine(end.Command), ""
 	for i := before - 1; i >= 0; i-- {
 		it := &s.Items[i]
-		if it.Kind != KindTool || it.Verb != verbBackground || it.Tool != ToolOK || it.Told || it.Ended != "" || oneLine(it.Command) != want {
+		if it.Kind != KindTool || it.Verb != verbBackground || it.Tool != ToolOK || it.Told || it.Ended != "" {
 			continue
 		}
-		exit := 0
-		if end.ExitCode != nil {
-			exit = *end.ExitCode
+		if it.shell == end.ID {
+			byCommand = it.Key
+
+			break
 		}
-		ran, _ := time.ParseDuration(end.Ran)
-
-		return s.update(it.Key, func(it *Item) {
-			endCall(it, end.State == engine.ShellKilled, exit, ran)
-			it.Told = true
-		})
+		if byCommand == "" && it.shell == "" && oneLine(it.Command) == want {
+			byCommand = it.Key
+		}
 	}
+	if byCommand == "" {
+		return ""
+	}
+	s.update(byCommand, func(it *Item) { endFrom(it, end) })
 
-	return false
+	return byCommand
+}
+
+// endFrom ends a background call as its notification says.
+func endFrom(it *Item, end engine.ShellEnd) {
+	exit := 0
+	if end.ExitCode != nil {
+		exit = *end.ExitCode
+	}
+	ran, _ := time.ParseDuration(end.Ran)
+	endCall(it, end.State == engine.ShellKilled, exit, ran)
+	it.Told = true
+}
+
+// launchedShell is the shell a background launch's output names:
+// "Background shell shell-1 started (process group 4242). …".
+func launchedShell(output string) string {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(output), "Background shell ")
+	if !ok {
+		return ""
+	}
+	id, _, _ := strings.Cut(rest, " ")
+
+	return id
 }
 
 // shellEndedLine says how a shell ended: "background shell shell-1 exited 0

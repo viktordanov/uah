@@ -115,6 +115,9 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 		if state == ToolFailed {
 			s.unmerge("call:" + e.CallID)
 		}
+		if state == ToolOK && len(s.untold) > 0 {
+			s.retellShells() // a shell can end before its launch reports
+		}
 	case core.AssistantMessage:
 		s.put(Item{Kind: KindAssistant, Key: s.finalKey(KindAssistant, "text"), Text: e.Text, Final: e.Final})
 	case core.ReasoningSummary:

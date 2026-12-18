@@ -153,7 +153,8 @@ type Item struct {
 	MergedInto string
 	group      *ToolGroup // compact commands or a patch, independent of SkillUse
 	fold       *RunFold   // a finished run's work under one row (runfolds.go)
-	args       string     // an MCP call's arguments on one line, which its approval names
+	args       string     // an MCP call's arguments, or an edit's paths, which its approval names
+	shell      string     // the background shell a launch started, from its output
 	refolds    int        // fold changes, which change the item's height (HeightVersion)
 
 	// KindContext

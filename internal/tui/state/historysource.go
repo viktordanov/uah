@@ -116,6 +116,7 @@ func (s *State) restorePage(e HistoryPrepended) (State, []Effect) {
 		s.noteLinks(it)
 		s.noteImages(it, false)
 	}
+	s.takeShells(e.prepared)
 	s.retellShells()
 	if s.Find != nil {
 		s.revealFolded(s.Find.Key()) // a match read in with its page

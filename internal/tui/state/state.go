@@ -187,6 +187,8 @@ type State struct {
 	// untold are shell notifications whose call no page has shown yet; a
 	// page read in later can hold it (retellShells).
 	untold []string
+	// tells are the calls shell notifications ended, by notification.
+	tells map[string]string
 	// viewGen numbers the agent views opened (AgentView.Gen).
 	viewGen int
 	// View, when set, shows a subagent's transcript instead of the

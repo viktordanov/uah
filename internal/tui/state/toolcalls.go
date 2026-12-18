@@ -2,6 +2,7 @@ package state
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/viktordanov/uah-core/run/core"
@@ -66,6 +67,9 @@ func (s *State) onToolCalled(e core.ToolCalled) {
 // call's parts, the agent's questions.
 func (s *State) toolCall(e core.ToolCalled) Item {
 	it := Item{Kind: KindTool, Key: "call:" + e.CallID, Name: e.Name, Label: s.eventLabel(e), Tool: ToolCalled, Started: e.At}
+	if e.Name == patch.ToolName {
+		it.args = patchTargets(e.Arguments, s.Settings.Workspace)
+	}
 	switch {
 	case e.Name == BashToolName:
 		it.Command = bashCommand(e.Arguments, e.Label)
@@ -77,7 +81,7 @@ func (s *State) toolCall(e core.ToolCalled) Item {
 	case e.Name == toolWaitShell || e.Name == toolKillShell:
 		it.Verb, it.Parts = shellCallParts(e.Name, e.Arguments)
 	case isMCP(e.Name):
-		it.Parts, it.args = mcpParts(e.Name, e.Arguments), oneLine(e.Arguments)
+		it.Parts, it.args = mcpParts(e.Name, e.Arguments), cmp.Or(strings.TrimSpace(e.Arguments), "{}") // as its prompt names them
 	case e.Name == engine.QuestionToolName:
 		it.Verb, it.Parts = "ASK", []cmdparse.Part{{Text: questionParts(e.Arguments)}}
 	case e.Name == engine.AdvisorToolName:
@@ -149,6 +153,9 @@ func (s *State) unmerge(key string) {
 // got none, with the command's stderr).
 func (s *State) onToolOutput(e engine.ToolOutput) {
 	s.update("call:"+e.CallID, func(it *Item) {
+		if it.Verb == verbBackground {
+			it.shell = cmp.Or(launchedShell(e.Output), launchedShell(e.Result), it.shell)
+		}
 		switch {
 		case it.Name == engine.AdvisorToolName:
 			it.Result = displayText(e.Result)
@@ -174,45 +181,135 @@ func errorLine(e engine.ToolOutput) string {
 }
 
 // attachApproval puts the auto-reviewer's or the user's decision under
-// the call it decided, the latest one with that command, and reports
-// whether it found it. A denial also marks the call Denied.
+// the call it decided, and reports whether it found it. A denial also
+// marks the call Denied.
 //
-// A decision comes before its call runs, so of parallel calls with the
-// same command the earliest that has not finished gets it; else the
-// latest does. An MCP call matches by its tool and arguments, else by its
-// tool alone, and an edit by apply_patch.
+// The call whose command, or MCP arguments, or edited paths, are the
+// prompt's exactly is it; then one that differs only in spacing; then,
+// for an MCP call or an edit that does not say, one of the same tool. A
+// decision comes before its call runs, so of parallel matches the earliest
+// that has not finished gets it; else the latest does.
 func (s *State) attachApproval(command, note string, denied bool) bool {
-	want := oneLine(command)
-	name, rest, _ := strings.Cut(want, " ")
-	var exact, named [2]string // the earliest pending call, the latest call
+	var best [4][2]string // by how well it matches: the earliest pending call, the latest call
 	for i := len(s.Items) - 1; i >= 0 && i >= len(s.Items)-maxApprovalLookback; i-- {
 		it := &s.Items[i]
 		if it.Kind != KindTool || it.Note != "" {
 			continue
 		}
-		same := it.Command != "" && oneLine(it.Command) == want
-		byName := (strings.HasPrefix(name, "mcp__") || name == patch.ToolName) && it.Name == name
-		if !same && !byName {
+		score := decides(it, command)
+		if score == 0 {
 			continue
 		}
-		tier := &named
-		if same || (rest != "" && it.args == rest) {
-			tier = &exact
-		}
-		if tier[1] == "" {
-			tier[1] = it.Key
+		if best[score][1] == "" {
+			best[score][1] = it.Key
 		}
 		if it.Tool == ToolCalled || it.Tool == ToolRunning {
-			tier[0] = it.Key
+			best[score][0] = it.Key
 		}
 	}
-	key := cmp.Or(exact[0], exact[1], named[0], named[1])
-	if key == "" {
-		return false
+	for score := len(best) - 1; score > 0; score-- {
+		if key := cmp.Or(best[score][0], best[score][1]); key != "" {
+			s.update(key, func(it *Item) { it.Note, it.Denied = note, denied })
+
+			return true
+		}
 	}
-	s.update(key, func(it *Item) { it.Note, it.Denied = note, denied })
+
+	return false
+}
+
+// decides is how well a prompt's command names a call: 3 exactly, 2 but
+// for spacing, 1 by its tool alone, 0 not at all.
+func decides(it *Item, command string) int {
+	if it.Command != "" {
+		switch {
+		case it.Command == command:
+			return 3
+		case oneLine(it.Command) == oneLine(command):
+			return 2
+		}
+
+		return 0
+	}
+	name, rest, _ := strings.Cut(strings.TrimSpace(command), " ")
+	switch {
+	case it.Name != name || !(isMCP(name) || name == patch.ToolName):
+		return 0
+	case it.args == "" || rest == "":
+		return 1
+	case name == patch.ToolName:
+		if covers(it.args, rest) {
+			return 3
+		}
+	case it.args == rest:
+		return 3
+	case oneLine(it.args) == oneLine(rest):
+		return 2
+	}
+
+	return 0 // the prompt names another call's arguments
+}
+
+// patchTargets are the paths an edit's arguments change, absolute, one
+// per line; "" when they do not parse.
+func patchTargets(arguments, cwd string) string {
+	text, err := patch.ParseArgs(arguments)
+	if err != nil {
+		return ""
+	}
+	hunks, err := patch.Parse(text)
+	if err != nil {
+		return ""
+	}
+
+	return strings.Join(patch.Paths(cwd, hunks), "\n")
+}
+
+// covers reports whether every path a patch prompt names ("apply_patch
+// /a 'b c'") is one the edit changes.
+func covers(targets, prompt string) bool {
+	paths := strings.Split(targets, "\n")
+	for _, p := range promptPaths(prompt) {
+		if !slices.Contains(paths, p) {
+			return false
+		}
+	}
 
 	return true
+}
+
+// promptPaths splits a patch prompt's paths, each bare or single-quoted
+// as the engine writes them (patchCommand).
+func promptPaths(s string) []string {
+	var out []string
+	for s = strings.TrimSpace(s); s != ""; s = strings.TrimSpace(s) {
+		if s[0] != '\'' {
+			word, after, _ := strings.Cut(s, " ")
+			out, s = append(out, word), after
+
+			continue
+		}
+		var b strings.Builder
+		for s = s[1:]; ; {
+			i := strings.IndexByte(s, '\'')
+			if i < 0 {
+				b.WriteString(s)
+				s = ""
+
+				break
+			}
+			b.WriteString(s[:i])
+			s = s[i+1:]
+			if !strings.HasPrefix(s, `\''`) {
+				break
+			}
+			b.WriteByte('\'')
+			s = s[3:]
+		}
+		out = append(out, b.String())
+	}
+
+	return out
 }
 
 // maxApprovalLookback is how many items back an approval looks for its
