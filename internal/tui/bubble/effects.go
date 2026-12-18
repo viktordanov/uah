@@ -301,14 +301,14 @@ func (m Model) open(id string) term.Cmd {
 		if open := m.deps.OpenPaged; open != nil {
 			s, page, err := open(m.ctx, id)
 			if err != nil {
-				return state.Failed{Err: fmt.Errorf("failed to open session: %w", err)}
+				return openedMsg{err: fmt.Errorf("failed to open session: %w", err)}
 			}
 
 			return openedMsg{sess: s, history: page.Runs, older: page.Older, stats: page.OlderStats}
 		}
 		s, history, err := m.deps.Open(m.ctx, id)
 		if err != nil {
-			return state.Failed{Err: fmt.Errorf("failed to open session: %w", err)}
+			return openedMsg{err: fmt.Errorf("failed to open session: %w", err)}
 		}
 
 		return openedMsg{sess: s, history: history}

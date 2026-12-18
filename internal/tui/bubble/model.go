@@ -161,7 +161,8 @@ type Model struct {
 	held []state.Effect
 	// opened says a session opened: from then on, /advisor with no session
 	// waits for the next one, whose settings Deps.Advisor does not know.
-	opened bool
+	opened     bool
+	startupErr error
 	// watch follows the agent the view shows; watchGen drops its events
 	// once it ends.
 	watch    *session.AgentWatch
@@ -199,6 +200,7 @@ type (
 	}
 	sessionClosedMsg struct{ gen int }
 	openedMsg        struct {
+		err     error
 		sess    *session.Session
 		history []session.LoadedRun
 		older   *session.HistoryCursor
@@ -261,6 +263,10 @@ func Run(ctx context.Context, deps Deps) (Exit, error) {
 	fm.closeSide()
 	if fm.sess != nil {
 		_ = fm.sess.Close() // the program ended without /quit, for example on SIGTERM
+	}
+
+	if err == nil {
+		err = fm.startupErr
 	}
 
 	return fm.Exit(), err // the caller wraps it
@@ -415,6 +421,16 @@ func (m Model) update(msg term.Msg) (term.Model, term.Cmd) {
 }
 
 func (m Model) onOpened(msg openedMsg) (term.Model, term.Cmd) {
+	if msg.err != nil {
+		if m.opened {
+			return m.dispatch(state.Failed{Err: msg.err})
+		}
+		// Setup can fail after the picker closes. Return the error to the
+		// terminal before the user queues work for a session that never opened.
+		m.startupErr = msg.err
+
+		return m, term.Quit
+	}
 	m.gen++
 	m.stopWatch()
 	m.pages.reset(msg.older)
