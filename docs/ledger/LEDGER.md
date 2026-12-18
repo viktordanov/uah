@@ -13,6 +13,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P1 | Calibrate the performance harness against real use | in progress | Synthetic controls are complete. Keep live startup and real-use calibration separate |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
+| P17 | Session loading and history reuse | in progress | Local trial on `ledger/P17-resume`. Verify interactive waits and decide whether to test prefix reuse in core |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -83,6 +84,14 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-10-02 · Added (1eaffac1).
+
+### P17 · Session loading and history reuse
+
+**Intent.** Speed up `uah resume` and reduce repeated history work across many simultaneous instances. Benchmark disk access, indexing and memory mapping across the stores UAH uses. Favor simpler maintenance and easy upgrades for existing installations.
+
+**Progress.**
+- 2026-12-18 · [Measurements and decisions](../design/P17-resume/README.md). Local branch `ledger/P17-resume` builds on `1eaf773b0`. The fork check (`1eaffeb4`), prompt reader (`1eaf7221`) and targeted resume (`1eaf538a`) keep the existing file formats and SQLite schema. Twelve paired virtual terminal trials measured 142 → 95 ms to the picker and 264 → 52 ms directly to a transcript.
+- Parallel studies covered history reconstruction, struct layout and worker memory. Keep the idle cache limit. A possible next experiment is avoiding repeated encoding of verified, unchanged input in uah-core. No core changes in this trial.
 
 ### 116 · A new name for uah
 
