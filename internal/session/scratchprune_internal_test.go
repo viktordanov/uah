@@ -314,3 +314,35 @@ func TestScratchStopsAtAnotherFilesystem(t *testing.T) {
 	require.ErrorIs(t, err, errScratchMount)
 	assert.FileExists(t, filepath.Join(dir, "mounted", "file"))
 }
+
+// TestPruneScratchRetriesAfterAnInterruption checks that a cleanup that
+// stopped part way, leaving its directories freshly modified, can run
+// again at the same age, and that a scratch directory whose entries cannot
+// be looked up keeps the managed cache.
+func TestPruneScratchRetriesAfterAnInterruption(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	f := cacheSession(t, state, "stopped", "", 30*24*time.Hour)
+	temp := TempDir(f.sessions, "stopped")
+	cacheWrite(t, filepath.Join(temp, "tree", "a"), "abc")
+	cacheWrite(t, filepath.Join(temp, "tree", "b"), "de")
+	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+	require.NoError(t, os.Remove(filepath.Join(temp, "tree", "a"))) // as an interrupted cleanup did
+
+	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), out.Removed, "%+v", out.Items)
+	assert.NoDirExists(t, filepath.Join(temp, "tree"))
+
+	cacheWrite(t, filepath.Join(temp, "more"), "x")
+	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+	require.NoError(t, os.Chmod(temp, 0o600))
+	t.Cleanup(func() { _ = os.Chmod(temp, 0o700) })
+	out, err = PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true})
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(temp, 0o700))
+	assert.Zero(t, out.Removed)
+	assert.NotEmpty(t, scratchItem(t, out, filepath.Join("sessions", "operations", "stopped", TempDirName)).Reason)
+	assert.FileExists(t, f.payload, "a cache that cannot be found is never taken for scratch")
+	assert.FileExists(t, filepath.Join(temp, "more"))
+}

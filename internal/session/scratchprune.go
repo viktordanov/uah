@@ -47,7 +47,8 @@ func (p ScratchPrune) AttemptedDeletion() bool {
 
 // ScratchItem is one session's scratch directory under sessions/. LastUsed
 // is the later of the session's last activity and the newest entry in the
-// directory. Incomplete marks a lower bound on Bytes.
+// directory that is not a directory. Incomplete marks a lower bound on
+// Bytes.
 type ScratchItem struct {
 	Session    string    `json:"session_id"`
 	Path       string    `json:"path"`
@@ -159,13 +160,16 @@ func (out *ScratchPrune) discover(ctx context.Context, sessions *os.File, idx ca
 }
 
 func (out *ScratchPrune) collect(ctx context.Context, sessions *os.File, idx cacheIndex, op *os.File, id, scratch string) error {
-	dir, err := openDiskChild(op, scratch, true)
+	dir, err := openScratchIn(op, scratch)
 	if absentCachePath(err) {
 		return nil
 	}
 	item := ScratchItem{Session: id, Path: filepath.Join("sessions", "operations", id, scratch), Action: skipCache, scratch: scratch}
 	if err != nil {
 		item.Incomplete, item.Reason = true, "could not read the scratch directory"
+		if errors.Is(err, errScratchMount) {
+			item.Reason = errScratchMount.Error()
+		}
 		out.Items = append(out.Items, item)
 
 		return nil
@@ -200,8 +204,8 @@ func (out *ScratchPrune) collect(ctx context.Context, sessions *os.File, idx cac
 
 // scratchTree is what measureScratch found in a scratch directory: the
 // directory's identity, its entries other than the managed cache, their
-// bytes, and the newest modification time of the directory and of every
-// entry under it, links and special files included.
+// bytes, and the newest modification time of every entry under it but
+// directories, links and special files included.
 type scratchTree struct {
 	dir     diskIdentity
 	entries int
@@ -244,9 +248,13 @@ func measureScratch(ctx context.Context, dir *os.File) (scratchTree, error) {
 	if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Uid != uint32(os.Geteuid()) {
 		return scratchTree{}, fs.ErrPermission
 	}
-	tree := scratchTree{dir: diskID(info), last: info.ModTime()}
+	tree := scratchTree{dir: diskID(info)}
+	skip, err := managedCacheID(dir)
+	if err != nil {
+		return tree, err
+	}
 	var count scratchBytes
-	tree.entries, err = measureScratchDir(ctx, dir, tree.dir.device, managedCacheID(dir), &count, &tree.last)
+	tree.entries, err = measureScratchDir(ctx, dir, tree.dir.device, skip, &count, &tree.last)
 	tree.bytes = count.bytes
 
 	return tree, err
@@ -255,15 +263,19 @@ func measureScratch(ctx context.Context, dir *os.File) (scratchTree, error) {
 // managedCacheID is the identity of the managed cache root in the scratch
 // directory dir, under whatever spelling of its name the filesystem
 // matches, or the zero identity when it has none.
-func managedCacheID(dir *os.File) diskIdentity {
+func managedCacheID(dir *os.File) (diskIdentity, error) {
 	var st unix.Stat_t
 	err := unix.Fstatat(int(dir.Fd()), cacheRoot, &st, unix.AT_SYMLINK_NOFOLLOW)
 	runtime.KeepAlive(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return diskIdentity{}, nil
+	}
 	if err != nil {
-		return diskIdentity{}
+		// Unknown: everything else would look like scratch.
+		return diskIdentity{}, fmt.Errorf("find the managed cache: %w", err)
 	}
 
-	return diskIdentity{int64(st.Dev), st.Ino}
+	return diskIdentity{int64(st.Dev), st.Ino}, nil
 }
 
 // measureScratchDir counts the entries of dir, a directory on device,
@@ -290,7 +302,9 @@ func measureScratchDir(ctx context.Context, dir *os.File, device int64, skip dis
 			continue
 		}
 		entries++
-		if e.ModTime().After(*last) {
+		// A directory's time changes when an entry goes, as an
+		// interrupted cleanup's do; only what is in it counts as use.
+		if !e.IsDir() && e.ModTime().After(*last) {
 			*last = e.ModTime()
 		}
 		switch {
@@ -477,7 +491,30 @@ func openScratch(sessions *os.File, id, scratch string) (*os.File, error) {
 	}
 	defer op.Close()
 
-	return openDiskChild(op, scratch, true)
+	return openScratchIn(op, scratch)
+}
+
+// openScratchIn opens the scratch directory in the operation directory op
+// without following a link. A scratch directory on another filesystem
+// than op, such as a mount at it, is refused (errScratchMount).
+func openScratchIn(op *os.File, scratch string) (*os.File, error) {
+	dir, err := openDiskChild(op, scratch, true)
+	if err != nil {
+		return nil, err
+	}
+	parent, perr := op.Stat()
+	info, err := dir.Stat()
+	switch {
+	case perr != nil || err != nil:
+		err = cmp.Or(perr, err)
+	case diskID(parent).device != diskID(info).device:
+		err = errScratchMount
+	default:
+		return dir, nil
+	}
+	_ = dir.Close()
+
+	return nil, err
 }
 
 // removeScratch removes every entry of the scratch directory but the
@@ -490,8 +527,15 @@ func removeScratch(dir *os.File, current func() bool) (int64, error) {
 		return 0, err
 	}
 	runtime.KeepAlive(dir)
+	if err := searchable(dir, st); err != nil {
+		return 0, err
+	}
+	skip, err := managedCacheID(dir)
+	if err != nil {
+		return 0, err
+	}
 	var count scratchBytes
-	err := removeDirEntries(dir, st, managedCacheID(dir), &count, current)
+	err = removeDirEntries(dir, st, skip, &count, current)
 
 	return count.bytes, err
 }
@@ -548,10 +592,8 @@ func removeDirEntries(child *os.File, st unix.Stat_t, skip diskIdentity, count *
 	if now.Dev != st.Dev || now.Ino != st.Ino {
 		return errScratchChanged
 	}
-	if now.Mode&0o700 != 0o700 {
-		if err := child.Chmod(fs.FileMode(now.Mode&0o777) | 0o700); err != nil {
-			return err
-		}
+	if err := searchable(child, now); err != nil {
+		return err
 	}
 	runtime.KeepAlive(child)
 	names, err := child.Readdirnames(-1)
@@ -565,6 +607,16 @@ func removeDirEntries(child *os.File, st unix.Stat_t, skip diskIdentity, count *
 	}
 
 	return nil
+}
+
+// searchable gives the user read, write and search permission on dir,
+// whose mode st holds, when it lacks one.
+func searchable(dir *os.File, st unix.Stat_t) error {
+	if st.Mode&0o700 == 0o700 {
+		return nil
+	}
+
+	return dir.Chmod(fs.FileMode(st.Mode&0o777) | 0o700)
 }
 
 // ignoreGone treats an entry that is already gone as removed.
