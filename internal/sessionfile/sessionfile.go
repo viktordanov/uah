@@ -17,6 +17,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"github.com/viktordanov/uah/internal/lineio"
 )
 
 // Version is the format version this package reads (the header's Version).
@@ -145,22 +147,6 @@ func Contains(path string, match func(Item) bool) (bool, error) {
 	return false, err
 }
 
-// ReadLine borrows the reader's buffer until its next read. Decode
-// the whole line before advancing. Only oversized records need a copy.
-func ReadLine(br *bufio.Reader) ([]byte, error) {
-	line, err := br.ReadSlice('\n')
-	if !errors.Is(err, bufio.ErrBufferFull) {
-		return line, err
-	}
-	var record []byte
-	for errors.Is(err, bufio.ErrBufferFull) {
-		record = append(record, line...)
-		line, err = br.ReadSlice('\n')
-	}
-
-	return append(record, line...), err
-}
-
 type scan struct {
 	after     uint64
 	limit     int
@@ -184,7 +170,7 @@ func (s scan) read(src io.Reader) (Header, Page, error) {
 			// One extra byte distinguishes an oversized fragment from EOF.
 			limited.N = int64(s.maxRecord + 1 - r.Buffered())
 		}
-		line, err := ReadLine(r)
+		line, err := lineio.BorrowLine(r)
 		if limited != nil && len(line) > s.maxRecord {
 			return Header{}, Page{}, fmt.Errorf("session prefix record %d exceeds %d bytes", n+1, s.maxRecord)
 		}

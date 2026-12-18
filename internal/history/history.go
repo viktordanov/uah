@@ -21,7 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/viktordanov/uah/internal/sessionfile"
+	"github.com/viktordanov/uah/internal/lineio"
 )
 
 // FileName is the history file's name in uah's home, as Codex's
@@ -151,7 +151,7 @@ func (f File) Load() ([]Entry, error) {
 	var out []Entry
 	r := bufio.NewReaderSize(file, 64<<10)
 	for {
-		line, err := sessionfile.ReadLine(r)
+		line, err := lineio.BorrowLine(r)
 		var e Entry
 		if len(bytes.TrimSpace(line)) > 0 && json.Unmarshal(line, &e) == nil {
 			out = append(out, e)

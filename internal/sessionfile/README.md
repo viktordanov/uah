@@ -94,7 +94,7 @@ These files change what the model sees. They never remove an item from the sessi
 - `ReadFrom(reader, after, limit)` uses the same rules on a stream. Paged resume limits the reader to the byte length saved at open, so a line completed later stays out of the imported history.
 - `Contains(path, match)` stops at the first matching committed item. Use it for existence checks such as a resumed child's note. A match says nothing about the unread tail.
 - `VisitPrefix(reader, limit, visit)` visits the same committed prefix as `ReadFrom` from the beginning. It retains only the current record and stops when the visitor returns an error. The history cursor uses it to count imported history and recover the last usable context count. The visitor stops with an error on a record over 8 MiB, even when unterminated. `ReadFrom` keeps its uncapped replay behavior.
-- `ReadLine(reader)` shares a buffered line with the caller until the next read. A line larger than the buffer gets its own storage. Page items own their decoded data and operation snapshots.
+- The reader takes each line from `lineio.BorrowLine` (`internal/lineio`), which shares the buffered bytes until the next read. A line larger than the buffer gets its own storage. Page items own their decoded data and operation snapshots.
 - `Last(path)` returns the last item. It reads from the end of the file, so its cost does not grow with the history. The session writes the sidecar's `last_sequence` and `last_activity` with it.
 - `Item.Decode` and `Output.Decode` decode the data into `Input`, `Turn`, `ModelResponse`, `ToolCallStatus`, `Fork`, `Message`, `Reasoning`, or `ToolCall`. `Operation` reads an operation snapshot.
 <!-- /memoria:section -->
