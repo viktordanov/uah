@@ -62,6 +62,14 @@ func BenchmarkBaselineLaunch(b *testing.B) {
 // set, the real HOME without the scratch XDG directories, so a shell reads
 // its startup files as in a session. UAH_HOME and CODEX_HOME stay in the
 // scratch home.
+//
+// The fake model answers at once, so the timed turn can start before a
+// fish session's snapshot (taken in the background from the first turn)
+// is ready, and measure the first commands of a session instead of its
+// steady state. BASELINE_SETTLE (a duration, such as 5s) waits up to that
+// long after the first turn for the snapshot; snapshot-ready/op is the
+// share of iterations where it was there. first-turn-ms/op is the untimed
+// first turn.
 func BenchmarkBaselineCommands(b *testing.B) {
 	isolateFixture(b)
 	shell := os.Getenv("BASELINE_SHELL")
@@ -69,14 +77,20 @@ func BenchmarkBaselineCommands(b *testing.B) {
 		shell = "/bin/sh"
 	}
 	realHome := os.Getenv("BASELINE_REAL_HOME")
+	var settle time.Duration
+	if v := os.Getenv("BASELINE_SETTLE"); v != "" {
+		d, err := time.ParseDuration(v)
+		require.NoError(b, err)
+		settle = d
+	}
 	for _, count := range []int{1, 8} {
 		b.Run(fmt.Sprintf("shell=%s/calls=%d", filepath.Base(shell), count), func(b *testing.B) {
 			cmds := make([]string, count)
 			for i := range cmds {
 				cmds[i] = probeCommand
 			}
-			var tools time.Duration
-			var syncs int64
+			var tools, first time.Duration
+			var syncs, ready int64
 			for b.Loop() {
 				b.StopTimer()
 				e, err := NewEnv(b.TempDir())
@@ -94,8 +108,13 @@ func BenchmarkBaselineCommands(b *testing.B) {
 				}
 				s, _, err := e.Open(b.Context(), "", true)
 				require.NoError(b, err)
+				began := time.Now()
 				_, err = Turn(s, "Ready?")
 				require.NoError(b, err)
+				first += time.Since(began)
+				if settle > 0 && awaitFishSnapshot(e.Home, settle) {
+					ready++
+				}
 				e.LLM.Script(fakellm.Reply{Commands: cmds}, fakellm.Reply{Text: "Done."})
 				runtime.GC()
 				synced := embedded.SessionSyncs()
@@ -113,7 +132,39 @@ func BenchmarkBaselineCommands(b *testing.B) {
 			b.ReportMetric(ms(b.Elapsed())/float64(b.N), "turn-ms/op")
 			b.ReportMetric(ms(tools)/float64(b.N), "tools-ms/op")
 			b.ReportMetric(float64(syncs)/float64(b.N), "log-syncs/op")
+			b.ReportMetric(ms(first)/float64(b.N), "first-turn-ms/op")
+			if settle > 0 {
+				b.ReportMetric(float64(ready)/float64(b.N), "snapshot-ready/op")
+			}
 		})
+	}
+}
+
+// awaitFishSnapshot waits up to limit for a session's fish snapshot
+// (<operations>/shell/snapshot.fish) under home. It returns at once when
+// no snapshot is being taken (no shell directory): a shell other than
+// fish, or a revision without snapshots.
+func awaitFishSnapshot(home string, limit time.Duration) bool {
+	dir := ""
+	_ = filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == "shell" {
+			dir = path
+
+			return filepath.SkipAll
+		}
+
+		return nil
+	})
+	if dir == "" {
+		return false
+	}
+	for deadline := time.Now().Add(limit); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "snapshot.fish")); err == nil {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
 	}
 }
 

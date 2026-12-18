@@ -20,6 +20,7 @@ docs/ledger/P20-baseline/baseline.sh -r 4 -o "$TMPDIR/ab-<topic>" origin/main <c
 - The script makes a detached worktree for each revision under the output folder, copies the probes in as Go files, builds `uah` from it, and removes the worktrees at the end. The repository itself never contains the probes.
 - Each round measures every revision once. Odd rounds go in the given order and even rounds in reverse, so A B, B A, A B, B A. Use an even round count.
 - Every row of `results.csv` records the 1-minute load average when the measurement started. `summary.md` lists each metric's median per revision and the load range per revision. Compare two revisions only when their load ranges overlap; otherwise run again.
+- `uah exec` talks to a local stub that refuses every request. The stub binds a port the system picks and each run gets its own output folder unless `-o` names one, so concurrent runs never share a stub.
 - `-q` skips the fish benchmark and the large fixtures for a quick check. One round takes about one minute, three rounds about three.
 - A probe that no longer compiles against a candidate means the candidate changed an API the probe uses. Adapt the probe in the candidate's branch and say so in the result.
 
@@ -30,7 +31,7 @@ uah runs only with scratch homes in the output folder. Two measurements use the 
 | Group | Probe | What |
 | --- | --- | --- |
 | `launch` | `BenchmarkBaselineLaunch` | `<shell> -c true` for sh, zsh and fish, plain and through uah's sandbox wrapper (`sandbox.Shell`), with the real `HOME` |
-| `commands` | `BenchmarkBaselineCommands` | One turn that runs 1 or 8 `printf` commands through the real engine and sandbox against `fakellm`: the turn, the tool span from the first start to the last finish, and session-log syncs. It runs with `/bin/sh`, then with fish and the real `HOME` |
+| `commands` | `BenchmarkBaselineCommands` | One turn that runs 1 or 8 `printf` commands through the real engine and sandbox against `fakellm`: the turn, the tool span from the first start to the last finish, and session-log syncs. It runs with `/bin/sh`, then with fish and the real `HOME`. Before the timed turn, the fish run waits up to `BASELINE_SETTLE` (default 5s) for the session's fish snapshot, which uah takes in the background from the first turn, so fish rows show a session in steady state; `snapshot-ready` is the share of turns that had it, and `first-turn-ms` times the untimed first turn. `BASELINE_SETTLE=0` measures a session's first commands instead |
 | `perf` `tui/*` | `go run ./tools/perf` with the `tui-rewound` scenario added | Resume in the TUI on the medium (2,000 records) and large (10,000 records, 40 MB) fixtures: first frame, CPU, allocations and peak heap. `rewound-*` adds one saved rewind cut that matches nothing, so the transcript is the same and only paging changes |
 | `perf` `status/*` | the `status` scenario | The prompt-cache accounting that `/status` and `/usage` run (`cmd/uah/tui.go`): `store.Load`, then attribution |
 | `frame` | `BenchmarkBaselineFrame` | One reduced event plus `render.Screen` and `ProgramStatus` at 120×40. `stream` appends a delta to an answer that starts at 8 KB and grows over 500 frames, with or without a citation mark in each piece. `agents=N` is a clock tick with N running subagents |
@@ -68,6 +69,6 @@ UAH `1eaf6ffe` (origin/main, 18 December 2026) pins uah-core v0.15.2. The run us
 ## Limits
 
 - The `commands` sync count is the session log's only (`embedded.SessionSyncs`). uah-core flushes each command's operation files as well, about five F_FULLFSYNCs per command, which no counter reports. Compare turn and tool-span times for that work.
-- In a session the fish cost depends on the owner's `config.fish`. With uah's scratch XDG directories, fish read no configuration and cost about 4 ms more than sh per command. The fish row uses the real configuration and therefore changes when it does.
+- In a session the fish cost depends on the owner's `config.fish`. With uah's scratch XDG directories, fish read no configuration and cost about 4 ms more than sh per command. The fish row uses the real configuration and therefore changes when it does. This baseline predates fish snapshots and the settle option.
 - The fixtures and the fake model are synthetic. Times exclude the model. The perf scenarios take medians of three samples within each round.
 - The machine was loaded during this baseline. Turn times vary by about ±15% between rounds under that load; the interleaved A/B method exists for that reason.

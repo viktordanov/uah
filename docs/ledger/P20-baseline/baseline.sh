@@ -32,14 +32,13 @@ while getopts "r:o:q" opt; do
 done
 shift $((OPTIND - 1))
 [ $# -ge 1 ] || { echo "usage: $0 [-r ROUNDS] [-o OUT] [-q] REV [REV...]" >&2; exit 2; }
-out=${out:-${TMPDIR:-/tmp}/uah-baseline-$(date +%Y%m%d-%H%M%S)}
+[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/uah-baseline-XXXXXX") # each run its own
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 csv="$out/results.csv"
 echo "rev,round,group,metric,value,unit,load1" >"$csv"
 unset GOCACHE GOWORK
 export GOWORK=off
-port=18000$((RANDOM % 10))
 server=""
 
 cleanup() {
@@ -53,20 +52,29 @@ load1() { sysctl -n vm.loadavg | awk '{print $2}'; }
 parse() { python3 -I "$here/parse.py" "$@" >>"$csv"; }
 
 # A model endpoint that records nothing and answers every request with 400,
-# so `uah exec` stops right after its first request.
+# so `uah exec` stops right after its first request. It binds a port the
+# system picks and reports it in a file, so concurrent runs never share one.
 cat >"$out/refuse.py" <<'PY'
-import http.server, sys
+import http.server, os, sys
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.send_response(400); self.send_header("Content-Type", "application/json"); self.end_headers()
         self.wfile.write(b'{"error":{"message":"baseline","type":"invalid_request_error"}}')
     def log_message(self, *a): pass
-http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+with open(sys.argv[1] + ".tmp", "w") as f:
+    f.write(str(srv.server_address[1]))
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+srv.serve_forever()
 PY
-python3 -I "$out/refuse.py" "$port" &
+portfile="$out/refuse.port.$$"
+rm -f "$portfile"
+python3 -I "$out/refuse.py" "$portfile" &
 server=$!
-sleep 0.5
+disown "$server" # cleanup stops it; no job notice
+for _ in $(seq 50); do [ -s "$portfile" ] && break; sleep 0.1; done
+port=$(cat "$portfile" 2>/dev/null) || { echo "the stub endpoint did not start" >&2; exit 1; }
 
 prepare() { # rev -> worktree path
 	local rev=$1 sha dir
@@ -108,10 +116,12 @@ measure() { # rev round
 		l=$(load1)
 		BASELINE_SHELL=/bin/sh go test -run '^$' -bench '^BenchmarkBaselineCommands$' -benchtime 10x ./tools/perf/perf/ 2>&1 |
 			parse bench "$sha" "$rnd" commands "$l"
-		# 3. The same with fish and the real HOME.
+		# 3. The same with fish and the real HOME, after the session's fish
+		#    snapshot is ready (BASELINE_SETTLE, default 5s; 0 measures the
+		#    first commands of a session instead).
 		if [ "$quick" = 0 ] && [ -x /opt/homebrew/bin/fish ]; then
 			l=$(load1)
-			BASELINE_SHELL=/opt/homebrew/bin/fish BASELINE_REAL_HOME="$HOME" go test -run '^$' -bench '^BenchmarkBaselineCommands$' -benchtime 5x ./tools/perf/perf/ 2>&1 |
+			BASELINE_SETTLE="${BASELINE_SETTLE:-5s}" BASELINE_SHELL=/opt/homebrew/bin/fish BASELINE_REAL_HOME="$HOME" go test -run '^$' -bench '^BenchmarkBaselineCommands$' -benchtime 5x ./tools/perf/perf/ 2>&1 |
 				parse bench "$sha" "$rnd" commands "$l"
 		fi
 		# 4. Resume (plain and after a rewind) and /status cache accounting.
