@@ -57,6 +57,10 @@ fish_add_path --global --path `+bin+`
 function inline_fn
     echo inline $argv
 end
+umask 0077
+function ls
+    echo my ls
+end
 if status is-interactive
     read -P 'never asked: ' answer
 end
@@ -72,7 +76,7 @@ end
 	path, err := shellenv.FishSnapshot(t.Context(), fishRun(t, fish, env...), writeTo(t.TempDir()))
 	require.NoError(t, err)
 	args := append(shellenv.FishArgs(path), "-c",
-		`echo $SNAP_EXPORTED; count $snap_list; printf '[%s]' $snap_list; echo; inline_fn x; _plugin_hidden; greet; autoloaded; echo $snap_universal; contains -- `+bin+` $PATH; and echo on-path; env | string match 'SNAP_DIRS=*'`)
+		`echo $SNAP_EXPORTED; count $snap_list; printf '[%s]' $snap_list; echo; inline_fn x; _plugin_hidden; greet; autoloaded; echo $snap_universal; contains -- `+bin+` $PATH; and echo on-path; env | string match 'SNAP_DIRS=*'; umask; ls`)
 	cmd := exec.Command(fish, args...)
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.Output()
@@ -87,7 +91,31 @@ autoloaded
 kept
 on-path
 SNAP_DIRS=/one /two
+0077
+my ls
 `, string(out))
+}
+
+func TestFishSnapshotRefusesAConfigurationThatChangesDirectory(t *testing.T) {
+	fish, err := exec.LookPath("fish")
+	if err != nil {
+		t.Skip("no fish here")
+	}
+	t.Parallel()
+	cfg := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(cfg, "fish"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg, "fish", "config.fish"), []byte("cd /\n"), 0o600))
+	dir := t.TempDir()
+	run := func(ctx context.Context, args []string, command string) (string, error) {
+		cmd := exec.CommandContext(ctx, fish, append(args, "-c", command)...)
+		cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+cfg)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+
+		return string(out), err
+	}
+	_, err = shellenv.FishSnapshot(t.Context(), run, writeTo(t.TempDir()))
+	require.ErrorIs(t, err, shellenv.ErrFishSnapshot)
 }
 
 func TestFishSnapshotFailsForABrokenShell(t *testing.T) {

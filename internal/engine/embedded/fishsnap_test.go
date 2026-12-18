@@ -64,6 +64,7 @@ func newFishEnv(t *testing.T, config string, replies ...fakellm.Reply) *fishEnv 
 		Env:      sandbox.EnvPolicy{Set: map[string]string{"XDG_CONFIG_HOME": e.cfg, "XDG_DATA_HOME": filepath.Join(e.cfg, "data")}},
 		Approver: approval.New(approval.Config{}),
 	})
+	t.Cleanup(func() { _ = eng.Close() }) // after the session's, before the directories go
 	e.s, err = session.Open(context.Background(), eng, session.Options{
 		Settings: e.settings(), Interactive: true, SessionsDir: filepath.Join(e.StateDir, "sessions"), Source: session.SourceRun,
 	})

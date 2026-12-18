@@ -42,13 +42,16 @@ var ErrFishSnapshot = errors.New("the fish snapshot does not match the configure
 // and checks that fish with that script instead of the configuration
 // has the same variables, PATH and functions. It returns the script's path.
 func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, error)) (string, error) {
-	base, err := fishDump(ctx, run, []string{"--no-config"}, false, nil)
+	base, err := fishDump(ctx, run, []string{"--no-config"}, false)
 	if err != nil {
 		return "", err
 	}
-	conf, err := fishDump(ctx, run, nil, true, base.funcs)
+	conf, err := fishDump(ctx, run, nil, true)
 	if err != nil {
 		return "", err
+	}
+	if !conf.vars["PWD"].equal(base.vars["PWD"]) {
+		return "", fmt.Errorf("%w: the configuration changes directory", ErrFishSnapshot)
 	}
 	script, err := fishScript(base, conf)
 	if err != nil {
@@ -58,11 +61,11 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 	if err != nil {
 		return "", err
 	}
-	got, err := fishDump(ctx, run, FishArgs(path), false, nil)
+	got, err := fishDump(ctx, run, FishArgs(path), true)
 	if err != nil {
 		return "", err
 	}
-	if diff := conf.differs(got); diff != "" {
+	if diff := conf.differs(got, path); diff != "" {
 		return "", fmt.Errorf("%w: %s", ErrFishSnapshot, diff)
 	}
 
@@ -70,12 +73,13 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 }
 
 // fishDumpCommand prints every variable, with its flags and its values
-// escaped for fish, then every function's name; for one not in known,
-// also where it came from and, unless fish loads it from a file named for
-// it in fish_function_path, its definition. Asking where a function came
-// from loads it, so only the configuration's new functions are asked. The
-// separators (ASCII 0x1c-0x1f) never occur in escaped values.
-const fishDumpCommand = `for __uah_n in (set --names)
+// (PWD first, which set --names leaves out)
+// escaped for fish, then every function's name and, with details, where it
+// came from and, unless fish loads it from a file named for it in
+// fish_function_path or one of fish's own, its definition. The separators (ASCII 0x1c-0x1f)
+// never occur in escaped values.
+const fishDumpCommand = `printf 'g\x1fPWD\x1f%s\x1e' (string escape --style=script -- $PWD)
+for __uah_n in (set --names)
     string match -q -- '__uah_*' $__uah_n; and continue
     contains -- $__uah_n history fish_killring; and continue
     set -l __uah_k g
@@ -88,11 +92,14 @@ end
 printf '\x1d'
 for __uah_f in (functions --all --names)
     printf '%s' $__uah_f
-    if set -q __uah_details; and not contains -- $__uah_f $__uah_known
+    if set -q __uah_details
         set -l __uah_d (functions --details $__uah_f)
         printf '\x1f%s' $__uah_d
-        if not string match -q -- "*/$__uah_f.fish" $__uah_d
-            or not contains -- (string replace -r -- '/[^/]*$' '' $__uah_d) $fish_function_path
+        if not string match -q -- 'embedded:functions/*' $__uah_d
+            and not begin
+                string match -q -- "*/$__uah_f.fish" $__uah_d
+                and contains -- (string replace -r -- '/[^/]*$' '' $__uah_d) $fish_function_path
+            end
             printf '\x1f'
             functions $__uah_f
         end
@@ -132,20 +139,16 @@ const pathVar = "PATH"
 var fishVolatile = []string{
 	pathVar, "PWD", "SHLVL", "_", "status", "pipestatus", "status_generation", "fish_pid", "last_pid",
 	"history", "fish_history", "fish_private_mode", "hostname", "version", "FISH_VERSION",
-	"CMD_DURATION", "COLUMNS", "LINES", "umask", "fish_kill_signal", "fish_killring", "fish_bind_mode",
+	"CMD_DURATION", "COLUMNS", "LINES", "fish_kill_signal", "fish_killring", "fish_bind_mode",
 	"fish_read_limit", "fish_trace",
 }
 
-// fishDump runs the dump under args. With details, it reports where each
-// function not in known came from.
-func fishDump(ctx context.Context, run FishRun, args []string, details bool, known map[string]fishFunc) (fishState, error) {
+// fishDump runs the dump under args, with where each function came from
+// when details is set.
+func fishDump(ctx context.Context, run FishRun, args []string, details bool) (fishState, error) {
 	command := fishDumpCommand
 	if details {
-		names := make([]string, 0, len(known))
-		for _, name := range slices.Sorted(maps.Keys(known)) {
-			names = append(names, fishQuote(name))
-		}
-		command = "set -l __uah_details\nset -l __uah_known " + strings.Join(names, " ") + "\n" + command
+		command = "set -l __uah_details\n" + command
 	}
 	out, err := run(ctx, args, command)
 	if err != nil {
@@ -247,8 +250,8 @@ func fishScript(base, conf fishState) (string, error) {
 		"; or set -a __uah_path $__uah_p\nend\nset -gx PATH $__uah_path " + strings.Join(confPath.values, " ") + "\nset -e __uah_path __uah_p\n")
 	for _, name := range slices.Sorted(maps.Keys(conf.funcs)) {
 		f := conf.funcs[name]
-		if _, ok := base.funcs[name]; ok || f.body == "" {
-			continue // fish's own, or one fish_function_path loads
+		if f.body == "" {
+			continue // one fish_function_path, or fish itself, loads
 		}
 		b.WriteString(f.body)
 		if !strings.HasSuffix(f.body, "\n") {
@@ -259,9 +262,9 @@ func fishScript(base, conf fishState) (string, error) {
 	return b.String(), nil
 }
 
-// differs names what got, fish with the snapshot, has other than s, fish
-// with its configuration, or "" when nothing.
-func (s fishState) differs(got fishState) string {
+// differs names what got, fish with the snapshot at snapshot, has other
+// than s, fish with its configuration, or "" when nothing.
+func (s fishState) differs(got fishState, snapshot string) string {
 	for name, v := range s.vars {
 		if slices.Contains(fishVolatile, name) && name != pathVar {
 			continue
@@ -275,9 +278,17 @@ func (s fishState) differs(got fishState) string {
 			return "variable " + name
 		}
 	}
-	for name := range s.funcs {
-		if _, ok := got.funcs[name]; !ok {
-			return "function " + name
+	// A function the snapshot defines comes from it; any other, such as
+	// one the configuration did not change, from where it came before, if
+	// it is loaded yet: one a file defines beside the function it is named
+	// for loads with that function.
+	for name, f := range s.funcs {
+		g, ok := got.funcs[name]
+		if !ok && f.body == "" {
+			continue // fish loads it when it is called, as with the configuration
+		}
+		if !ok || (f.body != "" && g.details != snapshot) || (f.body == "" && g.details != f.details) {
+			return fmt.Sprintf("function %s from %s, not %s", name, g.details, f.details)
 		}
 	}
 
