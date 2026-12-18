@@ -23,8 +23,11 @@ import (
 
 // Info summarizes one session from its run records.
 type Info struct {
-	ID           string
-	FirstPrompt  string
+	ID          string
+	FirstPrompt string
+	// Name is the user's name for the session (/rename), from its sidecar
+	// ("" when it has none); Title shows it instead of FirstPrompt.
+	Name         string
 	Provider     string
 	Model        string
 	Effort       string
@@ -60,6 +63,10 @@ type Info struct {
 	// such as a /review's findings: history, though the session never ran.
 	Held bool
 }
+
+// Title is how a listing names the session: its name, else its first
+// message.
+func (in Info) Title() string { return cmp.Or(in.Name, in.FirstPrompt) }
 
 // LoadedRun is one run of a session with its decoded runner events.
 type LoadedRun struct {

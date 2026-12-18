@@ -1,4 +1,3 @@
-│ λ uah                                          │
 │                                                │
 │ model:     gpt-6-sol high   /model to change   │
 │ directory: /workspace/proj                     │
@@ -14,6 +13,7 @@
 
   12:00 AM · worked 5s
 › /resume [id]      open the session picker, or resume a session by ID prefix
+  /rename [name]    name this session in the session picker, uah sessions, and the terminal's title…
   /rewind           go back to an earlier message and edit it; what followed leaves the context (es…
   /review [target]  a read-only reviewer looks at your changes (uncommitted, branch <name>, or comm…
   /reasoning        show or hide reasoning summaries

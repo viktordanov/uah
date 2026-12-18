@@ -74,8 +74,10 @@ type State struct {
 
 	Mode      Mode
 	SessionID string
-	Resumed   bool
-	Engine    string
+	// SessionName is the session's name (/rename), "" when it has none.
+	SessionName string
+	Resumed     bool
+	Engine      string
 	// Priority is whether the session's provider offers priority
 	// processing, which /fast turns on (session.Session.Priority).
 	Priority bool
@@ -414,7 +416,7 @@ func (p Picker) Filtered() []session.Info {
 	}
 	var out []session.Info
 	for _, s := range list {
-		if containsFold(s.ID, p.Filter) || containsFold(s.FirstPrompt, p.Filter) || containsFold(s.Model, p.Filter) {
+		if containsFold(s.ID, p.Filter) || containsFold(s.Name, p.Filter) || containsFold(s.FirstPrompt, p.Filter) || containsFold(s.Model, p.Filter) {
 			out = append(out, s)
 		}
 	}

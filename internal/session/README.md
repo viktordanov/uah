@@ -187,7 +187,7 @@ At effort `persistent` (`EffortPersistent`, in `SessionEfforts` but not in the r
 - **A compaction** keeps the mode's messages ([compaction](../compaction/README.md)).
 <!-- /memoria:section -->
 
-<!-- memoria:section id="files" files="sidecar.go lookup.go unused.go pickercache.go remove.go inuse.go tempdir.go history.go pages.go historycontext.go prior.go agentwatch.go patches.go cachestats.go disk.go diskactivity.go diskline.go diskfiles.go diskimages.go diskcache.go cachemanage.go cachepublish_darwin.go cachepublish_linux.go cachepublish_other.go cachelease.go cachelocks.go cachefamily.go cachefiles.go cachepath.go cacheinventory.go cachebudget.go cachewatch.go cachewatch_darwin.go cachewatch_other.go prune.go" -->
+<!-- memoria:section id="files" files="sidecar.go name.go lookup.go unused.go pickercache.go remove.go inuse.go tempdir.go history.go pages.go historycontext.go prior.go agentwatch.go patches.go cachestats.go disk.go diskactivity.go diskline.go diskfiles.go diskimages.go diskcache.go cachemanage.go cachepublish_darwin.go cachepublish_linux.go cachepublish_other.go cachelease.go cachelocks.go cachefamily.go cachefiles.go cachepath.go cacheinventory.go cachebudget.go cachewatch.go cachewatch_darwin.go cachewatch_other.go prune.go" -->
 ## Files and history
 
 The session sidecar stores the explicit `service_tier` so a resumed session can distinguish priority from ultrafast. Older sidecars with only `fast: true` resume in priority mode.
@@ -200,6 +200,7 @@ The runner's session files and uagent's run records are the source of truth; the
   | --- | --- |
   | `workspace` | The absolute workspace, when the session opens and at the end of each run |
   | `first_prompt` | The review target at the start of `uah review`, or the first message when a new session's first run starts, cut to 200 characters (`FirstPromptMax`). It leaves out the injected messages that go before it, and shows pasted images as their placeholders; a session that starts with `/goal` records the objective |
+  | `name` | The user's name for the session (`/rename`, `Session.SetName`), on one line and cut to 80 characters (`NameMax`); absent when none. Listings show it instead of `first_prompt` (`Info.Title`), and `SessionOpened.Name` reports it on resume. The loop writes it, so it never races the other sidecar writes |
   | `last_activity` | The `RecordedAt` of the session file's last item, when the session opens and at the end of each run |
   | `last_sequence` | The `Sequence` of that item, at the same times. It does not change while a run is live, so it changes only when the session does |
   | `held`, `held_ids` | Messages waiting for the next run and their matching origin IDs, saved together when either changes |
@@ -247,14 +248,14 @@ The runner's session files and uagent's run records are the source of truth; the
 Listing and search go through the rebuildable SQLite index in [internal/store](../store/README.md), which falls back to `Sessions` when the index cannot be used.
 <!-- /memoria:section -->
 
-<!-- memoria:section id="events" files="events.go approvals.go questions.go shell.go session.go runs.go review.go mcp.go" -->
+<!-- memoria:section id="events" files="events.go name.go approvals.go questions.go shell.go session.go runs.go review.go mcp.go" -->
 ## Events
 
 `Events()` carries the runner's events (from the uagent supervisor in `uah-core/run/core`), the engine's events, and these session events:
 
 | Event | Means |
 | --- | --- |
-| `SessionOpened` | Always first: the ID, whether it was resumed, the engine, and the settings |
+| `SessionOpened` | Always first: the ID, whether it was resumed, the engine, the settings, and the session's name (`/rename`) |
 | `InstructionsLoaded` | The instruction files in the host prompt |
 | `InputQueued`, `InputSent`, `InputDelivered`, `InputFailed`, `InputWithdrawn` | A message's way to the runner |
 | `SettingsChanged` | New settings, and whether they applied live |
@@ -266,6 +267,7 @@ Listing and search go through the rebuildable SQLite index in [internal/store](.
 | `ReviewStarted`, `ReviewActivity`, `ReviewFinished` | A `/review` (`Review`): what it looks at, the reviewer's tool events, its failed commands' output, and its model responses (their tokens), and its findings or how it ended, with the limit that stopped it. A completed answer includes the raw reply and its [validity](../../docs/design/review.md#checking-a-review-ledger-item-172). Incomplete and unverified answers reach the parent with a warning |
 | `MCPStarted` | An interactive session connected its MCP servers: each one's state, after the notices for those that did not start |
 | `GoalUpdated`, `GoalContinued`, `GoalCleared` | The [goal](#goals): a change and its cause, a run the session started for it, and its end |
+| `Renamed` | The session's new name from `SetName` (`/rename`); empty when it was cleared |
 | `Idle` | The session has nothing to do |
 
 `uah exec --json` writes them as JSONL, and the TUI reduces them into its state.

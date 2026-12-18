@@ -130,10 +130,12 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 			s.resetTranscript()
 		}
 		s.AskerView, s.Finishing = "", false
-		s.SessionID, s.Resumed, s.Engine, s.Settings = e.ID, e.Resumed, e.Engine, e.Settings
+		s.SessionID, s.SessionName, s.Resumed, s.Engine, s.Settings = e.ID, e.Name, e.Resumed, e.Engine, e.Settings
 		s.Queue, s.Live, s.Busy, s.Quitting, s.Approvals, s.Questions, s.Reviewing, s.Goal = nil, nil, false, false, nil, nil, "", nil
 	case session.InstructionsLoaded:
 		s.Files = e.Files
+	case session.Renamed:
+		s.onRenamed(e)
 	case session.QuestionsAsked:
 		s.askQuestions(e)
 	case session.InputQueued:

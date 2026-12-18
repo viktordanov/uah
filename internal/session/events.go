@@ -15,6 +15,8 @@ type SessionOpened struct {
 	Resumed  bool
 	Engine   string
 	Settings Settings
+	// Name is the session's name (/rename), "" when it has none.
+	Name string
 }
 
 // InstructionsLoaded lists the instruction files in the host prompt. It

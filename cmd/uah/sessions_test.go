@@ -95,3 +95,12 @@ func TestPrintTranscript_Prepared(t *testing.T) {
 
 	assert.Contains(t, out.String(), "  (prepared context, 46 bytes)\n  (prepared context, 46 bytes)\n  (developer message, 4 bytes)\n› fix the build\n")
 }
+
+// TestTranscriptHead_Name: uah sessions show names a renamed session.
+func TestTranscriptHead_Name(t *testing.T) {
+	t.Parallel()
+	info := session.Info{ID: "s1", Provider: "openai", Model: "gpt-5.5", Workspace: "/w"}
+	assert.Equal(t, "session s1 · openai/gpt-5.5 · /w", transcriptHead(info))
+	info.Name = "login bug"
+	assert.Equal(t, "session s1 · login bug · openai/gpt-5.5 · /w", transcriptHead(info))
+}

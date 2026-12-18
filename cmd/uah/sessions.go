@@ -114,9 +114,9 @@ func listSessions(ctx context.Context, cmd *cli.Command) error {
 	}
 	var t table
 	if showAll {
-		t.header("SESSION", "ACTIVE", "RUNS", "STATUS", "MODEL", "FROM", "DIRECTORY", "FIRST PROMPT")
+		t.header("SESSION", "ACTIVE", "RUNS", "STATUS", "MODEL", "FROM", "DIRECTORY", "TITLE")
 	} else {
-		t.header("SESSION", "ACTIVE", "RUNS", "STATUS", "MODEL", "FROM", "FIRST PROMPT")
+		t.header("SESSION", "ACTIVE", "RUNS", "STATUS", "MODEL", "FROM", "TITLE")
 	}
 	// Subagents follow their parent, indented and dim.
 	for _, in := range session.Tree(infos) {
@@ -131,7 +131,7 @@ func listSessions(ctx context.Context, cmd *cli.Command) error {
 		if showAll {
 			cells = append(cells, homeShort(in.Workspace))
 		}
-		t.row(row, append(cells, oneLine(in.FirstPrompt, 60))...)
+		t.row(row, append(cells, oneLine(in.Title(), 60))...)
 	}
 
 	return t.write(os.Stdout)
@@ -259,6 +259,9 @@ func runViews(runs []session.LoadedRun) []runView {
 // workspace, each when known (a converted session may say neither).
 func transcriptHead(info session.Info) string {
 	head := "session " + info.ID
+	if info.Name != "" {
+		head += " · " + info.Name
+	}
 	if info.Provider != "" || info.Model != "" {
 		head += " · " + info.Provider + "/" + modelLabel(info.Model)
 	}

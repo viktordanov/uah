@@ -20,7 +20,7 @@ func labels(items []state.Suggestion) []string {
 
 func TestMenu_Commands(t *testing.T) {
 	s := opened()
-	assert.Equal(t, []string{"/resume [id]", "/rewind", "/review [target]", "/reasoning"}, labels(s.Suggestions("/re")))
+	assert.Equal(t, []string{"/resume [id]", "/rename [name]", "/rewind", "/review [target]", "/reasoning"}, labels(s.Suggestions("/re")))
 	assert.Equal(t, []string{"low", "medium"}, labels(s.Suggestions("/effort ")[:2]))
 	assert.Equal(t, []string{"medium", "max"}, labels(s.Suggestions("/effort m")))
 	assert.Empty(t, s.Suggestions("hello"), "plain text has no menu")
@@ -32,11 +32,11 @@ func TestMenu_MoveAcceptClose(t *testing.T) {
 	s, _ = apply(s, state.MenuMove{Draft: "/re", Delta: 1})
 	assert.Equal(t, 1, s.Menu.Index)
 	s, effects := apply(s, state.MenuAccept{Draft: "/re"})
-	assert.Equal(t, []state.Effect{state.EffSetDraft{Text: "/rewind"}}, effects)
+	assert.Equal(t, []state.Effect{state.EffSetDraft{Text: "/rename "}}, effects, "a command that takes an argument gets a space, not a run")
 	assert.Equal(t, 0, s.Menu.Index)
 
 	s, _ = apply(s, state.MenuMove{Draft: "/re", Delta: -1})
-	assert.Equal(t, 3, s.Menu.Index, "moving up from the top wraps")
+	assert.Equal(t, 4, s.Menu.Index, "moving up from the top wraps")
 	s, _ = apply(s, state.MenuClose{Draft: "/re"})
 	assert.False(t, s.MenuOpen("/re"))
 	assert.True(t, s.MenuOpen("/res"), "a new draft opens it again")

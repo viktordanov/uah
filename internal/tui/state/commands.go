@@ -36,6 +36,7 @@ func Commands() []Command {
 		{Name: "advisor", Args: "[ask [question]|off|on|command|<model> [effort]]", Help: "the advisor, a stronger model or a program the agent asks for a second opinion at key moments: show it and how to use it, make the agent call it now, turn it off or on for the session, go back to the configured command, or pick its model", WhileBusy: true, Bare: true, run: cmdAdvisor},
 		{Name: "btw", Args: "[question]", Help: "ask a side question in memory only · esc closes and forgets", WhileBusy: true, Bare: true, run: cmdSide},
 		{Name: "resume", Args: "[id]", Help: "open the session picker, or resume a session by ID prefix", run: cmdResume},
+		{Name: "rename", Args: "[name]", Help: "name this session in the session picker, uah sessions, and the terminal's title; alone, go back to the first message as its title", WhileBusy: true, run: cmdRename},
 		{Name: "new", Help: "start a new session", run: func(*State, string) []Effect { return []Effect{EffOpenSession{}} }},
 		{Name: "stop", Help: "interrupt the live run; queued messages stay", WhileBusy: true, run: func(s *State, _ string) []Effect { return s.interrupt() }},
 		{Name: "clear", Help: "start the agent fresh in this session; the session keeps its history (embedded engine)", WhileBusy: true, run: cmdClear},
@@ -277,8 +278,12 @@ func cmdStatus(s *State, _ string) []Effect {
 	if len(s.Files) > 0 {
 		files = strings.Join(s.Files, ", ")
 	}
+	id := s.SessionID
+	if s.SessionName != "" {
+		id += " (" + s.SessionName + ")"
+	}
 	s.notice(session.LevelInfo, fmt.Sprintf("session %s · %s engine · %s/%s · effort %s · adaptive effort %s · %s mode · %s",
-		s.SessionID, s.Engine, s.Settings.Provider, s.Settings.Model, s.Settings.Effort, adaptiveText(s.Settings), s.Settings.Mode.Label(), s.Settings.Workspace))
+		id, s.Engine, s.Settings.Provider, s.Settings.Model, s.Settings.Effort, adaptiveText(s.Settings), s.Settings.Mode.Label(), s.Settings.Workspace))
 	if s.Settings.Mode.AsksNoOne() {
 		s.notice(session.LevelWarning, "yolo mode (--yolo): no sandbox, and nothing asks before a command, a patch, or an MCP tool runs; only forbid rules refuse")
 	}

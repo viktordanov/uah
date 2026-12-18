@@ -72,6 +72,9 @@ type Sidecar struct {
 	Workspace    string    `json:"workspace,omitempty"`
 	FirstPrompt  string    `json:"first_prompt,omitempty"`
 	LastActivity time.Time `json:"last_activity,omitzero"`
+	// Name is the user's name for the session (/rename), shown instead of
+	// FirstPrompt; "" when it has none.
+	Name string `json:"name,omitempty"`
 	// LastSequence is the Sequence of the last item in the session file
 	// when the last turn ended: it changes only when the session does.
 	LastSequence uint64 `json:"last_sequence,omitempty"`
