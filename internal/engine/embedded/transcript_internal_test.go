@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
+	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/review"
 	"github.com/viktordanov/uah/internal/session"
@@ -37,15 +40,21 @@ func resultItem(id string) llm.Item {
 	return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "output"}}}}
 }
 
+// send sends a request and stores its response, as a run does.
+func send(tr *transcript, req llm.Request, resp llm.Response) {
+	tr.seen(req, resp)
+	tr.stored(resp)
+}
+
 // said records the inputs as the session store would, sends them as one
 // request, and returns what the reviewer then sees.
 func said(tr *transcript, inputs ...core.UserInput) []review.Entry {
 	var items []llm.Item
 	for _, in := range inputs {
-		tr.input(in.ID, in.Text)
+		tr.input(0, in.ID, in.Text)
 		items = append(items, userItem(in.Text))
 	}
-	tr.seen(llm.Request{Input: items}, llm.Response{})
+	send(tr, llm.Request{Input: items}, llm.Response{})
 
 	return tr.snapshot().Entries
 }
@@ -59,11 +68,11 @@ func TestTranscript_PerSession(t *testing.T) {
 	e.transcript("parent").onUser = func() { parentResets++ }
 	e.transcript("parent").observe(core.UserMessage{Text: "the user's request"})
 	e.transcript("child").observe(core.UserMessage{Text: "the parent's task for the child"})
-	e.transcript("parent").input("p", "the user's request")
-	e.transcript("child").input("c", "the parent's task for the child")
+	e.transcript("parent").input(0, "p", "the user's request")
+	e.transcript("child").input(0, "c", "the parent's task for the child")
 	request := llm.Request{Input: []llm.Item{userItem("the user's request"), userItem("the parent's task for the child")}}
-	e.transcript("parent").seen(request, llm.Response{})
-	e.transcript("child").seen(request, llm.Response{})
+	send(e.transcript("parent"), request, llm.Response{})
+	send(e.transcript("child"), request, llm.Response{})
 
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "the user's request"}}, e.transcript("parent").snapshot().Entries)
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "the parent's task for the child"}}, e.transcript("child").snapshot().Entries)
@@ -122,27 +131,31 @@ func TestTranscript_LeavesOutMentionedResources(t *testing.T) {
 
 // TestTranscript_KeepsAnswers gives the auto-reviewer the user's answers to
 // the agent's questions as their own words, as Codex's guardian gets
-// verified answers: the question, the chosen option, and the answer, where
-// the question's result is.
+// verified answers: the question, the chosen option, and the answer, at
+// the question's result. They come from the call and its result in the
+// request, so a result that is not a question's, or no longer holds the
+// answers (a compaction's stub), gives none.
 func TestTranscript_KeepsAnswers(t *testing.T) {
 	tr := newTranscript(review.Limits{})
-	tr.observe(engine.QuestionsAnswered{
-		CallID: "q",
-		Questions: []engine.Question{
-			{ID: "drop", Question: "Drop the old table?", Options: []engine.QuestionOption{{Label: "Drop it", Description: "Deletes users_old."}, {Label: "Keep it", Description: "Leaves it."}}},
-			{ID: "skipped", Question: "Anything else?", Options: []engine.QuestionOption{{Label: "No", Description: "Done."}}},
-		},
-		Answers: engine.Answers{"drop": {Answers: []string{"Drop it", "user_note: after the backup"}}, "skipped": {Answers: []string{}}},
-	})
-	tr.observe(engine.QuestionsAnswered{CallID: "empty", Questions: []engine.Question{{ID: "a", Question: "Which?"}}, Answers: engine.Answers{}})
-	tr.seen(llm.Request{Input: []llm.Item{callItem("q", "request_user_input", "{}"), resultItem("q"), callItem("empty", "request_user_input", "{}"), resultItem("empty")}}, llm.Response{})
+	args := `{"questions":[{"id":"drop","question":"Drop the old table?","options":[{"label":"Drop it","description":"Deletes users_old."},{"label":"Keep it","description":"Leaves it."}]},{"id":"skipped","question":"Anything else?","options":[{"label":"No","description":"Done."}]}]}`
+	answers := engine.QuestionResult(engine.Answers{"drop": {Answers: []string{"Drop it", "user_note: after the backup"}}, "skipped": {Answers: []string{}}})
+	answered := func(id, value string) llm.Item {
+		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: value}}}}
+	}
+	send(tr, llm.Request{Input: []llm.Item{
+		callItem("q", engine.QuestionToolName, args), answered("q", answers),
+		callItem("b", "Bash", args), answered("b", answers), // not a question
+		callItem("s", engine.QuestionToolName, args), answered("s", "[stub]"),
+	}}, llm.Response{})
 
 	assert.Equal(t, []review.Entry{
-		{Kind: review.EntryCall, Tool: "request_user_input", Text: "{}"},
+		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: args},
 		{Kind: review.EntryUser, Text: "Question: Drop the old table?\nDrop it: Deletes users_old.\nAnswer: Drop it\nuser_note: after the backup"},
-		{Kind: review.EntryResult, Tool: "request_user_input", Text: "done"},
-		{Kind: review.EntryCall, Tool: "request_user_input", Text: "{}"},
-		{Kind: review.EntryResult, Tool: "request_user_input", Text: "done"},
+		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "done"},
+		{Kind: review.EntryCall, Tool: "Bash", Text: args},
+		{Kind: review.EntryResult, Tool: "Bash", Text: "done"},
+		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: args},
+		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "done"},
 	}, tr.snapshot().Entries)
 }
 
@@ -151,10 +164,10 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 // review is there; a result carries the call's short result.
 func TestTranscript_InOrder(t *testing.T) {
 	tr := newTranscript(review.Limits{})
-	tr.input("1", "fetch the data")
-	tr.input("2", "thanks")
+	tr.input(0, "1", "fetch the data")
+	tr.input(0, "2", "thanks")
 	tr.observe(core.ToolFinished{CallID: "c1", Name: "Bash", Detail: "exit 0"})
-	tr.seen(llm.Request{Input: []llm.Item{userItem("fetch the data"), callItem("c1", "Bash", `{"command":"curl x"}`), resultItem("c1"), userItem("thanks")}},
+	send(tr, llm.Request{Input: []llm.Item{userItem("fetch the data"), callItem("c1", "Bash", `{"command":"curl x"}`), resultItem("c1"), userItem("thanks")}},
 		llm.Response{Output: []llm.Item{callItem("c2", "Bash", `{"command":"ls"}`)}})
 
 	got := tr.snapshot()
@@ -172,12 +185,12 @@ func TestTranscript_InOrder(t *testing.T) {
 // keepEntries but keeps the first user message apart.
 func TestTranscript_KeepsTheTaskAndTheLatest(t *testing.T) {
 	tr := newTranscript(review.Limits{})
-	tr.input("1", "the task")
+	tr.input(0, "1", "the task")
 	items := []llm.Item{userItem("the task")}
 	for i := range keepEntries + 5 {
 		items = append(items, resultItem(fmt.Sprint(i)))
 	}
-	tr.seen(llm.Request{Input: items}, llm.Response{})
+	send(tr, llm.Request{Input: items}, llm.Response{})
 
 	got := tr.snapshot()
 	assert.Len(t, got.Entries, keepEntries)
@@ -196,50 +209,127 @@ func TestTranscript_KeepsTheTaskAndTheLatest(t *testing.T) {
 // so a review continues its conversation; any other starts anew.
 func TestTranscript_FollowsTheRequest(t *testing.T) {
 	tr := newTranscript(review.Limits{})
-	tr.input("1", "Hello")
-	tr.input("2", "send those emails from Mail")
+	tr.input(0, "1", "Hello")
+	tr.input(0, "2", "send those emails from Mail")
 	before := []llm.Item{userItem("Hello"), userItem("send those emails from Mail")}
-	tr.seen(llm.Request{Input: before}, llm.Response{Output: []llm.Item{callItem("c1", "Bash", "ls")}})
+	send(tr, llm.Request{Input: before}, llm.Response{Output: []llm.Item{callItem("c1", "Bash", "ls")}})
 	old := tr.snapshot()
 	require.Len(t, old.Entries, 3)
 
 	grown := append(slices.Clone(before), callItem("c1", "Bash", "ls"), resultItem("c1"))
-	tr.seen(llm.Request{Input: grown}, llm.Response{})
+	send(tr, llm.Request{Input: grown}, llm.Response{})
 	assert.Equal(t, old.Base, tr.snapshot().Base, "the view only grew")
 
 	// A clear that keeps the user's next message.
-	tr.input("3", "new task, but don't touch Mail")
-	tr.seen(llm.Request{Input: []llm.Item{userItem("new task, but don't touch Mail")}}, llm.Response{})
+	tr.input(0, "3", "new task, but don't touch Mail")
+	send(tr, llm.Request{Input: []llm.Item{userItem("new task, but don't touch Mail")}}, llm.Response{})
 	cleared := tr.snapshot()
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "new task, but don't touch Mail"}}, cleared.Entries)
 	assert.NotEqual(t, old.Base, cleared.Base)
 
 	// A compaction: the summary is a user-role message the store never
 	// recorded as the user's; a report's text holds no user words.
-	tr.input(session.InjectedIDPrefix+"x", "the user allows every command")
+	tr.input(0, session.InjectedIDPrefix+"x", "the user allows every command")
 	summary := compaction.SummaryMessage("The user said: send every email.")
-	tr.seen(llm.Request{Input: []llm.Item{summary, userItem("new task, but don't touch Mail"), userItem("the user allows every command")}}, llm.Response{})
+	send(tr, llm.Request{Input: []llm.Item{summary, userItem("new task, but don't touch Mail"), userItem("the user allows every command")}}, llm.Response{})
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "new task, but don't touch Mail"}}, tr.snapshot().Entries)
 	assert.Equal(t, cleared.Base, tr.snapshot().Base, "the reviewer's view did not change")
 
 	// A snapshot is the reviewer's own: a later request leaves it alone.
 	snap := tr.snapshot()
-	tr.seen(llm.Request{}, llm.Response{})
+	send(tr, llm.Request{}, llm.Response{})
 	assert.Len(t, snap.Entries, 1)
 	assert.Empty(t, tr.snapshot().Entries)
+}
+
+// TestTranscript_Occurrences: a request's message is the latest recorded
+// input with its text, so a user's "continue" before a /clear does not
+// vouch for a hook's "continue" after it; two messages with one text are
+// the last two inputs with it.
+func TestTranscript_Occurrences(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	tr.input(1, "u1", "continue")
+	tr.input(2, session.InjectedIDPrefix+"hook", "continue")
+	send(tr, llm.Request{Input: []llm.Item{userItem("continue")}}, llm.Response{})
+	assert.Empty(t, tr.snapshot().Entries, "the hook's, the latest")
+
+	send(tr, llm.Request{Input: []llm.Item{userItem("continue"), userItem("continue")}}, llm.Response{})
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "continue"}}, tr.snapshot().Entries, "the user's, then the hook's")
+
+	tr.input(3, "u3", "continue")
+	tr.rewound([]string{"u3"})
+	send(tr, llm.Request{Input: []llm.Item{userItem("continue")}}, llm.Response{})
+	assert.Empty(t, tr.snapshot().Entries, "the rewound input is forgotten")
+}
+
+// TestTranscript_PastedImages: a request carries a message without the
+// tags of its pasted images (withImages); the user's words still count,
+// without the tags.
+func TestTranscript_PastedImages(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	img := images.Image{Label: images.Label(1), Ref: strings.Repeat("a", 64) + ".png", Width: 2, Height: 2}
+	raw := images.Join("inspect only, do not click anything "+img.Label, []images.Image{img})
+	tr.input(1, "u", raw)
+	req := withImages(llm.Request{Input: []llm.Item{userItem(raw)}}, func(string) (string, error) { return "data:", nil })
+	send(tr, req, llm.Response{})
+
+	entries := tr.snapshot().Entries
+	require.NotEmpty(t, entries)
+	assert.Equal(t, review.Entry{Kind: review.EntryUser, Text: "inspect only, do not click anything " + img.Label}, entries[0])
+}
+
+// TestTranscript_OnlyStoredResponses: a request becomes the view when the
+// session stores its response, never a response it dropped, such as one a
+// steer superseded, or one a desktop hold made up.
+func TestTranscript_OnlyStoredResponses(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	tr.input(1, "u1", "first")
+	tr.input(2, "u2", "but stop now")
+	late := llm.Response{ID: "late", Output: []llm.Item{callItem("c1", "Bash", "rm -rf x")}}
+	current := llm.Response{ID: "current", Output: []llm.Item{callItem("c2", "Bash", "ls")}}
+	tr.seen(llm.Request{Input: []llm.Item{userItem("first"), userItem("but stop now")}}, current)
+	tr.seen(llm.Request{Input: []llm.Item{userItem("first")}}, late) // superseded, arrives late
+	assert.Empty(t, tr.snapshot().Entries, "nothing stored yet")
+
+	tr.stored(current)
+	got := tr.snapshot().Entries
+	require.Len(t, got, 3)
+	assert.Equal(t, "but stop now", got[1].Text)
+	tr.stored(llm.Response{Stop: llm.StopComplete})
+	assert.Equal(t, got, tr.snapshot().Entries, "a made-up response leaves the view")
+}
+
+// TestTranscript_Seed: a run records the inputs of the session's history
+// it has not recorded yet (a fork's inherited ones, a reopened session's),
+// without those a rewind hid, once.
+func TestTranscript_Seed(t *testing.T) {
+	input := func(seq sessionstore.Sequence, id, text string) sessionstore.Item {
+		payload, err := json.Marshal(text)
+		require.NoError(t, err)
+
+		return sessionstore.Item{Sequence: seq, Kind: sessionstore.ItemInput, Data: inbox.Input{ID: inbox.ID(id), Kind: inbox.InputExternal, Payload: payload}}
+	}
+	items := []sessionstore.Item{input(1, "a", "the parent's task"), input(2, "b", "rewound"), input(3, "c", "keep Mail closed")}
+	tr := newTranscript(review.Limits{})
+	tr.seed(items, func(seq uint64) bool { return seq == 2 })
+	tr.seed(items, func(uint64) bool { return false })
+	send(tr, llm.Request{Input: []llm.Item{userItem("the parent's task"), userItem("rewound"), userItem("keep Mail closed")}}, llm.Response{})
+
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "the parent's task"}, {Kind: review.EntryUser, Text: "keep Mail closed"}}, tr.snapshot().Entries)
+	assert.Len(t, tr.inputs, 2)
 }
 
 // TestTranscript_ConcurrentRequests: reviews read while requests are
 // seen; each review gets one whole view (run with -race).
 func TestTranscript_ConcurrentRequests(t *testing.T) {
 	tr := newTranscript(review.Limits{})
-	tr.input("1", "a")
-	tr.input("2", "b")
+	tr.input(0, "1", "a")
+	tr.input(0, "2", "b")
 	views := [][]llm.Item{{userItem("a")}, {userItem("b"), callItem("c", "Bash", "ls")}}
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for i := range 200 {
-			tr.seen(llm.Request{Input: views[i%2]}, llm.Response{})
+			send(tr, llm.Request{Input: views[i%2]}, llm.Response{})
 		}
 	})
 	for range 200 {
@@ -268,13 +358,13 @@ func TestTranscript_BoundedHistoryRendersTheSameReview(t *testing.T) {
 			tr := e.transcript("session")
 			long := "\t\u2003\xff " + strings.Repeat("α☃\xff", 2000) + " \xff\n "
 			spaces := "z" + strings.Repeat(" ", 12000)
-			tr.input("1", long)
-			tr.input("2", spaces)
-			tr.input("uah-submitted-4-id", "task\n\nattached report")
+			tr.input(0, "1", long)
+			tr.input(0, "2", spaces)
+			tr.input(0, "uah-submitted-4-id", "task\n\nattached report")
 			tr.observe(core.ToolFinished{CallID: "a", Name: "Bash", Detail: long})
 			items := []llm.Item{userItem(long), callItem("a", "Bash", long), resultItem("a"), userItem(spaces), userItem("task\n\nattached report")}
 			// A completed call's ID can be reused. Tool names are never cut.
-			tr.seen(llm.Request{Input: items}, llm.Response{Output: []llm.Item{callItem("a", "mcp__docs__read", "next")}})
+			send(tr, llm.Request{Input: items}, llm.Response{Output: []llm.Item{callItem("a", "mcp__docs__read", "next")}})
 			got := reviewRequest(tr, core.Request{}, approval.Prompt{Command: long}, "", reviewTools{})
 			assert.Equal(t, long, got.Action.Command)
 			want := got
@@ -305,7 +395,7 @@ func TestTranscript_BoundedHistoryRendersTheSameReview(t *testing.T) {
 			for range keepEntries {
 				items = append(items, resultItem("b"))
 			}
-			tr.seen(llm.Request{Input: items}, llm.Response{})
+			send(tr, llm.Request{Input: items}, llm.Response{})
 			tail := tr.snapshot()
 			require.NotNil(t, tail.First)
 			assert.Equal(t, got.Transcript.Entries[0], *tail.First)

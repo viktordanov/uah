@@ -66,6 +66,13 @@ func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engin
 	if err := compaction.OpenRewinds(dir, sessionID).Append(cut); err != nil {
 		return engine.Rewound{}, nil, err
 	}
+	var ids []string
+	for _, it := range items[from:] {
+		if in, ok := it.Data.(inbox.Input); ok && in.Kind == inbox.InputExternal {
+			ids = append(ids, string(in.ID))
+		}
+	}
+	e.transcript(sessionID).rewound(ids)
 	dropped := externalInputs(items[from:], 0)
 	e.last.rewind(sessionID, len(dropped), dropped[0].Text, cut.Tokens, items[from:]...)
 
