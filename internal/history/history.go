@@ -20,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/viktordanov/uah/internal/sessionfile"
 )
 
 // FileName is the history file's name in uah's home, as Codex's
@@ -147,9 +149,9 @@ func (f File) Load() ([]Entry, error) {
 	}
 	defer unlock()
 	var out []Entry
-	r := bufio.NewReader(file)
+	r := bufio.NewReaderSize(file, 64<<10)
 	for {
-		line, err := r.ReadBytes('\n')
+		line, err := sessionfile.ReadLine(r)
 		var e Entry
 		if len(bytes.TrimSpace(line)) > 0 && json.Unmarshal(line, &e) == nil {
 			out = append(out, e)

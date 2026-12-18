@@ -78,6 +78,18 @@ func TestLoadSkipsLinesThatAreNotEntries(t *testing.T) {
 	assert.Equal(t, []string{"one", "two"}, texts(t, f))
 }
 
+func TestLoadKeepsOversizeAndUnterminatedPrompts(t *testing.T) {
+	f := newFile(t, 0)
+	long := strings.Repeat("α", 80<<10)
+	require.NoError(t, f.Append(history.Entry{Text: "before"}, history.Entry{Text: long}))
+	file, err := os.OpenFile(f.Path, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = file.WriteString("malformed\n" + `{"text":"after"}`)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	assert.Equal(t, []string{"before", long, "after"}, texts(t, f))
+}
+
 func TestAppendKeepsTheFilePrivate(t *testing.T) {
 	f := newFile(t, 0)
 	require.NoError(t, f.Append(history.Entry{Text: "a"}))
