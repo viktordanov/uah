@@ -199,3 +199,77 @@ func TestRemoveScratchStopsWhenTheSessionChanges(t *testing.T) {
 	assert.Equal(t, int64(4), removed)
 	assert.FileExists(t, filepath.Join(dir, cacheRoot, "keep"))
 }
+
+// scratchPass runs PruneScratch's discovery, lets change alter the store,
+// and then applies the policy, as one invocation would across that change.
+func scratchPass(t *testing.T, state string, policy ScratchPolicy, change func()) ScratchPrune {
+	t.Helper()
+	sessions, err := openPruneSessions(state)
+	require.NoError(t, err)
+	defer sessions.Close()
+	idx, err := indexCaches(t.Context(), sessions)
+	require.NoError(t, err)
+	out := ScratchPrune{DryRun: !policy.Delete}
+	require.NoError(t, out.discover(t.Context(), sessions, idx))
+	change()
+	require.NoError(t, out.apply(t.Context(), sessions, idx, policy, time.Now()))
+
+	return out
+}
+
+func TestPruneScratchRevalidatesUnderTheLocks(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "keep")
+	cacheWrite(t, outside, "outside")
+	f := scratchSession(t, state, "idle", 30*24*time.Hour, outside)
+	temp := TempDir(f.sessions, "idle")
+	policy := ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true}
+	rel := filepath.Join("sessions", "operations", "idle", TempDirName)
+
+	out := scratchPass(t, state, policy, func() { cacheWrite(t, filepath.Join(temp, "fresh"), "new") })
+	assert.Equal(t, cacheChanged, scratchItem(t, out, rel).Reason, "a file written after discovery")
+	assert.FileExists(t, filepath.Join(temp, "fresh"))
+	assert.FileExists(t, filepath.Join(temp, "bin", "app"))
+	require.NoError(t, os.Remove(filepath.Join(temp, "fresh")))
+	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+
+	// A session that names this one as its parent after discovery joins
+	// its family, whose locks the cleanup must then hold too.
+	out = scratchPass(t, state, policy, func() {
+		old := time.Now().Add(-30 * 24 * time.Hour)
+		require.NoError(t, writeSidecar(f.sessions, "child", Sidecar{Source: SourceRun, Parent: "idle", Created: old, LastActivity: old}))
+	})
+	assert.Equal(t, cacheChanged, scratchItem(t, out, rel).Reason, "a child that joined the family")
+	assert.FileExists(t, filepath.Join(temp, "bin", "app"))
+	assert.Zero(t, out.Removed)
+}
+
+func TestPruneScratchHardLinks(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	f := cacheSession(t, state, "linked", "", 30*24*time.Hour)
+	temp := TempDir(f.sessions, "linked")
+	cacheWrite(t, filepath.Join(temp, "nested", "a"), "hello")
+	require.NoError(t, os.Link(filepath.Join(temp, "nested", "a"), filepath.Join(temp, "b")))
+	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+	rel := filepath.Join("sessions", "operations", "linked", TempDirName)
+
+	preview, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: time.Hour})
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), scratchItem(t, preview, rel).Bytes, "a file with two links counts once")
+	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), out.Removed, "removal counts it as the preview did")
+
+	// A write through a hard link deep in old scratch is recent use.
+	cacheWrite(t, filepath.Join(temp, "deep", "x"), "abc")
+	require.NoError(t, os.Link(filepath.Join(temp, "deep", "x"), filepath.Join(temp, "y")))
+	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+	now := time.Now()
+	require.NoError(t, os.Chtimes(filepath.Join(temp, "deep", "x"), now, now))
+	out, err = PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.Equal(t, cacheTooRecent, scratchItem(t, out, rel).Reason)
+	assert.FileExists(t, filepath.Join(temp, "deep", "x"))
+}
