@@ -492,17 +492,17 @@ func answeredText(e engine.QuestionsAnswered) string {
 			b.WriteString("\n\n")
 		}
 		// The model wrote the question and its options, so each field
-		// stays on one line: only these lines break the entry.
+		// stays on one line, and every line starts with a fixed prefix:
+		// none can pass for a transcript line of its own.
 		b.WriteString("Question: " + review.OneLine(q.Question))
 		for _, o := range q.Options {
 			if slices.Contains(answers, o.Label) {
-				b.WriteString("\n" + review.OneLine(o.Label) + ": " + review.OneLine(o.Description))
+				b.WriteString("\nOption: " + review.OneLine(o.Label) + ": " + review.OneLine(o.Description))
 			}
 		}
-		for i, a := range answers {
-			answers[i] = review.OneLine(a)
+		for _, a := range answers {
+			b.WriteString("\nAnswer: " + review.OneLine(a))
 		}
-		b.WriteString("\nAnswer: " + strings.Join(answers, "\n"))
 	}
 
 	return b.String()

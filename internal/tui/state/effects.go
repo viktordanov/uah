@@ -7,18 +7,24 @@ type Effect interface{ effect() }
 
 type (
 	// EffSubmit sends a message (it queues while the agent works).
-	EffSubmit struct{ Text string }
+	// Unstamped sends it without the user's stamp (a message taken back
+	// that no person wrote, RestoredDraft).
+	EffSubmit struct {
+		Text      string
+		Unstamped bool
+	}
 	// EffSteer gives the working agent a message, now or after its tool call.
 	EffSteer struct {
-		Text string
-		When session.When
+		Text      string
+		When      session.When
+		Unstamped bool
 	}
 	// EffSteerQueued sends every queued message now, in order.
 	EffSteerQueued struct{}
 	// EffInterrupt stops the live run; queued messages stay.
 	EffInterrupt struct{}
 	// EffWithdraw takes a queued message back into the composer.
-	EffWithdraw struct{ ID, Text string }
+	EffWithdraw struct{ ID, Text, Origin string }
 	// EffSetSettings changes the session settings.
 	EffSetSettings struct{ Settings session.Settings }
 	// EffLoadSessions lists sessions for the picker.

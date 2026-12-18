@@ -208,6 +208,15 @@ func parseQuestions(arguments string) ([]engine.Question, error) {
 			return nil, errors.New("request_user_input requires a unique id for every question")
 		}
 		seen[q.ID] = true
+		// The answer names the chosen option by its label, so two options
+		// with one label would leave unclear which the user chose.
+		labels := map[string]bool{}
+		for _, o := range q.Options {
+			if labels[o.Label] {
+				return nil, fmt.Errorf("request_user_input requires a unique label for every option of question %q", q.ID)
+			}
+			labels[o.Label] = true
+		}
 	}
 
 	return args.Questions, nil

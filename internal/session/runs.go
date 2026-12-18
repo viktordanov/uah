@@ -61,11 +61,13 @@ func (s *Session) liveSettings() engine.LiveSettings {
 // markSent records messages that went to the runner until it echoes them.
 func (s *Session) markSent(inputs []core.UserInput) {
 	ids := make([]string, 0, len(inputs))
+	origins := make([]string, 0, len(inputs))
 	for _, in := range inputs {
 		s.sent[in.ID] = true
 		ids = append(ids, in.ID)
+		origins = append(origins, in.Origin)
 	}
-	s.emit(InputSent{At: time.Now(), IDs: ids})
+	s.emit(InputSent{At: time.Now(), IDs: ids, Origins: origins})
 }
 
 // onStarted handles a run that started or failed to start, and reports

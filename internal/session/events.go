@@ -38,6 +38,10 @@ type InputQueued struct {
 type InputSent struct {
 	At  time.Time
 	IDs []string
+	// Origins parallels IDs: each message's user stamp, "" for none, so the
+	// TUI knows which messages a person wrote when it puts one back in the
+	// composer.
+	Origins []string
 }
 
 // InputDelivered means the runner acknowledged a message by echoing its ID.

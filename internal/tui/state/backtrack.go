@@ -214,7 +214,7 @@ func (s *State) selectBacktrack() []Effect {
 	}
 	s.archive.rewind = it.Key
 	s.toBottom()
-	draft, _ := s.onImages(DraftRestored{Text: cmp.Or(it.Raw, it.Text)})
+	draft, _ := s.onImages(DraftRestored{Text: cmp.Or(it.Raw, it.Text), Origin: s.origins[strings.TrimPrefix(it.Key, "msg:")], Message: true})
 
 	return append([]Effect{EffRewind{ID: strings.TrimPrefix(it.Key, "msg:")}}, draft...)
 }

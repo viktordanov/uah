@@ -23,6 +23,8 @@ type (
 		Steer bool
 		When  session.When
 		Quiet bool
+		// Unstamped: the question came from a draft no person wrote.
+		Unstamped bool
 	}
 	// AdvisorShown is what the session says the advisor is then; OK is
 	// false when the engine has none. Ask is /advisor ask's refusal, as
@@ -102,7 +104,8 @@ func (s *State) askAdvisor(question string) EffAdvisor {
 	}
 	s.toBottom()
 
-	e := EffAdvisor{Ask: true, Text: s.withImages(text)}
+	e := EffAdvisor{Ask: true, Text: s.withImages(text), Unstamped: s.draftUnstamped}
+	s.draftUnstamped = false
 	if s.steering != nil && (s.Busy || s.Live != nil) {
 		e.Steer, e.When = true, *s.steering
 	}

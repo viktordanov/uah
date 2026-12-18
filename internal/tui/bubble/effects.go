@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/viktordanov/uah-core/run/core"
 	"github.com/viktordanov/uah/internal/engine"
+
 	"github.com/viktordanov/uah/internal/images"
 	"github.com/viktordanov/uah/internal/models"
 	"github.com/viktordanov/uah/internal/session"
@@ -65,14 +67,12 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 	switch e := e.(type) {
 	case state.EffSubmit:
 		return withSession(func(s *session.Session) error {
-			text, n := withResources(ctx, s.MCP(), store, e.Text)
-			_, err := s.SendUser(text, n, session.SendAfterRun)
+			_, err := sendDraft(ctx, s, store, e.Text, session.SendAfterRun, e.Unstamped)
 			return err
 		})
 	case state.EffSteer:
 		return withSession(func(s *session.Session) error {
-			text, n := withResources(ctx, s.MCP(), store, e.Text)
-			_, err := s.SendUser(text, n, e.When)
+			_, err := sendDraft(ctx, s, store, e.Text, e.When, e.Unstamped)
 			return err
 		})
 	case state.EffSteerQueued:
@@ -123,7 +123,7 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 				return nil // already sent
 			}
 
-			return withdrawnMsg{text: e.Text}
+			return withdrawnMsg{text: e.Text, origin: e.Origin}
 		})
 	case state.EffLoadSessions:
 		return func() term.Msg {
@@ -360,10 +360,21 @@ func askAdvisor(ctx context.Context, sess *session.Session, store *images.Store,
 	if e.Steer && st.RunOffers {
 		when = e.When
 	}
-	text, n := withResources(ctx, sess.MCP(), store, e.Text)
-	if _, err := sess.SendUser(text, n, when); err != nil {
+	if _, err := sendDraft(ctx, sess, store, e.Text, when, e.Unstamped); err != nil {
 		return state.Failed{Err: err}
 	}
 
 	return nil
+}
+
+// sendDraft sends the composer's message with the MCP resources its
+// mentions name: as the user's, stamped up to where the resources start,
+// unless it is a message taken back that no person wrote (unstamped).
+func sendDraft(ctx context.Context, s *session.Session, store *images.Store, draft string, when session.When, unstamped bool) (core.UserInput, error) {
+	text, n := withResources(ctx, s.MCP(), store, draft)
+	if unstamped {
+		return s.SendWithContext(text, len(text), when)
+	}
+
+	return s.SendUser(text, n, when)
 }
