@@ -78,8 +78,8 @@ func script(p Policy, env EnvPolicy, argv []string) string {
 	}
 	// The default environment policy keeps the inherited variables, so the
 	// script exports its own and execs the sandbox directly, without a
-	// process for env.
-	exports := env.isDefault() && !slices.ContainsFunc(vars, func(v [2]string) bool { return !shellName(v[0]) })
+	// process for env: only names the shell treats as plain variables.
+	exports := env.isDefault() && !slices.ContainsFunc(vars, func(v [2]string) bool { return !exportable(v[0]) })
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n" + scriptHeader + string(p.Mode) + " sandbox.\n")
 	if p.BinDir != "" { // read when the command runs, also by the env words below
@@ -139,6 +139,13 @@ func ScriptMode(path string) (mode Mode, ok bool) {
 	}
 
 	return Mode(name), true
+}
+
+// exportable reports whether the script can export the variable itself:
+// a temporary directory's or uah's own (UAH_*). Another name, even a valid
+// one, can be special or read-only to the shell, such as UID; env sets it.
+func exportable(name string) bool {
+	return slices.Contains(tempVars, name) || strings.HasPrefix(name, "UAH_") && shellName(name)
 }
 
 // tempVars name the temporary directory; Shell sets each to the policy's

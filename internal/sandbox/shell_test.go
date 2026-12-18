@@ -212,14 +212,16 @@ func TestShellExportsWithoutEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, p.TempDir+"|it's", string(out))
 
-	// A shell may drop a variable it cannot name, so env itself is the
-	// command that prints them.
+	// A shell may drop a variable it cannot name, and refuses to set a
+	// read-only one, so env itself is the command that prints them.
 	p.SetEnv["NOT-A-NAME"] = "x"
+	p.SetEnv["UID"] = "example"
 	path, err = sandbox.Shell(scripts, p, sandbox.EnvPolicy{}, "/usr/bin/env")
 	require.NoError(t, err)
 	out, err = exec.Command(path).Output()
 	require.NoError(t, err)
 	assert.Contains(t, strings.Split(string(out), "\n"), "NOT-A-NAME=x")
+	assert.Contains(t, strings.Split(string(out), "\n"), "UID=example")
 	assert.Contains(t, strings.Split(string(out), "\n"), "UAH_TOOL_TOKEN=it's")
 }
 
