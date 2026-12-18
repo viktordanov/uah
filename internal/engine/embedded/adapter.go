@@ -207,23 +207,37 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 	if c, ok := ctx.Value(callKey{}).(*modelCall); ok {
 		c.setEffort(line)
 	}
+	resp, err = s.send(ctx, client, req, opts, effort, compacting)
+	err = done(err)
+
+	return resp, updates, err
+}
+
+// send sends a prepared turn request and tells the recorders about it: a
+// compaction's request is not a turn's.
+func (s *switcher) send(ctx context.Context, client Client, req llm.Request, opts llm.RequestOptions, effort string, compacting bool) (llm.Response, error) {
+	if compacting {
+		return client.Respond(ctx, req, opts)
+	}
 	// The transcript sees the input the provider sends (InputForTools).
 	viewReq := req
 	viewReq.Input = llm.InputForTools(req.Input, req.Tools)
-	if s.sending != nil && !compacting {
+	if s.sending != nil {
 		s.sending(ctx, viewReq)
 	}
-	resp, err = client.Respond(ctx, req, opts)
-	err = done(err)
-	if err == nil && s.seen != nil && !compacting {
+	resp, err := client.Respond(ctx, req, opts)
+	if err != nil {
+		return resp, err
+	}
+	if s.seen != nil {
 		item, _ := ctx.Value(remoteItemsKey{}).(remoteItem)
 		s.seen(req, resp, effort, item)
 	}
-	if err == nil && s.sent != nil && !compacting {
+	if s.sent != nil {
 		s.sent(ctx, viewReq, resp)
 	}
 
-	return resp, updates, err
+	return resp, nil
 }
 
 // verbosityFor is the request's verbosity, else the model's (verbosity).
