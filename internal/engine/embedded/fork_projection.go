@@ -32,14 +32,17 @@ func (f forkProjection) rebase(rec compaction.Record) compaction.Record {
 	return rec
 }
 
+// A remote summary depends on the original hash, a clear has its own floor,
+// and a future summary rebuilds the ledger from raw tool calls.
+func forkSummaryEligible(r compaction.Record) bool {
+	return r.Ledger == "" && len(r.Remote) == 0 && r.Floor == 0
+}
+
 // makeForkProjection verifies the proposed history against the parent's
-// actual projected input before saving it. A remote marker depends on the
-// old hash. A clear has its own floor. Keep the ordinary path for both,
-// for work still open at the boundary, and on any ambiguity.
+// actual projected input before saving it. Keep the complete history if
+// work is still open at the boundary or any check is ambiguous.
 func (s replaySource) makeForkProjection(ctx context.Context, d resumeData, rec compaction.Record, items []sessionstore.Item) *forkProjection {
-	// A later compaction regenerates the ledger from raw tool calls.
-	// Keep the full log for any summary whose facts would be lost.
-	if rec.Ledger != "" || len(rec.Remote) > 0 || rec.Floor != 0 || len(d.Recovery.Calls) > 0 || d.Visible == 0 {
+	if !forkSummaryEligible(rec) || len(d.Recovery.Calls) > 0 || d.Visible == 0 {
 		return nil
 	}
 	visible := d.Recovery.Input[:d.Visible]
@@ -296,7 +299,7 @@ type forkHistory struct {
 }
 
 func boundedFork(ctx context.Context, store *localfile.Store, dir, parentID, callID string) (forkHistory, bool) {
-	p := readPrefix(ctx, dir, parentID)
+	p := readPrefixFor(ctx, dir, parentID, true)
 	if p == nil || p.Fork == nil || len(p.Fork.Items) == 0 {
 		return forkHistory{}, false
 	}

@@ -127,11 +127,17 @@ func (b backend) PrepareCheckpoint(ctx context.Context, req core.Request, dir st
 }
 
 func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
+	return readPrefixFor(ctx, dir, id, false)
+}
+
+func readPrefixFor(ctx context.Context, dir, id string, fork bool) *restoredPrefix {
 	if id == "" || filepath.Base(id) != id {
 		return nil
 	}
 	snapshot, key := summarySnapshot(dir, id)
-	if key == "" {
+	// An ineligible summary needs a complete fork. Avoid hashing the
+	// entire parent just to discover the checkpoint has no fork plan.
+	if key == "" || fork && !canProjectSummary(snapshot, true) {
 		return nil
 	}
 	store, err := localfile.New(dir)
@@ -139,9 +145,14 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 		return nil
 	}
 	cp, err := store.ReadCheckpoint(ctx, session.ID(id), key)
-	if err != nil || !canProjectSummary(snapshot) {
+	if err != nil || !fork && !canProjectSummary(snapshot, false) {
 		return nil
 	}
+
+	return decodePrefix(cp, key)
+}
+
+func decodePrefix(cp *localfile.Checkpoint, key string) *restoredPrefix {
 	seed := &restoredPrefix{Checkpoint: cp, key: key}
 	if json.Unmarshal(cp.Data, &seed.resumeData) != nil || seed.Groups == nil ||
 		seed.Recovery.After != cp.Cursor.Sequence || seed.Recovery.Turn.ID != cp.Cursor.TurnID ||
@@ -154,14 +165,18 @@ func readPrefix(ctx context.Context, dir, id string) *restoredPrefix {
 }
 
 // A projected checkpoint drops turn boundaries needed by cleared desktop
-// calls. Inspect the last nonblank record only after finding a checkpoint.
+// calls. Ordinary resumes only inspect the record after finding a checkpoint.
 // Both resume and fork still validate the complete log against its digest.
-func canProjectSummary(snapshot compaction.LogSnapshot) bool {
+func canProjectSummary(snapshot compaction.LogSnapshot, fork bool) bool {
 	data := bytes.TrimSpace(snapshot)
 	last := compaction.LogSnapshot(data[bytes.LastIndexByte(data, '\n')+1:])
 	records, _, err := last.Records()
 
-	return err == nil && len(records) == 1 && len(records[0].ClearedResults) == 0
+	if err != nil || len(records) != 1 || len(records[0].ClearedResults) != 0 {
+		return false
+	}
+
+	return !fork || forkSummaryEligible(records[0])
 }
 
 // The cursor belongs to the turn that requested a summary. Capturing it

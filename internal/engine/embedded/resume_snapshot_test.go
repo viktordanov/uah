@@ -52,14 +52,35 @@ func TestCheckpointLatestDesktopSummary(t *testing.T) {
 	require.NoError(t, log.Append(rec))
 	snapshot, err := log.Snapshot(maxSummaryBytes)
 	require.NoError(t, err)
-	require.False(t, canProjectSummary(append(snapshot, '\n', ' ', '\n')))
+	require.False(t, canProjectSummary(append(snapshot, '\n', ' ', '\n'), false))
 	rec.ClearedResults = nil
 	require.NoError(t, log.Append(rec))
 	snapshot, err = log.Snapshot(maxSummaryBytes)
 	require.NoError(t, err)
-	require.True(t, canProjectSummary(snapshot))
-	require.False(t, canProjectSummary(append(snapshot, []byte("bad\n")...)))
-	require.False(t, canProjectSummary(nil))
+	require.True(t, canProjectSummary(snapshot, false))
+	require.False(t, canProjectSummary(append(snapshot, []byte("bad\n")...), false))
+	require.False(t, canProjectSummary(nil, false))
+}
+
+func TestCheckpointForkSummaryEligibility(t *testing.T) {
+	log := compaction.OpenLog(t.TempDir(), "test")
+	for _, tc := range []struct {
+		record compaction.Record
+		fork   bool
+	}{
+		{compaction.Record{Remote: []byte(`{"type":"compaction"}`)}, false},
+		{compaction.Record{Ledger: "retained facts"}, false},
+		{compaction.Record{Floor: 1}, false},
+		{compaction.Record{Summary: "local summary"}, true},
+	} {
+		r := tc.record
+		r.Covered, r.Hash, r.Shape = 1, "hash", "shape"
+		require.NoError(t, log.Append(r))
+		snapshot, err := log.Snapshot(maxSummaryBytes)
+		require.NoError(t, err)
+		require.True(t, canProjectSummary(snapshot, false))
+		require.Equal(t, tc.fork, canProjectSummary(snapshot, true))
+	}
 }
 
 func TestCheckpointSummarySnapshot(t *testing.T) {
