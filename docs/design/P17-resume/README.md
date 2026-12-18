@@ -31,6 +31,18 @@ The [index](../../../internal/store/README.md) still checks summary size and mod
 
 On a different fixture with 1,900 hidden child histories without run records, listing fell from 685 to 63 ms with an early four-reader build. This measures sensitivity to the mix of files. It cannot establish why any particular installation stalls. Measure startup, opening the index, listing, resolving a selection, fetching models and reading the first page separately before attributing a multi-second delay to SQLite.
 
+### Waiting for the picker
+
+A detached 128 × 42 tmux pane showed the chat composer and “Opening the session” while the session list was still loading. The startup picker now accepts filter text and tab from its first frame. Enter needs a selectable row. Esc starts a fresh session and a late list cannot reopen the picker.
+
+Four pairs of launches alternated the previous P17 preview (`1eaf4b83`) and a prototype of the picker changes on the same synthetic library. The timer ran from the first loading frame to the first visible rows. It excludes process startup and selection.
+
+- On a populated index, median waits were 83 and 73 ms. Sampling and filesystem caches can move these short timings.
+- With one changed summary and a second process holding a SQLite write transaction for two seconds, the median fell from 2.15 s to 360 ms. A full listing now falls back to the files when the writer stays busy. It still includes new and changed runs. ID lookups keep the longer timeout.
+- A separate launch with the index removed took 1.45 s. The first open still rebuilds a missing index. Only the controlled lock test included a concurrent writer.
+
+Two additional experiments used the synthetic library without the terminal. Skipping probes for absent transcripts saved 2 ms across 30 trials. Reading sidecars alongside the run index reduced a single warm listing from 81 to 60 ms across 16 pairs and the first listing on a fresh copy from 286 to 226 ms across four pairs. It added 2.9 MiB of allocation. Across eight rounds of four concurrent launches, median elapsed time changed from 157 to 155 ms while total CPU time rose from 1.03 to 1.24 seconds. Neither experiment is in the preview.
+
 ## Storage experiments
 
 Earlier storage probes used `9446c555` on the same machine. The run query through an open SQLite connection took 7.14 ms normally and 7.00 ms with a 256 MiB mapping limit. Six paired read-and-decode trials mapped immutable files one at a time. Sidecars took 65 → 92 ms, summaries 80 → 90 ms and requests 139 → 152 ms. A 32-file event sample took 6.2 → 6.3 ms. Mapping prompt history added little over borrowing the buffer. Keep bounded reads for mutable logs and the [recent page path](../../../internal/session/README.md#files-and-history).
@@ -53,6 +65,7 @@ These smaller regression benchmarks use generated sessions. The library benchmar
 
 ```sh
 go test ./internal/store -run '^$' -bench 'Benchmark(ResumeLibrary|RebuildIndex|LoadSession)$' -benchmem -count=5
-go test ./internal/store -run 'TestResumeLiteralPrefix|TestPickerMatchesFullListing|TestRecentSummaryStatsRebuildAndFileFallback'
+go test ./internal/store -run 'TestResumeLiteralPrefix|TestPickerMatchesFullListing|TestRecentSummaryStatsRebuildAndFileFallback|TestPickerListsChangedRuns|TestReconcileRollsBack'
+go test ./internal/tui/bubble -run 'TestStartupPicker'
 go test ./internal/app ./internal/history ./internal/engine/embedded -run 'TestPickerWaitsForSelection|TestLoadKeepsOversize|TestCheckpointForkSummary'
 ```
