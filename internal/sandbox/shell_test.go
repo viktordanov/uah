@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -220,4 +221,25 @@ func TestShellExportsWithoutEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, strings.Split(string(out), "\n"), "NOT-A-NAME=x")
 	assert.Contains(t, strings.Split(string(out), "\n"), "UAH_TOOL_TOKEN=it's")
+}
+
+// TestShellKeepsInheritedNames: the default policy keeps every inherited
+// variable, also one the shell cannot name, wherever /bin/sh keeps it.
+func TestShellKeepsInheritedNames(t *testing.T) {
+	env := []string{"PATH=/usr/bin:/bin", "NOT-A-NAME=abc"}
+	plain := exec.Command("/bin/sh", "-c", "exec /usr/bin/env")
+	plain.Env = env
+	out, err := plain.Output()
+	require.NoError(t, err)
+	if !slices.Contains(strings.Split(string(out), "\n"), "NOT-A-NAME=abc") {
+		t.Skip("this /bin/sh drops names it cannot reference")
+	}
+	p := sandbox.Policy{Mode: sandbox.FullAccess, TempDir: filepath.Join(t.TempDir(), "tmp")}
+	path, err := sandbox.Shell(t.TempDir(), p, sandbox.EnvPolicy{}, "/usr/bin/env")
+	require.NoError(t, err)
+	cmd := exec.Command(path)
+	cmd.Env = env
+	out, err = cmd.Output()
+	require.NoError(t, err)
+	assert.Contains(t, strings.Split(string(out), "\n"), "NOT-A-NAME=abc")
 }

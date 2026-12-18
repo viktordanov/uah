@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 )
 
@@ -82,7 +81,7 @@ func script(p Policy, env EnvPolicy, argv []string) string {
 	// process for env.
 	exports := env.isDefault() && !slices.ContainsFunc(vars, func(v [2]string) bool { return !shellName(v[0]) })
 	var b strings.Builder
-	b.WriteString("#!" + scriptShell() + "\n" + scriptHeader + string(p.Mode) + " sandbox.\n")
+	b.WriteString("#!/bin/sh\n" + scriptHeader + string(p.Mode) + " sandbox.\n")
 	if p.BinDir != "" { // read when the command runs, also by the env words below
 		b.WriteString("PATH=" + quote(p.BinDir) + "${PATH:+:\"$PATH\"}\nexport PATH\n")
 	}
@@ -107,17 +106,6 @@ func script(p Policy, env EnvPolicy, argv []string) string {
 
 	return b.String()
 }
-
-// scriptShell runs the scripts: dash where the system has it, as macOS
-// does, which starts in about two thirds of the time of macOS's /bin/sh
-// (bash); else /bin/sh.
-var scriptShell = sync.OnceValue(func() string {
-	if info, err := os.Stat("/bin/dash"); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-		return "/bin/dash"
-	}
-
-	return "/bin/sh"
-})
 
 // scriptHeader starts the second line of every script Shell writes, before
 // the policy's mode.
