@@ -35,9 +35,9 @@ func (out *CachePrune) apply(ctx context.Context, sessions *os.File, idx cacheIn
 		case c.Reason != "":
 			continue
 		case policy.OlderThan > 0 && !c.LastUsed.Before(at.Add(-policy.OlderThan)):
-			c.Action, c.Reason = "keep", "too recent"
+			c.Action, c.Reason = cacheKeep, cacheTooRecent
 		case budget != nil && remaining <= budget.limit:
-			c.Action, c.Reason = "keep", "within budget"
+			c.Action, c.Reason = cacheKeep, "within budget"
 		default:
 			err := c.recheck(ctx, sessions, idx, policy.Delete, budget)
 

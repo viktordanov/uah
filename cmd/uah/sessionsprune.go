@@ -19,23 +19,33 @@ const (
 	flagBudget    = "budget"
 	flagOlderThan = "older-than"
 	flagDelete    = "delete"
+	flagScratch   = "scratch"
 )
 
 func sessionsPruneCommand(stateDir, jsonFlag cli.Flag) *cli.Command {
 	return &cli.Command{
 		Name:  subPrune,
-		Usage: "preview or delete cold managed Go cache entries across all sessions",
-		Description: "Preview by default. Only --delete removes verified build outputs.\n" +
+		Usage: "preview or delete cold managed Go cache entries or idle session scratch across all sessions",
+		Description: "Preview by default. Only --delete removes anything.\n" +
+			"\n" +
+			"--caches removes verified build outputs of the managed Go caches.\n" +
 			"With no age or budget, keep the last 14 days. A budget alone considers all ages,\n" +
 			"oldest first. Give both to restrict eviction to caches older than the cutoff.\n" +
-			"Sessions, unknown files, pinned caches and legacy scratch are always kept.",
+			"Sessions, unknown files, pinned caches and legacy scratch are always kept.\n" +
+			"\n" +
+			"--scratch empties the scratch directories ($TMPDIR, and the auto-reviewer's) of\n" +
+			"sessions idle for longer than --older-than (default 14d): what their commands\n" +
+			"left there, such as builds, clones and diffs. The managed Go cache stays, and so\n" +
+			"do the session and its history. An open session, a busy child or a background\n" +
+			"job keeps its scratch. A resumed session finds its $TMPDIR empty.",
 		Flags: []cli.Flag{
 			stateDir, jsonFlag,
-			&cli.BoolFlag{Name: "caches", Usage: "target managed build caches (required)"},
+			&cli.BoolFlag{Name: "caches", Usage: "target managed build caches"},
+			&cli.BoolFlag{Name: flagScratch, Usage: "target the scratch directories of idle sessions"},
 			&cli.StringFlag{Name: flagOlderThan, Usage: "minimum idle time, e.g. 14d or 48h"},
-			&cli.StringFlag{Name: flagBudget, Usage: "total cache payload limit, e.g. 2G, 512MiB or 0 bytes"},
+			&cli.StringFlag{Name: flagBudget, Usage: "total cache payload limit, e.g. 2G, 512MiB or 0 bytes (--caches only)"},
 			&cli.BoolFlag{Name: flagDryRun, Usage: "show what would be deleted (default)"},
-			&cli.BoolFlag{Name: flagDelete, Usage: "delete the selected cache entries"},
+			&cli.BoolFlag{Name: flagDelete, Usage: "delete the selected entries"},
 			&cli.BoolFlag{Name: "bytes", Usage: "print exact byte counts (always used with --json)"},
 		},
 		OnUsageError: onUsageError,
@@ -43,9 +53,15 @@ func sessionsPruneCommand(stateDir, jsonFlag cli.Flag) *cli.Command {
 	}
 }
 
+const pruneUsage = "usage: uah sessions prune --caches [--older-than 14d] [--budget 1G] [--dry-run | --delete]\n" +
+	"       uah sessions prune --scratch [--older-than 14d] [--dry-run | --delete] (all sessions)"
+
 func sessionsPrune(ctx context.Context, cmd *cli.Command) error {
-	if !cmd.Bool("caches") || !allSessionPaths(cmd) {
-		return cli.Exit("usage: uah sessions prune --caches [--older-than 14d] [--budget 1G] [--dry-run | --delete] (all sessions)", exitUsage)
+	if cmd.Bool("caches") == cmd.Bool(flagScratch) || !allSessionPaths(cmd) {
+		return cli.Exit(pruneUsage, exitUsage)
+	}
+	if cmd.Bool(flagScratch) {
+		return sessionsPruneScratch(ctx, cmd)
 	}
 	policy, err := cachePolicy(cmd)
 	if err != nil {
@@ -60,6 +76,34 @@ func sessionsPrune(ctx context.Context, cmd *cli.Command) error {
 			return writeErr
 		}
 	} else if writeErr := printCachePrune(report, cmd.Bool("bytes")); writeErr != nil {
+		return writeErr
+	}
+
+	return err
+}
+
+func sessionsPruneScratch(ctx context.Context, cmd *cli.Command) error {
+	policy := session.ScratchPolicy{Delete: cmd.Bool(flagDelete), OlderThan: 14 * 24 * time.Hour}
+	switch {
+	case cmd.IsSet(flagDryRun) && cmd.IsSet(flagDelete):
+		return cli.Exit("choose one of --dry-run or --delete", exitUsage)
+	case cmd.IsSet(flagBudget):
+		return cli.Exit("--budget applies to --caches only", exitUsage)
+	case cmd.IsSet(flagOlderThan):
+		policy.OlderThan = cacheAge(cmd.String(flagOlderThan))
+		if policy.OlderThan <= 0 {
+			return cli.Exit("--older-than needs a positive duration, e.g. 14d or 48h", exitUsage)
+		}
+	}
+	report, err := session.PruneScratch(ctx, cmd.String("state-dir"), policy)
+	if err != nil && !report.AttemptedDeletion() && len(report.Items) == 0 {
+		return err
+	}
+	if cmd.Bool(flagJSON) {
+		if writeErr := writeJSON(os.Stdout, report); writeErr != nil {
+			return writeErr
+		}
+	} else if writeErr := printScratchPrune(report, cmd.Bool("bytes")); writeErr != nil {
 		return writeErr
 	}
 
@@ -144,6 +188,30 @@ func printCachePrune(report session.CachePrune, exact bool) error {
 	}
 	if report.OverBudget > 0 {
 		fmt.Printf("Remaining over budget by %s.\n", size(report.OverBudget))
+	}
+
+	return nil
+}
+
+func printScratchPrune(report session.ScratchPrune, exact bool) error {
+	size := diskSize(exact)
+	var t table
+	unit := "SIZE"
+	if exact {
+		unit = "BYTES"
+	}
+	t.header("ACTION", "LAST USED", unit, "REASON", "PATH IN STATE DIRECTORY")
+	t.alignRight(2)
+	for _, item := range report.Items {
+		t.row(nil, item.Action, ago(item.LastUsed), size(item.Bytes), item.Reason, item.Path)
+	}
+	if err := t.write(os.Stdout); err != nil {
+		return err
+	}
+	if report.DryRun {
+		fmt.Printf("Preview. Would delete %s of %s in session scratch. Use --delete to apply.\n", size(report.Selected), size(report.Scratch))
+	} else {
+		fmt.Printf("Deleted %s of %s in session scratch.\n", size(report.Removed), size(report.Scratch))
 	}
 
 	return nil

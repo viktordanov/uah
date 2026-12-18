@@ -136,13 +136,17 @@ func (idx cacheIndex) family(id string) []string {
 // Lease and runner locks must already exist for the owner. Never create
 // a lock to preview a prune, or to bless a directory copied from elsewhere.
 type cacheLocks struct {
-	mayWatch bool
-	watch    cacheWatch
-	checked  cacheIndex
-	files    []*os.File
-	guards   map[string]cacheRecordStamp // zero means the name must remain absent
-	last     time.Time
-	lease    time.Time
+	// ownerOptional lets the owner lack its lease or runner lock, as a
+	// session last opened before leases existed does. A missing one must
+	// stay missing (guards), as for a child.
+	ownerOptional bool
+	mayWatch      bool
+	watch         cacheWatch
+	checked       cacheIndex
+	files         []*os.File
+	guards        map[string]cacheRecordStamp // zero means the name must remain absent
+	last          time.Time
+	lease         time.Time
 }
 
 func (l *cacheLocks) close() {
@@ -175,7 +179,7 @@ func (l *cacheLocks) take(sessions *os.File, id, owner string) error {
 	for _, suffix := range cacheLockSuffixes() {
 		name := id + suffix
 		file, err := lockCacheFile(sessions, name)
-		if id != owner && errors.Is(err, fs.ErrNotExist) {
+		if (id != owner || l.ownerOptional) && errors.Is(err, fs.ErrNotExist) {
 			l.guards[name] = cacheRecordStamp{}
 			continue // an older child or one that never started a run
 		}
@@ -260,7 +264,13 @@ func (idx cacheIndex) locksCurrent(ctx context.Context, sessions *os.File, id st
 }
 
 func (idx cacheIndex) lockFamily(sessions *os.File, id string) (cacheLocks, string) {
-	var locks cacheLocks
+	return idx.lockFamilyWith(sessions, id, false)
+}
+
+// lockFamilyWith is lockFamily; ownerOptional accepts an owner without a
+// lease or runner lock (cacheLocks.ownerOptional).
+func (idx cacheIndex) lockFamilyWith(sessions *os.File, id string, ownerOptional bool) (cacheLocks, string) {
+	locks := cacheLocks{ownerOptional: ownerOptional}
 	if _, ok := idx.sidecars[id]; !ok {
 		return locks, "missing session metadata"
 	}
