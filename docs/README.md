@@ -65,6 +65,7 @@ Design:
 47. [Concurrent workers](design/P11-many-instances/README.md) compares memory, CPU and response times with v1.23.3 and the first v1.24 preview.
 48. [Allocation pressure](design/P12-allocations/README.md) compares ordinary Go buffer reuse and experimental arenas when resuming long sessions.
 49. [Worker and terminal trials](design/P16-scale/README.md) compare P12 with improved recovery scanning, input retention and rendering in up to 64 workers.
+50. [Opening a session](design/P17-resume/README.md) compares the picker, direct resume, SQLite and file reads, and the cost of long histories across workers.
 
 Reference:
 

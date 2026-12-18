@@ -1,0 +1,58 @@
+# P17 · Opening a session
+
+Use the existing run index for ID lookups. Keep the files authoritative. The local trial speeds up the path to the first screen without changing the saved session format, SQLite schema or checkpoint format.
+
+1. [What improved](#what-improved)
+2. [What still costs time](#what-still-costs-time)
+3. [Storage experiments](#storage-experiments)
+4. [Many workers](#many-workers)
+5. [Repeat the checks](#repeat-the-checks)
+
+## What improved
+
+A virtual terminal compared `1eaf773b0` with the P17 implementation in `1eaf538a` on macOS arm64, Apple M4 Max, Go 1.27.5, four Go processors. The synthetic library held about 4,200 runs, 4,400 sidecars and 2,400 transcripts. It mixed chats, reviews, child sessions, converted histories and empty launches. Both programs opened the same two-run chat. [Twelve pairs](terminal.csv) alternated order on one populated index, with a new process per sample.
+
+| Median | Before | P17 | Go allocation per operation |
+| --- | ---: | ---: | ---: |
+| Setup to first visible picker rows | 142 ms | 95 ms | 32.5 → 27.7 MiB |
+| Enter to first transcript | 128 ms | 34 ms | 33.5 → 8.4 MiB |
+| Direct ID to first transcript | 264 ms | 52 ms | 61.7 → 12.3 MiB |
+
+Direct CPU time fell from 285 to 55 ms. After collection, live Go objects still occupied about 3.6 MiB in both direct runs. Allocated bytes include memory that was freed. The timings cover application setup, history lookup and painting in the [terminal harness](../../../tools/perf/README.md). They exclude executable startup, a physical terminal and network latency. A fixed model kept the provider out of these timings. System file caches were left alone.
+
+- The picker reads local configuration. Model refresh, workspace instructions, hooks and engine construction wait for selection. A separate fake catalog with a 350 ms response added 355 ms to initial setup before the change. Picker setup took 0.2 ms and made no request afterward. Selection can still wait for the provider. The context meter and model menu use the chosen session's catalog.
+- A literal ID or prefix narrows the run query before any sidecar reads. Matching filenames settle runless IDs and ambiguity. Exact IDs win. Opening the session checks the latest policy even when the listing had a usable sidecar.
+- The picker avoids reading inherited histories of children it will hide. A listing resolves each workspace once. Two readers overlap metadata reads on large lists. In eight rounds opening four pickers at once, two readers finished in 156 ms using 1.02 CPU seconds across processes. Four took 185 ms and 1.76 CPU seconds. The original implementation took 191 ms and 0.77 CPU seconds. Two readers trade some CPU under contention for a shorter wait. These are simultaneous list operations including process startup, without rendering.
+- Prompt recall decodes lines from the reader's buffer. For a 7.3 MiB synthetic history, allocation fell from 19.6 to 12.2 MiB. Long entries and an unterminated last entry still load.
+
+## What still costs time
+
+The [index](../../../internal/store/README.md) still checks summary size and modification time on every open. This catches changes from other UAH processes and the standalone runner. A warm open cost about 13 ms and a missing-index rebuild about half a second on both sides in six paired storage trials. Rebuilding the database leaves the files intact. Neither trial flushed the OS file cache.
+
+On a different fixture with 1,900 hidden child histories without run records, listing fell from 685 to 63 ms with an early four-reader build. This measures sensitivity to the mix of files. It cannot establish why any particular installation stalls. Measure startup, opening the index, listing, resolving a selection, fetching models and reading the first page separately before attributing a multi-second delay to SQLite.
+
+## Storage experiments
+
+Earlier storage probes used `9446c555` on the same machine. The run query through an open SQLite connection took 7.14 ms normally and 7.00 ms with a 256 MiB mapping limit. Six paired read-and-decode trials mapped immutable files one at a time. Sidecars took 65 → 92 ms, summaries 80 → 90 ms and requests 139 → 152 ms. A 32-file event sample took 6.2 → 6.3 ms. Mapping prompt history added little over borrowing the buffer. Keep bounded reads for mutable logs and the [recent page path](../../../internal/session/README.md#files-and-history).
+
+A temporary table of sidecar metadata took 124 ms to populate once. Reading those columns and checking file size and time took 17 ms warm. This is a partial query. It excludes detecting new entries, processing changes, recovering deletions, merging runs and resolving imported transcripts. A production cache would need those steps. If a larger trial warrants one, add a rebuildable projection to the existing index. Keep policy, held content and tool grants in the original files. Verify a missing, stale or newer cache against direct file results. No migration or backfill is required for P17.
+
+## Many workers
+
+Four CLI workers with 10,002 records each used about 80 MiB combined on open, peaked at 500 MiB together, and settled at 124 MiB after a second prompt. These are macOS physical footprint samples, distinct from Go allocation counts. An idle virtual TUI showed no redraws over three seconds.
+
+A long-history follow-up sent 16 KiB over a continuing WebSocket but allocated 130 MiB per worker. In separate Go profiles, about 39% of allocation passed through input encoding, 34% through log decoding and 17% through history reconstruction. Keeping the encoded cache across idle periods saved 50 MiB of allocation on that turn but kept another 22.5 MiB per idle worker. In three workers, using ordinary GC in place of immediate memory return raised idle footprint from 94 to 360 MiB. Keep eviction and memory return.
+
+- The next experiment belongs in uah-core. Test whether a verified unchanged prefix can bypass encoding on a continuing connection. Require matching requests and full reconstruction on changed instructions, tools, rewinds, retries and reconnects. Measure allocation and retained memory separately.
+- A valid compaction checkpoint cut five scripted answers from 841 to 294 ms in a separate long-history control. Synchronous repair delayed the first answer from 166 to 313 ms. P17 leaves checkpoint creation alone. Skipping an unusable fork plan after remote compaction cut preparation from 176 to 146 ms. Twelve independent child histories reopened with matching request hashes.
+- Field ordering could save at most 39 KiB for 5,000 session summaries. Packing a transcript row saved 24 bytes, but 14 of 128 page shapes retained a larger array. Reserving rows helped some pages and hurt others. Neither experiment changed production types or serialization.
+
+## Repeat the checks
+
+These smaller regression benchmarks use generated sessions. The library benchmark separates picker listing and ID resolution for 2,000 runs. It excludes TUI paint time. Run the [concurrent process harness](../../../tools/perf/README.md#compare-concurrent-processes) for the worker controls.
+
+```sh
+go test ./internal/store -run '^$' -bench 'Benchmark(ResumeLibrary|RebuildIndex|LoadSession)$' -benchmem -count=5
+go test ./internal/store -run 'TestResumeLiteralPrefix|TestPickerMatchesFullListing|TestRecentSummaryStatsRebuildAndFileFallback'
+go test ./internal/app ./internal/history ./internal/engine/embedded -run 'TestPickerWaitsForSelection|TestLoadKeepsOversize|TestCheckpointForkSummary'
+```
