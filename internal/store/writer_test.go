@@ -54,7 +54,7 @@ func TestPickerListsChangedRunsWhileAnotherWriterHoldsIndex(t *testing.T) {
 	defer ix.Close()
 	next, err := ix.Sessions(ctx)
 	require.NoError(t, err)
-	require.Equal(t, infos, next)
+	require.Equal(t, utc(infos), utc(next))
 }
 
 func TestReconcileRollsBackFailedReplacement(t *testing.T) {
@@ -93,4 +93,23 @@ func writePickerRun(t *testing.T, dir, id, session string) {
 	raw, err := json.Marshal(stream.SummaryDTO{RunID: id, SessionID: session, Status: "ok", StartedAt: time.Unix(1, 0)})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(path, harness.SummaryFile), raw, 0o600))
+}
+
+// --last must choose the same session if a busy or unavailable index
+// sends listing through the files. All runs here finish at the same time.
+func TestListingTiesMatchWithoutIndex(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 12 {
+		writePickerRun(t, dir, fmt.Sprintf("run-%02d", i), fmt.Sprintf("chat-%02d", 11-i))
+	}
+	indexed, err := store.List(t.Context(), dir)
+	require.NoError(t, err)
+	require.Len(t, indexed, 12)
+	require.Equal(t, "chat-00", indexed[0].ID)
+	path := filepath.Join(dir, "uah.db")
+	require.NoError(t, os.Rename(path, path+".saved"))
+	require.NoError(t, os.Mkdir(path, 0o700))
+	fallback, err := store.List(t.Context(), dir)
+	require.NoError(t, err)
+	require.Equal(t, utc(indexed), utc(fallback))
 }

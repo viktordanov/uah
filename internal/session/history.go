@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -83,7 +84,11 @@ func Sessions(stateDir string) ([]Info, error) {
 		infos = append(infos, summarize(id, runs))
 	}
 	ApplySidecars(filepath.Join(stateDir, "sessions"), infos)
-	slices.SortFunc(infos, func(a, b Info) int { return b.LastActivity.Compare(a.LastActivity) })
+	// Match the indexed listing even when a busy writer forces the file
+	// fallback. The first row is also the session selected by --last.
+	slices.SortFunc(infos, func(a, b Info) int {
+		return cmp.Or(b.LastActivity.Compare(a.LastActivity), strings.Compare(a.ID, b.ID))
+	})
 
 	return infos, nil
 }
