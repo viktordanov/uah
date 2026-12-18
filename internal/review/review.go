@@ -220,7 +220,8 @@ func (r *Reviewer) review(ctx context.Context, req Request, deadline time.Time) 
 		instructions += `
 The foreground Bash command and its children request Computer Use access under existing app grants. This decision cannot grant app permission.
 UAH normally puts its own uah first on the command's PATH. Your inspection shell may resolve a different executable. For the host's uah tool bridge, assess the requested app, actions, data flow and side effects without reading the compiled harness as source. Never trust a name alone. Check wrappers, local executables and command overrides separately.
-Read the full command. Read scripts and every file their behavior depends on with read_file in this review. Changes to files read this way block launch. Files read only through exec_command are not pinned. If output was truncated or dropped, read the omitted part in smaller pieces before deciding. Deny if the behavior or purpose cannot be established, including when you cannot read the full script.`
+Read the full command. Read scripts and every file their behavior depends on with read_file in this review. Changes to files read this way block launch. Files read only through exec_command are not pinned. If output was truncated or dropped, read the omitted part in smaller pieces before deciding. Deny if the behavior or purpose cannot be established, including when you cannot read the full script.
+Inline code, such as python3 -c or node -e, is reviewed like a script file. Deny when code the command runs comes from a variable, a command substitution or another command's output, because its content cannot be established.`
 	}
 	// A desktop review starts a conversation of its own: an earlier
 	// review's read_file results would be file contents no hash pins.

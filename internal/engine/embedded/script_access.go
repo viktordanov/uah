@@ -51,7 +51,7 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 				if w.e.transcript(w.l.Request.SessionID).discardedContext() {
 					return approval.AskUserBecause("Auto did not decide: context was cleared or rewound in this session, so desktop scripts need your approval.")
 				}
-				if what := unreadableCommand(p.Input); what != "" {
+				if what := unreadable(scriptText(p.Input)); what != "" {
 					return approval.AskUserBecause("Auto did not decide: the command " + what + ".")
 				}
 				p.ScriptDecision = nil
@@ -252,23 +252,19 @@ func readPinned(f review.FileEvidence) ([]byte, bool) {
 // desktop script: code it runs that no one can read in advance. A match
 // sends the script to the user; false positives only cost a prompt. It is
 // a convenience filter, not a boundary against a deliberately adversarial
-// model; the per-app grants only the user gives are. A code flag counts
-// anywhere among an interpreter's arguments in the same command. In a
-// desktop command, a match that starts in a span literalCode returns does
-// not count when the pattern is exempt: there Python or Node gets its code
-// written out in full, which the reviewer judges like a script file.
+// model; the per-app grants only the user gives are. A shell's -c counts
+// anywhere among its arguments in the same command. Python and Node code
+// passed inline (python -c, node -e) is not flagged: the reviewer reads
+// it, and denies code it cannot read.
 var dynamicCode = []struct {
-	what   string
-	re     *regexp.Regexp
-	exempt bool
+	what string
+	re   *regexp.Regexp
 }{
-	{"evaluates code (eval)", regexp.MustCompile(`\beval\b`), true},
-	{"runs code from a string (exec, compile)", regexp.MustCompile(`\b(?:exec|compile)\s*\(`), false},
-	{"runs code from a string (node -e)", regexp.MustCompile(`\bnode\b[^\n;|&]*?\s(?:-[A-Za-z]*[ep][A-Za-z]*|--eval|--print)\b`), true},
-	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\b`), true},
-	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\s+[^'\s]`), false},
-	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`), false},
-	{"decodes base64", regexp.MustCompile(`\bbase64\b[^\n;|&]*?\s(?:-[A-Za-z]*[dD][A-Za-z]*|--decode)\b|b(?:64|32)decode\b|\batob\s*\(|\bBuffer\.from\s*\([^)]*base64`), false},
+	{"evaluates code (eval)", regexp.MustCompile(`\beval\b`)},
+	{"runs code from a string (exec, compile)", regexp.MustCompile(`\b(?:exec|compile)\s*\(`)},
+	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\s+[^'\s]`)},
+	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`)},
+	{"decodes base64", regexp.MustCompile(`\bbase64\b[^\n;|&]*?\s(?:-[A-Za-z]*[dD][A-Za-z]*|--decode)\b|b(?:64|32)decode\b|\batob\s*\(|\bBuffer\.from\s*\([^)]*base64`)},
 }
 
 // continued is a shell line continuation.
@@ -278,45 +274,25 @@ var continued = regexp.MustCompile(`\\\r?\n`)
 // A backslash-newline is removed, as the shell removes it, also inside a
 // word.
 func unreadable(text string) string {
-	return unreadableExcept(continued.ReplaceAllString(text, ""), nil)
-}
-
-// unreadableCommand is unreadable for a script prompt's arguments: the
-// command, and its justification. Inline code that literalCode finds in
-// the command alone, which is what runs, is exempt. Arguments that do not
-// decode are checked as they are.
-func unreadableCommand(input []byte) string {
-	args, err := bashargs.Decode(string(input))
-	if err != nil {
-		return unreadable(string(input))
-	}
-	// The text is joined once, as unreadable joins it: joining again
-	// could close up code a joined backslash left behind. The command
-	// alone joins to the same prefix.
-	text := continued.ReplaceAllString(args.Command+"\n"+args.Justification, "")
-
-	return unreadableExcept(text, literalCode(continued.ReplaceAllString(args.Command, "")))
-}
-
-// unreadableExcept is unreadable for a joined text, where a match of an
-// exempt pattern that starts in one of spans does not count. Every match
-// start is tried, also one inside an earlier match.
-func unreadableExcept(text string, spans []span) string {
+	text = continued.ReplaceAllString(text, "")
 	for _, p := range dynamicCode {
-		for from := 0; from < len(text); {
-			m := p.re.FindStringIndex(text[from:])
-			if m == nil {
-				break
-			}
-			start := from + m[0]
-			if !p.exempt || !slices.ContainsFunc(spans, func(s span) bool { return s.from <= start && start < s.to }) {
-				return p.what
-			}
-			from = start + 1
+		if p.re.MatchString(text) {
+			return p.what
 		}
 	}
 
 	return ""
+}
+
+// scriptText is the command a script prompt's arguments run, and its
+// justification; the raw arguments if they do not decode.
+func scriptText(input []byte) string {
+	args, err := bashargs.Decode(string(input))
+	if err != nil {
+		return string(input)
+	}
+
+	return args.Command + "\n" + args.Justification
 }
 
 // unreadablePinned reports what a file the reviewer read does that
