@@ -7,7 +7,8 @@ This baseline records what the v1.24.2 optimization effort left. Each change in 
 1. [Run it](#run-it)
 2. [What it measures](#what-it-measures)
 3. [Baseline at 1eaf6ffe](#baseline-at-1eaf6ffe)
-4. [Limits](#limits)
+4. [Release v1.24.3 compared with the baseline](#release-v1243-compared-with-the-baseline)
+5. [Limits](#limits)
 
 ## Run it
 
@@ -65,6 +66,36 @@ UAH `1eaf6ffe` (origin/main, 18 December 2026) pins uah-core v0.15.2. The run us
 | `uah --version`: wall, peak RSS | 11.4 ms, 28.1 MiB |
 | `uah exec` to its first request: wall, CPU | 63.8 ms, 46.5 ms |
 | Package init | 6.4 ms |
+
+## Release v1.24.3 compared with the baseline
+
+Four interleaved rounds compared the baseline `1eaf6ffe` (v1.24.2 with `/rename` and code cleanups, uah-core v0.15.2) with the release sources `1eaf969f` (uah-core v0.16.0) on 19 December 2026: `baseline.sh -r 4 1eaf6ffe 1eaf969f`. The run used Go 1.27.5 on an Apple M4 Max (Mac16,6) with macOS 27.4 and fish 4.9.3. The 1-minute load average was 1.22–3.17 for the baseline and 1.68–3.10 for the release. Values are medians of four; [the samples](release-1.24.3.csv) have every row.
+
+| Measure | `1eaf6ffe` | `1eaf969f` |
+| --- | ---: | ---: |
+| Turn with 1 command, `/bin/sh`: turn, tool span | 78.9 ms, 46.9 ms | 52.4 ms, 27.8 ms |
+| Turn with 8 commands, `/bin/sh`: turn, tool span | 204.8 ms, 171.4 ms | 68.8 ms, 43.3 ms |
+| Turn with 1 command, fish with real config, after the snapshot: turn, tool span | 137.4 ms, 104.7 ms | 61.2 ms, 34.6 ms |
+| Turn with 8 commands, fish with real config, after the snapshot: turn, tool span | 237.7 ms, 204.9 ms | 74.3 ms, 48.4 ms |
+| `sh -c true` sandboxed | 15.0 ms | 13.8 ms |
+| Streaming frame, plain / cited | 0.107 / 0.523 ms | 0.055 / 0.054 ms |
+| Streaming frame, cited: allocated | 4.1 MB | 50 KB |
+| Tick frame, 50 subagents: time, allocated | 0.362 ms, 275 KB | 0.322 ms, 109 KB |
+| Resume, medium / large: peak heap | 9.5 / 10.3 MB | 6.9 / 7.1 MB |
+| Cache accounting for `/status`, large: time, peak heap | 73.9 ms, 15.7 MB | 74.7 ms, 9.8 MB |
+| Idle `uah exec`: live heap, heap in use, RSS | 3.78, 6.42, 53.3 MiB | 2.13, 4.56, 49.9 MiB |
+| Fresh subagent: tools child / parent, shared prefix | 7 / 15, 0 bytes | 15 / 15, 38,740 bytes |
+| Fresh subagent: cached / uncached estimate | 0 / 7,410 tokens | 9,684 / 630 tokens |
+| Reviewer hook per request, 300 / 1,500 calls | 0.25 / 1.08 ms | under 0.001 ms, 48 bytes |
+| `uah --version`: wall, peak RSS | 10.4 ms, 28.0 MiB | 8.1 ms, 25.3 MiB |
+| `uah exec` to its first request: wall, CPU | 53.4 ms, 42.6 ms | 47.7 ms, 38.8 ms |
+| Package init | 5.8 ms | 3.8 ms |
+
+- First frames, `/status` times, allocations and resume CPU changed by less than 4%. Session-log syncs per turn stayed at 6 and 27.
+- Fish rows wait for the session's snapshot (`snapshot-ready` was 1 for every release turn and 0 for the baseline, which has none). A session's first turn reads the configuration as before: 38.8 → 38.1 ms for one command.
+- The reviewer hook now keeps only the latest request and builds the view when a review reads it or the run ends, so that cost moves to the review and the end of the run.
+- Tokens are estimated as bytes / 4. The cached estimate is the shared prefix.
+- The `/status` scenario reads a session once. A repeated `/status` now reads only the runs that changed. `BenchmarkCacheStats` in `internal/store` compares both paths in the release build, on one session of 100 runs with 10 turns each: a full load took 168.2 ms and 41.3 MB allocated, a repeat with nothing changed 2.84 ms and 2.0 MB (medians of six, `go test ./internal/store -run '^$' -bench '^BenchmarkCacheStats$' -benchmem -count 6`).
 
 ## Limits
 
