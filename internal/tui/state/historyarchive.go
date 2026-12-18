@@ -15,9 +15,9 @@ type HistoryResize int
 // marker. References share the immutable directory and compaction index.
 type historyArchive struct {
 	pages  []historySpan
-	cold   map[string]int  // markers and searchable keys in absent pages
-	seen   map[string]int  // other external IDs until the oldest page arrives
-	agents map[string]Item // subagent views remain addressable while their page is absent
+	cold   map[string]int   // markers and searchable keys in absent pages
+	seen   map[string]int   // other external IDs until the oldest page arrives
+	agents map[string]*Item // subagent views remain addressable while their page is absent
 	next   *HistorySource
 	rewind string // target while awaiting the session's acknowledgement
 }
@@ -213,9 +213,10 @@ func (s *State) evictPage(p *historySpan, start int) {
 		switch it.Kind {
 		case KindAgent:
 			if s.archive.agents == nil {
-				s.archive.agents = make(map[string]Item)
+				s.archive.agents = make(map[string]*Item)
 			}
-			s.archive.agents[it.Key] = *it
+			agent := *it
+			s.archive.agents[it.Key] = &agent
 			s.archive.cold[it.Key] = p.source.page
 		case KindUser, KindAssistant:
 			s.archive.cold[it.Key] = p.source.page

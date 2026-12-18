@@ -204,9 +204,8 @@ func (s *State) update(key string, fn func(*Item)) bool {
 	i, ok := s.index.at(key)
 	if !ok {
 		if agent, exists := s.archive.agents[key]; exists {
-			fn(&agent)
+			fn(agent)
 			agent.Version++
-			s.archive.agents[key] = agent
 
 			return true
 		}

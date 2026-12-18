@@ -236,7 +236,7 @@ func agentEntries(s state.State) []agentEntry {
 		}
 	}
 	var entries []agentEntry
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		switch name, ok := asking[it.Text]; {
 		case ok:
 			entries = append(entries, agentEntry{name, " asks you", true})

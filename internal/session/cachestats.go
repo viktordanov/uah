@@ -24,6 +24,12 @@ import (
 // before the first run (IsPrior) is not uah's and is left out. A compaction
 // that succeeded and a rewind mark the next request Rewritten.
 func CacheRequests(runs []LoadedRun) []cachestats.Request {
+	return cacheRequests(runs, func(dir string) attempts { return readAttempts(filepath.Join(dir, harness.StderrFile)) })
+}
+
+// cacheRequests is CacheRequests with each run's attempt lines from
+// attemptsOf, by the run's directory.
+func cacheRequests(runs []LoadedRun, attemptsOf func(dir string) attempts) []cachestats.Request {
 	var out []cachestats.Request
 	rewritten := false
 	for _, run := range runs {
@@ -31,7 +37,7 @@ func CacheRequests(runs []LoadedRun) []cachestats.Request {
 			continue // history from before uah ran it, such as another harness's: not uah's requests
 		}
 		req := run.Record.Result.Request
-		effort, attempts := req.Effort, readAttempts(filepath.Join(run.Record.Dir, harness.StderrFile))
+		effort, attempts := req.Effort, attemptsOf(run.Record.Dir)
 		var start time.Time
 		opener := false
 		for _, e := range run.Events {

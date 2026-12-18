@@ -127,6 +127,9 @@ type Styles struct {
 	diffStyles map[string]diffStyle
 	// markdown draws agent messages and keeps their finished blocks.
 	markdown *markdown.Renderer
+	// cited strips the citations of the answer that streams, going on
+	// from where the last frame's text was stripped to.
+	cited *citedStream
 	// links is how file paths are drawn as links, and linkGen counts its
 	// changes, which the cache's lines carry (links.go).
 	links   linkConf
@@ -193,6 +196,7 @@ func NewStyles(t Theme) *Styles {
 		chroma.LiteralStringEscape: hexOf(t.Number),
 	})
 	st.markdown = st.newMarkdown(t)
+	st.cited = new(citedStream)
 
 	return st
 }

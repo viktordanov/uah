@@ -1,0 +1,74 @@
+// Baseline probe, copied into internal/tui/render/ by ../baseline.sh. Not
+// built in the repository. A frame is one reduced event and one Screen
+// plus ProgramStatus, as bubble's View draws.
+package render_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/viktordanov/uah-core/run/core"
+
+	"github.com/viktordanov/uah/internal/citations"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/tui/render"
+	"github.com/viktordanov/uah/internal/tui/state"
+)
+
+func baselineFrame(b *testing.B, s state.State, next func(i int) any) {
+	cache := render.NewCache(render.Amber)
+	f := render.Frame{Width: 120, Height: 40, Composer: "λ ", ComposerHeight: 1}
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		s, _ = state.Reduce(s, next(i))
+		render.Screen(s, cache, f)
+		_ = s.ProgramStatus()
+		i++
+	}
+}
+
+// BenchmarkBaselineFrame: stream is a text delta appended to an answer
+// that starts at 8 KB of Markdown and grows by one piece a frame, with
+// a paragraph break every fifth piece (run it
+// with a fixed -benchtime, such as 500x, so sizes match), cited=true puts a
+// citation mark in every piece; agents=N is a clock tick with N running
+// subagents.
+func BenchmarkBaselineFrame(b *testing.B) {
+	mark := string(citations.Start) + "cite" + string(citations.Sep) + "turn0search0" + string(citations.End)
+	for _, cited := range []bool{false, true} {
+		b.Run(fmt.Sprintf("stream/cited=%v", cited), func(b *testing.B) {
+			s := apply(base(), core.RunStarted{At: t0, RunID: "r1"}, core.TurnStarted{At: t0, Turn: 1})
+			piece := "Some **streamed** text with `code` in a sentence. "
+			if cited {
+				piece = "Some **streamed** text with `code` and a mark " + mark + ". "
+			}
+			var answer strings.Builder
+			for i := 0; answer.Len() < 8<<10; i++ {
+				answer.WriteString(piece)
+				if i%5 == 4 {
+					answer.WriteString("\n\n")
+				}
+			}
+			s = apply(s, engine.TextDelta{At: t0, ItemID: "msg", Text: answer.String(), Final: true})
+			baselineFrame(b, s, func(i int) any {
+				if i%5 == 4 {
+					return engine.TextDelta{At: t0, ItemID: "msg", Text: piece + "\n\n"}
+				}
+
+				return engine.TextDelta{At: t0, ItemID: "msg", Text: piece}
+			})
+		})
+	}
+	for _, n := range []int{0, 50} {
+		b.Run(fmt.Sprintf("agents=%d", n), func(b *testing.B) {
+			s := apply(base(), core.RunStarted{At: t0, RunID: "r1"}, core.TurnStarted{At: t0, Turn: 1})
+			for i := range n {
+				s = apply(s, engine.AgentUpdated{At: t0, ID: fmt.Sprintf("a%d", i), Nickname: fmt.Sprintf("Agent %d", i), State: engine.AgentRunning, Started: t0})
+			}
+			baselineFrame(b, s, func(i int) any { return state.Tick{Now: t0.Add(time.Duration(i) * 100 * time.Millisecond)} })
+		})
+	}
+}

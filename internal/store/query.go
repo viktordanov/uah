@@ -12,6 +12,7 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/usage/cachestats"
 )
 
 const (
@@ -247,6 +248,32 @@ func Load(ctx context.Context, stateDir, id string) ([]session.LoadedRun, error)
 	}
 
 	return session.LoadRunsContext(ctx, stateDir, id, dirs)
+}
+
+// CacheStats is the prompt cache accounting of the session id, with its
+// runs from the index and what r kept of them, so asking again reads only
+// the runs that changed. When the index cannot be used it loads the
+// session from the files, as Load does.
+func CacheStats(ctx context.Context, stateDir, id string, r *session.CacheReader) ([]cachestats.Attributed, error) {
+	ix, err := Open(ctx, stateDir)
+	if err == nil {
+		defer ix.Close()
+		var dirs []string
+		if dirs, err = ix.runDirs(ctx, id); err == nil {
+			requests, err := r.Requests(ctx, stateDir, id, dirs)
+			if err != nil {
+				return nil, err
+			}
+
+			return cachestats.Attribute(requests, cachestats.TTL), nil
+		}
+	}
+	runs, err := session.LoadContext(ctx, stateDir, id)
+	if err != nil {
+		return nil, err
+	}
+
+	return cachestats.Attribute(session.CacheRequests(runs), cachestats.TTL), nil
 }
 
 // runDirs are the session's run directories in start order.

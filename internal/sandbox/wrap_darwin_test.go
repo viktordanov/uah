@@ -371,6 +371,47 @@ func TestSeatbeltShellScriptsStayReadOnly(t *testing.T) {
 	assert.NoDirExists(t, home+".moved")
 }
 
+// TestSeatbeltBinDirStaysReadOnly checks that a sandboxed command cannot
+// put a program in BinDir, replace one there, or move the directory or one
+// of its parents aside, also when it lies under $TMPDIR, a writable root, as
+// an ephemeral session's does: BinDir goes first on PATH for the commands
+// that run outside the sandbox too. Its siblings stay writable.
+func TestSeatbeltBinDirStaysReadOnly(t *testing.T) {
+	ws := workspace(t, false)
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	ops := filepath.Join(tmp, "sessions", "operations", "id")
+	bin := filepath.Join(ops, "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o700))
+	require.NoError(t, os.Symlink("/usr/bin/true", filepath.Join(bin, "uah")))
+	for _, mode := range []sandbox.Mode{sandbox.ReadOnly, sandbox.WorkspaceWrite} {
+		t.Run(string(mode), func(t *testing.T) {
+			p := sandbox.Policy{Mode: mode, Workspace: ws, TempDir: filepath.Join(ops, "tmp"), BinDir: bin}
+			code, out := shellRun(t, p, "/bin/sh", `test "$(command -v uah)" = "`+filepath.Join(bin, "uah")+`" && echo x > "$TMPDIR/a"`, nil)
+			require.Equal(t, 0, code, "uah comes first on PATH and $TMPDIR stays writable: %s", out)
+			if mode == sandbox.WorkspaceWrite {
+				code, out = shellRun(t, p, "/bin/sh", "echo x > "+filepath.Join(ops, "out"), nil)
+				require.Equal(t, 0, code, "BinDir's siblings in a writable root stay writable: %s", out)
+			}
+			for _, command := range []string{
+				"printf '#!/bin/sh\\n' > " + filepath.Join(bin, "git"),
+				"ln -sf /bin/sh " + filepath.Join(bin, "uah"),
+				"rm " + filepath.Join(bin, "uah"),
+				"mv " + bin + " " + bin + ".moved",
+				"mv " + ops + " " + ops + ".moved",
+				"mv " + filepath.Join(tmp, "sessions") + " " + filepath.Join(tmp, "sessions.moved"),
+			} {
+				code, out := shellRun(t, p, "/bin/sh", command, nil)
+				assert.NotEqual(t, 0, code, "%s: %s", command, out)
+			}
+			assert.NoFileExists(t, filepath.Join(bin, "git"))
+			target, err := os.Readlink(filepath.Join(bin, "uah"))
+			require.NoError(t, err)
+			assert.Equal(t, "/usr/bin/true", target)
+		})
+	}
+}
+
 // TestSeatbeltShellScriptsCaseAliases checks that a writable root that
 // names the scripts' directory, or a directory above it, in another case
 // does not open the scripts: Seatbelt compares names without case.

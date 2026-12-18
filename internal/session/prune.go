@@ -61,6 +61,8 @@ type CacheItem struct {
 const (
 	skipCache        = "skip"
 	cacheDeleted     = "deleted"
+	cacheKeep        = "keep"
+	cacheTooRecent   = "too recent"
 	cacheInterrupted = "interrupted"
 	managedCache     = "managed"
 	unmanagedCache   = "unmanaged"

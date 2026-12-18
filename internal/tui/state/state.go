@@ -428,9 +428,11 @@ func (p Picker) Filtered() []session.Info {
 func (s State) Item(key string) (Item, bool) {
 	i, ok := s.index.at(key)
 	if !ok {
-		it, present := s.archive.agents[key]
+		if it, present := s.archive.agents[key]; present {
+			return *it, true
+		}
 
-		return it, present
+		return Item{}, false
 	}
 
 	return s.Items[i], true

@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "build uah: %v\n%s", err, msg)
 		os.Exit(1)
 	}
-	code := m.Run()
+	code := harnesstest.Main(m)
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
 }

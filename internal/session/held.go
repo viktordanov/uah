@@ -310,3 +310,33 @@ func SubmissionBytes(id string) (int, bool) {
 
 	return n, true
 }
+
+// scratchNotePrefix starts the note `uah sessions prune --scratch`
+// holds for a session whose $TMPDIR it emptied (holdScratchNote).
+const scratchNotePrefix = "uah: this session's $TMPDIR was emptied on "
+
+// ScratchNote is the note for a session whose $TMPDIR was emptied at
+// when: the agent reads it with the next message after a resume.
+func ScratchNote(when time.Time) string {
+	return scratchNotePrefix + when.Local().Format(time.DateOnly) +
+		" (uah sessions prune --scratch). Files kept there before then are gone; create them again if you need them."
+}
+
+// holdScratchNote holds the note for the session's next run, as a report
+// (reportIDPrefix), so it reaches the agent once and the session's
+// recency stays (LastActivity). A later note replaces an earlier one the
+// session has not read yet.
+func (sc *Sidecar) holdScratchNote(when time.Time) {
+	ids := sc.HeldIDs
+	if len(ids) != len(sc.Held) {
+		ids = make([]string, len(sc.Held)) // as heldIDs reads them
+	}
+	var held, heldIDs []string
+	for i, text := range sc.Held {
+		if !strings.HasPrefix(text, scratchNotePrefix) {
+			held, heldIDs = append(held, text), append(heldIDs, ids[i])
+		}
+	}
+	held, heldIDs = append(held, ScratchNote(when)), append(heldIDs, reportIDPrefix+uuid.NewString())
+	sc.Held, sc.HeldIDs = held, heldIDs
+}

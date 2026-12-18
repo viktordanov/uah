@@ -102,7 +102,7 @@ func (s State) ownStatus(agents []ProgramStatus) ProgramStatus {
 // first message (pending_init) has no work to wait for.
 func (s State) waitingFor(agents []ProgramStatus) string {
 	running := map[string]bool{}
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if it.Agent != nil && it.Detail == engine.AgentRunning {
 			running[it.Agent.ID] = true
 		}
@@ -162,23 +162,22 @@ func (s State) activity() string {
 // A nickname comes back once its child closed: only the child whose work
 // started last counts, a resumed one too.
 func (s State) agentStatus() []ProgramStatus {
-	agents := s.Agents()
-	latest := make(map[string]int, len(agents))
-	for i, it := range agents {
+	latest := map[string]*Item{}
+	for it := range s.EachAgent {
 		if it.Agent == nil {
 			continue
 		}
-		if j, ok := latest[Nickname(it)]; !ok || !it.Agent.Started.Before(agents[j].Agent.Started) {
-			latest[Nickname(it)] = i
+		if prior, ok := latest[Nickname(it)]; !ok || !it.Agent.Started.Before(prior.Agent.Started) {
+			latest[Nickname(it)] = it
 		}
 	}
 	var out []ProgramStatus
-	for i, it := range agents {
+	for it := range s.EachAgent {
 		a := it.Agent
-		if a == nil || latest[Nickname(it)] != i {
+		if a == nil || latest[Nickname(it)] != it {
 			continue
 		}
-		r := ProgramStatus{ID: "agent/" + Nickname(it), Agent: a.ID, Title: agentTitle(it)}
+		var r ProgramStatus
 		switch {
 		case s.staleRun(*a):
 			continue
@@ -193,6 +192,7 @@ func (s State) agentStatus() []ProgramStatus {
 		default:
 			continue
 		}
+		r.ID, r.Agent, r.Title = "agent/"+Nickname(it), a.ID, agentTitle(it) // only for the records kept
 		out = append(out, r)
 	}
 
@@ -218,7 +218,7 @@ func (s State) seenEnd(a engine.AgentUpdated) bool {
 
 // Nickname is a subagent's nickname now: a resumed child may get another
 // than the one its line was added with, when a newer child took it.
-func Nickname(it Item) string {
+func Nickname(it *Item) string {
 	if it.Agent == nil {
 		return it.Name
 	}
@@ -226,7 +226,7 @@ func Nickname(it Item) string {
 	return cmp.Or(it.Agent.Nickname, it.Name)
 }
 
-func agentTitle(it Item) string {
+func agentTitle(it *Item) string {
 	role := cmp.Or(it.Agent.Role, it.Label)
 	if role == "" {
 		return Nickname(it)
@@ -236,7 +236,7 @@ func agentTitle(it Item) string {
 }
 
 // agentActivity is the tool call a subagent runs, else "Working".
-func agentActivity(it Item) string {
+func agentActivity(it *Item) string {
 	for _, t := range slices.Backward(it.Sub) {
 		if t.Tool == ToolRunning || t.Tool == ToolCalled {
 			return oneLine(t.Name + " " + t.Label)
@@ -362,7 +362,7 @@ func (s *State) takeIn(ev any) bool {
 // news, and the ones saved as running are stale until they update.
 func (s *State) settleLoaded() {
 	s.markSeen()
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if it.Agent != nil && working(it) {
 			if s.stale == nil {
 				s.stale = map[string]time.Time{}
@@ -376,7 +376,7 @@ func (s *State) settleLoaded() {
 // the subagents that are not running ended, are taken in.
 func (s *State) markSeen() {
 	s.ended = nil
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if it.Agent != nil && !working(it) {
 			if s.seen == nil {
 				s.seen = map[string]time.Time{}

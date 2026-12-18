@@ -95,6 +95,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 	// The picker starts offline. Switch both the context meter and /model
 	// to the chosen session's catalog after the session opens successfully.
 	var activeModels atomic.Pointer[models.Manager]
+	cacheReader := new(session.CacheReader) // the prompt cache accounting kept between asks
 	activeModels.Store(st.Models)
 	deps := bubble.Deps{
 		SessionID:       first,
@@ -169,13 +170,9 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		Windows:  func(model string) (int64, bool) { return activeModels.Load().Window(model) },
 		Usage:    st.Usage, // read after each run and on /status, never on a timer
 		Activity: func() (map[string]int, error) { return store.ActivityIn(ctx, st.StateDir, time.Now(), 7*12) },
+		// Each /status and /usage reads only the runs that changed since.
 		Cache: func(id string) ([]cachestats.Attributed, error) {
-			runs, err := store.Load(ctx, st.StateDir, id)
-			if err != nil {
-				return nil, err
-			}
-
-			return cachestats.Attribute(session.CacheRequests(runs), cachestats.TTL), nil
+			return store.CacheStats(ctx, st.StateDir, id, cacheReader)
 		},
 		Sessions: func() ([]session.Info, error) {
 			return store.Picker(ctx, st.StateDir)

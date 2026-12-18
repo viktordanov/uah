@@ -85,7 +85,7 @@ func cmdAgents(s *State, args string) []Effect {
 
 		return nil
 	}
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if !strings.EqualFold(it.Name, args) && !strings.HasPrefix(it.Text, args) {
 			continue
 		}
@@ -105,7 +105,7 @@ func cmdAgents(s *State, args string) []Effect {
 // agentNames are the nicknames /agents completes.
 func (s State) agentNames() []string {
 	var names []string
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if working(it) {
 			names = append(names, it.Name)
 		}
@@ -208,7 +208,7 @@ func (s *State) switchAgent(delta int) []Effect {
 	// Only working agents are stops; a finished one's answer is in the
 	// main transcript, and uah sessions show prints its whole run.
 	ids := []string{""}
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if working(it) {
 			ids = append(ids, it.Text)
 		}
@@ -263,34 +263,59 @@ func (v *AgentView) esc(now time.Time) []Effect {
 
 // AgentsRunning reports whether any subagent is working, so the clock keeps
 // ticking for their spinners while the main agent is idle.
-func (s State) AgentsRunning() bool {
-	return slices.ContainsFunc(s.Agents(), working)
+func (s *State) AgentsRunning() bool {
+	for it := range s.EachAgent {
+		if working(it) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // working reports whether a subagent can be viewed: it is running or
 // about to.
-func working(it Item) bool {
+func working(it *Item) bool {
 	return it.Detail == engine.AgentRunning || it.Detail == engine.AgentPendingInit
 }
 
-// Agents are the session's subagents' items, in the order they started.
-func (s State) Agents() []Item {
-	out := make([]Item, 0, len(s.agentIDs))
-	for _, id := range s.agentIDs {
-		if agent, ok := s.Item("agent:" + id); ok {
-			out = append(out, agent)
-		}
+// Agents are copies of the session's subagents' items, in the order they
+// started. EachAgent visits them without copying.
+func (s *State) Agents() []Item {
+	var out []Item
+	for it := range s.EachAgent {
+		out = append(out, *it)
 	}
 
 	return out
 }
 
+// EachAgent visits the session's subagents' items in the order they
+// started, in place, for drawing a frame without copying each: a caller
+// reads them and must not keep or change them.
+func (s *State) EachAgent(yield func(*Item) bool) {
+	var buf [96]byte
+	for _, id := range s.agentIDs {
+		// Look the key up without building a string for it.
+		key := append(append(buf[:0], "agent:"...), id...)
+		var it *Item
+		if offset, ok := s.index.keys[string(key)]; ok {
+			it = &s.Items[offset-s.index.first]
+		} else {
+			it = s.archive.agents[string(key)]
+		}
+		if it != nil && !yield(it) {
+			return
+		}
+	}
+}
+
 // Working reports whether a subagent is running or about to: the ones the
 // bottom of the screen shows and alt+arrows visit.
-func Working(it Item) bool { return working(it) }
+func Working(it *Item) bool { return working(it) }
 
 // AgentLive reports whether a subagent works now: running or about to, and not
 // as a loaded session saved it, since loading does not restart it.
-func (s State) AgentLive(it Item) bool {
+func (s *State) AgentLive(it *Item) bool {
 	return working(it) && (it.Agent == nil || !s.staleRun(*it.Agent))
 }
