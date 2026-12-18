@@ -760,3 +760,29 @@ func TestPrefetchSnapshotsBeforePublishing(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, before, request.revision)
 }
+
+// TestTranscript_ReusedQuestionCallID: a new question with an earlier
+// question's call ID makes the earlier answer verify nothing, so another
+// call's late output with that answer's text, matched to the new question
+// by its call ID after a clear, is not the user's.
+func TestTranscript_ReusedQuestionCallID(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	yes := engine.QuestionPlan{
+		Questions: []engine.Question{{ID: "go", Question: "Publish?", Options: []engine.QuestionOption{{Label: "Yes", Description: "Publishes."}}}},
+		Answers:   engine.Answers{"go": {Answers: []string{"Yes"}}},
+	}
+	answer(tr, answeredItem(t, "x", yes))
+	// The new question with the same call ID, submitted and still open.
+	again := answeredItem(t, "x", yes)
+	status := again.Data.(sessionstore.ToolCallStatus)
+	ops := slices.Clone(status.Operations)
+	ops[0].ID, ops[0].Status = "job-2", operation.StatusReady
+	status.Operations = ops
+	again.Data = status
+	tr.record("", again)
+	late := llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "x", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: yes.Result()}}}}
+	send(tr, llm.Request{Input: []llm.Item{callItem("x", engine.QuestionToolName, "{}"), late}}, llm.Response{})
+	for _, e := range tr.snapshot().Entries {
+		assert.NotEqual(t, review.EntryUser, e.Kind, "the earlier answer is not the user's now: %+v", e)
+	}
+}

@@ -129,8 +129,9 @@ type recordedInput struct {
 // recordedAnswer is an answered question's text for the reviewer, and the
 // store sequence of its job's status.
 type recordedAnswer struct {
-	seq  sessionstore.Sequence
-	text string
+	seq    sessionstore.Sequence
+	text   string
+	callID string
 }
 
 // sentRequest is a turn request's input, with its response's ID and
@@ -257,6 +258,11 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 			if !t.asked[op.ID] {
 				t.asked[op.ID] = true
 				t.askedOrder = append(t.askedOrder, op.ID)
+				// A new question with a call ID an earlier one had: a
+				// result under that ID can only be this one's answer, so
+				// an earlier answer verifies nothing any more, whichever
+				// call's output later carries its text.
+				t.forgetAnswersLocked(status.CallID)
 				if drop := len(t.askedOrder) - keepAnswers; drop > 0 {
 					for _, id := range t.askedOrder[:drop] {
 						delete(t.asked, id)
@@ -287,7 +293,7 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 		t.mu.Lock()
 		if seq == 0 || seq > t.lastSeq {
 			t.lastSeq = max(t.lastSeq, seq)
-			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text})
+			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text, callID: status.CallID})
 		}
 		t.mu.Unlock()
 	}
@@ -308,6 +314,23 @@ func (t *transcript) answerLocked(key [sha256.Size]byte, a recordedAnswer) {
 			}
 		}
 		t.answerOrder = slices.Delete(t.answerOrder, 0, drop)
+	}
+}
+
+// forgetAnswersLocked drops the answers recorded under callID.
+func (t *transcript) forgetAnswersLocked(callID string) {
+	var dropped map[[sha256.Size]byte]bool
+	for k, as := range t.answers {
+		if as[0].callID == callID {
+			if dropped == nil {
+				dropped = map[[sha256.Size]byte]bool{}
+			}
+			dropped[k] = true
+			delete(t.answers, k)
+		}
+	}
+	if dropped != nil {
+		t.answerOrder = slices.DeleteFunc(t.answerOrder, func(k [sha256.Size]byte) bool { return dropped[k] })
 	}
 }
 
