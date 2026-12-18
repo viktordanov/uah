@@ -405,6 +405,9 @@ func (w *wiring) policyVersion(req core.Request, mode sandbox.Mode) (sandbox.Pol
 		// never reaches it.
 		p.Network = false
 	}
+	if w.fishDir != "" { // the fish snapshot every mode's fish reads
+		p.ReadOnly = append(slices.Clip(p.ReadOnly), w.fishDir)
+	}
 	if w.bridge != nil { // `uah tool` reaches the session's socket in every mode
 		p.Sockets = append(slices.Clip(p.Sockets), w.bridge.sockets...)
 		p.BinDir = w.bridge.bin

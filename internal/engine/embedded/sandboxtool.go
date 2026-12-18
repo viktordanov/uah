@@ -138,7 +138,8 @@ func (w *wiring) sandboxedBash(req core.Request, opsDir, realShell string) (tool
 	newBash := func(shell string) tool.Translator {
 		return bash.New(bash.Config{Shell: shell, Directory: req.Workspace, BaseDirectory: opsDir})
 	}
-	plain, err := sandbox.Shell(w.e.cfg.SandboxDir, w.policy(req, sandbox.FullAccess), w.e.cfg.Env, realShell)
+	argv := w.shellArgv(req, opsDir, realShell)
+	plain, err := sandbox.ShellCommand(w.e.cfg.SandboxDir, w.policy(req, sandbox.FullAccess), w.e.cfg.Env, argv)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +152,7 @@ func (w *wiring) sandboxedBash(req core.Request, opsDir, realShell string) (tool
 		ctx: context.Background(), cwd: req.Workspace, warn: w.l.Stderr,
 	}
 	build := func(mode sandbox.Mode) (sandboxShell, error) {
-		shell, err := sandbox.Shell(w.e.cfg.SandboxDir, w.policy(req, mode), w.e.cfg.Env, realShell)
+		shell, err := sandbox.ShellCommand(w.e.cfg.SandboxDir, w.policy(req, mode), w.e.cfg.Env, argv)
 		if err != nil {
 			return sandboxShell{}, err
 		}

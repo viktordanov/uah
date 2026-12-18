@@ -202,6 +202,8 @@ type Engine struct {
 	// their tool bridges (bridge.go).
 	shells  shells
 	bridges bridges
+	// fish are the sessions' fish snapshots (fishsnap.go).
+	fish fishSnapshots
 }
 
 // Forget drops what the engine kept for a session that closed: the
@@ -212,6 +214,7 @@ func (e *Engine) Forget(sessionID string) {
 	e.inputs.Clear()
 	e.shells.forget(sessionID)
 	e.bridges.forget(sessionID)
+	e.fish.forget(sessionID)
 	e.transcripts.Delete(sessionID)
 	e.cacheKeys.Delete(sessionID)
 	e.scopes.Delete(sessionID)
@@ -286,6 +289,7 @@ func (e *Engine) Close() error {
 	e.inputs.Clear()
 	e.shells.close()
 	e.bridges.close()
+	e.fish.close()
 	var errs []error
 	if c, ok := e.cfg.Subagents.(io.Closer); ok {
 		errs = append(errs, c.Close())

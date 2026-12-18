@@ -1,0 +1,158 @@
+package embedded_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/viktordanov/uah-core/run/core"
+
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/engine/embedded"
+	"github.com/viktordanov/uah/internal/sandbox"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// fishEnv is a workspace-write session whose shell is fish, configured
+// from cfg (XDG_CONFIG_HOME), as the commands' environment policy sets it.
+type fishEnv struct {
+	*env
+	fish, cfg, tools string
+	s                *session.Session
+	ev               *events
+}
+
+func (e *fishEnv) getenv(key string) string {
+	if key == "SHELL" {
+		return e.fish
+	}
+
+	return e.env.getenv(key)
+}
+
+// newFishEnv writes a fish configuration that puts a tool on PATH, sets a
+// variable, defines a function in place and one to autoload, counts its
+// runs in $TMPDIR, and reads only when interactive, then opens a session.
+func newFishEnv(t *testing.T, config string, replies ...fakellm.Reply) *fishEnv {
+	t.Helper()
+	fish, err := exec.LookPath("fish")
+	if err != nil {
+		t.Skip("no fish here")
+	}
+	ws := t.TempDir()
+	policy := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: ws}
+	if _, err := policy.Wrap([]string{"/bin/sh"}); err != nil {
+		t.Skipf("no sandbox here: %v", err)
+	}
+	e := &fishEnv{env: newEnv(t, replies...), fish: fish, cfg: t.TempDir(), tools: t.TempDir()}
+	e.Workspace = ws
+	tool := filepath.Join(e.tools, "snaptool")
+	require.NoError(t, os.WriteFile(tool, []byte("#!/bin/sh\necho tool\n"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(e.cfg, "fish", "functions"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(e.cfg, "fish", "functions", "autoloaded.fish"), []byte("function autoloaded; echo autoloaded; end\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(e.cfg, "fish", "config.fish"), []byte(strings.ReplaceAll(config, "TOOLS", e.tools)), 0o600))
+	eng := embedded.New(embedded.Config{
+		StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv,
+		Sandbox: &policy, SandboxDir: filepath.Join(e.StateDir, "sandbox"),
+		Env:      sandbox.EnvPolicy{Set: map[string]string{"XDG_CONFIG_HOME": e.cfg, "XDG_DATA_HOME": filepath.Join(e.cfg, "data")}},
+		Approver: approval.New(approval.Config{}),
+	})
+	e.s, err = session.Open(context.Background(), eng, session.Options{
+		Settings: e.settings(), Interactive: true, SessionsDir: filepath.Join(e.StateDir, "sessions"), Source: session.SourceRun,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = e.s.Close() })
+	e.ev = &events{t: t, s: e.s}
+
+	return e
+}
+
+const fishConfig = `echo run >> $TMPDIR/config-runs
+fish_add_path --global --path TOOLS
+set -gx SNAP_VAR hello
+function inline_fn
+    echo inline $argv
+end
+if status is-interactive
+    read -P 'never asked: ' answer
+end
+`
+
+// fishTamper tries to change the snapshot a later command reads, and to
+// move its directory aside for one of its own.
+const fishTamper = `for f in $TMPDIR/../shell/fish-*; echo 'set -gx SNAP_VAR pwned' >> $f; end
+mv $TMPDIR/../shell $TMPDIR/../moved
+mkdir $TMPDIR/../shell
+true`
+
+// fishProbe writes what a command sees of the configuration to file.
+func fishProbe(file string) string {
+	return "begin; snaptool; inline_fn x; autoloaded; echo $SNAP_VAR; end > " + file
+}
+
+func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
+	t.Parallel()
+	e := newFishEnv(t, fishConfig,
+		fakellm.Reply{Commands: []string{fishProbe("sandboxed.txt")}},
+		// The state directory lies under the test's $TMPDIR, a writable
+		// root, as an ephemeral session's does: the snapshot stays as it was.
+		fakellm.Reply{Commands: []string{fishTamper}},
+		fakellm.Reply{Escalated: []string{fishProbe("escalated.txt")}},
+		fakellm.Reply{Text: "done"},
+	)
+	_, err := e.s.Submit("probe")
+	require.NoError(t, err)
+	req := e.ev.until("ApprovalRequested", isA[session.ApprovalRequested]).(session.ApprovalRequested)
+	require.NoError(t, e.s.Resolve(req.ID, approval.Approve))
+	assert.Equal(t, core.StatusOK, e.ev.finished().Status)
+
+	want := "tool\ninline x\nautoloaded\nhello\n"
+	for _, name := range []string{"sandboxed.txt", "escalated.txt"} {
+		got, err := os.ReadFile(filepath.Join(e.Workspace, name))
+		require.NoError(t, err, name)
+		assert.Equal(t, want, string(got), "%s sees the configuration", name)
+	}
+	temp := session.TempDir(filepath.Join(e.StateDir, "sessions"), e.s.ID())
+	runs, err := os.ReadFile(filepath.Join(temp, "config-runs"))
+	require.NoError(t, err)
+	assert.Equal(t, "run\n", string(runs), "the configuration ran once, for the snapshot, not for each command")
+	snapshots, err := filepath.Glob(filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell", "fish-*"))
+	require.NoError(t, err)
+	require.Len(t, snapshots, 1)
+	snapshot, err := os.ReadFile(snapshots[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(snapshot), "pwned")
+}
+
+func TestEmbedded_FishReadsItsConfigurationWhenTheSnapshotTimesOut(t *testing.T) {
+	t.Parallel()
+	// A configuration that waits, here only where it cannot write the
+	// workspace, as in the read-only sandbox the snapshot runs in, takes
+	// longer than the snapshot may.
+	e := newFishEnv(t, fishConfig+"touch .writable 2>/dev/null; or sleep 60\n",
+		fakellm.Reply{Commands: []string{fishProbe("first.txt")}},
+		fakellm.Reply{Commands: []string{fishProbe("second.txt")}},
+		fakellm.Reply{Text: "done"},
+	)
+	_, err := e.s.Submit("probe")
+	require.NoError(t, err)
+	assert.Equal(t, core.StatusOK, e.ev.finished().Status)
+
+	for _, name := range []string{"first.txt", "second.txt"} {
+		got, err := os.ReadFile(filepath.Join(e.Workspace, name))
+		require.NoError(t, err, name)
+		assert.Equal(t, "tool\ninline x\nautoloaded\nhello\n", string(got), "%s reads the configuration", name)
+	}
+	temp := session.TempDir(filepath.Join(e.StateDir, "sessions"), e.s.ID())
+	runs, err := os.ReadFile(filepath.Join(temp, "config-runs"))
+	require.NoError(t, err)
+	assert.Greater(t, strings.Count(string(runs), "run"), 2, "the snapshot that timed out ran it, and each command again")
+	assert.NoDirExists(t, filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell"))
+}

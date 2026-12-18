@@ -1,0 +1,291 @@
+package shellenv
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// A fish snapshot lets each command skip fish's configuration. fish reads
+// config.fish, conf.d and its plugins on every start, also for `fish -c`,
+// which costs tens of milliseconds a command. A session instead runs its
+// configured fish once, keeps what the configuration changed (variables,
+// PATH, and functions it defined in place), and starts each command's fish
+// with --no-config and that script (FishArgs), as Codex and Claude Code
+// snapshot the user's shell. Only fish takes one: zsh and bash keep their
+// startup as it is.
+
+// IsFish reports whether shell is fish.
+func IsFish(shell string) bool { return filepath.Base(shell) == "fish" }
+
+// FishArgs are fish's arguments to start without its configuration and
+// read the snapshot at path instead.
+func FishArgs(path string) []string {
+	return []string{"--no-config", "-C", "source " + fishQuote(path)}
+}
+
+// FishRun runs fish with args before `-c command`, as a session's
+// commands run (its sandbox wrapper, environment, and directory), and
+// returns what it printed.
+type FishRun func(ctx context.Context, args []string, command string) (string, error)
+
+// ErrFishSnapshot reports a snapshot that does not reproduce the
+// configured fish: the session keeps reading the configuration.
+var ErrFishSnapshot = errors.New("the fish snapshot does not match the configured shell")
+
+// FishSnapshot runs fish without and with its configuration, writes what
+// the configuration changed as a fish script (write returns its path),
+// and checks that fish with that script instead of the configuration
+// has the same variables, PATH and functions. It returns the script's path.
+func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, error)) (string, error) {
+	base, err := fishDump(ctx, run, []string{"--no-config"})
+	if err != nil {
+		return "", err
+	}
+	conf, err := fishDump(ctx, run, nil)
+	if err != nil {
+		return "", err
+	}
+	script, err := fishScript(base, conf)
+	if err != nil {
+		return "", err
+	}
+	path, err := write(script)
+	if err != nil {
+		return "", err
+	}
+	got, err := fishDump(ctx, run, FishArgs(path))
+	if err != nil {
+		return "", err
+	}
+	if diff := conf.differs(got); diff != "" {
+		return "", fmt.Errorf("%w: %s", ErrFishSnapshot, diff)
+	}
+
+	return path, nil
+}
+
+// fishDumpCommand prints every variable, with its scope and flags and its
+// values escaped for fish, then every function with where it came from
+// and, unless fish loads it from a file named for it in
+// fish_function_path or from its own embedded files, its definition. The
+// separators (ASCII 0x1c-0x1f) never occur in escaped values.
+const fishDumpCommand = `for __uah_n in (set --names)
+    string match -q -- '__uah_*' $__uah_n; and continue
+    contains -- $__uah_n history fish_killring; and continue
+    set -l __uah_k g
+    set -q -x $__uah_n; and set __uah_k x
+    set -q --path $__uah_n; and set __uah_k $__uah_k"p"
+    printf '%s\x1f%s' $__uah_k $__uah_n
+    for __uah_v in $$__uah_n
+        printf '\x1f%s' (string escape --style=script -- $__uah_v)
+    end
+    printf '\x1e'
+end
+printf '\x1d'
+for __uah_f in (functions --all --names)
+    set -l __uah_d (functions --details $__uah_f)
+    printf '%s\x1f%s' $__uah_f $__uah_d
+    set -l __uah_dir (string replace -r -- '/[^/]*$' '' $__uah_d)
+    if not string match -q -- 'embedded:functions/*' $__uah_d
+        and not begin
+            string match -q -- "*/$__uah_f.fish" $__uah_d
+            and contains -- $__uah_dir $fish_function_path
+        end
+        printf '\x1f'
+        functions $__uah_f
+    end
+    printf '\x1e'
+end
+printf '\x1c'
+`
+
+// fishVar is one variable: exported, a path variable, and its values as
+// fish escapes them.
+type fishVar struct {
+	exported, path bool
+	values         []string
+}
+
+func (v fishVar) equal(u fishVar) bool {
+	return v.exported == u.exported && v.path == u.path && slices.Equal(v.values, u.values)
+}
+
+// fishFunc is one function: the file it came from, and its definition
+// when it was not loaded from a file named for it.
+type fishFunc struct {
+	details, body string
+}
+
+type fishState struct {
+	vars  map[string]fishVar
+	funcs map[string]fishFunc
+}
+
+const pathVar = "PATH"
+
+// fishVolatile are variables fish sets for each process or that a script
+// cannot set: a snapshot neither keeps nor compares them. PATH is kept
+// apart (fishScript).
+var fishVolatile = []string{
+	pathVar, "PWD", "SHLVL", "_", "status", "pipestatus", "status_generation", "fish_pid", "last_pid",
+	"history", "fish_history", "fish_private_mode", "hostname", "version", "FISH_VERSION",
+	"CMD_DURATION", "COLUMNS", "LINES", "umask", "fish_kill_signal", "fish_killring", "fish_bind_mode",
+	"fish_read_limit", "fish_trace",
+}
+
+func fishDump(ctx context.Context, run FishRun, args []string) (fishState, error) {
+	out, err := run(ctx, args, fishDumpCommand)
+	if err != nil {
+		return fishState{}, err
+	}
+	state, ok := parseFishDump(out)
+	if !ok {
+		return fishState{}, fmt.Errorf("%w: unreadable output", ErrFishSnapshot)
+	}
+
+	return state, nil
+}
+
+func parseFishDump(out string) (fishState, bool) {
+	body, _, complete := strings.Cut(out, "\x1c")
+	vars, funcs, ok := strings.Cut(body, "\x1d")
+	if !complete || !ok {
+		return fishState{}, false
+	}
+	state := fishState{vars: map[string]fishVar{}, funcs: map[string]fishFunc{}}
+	for record := range strings.SplitSeq(vars, "\x1e") {
+		if record == "" {
+			continue
+		}
+		fields := strings.Split(record, "\x1f")
+		if len(fields) < 2 || fields[1] == "" {
+			return fishState{}, false
+		}
+		state.vars[fields[1]] = fishVar{
+			exported: strings.Contains(fields[0], "x"), path: strings.Contains(fields[0], "p"),
+			values: fields[2:],
+		}
+	}
+	for record := range strings.SplitSeq(funcs, "\x1e") {
+		if record == "" {
+			continue
+		}
+		fields := strings.SplitN(record, "\x1f", 3)
+		if len(fields) < 2 || fields[0] == "" {
+			return fishState{}, false
+		}
+		f := fishFunc{details: fields[1]}
+		if len(fields) == 3 {
+			f.body = fields[2]
+		}
+		state.funcs[fields[0]] = f
+	}
+
+	return state, true
+}
+
+// fishScript writes what conf, fish with its configuration, has that
+// base, fish without, lacks: the variables it set or changed, as globals
+// (a universal one included: a command must not write fish's universal
+// file), the ones it erased, the functions it defined in place, and PATH.
+// PATH is the configured one after whatever the command's own PATH has
+// that base's lacked, such as the tool bridge's directory on a run that
+// opens it, so those stay first, as when the wrapper sets them before
+// the configuration runs.
+func fishScript(base, conf fishState) (string, error) {
+	var b strings.Builder
+	b.WriteString("# Written by uah: what fish's configuration set up, read instead of it.\n")
+	for _, name := range slices.Sorted(maps.Keys(conf.vars)) {
+		v := conf.vars[name]
+		if slices.Contains(fishVolatile, name) {
+			continue
+		}
+		if old, ok := base.vars[name]; ok && old.equal(v) {
+			continue
+		}
+		if !fishName(name) {
+			return "", fmt.Errorf("%w: variable name %q", ErrFishSnapshot, name)
+		}
+		flags := "-g"
+		if v.exported {
+			flags += "x"
+		}
+		if v.path {
+			flags += " --path"
+		} else {
+			flags += " --unpath"
+		}
+		fmt.Fprintf(&b, "set %s %s", flags, name)
+		for _, value := range v.values {
+			b.WriteString(" " + value)
+		}
+		b.WriteString("\n")
+	}
+	for _, name := range slices.Sorted(maps.Keys(base.vars)) {
+		if _, ok := conf.vars[name]; !ok && !slices.Contains(fishVolatile, name) && fishName(name) {
+			fmt.Fprintf(&b, "set -e %s\n", name)
+		}
+	}
+	basePath, confPath := base.vars[pathVar], conf.vars[pathVar]
+	b.WriteString("set -l __uah_path\nfor __uah_p in $PATH\n    contains -- $__uah_p " + strings.Join(basePath.values, " ") +
+		"; or set -a __uah_path $__uah_p\nend\nset -gx PATH $__uah_path " + strings.Join(confPath.values, " ") + "\nset -e __uah_path __uah_p\n")
+	for _, name := range slices.Sorted(maps.Keys(conf.funcs)) {
+		f := conf.funcs[name]
+		if _, ok := base.funcs[name]; ok || f.body == "" {
+			continue // fish's own, or one fish_function_path loads
+		}
+		b.WriteString(f.body)
+		if !strings.HasSuffix(f.body, "\n") {
+			b.WriteString("\n")
+		}
+	}
+
+	return b.String(), nil
+}
+
+// differs names what got, fish with the snapshot, has other than s, fish
+// with its configuration, or "" when nothing.
+func (s fishState) differs(got fishState) string {
+	for name, v := range s.vars {
+		if slices.Contains(fishVolatile, name) && name != pathVar {
+			continue
+		}
+		if u, ok := got.vars[name]; !ok || !u.equal(v) {
+			return "variable " + name
+		}
+	}
+	for name := range got.vars {
+		if _, ok := s.vars[name]; !ok && !slices.Contains(fishVolatile, name) {
+			return "variable " + name
+		}
+	}
+	for name := range s.funcs {
+		if _, ok := got.funcs[name]; !ok {
+			return "function " + name
+		}
+	}
+
+	return ""
+}
+
+// fishName reports whether name is a variable name fish accepts, so it
+// can go into the script unquoted.
+func fishName(name string) bool {
+	for _, r := range name {
+		if r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+
+	return name != ""
+}
+
+// fishQuote quotes s for fish.
+func fishQuote(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+}
