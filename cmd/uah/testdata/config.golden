@@ -76,7 +76,7 @@ transcript.group_tool_calls                       true                          
 transcript.group_edits                            true                          default
 transcript.group_advisor                          true                          default
 transcript.group_agents                           true                          default
-transcript.fold_runs                              true                          default
+transcript.fold_runs                              false                         default
 transcript.pin_prompt                             true                          default
 tui.details                                       false                         default
 tui.mouse                                         true                          default

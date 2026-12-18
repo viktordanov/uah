@@ -231,6 +231,32 @@ func (s *State) rebuildGroups(start, end int, expanded bool) {
 			}
 		}
 	}
+	s.renameSkills(start, end)
+}
+
+// renameSkills lists each joined skill line's names again from the calls
+// still joined to it, after a call left without unmerging, such as a
+// duplicate a page dropped.
+func (s *State) renameSkills(start, end int) {
+	for i := start; i < end && i < len(s.Items); i++ {
+		head := &s.Items[i]
+		if len(head.Group) == 0 {
+			continue
+		}
+		names := []string{head.Label}
+		for j := i + 1; j < len(s.Items) && s.Items[j].Kind == KindTool && s.Items[j].Name == head.Name; j++ {
+			if s.Items[j].MergedInto == head.Key { // a failed sibling between left the line
+				names = append(names, s.Items[j].Label)
+			}
+		}
+		if len(names) == 1 {
+			names = nil
+		}
+		if !slices.Equal(names, head.Group) {
+			head.Group = names
+			s.redrawn(i)
+		}
+	}
 }
 
 func (s *State) addToGroup(i int, expanded bool) {

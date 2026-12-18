@@ -23,7 +23,7 @@ func TestTranscriptSettings(t *testing.T) {
 	assert.True(t, read().GroupEditsOn())
 	assert.True(t, read().GroupAdvisorOn())
 	assert.True(t, read().GroupAgentsOn())
-	assert.True(t, read().FoldRunsOn())
+	assert.False(t, read().FoldRunsOn(), "off unless set")
 	write(t, user, "[transcript]\ngroup_tool_calls = false\ngroup_edits = false\ngroup_advisor = false\ngroup_agents = false\nfold_runs = false\npin_prompt = false\n[projects.\""+ws+"\"]\ntrusted = true\n")
 	off := read()
 	assert.False(t, off.GroupToolCallsOn())

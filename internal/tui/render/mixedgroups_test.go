@@ -9,7 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/run/core"
 
+	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/patch"
+	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/internal/tui/render"
 	"github.com/viktordanov/uah/internal/tui/state"
 )
@@ -159,4 +162,30 @@ func TestGroupShowsDecisionsWhileEveryCallRuns(t *testing.T) {
 	s = apply(s, state.ToggleToolGroup{Key: "call:a"})
 	out, _ = render.Screen(s, cache, render.Frame{Width: 100, Height: 25, Composer: "λ ", ComposerHeight: 1})
 	assert.Contains(t, plainScreen(out), "▾ Running 2 commands 1")
+}
+
+// A lone edit's header shows the decision its row holds, and a narrow open
+// header drops the approvals before the running count.
+func TestGroupDecisionsOnEditsAndNarrowHeaders(t *testing.T) {
+	s := apply(base(), core.ToolCalled{At: t0, CallID: "p", Name: "apply_patch", Label: "apply_patch"},
+		session.ApprovalRequested{At: t0, ID: "a", Command: "apply_patch /work/b/a.txt"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.ApproveGrant},
+		engine.PatchApplied{CallID: "p", Files: []patch.FileDiff{{Op: "add", Path: "a.txt", Added: 1}}},
+		core.ToolFinished{At: t0, CallID: "p", Name: "apply_patch", OK: true, Detail: "completed"})
+	cache := render.NewCache(render.Amber)
+	out, _ := render.Screen(s, cache, render.Frame{Width: 100, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	assert.Contains(t, plainScreen(out), "· 1 approved")
+
+	s = apply(base(), bash("a", "git status", true, "exit 0", 0, "").events()...)
+	s = apply(s, call{id: "b", name: "mcp__ctx__grep", args: "{}", ok: true}.events()...)
+	s = apply(s, engine.AutoReviewed{At: t0, Command: "git status", Outcome: "allow", Risk: "low", Reason: "read-only"})
+	for _, id := range []string{"c", "d"} {
+		s = apply(s, core.ToolCalled{At: t0, CallID: id, Name: "Bash", Label: "go test ./... " + id},
+			core.ToolStarted{At: t0, CallID: id})
+	}
+	s = apply(s, state.ToggleToolGroup{Key: "call:a"})
+	out, _ = render.Screen(s, cache, render.Frame{Width: 42, Height: 25, Composer: "λ ", ComposerHeight: 1})
+	narrow := plainScreen(out)
+	assert.Contains(t, narrow, "▾ 1 command · 1 MCP call · 2 running")
+	assert.NotContains(t, narrow, "1 approved")
 }

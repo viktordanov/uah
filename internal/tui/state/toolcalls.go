@@ -30,9 +30,10 @@ func (it *Item) NoMatches() bool {
 }
 
 // NotRun reports a call the engine refused to run, which says so in its
-// result: a denial's row counts it, if anything does, not its failure.
+// result (a bridge call in its error line): a denial's row counts it, if
+// anything does, not its failure.
 func (it *Item) NotRun() bool {
-	return it.Tool == ToolFailed && strings.HasPrefix(it.Detail, "not run:")
+	return it.Tool == ToolFailed && (strings.HasPrefix(it.Detail, "not run:") || strings.HasPrefix(it.ErrorLine, "not run:"))
 }
 
 // marks are what an item counts in its group's header: a failed call,

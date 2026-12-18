@@ -74,7 +74,7 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	var line string
 	switch {
 	case edit:
-		line = st.dim.Render(arrow) + st.diffSummary(it.Diff)
+		line = st.dim.Render(arrow) + st.diffSummary(it.Diff) + st.groupMarks(g) + st.approvals(g, st.dim.Render(" · "))
 	case v.active != nil:
 		line = st.inlineCall(arrow, g, *v.active, w, now)
 	default:
@@ -163,32 +163,31 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 
 		return st.dim.Render("Running "+plural(g.Count, unit)) + st.groupMarks(g) + st.approvals(g, st.dim.Render(" · "))
 	}
-	var status []string
-	if g.Approved > 0 {
-		status = append(status, st.dim.Render(fmt.Sprintf("%d approved", g.Approved)))
-	}
-	if g.Expanded && g.Active() > 0 {
-		status = append(status, st.dim.Render(fmt.Sprintf("%d running", g.Active())))
-	}
 	sep := st.dim.Render(" · ")
-	suffix := strings.Join(status, sep)
-	if suffix != "" {
-		suffix = sep + suffix
+	approved, running := st.approvals(g, sep), ""
+	if g.Expanded && g.Active() > 0 {
+		running = sep + st.dim.Render(fmt.Sprintf("%d running", g.Active()))
 	}
 	marks := st.groupMarks(g)
 	room -= ansi.StringWidth(marks)
 	label := st.completedCalls(g)
-	if ansi.StringWidth(label+suffix) > room {
-		suffix = "" // the approvals go before the counts that matter
+	fits := func(s string) bool { return ansi.StringWidth(s) <= room }
+	// A narrow header drops the approvals first, then lists a total in
+	// place of the categories, and the running count last.
+	if !fits(label + approved + running) {
+		approved = ""
 	}
-	if ansi.StringWidth(label) > room {
+	if !fits(label + running) {
 		label = st.dim.Render(plural(done, "call"))
 	}
-	if ansi.StringWidth(label) > room {
+	if !fits(label + running) {
+		running = ""
+	}
+	if !fits(label) {
 		return strings.TrimPrefix(marks, " ")
 	}
 
-	return label + marks + suffix
+	return label + marks + approved + running
 }
 
 // approvals is a group's dim approved count after sep, or "".

@@ -111,7 +111,7 @@ func (s *State) refold(runID string, now bool) {
 	f := &RunFold{RunID: runID, Expanded: expanded, Wall: s.Items[end].Wall}
 	folds := func(it *Item) bool {
 		// A call ID a later run uses again keeps the earlier run's place.
-		return foldable(it) && (it.run == "" || it.run == runID)
+		return foldable(it) && (it.run == "" || it.run == "run:"+runID)
 	}
 	for i := lo; i < hi; i++ {
 		if folds(&s.Items[i]) {

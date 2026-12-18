@@ -92,7 +92,7 @@ var NewSettings = []NewSetting{{
 }, {
 	Key:        "transcript",
 	Introduced: []string{"transcript", "transcript.group_tool_calls", "transcript.group_edits", "transcript.group_advisor", "transcript.group_agents", "transcript.fold_runs", "transcript.pin_prompt"},
-	Summary:    "The compact view groups tool calls, edits, advisor calls and agent actions between updates, folds a finished run's work under one row with its final answer in view, and keeps the first line of your prompt in view. Click a summary to expand it or press ctrl+t for details.",
+	Summary:    "The compact view groups tool calls, edits, advisor calls and agent actions between updates and keeps the first line of your prompt in view; fold_runs, off by default, folds a finished run's work under one row. Click a summary to expand it or press ctrl+t for details.",
 	Note:       "Every setting is on by default. Change any of them in /config.",
 	Panel:      true,
 	Ask:        "How do I change the compact transcript?",

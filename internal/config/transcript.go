@@ -25,8 +25,8 @@ func (t Transcript) GroupAdvisorOn() bool { return t.GroupAdvisor == nil || *t.G
 func (t Transcript) GroupAgentsOn() bool { return t.GroupAgents == nil || *t.GroupAgents }
 
 // FoldRunsOn reports whether a finished run's work folds under one row,
-// with its final answer in view.
-func (t Transcript) FoldRunsOn() bool { return t.FoldRuns == nil || *t.FoldRuns }
+// with its final answer in view. It is off unless set.
+func (t Transcript) FoldRunsOn() bool { return t.FoldRuns != nil && *t.FoldRuns }
 
 // PinPromptOn reports whether the first line of an offscreen prompt stays visible.
 func (t Transcript) PinPromptOn() bool { return t.PinPrompt == nil || *t.PinPrompt }

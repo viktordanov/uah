@@ -53,7 +53,6 @@ func (s *State) onEngineEvent(ev core.Event) bool {
 		// calls before it.
 		s.compacting, s.compactSince = s.routine(session.LevelInfo, text), e.At
 	case engine.Compacted:
-		s.live().Aside = nil
 		s.onCompacted(e)
 	case engine.Reconnecting:
 		s.live().Retry = &e
@@ -117,11 +116,13 @@ func cmdCompact(_ *State, args string) []Effect {
 // onCompacted reports a compaction that ended.
 func (s *State) onCompacted(e engine.Compacted) {
 	if e.Stale {
-		// About a saved compaction, not the one under way, whose line stays.
+		// About a saved compaction, not the one under way, whose line and
+		// wait stay.
 		s.notice(session.LevelWarning, compactedText(e))
 
 		return
 	}
+	s.live().Aside = nil
 	if e.Trigger == compaction.TriggerClear {
 		if e.Interrupted || e.Err != "" {
 			s.compacted(e, e.Err == "")

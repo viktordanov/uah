@@ -146,7 +146,7 @@ type Item struct {
 	group      *ToolGroup // compact commands or a patch, independent of SkillUse
 	fold       *RunFold   // a finished run's work under one row (runfolds.go)
 	decision   decision   // which way a routine decision went, which its group counts
-	run        string     // the run that put the item last, which alone can fold it
+	run        string     // "run:<ID>" of the run that put the item last, which alone can fold it; "" outside runs
 	refolds    int        // fold changes, which change the item's height (HeightVersion)
 
 	// KindContext
@@ -171,7 +171,7 @@ type Item struct {
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
 	if s.Live != nil {
-		it.run = s.Live.RunID
+		it.run = "run:" + s.Live.RunID // an imported prior run has no ID, and is a run all the same
 	}
 	s.countRunningShell(&it, 1)
 	if i, ok := s.index.at(it.Key); ok {

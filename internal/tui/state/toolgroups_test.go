@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/tool"
 	"github.com/viktordanov/uah-core/run/core"
+	uaharness "github.com/viktordanov/uah-core/run/harness"
 
 	"github.com/viktordanov/uah/internal/agents"
 	"github.com/viktordanov/uah/internal/approval"
@@ -533,4 +534,59 @@ func TestToolGroupsStaleCompactionReport(t *testing.T) {
 	}
 	assert.Contains(t, texts, "Context compacted (automatic) · 1m", "the compaction's line ends in place")
 	assert.Len(t, texts, 2)
+}
+
+// A bridge call the engine refused is not a failure either.
+func TestToolGroupsRefusedBridgeCall(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		engine.ToolBridgeCalled{At: t0, Name: "mcp__docs__search", Arguments: "{}", Error: "not run: the user declined the MCP tool mcp__docs__search"},
+		called("2", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "2", At: t0}, finishCommand(2))
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Zero(t, g.Failed)
+}
+
+// An imported prior run has no ID, and is a run all the same: a later
+// run's call with an ID it used stays out of its groups.
+func TestToolGroupsReusedCallAfterAPriorRun(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, SessionID: "s"},
+		called("1", "Bash", `{"command":"go build"}`), finishCommand(1),
+		called("2", "Bash", `{"command":"go vet"}`), finishCommand(2),
+		called("3", "Bash", `{"command":"go test"}`), finishCommand(3),
+		core.AssistantMessage{At: t0, Text: "Done.", Final: true},
+		core.RunFinished{At: t0, Result: core.Result{Request: core.Request{SessionID: "s"}, Status: core.StatusOK}})
+	s = fold(s, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"}, called("2", "Bash", `{"command":"go generate"}`))
+	again := item(t, s, "call:2")
+	assert.True(t, s.TranscriptVisible(&again), "the new run's call shows")
+	if g := groupFor(t, &s, 1); g != nil {
+		assert.NotSame(t, g, s.ToolGroup(&again))
+	}
+}
+
+// A page that drops a duplicate skill call takes its name off the joined
+// line.
+func TestToolGroupsDroppedSkillLeavesTheLine(t *testing.T) {
+	run := func(id string, calls ...core.Event) session.LoadedRun {
+		evs := append([]core.Event{core.UserMessage{At: t0, ID: "u-" + id, Text: id}}, calls...)
+		return session.LoadedRun{Record: uaharness.RunRecord{Complete: true, Result: core.Result{Request: core.Request{RunID: id, SessionID: "s"}, Status: core.StatusOK}},
+			Events: append(evs, core.AssistantMessage{At: t0, Text: "Done " + id, Final: true})}
+	}
+	skill := func(id, name string) []core.Event {
+		return []core.Event{called(id, "SkillUse", `{"name":"`+name+`"}`), core.ToolFinished{At: t0, CallID: id, OpID: id, OK: true}}
+	}
+	s, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{run("new", skill("2", "testing")...)}, OlderRuns: 1})
+	s, _ = apply(s, state.HistoryPrepended{Runs: []session.LoadedRun{run("old", append(skill("1", "planning"), skill("2", "testing")...)...)}})
+	assert.Empty(t, item(t, s, "call:1").Group, "planning alone")
+}
+
+// A report about a saved compaction leaves the wait on the compaction
+// under way.
+func TestToolGroupsStaleCompactionKeepsTheWait(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto})
+	require.NotNil(t, s.Live)
+	aside := s.Live.Aside
+	require.NotNil(t, aside)
+	s = fold(s, engine.Compacted{At: t0, Trigger: compaction.TriggerAuto, Err: "stale", Stale: true})
+	assert.Equal(t, aside, s.Live.Aside)
 }

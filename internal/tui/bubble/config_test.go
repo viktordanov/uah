@@ -86,6 +86,8 @@ func TestTUI_ConfigSavesToTheUserFile(t *testing.T) {
 func TestTUI_ConfigTranscript(t *testing.T) {
 	d := &withUserFile{Deps: deps(t, "simple.jsonl")}
 	configDeps(t, d)
+	require.NoError(t, os.MkdirAll(filepath.Dir(d.path), 0o700))
+	require.NoError(t, os.WriteFile(d.path, []byte("[transcript]\nfold_runs = true # off by default\n"), 0o600))
 	dr := start(t, d.Deps)
 	dr.send(term.WindowSizeMsg{Width: 100, Height: 40}) // the panel and the save's line above it
 	dr.typeText("hi")
