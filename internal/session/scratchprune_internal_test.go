@@ -342,6 +342,8 @@ func TestPruneScratchFinishesALeftAside(t *testing.T) {
 	f := cacheSession(t, state, "left", "", time.Hour)
 	aside := filepath.Join(filepath.Dir(TempDir(f.sessions, "left")), TempDirName+scratchAside+"1")
 	cacheWrite(t, filepath.Join(aside, "build", "app"), "hello")
+	// An aside directory holds no managed cache: one named so is counted.
+	cacheWrite(t, filepath.Join(aside, cacheRoot, "x"), "y")
 	ageTree(t, aside, time.Now().Add(-30*24*time.Hour)) // moved there from old scratch
 	require.NoError(t, os.Chmod(filepath.Join(aside, "build"), 0o555))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(aside, "build"), 0o700) })
@@ -351,12 +353,12 @@ func TestPruneScratchFinishesALeftAside(t *testing.T) {
 	require.NoError(t, err)
 	item := scratchItem(t, preview, rel)
 	assert.Equal(t, scratchWouldDelete, item.Action)
-	assert.Equal(t, int64(5), item.Bytes)
+	assert.Equal(t, int64(6), item.Bytes)
 	assert.DirExists(t, aside)
 
 	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true})
 	require.NoError(t, err)
-	assert.Equal(t, int64(5), out.Removed)
+	assert.Equal(t, int64(6), out.Removed)
 	assert.NoDirExists(t, aside)
 	assert.FileExists(t, f.payload, "the session's own cache stays")
 	assert.Empty(t, scratchNotes(t, f.sessions, "left"), "the session's $TMPDIR was emptied before, and noted then")
