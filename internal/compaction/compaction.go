@@ -49,7 +49,8 @@ var CodexPrompt = strings.TrimSpace(codexPromptFile)
 
 // Origin marks the user-role messages compaction writes (llm.Message.Origin):
 // the summary, a note of a covered call's output, a remote compaction's
-// placeholder and ledger, and the note of the user's messages left out.
+// placeholder and ledger, the note of the user's messages left out, and a
+// kept message it shortened. Fingerprints (Hash) leave Origin out.
 // They are uah's, whatever their words.
 const Origin = "compaction"
 
@@ -163,12 +164,18 @@ func (r Record) keepTokens() int {
 }
 
 // Hash fingerprints items with their tool outputs; a record from before
-// Shape applies only to the history whose Hash it has.
+// Shape applies only to the history whose Hash it has. A message's Origin
+// is left out: it says who wrote the message, not what the history is, and
+// a record saved before messages had one still matches.
 func Hash(items []llm.Item) (string, error) {
 	sum := sha256.New()
 	for _, item := range items {
 		if ClearProgress(item) {
 			item.ProviderID = ""
+		}
+		if m, ok := item.Data.(llm.Message); ok && m.Origin != "" {
+			m.Origin = ""
+			item.Data = m
 		}
 		b, err := json.Marshal(item)
 		if err != nil {

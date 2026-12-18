@@ -60,7 +60,8 @@ func Kept(covered []llm.Item, maxTokens int) []llm.Item {
 		}
 		tokens := ApproxTokens(m.Text)
 		if tokens > remaining {
-			m.Text = TruncateMiddle(m.Text, remaining)
+			// Shortened, the text is uah's, not the user's.
+			m.Text, m.Origin = TruncateMiddle(m.Text, remaining), Origin
 			item.Data = m
 			remaining = 0
 		} else {
@@ -308,12 +309,13 @@ type pinned struct {
 }
 
 // shorten cuts the message in the middle to maxTokens when it is over.
+// Shortened, the text is uah's, not the user's, so it carries Origin.
 func (p *pinned) shorten(maxTokens int) {
 	if p.tokens <= maxTokens {
 		return
 	}
 	m, _ := p.item.Data.(llm.Message)
-	m.Text = TruncateMiddle(m.Text, maxTokens)
+	m.Text, m.Origin = TruncateMiddle(m.Text, maxTokens), Origin
 	p.item.Data, p.tokens = m, maxTokens
 }
 
