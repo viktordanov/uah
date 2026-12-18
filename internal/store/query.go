@@ -345,11 +345,13 @@ func (ix *Index) Forget(ctx context.Context, ids []string) error {
 		return fmt.Errorf("failed to update the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, id := range ids {
-		for _, q := range []string{`DELETE FROM runs WHERE session_id = ?`, `DELETE FROM messages WHERE session_id = ?`} {
-			if _, err := tx.ExecContext(ctx, q, id); err != nil {
-				return fmt.Errorf("failed to update the index: %w", err)
-			}
+	for group := range slices.Chunk(ids, batchSize) {
+		args := make([]any, len(group))
+		for i, id := range group {
+			args[i] = id
+		}
+		if err := deleteRows(ctx, tx, "session_id", args); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {

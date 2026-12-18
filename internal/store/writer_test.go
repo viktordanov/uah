@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,8 +45,14 @@ func TestPickerListsChangedRunsWhileAnotherWriterHoldsIndex(t *testing.T) {
 	picker, err := store.Picker(deadline, dir)
 	require.NoError(t, err)
 	require.Equal(t, infos, picker)
-	require.NoError(t, tx.Rollback())
-	next, err := store.List(ctx, dir)
+	// A regular index open must still wait for the other writer. Preparing
+	// an FTS statement before our first write can bypass the busy timeout.
+	release := time.AfterFunc(100*time.Millisecond, func() { _ = tx.Rollback() })
+	defer release.Stop()
+	ix, err := store.Open(deadline, dir)
+	require.NoError(t, err)
+	defer ix.Close()
+	next, err := ix.Sessions(ctx)
 	require.NoError(t, err)
 	require.Equal(t, infos, next)
 }
@@ -57,15 +64,22 @@ func TestReconcileRollsBackFailedReplacement(t *testing.T) {
 	require.NoError(t, err)
 	defer ix.Close()
 
-	// Fail the insert after the previous row has already been deleted.
+	// Fail a replacement after an earlier batch has been written. The
+	// run and full-text tables must roll back together.
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "uah.db"))
 	require.NoError(t, err)
 	defer db.Close()
-	_, err = db.ExecContext(ctx, `CREATE TRIGGER stop_insert BEFORE INSERT ON runs
+	_, err = db.ExecContext(ctx, `CREATE TRIGGER stop_insert BEFORE INSERT ON runs WHEN NEW.run_id = 'one'
 		BEGIN SELECT RAISE(ABORT, 'replacement failed'); END`)
 	require.NoError(t, err)
+	for i := range 130 {
+		writeSearchRun(t, dir, fmt.Sprintf("early-%03d", i), "uncommitted", "")
+	}
 	writePickerRun(t, dir, "one", "updated")
 	require.ErrorContains(t, ix.Reconcile(ctx), "replacement failed")
+	var count int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM messages").Scan(&count))
+	require.Zero(t, count)
 	original, err := ix.Sessions(ctx)
 	require.NoError(t, err)
 	require.Len(t, original, 1)

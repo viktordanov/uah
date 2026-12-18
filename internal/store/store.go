@@ -141,6 +141,18 @@ func (ix *Index) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("failed to update the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	batch := runBatch{tx: tx}
+	if err := batch.reconcile(ctx, runsDir, entries, known); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to update the index: %w", err)
+	}
+
+	return nil
+}
+
+func (b *runBatch) reconcile(ctx context.Context, runsDir string, entries []os.DirEntry, known map[string]stat) error {
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -156,20 +168,17 @@ func (ix *Index) Reconcile(ctx context.Context) error {
 			continue
 		}
 		dir := filepath.Join(runsDir, e.Name())
-		if err := indexRun(ctx, tx, dir, stamp); err != nil {
+		if err := b.indexRun(ctx, dir, stamp); err != nil {
 			return err // a database failure must roll back the entire update
 		}
 	}
 	for runID := range known {
-		if err := deleteRun(ctx, tx, runID); err != nil {
+		if err := b.add(ctx, runChange{id: runID}); err != nil {
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to update the index: %w", err)
-	}
 
-	return nil
+	return b.flush(ctx)
 }
 
 type stat struct {
@@ -195,8 +204,33 @@ func (ix *Index) knownRuns(ctx context.Context) (map[string]stat, error) {
 	return known, rows.Err()
 }
 
-// indexRun reads one run's summary and request and replaces its rows.
-func indexRun(ctx context.Context, tx *sql.Tx, dir string, stamp stat) error {
+const batchSize = 128
+
+// runBatch groups changes so the unindexed messages.run_id column is scanned
+// once per batch. Only successfully decoded summaries replace previous rows.
+type runBatch struct {
+	tx      *sql.Tx
+	changes []runChange
+	bytes   int
+}
+
+type runChange struct {
+	id, session, prompt, answer string
+	row                         []any // nil for a deleted run
+}
+
+func (b *runBatch) add(ctx context.Context, change runChange) error {
+	b.changes = append(b.changes, change)
+	// Bound the SQL parameter count and the text kept between writes.
+	if len(b.changes) >= batchSize || b.bytes >= 1<<20 {
+		return b.flush(ctx)
+	}
+
+	return nil
+}
+
+// indexRun queues one run's summary and request.
+func (b *runBatch) indexRun(ctx context.Context, dir string, stamp stat) error {
 	data, err := os.ReadFile(filepath.Join(dir, harness.SummaryFile))
 	if err != nil {
 		return nil // the file is in flight, keep its previous row until the next open
@@ -216,45 +250,83 @@ func indexRun(ctx context.Context, tx *sql.Tx, dir string, stamp stat) error {
 		return fmt.Errorf("failed to encode tokens: %w", err)
 	}
 	runID := filepath.Base(dir)
-	if err := deleteRun(ctx, tx, runID); err != nil {
-		return err
-	}
 	prompt := promptText(req)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	row := []any{
 		runID, req.SessionID, dir, r.StartedAt.UnixNano(), int64(r.Wall), string(r.Status),
 		req.Provider, req.Model, req.Effort, req.Workspace, prompt, string(tokens),
 		stats.Turns, stats.ToolCalls, stats.MaxParallelTools, int64(stats.ToolModelOverlap), int64(stats.ToolBusyTime),
-		stamp.mtime, stamp.size); err != nil {
-		return fmt.Errorf("failed to index run %s: %w", runID, err)
+		stamp.mtime, stamp.size,
 	}
-	for _, text := range []string{prompt, r.Answer} {
-		if strings.TrimSpace(text) == "" {
+
+	b.bytes += len(data) + len(prompt)
+
+	return b.add(ctx, runChange{id: runID, session: req.SessionID, prompt: prompt, answer: r.Answer, row: row})
+}
+
+func (b *runBatch) flush(ctx context.Context) error {
+	if len(b.changes) == 0 {
+		return nil
+	}
+	ids := make([]any, len(b.changes))
+	for i, run := range b.changes {
+		ids[i] = run.id
+	}
+	if err := deleteRows(ctx, b.tx, "run_id", ids); err != nil {
+		return err
+	}
+	// The delete must acquire the write lock first. Preparing the FTS
+	// statement can open a read transaction, making SQLite return busy
+	// without waiting when the reader tries to become a writer.
+	runs, err := b.tx.PrepareContext(ctx, `INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("failed to prepare run insertion: %w", err)
+	}
+	defer runs.Close()
+	messages, err := b.tx.PrepareContext(ctx, `INSERT INTO messages (session_id, run_id, text) VALUES (?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("failed to prepare message insertion: %w", err)
+	}
+	defer messages.Close()
+	for _, run := range b.changes {
+		if run.row == nil {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (session_id, run_id, text) VALUES (?, ?, ?)`, req.SessionID, runID, text); err != nil {
-			return fmt.Errorf("failed to index run %s text: %w", runID, err)
+		if _, err := runs.ExecContext(ctx, run.row...); err != nil {
+			return fmt.Errorf("failed to index run %s: %w", run.id, err)
+		}
+		for _, text := range []string{run.prompt, run.answer} {
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			if _, err := messages.ExecContext(ctx, run.session, run.id, text); err != nil {
+				return fmt.Errorf("failed to index run %s text: %w", run.id, err)
+			}
 		}
 	}
+	clear(b.changes)
+	b.changes, b.bytes = b.changes[:0], 0
 
 	return nil
 }
 
-func deleteRun(ctx context.Context, tx *sql.Tx, runID string) error {
-	// runs has a primary key on run_id. The full-text table does not.
-	// An entirely new run has no messages to replace. Scanning every
-	// earlier message for each new run made a cold rebuild quadratic.
-	deleted, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE run_id = ?`, runID)
+// deleteRows filters by the caller's column (run_id or session_id).
+// Bind every ID, including those from imported sessions.
+func deleteRows(ctx context.Context, tx *sql.Tx, column string, ids []any) error {
+	where := " WHERE " + column + " IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
+	deleted, err := tx.ExecContext(ctx, "DELETE FROM runs"+where, ids...)
 	if err != nil {
-		return fmt.Errorf("failed to remove the indexed run: %w", err)
+		return fmt.Errorf("failed to remove the indexed runs: %w", err)
 	}
 	n, err := deleted.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to count removed runs: %w", err)
 	}
-	if n == 0 {
+	// A batch of entirely new runs needs no full-text scan. Forget
+	// always removes all messages belonging to the selected sessions.
+	if n == 0 && column == "run_id" {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE run_id = ?`, runID); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM messages"+where, ids...); err != nil {
 		return fmt.Errorf("failed to remove the indexed messages: %w", err)
 	}
 
