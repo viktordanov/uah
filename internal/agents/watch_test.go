@@ -1,6 +1,8 @@
 package agents_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +69,24 @@ func TestAgents_Watch(t *testing.T) {
 		return slices.Contains(r.UserTexts, "CHILD-W and now?")
 	}), "the user's message reached the child")
 	assert.Equal(t, engine.AgentCompleted, ev.agentState(engine.AgentCompleted).State)
+
+	// The child's log stamps the user's message as theirs, and the parent
+	// model's task not: a child's reviewer trusts only the user.
+	data, err := os.ReadFile(filepath.Join(e.sessionsDir(), w.ID+".session.jsonl"))
+	require.NoError(t, err)
+	var task, user string
+	for line := range strings.Lines(string(data)) {
+		switch {
+		case strings.Contains(line, "CHILD-W look"):
+			task = line
+		case strings.Contains(line, "CHILD-W and now?"):
+			user = line
+		}
+	}
+	require.NotEmpty(t, task)
+	require.NotEmpty(t, user)
+	assert.NotContains(t, task, `"Origin"`, "the parent model's task")
+	assert.Contains(t, user, `"Origin":"user"`, "the user's message")
 }
 
 // TestAgents_WatchClosed: a closed child's watch is closed from the start

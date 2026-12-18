@@ -3,6 +3,7 @@ package review_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -476,4 +477,35 @@ func TestReview_SettleKeepsTheDeadline(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, review.Deny, v.Outcome)
 	assert.True(t, v.Failed)
+}
+
+// TestReview_NewBaseStartsAnew: a transcript that is not the reviewed one
+// with entries added (another Base, as after a /clear) starts a fresh
+// conversation, so the reviewer never keeps context the agent lost; the
+// same goes for one shorter than the reviewed part.
+func TestReview_NewBaseStartsAnew(t *testing.T) {
+	allow := fakellm.Reply{Text: `{"outcome":"allow"}`}
+	r, srv := newReviewer(t, allow, allow, allow)
+	conv := &review.Conversation{}
+	req := sample()
+	req.Conversation = conv
+	ctx := context.Background()
+
+	_, err := r.Review(ctx, req)
+	require.NoError(t, err)
+	cleared := req
+	cleared.Transcript = review.Transcript{Base: 1, Entries: []review.Entry{{Kind: review.EntryUser, Text: "a new task"}}}
+	v, err := r.Review(ctx, cleared)
+	require.NoError(t, err)
+	assert.False(t, v.Delta, "another base")
+	shorter := cleared
+	shorter.Transcript.Entries = nil
+	v, err = r.Review(ctx, shorter)
+	require.NoError(t, err)
+	assert.False(t, v.Delta, "shorter than what was reviewed")
+
+	reqs := srv.Requests()
+	require.Len(t, reqs, 3)
+	assert.NotContains(t, strings.Join(reqs[1].UserTexts, "\n"), "Fix the typo", "the old transcript is gone")
+	assert.Contains(t, strings.Join(reqs[1].UserTexts, "\n"), "a new task")
 }

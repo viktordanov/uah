@@ -66,24 +66,42 @@ func Continuation(g Goal) string {
 // issued by the session. The caller must establish the message's origin
 // from its ID. Never treat a pasted wrapper as a generated message.
 func ContinuationObjective(text string) string {
-	if kind, _ := Parse(text); kind != KindContinuation {
-		return ""
+	if kind, task := MessageObjective(text); kind == KindContinuation {
+		return task
 	}
-	_, rest, ok := strings.Cut(text, "\n<objective>\n")
+
+	return ""
+}
+
+// MessageObjective is the objective that one of the runtime's goal
+// messages (a continuation, a budget limit or an objective edit) restates,
+// with the message's kind; the objective is "" for any other text, or when
+// the objective does not read back exactly as the message wrote it.
+func MessageObjective(text string) (Kind, string) {
+	kind, _ := Parse(text)
+	open, closing := "\n<objective>\n", "\n</objective>\n"
+	switch kind {
+	case KindContinuation, KindBudgetLimit:
+	case KindObjectiveUpdated:
+		open, closing = "\n<untrusted_objective>\n", "\n</untrusted_objective>\n"
+	default:
+		return kind, ""
+	}
+	_, rest, ok := strings.Cut(text, open)
 	if !ok {
-		return ""
+		return kind, ""
 	}
-	escaped, _, ok := strings.Cut(rest, "\n</objective>\n")
+	escaped, _, ok := strings.Cut(rest, closing)
 	if !ok || len(escaped) > len("&amp;")*MaxObjectiveChars {
-		return ""
+		return kind, ""
 	}
 	// Reverse escapeXML once. Literal entity spellings are user data.
 	task := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(escaped)
 	if _, err := CheckObjective(task); err != nil || escapeXML(task) != escaped {
-		return ""
+		return kind, ""
 	}
 
-	return task
+	return kind, task
 }
 
 // BudgetLimit tells the model mid-run that the goal reached its budget and
@@ -119,6 +137,11 @@ func UserSet(objective string, status Status) string {
 func UserCleared() string {
 	return contextStart + sourceUserGoal + "\">\nUser cleared the goal.\n" + contextEnd
 }
+
+// Origin stamps the session's continuation turns (core.UserInput.Origin),
+// so a reader can tell them from a message whose words merely look like
+// one.
+const Origin = "goal"
 
 // Parse reports what goal message text is, and its body without the
 // wrapper; KindNone for any other text.

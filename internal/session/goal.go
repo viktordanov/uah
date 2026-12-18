@@ -342,7 +342,7 @@ const (
 )
 
 func goalTurn(g goal.Goal) core.UserInput {
-	return core.UserInput{ID: goalTurnPrefix + uuid.NewString(), Text: goal.Continuation(g)}
+	return core.UserInput{ID: goalTurnPrefix + uuid.NewString(), Text: goal.Continuation(g), Origin: goal.Origin}
 }
 
 // IsGoalTurn reports whether the session generated an automatic turn.
@@ -364,8 +364,9 @@ func TaskText(id, text string) string {
 }
 
 // hold gives the agent a goal message with the next run, as Inject does.
+// Each records a change the user made (/goal), so it is stamped as theirs.
 func (s *Session) hold(text string) {
-	s.held = append(s.held, core.UserInput{ID: goalRecordPrefix + uuid.NewString(), Text: text})
+	s.held = append(s.held, core.UserInput{ID: goalRecordPrefix + uuid.NewString(), Text: text, Origin: OriginUser})
 }
 
 // changeGoal saves the goal and reports the change.

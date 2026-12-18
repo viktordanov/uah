@@ -79,6 +79,10 @@ type Sidecar struct {
 	Queued []string `json:"queued,omitempty"`
 	// QueuedUserBytes parallels Queued when a message has attached context.
 	QueuedUserBytes []int `json:"queued_user_bytes,omitempty"`
+	// QueuedOrigins parallels Queued when a message carries the user's
+	// stamp (core.UserInput.Origin); a message without one, or a sidecar
+	// without the list, is restored without a stamp.
+	QueuedOrigins []string `json:"queued_origins,omitempty"`
 	// ClearPending applies before the next request, even with no queued text.
 	ClearPending bool `json:"clear_pending,omitempty"`
 	// ClearID distinguishes a retry from a new clear of an interrupted run.

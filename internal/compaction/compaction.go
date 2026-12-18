@@ -47,6 +47,13 @@ var Prompt = strings.TrimSpace(promptFile)
 // compact_prompt can set again.
 var CodexPrompt = strings.TrimSpace(codexPromptFile)
 
+// Origin marks the user-role messages compaction writes (llm.Message.Origin):
+// the summary, a note of a covered call's output, a remote compaction's
+// placeholder and ledger, the note of the user's messages left out, and a
+// kept message it shortened. Fingerprints (Hash) leave Origin out.
+// They are uah's, whatever their words.
+const Origin = "compaction"
+
 // SummaryPrefix starts the message that carries the summary.
 var SummaryPrefix = strings.TrimSpace(prefixFile)
 
@@ -157,12 +164,26 @@ func (r Record) keepTokens() int {
 }
 
 // Hash fingerprints items with their tool outputs; a record from before
-// Shape applies only to the history whose Hash it has.
+// Shape applies only to the history whose Hash it has. A message's or a
+// result's Origin is left out: it says who wrote it, not what the history
+// is, and a record saved before items had one still matches.
 func Hash(items []llm.Item) (string, error) {
 	sum := sha256.New()
 	for _, item := range items {
 		if ClearProgress(item) {
 			item.ProviderID = ""
+		}
+		switch v := item.Data.(type) {
+		case llm.Message:
+			if v.Origin != "" {
+				v.Origin = ""
+				item.Data = v
+			}
+		case llm.ToolResult:
+			if v.Origin != "" {
+				v.Origin = ""
+				item.Data = v
+			}
 		}
 		b, err := json.Marshal(item)
 		if err != nil {
@@ -377,9 +398,9 @@ func (r Record) summaryItems() []llm.Item {
 	if len(r.Remote) == 0 {
 		return []llm.Item{SummaryMessage(r.SummaryText())}
 	}
-	out := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: RemotePlaceholder(r)}}}
+	out := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: RemotePlaceholder(r), Origin: Origin}}}
 	if r.Ledger != "" {
-		out = append(out, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: r.Ledger}})
+		out = append(out, llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: r.Ledger, Origin: Origin}})
 	}
 
 	return out
@@ -466,7 +487,7 @@ func SummaryMessage(summary string) llm.Item {
 		summary = "(no summary available)"
 	}
 
-	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: SummaryPrefix + "\n" + summary}}
+	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: SummaryPrefix + "\n" + summary, Origin: Origin}}
 }
 
 // detachOrphans turns each tool result whose call is not among items into a
@@ -503,8 +524,9 @@ func orphanNote(r llm.ToolResult) llm.Item {
 	}
 
 	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{
-		Role: llm.RoleUser,
-		Text: fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
+		Role:   llm.RoleUser,
+		Text:   fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
+		Origin: Origin,
 	}}
 }
 

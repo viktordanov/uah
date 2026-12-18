@@ -35,8 +35,10 @@ type checkpoint struct {
 	key string
 	// history is the conversation after the instructions.
 	history []llm.Item
-	// cursor is the number of transcript entries reviewed.
+	// cursor is the number of transcript entries reviewed, of the
+	// transcript whose Base is base.
 	cursor  int
+	base    uint64
 	reviews int
 	// reminded is whether history has the follow-up reminder.
 	reminded bool
@@ -46,14 +48,15 @@ type checkpoint struct {
 
 // begin returns the checkpoint a review starts from, and whether the
 // review runs on the conversation, which then must call end. An unusable
-// checkpoint (other settings, too long) comes back empty.
-func (c *Conversation) begin(key string) (checkpoint, bool) {
+// checkpoint (other settings, too long, another transcript base or one
+// that no longer reaches the cursor) comes back empty.
+func (c *Conversation) begin(key string, t Transcript) (checkpoint, bool) {
 	trunk := c.busy.TryLock()
 	c.mu.Lock()
 	cp := c.last
 	c.mu.Unlock()
-	if cp.key != key || cp.tokens >= MaxConversationTokens {
-		cp = checkpoint{key: key}
+	if cp.key != key || cp.tokens >= MaxConversationTokens || cp.base != t.Base || cp.cursor > t.End() {
+		cp = checkpoint{key: key, base: t.Base}
 	}
 	// A review appends to its own copy.
 	cp.history = slices.Clip(cp.history)

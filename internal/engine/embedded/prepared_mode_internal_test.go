@@ -15,6 +15,7 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/sandbox"
 )
@@ -123,6 +124,10 @@ func TestPreparedModesClearOrder(t *testing.T) {
 		assert.Contains(t, out.Input[2].Data.(llm.Message).Text, "Current permission mode: read-only.")
 		assert.Equal(t, in[2], out.Input[3])
 	}
+	// The permission note leaves a message's Origin as it is.
+	marked := llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: "summary", Origin: compaction.Origin}}
+	out := call(t.Context(), llm.Request{Input: []llm.Item{marked, msg(llm.RoleAssistant, "answer")}})
+	assert.Contains(t, out.Input, marked)
 }
 
 func TestPreparedModesGrantDuringProbe(t *testing.T) {

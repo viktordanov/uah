@@ -150,12 +150,12 @@ func messageInput(in core.UserInput) (inbox.Input, error) {
 	if err != nil {
 		return inbox.Input{}, fmt.Errorf("failed to encode message: %w", err)
 	}
-	kind := inbox.InputExternal
+	kind, origin := inbox.InputExternal, in.Origin
 	if in.Role == core.RoleDeveloper {
-		kind = inbox.InputDeveloper
+		kind, origin = inbox.InputDeveloper, "" // uah's, never the user's
 	}
 
-	return inbox.Input{ID: inbox.ID(in.ID), Kind: kind, Payload: payload}, nil
+	return inbox.Input{ID: inbox.ID(in.ID), Kind: kind, Payload: payload, Origin: origin}, nil
 }
 
 // controlInput is a control message as the inbox takes it.

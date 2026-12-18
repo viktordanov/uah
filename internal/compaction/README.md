@@ -38,6 +38,8 @@ When a patch stops for revised instructions, the matching tool result can be the
 
 A record that covers nothing and elides outputs (an elision pass before any summary) only stubs or deletes those outputs.
 
+A message kept whole keeps its `Origin`, so the user's stamp survives a compaction. What compaction writes or shortens (the summary, the remote placeholder and ledger, a note of a covered call's output, a message shortened in the middle) carries `Origin` (`compaction.Origin`), so the [auto-reviewer](../engine/README.md) reads it as uah's text, never the user's. An answer's stamp names its text, so a stubbed answer is never the user's. `Hash` leaves a message's and a result's `Origin` out, so a record saved before they had one still matches.
+
 An example, with fewer calls than a summary keeps, so it covers them all. The request at the time of `/compact`:
 
 ```text

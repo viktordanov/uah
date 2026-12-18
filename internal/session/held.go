@@ -151,7 +151,7 @@ func heldPrefix(id string) string {
 // Rewind replays a cut message as new work. Reopening the session keeps
 // that new identity until the message reaches a run that started.
 func replayHeld(in core.UserInput) core.UserInput {
-	return core.UserInput{ID: heldPrefix(in.ID) + uuid.NewString(), Text: in.Text}
+	return core.UserInput{ID: heldPrefix(in.ID) + uuid.NewString(), Text: in.Text, Origin: in.Origin}
 }
 
 // A partial parallel array cannot bind IDs to messages. Reject both
@@ -213,6 +213,62 @@ func inputID(text string, n int, hooks bool) string {
 	default:
 		return id
 	}
+}
+
+// OriginUser stamps a message the user wrote (core.UserInput.Origin, then
+// the stored input's and the request message's llm.Message.Origin): the
+// whole text is the user's. OriginUser+":"+n says only its first n bytes
+// are, and the rest, after a blank line, is uah's (a report or a hook's
+// context). Only a message the user submitted gets one; the auto-reviewer
+// trusts nothing else as the user's.
+const OriginUser = "user"
+
+// UserOrigin is the stamp for a message the user submitted whose first n
+// bytes they wrote: none when they wrote none, and their span spelled out
+// when explicit (hooks may still add context after it) or when it is not
+// the whole text.
+func UserOrigin(text string, n int, explicit bool) string {
+	switch {
+	case !validBoundary(text, n) || n == 0:
+		return ""
+	case explicit || n != len(text):
+		return OriginUser + ":" + strconv.Itoa(n)
+	default:
+		return OriginUser
+	}
+}
+
+// UserSpan is the part of a message its stamp says the user wrote; false
+// when it has no user stamp, or one that does not fit its text.
+func UserSpan(text, origin string) (string, bool) {
+	if origin == OriginUser {
+		return text, text != ""
+	}
+	field, ok := strings.CutPrefix(origin, OriginUser+":")
+	if !ok {
+		return "", false
+	}
+	n, err := strconv.Atoi(field)
+	if err != nil || n <= 0 || strconv.Itoa(n) != field || !validBoundary(text, n) {
+		return "", false
+	}
+
+	return text[:n], true
+}
+
+// ClipOrigin is a user stamp for the message's text cut to its first
+// length bytes, such as without its pasted images' tag lines: the user's
+// span no longer than the text.
+func ClipOrigin(origin string, length int) string {
+	field, ok := strings.CutPrefix(origin, OriginUser+":")
+	if !ok {
+		return origin
+	}
+	if n, err := strconv.Atoi(field); err == nil && n > length {
+		return OriginUser + ":" + strconv.Itoa(length)
+	}
+
+	return origin
 }
 
 func validBoundary(text string, n int) bool {

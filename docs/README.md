@@ -85,6 +85,7 @@ Work:
 8. [Runtime integration](ledger/192-runtime-integration/README.md) includes the plan, reproducible measurements, release order and cleanup.
 9. [v1.24 release notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) include the measured runtime changes and links to the samples.
 10. [One reusable runtime](ledger/196-runtime/README.md) tracks the supervisor move into uah-core, provider and API updates, and MCP integration in v1.24.
+11. [Concurrent turns and history costs](ledger/P18-workers/README.md) compares end-to-end worker costs, history replay and SQLite updates.
 
 Maintenance:
 

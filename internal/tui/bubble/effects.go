@@ -65,12 +65,14 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 	switch e := e.(type) {
 	case state.EffSubmit:
 		return withSession(func(s *session.Session) error {
-			_, err := s.Submit(withResources(ctx, s.MCP(), store, e.Text))
+			text, n := withResources(ctx, s.MCP(), store, e.Text)
+			_, err := s.SendUser(text, n, session.SendAfterRun)
 			return err
 		})
 	case state.EffSteer:
 		return withSession(func(s *session.Session) error {
-			_, err := s.Send(withResources(ctx, s.MCP(), store, e.Text), e.When)
+			text, n := withResources(ctx, s.MCP(), store, e.Text)
+			_, err := s.SendUser(text, n, e.When)
 			return err
 		})
 	case state.EffSteerQueued:
@@ -365,7 +367,8 @@ func askAdvisor(ctx context.Context, sess *session.Session, store *images.Store,
 	if e.Steer && st.RunOffers {
 		when = e.When
 	}
-	if _, err := sess.Send(withResources(ctx, sess.MCP(), store, e.Text), when); err != nil {
+	text, n := withResources(ctx, sess.MCP(), store, e.Text)
+	if _, err := sess.SendUser(text, n, when); err != nil {
 		return state.Failed{Err: err}
 	}
 
