@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/viktordanov/uah-core/run/core"
 	"github.com/viktordanov/uah-core/run/harness"
@@ -68,10 +69,16 @@ type Index struct {
 // Open opens (or creates) the index in stateDir and reconciles it with the
 // run records.
 func Open(ctx context.Context, stateDir string) (*Index, error) {
+	return openIndex(ctx, stateDir, indexWait)
+}
+
+const indexWait = 5 * time.Second
+
+func openIndex(ctx context.Context, stateDir string, wait time.Duration) (*Index, error) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return nil, fmt.Errorf("failed to create the state dir: %w", err)
 	}
-	dsn := "file:" + filepath.Join(stateDir, "uah.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	dsn := "file:" + filepath.Join(stateDir, dbFile) + fmt.Sprintf("?_pragma=journal_mode(WAL)&_pragma=busy_timeout(%d)&_pragma=synchronous(NORMAL)", wait.Milliseconds())
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the index: %w", err)
@@ -150,7 +157,7 @@ func (ix *Index) Reconcile(ctx context.Context) error {
 		}
 		dir := filepath.Join(runsDir, e.Name())
 		if err := indexRun(ctx, tx, dir, stamp); err != nil {
-			continue // a half-written summary is read again next time
+			return err // a database failure must roll back the entire update
 		}
 	}
 	for runID := range known {
@@ -192,11 +199,11 @@ func (ix *Index) knownRuns(ctx context.Context) (map[string]stat, error) {
 func indexRun(ctx context.Context, tx *sql.Tx, dir string, stamp stat) error {
 	data, err := os.ReadFile(filepath.Join(dir, harness.SummaryFile))
 	if err != nil {
-		return fmt.Errorf("failed to read summary: %w", err)
+		return nil // the file is in flight, keep its previous row until the next open
 	}
 	var dto stream.SummaryDTO
 	if err := json.Unmarshal(data, &dto); err != nil {
-		return fmt.Errorf("failed to decode summary: %w", err)
+		return nil // a half-written summary is read again next time
 	}
 	r := stream.SummaryFromDTO(dto)
 	req := r.Request

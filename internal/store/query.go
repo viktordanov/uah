@@ -171,8 +171,18 @@ func List(ctx context.Context, stateDir string) ([]session.Info, error) {
 // ListPrefix lists sessions with runs whose ID starts with a literal prefix.
 // GLOB is case sensitive and can use runs_by_session for a fixed prefix.
 func ListPrefix(ctx context.Context, stateDir, prefix string) ([]session.Info, error) {
-	ix, err := Open(ctx, stateDir)
+	wait := indexWait
+	if prefix == "" {
+		// If another process is still writing, a full listing can use the files
+		// without waiting for the writer to finish. A targeted query normally
+		// costs much less than scanning every file, so keep its usual timeout.
+		wait = 50 * time.Millisecond
+	}
+	ix, err := openIndex(ctx, stateDir, wait)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		infos, err := session.Sessions(stateDir)
 		return slices.DeleteFunc(infos, func(in session.Info) bool { return !strings.HasPrefix(in.ID, prefix) }), err
 	}
