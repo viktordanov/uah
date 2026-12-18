@@ -24,6 +24,9 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	// The ungrouped compact layout joins consecutive skill names. An
 	// open group has one row per call, including each of those skills.
 	it.Group, it.MergedInto = nil, ""
+	if it.Kind != state.KindTool {
+		return st.memberLines(it, v, w, now) // a routine notice, never a header
+	}
 	if it.Key != g.First {
 		return st.groupedLines(it, w, now)
 	}
@@ -61,6 +64,21 @@ func (st *Styles) groupedLines(it state.Item, w int, now time.Time) []string {
 	if len(it.Diff) > 0 {
 		lines = st.patchLines(it, inner, now, compactDiffLines)
 	}
+	pad := strings.Repeat(" ", groupIndent)
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = pad + l
+		}
+	}
+
+	return lines
+}
+
+// memberLines are a routine notice's rows in an open group, at the
+// column of the calls around it.
+func (st *Styles) memberLines(it state.Item, v view, w int, now time.Time) []string {
+	v.group, v.active = nil, nil
+	lines := st.itemLines(it, max(w-groupIndent, 8), now, v)
 	pad := strings.Repeat(" ", groupIndent)
 	for i, l := range lines {
 		if l != "" {
@@ -113,27 +131,34 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 	if g.Failed > 0 {
 		status = append(status, st.bad.Render(fmt.Sprintf("%d failed", g.Failed)))
 	}
+	if g.Denied > 0 {
+		status = append(status, st.warn.Render(fmt.Sprintf("%d denied", g.Denied)))
+	}
+	if g.Approved > 0 && showApprovals {
+		status = append(status, st.dim.Render(fmt.Sprintf("%d approved", g.Approved)))
+	}
 	if g.Expanded && g.Active() > 0 {
 		status = append(status, st.dim.Render(fmt.Sprintf("%d running", g.Active())))
 	}
 	sep := st.dim.Render(" · ")
 	suffix := strings.Join(status, sep)
 	if suffix != "" {
-		room -= ansi.StringWidth(sep + suffix)
+		suffix = sep + suffix
 	}
+	room -= ansi.StringWidth(suffix)
 	label := st.completedCalls(g)
 	if ansi.StringWidth(label) > room {
 		label = st.dim.Render(plural(done, "call"))
 	}
 	if ansi.StringWidth(label) > room {
-		return suffix
-	}
-	if suffix == "" {
-		return label
+		return strings.TrimPrefix(suffix, sep)
 	}
 
-	return label + sep + suffix
+	return label + suffix
 }
+
+// showApprovals adds a dim count of the approved calls to a group's header.
+var showApprovals = true
 
 // Reserve room for the parallel count before shortening the active call.
 func (st *Styles) inlineCall(arrow string, g *state.ToolGroup, it state.Item, w int, now time.Time) string {

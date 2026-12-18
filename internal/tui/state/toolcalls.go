@@ -29,12 +29,27 @@ func (it *Item) NoMatches() bool {
 	return it.Verb == cmdparse.LabelSearch && it.Tool == ToolFailed && it.Detail == "exit 1" && it.ErrorLine == ""
 }
 
-func (it *Item) failureCount() int {
-	if it.Tool == ToolFailed && !it.NoMatches() {
-		return 1
+// marks are what an item adds to its group's header besides its count:
+// a failure, a call declined by the auto-reviewer or the user, and an
+// approval note.
+type marks struct{ failed, denied, approved int }
+
+func (it *Item) marks() marks {
+	var m marks
+	if it.Kind != KindTool {
+		return m
+	}
+	switch {
+	case it.Denied:
+		m.denied = 1
+	case it.Tool == ToolFailed && !it.NoMatches():
+		m.failed = 1
+	}
+	if it.Note != "" && !it.Denied {
+		m.approved = 1
 	}
 
-	return 0
+	return m
 }
 
 // onToolCalled adds a tool call's line.
@@ -157,10 +172,10 @@ func errorLine(e engine.ToolOutput) string {
 	return displayText(lastLine(e.Output))
 }
 
-// attachApproval puts the auto-reviewer's approval under the call it
-// approved, the latest one with that command, and reports whether it
-// found it.
-func (s *State) attachApproval(command, note string) bool {
+// attachApproval puts the auto-reviewer's or the user's decision under
+// the call it decided, the latest one with that command, and reports
+// whether it found it. A denial also marks the call Denied.
+func (s *State) attachApproval(command, note string, denied bool) bool {
 	want := oneLine(command)
 	name, _, _ := strings.Cut(want, " ")
 	for i := len(s.Items) - 1; i >= 0 && i >= len(s.Items)-maxApprovalLookback; i-- {
@@ -169,7 +184,7 @@ func (s *State) attachApproval(command, note string) bool {
 			continue
 		}
 		if (it.Command != "" && oneLine(it.Command) == want) || (strings.HasPrefix(name, "mcp__") && it.Name == name) {
-			s.update(it.Key, func(it *Item) { it.Note = note })
+			s.update(it.Key, func(it *Item) { it.Note, it.Denied = note, denied })
 
 			return true
 		}

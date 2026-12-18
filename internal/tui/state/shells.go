@@ -72,13 +72,64 @@ func (s *State) onShellUpdated(e engine.ShellUpdated) {
 	}
 	s.shells[i] = e
 	if was == engine.ShellRunning && e.State != engine.ShellRunning {
-		s.notice(session.LevelInfo, shellEnded(e))
+		s.shellEnded(e)
 	}
 }
 
-// shellEnded says how a shell ended: "background shell shell-1 exited 0
+// shellEnded updates the call that started the shell, in place: how it
+// ended and how long it ran. A line of its own only without that call.
+func (s *State) shellEnded(e engine.ShellUpdated) {
+	if e.CallID != "" && s.update("call:"+e.CallID, func(it *Item) {
+		it.Duration = e.Ended.Sub(e.Started)
+		switch {
+		case e.State == engine.ShellKilled:
+			it.Ended = "stopped"
+		case e.ExitCode != 0:
+			it.Tool, it.Detail, it.Ended = ToolFailed, fmt.Sprintf("exit %d", e.ExitCode), fmt.Sprintf("exited %d", e.ExitCode)
+		default:
+			it.Ended = "exited 0"
+		}
+	}) {
+		return
+	}
+	s.routine(session.LevelInfo, shellEndedLine(e))
+}
+
+// messageNotice is the line of a notification the agent was sent. A
+// shell's end marks the call that started the shell instead, and keeps its
+// line for the detailed view; without that call, the line is routine.
+func (s *State) messageNotice(id, text, note string) Item {
+	it := Item{Kind: KindNotice, Key: "msg:" + id, Text: note, Level: session.LevelInfo}
+	if _, shell := engine.ParseShellNotification(text); shell {
+		if s.tellShell(text) {
+			it.Level = LevelDebug
+		} else {
+			it.Routine = true
+		}
+	}
+
+	return it
+}
+
+// tellShell marks the call that started a shell when the agent is told
+// the shell ended, and reports whether it found the call.
+func (s *State) tellShell(text string) bool {
+	end, ok := engine.ParseShellNotification(text)
+	if !ok {
+		return false
+	}
+	for _, u := range s.shells {
+		if u.ID == end.ID && u.CallID != "" {
+			return s.update("call:"+u.CallID, func(it *Item) { it.Told = true })
+		}
+	}
+
+	return false
+}
+
+// shellEndedLine says how a shell ended: "background shell shell-1 exited 0
 // after 3m12s: npm run build".
-func shellEnded(e engine.ShellUpdated) string {
+func shellEndedLine(e engine.ShellUpdated) string {
 	how := fmt.Sprintf("exited %d", e.ExitCode)
 	if e.State == engine.ShellKilled {
 		how = "was stopped"

@@ -382,6 +382,15 @@ func (s *State) notice(level, text string) {
 	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text})
 }
 
+// routine adds a notice that joins the group of calls before it: a line
+// about the agent's work that needs no action from the user.
+func (s *State) routine(level, text string) string {
+	key := s.nextKey("notice")
+	s.put(Item{Kind: KindNotice, Key: key, Level: level, Text: text, Routine: true})
+
+	return key
+}
+
 func (s *State) nextKey(prefix string) string {
 	s.nextNoticeN++
 	if s.replayPage != 0 {

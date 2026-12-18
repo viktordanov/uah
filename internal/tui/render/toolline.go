@@ -50,6 +50,8 @@ func (st *Styles) compactTool(it state.Item, w int, now time.Time) string {
 	switch {
 	case it.Tool == state.ToolCalled || it.Tool == state.ToolRunning:
 		head = st.accent.Render("  " + pad(liveLabel(label)) + pad(elapsed(now.Sub(it.Started))) + " ")
+	case it.Denied && (it.Tool == state.ToolFailed || it.Tool == state.ToolOK):
+		head = st.dim.Render("  "+pad(label)) + st.warn.Render(pad("deny")) + " "
 	case it.Tool == state.ToolFailed && !noMatches:
 		head = st.dim.Render("  "+pad(label)) + st.bad.Render(pad("fail")) + " "
 		if t := failTail(it); t != "" {
@@ -66,6 +68,12 @@ func (st *Styles) compactTool(it state.Item, w int, now time.Time) string {
 		if noMatches {
 			tail = st.dim.Render("  no matches")
 		}
+		if it.Ended != "" {
+			tail = st.dim.Render("  " + it.Ended)
+		}
+	}
+	if it.Told {
+		tail += st.dim.Render(" · the agent was told")
 	}
 	room := max(w-ansi.StringWidth(head)-ansi.StringWidth(tail), 8)
 
@@ -172,7 +180,7 @@ type toolNote struct {
 // approval.
 func (st *Styles) toolNotes(it state.Item) []toolNote {
 	var out []toolNote
-	if it.Tool == state.ToolFailed && !it.NoMatches() {
+	if it.Tool == state.ToolFailed && !it.NoMatches() && !it.Denied { // the note says why
 		why := it.ErrorLine
 		if why == "" && failTail(it) == "" && it.Detail != genericToolFailure {
 			why = it.Detail // a reason too long for the line's end
@@ -197,7 +205,11 @@ func (st *Styles) toolNotes(it state.Item) []toolNote {
 		out = append(out, toolNote{text: a, style: st.comment})
 	}
 	if it.Note != "" {
-		out = append(out, toolNote{text: oneLine(it.Note), style: st.notice})
+		style := st.notice
+		if it.Denied {
+			style = st.warn
+		}
+		out = append(out, toolNote{text: oneLine(it.Note), style: style})
 	}
 
 	return out

@@ -117,7 +117,7 @@ func (sum *tailSum) include(s *state.State, it *state.Item, h int) {
 	// collapsed header below the window.
 	if g := s.ToolGroup(it); g != nil && !g.Expanded {
 		sum.items += g.Count - 1
-		sum.output += g.Failed
+		sum.output += g.Failed + g.Denied + g.Approved
 	}
 	if it.ShowsCompletion(s.Details) {
 		sum.completions++

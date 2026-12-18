@@ -90,21 +90,30 @@ func (s *State) resolveApproval(e session.ApprovalResolved) {
 		// Flatten prompt lines without changing spaces inside quotes.
 		command = strings.ReplaceAll(a.Command, "\n", " ")
 	}
+	// The answer goes under the call it answered, as the auto-reviewer's
+	// does; a line of its own only when the call is not in the transcript.
+	var note, line string
 	switch e.Decision {
 	case approval.Approve:
-		s.notice(session.LevelInfo, "✔ approved: "+command)
+		note, line = "approved by you", "✔ approved: "+command
 	case approval.ApproveAppSession:
 		s.notice(session.LevelInfo, "✔ allowed for this session: "+a.ComputerAccess.ID)
 	case approval.ApproveAppAlways:
 		s.notice(session.LevelInfo, "✔ allowed for all sessions: "+a.ComputerAccess.ID)
 	case approval.ApprovePrefix:
-		s.notice(session.LevelInfo, "✔ approved, and from now on commands that start with `"+strings.Join(a.Prefix, " ")+"`: "+command)
+		prefix := "commands that start with `" + strings.Join(a.Prefix, " ") + "`"
+		note, line = "approved by you, and from now on "+prefix, "✔ approved, and from now on "+prefix+": "+command
 	case approval.ApproveTool:
-		s.notice(session.LevelInfo, "✔ approved, and from now on the tool "+a.MCPTool+": "+command)
+		note, line = "approved by you, and from now on the tool "+a.MCPTool, "✔ approved, and from now on the tool "+a.MCPTool+": "+command
 	case approval.ApproveGrant:
-		s.notice(session.LevelInfo, "✔ approved, and writes to "+a.GrantRoot+" for this session: "+command)
+		note, line = "approved by you, and writes to "+a.GrantRoot+" for this session", "✔ approved, and writes to "+a.GrantRoot+" for this session: "+command
 	case approval.Decline:
-		s.notice(session.LevelWarning, "✗ declined: "+command)
+		if !s.attachApproval(a.Command, "declined by you", true) {
+			s.routine(session.LevelWarning, "✗ declined: "+command)
+		}
+	}
+	if note != "" && !s.attachApproval(a.Command, note, false) {
+		s.routine(session.LevelInfo, line)
 	}
 }
 
@@ -129,18 +138,21 @@ func (s *State) answer(e Answer) (State, []Effect) {
 
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
-// onAutoReviewed shows the auto-reviewer's verdict: an approval under the
-// call it approved (a line of its own when the call is not in the
-// transcript), a line for what it denied, and nothing extra when it left
-// the choice to the user.
+// onAutoReviewed shows the auto-reviewer's verdict under the call it
+// decided, a denial marking the call Denied; a line of its own when the
+// call is not in the transcript, and nothing extra when it left the
+// choice to the user.
 func (s *State) onAutoReviewed(e engine.AutoReviewed) {
 	switch e.Outcome {
 	case "allow":
-		if s.attachApproval(e.Command, fmt.Sprintf("auto-approved · %s risk · %s", e.Risk, oneLine(e.Reason))) {
+		if s.attachApproval(e.Command, fmt.Sprintf("auto-approved · %s risk · %s", e.Risk, oneLine(e.Reason)), false) {
 			return
 		}
-		s.notice(session.LevelInfo, fmt.Sprintf("auto-approved (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason))
+		s.routine(session.LevelInfo, fmt.Sprintf("auto-approved (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason))
 	case "deny":
+		if s.attachApproval(e.Command, fmt.Sprintf("auto-review denied · %s risk · %s", e.Risk, oneLine(e.Reason)), true) {
+			return
+		}
 		s.notice(session.LevelWarning, fmt.Sprintf("auto-review denied (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason))
 	}
 }

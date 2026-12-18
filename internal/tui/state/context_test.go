@@ -81,7 +81,7 @@ func TestReduce_ReloadedCompactionAndInterrupt(t *testing.T) {
 			notices = append(notices, it.Text)
 		}
 	}
-	assert.Contains(t, notices, "Context compacted; your messages stay as written", "a reloaded transcript shows the compaction")
+	assert.Contains(t, notices, "Context compacted (automatic)", "a reloaded transcript shows the compaction")
 	_, ok := s.ContextLeft()
 	assert.False(t, ok, "the reloaded compaction clears the meter")
 

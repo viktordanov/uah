@@ -133,7 +133,12 @@ type State struct {
 	// and NoAgentGroups keep advisor calls and the agent tools' calls on
 	// their own rows, outside the groups of calls.
 	NoEditGroups, NoAdvisorGroups, NoAgentGroups bool
-	Scroll                                       int // rows below the window, estimated for distant items
+	// compacting is the line of the compaction under way, which its end
+	// updates in place, and compactSince when it began (context.go).
+	compacting   string
+	compactSince time.Time
+
+	Scroll int // rows below the window, estimated for distant items
 	// Anchor, while the window is pinned (scrolled up, or a selection
 	// being dragged), is the transcript line on its bottom row; the
 	// renderer keeps that line there as the transcript grows below it or

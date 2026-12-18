@@ -87,6 +87,11 @@ type Item struct {
 	Input InputState
 	Final bool
 	Level string // KindNotice: "info", "warning", "error"
+	// Routine is a KindNotice that belongs with the calls around it, such as
+	// a compaction or a background shell's end with no call to update: it
+	// joins the group of calls before it and shows only when that group is
+	// open (toolgroups.go).
+	Routine bool
 	// Streaming means the model is still writing a KindAssistant or
 	// KindReasoning item (stream.go).
 	Streaming  bool
@@ -130,6 +135,14 @@ type Item struct {
 	// result, or is the advisor's advice; Note is the auto-reviewer's
 	// approval of it (toolcalls.go).
 	ErrorLine, Result, Note string
+	// Denied means the auto-reviewer or the user declined the call; Note
+	// says who and why, and a group counts it apart from failures.
+	Denied bool
+	// Ended is how the background shell this call started ended ("exited
+	// 0", "stopped"), and Told means the agent was told (shells.go). A
+	// shell that exits with an error fails its call.
+	Ended string
+	Told  bool
 	// Answers are what the user answered to a request_user_input call, a
 	// line per question (questions.go).
 	Answers []string
@@ -167,7 +180,7 @@ func (s *State) put(it Item) {
 		it.Version, it.redraws = s.Items[i].Version, s.Items[i].redraws
 		prior := s.Items[i].group
 		s.Items[i] = it
-		s.syncGroup(i, prior, 0)
+		s.syncGroup(i, prior, marks{})
 		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)
@@ -176,7 +189,7 @@ func (s *State) put(it Item) {
 	}
 	s.index.appendItem(&it, len(s.Items))
 	s.Items = s.itemHead.push(s.Items, it)
-	s.syncGroup(len(s.Items)-1, nil, 0)
+	s.syncGroup(len(s.Items)-1, nil, marks{})
 	s.noteRewindRow(&it)
 	s.noteLinks(&s.Items[len(s.Items)-1])
 	s.noteImages(&s.Items[len(s.Items)-1], true)
@@ -197,9 +210,9 @@ func (s *State) update(key string, fn func(*Item)) bool {
 		return false
 	}
 	s.countRunningShell(&s.Items[i], -1)
-	prior, failures := s.Items[i].group, s.Items[i].failureCount()
+	prior, before := s.Items[i].group, s.Items[i].marks()
 	fn(&s.Items[i])
-	s.syncGroup(i, prior, failures)
+	s.syncGroup(i, prior, before)
 	s.countRunningShell(&s.Items[i], 1)
 	s.edited(i)
 	s.noteLinks(&s.Items[i])
@@ -236,6 +249,9 @@ func (s *State) TranscriptVisible(it *Item) bool {
 	case KindReasoning:
 		return s.ShowReasoning
 	case KindNotice:
+		if g := s.ToolGroup(it); g != nil {
+			return g.Expanded
+		}
 		return s.Details || it.Level != LevelDebug
 	case KindTool:
 		if g := s.ToolGroup(it); g != nil {

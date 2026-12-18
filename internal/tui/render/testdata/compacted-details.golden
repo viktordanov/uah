@@ -3,6 +3,7 @@
 
 
 
+
 λ Run `ls` and `cat a.txt`, then reply with the file contents.
 
 
@@ -14,8 +15,7 @@
 
 ● answer
   hello
-  Compacting the context (automatic: the context is nearly full)
-  Context compacted; your messages stay as written
+  Context compacted (automatic)
   summary: Listed the files and read a.txt.
 
 

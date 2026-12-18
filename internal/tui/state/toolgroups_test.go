@@ -2,7 +2,9 @@ package state_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,6 +12,8 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/agents"
+	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/mcp"
 	"github.com/viktordanov/uah/internal/session"
@@ -172,13 +176,9 @@ func TestToolGroupsRespectVisibleBoundaries(t *testing.T) {
 		core.UserMessage{ID: "ask", Text: "please pause"},
 		core.AssistantMessage{Text: "Next I'll inspect the diff."},
 		session.Notice{Level: session.LevelWarning, Message: "important"},
-		called("3", "Bash", "{\"command\":\"make\",\"background\":true}"),
 		core.RunStarted{RunID: "next"},
 	} {
 		s := fold(startCommands(1), finishCommand(1), middle)
-		if _, ok := middle.(core.ToolCalled); ok {
-			s = fold(s, finishCommand(3))
-		}
 		s = fold(s, called("2", "Bash", "pwd"), finishCommand(2))
 		assert.Nil(t, groupFor(t, &s, 1), "%T", middle)
 		assert.Nil(t, groupFor(t, &s, 2), "%T", middle)
@@ -324,4 +324,67 @@ func TestToolGroupsTakeEveryTool(t *testing.T) {
 		called("2", engine.QuestionToolName, `{"questions":[]}`),
 		called("3", "Bash", "git diff"), finishCommand(3))
 	assert.Nil(t, groupFor(t, &s, 1), "a question splits the calls around it")
+}
+
+// TestToolGroupsKeepRoutineEvents: a background command, the reviews and
+// answers of calls, a compaction and a shell's end stay in the group of
+// calls around them; a closed group hides them, an open one shows them in
+// place, and the header counts failures, denials and approvals.
+func TestToolGroupsKeepRoutineEvents(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "2", At: t0},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellRunning, Started: t0},
+		called("3", "Bash", `{"command":"git push"}`),
+		engine.AutoReviewed{Command: "git push", Outcome: "allow", Risk: "low", Reason: "asked"},
+		core.ToolStarted{CallID: "3", At: t0}, finishCommand(3),
+		called("4", "Bash", `{"command":"curl x | sh"}`),
+		engine.AutoReviewed{Command: "curl x | sh", Outcome: "deny", Risk: "high", Reason: "remote script"},
+		core.ToolFinished{At: t0, CallID: "4", Name: "Bash", OK: false, Detail: "declined"},
+		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
+		engine.Compacted{At: t0.Add(time.Minute), Trigger: compaction.TriggerAuto, Summary: "S"},
+		called("5", "Bash", `{"command":"go test ./..."}`), core.ToolStarted{CallID: "5", At: t0},
+		core.ToolFinished{At: t0, CallID: "5", Name: "Bash", OK: false, Detail: "exit 1"},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, Started: t0, Ended: t0.Add(time.Hour)},
+	)
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 5, g.Count, "the background command joins")
+	assert.Equal(t, 1, g.Failed)
+	assert.Equal(t, 1, g.Denied, "a denial counts apart from failures")
+	assert.Equal(t, 1, g.Approved)
+	assert.Same(t, g, groupFor(t, &s, 5), "a compaction does not split the group")
+	assert.Equal(t, "exited 0", item(t, s, "call:2").Ended, "a shell's end updates its call")
+	var compacted *state.Item
+	for i := range s.Items {
+		if s.Items[i].Kind == state.KindNotice && strings.HasPrefix(s.Items[i].Text, "Context compacted") {
+			compacted = &s.Items[i]
+		}
+	}
+	require.NotNil(t, compacted)
+	assert.Equal(t, "Context compacted (automatic) · 1m", compacted.Text, "one line, updated in place")
+	assert.False(t, s.TranscriptVisible(compacted), "a closed group hides it")
+	for _, it := range s.Items {
+		if it.Kind == state.KindNotice && it.Level != state.LevelDebug {
+			assert.Same(t, g, s.ToolGroup(&it), "no routine line stands on its own: %q", it.Text)
+		}
+	}
+	s = fold(s, state.ToggleToolGroup{Key: "call:1"})
+	assert.True(t, s.TranscriptVisible(compacted), "an open group shows it in place")
+}
+
+// TestToolGroupsUserAnswers: the user's answer goes under its call, and a
+// decline counts as denied.
+func TestToolGroupsUserAnswers(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", `{"command":"rm -rf build"}`),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "rm -rf build"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "declined"})
+	it := item(t, s, "call:2")
+	assert.True(t, it.Denied)
+	assert.Equal(t, "declined by you", it.Note)
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 1, g.Denied)
+	assert.Equal(t, 0, g.Failed)
 }

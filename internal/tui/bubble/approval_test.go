@@ -69,7 +69,7 @@ func TestTUI_ApproveAnEscalation(t *testing.T) {
 	assert.Contains(t, d.view(), "Run outside the sandbox?")
 	d.typeText("y")
 
-	d.waitFor("✔ approved: touch ")
+	d.waitFor("approved by you")
 	d.waitFor("done")
 	d.waitIdle()
 	assert.Empty(t, d.m.(bubble.Model).ApprovalCommand())
@@ -91,7 +91,7 @@ func TestTUI_DeclineAnEscalation(t *testing.T) {
 	assert.Equal(t, "touch "+sandbox.Quote(target), d.m.(bubble.Model).ApprovalCommand())
 	d.key(term.KeyEscape, 0)
 
-	d.waitFor("✗ declined: touch ")
+	d.waitFor("declined by you")
 	d.waitFor("done")
 	d.waitIdle()
 	assert.Empty(t, d.m.(bubble.Model).ApprovalCommand())
