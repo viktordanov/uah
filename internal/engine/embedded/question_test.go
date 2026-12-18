@@ -238,10 +238,11 @@ func TestQuestions_Previews(t *testing.T) {
 }
 
 // TestQuestions_AChildOpenedDirectly: a subagent's session that the user
-// opens as their own (uah resume <child>) is not offered the tool, as
-// before subagents could ask: only an asker from its parent offers it.
+// opens as their own (uah resume <child>) keeps the tool, as its parent's
+// tools, and its call is refused: only an asker from its parent lets a
+// child ask.
 func TestQuestions_AChildOpenedDirectly(t *testing.T) {
-	e := newEnv(t, fakellm.Reply{Text: "done"})
+	e := newEnv(t, askCall(""), fakellm.Reply{Text: "done"})
 	eng := embedded.New(embedded.Config{StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv, AskUser: true})
 	s, err := session.Open(context.Background(), eng, session.Options{
 		ID: session.SubagentIDPrefix + "00000000-0000-4000-8000-000000000001", Settings: e.settings(), Interactive: true,
@@ -254,6 +255,10 @@ func TestQuestions_AChildOpenedDirectly(t *testing.T) {
 	require.NoError(t, err)
 	ev.finished()
 	reqs := e.llm.Requests()
-	require.Len(t, reqs, 1)
-	assert.NotContains(t, reqs[0].ToolNames, engine.QuestionToolName)
+	require.Len(t, reqs, 2)
+	assert.Contains(t, reqs[0].ToolNames, engine.QuestionToolName)
+	assert.Contains(t, reqs[1].ToolOutputs[0], "request_user_input can only be used by the root thread")
+	for _, x := range ev.all {
+		assert.False(t, isA[session.QuestionsAsked](x), "no question reached the user")
+	}
 }

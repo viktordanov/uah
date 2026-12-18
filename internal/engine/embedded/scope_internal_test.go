@@ -14,10 +14,11 @@ import (
 func TestScope_Tools(t *testing.T) {
 	var none *scope
 	assert.True(t, none.offers("Bash"), "no scope offers every tool")
-	assert.Equal(t, []string{"x"}, none.disallow([]string{"x"}))
+	assert.Equal(t, []string{"x"}, none.disallow([]string{"x"}, []string{"spawn_agent"}))
 
 	s := newScope(engine.Scope{Tools: []string{"Bash", "mcp__docs", "mcp__gh__*", "mcp__db__query"}})
-	assert.Equal(t, []string{"ViewImage", "SkillUse", "apply_patch", "request_user_input", "wait_shell", "kill_shell", "advisor", "tool_search", "computer_use"}, s.disallow(nil))
+	assert.Equal(t, []string{"ViewImage", "SkillUse", "apply_patch", "request_user_input", "wait_shell", "kill_shell", "advisor", "tool_search", "computer_use", "get_goal", "create_goal", "update_goal", "spawn_agent"}, s.disallow(nil, []string{"spawn_agent"}),
+		"a role never names a goal or subagent tool, so a scoped child has none")
 	tools := []mcp.Tool{{Name: "mcp__docs__search"}, {Name: "mcp__gh__issue"}, {Name: "mcp__db__query"}, {Name: "mcp__db__drop"}, {Name: "mcp__docsx__a"}}
 	var names []string
 	for _, tl := range s.mcpTools(tools, mcpPolicy{}) {

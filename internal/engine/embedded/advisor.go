@@ -161,35 +161,26 @@ func (r advisorRegistry) Resolve(name string) (tool.Translator, bool) {
 }
 
 // offersAdvisor reports whether the run's session gets the advisor, and
-// whether its calls are refused. The main agent gets it while the advisor
-// is on for its session; a subagent with [advisor] subagents, and a child
-// forked from the main agent, which keeps its parent's tools so its
-// requests keep the parent's prompt cache, and is refused at the call.
-// A child is one with the subagent prefix or a tree root other than
-// itself, as a resumed child from before the prefix has. Subagents never
-// start subagents (agents.MaxDepth), so a fork's parent is the main agent.
+// whether its calls are refused. Every session gets it while the advisor
+// is on for its tree, so a subagent's requests keep the parent's prompt
+// cache. A subagent's calls are refused without [advisor] subagents
+// (advisorWithheld). A scope or the request can leave it out.
 func (w *wiring) offersAdvisor(req core.Request) (offered, refused bool) {
 	if !w.e.advisorOffered(req.Provider, req.SessionID) || slices.Contains(req.DisallowedTools, toolAdvisor) {
 		return false, false
 	}
-	child := isSubagent(req.SessionID) || w.e.treeRoot(req.SessionID) != req.SessionID
-	if !child || w.e.cfg.Advisor.Subagents {
-		return true, false
-	}
-	f, ok := w.e.cfg.Subagents.(interface{ Forked(sessionID string) bool })
-	forked := ok && f.Forked(req.SessionID)
 
-	return forked, forked
+	return true, w.e.advisorWithheld(req.SessionID)
 }
 
-// advisorNotForSubagents refuses a forked child's call while subagents do
-// not get the advisor.
+// advisorNotForSubagents refuses a subagent's call while subagents do not
+// get the advisor.
 const advisorNotForSubagents = "the advisor is not available to subagents in this session"
 
 // advisorTranslator submits a call as an advisor job and reads its result.
 type advisorTranslator struct {
 	offered bool
-	// refused is a forked child's: offered, refused at the call.
+	// refused is a withheld subagent's: offered, refused at the call.
 	refused bool
 }
 

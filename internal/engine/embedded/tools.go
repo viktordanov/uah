@@ -36,7 +36,7 @@ func (w *wiring) tools(ctx, runCtx, approvals context.Context, req core.Request,
 	scope := w.e.scope(string(sessionID))
 	req.SessionID = string(sessionID)
 	policy := w.e.cfg.Tools
-	req.DisallowedTools = policyDisallow(policy, scope.disallow(req.DisallowedTools))
+	req.DisallowedTools = policyDisallow(policy, scope.disallow(req.DisallowedTools, w.e.agentToolNames()))
 	w.openBridge(scope, req.DisallowedTools, string(sessionID)) //nolint:contextcheck // first, as the sandbox's shells name its socket; the bridge outlives the run
 	translators, err := w.translators(req, sessionID)           //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 	if err != nil {
@@ -297,6 +297,16 @@ func (w *wiring) withSandbox(registry tool.Registry, req core.Request) tool.Regi
 
 // withAgents attaches the run to the subagents and adds the tools they
 // offer it.
+// agentToolNames are the subagent tools' names, which only the subagents
+// know, or none without them.
+func (e *Engine) agentToolNames() []string {
+	if a := e.cfg.Subagents; a != nil {
+		return a.ToolNames()
+	}
+
+	return nil
+}
+
 func (w *wiring) withAgents(registry tool.Registry, req core.Request) tool.Registry {
 	a := w.e.cfg.Subagents
 	if a == nil {

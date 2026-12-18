@@ -66,7 +66,7 @@ func assertSharedPrefix(t *testing.T, parent, child fakellm.Request, message str
 		assert.JSONEq(t, string(parent.Input[i]), string(child.Input[i]), "input item %d", i)
 	}
 	assert.Contains(t, string(child.Input[len(parent.Input)]), message, "the child's message follows the parent's items")
-	assert.Contains(t, string(child.Input[len(parent.Input)]), agents.ForkDepthNote, "and says it cannot spawn")
+	assert.Contains(t, string(child.Input[len(parent.Input)]), agents.DepthNote, "and says it cannot spawn")
 }
 
 // TestFork_ChildStartsWithTheParentsRequest forks a child that then shares
@@ -139,9 +139,9 @@ func TestFork_RefusesAnAgentType(t *testing.T) {
 	assert.Contains(t, lastOutputs(e), "Full-history forked agents inherit the parent agent type")
 }
 
-// TestFork_ResumedForkKeepsItsTools offers a forked child, resumed from its
-// files at the depth limit, the tools its parent had; a plain child at the
-// same depth gets none, as in Codex.
+// TestFork_ResumedForkKeepsItsTools offers a child, forked or not, resumed
+// from its files at the depth limit, the tools its parent had, so it keeps
+// its parent's prompt cache; its calls fail (TestDepth_ChildrenNeverSpawn).
 func TestFork_ResumedForkKeepsItsTools(t *testing.T) {
 	dir := t.TempDir()
 	m := agents.New(agents.Config{MaxDepth: 1})
@@ -152,7 +152,7 @@ func TestFork_ResumedForkKeepsItsTools(t *testing.T) {
 	}
 
 	assert.Len(t, m.Attach(engine.AgentParent{SessionID: "forked"}), 5)
-	assert.Empty(t, m.Attach(engine.AgentParent{SessionID: "plain"}))
+	assert.Len(t, m.Attach(engine.AgentParent{SessionID: "plain"}), 5)
 }
 
 // TestFork_DoesNotRunTheParentsWorkAgain forks a parent that ran a command
@@ -191,9 +191,9 @@ func TestFork_DoesNotRunTheParentsWorkAgain(t *testing.T) {
 }
 
 // TestFork_KeepsTheQuestionTool: with request_user_input offered to the
-// main agent, a forked child is offered it too, so its tools stay its
+// main agent, every child is offered it too, so its tools stay its
 // parent's, and its call is refused as Codex refuses every thread but the
-// root; a plain child is not offered it.
+// root.
 func TestFork_KeepsTheQuestionTool(t *testing.T) {
 	e := newEnv(t, agents.Config{},
 		fakellm.Reply{Calls: []fakellm.Call{call("spawn_agent", `{"message":"CHILD-ASKS go on","fork_context":true}`)}},
@@ -216,7 +216,7 @@ func TestFork_KeepsTheQuestionTool(t *testing.T) {
 	assert.Contains(t, parent.ToolNames, engine.QuestionToolName)
 	assert.Equal(t, parent.ToolNames, forked.ToolNames, "the fork keeps its parent's tools")
 	assert.Contains(t, childOutputs(e, "CHILD-ASKS"), "request_user_input can only be used by the root thread")
-	assert.NotContains(t, requestWith(t, e, "CHILD-PLAIN").ToolNames, engine.QuestionToolName)
+	assert.Equal(t, parent.ToolNames, requestWith(t, e, "CHILD-PLAIN").ToolNames, "and so does a plain child")
 	for _, x := range ev.all {
 		assert.False(t, isQuestions(x), "no question reached the user")
 	}

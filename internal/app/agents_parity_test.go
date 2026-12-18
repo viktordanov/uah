@@ -18,23 +18,37 @@ import (
 
 	"github.com/viktordanov/uah/internal/app"
 	"github.com/viktordanov/uah/internal/contextprep"
-	"github.com/viktordanov/uah/internal/goal"
 	"github.com/viktordanov/uah/internal/instructions"
 	"github.com/viktordanov/uah/internal/session"
 	"github.com/viktordanov/uah/testing/fakellm"
 	"github.com/viktordanov/uah/testing/harnesstest"
 )
 
-// agentTools are the tools only a session that may spawn is offered.
-var agentTools = []string{"spawn_agent", "send_input", "wait_agent", "close_agent", "resume_agent"}
+// childRefusals are what a subagent at max_depth 1 is told when it calls a
+// tool it has only for its parent's prompt cache.
+var childRefusals = map[string]string{
+	"spawn_agent":        "Agent depth limit reached. Solve the task yourself.",
+	"resume_agent":       "Agent depth limit reached. Solve the task yourself.",
+	"send_input":         "Agent depth limit reached: this agent cannot start agents",
+	"wait_agent":         "Agent depth limit reached: this agent cannot start agents",
+	"close_agent":        "Agent depth limit reached: this agent cannot start agents",
+	"request_user_input": "request_user_input can only be used by the root thread",
+	"get_goal":           "goals are only available in the main agent's session",
+	"create_goal":        "goals are only available in the main agent's session",
+	"update_goal":        "goals are only available in the main agent's session",
+	"advisor":            "the advisor is not available to subagents in this session",
+}
 
 // TestSetup_SubagentParity pins that a subagent is the root agent in every
 // way but what makes it a child: set up with instructions, a skill, an MCP
-// server, hooks, and fast mode, its model request carries the root's
-// system prompt, model, effort, service tier, and tools (less the agent
-// tools, at max_depth 1, and the goal tools, since a goal is the root's
-// alone), and its session has the same hooks, of which it
-// fires the subagent ones only (see TestSetup_SubagentHooks).
+// server, hooks, the advisor, request_user_input, and fast mode, its model
+// request carries the root's system prompt, model, effort, service tier,
+// and tools, in the same order, so it starts on the root's prompt cache;
+// the tools it may not use (the agent tools, at max_depth 1, the goal
+// tools, since a goal is the root's alone, request_user_input without
+// [questions] subagents, and the advisor without [advisor] subagents) are
+// refused at the call. Its session has the same hooks, of which it fires
+// the subagent ones only (see TestSetup_SubagentHooks).
 func TestSetup_SubagentParity(t *testing.T) {
 	e, in := setupEnv(t)
 	t.Setenv("OPENAI_API_KEY", "test-key")
@@ -48,6 +62,9 @@ func TestSetup_SubagentParity(t *testing.T) {
 [mcp_servers.test]
 required = true
 command = "`+harnesstest.MCPServer(t)+`"
+
+[advisor]
+command = ["true"]
 
 [[hooks.PreToolUse]]
 command = "true"
@@ -63,9 +80,14 @@ command = "grep -o '\"session_id\":\"[^\"]*\"' >> `+stops+`"
 		}},
 		fakellm.Reply{Text: "done"},
 	)
-	llm.Route("CHILD-P", fakellm.Reply{Text: "the build is fine"})
+	var refused []fakellm.Call
+	for _, name := range slices.Sorted(maps.Keys(childRefusals)) {
+		refused = append(refused, fakellm.Call{Name: name, Args: `{"message":"x","target":"subagent-x","targets":["subagent-x"],"id":"subagent-x","questions":[]}`})
+	}
+	llm.Route("CHILD-P", fakellm.Reply{Calls: refused}, fakellm.Reply{Text: "the build is fine"})
 	in.Provider, in.Model, in.Effort, in.BaseURL = "openai", "gpt-test", "medium", llm.URL
 	in.Fast, in.FastSet = true, true
+	in.Interactive = true
 
 	res, err := app.Setup(context.Background(), in, io.Discard)
 	require.NoError(t, err)
@@ -79,18 +101,21 @@ command = "grep -o '\"session_id\":\"[^\"]*\"' >> `+stops+`"
 	waitFinished(t, s)
 	require.NoError(t, s.Close())
 
-	var root, child *fakellm.Request
+	var root, child, refusals *fakellm.Request
 	for _, r := range llm.Requests() {
 		isChild := slices.ContainsFunc(r.UserTexts, func(t string) bool { return strings.HasPrefix(t, "CHILD-P") })
 		switch {
 		case isChild && child == nil:
 			child = &r
+		case isChild && refusals == nil:
+			refusals = &r
 		case !isChild && root == nil:
 			root = &r
 		}
 	}
 	require.NotNil(t, root)
 	require.NotNil(t, child)
+	require.NotNil(t, refusals)
 	assert.Contains(t, root.System, "Use tabs in Go files.")
 	assert.Contains(t, root.System, instructions.DefaultPrompt, "uah's default base instructions reach the model")
 	assert.Contains(t, root.System, "<cwd>"+e.Workspace+"</cwd>", "and so does the environment")
@@ -99,16 +124,28 @@ command = "grep -o '\"session_id\":\"[^\"]*\"' >> `+stops+`"
 	assert.True(t, contextprep.IsPrepared(child.DeveloperTexts[0]), "a subagent's session starts with prepared context, a developer message")
 	require.Len(t, child.UserTexts, 1)
 	assert.True(t, strings.HasSuffix(child.UserTexts[0], "\n\n"+instructions.SubagentNote), "Codex's note that the final answer reaches the parent follows the task")
+	assert.Contains(t, child.UserTexts[0], "You are a subagent at the agent depth limit", "and the note that the agent tools fail here")
 	assert.Equal(t, [3]string{root.Model, root.Effort, root.ServiceTier}, [3]string{child.Model, child.Effort, child.ServiceTier})
 	assert.Equal(t, "priority", child.ServiceTier)
-	rootTools := maps.Clone(root.Tools)
-	for _, name := range slices.Concat(agentTools, goal.ToolNames) {
-		assert.Contains(t, rootTools, name)
-		delete(rootTools, name)
+	for name := range childRefusals {
+		assert.Contains(t, root.Tools, name)
 	}
-	assert.Equal(t, rootTools, child.Tools, "the same tools with the same schemas, less the goal's, which no child inherits")
+	assert.Equal(t, root.ToolNames, child.ToolNames, "the same tools in the same order")
+	assert.Equal(t, root.Tools, child.Tools, "with the same schemas")
 	assert.Contains(t, child.Tools, "mcp__test__echo")
 	assert.Contains(t, child.Tools, "SkillUse")
+	require.Len(t, refusals.ToolOutputs, len(refused))
+	outputs := strings.Join(refusals.ToolOutputs, "\n")
+	for _, c := range refused {
+		want := childRefusals[c.Name]
+		calls := 0
+		for _, w := range childRefusals {
+			if w == want {
+				calls++
+			}
+		}
+		assert.Equal(t, calls, strings.Count(outputs, want), "%s is refused", c.Name)
+	}
 
 	require.Len(t, sessionIDs(t, e.StateDir), 2)
 	data, err := os.ReadFile(stops)

@@ -24,6 +24,8 @@ var (
 	// errPersistentChild refuses persistent mode, which only the root
 	// session runs (docs/design/persistent-mode.md).
 	errPersistentChild = errors.New(`invalid effort "persistent": subagents do not run persistent mode; omit reasoning_effort or pick a level`)
+	// errNoAgents refuses the other agent tools at the depth limit.
+	errNoAgents = errors.New("Agent depth limit reached: this agent cannot start agents, so it has none to message, wait for, or close. Do not call the agent tools again. Solve the task yourself.") //nolint:staticcheck // as errDepth
 )
 
 // spawn starts a child with its first message and returns at once. With
@@ -71,22 +73,26 @@ func (m *Manager) spawn(ctx context.Context, call engine.AgentCall, a spawnArgs)
 	return spawnResult{AgentID: c.id, Nickname: c.nickname}, nil
 }
 
-// forkDepthNote tells a fork at the depth limit what errDepth would.
-const forkDepthNote = "You are a forked agent at the agent depth limit: spawn_agent and resume_agent fail here. Solve the task yourself."
+// depthNote tells a child at the depth limit what errDepth and errNoAgents
+// would: it has the agent tools only for its parent's prompt cache.
+const depthNote = "You are a subagent at the agent depth limit: spawn_agent, send_input, wait_agent, close_agent and resume_agent fail here. Solve the task yourself."
 
 // firstNote ends a new child's first message, so its system prompt and prefix stay its parent's
 // (one message: the runner may ask the model as soon as the first of two arrives).
+// Codex's SubagentNote comes last; a fork keeps its parent's
+// conversation, so it gets none.
 func (m *Manager) firstNote(c *child) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	switch {
-	case !c.forked:
-		return instructions.SubagentNote
-	case m.depth(c.id) >= m.cfg.MaxDepth:
-		return forkDepthNote
+	var notes []string
+	if m.depth(c.id) >= m.cfg.MaxDepth {
+		notes = append(notes, depthNote)
+	}
+	if !c.forked {
+		notes = append(notes, instructions.SubagentNote)
 	}
 
-	return ""
+	return strings.Join(notes, "\n\n")
 }
 
 // hasNote reports whether a child's messages carry its note. A child
@@ -149,6 +155,15 @@ func (m *Manager) checkDepth(parentID string) error {
 	}
 
 	return nil
+}
+
+// atLimit reports whether a session is a child at the depth limit, which
+// has the agent tools only for its parent's prompt cache (Attach).
+func (m *Manager) atLimit(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.cfg.MaxDepth > 0 && m.depth(id) >= m.cfg.MaxDepth
 }
 
 // forker is the engine's Forker, if it has one.

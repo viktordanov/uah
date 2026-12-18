@@ -80,8 +80,17 @@ func (m *Manager) definitions() []engine.AgentTool {
 	return out
 }
 
-// Call runs one tool call and returns its JSON result.
+// Call runs one tool call and returns its JSON result. A child at the
+// depth limit is offered every tool (Attach) and has no children: its
+// calls fail. Without nesting (MaxDepth 0) no session is offered them.
 func (m *Manager) Call(ctx context.Context, call engine.AgentCall) (string, error) {
+	if m.atLimit(call.ParentID) {
+		if call.Tool == ToolSpawn || call.Tool == ToolResume {
+			return "", errDepth
+		}
+
+		return "", errNoAgents
+	}
 	for _, t := range tools {
 		if t.name != call.Tool {
 			continue

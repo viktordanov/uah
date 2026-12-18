@@ -25,9 +25,9 @@ func waitAll() fakellm.Reply {
 }
 
 // TestDepth_ChildrenNeverSpawn pins the fixed depth: with max_depth set
-// above 1, a child's request still has no spawn tools and its spawn call
-// finds no such tool, and a forked child, which keeps its parent's tools,
-// is refused with Codex's depth message.
+// above 1, a child, forked or not, keeps its parent's tools, for the
+// prompt cache, and its spawn call is refused with Codex's depth message;
+// its other agent calls are refused too.
 func TestDepth_ChildrenNeverSpawn(t *testing.T) {
 	e := newEnv(t, agents.Config{MaxDepth: 5},
 		fakellm.Reply{Calls: []fakellm.Call{
@@ -37,7 +37,13 @@ func TestDepth_ChildrenNeverSpawn(t *testing.T) {
 		waitAll(),
 		fakellm.Reply{Text: "done"},
 	)
-	e.llm.Route("CHILD-PLAIN", fakellm.Reply{Calls: []fakellm.Call{call("spawn_agent", `{"message":"CHILD-GRAND no"}`)}}, fakellm.Reply{Text: "plain"})
+	e.llm.Route("CHILD-PLAIN", fakellm.Reply{Calls: []fakellm.Call{
+		call("spawn_agent", `{"message":"CHILD-GRAND no"}`),
+		call("resume_agent", `{"id":"subagent-x"}`),
+		call("send_input", `{"target":"subagent-x","message":"x"}`),
+		call("wait_agent", `{"targets":["subagent-x"]}`),
+		call("close_agent", `{"target":"subagent-x"}`),
+	}}, fakellm.Reply{Text: "plain"})
 	e.llm.Route("CHILD-FORKED", fakellm.Reply{Calls: []fakellm.Call{call("spawn_agent", `{"message":"CHILD-GRAND no"}`)}}, fakellm.Reply{Text: "forked"})
 	s, ev := e.open(t, false)
 
@@ -48,19 +54,23 @@ func TestDepth_ChildrenNeverSpawn(t *testing.T) {
 	refused := func(prefix, message string) func() bool {
 		return func() bool { return strings.Contains(childOutputs(e, prefix), message) }
 	}
-	require.Eventually(t, refused("CHILD-PLAIN", `tool "spawn_agent" is not available in this session`), waitTimeout, 10*time.Millisecond)
+	require.Eventually(t, refused("CHILD-PLAIN", "Agent depth limit reached. Solve the task yourself."), waitTimeout, 10*time.Millisecond)
 	require.Eventually(t, refused("CHILD-FORKED", "Agent depth limit reached. Solve the task yourself."), waitTimeout, 10*time.Millisecond)
 
 	plain, forked := requestWith(t, e, "CHILD-PLAIN"), requestWith(t, e, "CHILD-FORKED")
 	for _, name := range []string{"spawn_agent", "send_input", "wait_agent", "close_agent", "resume_agent"} {
-		assert.NotContains(t, plain.ToolNames, name, "a child is never offered the spawn tools")
-		assert.Contains(t, forked.ToolNames, name, "a fork keeps its parent's tools")
+		assert.Contains(t, plain.ToolNames, name, "a child keeps its parent's tools")
+		assert.Contains(t, forked.ToolNames, name, "and so does a fork")
 	}
+	outputs := childOutputs(e, "CHILD-PLAIN")
+	assert.Equal(t, 2, strings.Count(outputs, "Agent depth limit reached. Solve the task yourself."), "spawn_agent and resume_agent")
+	assert.Equal(t, 3, strings.Count(outputs, "Agent depth limit reached: this agent cannot start agents"), "send_input, wait_agent and close_agent")
 	assert.False(t, slices.ContainsFunc(e.llm.Requests(), func(r fakellm.Request) bool { return slices.Contains(r.UserTexts, "CHILD-GRAND no") }), "no grandchild started")
 }
 
 // TestScope_Tools offers a role's agents only its tools: the registry of
-// the child's run has them alone, and another tool's call fails.
+// the child's run has them alone, without the agent tools a child without
+// a tools list keeps, and another tool's call fails.
 func TestScope_Tools(t *testing.T) {
 	roles := []agents.Role{{Name: "viewer", Description: "Views.", DeveloperInstructions: "View.", Tools: []string{"ViewImage"}}}
 	e := newEnv(t, agents.Config{Roles: roles},
@@ -68,7 +78,7 @@ func TestScope_Tools(t *testing.T) {
 		waitAll(),
 		fakellm.Reply{Text: "done"},
 	)
-	e.llm.Route("CHILD-VIEW", fakellm.Reply{Commands: []string{"echo scoped-out"}}, fakellm.Reply{Text: "viewed"})
+	e.llm.Route("CHILD-VIEW", fakellm.Reply{Commands: []string{"echo scoped-out"}}, fakellm.Reply{Calls: []fakellm.Call{call("spawn_agent", `{"message":"CHILD-GRAND no"}`)}}, fakellm.Reply{Text: "viewed"})
 	e.llm.Route("CHILD-ALL", fakellm.Reply{Text: "all"})
 	s, ev := e.open(t, false)
 
@@ -79,6 +89,9 @@ func TestScope_Tools(t *testing.T) {
 	assert.Equal(t, []string{"ViewImage"}, requestWith(t, e, "CHILD-VIEW").ToolNames)
 	assert.Contains(t, requestWith(t, e, "CHILD-ALL").ToolNames, "Bash", "a child without a tools list gets every tool")
 	require.Eventually(t, func() bool { return strings.Contains(childOutputs(e, "CHILD-VIEW"), `tool "Bash" is not available`) }, waitTimeout, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return strings.Contains(childOutputs(e, "CHILD-VIEW"), `tool "spawn_agent" is not available`)
+	}, waitTimeout, 10*time.Millisecond)
 	assert.NotContains(t, childOutputs(e, "CHILD-VIEW"), "scoped-out\n", "the command did not run")
 }
 

@@ -71,8 +71,8 @@ func (m *Manager) Waiting(parentID, id string) int {
 	return 0
 }
 
-// ForkDepthNote is what a fork at the depth limit is told before its task.
-const ForkDepthNote = forkDepthNote
+// DepthNote is what a child at the depth limit is told before its task.
+const DepthNote = depthNote
 
 // NestedQuestions is how Rex asks the user, Rex being the subagent of Ada,
 // the root session's subagent, with ask as the root's asker: the chain the

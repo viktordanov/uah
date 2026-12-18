@@ -95,7 +95,7 @@ Both stages are built: the tool, its plumbing, the hold, the limit, the model ba
 - **`command`, `input`, and `max_input_tokens`** were read but refused with a "not built yet" error until stage 2.
 - **`/advisor on`** turns it back on after `/advisor off`, and `/advisor <model> [effort]` takes an optional effort. On openai-codex `/advisor <model>` turns the advisor on also without an `[advisor]` table. The choice is kept by the session tree's root, so it covers subagents, and a run offers the tool or not as it starts; a call after `/advisor off` returns that the advisor is off.
 - **The limit** counts calls that reach the backend: a call refused because the advisor is off, or for a stale transcript, does not use one.
-- **A forked child** keeps the tool when subagents do not get it, so its requests keep the parent's prompt cache, and its calls are refused, as with `request_user_input` and the goal tools.
+- **A forked child** keeps the tool when subagents do not get it, so its requests keep the parent's prompt cache, and its calls are refused, as with `request_user_input` and the goal tools. Since 1.24.3 every child does ([subagents](subagents.md), the depth note).
 - **The transcript line** is `ADVISE advisor` with the time and the advice's first line; the detailed view shows the advice whole. It does not name the backend, as there is one.
 - **Usage** goes to `sessions/<id>.advisor.jsonl`, one line per call that reached the model (model, effort, time, tokens, error), which `uah stats` counts as the source `advisor`; no run's totals hold it.
 

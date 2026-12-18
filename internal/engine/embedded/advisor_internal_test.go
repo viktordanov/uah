@@ -356,21 +356,18 @@ func TestEngine_AdvisorCommand(t *testing.T) {
 	require.ErrorContains(t, err, "usage")
 }
 
-type forkingAgents struct{ engine.Subagents }
-
-func (forkingAgents) Forked(id string) bool { return strings.HasSuffix(id, "-fork") }
-
-// TestOffersAdvisor: the main agent gets the advisor while it is on;
-// subagents with [advisor] subagents, and a fork, refused at the call; a
-// disallowed tool or the policy leaves it out.
+// TestOffersAdvisor: every session gets the advisor while it is on, so a
+// subagent keeps its parent's tools; a subagent's calls are refused
+// without [advisor] subagents; a disallowed tool or the policy leaves it
+// out.
 func TestOffersAdvisor(t *testing.T) {
 	wiringFor := func(a Advisor, p toolpolicy.Policy) *wiring {
-		return &wiring{e: New(Config{StateDir: t.TempDir(), Provider: "openai-codex", Advisor: a, Tools: p, Subagents: forkingAgents{}})}
+		return &wiring{e: New(Config{StateDir: t.TempDir(), Provider: "openai-codex", Advisor: a, Tools: p})}
 	}
 	req := func(id string, disallowed ...string) core.Request {
 		return core.Request{Provider: "openai-codex", SessionID: id, DisallowedTools: disallowed}
 	}
-	child, fork := "subagent-1", "subagent-2-fork"
+	child := "subagent-1"
 	on := wiringFor(Advisor{Model: "m"}, toolpolicy.Policy{})
 	on.e.SetCacheKey("old-child", "main") // a child from before the prefix, resumed
 	for _, tt := range []struct {
@@ -382,9 +379,8 @@ func TestOffersAdvisor(t *testing.T) {
 		{"main", on, req("main"), true, false},
 		{"another provider", on, core.Request{Provider: "openai", SessionID: "main"}, false, false},
 		{"disallowed", on, req("main", toolAdvisor), false, false},
-		{"subagent", on, req(child), false, false},
-		{"a child without the prefix", on, req("old-child"), false, false},
-		{"fork", on, req(fork), true, true},
+		{"subagent", on, req(child), true, true},
+		{"a child without the prefix", on, req("old-child"), true, true},
 		{"subagents on", wiringFor(Advisor{Model: "m", Subagents: true}, toolpolicy.Policy{}), req(child), true, false},
 		{"no model", wiringFor(Advisor{}, toolpolicy.Policy{}), req("main"), false, false},
 		{"a command on another provider", wiringFor(Advisor{Command: []string{"claude"}}, toolpolicy.Policy{}), core.Request{Provider: "openai", SessionID: "main"}, true, false},
