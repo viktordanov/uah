@@ -42,6 +42,8 @@ type switcher struct {
 	// sent, when set, sees each turn request sent and its response, with
 	// the request's context, which names its turn (requestCursor).
 	sent func(context.Context, llm.Request, llm.Response)
+	// sending, when set, sees each turn request as it is sent.
+	sending func(context.Context, llm.Request)
 	// cacheKey, when set, replaces the session's ID as the prompt cache key.
 	cacheKey string
 	// permissions, when set, keeps Bash and the prepared context in
@@ -204,6 +206,9 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 	ctx, done := s.observe(ctx, kindTurn)
 	if c, ok := ctx.Value(callKey{}).(*modelCall); ok {
 		c.setEffort(line)
+	}
+	if s.sending != nil && !compacting {
+		s.sending(ctx, req)
 	}
 	resp, err = client.Respond(ctx, req, opts)
 	err = done(err)

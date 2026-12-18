@@ -377,16 +377,29 @@ func (t *transcript) setOnUser(reset func()) (unset func()) {
 	}
 }
 
-// openRun returns what a run's switcher calls with each turn request it
-// sent (seen), and what the run calls as it ends: that drops the run's
-// requests still held, and any it sends later, so no decoded history
-// outlives the run.
-func (t *transcript) openRun() (seen func(context.Context, llm.Request, llm.Response), end func()) {
+// openRun returns what a run's switcher calls with each turn request as it
+// sends it (sending) and once its response came (seen), and what the run
+// calls as it ends: that drops the run's requests still held, and ignores
+// any it sends later, so no decoded history outlives the run.
+//
+// A request's input is the view as soon as it is sent: the main agent
+// knows it from then, and a request sent supersedes the one before, whose
+// response the session no longer stores. A steer's restriction therefore
+// reaches a review that starts while the model reads it.
+func (t *transcript) openRun() (sending func(context.Context, llm.Request), seen func(context.Context, llm.Request, llm.Response), end func()) {
 	t.mu.Lock()
 	t.runs++
 	run := t.runs
 	t.mu.Unlock()
 	closed := false
+	sending = func(ctx context.Context, req llm.Request) {
+		cursor, _ := ctx.Value(requestCursor{}).(localfile.Cursor)
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if !closed {
+			t.viewLocked(req.Input, nil, cursor.Sequence)
+		}
+	}
 	seen = func(ctx context.Context, req llm.Request, resp llm.Response) {
 		cursor, _ := ctx.Value(requestCursor{}).(localfile.Cursor)
 		t.mu.Lock()
@@ -402,7 +415,7 @@ func (t *transcript) openRun() (seen func(context.Context, llm.Request, llm.Resp
 		t.pending = slices.DeleteFunc(t.pending, func(p sentRequest) bool { return p.run == run })
 	}
 
-	return seen, end
+	return sending, seen, end
 }
 
 // seen holds a turn request the session sent, with its response, until
@@ -487,7 +500,7 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 	}
 	items := slices.Concat(input, output)
 	users := t.usersLocked(input, seq)
-	answers := t.answersLocked(items, seq)
+	answers := t.answersLocked(items, len(input), seq)
 	for i, item := range items {
 		switch v := item.Data.(type) {
 		case llm.Message:
@@ -570,14 +583,16 @@ func (t *transcript) usersLocked(input []llm.Item, seq sessionstore.Sequence) ma
 // answersLocked are the verified answers the items' request_user_input
 // results carry, by index: each is the latest answer recorded up to seq
 // (0: all) with its text, n with one text the last n answers with it.
-func (t *transcript) answersLocked(items []llm.Item, seq sessionstore.Sequence) map[int]string {
+// Results count only in the request's input, the first inputLen items, and
+// only when no other call there has their ID.
+func (t *transcript) answersLocked(items []llm.Item, inputLen int, seq sessionstore.Sequence) map[int]string {
 	if len(t.answers) == 0 {
 		return nil
 	}
 	at := map[[sha256.Size]byte][]int{}
 	names := map[string]string{} // each call ID's latest call's tool
-	calls := map[string]int{}    // how many calls have each ID
-	for _, item := range items {
+	calls := map[string]int{}    // how many calls of the request's input have each ID
+	for _, item := range items[:inputLen] {
 		if v, ok := item.Data.(llm.ToolCall); ok && item.Type == llm.ItemToolCall {
 			calls[v.CallID]++
 		}
@@ -591,7 +606,7 @@ func (t *transcript) answersLocked(items []llm.Item, seq sessionstore.Sequence) 
 		case llm.ToolResult:
 			// A result whose call ID more than one call has may not be the
 			// question's: it verifies nothing.
-			if item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName && calls[v.CallID] == 1 {
+			if i < inputLen && item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName && calls[v.CallID] == 1 {
 				d := resultKey(v)
 				at[d] = append(at[d], i)
 			}

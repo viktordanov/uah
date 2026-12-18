@@ -249,6 +249,9 @@ func TestTranscript_AnswerOccurrences(t *testing.T) {
 		callItem("q", "mcp__x__y", "{}"), item,
 	}}, llm.Response{})
 	assert.Empty(t, userEntries(), "a call ID two calls have")
+	send(tr, llm.Request{Input: []llm.Item{callItem("q", engine.QuestionToolName, "{}"), item}},
+		llm.Response{Output: []llm.Item{callItem("q", "Bash", "ls")}})
+	assert.Len(t, userEntries(), 1, "a response's call that reuses the ID does not undo the request's answer")
 
 	later := newTranscript(review.Limits{})
 	early, late := answeredItem(t, "q", first), answeredItem(t, "q", second)
@@ -415,7 +418,7 @@ func TestTranscript_TurnAndRun(t *testing.T) {
 	tr := newTranscript(review.Limits{})
 	tr.input(1, "u1", "first")
 	tr.input(2, "u2", "but stop now")
-	seen, end := tr.openRun()
+	_, seen, end := tr.openRun()
 	turn := func(id coresession.TurnID) context.Context {
 		return context.WithValue(t.Context(), requestCursor{}, localfile.Cursor{TurnID: id})
 	}
@@ -432,6 +435,28 @@ func TestTranscript_TurnAndRun(t *testing.T) {
 	assert.Empty(t, tr.pending, "the run's requests go with it")
 	seen(turn("d"), llm.Request{Input: []llm.Item{userItem("first")}}, same)
 	assert.Empty(t, tr.pending, "a late one after the end is dropped")
+}
+
+// TestTranscript_SentInputIsTheView: a request's input is the view as soon
+// as it is sent, so a steer's restriction reaches a review that starts
+// while the model reads it; the stored response then adds its calls.
+func TestTranscript_SentInputIsTheView(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	tr.input(1, "u1", "publish the release")
+	tr.input(2, "u2", "do not publish")
+	sending, seen, _ := tr.openRun()
+	ctx := context.WithValue(t.Context(), requestCursor{}, localfile.Cursor{TurnID: "b", Sequence: 2})
+	req := llm.Request{Input: []llm.Item{userItem("publish the release"), userItem("do not publish")}}
+	sending(ctx, req)
+	got := tr.snapshot()
+	require.Len(t, got.Entries, 2)
+	assert.Equal(t, "do not publish", got.Entries[1].Text, "before the response")
+
+	resp := llm.Response{ID: "r", Output: []llm.Item{callItem("c", "Bash", "ls")}}
+	seen(ctx, req, resp)
+	tr.stored("b", resp)
+	assert.Len(t, tr.snapshot().Entries, 3)
+	assert.Equal(t, got.Base, tr.snapshot().Base, "the response only adds")
 }
 
 // TestTranscript_Seed: a run records the inputs of the session's history
