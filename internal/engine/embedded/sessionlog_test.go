@@ -18,14 +18,16 @@ import (
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
-// TestEmbedded_ResumesAfterACrashAtEachSync: a crash of the system keeps
-// the session file as its last sync left it. Cut there, after each sync
-// of a run with one command, the session resumes; the command never runs
-// again; the model gets its whole output once the exit code was synced,
-// and an error for the call before; and no operation is left that the
-// harness would take as running. The file is synced before translation,
-// before dispatch, at each nonterminal operation state and at run end.
-func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
+// TestEmbedded_ResumesAfterACrashAtEachRecord: a crash of the system keeps
+// a prefix of the session file. A sync on Darwin is a write barrier, so the
+// prefix can end at any record, not only at a sync: the drive keeps writes
+// in order, but may lose the latest. Cut at each record of a run with one
+// command, the session resumes; the command never runs again; the model
+// gets its whole output once the exit code was written, and an error for
+// the call before; and no operation is left that the harness would take
+// as running. The file is synced before translation, before dispatch, at
+// each nonterminal operation state and at run end.
+func TestEmbedded_ResumesAfterACrashAtEachRecord(t *testing.T) {
 	syncs := embedded.WatchSyncs(t)
 	const cmd = `echo ran >> ran.txt; seq 1 40000; seq 1 40000 | sed s/^/e/ >&2`
 	e := newEnv(t, fakellm.Reply{Commands: []string{cmd}}, fakellm.Reply{Text: "done"})
@@ -65,7 +67,15 @@ func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 	t.Logf("%d records, %d syncs", strings.Count(string(full), "\n")-1, len(durable)-1)
 	ran := filepath.Join(e.Workspace, "ran.txt")
 
-	for _, size := range durable {
+	cuts := slices.Clone(durable)
+	end = 0
+	for line := range strings.Lines(string(full)) {
+		end += int64(len(line))
+		cuts = append(cuts, end)
+	}
+	slices.Sort(cuts)
+
+	for _, size := range slices.Compact(cuts) {
 		prefix := string(full[:size])
 		t.Run(fmt.Sprint(strings.Count(prefix, "\n"), "_lines"), func(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(prefix), 0o600))
@@ -98,7 +108,13 @@ func TestEmbedded_ResumesAfterACrashAtEachSync(t *testing.T) {
 			}
 			file, err := os.ReadFile(path)
 			require.NoError(t, err)
-			assert.Empty(t, liveGroups(t, file), "the harness kills no process group")
+			if slices.Contains(durable, size) {
+				// Between syncs, a cut can keep a call's terminal status
+				// without the operation record after it. Only a failure of
+				// the system leaves such a cut, and after it the harness
+				// signals no recorded group: their leaders are gone.
+				assert.Empty(t, liveGroups(t, file), "the harness kills no process group")
+			}
 			store, err := localfile.New(filepath.Join(e.StateDir, "sessions"))
 			require.NoError(t, err)
 			resumed, err := store.Resume(t.Context(), session.ID(id))

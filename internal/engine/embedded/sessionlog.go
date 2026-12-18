@@ -15,6 +15,7 @@ import (
 	"uuid"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
@@ -44,9 +45,12 @@ func SessionSyncs() int64 { return sessionSyncs.Load() }
 // to localfile, which reads the file, so they see every record written.
 // See docs/design/state.md.
 //
-// A record is written at once, so a crash of the process loses nothing;
-// one of the system loses the records after the last sync. The file is
-// synced before the call returns after:
+// A record is written at once, so a crash of the process loses nothing.
+// A failure of the system loses the records after the last sync; on Darwin
+// a sync is a write barrier (syncLog), so it can also lose some before it,
+// but only a tail: no record or effect written after a sync survives
+// without the records before it. The file is synced before the call
+// returns after:
 //   - an operation state that is not terminal: the write-ahead point of
 //     the operation's next step, or a command's process group and exit
 //     code, which a resume and the harness read;
@@ -89,8 +93,32 @@ type logStore struct {
 	served    bool                // a page came from items
 	err       error               // a write or sync failed: the file's end is unknown
 
-	syncMu sync.Mutex
-	synced int64
+	syncMu  sync.Mutex
+	synced  int64 // written through this offset, ordered on Darwin
+	flushed int64 // written through this offset, flushed from the drive's cache
+
+	// flushCalls flushes a response with calls, whose PreToolUse or
+	// PermissionRequest hooks can have effects before dispatch.
+	flushCalls bool
+}
+
+// syncMode is when write syncs a record.
+type syncMode int
+
+const (
+	syncLater   syncMode = iota // with the next sync, within syncWindow
+	syncOrdered                 // before write returns: a barrier on Darwin
+	syncFlushed                 // before write returns, flushed from the drive's cache
+)
+
+// operationSync is when an operation state is synced: a nonterminal one
+// before the save returns.
+func operationSync(status operation.Status) syncMode {
+	if finalOperation(status) {
+		return syncLater
+	}
+
+	return syncOrdered
 }
 
 func newLogStore(store *localfile.Store, path string, id session.ID) *logStore {
@@ -110,11 +138,11 @@ func (l *logStore) RemoveObserver(id sessionstore.ObserverID) {
 }
 
 func (l *logStore) AppendInput(ctx context.Context, id session.ID, in inbox.Input) error {
-	return l.append(ctx, id, sessionstore.ItemInput, in, false, func(*logHead) error { return in.Validate() }) // localfile's message
+	return l.append(ctx, id, sessionstore.ItemInput, in, syncLater, func(*logHead) error { return in.Validate() }) // localfile's message
 }
 
 func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn) error {
-	return l.append(ctx, id, sessionstore.ItemTurn, t, false, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemTurn, t, syncLater, func(h *logHead) error {
 		if _, exists := h.turns[t.ID]; t.ID == "" || exists || t.PreviousTurnID != h.last {
 			return fmt.Errorf("append turn %q after %q to session %q, whose last turn is %q: %w", t.ID, t.PreviousTurnID, id, h.last, fs.ErrInvalid)
 		}
@@ -125,7 +153,14 @@ func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn
 }
 
 func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r sessionstore.ModelResponse) error {
-	return l.append(ctx, id, sessionstore.ItemModelResponse, r, true, func(h *logHead) error {
+	// A call's PreToolUse hooks can start as soon as the observers get the
+	// response, and their effects can land on another drive.
+	mode := syncOrdered
+	if l.flushCalls && slices.ContainsFunc(r.Response.Output, func(it llm.Item) bool { return it.Type == llm.ItemToolCall }) {
+		mode = syncFlushed
+	}
+
+	return l.append(ctx, id, sessionstore.ItemModelResponse, r, mode, func(h *logHead) error {
 		if !h.turns[r.TurnID] || h.responded[r.TurnID] {
 			return fmt.Errorf("append model response for turn %q: %w", r.TurnID, fs.ErrInvalid)
 		}
@@ -137,9 +172,12 @@ func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r ses
 
 func (l *logStore) AppendToolCallStatus(ctx context.Context, id session.ID, s sessionstore.ToolCallStatus) error {
 	ops := s.Operations
-	ends := slices.ContainsFunc(ops, func(op operation.Operation) bool { return op.Type != operation.TypeShell && finalOperation(op.Status) })
+	mode := syncLater
+	if slices.ContainsFunc(ops, func(op operation.Operation) bool { return op.Type != operation.TypeShell && finalOperation(op.Status) }) {
+		mode = syncOrdered
+	}
 
-	return l.append(ctx, id, sessionstore.ItemToolCallStatus, s, ends, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemToolCallStatus, s, mode, func(h *logHead) error {
 		key := [2]string{string(s.TurnID), s.CallID}
 		if !h.turns[s.TurnID] || s.CallID == "" {
 			return fmt.Errorf("append tool-call status for turn %q and call %q: %w", s.TurnID, s.CallID, fs.ErrInvalid)
@@ -165,12 +203,12 @@ func (l *logStore) SaveOperation(ctx context.Context, id session.ID, v operation
 		}
 
 		return enc.WriteOperation(v)
-	}, !finalOperation(v.Status))
+	}, operationSync(v.Status))
 }
 
 // append writes the item; check refuses it or records it in the head,
 // once the item is encoded.
-func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.ItemKind, data any, durable bool, check func(*logHead) error) error {
+func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.ItemKind, data any, mode syncMode, check func(*logHead) error) error {
 	var item sessionstore.Item
 	err := l.write(ctx, id, func(h *logHead, enc *localfile.LogEncoder) error {
 		item = sessionstore.Item{Sequence: h.seq + 1, RecordedAt: l.now().UTC(), Kind: kind, Data: data}
@@ -188,7 +226,7 @@ func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.
 		}
 
 		return nil
-	}, durable)
+	}, mode)
 	if err != nil {
 		return err
 	}
@@ -199,9 +237,9 @@ func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.
 	return nil
 }
 
-// write appends the line record makes, and syncs the file when durable is
-// set or schedules a sync.
-func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHead, *localfile.LogEncoder) error, durable bool) error {
+// write appends the line record makes, and syncs the file as mode says or
+// schedules a sync.
+func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHead, *localfile.LogEncoder) error, mode syncMode) error {
 	if err := context.Cause(ctx); err != nil {
 		return err // as localfile returns it
 	}
@@ -221,13 +259,13 @@ func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHea
 			l.err = fmt.Errorf("failed to append to the session file: %w", err)
 		}
 	}
-	if err == nil && !durable && l.timer == nil {
+	if err == nil && mode == syncLater && l.timer == nil {
 		l.timer = time.AfterFunc(syncWindow, func() { _ = l.sync() })
 	}
 	f, want := l.f, l.size
 	l.mu.Unlock()
-	if err == nil && durable {
-		err = l.syncThrough(f, want)
+	if err == nil && mode != syncLater {
+		err = l.syncThrough(f, want, mode == syncFlushed)
 	}
 
 	return err
@@ -260,7 +298,15 @@ func (l *logStore) Items(ctx context.Context, id session.ID, after sessionstore.
 
 // sync makes every record written so far durable, unless a sync that
 // started after the last of them has done so.
-func (l *logStore) sync() error {
+func (l *logStore) sync() error { return l.syncAll(false) }
+
+// flush syncs like sync, but with a full flush of the drive's cache
+// (F_FULLFSYNC on Darwin), not a barrier. It is the write-ahead point before
+// a call's effects, which can land on another drive than the session file,
+// such as a workspace on an external disk, where a barrier orders nothing.
+func (l *logStore) flush() error { return l.syncAll(true) }
+
+func (l *logStore) syncAll(full bool) error {
 	l.mu.Lock()
 	want, f, err := l.size, l.f, l.err
 	l.mu.Unlock()
@@ -268,17 +314,17 @@ func (l *logStore) sync() error {
 		return err
 	}
 
-	return l.syncThrough(f, want)
+	return l.syncThrough(f, want, full)
 }
 
 // A timer or another writer can finish a sync while we wait. Check both
 // its error and the durable offset under the lock: a later successful
 // fsync cannot repair an earlier writeback failure.
-func (l *logStore) syncThrough(f *os.File, want int64) error {
+func (l *logStore) syncThrough(f *os.File, want int64, full bool) error {
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
 	l.mu.Lock()
-	if err := l.err; err != nil || l.synced >= want {
+	if err := l.err; err != nil || l.synced >= want && (!full || l.flushed >= want) {
 		l.mu.Unlock()
 		return err
 	}
@@ -288,7 +334,11 @@ func (l *logStore) syncThrough(f *os.File, want int64) error {
 		l.timer = nil
 	}
 	l.mu.Unlock()
-	if err := f.Sync(); err != nil {
+	sync := syncLog
+	if full {
+		sync = (*os.File).Sync
+	}
+	if err := sync(f); err != nil {
 		l.mu.Lock()
 		l.err = fmt.Errorf("failed to sync the session file: %w", err)
 		l.mu.Unlock()
@@ -296,6 +346,9 @@ func (l *logStore) syncThrough(f *os.File, want int64) error {
 		return l.err
 	}
 	l.synced = upto
+	if full {
+		l.flushed = upto
+	}
 	sessionSyncs.Add(1)
 	if onSync != nil {
 		onSync(l.path, upto)

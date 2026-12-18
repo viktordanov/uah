@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -193,4 +195,53 @@ func TestShellBinDirAndSetEnv(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, bin+"|abc", string(out), "%+v", env)
 	}
+}
+
+// TestShellExportsWithoutEnv: under the default environment policy the
+// script exports its variables itself, without a process for env, unless
+// a name cannot be exported by the shell.
+func TestShellExportsWithoutEnv(t *testing.T) {
+	scripts, ws := t.TempDir(), t.TempDir()
+	p := sandbox.Policy{Mode: sandbox.FullAccess, Workspace: ws, TempDir: filepath.Join(t.TempDir(), "tmp"), SetEnv: map[string]string{"UAH_TOOL_TOKEN": "it's"}}
+	path, err := sandbox.Shell(scripts, p, sandbox.EnvPolicy{}, "/bin/sh")
+	require.NoError(t, err)
+	script, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(script), "/usr/bin/env")
+	out, err := exec.Command(path, "-c", `printf '%s|%s' "$TMPDIR" "$UAH_TOOL_TOKEN"`).Output()
+	require.NoError(t, err)
+	assert.Equal(t, p.TempDir+"|it's", string(out))
+
+	// A shell may drop a variable it cannot name, and refuses to set a
+	// read-only one, so env itself is the command that prints them.
+	p.SetEnv["NOT-A-NAME"] = "x"
+	p.SetEnv["UID"] = "example"
+	path, err = sandbox.Shell(scripts, p, sandbox.EnvPolicy{}, "/usr/bin/env")
+	require.NoError(t, err)
+	out, err = exec.Command(path).Output()
+	require.NoError(t, err)
+	assert.Contains(t, strings.Split(string(out), "\n"), "NOT-A-NAME=x")
+	assert.Contains(t, strings.Split(string(out), "\n"), "UID=example")
+	assert.Contains(t, strings.Split(string(out), "\n"), "UAH_TOOL_TOKEN=it's")
+}
+
+// TestShellKeepsInheritedNames: the default policy keeps every inherited
+// variable, also one the shell cannot name, wherever /bin/sh keeps it.
+func TestShellKeepsInheritedNames(t *testing.T) {
+	env := []string{"PATH=/usr/bin:/bin", "NOT-A-NAME=abc"}
+	plain := exec.Command("/bin/sh", "-c", "exec /usr/bin/env")
+	plain.Env = env
+	out, err := plain.Output()
+	require.NoError(t, err)
+	if !slices.Contains(strings.Split(string(out), "\n"), "NOT-A-NAME=abc") {
+		t.Skip("this /bin/sh drops names it cannot reference")
+	}
+	p := sandbox.Policy{Mode: sandbox.FullAccess, TempDir: filepath.Join(t.TempDir(), "tmp")}
+	path, err := sandbox.Shell(t.TempDir(), p, sandbox.EnvPolicy{}, "/usr/bin/env")
+	require.NoError(t, err)
+	cmd := exec.Command(path)
+	cmd.Env = env
+	out, err = cmd.Output()
+	require.NoError(t, err)
+	assert.Contains(t, strings.Split(string(out), "\n"), "NOT-A-NAME=abc")
 }

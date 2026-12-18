@@ -56,35 +56,55 @@ func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error
 	} else if env.isDefault() && p.TempDir == "" && p.BinDir == "" && len(p.SetEnv) == 0 {
 		return realShell, nil
 	}
-	words := make([]string, 0, len(argv)+8)
-	switch {
-	case !env.isDefault():
-		words = append(words, envWords(env, p.TempDir != "", p.BinDir)...)
-	case p.TempDir != "" || len(p.SetEnv) > 0:
-		words = append(words, "/usr/bin/env")
-	}
+
+	return writeScript(dir, script(p, env, argv))
+}
+
+// script is the text of the script that runs argv with the policy's
+// variables.
+func script(p Policy, env EnvPolicy, argv []string) string {
+	var vars [][2]string
 	if p.TempDir != "" {
 		for _, name := range tempVars {
 			value := p.TempDir
 			if name == "TMPPREFIX" {
 				value = filepath.Join(p.TempDir, "zsh")
 			}
-			words = append(words, quote(name+"="+value))
+			vars = append(vars, [2]string{name, value})
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.SetEnv)) {
-		words = append(words, quote(name+"="+p.SetEnv[name]))
+		vars = append(vars, [2]string{name, p.SetEnv[name]})
+	}
+	// The default environment policy keeps the inherited variables, so the
+	// script exports its own and execs the sandbox directly, without a
+	// process for env: only names the shell treats as plain variables.
+	exports := env.isDefault() && !slices.ContainsFunc(vars, func(v [2]string) bool { return !exportable(v[0]) })
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n" + scriptHeader + string(p.Mode) + " sandbox.\n")
+	if p.BinDir != "" { // read when the command runs, also by the env words below
+		b.WriteString("PATH=" + quote(p.BinDir) + "${PATH:+:\"$PATH\"}\nexport PATH\n")
+	}
+	words := make([]string, 0, len(argv)+len(vars)+8)
+	switch {
+	case !env.isDefault():
+		words = append(words, envWords(env, p.TempDir != "", p.BinDir)...)
+	case !exports && len(vars) > 0:
+		words = append(words, "/usr/bin/env")
+	}
+	for _, v := range vars {
+		if exports {
+			b.WriteString("export " + v[0] + "=" + quote(v[1]) + "\n")
+		} else {
+			words = append(words, quote(v[0]+"="+v[1]))
+		}
 	}
 	for _, a := range argv {
 		words = append(words, quote(a))
 	}
-	path := ""
-	if p.BinDir != "" { // read when the command runs, also by the env words above
-		path = "PATH=" + quote(p.BinDir) + "${PATH:+:\"$PATH\"}\nexport PATH\n"
-	}
-	script := "#!/bin/sh\n" + scriptHeader + string(p.Mode) + " sandbox.\n" + path + "exec " + strings.Join(words, " ") + " \"$@\"\n"
+	b.WriteString("exec " + strings.Join(words, " ") + " \"$@\"\n")
 
-	return writeScript(dir, script)
+	return b.String()
 }
 
 // scriptHeader starts the second line of every script Shell writes, before
@@ -119,6 +139,13 @@ func ScriptMode(path string) (mode Mode, ok bool) {
 	}
 
 	return Mode(name), true
+}
+
+// exportable reports whether the script can export the variable itself:
+// a temporary directory's or uah's own (UAH_*). Another name, even a valid
+// one, can be special or read-only to the shell, such as UID; env sets it.
+func exportable(name string) bool {
+	return slices.Contains(tempVars, name) || strings.HasPrefix(name, "UAH_") && shellName(name)
 }
 
 // tempVars name the temporary directory; Shell sets each to the policy's
