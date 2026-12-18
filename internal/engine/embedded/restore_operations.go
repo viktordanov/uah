@@ -25,7 +25,7 @@ type durableDispatch struct {
 
 func (d durableDispatch) Add(op operation.Operation) error {
 	if op.Status == operation.StatusReady && (op.Type == operation.TypeShell || op.Type == operation.TypeRemoteJob) {
-		if err := d.log.sync(); err != nil {
+		if err := d.log.flush(); err != nil {
 			return fmt.Errorf("save operation %q before dispatch: %w", op.ID, err)
 		}
 	}

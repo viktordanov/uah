@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -210,10 +211,13 @@ func TestShellExportsWithoutEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, p.TempDir+"|it's", string(out))
 
+	// A shell may drop a variable it cannot name, so env itself is the
+	// command that prints them.
 	p.SetEnv["NOT-A-NAME"] = "x"
-	path, err = sandbox.Shell(scripts, p, sandbox.EnvPolicy{}, "/bin/sh")
+	path, err = sandbox.Shell(scripts, p, sandbox.EnvPolicy{}, "/usr/bin/env")
 	require.NoError(t, err)
-	out, err = exec.Command(path, "-c", `env | grep -c '^NOT-A-NAME=x$'; printf '%s' "$UAH_TOOL_TOKEN"`).Output()
+	out, err = exec.Command(path).Output()
 	require.NoError(t, err)
-	assert.Equal(t, "1\nit's", string(out))
+	assert.Contains(t, strings.Split(string(out), "\n"), "NOT-A-NAME=x")
+	assert.Contains(t, strings.Split(string(out), "\n"), "UAH_TOOL_TOKEN=it's")
 }

@@ -37,7 +37,7 @@ func (l *logStore) open(ctx context.Context, id session.ID) error {
 	l.prefix = nil
 	l.f, l.size, l.head, l.items = f, size, head, items
 	l.syncMu.Lock()
-	l.synced = size
+	l.synced, l.flushed = size, size
 	l.syncMu.Unlock()
 
 	return nil

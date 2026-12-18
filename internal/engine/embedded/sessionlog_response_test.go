@@ -33,5 +33,5 @@ func TestLogStoreBlocksToolObserversOnResponseSyncFailure(t *testing.T) {
 	require.False(t, observed)
 	// A second caller that captured this offset before the failure must
 	// return the original error without retrying the failed sync.
-	require.Same(t, err, log.syncThrough(writer, log.size))
+	require.Same(t, err, log.syncThrough(writer, log.size, false))
 }

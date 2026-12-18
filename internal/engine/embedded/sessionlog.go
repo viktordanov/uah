@@ -92,8 +92,9 @@ type logStore struct {
 	served    bool                // a page came from items
 	err       error               // a write or sync failed: the file's end is unknown
 
-	syncMu sync.Mutex
-	synced int64
+	syncMu  sync.Mutex
+	synced  int64 // written through this offset, ordered on Darwin
+	flushed int64 // written through this offset, flushed from the drive's cache
 }
 
 func newLogStore(store *localfile.Store, path string, id session.ID) *logStore {
@@ -230,7 +231,7 @@ func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHea
 	f, want := l.f, l.size
 	l.mu.Unlock()
 	if err == nil && durable {
-		err = l.syncThrough(f, want)
+		err = l.syncThrough(f, want, false)
 	}
 
 	return err
@@ -263,7 +264,15 @@ func (l *logStore) Items(ctx context.Context, id session.ID, after sessionstore.
 
 // sync makes every record written so far durable, unless a sync that
 // started after the last of them has done so.
-func (l *logStore) sync() error {
+func (l *logStore) sync() error { return l.syncAll(false) }
+
+// flush syncs like sync, but with a full flush of the drive's cache
+// (F_FULLFSYNC on Darwin), not a barrier. It is the write-ahead point before
+// a call's effects, which can land on another drive than the session file,
+// such as a workspace on an external disk, where a barrier orders nothing.
+func (l *logStore) flush() error { return l.syncAll(true) }
+
+func (l *logStore) syncAll(full bool) error {
 	l.mu.Lock()
 	want, f, err := l.size, l.f, l.err
 	l.mu.Unlock()
@@ -271,17 +280,17 @@ func (l *logStore) sync() error {
 		return err
 	}
 
-	return l.syncThrough(f, want)
+	return l.syncThrough(f, want, full)
 }
 
 // A timer or another writer can finish a sync while we wait. Check both
 // its error and the durable offset under the lock: a later successful
 // fsync cannot repair an earlier writeback failure.
-func (l *logStore) syncThrough(f *os.File, want int64) error {
+func (l *logStore) syncThrough(f *os.File, want int64, full bool) error {
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
 	l.mu.Lock()
-	if err := l.err; err != nil || l.synced >= want {
+	if err := l.err; err != nil || l.synced >= want && (!full || l.flushed >= want) {
 		l.mu.Unlock()
 		return err
 	}
@@ -291,7 +300,11 @@ func (l *logStore) syncThrough(f *os.File, want int64) error {
 		l.timer = nil
 	}
 	l.mu.Unlock()
-	if err := syncLog(f); err != nil {
+	sync := syncLog
+	if full {
+		sync = (*os.File).Sync
+	}
+	if err := sync(f); err != nil {
 		l.mu.Lock()
 		l.err = fmt.Errorf("failed to sync the session file: %w", err)
 		l.mu.Unlock()
@@ -299,6 +312,9 @@ func (l *logStore) syncThrough(f *os.File, want int64) error {
 		return l.err
 	}
 	l.synced = upto
+	if full {
+		l.flushed = upto
+	}
 	sessionSyncs.Add(1)
 	if onSync != nil {
 		onSync(l.path, upto)
