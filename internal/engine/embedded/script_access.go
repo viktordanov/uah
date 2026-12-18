@@ -249,16 +249,16 @@ func readPinned(f review.FileEvidence) ([]byte, bool) {
 // desktop script: code it runs that no one can read in advance. A match
 // sends the script to the user; false positives only cost a prompt. It is
 // a convenience filter, not a boundary against a deliberately adversarial
-// model; the per-app grants only the user gives are. A code flag counts
-// anywhere among an interpreter's arguments in the same command.
+// model; the per-app grants only the user gives are. A shell's -c counts
+// anywhere among its arguments in the same command. Python and Node code
+// passed inline (python -c, node -e) is not flagged: the reviewer reads
+// it, and denies code it cannot read.
 var dynamicCode = []struct {
 	what string
 	re   *regexp.Regexp
 }{
 	{"evaluates code (eval)", regexp.MustCompile(`\beval\b`)},
 	{"runs code from a string (exec, compile)", regexp.MustCompile(`\b(?:exec|compile)\s*\(`)},
-	{"runs code from a string (node -e)", regexp.MustCompile(`\bnode\b[^\n;|&]*?\s(?:-[A-Za-z]*[ep][A-Za-z]*|--eval|--print)\b`)},
-	{"runs code from a string (python -c)", regexp.MustCompile(`\bpython[0-9.]*\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\b`)},
 	{"runs a shell on a non-literal string (sh -c)", regexp.MustCompile(`\b(?:ba|da|k|z)?sh\b[^\n;|&]*?\s-[A-Za-z]*c[A-Za-z]*\s+[^'\s]`)},
 	{"fetches from the network (curl, wget, fetch, urllib, requests)", regexp.MustCompile(`\b(?:curl|wget|urllib)\b|\bfetch\s*\(|\brequests\.\w+\s*\(`)},
 	{"decodes base64", regexp.MustCompile(`\bbase64\b[^\n;|&]*?\s(?:-[A-Za-z]*[dD][A-Za-z]*|--decode)\b|b(?:64|32)decode\b|\batob\s*\(|\bBuffer\.from\s*\([^)]*base64`)},

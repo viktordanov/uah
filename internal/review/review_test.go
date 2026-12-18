@@ -358,6 +358,7 @@ func TestReview_DesktopEvidence(t *testing.T) {
 	assert.Contains(t, reqs[0].System, "compiled harness")
 	assert.Contains(t, reqs[0].System, "wrappers")
 	assert.Contains(t, reqs[0].System, "cannot grant app permission")
+	assert.Contains(t, reqs[0].System, "Deny when code the command runs comes from a variable, a command substitution or another command's output")
 	assert.Len(t, reqs[len(reqs)-1].UserTexts, 1)
 }
 
