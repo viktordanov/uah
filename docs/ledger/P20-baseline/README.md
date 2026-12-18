@@ -20,7 +20,7 @@ docs/ledger/P20-baseline/baseline.sh -r 4 -o "$TMPDIR/ab-<topic>" origin/main <c
 - The script makes a detached worktree for each revision under the output folder, copies the probes in as Go files, builds `uah` from it, and removes the worktrees at the end. The repository itself never contains the probes.
 - Each round measures every revision once. Odd rounds go in the given order and even rounds in reverse, so A B, B A, A B, B A. Use an even round count.
 - Every row of `results.csv` records the 1-minute load average when the measurement started. `summary.md` lists each metric's median per revision and the load range per revision. Compare two revisions only when their load ranges overlap; otherwise run again.
-- `uah exec` talks to a local stub that refuses every request. The stub binds a port the system picks, so concurrent runs never share one.
+- `uah exec` talks to a local stub that refuses every request. The stub binds a port the system picks and each run gets its own output folder unless `-o` names one, so concurrent runs never share a stub.
 - `-q` skips the fish benchmark and the large fixtures for a quick check. One round takes about one minute, three rounds about three.
 - A probe that no longer compiles against a candidate means the candidate changed an API the probe uses. Adapt the probe in the candidate's branch and say so in the result.
 

@@ -32,7 +32,7 @@ while getopts "r:o:q" opt; do
 done
 shift $((OPTIND - 1))
 [ $# -ge 1 ] || { echo "usage: $0 [-r ROUNDS] [-o OUT] [-q] REV [REV...]" >&2; exit 2; }
-out=${out:-${TMPDIR:-/tmp}/uah-baseline-$(date +%Y%m%d-%H%M%S)}
+[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/uah-baseline-XXXXXX") # each run its own
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 csv="$out/results.csv"
@@ -68,12 +68,12 @@ with open(sys.argv[1] + ".tmp", "w") as f:
 os.replace(sys.argv[1] + ".tmp", sys.argv[1])
 srv.serve_forever()
 PY
-rm -f "$out/refuse.port"
-python3 -I "$out/refuse.py" "$out/refuse.port" &
+portfile="$out/refuse.port.$$"
+python3 -I "$out/refuse.py" "$portfile" &
 server=$!
 disown "$server" # cleanup stops it; no job notice
-for _ in $(seq 50); do [ -s "$out/refuse.port" ] && break; sleep 0.1; done
-port=$(cat "$out/refuse.port" 2>/dev/null) || { echo "the stub endpoint did not start" >&2; exit 1; }
+for _ in $(seq 50); do [ -s "$portfile" ] && break; sleep 0.1; done
+port=$(cat "$portfile" 2>/dev/null) || { echo "the stub endpoint did not start" >&2; exit 1; }
 
 prepare() { # rev -> worktree path
 	local rev=$1 sha dir
