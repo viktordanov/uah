@@ -13,8 +13,6 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P1 | Calibrate the performance harness against real use | in progress | Synthetic controls are complete. Keep live startup and real-use calibration separate |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
-| P17 | Session loading and history reuse | in progress | Owner to try the clearable picker cache on `ledger/P17-resume`. P18 follows up in core |
-| P18 | Concurrent turns and history costs | ready for review | Owner to try the combined build and weigh first-call savings against active chains |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -86,28 +84,6 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 **Progress.**
 - 2026-10-02 · Added (1eaffac1).
 
-### P17 · Session loading and history reuse
-
-**Intent.** Speed up `uah resume` and reduce repeated history work across many simultaneous instances. Benchmark disk access, indexing and memory mapping across the stores UAH uses. Favor simpler maintenance and easy upgrades for existing installations.
-
-**Progress.**
-- 2026-12-18 · [Measurements and decisions](../design/P17-resume/README.md). Local branch `ledger/P17-resume` builds on `1eaf773b0`. The fork check (`1eaffeb4`), prompt reader (`1eaf7221`) and targeted resume (`1eaf538a`) keep the existing file formats and SQLite schema. Twelve paired virtual terminal trials measured 142 → 95 ms to the picker and 264 → 52 ms directly to a transcript.
-- Parallel studies covered history reconstruction, struct layout and worker memory. Keep the idle cache limit. A possible next experiment is avoiding repeated encoding of verified, unchanged input in uah-core. No core changes in this trial.
-- 2026-12-18 · Detached tmux reproduced the wait before any session was selected. The picker now accepts a filter immediately (`1eaf79ff`). With one changed run and a two-second SQLite writer lock, listing from the files (`1eaffbd9`) cut the median wait for rows from 2.15 s to 360 ms in four synthetic pairs. A missing index still needs a rebuild. The [picker measurements](../design/P17-resume/README.md#waiting-for-the-picker) also cover concurrent launches.
-- 2026-12-18 · [Clearable picker cache](../design/P17-resume/README.md#skipping-unchanged-hidden-entries) at `1eafb9d73`. On synthetic libraries the first tmux wait fell from 266 to 197 ms. Four warm pickers used 46% less CPU. Simultaneous rebuilds and an all-visible library cost more. The full race suite, build, vet, both lint targets and documentation checks passed locally. Next experiment in uah-core would compare verified prefix reuse against full encoding while preserving idle eviction.
-
-### P18 · Concurrent turns and history costs
-
-[Measurements](P18-workers/README.md)
-
-**Intent.** Reduce the CPU and memory needed to run many UAH instances. Measure request encoding, history replay and SQLite indexing. Keep the two projects easy to update. Make regressions easy to spot and discard changes that do not justify their complexity.
-
-**Progress.**
-- 2026-12-18 · Local trials on `ledger/P18-workers` from P17 at `1eafdfa0` and `ledger/P18-core` from core v0.15.1. Separate branches test encoding, replay and indexing. Compare identical synthetic inputs with 8, 16 and 32 processes.
-- 2026-12-18 · `1eaf4794` adds an opt-in comparison for concurrent turns. The eight-worker control varied by 2% in CPU and 4% in follow-up time.
-- 2026-12-18 · Batched SQLite writes (`1eaf9be2`) cut the picker wait from 382 to 65 ms after 100 timestamps changed. Core `1eaf690` reduced uncached history allocation by 32%. The first encoder prototype regressed during active turns. The [study](P18-workers/README.md) tracks the controls and corrections.
-- 2026-12-18 · Core `1eafca1` restored normal caching after idle. The corrected 64-call chain allocated 1.34% more than stock. At 32 workers the [follow-up peak](P18-workers/README.md#matched-websocket-runs) fell by 177 MiB. The two local branches are `ledger/P18-workers` and `ledger/P18-core`. No release or pin change.
-
 ### 116 · A new name for uah
 
 **Intent.** The owner, 2026-10-03: a new name, to finish distancing uah from Unreal Agent: a harness shaped by benchmarking, exploration, and tuning to different uses.
@@ -154,6 +130,9 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-18 | P19 | [Filesystem checks and session queries](P19-storage/README.md) | Read summary stamps from a compact index and skip unnecessary sorting (`1eafd60b`). |
+| 2026-12-18 | P18 | [Concurrent turns and history costs](P18-workers/README.md) | Batch search updates and reduce peak memory after idle (UAH `1eaf515f`, core `1eaf1fa`). |
+| 2026-12-18 | P17 | [Session loading and history reuse](../design/P17-resume/README.md) | Load the picker before setup, query selected IDs and cache hidden entries (`1eafdfa0`). |
 | 2026-12-18 | 196 | [One runtime](196-runtime/README.md) | Ship both commands from uah-core v0.14.0 (`1eafb2de`). |
 | 2026-12-18 | 192 | [Runtime integration](RUNTIME-VIEW.md) | Ship v1.24.0 with the shared runtime and #19–21 (`1eaf6b73`). |
 | 2026-12-18 | 189 | [MCP discovery](189-mcp-upgrade/README.md) | Share the filtered catalog and defer selected tools in v1.24.0 (`1eaf1231`). |
@@ -356,6 +335,41 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 3 | Sandbox phase 3: auto-review and the one-shot model call | `internal/review` on `codex-auto-review`, fail-closed; `internal/llmcall` (35c44973) |
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
+
+### Local performance integration for v1.24.2
+
+The application work followed `ledger/P17-resume` → `ledger/P18-workers` → `ledger/P19-storage`. The library work followed `ledger/P18-core` into local uah-core main. For the release, publish the reviewed core first and update the application pin from v0.15.1 using the [release guide](../releasing.md). Local integration tests use a temporary module override.
+
+#### P17 · Session loading and history reuse
+
+**Intent.** Speed up `uah resume` and reduce repeated history work across many simultaneous instances. Benchmark disk access, indexing and memory mapping across the stores UAH uses. Favor simpler maintenance and easy upgrades for existing installations.
+
+**Progress.**
+- 2026-12-18 · [Measurements and decisions](../design/P17-resume/README.md). Local branch `ledger/P17-resume` builds on `1eaf773b0`. The fork check (`1eaffeb4`), prompt reader (`1eaf7221`) and targeted resume (`1eaf538a`) keep the existing file formats and SQLite schema. Twelve paired virtual terminal trials measured 142 → 95 ms to the picker and 264 → 52 ms directly to a transcript.
+- Parallel studies covered history reconstruction, struct layout and worker memory. Keep the idle cache limit. The P17 trial kept core unchanged.
+- 2026-12-18 · Detached tmux reproduced the wait before any session was selected. The picker now accepts a filter immediately (`1eaf79ff`). With one changed run and a two-second SQLite writer lock, listing from the files (`1eaffbd9`) cut the median wait for rows from 2.15 s to 360 ms in four synthetic pairs. A missing index still needs a rebuild. The [picker measurements](../design/P17-resume/README.md#waiting-for-the-picker) also cover concurrent launches.
+- 2026-12-18 · [Clearable picker cache](../design/P17-resume/README.md#skipping-unchanged-hidden-entries) at `1eafb9d73`. On synthetic libraries the first tmux wait fell from 266 to 197 ms. Four warm pickers used 46% less CPU. Simultaneous rebuilds and an all-visible library cost more. The full race suite, build, vet, both lint targets and documentation checks passed locally. P18 tested verified prefix reuse with idle eviction.
+
+#### P18 · Concurrent turns and history costs
+
+[Measurements](P18-workers/README.md)
+
+**Intent.** Reduce the CPU and memory needed to run many UAH instances. Measure request encoding, history replay and SQLite indexing. Keep the two projects easy to update. Make regressions easy to spot and discard changes that do not justify their complexity.
+
+**Progress.**
+- 2026-12-18 · Local trials on `ledger/P18-workers` from P17 at `1eafdfa0` and `ledger/P18-core` from core v0.15.1. Separate branches test encoding, replay and indexing. Compare identical synthetic inputs with 8, 16 and 32 processes.
+- 2026-12-18 · `1eaf4794` adds an opt-in comparison for concurrent turns. The eight-worker control varied by 2% in CPU and 4% in follow-up time.
+- 2026-12-18 · Batched SQLite writes (`1eaf9be2`) cut the picker wait from 382 to 65 ms after 100 timestamps changed. Core `1eaf690` reduced uncached history allocation by 32%. The first encoder prototype regressed during active turns. The [study](P18-workers/README.md) tracks the controls and corrections.
+- 2026-12-18 · Core `1eafca1` restored normal caching after idle. The corrected 64-call chain allocated 1.34% more than stock. At 32 workers the [follow-up peak](P18-workers/README.md#matched-websocket-runs) fell by 177 MiB. The trial used a local module override.
+- 2026-12-18 · Core review found two issues after idle. Commit `1eaf1fa` keeps the cache clear if an edited prefix misses and shares already encoded reasoning and suffix bytes during full replay. The recheck had no findings.
+
+#### P19 · Filesystem checks and session queries
+
+**Intent.** Measure the file checks and SQLite plans on warm opens. Keep session files authoritative across concurrent writers and retain compatibility with existing version 3 databases.
+
+**Progress.**
+- 2026-12-18 · [Measurements and controls](P19-storage/README.md). UAH `1eafd60b` adds a covering index, scans summaries relative to one directory handle and reads listings in index order. Opening an unchanged 4,226-run library allocated 2.99 → 1.47 MiB. On long prompts the picker took 74 → 59 ms. A full rebuild cost about 11 ms more.
+- 2026-12-18 · Review corrections `1eafa2fb` and `1eaf2f0a` preserve the session selected by `--last` on tied activity, check timestamps in UTC and return startup errors after the picker closes. The regression tests failed on the previous code and passed after the fixes.
 
 ### Release v1.24.1
 
