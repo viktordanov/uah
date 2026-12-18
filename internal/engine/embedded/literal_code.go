@@ -1,0 +1,172 @@
+package embedded
+
+import (
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// span is a byte range of a command.
+type span struct{ from, to int }
+
+// literalInterpreter is a Python or Node the exemption covers, by name.
+// Shells are not covered: dynamicCode already leaves a shell's
+// single-quoted -c code to the reviewer.
+var literalInterpreter = regexp.MustCompile(`^(?:python(?:3(?:\.[0-9]+)?)?|node)$`)
+
+// absoluteCommand is a bare absolute path to a command.
+var absoluteCommand = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
+
+// bareWord is an unquoted word no shell expands. It does not start with
+// = (zsh's =cmd).
+var bareWord = regexp.MustCompile(`^[A-Za-z0-9_./:@,+-][A-Za-z0-9_./:@,+=-]*$`)
+
+// The interpreters literalCode covers.
+const (
+	kindPython = "python"
+	kindNode   = "node"
+)
+
+// codeOptions are the options that take the code as the next word.
+var codeOptions = map[string][]string{
+	kindPython: {"-c"},
+	kindNode:   {"-e", "--eval", "-p", "--print"},
+}
+
+// leadingOptions are the options allowed before the code option: none
+// loads other code or takes an operand.
+var leadingOptions = map[string][]string{
+	kindPython: {"-u", "-B", "-E", "-I", "-s", "-S", "-O", "-OO", "-q", "-b", "-bb"},
+	kindNode:   {"--no-warnings", "--input-type=module", "--input-type=commonjs"},
+}
+
+// literalCode returns, for each command in a desktop Bash command that
+// passes Python or Node its code written out in full, the spans of the
+// interpreter's name and of its code option. Only one closed shape counts
+// (literalCall): the interpreter is the command word, the code is one
+// single-quoted word after its code option, and every other word is bare.
+// A command that does not parse, or that defines an alias or function,
+// sets PATH or uses hash or enable, which can change what a name runs,
+// gets no exemption. Matches of the inline-code patterns in these spans
+// do not count (unreadableCommand); the code itself is still scanned by
+// the other patterns.
+func literalCode(command string) []span {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil
+	}
+	var spans []span
+	shadowed := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.FuncDecl:
+			shadowed = true
+		case *syntax.Assign:
+			shadowed = shadowed || n.Name != nil && n.Name.Value == "PATH"
+		case *syntax.Stmt:
+			call, ok := n.Cmd.(*syntax.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				break
+			}
+			if name, _ := bare(call.Args[0]); name == "alias" || name == "hash" || name == "enable" {
+				shadowed = true
+			}
+			if len(n.Redirs) == 0 && len(call.Assigns) == 0 {
+				spans = append(spans, literalCall(call.Args)...)
+			}
+		}
+
+		return !shadowed
+	})
+	if shadowed {
+		return nil
+	}
+
+	return spans
+}
+
+// literalCall is the spans of the interpreter's name and its code option
+// when a command's words take the exemption's shape: a Python or Node
+// name, bare or as an absolute path; leading options from
+// leadingOptions; a code option from codeOptions and its code, the
+// command's only quoted word, in single quotes; then bare words, which
+// for Node may not be options.
+func literalCall(args []*syntax.Word) []span {
+	kind := interpreterKind(args[0])
+	if kind == "" {
+		return nil
+	}
+	i := 1
+	for i < len(args) {
+		word, ok := bare(args[i])
+		if !ok || !slices.Contains(leadingOptions[kind], word) {
+			break
+		}
+		i++
+	}
+	if i+1 >= len(args) {
+		return nil
+	}
+	if option, ok := bare(args[i]); !ok || !slices.Contains(codeOptions[kind], option) || !singleQuoted(args[i+1]) {
+		return nil
+	}
+	for _, w := range args[i+2:] {
+		word, ok := bare(w)
+		if !ok || kind == kindNode && strings.HasPrefix(word, "-") {
+			return nil
+		}
+	}
+
+	return []span{spanOf(args[0]), spanOf(args[i])}
+}
+
+// interpreterKind is "python" or "node" for a command word that names one
+// as a bare name or a bare absolute path, else "".
+func interpreterKind(w *syntax.Word) string {
+	name, ok := bare(w)
+	if !ok {
+		return ""
+	}
+	if strings.HasPrefix(name, "/") {
+		if !absoluteCommand.MatchString(name) {
+			return ""
+		}
+		name = path.Base(name)
+	}
+	if !literalInterpreter.MatchString(name) {
+		return ""
+	}
+	if strings.HasPrefix(name, kindNode) {
+		return kindNode
+	}
+
+	return kindPython
+}
+
+// bare is a word's text when it is one unquoted bareWord.
+func bare(w *syntax.Word) (string, bool) {
+	if len(w.Parts) != 1 {
+		return "", false
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	if !ok || !bareWord.MatchString(lit.Value) {
+		return "", false
+	}
+
+	return lit.Value, true
+}
+
+// singleQuoted reports whether a word is one plain single-quoted string.
+func singleQuoted(w *syntax.Word) bool {
+	if len(w.Parts) != 1 {
+		return false
+	}
+	q, ok := w.Parts[0].(*syntax.SglQuoted)
+
+	return ok && !q.Dollar
+}
+
+func spanOf(n syntax.Node) span { return span{int(n.Pos().Offset()), int(n.End().Offset())} }
