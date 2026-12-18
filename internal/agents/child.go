@@ -180,11 +180,24 @@ func (m *Manager) nickname(parentID string, role Role, preferred string) string 
 
 // submit sends a child a message, reaching its live run when says
 // (session.Session.Send), and marks it running. It returns the message's ID.
+// The message is the parent model's (send_input), never the user's.
 func (m *Manager) submit(c *child, message string, when session.When) (string, error) {
 	return m.submitWithContext(c, message, len(message), when)
 }
 
+// submitUser sends a child a message the user wrote (AgentWatch.Send), so
+// it carries the user's stamp.
+func (m *Manager) submitUser(c *child, message string, when session.When) (string, error) {
+	return m.submitAs(c, message, len(message), when, true)
+}
+
+// submitWithContext sends a message the parent model wrote, such as a
+// spawn_agent task: it carries no user stamp.
 func (m *Manager) submitWithContext(c *child, message string, userBytes int, when session.When) (string, error) {
+	return m.submitAs(c, message, userBytes, when, false)
+}
+
+func (m *Manager) submitAs(c *child, message string, userBytes int, when session.When, user bool) (string, error) {
 	m.mu.Lock()
 	if err := m.awaitStall(c); err != nil {
 		m.mu.Unlock()
@@ -209,7 +222,11 @@ func (m *Manager) submitWithContext(c *child, message string, userBytes int, whe
 	if m.beforeSubmit != nil {
 		m.beforeSubmit(message)
 	}
-	in, err := s.SendWithContext(message, userBytes, when)
+	send := s.SendWithContext
+	if user {
+		send = s.SendUser
+	}
+	in, err := send(message, userBytes, when)
 	m.mu.Lock()
 	if err == nil && !c.early[in.ID] {
 		c.pending[in.ID] = true

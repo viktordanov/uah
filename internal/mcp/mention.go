@@ -212,9 +212,11 @@ func PathText(text string, servers []string) (string, bool) {
 const ResourcesOmitted = "[MCP resources attached, not shown]"
 
 // WithoutResources is a message without the resource blocks its mentions
-// added, which an MCP server wrote and not the user, so the auto-reviewer
-// does not take them for the user's words. The mentions and image tags
-// stay; a text the user typed with such a block in it is cut there too.
+// added, which an MCP server wrote and not the user, so a message of
+// resources alone does not reset the auto-reviewer's breaker. The mentions
+// and image tags stay; a text the user typed with such a block in it is
+// cut there too. Trust does not come from it: the user's stamp names the
+// span they typed (session.SendUser).
 func WithoutResources(text string) string {
 	body, imgs := images.Split(text)
 	words, ok := beforeResources(body)

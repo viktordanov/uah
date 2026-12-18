@@ -52,7 +52,7 @@ func (m *Manager) WatchAgent(parentID, ref string) (*session.AgentWatch, error) 
 	return &session.AgentWatch{
 		ID: c.id, Nickname: c.nickname, History: history, Events: events, Next: next, Closed: closed,
 		Stop:        func() { m.unwatch(c, next) },
-		Send:        func(text string, when session.When) error { _, err := m.submit(c, text, when); return err },
+		Send:        func(text string, when session.When) error { _, err := m.submitUser(c, text, when); return err },
 		SteerQueued: func() error { return m.steerQueued(c) },
 		Interrupt:   func() { m.interruptTree(c) },
 	}, nil

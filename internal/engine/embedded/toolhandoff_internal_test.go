@@ -72,11 +72,8 @@ func TestHookContextDiscovery(t *testing.T) {
 	require.False(t, mayNameSkill(m))
 	require.Empty(t, taskPaths(m))
 	var tr transcript
-	tr.observe(core.UserMessage{ID: m.ID, Text: full})
-	tr.observe(core.UserMessage{ID: "uah-report-24ac8b9b-1769-49d5-b5d0-38413385137d", Text: "private/x.go"})
-	entries := tr.snapshot().Entries
-	require.Len(t, entries, 1)
-	require.Equal(t, prompt, entries[0].Text)
+	entries := users(said(&tr, typedSpan(full, len(prompt)), userItem("private/x.go")))
+	require.Equal(t, []string{prompt}, entries, "the hook's context and the report are not the user's")
 	for _, bad := range []string{"uah-submitted-5-x", "uah-submitted-100-x", "uah-submitted-a-x", "uah-submitted--2-x"} {
 		require.Empty(t, uahsession.UserText(bad, full))
 	}

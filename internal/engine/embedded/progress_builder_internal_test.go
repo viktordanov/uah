@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"encoding/json/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -148,4 +149,18 @@ func TestProgressBuilder(t *testing.T) {
 	for i, item := range req.Input {
 		require.Equal(t, i == 2 || i == 4, compaction.ClearProgress(item))
 	}
+}
+
+// TestProgressBuilderKeepsResultOrigin: the engine's builder passes a
+// translated result's stamp on, so the user's answer reaches the reviewer
+// as theirs.
+func TestProgressBuilderKeepsResultOrigin(t *testing.T) {
+	b := &progressBuilder{Builder: contextbuilder.NewBuilder()}
+	b.AddModelResponse(llm.Response{Output: []llm.Item{{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "q", Name: "request_user_input"}}}})
+	contextbuilder.AddResult(b, llm.ToolResult{CallID: "q", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "{}"}}, Origin: "user-answer:00"}, false)
+	built, err := b.Build()
+	require.NoError(t, err)
+	i := slices.IndexFunc(built.Request.Input, func(item llm.Item) bool { return item.Type == llm.ItemToolResult })
+	require.GreaterOrEqual(t, i, 0)
+	require.Equal(t, "user-answer:00", built.Request.Input[i].Data.(llm.ToolResult).Origin)
 }

@@ -177,7 +177,11 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	}
 	recorder := w.e.last.recorder(req.SessionID)
 	w.closers = append(w.closers, closer{close: sw.Close}, closer{close: recorder.close})
-	sw.seen, sw.cacheKey = recorder.record, w.e.cacheKey(req.SessionID)
+	// The auto-reviewer's view is each turn request as sent (transcript.seen).
+	view := w.e.transcript(req.SessionID)
+	sending, sent, endView := view.openRun()
+	w.closers = append(w.closers, closer{close: func() error { endView(); return nil }})
+	sw.seen, sw.sending, sw.sent, sw.cacheKey = recorder.record, sending, sent, w.e.cacheKey(req.SessionID)
 	if w.e.cfg.AutoReview || w.ask != nil || w.mode.get().ReviewerDecides() {
 		w.ask = w.reviewedAsk(sw, req) //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 	}
@@ -210,7 +214,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	if err != nil {
 		return nil, err
 	}
-	prefetch := newPrefetcher(approvals, registry, s.id, w.mcpRun.computer != nil, s.restored.Operations, w.e.transcript(req.SessionID).note)
+	prefetch := newPrefetcher(approvals, registry, s.id, w.mcpRun.computer != nil, s.restored.Operations)
 	registry = prefetch.wrap(registry)
 	if s.prefix != nil {
 		if err := s.prefix.renderActive(runCtx, registry); err != nil {
@@ -259,6 +263,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		builder.AddTool(t)
 	}
 	obs := &observer{sessionID: s.id, out: w.l.Stdout, cancel: cancel, emit: w.emit, early: s.early}
+	// The auto-reviewer takes a request as its view when the store records
+	// the response, before the prefetcher starts its calls' decisions.
+	viewID := s.store.AddObserver(view.record)
 	snapshotID := s.store.AddObserver(prefetch.snapshot)
 	observerID := s.store.AddObserver(obs.observe)
 	historyID := s.store.AddObserver(comp.history.record)
@@ -291,6 +298,7 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 		s.store.RemoveObserver(historyID)
 		s.store.RemoveObserver(observerID)
 		s.store.RemoveObserver(snapshotID)
+		s.store.RemoveObserver(viewID)
 	})
 
 	return a, nil
@@ -446,12 +454,6 @@ func (w *wiring) compactor(ctx context.Context, s runStore, sw *switcher, first 
 	}
 	if desktop := w.mcpRun.computer; desktop != nil {
 		c.forgetDesktop = desktop.ForgetObservation
-	}
-	// A clear accepted between runs starts this run; a live one is
-	// recorded at acceptance (acceptClear).
-	c.markDiscarded = w.e.transcript(w.l.Request.SessionID).markDiscarded
-	if first == compaction.TriggerClear {
-		c.markDiscarded()
 	}
 	if w.prepared != nil {
 		c.boundary = s.boundary

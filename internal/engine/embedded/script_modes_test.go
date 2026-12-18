@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -182,10 +183,9 @@ func testScriptModeChangeDuringHook(t *testing.T, event hooks.Event) {
 	}
 }
 
-// TestAutoReviewAfterClear: after /clear or a rewind, the reviewer's
-// transcript still holds the discarded context, so Auto leaves desktop
-// scripts to the user for the rest of the session, with the reason, and
-// reviews none.
+// TestAutoReviewAfterClear: after /clear or a rewind, Auto still reviews
+// desktop scripts, and the reviewer sees what the main agent sees: not the
+// discarded authorization, but the new task.
 func TestAutoReviewAfterClear(t *testing.T) {
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
@@ -193,8 +193,9 @@ func TestAutoReviewAfterClear(t *testing.T) {
 	requireScriptSandbox(t)
 	for _, rewind := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rewind=%v", rewind), func(t *testing.T) {
+			deny := `{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"Not asked for."}`
 			e := newEnv(t, fakellm.Reply{Text: "noted"}, fakellm.Reply{Text: "noted"},
-				fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: "done"})
+				fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"})
 			eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse = nil, true })
 			s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
 			require.NoError(t, err)
@@ -209,17 +210,104 @@ func TestAutoReviewAfterClear(t *testing.T) {
 			}
 			_, err = s.Submit("Inspect Notes")
 			require.NoError(t, err)
-			asked := ev.until("the script prompt", isA[session.ApprovalRequested]).(session.ApprovalRequested)
-			require.True(t, asked.ComputerUse)
-			require.Contains(t, asked.Justification, "context was cleared or rewound")
-			require.NoError(t, s.Resolve(asked.ID, approval.Decline))
 			ev.finished()
+			require.Zero(t, countKind[session.ApprovalRequested](ev.all), "the reviewer decided")
+			var reviews []string
 			for _, r := range e.llm.Requests() {
-				require.NotContains(t, strings.Join(r.UserTexts, " "), "Bash with computer_use", "no review")
+				if text := strings.Join(r.UserTexts, " "); strings.Contains(text, "TRANSCRIPT START") {
+					reviews = append(reviews, text)
+				}
+			}
+			require.Len(t, reviews, 1)
+			require.Contains(t, reviews[0], "Inspect Notes")
+			require.NotContains(t, reviews[0], "control Notes freely", "the discarded authorization")
+			if rewind {
+				require.Contains(t, reviews[0], "Hello", "the earlier run's input the rewind kept")
+			} else {
+				require.NotContains(t, reviews[0], "Hello")
 			}
 			require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
 		})
 	}
+}
+
+// TestAutoReviewStampsSurviveReopen: the reviewer gets the user's message
+// and their answer to the agent's question as the user's, by the stamps
+// the session stores with them. A new engine that reopens the session
+// still trusts them; a log from before stamps (here, the same log without
+// them) does not, though the reviewer still reads them as context.
+func TestAutoReviewStampsSurviveReopen(t *testing.T) {
+	if !sandbox.ProcIsolated() {
+		t.Skip("requires bridge")
+	}
+	requireScriptSandbox(t)
+	deny := `{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"Not asked for."}`
+	e := newEnv(t, askCall(migrationQuestions), fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"},
+		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"},
+		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"})
+	reviews := func() []string {
+		var out []string
+		for _, r := range e.llm.Requests() {
+			if text := strings.Join(r.UserTexts, " "); strings.Contains(text, "TRANSCRIPT START") {
+				out = append(out, text)
+			}
+		}
+
+		return out
+	}
+	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.AskUser = nil, true, true })
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+	require.NoError(t, err)
+	ev := &events{t: t, s: s}
+	_, err = s.SendUser("Plan the migration in Notes", len("Plan the migration in Notes"), session.SendAfterRun)
+	require.NoError(t, err)
+	asked := ev.until("QuestionsAsked", isA[session.QuestionsAsked]).(session.QuestionsAsked)
+	require.NoError(t, s.AnswerQuestions(asked.ID, engine.Answers{
+		"strategy": {Answers: []string{"Rename in place"}},
+		"rollout":  {Answers: []string{"By hand"}},
+	}))
+	ev.finished()
+	require.Len(t, reviews(), 1)
+	require.Contains(t, reviews()[0], "Plan the migration in Notes")
+	require.Contains(t, reviews()[0], "Answer: Rename in place")
+	id := s.ID()
+	require.NoError(t, s.Close())
+
+	reopen := func(text string) string {
+		t.Helper()
+		eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.AskUser = nil, true, true })
+		s, err := session.Open(t.Context(), eng, session.Options{ID: id, Resumed: true, Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+		require.NoError(t, err)
+		defer s.Close()
+		ev := &events{t: t, s: s}
+		_, err = s.SendUser(text, len(text), session.SendAfterRun)
+		require.NoError(t, err)
+		ev.finished()
+		all := reviews()
+
+		return all[len(all)-1]
+	}
+	again := reopen("Try again")
+	require.Len(t, reviews(), 2)
+	require.Contains(t, again, "] user: Plan the migration in Notes", "the reopened session's stamped words are still the user's")
+	require.Contains(t, again, "] user: Question: How should the users table change?")
+	require.Contains(t, again, "] user: Try again")
+
+	// The same log as an older release wrote it: no stamps.
+	path := filepath.Join(e.StateDir, "sessions", id+".session.jsonl")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	stripped := regexp.MustCompile(`,?"(Origin|stamp)":"[^"]*"`).ReplaceAll(data, nil)
+	require.NotEqual(t, data, stripped)
+	require.NoError(t, os.WriteFile(path, stripped, 0o600))
+	old := reopen("One more time")
+	require.Len(t, reviews(), 3)
+	require.NotContains(t, old, "] user: Plan the migration in Notes", "an unstamped log's words are not the user's")
+	require.Contains(t, old, "] context: Plan the migration in Notes", "but the reviewer still reads them")
+	require.NotContains(t, old, "] user: Question:")
+	require.Contains(t, old, "Rename in place", "the answer is still visible, untrusted")
+	require.Contains(t, old, "] user: One more time")
+	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
 }
 
 // TestAutoScriptPinsReviewedFiles: Auto approves a desktop command after

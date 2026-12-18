@@ -15,6 +15,9 @@ import (
 func (s *Session) onSubmit(c cmdSubmit) core.UserInput {
 	checking := s.hooks.jobs != nil && (s.hooks.runner.Has(hooks.UserPromptSubmit, "") || s.hooks.runner.Has(hooks.SessionStart, ""))
 	input := core.UserInput{ID: inputID(c.text, c.userBytes, checking), Text: c.text}
+	if c.authored >= 0 {
+		input.Origin = UserOrigin(c.text, c.authored, checking)
+	}
 	s.afterTool[input.ID] = c.when == SendAfterTool
 	s.emit(InputQueued{At: time.Now(), Input: input, AfterTool: s.afterTool[input.ID]})
 	s.hooks.stopStreak = 0

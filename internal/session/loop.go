@@ -16,6 +16,10 @@ type (
 		userBytes int
 		text      string
 		when      When
+		// authored is how many leading bytes of text the user wrote, so
+		// the message carries their stamp; -1 for a message no person
+		// wrote here (a subagent's task, an MCP prompt, a review's).
+		authored int
 	}
 	cmdInterrupt   struct{ gentle bool }
 	cmdSteerQueued struct{}

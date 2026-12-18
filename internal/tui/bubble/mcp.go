@@ -77,14 +77,21 @@ func (m Model) runMCP(e state.Effect) (term.Cmd, bool) {
 // and adds them after its text, as Claude Code attaches them: a
 // <resource> block each, images attached. A resource that cannot be read
 // says why in its block, so the message still goes.
-func withResources(ctx context.Context, mg *mcp.Manager, store *images.Store, text string) string {
-	if mg == nil || !strings.Contains(text, "@") {
-		return text
-	}
+func withResources(ctx context.Context, mg *mcp.Manager, store *images.Store, text string) (string, int) {
 	body, imgs := images.Split(text)
+	// A draft restored from an earlier message (a rewind, a withdrawn
+	// queued message) can hold the resources a server attached then: the
+	// user's words end before them.
+	authored := len(text)
+	if words := mcp.SubmissionText(text); len(words) < len(body) {
+		authored = len(strings.TrimRight(words, "\n"))
+	}
+	if mg == nil || !strings.Contains(text, "@") {
+		return text, authored
+	}
 	mentions := mcp.Mentions(body, mg.Names())
 	if len(mentions) == 0 {
-		return text
+		return text, authored
 	}
 	attach := attacher(store, &imgs)
 	blocks := make([]string, 0, len(mentions))
@@ -93,7 +100,9 @@ func withResources(ctx context.Context, mg *mcp.Manager, store *images.Store, te
 		blocks = append(blocks, mcp.ResourceBlock(mn.Server, mn.URI, r, err, attach))
 	}
 
-	return images.Join(strings.TrimRight(body, "\n")+"\n\n"+strings.Join(blocks, "\n"), imgs)
+	words := strings.TrimRight(body, "\n")
+
+	return images.Join(words+"\n\n"+strings.Join(blocks, "\n"), imgs), min(authored, len(words))
 }
 
 // attacher stores an MCP image for the message and labels it after the

@@ -187,7 +187,7 @@ func forkMessage(in inbox.Input) (llm.Message, bool) {
 		return llm.Message{}, false
 	}
 
-	return llm.Message{Role: role, Text: text}, true
+	return llm.Message{Role: role, Text: text, Origin: in.Origin}, true
 }
 
 // selectForkItems preserves original inbox IDs, including preparation
