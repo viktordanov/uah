@@ -7,12 +7,14 @@ package harnesstest
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,20 +29,57 @@ var (
 	runnerOnce sync.Once
 	runnerPath string
 	errRunner  error
+
+	builtOnce sync.Once
+	builtRoot string
+	errBuilt  error
+	mainRan   atomic.Bool
 )
+
+// Main runs a package's tests and then removes the binaries RealRunner,
+// FakeRunner, and MCPServer built for them. They are shared by every test
+// in the binary, so no test's cleanup can remove them. A package that
+// calls one of them calls Main, or IsolatedMain, which calls it, from
+// TestMain; they fail its tests otherwise, rather than leave the
+// binaries in the temporary directory:
+//
+//	func TestMain(m *testing.M) { os.Exit(harnesstest.Main(m)) }
+func Main(m *testing.M) int {
+	mainRan.Store(true)
+	defer func() {
+		if builtRoot != "" {
+			_ = os.RemoveAll(builtRoot)
+		}
+	}()
+
+	return m.Run()
+}
+
+// built is the path of a binary named name in the test binary's own
+// directory for them, which Main removes when the tests end.
+func built(name string) (string, error) {
+	if !mainRan.Load() {
+		return "", errors.New("call harnesstest.Main or IsolatedMain from TestMain, which removes the binaries it builds")
+	}
+	builtOnce.Do(func() {
+		builtRoot, errBuilt = os.MkdirTemp("", "uah-testbin")
+	})
+	if errBuilt != nil {
+		return "", errBuilt
+	}
+
+	return filepath.Join(builtRoot, name), nil
+}
 
 // RealRunner builds uah-core-runner at the version in go.mod once per
 // test binary and returns its path.
 func RealRunner(tb testing.TB) string {
 	tb.Helper()
 	runnerOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "uah-runner") //nolint:usetesting // shared by every test in the binary
-		if err != nil {
-			errRunner = err
-
+		runnerPath, errRunner = built("uah-core-runner")
+		if errRunner != nil {
 			return
 		}
-		runnerPath = filepath.Join(dir, "uah-core-runner")
 		build := exec.CommandContext(context.Background(), "go", "build", "-o", runnerPath, "github.com/viktordanov/uah-core/cmd/uah-core-runner")
 		if out, err := build.CombinedOutput(); err != nil {
 			errRunner = fmt.Errorf("build uah-core-runner: %w\n%s", err, out)
@@ -58,14 +97,10 @@ var realHome = os.Getenv("HOME")
 func FakeRunner(tb testing.TB) string {
 	tb.Helper()
 	buildOnce.Do(func() {
-		// Shared by every test in the binary, so not tb.TempDir, which the first test would remove.
-		dir, err := os.MkdirTemp("", "uah-fakerunner") //nolint:usetesting // see above
-		if err != nil {
-			errBuild = err
-
+		buildPath, errBuild = built("fakerunner")
+		if errBuild != nil {
 			return
 		}
-		buildPath = filepath.Join(dir, "fakerunner")
 		build := exec.CommandContext(context.Background(), "go", "build", "-o", buildPath, "github.com/viktordanov/uah-core/run/testing/fakerunner")
 		// A test may point HOME at a temporary directory; the build keeps the
 		// real one, so Go's module cache (read-only files) stays out of it.

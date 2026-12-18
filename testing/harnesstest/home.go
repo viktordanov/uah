@@ -34,7 +34,7 @@ func IsolatedMain(m *testing.M) int {
 		return 1
 	}
 
-	return m.Run()
+	return Main(m)
 }
 
 // Isolate points UAH_HOME, HOME, and CODEX_HOME into dir and clears

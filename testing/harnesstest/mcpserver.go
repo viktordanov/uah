@@ -3,9 +3,7 @@ package harnesstest
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -23,13 +21,10 @@ var (
 func MCPServer(tb testing.TB) string {
 	tb.Helper()
 	mcpOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "uah-mcpserver") //nolint:usetesting // shared by every test in the binary
-		if err != nil {
-			errMCP = err
-
+		mcpPath, errMCP = built("mcpserver")
+		if errMCP != nil {
 			return
 		}
-		mcpPath = filepath.Join(dir, "mcpserver")
 		build := exec.CommandContext(context.Background(), "go", "build", "-o", mcpPath, "github.com/viktordanov/uah/testing/mcpserver")
 		if out, err := build.CombinedOutput(); err != nil {
 			errMCP = fmt.Errorf("build mcpserver: %w\n%s", err, out)
