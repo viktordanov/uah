@@ -170,7 +170,7 @@ func TestClickMixedGroupScrollsByRenderedHeight(t *testing.T) {
 		core.AssistantMessage{Text: "Checking the failure.", Final: true})
 	m.st, _ = state.Reduce(m.st, state.HistoryLoaded{SessionID: "page", Runs: []session.LoadedRun{r}})
 	pageUpdate(&m, term.WindowSizeMsg{Width: 90, Height: 26})
-	x, y := groupCell(t, &m, "▸ 1 skill · 1 MCP call · 1 command · 1 failed")
+	x, y := groupCell(t, &m, "▸ 1 skill · 1 MCP call · 1 command 1")
 	g, ok := m.cache.ToolGroupAt(&m.st, x, y)
 	require.True(t, ok)
 	groupClickAt(&m, x, y)

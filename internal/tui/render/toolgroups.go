@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -128,12 +129,6 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 		return st.dim.Render("Running " + plural(g.Count, unit))
 	}
 	var status []string
-	if g.Failed > 0 {
-		status = append(status, st.bad.Render(fmt.Sprintf("%d failed", g.Failed)))
-	}
-	if g.Denied > 0 {
-		status = append(status, st.warn.Render(fmt.Sprintf("%d denied", g.Denied)))
-	}
 	if g.Approved > 0 && showApprovals {
 		status = append(status, st.dim.Render(fmt.Sprintf("%d approved", g.Approved)))
 	}
@@ -145,20 +140,38 @@ func (st *Styles) groupSummary(g *state.ToolGroup, room int) string {
 	if suffix != "" {
 		suffix = sep + suffix
 	}
-	room -= ansi.StringWidth(suffix)
+	marks := st.groupMarks(g)
+	room -= ansi.StringWidth(marks)
 	label := st.completedCalls(g)
+	if ansi.StringWidth(label+suffix) > room {
+		suffix = "" // the approvals go before the counts that matter
+	}
 	if ansi.StringWidth(label) > room {
 		label = st.dim.Render(plural(done, "call"))
 	}
 	if ansi.StringWidth(label) > room {
-		return strings.TrimPrefix(suffix, sep)
+		return strings.TrimPrefix(marks, " ")
 	}
 
-	return label + suffix
+	return label + marks + suffix
 }
 
 // showApprovals adds a dim count of the approved calls to a group's header.
 var showApprovals = true
+
+// groupMarks are a group's failures in the error color and its denials in
+// the warning color, as bare numbers right after what it did.
+func (st *Styles) groupMarks(g *state.ToolGroup) string {
+	var out string
+	if g.Failed > 0 {
+		out += " " + st.bad.Render(strconv.Itoa(g.Failed))
+	}
+	if g.Denied > 0 {
+		out += " " + st.warn.Render(strconv.Itoa(g.Denied))
+	}
+
+	return out
+}
 
 // Reserve room for the parallel count before shortening the active call.
 func (st *Styles) inlineCall(arrow string, g *state.ToolGroup, it state.Item, w int, now time.Time) string {

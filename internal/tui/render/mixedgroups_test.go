@@ -109,15 +109,15 @@ func TestMixedGroupFailureAndLiveCounts(t *testing.T) {
 			core.ToolStarted{At: t0, CallID: id})
 	}
 	wide := draw(100)
-	assert.Contains(t, wide, "▸ 1 command · 1 MCP call · 1 failed · ")
+	assert.Contains(t, wide, "▸ 1 command · 1 MCP call 1 · ")
 	assert.Contains(t, wide, "go test ./... c +1")
 	narrow := draw(38)
-	assert.Contains(t, narrow, "1 failed")
+	assert.Contains(t, narrow, "2 calls 1 · ")
 	assert.Contains(t, narrow, "go test")
 	assert.Contains(t, narrow, "+1")
 	s = apply(s, state.ToggleToolGroup{Key: "call:a"})
 	open := draw(100)
-	assert.Contains(t, open, "▾ 1 command · 1 MCP call · 1 failed · 2 running")
+	assert.Contains(t, open, "▾ 1 command · 1 MCP call 1 · 2 running")
 	assert.Contains(t, open, "path unavailable")
 	assert.Equal(t, 2, strings.Count(open, "go test"))
 }

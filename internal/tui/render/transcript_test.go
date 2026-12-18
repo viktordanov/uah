@@ -56,7 +56,7 @@ func TestTranscriptGroupsComputerUse(t *testing.T) {
 	s = apply(s, drag.events()[2:]...)
 	s = apply(s, call{id: "bad", name: "computer_use", args: `{"action":"scroll"}`, detail: "failed"}.events()...)
 	closed := draw()
-	const summary = "2 commands · 3 Computer Use calls · 1 failed"
+	const summary = "2 commands · 3 Computer Use calls 1"
 	assert.Contains(t, closed, "▸ "+summary)
 	assert.NotContains(t, closed, "Vivaldi")
 	assert.NotContains(t, closed, "scroll")
