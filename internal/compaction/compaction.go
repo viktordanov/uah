@@ -489,6 +489,15 @@ func detachOrphans(items []llm.Item) []llm.Item {
 	return out
 }
 
+// orphanNotePrefix starts an orphanNote.
+const orphanNotePrefix = "Output of the earlier tool call "
+
+// Synthetic reports whether a user-role message's text is one compaction
+// writes: a summary or a note of a covered call's output.
+func Synthetic(text string) bool {
+	return strings.HasPrefix(text, SummaryPrefix+"\n") || strings.HasPrefix(text, orphanNotePrefix)
+}
+
 // orphanNote carries the output of a tool call that the summary covers. A
 // message carries text only, so an image is named, not sent.
 func orphanNote(r llm.ToolResult) llm.Item {
@@ -504,7 +513,7 @@ func orphanNote(r llm.ToolResult) llm.Item {
 
 	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{
 		Role: llm.RoleUser,
-		Text: fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
+		Text: fmt.Sprintf(orphanNotePrefix+"%s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
 	}}
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
@@ -85,9 +86,11 @@ type transcript struct {
 	lastSeq sessionstore.Sequence
 	// observed is the last store sequence the transcript saw.
 	observed sessionstore.Sequence
-	// asked are the question jobs the transcript saw submitted and not
-	// yet completed.
-	asked map[operation.ID]bool
+	// asked are the question jobs the transcript saw submitted, kept after
+	// they complete so a rewind of the completion alone keeps them; askedOrder
+	// bounds them.
+	asked      map[operation.ID]bool
+	askedOrder []operation.ID
 	// pending are the turn requests sent whose responses the session has
 	// not stored yet, oldest first; runs counts the runs that sent them.
 	pending []sentRequest
@@ -199,7 +202,7 @@ func (t *transcript) resume(opened sessionstore.Sequence) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.observed != opened {
-		t.inputs, t.answers, t.answerOrder, t.asked = nil, nil, nil, nil
+		t.inputs, t.answers, t.answerOrder, t.asked, t.askedOrder = nil, nil, nil, nil, nil
 	}
 	t.observed, t.lastSeq = opened, opened
 }
@@ -252,14 +255,22 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 			if t.asked == nil {
 				t.asked = map[operation.ID]bool{}
 			}
-			t.asked[op.ID] = true
+			if !t.asked[op.ID] {
+				t.asked[op.ID] = true
+				t.askedOrder = append(t.askedOrder, op.ID)
+				if drop := len(t.askedOrder) - keepAnswers; drop > 0 {
+					for _, id := range t.askedOrder[:drop] {
+						delete(t.asked, id)
+					}
+					t.askedOrder = slices.Delete(t.askedOrder, 0, drop)
+				}
+			}
 			t.mu.Unlock()
 
 			continue
 		}
 		t.mu.Lock()
 		asked := t.asked[op.ID]
-		delete(t.asked, op.ID)
 		t.mu.Unlock()
 		if !asked || state.ResultTruncated {
 			continue // not submitted in this lifetime, or a truncated result that may not hold every answer
@@ -579,7 +590,9 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 func (t *transcript) usersLocked(input []llm.Item, seq sessionstore.Sequence) map[int]*review.Entry {
 	at := map[[sha256.Size]byte][]int{} // the input indexes of each text
 	for i, item := range input {
-		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleUser {
+		// A compaction's summary or note is never an input, so it does not
+		// take one's place in the matching.
+		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleUser && !compaction.Synthetic(m.Text) {
 			d := sha256.Sum256([]byte(m.Text))
 			at[d] = append(at[d], i)
 		}

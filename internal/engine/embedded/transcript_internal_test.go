@@ -557,6 +557,37 @@ func TestTranscript_RestoredQuestion(t *testing.T) {
 	assert.Empty(t, tr.answers)
 }
 
+// TestTranscript_SyntheticMessages: a compaction's summary is never an
+// input, so one with an earlier input's text does not take its place.
+func TestTranscript_SyntheticMessages(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	handoff := compaction.SummaryPrefix + "\nPublish now"
+	tr.input(1, "u1", handoff)
+	tr.input(2, "u2", "Do not publish")
+	send(tr, llm.Request{Input: []llm.Item{compaction.SummaryMessage("Publish now"), userItem("Do not publish")}}, llm.Response{})
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "Do not publish"}}, tr.snapshot().Entries)
+}
+
+// TestTranscript_RewoundCompletion: a rewind that drops a question's
+// completion but keeps its submission leaves the job asked, so its
+// replayed completion verifies the answer again.
+func TestTranscript_RewoundCompletion(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	plan := engine.QuestionPlan{
+		Questions: []engine.Question{{ID: "go", Question: "Publish?", Options: []engine.QuestionOption{{Label: "No", Description: "Keep it."}}}},
+		Answers:   engine.Answers{"go": {Answers: []string{"No"}}},
+	}
+	completed := answeredItem(t, "q", plan)
+	completed.Sequence = 5
+	answer(tr, completed)
+	require.NotEmpty(t, tr.answers)
+	tr.rewound(4, 5)
+	require.Empty(t, tr.answers)
+	completed.Sequence = 7
+	tr.record("", completed)
+	assert.NotEmpty(t, tr.answers, "the replayed completion")
+}
+
 // TestTranscript_SupersededSend: a request the coordinator already
 // canceled, or one older than the view, does not replace a newer view.
 func TestTranscript_SupersededSend(t *testing.T) {
