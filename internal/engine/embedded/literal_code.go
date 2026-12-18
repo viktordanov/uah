@@ -22,6 +22,17 @@ var literalInterpreter = regexp.MustCompile(`^(?:python(?:3(?:\.[0-9]+)?)?|node)
 // does not apply where one appears at all.
 var environName = regexp.MustCompile(`\b(?:PATH|NODE_[A-Z_]*|PYTHON[A-Z_]*)\b`)
 
+// shadowing are the builtins that change what a name runs (or, as
+// builtin, reach one): a command with one among its words, also after
+// builtin or command, gets no exemption.
+var shadowing = []string{"alias", "hash", "enable", "builtin"}
+
+// lookupTables are the variables a shell finds commands through: PATH,
+// zsh's tied path array and its commands, functions and aliases tables,
+// and Bash's BASH_CMDS and BASH_ALIASES. Assigning one, even as a
+// declaration, withholds the exemption.
+var lookupTables = []string{"PATH", "path", "commands", "functions", "aliases", "BASH_CMDS", "BASH_ALIASES"}
+
 // absoluteCommand is a bare absolute path to a command.
 var absoluteCommand = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 
@@ -53,10 +64,11 @@ var leadingOptions = map[string][]string{
 // interpreter's name and of its code option. Only one closed shape counts
 // (literalCall): the interpreter is the command word, the code is one
 // single-quoted word after its code option, and every other word is bare.
-// A command that does not parse, that defines an alias or function or
-// uses hash or enable, which can change what a name runs, or that names
-// PATH or a Python or Node variable anywhere (environName), which can
-// change what runs before the code, gets no exemption. Matches of the inline-code patterns in these spans
+// A command that does not parse, that defines a function, uses a
+// shadowing builtin or assigns a lookupTables variable, which can change
+// what a name runs, or that names PATH or a Python or Node variable
+// anywhere (environName), which can change what runs before the code,
+// gets no exemption. Matches of the inline-code patterns in these spans
 // do not count (unreadableCommand); the code itself is still scanned by
 // the other patterns.
 func literalCode(command string) []span {
@@ -73,14 +85,17 @@ func literalCode(command string) []span {
 		switch n := node.(type) {
 		case *syntax.FuncDecl:
 			shadowed = true
+		case *syntax.Assign:
+			shadowed = shadowed || n.Name != nil && slices.Contains(lookupTables, n.Name.Value)
 		case *syntax.Stmt:
 			call, ok := n.Cmd.(*syntax.CallExpr)
 			if !ok || len(call.Args) == 0 {
 				break
 			}
-			if name, _ := bare(call.Args[0]); name == "alias" || name == "hash" || name == "enable" {
-				shadowed = true
-			}
+			shadowed = shadowed || slices.ContainsFunc(call.Args, func(w *syntax.Word) bool {
+				name, _ := bare(w)
+				return slices.Contains(shadowing, name)
+			})
 			if len(n.Redirs) == 0 && len(call.Assigns) == 0 {
 				spans = append(spans, literalCall(call.Args)...)
 			}

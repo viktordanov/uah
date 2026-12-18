@@ -190,6 +190,8 @@ func TestAutoScriptDynamicCode(t *testing.T) {
 		`cat expressions.txt | node -p ''`, `cat expressions.txt | node --print '-'`, `node -e '-x'`, `python3 -c ''`,
 		`node -e 'console.log(123)' inspect task.js`, `export NODE_OPTIONS=--require=./init.cjs; node -e 'x'`, `read -r NODE_OPTIONS < f; export NODE_OPTIONS; node -e 'x'`,
 		`PYTHONPATH=evil; export PYTHONPATH; python3 -c 'import json'`, `node -e 'x' a`,
+		`path=(./bin $path); python3 -c 'print(1)'`, `builtin hash -p ./bin/run python3; python3 -c 'print(1)'`, `command alias python3=x; python3 -c 'x'`,
+		`commands[python3]=./bin/run; python3 -c 'x'`, `BASH_CMDS[python3]=./bin/run; python3 -c 'x'`, `typeset -a path; python3 -c 'x'`,
 	} {
 		reason, ok := decide(approval.ModeAuto, command).AskReason()
 		assert.True(t, ok, command)
@@ -302,6 +304,8 @@ func TestUnreadableCommandDifferential(t *testing.T) {
 		`cat expressions.txt | node -p ''`, `cat expressions.txt | node --print '-'`, `node -e '-x'`, `python3 -c ''`,
 		`node -e 'console.log(123)' inspect task.js`, `export NODE_OPTIONS=--require=./init.cjs; node -e 'x'`, `read -r NODE_OPTIONS < f; export NODE_OPTIONS; node -e 'x'`,
 		`PYTHONPATH=evil; export PYTHONPATH; python3 -c 'import json'`, `node -e 'x' a`,
+		`path=(./bin $path); python3 -c 'print(1)'`, `builtin hash -p ./bin/run python3; python3 -c 'print(1)'`, `command alias python3=x; python3 -c 'x'`,
+		`commands[python3]=./bin/run; python3 -c 'x'`, `BASH_CMDS[python3]=./bin/run; python3 -c 'x'`, `typeset -a path; python3 -c 'x'`,
 		`eval "$(cat x)"`, "set -e\npython3 -c \"$CODE\"", `node -e "$(cat x)"`, `bash -c "$CMD"`, `sh -c $(cat x)`, `python3 -c $X`,
 		`bash -ce "$CMD"`, "python3 -\\\nc \"$X\"", "py\\\nthon3 -c $X", "bash \\\n  -c \"$CMD\"", "python3 \\\n\t-c \"$(cat x)\"", `base64 -i payload.b64 -D`, `node -pe "$X"`, `python3 -uc "$X"`, `python3 -u -c "$X"`, `bash -e -c "$CMD"`, `node --no-warnings -e $X`, `python3 -W ignore -c "$X"`, `zsh -l -c $X`, `node --eval="$X"`,
 		`python3 -c 'print(1)'"$X"`, `python3 -c 'x'$Y`, "node -e \"`id`\"", `sh -c -e "$X"`, `bash -c +e "$X"`, `bash -c '-e' "$X"`, `bash -c ''"+e" "$X"`,
