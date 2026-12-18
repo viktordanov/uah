@@ -88,7 +88,7 @@ func (w *wiring) shellArgv(req core.Request, opsDir, realShell string) []string 
 // takeFishSnapshot runs fish as the session's commands run, in the
 // read-only sandbox without network, in the workspace, with no input, so
 // its configuration runs sandboxed as each command's does, and nothing
-// it does outlives the timeout. uah writes the snapshot, outside the
+// it starts outlives the dump or the timeout. uah writes the snapshot, outside the
 // sandbox.
 func (w *wiring) takeFishSnapshot(req core.Request, dir, realShell string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), fishSnapshotTimeout)
@@ -105,6 +105,11 @@ func (w *wiring) takeFishSnapshot(req core.Request, dir, realShell string) (stri
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = time.Second
 		out, err := cmd.Output()
+		if cmd.Process != nil {
+			// What the configuration started in the background is in the
+			// group, which lasts while any of it runs.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("fish took longer than %v", fishSnapshotTimeout)
 		}

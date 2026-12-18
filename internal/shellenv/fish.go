@@ -145,7 +145,7 @@ const pathVar = "PATH"
 var fishVolatile = []string{
 	pathVar, "PWD", "SHLVL", "_", "status", "pipestatus", "status_generation", "fish_pid", "last_pid",
 	"history", "fish_history", "fish_private_mode", "hostname", "version", "FISH_VERSION",
-	"CMD_DURATION", "COLUMNS", "LINES", "fish_kill_signal", "fish_killring", "fish_bind_mode",
+	"CMD_DURATION", "fish_kill_signal", "fish_killring", "fish_bind_mode",
 }
 
 // fishWhere matches a status call that names the file of the code that
@@ -257,6 +257,8 @@ func fishScript(base, conf fishState) (string, error) {
 	basePath, confPath := base.vars[pathVar], conf.vars[pathVar]
 	b.WriteString("set -l __uah_path\nfor __uah_p in $PATH\n    contains -- $__uah_p " + strings.Join(basePath.values, " ") +
 		"; or set -a __uah_path $__uah_p\nend\nset -gx PATH $__uah_path " + strings.Join(confPath.values, " ") + "\nset -e __uah_path __uah_p\n")
+	// Functions go in name order: two handlers of one event run in that
+	// order, which can differ from the configuration's.
 	for _, name := range slices.Sorted(maps.Keys(conf.funcs)) {
 		f := conf.funcs[name]
 		if f.body == "" {
