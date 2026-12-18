@@ -424,7 +424,7 @@ The agent can start a command that keeps running after its call, such as a dev s
 
 | To | Do |
 | --- | --- |
-| See the shells | The footer counts the ones running (`1 shell running · /ps`); `/ps` lists each one's state, how long it has run, its process group, command, and log. In the transcript, the call that started one reads `BG shell-1 <command>` |
+| See the shells | The footer counts the ones running (`1 shell running · /ps`); `/ps` lists each one's state, how long it has run, its process group, command, and log. In the transcript, the call that started one reads `BG shell-1 <command>`, joins its group of calls, and says how the shell ended when it does (`exited 0 · the agent was told`) |
 | Stop one | `/ps stop shell-1`, or `/ps stop all`; the agent is told |
 | Stop them all and leave | ctrl+c on the empty composer asks once more while a shell runs, then quits and stops them, with the subagents |
 
@@ -792,7 +792,8 @@ uah stats --json                           # exact counts for scripts
 When a reply fills the terminal, the first line of your prompt stays at the top. Scroll up to read the original message. The pinned line disappears when you reach it.
 
 - Between messages, related activity shares a row such as **▸ 1 skill · 4 MCP calls · 2 commands · 1 edit (+4 -1)**. Every other kind of call, such as edits, advisor calls, web searches and agent actions (subagent spawns, messages and waits), has its own count on the same row. Only the agent's questions keep their own row. The first call of each kind sets the order, even if the calls finish out of order. A new message starts a fresh count.
-- In **▸ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test. A red **1 failed** means one of the completed calls failed. Stopped calls keep their own rows. An approval stays with its command and shows when you open the group.
+- In **▸ Ran 4 commands · ⠹ go test ./... +2**, four commands have finished and two more are in flight alongside the test. Small numbers after the counts, as in **▸ Ran 10 commands 1 1 · 2 approved**, count the calls that failed (red) and the calls the auto-reviewer or you declined (amber). Stopped calls keep their own rows.
+- Routine events stay in the group, so a long run is not cut into pieces: a decision about a call (`auto-approved · low risk · …`, `approved by you`, `auto-review denied · …`, `declined by you`) shows under its call, a background command's row says how its shell ended (`exited 0 · the agent was told`), and a compaction is one line, `Context compacted (automatic) · 1m`. Open the group to see them. Warnings that ask you to act and errors keep their own rows.
 - Click the triangle to see the individual calls, results and errors. The summary stays where you clicked, so a second click folds the group again; when the calls run past the bottom, the view scrolls just enough to show them. Parallel calls have their own timers and the group stays open as results arrive. Click **▾** to fold it again. An edit in an open group shows the first lines of its diff.
 - An edit on its own between messages has its own row, such as **▸ Edited agenda.go (+4 -1)**. Click the triangle to read the entire diff. Clicking a linked file name still opens the file.
 - Press **Ctrl+T** or type `/details` to see all calls and diffs together, including on a terminal with mouse reporting off. Return to compact view the same way. Groups you opened stay open.

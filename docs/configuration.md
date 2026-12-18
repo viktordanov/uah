@@ -955,7 +955,7 @@ Use **Group tool calls**, **Group file edits**, **Group advisor calls**, **Group
 | `group_agents` | bool | true | override, can unset | Count the agent tools' calls (spawn, send, wait, close, resume a subagent) in the group of calls beside them, as agent actions. False keeps each on its own row. |
 | `pin_prompt` | bool | true | override, can unset | Keep the first line of your prompt at the top after it scrolls out of view. Scroll back to the message to see the original. |
 
-Counts follow the order in which each kind of call first appeared. The current action shares the row with the counts. `+2` means two more calls are in flight. Failed calls count toward the total and have a red failure count. Expand the row to see each call and its result or error. Stopped calls and questions stay visible. An auto-reviewer's approval shows under its command when you expand the group.
+Counts follow the order in which each kind of call first appeared. The current action shares the row with the counts. `+2` means two more calls are in flight. Failed calls count toward the total, and a red number after the counts says how many failed; an amber one counts the calls the auto-reviewer or you declined, and a dim `2 approved` the approved ones. Expand the row to see each call and its result or error. Stopped calls and questions stay visible. A decision about a call (the auto-reviewer's or yours), a background command's end and a compaction stay in the group and show when you expand it.
 
 A file link still follows `[tui]` `file_links`. With mouse reporting off, use **Ctrl+T** or `/details` to show all individual calls and full diffs. Press **Ctrl+T** again to return to the compact view.
 
