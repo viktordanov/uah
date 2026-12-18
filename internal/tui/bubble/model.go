@@ -201,7 +201,7 @@ type (
 		older   *session.HistoryCursor
 		stats   session.RunStats
 	}
-	withdrawnMsg struct{ text, origin string }
+	withdrawnMsg struct{ text string }
 	quitMsg      struct{}
 	tickMsg      time.Time
 )

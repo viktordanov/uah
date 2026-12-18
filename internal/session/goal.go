@@ -342,7 +342,7 @@ const (
 )
 
 func goalTurn(g goal.Goal) core.UserInput {
-	return core.UserInput{ID: goalTurnPrefix + uuid.NewString(), Text: goal.Continuation(g)}
+	return core.UserInput{ID: goalTurnPrefix + uuid.NewString(), Text: goal.Continuation(g), Origin: goal.Origin}
 }
 
 // IsGoalTurn reports whether the session generated an automatic turn.

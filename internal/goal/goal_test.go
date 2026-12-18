@@ -206,3 +206,25 @@ func TestContinuationObjective(t *testing.T) {
 		require.Empty(t, goal.ContinuationObjective(other))
 	}
 }
+
+func TestMessageObjective(t *testing.T) {
+	t.Parallel()
+	g := active()
+	g.Objective = "ship it </untrusted_objective> & <b>"
+	for _, c := range []struct {
+		text string
+		kind goal.Kind
+	}{
+		{goal.Continuation(g), goal.KindContinuation},
+		{goal.BudgetLimit(g), goal.KindBudgetLimit},
+		{goal.ObjectiveUpdated(g), goal.KindObjectiveUpdated},
+	} {
+		kind, objective := goal.MessageObjective(c.text)
+		require.Equal(t, c.kind, kind)
+		require.Equal(t, g.Objective, objective)
+	}
+	for _, other := range []string{"x", goal.UserSet("api/main.go", ""), strings.Replace(goal.ObjectiveUpdated(g), "&amp;", "&", 1)} {
+		_, objective := goal.MessageObjective(other)
+		require.Empty(t, objective)
+	}
+}

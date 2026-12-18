@@ -209,11 +209,17 @@ func parseQuestions(arguments string) ([]engine.Question, error) {
 		}
 		seen[q.ID] = true
 		// The answer names the chosen option by its label, so two options
-		// with one label would leave unclear which the user chose.
+		// with one label would leave unclear which the user chose. The
+		// client's own choice for an answer in the user's words is "None of
+		// the above": an option with that label would put the model's
+		// description beside the user's words.
 		labels := map[string]bool{}
 		for _, o := range q.Options {
 			if labels[o.Label] {
 				return nil, fmt.Errorf("request_user_input requires a unique label for every option of question %q", q.ID)
+			}
+			if o.Label == engine.OtherAnswer {
+				return nil, fmt.Errorf("request_user_input: the label %q of question %q is the client's own; use another", engine.OtherAnswer, q.ID)
 			}
 			labels[o.Label] = true
 		}

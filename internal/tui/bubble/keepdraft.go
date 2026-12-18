@@ -27,9 +27,6 @@ type keptDraft struct {
 	session, view string
 	// ended says the questions closed, and their answer left the composer.
 	ended bool
-	// unstamped is a draft that goes without the user's stamp
-	// (state.RestoredDraft), which it stays when it comes back.
-	unstamped bool
 }
 
 // shownAgent is the agent the composer talks to: the agent view's, or ""
@@ -72,7 +69,6 @@ func (m *Model) keepDraft(prev string) []term.Cmd {
 	case ok && q.ID != prev && m.asking() == nil && (q.AgentID != "" || !m.st.Shell && state.SideDraft(m.composer.Value())):
 		m.kept = append(m.kept, keptDraft{
 			text: images.Join(m.composer.Value(), m.st.Attached), shell: m.st.Shell, session: m.st.SessionID, view: m.shownAgent(),
-			unstamped: m.st.DraftUnstamped(),
 		})
 		m.composer.Reset()
 		m.setShell(false)
@@ -115,7 +111,7 @@ func (m *Model) restoreDraft() []term.Cmd {
 		m.kept = slices.Delete(m.kept, i, i+1)
 		m.setShell(kept.shell)
 		var effects []state.Effect
-		m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept.text, Unstamped: kept.unstamped})
+		m.st, effects = state.Reduce(m.st, state.DraftRestored{Text: kept.text})
 
 		return m.apply(effects)
 	}
@@ -133,13 +129,12 @@ func (m Model) onDraftResult(msg term.Msg) (term.Model, term.Cmd) {
 	switch msg := msg.(type) {
 	case withdrawnMsg:
 		if k != nil {
-			k.text, k.unstamped = state.RestoredDraft(msg.text, msg.origin)
-			k.shell = false
+			k.text, k.shell = msg.text, false
 
 			return m, nil
 		}
 
-		return m.dispatch(state.DraftRestored{Text: msg.text, Origin: msg.origin, Message: true})
+		return m.dispatch(state.DraftRestored{Text: msg.text})
 	case state.ImageAttached:
 		if k != nil {
 			k.text = state.AttachTo(k.text, msg.Image)

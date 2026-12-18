@@ -30,18 +30,9 @@ type (
 		Err  error
 		Text string
 	}
-	// DraftRestored puts a message taken back into the composer with its
-	// images. Message says it comes from a message sent or queued (the
-	// queue, a rewind), with Origin, its user stamp: only the span the
-	// user wrote comes back as their draft, and a message without a stamp
-	// comes back whole, unstamped. Otherwise Unstamped is what the draft
-	// was when it was put aside.
-	DraftRestored struct {
-		Text      string
-		Origin    string
-		Message   bool
-		Unstamped bool
-	}
+	// DraftRestored puts a message taken back from the queue into the
+	// composer with its images.
+	DraftRestored struct{ Text string }
 )
 
 type (
@@ -76,12 +67,7 @@ func (s *State) onImages(ev any) (effects []Effect, ok bool) {
 
 		return insert(e.Text), true
 	case DraftRestored:
-		restored, unstamped := e.Text, e.Unstamped
-		if e.Message {
-			restored, unstamped = RestoredDraft(e.Text, e.Origin)
-		}
-		s.draftUnstamped = unstamped
-		text, imgs := images.Split(restored)
+		text, imgs := images.Split(e.Text)
 		s.Attached = imgs
 
 		return []Effect{EffSetDraft{Text: text}}, true
@@ -164,27 +150,3 @@ func (s *State) acceptImage(draft string, picked Suggestion) ([]Effect, bool) {
 
 	return []Effect{EffSetDraft{Text: draft[:at]}, EffAttachFile{Path: path, Text: picked.Label + " "}}, true
 }
-
-// RestoredDraft is the draft a message taken back gives, and whether it is
-// sent without the user's stamp. A stamped message gives the span the user
-// wrote, with the message's images: what followed (the MCP resources its
-// mentions attached, a hook's context) comes back when it is sent again.
-// A message without a valid stamp (an MCP prompt's text, a message whose
-// stamp the TUI did not see) comes back whole and stays unstamped.
-func RestoredDraft(text, origin string) (string, bool) {
-	span, ok := session.UserSpan(text, origin)
-	if !ok {
-		return text, true
-	}
-	if span == text {
-		return text, false
-	}
-	words, _ := images.Split(span)
-	_, imgs := images.Split(text)
-
-	return images.Join(strings.TrimRight(words, "\n"), imgs), false
-}
-
-// DraftUnstamped reports whether the composer's draft goes without the
-// user's stamp (RestoredDraft).
-func (s State) DraftUnstamped() bool { return s.draftUnstamped }

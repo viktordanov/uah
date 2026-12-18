@@ -22,6 +22,12 @@ const (
 	// a compaction's summary or note, a report or a hook's reason: what the
 	// agent read, untrusted.
 	EntryContext Kind = "context"
+	// EntryGoal is the objective of the thread's goal as the runtime last
+	// restated it to the agent, such as after the user edited it during a
+	// run. It is untrusted like context, but bounded as a user message is,
+	// so a restriction in a long objective is not cut away; only the
+	// newest is shown, since it supersedes the ones before.
+	EntryGoal Kind = "goal"
 )
 
 // Entry is one entry of a session's transcript.
@@ -36,7 +42,7 @@ type Entry struct {
 }
 
 func (l Limits) entryBytes(kind Kind) int {
-	if kind == EntryUser {
+	if kind == EntryUser || kind == EntryGoal {
 		return l.UserMessageBytes
 	}
 
@@ -108,20 +114,26 @@ func (t Transcript) since(from int, full bool) (entries []numbered, dropped int)
 // render writes the entries in Codex's numbered form within the budget:
 // the newest user messages that fit, after the first when task is set (in
 // a full transcript it is usually the task), and the newest tool entries
-// that fit. Each is cut in the middle when too long, and the left-out
-// entries, with the dropped ones, are counted at the top.
+// that fit, and the newest goal entry. Each is cut in the middle when too
+// long, and the left-out entries, with the dropped ones, are counted at the
+// top.
 func render(entries []numbered, dropped int, task bool, l Limits) string {
 	lines := make([]string, len(entries))
+	keep := make([]bool, len(entries))
 	var users, tools []int // newest first
+	goal := false
 	for i := len(entries) - 1; i >= 0; i-- {
 		lines[i] = line(entries[i], l)
-		if entries[i].Kind == EntryUser {
+		switch entries[i].Kind {
+		case EntryUser:
 			users = append(users, i)
-		} else {
+		case EntryGoal:
+			keep[i] = !goal // the objective in force; it bounds itself
+			goal = true
+		default:
 			tools = append(tools, i)
 		}
 	}
-	keep := make([]bool, len(entries))
 	if task && len(users) > 0 {
 		users = append([]int{users[len(users)-1]}, users[:len(users)-1]...)
 	}
@@ -184,6 +196,8 @@ func line(e numbered, l Limits) string {
 		return fmt.Sprintf("[%d] user: %s\n", e.at+1, text)
 	case EntryContext:
 		return fmt.Sprintf("[%d] context: %s\n", e.at+1, text)
+	case EntryGoal:
+		return fmt.Sprintf("[%d] goal: %s\n", e.at+1, text)
 	case EntryResult:
 		return fmt.Sprintf("[%d] tool %s result: %s\n", e.at+1, tool, text)
 	default:

@@ -357,20 +357,23 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 // messageEntries are a user-role message's entries: the span its stamp
 // says the user wrote, then the rest (the MCP resources its mentions
 // attached, a report, a hook's context) as context; all of it as context
-// when it has no user stamp. A goal's developer message (the user edited
-// the objective during a run) is context too, so a restriction in it
-// reaches the reviewer as soon as the main agent reads it. Other messages
+// when it has no user stamp. The runtime's goal messages (the user's edit
+// of the objective during a run, which reaches the agent as a developer
+// message, and a continuation turn, stamped goal.Origin) are goal
+// entries: the objective whole, so a restriction in it reaches the
+// reviewer as soon as the main agent reads it. Other developer messages
 // are left out.
 func messageEntries(m llm.Message) []review.Entry {
 	if m.Role == llm.RoleDeveloper {
-		if kind, _ := goal.Parse(m.Text); kind != goal.KindNone {
-			return []review.Entry{{Kind: review.EntryContext, Text: m.Text}}
-		}
-
-		return nil
+		return goalEntries(m.Text)
 	}
 	if m.Role != llm.RoleUser {
 		return nil
+	}
+	if m.Origin == goal.Origin {
+		if out := goalEntries(m.Text); out != nil {
+			return out
+		}
 	}
 	span, ok := session.UserSpan(m.Text, m.Origin)
 	if !ok {
@@ -392,6 +395,28 @@ func messageEntries(m llm.Message) []review.Entry {
 	}
 
 	return out
+}
+
+// goalEntries is the entry of one of the runtime's goal messages: the
+// objective it restates, without the template around it, or the whole
+// message when the objective does not read back. A long objective is cut
+// in the middle with a marker, as a user message is; either way it is
+// untrusted.
+func goalEntries(text string) []review.Entry {
+	kind, objective := goal.MessageObjective(text)
+	label := map[goal.Kind]string{
+		goal.KindObjectiveUpdated: "The user edited the goal objective during the run: ",
+		goal.KindContinuation:     "The goal continues, objective: ",
+		goal.KindBudgetLimit:      "The goal reached its token budget, objective: ",
+	}[kind]
+	switch {
+	case label == "":
+		return nil
+	case objective == "":
+		return []review.Entry{{Kind: review.EntryGoal, Text: strings.Clone(text)}}
+	default:
+		return []review.Entry{{Kind: review.EntryGoal, Text: label + objective}}
+	}
 }
 
 // identified is an entry with its identity in the view's chain.

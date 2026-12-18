@@ -126,15 +126,6 @@ func TestSession_QueuedStampsSurviveReopen(t *testing.T) {
 	require.NoError(t, err)
 	h = &harness{t: t, eng: eng, s: resumed}
 	h.until(isType[session.Idle])
-	// The TUI's queue gets the stamps too, so a message taken back from a
-	// restored queue keeps its own (state.RestoredDraft).
-	var shown []string
-	for _, e := range h.events {
-		if q, ok := e.(session.InputQueued); ok {
-			shown = append(shown, q.Input.Origin)
-		}
-	}
-	assert.Equal(t, []string{session.OriginUser, ""}, shown)
 	_, err = resumed.Submit("go")
 	require.NoError(t, err)
 	inputs := h.nextRun().req.Messages

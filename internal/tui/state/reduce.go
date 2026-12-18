@@ -24,9 +24,6 @@ func Reduce(s State, ev any) (State, []Effect) {
 	if _, ok := ev.(DraftCleared); ok {
 		ev = DraftChanged{}
 	}
-	if d, ok := ev.(DraftChanged); ok && strings.TrimSpace(d.Draft) == "" {
-		s.draftUnstamped = false // an empty composer starts a draft of the user's own
-	}
 	s, effects := reduce(s, ev)
 	s.follow()
 	s.fitHistory()
@@ -128,22 +125,17 @@ func (s *State) onEvent(ev core.Event) { //nolint:gocyclo // a dispatch switch o
 		s.AskerView, s.Finishing = "", false
 		s.SessionID, s.Resumed, s.Engine, s.Settings = e.ID, e.Resumed, e.Engine, e.Settings
 		s.Queue, s.Live, s.Busy, s.Quitting, s.Approvals, s.Questions, s.Reviewing, s.Goal = nil, nil, false, false, nil, nil, "", nil
-		s.origins, s.draftUnstamped = nil, false
 	case session.InstructionsLoaded:
 		s.Files = e.Files
 	case session.QuestionsAsked:
 		s.askQuestions(e)
 	case session.InputQueued:
-		s.Queue = append(s.Queue, Queued{ID: e.Input.ID, Text: e.Input.Text, Origin: e.Input.Origin, AfterTool: e.AfterTool})
-		s.noteOrigin(e.Input.ID, e.Input.Origin)
+		s.Queue = append(s.Queue, Queued{ID: e.Input.ID, Text: e.Input.Text, AfterTool: e.AfterTool})
 		s.Busy, s.Finishing = true, false
 	case session.InputSent:
 		s.Finishing = false
 		s.notePending(e.IDs)
-		for i, id := range e.IDs {
-			if len(e.Origins) == len(e.IDs) {
-				s.noteOrigin(id, e.Origins[i])
-			}
+		for _, id := range e.IDs {
 			i := slices.IndexFunc(s.Queue, func(q Queued) bool { return q.ID == id })
 			if i < 0 {
 				continue
@@ -243,10 +235,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		s.approvalSeen = false
 		s.toBottom()
 
-		e2 := EffSubmit{Text: s.withImages(text), Unstamped: s.draftUnstamped}
-		s.draftUnstamped = false
-
-		return *s, []Effect{e2}
+		return *s, []Effect{EffSubmit{Text: s.withImages(text)}}
 	case Steer:
 		text := strings.TrimSpace(e.Text)
 		if text == "" && len(s.Queue) > 0 {
@@ -263,10 +252,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		}
 		s.toBottom()
 
-		e2 := EffSteer{Text: s.withImages(text), When: e.When, Unstamped: s.draftUnstamped}
-		s.draftUnstamped = false
-
-		return *s, []Effect{e2}
+		return *s, []Effect{EffSteer{Text: s.withImages(text), When: e.When}}
 	case Esc:
 		if !s.Busy && !s.ShellRunning() && !s.ReviewRunning() {
 			return *s, nil
@@ -295,7 +281,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 		}
 		last := s.Queue[len(s.Queue)-1]
 
-		return *s, []Effect{EffWithdraw{ID: last.ID, Text: last.Text, Origin: last.Origin}}
+		return *s, []Effect{EffWithdraw{ID: last.ID, Text: last.Text}}
 	case ToggleDetails:
 		s.Details = !s.Details
 	case ToggleToolGroup:
@@ -417,12 +403,4 @@ func (s *State) resetTranscript() {
 	s.shells = nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()
-}
-
-// noteOrigin keeps a message's user stamp for a draft that takes it back.
-func (s *State) noteOrigin(id, origin string) {
-	if s.origins == nil {
-		s.origins = map[string]string{}
-	}
-	s.origins[id] = origin
 }

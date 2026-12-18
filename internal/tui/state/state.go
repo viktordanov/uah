@@ -27,9 +27,6 @@ const (
 type Queued struct {
 	ID   string
 	Text string
-	// Origin is the message's user stamp ("" for none), which the draft
-	// keeps when the message is taken back (DraftRestored).
-	Origin string
 	// AfterTool is a message held until the agent's tool call (enter).
 	AfterTool bool
 }
@@ -68,13 +65,6 @@ type Picker struct {
 
 // State is everything the TUI shows.
 type State struct {
-	// origins are the user stamps of the messages this session sent or
-	// queued, by ID, for a message put back in the composer.
-	origins map[string]string
-	// draftUnstamped says the composer holds a message taken back that no
-	// person wrote (an MCP prompt's text, a hook's context), so it is sent
-	// without the user's stamp, edited or not, until the composer empties.
-	draftUnstamped bool
 	// steering is set while a command sent with a steer key runs, with
 	// that key's timing (Steer.When), so /advisor ask's message goes as
 	// the key sends a message.
