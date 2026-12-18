@@ -107,7 +107,9 @@ func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
 		// The state directory lies under the test's $TMPDIR, a writable
 		// root, as an ephemeral session's does: the snapshot stays as it was.
 		fakellm.Reply{Commands: []string{fishTamper}},
-		fakellm.Reply{Escalated: []string{fishProbe("escalated.txt")}},
+		fakellm.Reply{Commands: []string{fishProbe("after.txt")}},
+		// An escalated command can keep a universal variable.
+		fakellm.Reply{Escalated: []string{fishProbe("escalated.txt") + "; set -U snap_saved yes"}},
 		fakellm.Reply{Text: "done"},
 	)
 	// The first run starts the snapshot, which the next commands read.
@@ -122,7 +124,7 @@ func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
 	assert.Equal(t, core.StatusOK, e.ev.finished().Status)
 
 	want := "tool\ninline x\nautoloaded\nhello\n"
-	for _, name := range []string{"sandboxed.txt", "escalated.txt"} {
+	for _, name := range []string{"sandboxed.txt", "after.txt", "escalated.txt"} {
 		got, err := os.ReadFile(filepath.Join(e.Workspace, name))
 		require.NoError(t, err, name)
 		assert.Equal(t, want, string(got), "%s sees the configuration", name)
@@ -130,7 +132,7 @@ func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
 	temp := session.TempDir(filepath.Join(e.StateDir, "sessions"), e.s.ID())
 	runs, err := os.ReadFile(filepath.Join(temp, "config-runs"))
 	require.NoError(t, err)
-	assert.Equal(t, "run\n", string(runs), "the configuration ran once, for the snapshot, not for each command")
+	assert.Equal(t, "run\nrun\n", string(runs), "the configuration ran for the snapshot and the escalated command, not the sandboxed ones")
 	shell := filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell")
 	entries, err := os.ReadDir(shell)
 	require.NoError(t, err)
@@ -138,6 +140,9 @@ func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
 	snapshot, err := os.ReadFile(filepath.Join(shell, entries[0].Name()))
 	require.NoError(t, err)
 	assert.NotContains(t, string(snapshot), "pwned")
+	universal, err := os.ReadFile(filepath.Join(e.cfg, "fish", "fish_variables"))
+	require.NoError(t, err)
+	assert.Contains(t, string(universal), "snap_saved")
 }
 
 func TestEmbedded_FishReadsItsConfigurationWhenTheSnapshotTimesOut(t *testing.T) {
