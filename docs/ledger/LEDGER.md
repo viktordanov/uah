@@ -336,9 +336,9 @@ Newest first. The hash is the commit that recorded the item done, usually the ch
 | 2026-09-24 | 2 | Sandbox phase 2: approvals, rules, configured approvals | Codex's escalation prompt, `prefix_rule` rules, "don't ask again" (7b5d5f51) |
 | 2026-09-24 | 1 | Quality pass | Lint for linux and darwin in CI, package audit in `architecture.md` (1f5ebd70) |
 
-### Local performance integration for v1.24.2
+### Performance integration for v1.24.2
 
-The application work followed `ledger/P17-resume` → `ledger/P18-workers` → `ledger/P19-storage`. The library work followed `ledger/P18-core` into local uah-core main. For the release, publish the reviewed core first and update the application pin from v0.15.1 using the [release guide](../releasing.md). Local integration tests use a temporary module override.
+The application work followed `ledger/P17-resume` → `ledger/P18-workers` → `ledger/P19-storage`. The library work followed `ledger/P18-core` into uah-core v0.15.2. Early integration tests used a temporary module override. The [release](#release-v1242) pins the public module.
 
 #### P17 · Session loading and history reuse
 
@@ -370,6 +370,17 @@ The application work followed `ledger/P17-resume` → `ledger/P18-workers` → `
 **Progress.**
 - 2026-12-18 · [Measurements and controls](P19-storage/README.md). UAH `1eafd60b` adds a covering index, scans summaries relative to one directory handle and reads listings in index order. Opening an unchanged 4,226-run library allocated 2.99 → 1.47 MiB. On long prompts the picker took 74 → 59 ms. A full rebuild cost about 11 ms more.
 - 2026-12-18 · Review corrections `1eafa2fb` and `1eaf2f0a` preserve the session selected by `--last` on tied activity, check timestamps in UTC and return startup errors after the picker closes. The regression tests failed on the previous code and passed after the fixes.
+
+### Release v1.24.2
+
+18 December 2026 · [Release notes and all benchmarks](https://github.com/viktordanov/uah/releases/tag/v1.24.2) · [Tagged commit `1eafb89e`](https://github.com/viktordanov/uah/commit/1eafb89ed82b49d1c435f1f794ffb69a6305ca43) · [Core v0.15.2](https://github.com/viktordanov/uah-core/releases/tag/v0.15.2) at [`1eaf1fa`](https://github.com/viktordanov/uah-core/commit/1eaf1faf2ed4e52abd0400e6e380670e5d9791a5)
+
+Cache previews and deletions explicitly release their locks before closing a file descriptor. The picker accepts a filter during startup. The transcript can fold finished runs, and Auto tracks which messages and answers came from the user. [Six alternating pairs](P19-storage/README.md#compared-with-v1240) compared the release sources with v1.24.0 on a warm 2,000-run fixture. Loading the picker took 19.66 → 10.40 ms and finding a session by ID took 18.65 → 3.60 ms. The [terminal](../design/P17-resume/README.md), [concurrent workers](P18-workers/README.md) and [SQLite](P19-storage/README.md) studies have separate baselines.
+
+- Core passed local checks and both builds in 38 s, then [CI](https://github.com/viktordanov/uah-core/actions/runs/50356627636) (2 min 22 s) and [Release](https://github.com/viktordanov/uah-core/actions/runs/50357143495) (2 min 19 s). The public Go module matched the tagged commit. All four archives contained the two binaries and license files.
+- With the public pin, a fresh clone built and passed 59 test packages in 3 min 10 s. The release commit passed the build, uncached race suite and vet in 3 min 57 s. Both lint targets, 44 documentation checks, storage benchmarks and the scoped review passed. The four local archives took 28 s in parallel. The host binary reported v1.24.2.
+- UAH passed [CI](https://github.com/viktordanov/uah/actions/runs/50361596938) (4 min 38 s) and [Memoria on main](https://github.com/viktordanov/uah/actions/runs/50361597038) (11 s), followed by [Release assets](https://github.com/viktordanov/uah/actions/runs/50362514287) (3 min 17 s) and [Memoria on the tag](https://github.com/viktordanov/uah/actions/runs/50362514400) (12 s). The [initial Linux test](https://github.com/viktordanov/uah/actions/runs/50359193484/job/155356488678) saw a busy lock on an immediate second pass. Holding a duplicate descriptor reproduced that failure. Five race-enabled runs of the lock and ownership checks passed after the fix. CI ran on the new commit without rerunning the failed job. The release did not change agentbench. The Go proxy returned the tagged application commit with core v0.15.2. The public Mac binary used Go 1.27.4 and the rehearsal used Go 1.27.5 with identical module versions and build flags.
+- Both published notes matched their drafts. All eight release archives matched the SHA-256 files and GitHub digests. Verification and distribution took 1 min 39 s after the UAH archive workflow. [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf403d80dfb9e339a9819edae864f71a3e6f74) passed strict audit, upgrade and test. The installed macOS binary refused a concurrent cleanup and accepted three immediate previews after the lock was released. Arch built `uah-bin 1.24.2-1` on x86-64. Both binaries matched the published downloads. At handoff only `PKGBUILD` and `.SRCINFO` were staged on `minima` for the [maintainer’s signature](../releasing-packages.md#3-build-on-arch-and-hand-off-the-signed-aur-push).
 
 ### Release v1.24.1
 
