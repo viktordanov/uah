@@ -334,8 +334,16 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 	case MCPListed:
 		s.showMCP(e)
 	case SessionsLoaded:
-		s.Mode, s.Picker = ModePicker, Picker{Sessions: e.Sessions, Local: e.Local}
-		s.Picker.scope(e.All, true)
+		p := Picker{Sessions: e.Sessions, Local: e.Local, LoadErr: e.Err}
+		all := e.All
+		if e.Startup {
+			if !s.Picker.Loading {
+				break // Esc has already started a new session.
+			}
+			p.Filter, all = s.Picker.Filter, s.Picker.All
+		}
+		p.scope(all, true)
+		s.Mode, s.Picker = ModePicker, p
 	case PickerToggleAll:
 		s.Picker.scope(!s.Picker.All, false)
 	case PickerCategory:
@@ -368,7 +376,7 @@ func (s *State) onIntent(ev any) (State, []Effect) { //nolint:gocyclo // a dispa
 
 		return *s, []Effect{EffOpenSession{ID: list[s.Picker.Selected].ID}}
 	case PickerCancel:
-		s.Mode = ModeChat
+		s.Mode, s.Picker.Loading = ModeChat, false
 		if s.SessionID == "" {
 			return *s, []Effect{EffOpenSession{}} // nothing chosen at startup: start a new session
 		}

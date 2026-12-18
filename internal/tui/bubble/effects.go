@@ -127,6 +127,10 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 		return func() term.Msg {
 			infos, err := m.deps.Sessions()
 			if err != nil {
+				if m.st.Picker.Loading {
+					return state.SessionsLoaded{Startup: true, Err: err}
+				}
+
 				return fail(err)
 			}
 			local := infos
@@ -134,7 +138,10 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 				local = session.InDir(infos, m.deps.Cwd)
 			}
 
-			return state.SessionsLoaded{Sessions: infos, Local: local, All: m.deps.AllSessions || m.deps.Cwd == ""}
+			return state.SessionsLoaded{
+				Sessions: infos, Local: local, All: m.deps.AllSessions || m.deps.Cwd == "",
+				Startup: m.st.Picker.Loading,
+			}
 		}
 	case state.EffLoadActivity:
 		if m.deps.Activity == nil {

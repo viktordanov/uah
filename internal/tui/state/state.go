@@ -54,6 +54,8 @@ type Totals struct {
 // Picker is the session list. Like Codex, it shows the sessions of the
 // current directory unless All is set.
 type Picker struct {
+	Loading        bool // the initial list is still being read
+	LoadErr        error
 	Local          []session.Info // sessions whose workspace is the current directory
 	Sessions       []session.Info // every session
 	All            bool
@@ -340,6 +342,8 @@ type (
 	// SessionsLoaded fills the picker. Local holds the current directory's
 	// sessions; All shows every session from the start.
 	SessionsLoaded struct {
+		Startup  bool // ignore the initial list if the user left the picker
+		Err      error
 		Sessions []session.Info
 		Local    []session.Info
 		All      bool

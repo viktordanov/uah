@@ -482,9 +482,14 @@ func (st *Styles) picker(s state.State, f Frame) string {
 	list := s.Picker.Filtered()
 	if len(list) == 0 {
 		empty := "  no sessions match"
-		if reviews > 0 && !s.Picker.Reviews && chats == 0 {
+		switch {
+		case s.Picker.Loading:
+			empty = "  Loading sessions…"
+		case s.Picker.LoadErr != nil:
+			empty = "  " + oneLine(s.Picker.LoadErr.Error())
+		case reviews > 0 && !s.Picker.Reviews && chats == 0:
 			empty = "  no chats here · → shows reviews"
-		} else if !s.Picker.All && s.Picker.Filter == "" {
+		case !s.Picker.All && s.Picker.Filter == "":
 			empty = "  no sessions in this directory · tab shows all · esc starts a new one"
 		}
 		if f.Height > len(lines)+2 {

@@ -216,6 +216,11 @@ func New(ctx context.Context, deps Deps) Model {
 	}
 
 	st := state.New(deps.Now())
+	if deps.Picker {
+		// The first keystrokes belong to the filter, even on a cold index.
+		st.Mode = state.ModePicker
+		st.Picker = state.Picker{Loading: true, All: deps.AllSessions || deps.Cwd == ""}
+	}
 	st.Details, st.Mouse, st.Title, st.Windows = deps.Details, deps.Mouse, deps.Title, deps.Windows
 	st.NoToolGroups, st.NoPromptPin = deps.NoToolGroups, deps.NoPromptPin
 	st.NoEditGroups, st.NoAdvisorGroups, st.NoAgentGroups = deps.NoEditGroups, deps.NoAdvisorGroups, deps.NoAgentGroups
