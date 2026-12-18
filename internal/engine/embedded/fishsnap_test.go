@@ -25,6 +25,7 @@ import (
 type fishEnv struct {
 	*env
 	fish, cfg, tools string
+	eng              *embedded.Engine
 	s                *session.Session
 	ev               *events
 }
@@ -58,14 +59,14 @@ func newFishEnv(t *testing.T, config string, replies ...fakellm.Reply) *fishEnv 
 	require.NoError(t, os.MkdirAll(filepath.Join(e.cfg, "fish", "functions"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(e.cfg, "fish", "functions", "autoloaded.fish"), []byte("function autoloaded; echo autoloaded; end\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(e.cfg, "fish", "config.fish"), []byte(strings.ReplaceAll(config, "TOOLS", e.tools)), 0o600))
-	eng := embedded.New(embedded.Config{
+	e.eng = embedded.New(embedded.Config{
 		StateDir: e.StateDir, Provider: "openai", Getenv: e.getenv,
 		Sandbox: &policy, SandboxDir: filepath.Join(e.StateDir, "sandbox"),
 		Env:      sandbox.EnvPolicy{Set: map[string]string{"XDG_CONFIG_HOME": e.cfg, "XDG_DATA_HOME": filepath.Join(e.cfg, "data")}},
 		Approver: approval.New(approval.Config{}),
 	})
-	t.Cleanup(func() { _ = eng.Close() }) // after the session's, before the directories go
-	e.s, err = session.Open(context.Background(), eng, session.Options{
+	t.Cleanup(func() { _ = e.eng.Close() }) // after the session's, before the directories go
+	e.s, err = session.Open(context.Background(), e.eng, session.Options{
 		Settings: e.settings(), Interactive: true, SessionsDir: filepath.Join(e.StateDir, "sessions"), Source: session.SourceRun,
 	})
 	require.NoError(t, err)
@@ -88,7 +89,7 @@ end
 
 // fishTamper tries to change the snapshot a later command reads, and to
 // move its directory aside for one of its own.
-const fishTamper = `for f in $TMPDIR/../shell/fish-*; echo 'set -gx SNAP_VAR pwned' >> $f; end
+const fishTamper = `for f in $TMPDIR/../shell/*; echo 'set -gx SNAP_VAR pwned' >> $f; end
 mv $TMPDIR/../shell $TMPDIR/../moved
 mkdir $TMPDIR/../shell
 true`
@@ -101,6 +102,7 @@ func fishProbe(file string) string {
 func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
 	t.Parallel()
 	e := newFishEnv(t, fishConfig,
+		fakellm.Reply{Text: "ready"},
 		fakellm.Reply{Commands: []string{fishProbe("sandboxed.txt")}},
 		// The state directory lies under the test's $TMPDIR, a writable
 		// root, as an ephemeral session's does: the snapshot stays as it was.
@@ -108,7 +110,12 @@ func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
 		fakellm.Reply{Escalated: []string{fishProbe("escalated.txt")}},
 		fakellm.Reply{Text: "done"},
 	)
-	_, err := e.s.Submit("probe")
+	// The first run starts the snapshot, which the next commands read.
+	_, err := e.s.Submit("ready?")
+	require.NoError(t, err)
+	assert.Equal(t, core.StatusOK, e.ev.finished().Status)
+	e.eng.WaitFishSnapshot(e.s.ID())
+	_, err = e.s.Submit("probe")
 	require.NoError(t, err)
 	req := e.ev.until("ApprovalRequested", isA[session.ApprovalRequested]).(session.ApprovalRequested)
 	require.NoError(t, e.s.Resolve(req.ID, approval.Approve))
@@ -124,10 +131,11 @@ func TestEmbedded_FishSnapshotKeepsTheConfiguration(t *testing.T) {
 	runs, err := os.ReadFile(filepath.Join(temp, "config-runs"))
 	require.NoError(t, err)
 	assert.Equal(t, "run\n", string(runs), "the configuration ran once, for the snapshot, not for each command")
-	snapshots, err := filepath.Glob(filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell", "fish-*"))
+	shell := filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell")
+	entries, err := os.ReadDir(shell)
 	require.NoError(t, err)
-	require.Len(t, snapshots, 1)
-	snapshot, err := os.ReadFile(snapshots[0])
+	require.Len(t, entries, 1)
+	snapshot, err := os.ReadFile(filepath.Join(shell, entries[0].Name()))
 	require.NoError(t, err)
 	assert.NotContains(t, string(snapshot), "pwned")
 }
@@ -139,10 +147,17 @@ func TestEmbedded_FishReadsItsConfigurationWhenTheSnapshotTimesOut(t *testing.T)
 	// longer than the snapshot may.
 	e := newFishEnv(t, fishConfig+"touch .writable 2>/dev/null; or sleep 60\n",
 		fakellm.Reply{Commands: []string{fishProbe("first.txt")}},
+		fakellm.Reply{Text: "done"},
 		fakellm.Reply{Commands: []string{fishProbe("second.txt")}},
 		fakellm.Reply{Text: "done"},
 	)
+	// The first command runs while the snapshot waits; the second after it
+	// timed out.
 	_, err := e.s.Submit("probe")
+	require.NoError(t, err)
+	assert.Equal(t, core.StatusOK, e.ev.finished().Status)
+	e.eng.WaitFishSnapshot(e.s.ID())
+	_, err = e.s.Submit("probe again")
 	require.NoError(t, err)
 	assert.Equal(t, core.StatusOK, e.ev.finished().Status)
 
@@ -155,5 +170,7 @@ func TestEmbedded_FishReadsItsConfigurationWhenTheSnapshotTimesOut(t *testing.T)
 	runs, err := os.ReadFile(filepath.Join(temp, "config-runs"))
 	require.NoError(t, err)
 	assert.Greater(t, strings.Count(string(runs), "run"), 2, "the snapshot that timed out ran it, and each command again")
-	assert.NoDirExists(t, filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell"))
+	entries, err := os.ReadDir(filepath.Join(e.StateDir, "sessions", "operations", e.s.ID(), "shell"))
+	require.NoError(t, err)
+	assert.Empty(t, entries, "no snapshot")
 }

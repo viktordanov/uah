@@ -96,3 +96,15 @@ func (e *Engine) HoldsConversation(id string) bool {
 
 // ReleaseIdleMemory runs the production idle callback without a timer.
 var ReleaseIdleMemory = (*Engine).releaseMemory
+
+// WaitFishSnapshot waits until the session's fish snapshot is taken or
+// failed.
+func (e *Engine) WaitFishSnapshot(id string) {
+	s := e.fish.get(id)
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
