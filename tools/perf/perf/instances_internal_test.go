@@ -7,11 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,11 +30,16 @@ var (
 	groupSize         = flag.Int("instances", 4, "number of concurrent processes (1-64)")
 	logSizeName       = flag.String("instances-size", "medium", "synthetic history size")
 	instanceTransport = flag.String("instances-transport", "openai", "loopback model (openai, codex-http or codex-ws)")
+	instanceThreshold = flag.Float64("instances-threshold", 0, "fail on relative regressions in full groups (0 disables, 0.25 means 25%)")
 )
 
 func TestConcurrentInstances(t *testing.T) {
-	if *beforeCLI == "" && *afterCLI == "" {
+	if *beforeCLI == "" && *afterCLI == "" && *instanceThreshold == 0 {
 		t.Skip("pass -instances-before and -instances-after to compare local binaries")
+	}
+	require.True(t, *instanceThreshold >= 0 && !math.IsInf(*instanceThreshold, 0), "use a finite, non-negative threshold")
+	if *instanceThreshold > 0 {
+		require.False(t, testing.Short(), "a regression check needs the full set of groups")
 	}
 	require.Contains(t, []string{"darwin", "linux"}, runtime.GOOS)
 	require.Contains(t, []string{"openai", "codex-http", "codex-ws"}, *instanceTransport)
@@ -84,19 +91,71 @@ func TestConcurrentInstances(t *testing.T) {
 			return
 		}
 	}
+	reportInstances(t, results, len(order)/2)
+}
+
+func reportInstances(t *testing.T, results map[string][]instanceSample, want int) {
+	t.Helper()
+	reports := make(map[string]*Report)
 	for _, label := range []string{"before", "after"} {
-		if len(results[label]) == 0 { // a subtest filter excluded this build
+		samples := results[label]
+		if *instanceThreshold > 0 {
+			require.Len(t, samples, want, "remove subtest filters for a regression check")
+		}
+		if len(samples) == 0 {
 			continue
 		}
-		var idle, peak, second, cpu []float64
-		for _, s := range results[label] {
-			idle = append(idle, s.FinalMiB)
-			peak = append(peak, s.SecondPeakMiB)
-			second = append(second, s.SecondMS)
-			cpu = append(cpu, s.CPUMS)
-		}
+		reports[label] = instanceReport(samples)
+		m := reports[label].Results[0].Metrics
 		t.Logf("%s (%d groups of %d) median final %.1f MiB, second peak %.1f MiB, second turn %.1f ms, total CPU %.1f ms",
-			label, len(idle), *groupSize, middle(idle), middle(peak), middle(second), middle(cpu))
+			label, len(samples), *groupSize, m["final_mb"], m["second_peak_mb"], m["second_ms"], m[metricCPU])
+	}
+	if *instanceThreshold > 0 {
+		changes := Compare(reports["before"], reports["after"], *instanceThreshold)
+		var table strings.Builder
+		WriteChanges(&table, changes, true)
+		t.Logf("\n%s", table.String())
+		require.Zero(t, Regressions(changes), "concurrent process regressions")
+	}
+}
+
+// Use the same floors as the scenario comparisons. The balanced run has an
+// even sample count, so take the mean of the two central observations.
+func instanceReport(samples []instanceSample) *Report {
+	var first, second, firstPeak, secondPeak, idle, final, cpu []float64
+	for _, s := range samples {
+		first = append(first, s.FirstMS)
+		second = append(second, s.SecondMS)
+		firstPeak = append(firstPeak, s.FirstPeakMiB)
+		secondPeak = append(secondPeak, s.SecondPeakMiB)
+		idle = append(idle, s.IdleMiB)
+		final = append(final, s.FinalMiB)
+		cpu = append(cpu, s.CPUMS)
+	}
+	s := samples[0]
+	r := Result{Name: fmt.Sprintf("instances/%s/%d", s.Transport, s.N), Metrics: map[string]float64{
+		"first_ms": middle(first), "second_ms": middle(second), metricCPU: middle(cpu),
+		"first_peak_mb": middle(firstPeak), "second_peak_mb": middle(secondPeak),
+		"idle_mb": middle(idle), "final_mb": middle(final),
+	}}
+	return &Report{Results: []Result{r}}
+}
+
+func TestInstanceComparison(t *testing.T) {
+	// A single spike, an increase exactly at the threshold and a change
+	// below the time floor must not hide a repeatable rise in CPU.
+	before := instanceSample{FirstMS: 2, SecondMS: 100, CPUMS: 200, FinalMiB: 50}
+	after := instanceSample{FirstMS: 4, SecondMS: 125, CPUMS: 260, FinalMiB: 50}
+	spike := after
+	spike.FinalMiB = 500
+	base := instanceReport([]instanceSample{before})
+	trial := instanceReport([]instanceSample{spike, before, after, after})
+	require.Equal(t, 50.0, trial.Results[0].Metrics["final_mb"])
+	changes := Compare(base, trial, 0.25)
+	require.Len(t, changes, 7)
+	require.Equal(t, 1, Regressions(changes))
+	for _, c := range changes {
+		require.Equal(t, c.Metric == metricCPU, c.Regression, "%s", c.Metric)
 	}
 }
 

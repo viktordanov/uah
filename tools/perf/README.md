@@ -93,6 +93,24 @@ Add `-short` before `-args` for one group per build. The full test runs candidat
 | `CPUMS` | Total CLI CPU including startup and shutdown. The model and test driver are outside the process totals. |
 | `WireBytes`, `SecondBytes` | Total bytes hashed over both turns and on the second turn alone. WebSocket message sizes exclude framing and transport compression. |
 
+To fail a run on a regression, add `-instances-threshold 0.25` for a 25% budget. The default of zero reports measurements only. A positive threshold requires all eight groups. Omit `-short` and subtest filters.
+
+The check compares medians across the four groups per build. It averages the two middle readings. The increase must exceed both the budget and the [absolute floor](#run-it) for that metric. It checks total CPU, both turn times, both memory peaks and both idle memory readings. The startup sample stays informational. Request hashes must always match.
+
+For example, run the same check at three worker counts on a quiet machine.
+
+```sh
+(
+  set -e
+  for n in 8 16 32; do
+    go test -count=1 -v -timeout=9m -run '^TestConcurrentInstances$' ./tools/perf/perf \
+      -args -instances-before "$BEFORE" -instances-after "$AFTER" \
+      -instances "$n" -instances-size medium -instances-transport codex-ws \
+      -instances-threshold 0.25
+  done
+)
+```
+
 For a useful comparison, try 16 small histories, eight medium and four large. Start smaller on a busy machine. Large groups can require several GiB of temporary disk and RAM, especially when the fake model reconstructs WebSocket history. Check available file descriptors before running 64 workers. Use the per-group JSON lines to check the spread before interpreting the medians. A digest mismatch fails the test. Inspect the input or compression change before comparing performance.
 
 If idle memory moved, run `memory` with `-memprofile` to find retained objects. If the peak moved, compare `load` and `turn` allocations. Keep the matching inputs, evidence and any tradeoff with the ledger item. Drop changes whose effect disappears on repeat or costs more elsewhere than they save.
