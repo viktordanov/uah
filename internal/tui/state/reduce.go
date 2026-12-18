@@ -217,6 +217,10 @@ func (s *State) finishRun(r core.Result) {
 		if s.Find != nil {
 			s.revealFolded(s.Find.Key()) // the match the search is on stays in view
 		}
+		if sel := s.Selection; sel != nil {
+			s.revealFolded(sel.Anchor.Key) // and so does a selection
+			s.revealFolded(sel.Head.Key)
+		}
 	}
 	s.Totals.Runs++
 	s.Totals.Add(r.Stats)

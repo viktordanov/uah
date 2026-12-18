@@ -115,7 +115,11 @@ func (sum *tailSum) include(s *state.State, it *state.Item, h int) {
 	sum.items++
 	// A new call also counts when it changes only the number on a
 	// collapsed header below the window.
-	if g := s.ToolGroup(it); g != nil && !g.Expanded {
+	if f := s.RunFold(it); f != nil && !f.Expanded {
+		// A closed run's header stands for its calls, a group's too.
+		sum.items += f.Calls.Count + f.Messages
+		sum.output += f.Calls.Failed + f.Calls.Denied + f.Calls.Approved
+	} else if g := s.ToolGroup(it); g != nil && !g.Expanded {
 		sum.items += g.Count - 1
 		sum.output += g.Failed + g.Denied + g.Approved
 	}

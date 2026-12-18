@@ -1,7 +1,6 @@
 package state
 
 import (
-	"strings"
 	"time"
 
 	"github.com/viktordanov/uah-core/run/core"
@@ -19,6 +18,7 @@ import (
 // is the item whose row carries the header, the fold's first item, drawn
 // even when the view hides that item (a turn); Last is its last item.
 type RunFold struct {
+	RunID       string
 	First, Last string
 	Expanded    bool
 	// Lead is the run's first fold, which says how long the run worked:
@@ -92,7 +92,7 @@ func (s *State) foldRun(runID string) {
 			continue
 		}
 		if first >= 0 && calls > 0 {
-			s.fold(first, last, lead, s.Items[end].Wall)
+			s.fold(runID, first, last, lead, s.Items[end].Wall)
 			lead = false
 		}
 		first, last, calls = -1, -1, 0
@@ -100,8 +100,8 @@ func (s *State) foldRun(runID string) {
 }
 
 // fold puts items first through last under one header.
-func (s *State) fold(first, last int, lead bool, wall time.Duration) {
-	f := &RunFold{First: s.Items[first].Key, Last: s.Items[last].Key, Lead: lead, Wall: wall}
+func (s *State) fold(runID string, first, last int, lead bool, wall time.Duration) {
+	f := &RunFold{RunID: runID, First: s.Items[first].Key, Last: s.Items[last].Key, Lead: lead, Wall: wall}
 	for i := first; i <= last; i++ {
 		s.Items[i].fold = f
 		s.Items[i].refolds++
@@ -190,23 +190,58 @@ func (s *State) revealFolded(key string) {
 	}
 }
 
-// refoldRange folds the runs that start in items [lo, hi) again, after a
-// page joined the transcript without the calls it shares with a newer
-// one: a fold built on the page could name a call that is now the newer
-// run's. Groups are rebuilt for the same reason (rebuildGroups).
+// refoldRange checks the folds in items [lo, hi) after a page joined the
+// transcript without the calls it shares with a newer one: a fold built
+// on the page can name a call that is now the newer run's. A fold whose
+// header and last item are still its own, with nothing else between,
+// stays, so a run cut short by a rewind keeps the fold it had; the runs
+// of the others fold again. Groups are rebuilt for the same reason
+// (rebuildGroups).
 func (s *State) refoldRange(lo, hi int) {
+	broken := map[string]bool{}
 	for i := lo; i < hi; i++ {
-		if s.Items[i].fold != nil {
+		if f := s.Items[i].fold; f != nil && !broken[f.RunID] && !s.whole(f) {
+			broken[f.RunID] = true
+		}
+	}
+	for id := range broken {
+		s.refoldRun(id)
+	}
+}
+
+// whole reports whether a fold's items are its own from its header to its
+// last item.
+func (s *State) whole(f *RunFold) bool {
+	first, ok := s.index.at(f.First)
+	if !ok {
+		return false
+	}
+	last, ok := s.index.at(f.Last)
+	if !ok || last < first {
+		return false
+	}
+	for i := first; i <= last; i++ {
+		if s.Items[i].fold != f {
+			return false
+		}
+	}
+
+	return true
+}
+
+// refoldRun folds a run again from its items, after one changed what it
+// is (a call ID used again by a question) or a page changed which items
+// it has. Items left with a fold of the run that no longer exists, such
+// as a dropped duplicate's neighbors, are freed first.
+func (s *State) refoldRun(runID string) {
+	for i := range s.Items {
+		if f := s.Items[i].fold; f != nil && f.RunID == runID {
 			s.Items[i].fold = nil
 			s.Items[i].refolds++
 			s.redrawn(i)
 		}
 	}
-	for i := lo; i < hi; i++ {
-		if it := &s.Items[i]; it.Kind == KindRun {
-			s.foldRun(strings.TrimPrefix(it.Key, "run:"))
-		}
-	}
+	s.foldRun(runID)
 }
 
 // recountFold redraws a fold's header after one of its items changed,

@@ -184,7 +184,9 @@ func (s *State) put(it Item) {
 		prior := s.Items[i].group
 		s.Items[i] = it
 		s.syncGroup(i, prior, marks{})
-		s.recountFold(&s.Items[i])
+		if f := s.Items[i].fold; f != nil {
+			s.refoldRun(f.RunID) // what the call is decides whether it folds
+		}
 		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)

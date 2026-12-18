@@ -170,3 +170,74 @@ func TestRunFoldEligibility(t *testing.T) {
 		}
 	}
 }
+
+func loadedRun(id string, evs ...core.Event) session.LoadedRun {
+	return session.LoadedRun{Record: uaharness.RunRecord{Complete: true, Result: runResult(id)}, Events: evs}
+}
+
+// A shell started in one run and reported in a later one ends its call
+// whichever page is read first.
+func TestRunFoldShellEndAcrossPages(t *testing.T) {
+	exit := 2
+	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit, Ran: "1m0s"})
+	require.NoError(t, err)
+	a := loadedRun("a", core.UserMessage{At: t0, ID: "m1", Text: "start it"},
+		called("bg", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "bg", At: t0},
+		core.ToolFinished{At: t0, CallID: "bg", Name: "Bash", OK: true},
+		core.AssistantMessage{At: t0, Text: "Started.", Final: true})
+	b := loadedRun("b", core.UserMessage{At: t0, ID: "m2", Text: "and now?"},
+		core.DeveloperMessage{At: t0, ID: "n1", Text: note},
+		core.AssistantMessage{At: t0, Text: "It failed.", Final: true})
+	check := func(s state.State) {
+		t.Helper()
+		call := item(t, s, "call:bg")
+		assert.Equal(t, "exited 2", call.Ended)
+		assert.True(t, call.Told)
+		f := s.RunFold(&s.Items[s.Order("call:bg")])
+		require.NotNil(t, f)
+		assert.Equal(t, 1, f.Calls.Failed)
+		n := item(t, s, "msg:n1")
+		assert.False(t, n.Routine, "the call says it now")
+	}
+	together, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{a, b}})
+	check(together)
+	paged, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{b}, OlderRuns: 1})
+	paged, _ = apply(paged, state.HistoryPrepended{Runs: []session.LoadedRun{a}})
+	check(paged)
+}
+
+// A call ID used again for a question leaves the earlier run's fold, and
+// a failed background launch never takes a shell's end.
+func TestRunFoldReusedCallsAndFailedLaunches(t *testing.T) {
+	s := liveRun(steeredRun(true))
+	s = fold(s, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"},
+		called("3", engine.QuestionToolName, `{"questions":[]}`))
+	q := item(t, s, "call:3")
+	assert.Nil(t, s.RunFold(&q), "a question stays in view")
+	assert.True(t, s.TranscriptVisible(&q))
+	f := s.RunFold(&s.Items[s.Order("call:1")])
+	require.NotNil(t, f)
+	assert.Equal(t, 2, f.Calls.Count, "the fold no longer counts it")
+
+	exit := 2
+	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "foo", State: engine.ShellExited, ExitCode: &exit})
+	require.NoError(t, err)
+	bg := `{"command":"foo","background":true}`
+	s = fold(inWorkspace(), called("1", "Bash", bg), core.ToolFinished{At: t0, CallID: "1", Name: "Bash", OK: true},
+		called("2", "Bash", bg), core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "exit 127"},
+		core.DeveloperMessage{At: t0, ID: "n1", Text: note})
+	assert.Equal(t, "exited 2", item(t, s, "call:1").Ended)
+	assert.Equal(t, "exit 127", item(t, s, "call:2").Detail, "the failed launch keeps its own failure")
+}
+
+// A shell that ends before its launch reports still lets the call finish.
+func TestRunFoldShellEndsBeforeItsLaunch(t *testing.T) {
+	s := fold(inWorkspace(), called("1", "Bash", `{"command":"true","background":true}`), core.ToolStarted{CallID: "1", At: t0},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "1", Command: "true", State: engine.ShellRunning, Started: t0},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "1", Command: "true", State: engine.ShellExited, Started: t0, Ended: t0.Add(time.Second)},
+		core.ToolFinished{At: t0, CallID: "1", Name: "Bash", OK: true})
+	it := item(t, s, "call:1")
+	assert.Equal(t, state.ToolOK, it.Tool)
+	assert.Equal(t, "exited 0", it.Ended)
+	assert.Equal(t, time.Second, it.Duration)
+}
