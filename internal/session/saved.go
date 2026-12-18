@@ -158,13 +158,16 @@ func (s *Session) saveQueue() {
 	}
 	var texts []string
 	var sizes []int
-	limited := false
+	var origins []string
+	limited, stamped := false, false
 	pending := s.clearPending
 	add := func(in core.UserInput) {
 		n := len(UserText(in.ID, in.Text))
 		limited = limited || n != len(in.Text)
+		stamped = stamped || in.Origin != ""
 		texts = append(texts, in.Text)
 		sizes = append(sizes, n)
+		origins = append(origins, in.Origin)
 	}
 	for _, job := range s.preparing.pending {
 		if job.input == nil {
@@ -183,16 +186,19 @@ func (s *Session) saveQueue() {
 	if !limited {
 		sizes = nil
 	}
-	if pending == s.savedClear && s.clearID == s.savedClearID && slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) {
+	if !stamped {
+		origins = nil
+	}
+	if pending == s.savedClear && s.clearID == s.savedClearID && slices.Equal(texts, s.savedQueue) && slices.Equal(sizes, s.savedQueueBytes) && slices.Equal(origins, s.savedOrigins) {
 		return
 	}
 	err := updateSidecar(s.sessionsDir, s.id, func(sc *Sidecar) bool {
-		sc.Queued, sc.QueuedUserBytes, sc.ClearPending, sc.ClearID = texts, sizes, pending, s.clearID
+		sc.Queued, sc.QueuedUserBytes, sc.QueuedOrigins, sc.ClearPending, sc.ClearID = texts, sizes, origins, pending, s.clearID
 
 		return true
 	})
 	if err == nil {
-		s.savedQueue, s.savedQueueBytes, s.savedClear, s.savedClearID = texts, sizes, pending, s.clearID
+		s.savedQueue, s.savedQueueBytes, s.savedOrigins, s.savedClear, s.savedClearID = texts, sizes, origins, pending, s.clearID
 	}
 	s.warnIf(err)
 }
@@ -207,7 +213,7 @@ func (s *Session) restoreQueue(sc Sidecar, err error) {
 	if sc.ClearPending {
 		s.clearID, s.savedClearID = sc.ClearID, sc.ClearID
 	}
-	s.savedQueueBytes = sc.QueuedUserBytes
+	s.savedQueueBytes, s.savedOrigins = sc.QueuedUserBytes, sc.QueuedOrigins
 	for i, text := range sc.Queued {
 		n := len(text)
 		if len(sc.QueuedUserBytes) != 0 {
@@ -216,7 +222,14 @@ func (s *Session) restoreQueue(sc Sidecar, err error) {
 				n = sc.QueuedUserBytes[i]
 			}
 		}
-		in := core.UserInput{ID: inputID(text, n, false), Text: text, Origin: UserOrigin(text, n, false)}
+		in := core.UserInput{ID: inputID(text, n, false), Text: text}
+		// Only the stamp the message had: a damaged list, or one that does
+		// not fit its text, vouches for nothing.
+		if len(sc.QueuedOrigins) == len(sc.Queued) {
+			if _, ok := UserSpan(text, sc.QueuedOrigins[i]); ok {
+				in.Origin = sc.QueuedOrigins[i]
+			}
+		}
 		s.queue = append(s.queue, in)
 		s.emit(InputQueued{At: time.Now(), Input: in})
 	}

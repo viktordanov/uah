@@ -30,7 +30,9 @@ func TestWithResources(t *testing.T) {
 	pasted.Label = images.Label(1)
 
 	text := images.Join("look at @docs:test://greeting and @docs:test://pixel, [Image #1] and @docs:test://missing", []images.Image{pasted})
-	got := withResources(context.Background(), m, store, text)
+	got, n := withResources(context.Background(), m, store, text)
+	words := "look at @docs:test://greeting and @docs:test://pixel, [Image #1] and @docs:test://missing"
+	assert.Equal(t, words, got[:n], "the user's words end where the resources start")
 	body, imgs := images.Split(got)
 	require.Len(t, imgs, 2)
 	assert.Equal(t, "[Image #2]", imgs[1].Label)
@@ -39,6 +41,12 @@ func TestWithResources(t *testing.T) {
 		"<resource server=\"docs\" uri=\"test://pixel\" mimeType=\"image/png\">[Image #2]</resource>\n"+
 		"<resource server=\"docs\" uri=\"test://missing\" error=\"resources/read failed:"), body)
 
-	assert.Equal(t, "mail me @ home or @someone:x", withResources(context.Background(), m, store, "mail me @ home or @someone:x"))
-	assert.Equal(t, "@docs:test://greeting", withResources(context.Background(), nil, store, "@docs:test://greeting"))
+	for _, tc := range []struct {
+		mg   *mcp.Manager
+		text string
+	}{{m, "mail me @ home or @someone:x"}, {nil, "@docs:test://greeting"}} {
+		got, n := withResources(context.Background(), tc.mg, store, tc.text)
+		assert.Equal(t, tc.text, got)
+		assert.Equal(t, len(tc.text), n)
+	}
 }

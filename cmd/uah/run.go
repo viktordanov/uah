@@ -158,7 +158,7 @@ func drive(ctx context.Context, s *session.Session, lines <-chan stdinLine, busy
 			if strings.TrimSpace(line.text) == "" || closing {
 				continue
 			}
-			if _, err := s.Submit(line.text); err != nil {
+			if _, err := s.SendUser(line.text, len(line.text), session.SendAfterRun); err != nil {
 				out.fail(fmt.Sprintf("failed to send a message from stdin: %v", err))
 
 				continue
@@ -223,7 +223,7 @@ func (o *runOutput) start(s *session.Session, prompt string, asGoal bool) error 
 		}
 		o.goalID, o.goalStatus = g.ID, g.Status
 	} else if prompt != "" {
-		if _, err := s.Submit(prompt); err != nil {
+		if _, err := s.SendUser(prompt, len(prompt), session.SendAfterRun); err != nil {
 			return fmt.Errorf("failed to send the prompt: %w", err)
 		}
 	}

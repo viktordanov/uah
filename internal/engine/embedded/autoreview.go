@@ -267,7 +267,7 @@ func sameResponse(id string, output []llm.Item, resp llm.Response) bool {
 // ID (a call adds itself). inInput says the item is in the request's
 // input, and ids counts the input's calls by ID: a stamped answer counts
 // only in the input, beside the one call there with its ID.
-func (t *transcript) itemEntriesLocked(item llm.Item, calls map[string]llm.ToolCall, inInput bool, ids map[string]int) []identified {
+func (t *transcript) itemEntriesLocked(item llm.Item, calls map[string]llm.ToolCall, inInput bool, ids callIDs) []identified {
 	switch v := item.Data.(type) {
 	case llm.Message:
 		var out []identified
@@ -288,7 +288,9 @@ func (t *transcript) itemEntriesLocked(item llm.Item, calls map[string]llm.ToolC
 			return nil
 		}
 
-		return t.resultEntriesLocked(v, calls[v.CallID], inInput && ids[v.CallID] == 1)
+		question := ids.question[v.CallID] || engine.IsAnswerOrigin(v.Origin)
+
+		return t.resultEntriesLocked(v, calls[v.CallID], inInput && ids.count[v.CallID] == 1, question)
 	}
 
 	return nil
@@ -304,7 +306,7 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 		firstAt int
 		same    = prevCount == 0
 		calls   = map[string]llm.ToolCall{}
-		ids     = map[string]int{} // how many calls of the input have each ID
+		ids     = callIDs{count: map[string]int{}, question: map[string]bool{}}
 	)
 	add := func(e review.Entry, identity ...string) {
 		h := sha256.New()
@@ -321,9 +323,12 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 			same = true
 		}
 	}
-	for _, item := range input {
+	for i, item := range slices.Concat(input, output) {
 		if v, ok := item.Data.(llm.ToolCall); ok && item.Type == llm.ItemToolCall {
-			ids[v.CallID]++
+			if i < len(input) {
+				ids.count[v.CallID]++
+			}
+			ids.question[v.CallID] = ids.question[v.CallID] || v.Name == engine.QuestionToolName
 		}
 	}
 	for i, item := range slices.Concat(input, output) {
@@ -365,9 +370,11 @@ func messageEntries(m llm.Message) []review.Entry {
 
 		return []review.Entry{{Kind: review.EntryContext, Text: m.Text}}
 	}
+	// The stamp names the user's words exactly: the MCP resources their
+	// mentions attached, a report or a hook's context follow it, as context.
 	var out []review.Entry
-	if words := mcp.WithoutResources(strings.Clone(span)); strings.TrimSpace(words) != "" {
-		out = append(out, review.Entry{Kind: review.EntryUser, Text: words})
+	if strings.TrimSpace(span) != "" {
+		out = append(out, review.Entry{Kind: review.EntryUser, Text: span})
 	}
 	if rest := strings.TrimSpace(m.Text[len(span):]); rest != "" {
 		out = append(out, review.Entry{Kind: review.EntryContext, Text: rest})
@@ -386,16 +393,18 @@ type identified struct {
 // resultEntriesLocked are a result's entries. A request_user_input result
 // stamped as the user's answer to that call (unique: the one call in the
 // input with its ID) is the user's answers, with the questions the call
-// asked, then its short result. Any other question's result is still what
+// asked, then its short result. Any other question's result (question:
+// a call in the request with its ID asked questions, or it carries an
+// answer's stamp, also when compaction left only the result) is still what
 // the main agent reads: the reviewer gets its text as the result,
 // untrusted, so a restriction in it is not lost. Other results are short.
-func (t *transcript) resultEntriesLocked(r llm.ToolResult, call llm.ToolCall, unique bool) []identified {
+func (t *transcript) resultEntriesLocked(r llm.ToolResult, call llm.ToolCall, unique, question bool) []identified {
 	short := identified{review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: cmp.Or(t.details[r.CallID], "done")}, []string{r.CallID}}
-	if call.Name != engine.QuestionToolName {
+	if !question {
 		return []identified{short}
 	}
 	text := resultText(r)
-	if unique && engine.AnsweredBy(r.Origin, call.Arguments, text) {
+	if call.Name == engine.QuestionToolName && unique && engine.AnsweredBy(r.Origin, call.Arguments, text) {
 		answer := cmp.Or(answersText(call.Arguments, text), text)
 
 		return []identified{{review.Entry{Kind: review.EntryUser, Text: answer}, []string{"answer", r.CallID, answer}}, short}
@@ -404,7 +413,16 @@ func (t *transcript) resultEntriesLocked(r llm.ToolResult, call llm.ToolCall, un
 		return []identified{short}
 	}
 
-	return []identified{{review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: text}, []string{r.CallID, text}}}
+	return []identified{{review.Entry{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: text}, []string{r.CallID, text}}}
+}
+
+// callIDs are the request's calls by ID: how many of the input's have
+// each, and whether any call in the request with it asked questions, so a
+// question's result shows its text even beside another tool's call with
+// its ID.
+type callIDs struct {
+	count    map[string]int
+	question map[string]bool
 }
 
 // answersText is a stamped result's answers with the questions its call

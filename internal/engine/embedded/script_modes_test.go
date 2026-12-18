@@ -259,7 +259,7 @@ func TestAutoReviewStampsSurviveReopen(t *testing.T) {
 	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
 	require.NoError(t, err)
 	ev := &events{t: t, s: s}
-	_, err = s.Submit("Plan the migration in Notes")
+	_, err = s.SendUser("Plan the migration in Notes", len("Plan the migration in Notes"), session.SendAfterRun)
 	require.NoError(t, err)
 	asked := ev.until("QuestionsAsked", isA[session.QuestionsAsked]).(session.QuestionsAsked)
 	require.NoError(t, s.AnswerQuestions(asked.ID, engine.Answers{
@@ -280,7 +280,7 @@ func TestAutoReviewStampsSurviveReopen(t *testing.T) {
 		require.NoError(t, err)
 		defer s.Close()
 		ev := &events{t: t, s: s}
-		_, err = s.Submit(text)
+		_, err = s.SendUser(text, len(text), session.SendAfterRun)
 		require.NoError(t, err)
 		ev.finished()
 		all := reviews()

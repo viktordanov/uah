@@ -131,6 +131,12 @@ func AnswerOrigin(arguments, result string) string {
 	return answerOrigin + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
+// IsAnswerOrigin reports whether origin is an answer's stamp, for any
+// question: only the question tool's result translator writes one.
+func IsAnswerOrigin(origin string) bool {
+	return strings.HasPrefix(origin, answerOrigin)
+}
+
 // AnsweredBy reports whether a result's Origin says the user answered the
 // call with these arguments with this text.
 func AnsweredBy(origin, arguments, result string) bool {

@@ -77,14 +77,14 @@ func (m Model) runMCP(e state.Effect) (term.Cmd, bool) {
 // and adds them after its text, as Claude Code attaches them: a
 // <resource> block each, images attached. A resource that cannot be read
 // says why in its block, so the message still goes.
-func withResources(ctx context.Context, mg *mcp.Manager, store *images.Store, text string) string {
+func withResources(ctx context.Context, mg *mcp.Manager, store *images.Store, text string) (string, int) {
 	if mg == nil || !strings.Contains(text, "@") {
-		return text
+		return text, len(text)
 	}
 	body, imgs := images.Split(text)
 	mentions := mcp.Mentions(body, mg.Names())
 	if len(mentions) == 0 {
-		return text
+		return text, len(text)
 	}
 	attach := attacher(store, &imgs)
 	blocks := make([]string, 0, len(mentions))
@@ -93,7 +93,9 @@ func withResources(ctx context.Context, mg *mcp.Manager, store *images.Store, te
 		blocks = append(blocks, mcp.ResourceBlock(mn.Server, mn.URI, r, err, attach))
 	}
 
-	return images.Join(strings.TrimRight(body, "\n")+"\n\n"+strings.Join(blocks, "\n"), imgs)
+	words := strings.TrimRight(body, "\n")
+
+	return images.Join(words+"\n\n"+strings.Join(blocks, "\n"), imgs), len(words)
 }
 
 // attacher stores an MCP image for the message and labels it after the

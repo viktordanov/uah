@@ -215,6 +215,7 @@ type Session struct {
 	modelBusy       bool
 	savedQueue      []string // what the sidecar keeps as Queued
 	savedQueueBytes []int    // matching original submission lengths
+	savedOrigins    []string // matching user stamps
 	savedClear      bool     // last clear_pending written with the queue
 	savedClearID    string
 	savedHeld       []string // what the sidecar keeps as Held
@@ -515,10 +516,25 @@ func (s *Session) Send(text string, when When) (core.UserInput, error) {
 
 // SendWithContext preserves the length of the original request when a
 // child note follows it. A zero length identifies a hook continuation.
+// Like Send and Submit, it sends a message no person wrote here, such as a
+// subagent's task or an MCP prompt: it carries no user stamp (SendUser).
 func (s *Session) SendWithContext(text string, userBytes int, when When) (core.UserInput, error) {
-	if strings.TrimSpace(text) == "" {
+	return s.send(cmdSubmit{text: text, when: when, userBytes: userBytes, authored: -1})
+}
+
+// SendUser sends a message a person wrote: the user typed or steered it, in
+// the TUI, to a child, or as `uah run`'s prompt. Its first authored bytes
+// are theirs (the rest, such as the MCP resources its mentions attached,
+// are not), and the message carries the user's stamp (OriginUser), the only
+// user input the auto-reviewer trusts.
+func (s *Session) SendUser(text string, authored int, when When) (core.UserInput, error) {
+	return s.send(cmdSubmit{text: text, when: when, userBytes: len(text), authored: min(max(authored, 0), len(text))})
+}
+
+func (s *Session) send(c cmdSubmit) (core.UserInput, error) {
+	if strings.TrimSpace(c.text) == "" {
 		return core.UserInput{}, errors.New("the message is empty")
 	}
 
-	return call[core.UserInput](s, cmdSubmit{text: text, when: when, userBytes: userBytes})
+	return call[core.UserInput](s, c)
 }
