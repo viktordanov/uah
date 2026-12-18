@@ -468,3 +468,78 @@ func TestRunFoldStayOnAMatch(t *testing.T) {
 	it := item(t, s, key)
 	assert.True(t, s.TranscriptVisible(&it), "open around the match")
 }
+
+// TestRunFoldKeepsItsRowsWhenARowChanges: a row of a finished run that
+// changes and stays in its fold, as a subagent's that still works, keeps
+// the fold: no other row is drawn again, and the header only when its
+// counts change.
+func TestRunFoldKeepsItsRowsWhenARowChanges(t *testing.T) {
+	evs := steeredRun(true)
+	spawn := engine.AgentUpdated{At: t0, ID: "a1", Nickname: "Ada", State: engine.AgentRunning, Started: t0, CallID: "1", Task: "look"}
+	s := liveRun(append(evs[:4:4], append([]core.Event{spawn}, evs[4:]...)...))
+	i := s.Order("agent:a1")
+	require.GreaterOrEqual(t, i, 0)
+	f := s.RunFold(&s.Items[i])
+	require.NotNil(t, f, "the subagent's row is in the run's fold")
+	versions := func() map[string]int {
+		v := map[string]int{}
+		for _, it := range s.Items {
+			v[it.Key] = it.Version
+		}
+
+		return v
+	}
+	before := versions()
+
+	s = fold(s, engine.AgentActivity{At: t0, ID: "a1", Event: core.ToolCalled{At: t0, CallID: "x1", Name: "Bash", Label: "ls"}})
+
+	assert.Same(t, f, s.RunFold(&s.Items[i]), "the same fold")
+	after := versions()
+	for key, v := range before {
+		if key != "agent:a1" {
+			assert.Equal(t, v, after[key], "%s is not drawn again", key)
+		}
+	}
+
+	// A call that fails late changes the header's count, so the header
+	// is drawn again, and still no other row.
+	failed := f.Calls.Failed
+	before = versions()
+	s = fold(s, core.ToolFinished{At: t0, CallID: "3", Name: "Bash", OK: false, Detail: "exit 2"})
+
+	assert.Same(t, f, s.RunFold(&s.Items[i]), "the same fold")
+	assert.Equal(t, failed+1, f.Calls.Failed)
+	after = versions()
+	for key, v := range before {
+		if key != f.First && key != "call:3" {
+			assert.Equal(t, v, after[key], "%s is not drawn again", key)
+		}
+	}
+	assert.Greater(t, after[f.First], before[f.First], "the header is drawn again")
+}
+
+// TestRunFoldHiddenDrawsNothingAgain: with folds off, a run that finishes
+// still folds, for when they are turned on, but draws no row again for it.
+func TestRunFoldHiddenDrawsNothingAgain(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+		s.NoRunFolds = off
+		for _, e := range steeredRun(true) {
+			s = fold(s, e)
+		}
+		i := s.Order("call:1")
+		require.GreaterOrEqual(t, i, 0)
+		version := s.Items[i].Version
+
+		s = fold(s, core.RunFinished{At: t0.Add(41 * time.Minute), Result: runResult("r1")})
+
+		if off {
+			assert.Equal(t, version, s.Items[i].Version, "no row is drawn again")
+			assert.Nil(t, s.RunFold(&s.Items[i]))
+			s.NoRunFolds = false
+		} else {
+			assert.Greater(t, s.Items[i].Version, version)
+		}
+		require.NotNil(t, s.RunFold(&s.Items[i]), "folded when folds show")
+	}
+}

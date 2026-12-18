@@ -112,33 +112,94 @@ func (s *State) refold(runID string, now bool) {
 
 		return // what is folded stays folded until then
 	}
+	var f *RunFold
+	if ok {
+		f = s.planFold(runID, lo, hi, end)
+	}
+	if s.sameFold(runID, f, lo, hi) {
+		return // the same items: only the header's counts can change
+	}
 	expanded := s.unfold(runID)
-	if !ok {
+	if f == nil {
 		return
 	}
-	f := &RunFold{RunID: runID, Expanded: expanded, Wall: s.Items[end].Wall}
-	folds := func(it *Item) bool {
-		// A call ID a later run uses again keeps the earlier run's place,
-		// and an answer the model went on from is a message like others.
-		return (foldable(it) || it.Kind == KindAssistant) && (it.run == "" || it.run == "run:"+runID)
-	}
+	f.Expanded = expanded
 	for i := lo; i < hi; i++ {
-		if folds(&s.Items[i]) {
+		if s.foldsIn(&s.Items[i], runID) {
+			s.setFoldOf(i, f)
+		}
+	}
+}
+
+// foldsIn reports whether the run folds the item. A call ID a later run
+// uses again keeps the earlier run's place, and an answer the model went
+// on from is a message like others.
+func (s *State) foldsIn(it *Item, runID string) bool {
+	return (foldable(it) || it.Kind == KindAssistant) && (it.run == "" || it.run == "run:"+runID)
+}
+
+// planFold is the fold of the run's items [lo, hi), not yet set on them,
+// or nil for work without a call, which stays as it is.
+func (s *State) planFold(runID string, lo, hi, end int) *RunFold {
+	f := &RunFold{RunID: runID, Wall: s.Items[end].Wall}
+	for i := lo; i < hi; i++ {
+		if s.foldsIn(&s.Items[i], runID) {
 			f.count(&s.Items[i])
 		}
 	}
 	if f.Calls.Count == 0 {
-		return // work without a call stays as it is
+		return nil
 	}
 	head := s.foldHead(lo, hi)
 	for i := lo; i < hi; i++ {
-		if folds(&s.Items[i]) {
-			if f.First == "" && i >= head {
-				f.First = s.Items[i].Key
-			}
-			s.setFoldOf(i, f)
+		if it := &s.Items[i]; s.foldsIn(it, runID) && i >= head {
+			f.First = it.Key
+
+			break
 		}
 	}
+
+	return f
+}
+
+// sameFold updates the run's fold in place, and reports so, when planned
+// folds the very items it folds under the same header: as when a row in a
+// finished run changes, such as a subagent's that still works. Then no
+// row is drawn again, but the header when its counts changed.
+func (s *State) sameFold(runID string, planned *RunFold, lo, hi int) bool {
+	if planned == nil {
+		return false
+	}
+	var old *RunFold
+	from, to := s.foldRange(runID)
+	for i := from; i < to; i++ {
+		it := &s.Items[i]
+		in := i >= lo && i < hi && s.foldsIn(it, runID)
+		has := it.fold != nil && it.fold.RunID == runID
+		if in != has || has && old != nil && it.fold != old {
+			return false
+		}
+		if has {
+			old = it.fold
+		}
+	}
+	if old == nil || old.First != planned.First {
+		return false
+	}
+	if old.Wall != planned.Wall || !sameCounts(&old.Calls, &planned.Calls) || old.Messages != planned.Messages {
+		old.Wall, old.Calls, old.Messages = planned.Wall, planned.Calls, planned.Messages
+		if i, ok := s.index.at(old.First); ok {
+			s.redrawn(i)
+		}
+	}
+
+	return true
+}
+
+// sameCounts reports whether two folds' calls count the same.
+func sameCounts(a, b *ToolGroup) bool {
+	return a.Count == b.Count && a.Failed == b.Failed && a.Denied == b.Denied && a.Approved == b.Approved &&
+		a.Added == b.Added && a.Removed == b.Removed && slices.Equal(a.Counts, b.Counts)
 }
 
 // count adds a folded item to the header's counts.
@@ -178,12 +239,7 @@ func (s *State) foldHead(lo, hi int) int {
 // fold was open. A page holds whole runs, so the items are between the
 // run's own two; without them, any item can be.
 func (s *State) unfold(runID string) bool {
-	lo, hi := 0, len(s.Items)
-	if start, ok := s.index.at("run:" + runID); ok {
-		if end, ok := s.index.at("done:" + runID); ok && end > start {
-			lo, hi = start, end
-		}
-	}
+	lo, hi := s.foldRange(runID)
 	expanded := false
 	for i := lo; i < hi; i++ {
 		if f := s.Items[i].fold; f != nil && f.RunID == runID {
@@ -195,11 +251,27 @@ func (s *State) unfold(runID string) bool {
 	return expanded
 }
 
-// setFoldOf puts item i in a fold, or takes it out with nil.
+// foldRange is where the run's folded items can be: between the run's
+// own two items, as a page holds whole runs; without them, anywhere.
+func (s *State) foldRange(runID string) (lo, hi int) {
+	if start, ok := s.index.at("run:" + runID); ok {
+		if end, ok := s.index.at("done:" + runID); ok && end > start {
+			return start, end
+		}
+	}
+
+	return 0, len(s.Items)
+}
+
+// setFoldOf puts item i in a fold, or takes it out with nil. A view that
+// shows no folds (details, or folds off) draws nothing of it, so nothing
+// is drawn again; a change of either draws the transcript anew.
 func (s *State) setFoldOf(i int, f *RunFold) {
 	s.Items[i].fold = f
-	s.Items[i].refolds++
-	s.redrawn(i)
+	if !s.Details && !s.NoRunFolds {
+		s.Items[i].refolds++
+		s.redrawn(i)
+	}
 }
 
 // marked reports whether the selection or a search match is in items
