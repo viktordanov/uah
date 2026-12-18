@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -195,16 +196,28 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 		{Kind: review.EntryResult, Tool: "mcp__x__y", Text: "done"},
 	}, tr.snapshot().Entries)
 
-	note := compaction.OrphanNoteText(answered("q", plan.Result()))
-	send(tr, llm.Request{Input: []llm.Item{userItem(note), userItem(compaction.OrphanNoteText(answered("b", plan.Result())))}}, llm.Response{})
-	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: want}}, tr.snapshot().Entries, "a compaction's note of the answer")
+	history := []llm.Item{
+		{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleSystem, Text: "system"}},
+		callItem("q", engine.QuestionToolName, modelArgs), userItem("steer"), item(answered("q", plan.Result())),
+	}
+	rec, err := compaction.NewRecordCovering(history, 1, "summary", compaction.TriggerAuto, "m", time.Now())
+	require.NoError(t, err)
+	note, err := compaction.Apply(history, rec)
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(note, func(it llm.Item) bool {
+		m, ok := it.Data.(llm.Message)
+		return ok && strings.Contains(m.Text, "Answer") || ok && strings.Contains(m.Text, `"answers"`)
+	}), "the result became a note")
+	send(tr, llm.Request{Input: note}, llm.Response{})
+	assert.Empty(t, tr.snapshot().Entries, "a compaction's note of a result whose call it covered is uah's")
 }
 
 // TestTranscript_AnswerOccurrences: answers are matched by occurrence, as
 // inputs are. Two questions under one call ID with the same answers keep
 // their own question each; a result of another tool under that ID earns
 // none; and an input that repeats a note's text, such as a hook's report
-// after a /clear, is that input, not the note.
+// after a /clear, is that input, not the note; and an answer recorded
+// after the request was sent does not count for it.
 func TestTranscript_AnswerOccurrences(t *testing.T) {
 	tr := newTranscript(review.Limits{})
 	ask := func(q string) engine.QuestionPlan {
@@ -232,11 +245,15 @@ func TestTranscript_AnswerOccurrences(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Question: Read the inbox?\nYes: Go ahead.\nAnswer: Yes", "Question: Send the drafts?\nYes: Go ahead.\nAnswer: Yes"}, answers)
 
-	send(tr, llm.Request{Input: []llm.Item{userItem(compaction.OrphanNoteText(result))}}, llm.Response{})
-	assert.Len(t, tr.snapshot().Entries, 1, "a compaction's note: the latest answer")
-	tr.input(1, session.InjectedIDPrefix+"report", compaction.OrphanNoteText(result))
-	send(tr, llm.Request{Input: []llm.Item{userItem(compaction.OrphanNoteText(result))}}, llm.Response{})
-	assert.Empty(t, tr.snapshot().Entries, "the report that repeats it")
+	later := newTranscript(review.Limits{})
+	early, late := answeredItem(t, "q", first), answeredItem(t, "q", second)
+	early.Sequence, late.Sequence = 5, 7
+	later.record("", early)
+	later.record("", late)
+	later.seenLocked(sentRequest{input: []llm.Item{callItem("q", engine.QuestionToolName, "{}"), item}, turn: "t", seq: 6})
+	later.stored("t", llm.Response{})
+	require.Len(t, later.snapshot().Entries, 3)
+	assert.Equal(t, "Question: Read the inbox?\nYes: Go ahead.\nAnswer: Yes", later.snapshot().Entries[1].Text, "not the answer recorded after the request")
 }
 
 // TestTranscript_InOrder shows the request's entries in its order,

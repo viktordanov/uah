@@ -267,9 +267,13 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// records them, before any request can carry them, and takes a request
 	// as its view when the store records the response, before the
 	// prefetcher starts its calls' decisions.
-	// A fork's inherited history and a reopened session's are in the log;
-	// the run's first inputs follow it.
-	view.seed(s.history, s.cuts.Hides)
+	// A reopened session's history is in the log; the run's first inputs
+	// follow it. A subagent's history is its parent model's words, and a
+	// fork's holds them after the parent's, so a subagent records only
+	// what its runs submit.
+	if !isSubagent(string(s.id)) {
+		view.seed(s.history, s.cuts.Hides)
+	}
 	view.seed(s.early, s.cuts.Hides)
 	viewID := s.store.AddObserver(view.record)
 	snapshotID := s.store.AddObserver(prefetch.snapshot)

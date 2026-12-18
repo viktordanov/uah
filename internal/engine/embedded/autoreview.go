@@ -23,7 +23,6 @@ import (
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
-	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
@@ -69,9 +68,11 @@ const (
 // newer text of uah's. A message no recorded input explains is left out.
 // The answers to the agent's questions are the user's when the store
 // recorded the question's completed job (the questions the user saw, after
-// any hook's change, and the answers): a request's result, or a
-// compaction's note of it, counts only with that call ID and that exact
-// text.
+// any hook's change, and the answers): a request_user_input result in the
+// request counts only with that call ID and that exact text, matched to
+// the jobs as messages are to inputs. A compaction's note of a result
+// whose call it covered is uah's, as the summary is. Only what the store
+// recorded before the request was sent counts.
 //
 // It also holds the session's review conversation, which continues across
 // the session's runs while the view only grows (Base).
@@ -87,9 +88,9 @@ type transcript struct {
 	pending []sentRequest
 	runs    uint64
 	// answers are the verified answers to the agent's questions, by the
-	// digest of the result or note that carries them, each key's oldest
-	// first; answerOrder is their keys in the order recorded.
-	answers     map[[sha256.Size]byte][]string
+	// digest of the result that carries them, each key's oldest first;
+	// answerOrder is their keys in the order recorded, one per answer.
+	answers     map[[sha256.Size]byte][]recordedAnswer
 	answerOrder [][sha256.Size]byte
 	// details are the calls' short results, by call ID.
 	details map[string]string
@@ -111,8 +112,16 @@ type transcript struct {
 // loses (withImages), and the user's words in it, if any.
 type recordedInput struct {
 	id         string
+	seq        sessionstore.Sequence
 	text, bare [sha256.Size]byte
 	user       *review.Entry
+}
+
+// recordedAnswer is an answered question's text for the reviewer, and the
+// store sequence of its job's status.
+type recordedAnswer struct {
+	seq  sessionstore.Sequence
+	text string
 }
 
 // sentRequest is a turn request's input, with its response's ID and
@@ -121,7 +130,10 @@ type sentRequest struct {
 	input, output []llm.Item
 	id            string
 	turn          coresession.TurnID
-	run           uint64
+	// seq is the store's last sequence when the request was sent, 0 when
+	// unknown.
+	seq sessionstore.Sequence
+	run uint64
 }
 
 func newTranscript(limits review.Limits) *transcript {
@@ -167,8 +179,7 @@ func (t *transcript) seed(items []sessionstore.Item, hides func(uint64) bool) {
 }
 
 // answered records the answers of a completed request_user_input job,
-// keyed by the result the request carries and by a compaction's note of
-// it.
+// keyed by the result the request carries.
 func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.ToolCallStatus) {
 	for _, op := range status.Operations {
 		if op.Type != operation.TypeRemoteJob || op.Status != operation.StatusCompleted {
@@ -186,22 +197,22 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 		if text == "" {
 			continue
 		}
+		text = review.Entry{Kind: review.EntryUser, Text: text}.Bounded(t.limits).Text
 		result := llm.ToolResult{CallID: status.CallID, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: state.TerminalResult}}}
 		t.mu.Lock()
 		if seq == 0 || seq > t.lastSeq {
 			t.lastSeq = max(t.lastSeq, seq)
-			t.answerLocked(resultKey(result), text)
-			t.answerLocked(sha256.Sum256([]byte(compaction.OrphanNoteText(result))), text)
+			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text})
 		}
 		t.mu.Unlock()
 	}
 }
 
-func (t *transcript) answerLocked(key [sha256.Size]byte, text string) {
+func (t *transcript) answerLocked(key [sha256.Size]byte, a recordedAnswer) {
 	if t.answers == nil {
-		t.answers = map[[sha256.Size]byte][]string{}
+		t.answers = map[[sha256.Size]byte][]recordedAnswer{}
 	}
-	t.answers[key] = append(t.answers[key], text)
+	t.answers[key] = append(t.answers[key], a)
 	t.answerOrder = append(t.answerOrder, key)
 	if drop := len(t.answerOrder) - keepAnswers; drop > 0 {
 		for _, k := range t.answerOrder[:drop] {
@@ -232,7 +243,7 @@ func resultKey(r llm.ToolResult) [sha256.Size]byte {
 
 // input records an external input.
 func (t *transcript) input(seq sessionstore.Sequence, id, text string) {
-	in := recordedInput{id: id, text: sha256.Sum256([]byte(text))}
+	in := recordedInput{id: id, seq: seq, text: sha256.Sum256([]byte(text))}
 	bare, _ := images.Split(text)
 	in.bare = sha256.Sum256([]byte(bare))
 	if words, _ := images.Split(userWords(id, text)); words != "" {
@@ -331,7 +342,7 @@ func (t *transcript) openRun() (seen func(context.Context, llm.Request, llm.Resp
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		if !closed {
-			t.seenLocked(sentRequest{input: req.Input, output: resp.Output, id: resp.ID, turn: cursor.TurnID, run: run})
+			t.seenLocked(sentRequest{input: req.Input, output: resp.Output, id: resp.ID, turn: cursor.TurnID, seq: cursor.Sequence, run: run})
 		}
 	}
 	end = func() {
@@ -377,13 +388,13 @@ func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 		} else if !sameResponse(p.id, p.output, resp) {
 			continue
 		}
-		t.viewLocked(p.input, p.output)
+		t.viewLocked(p.input, p.output, p.seq)
 		t.pending = nil
 
 		return
 	}
 	if slices.ContainsFunc(resp.Output, func(it llm.Item) bool { return it.Type == llm.ItemToolCall }) {
-		t.viewLocked(nil, nil)
+		t.viewLocked(nil, nil, 0)
 		t.pending = nil
 	}
 }
@@ -397,8 +408,9 @@ func sameResponse(id string, output []llm.Item, resp llm.Response) bool {
 	return len(output) == 0 || &output[0] == &resp.Output[0] || reflect.DeepEqual(output, resp.Output)
 }
 
-// viewLocked makes the request's input and output the view.
-func (t *transcript) viewLocked(input, output []llm.Item) {
+// viewLocked makes the request's input and output the view, with what the
+// store recorded up to seq (0: all of it).
+func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Sequence) {
 	prev, prevCount := t.chain, t.count
 	var (
 		chain   [sha256.Size]byte
@@ -424,15 +436,13 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 		}
 	}
 	items := slices.Concat(input, output)
-	users, inputs := t.usersLocked(input)
-	answers := t.answersLocked(items, inputs)
+	users := t.usersLocked(input, seq)
+	answers := t.answersLocked(items, seq)
 	for i, item := range items {
 		switch v := item.Data.(type) {
 		case llm.Message:
 			if e := users[i]; e != nil {
 				add(*e, e.Text)
-			} else if answer := answers[i]; answer != "" {
-				add(review.Entry{Kind: review.EntryUser, Text: answer}, "note", answer) // a compaction's note of an answered question
 			}
 		case llm.ToolCall:
 			if item.Type != llm.ItemToolCall {
@@ -471,9 +481,9 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 
 // usersLocked are the user's entries of the input's user-role messages,
 // by index: each message is the latest recorded input with its text, n
-// messages with one text the last n inputs with it. inputs are the indexes
-// of the messages that are recorded inputs, the user's or not.
-func (t *transcript) usersLocked(input []llm.Item) (users map[int]*review.Entry, inputs map[int]bool) {
+// messages with one text the last n inputs with it, of those recorded up
+// to seq (0: all).
+func (t *transcript) usersLocked(input []llm.Item, seq sessionstore.Sequence) map[int]*review.Entry {
 	at := map[[sha256.Size]byte][]int{} // the input indexes of each text
 	for i, item := range input {
 		if m, ok := item.Data.(llm.Message); ok && item.Type == llm.ItemMessage && m.Role == llm.RoleUser {
@@ -482,36 +492,35 @@ func (t *transcript) usersLocked(input []llm.Item) (users map[int]*review.Entry,
 		}
 	}
 	if len(at) == 0 {
-		return nil, nil
+		return nil
 	}
 	recorded := map[[sha256.Size]byte][]*review.Entry{} // oldest first; nil for uah's
 	for _, in := range t.inputs {
+		if seq != 0 && in.seq > seq {
+			continue // recorded after the request was sent
+		}
 		recorded[in.text] = append(recorded[in.text], in.user)
 		if in.bare != in.text {
 			recorded[in.bare] = append(recorded[in.bare], in.user)
 		}
 	}
-	users, inputs = map[int]*review.Entry{}, map[int]bool{}
+	users := map[int]*review.Entry{}
 	for d, indexes := range at {
 		ins := recorded[d]
 		for j, i := range indexes {
-			if k := latest(len(ins), len(indexes), j); k >= 0 {
-				inputs[i] = true
-				if ins[k] != nil {
-					users[i] = ins[k]
-				}
+			if k := latest(len(ins), len(indexes), j); k >= 0 && ins[k] != nil {
+				users[i] = ins[k]
 			}
 		}
 	}
 
-	return users, inputs
+	return users
 }
 
-// answersLocked are the verified answers the items carry, by index: a
-// result of a request_user_input call, and a user-role message no recorded
-// input explains, a compaction's note of one. Each is the latest answer
-// recorded with its text: n with one text are the last n answers with it.
-func (t *transcript) answersLocked(items []llm.Item, inputs map[int]bool) map[int]string {
+// answersLocked are the verified answers the items' request_user_input
+// results carry, by index: each is the latest answer recorded up to seq
+// (0: all) with its text, n with one text the last n answers with it.
+func (t *transcript) answersLocked(items []llm.Item, seq sessionstore.Sequence) map[int]string {
 	if len(t.answers) == 0 {
 		return nil
 	}
@@ -528,19 +537,14 @@ func (t *transcript) answersLocked(items []llm.Item, inputs map[int]bool) map[in
 				d := resultKey(v)
 				at[d] = append(at[d], i)
 			}
-		case llm.Message:
-			if item.Type == llm.ItemMessage && v.Role == llm.RoleUser && !inputs[i] {
-				d := sha256.Sum256([]byte(v.Text))
-				at[d] = append(at[d], i)
-			}
 		}
 	}
 	answers := map[int]string{}
 	for d, indexes := range at {
-		recorded := t.answers[d]
+		recorded := slices.DeleteFunc(slices.Clone(t.answers[d]), func(a recordedAnswer) bool { return seq != 0 && a.seq > seq })
 		for j, i := range indexes {
 			if k := latest(len(recorded), len(indexes), j); k >= 0 {
-				answers[i] = recorded[k]
+				answers[i] = recorded[k].text
 			}
 		}
 	}

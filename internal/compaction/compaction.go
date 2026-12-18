@@ -489,15 +489,9 @@ func detachOrphans(items []llm.Item) []llm.Item {
 	return out
 }
 
-// orphanNote carries the output of a tool call that the summary covers.
+// orphanNote carries the output of a tool call that the summary covers. A
+// message carries text only, so an image is named, not sent.
 func orphanNote(r llm.ToolResult) llm.Item {
-	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleUser, Text: OrphanNoteText(r)}}
-}
-
-// OrphanNoteText is the text of the user-role message that carries the
-// output of a tool call the summary covers. A message carries text only,
-// so an image is named, not sent.
-func OrphanNoteText(r llm.ToolResult) string {
 	var text []string
 	for _, o := range r.Output {
 		switch o.Kind {
@@ -508,7 +502,10 @@ func OrphanNoteText(r llm.ToolResult) string {
 		}
 	}
 
-	return fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n"))
+	return llm.Item{Type: llm.ItemMessage, Data: llm.Message{
+		Role: llm.RoleUser,
+		Text: fmt.Sprintf("Output of the earlier tool call %s, which the summary covers:\n%s", r.CallID, strings.Join(text, "\n")),
+	}}
 }
 
 // CoverableKeeping is Coverable leaving the last calls tool calls, with
