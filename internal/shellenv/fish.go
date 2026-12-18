@@ -75,7 +75,8 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 
 // fishDumpCommand prints every variable, with its flags and its values
 // escaped for fish (PWD first, which set --names leaves out), then every
-// event handler in the order fish runs them, then every function that
+// event handler in the order fish runs them, then the resource limits,
+// then every function that
 // is loaded or fish's own: its name and, with details,
 // where it came from and, unless fish loads it from a file named for it
 // in fish_function_path or it is fish's own, its definition. It empties
@@ -96,6 +97,9 @@ for __uah_n in (set --names)
 end
 printf '\x1d'
 functions --handlers
+printf '\x1d'
+ulimit -a
+ulimit -H -a
 printf '\x1d'
 set -l __uah_path $fish_function_path
 set -g fish_function_path
@@ -141,6 +145,9 @@ type fishState struct {
 	// handlers is what functions --handlers lists: each event's handlers,
 	// in the order they run.
 	handlers string
+	// limits are the soft and hard resource limits (ulimit -a), which a
+	// snapshot cannot set: one that differs keeps the configuration.
+	limits string
 }
 
 const pathVar = "PATH"
@@ -180,11 +187,12 @@ func fishDump(ctx context.Context, run FishRun, args []string, details bool) (fi
 func parseFishDump(out string) (fishState, bool) {
 	body, _, complete := strings.Cut(out, "\x1c")
 	vars, rest, ok := strings.Cut(body, "\x1d")
-	handlers, funcs, ok2 := strings.Cut(rest, "\x1d")
-	if !complete || !ok || !ok2 {
+	handlers, rest, ok2 := strings.Cut(rest, "\x1d")
+	limits, funcs, ok3 := strings.Cut(rest, "\x1d")
+	if !complete || !ok || !ok2 || !ok3 {
 		return fishState{}, false
 	}
-	state := fishState{vars: map[string]fishVar{}, funcs: map[string]fishFunc{}, handlers: handlers}
+	state := fishState{vars: map[string]fishVar{}, funcs: map[string]fishFunc{}, handlers: handlers, limits: limits}
 	for record := range strings.SplitSeq(vars, "\x1e") {
 		if record == "" {
 			continue
@@ -307,10 +315,16 @@ func (s fishState) differs(got fishState, snapshot string) string {
 	if got.handlers != s.handlers {
 		return "event handlers"
 	}
+	if got.limits != s.limits {
+		return "resource limits"
+	}
 	// A function the snapshot defines comes from it; any other, such as
 	// one the configuration did not change, from where it came before, if
 	// it is loaded yet: one a file defines beside the function it is named
-	// for loads with that function.
+	// for loads with that function. A function file the configuration
+	// loaded loads again when a command calls it, and runs its top-level
+	// code again; fish cannot list which it loaded without loading the
+	// others.
 	for name, f := range s.funcs {
 		g, ok := got.funcs[name]
 		if !ok && f.body == "" {

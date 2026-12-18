@@ -139,6 +139,12 @@ func TestFishSnapshotRefusesAConfigurationThatChangesDirectory(t *testing.T) {
 	require.ErrorIs(t, err, shellenv.ErrFishSnapshot)
 }
 
+func TestFishSnapshotRefusesAConfigurationThatSetsALimit(t *testing.T) {
+	t.Parallel()
+	_, err := shellenv.FishSnapshot(t.Context(), configured(t, "ulimit -S -n 100\n"), writeTo(t.TempDir()))
+	require.ErrorIs(t, err, shellenv.ErrFishSnapshot)
+}
+
 func TestFishSnapshotRefusesAFunctionThatAsksForItsFile(t *testing.T) {
 	t.Parallel()
 	_, err := shellenv.FishSnapshot(t.Context(), configured(t, "function here; echo (status dirname); end\n"), writeTo(t.TempDir()))
