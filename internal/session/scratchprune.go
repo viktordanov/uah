@@ -59,6 +59,7 @@ type ScratchItem struct {
 	Reason     string    `json:"reason,omitempty"`
 	Removed    int64     `json:"removed_bytes"`
 	scratch    string
+	took       bool        // a removal took an entry, also one with no bytes
 	activity   time.Time   // the session family's activity at discovery
 	tree       scratchTree // the scratch as discovery measured it
 }
@@ -211,11 +212,16 @@ type scratchTree struct {
 	entries int
 	bytes   int64
 	last    time.Time
+	// changed is the newest change time (ctime) of an entry that is not
+	// a directory. Unlike the modification time, no process can set it
+	// back, so a file replaced by one of the same size and an older time
+	// still changes it.
+	changed time.Time
 }
 
 // same reports whether t and u describe the same directory as it was.
 func (t scratchTree) same(u scratchTree) bool {
-	return t.dir == u.dir && t.entries == u.entries && t.bytes == u.bytes && t.last.Equal(u.last)
+	return t.dir == u.dir && t.entries == u.entries && t.bytes == u.bytes && t.last.Equal(u.last) && t.changed.Equal(u.changed)
 }
 
 // scratchBytes counts the bytes of regular files, each file once however
@@ -223,6 +229,11 @@ func (t scratchTree) same(u scratchTree) bool {
 type scratchBytes struct {
 	seen  map[diskIdentity]bool
 	bytes int64
+	// changed is the newest change time a measurement saw (scratchTree).
+	changed time.Time
+	// removed reports whether a removal took any entry, also one with
+	// no bytes, such as a link or an empty directory.
+	removed bool
 	// since is when the removal's measurement began: an entry changed
 	// since then, such as by a process that outlived its session, stops
 	// the removal. A file whose other link it removed changed too.
@@ -259,7 +270,7 @@ func measureScratch(ctx context.Context, dir *os.File) (scratchTree, error) {
 	}
 	var count scratchBytes
 	tree.entries, err = measureScratchDir(ctx, dir, tree.dir.device, skip, &count, &tree.last)
-	tree.bytes = count.bytes
+	tree.bytes, tree.changed = count.bytes, count.changed
 
 	return tree, err
 }
@@ -311,8 +322,11 @@ func measureScratchDir(ctx context.Context, dir *os.File, device int64, skip dis
 		if !e.IsDir() && e.ModTime().After(*last) {
 			*last = e.ModTime()
 		}
+		if changed := statChanged(st); !e.IsDir() && changed.After(count.changed) {
+			count.changed = changed
+		}
 		switch {
-		case e.IsDir() && id.device != device:
+		case e.IsDir() && (id.device != device || crossesMount(dir, e.Name())):
 			errs = append(errs, errScratchMount)
 		case e.IsDir():
 			child, err := openDiskChild(dir, e.Name(), true)
@@ -376,7 +390,7 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 func (out *ScratchPrune) noteEmptied(sessions *os.File, idx cacheIndex, at time.Time) error {
 	var ids []string
 	for _, item := range out.Items {
-		if item.scratch == TempDirName && (item.Action == cacheDeleted || item.Action == cacheInterrupted && item.Removed > 0) {
+		if item.scratch == TempDirName && (item.Action == cacheDeleted || item.Action == cacheInterrupted && item.took) {
 			ids = append(ids, item.Session)
 		}
 	}
@@ -443,7 +457,7 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 		return nil
 	}
 	removed, err := removeScratch(dir, since, current)
-	item.Removed, item.Action = removed, cacheDeleted
+	item.Removed, item.took, item.Action = removed.bytes, removed.removed, cacheDeleted
 	switch {
 	case errors.Is(err, errScratchChanged) && ctx.Err() == nil:
 		item.Action, item.Reason = cacheInterrupted, scratchChanged
@@ -569,7 +583,7 @@ func openScratchIn(op *os.File, scratch string) (*os.File, error) {
 	switch {
 	case perr != nil || err != nil:
 		err = cmp.Or(perr, err)
-	case diskID(parent).device != diskID(info).device:
+	case diskID(parent).device != diskID(info).device || crossesMount(op, scratch):
 		err = errScratchMount
 	default:
 		return dir, nil
@@ -583,23 +597,23 @@ func openScratchIn(op *os.File, scratch string) (*os.File, error) {
 // managed cache, and returns the bytes of the regular files it unlinked,
 // counted as measureScratch counts them. It never follows a link, and it
 // stops when current reports a change.
-func removeScratch(dir *os.File, since time.Time, current func() bool) (int64, error) {
+func removeScratch(dir *os.File, since time.Time, current func() bool) (scratchBytes, error) {
+	count := scratchBytes{since: since}
 	var st unix.Stat_t
 	if err := unix.Fstat(int(dir.Fd()), &st); err != nil {
-		return 0, err
+		return count, err
 	}
 	runtime.KeepAlive(dir)
 	if err := searchable(dir, st); err != nil {
-		return 0, err
+		return count, err
 	}
 	skip, err := managedCacheID(dir)
 	if err != nil {
-		return 0, err
+		return count, err
 	}
-	count := scratchBytes{since: since}
 	err = removeDirEntries(dir, st, skip, &count, current)
 
-	return count.bytes, err
+	return count, err
 }
 
 func removeScratchEntry(parent *os.File, name string, device int64, skip diskIdentity, count *scratchBytes, current func() bool) error {
@@ -616,6 +630,14 @@ func removeScratchEntry(parent *os.File, name string, device int64, skip diskIde
 	if !current() {
 		return errScratchChanged
 	}
+	// current can take a while: look again just before the removal.
+	before := st
+	if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return ignoreGone(err)
+	}
+	if st.Dev != before.Dev || st.Ino != before.Ino {
+		return errScratchChanged
+	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		if !count.seen[id] && !time.Unix(st.Ctim.Unix()).Before(count.since) {
 			return errScratchChanged // new or changed since the scratch was measured
@@ -623,13 +645,14 @@ func removeScratchEntry(parent *os.File, name string, device int64, skip diskIde
 		if err := unix.Unlinkat(fd, name, 0); err != nil {
 			return ignoreGone(err)
 		}
+		count.removed = true
 		if st.Mode&unix.S_IFMT == unix.S_IFREG {
 			count.add(id, st.Size, st.Nlink > 1)
 		}
 
 		return nil
 	}
-	if id.device != device {
+	if id.device != device || crossesMount(parent, name) {
 		return errScratchMount
 	}
 	child, err := openDiskChild(parent, name, true)
@@ -642,7 +665,12 @@ func removeScratchEntry(parent *os.File, name string, device int64, skip diskIde
 		return err
 	}
 
-	return ignoreGone(unix.Unlinkat(fd, name, unix.AT_REMOVEDIR))
+	if err := unix.Unlinkat(fd, name, unix.AT_REMOVEDIR); err != nil {
+		return ignoreGone(err)
+	}
+	count.removed = true
+
+	return nil
 }
 
 // removeDirEntries empties the directory child but its entry whose

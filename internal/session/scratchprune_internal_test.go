@@ -239,7 +239,8 @@ func TestRemoveScratchStopsWhenTheSessionChanges(t *testing.T) {
 	since := time.Now()
 	removed, err := removeScratch(f, since, func() bool { calls++; return calls <= 1 })
 	require.ErrorIs(t, err, errScratchChanged)
-	assert.Equal(t, int64(2), removed, "one entry goes before the change is seen")
+	assert.Equal(t, int64(2), removed.bytes, "one entry goes before the change is seen")
+	assert.True(t, removed.removed)
 	left, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Len(t, left, 3)
@@ -248,8 +249,24 @@ func TestRemoveScratchStopsWhenTheSessionChanges(t *testing.T) {
 	defer again.Close()
 	removed, err = removeScratch(again, since, func() bool { return true })
 	require.NoError(t, err)
-	assert.Equal(t, int64(4), removed)
+	assert.Equal(t, int64(4), removed.bytes)
 	assert.FileExists(t, filepath.Join(dir, cacheRoot, "keep"))
+}
+
+func TestRemoveScratchReportsRemovalsWithoutBytes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		require.NoError(t, os.Symlink("/nonexistent", filepath.Join(dir, name)))
+	}
+	f, err := os.Open(dir)
+	require.NoError(t, err)
+	defer f.Close()
+	calls := 0
+	removed, err := removeScratch(f, time.Now(), func() bool { calls++; return calls <= 1 })
+	require.ErrorIs(t, err, errScratchChanged)
+	assert.Zero(t, removed.bytes)
+	assert.True(t, removed.removed, "a link went, so the session lost scratch")
 }
 
 func TestRemoveScratchStopsAtAFileChangedSinceTheMeasurement(t *testing.T) {
@@ -305,6 +322,20 @@ func TestPruneScratchRevalidatesUnderTheLocks(t *testing.T) {
 	assert.FileExists(t, filepath.Join(temp, "bin", "app"))
 	require.NoError(t, os.Remove(filepath.Join(temp, "fresh")))
 	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+
+	// A file replaced by one of the same size, its old time kept, changes
+	// only its change time.
+	app := filepath.Join(temp, "bin", "app")
+	out = scratchPass(t, state, policy, func() {
+		before, err := os.Lstat(app)
+		require.NoError(t, err)
+		cacheWrite(t, app+".new", "HELLO")
+		require.NoError(t, os.Chtimes(app+".new", before.ModTime(), before.ModTime()))
+		require.NoError(t, os.Rename(app+".new", app))
+		require.NoError(t, os.Chtimes(filepath.Dir(app), before.ModTime(), before.ModTime()))
+	})
+	assert.Equal(t, cacheChanged, scratchItem(t, out, rel).Reason, "a file replaced after discovery")
+	assert.FileExists(t, app)
 
 	// A session that names this one as its parent after discovery joins
 	// its family, whose locks the cleanup must then hold too.
