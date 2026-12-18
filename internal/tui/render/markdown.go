@@ -2,6 +2,7 @@ package render
 
 import (
 	"image/color"
+	"sync"
 
 	"charm.land/lipgloss/v2"
 
@@ -19,11 +20,29 @@ func (st *Styles) markdownLines(text string, w int, first, rest string) []string
 	return st.markdown.Render(citations.Strip(text), w, first, rest)
 }
 
+// citedStream is a citations.Stream that frames drawn at once can share.
+type citedStream struct {
+	mu sync.Mutex
+	s  citations.Stream
+}
+
+// strip is citations.Strip of a streaming answer's text, which each frame
+// strips only from where the last one stopped while the text grows.
+func (c *citedStream) strip(text string) string {
+	if c == nil {
+		return citations.Strip(text)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.s.Strip(text)
+}
+
 // assistantLines draws both views. Streaming is independent of Final,
 // which tells a final answer from an intermediate message.
 func (st *Styles) assistantLines(it *state.Item, w int, first, rest string) []string {
 	if it.Streaming {
-		return st.linkWords(st.markdown.RenderStreaming(citations.Strip(it.Text), w, first, rest), it.Links)
+		return st.linkWords(st.markdown.RenderStreaming(st.cited.strip(it.Text), w, first, rest), it.Links)
 	}
 
 	return st.linkWords(st.markdownLines(it.Text, w, first, rest), it.Links)

@@ -163,10 +163,10 @@ func agentDoing(it state.Item) string {
 // screen, with a blank line above each.
 func (st *Styles) activeAgents(s state.State, w int) []string {
 	var out []string
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if state.Working(it) {
 			out = append(out, "")
-			out = append(out, st.agentLines(it, w, s.Now)...)
+			out = append(out, st.agentLines(*it, w, s.Now)...)
 		}
 	}
 

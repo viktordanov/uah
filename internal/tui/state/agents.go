@@ -80,7 +80,7 @@ func subTool(it *Item, callID string, fn func(*Item)) {
 // listAgents lists the session's subagents with their state.
 func listAgents(s *State) {
 	var b strings.Builder
-	for _, it := range s.Agents() {
+	for it := range s.EachAgent {
 		if b.Len() > 0 {
 			b.WriteString("\n")
 		}

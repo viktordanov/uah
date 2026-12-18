@@ -89,7 +89,7 @@ func (s *State) restorePage(e HistoryPrepended) (State, []Effect) {
 		delete(s.archive.cold, it.Key)
 		if agent, ok := s.archive.agents[it.Key]; ok {
 			agent.fold, agent.refolds = it.fold, agent.refolds+1 // the fold the page was read into
-			it = agent
+			it = *agent
 			delete(s.archive.agents, it.Key)
 		}
 		if _, exists := s.index.at(it.Key); exists {
