@@ -41,7 +41,7 @@ uah is a pure core with well-organized infrastructure around it, not layered DDD
 | `internal/compaction/eval` | Measures what a compaction strategy does to one model request. Pure. |
 | `internal/compaction/evalrun` | Runs that evaluation on recorded sessions, for the hidden `uah compaction eval`. |
 | `internal/contextprep` | Context preparation: the Markdown modules whose front matter says when they apply (built in with `go:embed`, a library, and the user's and the project's), the blocks that join them (the environment, the sandbox, the workspace, the agent files, the harness), and the one message that joins the blocks. Module checks run through a `Checker` the caller gives it, in a sandbox. |
-| `internal/shellenv` | The shell commands run in (`$SHELL`, else the login shell from the user database, else `/bin/sh`) and what a stripped environment lacks: a UTF-8 locale and the user's tool directories on `PATH`. |
+| `internal/shellenv` | The shell commands run in (`$SHELL`, else the login shell from the user database, else `/bin/sh`) and what a stripped environment lacks: a UTF-8 locale and the user's tool directories on `PATH`; and fish's snapshot, what its configuration sets up, which commands read instead of it (`FishSnapshot`). |
 | `internal/contextusage` | What fills the context window, for `/context`: the system prompt, instructions, skills, tools, and the conversation. Pure. |
 | `internal/llmcall` | One model call outside the agent loop over any `llm.Adapter`, for summaries and reviews. |
 | `internal/review` | The auto-reviewer: one model call over `internal/llmcall` judges an action that needs approval, with Codex's prompt, a fail-closed verdict, and a circuit breaker. No engine wiring. |

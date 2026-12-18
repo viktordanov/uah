@@ -32,6 +32,18 @@ import (
 // script already in dir is used only when it is the user's, private, and
 // has the content Shell would write; any other file is replaced.
 func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error) {
+	return ShellCommand(dir, p, env, []string{realShell})
+}
+
+// ShellCommand is Shell for a shell with arguments before the runner's,
+// such as fish reading a snapshot instead of its configuration: the
+// script runs `<sandbox> <argv...> -c <command>`. It always writes a
+// script when argv has arguments.
+func ShellCommand(dir string, p Policy, env EnvPolicy, argv []string) (string, error) {
+	if len(argv) == 0 {
+		return "", errors.New("no shell to run")
+	}
+	realShell := argv[0]
 	dir, err := privateDir(dir)
 	if err != nil {
 		return "", err
@@ -48,16 +60,29 @@ func Shell(dir string, p Policy, env EnvPolicy, realShell string) (string, error
 			return "", fmt.Errorf("failed to create the temporary directory: %w", err)
 		}
 	}
-	argv := []string{realShell}
+	argv = slices.Clone(argv)
 	if p.Mode != FullAccess {
 		if argv, err = p.Wrap(argv); err != nil {
 			return "", err
 		}
-	} else if env.isDefault() && p.TempDir == "" && p.BinDir == "" && len(p.SetEnv) == 0 {
+	} else if env.isDefault() && p.TempDir == "" && p.BinDir == "" && len(p.SetEnv) == 0 && len(argv) == 1 {
 		return realShell, nil
 	}
 
-	return writeScript(dir, script(p, env, argv))
+	return writeScript(dir, "sh-", script(p, env, argv))
+}
+
+// WriteTrusted writes content into the private directory dir, named by
+// prefix and its content, as Shell writes its scripts, and returns its
+// path: a file already there is kept only when it is a regular file of
+// the user's, mode 0700, with exactly this content and one link.
+func WriteTrusted(dir, prefix, content string) (string, error) {
+	dir, err := privateDir(dir)
+	if err != nil {
+		return "", err
+	}
+
+	return writeScript(dir, prefix, content)
 }
 
 // script is the text of the script that runs argv with the policy's
@@ -153,18 +178,18 @@ func exportable(name string) bool {
 // heredoc's, at $TMPPREFIX (default /tmp/zsh), so that is <TempDir>/zsh.
 var tempVars = []string{"TMPDIR", "TMP", "TEMP", "TMPPREFIX"}
 
-// writeScript writes an executable script into dir, named by its content
-// (sh-<hash>), and returns its path. A file already there is kept only when
+// writeScript writes an executable script into dir, named by prefix and
+// its content (sh-<hash> for a shell), and returns its path. A file already there is kept only when
 // it is a regular file of the user's, mode 0700, with exactly this content;
 // anything else, such as a script a command replaced or a symlink, is
 // replaced by a fresh copy.
-func writeScript(dir, script string) (string, error) {
+func writeScript(dir, prefix, script string) (string, error) {
 	sum := sha256.Sum256([]byte(script))
-	path := filepath.Join(dir, "sh-"+hex.EncodeToString(sum[:8]))
+	path := filepath.Join(dir, prefix+hex.EncodeToString(sum[:8]))
 	if trusted(path, script) {
 		return path, nil
 	}
-	tmp, err := os.CreateTemp(dir, ".sh-*")
+	tmp, err := os.CreateTemp(dir, "."+prefix+"*")
 	if err != nil {
 		return "", fmt.Errorf("failed to write the sandbox shell: %w", err)
 	}

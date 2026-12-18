@@ -124,7 +124,10 @@ type wiring struct {
 	mcpRun mcpRun
 	// bridge is the session's tool bridge when the run offers it
 	// (bridge.go): its socket and bin directory go into every policy.
-	bridge  *bridge
+	bridge *bridge
+	// fishDir holds the session's fish snapshot when its commands read
+	// one (fishsnap.go): it goes into every policy, read-only.
+	fishDir string
 	closers []closer
 }
 

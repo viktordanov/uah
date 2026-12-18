@@ -27,8 +27,12 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: Install bubblewrap
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      # fish runs the fish snapshot tests (internal/shellenv, the embedded
+      # engine's), which skip without it. Ubuntu 24.04's is fish 3.7, older
+      # than the snapshot needs: its tests check that fish then reads its
+      # configuration.
+      - name: Install bubblewrap and fish
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap fish
       # Ubuntu 24.04's AppArmor blocks the unprivileged user namespaces bwrap
       # needs; this is the setting Codex's CI uses (.github/actions/setup-ci).
       - name: Enable unprivileged user namespaces
