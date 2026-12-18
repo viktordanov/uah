@@ -73,8 +73,14 @@ type transcript struct {
 	// viewSeq is the store sequence of the request the view is from: an
 	// older request never replaces a newer view.
 	viewSeq sessionstore.Sequence
+	// source is the request the view is made from, when the view has not
+	// been made from it yet: a review reads the view (snapshot), and the
+	// run ends (openRun), far less often than a run sends requests, so
+	// the entries and their digests are made only then (flushLocked).
+	source *viewSource
 	// view is the latest stored request's entries; chain is the digest of
-	// all of their identities, count how many there were.
+	// all of their identities, count how many there were. Base counts the
+	// views a review would have to start anew for, among those made.
 	view  review.Transcript
 	chain [sha256.Size]byte
 	count int
@@ -85,6 +91,10 @@ type transcript struct {
 
 	conv review.Conversation
 }
+
+// viewSource is a request's input and its response's output, of which the
+// view is to be made; both are empty for an empty view.
+type viewSource struct{ input, output []llm.Item }
 
 // sentRequest is a turn request's input, with its response's ID and
 // output, the turn it is for ("" when unknown) and the run that sent it.
@@ -187,7 +197,7 @@ func (t *transcript) openRun() (sending func(context.Context, llm.Request), seen
 		// A request the coordinator already superseded (canceled), or one
 		// older than the view, must not replace a newer view.
 		if !closed && ctx.Err() == nil && cursor.Sequence >= t.viewSeq {
-			t.viewLocked(req.Input, nil)
+			t.source = &viewSource{input: req.Input}
 			t.viewSeq = cursor.Sequence
 		}
 	}
@@ -204,6 +214,7 @@ func (t *transcript) openRun() (sending func(context.Context, llm.Request), seen
 		defer t.mu.Unlock()
 		closed = true
 		t.pending = slices.DeleteFunc(t.pending, func(p sentRequest) bool { return p.run == run })
+		t.flushLocked() // the view outlives the run; its decoded history must not
 	}
 
 	return sending, seen, end
@@ -241,15 +252,25 @@ func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 		} else if !sameResponse(p.id, p.output, resp) {
 			continue
 		}
-		t.viewLocked(p.input, p.output)
+		t.source = &viewSource{input: p.input, output: p.output}
 		t.viewSeq = max(t.viewSeq, p.seq)
 		t.pending = nil
 
 		return
 	}
 	if slices.ContainsFunc(resp.Output, func(it llm.Item) bool { return it.Type == llm.ItemToolCall }) {
-		t.viewLocked(nil, nil)
+		t.source = &viewSource{}
 		t.pending = nil
+	}
+}
+
+// flushLocked makes the view from its source, if it has a newer one. Base
+// compares the new view with the last one made, which is the last a
+// review could have read: views no review read in between are skipped.
+func (t *transcript) flushLocked() {
+	if s := t.source; s != nil {
+		t.source = nil
+		t.viewLocked(s.input, s.output)
 	}
 }
 
@@ -518,6 +539,7 @@ func resultText(r llm.ToolResult) string {
 func (t *transcript) snapshot() review.Transcript {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.flushLocked()
 	out := t.view
 	out.Entries = slices.Clone(out.Entries)
 	if out.First != nil {
