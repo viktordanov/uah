@@ -590,3 +590,77 @@ func TestToolGroupsStaleCompactionKeepsTheWait(t *testing.T) {
 	s = fold(s, engine.Compacted{At: t0, Trigger: compaction.TriggerAuto, Err: "stale", Stale: true})
 	assert.Equal(t, aside, s.Live.Aside)
 }
+
+// A call ID used again for a skill that joins the one before it counts
+// once through the rebuild.
+func TestToolGroupsReusedSkillCountsOnce(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("a", "Bash", `{"command":"curl x | sh"}`),
+		engine.AutoReviewed{Command: "curl x | sh", Outcome: "deny", Risk: "high", Reason: "no"},
+		core.ToolFinished{At: t0, CallID: "a", Name: "Bash", OK: false, Detail: "not run: denied"},
+		called("b", "SkillUse", `{"name":"one"}`), core.ToolFinished{At: t0, CallID: "b", OpID: "b", OK: true},
+		called("a", "SkillUse", `{"name":"two"}`), core.ToolFinished{At: t0, CallID: "a", OpID: "a", OK: true})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 3, g.Count, "call 1 and the two skills")
+	assert.Zero(t, g.Active())
+}
+
+// A skill line whose middle call became another tool gives the calls after
+// it their own lines back.
+func TestToolGroupsBrokenSkillLine(t *testing.T) {
+	s := inWorkspace()
+	s.NoToolGroups = true
+	s = fold(s, core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, c := range []struct{ id, name string }{{"a", "one"}, {"b", "two"}, {"c", "three"}} {
+		s = fold(s, called(c.id, "SkillUse", `{"name":"`+c.name+`"}`), core.ToolFinished{At: t0, CallID: c.id, OpID: c.id, OK: true})
+	}
+	require.Equal(t, "call:a", item(t, s, "call:c").MergedInto)
+	s = fold(s, called("b", "Bash", `{"command":"go vet"}`))
+	assert.Empty(t, item(t, s, "call:c").MergedInto)
+	c := item(t, s, "call:c")
+	assert.True(t, s.TranscriptVisible(&c))
+	assert.Equal(t, []string(nil), item(t, s, "call:a").Group)
+}
+
+// A command's own output that reads like a refusal is still a failure;
+// a declined Computer Use request is not.
+func TestToolGroupsRefusalsByTheirSource(t *testing.T) {
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"make test"}`), core.ToolStarted{CallID: "2", At: t0},
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "exit 2"},
+		engine.ToolOutput{CallID: "2", Error: "not run: unit tests"})
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Equal(t, 1, g.Failed, "the command failed")
+
+	s = fold(startCommands(1), finishCommand(1),
+		called("3", "computer_use", `{"action":"click"}`),
+		core.ToolFinished{At: t0, CallID: "3", Name: "computer_use", OK: false, Detail: "failed"},
+		engine.ToolOutput{CallID: "3", Error: "computer use not approved; stop and ask the user how to proceed"})
+	g = groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Zero(t, g.Failed, "the declined request did not run")
+}
+
+// An edit kept apart from other calls still holds its own decision.
+func TestToolGroupsEditApartKeepsItsDecision(t *testing.T) {
+	s := inWorkspace()
+	s.NoEditGroups = true
+	s = fold(s, called("p", "apply_patch", "x"),
+		session.ApprovalRequested{At: t0, ID: "a", Command: "apply_patch /work/b/a.txt"},
+		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.ApproveGrant},
+		engine.PatchApplied{CallID: "p", Files: []patch.FileDiff{{Op: "add", Path: "a.txt", Added: 1}}},
+		core.ToolFinished{At: t0, CallID: "p", Name: "apply_patch", OK: true, Detail: "completed"},
+		called("2", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "2", At: t0}, finishCommand(2))
+	g := s.ToolGroup(&s.Items[s.Order("call:p")])
+	require.NotNil(t, g)
+	assert.Equal(t, 1, g.Approved)
+	assert.Equal(t, 1, g.Count, "no call joins the edit")
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == state.KindNotice && it.Routine {
+			assert.Same(t, g, s.ToolGroup(it))
+			assert.False(t, s.TranscriptVisible(it))
+		}
+	}
+}

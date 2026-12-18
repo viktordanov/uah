@@ -67,12 +67,20 @@ func foldable(it *Item) bool {
 // (replay). ok is false for a run that has not finished or ended without
 // a final answer, which stays open, as Codex's does.
 func (s *State) runSpan(runID string) (lo, hi, end int, ok bool) {
-	start, ok := s.index.at("run:" + runID)
-	if !ok {
+	end, ok = s.index.at("done:" + runID)
+	if !ok || s.Items[end].Status == core.StatusRunning {
 		return 0, 0, 0, false
 	}
-	end, ok = s.index.at("done:" + runID)
-	if !ok || end <= start || s.Items[end].Status == core.StatusRunning {
+	start, ok := s.index.at("run:" + runID)
+	if !ok {
+		// A /clear during the run took its start: what is left starts
+		// at its first item.
+		start = slices.IndexFunc(s.Items[:end], func(it Item) bool { return it.run == "run:"+runID }) - 1
+		if start < -1 {
+			return 0, 0, 0, false
+		}
+	}
+	if end <= start {
 		return 0, 0, 0, false
 	}
 	lo, hi = start+1, -1
@@ -97,7 +105,7 @@ func (s *State) foldRun(runID string) { s.refold(runID, false) }
 // items just read in or cut, which nothing on screen showed folded.
 func (s *State) refold(runID string, now bool) {
 	lo, hi, end, ok := s.runSpan(runID)
-	if ok && !now && s.marked(lo, hi) {
+	if ok && !now && s.marked(lo, end+1) { // the final answer too
 		if !slices.Contains(s.waitingFolds, runID) {
 			s.waitingFolds = append(s.waitingFolds, runID)
 		}

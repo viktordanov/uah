@@ -227,7 +227,10 @@ func (s *State) rebuildGroups(start, end int, expanded bool) {
 		if key := s.Items[i].MergedInto; key != "" {
 			head, ok := s.index.at(key)
 			if !ok || s.Items[i].group == nil || s.Items[i].group != s.Items[head].group {
-				s.unmerge(s.Items[i].Key)
+				// Not through update, which would group the call again
+				// mid-rebuild; renameSkills takes its name off the line.
+				s.Items[i].MergedInto = ""
+				s.redrawn(i)
 			}
 		}
 	}
@@ -244,9 +247,21 @@ func (s *State) renameSkills(start, end int) {
 			continue
 		}
 		names := []string{head.Label}
-		for j := i + 1; j < len(s.Items) && s.Items[j].Kind == KindTool && s.Items[j].Name == head.Name; j++ {
+		j := i + 1
+		for ; j < len(s.Items) && s.Items[j].Kind == KindTool && s.Items[j].Name == head.Name; j++ {
 			if s.Items[j].MergedInto == head.Key { // a failed sibling between left the line
 				names = append(names, s.Items[j].Label)
+			}
+		}
+		for ; j < len(s.Items); j++ {
+			// Past a call that is no longer a skill, a sibling gets its
+			// own line back.
+			if s.Items[j].MergedInto == head.Key {
+				s.Items[j].MergedInto = ""
+				s.redrawn(j)
+			}
+			if s.Items[j].Kind != KindTool {
+				break
 			}
 		}
 		if len(names) == 1 {
@@ -272,6 +287,7 @@ func (s *State) addToGroup(i int, expanded bool) {
 	}
 	it.group = &ToolGroup{First: it.Key, Last: it.Key, Count: 1, Expanded: expanded}
 	if !s.joinsCalls(it) {
+		s.adoptAfter(i) // an edit kept apart still holds its own decision
 		return
 	}
 	for _, f := range it.Diff {
@@ -305,7 +321,7 @@ func (s *State) joinRight(i int) {
 		case it.Kind == KindNotice && it.Routine && it.group == nil:
 			s.adopt(g, j)
 		case it.Kind == KindTool && s.joinsCalls(it), it.Kind == KindNotice && it.Routine:
-			if it.group != nil && it.group != g {
+			if it.group != nil && it.group != g && !s.apart(it.group) {
 				s.joinGroups(g, it.group)
 			}
 
@@ -314,6 +330,28 @@ func (s *State) joinRight(i int) {
 			return
 		}
 	}
+}
+
+// adoptAfter takes the routine notices that stand alone after item i into
+// its group, and nothing else.
+func (s *State) adoptAfter(i int) {
+	for j := i + 1; j < len(s.Items) && sameRun(&s.Items[j], &s.Items[i]); j++ {
+		switch it := &s.Items[j]; {
+		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
+			continue
+		case it.Kind == KindNotice && it.Routine && it.group == nil:
+			s.adopt(s.Items[i].group, j)
+		default:
+			return
+		}
+	}
+}
+
+// apart reports whether g is an edit's own fold, which no call joins.
+func (s *State) apart(g *ToolGroup) bool {
+	i := s.Order(g.First)
+
+	return i >= 0 && !s.joinsCalls(&s.Items[i])
 }
 
 // sameRun reports whether two items can share a group: a call ID a later
@@ -349,7 +387,13 @@ func (s *State) groupBefore(i int) *ToolGroup {
 		case it.Kind == KindTurn, it.Kind == KindNotice && it.Level == LevelDebug, it.Kind == KindReasoning && !s.ShowReasoning:
 			continue
 		case it.Kind == KindTool && s.joinsCalls(it), it.Kind == KindNotice && it.Routine:
+			if g := it.group; g != nil && s.apart(g) && s.Items[i].Kind != KindNotice {
+				return nil // a call does not join an edit kept apart
+			}
+
 			return it.group
+		case it.Kind == KindTool && it.group != nil && s.Items[i].Kind == KindNotice && s.apart(it.group):
+			return it.group // a notice goes with the edit before it
 		default:
 			return nil
 		}

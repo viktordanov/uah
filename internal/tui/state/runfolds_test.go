@@ -350,3 +350,33 @@ func TestRunFoldWaitsForASelectionFromTheBanner(t *testing.T) {
 	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
 	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]))
 }
+
+// A selection inside the final answer keeps the run from folding too.
+func TestRunFoldWaitsForASelectionInTheAnswer(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, e := range steeredRun(true) {
+		s = fold(s, e)
+	}
+	final := ""
+	for i := range s.Items {
+		if s.Items[i].Final {
+			final = s.Items[i].Key
+		}
+	}
+	s.Selection = &state.Selection{Anchor: state.TextPos{Key: final, Line: 1}, Head: state.TextPos{Key: final, Line: 1}}
+	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
+	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]))
+}
+
+// A /clear during a run takes its start; what the run does after it folds.
+func TestRunFoldAfterAClear(t *testing.T) {
+	s := fold(opened(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"},
+		core.UserMessage{At: t0, ID: "m1", Text: "go"},
+		called("1", "Bash", `{"command":"go build"}`), finishCommand(1))
+	s, _ = apply(s, state.Submit{Text: "/clear"})
+	require.Negative(t, s.Order("run:r1"), "the clear took the run's start")
+	s = fold(s, called("2", "Bash", `{"command":"go vet"}`), finishCommand(2),
+		core.AssistantMessage{At: t0, Text: "Done.", Final: true},
+		core.RunFinished{At: t0, Result: runResult("r1")})
+	assert.NotNil(t, s.RunFold(&s.Items[s.Order("call:2")]))
+}

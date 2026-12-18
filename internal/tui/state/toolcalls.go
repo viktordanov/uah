@@ -30,10 +30,30 @@ func (it *Item) NoMatches() bool {
 }
 
 // NotRun reports a call the engine refused to run, which says so in its
-// result (a bridge call in its error line): a denial's row counts it, if
-// anything does, not its failure.
+// result: a denial's row counts it, if anything does, not its failure.
+// Only a bridge call and Computer Use say it in the error line, which
+// for a command is its own output.
 func (it *Item) NotRun() bool {
-	return it.Tool == ToolFailed && (strings.HasPrefix(it.Detail, "not run:") || strings.HasPrefix(it.ErrorLine, "not run:"))
+	if it.Tool != ToolFailed {
+		return false
+	}
+	if refusal(it.Detail) {
+		return true
+	}
+
+	return (strings.HasPrefix(it.Key, "bridge:") || it.Name == ComputerUseToolName) && refusal(it.ErrorLine)
+}
+
+// refusal reports the engine's words for a call it did not run: a denied
+// command, edit or MCP call, and a declined Computer Use request.
+func refusal(text string) bool {
+	for _, prefix := range []string{"not run:", "computer use not approved", "desktop app access not approved"} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // marks are what an item counts in its group's header: a failed call,
