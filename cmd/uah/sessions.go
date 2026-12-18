@@ -72,12 +72,14 @@ func listSessions(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return fmt.Errorf("failed to resolve state dir: %w", err)
 	}
-	infos, err := store.List(ctx, stateDir)
-	if err == nil {
-		infos, err = session.WithUnused(stateDir, infos)
-	}
+	var infos []session.Info
 	if q := cmd.String("search"); q != "" {
 		infos, err = store.SearchIn(ctx, stateDir, q)
+	} else {
+		infos, err = store.List(ctx, stateDir)
+		if err == nil {
+			infos, err = session.WithUnused(stateDir, infos)
+		}
 	}
 	if err != nil {
 		return err

@@ -14,17 +14,21 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 )
 
+const (
+	sessionRows  = `SELECT session_id, started_ns, wall_ns, status, provider, model, effort, workspace, prompt, tokens FROM runs`
+	sessionOrder = ` ORDER BY session_id, started_ns DESC`
+)
+
 // Sessions lists the indexed sessions, most recently active first, as
 // session.Sessions does from the files.
 func (ix *Index) Sessions(ctx context.Context) ([]session.Info, error) {
-	return ix.sessions(ctx, `SELECT session_id, started_ns, wall_ns, status, provider, model, effort, workspace, prompt, tokens FROM runs ORDER BY session_id, started_ns DESC`)
+	return ix.sessions(ctx, sessionRows+sessionOrder)
 }
 
 // Search lists the sessions whose prompts or answers match query (SQLite
 // full-text syntax; plain words match all of them), most recent first.
 func (ix *Index) Search(ctx context.Context, query string) ([]session.Info, error) {
-	return ix.sessions(ctx, `SELECT session_id, started_ns, wall_ns, status, provider, model, effort, workspace, prompt, tokens FROM runs
-		WHERE session_id IN (SELECT session_id FROM messages WHERE messages MATCH ?) ORDER BY session_id, started_ns DESC`, ftsQuery(query))
+	return ix.sessions(ctx, sessionRows+` WHERE session_id IN (SELECT session_id FROM messages WHERE messages MATCH ?)`+sessionOrder, ftsQuery(query))
 }
 
 // Activity counts runs per local day for the last days days, keyed by the
@@ -113,12 +117,7 @@ func (ix *Index) sessions(ctx context.Context, query string, args ...any) ([]ses
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read sessions: %w", err)
 	}
-	sessionsDir := filepath.Join(ix.stateDir, "sessions")
-	for i := range infos {
-		if sc, found, err := session.ReadSidecar(sessionsDir, infos[i].ID); err == nil && found {
-			infos[i].ApplySidecar(sc)
-		}
-	}
+	session.ApplySidecars(filepath.Join(ix.stateDir, "sessions"), infos)
 	slices.SortStableFunc(infos, func(a, b session.Info) int { return b.LastActivity.Compare(a.LastActivity) })
 
 	return infos, nil
@@ -166,13 +165,27 @@ func ftsQuery(q string) string {
 // it, lists, and closes it. When the index cannot be used it scans the files
 // instead, so listing never depends on the index.
 func List(ctx context.Context, stateDir string) ([]session.Info, error) {
+	return ListPrefix(ctx, stateDir, "")
+}
+
+// ListPrefix lists sessions with runs whose ID starts with a literal prefix.
+// GLOB is case sensitive and can use runs_by_session for a fixed prefix.
+func ListPrefix(ctx context.Context, stateDir, prefix string) ([]session.Info, error) {
 	ix, err := Open(ctx, stateDir)
 	if err != nil {
-		return session.Sessions(stateDir)
+		infos, err := session.Sessions(stateDir)
+		return slices.DeleteFunc(infos, func(in session.Info) bool { return !strings.HasPrefix(in.ID, prefix) }), err
 	}
 	defer ix.Close()
+	if prefix == "" {
+		return ix.Sessions(ctx)
+	}
+	// Imported IDs may contain pattern characters. Treat them literally.
+	if strings.ContainsAny(prefix, "*?[\x00") {
+		return ix.sessions(ctx, sessionRows+` WHERE instr(session_id, ?) = 1`+sessionOrder, prefix)
+	}
 
-	return ix.Sessions(ctx)
+	return ix.sessions(ctx, sessionRows+` WHERE session_id GLOB ?`+sessionOrder, prefix+"*")
 }
 
 // Load is session.Load with the session's runs from the index, so loading

@@ -73,8 +73,14 @@ func latestSession(ctx context.Context, cmd *cli.Command, interactiveOnly bool) 
 		return session.Info{}, fmt.Errorf("failed to resolve state dir: %w", err)
 	}
 	infos, err := store.List(ctx, stateDir)
-	if err == nil {
+	if err != nil {
+		return session.Info{}, err
+	}
+	if interactiveOnly {
+		infos, err = session.PickerSessions(stateDir, infos)
+	} else {
 		infos, err = session.WithHistory(stateDir, infos) // history with no run yet, such as a converted session's
+		infos = slices.DeleteFunc(infos, func(in session.Info) bool { return in.Source == session.SourceSubagent })
 	}
 	if err != nil {
 		return session.Info{}, err
@@ -85,11 +91,6 @@ func latestSession(ctx context.Context, cmd *cli.Command, interactiveOnly bool) 
 	}
 	if !cmd.Bool(flagAll) {
 		infos = session.InDir(infos, cwd)
-	}
-	if interactiveOnly {
-		infos = session.Interactive(infos)
-	} else {
-		infos = slices.DeleteFunc(infos, func(in session.Info) bool { return in.Source == session.SourceSubagent })
 	}
 	if len(infos) == 0 {
 		where := "in " + cwd

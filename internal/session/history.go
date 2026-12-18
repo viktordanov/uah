@@ -79,14 +79,10 @@ func Sessions(stateDir string) ([]Info, error) {
 		bySession[id] = append(bySession[id], r)
 	}
 	infos := make([]Info, 0, len(bySession))
-	sessionsDir := filepath.Join(stateDir, "sessions")
 	for id, runs := range bySession {
-		info := summarize(id, runs)
-		if sc, found, err := ReadSidecar(sessionsDir, id); err == nil && found {
-			info.ApplySidecar(sc)
-		}
-		infos = append(infos, info)
+		infos = append(infos, summarize(id, runs))
 	}
+	ApplySidecars(filepath.Join(stateDir, "sessions"), infos)
 	slices.SortFunc(infos, func(a, b Info) int { return b.LastActivity.Compare(a.LastActivity) })
 
 	return infos, nil
@@ -272,9 +268,16 @@ func readRuns(ctx context.Context, br *bufio.Reader, id string, dirs []string, n
 // InDir keeps the sessions whose workspace is dir.
 func InDir(infos []Info, dir string) []Info {
 	want := normalizeDir(dir)
+	// Resolve symlinks once per distinct workspace within this listing.
+	matches := make(map[string]bool)
 	var out []Info
 	for _, in := range infos {
-		if in.Workspace != "" && normalizeDir(in.Workspace) == want {
+		match, known := matches[in.Workspace]
+		if !known {
+			match = in.Workspace != "" && normalizeDir(in.Workspace) == want
+			matches[in.Workspace] = match
+		}
+		if match {
 			out = append(out, in)
 		}
 	}

@@ -30,6 +30,10 @@ const sidecarSuffix = ".uah.json"
 // sidecar has one, its first message when no sidecar does, and its last
 // item's Sequence and time. Resuming either under its ID continues it.
 func Unused(stateDir string, infos []Info) ([]Info, error) {
+	return unusedSessions(stateDir, infos, "", false)
+}
+
+func unusedSessions(stateDir string, infos []Info, prefix string, picker bool) ([]Info, error) {
 	sessionsDir := filepath.Join(stateDir, "sessions")
 	entries, err := os.ReadDir(sessionsDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -38,26 +42,31 @@ func Unused(stateDir string, infos []Info) ([]Info, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to list sessions: %w", err)
 	}
-	known := map[string]bool{}
+	known := make(map[string]bool, len(infos))
 	for _, in := range infos {
 		known[in.ID] = true
 	}
-	var out []Info
+	var ids []string
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), sidecarSuffix)
 		if !ok {
 			id, ok = strings.CutSuffix(e.Name(), sessionFileSuffix)
 		}
-		if !ok || e.IsDir() || known[id] {
+		if !ok || e.IsDir() || !strings.HasPrefix(id, prefix) || known[id] {
 			continue
 		}
 		known[id] = true // a session's sidecar and file list it once
-		if in, ok := unused(sessionsDir, id); ok {
-			out = append(out, in)
-		}
+		ids = append(ids, id)
 	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]Info, len(ids))
+	readListings(len(ids), func(i int) {
+		out[i] = unused(sessionsDir, ids[i], picker)
+	})
 
-	return out, nil
+	return slices.DeleteFunc(out, func(in Info) bool { return in.ID == "" }), nil
 }
 
 // sessionFileSuffix names the runner's session file in the sessions
@@ -66,15 +75,22 @@ const sessionFileSuffix = ".session.jsonl"
 
 // unused is a session's Info from its sidecar and session file, when it
 // has either; a session file that does not read is left out.
-func unused(sessionsDir, id string) (Info, bool) {
+func unused(sessionsDir, id string, picker bool) Info {
+	sc, found, err := ReadSidecar(sessionsDir, id)
+	if err != nil {
+		return Info{}
+	}
+	// A hidden child may have a large inherited history but no run of its own.
+	if picker && (sc.Source == SourceSubagent || !found && strings.HasPrefix(id, SubagentIDPrefix)) {
+		return Info{}
+	}
 	path := filepath.Join(sessionsDir, id+sessionFileSuffix)
 	last, history, err := sessionfile.Last(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Info{}, false
+		return Info{}
 	}
-	sc, found, err := ReadSidecar(sessionsDir, id)
-	if err != nil || !found && !history {
-		return Info{}, false
+	if !found && !history {
+		return Info{}
 	}
 	in := Info{ID: id}
 	if found {
@@ -84,19 +100,21 @@ func unused(sessionsDir, id string) (Info, bool) {
 		in.Source = SourceSubagent // a subagent without its sidecar stays out of the picker
 	}
 	if !history {
-		return in, true
+		return in
 	}
-	h, first := firstMessage(path)
-	if in.Started.IsZero() {
-		in.Started = h.CreatedAt
+	if in.Started.IsZero() || in.FirstPrompt == "" {
+		h, first := firstMessage(path)
+		if in.Started.IsZero() {
+			in.Started = h.CreatedAt
+		}
+		in.FirstPrompt = cmp.Or(in.FirstPrompt, cutPrompt(first))
 	}
-	in.FirstPrompt = cmp.Or(in.FirstPrompt, cutPrompt(first))
 	in.LastSequence = last.Sequence
 	if !in.Held || last.RecordedAt.After(in.LastActivity) {
 		in.LastActivity = last.RecordedAt // held messages kept since are later (saveHeld)
 	}
 
-	return in, true
+	return in
 }
 
 // firstMessagePages is how many items firstMessage reads at most: the
@@ -126,14 +144,15 @@ func firstMessage(path string) (sessionfile.Header, string) {
 // WithUnused adds the sessions with no run (Unused) to infos, most
 // recently active first.
 func WithUnused(stateDir string, infos []Info) ([]Info, error) {
-	unused, err := Unused(stateDir, infos)
-	if err != nil || len(unused) == 0 {
-		return infos, err
-	}
-	infos = append(slices.Clone(infos), unused...)
-	slices.SortStableFunc(infos, func(a, b Info) int { return b.LastActivity.Compare(a.LastActivity) })
+	return WithUnusedPrefix(stateDir, infos, "")
+}
 
-	return infos, nil
+// WithUnusedPrefix supplements a prefix lookup without reading unrelated
+// sidecars and transcripts. Only names from the directory become paths.
+func WithUnusedPrefix(stateDir string, infos []Info, prefix string) ([]Info, error) {
+	unused, err := unusedSessions(stateDir, infos, prefix, false)
+
+	return addSessions(infos, unused), err
 }
 
 // WithHistory adds the sessions with history but no run to infos, most
@@ -142,18 +161,33 @@ func WithUnused(stateDir string, infos []Info) ([]Info, error) {
 // go back to. A session that holds messages for its next run, such as
 // `uah review`'s with the findings, has history.
 func WithHistory(stateDir string, infos []Info) ([]Info, error) {
-	unused, err := Unused(stateDir, infos)
+	return withHistory(stateDir, infos, false)
+}
+
+// PickerSessions returns the interactive sessions and saved reviews.
+func PickerSessions(stateDir string, infos []Info) ([]Info, error) {
+	all, err := withHistory(stateDir, infos, true)
+	return Interactive(all), err
+}
+
+func withHistory(stateDir string, infos []Info, picker bool) ([]Info, error) {
+	unused, err := unusedSessions(stateDir, infos, "", picker)
 	if err != nil {
 		return infos, err
 	}
 	unused = slices.DeleteFunc(unused, func(in Info) bool { return in.LastSequence == 0 && !in.Held })
-	if len(unused) == 0 {
-		return infos, nil
+
+	return addSessions(infos, unused), nil
+}
+
+func addSessions(infos, extra []Info) []Info {
+	if len(extra) == 0 {
+		return infos
 	}
-	infos = append(slices.Clone(infos), unused...)
+	infos = append(slices.Clone(infos), extra...)
 	slices.SortStableFunc(infos, func(a, b Info) int { return b.LastActivity.Compare(a.LastActivity) })
 
-	return infos, nil
+	return infos
 }
 
 // Used reports whether the session has history: a run, an item in its

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/viktordanov/uah/internal/home"
 	"github.com/viktordanov/uah/internal/sandbox"
@@ -15,22 +14,42 @@ import (
 	"github.com/viktordanov/uah/internal/store"
 )
 
+// identifySession resolves the session before selecting its workspace and
+// configuration. A new named session must pass the existing-history check.
+func identifySession(ctx context.Context, stateDir string, in Inputs, opts *session.Options) (session.Info, error) {
+	var resumed session.Info
+	var err error
+	if in.SessionRef != "" {
+		resumed, err = findResumed(ctx, stateDir, in.SessionRef, true)
+		if err != nil {
+			return session.Info{}, err
+		}
+		opts.ID, opts.Resumed, opts.FirstPrompt = resumed.ID, true, resumed.FirstPrompt
+	}
+	if in.NewSessionID != "" {
+		opts.ID, err = newSessionID(stateDir, in)
+	}
+
+	return resumed, err
+}
+
 // FindSession finds a session by exact ID or unique prefix.
 func FindSession(ctx context.Context, stateDir, ref string) (session.Info, error) {
-	infos, err := store.List(ctx, stateDir)
-	if err == nil {
-		infos, err = session.WithUnused(stateDir, infos) // a session that never ran resumes under its ID
-	}
+	infos, err := store.ListPrefix(ctx, stateDir, ref)
 	if err != nil {
 		return session.Info{}, err
 	}
-	var matches []session.Info
-	for _, info := range infos {
+	if len(infos) == 1 && infos[0].ID == ref {
+		return infos[0], nil
+	}
+	// A session with no run can be an exact match or make a prefix ambiguous.
+	matches, err := session.WithUnusedPrefix(stateDir, infos, ref)
+	if err != nil {
+		return session.Info{}, err
+	}
+	for _, info := range matches {
 		if info.ID == ref {
 			return info, nil
-		}
-		if strings.HasPrefix(info.ID, ref) {
-			matches = append(matches, info)
 		}
 	}
 	switch len(matches) {

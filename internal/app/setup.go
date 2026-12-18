@@ -52,24 +52,26 @@ type Result struct {
 // the configuration, loads instructions and hooks, and builds the engine.
 // Diagnostic logs go to logOutput.
 func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) {
+	return setup(ctx, in, logOutput, false)
+}
+
+// SetupPicker prepares the screen before the user chooses a session. It
+// has no engine. The chosen session goes through Setup with its own model,
+// workspace, tool policy and service tier.
+func SetupPicker(ctx context.Context, in Inputs) (Result, error) {
+	return setup(ctx, in, io.Discard, true)
+}
+
+func setup(ctx context.Context, in Inputs, logOutput io.Writer, picker bool) (Result, error) {
 	stateDir, err := filepath.Abs(in.StateDir)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to resolve state dir: %w", err)
 	}
 	_ = writeStateIgnore(stateDir) // best effort: searches from ~ skip the sessions
-	var resumed session.Info
 	opts := session.Options{}
-	if in.SessionRef != "" {
-		info, err := findResumed(ctx, stateDir, in.SessionRef, true)
-		if err != nil {
-			return Result{}, err
-		}
-		resumed, opts.ID, opts.Resumed, opts.FirstPrompt = info, info.ID, true, info.FirstPrompt
-	}
-	if in.NewSessionID != "" {
-		if opts.ID, err = newSessionID(stateDir, in); err != nil {
-			return Result{}, err
-		}
+	resumed, err := identifySession(ctx, stateDir, in, &opts)
+	if err != nil {
+		return Result{}, err
 	}
 	// Resolve then takes the absolute workspace as if it were the flag.
 	if in.Workspace, err = filepath.Abs(workspaceFor(in, resumed)); err != nil {
@@ -88,6 +90,15 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	}
 	if err := checkComputer(in, r); err != nil {
 		return Result{}, usage(fmt.Errorf("--computer-use: %w", err))
+	}
+	catalog := NewModels(stateDir, r.Settings, os.Getenv)
+	if picker {
+		catalog.Catalog(ctx, catalog.Provider(), models.Offline)
+
+		return Result{
+			StateDir: stateDir, Config: cfg, Models: catalog, Usage: NewUsage(r.Settings, os.Getenv),
+			Sandbox: absPolicy(r.Sandbox, in.Workspace),
+		}, nil
 	}
 	if err := readCompactPrompt(&r); err != nil {
 		return Result{}, err
@@ -108,7 +119,6 @@ func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) 
 	// session sends the same system message and hits the prompt cache.
 	env := instructions.LocalEnvironment(in.Workspace, RealShell(), time.Now(), os.Getenv)
 	r.Settings.SystemPrompt = instructions.HostPrompt(questionText(base, r), rules.text, env.String())
-	catalog := NewModels(stateDir, r.Settings, os.Getenv)
 	if err := loadCatalog(ctx, &r, catalog); err != nil {
 		return Result{}, err
 	}

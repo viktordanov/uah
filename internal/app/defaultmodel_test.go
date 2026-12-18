@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,30 @@ func modelsServer(t *testing.T, slugs ...string) string {
 	t.Cleanup(srv.Close)
 
 	return srv.URL
+}
+
+func TestPickerWaitsForSelectionBeforeRefreshingModels(t *testing.T) {
+	_, in := setupEnv(t)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-6.3-astra","visibility":"list","priority":1,"context_window":765432}]}`)
+	}))
+	defer server.Close()
+	in.BaseURL, in.Interactive = server.URL, true
+	preview, err := app.SetupPicker(t.Context(), in)
+	require.NoError(t, err)
+	assert.Nil(t, preview.Engine)
+	assert.NotNil(t, preview.Models)
+	assert.Zero(t, requests.Load())
+
+	selected, err := app.Setup(t.Context(), in, io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), requests.Load())
+	assert.Equal(t, "gpt-6.3-astra", selected.Options.Settings.Model)
+	window, known := selected.Models.Window(selected.Options.Settings.Model)
+	require.True(t, known)
+	assert.Equal(t, int64(765432), window, "the selected catalog provides the context meter's limit")
 }
 
 // TestDefaultModel: on openai-codex without a named model, a session gets

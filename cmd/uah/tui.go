@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -50,7 +51,7 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 	// Before the first session creates the files it looks for.
 	userFile := cmd.String(flagConfig)
 	usedBefore := config.UsedBefore(userFile, cmd.String("state-dir"))
-	st, err := setupFor(ctx, cmd, os.Stderr, launch.sessionRef) // validates flags before the screen takes over
+	st, err := setupFor(ctx, cmd, os.Stderr, launch) // validates flags before the screen takes over
 	if err != nil {
 		return err
 	}
@@ -91,6 +92,10 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 	// good. The TUI and every dependency below live on this context.
 	ctx = tuiContext(ctx)
 
+	// The picker starts offline. Switch both the context meter and /model
+	// to the chosen session's catalog after the session opens successfully.
+	var activeModels atomic.Pointer[models.Manager]
+	activeModels.Store(st.Models)
 	deps := bubble.Deps{
 		SessionID:       first,
 		Prompt:          launch.prompt,
@@ -142,18 +147,16 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 			if err != nil {
 				return nil, session.HistoryPage{}, err
 			}
-			if !setup.Options.Resumed {
-				seen()
+			var history session.HistoryPage
+			if setup.Options.Resumed {
+				history, err = store.Recent(ctx, setup.StateDir, s.ID(), bubble.HistoryPageSize)
+				if err != nil {
+					_ = s.Close()
 
-				return s, session.HistoryPage{}, nil
+					return nil, session.HistoryPage{}, err
+				}
 			}
-			history, err := store.Recent(ctx, setup.StateDir, s.ID(), bubble.HistoryPageSize)
-			if err != nil {
-				_ = s.Close()
-
-				return nil, session.HistoryPage{}, err
-			}
-
+			activeModels.Store(setup.Models)
 			seen()
 
 			return s, history, nil
@@ -161,9 +164,9 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		// The session's catalog caches for five minutes and bounds a
 		// refresh to five seconds.
 		Models: func(ctx context.Context, provider string) models.Catalog {
-			return st.Models.Catalog(ctx, provider, models.OnlineIfUncached)
+			return activeModels.Load().Catalog(ctx, provider, models.OnlineIfUncached)
 		},
-		Windows:  st.Models.Window,
+		Windows:  func(model string) (int64, bool) { return activeModels.Load().Window(model) },
 		Usage:    st.Usage, // read after each run and on /status, never on a timer
 		Activity: func() (map[string]int, error) { return store.ActivityIn(ctx, st.StateDir, time.Now(), 7*12) },
 		Cache: func(id string) ([]cachestats.Attributed, error) {
@@ -176,11 +179,11 @@ func openTUI(ctx context.Context, cmd *cli.Command, launch tuiLaunch) error {
 		},
 		Sessions: func() ([]session.Info, error) {
 			infos, err := store.List(ctx, st.StateDir)
-			if err == nil {
-				infos, err = session.WithHistory(st.StateDir, infos) // history with no run yet, such as a converted session's
+			if err != nil {
+				return nil, err
 			}
 
-			return session.Interactive(infos), err
+			return session.PickerSessions(st.StateDir, infos)
 		},
 	}
 	exit, err := bubble.Run(ctx, deps)

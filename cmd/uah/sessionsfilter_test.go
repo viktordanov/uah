@@ -39,6 +39,8 @@ func TestSessionsFilters(t *testing.T) {
 	}
 
 	assert.Len(t, ids("--workspace", e.Workspace, "--since", before), 1)
+	assert.Len(t, ids("--search", "question"), 1)
+	assert.Empty(t, ids("--search", "unmatched"))
 	assert.Empty(t, ids("--workspace", e.Workspace, "--since", time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
 	assert.Empty(t, ids("--all", "--workspace", e.StateDir), "--workspace filters also with --all")
 

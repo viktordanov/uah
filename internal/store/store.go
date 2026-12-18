@@ -134,30 +134,28 @@ func (ix *Index) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("failed to update the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	seen := map[string]bool{}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
-		dir := filepath.Join(runsDir, e.Name())
-		info, err := os.Stat(filepath.Join(dir, harness.SummaryFile))
+		info, err := os.Stat(filepath.Join(runsDir, e.Name(), harness.SummaryFile))
 		if err != nil {
 			continue // not a run record yet
 		}
-		seen[e.Name()] = true
+		previous, found := known[e.Name()]
+		delete(known, e.Name()) // only missing runs remain after the walk
 		stamp := stat{info.ModTime().UnixNano(), info.Size()}
-		if known[e.Name()] == stamp {
+		if found && previous == stamp {
 			continue
 		}
+		dir := filepath.Join(runsDir, e.Name())
 		if err := indexRun(ctx, tx, dir, stamp); err != nil {
 			continue // a half-written summary is read again next time
 		}
 	}
 	for runID := range known {
-		if !seen[runID] {
-			if err := deleteRun(ctx, tx, runID); err != nil {
-				return err
-			}
+		if err := deleteRun(ctx, tx, runID); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {

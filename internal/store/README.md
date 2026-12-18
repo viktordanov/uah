@@ -20,7 +20,8 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 
 | Function | Used by |
 | --- | --- |
-| `List` | `uah sessions`, `uah resume`, the TUI picker, `--last`, shell completion. Falls back to the file scan |
+| `List` | `uah sessions`, the resume picker, `--last` and shell completion. Falls back to a file scan |
+| `ListPrefix` | `uah resume <id>` and other ID lookups. The query selects matching runs before reading sidecars. It treats the prefix literally, including case and punctuation. The file scan applies the same filter |
 | `Recent` | Resuming the TUI. A single query snapshots run order and usage. The cursor keeps cumulative counters for deferred runs. After each page `OlderStats` covers only completed runs still deferred, even when the reader skipped missing summaries. Only the newest 32 runs supply the opening transcript. If they cannot establish context usage, the meter checks older summaries and reads candidate events one at a time. The cursor holds no database connection. A saved rewind or unavailable index uses full replay |
 | `Load` | An agent view, `uah sessions show`, and the TUI's prompt cache stats. Reads the session's own summaries and events in start order. Falls back to the file scan |
 | `SearchIn` | `uah sessions --search`. Each word is quoted, so user text is never FTS syntax |
@@ -30,5 +31,5 @@ The [state storage record](../../docs/design/state.md) explains why the files st
 
 `CopyIndex` copies an index into another state directory for the one-time move to `~/.uah` (`internal/home/migrate`). SQLite writes a consistent snapshot with `VACUUM INTO`, so another uah may hold it open; the old directory is only read (opened immutable when no WAL exists, so no `-wal` or `-shm` file appears next to it). The copy's `dir` column is repointed at the new `runs/`.
 
-No code writes to the index except `Reconcile` and `Forget`, which only deletes, so runs written by `uagent` or by another uah process appear on the next open. `TestIndexMatchesTheFiles` requires the index and the file scan to return the same sessions, and `TestLoadMatchesTheScan` the same runs of one session; `BenchmarkLoadSession` compares the two on 2,000 runs. `BenchmarkRebuildIndex` times a cold open at the same size. `TestReconcileReplacesSearchText` checks that changed and deleted runs leave no stale search results. `TestRecentSummaryStatsRebuildAndFileFallback` checks the one-time rebuild, read-only source files and the full replay fallback.
+No code writes to the index except `Reconcile` and `Forget`, which only deletes, so runs written by `uagent` or by another uah process appear on the next open. `TestIndexMatchesTheFiles` requires the index and the file scan to return the same sessions, and `TestLoadMatchesTheScan` the same runs of one session; `BenchmarkLoadSession` compares the two on 2,000 runs. `BenchmarkRebuildIndex` times a cold open at the same size. `BenchmarkResumeLibrary` measures the picker and a single ID lookup with an up-to-date index, empty launches and reviews. `TestReconcileReplacesSearchText` checks that changed and deleted runs leave no stale search results. `TestRecentSummaryStatsRebuildAndFileFallback` checks the one-time rebuild, read-only source files and the full replay fallback.
 <!-- /memoria:section -->

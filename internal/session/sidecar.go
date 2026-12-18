@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -130,6 +131,38 @@ func ReadSidecar(sessionsDir, id string) (sc Sidecar, found bool, err error) {
 	}
 
 	return sc, true, nil
+}
+
+// ApplySidecars fills in the listing in place. Opening a session always
+// reads its policy again and rejects an unreadable sidecar.
+func ApplySidecars(sessionsDir string, infos []Info) {
+	readListings(len(infos), func(i int) {
+		if sc, found, err := ReadSidecar(sessionsDir, infos[i].ID); err == nil && found {
+			infos[i].ApplySidecar(sc)
+		}
+	})
+}
+
+// Two readers overlap metadata reads without making concurrent pickers
+// contend as much as a larger pool. Each owns its result slots, so equal
+// timestamps keep their input order.
+func readListings(n int, read func(int)) {
+	if n < 128 {
+		for i := range n {
+			read(i)
+		}
+		return
+	}
+	const workers = 2
+	var wg sync.WaitGroup
+	for start := range workers {
+		wg.Go(func() {
+			for i := start; i < n; i += workers {
+				read(i)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // writeSidecar creates the sidecar unless one exists: the first writer, the
