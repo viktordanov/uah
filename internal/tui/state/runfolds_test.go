@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 )
 
 // steeredRun works, takes a message from the user, works again and
-// answers: two folds around the message.
+// answers: one fold, with the message in view inside it.
 func steeredRun(final bool) []core.Event {
 	evs := []core.Event{
 		core.UserMessage{At: t0, ID: "m1", Text: "fix the build"},
@@ -67,19 +68,15 @@ func foldsOf(s state.State) []foldView {
 	return out
 }
 
-func TestRunFoldsAroundTheUsersMessages(t *testing.T) {
+func TestRunFoldAroundTheUsersMessages(t *testing.T) {
 	s := liveRun(steeredRun(true))
-	first := s.RunFold(&s.Items[s.Order("call:1")])
-	require.NotNil(t, first)
-	assert.True(t, first.Lead, "the first fold says how long the run worked")
-	assert.Equal(t, 41*time.Minute, first.Wall)
-	assert.Equal(t, 2, first.Calls.Count)
-	assert.Equal(t, 1, first.Calls.Failed)
-	assert.Equal(t, 1, first.Messages)
-	second := s.RunFold(&s.Items[s.Order("call:3")])
-	require.NotNil(t, second)
-	assert.NotSame(t, first, second, "the user's message ends a fold")
-	assert.False(t, second.Lead)
+	f := s.RunFold(&s.Items[s.Order("call:1")])
+	require.NotNil(t, f)
+	assert.Same(t, f, s.RunFold(&s.Items[s.Order("call:3")]), "a steering message does not end the fold")
+	assert.Equal(t, 41*time.Minute, f.Wall)
+	assert.Equal(t, 3, f.Calls.Count)
+	assert.Equal(t, 1, f.Calls.Failed)
+	assert.Equal(t, 1, f.Messages)
 	for _, key := range []string{"msg:m1", "msg:m2"} {
 		it := item(t, s, key)
 		assert.Nil(t, s.RunFold(&it), key)
@@ -87,12 +84,13 @@ func TestRunFoldsAroundTheUsersMessages(t *testing.T) {
 	}
 	for i := range s.Items {
 		it := &s.Items[i]
-		if it.Kind == state.KindAssistant && it.Key != first.First {
+		if it.Kind == state.KindAssistant && it.Key != f.First {
 			assert.Equal(t, it.Final, s.TranscriptVisible(it), "only the final answer shows: %q", it.Text)
+			assert.Equal(t, it.Final, s.RunFold(it) == nil, "the final answer is not in the fold")
 		}
 	}
-	assert.Equal(t, first.First, s.Items[s.Order(first.First)].Key)
-	assert.Equal(t, state.KindTurn, s.Items[s.Order(first.First)].Kind, "the header is the fold's first item, though the view hides a turn")
+	assert.Equal(t, state.KindTurn, s.Items[s.Order(f.First)].Kind, "the header is the fold's first item, though the view hides a turn")
+	assert.Greater(t, s.Order(f.First), s.Order("msg:m1"), "the fold starts after the user's message")
 
 	s.Details = true
 	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]), "the details view shows every row")
@@ -127,18 +125,30 @@ func TestRunFoldReplaysAsItFolded(t *testing.T) {
 	assert.Equal(t, liveFolds, loadedFolds)
 }
 
-func TestRunFoldTogglesAndCountsALateShellEnd(t *testing.T) {
-	evs := append(steeredRun(true)[:3], // the update heads the fold
+// A question stays in view inside the fold, and a shell's end after the
+// run stays in view after it.
+func TestRunFoldKeepsQuestionsAndLateRowsInView(t *testing.T) {
+	run := steeredRun(true)
+	evs := append(append(append([]core.Event{}, run[:5]...),
+		called("q", engine.QuestionToolName, `{"questions":[]}`),
 		called("9", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "9", At: t0},
 		core.ToolFinished{At: t0, CallID: "9", Name: "Bash", OK: true},
-		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "9", Command: "npm run dev", State: engine.ShellRunning, Started: t0},
-		core.AssistantMessage{At: t0, Text: "Started it.", Final: true})
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "9", Command: "npm run dev", State: engine.ShellRunning, Started: t0}),
+		run[5:]...)
 	s := liveRun(evs)
 	f := s.RunFold(&s.Items[s.Order("call:9")])
 	require.NotNil(t, f)
-	assert.Equal(t, 0, f.Calls.Failed)
+	assert.Same(t, f, s.RunFold(&s.Items[s.Order("call:1")]), "the question does not end the fold")
+	q := item(t, s, "call:q")
+	assert.Nil(t, s.RunFold(&q))
+	assert.True(t, s.TranscriptVisible(&q))
+
 	s = fold(s, engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "9", Command: "npm run dev", State: engine.ShellExited, ExitCode: 2, Started: t0, Ended: t0.Add(time.Hour)})
-	assert.Equal(t, 1, f.Calls.Failed, "a shell that fails after its run counts in the fold")
+	last := s.Items[len(s.Items)-1]
+	assert.True(t, strings.HasPrefix(last.Text, "background shell shell-1 exited 2"), last.Text)
+	assert.Nil(t, s.RunFold(&last))
+	assert.True(t, s.TranscriptVisible(&last), "after the run, it stands on its own")
+	assert.Equal(t, 1, f.Calls.Failed, "and the fold's counts stay")
 
 	call := item(t, s, "call:9")
 	assert.False(t, s.TranscriptVisible(&call))
@@ -148,8 +158,8 @@ func TestRunFoldTogglesAndCountsALateShellEnd(t *testing.T) {
 	assert.True(t, s.TranscriptVisible(&call))
 }
 
-// A run saved before it ended stays open, even after its page is
-// regrouped; a finished run's leading reasoning folds with it.
+// A run saved before it ended stays open; a finished run's leading
+// reasoning folds with it.
 func TestRunFoldEligibility(t *testing.T) {
 	run := steeredRun(true)
 	evs := append([]core.Event{run[0], core.ReasoningSummary{At: t0, Text: "Plan the build fix."}}, run[1:]...)
@@ -171,94 +181,35 @@ func TestRunFoldEligibility(t *testing.T) {
 	}
 }
 
+// A run with a selection or a search match in it folds only once both
+// are gone; neither moves.
+func TestRunFoldWaitsForASelectionOrSearch(t *testing.T) {
+	s := fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, e := range steeredRun(true) {
+		s = fold(s, e)
+	}
+	s.Selection = &state.Selection{Anchor: state.TextPos{Key: "call:1", Line: 1}, Head: state.TextPos{Key: "call:1", Line: 1}}
+	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
+	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]), "the selection is in the run")
+	assert.Equal(t, state.TextPos{Key: "call:1", Line: 1}, s.Selection.Anchor)
+	s.Selection = nil
+	s = fold(s, state.DraftChanged{})
+	assert.NotNil(t, s.RunFold(&s.Items[s.Order("call:1")]), "it folds once the selection is gone")
+
+	s = fold(inWorkspace(), core.RunStarted{At: t0, RunID: "r1", SessionID: "s"})
+	for _, e := range steeredRun(true) {
+		s = fold(s, e)
+	}
+	s.Find = &state.TranscriptSearch{Query: "vet", Keys: []string{"call:3"}}
+	s = fold(s, core.RunFinished{At: t0, Result: runResult("r1")})
+	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]), "a match is in the run")
+	s.Find = nil
+	s = fold(s, state.DraftChanged{})
+	assert.NotNil(t, s.RunFold(&s.Items[s.Order("call:1")]))
+}
+
 func loadedRun(id string, evs ...core.Event) session.LoadedRun {
 	return session.LoadedRun{Record: uaharness.RunRecord{Complete: true, Result: runResult(id)}, Events: evs}
-}
-
-// A shell started in one run and reported in a later one ends its call
-// whichever page is read first.
-func TestRunFoldShellEndAcrossPages(t *testing.T) {
-	exit := 2
-	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit, Ran: "1m0s"})
-	require.NoError(t, err)
-	a := loadedRun("a", core.UserMessage{At: t0, ID: "m1", Text: "start it"},
-		called("bg", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "bg", At: t0},
-		core.ToolFinished{At: t0, CallID: "bg", Name: "Bash", OK: true},
-		core.AssistantMessage{At: t0, Text: "Started.", Final: true})
-	b := loadedRun("b", core.UserMessage{At: t0, ID: "m2", Text: "and now?"},
-		core.DeveloperMessage{At: t0, ID: "n1", Text: note},
-		core.AssistantMessage{At: t0, Text: "It failed.", Final: true})
-	check := func(s state.State) {
-		t.Helper()
-		call := item(t, s, "call:bg")
-		assert.Equal(t, "exited 2", call.Ended)
-		assert.True(t, call.Told)
-		f := s.RunFold(&s.Items[s.Order("call:bg")])
-		require.NotNil(t, f)
-		assert.Equal(t, 1, f.Calls.Failed)
-		n := item(t, s, "msg:n1")
-		assert.False(t, n.Routine, "the call says it now")
-	}
-	together, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{a, b}})
-	check(together)
-	paged, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{b}, OlderRuns: 1})
-	paged, _ = apply(paged, state.HistoryPrepended{Runs: []session.LoadedRun{a}})
-	check(paged)
-}
-
-// A call ID used again for a question leaves the earlier run's fold, and
-// a failed background launch never takes a shell's end.
-func TestRunFoldReusedCallsAndFailedLaunches(t *testing.T) {
-	s := liveRun(steeredRun(true))
-	s = fold(s, core.RunStarted{At: t0, RunID: "r2", SessionID: "s"},
-		called("3", engine.QuestionToolName, `{"questions":[]}`))
-	q := item(t, s, "call:3")
-	assert.Nil(t, s.RunFold(&q), "a question stays in view")
-	assert.True(t, s.TranscriptVisible(&q))
-	f := s.RunFold(&s.Items[s.Order("call:1")])
-	require.NotNil(t, f)
-	assert.Equal(t, 2, f.Calls.Count, "the fold no longer counts it")
-
-	exit := 2
-	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "foo", State: engine.ShellExited, ExitCode: &exit})
-	require.NoError(t, err)
-	bg := `{"command":"foo","background":true}`
-	s = fold(inWorkspace(), called("1", "Bash", bg), core.ToolFinished{At: t0, CallID: "1", Name: "Bash", OK: true},
-		called("2", "Bash", bg), core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "exit 127"},
-		core.DeveloperMessage{At: t0, ID: "n1", Text: note})
-	assert.Equal(t, "exited 2", item(t, s, "call:1").Ended)
-	assert.Equal(t, "exit 127", item(t, s, "call:2").Detail, "the failed launch keeps its own failure")
-}
-
-// A shell that ends before its launch reports still lets the call finish.
-func TestRunFoldShellEndsBeforeItsLaunch(t *testing.T) {
-	s := fold(inWorkspace(), called("1", "Bash", `{"command":"true","background":true}`), core.ToolStarted{CallID: "1", At: t0},
-		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "1", Command: "true", State: engine.ShellRunning, Started: t0},
-		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "1", Command: "true", State: engine.ShellExited, Started: t0, Ended: t0.Add(time.Second)},
-		core.ToolFinished{At: t0, CallID: "1", Name: "Bash", OK: true})
-	it := item(t, s, "call:1")
-	assert.Equal(t, state.ToolOK, it.Tool)
-	assert.Equal(t, "exited 0", it.Ended)
-	assert.Equal(t, time.Second, it.Duration)
-}
-
-// Shell notifications read in with a middle page find their launch on an
-// older one.
-func TestRunFoldShellEndThreePages(t *testing.T) {
-	exit := 3
-	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit})
-	require.NoError(t, err)
-	a := loadedRun("a", core.UserMessage{At: t0, ID: "m1", Text: "start it"},
-		called("bg", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "bg", At: t0},
-		core.ToolFinished{At: t0, CallID: "bg", Name: "Bash", OK: true},
-		core.AssistantMessage{At: t0, Text: "Started.", Final: true})
-	b := loadedRun("b", core.UserMessage{At: t0, ID: "m2", Text: "and now?"}, core.DeveloperMessage{At: t0, ID: "n1", Text: note},
-		core.AssistantMessage{At: t0, Text: "It failed.", Final: true})
-	c := loadedRun("c", core.UserMessage{At: t0, ID: "m3", Text: "ok"}, core.AssistantMessage{At: t0, Text: "Done.", Final: true})
-	s, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{c}, OlderRuns: 2})
-	s, _ = apply(s, state.HistoryPrepended{Runs: []session.LoadedRun{b}, Remaining: 1})
-	s, _ = apply(s, state.HistoryPrepended{Runs: []session.LoadedRun{a}})
-	assert.Equal(t, "exited 3", item(t, s, "call:bg").Ended)
 }
 
 // A page whose duplicate call was dropped from inside a fold counts what
@@ -284,4 +235,7 @@ func TestRunFoldRecountsAndReusedLiveCalls(t *testing.T) {
 	again := item(t, live, "call:1")
 	assert.Nil(t, live.RunFold(&again))
 	assert.True(t, live.TranscriptVisible(&again), "the new run's call shows")
+	f = live.RunFold(&live.Items[live.Order("call:2")])
+	require.NotNil(t, f)
+	assert.Equal(t, 2, f.Calls.Count, "the earlier run's fold no longer counts it")
 }

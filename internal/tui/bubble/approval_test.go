@@ -69,7 +69,7 @@ func TestTUI_ApproveAnEscalation(t *testing.T) {
 	assert.Contains(t, d.view(), "Run outside the sandbox?")
 	d.typeText("y")
 
-	d.waitFor("approved by you")
+	d.waitFor("approved: touch ")
 	d.waitFor("done")
 	d.waitIdle()
 	assert.Empty(t, d.m.(bubble.Model).ApprovalCommand())
@@ -94,9 +94,9 @@ func TestTUI_DeclineAnEscalation(t *testing.T) {
 
 	d.waitFor("done")
 	d.waitIdle()
-	d.waitFor("▸ Worked for") // the finished run folds its declined call
+	d.waitFor("▸ Worked for") // the finished run folds the call and its decline
 	d.clickAt(d.at("▸ Worked for"))
-	d.waitFor("declined by you")
+	d.waitFor("declined: touch ")
 	assert.Empty(t, d.m.(bubble.Model).ApprovalCommand())
 	assert.NoFileExists(t, target)
 	d.typeText("/quit")

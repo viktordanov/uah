@@ -37,8 +37,10 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			return
 		}
 		note, ok := s.agentNote(e.Text)
+		routine := false
 		if !ok {
 			note, ok = shellNote(e.Text)
+			routine = ok // a shell's end the agent was told of goes with the calls
 		}
 		if !ok {
 			note, ok = reviewNote(e.Text)
@@ -47,7 +49,7 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			note, ok = preparedNote(e.Text), true // a session from before the developer role
 		}
 		if ok {
-			s.put(s.messageNotice(e.ID, e.Text, note))
+			s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo, Routine: routine})
 
 			return
 		}
@@ -64,8 +66,10 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			return
 		}
 		note, ok := s.agentNote(e.Text) // a notification sent into the live run
+		routine := false
 		if !ok {
 			note, ok = shellNote(e.Text)
+			routine = ok
 		}
 		if !ok {
 			note, ok = persistentNote(e.Text)
@@ -73,7 +77,7 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 		if !ok {
 			note = preparedNote(e.Text)
 		}
-		s.put(s.messageNotice(e.ID, e.Text, note))
+		s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo, Routine: routine})
 	case core.TurnStarted:
 		l := s.live()
 		l.Turn, l.Aside = cmp.Or(l.Turn, e.At), nil
@@ -98,25 +102,11 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 		if !e.OK {
 			state = ToolFailed
 		}
-		if !s.update("call:"+e.CallID, func(it *Item) {
-			if it.Ended != "" {
-				// Its background shell ended first, which says more than
-				// the launch: keep its time, and its failure.
-				if it.Tool != ToolFailed {
-					it.Tool, it.Detail = state, e.Detail
-				}
-
-				return
-			}
-			it.Tool, it.Detail, it.Duration = state, e.Detail, e.Duration
-		}) {
+		if !s.update("call:"+e.CallID, func(it *Item) { it.Tool, it.Detail, it.Duration = state, e.Detail, e.Duration }) {
 			s.put(Item{Kind: KindTool, Key: "call:" + e.CallID, Name: e.Name, Label: e.Label, Tool: state, Detail: e.Detail, Duration: e.Duration})
 		}
 		if state == ToolFailed {
 			s.unmerge("call:" + e.CallID)
-		}
-		if state == ToolOK && len(s.untold) > 0 {
-			s.retellShells() // a shell can end before its launch reports
 		}
 	case core.AssistantMessage:
 		s.put(Item{Kind: KindAssistant, Key: s.finalKey(KindAssistant, "text"), Text: e.Text, Final: e.Final})

@@ -25,6 +25,9 @@ func Reduce(s State, ev any) (State, []Effect) {
 		ev = DraftChanged{}
 	}
 	s, effects := reduce(s, ev)
+	if len(s.waitingFolds) > 0 {
+		s.foldWaiting()
+	}
 	s.follow()
 	s.fitHistory()
 	if len(s.unlinked) > 0 {
@@ -221,21 +224,6 @@ func (s *State) finishRun(r core.Result) {
 	}
 	if r.Status != core.StatusRunning {
 		s.foldRun(r.Request.RunID)
-		if s.Find != nil {
-			s.revealFolded(s.Find.Key()) // the match the search is on stays in view
-		}
-		if s.Selection != nil {
-			sel := *s.Selection
-			for _, at := range []*TextPos{&sel.Anchor, &sel.Head} {
-				s.revealFolded(at.Key) // and so does a selection
-				if i, ok := s.index.at(at.Key); ok {
-					if f := s.RunFold(&s.Items[i]); f != nil && f.First == at.Key {
-						at.Line++ // under the fold's row, which its item draws first
-					}
-				}
-			}
-			s.Selection = &sel
-		}
 	}
 	s.Totals.Runs++
 	s.Totals.Add(r.Stats)
@@ -434,7 +422,7 @@ func (s *State) resetTranscript() {
 	s.Totals, s.Files, s.ContextUsed = Totals{}, nil, 0
 	s.toBottom()
 	s.OlderRuns, s.replayed, s.contextSet = 0, nil, false
-	s.shells, s.untold, s.tells = nil, nil, nil // the session's own; switching stops the old session's
+	s.shells, s.waitingFolds = nil, nil // the session's own; switching stops the old session's
 	s.ended, s.runErr, s.seen, s.stale, s.pending, s.unread = nil, "", nil, nil, nil, nil
 	s.forgetImages()
 }

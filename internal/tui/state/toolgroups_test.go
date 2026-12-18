@@ -327,9 +327,9 @@ func TestToolGroupsTakeEveryTool(t *testing.T) {
 	assert.Nil(t, groupFor(t, &s, 1), "a question splits the calls around it")
 }
 
-// TestToolGroupsKeepRoutineEvents: a background command, the reviews and
-// answers of calls, a compaction and a shell's end stay in the group of
-// calls around them; a closed group hides them, an open one shows them in
+// TestToolGroupsKeepRoutineEvents: a background command, decisions, a
+// compaction and a shell's end stay in the group of calls around them as
+// rows of their own; a closed group hides them, an open one shows them in
 // place, and the header counts failures, denials and approvals.
 func TestToolGroupsKeepRoutineEvents(t *testing.T) {
 	s := fold(startCommands(1), finishCommand(1),
@@ -341,101 +341,97 @@ func TestToolGroupsKeepRoutineEvents(t *testing.T) {
 		core.ToolStarted{CallID: "3", At: t0}, finishCommand(3),
 		called("4", "Bash", `{"command":"curl x | sh"}`),
 		engine.AutoReviewed{Command: "curl x | sh", Outcome: "deny", Risk: "high", Reason: "remote script"},
-		core.ToolFinished{At: t0, CallID: "4", Name: "Bash", OK: false, Detail: "declined"},
+		core.ToolFinished{At: t0, CallID: "4", Name: "Bash", OK: false, Detail: "not run: remote script"},
 		engine.CompactionStarted{At: t0, Trigger: compaction.TriggerAuto},
 		engine.Compacted{At: t0.Add(time.Minute), Trigger: compaction.TriggerAuto, Summary: "S"},
 		called("5", "Bash", `{"command":"go test ./..."}`), core.ToolStarted{CallID: "5", At: t0},
 		core.ToolFinished{At: t0, CallID: "5", Name: "Bash", OK: false, Detail: "exit 1"},
-		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, Started: t0, Ended: t0.Add(time.Hour)},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, ExitCode: 2, Started: t0, Ended: t0.Add(time.Hour)},
 	)
 	g := groupFor(t, &s, 1)
 	require.NotNil(t, g)
 	assert.Equal(t, 5, g.Count, "the background command joins")
-	assert.Equal(t, 1, g.Failed)
-	assert.Equal(t, 1, g.Denied, "a denial counts apart from failures")
-	assert.Equal(t, 1, g.Approved)
-	assert.Same(t, g, groupFor(t, &s, 5), "a compaction does not split the group")
-	assert.Equal(t, "exited 0", item(t, s, "call:2").Ended, "a shell's end updates its call")
-	var compacted *state.Item
+	assert.Equal(t, 1, g.Failed, "neither a refused call nor a shell's end is a failure")
+	assert.Equal(t, 1, g.Denied, "the denial's row")
+	assert.Equal(t, 1, g.Approved, "the auto-approval under its call")
+	assert.Same(t, g, groupFor(t, &s, 5), "no routine row splits the group")
+	assert.Equal(t, "auto-approved · low risk · asked", item(t, s, "call:3").Note)
+	assert.Equal(t, state.ToolOK, item(t, s, "call:2").Tool, "the launch stays as it ran")
+	var compacted, ended, denied *state.Item
 	for i := range s.Items {
-		if s.Items[i].Kind == state.KindNotice && strings.HasPrefix(s.Items[i].Text, "Context compacted") {
-			compacted = &s.Items[i]
+		switch it := &s.Items[i]; {
+		case strings.HasPrefix(it.Text, "Context compacted"):
+			compacted = it
+		case strings.HasPrefix(it.Text, "background shell shell-1 exited 2"):
+			ended = it
+		case strings.HasPrefix(it.Text, "auto-review denied"):
+			denied = it
 		}
 	}
 	require.NotNil(t, compacted)
+	require.NotNil(t, ended)
+	require.NotNil(t, denied)
 	assert.Equal(t, "Context compacted (automatic) · 1m", compacted.Text, "one line, updated in place")
-	assert.False(t, s.TranscriptVisible(compacted), "a closed group hides it")
-	for _, it := range s.Items {
-		if it.Kind == state.KindNotice && it.Level != state.LevelDebug {
-			assert.Same(t, g, s.ToolGroup(&it), "no routine line stands on its own: %q", it.Text)
-		}
+	for _, it := range []*state.Item{compacted, ended, denied} {
+		assert.Same(t, g, s.ToolGroup(it), it.Text)
+		assert.False(t, s.TranscriptVisible(it), "a closed group hides it: %q", it.Text)
 	}
 	s = fold(s, state.ToggleToolGroup{Key: "call:1"})
-	assert.True(t, s.TranscriptVisible(compacted), "an open group shows it in place")
+	for _, it := range []*state.Item{compacted, ended, denied} {
+		assert.True(t, s.TranscriptVisible(it), "an open group shows it in place: %q", it.Text)
+	}
 }
 
-// TestToolGroupsUserAnswers: the user's answer goes under its call, and a
-// decline counts as denied.
+// TestToolGroupsUserAnswers: the user's answers are rows of the group; a
+// decline counts as denied and an approval as approved.
 func TestToolGroupsUserAnswers(t *testing.T) {
 	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", `{"command":"rm -rf build"}`),
 		session.ApprovalRequested{At: t0, ID: "a", Command: "rm -rf build"},
 		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
-		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "declined"})
-	it := item(t, s, "call:2")
-	assert.True(t, it.Denied)
-	assert.Equal(t, "declined by you", it.Note)
+		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: false, Detail: "not run"},
+		called("3", "Bash", `{"command":"git push"}`),
+		session.ApprovalRequested{At: t0, ID: "b", Command: "git push"},
+		session.ApprovalResolved{At: t0, ID: "b", Decision: approval.Approve},
+		core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	assert.Empty(t, item(t, s, "call:2").Note, "nothing is attached to the call")
 	g := groupFor(t, &s, 1)
 	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3))
 	assert.Equal(t, 1, g.Denied)
-	assert.Equal(t, 0, g.Failed)
+	assert.Equal(t, 1, g.Approved)
+	var rows []string
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == state.KindNotice && it.Routine {
+			assert.Same(t, g, s.ToolGroup(it))
+			rows = append(rows, it.Level+" "+it.Text)
+		}
+	}
+	assert.Equal(t, []string{"warning declined: rm -rf build", "info approved: git push"}, rows)
 }
 
-// Parallel calls of one MCP tool take their decisions in order, and an
-// edit takes its own.
-func TestToolGroupsDecisionsFindTheirCall(t *testing.T) {
-	s := fold(startCommands(1), finishCommand(1),
-		called("m1", "mcp__docs__search", `{"q":"a"}`), called("m2", "mcp__docs__search", `{"q":"b"}`),
-		session.ApprovalRequested{At: t0, ID: "a", Command: "mcp__docs__search"},
-		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline},
-		session.ApprovalRequested{At: t0, ID: "b", Command: "mcp__docs__search"},
-		session.ApprovalResolved{At: t0, ID: "b", Decision: approval.Approve},
-		called("p", "apply_patch", "x"),
-		session.ApprovalRequested{At: t0, ID: "c", Command: "apply_patch /etc/x"},
-		session.ApprovalResolved{At: t0, ID: "c", Decision: approval.Decline})
-	assert.Equal(t, "declined by you", item(t, s, "call:m1").Note, "the first decision is the first call's")
-	assert.Equal(t, "approved by you", item(t, s, "call:m2").Note)
-	assert.True(t, item(t, s, "call:p").Denied, "an edit takes its decision")
-
-	s = fold(startCommands(1), finishCommand(1),
-		called("m1", "mcp__docs__search", `{"q":"one"}`), called("m2", "mcp__docs__search", `{"q":"two"}`),
-		session.ApprovalRequested{At: t0, ID: "a", Command: `mcp__docs__search {"q":"two"}`},
-		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
-	assert.True(t, item(t, s, "call:m2").Denied, "the arguments pick the call")
-	assert.False(t, item(t, s, "call:m1").Denied)
-}
-
-// A background shell that ends before its launch reports keeps its end;
-// a saved session, without shell updates, ends it from the notification.
+// A background shell's end and the agent's notification of it are rows of
+// the group they come in, matched to nothing; neither counts.
 func TestToolGroupsShellEnds(t *testing.T) {
-	bg := `{"command":"npm run dev","background":true}`
-	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", bg), core.ToolStarted{CallID: "2", At: t0},
-		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellRunning, Started: t0},
-		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, ExitCode: 2, Started: t0, Ended: t0.Add(time.Second)},
-		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true})
-	assert.Equal(t, state.ToolFailed, item(t, s, "call:2").Tool, "the launch does not undo the exit")
-	assert.Equal(t, 1, groupFor(t, &s, 1).Failed)
-
 	exit := 3
 	note, err := engine.ShellNotification(engine.ShellEnd{ID: "shell-1", Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit, Ran: "2m0s"})
 	require.NoError(t, err)
-	s = fold(startCommands(1), finishCommand(1), called("2", "Bash", bg), core.ToolStarted{CallID: "2", At: t0},
+	s := fold(startCommands(1), finishCommand(1),
+		called("2", "Bash", `{"command":"npm run dev","background":true}`), core.ToolStarted{CallID: "2", At: t0},
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellRunning, Started: t0},
 		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true},
-		core.DeveloperMessage{At: t0, ID: "n1", Text: note})
-	it := item(t, s, "call:2")
-	assert.Equal(t, "exited 3", it.Ended)
-	assert.True(t, it.Told)
-	assert.Equal(t, 2*time.Minute, it.Duration)
-	assert.Equal(t, 1, groupFor(t, &s, 1).Failed)
+		engine.ShellUpdated{At: t0, ID: "shell-1", CallID: "2", Command: "npm run dev", State: engine.ShellExited, ExitCode: 3, Started: t0, Ended: t0.Add(2 * time.Minute)},
+		core.DeveloperMessage{At: t0, ID: "n1", Text: note},
+		called("3", "Bash", `{"command":"go vet"}`), core.ToolStarted{CallID: "3", At: t0}, finishCommand(3))
+	g := groupFor(t, &s, 1)
+	require.NotNil(t, g)
+	assert.Same(t, g, groupFor(t, &s, 3), "the rows do not split the group")
+	assert.Equal(t, 3, g.Count)
+	assert.Zero(t, g.Failed)
+	assert.Equal(t, state.ToolOK, item(t, s, "call:2").Tool)
+	told := item(t, s, "msg:n1")
+	assert.True(t, told.Routine)
+	assert.Equal(t, "the agent was told that background shell shell-1 exited", told.Text)
+	assert.Same(t, g, s.ToolGroup(&told))
 }
 
 // A routine notice after a lone edit goes with the edit, and one that
@@ -472,58 +468,6 @@ func TestToolGroupsEditsKeepRoutineNotices(t *testing.T) {
 			assert.Same(t, g, s.ToolGroup(&s.Items[i]))
 		}
 	}
-}
-
-// Arguments decide between calls of one tool, to the space; a prompt for
-// a call not in the transcript yet takes no finished call; an edit's
-// decision goes to the edit of its paths.
-func TestToolGroupsDecisionsByArguments(t *testing.T) {
-	s := fold(startCommands(1), finishCommand(1),
-		called("m1", "mcp__docs__search", `{"q":"one two"}`), called("m2", "mcp__docs__search", `{"q":"one  two"}`),
-		session.ApprovalRequested{At: t0, ID: "a", Command: `mcp__docs__search {"q":"one  two"}`},
-		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
-	assert.True(t, item(t, s, "call:m2").Denied)
-	assert.False(t, item(t, s, "call:m1").Denied)
-
-	s = fold(startCommands(1), finishCommand(1),
-		called("m1", "mcp__docs__search", `{"q":"one"}`), core.ToolFinished{At: t0, CallID: "m1", Name: "mcp__docs__search", OK: true},
-		session.ApprovalRequested{At: t0, ID: "a", Command: `mcp__docs__search {"q":"bridge"}`},
-		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
-	assert.False(t, item(t, s, "call:m1").Denied, "another call's arguments")
-
-	edit := func(path string) string {
-		return `{"input":"*** Begin Patch\n*** Add File: ` + path + `\n+x\n*** End Patch"}`
-	}
-	s = fold(startCommands(1), finishCommand(1),
-		called("p1", "apply_patch", edit("a.txt")), called("p2", "apply_patch", edit("/outside/b")),
-		session.ApprovalRequested{At: t0, ID: "a", Command: "apply_patch /outside/b"},
-		session.ApprovalResolved{At: t0, ID: "a", Decision: approval.Decline})
-	assert.True(t, item(t, s, "call:p2").Denied, "the edit of the prompt's path")
-	assert.False(t, item(t, s, "call:p1").Denied)
-}
-
-// A notification that comes before its launch reports, and two launches
-// of one command, each end the right call.
-func TestToolGroupsReplayedShellIdentity(t *testing.T) {
-	notify := func(id string, exit int) core.DeveloperMessage {
-		note, err := engine.ShellNotification(engine.ShellEnd{ID: id, Command: "npm run dev", State: engine.ShellExited, ExitCode: &exit})
-		require.NoError(t, err)
-		return core.DeveloperMessage{At: t0, ID: "n-" + id, Text: note}
-	}
-	bg := `{"command":"npm run dev","background":true}`
-	launch := func(call, shell string) []any {
-		return []any{called(call, "Bash", bg), core.ToolStarted{CallID: call, At: t0},
-			engine.ToolOutput{CallID: call, Output: "Background shell " + shell + " started (process group 7)."},
-			core.ToolFinished{At: t0, CallID: call, Name: "Bash", OK: true}}
-	}
-	s := fold(startCommands(1), finishCommand(1), called("2", "Bash", bg), core.ToolStarted{CallID: "2", At: t0}, notify("shell-1", 3),
-		core.ToolFinished{At: t0, CallID: "2", Name: "Bash", OK: true})
-	assert.Equal(t, "exited 3", item(t, s, "call:2").Ended, "the launch reported after the shell ended")
-
-	evs := append(launch("a", "shell-1"), launch("b", "shell-2")...)
-	s = fold(startCommands(1), append(evs, notify("shell-1", 2))...)
-	assert.Equal(t, "exited 2", item(t, s, "call:a").Ended, "the shell's ID picks its launch")
-	assert.Empty(t, item(t, s, "call:b").Ended)
 }
 
 // /compact while the agent works says so before the compaction starts; a

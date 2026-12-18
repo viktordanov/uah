@@ -90,30 +90,22 @@ func (s *State) resolveApproval(e session.ApprovalResolved) {
 		// Flatten prompt lines without changing spaces inside quotes.
 		command = strings.ReplaceAll(a.Command, "\n", " ")
 	}
-	// The answer goes under the call it answered, as the auto-reviewer's
-	// does; a line of its own only when the call is not in the transcript.
-	var note, line string
+	// Each answer is a row of the group of calls it was asked in.
 	switch e.Decision {
 	case approval.Approve:
-		note, line = "approved by you", "✔ approved: "+command
+		s.decide(session.LevelInfo, "approved: "+command, decisionApproved)
 	case approval.ApproveAppSession:
-		s.notice(session.LevelInfo, "✔ allowed for this session: "+a.ComputerAccess.ID)
+		s.decide(session.LevelInfo, "allowed for this session: "+a.ComputerAccess.ID, decisionApproved)
 	case approval.ApproveAppAlways:
-		s.notice(session.LevelInfo, "✔ allowed for all sessions: "+a.ComputerAccess.ID)
+		s.decide(session.LevelInfo, "allowed for all sessions: "+a.ComputerAccess.ID, decisionApproved)
 	case approval.ApprovePrefix:
-		prefix := "commands that start with `" + strings.Join(a.Prefix, " ") + "`"
-		note, line = "approved by you, and from now on "+prefix, "✔ approved, and from now on "+prefix+": "+command
+		s.decide(session.LevelInfo, "approved, and from now on commands that start with `"+strings.Join(a.Prefix, " ")+"`: "+command, decisionApproved)
 	case approval.ApproveTool:
-		note, line = "approved by you, and from now on the tool "+a.MCPTool, "✔ approved, and from now on the tool "+a.MCPTool+": "+command
+		s.decide(session.LevelInfo, "approved, and from now on the tool "+a.MCPTool+": "+command, decisionApproved)
 	case approval.ApproveGrant:
-		note, line = "approved by you, and writes to "+a.GrantRoot+" for this session", "✔ approved, and writes to "+a.GrantRoot+" for this session: "+command
+		s.decide(session.LevelInfo, "approved, and writes to "+a.GrantRoot+" for this session: "+command, decisionApproved)
 	case approval.Decline:
-		if !s.attachApproval(a.Command, "declined by you", true) {
-			s.routine(session.LevelWarning, "✗ declined: "+command)
-		}
-	}
-	if note != "" && !s.attachApproval(a.Command, note, false) {
-		s.routine(session.LevelInfo, line)
+		s.decide(session.LevelWarning, "declined: "+command, decisionDenied)
 	}
 }
 
@@ -136,23 +128,36 @@ func (s *State) answer(e Answer) (State, []Effect) {
 	return *s, []Effect{EffResolve{ID: a.ID, Answer: e.Answer}}
 }
 
+// decision is which way a decision on a call went: an approval, or a
+// denial by the auto-reviewer or the user.
+type decision uint8
+
+const (
+	decisionNone decision = iota
+	decisionApproved
+	decisionDenied
+)
+
+// decide adds a decision on a call as a row of the group of calls it
+// was made in.
+func (s *State) decide(level, text string, d decision) {
+	s.put(Item{Kind: KindNotice, Key: s.nextKey("notice"), Level: level, Text: text, Routine: true, decision: d})
+}
+
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
-// onAutoReviewed shows the auto-reviewer's verdict under the call it
-// decided, a denial marking the call Denied; a line of its own when the
-// call is not in the transcript, and nothing extra when it left the
-// choice to the user.
+// onAutoReviewed shows the auto-reviewer's verdict: an approval under the
+// call it approved (a line of its own when the call is not in the
+// transcript), a line for what it denied, and nothing extra when it left
+// the choice to the user.
 func (s *State) onAutoReviewed(e engine.AutoReviewed) {
 	switch e.Outcome {
 	case "allow":
-		if s.attachApproval(e.Command, fmt.Sprintf("auto-approved · %s risk · %s", e.Risk, oneLine(e.Reason)), false) {
+		if s.attachApproval(e.Command, fmt.Sprintf("auto-approved · %s risk · %s", e.Risk, oneLine(e.Reason))) {
 			return
 		}
-		s.routine(session.LevelInfo, fmt.Sprintf("auto-approved (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason))
+		s.decide(session.LevelInfo, fmt.Sprintf("auto-approved (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason), decisionApproved)
 	case "deny":
-		if s.attachApproval(e.Command, fmt.Sprintf("auto-review denied · %s risk · %s", e.Risk, oneLine(e.Reason)), true) {
-			return
-		}
-		s.notice(session.LevelWarning, fmt.Sprintf("auto-review denied (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason))
+		s.decide(session.LevelWarning, fmt.Sprintf("auto-review denied (%s risk): %s — %s", e.Risk, oneLine(e.Command), e.Reason), decisionDenied)
 	}
 }

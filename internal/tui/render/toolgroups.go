@@ -14,39 +14,23 @@ import (
 // Jump over a closed group without rendering or measuring the individual
 // calls between this row and the summary.
 func groupStart(s *state.State, i int) int {
-	if f := s.RunFold(&s.Items[i]); f != nil && !f.Expanded && f.First != s.Items[i].Key {
-		if first := s.Order(f.First); first >= 0 && first < i && s.Items[first].Key == f.First {
-			return first
-		}
-	}
 	if g := s.ToolGroup(&s.Items[i]); g != nil && !g.Expanded && g.First != s.Items[i].Key {
 		return s.Order(g.First)
 	}
 	return i
 }
 
-// foldEnd is the last item of the closed fold that hides item i, or i.
-func foldEnd(s *state.State, i int) int {
-	if f := s.RunFold(&s.Items[i]); f != nil && !f.Expanded && f.First != s.Items[i].Key {
-		if last := s.Order(f.Last); last > i {
-			return last
-		}
-	}
-	return i
-}
-
 // foldLine is a finished run's header: how long it worked, its calls with
-// their failures and denials, and the agent's updates.
+// their failures and denials, and the agent's messages. A closed fold's
+// items draw nothing, so the window steps over them one by one: other
+// rows of the run can show between them.
 func (st *Styles) foldLine(f *state.RunFold, w int) string {
 	arrow := "  ▸ "
 	if f.Expanded {
 		arrow = "  ▾ "
 	}
 	sep := st.dim.Render(" · ")
-	var parts []string
-	if f.Lead {
-		parts = append(parts, st.dim.Render("Worked for "+elapsed(f.Wall)))
-	}
+	parts := []string{st.dim.Render("Worked for " + elapsed(f.Wall))}
 	var calls []string
 	for _, count := range f.Calls.Counts {
 		label := plural(count.Done, count.Label)
@@ -101,7 +85,7 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 		return out
 	}
 	if edit {
-		return append(append(out, st.editNote(it, w)...), st.diffBlock(it.Diff, w, 0)...)
+		return append(out, st.diffBlock(it.Diff, w, 0)...)
 	}
 
 	return append(out, st.groupedLines(it, w, now)...)

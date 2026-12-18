@@ -87,10 +87,10 @@ type Item struct {
 	Input InputState
 	Final bool
 	Level string // KindNotice: "info", "warning", "error"
-	// Routine is a KindNotice that belongs with the calls around it, such as
-	// a compaction or a background shell's end with no call to update: it
-	// joins the group of calls before it and shows only when that group is
-	// open (toolgroups.go).
+	// Routine is a KindNotice about the agent's work that needs nothing
+	// from the user, such as a decision on a call, a background shell's
+	// end or a compaction: it joins the group of calls before it and shows
+	// only when that group is open (toolgroups.go).
 	Routine bool
 	// Streaming means the model is still writing a KindAssistant or
 	// KindReasoning item (stream.go).
@@ -135,14 +135,6 @@ type Item struct {
 	// result, or is the advisor's advice; Note is the auto-reviewer's
 	// approval of it (toolcalls.go).
 	ErrorLine, Result, Note string
-	// Denied means the auto-reviewer or the user declined the call; Note
-	// says who and why, and a group counts it apart from failures.
-	Denied bool
-	// Ended is how the background shell this call started ended ("exited
-	// 0", "stopped"), and Told means the agent was told (shells.go). A
-	// shell that exits with an error fails its call.
-	Ended string
-	Told  bool
 	// Answers are what the user answered to a request_user_input call, a
 	// line per question (questions.go).
 	Answers []string
@@ -153,9 +145,8 @@ type Item struct {
 	MergedInto string
 	group      *ToolGroup // compact commands or a patch, independent of SkillUse
 	fold       *RunFold   // a finished run's work under one row (runfolds.go)
-	args       string     // an MCP call's arguments, or an edit's paths, which its approval names
-	shell      string     // the background shell a launch started, from its output
-	ownRun     bool       // a call ID used again after its run folded: never in that run's fold
+	decision   decision   // which way a routine decision went, which its group counts
+	run        string     // the run that put the item last, which alone can fold it
 	refolds    int        // fold changes, which change the item's height (HeightVersion)
 
 	// KindContext
@@ -179,6 +170,9 @@ type Item struct {
 
 // put appends an item, or replaces the item with the same key.
 func (s *State) put(it Item) {
+	if s.Live != nil {
+		it.run = s.Live.RunID
+	}
 	s.countRunningShell(&it, 1)
 	if i, ok := s.index.at(it.Key); ok {
 		s.countRunningShell(&s.Items[i], -1)
@@ -186,12 +180,7 @@ func (s *State) put(it Item) {
 		prior := s.Items[i].group
 		s.Items[i] = it
 		s.syncGroup(i, prior, marks{})
-		if f := s.Items[i].fold; f != nil {
-			// A later run that uses the call's ID again keeps its call out
-			// of the earlier run's fold; what the call is decides the rest.
-			s.Items[i].ownRun = s.Live != nil && s.Live.RunID != "" && s.Live.RunID != f.RunID
-			s.refoldRun(f.RunID)
-		}
+		s.refoldItem(&s.Items[i])
 		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)
@@ -224,7 +213,7 @@ func (s *State) update(key string, fn func(*Item)) bool {
 	prior, before := s.Items[i].group, s.Items[i].marks()
 	fn(&s.Items[i])
 	s.syncGroup(i, prior, before)
-	s.recountFold(&s.Items[i])
+	s.refoldItem(&s.Items[i])
 	s.countRunningShell(&s.Items[i], 1)
 	s.edited(i)
 	s.noteLinks(&s.Items[i])
@@ -264,10 +253,7 @@ func (s *State) TranscriptVisible(it *Item) bool {
 	case KindReasoning:
 		return s.ShowReasoning
 	case KindNotice:
-		if g := s.ToolGroup(it); g != nil {
-			return g.Expanded
-		}
-		return s.Details || it.Level != LevelDebug
+		return s.noticeVisible(it)
 	case KindTool:
 		if g := s.ToolGroup(it); g != nil {
 			return g.Expanded || g.First == it.Key
@@ -278,6 +264,16 @@ func (s *State) TranscriptVisible(it *Item) bool {
 	}
 
 	return true
+}
+
+// noticeVisible reports whether a notice shows: a routine one only in an
+// open group, a debug one only in the details view.
+func (s *State) noticeVisible(it *Item) bool {
+	if g := s.ToolGroup(it); g != nil {
+		return g.Expanded
+	}
+
+	return s.Details || it.Level != LevelDebug
 }
 
 // ShowsCompletion identifies visible end markers, including commands

@@ -223,8 +223,6 @@ func (s *State) prependItems(older *State, more bool, source *HistorySource) int
 		s.rebuildGroups(0, len(items), false)
 		s.refoldRange(0, len(items))
 	}
-	s.takeShells(older)
-	s.retellShells()
 
 	return len(items)
 }

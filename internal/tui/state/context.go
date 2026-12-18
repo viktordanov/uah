@@ -165,12 +165,6 @@ func (s *State) compacted(e engine.Compacted, routine bool) {
 	}
 	key := s.compacting
 	s.compacting, s.compactSince = "", time.Time{}
-	if key != "" && s.messageSince(key) {
-		// A saved session has only the end, after the message: put the
-		// line there live too, so a resumed session groups it the same.
-		s.update(key, func(it *Item) { it.Level, it.Text, it.Routine = LevelDebug, "compaction started", false })
-		key = ""
-	}
 	if key != "" && s.update(key, func(it *Item) { it.Level, it.Text, it.Routine = level, text, routine }) {
 		return
 	}
@@ -180,21 +174,6 @@ func (s *State) compacted(e engine.Compacted, routine bool) {
 // compactingNext is what the session says when /compact waits for the
 // run's next request (session.onCompact).
 const compactingNext = "Compacting the context before the next model request"
-
-// messageSince reports whether a user's message came after item key.
-func (s *State) messageSince(key string) bool {
-	i, ok := s.index.at(key)
-	if !ok {
-		return false
-	}
-	for i++; i < len(s.Items); i++ {
-		if s.Items[i].Kind == KindUser {
-			return true
-		}
-	}
-
-	return false
-}
 
 // compactedText says how a compaction ended.
 func compactedText(e engine.Compacted) string {

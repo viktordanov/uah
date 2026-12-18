@@ -1,32 +1,30 @@
 package state
 
 import (
+	"slices"
 	"time"
 
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/patch"
-	"github.com/viktordanov/uah/internal/session"
 )
 
 // RunFold is a finished run's work folded under one row, as Codex folds a
-// turn: its calls, the agent's updates and reasoning, and its routine
-// notices. The user's messages and answers, the final answer, warnings and
-// errors stay in view, and each one ends a fold, so a fold's items are
-// contiguous: a run steered once folds twice, around the message. First
-// is the item whose row carries the header, the fold's first item, drawn
-// even when the view hides that item (a turn); Last is its last item.
+// turn: its calls, the agent's messages before the final answer, its
+// reasoning and its routine notices, from after the user's message to
+// before the final answer. Every other item between them, such as a
+// question, a steering message or a warning, stays in view and leaves
+// the fold whole around it. First is the item whose row carries the
+// header, the fold's first item, drawn even when the view hides that
+// item (a turn).
 type RunFold struct {
-	RunID       string
-	First, Last string
-	Expanded    bool
-	// Lead is the run's first fold, which says how long the run worked:
-	// Wall.
-	Lead bool
-	Wall time.Duration
+	RunID    string
+	First    string
+	Expanded bool
+	Wall     time.Duration
 	// Calls sums the folded calls as a group of calls does, and Messages
-	// counts the agent's messages between them.
+	// counts the agent's messages among them.
 	Calls    ToolGroup
 	Messages int
 }
@@ -41,101 +39,169 @@ func (s *State) RunFold(it *Item) *RunFold {
 	return it.fold
 }
 
-// foldable reports whether a finished run's item folds.
+// foldable lists the items a finished run folds. Anything else stays in
+// view.
 func foldable(it *Item) bool {
 	switch it.Kind {
 	case KindTool:
-		return len(it.Answers) == 0 && it.Name != engine.QuestionToolName && !it.ownRun
+		return len(it.Answers) == 0 && it.Name != engine.QuestionToolName
 	case KindAgent, KindReasoning, KindTurn:
 		return true
 	case KindAssistant:
 		return !it.Final
 	case KindNotice:
-		return it.Routine || it.Level == session.LevelInfo || it.Level == LevelDebug
+		return it.Routine || it.Level == LevelDebug
 	}
 
 	return false
 }
 
-// foldRun folds a run that ended with a final answer. A run without one,
-// interrupted or failed, stays open, as Codex's does. Only stretches with
-// a call fold: an update alone between two messages stays a row.
-func (s *State) foldRun(runID string) {
+// runSpan is the run's items that can fold, [lo, hi): from after its
+// user message to before its final answer; end is its finish. ok is false
+// for a run that has not finished or ended without a final answer, which
+// stays open, as Codex's does.
+func (s *State) runSpan(runID string) (lo, hi, end int, ok bool) {
 	start, ok := s.index.at("run:" + runID)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	end, ok = s.index.at("done:" + runID)
+	if !ok || end <= start || s.Items[end].Status == core.StatusRunning {
+		return 0, 0, 0, false
+	}
+	lo, hi = start+1, -1
+	for i := start + 1; i < end; i++ {
+		switch it := &s.Items[i]; {
+		case it.Kind == KindUser && lo == start+1 && hi < 0:
+			lo = i + 1
+		case it.Kind == KindAssistant && it.Final:
+			hi = i
+		}
+	}
+
+	return lo, hi, end, hi > lo
+}
+
+// foldRun folds a finished run's work again from scratch, keeping it open
+// when it was. While a selection or a search match is in the run, the
+// run waits to fold until both are gone (foldWaiting), so neither moves.
+func (s *State) foldRun(runID string) {
+	lo, hi, end, ok := s.runSpan(runID)
+	if ok && s.marked(lo, hi) {
+		if !slices.Contains(s.waitingFolds, runID) {
+			s.waitingFolds = append(s.waitingFolds, runID)
+		}
+
+		return // what is folded stays folded until then
+	}
+	expanded := s.unfold(runID)
 	if !ok {
 		return
 	}
-	end, ok := s.index.at("done:" + runID)
-	if !ok || end <= start || s.Items[end].Status == core.StatusRunning {
-		return // a run saved before it finished stays open
+	f := &RunFold{RunID: runID, Expanded: expanded, Wall: s.Items[end].Wall}
+	folds := func(it *Item) bool {
+		// A call ID a later run uses again keeps the earlier run's place.
+		return foldable(it) && (it.run == "" || it.run == runID)
 	}
-	final := false
-	for i := start + 1; i < end && !final; i++ {
-		final = s.Items[i].Kind == KindAssistant && s.Items[i].Final
-	}
-	if !final {
-		return
-	}
-	lead := true
-	first, last, calls := -1, -1, 0
-	for i := start + 1; i <= end; i++ {
+	for i := lo; i < hi; i++ {
 		it := &s.Items[i]
-		if i < end && it.fold == nil && foldable(it) {
-			if first < 0 {
-				first = i // the header, drawn even on an item the view hides
-			}
-			last = i
-			if it.Kind == KindTool {
-				calls++
-			}
-
+		if !folds(it) {
 			continue
 		}
-		if first >= 0 && calls > 0 {
-			s.fold(runID, first, last, lead, s.Items[end].Wall)
-			lead = false
-		}
-		first, last, calls = -1, -1, 0
-	}
-}
-
-// fold puts items first through last under one header.
-func (s *State) fold(runID string, first, last int, lead bool, wall time.Duration) {
-	f := &RunFold{RunID: runID, First: s.Items[first].Key, Last: s.Items[last].Key, Lead: lead, Wall: wall}
-	for i := first; i <= last; i++ {
-		s.Items[i].fold = f
-		s.Items[i].refolds++
-		s.redrawn(i)
-	}
-	f.recount(s)
-}
-
-// recount sums the fold's calls and updates for its header.
-func (f *RunFold) recount(s *State) {
-	f.Calls, f.Messages = ToolGroup{}, 0
-	first := s.Order(f.First)
-	if first < 0 {
-		return
-	}
-	for i := first; i < len(s.Items); i++ {
-		it := &s.Items[i]
-		if it.fold == f {
-			switch it.Kind {
-			case KindTool:
-				f.Calls.Count++
-				f.Calls.addCount(toolNoun(it.Name), 1)
-				f.Calls.add(it.marks(), 1)
-				if it.Name == patch.ToolName {
-					for _, d := range it.Diff {
-						f.Calls.Added, f.Calls.Removed = f.Calls.Added+d.Added, f.Calls.Removed+d.Removed
-					}
+		switch it.Kind {
+		case KindTool:
+			f.Calls.Count++
+			f.Calls.addCount(toolNoun(it.Name), 1)
+			f.Calls.add(it.marks(), 1)
+			if it.Name == patch.ToolName {
+				for _, d := range it.Diff {
+					f.Calls.Added, f.Calls.Removed = f.Calls.Added+d.Added, f.Calls.Removed+d.Removed
 				}
-			case KindAssistant:
-				f.Messages++
 			}
+		case KindAssistant:
+			f.Messages++
+		case KindNotice:
+			f.Calls.add(it.marks(), 1) // a decision counts as it does in its group
 		}
-		if it.Key == f.Last {
-			return
+	}
+	if f.Calls.Count == 0 {
+		return // work without a call stays as it is
+	}
+	for i := lo; i < hi; i++ {
+		if folds(&s.Items[i]) {
+			if f.First == "" {
+				f.First = s.Items[i].Key
+			}
+			s.setFoldOf(i, f)
+		}
+	}
+}
+
+// unfold takes the run's items out of its fold and reports whether the
+// fold was open. A page holds whole runs, so the items are between the
+// run's own two; without them, any item can be.
+func (s *State) unfold(runID string) bool {
+	lo, hi := 0, len(s.Items)
+	if start, ok := s.index.at("run:" + runID); ok {
+		if end, ok := s.index.at("done:" + runID); ok && end > start {
+			lo, hi = start, end
+		}
+	}
+	expanded := false
+	for i := lo; i < hi; i++ {
+		if f := s.Items[i].fold; f != nil && f.RunID == runID {
+			expanded = expanded || f.Expanded
+			s.setFoldOf(i, nil)
+		}
+	}
+
+	return expanded
+}
+
+// setFoldOf puts item i in a fold, or takes it out with nil.
+func (s *State) setFoldOf(i int, f *RunFold) {
+	s.Items[i].fold = f
+	s.Items[i].refolds++
+	s.redrawn(i)
+}
+
+// marked reports whether the selection or a search match is in items
+// [lo, hi).
+func (s *State) marked(lo, hi int) bool {
+	in := func(key string) bool {
+		i, ok := s.index.at(key)
+
+		return ok && i >= lo && i < hi
+	}
+	if sel := s.Selection; sel != nil && (in(sel.Anchor.Key) || in(sel.Head.Key)) {
+		return true
+	}
+
+	return s.Find != nil && slices.ContainsFunc(s.Find.Keys, in)
+}
+
+// foldWaiting folds the runs that waited on a selection or a search.
+func (s *State) foldWaiting() {
+	waiting := s.waitingFolds
+	s.waitingFolds = nil
+	for _, id := range waiting {
+		s.foldRun(id)
+	}
+}
+
+// refoldItem folds a folded item's run again after the item changed.
+func (s *State) refoldItem(it *Item) {
+	if f := it.fold; f != nil {
+		s.foldRun(f.RunID)
+	}
+}
+
+// refoldRange folds the runs in items [lo, hi) again, after a page joined
+// the transcript and may have dropped calls it shares with a newer one.
+func (s *State) refoldRange(lo, hi int) {
+	for i := lo; i < hi && i < len(s.Items); i++ {
+		if it := &s.Items[i]; it.Kind == KindRun {
+			s.foldRun(it.RunID)
 		}
 	}
 }
@@ -151,7 +217,7 @@ func (s *State) toggleRunFold(e ToggleToolGroup) {
 	if f == nil || f.First != e.Key {
 		return
 	}
-	s.setFold(f, i, !f.Expanded)
+	s.setFold(f, !f.Expanded)
 	s.Selection, s.click, s.pressed = nil, clicks{}, nil
 	s.clearPendingScroll()
 	s.Anchor = TextPos{}
@@ -160,108 +226,29 @@ func (s *State) toggleRunFold(e ToggleToolGroup) {
 	s.moveReveal = ""
 }
 
-// setFold opens or closes the fold whose header is item i.
-func (s *State) setFold(f *RunFold, i int, open bool) {
+// setFold opens or closes a fold.
+func (s *State) setFold(f *RunFold, open bool) {
 	f.Expanded = open
-	for j := i; j < len(s.Items); j++ {
-		if s.Items[j].fold == f {
-			s.Items[j].refolds++
-			s.redrawn(j)
-		}
-		if s.Items[j].Key == f.Last {
-			break
+	end, ok := s.index.at("done:" + f.RunID)
+	if !ok {
+		end = len(s.Items) - 1
+	}
+	for i := max(0, s.Order(f.First)); i <= end; i++ {
+		if s.Items[i].fold == f {
+			s.Items[i].refolds++
+			s.redrawn(i)
 		}
 	}
 }
 
-// revealFolded opens the closed fold that hides an item, such as an
-// update a search found.
+// revealFolded opens the closed fold that hides an item, such as a
+// message a search found.
 func (s *State) revealFolded(key string) {
 	i, ok := s.index.at(key)
 	if !ok {
 		return
 	}
-	f := s.RunFold(&s.Items[i])
-	if f == nil || f.Expanded {
-		return // the header's own row is its fold's
-	}
-	if first, ok := s.index.at(f.First); ok && first <= i {
-		s.setFold(f, first, true)
-	}
-}
-
-// refoldRange checks the folds in items [lo, hi) after a page joined the
-// transcript without the calls it shares with a newer one: a fold built
-// on the page can name a call that is now the newer run's. A fold whose
-// header and last item are still its own, with nothing else between,
-// stays, so a run cut short by a rewind keeps the fold it had; the runs
-// of the others fold again. Groups are rebuilt for the same reason
-// (rebuildGroups).
-func (s *State) refoldRange(lo, hi int) {
-	broken, seen := map[string]bool{}, map[*RunFold]bool{}
-	for i := lo; i < hi; i++ {
-		f := s.Items[i].fold
-		if f == nil || seen[f] {
-			continue
-		}
-		seen[f] = true
-		if !s.whole(f) {
-			broken[f.RunID] = true
-
-			continue
-		}
-		f.recount(s) // a dropped duplicate inside it took its counts along
-		if f.Calls.Count == 0 {
-			broken[f.RunID] = true
-		}
-	}
-	for id := range broken {
-		s.refoldRun(id)
-	}
-}
-
-// whole reports whether a fold's items are its own from its header to its
-// last item.
-func (s *State) whole(f *RunFold) bool {
-	first, ok := s.index.at(f.First)
-	if !ok {
-		return false
-	}
-	last, ok := s.index.at(f.Last)
-	if !ok || last < first {
-		return false
-	}
-	for i := first; i <= last; i++ {
-		if s.Items[i].fold != f {
-			return false
-		}
-	}
-
-	return true
-}
-
-// refoldRun folds a run again from its items, after one changed what it
-// is (a call ID used again by a question) or a page changed which items
-// it has. Items left with a fold of the run that no longer exists, such
-// as a dropped duplicate's neighbors, are freed first.
-func (s *State) refoldRun(runID string) {
-	for i := range s.Items {
-		if f := s.Items[i].fold; f != nil && f.RunID == runID {
-			s.Items[i].fold = nil
-			s.Items[i].refolds++
-			s.redrawn(i)
-		}
-	}
-	s.foldRun(runID)
-}
-
-// recountFold redraws a fold's header after one of its items changed,
-// such as a background shell that ended after its run.
-func (s *State) recountFold(it *Item) {
-	if f := it.fold; f != nil {
-		f.recount(s)
-		if i := s.Order(f.First); i >= 0 {
-			s.redrawn(i)
-		}
+	if f := s.RunFold(&s.Items[i]); f != nil && !f.Expanded {
+		s.setFold(f, true)
 	}
 }

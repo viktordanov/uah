@@ -151,9 +151,7 @@ func (st *Styles) itemLines(it state.Item, w int, now time.Time, v view) []strin
 		return []string{st.dim.Render(fmt.Sprintf("  turn %d  %s in · %s out · %s", it.Turn, tokens(it.In), tokens(it.Out), secs(it.Duration)))}
 	case state.KindTool:
 		if len(it.Diff) > 0 {
-			lines := append([]string{st.toolLine(it, w, now), diffIndent + st.diffSummary(it.Diff)}, st.editNote(it, w)...)
-
-			return append(lines, st.diffBlock(it.Diff, w, 0)...)
+			return append([]string{st.toolLine(it, w, now), diffIndent + st.diffSummary(it.Diff)}, st.diffBlock(it.Diff, w, 0)...)
 		}
 
 		return append(st.callLines(it, w, now), st.detailedNotes(it, w)...)
@@ -246,12 +244,6 @@ func (st *Styles) toolHeader(it state.Item, now time.Time) (string, string) {
 		mark, detail = st.bad.Render("✗"), st.bad.Render(it.Detail)+st.dim.Render(" · "+secs(it.Duration))
 	case state.ToolStopped:
 		mark, detail = st.warn.Render("■"), st.warn.Render("stopped")
-	}
-	if it.Ended != "" && it.Tool != state.ToolFailed {
-		detail += st.dim.Render(" · " + it.Ended) // how its background shell ended
-	}
-	if it.Told {
-		detail += st.dim.Render(" · the agent was told")
 	}
 
 	return fmt.Sprintf("  %s %s  ", mark, st.tool.Render(it.Name)), detail

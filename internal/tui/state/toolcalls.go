@@ -2,7 +2,6 @@ package state
 
 import (
 	"cmp"
-	"slices"
 	"strings"
 
 	"github.com/viktordanov/uah-core/run/core"
@@ -10,7 +9,6 @@ import (
 	"github.com/viktordanov/uah/internal/bashargs"
 	"github.com/viktordanov/uah/internal/cmdparse"
 	"github.com/viktordanov/uah/internal/engine"
-	"github.com/viktordanov/uah/internal/patch"
 )
 
 // Tool calls read as what they do (the gallery's R6; docs/design/tool-calls.md):
@@ -31,24 +29,33 @@ func (it *Item) NoMatches() bool {
 	return it.Verb == cmdparse.LabelSearch && it.Tool == ToolFailed && it.Detail == "exit 1" && it.ErrorLine == ""
 }
 
-// marks are what an item adds to its group's header besides its count:
-// a failure, a call declined by the auto-reviewer or the user, and an
-// approval note.
+// NotRun reports a call the engine refused to run, which says so in its
+// result: a denial's row counts it, if anything does, not its failure.
+func (it *Item) NotRun() bool {
+	return it.Tool == ToolFailed && strings.HasPrefix(it.Detail, "not run:")
+}
+
+// marks are what an item counts in its group's header: a failed call,
+// a call the auto-reviewer approved (its Note), and a decision row.
 type marks struct{ failed, denied, approved int }
 
 func (it *Item) marks() marks {
 	var m marks
-	if it.Kind != KindTool {
-		return m
-	}
-	switch {
-	case it.Denied:
-		m.denied = 1
-	case it.Tool == ToolFailed && !it.NoMatches():
-		m.failed = 1
-	}
-	if it.Note != "" && !it.Denied {
-		m.approved = 1
+	switch it.Kind {
+	case KindTool:
+		if it.Tool == ToolFailed && !it.NoMatches() && !it.NotRun() {
+			m.failed = 1
+		}
+		if it.Note != "" {
+			m.approved = 1
+		}
+	case KindNotice:
+		switch it.decision {
+		case decisionDenied:
+			m.denied = 1
+		case decisionApproved:
+			m.approved = 1
+		}
 	}
 
 	return m
@@ -67,9 +74,6 @@ func (s *State) onToolCalled(e core.ToolCalled) {
 // call's parts, the agent's questions.
 func (s *State) toolCall(e core.ToolCalled) Item {
 	it := Item{Kind: KindTool, Key: "call:" + e.CallID, Name: e.Name, Label: s.eventLabel(e), Tool: ToolCalled, Started: e.At}
-	if e.Name == patch.ToolName {
-		it.args = patchTargets(e.Arguments, s.Settings.Workspace)
-	}
 	switch {
 	case e.Name == BashToolName:
 		it.Command = bashCommand(e.Arguments, e.Label)
@@ -81,7 +85,7 @@ func (s *State) toolCall(e core.ToolCalled) Item {
 	case e.Name == toolWaitShell || e.Name == toolKillShell:
 		it.Verb, it.Parts = shellCallParts(e.Name, e.Arguments)
 	case isMCP(e.Name):
-		it.Parts, it.args = mcpParts(e.Name, e.Arguments), cmp.Or(strings.TrimSpace(e.Arguments), "{}") // as its prompt names them
+		it.Parts = mcpParts(e.Name, e.Arguments)
 	case e.Name == engine.QuestionToolName:
 		it.Verb, it.Parts = "ASK", []cmdparse.Part{{Text: questionParts(e.Arguments)}}
 	case e.Name == engine.AdvisorToolName:
@@ -153,9 +157,6 @@ func (s *State) unmerge(key string) {
 // got none, with the command's stderr).
 func (s *State) onToolOutput(e engine.ToolOutput) {
 	s.update("call:"+e.CallID, func(it *Item) {
-		if it.Verb == verbBackground {
-			it.shell = cmp.Or(launchedShell(e.Output), launchedShell(e.Result), it.shell)
-		}
 		switch {
 		case it.Name == engine.AdvisorToolName:
 			it.Result = displayText(e.Result)
@@ -180,136 +181,25 @@ func errorLine(e engine.ToolOutput) string {
 	return displayText(lastLine(e.Output))
 }
 
-// attachApproval puts the auto-reviewer's or the user's decision under
-// the call it decided, and reports whether it found it. A denial also
-// marks the call Denied.
-//
-// The call whose command, or MCP arguments, or edited paths, are the
-// prompt's exactly is it; then one that differs only in spacing; then,
-// for an MCP call or an edit that does not say, one of the same tool. A
-// decision comes before its call runs, so of parallel matches the earliest
-// that has not finished gets it; else the latest does.
-func (s *State) attachApproval(command, note string, denied bool) bool {
-	var best [4][2]string // by how well it matches: the earliest pending call, the latest call
+// attachApproval puts the auto-reviewer's approval under the call it
+// approved, the latest one with that command, and reports whether it
+// found it.
+func (s *State) attachApproval(command, note string) bool {
+	want := oneLine(command)
+	name, _, _ := strings.Cut(want, " ")
 	for i := len(s.Items) - 1; i >= 0 && i >= len(s.Items)-maxApprovalLookback; i-- {
-		it := &s.Items[i]
+		it := s.Items[i]
 		if it.Kind != KindTool || it.Note != "" {
 			continue
 		}
-		score := decides(it, command)
-		if score == 0 {
-			continue
-		}
-		if best[score][1] == "" {
-			best[score][1] = it.Key
-		}
-		if it.Tool == ToolCalled || it.Tool == ToolRunning {
-			best[score][0] = it.Key
-		}
-	}
-	for score := len(best) - 1; score > 0; score-- {
-		if key := cmp.Or(best[score][0], best[score][1]); key != "" {
-			s.update(key, func(it *Item) { it.Note, it.Denied = note, denied })
+		if (it.Command != "" && oneLine(it.Command) == want) || (strings.HasPrefix(name, "mcp__") && it.Name == name) {
+			s.update(it.Key, func(it *Item) { it.Note = note })
 
 			return true
 		}
 	}
 
 	return false
-}
-
-// decides is how well a prompt's command names a call: 3 exactly, 2 but
-// for spacing, 1 by its tool alone, 0 not at all.
-func decides(it *Item, command string) int {
-	if it.Command != "" {
-		switch {
-		case it.Command == command:
-			return 3
-		case oneLine(it.Command) == oneLine(command):
-			return 2
-		}
-
-		return 0
-	}
-	name, rest, _ := strings.Cut(strings.TrimSpace(command), " ")
-	switch {
-	case it.Name != name || !(isMCP(name) || name == patch.ToolName):
-		return 0
-	case it.args == "" || rest == "":
-		return 1
-	case name == patch.ToolName:
-		if covers(it.args, rest) {
-			return 3
-		}
-	case it.args == rest:
-		return 3
-	case oneLine(it.args) == oneLine(rest):
-		return 2
-	}
-
-	return 0 // the prompt names another call's arguments
-}
-
-// patchTargets are the paths an edit's arguments change, absolute, one
-// per line; "" when they do not parse.
-func patchTargets(arguments, cwd string) string {
-	text, err := patch.ParseArgs(arguments)
-	if err != nil {
-		return ""
-	}
-	hunks, err := patch.Parse(text)
-	if err != nil {
-		return ""
-	}
-
-	return strings.Join(patch.Paths(cwd, hunks), "\n")
-}
-
-// covers reports whether every path a patch prompt names ("apply_patch
-// /a 'b c'") is one the edit changes.
-func covers(targets, prompt string) bool {
-	paths := strings.Split(targets, "\n")
-	for _, p := range promptPaths(prompt) {
-		if !slices.Contains(paths, p) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// promptPaths splits a patch prompt's paths, each bare or single-quoted
-// as the engine writes them (patchCommand).
-func promptPaths(s string) []string {
-	var out []string
-	for s = strings.TrimSpace(s); s != ""; s = strings.TrimSpace(s) {
-		if s[0] != '\'' {
-			word, after, _ := strings.Cut(s, " ")
-			out, s = append(out, word), after
-
-			continue
-		}
-		var b strings.Builder
-		for s = s[1:]; ; {
-			i := strings.IndexByte(s, '\'')
-			if i < 0 {
-				b.WriteString(s)
-				s = ""
-
-				break
-			}
-			b.WriteString(s[:i])
-			s = s[i+1:]
-			if !strings.HasPrefix(s, `\''`) {
-				break
-			}
-			b.WriteByte('\'')
-			s = s[3:]
-		}
-		out = append(out, b.String())
-	}
-
-	return out
 }
 
 // maxApprovalLookback is how many items back an approval looks for its
