@@ -66,3 +66,14 @@ func TestPicker_FilterMatchesName(t *testing.T) {
 		assert.Equal(t, "aaaa1111", got[0].ID)
 	}
 }
+
+// TestMenu_RenameEnter: enter on /rename in the menu leaves room for a name
+// instead of clearing one, and a second enter clears it.
+func TestMenu_RenameEnter(t *testing.T) {
+	named, _ := apply(opened(), session.Renamed{At: t0, Name: "login bug"})
+	_, effects := apply(named, state.MenuAccept{Draft: "/rename"})
+	assert.Equal(t, []state.Effect{state.EffSetDraft{Text: "/rename "}}, effects)
+	assert.False(t, named.MenuOpen("/rename "), "no menu after the space")
+	_, effects = apply(named, state.Submit{Text: "/rename "})
+	assert.Equal(t, []state.Effect{state.EffRename{}}, effects)
+}
