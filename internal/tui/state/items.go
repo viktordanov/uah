@@ -179,10 +179,11 @@ func (s *State) put(it Item) {
 	s.countRunningShell(&it, 1)
 	if i, ok := s.index.at(it.Key); ok {
 		s.countRunningShell(&s.Items[i], -1)
-		it.Version, it.redraws, it.fold = s.Items[i].Version, s.Items[i].redraws, s.Items[i].fold
+		it.Version, it.redraws, it.fold, it.refolds = s.Items[i].Version, s.Items[i].redraws, s.Items[i].fold, s.Items[i].refolds
 		prior := s.Items[i].group
 		s.Items[i] = it
 		s.syncGroup(i, prior, marks{})
+		s.recountFold(&s.Items[i])
 		s.edited(i)
 		s.noteLinks(&s.Items[i])
 		s.noteImages(&s.Items[i], false)
@@ -238,8 +239,8 @@ func (it *Item) PromptLine() string {
 // TranscriptVisible reports whether this mode shows the item. Rewinds,
 // height estimates and activity tracking must agree without drawing it.
 func (s *State) TranscriptVisible(it *Item) bool {
-	if f := s.RunFold(it); f != nil && !f.Expanded {
-		return it.Key == f.First
+	if f := s.RunFold(it); f != nil && (it.Key == f.First || !f.Expanded) {
+		return it.Key == f.First // the header shows, even on a turn or reasoning
 	}
 	switch it.Kind {
 	case KindHistoryPage:

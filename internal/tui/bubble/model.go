@@ -185,6 +185,7 @@ type Model struct {
 		x, y    int
 		dragged bool   // motion or wheel movement since this press
 		group   string // group header under the left press, until a drag or release
+		run     bool   // the header under the press is a finished run's, not its first group's
 	}
 	edgeTicking bool
 }

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viktordanov/uah-core/run/core"
+
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/patch"
 	"github.com/viktordanov/uah/internal/session"
@@ -14,8 +16,8 @@ import (
 // notices. The user's messages and answers, the final answer, warnings and
 // errors stay in view, and each one ends a fold, so a fold's items are
 // contiguous: a run steered once folds twice, around the message. First
-// is the item whose row carries the header, the fold's first visible
-// piece of work; Last is its last item.
+// is the item whose row carries the header, the fold's first item, drawn
+// even when the view hides that item (a turn); Last is its last item.
 type RunFold struct {
 	First, Last string
 	Expanded    bool
@@ -55,21 +57,6 @@ func foldable(it *Item) bool {
 	return false
 }
 
-// header reports whether a folded item can carry the fold's header: one
-// the compact view shows when nothing is folded.
-func header(it *Item) bool {
-	switch it.Kind {
-	case KindTool:
-		return it.MergedInto == ""
-	case KindAssistant:
-		return !it.Final
-	case KindNotice:
-		return it.Level != LevelDebug
-	}
-
-	return false
-}
-
 // foldRun folds a run that ended with a final answer. A run without one,
 // interrupted or failed, stays open, as Codex's does. Only stretches with
 // a call fold: an update alone between two messages stays a row.
@@ -79,8 +66,8 @@ func (s *State) foldRun(runID string) {
 		return
 	}
 	end, ok := s.index.at("done:" + runID)
-	if !ok || end <= start {
-		return
+	if !ok || end <= start || s.Items[end].Status == core.StatusRunning {
+		return // a run saved before it finished stays open
 	}
 	final := false
 	for i := start + 1; i < end && !final; i++ {
@@ -94,12 +81,10 @@ func (s *State) foldRun(runID string) {
 	for i := start + 1; i <= end; i++ {
 		it := &s.Items[i]
 		if i < end && it.fold == nil && foldable(it) {
-			if first < 0 && header(it) {
-				first = i
+			if first < 0 {
+				first = i // the header, drawn even on an item the view hides
 			}
-			if first >= 0 {
-				last = i
-			}
+			last = i
 			if it.Kind == KindTool {
 				calls++
 			}
@@ -197,8 +182,8 @@ func (s *State) revealFolded(key string) {
 		return
 	}
 	f := s.RunFold(&s.Items[i])
-	if f == nil || f.Expanded || f.First == key {
-		return
+	if f == nil || f.Expanded {
+		return // the header's own row is its fold's
 	}
 	if first, ok := s.index.at(f.First); ok && first <= i {
 		s.setFold(f, first, true)

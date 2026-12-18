@@ -271,6 +271,10 @@ func TestClickRunFold(t *testing.T) {
 		g, ok := m.cache.ToolGroupAt(&m.st, x+2, group)
 		require.True(t, ok)
 		assert.False(t, g.Run, "the second row opens the group")
+		pageUpdate(m, term.MouseClickMsg{X: x, Y: open, Button: term.MouseLeft})
+		pageUpdate(m, term.MouseReleaseMsg{X: x + 2, Y: group, Button: term.MouseLeft})
+		groupCell(t, m, "▸ Ran 6 commands") // a press on the run's row and a release on its group's toggles neither
+		groupCell(t, m, "▾ Worked for")
 		groupClickAt(m, x+2, group)
 		_, inner := groupCell(t, m, "▾ Ran 6 commands")
 		_, last := groupCell(t, m, "git show rev-6")

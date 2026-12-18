@@ -214,6 +214,9 @@ func (s *State) finishRun(r core.Result) {
 	}
 	if r.Status != core.StatusRunning {
 		s.foldRun(r.Request.RunID)
+		if s.Find != nil {
+			s.revealFolded(s.Find.Key()) // the match the search is on stays in view
+		}
 	}
 	s.Totals.Runs++
 	s.Totals.Add(r.Stats)

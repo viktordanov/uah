@@ -92,7 +92,7 @@ func TestRunFoldsAroundTheUsersMessages(t *testing.T) {
 		}
 	}
 	assert.Equal(t, first.First, s.Items[s.Order(first.First)].Key)
-	assert.Equal(t, state.KindAssistant, s.Items[s.Order(first.First)].Kind, "the header is the first update")
+	assert.Equal(t, state.KindTurn, s.Items[s.Order(first.First)].Kind, "the header is the fold's first item, though the view hides a turn")
 
 	s.Details = true
 	assert.Nil(t, s.RunFold(&s.Items[s.Order("call:1")]), "the details view shows every row")
@@ -146,4 +146,27 @@ func TestRunFoldTogglesAndCountsALateShellEnd(t *testing.T) {
 	assert.True(t, f.Expanded)
 	call = item(t, s, "call:9")
 	assert.True(t, s.TranscriptVisible(&call))
+}
+
+// A run saved before it ended stays open, even after its page is
+// regrouped; a finished run's leading reasoning folds with it.
+func TestRunFoldEligibility(t *testing.T) {
+	run := steeredRun(true)
+	evs := append([]core.Event{run[0], core.ReasoningSummary{At: t0, Text: "Plan the build fix."}}, run[1:]...)
+	loaded, _ := apply(opened(), state.HistoryLoaded{SessionID: "s", Runs: []session.LoadedRun{{
+		Record: uaharness.RunRecord{Complete: false, Result: runResult("r1")},
+		Events: evs,
+	}}})
+	for i := range loaded.Items {
+		assert.Nil(t, loaded.RunFold(&loaded.Items[i]), loaded.Items[i].Key)
+	}
+
+	s := liveRun(evs)
+	s, _ = apply(s, state.Submit{Text: "/reasoning"})
+	for i := range s.Items {
+		if it := &s.Items[i]; it.Kind == state.KindReasoning {
+			assert.NotNil(t, s.RunFold(it), "leading reasoning folds")
+			assert.True(t, s.TranscriptVisible(it), "as its header")
+		}
+	}
 }
