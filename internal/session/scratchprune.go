@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -392,14 +393,6 @@ func (c *scratchCount) entry(ctx context.Context, dir *os.File, e fs.FileInfo, d
 	return nil
 }
 
-// sameDir reports whether a and b are the same directory.
-func sameDir(a, b *os.File) bool {
-	ai, aerr := a.Stat()
-	bi, berr := b.Stat()
-
-	return aerr == nil && berr == nil && diskID(ai) == diskID(bi)
-}
-
 // writable gives the user read, write and search permission on dir when
 // it lacks one.
 func writable(dir *os.File) error {
@@ -604,20 +597,13 @@ func (item *ScratchItem) removeAside(ctx context.Context, sessions *os.File, cut
 		item.Action, item.Reason = cacheKeep, "moved to "+item.aside+" and kept: it holds a file newer than the cutoff, or one that could not be measured"
 		return nil
 	}
-	// A fresh descriptor reads the directory from its start; it must be the
-	// directory just measured.
-	again, err := openScratchIn(op, item.aside)
-	if err != nil {
+	// The directory measured is the one deleted: its descriptor, read
+	// again from its start.
+	if _, err := dir.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if !sameDir(dir, again) {
-		_ = again.Close()
-		item.Action, item.Reason = cacheInterrupted, "the aside directory was replaced"
-		return nil
-	}
 	var count scratchCount
-	err = count.removeAll(ctx, again)
-	_ = again.Close()
+	err = count.removeAll(ctx, dir)
 	item.Removed, item.Action = count.bytes, cacheDeleted
 	if err == nil {
 		err = removeEntry(op, item.aside, true)
