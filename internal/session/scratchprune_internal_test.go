@@ -225,89 +225,6 @@ func TestPruneScratchSkipsUnsafePaths(t *testing.T) {
 	assert.Error(t, err, "an age is required")
 }
 
-func TestRemoveScratchStopsWhenTheSessionChanges(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	for _, name := range []string{"a", "b", "c"} {
-		cacheWrite(t, filepath.Join(dir, name), "12")
-	}
-	cacheWrite(t, filepath.Join(dir, cacheRoot, "keep"), "cache")
-	f, err := os.Open(dir)
-	require.NoError(t, err)
-	defer f.Close()
-	calls := 0
-	since := time.Now()
-	removed, err := removeScratch(f, since, func() bool { calls++; return calls <= 1 })
-	require.ErrorIs(t, err, errScratchChanged)
-	assert.Equal(t, int64(2), removed.bytes, "one entry goes before the change is seen")
-	assert.True(t, removed.removed)
-	left, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Len(t, left, 3)
-	again, err := os.Open(dir)
-	require.NoError(t, err)
-	defer again.Close()
-	removed, err = removeScratch(again, since, func() bool { return true })
-	require.NoError(t, err)
-	assert.Equal(t, int64(4), removed.bytes)
-	assert.FileExists(t, filepath.Join(dir, cacheRoot, "keep"))
-}
-
-func TestRemoveScratchStopsAtADirectoryMovedIn(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	moved := filepath.Join(t.TempDir(), "project")
-	cacheWrite(t, filepath.Join(moved, "src", "main.go"), "package main")
-	old := time.Now().Add(-30 * 24 * time.Hour)
-	ageTree(t, moved, old)
-	since := time.Now()
-	time.Sleep(20 * time.Millisecond)
-	// Its files keep their times; only the directory's change time moves.
-	require.NoError(t, os.Rename(moved, filepath.Join(dir, "project")))
-	f, err := os.Open(dir)
-	require.NoError(t, err)
-	defer f.Close()
-	_, err = removeScratch(f, since, func() bool { return true })
-	require.ErrorIs(t, err, errScratchChanged)
-	assert.FileExists(t, filepath.Join(dir, "project", "src", "main.go"))
-}
-
-func TestRemoveScratchReportsRemovalsWithoutBytes(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	for _, name := range []string{"a", "b"} {
-		require.NoError(t, os.Symlink("/nonexistent", filepath.Join(dir, name)))
-	}
-	f, err := os.Open(dir)
-	require.NoError(t, err)
-	defer f.Close()
-	calls := 0
-	removed, err := removeScratch(f, time.Now(), func() bool { calls++; return calls <= 1 })
-	require.ErrorIs(t, err, errScratchChanged)
-	assert.Zero(t, removed.bytes)
-	assert.True(t, removed.removed, "a link went, so the session lost scratch")
-}
-
-func TestRemoveScratchStopsAtAFileChangedSinceTheMeasurement(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	cacheWrite(t, filepath.Join(dir, "sub", "old"), "12")
-	since := time.Now()
-	time.Sleep(20 * time.Millisecond)
-	// A process that outlived its session writes after the measurement,
-	// with an old modification time, as an archive's extraction can.
-	fresh := filepath.Join(dir, "sub", "fresh")
-	cacheWrite(t, fresh, "new")
-	old := time.Now().Add(-30 * 24 * time.Hour)
-	require.NoError(t, os.Chtimes(fresh, old, old))
-	f, err := os.Open(dir)
-	require.NoError(t, err)
-	defer f.Close()
-	_, err = removeScratch(f, since, func() bool { return true })
-	require.ErrorIs(t, err, errScratchChanged)
-	assert.FileExists(t, fresh)
-}
-
 // scratchPass runs PruneScratch's discovery, lets change alter the store,
 // and then applies the policy, as one invocation would across that change.
 func scratchPass(t *testing.T, state string, policy ScratchPolicy, change func()) ScratchPrune {
@@ -335,30 +252,9 @@ func TestPruneScratchRevalidatesUnderTheLocks(t *testing.T) {
 	policy := ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true}
 	rel := filepath.Join("sessions", "operations", "idle", TempDirName)
 
-	out := scratchPass(t, state, policy, func() { cacheWrite(t, filepath.Join(temp, "fresh"), "new") })
-	assert.Equal(t, cacheChanged, scratchItem(t, out, rel).Reason, "a file written after discovery")
-	assert.FileExists(t, filepath.Join(temp, "fresh"))
-	assert.FileExists(t, filepath.Join(temp, "bin", "app"))
-	require.NoError(t, os.Remove(filepath.Join(temp, "fresh")))
-	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
-
-	// A file replaced by one of the same size, its old time kept, changes
-	// only its change time.
-	app := filepath.Join(temp, "bin", "app")
-	out = scratchPass(t, state, policy, func() {
-		before, err := os.Lstat(app)
-		require.NoError(t, err)
-		cacheWrite(t, app+".new", "HELLO")
-		require.NoError(t, os.Chtimes(app+".new", before.ModTime(), before.ModTime()))
-		require.NoError(t, os.Rename(app+".new", app))
-		require.NoError(t, os.Chtimes(filepath.Dir(app), before.ModTime(), before.ModTime()))
-	})
-	assert.Equal(t, cacheChanged, scratchItem(t, out, rel).Reason, "a file replaced after discovery")
-	assert.FileExists(t, app)
-
 	// A session that names this one as its parent after discovery joins
 	// its family, whose locks the cleanup must then hold too.
-	out = scratchPass(t, state, policy, func() {
+	out := scratchPass(t, state, policy, func() {
 		old := time.Now().Add(-30 * 24 * time.Hour)
 		require.NoError(t, writeSidecar(f.sessions, "child", Sidecar{Source: SourceRun, Parent: "idle", Created: old, LastActivity: old}))
 	})
@@ -428,14 +324,97 @@ func TestScratchStopsAtAnotherFilesystem(t *testing.T) {
 	info, err := f.Stat()
 	require.NoError(t, err)
 	other := diskID(info).device + 1
-	var count scratchBytes
-	var last time.Time
-	_, err = measureScratchDir(t.Context(), f, other, diskIdentity{}, &count, &last)
-	require.ErrorIs(t, err, errScratchMount)
-	removal := scratchBytes{since: time.Now()}
-	err = removeScratchEntry(f, "mounted", other, diskIdentity{}, &removal, func() bool { return true })
-	require.ErrorIs(t, err, errScratchMount)
+	var count scratchCount
+	require.ErrorIs(t, count.walkDir(t.Context(), f, other, diskIdentity{}, false), errScratchMount)
+	again, err := os.Open(dir) // a fresh descriptor reads the directory from its start
+	require.NoError(t, err)
+	defer again.Close()
+	require.ErrorIs(t, count.walkDir(t.Context(), again, other, diskIdentity{}, true), errScratchMount)
 	assert.FileExists(t, filepath.Join(dir, "mounted", "file"))
+}
+
+// TestPruneScratchFinishesALeftAside checks that an aside directory a
+// cleanup left, as one that stopped before deleting it does, is listed
+// and then deleted by the next cleanup, whatever the session's age.
+func TestPruneScratchFinishesALeftAside(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	f := cacheSession(t, state, "left", "", time.Hour)
+	aside := filepath.Join(filepath.Dir(TempDir(f.sessions, "left")), TempDirName+scratchAside+"1")
+	cacheWrite(t, filepath.Join(aside, "build", "app"), "hello")
+	// An aside directory holds no managed cache: one named so is counted.
+	cacheWrite(t, filepath.Join(aside, cacheRoot, "x"), "y")
+	ageTree(t, aside, time.Now().Add(-30*24*time.Hour)) // moved there from old scratch
+	require.NoError(t, os.Chmod(filepath.Join(aside, "build"), 0o555))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(aside, "build"), 0o700) })
+	rel := filepath.Join("sessions", "operations", "left", filepath.Base(aside))
+
+	preview, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: 14 * 24 * time.Hour})
+	require.NoError(t, err)
+	item := scratchItem(t, preview, rel)
+	assert.Equal(t, scratchWouldDelete, item.Action)
+	assert.Equal(t, int64(6), item.Bytes)
+	assert.DirExists(t, aside)
+
+	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.Equal(t, int64(6), out.Removed)
+	assert.NoDirExists(t, aside)
+	assert.FileExists(t, f.payload, "the session's own cache stays")
+	assert.Empty(t, scratchNotes(t, f.sessions, "left"), "the session's $TMPDIR was emptied before, and noted then")
+
+	// A name a cleanup does not give is not its leftover.
+	other := filepath.Join(filepath.Dir(aside), TempDirName+scratchAside+"Backup")
+	cacheWrite(t, filepath.Join(other, "keep"), "x")
+	ageTree(t, other, time.Now().Add(-30*24*time.Hour))
+	_, err = PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(other, "keep"))
+}
+
+// TestPruneScratchKeepsAFileWrittenBeforeTheMove checks that a file a
+// process wrote after discovery, before the move, is not deleted: the
+// aside directory holding it stays until it is old too.
+func TestPruneScratchKeepsAFileWrittenBeforeTheMove(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "keep")
+	cacheWrite(t, outside, "outside")
+	f := scratchSession(t, state, "idle", 30*24*time.Hour, outside)
+	temp := TempDir(f.sessions, "idle")
+	policy := ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true}
+	rel := filepath.Join("sessions", "operations", "idle", TempDirName)
+
+	out := scratchPass(t, state, policy, func() { cacheWrite(t, filepath.Join(temp, "fresh"), "new") })
+	item := scratchItem(t, out, rel)
+	assert.Equal(t, cacheKeep, item.Action, "%+v", item)
+	assert.Equal(t, int64(4), out.Removed, "only review-tmp's")
+	kept := filepath.Join(filepath.Dir(temp), item.aside)
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept, "mod", "pkg@v1"), 0o700) })
+	assert.FileExists(t, filepath.Join(kept, "fresh"))
+	assert.FileExists(t, filepath.Join(kept, "bin", "app"))
+
+	again, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: 14 * 24 * time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.Equal(t, cacheTooRecent, scratchItem(t, again, filepath.Join("sessions", "operations", "idle", item.aside)).Reason)
+	assert.DirExists(t, kept)
+}
+
+func TestPruneScratchEmptiesAReadOnlyScratchDirectory(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	f := cacheSession(t, state, "locked", "", 30*24*time.Hour)
+	temp := TempDir(f.sessions, "locked")
+	cacheWrite(t, filepath.Join(temp, "out"), "abc")
+	ageTree(t, temp, time.Now().Add(-30*24*time.Hour))
+	require.NoError(t, os.Chmod(temp, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(temp, 0o700) })
+
+	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: time.Hour, Delete: true})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), out.Removed, "%+v", out.Items)
+	assert.NoFileExists(t, filepath.Join(temp, "out"))
+	assert.FileExists(t, f.payload)
 }
 
 // TestPruneScratchRetriesAfterAnInterruption checks that a cleanup that

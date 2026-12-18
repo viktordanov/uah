@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -28,7 +30,9 @@ type ScratchPolicy struct {
 // ScratchPrune reports apparent file lengths, as CachePrune does. Scratch
 // is what a session's commands left in its scratch directories (TempDir and
 // ReviewTempDir), less the managed Go cache (uah-cache), which
-// `--caches` prunes. The directories themselves stay.
+// `--caches` prunes. The directories themselves stay. A cleanup moves the
+// scratch aside under the session's locks and deletes it after them; the
+// next cleanup finishes an aside directory one left behind.
 type ScratchPrune struct {
 	DryRun   bool          `json:"dry_run"`
 	Scratch  int64         `json:"scratch_bytes"`
@@ -45,10 +49,10 @@ func (p ScratchPrune) AttemptedDeletion() bool {
 	})
 }
 
-// ScratchItem is one session's scratch directory under sessions/. LastUsed
-// is the later of the session's last activity and the newest entry in the
-// directory that is not a directory. Incomplete marks a lower bound on
-// Bytes.
+// ScratchItem is one session's scratch directory under sessions/, or an
+// aside directory a cleanup left. LastUsed is the later of the session's
+// last activity and the newest entry in the directory that is not a
+// directory. Incomplete marks a lower bound on Bytes.
 type ScratchItem struct {
 	Session    string    `json:"session_id"`
 	Path       string    `json:"path"`
@@ -59,31 +63,31 @@ type ScratchItem struct {
 	Reason     string    `json:"reason,omitempty"`
 	Removed    int64     `json:"removed_bytes"`
 	scratch    string
-	took       bool        // a removal took an entry, also one with no bytes
-	activity   time.Time   // the session family's activity at discovery
-	tree       scratchTree // the scratch as discovery measured it
+	aside      string    // the aside directory to delete, in operations/<Session>
+	took       bool      // the cleanup moved an entry, also one with no bytes
+	activity   time.Time // the session family's activity at discovery
 }
 
 const (
 	scratchWouldDelete = "would delete"
-	scratchChanged     = "session changed during cleanup, rerun to inspect the rest"
+	// scratchAside is between a scratch directory's name and a number in
+	// the name of the directory a cleanup moves its entries to.
+	scratchAside = ".pruned-"
 )
-
-// errScratchChanged stops a removal when a lock, lease, sidecar or
-// transcript of the session's family appears or changes.
-var errScratchChanged = errors.New(scratchChanged)
 
 // errScratchMount stops a measurement or a removal at a directory on
 // another filesystem, such as one a command mounted in its scratch: its
-// files are not the session's to delete.
-var errScratchMount = errors.New("a directory in the scratch is on another filesystem or mount, or its mount could not be checked")
+// files are not the session's to delete. A mount of the same filesystem
+// (a bind mount) needs root, and is not looked for.
+var errScratchMount = errors.New("a directory in the scratch is on another filesystem")
 
 // PruneScratch previews by default. It holds the same store lock as
-// PruneCaches, and the family locks of each session it cleans for as long
-// as it removes that session's scratch: an open session, a busy child or a
-// background job keeps its scratch. A session last opened before leases
-// existed has none; its missing lease and runner lock must stay missing
-// until its cleanup ends.
+// PruneCaches throughout, and the family locks of each session it cleans
+// while it moves that session's scratch aside: an open session, a busy
+// child or a background job keeps its scratch. A session last opened
+// before leases existed has none; its missing lease and runner lock must
+// stay missing until the move ends. A process that outlived its session
+// and still writes a file it opened writes into a file being deleted.
 func PruneScratch(ctx context.Context, stateDir string, policy ScratchPolicy) (ScratchPrune, error) {
 	out := ScratchPrune{DryRun: !policy.Delete, Items: []ScratchItem{}}
 	if stateDir == "" || policy.OlderThan <= 0 {
@@ -148,16 +152,59 @@ func (out *ScratchPrune) discover(ctx context.Context, sessions *os.File, idx ca
 
 			continue
 		}
-		for _, scratch := range ScratchDirNames() {
-			if err := out.collect(ctx, sessions, idx, op, id, scratch); err != nil {
-				_ = op.Close()
-				return err
-			}
-		}
+		err = out.collectOperation(ctx, sessions, idx, op, id)
 		_ = op.Close()
+		if err != nil {
+			return err
+		}
 	}
 
 	return ctx.Err()
+}
+
+// collectOperation lists the session's scratch directories and the aside
+// directories an earlier cleanup left in its operation directory op.
+func (out *ScratchPrune) collectOperation(ctx context.Context, sessions *os.File, idx cacheIndex, op *os.File, id string) error {
+	for _, scratch := range ScratchDirNames() {
+		if err := out.collect(ctx, sessions, idx, op, id, scratch); err != nil {
+			return err
+		}
+	}
+	names, err := op.Readdirnames(-1)
+	if err != nil {
+		return nil //nolint:nilerr // the scratch directories were read; a leftover waits for the next cleanup
+	}
+	for _, name := range names {
+		if !scratchAsideName(name) {
+			continue
+		}
+		item := ScratchItem{Session: id, Path: filepath.Join("sessions", "operations", id, name), Action: skipCache, aside: name}
+		dir, err := openScratchIn(op, name)
+		if err != nil {
+			continue // not a directory of the user's on this filesystem: not one a cleanup made
+		}
+		count, err := measureScratch(ctx, dir, false)
+		_ = dir.Close()
+		item.Bytes, item.LastUsed = count.bytes, count.last
+		if err != nil {
+			item.Incomplete, item.Reason = true, "could not measure all scratch"
+		}
+		out.Scratch += item.Bytes
+		out.Items = append(out.Items, item)
+	}
+
+	return ctx.Err()
+}
+
+// scratchAsideName reports whether name is one moveAside gives.
+func scratchAsideName(name string) bool {
+	for _, scratch := range ScratchDirNames() {
+		if n, ok := strings.CutPrefix(name, scratch+scratchAside); ok && n != "" && strings.Trim(n, "0123456789abcdefghijklmnopqrstuvwxyz") == "" {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (out *ScratchPrune) collect(ctx context.Context, sessions *os.File, idx cacheIndex, op *os.File, id, scratch string) error {
@@ -176,14 +223,14 @@ func (out *ScratchPrune) collect(ctx context.Context, sessions *os.File, idx cac
 		return nil
 	}
 	defer dir.Close()
-	tree, err := measureScratch(ctx, dir)
+	count, err := measureScratch(ctx, dir, true)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err == nil && tree.entries == 0 {
+	if err == nil && count.entries == 0 {
 		return nil // nothing to clean
 	}
-	item.tree, item.Bytes, item.LastUsed = tree, tree.bytes, tree.last
+	item.Bytes, item.LastUsed = count.bytes, count.last
 	switch {
 	case errors.Is(err, errScratchMount):
 		item.Incomplete, item.Reason = true, errScratchMount.Error()
@@ -203,46 +250,17 @@ func (out *ScratchPrune) collect(ctx context.Context, sessions *os.File, idx cac
 	return nil
 }
 
-// scratchTree is what measureScratch found in a scratch directory: the
-// directory's identity, its entries other than the managed cache, their
-// bytes, and the newest modification time of every entry under it but
-// directories, links and special files included.
-type scratchTree struct {
-	dir     diskIdentity
+// scratchCount is what a walk of scratch found: its entries, the bytes of
+// its regular files, each file once however many links it has, and the
+// newest modification time of an entry that is not a directory.
+type scratchCount struct {
+	seen    map[diskIdentity]bool
 	entries int
 	bytes   int64
 	last    time.Time
-	// changed is the newest change time (ctime) of an entry that is not
-	// a directory. Unlike the modification time, no process can set it
-	// back, so a file replaced by one of the same size and an older time
-	// still changes it.
-	changed time.Time
 }
 
-// same reports whether t and u describe the same directory as it was.
-func (t scratchTree) same(u scratchTree) bool {
-	return t.dir == u.dir && t.entries == u.entries && t.bytes == u.bytes && t.last.Equal(u.last) && t.changed.Equal(u.changed)
-}
-
-// scratchBytes counts the bytes of regular files, each file once however
-// many links it has, the same way for a measurement and for a removal.
-type scratchBytes struct {
-	seen  map[diskIdentity]bool
-	bytes int64
-	// changed is the newest change time a measurement saw (scratchTree).
-	changed time.Time
-	// removed reports whether a removal took any entry, also one with
-	// no bytes, such as a link or an empty directory.
-	removed bool
-	// since is when the removal's measurement began: an entry changed
-	// since then, such as by a process that outlived its session, stops
-	// the removal, a directory included, since one moved in holds
-	// entries no measurement saw. A file whose other link it removed
-	// changed too, by the removal.
-	since time.Time
-}
-
-func (c *scratchBytes) add(id diskIdentity, size int64, linked bool) {
+func (c *scratchCount) add(id diskIdentity, size int64, linked bool) {
 	if c.seen[id] {
 		return
 	}
@@ -255,26 +273,25 @@ func (c *scratchBytes) add(id diskIdentity, size int64, linked bool) {
 	c.bytes += size
 }
 
-// measureScratch measures the scratch directory without following links.
-// A directory that is not the user's own is left alone.
-func measureScratch(ctx context.Context, dir *os.File) (scratchTree, error) {
+// measureScratch measures the directory, which must be the user's own,
+// but, for a scratch directory (cache), its managed cache.
+func measureScratch(ctx context.Context, dir *os.File, cache bool) (scratchCount, error) {
+	var count scratchCount
 	info, err := dir.Stat()
 	if err != nil {
-		return scratchTree{}, err
+		return count, err
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Uid != uint32(os.Geteuid()) {
-		return scratchTree{}, fs.ErrPermission
+		return count, fs.ErrPermission
 	}
-	tree := scratchTree{dir: diskID(info)}
-	skip, err := managedCacheID(dir)
-	if err != nil {
-		return tree, err
+	var skip diskIdentity
+	if cache {
+		if skip, err = managedCacheID(dir); err != nil {
+			return count, err
+		}
 	}
-	var count scratchBytes
-	tree.entries, err = measureScratchDir(ctx, dir, tree.dir.device, skip, &count, &tree.last)
-	tree.bytes, tree.changed = count.bytes, count.changed
 
-	return tree, err
+	return count, count.walkDir(ctx, dir, diskID(info).device, skip, false)
 }
 
 // managedCacheID is the identity of the managed cache root in the scratch
@@ -295,59 +312,108 @@ func managedCacheID(dir *os.File) (diskIdentity, error) {
 	return diskIdentity{int64(st.Dev), st.Ino}, nil
 }
 
-// measureScratchDir counts the entries of dir, a directory on device,
-// into count and last, recursively, leaving out the entry whose identity
-// is skip, and returns how many it found directly in dir.
-func measureScratchDir(ctx context.Context, dir *os.File, device int64, skip diskIdentity, count *scratchBytes, last *time.Time) (int, error) {
+// removeAll deletes everything in dir, counting the bytes that went.
+func (c *scratchCount) removeAll(ctx context.Context, dir *os.File) error {
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+
+	return c.walkDir(ctx, dir, diskID(info).device, diskIdentity{}, true)
+}
+
+// walkDir counts the entries of dir, a directory on device, recursively,
+// leaving out the entry whose identity is skip; with remove, it deletes
+// them, making each directory writable first, since a read-only tree, such
+// as a Go module cache, cannot be emptied otherwise. It never follows a
+// link, and it neither enters nor deletes a directory on another device.
+func (c *scratchCount) walkDir(ctx context.Context, dir *os.File, device int64, skip diskIdentity, remove bool) error {
+	if remove {
+		if err := writable(dir); err != nil {
+			return err
+		}
+	}
 	infos, err := dir.Readdir(-1)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	entries := 0
 	var errs []error
 	for _, e := range infos {
 		if err := ctx.Err(); err != nil {
-			return entries, err
+			return err
 		}
-		st, ok := e.Sys().(*syscall.Stat_t)
-		if !ok {
-			errs = append(errs, fs.ErrInvalid)
-			continue
-		}
-		id := diskIdentity{int64(st.Dev), st.Ino}
-		if skip != (diskIdentity{}) && id == skip {
-			continue
-		}
-		entries++
-		// A directory's time changes when an entry goes, as an
-		// interrupted cleanup's do; only what is in it counts as use.
-		if !e.IsDir() && e.ModTime().After(*last) {
-			*last = e.ModTime()
-		}
-		if changed := statChanged(st); !e.IsDir() && changed.After(count.changed) {
-			count.changed = changed
-		}
-		switch {
-		case e.IsDir() && (id.device != device || crossesMount(dir, e.Name())):
-			errs = append(errs, errScratchMount)
-		case e.IsDir():
-			child, err := openDiskChild(dir, e.Name(), true)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			_, err = measureScratchDir(ctx, child, device, diskIdentity{}, count, last)
-			_ = child.Close()
-			errs = append(errs, err)
-		case e.Mode().IsRegular():
-			count.add(id, e.Size(), st.Nlink > 1)
-		}
+		errs = append(errs, c.entry(ctx, dir, e, device, skip, remove))
 	}
 
-	return entries, errors.Join(errs...)
+	return errors.Join(errs...)
+}
+
+// entry counts, or with remove deletes, the entry e of dir (walkDir).
+func (c *scratchCount) entry(ctx context.Context, dir *os.File, e fs.FileInfo, device int64, skip diskIdentity, remove bool) error {
+	st, ok := e.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fs.ErrInvalid
+	}
+	id := diskIdentity{int64(st.Dev), st.Ino}
+	if skip != (diskIdentity{}) && id == skip {
+		return nil
+	}
+	c.entries++
+	// A directory's time changes when an entry goes; only what is in it
+	// counts as use.
+	if !e.IsDir() && e.ModTime().After(c.last) {
+		c.last = e.ModTime()
+	}
+	switch {
+	case e.IsDir() && id.device != device:
+		return errScratchMount
+	case e.IsDir():
+		child, err := openDiskChild(dir, e.Name(), true)
+		if err != nil {
+			return ignoreGone(err)
+		}
+		err = c.walkDir(ctx, child, device, diskIdentity{}, remove)
+		_ = child.Close()
+		if err != nil {
+			return err
+		}
+	case !remove && e.Mode().IsRegular():
+		c.add(id, e.Size(), st.Nlink > 1)
+	}
+	if !remove {
+		return nil
+	}
+	if err := removeEntry(dir, e.Name(), e.IsDir()); err != nil {
+		return err
+	}
+	if e.Mode().IsRegular() {
+		c.add(id, e.Size(), st.Nlink > 1) // only what went
+	}
+
+	return nil
+}
+
+// writable gives the user read, write and search permission on dir when
+// it lacks one.
+func writable(dir *os.File) error {
+	info, err := dir.Stat()
+	if err != nil || info.Mode().Perm()&0o700 == 0o700 {
+		return err
+	}
+
+	return dir.Chmod(info.Mode().Perm() | 0o700)
+}
+
+// removeEntry unlinks the entry name of dir, a directory when dir is set.
+func removeEntry(dir *os.File, name string, directory bool) error {
+	flags := 0
+	if directory {
+		flags = unix.AT_REMOVEDIR
+	}
+	err := unix.Unlinkat(int(dir.Fd()), name, flags)
+	runtime.KeepAlive(dir)
+
+	return ignoreGone(err)
 }
 
 func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cacheIndex, policy ScratchPolicy, at time.Time) error {
@@ -359,20 +425,28 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 			break
 		}
 		item := &out.Items[i]
+		var err error
 		switch {
 		case item.Reason != "":
 			continue
 		case !item.LastUsed.Before(at.Add(-policy.OlderThan)):
 			item.Action, item.Reason = cacheKeep, cacheTooRecent
+			continue
+		case item.scratch == "":
+			// An aside directory an earlier cleanup left: no session uses it.
+			item.Action = scratchWouldDelete
+			if policy.Delete {
+				err = item.removeAside(ctx, sessions, at.Add(-policy.OlderThan))
+			}
 		default:
-			err := item.clean(ctx, sessions, idx, policy.Delete, at.Add(-policy.OlderThan))
-			out.Removed += item.Removed
-			if item.Action == scratchWouldDelete || item.Action == cacheDeleted || item.Action == cacheInterrupted {
-				out.Selected += item.Bytes
-			}
-			if err != nil {
-				errs = append(errs, fmt.Errorf("cleaning scratch for %s: %w", item.Session, err))
-			}
+			err = item.clean(ctx, sessions, idx, policy.Delete, at.Add(-policy.OlderThan))
+		}
+		out.Removed += item.Removed
+		if item.Action == scratchWouldDelete || item.Action == cacheDeleted || item.Action == cacheInterrupted {
+			out.Selected += item.Bytes
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cleaning scratch for %s: %w", item.Session, err))
 		}
 	}
 
@@ -380,7 +454,7 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 }
 
 // noteScratchEmptied holds a note for the session's next run, while its
-// family is locked, after a removal took anything from its $TMPDIR
+// family is locked, after a cleanup took anything from its $TMPDIR
 // (TempDirName, not the reviewer's), so the agent learns that the files
 // it kept there are gone (Sidecar.holdScratchNote). The note changes the
 // sidecar, whose new stamp it takes into the index, so the next lock of
@@ -406,50 +480,150 @@ func noteScratchEmptied(sessions *os.File, idx cacheIndex, id string, at time.Ti
 	return nil
 }
 
-// clean locks the session's family again, checks that the family and the
-// scratch are as discovery found them, and removes the scratch while it
-// holds the locks, checking them again before each entry (current).
+// clean locks the session's family again, checks that the family is as
+// discovery found it, moves the scratch aside and notes it while it holds
+// the locks, and deletes the aside directory after them.
 func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cacheIndex, remove bool, cutoff time.Time) error {
 	locks, reason := idx.lockFamilyWith(sessions, item.Session, true)
-	defer locks.close()
 	item.Reason = cmp.Or(reason, cacheChanged)
-	if reason != "" || locks.last.After(item.activity) {
-		return nil
-	}
-	current := scratchCurrent(ctx, sessions, idx, item.Session, &locks)
-	dir, since, ok := item.reopen(ctx, sessions, cutoff)
-	if !ok {
-		return nil
-	}
-	defer dir.Close()
-	if !current() {
+	if reason != "" || locks.last.After(item.activity) || !familyCurrent(ctx, sessions, idx, item.Session, &locks) {
+		locks.close()
 		return nil
 	}
 	item.Action, item.Reason = scratchWouldDelete, ""
 	if !remove {
+		locks.close()
 		return nil
 	}
-	removed, err := removeScratch(dir, since, current)
-	item.Removed, item.took, item.Action = removed.bytes, removed.removed, cacheDeleted
-	switch {
-	case errors.Is(err, errScratchChanged) && ctx.Err() == nil:
-		item.Action, item.Reason, err = cacheInterrupted, scratchChanged, nil
-	case err != nil:
-		item.Action, item.Reason, err = cacheInterrupted, "rerun to inspect the remaining scratch", cmp.Or(ctx.Err(), err)
+	item.Action = cacheDeleted
+	err := item.moveAside(ctx, sessions, &locks)
+	if err != nil {
+		item.Action, item.Reason = cacheInterrupted, "could not move all scratch aside; rerun to inspect it"
 	}
 	if nerr := item.note(sessions, idx, &locks); nerr != nil {
 		err = errors.Join(err, fmt.Errorf("failed to note the emptied $TMPDIR: %w", nerr))
+	}
+	locks.close()
+	if item.aside != "" {
+		err = errors.Join(err, item.removeAside(ctx, sessions, cutoff))
 	}
 
 	return err
 }
 
-// scratchOpened is the reason for a removal whose session opened, such
+// moveAside makes the directory <scratch>.pruned-<n> beside the scratch
+// directory and renames each entry of the scratch but the managed cache
+// into it. An entry that cannot be renamed, such as a mount point, stays.
+// It stops when a guarded name changes, such as when a session without a
+// lease to lock opens.
+func (item *ScratchItem) moveAside(ctx context.Context, sessions *os.File, locks *cacheLocks) error {
+	op, err := openOperation(sessions, item.Session)
+	if err != nil {
+		return err
+	}
+	defer op.Close()
+	dir, err := openScratchIn(op, item.scratch)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	skip, err := managedCacheID(dir)
+	if err != nil {
+		return err
+	}
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	// Renaming an entry needs write permission on the scratch directory.
+	if err := writable(dir); err != nil {
+		return err
+	}
+	name := item.scratch + scratchAside + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := unix.Mkdirat(int(op.Fd()), name, 0o700); err != nil {
+		return err
+	}
+	item.aside = name
+	aside, err := openDiskChild(op, name, true)
+	if err != nil {
+		return err
+	}
+	defer aside.Close()
+	stayed := 0
+	for _, entry := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !locks.guardsCurrent(sessions) {
+			return errors.New("the session changed during cleanup")
+		}
+		var st unix.Stat_t
+		if err := unix.Fstatat(int(dir.Fd()), entry, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			continue
+		}
+		if skip != (diskIdentity{}) && (diskIdentity{int64(st.Dev), st.Ino}) == skip {
+			continue
+		}
+		if err := unix.Renameat(int(dir.Fd()), entry, int(aside.Fd()), entry); err != nil {
+			stayed++
+			continue
+		}
+		item.took = true
+	}
+	runtime.KeepAlive(dir)
+	runtime.KeepAlive(aside)
+	if stayed > 0 {
+		item.Reason = strconv.Itoa(stayed) + " entries could not be moved and stay"
+	}
+
+	return nil
+}
+
+// removeAside deletes the aside directory and counts what went. An aside
+// directory that holds a file modified since cutoff, such as one a process
+// wrote after discovery and before the move, is kept, and so is its file.
+func (item *ScratchItem) removeAside(ctx context.Context, sessions *os.File, cutoff time.Time) error {
+	op, err := openOperation(sessions, item.Session)
+	if err != nil {
+		return err
+	}
+	defer op.Close()
+	dir, err := openScratchIn(op, item.aside)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if seen, err := measureScratch(ctx, dir, false); err != nil || !seen.last.Before(cutoff) {
+		item.Action, item.Reason = cacheKeep, "moved to "+item.aside+" and kept: it holds a file newer than the cutoff, or one that could not be measured"
+		return nil
+	}
+	// The directory measured is the one deleted: its descriptor, read
+	// again from its start.
+	if _, err := dir.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	var count scratchCount
+	err = count.removeAll(ctx, dir)
+	item.Removed, item.Action = count.bytes, cacheDeleted
+	if err == nil {
+		err = removeEntry(op, item.aside, true)
+	}
+	if err != nil {
+		item.Action, item.Reason = cacheInterrupted, "part of the scratch stays in "+item.aside+"; a later cleanup deletes it"
+		if errors.Is(err, errScratchMount) {
+			return nil
+		}
+	}
+
+	return err
+}
+
+// scratchOpened is the reason for a cleanup whose session opened, such
 // as one without a lease to lock, before its note was kept.
 const scratchOpened = "the session opened during cleanup; it was not told that its $TMPDIR was emptied"
 
-// note keeps the note for a removal that took anything from the
-// session's $TMPDIR, under the removal's locks: a leased session cannot
+// note keeps the note for a cleanup that took anything from the
+// session's $TMPDIR, under the cleanup's locks: a leased session cannot
 // open before it. A session without a lease can, by creating one, which
 // the guards see: then the session and the note would both rewrite its
 // sidecar, so it keeps no note and says so.
@@ -466,68 +640,20 @@ func (item *ScratchItem) note(sessions *os.File, idx cacheIndex, locks *cacheLoc
 	return noteScratchEmptied(sessions, idx, item.Session, time.Now())
 }
 
-// reopen opens the scratch directory again under the family's locks and
-// measures it: it must be the directory discovery measured, as it was,
-// and still older than cutoff. A detached process can still write it,
-// so it also returns when the measurement began: the removal stops at an
-// entry changed since then (scratchBytes.since).
-func (item *ScratchItem) reopen(ctx context.Context, sessions *os.File, cutoff time.Time) (*os.File, time.Time, bool) {
-	since := time.Now()
-	dir, err := openScratch(sessions, item.Session, item.scratch)
+// familyCurrent reports whether the family is as its locks found it:
+// every guarded name, the family graph, the store and its registrations
+// (cacheIndex.locksCurrent).
+func familyCurrent(ctx context.Context, sessions *os.File, idx cacheIndex, id string, locks *cacheLocks) bool {
+	if ctx.Err() != nil || !locks.guardsCurrent(sessions) {
+		return false
+	}
+	fresh, err := openCacheSessions(sessions.Name())
 	if err != nil {
-		return nil, since, false
+		return false
 	}
-	tree, err := measureScratch(ctx, dir)
-	_ = dir.Close()
-	if err != nil || !tree.same(item.tree) {
-		return nil, since, false
-	}
-	if !tree.last.Before(cutoff) {
-		item.Reason = cacheTooRecent
-		return nil, since, false
-	}
-	// A fresh descriptor reads the directory from its start.
-	dir, err = openScratch(sessions, item.Session, item.scratch)
-	if err != nil {
-		return nil, since, false
-	}
-	if info, err := dir.Stat(); err != nil || diskID(info) != tree.dir {
-		_ = dir.Close()
-		return nil, since, false
-	}
+	defer fresh.Close()
 
-	return dir, since, true
-}
-
-// scratchRecheck is how often a removal checks the whole store, not only
-// the family's own names, for a session that joined the family.
-const scratchRecheck = 200 * time.Millisecond
-
-// scratchCurrent reports whether the family is as its locks found it:
-// every guarded name, on each call, and the family graph, the store and
-// its registrations (cacheIndex.locksCurrent) on the first call and then
-// at most every scratchRecheck.
-func scratchCurrent(ctx context.Context, sessions *os.File, idx cacheIndex, id string, locks *cacheLocks) func() bool {
-	var checked time.Time
-	return func() bool {
-		if ctx.Err() != nil || !locks.guardsCurrent(sessions) {
-			return false
-		}
-		if !checked.IsZero() && time.Since(checked) < scratchRecheck {
-			return true
-		}
-		fresh, err := openCacheSessions(sessions.Name())
-		if err != nil {
-			return false
-		}
-		defer fresh.Close()
-		if !idx.locksCurrent(ctx, fresh, id, locks) {
-			return false
-		}
-		checked = time.Now()
-
-		return true
-	}
+	return idx.locksCurrent(ctx, fresh, id, locks)
 }
 
 // guardsCurrent reports whether every lock, lease, sidecar and transcript
@@ -547,21 +673,16 @@ func (l *cacheLocks) guardsCurrent(sessions *os.File) bool {
 	return true
 }
 
-// openScratch opens operations/<id>/<scratch> beneath the open sessions
-// directory without following a link.
-func openScratch(sessions *os.File, id, scratch string) (*os.File, error) {
+// openOperation opens operations/<id> beneath the open sessions directory
+// without following a link.
+func openOperation(sessions *os.File, id string) (*os.File, error) {
 	operations, err := openDiskChild(sessions, "operations", true)
 	if err != nil {
 		return nil, err
 	}
 	defer operations.Close()
-	op, err := openDiskChild(operations, id, true)
-	if err != nil {
-		return nil, err
-	}
-	defer op.Close()
 
-	return openScratchIn(op, scratch)
+	return openDiskChild(operations, id, true)
 }
 
 // openScratchIn opens the scratch directory in the operation directory op
@@ -577,7 +698,7 @@ func openScratchIn(op *os.File, scratch string) (*os.File, error) {
 	switch {
 	case perr != nil || err != nil:
 		err = cmp.Or(perr, err)
-	case diskID(parent).device != diskID(info).device || crossesMount(op, scratch):
+	case diskID(parent).device != diskID(info).device:
 		err = errScratchMount
 	default:
 		return dir, nil
@@ -585,126 +706,6 @@ func openScratchIn(op *os.File, scratch string) (*os.File, error) {
 	_ = dir.Close()
 
 	return nil, err
-}
-
-// removeScratch removes every entry of the scratch directory but the
-// managed cache, and returns the bytes of the regular files it unlinked,
-// counted as measureScratch counts them. It never follows a link, and it
-// stops when current reports a change.
-func removeScratch(dir *os.File, since time.Time, current func() bool) (scratchBytes, error) {
-	count := scratchBytes{since: since}
-	var st unix.Stat_t
-	if err := unix.Fstat(int(dir.Fd()), &st); err != nil {
-		return count, err
-	}
-	runtime.KeepAlive(dir)
-	if err := searchable(dir, st); err != nil {
-		return count, err
-	}
-	skip, err := managedCacheID(dir)
-	if err != nil {
-		return count, err
-	}
-	err = removeDirEntries(dir, st, skip, &count, current)
-
-	return count, err
-}
-
-func removeScratchEntry(parent *os.File, name string, device int64, skip diskIdentity, count *scratchBytes, current func() bool) error {
-	fd := int(parent.Fd())
-	defer runtime.KeepAlive(parent)
-	var st unix.Stat_t
-	if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return ignoreGone(err)
-	}
-	id := diskIdentity{int64(st.Dev), st.Ino}
-	if skip != (diskIdentity{}) && id == skip {
-		return nil
-	}
-	if !current() {
-		return errScratchChanged
-	}
-	// current can take a while: look again just before the removal.
-	before := st
-	if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return ignoreGone(err)
-	}
-	if st.Dev != before.Dev || st.Ino != before.Ino {
-		return errScratchChanged
-	}
-	// A directory too: one moved in holds entries no measurement saw.
-	if !count.seen[id] && !time.Unix(st.Ctim.Unix()).Before(count.since) {
-		return errScratchChanged // new or changed since the scratch was measured
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		if err := unix.Unlinkat(fd, name, 0); err != nil {
-			return ignoreGone(err)
-		}
-		count.removed = true
-		if st.Mode&unix.S_IFMT == unix.S_IFREG {
-			count.add(id, st.Size, st.Nlink > 1)
-		}
-
-		return nil
-	}
-	if id.device != device || crossesMount(parent, name) {
-		return errScratchMount
-	}
-	child, err := openDiskChild(parent, name, true)
-	if err != nil {
-		return ignoreGone(err)
-	}
-	err = removeDirEntries(child, st, diskIdentity{}, count, current)
-	_ = child.Close()
-	if err != nil {
-		return err
-	}
-
-	if err := unix.Unlinkat(fd, name, unix.AT_REMOVEDIR); err != nil {
-		return ignoreGone(err)
-	}
-	count.removed = true
-
-	return nil
-}
-
-// removeDirEntries empties the directory child but its entry whose
-// identity is skip, if any. Child must be the directory stat described;
-// it is made writable first, since a read-only tree, such as a Go module
-// cache, cannot be emptied otherwise.
-func removeDirEntries(child *os.File, st unix.Stat_t, skip diskIdentity, count *scratchBytes, current func() bool) error {
-	var now unix.Stat_t
-	if err := unix.Fstat(int(child.Fd()), &now); err != nil {
-		return err
-	}
-	if now.Dev != st.Dev || now.Ino != st.Ino {
-		return errScratchChanged
-	}
-	if err := searchable(child, now); err != nil {
-		return err
-	}
-	runtime.KeepAlive(child)
-	names, err := child.Readdirnames(-1)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := removeScratchEntry(child, name, int64(st.Dev), skip, count, current); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// searchable gives the user read, write and search permission on dir,
-// whose mode st holds, when it lacks one.
-func searchable(dir *os.File, st unix.Stat_t) error {
-	if st.Mode&0o700 == 0o700 {
-		return nil
-	}
-
-	return dir.Chmod(fs.FileMode(st.Mode&0o777) | 0o700)
 }
 
 // ignoreGone treats an entry that is already gone as removed.
