@@ -55,15 +55,17 @@ type mark struct {
 }
 
 // Strip returns Strip(text), stripping again only what follows the last
-// text's mark when text continues the last text.
+// text's mark when text starts as the last text did, to the mark's byte.
 func (s *Stream) Strip(text string) string {
 	if !strings.Contains(text, markPrefix) {
 		s.src, s.keep, s.out = text, mark{}, s.out[:0]
 
 		return text
 	}
+	// A span just before the mark kept or dropped the space before it by
+	// the byte at the mark, so that byte must be the same too.
 	from := s.keep
-	if from.in > len(text) || text[:from.in] != s.src[:from.in] {
+	if n := from.in + 1; from.in > 0 && (n > len(text) || n > len(s.src) || text[:n] != s.src[:n]) {
 		from = mark{}
 	}
 	out, keep := strip(s.out[:0], text, from)
@@ -128,16 +130,20 @@ func strip(buf []byte, text string, from mark) ([]byte, mark) {
 	return out, keep
 }
 
-// dropMarks appends s to out without the stray markers outside a span.
+// dropMarks appends s to out without the stray markers outside a span. It
+// keeps every other byte as it is, invalid UTF-8 too, so the output does
+// not depend on where the text was cut into pieces.
 func dropMarks(out []byte, s string) []byte {
-	if !strings.Contains(s, markPrefix) {
-		return append(out, s...)
-	}
-	for _, r := range s {
-		if r != Start && r != End && r != Sep {
-			out = utf8.AppendRune(out, r)
+	for {
+		i := strings.Index(s, markPrefix)
+		if i < 0 {
+			return append(out, s...)
+		}
+		// Start, End and Sep share their first two bytes.
+		if i+2 < len(s) && s[i+2] >= 0x80 && s[i+2] <= 0x82 {
+			out, s = append(out, s[:i]...), s[i+3:]
+		} else {
+			out, s = append(out, s[:i+2]...), s[i+2:]
 		}
 	}
-
-	return out
 }

@@ -52,6 +52,28 @@ func TestStreamMatchesStrip(t *testing.T) {
 	}
 }
 
+// TestStreamMatchesStripAfterAnEdit: a text that keeps the last one's
+// start and changes after it, as when a stream is cut back and goes on
+// differently, strips as Strip does, though the space before a citation
+// can depend on what follows the citations after it.
+func TestStreamMatchesStripAfterAnEdit(t *testing.T) {
+	cite := string(citations.Start) + "cite" + string(citations.End)
+	var s citations.Stream
+	s.Strip("A " + cite + cite + "y")
+	require.Equal(t, "A.", s.Strip("A "+cite+"."))
+
+	rng := rand.New(rand.NewPCG(5, 6))
+	last := ""
+	for range 20000 {
+		text := last[:rng.IntN(len(last)+1)] + randomText(rng, rng.IntN(8))
+		require.Equal(t, citations.Strip(text), s.Strip(text), "%q after %q", text, last)
+		last = text
+		if len(last) > 200 {
+			last = ""
+		}
+	}
+}
+
 func randomText(rng *rand.Rand, n int) string {
 	parts := []string{"a", "b", " ", " ", ".", ",", ")", "\n", "é", "世", "😀",
 		string(citations.Start), string(citations.End), string(citations.Sep), "", "cite", "turn0"}
