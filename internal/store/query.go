@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	listingWait  = 50 * time.Millisecond
-	sessionRows  = `SELECT session_id, started_ns, wall_ns, status, provider, model, effort, workspace, prompt, tokens FROM runs`
-	sessionOrder = ` ORDER BY session_id, started_ns DESC`
+	listingWait = 50 * time.Millisecond
+	sessionRows = `SELECT session_id, started_ns, wall_ns, status, provider, model, effort, workspace, prompt, tokens FROM runs`
+	// Use runs_by_session in its natural order. The row ID breaks ties in insertion order.
+	sessionOrder = ` ORDER BY session_id, started_ns, rowid`
 )
 
 // Sessions lists the indexed sessions, most recently active first, as
@@ -140,15 +141,16 @@ func (ix *Index) runSessions(ctx context.Context, query string, args ...any) ([]
 	}
 	defer rows.Close()
 	var infos []session.Info
+	var r row
 	for rows.Next() {
-		var r row
+		previousStart := r.started
 		if err := rows.Scan(&r.session, &r.started, &r.wall, &r.status, &r.provider, &r.model, &r.effort, &r.workspace, &r.prompt, &r.tokens); err != nil {
 			return nil, fmt.Errorf("failed to read sessions: %w", err)
 		}
 		if len(infos) == 0 || infos[len(infos)-1].ID != r.session {
-			infos = append(infos, r.newest())
+			infos = append(infos, session.Info{ID: r.session, Started: time.Unix(0, r.started)})
 		}
-		r.fold(&infos[len(infos)-1])
+		r.fold(&infos[len(infos)-1], previousStart)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read sessions: %w", err)
@@ -162,20 +164,18 @@ type row struct {
 	started, wall                                                       int64
 }
 
-// newest starts an Info from the session's newest run.
-func (r row) newest() session.Info {
-	return session.Info{
-		ID: r.session, Provider: r.provider, Model: r.model, Effort: r.effort,
-		Workspace: r.workspace, Status: core.Status(r.status),
-	}
-}
-
-// fold adds a run (rows arrive newest first) to its session's Info.
-func (r row) fold(in *session.Info) {
+// fold reads the existing session index oldest first. On tied starts
+// the last row supplies the first prompt and the first row the settings.
+func (r row) fold(in *session.Info, previousStart int64) {
 	started := time.Unix(0, r.started)
+	if in.Started.Equal(started) {
+		in.FirstPrompt = r.prompt
+	}
+	if in.Runs == 0 || r.started != previousStart {
+		in.Status = core.Status(r.status)
+		in.Provider, in.Model, in.Effort, in.Workspace = r.provider, r.model, r.effort, r.workspace
+	}
 	in.Runs++
-	in.Started = started
-	in.FirstPrompt = r.prompt
 	var t core.Tokens
 	if json.Unmarshal([]byte(r.tokens), &t) == nil {
 		in.Tokens = in.Tokens.Add(t)

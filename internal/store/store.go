@@ -14,12 +14,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/viktordanov/uah-core/run/core"
 	"github.com/viktordanov/uah-core/run/harness"
 	"github.com/viktordanov/uah-core/run/stream"
+	"golang.org/x/sys/unix"
 
 	_ "modernc.org/sqlite" // the pure-Go SQLite driver
 
@@ -89,6 +91,13 @@ func openIndex(ctx context.Context, stateDir string, wait time.Duration) (*Index
 
 		return nil, err
 	}
+	// Add the covering index to existing v3 databases without rebuilding them.
+	// Reconciliation can then read the stamps without fetching long prompts.
+	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS runs_by_stamp ON runs (run_id, summary_mtime, summary_size)`); err != nil {
+		_ = db.Close()
+
+		return nil, fmt.Errorf("failed to index summary stamps: %w", err)
+	}
 	if err := ix.Reconcile(ctx); err != nil {
 		_ = db.Close()
 
@@ -132,9 +141,12 @@ func (ix *Index) Reconcile(ctx context.Context) error {
 		return err
 	}
 	runsDir := filepath.Join(ix.stateDir, "runs")
-	entries, err := os.ReadDir(runsDir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("failed to list runs: %w", err)
+	changed, err := changedRuns(ctx, runsDir, known)
+	if err != nil {
+		return err
+	}
+	if len(changed) == 0 && len(known) == 0 {
+		return ctx.Err()
 	}
 	tx, err := ix.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -142,7 +154,7 @@ func (ix *Index) Reconcile(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	batch := runBatch{tx: tx}
-	if err := batch.reconcile(ctx, runsDir, entries, known); err != nil {
+	if err := batch.reconcile(ctx, runsDir, changed, known); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -152,23 +164,56 @@ func (ix *Index) Reconcile(ctx context.Context) error {
 	return nil
 }
 
-func (b *runBatch) reconcile(ctx context.Context, runsDir string, entries []os.DirEntry, known map[string]stat) error {
+type changedRun struct {
+	id    string
+	stamp stat
+}
+
+// changedRuns removes present runs from known, leaving only deletions.
+// Check each summary, since an in-place edit can leave directory times unchanged.
+func changedRuns(ctx context.Context, runsDir string, known map[string]stat) ([]changedRun, error) {
+	dir, err := os.Open(runsDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to open runs: %w", err)
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list runs: %w", err)
+	}
+	var changed []changedRun
+	fd := int(dir.Fd())
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !e.IsDir() {
 			continue
 		}
-		info, err := os.Stat(filepath.Join(runsDir, e.Name(), harness.SummaryFile))
-		if err != nil {
+		id := e.Name()
+		var st unix.Stat_t
+		if err := unix.Fstatat(fd, id+"/"+harness.SummaryFile, &st, 0); err != nil {
 			continue // not a run record yet
 		}
-		previous, found := known[e.Name()]
-		delete(known, e.Name()) // only missing runs remain after the walk
-		stamp := stat{info.ModTime().UnixNano(), info.Size()}
-		if found && previous == stamp {
-			continue
+		previous, found := known[id]
+		delete(known, id)
+		stamp := stat{st.Mtim.Nano(), st.Size}
+		if !found || previous != stamp {
+			changed = append(changed, changedRun{id, stamp})
 		}
-		dir := filepath.Join(runsDir, e.Name())
-		if err := b.indexRun(ctx, dir, stamp); err != nil {
+	}
+	// Preserve lexical insertion order for tied start times.
+	slices.SortFunc(changed, func(a, b changedRun) int { return strings.Compare(a.id, b.id) })
+
+	return changed, nil
+}
+
+func (b *runBatch) reconcile(ctx context.Context, runsDir string, changed []changedRun, known map[string]stat) error {
+	for _, run := range changed {
+		if err := b.indexRun(ctx, filepath.Join(runsDir, run.id), run.stamp); err != nil {
 			return err // a database failure must roll back the entire update
 		}
 	}
@@ -192,9 +237,9 @@ func (ix *Index) knownRuns(ctx context.Context) (map[string]stat, error) {
 	}
 	defer rows.Close()
 	known := map[string]stat{}
+	var id string
+	var s stat
 	for rows.Next() {
-		var id string
-		var s stat
 		if err := rows.Scan(&id, &s.mtime, &s.size); err != nil {
 			return nil, fmt.Errorf("failed to read the index: %w", err)
 		}
