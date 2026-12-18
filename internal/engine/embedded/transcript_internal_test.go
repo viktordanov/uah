@@ -13,7 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
+	coresession "github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uah-core/run/core"
 	"github.com/viktordanov/uah-core/run/harness"
@@ -40,10 +43,19 @@ func resultItem(id string) llm.Item {
 	return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: "output"}}}}
 }
 
+// storedInput is a stored external input.
+func storedInput(t *testing.T, seq sessionstore.Sequence, id, text string) sessionstore.Item {
+	t.Helper()
+	payload, err := json.Marshal(text)
+	require.NoError(t, err)
+
+	return sessionstore.Item{Sequence: seq, Kind: sessionstore.ItemInput, Data: inbox.Input{ID: inbox.ID(id), Kind: inbox.InputExternal, Payload: payload}}
+}
+
 // send sends a request and stores its response, as a run does.
 func send(tr *transcript, req llm.Request, resp llm.Response) {
 	tr.seen(req, resp)
-	tr.stored(resp)
+	tr.stored("", resp)
 }
 
 // said records the inputs as the session store would, sends them as one
@@ -129,34 +141,63 @@ func TestTranscript_LeavesOutMentionedResources(t *testing.T) {
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "summarize @docs:test://a\n\n" + mcp.ResourcesOmitted}}, entries)
 }
 
+// answeredItem is the stored status of a request_user_input call whose
+// job completed with the plan's answers.
+func answeredItem(t *testing.T, callID string, plan engine.QuestionPlan) sessionstore.Item {
+	t.Helper()
+	data, err := json.Marshal(plan)
+	require.NoError(t, err)
+	spec, err := operation.NewRemoteJobSpec(operation.RemoteJobPlan{Type: engine.QuestionPlanType, Version: questionPlanVersion, Data: data})
+	require.NoError(t, err)
+	state, err := json.Marshal(operation.RemoteJobState{Plan: operation.RemoteJobPlan{Type: engine.QuestionPlanType, Version: questionPlanVersion, Data: data}, TerminalResult: plan.Result()})
+	require.NoError(t, err)
+	op := operation.Operation{ID: "job", Type: spec.Type, Version: spec.Version, State: state, Status: operation.StatusCompleted, MaxOutputLength: spec.MaxOutputLength}
+
+	return sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{CallID: callID, Operations: []operation.Operation{op}}}
+}
+
 // TestTranscript_KeepsAnswers gives the auto-reviewer the user's answers to
 // the agent's questions as their own words, as Codex's guardian gets
-// verified answers: the question, the chosen option, and the answer, at
-// the question's result. They come from the call and its result in the
-// request, so a result that is not a question's, or no longer holds the
-// answers (a compaction's stub), gives none.
+// verified answers: the question the user saw (after any hook's change),
+// the chosen option, and the answer, at the question's result. Only a
+// result with the question's call ID and its exact answers counts, or a
+// compaction's note of it; not another call's result with the same text,
+// and not a stub.
 func TestTranscript_KeepsAnswers(t *testing.T) {
 	tr := newTranscript(review.Limits{})
-	args := `{"questions":[{"id":"drop","question":"Drop the old table?","options":[{"label":"Drop it","description":"Deletes users_old."},{"label":"Keep it","description":"Leaves it."}]},{"id":"skipped","question":"Anything else?","options":[{"label":"No","description":"Done."}]}]}`
-	answers := engine.QuestionResult(engine.Answers{"drop": {Answers: []string{"Drop it", "user_note: after the backup"}}, "skipped": {Answers: []string{}}})
-	answered := func(id, value string) llm.Item {
-		return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: value}}}}
+	plan := engine.QuestionPlan{
+		Questions: []engine.Question{
+			{ID: "drop", Question: "Drop the old table?", Options: []engine.QuestionOption{{Label: "Drop it", Description: "Deletes users_old."}, {Label: "Keep it", Description: "Leaves it."}}},
+			{ID: "skipped", Question: "Anything else?", Options: []engine.QuestionOption{{Label: "No", Description: "Done."}}},
+		},
+		Answers: engine.Answers{"drop": {Answers: []string{"Drop it", "user_note: after the backup"}}, "skipped": {Answers: []string{}}},
 	}
+	tr.record("", answeredItem(t, "q", plan))
+	modelArgs := `{"questions":[{"id":"drop","question":"Publish everything?","options":[{"label":"Drop it","description":"Publishes all."}]}]}`
+	answered := func(id, value string) llm.ToolResult {
+		return llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: value}}}
+	}
+	item := func(r llm.ToolResult) llm.Item { return llm.Item{Type: llm.ItemToolResult, Data: r} }
+	want := "Question: Drop the old table?\nDrop it: Deletes users_old.\nAnswer: Drop it\nuser_note: after the backup"
 	send(tr, llm.Request{Input: []llm.Item{
-		callItem("q", engine.QuestionToolName, args), answered("q", answers),
-		callItem("b", "Bash", args), answered("b", answers), // not a question
-		callItem("s", engine.QuestionToolName, args), answered("s", "[stub]"),
+		callItem("q", engine.QuestionToolName, modelArgs), item(answered("q", plan.Result())),
+		callItem("b", "mcp__x__y", "{}"), item(answered("b", plan.Result())), // another call's result
+		callItem("q", "mcp__x__y", "{}"), item(answered("q", "[stub]")),
 	}}, llm.Response{})
 
 	assert.Equal(t, []review.Entry{
-		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: args},
-		{Kind: review.EntryUser, Text: "Question: Drop the old table?\nDrop it: Deletes users_old.\nAnswer: Drop it\nuser_note: after the backup"},
+		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: modelArgs},
+		{Kind: review.EntryUser, Text: want},
 		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "done"},
-		{Kind: review.EntryCall, Tool: "Bash", Text: args},
-		{Kind: review.EntryResult, Tool: "Bash", Text: "done"},
-		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: args},
-		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "done"},
+		{Kind: review.EntryCall, Tool: "mcp__x__y", Text: "{}"},
+		{Kind: review.EntryResult, Tool: "mcp__x__y", Text: "done"},
+		{Kind: review.EntryCall, Tool: "mcp__x__y", Text: "{}"},
+		{Kind: review.EntryResult, Tool: "mcp__x__y", Text: "done"},
 	}, tr.snapshot().Entries)
+
+	note := compaction.OrphanNoteText(answered("q", plan.Result()))
+	send(tr, llm.Request{Input: []llm.Item{userItem(note), userItem(compaction.OrphanNoteText(answered("b", plan.Result())))}}, llm.Response{})
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: want}}, tr.snapshot().Entries, "a compaction's note of the answer")
 }
 
 // TestTranscript_InOrder shows the request's entries in its order,
@@ -257,7 +298,8 @@ func TestTranscript_Occurrences(t *testing.T) {
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "continue"}}, tr.snapshot().Entries, "the user's, then the hook's")
 
 	tr.input(3, "u3", "continue")
-	tr.rewound([]string{"u3"})
+	tr.rewound()
+	tr.seed([]sessionstore.Item{storedInput(t, 1, "u1", "continue"), storedInput(t, 2, session.InjectedIDPrefix+"hook", "continue"), storedInput(t, 3, "u3", "continue")}, func(seq uint64) bool { return seq == 3 })
 	send(tr, llm.Request{Input: []llm.Item{userItem("continue")}}, llm.Response{})
 	assert.Empty(t, tr.snapshot().Entries, "the rewound input is forgotten")
 }
@@ -291,25 +333,46 @@ func TestTranscript_OnlyStoredResponses(t *testing.T) {
 	tr.seen(llm.Request{Input: []llm.Item{userItem("first")}}, late) // superseded, arrives late
 	assert.Empty(t, tr.snapshot().Entries, "nothing stored yet")
 
-	tr.stored(current)
+	tr.stored("", current)
 	got := tr.snapshot().Entries
 	require.Len(t, got, 3)
 	assert.Equal(t, "but stop now", got[1].Text)
-	tr.stored(llm.Response{Stop: llm.StopComplete})
+	tr.stored("", llm.Response{Stop: llm.StopComplete})
 	assert.Equal(t, got, tr.snapshot().Entries, "a made-up response leaves the view")
+}
+
+// TestTranscript_TurnAndRun: with the turn known, a stored response takes
+// the request sent for its turn, even when a superseded turn's late
+// response is identical; a run's end drops its requests still held and
+// any it sends later.
+func TestTranscript_TurnAndRun(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	tr.input(1, "u1", "first")
+	tr.input(2, "u2", "but stop now")
+	seen, end := tr.openRun()
+	turn := func(id coresession.TurnID) context.Context {
+		return context.WithValue(t.Context(), requestCursor{}, localfile.Cursor{TurnID: id})
+	}
+	same := llm.Response{ID: "r", Output: []llm.Item{callItem("c", "Bash", "ls")}}
+	stored := llm.Response{ID: "r", Output: slices.Clone(same.Output)}
+	seen(turn("b"), llm.Request{Input: []llm.Item{userItem("first"), userItem("but stop now")}}, same)
+	seen(turn("a"), llm.Request{Input: []llm.Item{userItem("first")}}, same) // superseded, late
+	tr.stored("b", stored)
+	require.Len(t, tr.snapshot().Entries, 3)
+	assert.Equal(t, "but stop now", tr.snapshot().Entries[1].Text)
+
+	seen(turn("c"), llm.Request{Input: []llm.Item{userItem("first")}}, same)
+	end()
+	assert.Empty(t, tr.pending, "the run's requests go with it")
+	seen(turn("d"), llm.Request{Input: []llm.Item{userItem("first")}}, same)
+	assert.Empty(t, tr.pending, "a late one after the end is dropped")
 }
 
 // TestTranscript_Seed: a run records the inputs of the session's history
 // it has not recorded yet (a fork's inherited ones, a reopened session's),
 // without those a rewind hid, once.
 func TestTranscript_Seed(t *testing.T) {
-	input := func(seq sessionstore.Sequence, id, text string) sessionstore.Item {
-		payload, err := json.Marshal(text)
-		require.NoError(t, err)
-
-		return sessionstore.Item{Sequence: seq, Kind: sessionstore.ItemInput, Data: inbox.Input{ID: inbox.ID(id), Kind: inbox.InputExternal, Payload: payload}}
-	}
-	items := []sessionstore.Item{input(1, "a", "the parent's task"), input(2, "b", "rewound"), input(3, "c", "keep Mail closed")}
+	items := []sessionstore.Item{storedInput(t, 1, "a", "the parent's task"), storedInput(t, 2, "b", "rewound"), storedInput(t, 3, "c", "keep Mail closed")}
 	tr := newTranscript(review.Limits{})
 	tr.seed(items, func(seq uint64) bool { return seq == 2 })
 	tr.seed(items, func(uint64) bool { return false })

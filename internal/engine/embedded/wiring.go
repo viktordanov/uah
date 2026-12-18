@@ -179,11 +179,9 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	w.closers = append(w.closers, closer{close: sw.Close}, closer{close: recorder.close})
 	// The auto-reviewer's view is each turn request as sent (transcript.seen).
 	view := w.e.transcript(req.SessionID)
-	sw.seen = func(r llm.Request, resp llm.Response, effort string, item remoteItem) {
-		recorder.record(r, resp, effort, item)
-		view.seen(r, resp)
-	}
-	sw.cacheKey = w.e.cacheKey(req.SessionID)
+	sent, endView := view.openRun()
+	w.closers = append(w.closers, closer{close: func() error { endView(); return nil }})
+	sw.seen, sw.sent, sw.cacheKey = recorder.record, sent, w.e.cacheKey(req.SessionID)
 	if w.e.cfg.AutoReview || w.ask != nil || w.mode.get().ReviewerDecides() {
 		w.ask = w.reviewedAsk(sw, req) //nolint:contextcheck,nolintlint // on Linux, the sandbox probes bwrap once per process, with its own timeout; not on darwin
 	}
@@ -269,12 +267,10 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// records them, before any request can carry them, and takes a request
 	// as its view when the store records the response, before the
 	// prefetcher starts its calls' decisions.
-	// A fork's inherited history and a reopened session's are in the log.
-	if s.log.items != nil {
-		view.seed(s.log.items, s.cuts.Hides)
-	} else {
-		view.seed(s.early, s.cuts.Hides)
-	}
+	// A fork's inherited history and a reopened session's are in the log;
+	// the run's first inputs follow it.
+	view.seed(s.history, s.cuts.Hides)
+	view.seed(s.early, s.cuts.Hides)
 	viewID := s.store.AddObserver(view.record)
 	snapshotID := s.store.AddObserver(prefetch.snapshot)
 	observerID := s.store.AddObserver(obs.observe)

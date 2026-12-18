@@ -15,12 +15,15 @@ import (
 
 	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
+	"github.com/viktordanov/uah-core/harness/operation"
 	coresession "github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
+	"github.com/viktordanov/uah-core/harness/sessionstore/localfile"
 
 	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
+	"github.com/viktordanov/uah/internal/compaction"
 	"github.com/viktordanov/uah/internal/contextprep"
 	"github.com/viktordanov/uah/internal/engine"
 	"github.com/viktordanov/uah/internal/goal"
@@ -40,8 +43,11 @@ const keepEntries = 200
 const keepInputs = 2000
 
 // keepPending is how many requests sent and not yet stored the transcript
-// holds.
-const keepPending = 4
+// holds; keepAnswers how many verified answers.
+const (
+	keepPending = 16
+	keepAnswers = 500
+)
 
 // transcript is what the auto-reviewer sees of a session: the latest turn
 // request the session sent, with its response, once the session stores
@@ -61,8 +67,11 @@ const keepPending = 4
 // the latest recorded input with its text: n messages with one text are
 // the last n inputs with it, so an older user message never vouches for
 // newer text of uah's. A message no recorded input explains is left out.
-// The answers to the agent's questions come from the question call and its
-// result in the request itself.
+// The answers to the agent's questions are the user's when the store
+// recorded the question's completed job (the questions the user saw, after
+// any hook's change, and the answers): a request's result, or a
+// compaction's note of it, counts only with that call ID and that exact
+// text.
 //
 // It also holds the session's review conversation, which continues across
 // the session's runs while the view only grows (Base).
@@ -74,8 +83,14 @@ type transcript struct {
 	inputs  []recordedInput
 	lastSeq sessionstore.Sequence
 	// pending are the turn requests sent whose responses the session has
-	// not stored yet, oldest first.
+	// not stored yet, oldest first; runs counts the runs that sent them.
 	pending []sentRequest
+	runs    uint64
+	// answers are the verified answers to the agent's questions, by the
+	// digest of the result or note that carries them, oldest first in
+	// answerOrder.
+	answers     map[[sha256.Size]byte]string
+	answerOrder [][sha256.Size]byte
 	// details are the calls' short results, by call ID.
 	details map[string]string
 	// view is the latest stored request's entries; chain is the digest of
@@ -101,10 +116,12 @@ type recordedInput struct {
 }
 
 // sentRequest is a turn request's input, with its response's ID and
-// output.
+// output, the turn it is for ("" when unknown) and the run that sent it.
 type sentRequest struct {
 	input, output []llm.Item
 	id            string
+	turn          coresession.TurnID
+	run           uint64
 }
 
 func newTranscript(limits review.Limits) *transcript {
@@ -112,7 +129,8 @@ func newTranscript(limits review.Limits) *transcript {
 }
 
 // record follows the session store (a store observer): it records each
-// external input and makes a stored response's request the view.
+// external input and each answered question, and makes a stored
+// response's request the view.
 func (t *transcript) record(_ coresession.ID, item sessionstore.Item) {
 	switch v := item.Data.(type) {
 	case inbox.Input:
@@ -124,19 +142,85 @@ func (t *transcript) record(_ coresession.ID, item sessionstore.Item) {
 			return
 		}
 		t.input(item.Sequence, string(v.ID), text)
+	case sessionstore.ToolCallStatus:
+		t.answered(item.Sequence, v)
 	case sessionstore.ModelResponse:
-		t.stored(v.Response)
+		t.stored(v.TurnID, v.Response)
 	}
 }
 
-// seed records the inputs of a session's history that the transcript has
-// not recorded yet, without those a rewind hid.
+// seed records the inputs and answers of a session's history that the
+// transcript has not recorded yet, without those a rewind hid.
 func (t *transcript) seed(items []sessionstore.Item, hides func(uint64) bool) {
+	t.mu.Lock()
+	last := t.lastSeq
+	t.mu.Unlock()
 	for _, it := range items {
-		if _, ok := it.Data.(inbox.Input); ok && !hides(uint64(it.Sequence)) {
+		if it.Sequence <= last || hides(uint64(it.Sequence)) {
+			continue
+		}
+		switch it.Data.(type) {
+		case inbox.Input, sessionstore.ToolCallStatus:
 			t.record("", it)
 		}
 	}
+}
+
+// answered records the answers of a completed request_user_input job,
+// keyed by the result the request carries and by a compaction's note of
+// it.
+func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.ToolCallStatus) {
+	for _, op := range status.Operations {
+		if op.Type != operation.TypeRemoteJob || op.Status != operation.StatusCompleted {
+			continue
+		}
+		state, err := operation.DecodeRemoteJobState(op)
+		if err != nil || state.Plan.Type != engine.QuestionPlanType {
+			continue
+		}
+		var plan engine.QuestionPlan
+		if json.Unmarshal(state.Plan.Data, &plan) != nil {
+			continue
+		}
+		text := answeredText(engine.QuestionsAnswered{Questions: plan.Questions, Answers: plan.Answers})
+		if text == "" {
+			continue
+		}
+		result := llm.ToolResult{CallID: status.CallID, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: state.TerminalResult}}}
+		t.mu.Lock()
+		if seq == 0 || seq > t.lastSeq {
+			t.lastSeq = max(t.lastSeq, seq)
+			t.answerLocked(resultKey(result), text)
+			t.answerLocked(sha256.Sum256([]byte(compaction.OrphanNoteText(result))), text)
+		}
+		t.mu.Unlock()
+	}
+}
+
+func (t *transcript) answerLocked(key [sha256.Size]byte, text string) {
+	if t.answers == nil {
+		t.answers = map[[sha256.Size]byte]string{}
+	}
+	if _, ok := t.answers[key]; !ok {
+		t.answerOrder = append(t.answerOrder, key)
+	}
+	t.answers[key] = text
+	if drop := len(t.answerOrder) - keepAnswers; drop > 0 {
+		for _, k := range t.answerOrder[:drop] {
+			delete(t.answers, k)
+		}
+		t.answerOrder = slices.Delete(t.answerOrder, 0, drop)
+	}
+}
+
+// resultKey is the digest of a result as a request carries it: its call
+// ID and its one text output; zero for any other result.
+func resultKey(r llm.ToolResult) [sha256.Size]byte {
+	if len(r.Output) != 1 || r.Output[0].Kind != llm.ToolResultText {
+		return [sha256.Size]byte{}
+	}
+
+	return sha256.Sum256([]byte(r.CallID + "\x00" + r.Output[0].Value))
 }
 
 // input records an external input.
@@ -160,12 +244,14 @@ func (t *transcript) input(seq sessionstore.Sequence, id, text string) {
 	}
 }
 
-// rewound forgets the inputs a rewind dropped, so a later message with the
-// same text is not taken for one of them.
-func (t *transcript) rewound(ids []string) {
+// rewound forgets the inputs and answers, so the next run records them
+// again from the history the rewind left: a later message with the same
+// text as a dropped input is not taken for it, and an input the window had
+// let go of comes back.
+func (t *transcript) rewound() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.inputs = slices.DeleteFunc(t.inputs, func(in recordedInput) bool { return slices.Contains(ids, in.id) })
+	t.inputs, t.lastSeq, t.answers, t.answerOrder = nil, 0, nil, nil
 }
 
 // userWords is the user's own words in an external input, "" when it
@@ -223,30 +309,70 @@ func (t *transcript) setOnUser(reset func()) (unset func()) {
 	}
 }
 
+// openRun returns what a run's switcher calls with each turn request it
+// sent (seen), and what the run calls as it ends: that drops the run's
+// requests still held, and any it sends later, so no decoded history
+// outlives the run.
+func (t *transcript) openRun() (seen func(context.Context, llm.Request, llm.Response), end func()) {
+	t.mu.Lock()
+	t.runs++
+	run := t.runs
+	t.mu.Unlock()
+	closed := false
+	seen = func(ctx context.Context, req llm.Request, resp llm.Response) {
+		cursor, _ := ctx.Value(requestCursor{}).(localfile.Cursor)
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if !closed {
+			t.seenLocked(sentRequest{input: req.Input, output: resp.Output, id: resp.ID, turn: cursor.TurnID, run: run})
+		}
+	}
+	end = func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		closed = true
+		t.pending = slices.DeleteFunc(t.pending, func(p sentRequest) bool { return p.run == run })
+	}
+
+	return seen, end
+}
+
 // seen holds a turn request the session sent, with its response, until
 // the session stores the response.
 func (t *transcript) seen(req llm.Request, resp llm.Response) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.pending = append(t.pending, sentRequest{input: req.Input, output: resp.Output, id: resp.ID})
+	t.seenLocked(sentRequest{input: req.Input, output: resp.Output, id: resp.ID})
+}
+
+func (t *transcript) seenLocked(p sentRequest) {
+	t.pending = append(t.pending, p)
 	if drop := len(t.pending) - keepPending; drop > 0 {
 		t.pending = slices.Delete(t.pending, 0, drop)
 	}
 }
 
-// stored makes the request of a stored response the view, and drops it
-// and the requests sent before it. A response no request was seen for,
-// such as one a desktop hold made up, leaves the view.
-func (t *transcript) stored(resp llm.Response) {
+// stored makes the request of a stored response the view, and drops the
+// requests held: the latest one sent for the response's turn, else, with
+// no turn known, the latest one with that very response. A response no
+// request was seen for, such as one a desktop hold made up, leaves the
+// view.
+func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for i := len(t.pending) - 1; i >= 0; i-- {
-		if p := t.pending[i]; sameResponse(p.id, p.output, resp) {
-			t.viewLocked(p.input, p.output)
-			t.pending = slices.Delete(t.pending, 0, i+1)
-
-			return
+		p := t.pending[i]
+		if turn != "" && p.turn != "" {
+			if p.turn != turn || !sameResponse(p.id, p.output, resp) {
+				continue
+			}
+		} else if !sameResponse(p.id, p.output, resp) {
+			continue
 		}
+		t.viewLocked(p.input, p.output)
+		t.pending = nil
+
+		return
 	}
 }
 
@@ -291,6 +417,8 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 		case llm.Message:
 			if e := users[i]; e != nil {
 				add(*e, e.Text)
+			} else if answer := t.answers[sha256.Sum256([]byte(v.Text))]; answer != "" && item.Type == llm.ItemMessage && v.Role == llm.RoleUser {
+				add(review.Entry{Kind: review.EntryUser, Text: answer}, "note", answer) // a compaction's note of an answered question
 			}
 		case llm.ToolCall:
 			if item.Type != llm.ItemToolCall {
@@ -303,7 +431,7 @@ func (t *transcript) viewLocked(input, output []llm.Item) {
 				continue
 			}
 			call := calls[v.CallID]
-			if answer := answerOf(call, v); answer != "" {
+			if answer := t.answers[resultKey(v)]; answer != "" {
 				add(review.Entry{Kind: review.EntryUser, Text: answer}, "answer", v.CallID, answer)
 			}
 			add(review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: cmp.Or(t.details[v.CallID], "done")}, v.CallID)
@@ -359,27 +487,6 @@ func (t *transcript) usersLocked(input []llm.Item) map[int]*review.Entry {
 	}
 
 	return users
-}
-
-// answerOf is the user's answers to a request_user_input call, read from
-// the call and its result as the request holds them; "" for any other
-// call, or a result that holds no answers.
-func answerOf(call llm.ToolCall, result llm.ToolResult) string {
-	if call.Name != engine.QuestionToolName || len(result.Output) != 1 || result.Output[0].Kind != llm.ToolResultText {
-		return ""
-	}
-	questions, err := parseQuestions(call.Arguments)
-	if err != nil {
-		return ""
-	}
-	var out struct {
-		Answers engine.Answers `json:"answers"`
-	}
-	if json.Unmarshal([]byte(result.Output[0].Value), &out, json.RejectUnknownMembers(true)) != nil {
-		return ""
-	}
-
-	return answeredText(engine.QuestionsAnswered{Questions: questions, Answers: out.Answers})
 }
 
 func (t *transcript) snapshot() review.Transcript {

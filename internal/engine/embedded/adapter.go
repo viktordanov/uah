@@ -39,6 +39,9 @@ type switcher struct {
 	// session's effort for it, before adaptive effort lowered it, and the
 	// remote compaction item that went in place of its placeholder.
 	seen func(llm.Request, llm.Response, string, remoteItem)
+	// sent, when set, sees each turn request sent and its response, with
+	// the request's context, which names its turn (requestCursor).
+	sent func(context.Context, llm.Request, llm.Response)
 	// cacheKey, when set, replaces the session's ID as the prompt cache key.
 	cacheKey string
 	// permissions, when set, keeps Bash and the prepared context in
@@ -207,6 +210,9 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 	if err == nil && s.seen != nil && !compacting {
 		item, _ := ctx.Value(remoteItemsKey{}).(remoteItem)
 		s.seen(req, resp, effort, item)
+	}
+	if err == nil && s.sent != nil && !compacting {
+		s.sent(ctx, req, resp)
 	}
 
 	return resp, updates, err

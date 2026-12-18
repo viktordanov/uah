@@ -228,6 +228,61 @@ func TestAutoReviewAfterClear(t *testing.T) {
 	}
 }
 
+// TestAutoReviewSeesAnswersAndHistory: the reviewer gets the user's answer
+// to the agent's question, read from the stored question job, and, after
+// the session is reopened by a new engine, the user's earlier words, which
+// the run records from the session's history.
+func TestAutoReviewSeesAnswersAndHistory(t *testing.T) {
+	if !sandbox.ProcIsolated() {
+		t.Skip("requires bridge")
+	}
+	requireScriptSandbox(t)
+	deny := `{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"Not asked for."}`
+	e := newEnv(t, askCall(migrationQuestions), fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"},
+		fakellm.Reply{Calls: []fakellm.Call{desktopBash("touch blocked")}}, fakellm.Reply{Text: deny}, fakellm.Reply{Text: "done"})
+	reviews := func() []string {
+		var out []string
+		for _, r := range e.llm.Requests() {
+			if text := strings.Join(r.UserTexts, " "); strings.Contains(text, "TRANSCRIPT START") {
+				out = append(out, text)
+			}
+		}
+
+		return out
+	}
+	eng := bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.AskUser = nil, true, true })
+	s, err := session.Open(t.Context(), eng, session.Options{Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+	require.NoError(t, err)
+	ev := &events{t: t, s: s}
+	_, err = s.Submit("Plan the migration in Notes")
+	require.NoError(t, err)
+	asked := ev.until("QuestionsAsked", isA[session.QuestionsAsked]).(session.QuestionsAsked)
+	require.NoError(t, s.AnswerQuestions(asked.ID, engine.Answers{
+		"strategy": {Answers: []string{"Rename in place"}},
+		"rollout":  {Answers: []string{"By hand"}},
+	}))
+	ev.finished()
+	require.Len(t, reviews(), 1)
+	require.Contains(t, reviews()[0], "Plan the migration in Notes")
+	require.Contains(t, reviews()[0], "Answer: Rename in place")
+	id := s.ID()
+	require.NoError(t, s.Close())
+
+	eng = bridgeEngine(t, e, func(c *embedded.Config) { c.MCP, c.ComputerUse, c.AskUser = nil, true, true })
+	s, err = session.Open(t.Context(), eng, session.Options{ID: id, Resumed: true, Settings: e.settings().WithMode(approval.ModeAuto), Interactive: true})
+	require.NoError(t, err)
+	defer s.Close()
+	ev = &events{t: t, s: s}
+	_, err = s.Submit("Try again")
+	require.NoError(t, err)
+	ev.finished()
+	require.Len(t, reviews(), 2)
+	require.Contains(t, reviews()[1], "Plan the migration in Notes", "the reopened session's earlier words")
+	require.Contains(t, reviews()[1], "Answer: Rename in place")
+	require.Contains(t, reviews()[1], "Try again")
+	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
+}
+
 // TestAutoScriptPinsReviewedFiles: Auto approves a desktop command after
 // the reviewer reads its script with read_file. The approval runs the
 // command while the script is unchanged and refuses it once the script
