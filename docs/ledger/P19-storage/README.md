@@ -4,6 +4,11 @@
 
 On every open, uah still checks every run summary. Another process can rewrite a summary in place without touching either directory timestamp. A shortcut based on those timestamps could show old runs and search results.
 
+1. [What changed](#what-changed)
+2. [Measurements](#measurements)
+3. [Alternatives and checks](#alternatives-and-checks)
+4. [Compared with v1.24.0](#compared-with-v1240)
+
 ## What changed
 
 - The scan opens `runs/` once, checks summary size and modification time relative to that directory, and sorts only changed runs. An unchanged scan skips the transaction. A warm open allocated 2.99 → 1.47 MiB on the ordinary fixture. These are cumulative Go allocations.
@@ -41,3 +46,16 @@ Run these checks locally on the application branch. The smaller benchmarks use 2
 go test ./internal/store -run 'Test(StampIndexUpgradeAndRewrite|SessionListingTiedStarts|PickerListsChangedRunsWhileAnotherWriterHoldsIndex|Reconcile)'
 go test ./internal/store -run '^$' -bench 'Benchmark(LongPrompts|ReconcileChanges|ResumeLibrary|RebuildIndex)$' -benchmem -count=5
 ```
+
+## Compared with v1.24.0
+
+[Six alternating pairs](release-1.24.2.csv) compared v1.24.0 (core v0.14.0) with the application at `1eafd929` using core `1eaf1fa` (v0.15.2) through a temporary module override. Each pair used the same generated mix of 2,000 runs, 200 sessions with runs and 700 sidecars. The 192 visible session IDs, their order and run counts matched on every run. Direct lookup found the same ten-run session.
+
+| Warm operation | v1.24.0 | New build | Go allocation per operation |
+| --- | ---: | ---: | ---: |
+| Load the picker | 19.66 ms | 10.40 ms | 6.25 → 3.14 MiB |
+| Find a session by ID | 18.65 ms | 3.60 ms | 5.76 → 0.72 MiB |
+
+These are medians on an Apple M4 Max running Go 1.27.5 with four Go processors. The timer excludes process startup, painting the terminal and opening the selected transcript. The smaller fixture and the baseline differ from the storage trial above.
+
+To repeat, use the [BenchmarkResumeLibrary fixture](../../../internal/store/resume_test.go) with `-benchtime=8x -benchmem` once per build per pair. For v1.24.0 copy only the benchmark and its imports. Replace both calls to `store.Picker` with that tag’s [picker callback](https://github.com/viktordanov/uah/blob/v1.24.0/cmd/uah/tui.go#L176-L183) sequence of `store.List`, `session.WithHistory` and `session.Interactive`. On each side warm both the picker and `app.FindSession` with `sessionID(100)` before timing. Each sample uses a fresh test process and fixture.
