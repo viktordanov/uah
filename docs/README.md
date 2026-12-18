@@ -87,6 +87,7 @@ Work:
 10. [One reusable runtime](ledger/196-runtime/README.md) tracks the supervisor move into uah-core, provider and API updates, and MCP integration in v1.24.
 11. [Concurrent turns and history costs](ledger/P18-workers/README.md) compares end-to-end worker costs, history replay and SQLite updates.
 12. [Filesystem checks and session queries](ledger/P19-storage/README.md) measures warm opens and the cost of indexing long prompts.
+13. [Performance baseline](ledger/P20-baseline/README.md) records the costs left after v1.24.2 and the script that compares a change with it, interleaved.
 
 Maintenance:
 

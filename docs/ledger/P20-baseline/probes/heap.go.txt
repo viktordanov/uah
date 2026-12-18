@@ -1,0 +1,37 @@
+// Baseline probe, copied into cmd/uah/ by ../baseline.sh. Not built in the
+// repository. With UAH_BASELINE_HEAP set, the process writes its live heap
+// after BASELINE_HEAP_AFTER (default 3s) and two collections.
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"os"
+	"runtime"
+	"runtime/pprof"
+	"time"
+)
+
+func init() {
+	path := os.Getenv("UAH_BASELINE_HEAP")
+	if path == "" {
+		return
+	}
+	after, err := time.ParseDuration(cmp.Or(os.Getenv("BASELINE_HEAP_AFTER"), "3s"))
+	if err != nil {
+		after = 3 * time.Second
+	}
+	go func() {
+		time.Sleep(after)
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		if f, err := os.Create(path + ".pprof"); err == nil {
+			_ = pprof.Lookup("heap").WriteTo(f, 0)
+			_ = f.Close()
+		}
+		_ = os.WriteFile(path, fmt.Appendf(nil, "heap_alloc_mib %.2f\nheap_inuse_mib %.2f\nsys_mib %.2f\n",
+			float64(m.HeapAlloc)/(1<<20), float64(m.HeapInuse)/(1<<20), float64(m.Sys)/(1<<20)), 0o600)
+	}()
+}

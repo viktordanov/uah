@@ -13,6 +13,7 @@ The ledger is for big ideas and bigger efforts; bugs and small fixes go on the B
 | P1 | Calibrate the performance harness against real use | in progress | Synthetic controls are complete. Keep live startup and real-use calibration separate |
 | P7 | An agent-level harness and improvement loop | in progress | Agent: build the improvement loop; the harness is in use |
 | P8 | An open-source benchmark subset for harness comparisons | open | Research: survey the public benchmarks |
+| P20 | Optimization pass after v1.24.2 | in progress | Agents: measure each change against the [baseline](P20-baseline/README.md), interleaved |
 | 116 | A new name for uah | open | Owner: deferred, the name stays for now |
 | 128 | Go test result cache in GitHub Actions | open | Agent: measure the gain, then build the plan in the section |
 | 134 | Keep reviewing the sandbox's path spellings and symlinks | open | Agent: review rounds on `internal/sandbox` and `internal/patch` until clean |
@@ -83,6 +84,15 @@ Harness: [tools/agentbench](../../tools/agentbench/README.md).
 
 **Progress.**
 - 2026-10-02 · Added (1eaffac1).
+
+### P20 · Optimization pass after v1.24.2
+
+Folder: [P20-baseline](P20-baseline/README.md)
+
+**Intent.** The owner, 2026-12-18, after a review of what v1.24.0 to v1.24.2 missed: fix the significant structural costs it found, such as shell startup files on every command, storage flushes per command, paging lost after a rewind and repeated full replays, and measure every change against one recorded baseline with base and candidate interleaved.
+
+**Progress.**
+- 2026-12-18 · Baseline at `1eaf6ffe` with uah-core v0.15.2: a one-command turn took 108 ms with `/bin/sh` and 167 ms with fish and its configuration. A saved rewind raised the large resume's first frame from 34 to 94 ms. Cache accounting for `/status` took 88 ms on the large fixture.
 
 ### 116 · A new name for uah
 

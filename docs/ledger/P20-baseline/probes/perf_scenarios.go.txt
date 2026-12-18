@@ -1,0 +1,69 @@
+// Baseline probe, copied into tools/perf/perf/ by ../baseline.sh. Not
+// built in the repository. It adds two sized scenarios to go run ./tools/perf.
+package perf
+
+import (
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/viktordanov/uah/internal/compaction"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/store"
+	"github.com/viktordanov/uah/internal/usage/cachestats"
+)
+
+func init() {
+	scenarios = append(scenarios,
+		// tui/rewound-<size>: the tui scenario on the same fixture with one
+		// saved rewind cut. The cut matches nothing, so the transcript is
+		// the same; its presence alone makes resume replay every run
+		// (internal/session/pages.go RecentRuns).
+		scenario{name: "tui-rewound", sized: true, run: func(r *run, t target) ([]Named, error) {
+			build := t.build
+			t.name = "rewound-" + t.name
+			t.build = func(e *Env) (Fixture, error) {
+				fx, err := build(e)
+				if err != nil {
+					return fx, err
+				}
+				cut := compaction.Rewind{At: time.Now(), MessageID: "baseline-matches-nothing", From: 1 << 40, To: 1 << 40}
+
+				return fx, compaction.OpenRewinds(filepath.Join(e.Home, "sessions"), fx.SessionID).Append(cut)
+			}
+
+			return r.tui(t)
+		}},
+		// status/<size>: the prompt-cache accounting /status and /usage run
+		// (cmd/uah/tui.go Deps.Cache): a full store.Load, then attribution.
+		scenario{name: "status", sized: true, run: func(r *run, t target) ([]Named, error) {
+			name := "status/" + t.name
+			e, err := r.env(name)
+			if err != nil {
+				return nil, err
+			}
+			defer e.Close()
+			fx, err := t.build(e)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := store.List(r.ctx, e.Home); err != nil {
+				return nil, fmt.Errorf("failed to index the sessions: %w", err)
+			}
+			sample, err := r.probe(name, e).Measure(func(x *Sample) error {
+				start := time.Now()
+				runs, err := store.Load(r.ctx, e.Home, fx.SessionID)
+				if err != nil {
+					return err
+				}
+				got := cachestats.Attribute(session.CacheRequests(runs), cachestats.TTL)
+				x.Extra["cache_ms"] = ms(time.Since(start))
+				x.Extra["cache_requests"] = float64(len(got))
+
+				return nil
+			}, func() {})
+
+			return []Named{{Name: name, Fixture: &fx, Sample: sample}}, err
+		}},
+	)
+}
