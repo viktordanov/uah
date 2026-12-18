@@ -42,11 +42,11 @@ var ErrFishSnapshot = errors.New("the fish snapshot does not match the configure
 // and checks that fish with that script instead of the configuration
 // has the same variables, PATH and functions. It returns the script's path.
 func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, error)) (string, error) {
-	base, err := fishDump(ctx, run, []string{"--no-config"})
+	base, err := fishDump(ctx, run, []string{"--no-config"}, false, nil)
 	if err != nil {
 		return "", err
 	}
-	conf, err := fishDump(ctx, run, nil)
+	conf, err := fishDump(ctx, run, nil, true, base.funcs)
 	if err != nil {
 		return "", err
 	}
@@ -58,7 +58,7 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 	if err != nil {
 		return "", err
 	}
-	got, err := fishDump(ctx, run, FishArgs(path))
+	got, err := fishDump(ctx, run, FishArgs(path), false, nil)
 	if err != nil {
 		return "", err
 	}
@@ -69,10 +69,11 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 	return path, nil
 }
 
-// fishDumpCommand prints every variable, with its scope and flags and its
-// values escaped for fish, then every function with where it came from
-// and, unless fish loads it from a file named for it in
-// fish_function_path or from its own embedded files, its definition. The
+// fishDumpCommand prints every variable, with its flags and its values
+// escaped for fish, then every function's name; for one not in known,
+// also where it came from and, unless fish loads it from a file named for
+// it in fish_function_path, its definition. Asking where a function came
+// from loads it, so only the configuration's new functions are asked. The
 // separators (ASCII 0x1c-0x1f) never occur in escaped values.
 const fishDumpCommand = `for __uah_n in (set --names)
     string match -q -- '__uah_*' $__uah_n; and continue
@@ -81,23 +82,20 @@ const fishDumpCommand = `for __uah_n in (set --names)
     set -q -x $__uah_n; and set __uah_k x
     set -q --path $__uah_n; and set __uah_k $__uah_k"p"
     printf '%s\x1f%s' $__uah_k $__uah_n
-    for __uah_v in $$__uah_n
-        printf '\x1f%s' (string escape --style=script -- $__uah_v)
-    end
+    set -q $__uah_n[1]; and printf '\x1f%s' (string escape --style=script -- $$__uah_n)
     printf '\x1e'
 end
 printf '\x1d'
 for __uah_f in (functions --all --names)
-    set -l __uah_d (functions --details $__uah_f)
-    printf '%s\x1f%s' $__uah_f $__uah_d
-    set -l __uah_dir (string replace -r -- '/[^/]*$' '' $__uah_d)
-    if not string match -q -- 'embedded:functions/*' $__uah_d
-        and not begin
-            string match -q -- "*/$__uah_f.fish" $__uah_d
-            and contains -- $__uah_dir $fish_function_path
+    printf '%s' $__uah_f
+    if set -q __uah_details; and not contains -- $__uah_f $__uah_known
+        set -l __uah_d (functions --details $__uah_f)
+        printf '\x1f%s' $__uah_d
+        if not string match -q -- "*/$__uah_f.fish" $__uah_d
+            or not contains -- (string replace -r -- '/[^/]*$' '' $__uah_d) $fish_function_path
+            printf '\x1f'
+            functions $__uah_f
         end
-        printf '\x1f'
-        functions $__uah_f
     end
     printf '\x1e'
 end
@@ -138,8 +136,18 @@ var fishVolatile = []string{
 	"fish_read_limit", "fish_trace",
 }
 
-func fishDump(ctx context.Context, run FishRun, args []string) (fishState, error) {
-	out, err := run(ctx, args, fishDumpCommand)
+// fishDump runs the dump under args. With details, it reports where each
+// function not in known came from.
+func fishDump(ctx context.Context, run FishRun, args []string, details bool, known map[string]fishFunc) (fishState, error) {
+	command := fishDumpCommand
+	if details {
+		names := make([]string, 0, len(known))
+		for _, name := range slices.Sorted(maps.Keys(known)) {
+			names = append(names, fishQuote(name))
+		}
+		command = "set -l __uah_details\nset -l __uah_known " + strings.Join(names, " ") + "\n" + command
+	}
+	out, err := run(ctx, args, command)
 	if err != nil {
 		return fishState{}, err
 	}
@@ -176,11 +184,14 @@ func parseFishDump(out string) (fishState, bool) {
 			continue
 		}
 		fields := strings.SplitN(record, "\x1f", 3)
-		if len(fields) < 2 || fields[0] == "" {
+		if fields[0] == "" {
 			return fishState{}, false
 		}
-		f := fishFunc{details: fields[1]}
-		if len(fields) == 3 {
+		var f fishFunc
+		if len(fields) > 1 {
+			f.details = fields[1]
+		}
+		if len(fields) > 2 {
 			f.body = fields[2]
 		}
 		state.funcs[fields[0]] = f
