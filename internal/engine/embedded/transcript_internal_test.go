@@ -158,6 +158,19 @@ func answeredItem(t *testing.T, callID string, plan engine.QuestionPlan) session
 	return sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{CallID: callID, Operations: []operation.Operation{op}}}
 }
 
+// answer records the question job's submission, then its completion, as a
+// run stores them.
+func answer(tr *transcript, completed sessionstore.Item) {
+	submitted := completed
+	status := completed.Data.(sessionstore.ToolCallStatus)
+	ops := slices.Clone(status.Operations)
+	ops[0].Status = operation.StatusReady
+	status.Operations = ops
+	submitted.Data, submitted.Sequence = status, 0
+	tr.record("", submitted)
+	tr.record("", completed)
+}
+
 // TestTranscript_KeepsAnswers gives the auto-reviewer the user's answers to
 // the agent's questions as their own words, as Codex's guardian gets
 // verified answers: the question the user saw (after any hook's change),
@@ -174,7 +187,7 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 		},
 		Answers: engine.Answers{"drop": {Answers: []string{"Drop it", "user_note: after the backup"}}, "skipped": {Answers: []string{}}},
 	}
-	tr.record("", answeredItem(t, "q", plan))
+	answer(tr, answeredItem(t, "q", plan))
 	modelArgs := `{"questions":[{"id":"drop","question":"Publish everything?","options":[{"label":"Drop it","description":"Publishes all."}]}]}`
 	answered := func(id, value string) llm.ToolResult {
 		return llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: value}}}
@@ -228,8 +241,8 @@ func TestTranscript_AnswerOccurrences(t *testing.T) {
 	}
 	first, second := ask("Read the inbox?"), ask("Send the drafts?")
 	require.Equal(t, first.Result(), second.Result())
-	tr.record("", answeredItem(t, "q", first))
-	tr.record("", answeredItem(t, "q", second))
+	answer(tr, answeredItem(t, "q", first))
+	answer(tr, answeredItem(t, "q", second))
 	result := llm.ToolResult{CallID: "q", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: first.Result()}}}
 	item := llm.Item{Type: llm.ItemToolResult, Data: result}
 	userEntries := func() []string {
@@ -256,8 +269,8 @@ func TestTranscript_AnswerOccurrences(t *testing.T) {
 	later := newTranscript(review.Limits{})
 	early, late := answeredItem(t, "q", first), answeredItem(t, "q", second)
 	early.Sequence, late.Sequence = 5, 7
-	later.record("", early)
-	later.record("", late)
+	answer(later, early)
+	answer(later, late)
 	later.seenLocked(sentRequest{input: []llm.Item{callItem("q", engine.QuestionToolName, "{}"), item}, turn: "t", seq: 6})
 	later.stored("t", llm.Response{})
 	require.Len(t, later.snapshot().Entries, 3)
@@ -527,8 +540,43 @@ func TestTranscript_TruncatedAnswers(t *testing.T) {
 	status.Operations[0].State, err = json.Marshal(state)
 	require.NoError(t, err)
 	it.Data = status
-	tr.record("", it)
+	answer(tr, it)
 	assert.Empty(t, tr.answers)
+}
+
+// TestTranscript_RestoredQuestion: a question job completed from a plan
+// restored after a reopen, whose submission the transcript did not see,
+// verifies no answer.
+func TestTranscript_RestoredQuestion(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	plan := engine.QuestionPlan{
+		Questions: []engine.Question{{ID: "go", Question: "Publish?", Options: []engine.QuestionOption{{Label: "Yes", Description: "Publish it."}}}},
+		Answers:   engine.Answers{"go": {Answers: []string{"Yes"}}},
+	}
+	tr.record("", answeredItem(t, "q", plan))
+	assert.Empty(t, tr.answers)
+}
+
+// TestTranscript_SupersededSend: a request the coordinator already
+// canceled, or one older than the view, does not replace a newer view.
+func TestTranscript_SupersededSend(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	tr.input(1, "u1", "publish the release")
+	tr.input(2, "u2", "do not publish")
+	sending, _, _ := tr.openRun()
+	at := func(seq sessionstore.Sequence) context.Context {
+		return context.WithValue(t.Context(), requestCursor{}, localfile.Cursor{TurnID: "t", Sequence: seq})
+	}
+	newer := llm.Request{Input: []llm.Item{userItem("publish the release"), userItem("do not publish")}}
+	older := llm.Request{Input: []llm.Item{userItem("publish the release")}}
+	sending(at(4), newer)
+	canceled, cancel := context.WithCancel(at(4))
+	cancel()
+	sending(canceled, older)
+	sending(at(3), older)
+	got := tr.snapshot().Entries
+	require.Len(t, got, 2)
+	assert.Equal(t, "do not publish", got[1].Text)
 }
 
 // TestTranscript_ConcurrentRequests: reviews read while requests are

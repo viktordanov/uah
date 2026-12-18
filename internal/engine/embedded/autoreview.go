@@ -85,6 +85,9 @@ type transcript struct {
 	lastSeq sessionstore.Sequence
 	// observed is the last store sequence the transcript saw.
 	observed sessionstore.Sequence
+	// asked are the question jobs the transcript saw submitted and not
+	// yet completed.
+	asked map[operation.ID]bool
 	// pending are the turn requests sent whose responses the session has
 	// not stored yet, oldest first; runs counts the runs that sent them.
 	pending []sentRequest
@@ -96,6 +99,8 @@ type transcript struct {
 	answerOrder [][sha256.Size]byte
 	// details are the calls' short results, by call ID.
 	details map[string]string
+	// viewSeq is the store sequence of the request the view is from.
+	viewSeq sessionstore.Sequence
 	// view is the latest stored request's entries; chain is the digest of
 	// all of their identities, count how many there were.
 	view  review.Transcript
@@ -194,7 +199,7 @@ func (t *transcript) resume(opened sessionstore.Sequence) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.observed != opened {
-		t.inputs, t.answers, t.answerOrder = nil, nil, nil
+		t.inputs, t.answers, t.answerOrder, t.asked = nil, nil, nil, nil
 	}
 	t.observed, t.lastSeq = opened, opened
 }
@@ -229,14 +234,35 @@ func (t *transcript) pruneLocked(hides func(uint64) bool) {
 
 // answered records the answers of a completed request_user_input job,
 // keyed by the result the request carries.
+//
+// Only a job the transcript saw submitted counts: one restored from before
+// a reopen completes from a plan the user answered then, whose provenance
+// the transcript cannot tell.
 func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.ToolCallStatus) {
 	for _, op := range status.Operations {
-		if op.Type != operation.TypeRemoteJob || op.Status != operation.StatusCompleted {
+		if op.Type != operation.TypeRemoteJob {
 			continue
 		}
 		state, err := operation.DecodeRemoteJobState(op)
-		if err != nil || state.Plan.Type != engine.QuestionPlanType || state.ResultTruncated {
-			continue // a truncated result may not hold every answer
+		if err != nil || state.Plan.Type != engine.QuestionPlanType {
+			continue
+		}
+		if op.Status != operation.StatusCompleted {
+			t.mu.Lock()
+			if t.asked == nil {
+				t.asked = map[operation.ID]bool{}
+			}
+			t.asked[op.ID] = true
+			t.mu.Unlock()
+
+			continue
+		}
+		t.mu.Lock()
+		asked := t.asked[op.ID]
+		delete(t.asked, op.ID)
+		t.mu.Unlock()
+		if !asked || state.ResultTruncated {
+			continue // not submitted in this lifetime, or a truncated result that may not hold every answer
 		}
 		var plan engine.QuestionPlan
 		if json.Unmarshal(state.Plan.Data, &plan) != nil {
@@ -396,8 +422,11 @@ func (t *transcript) openRun() (sending func(context.Context, llm.Request), seen
 		cursor, _ := ctx.Value(requestCursor{}).(localfile.Cursor)
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if !closed {
+		// A request the coordinator already superseded (canceled), or one
+		// older than the view, must not replace a newer view.
+		if !closed && ctx.Err() == nil && cursor.Sequence >= t.viewSeq {
 			t.viewLocked(req.Input, nil, cursor.Sequence)
+			t.viewSeq = cursor.Sequence
 		}
 	}
 	seen = func(ctx context.Context, req llm.Request, resp llm.Response) {
@@ -452,6 +481,7 @@ func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 			continue
 		}
 		t.viewLocked(p.input, p.output, p.seq)
+		t.viewSeq = max(t.viewSeq, p.seq)
 		t.pending = nil
 
 		return

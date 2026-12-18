@@ -207,8 +207,11 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 	if c, ok := ctx.Value(callKey{}).(*modelCall); ok {
 		c.setEffort(line)
 	}
+	// The transcript sees the input the provider sends (InputForTools).
+	viewReq := req
+	viewReq.Input = llm.InputForTools(req.Input, req.Tools)
 	if s.sending != nil && !compacting {
-		s.sending(ctx, req)
+		s.sending(ctx, viewReq)
 	}
 	resp, err = client.Respond(ctx, req, opts)
 	err = done(err)
@@ -217,7 +220,7 @@ func (s *switcher) respond(ctx context.Context, req llm.Request, opts llm.Reques
 		s.seen(req, resp, effort, item)
 	}
 	if err == nil && s.sent != nil && !compacting {
-		s.sent(ctx, req, resp)
+		s.sent(ctx, viewReq, resp)
 	}
 
 	return resp, updates, err
