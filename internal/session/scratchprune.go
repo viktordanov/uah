@@ -334,7 +334,9 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 	var errs []error
 	for i := range out.Items {
 		if err := ctx.Err(); err != nil {
-			return err
+			errs = append(errs, err)
+
+			break
 		}
 		item := &out.Items[i]
 		switch {
@@ -349,15 +351,53 @@ func (out *ScratchPrune) apply(ctx context.Context, sessions *os.File, idx cache
 				out.Selected += item.Bytes
 			}
 			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
 				errs = append(errs, fmt.Errorf("cleaning scratch for %s: %w", item.Session, err))
 			}
 		}
 	}
+	if policy.Delete {
+		errs = append(errs, out.noteEmptied(sessions, idx, at))
+	}
 
 	return errors.Join(errs...)
+}
+
+// noteEmptied holds a note for the next run of each session whose
+// scratch it emptied, also in part, so the agent learns that the files
+// it kept in $TMPDIR are gone (Sidecar.holdScratchNote). It writes once
+// per session, after all of the session's scratch: the note changes the
+// sidecar, which the family's locks guard. It locks the family again,
+// so a session that opened since gets no note, as for a cancelled pass.
+func (out *ScratchPrune) noteEmptied(sessions *os.File, idx cacheIndex, at time.Time) error {
+	var ids []string
+	for _, item := range out.Items {
+		if item.Action == cacheDeleted || item.Action == cacheInterrupted && item.Removed > 0 {
+			ids = append(ids, item.Session)
+		}
+	}
+	slices.Sort(ids)
+	var errs []error
+	for _, id := range slices.Compact(ids) {
+		if err := noteScratchEmptied(sessions, idx, id, at); err != nil {
+			errs = append(errs, fmt.Errorf("noting the emptied scratch for %s: %w", id, err))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func noteScratchEmptied(sessions *os.File, idx cacheIndex, id string, at time.Time) error {
+	locks, reason := idx.lockFamilyWith(sessions, id, true)
+	defer locks.close()
+	if reason != "" {
+		return errors.New(reason)
+	}
+
+	return updateSidecar(sessions.Name(), id, func(sc *Sidecar) bool {
+		sc.holdScratchNote(at)
+
+		return true
+	})
 }
 
 // clean locks the session's family again, checks that the family and the

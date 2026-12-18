@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,7 @@ func TestPruneScratchIdleSessions(t *testing.T) {
 	assert.FileExists(t, filepath.Join(TempDir(idle.sessions, "idle"), "bin", "app"))
 	_, err = os.Stat(filepath.Join(sessions, "nolease"+cacheLeaseSuffix))
 	assert.ErrorIs(t, err, fs.ErrNotExist, "a prune never creates a lease")
+	assert.Empty(t, scratchNotes(t, sessions, "idle"), "a preview leaves no note")
 
 	out, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: age, Delete: true})
 	require.NoError(t, err)
@@ -143,11 +145,60 @@ func TestPruneScratchIdleSessions(t *testing.T) {
 	assert.FileExists(t, warm.payload)
 	_, err = os.Stat(filepath.Join(sessions, "nolease"+cacheLeaseSuffix))
 	assert.ErrorIs(t, err, fs.ErrNotExist)
+	for _, id := range []string{"idle", "nolease"} {
+		assert.Len(t, scratchNotes(t, sessions, id), 1, "one note for both of %s's scratch directories", id)
+	}
+	for _, id := range []string{"warm", "busy"} {
+		assert.Empty(t, scratchNotes(t, sessions, id), "%s keeps its scratch", id)
+	}
+	sc, _, err := ReadSidecar(sessions, "nolease")
+	require.NoError(t, err)
+	assert.True(t, sc.LastActivity.Equal(old), "the note is no activity: %v", sc.LastActivity)
 
 	again, err := PruneScratch(t.Context(), state, ScratchPolicy{OlderThan: age, Delete: true})
 	require.NoError(t, err)
 	assert.Zero(t, again.Removed)
 	assert.Len(t, again.Items, 4, "emptied scratch is not listed again: %+v", again.Items)
+	assert.Len(t, scratchNotes(t, sessions, "idle"), 1)
+}
+
+// scratchNotes are the session's held scratch notes.
+func scratchNotes(t *testing.T, sessions, id string) []string {
+	t.Helper()
+	sc, _, err := ReadSidecar(sessions, id)
+	require.NoError(t, err)
+	var notes []string
+	for _, text := range sc.Held {
+		if strings.HasPrefix(text, scratchNotePrefix) {
+			notes = append(notes, text)
+		}
+	}
+
+	return notes
+}
+
+func TestHoldScratchNote(t *testing.T) {
+	t.Parallel()
+	first := time.Date(2026, 3, 1, 12, 0, 0, 0, time.Local)
+	report := reportIDPrefix + "0b6c3f0e-6a8d-4b51-9e0f-3c2d1a0b9e8f"
+	sc := Sidecar{Held: []string{"a review", "a shell record"}, HeldIDs: []string{"", report}}
+	sc.holdScratchNote(first)
+	require.Len(t, sc.HeldIDs, 3)
+	assert.Equal(t, []string{"a review", "a shell record", ScratchNote(first)}, sc.Held)
+	assert.Equal(t, []string{"", report}, sc.HeldIDs[:2])
+	assert.True(t, strings.HasPrefix(sc.HeldIDs[2], reportIDPrefix), "the note is a report, never a task")
+	assert.Equal(t, sc.HeldIDs, sc.heldIDs(), "the IDs survive a resume")
+	assert.Contains(t, sc.Held[2], "this session's $TMPDIR was emptied on 2026-03-01")
+
+	later := first.Add(48 * time.Hour)
+	sc.holdScratchNote(later)
+	assert.Equal(t, []string{"a review", "a shell record", ScratchNote(later)}, sc.Held, "a later note replaces an unread one")
+	require.Len(t, sc.HeldIDs, 3)
+
+	legacy := Sidecar{Held: []string{"old"}}
+	legacy.holdScratchNote(first)
+	assert.Equal(t, []string{"old", ScratchNote(first)}, legacy.Held)
+	assert.Equal(t, "", legacy.HeldIDs[0], "a message without an ID keeps none")
 }
 
 func TestPruneScratchSkipsUnsafePaths(t *testing.T) {

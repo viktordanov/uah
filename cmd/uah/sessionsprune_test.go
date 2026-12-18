@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,7 +145,8 @@ func TestSessionsPruneScratch(t *testing.T) {
 	t.Parallel()
 	const id = "5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f"
 	const command = `mkdir -p "$TMPDIR/build" && printf hello > "$TMPDIR/build/app" && mkdir -p "$UAH_GO_CACHE" && printf abc > "$UAH_GO_CACHE/entry"`
-	e, env := fakeEnv(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "answer"}, fakellm.Reply{Text: "resumed"})
+	llm := fakellm.New(t, fakellm.Reply{Commands: []string{command}}, fakellm.Reply{Text: "answer"}, fakellm.Reply{Text: "resumed"}, fakellm.Reply{Text: "again"})
+	e, env := modelEnv(t, llm)
 	p := sandbox.Policy{Mode: sandbox.WorkspaceWrite, Workspace: e.Workspace}
 	if _, err := p.Wrap([]string{"/bin/sh"}); err != nil {
 		t.Skipf("no sandbox here: %v", err)
@@ -179,4 +182,24 @@ func TestSessionsPruneScratch(t *testing.T) {
 	resumed := uahWith(t, env, "", "run", "-q", "--session", id, "second")
 	require.Equal(t, 0, resumed.code, resumed.stderr)
 	assert.Contains(t, resumed.stdout, "resumed")
+	again := uahWith(t, env, "", "run", "-q", "--session", id, "third")
+	require.Equal(t, 0, again.code, again.stderr)
+	reqs := llm.Requests()
+	require.Len(t, reqs, 4)
+	note := "this session's $TMPDIR was emptied on " + time.Now().Format(time.DateOnly)
+	for i, want := range []int{0, 0, 1, 1} {
+		assert.Equal(t, want, countContaining(reqs[i], note), "request %d: the agent reads the note once, with the first message after the prune", i)
+	}
+}
+
+// countContaining counts the request's user and developer messages that contain s.
+func countContaining(req fakellm.Request, s string) int {
+	n := 0
+	for _, text := range slices.Concat(req.UserTexts, req.DeveloperTexts) {
+		if strings.Contains(text, s) {
+			n++
+		}
+	}
+
+	return n
 }
