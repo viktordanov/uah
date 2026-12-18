@@ -44,9 +44,12 @@ func SessionSyncs() int64 { return sessionSyncs.Load() }
 // to localfile, which reads the file, so they see every record written.
 // See docs/design/state.md.
 //
-// A record is written at once, so a crash of the process loses nothing;
-// one of the system loses the records after the last sync. The file is
-// synced before the call returns after:
+// A record is written at once, so a crash of the process loses nothing.
+// A failure of the system loses the records after the last sync; on Darwin
+// a sync is a write barrier (syncLog), so it can also lose some before it,
+// but only a tail: no record or effect written after a sync survives
+// without the records before it. The file is synced before the call
+// returns after:
 //   - an operation state that is not terminal: the write-ahead point of
 //     the operation's next step, or a command's process group and exit
 //     code, which a resume and the harness read;
@@ -288,7 +291,7 @@ func (l *logStore) syncThrough(f *os.File, want int64) error {
 		l.timer = nil
 	}
 	l.mu.Unlock()
-	if err := f.Sync(); err != nil {
+	if err := syncLog(f); err != nil {
 		l.mu.Lock()
 		l.err = fmt.Errorf("failed to sync the session file: %w", err)
 		l.mu.Unlock()
