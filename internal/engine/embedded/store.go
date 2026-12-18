@@ -67,8 +67,9 @@ func (w *wiring) openStore(ctx context.Context, req core.Request, messages []cor
 	}
 	log := newLogStore(store, filepath.Join(w.l.SessionsDir, string(id)+".session.jsonl"), id)
 	log.prefix = prefix
-	// PreToolUse hooks have their effects before dispatch's flush.
-	log.flushCalls = w.e.cfg.Hooks.Has(hooks.PreToolUse, "")
+	// PreToolUse and PermissionRequest hooks (the gates) run once the
+	// response is observed, before dispatch's flush.
+	log.flushCalls = slices.ContainsFunc(hooks.Gates, func(e hooks.Event) bool { return w.e.cfg.Hooks.Has(e, "") })
 	w.closers = append(w.closers, closer{close: log.Close, saves: true}) // after the checkpoints' flush
 	cut, err := withCuts(log, w.l.SessionsDir, string(id))
 	if prefix != nil && (err != nil || cut != log) {

@@ -97,8 +97,8 @@ type logStore struct {
 	synced  int64 // written through this offset, ordered on Darwin
 	flushed int64 // written through this offset, flushed from the drive's cache
 
-	// flushCalls flushes a response with calls, whose PreToolUse hooks
-	// can have effects before dispatch.
+	// flushCalls flushes a response with calls, whose PreToolUse or
+	// PermissionRequest hooks can have effects before dispatch.
 	flushCalls bool
 }
 
