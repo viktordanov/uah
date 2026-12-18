@@ -52,7 +52,6 @@ func TestPickerWaitsForSelectionBeforeRefreshingModels(t *testing.T) {
 	in.BaseURL, in.Interactive = server.URL, true
 	preview, err := app.SetupPicker(t.Context(), in)
 	require.NoError(t, err)
-	assert.Nil(t, preview.Engine)
 	assert.NotNil(t, preview.Models)
 	assert.Zero(t, requests.Load())
 

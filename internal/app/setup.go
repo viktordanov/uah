@@ -32,11 +32,10 @@ import (
 	planusage "github.com/viktordanov/uah/internal/usage"
 )
 
-// Result is everything needed to open a session.
-type Result struct {
+// Preview is what the screen needs before the user chooses a session:
+// no engine and no session options.
+type Preview struct {
 	StateDir string
-	Engine   engine.Engine
-	Options  session.Options
 	Config   config.Config
 	// Models is the session provider's model catalog, loaded from the cache.
 	Models *models.Manager
@@ -48,58 +47,87 @@ type Result struct {
 	Sandbox sandbox.Policy
 }
 
-// Setup resolves the inputs against the resumed session (in.SessionRef) and
-// the configuration, loads instructions and hooks, and builds the engine.
-// Diagnostic logs go to logOutput.
-func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) {
-	return setup(ctx, in, logOutput, false)
+// Result is everything needed to open a session.
+type Result struct {
+	Preview
+
+	Engine  engine.Engine
+	Options session.Options
 }
 
 // SetupPicker prepares the screen before the user chooses a session. It
-// has no engine. The chosen session goes through Setup with its own model,
-// workspace, tool policy and service tier.
-func SetupPicker(ctx context.Context, in Inputs) (Result, error) {
-	return setup(ctx, in, io.Discard, true)
+// reads no instructions, hooks or prompt files and builds no engine, so
+// their errors wait for the chosen session, which goes through Setup with
+// its own model, workspace, tool policy and service tier.
+func SetupPicker(ctx context.Context, in Inputs) (Preview, error) {
+	c, err := resolveSetup(ctx, in)
+	if err != nil {
+		return Preview{}, err
+	}
+	c.catalog.Catalog(ctx, c.catalog.Provider(), models.Offline)
+
+	return Preview{
+		StateDir: c.stateDir, Config: c.cfg, Models: c.catalog, Usage: NewUsage(c.r.Settings, os.Getenv),
+		Sandbox: absPolicy(c.r.Sandbox, c.in.Workspace),
+	}, nil
 }
 
-func setup(ctx context.Context, in Inputs, logOutput io.Writer, picker bool) (Result, error) {
+// resolved is what Setup and SetupPicker resolve alike: the state
+// directory, the resumed session, the workspace, the configuration, the
+// settings, and the provider's model catalog.
+type resolved struct {
+	stateDir string
+	in       Inputs // with the absolute workspace
+	opts     session.Options
+	cfg      config.Config
+	r        Resolved
+	catalog  *models.Manager
+}
+
+// resolveSetup resolves the inputs against the resumed session
+// (in.SessionRef) and the configuration.
+func resolveSetup(ctx context.Context, in Inputs) (resolved, error) {
 	stateDir, err := filepath.Abs(in.StateDir)
 	if err != nil {
-		return Result{}, fmt.Errorf("failed to resolve state dir: %w", err)
+		return resolved{}, fmt.Errorf("failed to resolve state dir: %w", err)
 	}
 	_ = writeStateIgnore(stateDir) // best effort: searches from ~ skip the sessions
 	opts := session.Options{}
 	resumed, err := identifySession(ctx, stateDir, in, &opts)
 	if err != nil {
-		return Result{}, err
+		return resolved{}, err
 	}
 	// Resolve then takes the absolute workspace as if it were the flag.
 	if in.Workspace, err = filepath.Abs(workspaceFor(in, resumed)); err != nil {
-		return Result{}, fmt.Errorf("failed to resolve workspace: %w", err)
+		return resolved{}, fmt.Errorf("failed to resolve workspace: %w", err)
 	}
 	layers, err := config.LoadLayers(in.ConfigPath, in.Workspace)
 	if err != nil {
-		return Result{}, usage(err)
+		return resolved{}, usage(err)
 	}
 	cfg := layers.Merged()
 	opts.Notices = append(opts.Notices, layers.Notices...)
 	opts.Notices = append(opts.Notices, openNotices(in.Workspace)...)
 	r, err := Resolve(in, resumed, cfg)
 	if err != nil {
-		return Result{}, err
+		return resolved{}, err
 	}
 	if err := checkComputer(in, r); err != nil {
-		return Result{}, usage(fmt.Errorf("--computer-use: %w", err))
+		return resolved{}, usage(fmt.Errorf("--computer-use: %w", err))
 	}
-	catalog := NewModels(stateDir, r.Settings, os.Getenv)
-	if picker {
-		catalog.Catalog(ctx, catalog.Provider(), models.Offline)
 
-		return Result{
-			StateDir: stateDir, Config: cfg, Models: catalog, Usage: NewUsage(r.Settings, os.Getenv),
-			Sandbox: absPolicy(r.Sandbox, in.Workspace),
-		}, nil
+	return resolved{stateDir: stateDir, in: in, opts: opts, cfg: cfg, r: r, catalog: NewModels(stateDir, r.Settings, os.Getenv)}, nil
+}
+
+// Setup resolves the inputs against the resumed session (in.SessionRef) and
+// the configuration, loads instructions and hooks, and builds the engine.
+// Diagnostic logs go to logOutput.
+func Setup(ctx context.Context, in Inputs, logOutput io.Writer) (Result, error) {
+	c, err := resolveSetup(ctx, in)
+	if err != nil {
+		return Result{}, err
 	}
+	stateDir, in, opts, cfg, r, catalog := c.stateDir, c.in, c.opts, c.cfg, c.r, c.catalog
 	if err := readCompactPrompt(&r); err != nil {
 		return Result{}, err
 	}
