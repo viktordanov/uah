@@ -17,6 +17,11 @@ type span struct{ from, to int }
 // single-quoted -c code to the reviewer.
 var literalInterpreter = regexp.MustCompile(`^(?:python(?:3(?:\.[0-9]+)?)?|node)$`)
 
+// environName is a variable that changes what a name runs or what Python
+// or Node runs before the code (NODE_OPTIONS, PYTHONPATH): the exemption
+// does not apply where one appears at all.
+var environName = regexp.MustCompile(`\b(?:PATH|NODE_[A-Z_]*|PYTHON[A-Z_]*)\b`)
+
 // absoluteCommand is a bare absolute path to a command.
 var absoluteCommand = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 
@@ -48,12 +53,16 @@ var leadingOptions = map[string][]string{
 // interpreter's name and of its code option. Only one closed shape counts
 // (literalCall): the interpreter is the command word, the code is one
 // single-quoted word after its code option, and every other word is bare.
-// A command that does not parse, or that defines an alias or function,
-// sets PATH or uses hash or enable, which can change what a name runs,
-// gets no exemption. Matches of the inline-code patterns in these spans
+// A command that does not parse, that defines an alias or function or
+// uses hash or enable, which can change what a name runs, or that names
+// PATH or a Python or Node variable anywhere (environName), which can
+// change what runs before the code, gets no exemption. Matches of the inline-code patterns in these spans
 // do not count (unreadableCommand); the code itself is still scanned by
 // the other patterns.
 func literalCode(command string) []span {
+	if environName.MatchString(command) {
+		return nil
+	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil {
 		return nil
@@ -64,8 +73,6 @@ func literalCode(command string) []span {
 		switch n := node.(type) {
 		case *syntax.FuncDecl:
 			shadowed = true
-		case *syntax.Assign:
-			shadowed = shadowed || n.Name != nil && n.Name.Value == "PATH"
 		case *syntax.Stmt:
 			call, ok := n.Cmd.(*syntax.CallExpr)
 			if !ok || len(call.Args) == 0 {
@@ -92,8 +99,9 @@ func literalCode(command string) []span {
 // when a command's words take the exemption's shape: a Python or Node
 // name, bare or as an absolute path; leading options from
 // leadingOptions; a code option from codeOptions and its code, the
-// command's only quoted word, in single quotes (codeWord); then bare words, which
-// for Node may not be options.
+// command's only quoted word, in single quotes (codeWord); then, for
+// Python only, bare words (its arguments). Node reads words after the code
+// too, as options or as its inspect subcommand.
 func literalCall(args []*syntax.Word) []span {
 	kind := interpreterKind(args[0])
 	if kind == "" {
@@ -113,9 +121,11 @@ func literalCall(args []*syntax.Word) []span {
 	if option, ok := bare(args[i]); !ok || !slices.Contains(codeOptions[kind], option) || !codeWord(args[i+1]) {
 		return nil
 	}
+	if kind == kindNode && len(args) > i+2 {
+		return nil
+	}
 	for _, w := range args[i+2:] {
-		word, ok := bare(w)
-		if !ok || kind == kindNode && strings.HasPrefix(word, "-") {
+		if _, ok := bare(w); !ok {
 			return nil
 		}
 	}
