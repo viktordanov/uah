@@ -35,3 +35,41 @@ func TestLogStoreBlocksToolObserversOnResponseSyncFailure(t *testing.T) {
 	// return the original error without retrying the failed sync.
 	require.Same(t, err, log.syncThrough(writer, log.size, false))
 }
+
+// With PreToolUse hooks, a response with calls is flushed from the drive's
+// cache before the observers start them; without calls, or without hooks,
+// a sync suffices.
+func TestLogStoreFlushesResponsesWithCallsForHooks(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		hooks, call bool
+		flushed     bool
+	}{
+		{name: "hooks and a call", hooks: true, call: true, flushed: true},
+		{name: "hooks, no call", hooks: true},
+		{name: "a call, no hooks", call: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := os.CreateTemp(t.TempDir(), "log")
+			require.NoError(t, err)
+			log := newLogStore(nil, f.Name(), "s")
+			log.f, log.flushCalls = f, tc.hooks
+			defer log.Close()
+			log.head = newLogHead(nil)
+			log.head.turns["t"] = true
+			var flushedAtObserver, syncedAtObserver int64
+			log.AddObserver(func(session.ID, sessionstore.Item) { flushedAtObserver, syncedAtObserver = log.flushed, log.synced })
+			out := []llm.Item{{Type: llm.ItemMessage, Data: llm.Message{Role: llm.RoleAssistant}}}
+			if tc.call {
+				out = append(out, llm.Item{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "call", Name: "Bash", Arguments: "{}"}})
+			}
+			require.NoError(t, log.AppendModelResponse(t.Context(), "s", sessionstore.ModelResponse{TurnID: "t", Response: llm.Response{Output: out}}))
+			require.Equal(t, log.size, syncedAtObserver, "synced before the observers")
+			if tc.flushed {
+				require.Equal(t, log.size, flushedAtObserver)
+			} else {
+				require.Zero(t, flushedAtObserver)
+			}
+		})
+	}
+}

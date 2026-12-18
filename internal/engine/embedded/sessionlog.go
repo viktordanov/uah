@@ -15,6 +15,7 @@ import (
 	"uuid"
 
 	"github.com/viktordanov/uah-core/harness/inbox"
+	"github.com/viktordanov/uah-core/harness/llm"
 	"github.com/viktordanov/uah-core/harness/operation"
 	"github.com/viktordanov/uah-core/harness/session"
 	"github.com/viktordanov/uah-core/harness/sessionstore"
@@ -95,6 +96,29 @@ type logStore struct {
 	syncMu  sync.Mutex
 	synced  int64 // written through this offset, ordered on Darwin
 	flushed int64 // written through this offset, flushed from the drive's cache
+
+	// flushCalls flushes a response with calls, whose PreToolUse hooks
+	// can have effects before dispatch.
+	flushCalls bool
+}
+
+// syncMode is when write syncs a record.
+type syncMode int
+
+const (
+	syncLater   syncMode = iota // with the next sync, within syncWindow
+	syncOrdered                 // before write returns: a barrier on Darwin
+	syncFlushed                 // before write returns, flushed from the drive's cache
+)
+
+// operationSync is when an operation state is synced: a nonterminal one
+// before the save returns.
+func operationSync(status operation.Status) syncMode {
+	if finalOperation(status) {
+		return syncLater
+	}
+
+	return syncOrdered
 }
 
 func newLogStore(store *localfile.Store, path string, id session.ID) *logStore {
@@ -114,11 +138,11 @@ func (l *logStore) RemoveObserver(id sessionstore.ObserverID) {
 }
 
 func (l *logStore) AppendInput(ctx context.Context, id session.ID, in inbox.Input) error {
-	return l.append(ctx, id, sessionstore.ItemInput, in, false, func(*logHead) error { return in.Validate() }) // localfile's message
+	return l.append(ctx, id, sessionstore.ItemInput, in, syncLater, func(*logHead) error { return in.Validate() }) // localfile's message
 }
 
 func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn) error {
-	return l.append(ctx, id, sessionstore.ItemTurn, t, false, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemTurn, t, syncLater, func(h *logHead) error {
 		if _, exists := h.turns[t.ID]; t.ID == "" || exists || t.PreviousTurnID != h.last {
 			return fmt.Errorf("append turn %q after %q to session %q, whose last turn is %q: %w", t.ID, t.PreviousTurnID, id, h.last, fs.ErrInvalid)
 		}
@@ -129,7 +153,14 @@ func (l *logStore) AppendTurn(ctx context.Context, id session.ID, t session.Turn
 }
 
 func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r sessionstore.ModelResponse) error {
-	return l.append(ctx, id, sessionstore.ItemModelResponse, r, true, func(h *logHead) error {
+	// A call's PreToolUse hooks can start as soon as the observers get the
+	// response, and their effects can land on another drive.
+	mode := syncOrdered
+	if l.flushCalls && slices.ContainsFunc(r.Response.Output, func(it llm.Item) bool { return it.Type == llm.ItemToolCall }) {
+		mode = syncFlushed
+	}
+
+	return l.append(ctx, id, sessionstore.ItemModelResponse, r, mode, func(h *logHead) error {
 		if !h.turns[r.TurnID] || h.responded[r.TurnID] {
 			return fmt.Errorf("append model response for turn %q: %w", r.TurnID, fs.ErrInvalid)
 		}
@@ -141,9 +172,12 @@ func (l *logStore) AppendModelResponse(ctx context.Context, id session.ID, r ses
 
 func (l *logStore) AppendToolCallStatus(ctx context.Context, id session.ID, s sessionstore.ToolCallStatus) error {
 	ops := s.Operations
-	ends := slices.ContainsFunc(ops, func(op operation.Operation) bool { return op.Type != operation.TypeShell && finalOperation(op.Status) })
+	mode := syncLater
+	if slices.ContainsFunc(ops, func(op operation.Operation) bool { return op.Type != operation.TypeShell && finalOperation(op.Status) }) {
+		mode = syncOrdered
+	}
 
-	return l.append(ctx, id, sessionstore.ItemToolCallStatus, s, ends, func(h *logHead) error {
+	return l.append(ctx, id, sessionstore.ItemToolCallStatus, s, mode, func(h *logHead) error {
 		key := [2]string{string(s.TurnID), s.CallID}
 		if !h.turns[s.TurnID] || s.CallID == "" {
 			return fmt.Errorf("append tool-call status for turn %q and call %q: %w", s.TurnID, s.CallID, fs.ErrInvalid)
@@ -169,12 +203,12 @@ func (l *logStore) SaveOperation(ctx context.Context, id session.ID, v operation
 		}
 
 		return enc.WriteOperation(v)
-	}, !finalOperation(v.Status))
+	}, operationSync(v.Status))
 }
 
 // append writes the item; check refuses it or records it in the head,
 // once the item is encoded.
-func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.ItemKind, data any, durable bool, check func(*logHead) error) error {
+func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.ItemKind, data any, mode syncMode, check func(*logHead) error) error {
 	var item sessionstore.Item
 	err := l.write(ctx, id, func(h *logHead, enc *localfile.LogEncoder) error {
 		item = sessionstore.Item{Sequence: h.seq + 1, RecordedAt: l.now().UTC(), Kind: kind, Data: data}
@@ -192,7 +226,7 @@ func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.
 		}
 
 		return nil
-	}, durable)
+	}, mode)
 	if err != nil {
 		return err
 	}
@@ -203,9 +237,9 @@ func (l *logStore) append(ctx context.Context, id session.ID, kind sessionstore.
 	return nil
 }
 
-// write appends the line record makes, and syncs the file when durable is
-// set or schedules a sync.
-func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHead, *localfile.LogEncoder) error, durable bool) error {
+// write appends the line record makes, and syncs the file as mode says or
+// schedules a sync.
+func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHead, *localfile.LogEncoder) error, mode syncMode) error {
 	if err := context.Cause(ctx); err != nil {
 		return err // as localfile returns it
 	}
@@ -225,13 +259,13 @@ func (l *logStore) write(ctx context.Context, id session.ID, record func(*logHea
 			l.err = fmt.Errorf("failed to append to the session file: %w", err)
 		}
 	}
-	if err == nil && !durable && l.timer == nil {
+	if err == nil && mode == syncLater && l.timer == nil {
 		l.timer = time.AfterFunc(syncWindow, func() { _ = l.sync() })
 	}
 	f, want := l.f, l.size
 	l.mu.Unlock()
-	if err == nil && durable {
-		err = l.syncThrough(f, want, false)
+	if err == nil && mode != syncLater {
+		err = l.syncThrough(f, want, mode == syncFlushed)
 	}
 
 	return err

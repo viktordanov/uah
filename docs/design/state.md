@@ -74,7 +74,7 @@ On macOS a sync is a write barrier (`F_BARRIERFSYNC`, about 0.2 ms), not a full 
 | Initial `Ready` status of a shell or remote job | Before dispatch, with a full flush on macOS | The coordinator records the batch first. The first call syncs the journal for the batch. A sync error prevents dispatch. The call's effects can land on another drive, such as a workspace on an external disk, which a barrier would not order |
 | A nonterminal operation state | Before the save returns | A command records `process`, its process group and leader start, then `read_out` with its exit code. Recovery can stop the matching group or read captured output |
 | A final tool status for a non-command operation | Before the save returns | Keeps its result so an interrupted call can finish without repeating a patch, MCP call or agent action |
-| Every model response | Before observers see it | Ends the turn or identifies calls whose hooks may run before the first status |
+| Every model response | Before observers see it, with a full flush on macOS for a response with calls when PreToolUse hooks are configured | Ends the turn or identifies calls whose hooks may run before the first status. A hook's effects can land on another drive |
 | Other inputs, turns, statuses and terminal states | At the next sync or within 100 ms | A command that has reached `read_out` already has its exit code on disk |
 | Everything | When the run ends | |
 
