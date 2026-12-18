@@ -66,8 +66,6 @@ func (e *Engine) Rewind(ctx context.Context, sessionID, messageID string) (engin
 	if err := compaction.OpenRewinds(dir, sessionID).Append(cut); err != nil {
 		return engine.Rewound{}, nil, err
 	}
-	// The reviewer's transcript keeps what the rewind dropped.
-	e.transcript(sessionID).markDiscarded()
 	dropped := externalInputs(items[from:], 0)
 	e.last.rewind(sessionID, len(dropped), dropped[0].Text, cut.Tokens, items[from:]...)
 

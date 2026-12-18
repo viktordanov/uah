@@ -217,7 +217,7 @@ These tasks are short: a session has one to four reviews over a transcript of a 
 
 1. **Failed reviews count toward the breaker.** Default: yes, so a reviewer that keeps failing hands over to the user after 3. Codex resets the count on a failed review.
 2. **Read-only investigation.** Done: the reviewer runs Codex's `exec_command` in the read-only sandbox (above). Codex also offers `write_stdin`, `view_image`, `exec`, and `wait`; uah's commands cannot outlive their 10 s, so it offers only `exec_command`.
-3. **Transcript delta and session reuse.** Done: one conversation per session with Codex's deltas and forks (above). Unlike Codex, uah starts anew at 100,000 input tokens instead of compacting the reviewer, and a compaction or rewind of the session does not start anew: the reviewer's transcript is built from the session's events, not its history, so it only grows.
+3. **Transcript delta and session reuse.** Done: one conversation per session with Codex's deltas and forks (above). Unlike Codex, uah starts anew at 100,000 input tokens instead of compacting the reviewer, and the reviewer's transcript is each turn request as sent, so a `/clear`, compaction or rewind that drops or changes what it shows starts the conversation anew (`review.Transcript.Base`).
 4. **Assistant text and tool output left out.** Default: out, as the research recommended. Codex includes them as untrusted evidence under its budget.
 5. **Budget sizes.** Default: `DefaultLimits` above (about 8K context tokens at most). Codex allows 20K message and 10K tool tokens.
 6. **API-key `openai` provider.** Default: the session model. Codex uses `gpt-5.6-luna` there.

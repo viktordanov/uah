@@ -48,9 +48,6 @@ func (w *wiring) scriptPermission(cwd string) approval.Ask {
 					return approval.DeclineBecause("Desktop command too long to review in full. Submit a shorter command or put the script in a file the reviewer can inspect.")
 				}
 				// The user decides what the reviewer cannot judge.
-				if w.e.transcript(w.l.Request.SessionID).discardedContext() {
-					return approval.AskUserBecause("Auto did not decide: context was cleared or rewound in this session, so desktop scripts need your approval.")
-				}
 				if what := unreadable(scriptText(p.Input)); what != "" {
 					return approval.AskUserBecause("Auto did not decide: the command " + what + ".")
 				}

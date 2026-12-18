@@ -32,8 +32,7 @@ func TestPreparedGoalSubmission(t *testing.T) {
 	require.Contains(t, taskPaths(pasted), "complete")
 	require.Equal(t, text, session.TaskText(pasted.ID, text))
 	var tr transcript
-	tr.observe(core.UserMessage{ID: id, Text: text})
-	require.Empty(t, tr.snapshot().Entries)
+	require.Empty(t, said(&tr, core.UserInput{ID: id, Text: text}))
 	for _, m := range []core.UserInput{
 		{ID: record, Text: goal.UserSet("$triage @docs unrelated/main.go", goal.StatusPaused)},
 		{ID: record, Text: goal.UserCleared()},
@@ -48,8 +47,7 @@ func TestPreparedGoalSubmission(t *testing.T) {
 		require.Zero(t, used)
 	}
 	note := goal.UserSet("$triage @docs unrelated/main.go", goal.StatusPaused)
-	tr.observe(core.UserMessage{ID: record, Text: note})
-	entries := tr.snapshot().Entries
+	entries := said(&tr, core.UserInput{ID: record, Text: note})
 	require.Len(t, entries, 1)
 	require.Equal(t, note, entries[0].Text)
 	turn.Text = goal.Continuation(goal.Goal{Objective: "$triage @docs read api/main.go"})

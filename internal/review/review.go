@@ -228,7 +228,7 @@ Read the full command. Read scripts and every file their behavior depends on wit
 	if conv == nil || req.Action.DesktopScript {
 		conv = &Conversation{}
 	}
-	cp, trunk := conv.begin(settingsKey(r.cfg, instructions))
+	cp, trunk := conv.begin(settingsKey(r.cfg, instructions), req.Transcript)
 	var next *checkpoint
 	if trunk {
 		defer func() { conv.end(next) }()
@@ -276,7 +276,7 @@ Read the full command. Read scripts and every file their behavior depends on wit
 			if v, err = Parse(t.text); err == nil {
 				v.Usage, v.Delta, v.Forked, v.Commands, v.Evidence = usage, delta, !trunk, commands, distinct(append(covered(t.evidence), earlier...))
 				next = &checkpoint{
-					key: cp.key, history: append(base, t.items...), cursor: req.Transcript.End(),
+					key: cp.key, history: append(base, t.items...), cursor: req.Transcript.End(), base: req.Transcript.Base,
 					reviews: cp.reviews + 1, reminded: delta || cp.reminded, tokens: t.lastInput,
 				}
 

@@ -3,12 +3,19 @@ package embedded
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json/v2"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/viktordanov/uah-core/harness/inbox"
 	"github.com/viktordanov/uah-core/harness/llm"
+	coresession "github.com/viktordanov/uah-core/harness/session"
+	"github.com/viktordanov/uah-core/harness/sessionstore"
 
 	"github.com/viktordanov/uah-core/run/core"
 
@@ -26,35 +33,94 @@ import (
 // trims them to its own budget.
 const keepEntries = 200
 
-// transcript keeps what the auto-reviewer needs from the session's events,
-// in order: the user's messages and answers to the agent's questions
-// (trusted), and the tool calls and their short results without output
-// (untrusted). It also holds the session's review conversation, which
-// continues across the session's runs.
+// transcript is what the auto-reviewer sees of a session: the latest turn
+// request the session sent, with its response (seen). Its user messages
+// and answers to the agent's questions are trusted; its tool calls and
+// their short results, without output, are not. A /clear, a compaction
+// or a rewind changes the next request, so the view follows what the main
+// agent knows with no hook of its own: what the request no longer holds,
+// the reviewer no longer sees, and input a clear keeps is in it.
+//
+// The request's user-role messages are not all the user's: a compaction
+// summary, a report or a note is uah's. A message is the user's only when
+// the session store recorded its exact text as an external input
+// (record), which the coordinator does before the input can reach a
+// request; the words count as the observer's filters leave them. Text the
+// store never classified is left out.
+//
+// It also holds the session's review conversation, which continues across
+// the session's runs while the view only grows (Base).
 type transcript struct {
-	mu      sync.Mutex
-	limits  review.Limits
-	entries []review.Entry
-	// start is the number of entries[0] in the session.
-	start int
-	// first is the session's first user message, entry firstAt.
-	first   *review.Entry
-	firstAt int
-	// open are the calls recorded and not yet finished, by call ID.
-	open map[string]bool
+	mu     sync.Mutex
+	limits review.Limits
+	// users maps the digest of each external input's text to the user's
+	// own words in it, for the inputs that hold any.
+	users map[[sha256.Size]byte]string
+	// answers are the user's answers to the agent's questions and details
+	// the calls' short results, by call ID.
+	answers, details map[string]string
+	// view is the latest request's entries; chain is the digest of all of
+	// their identities, count how many there were.
+	view  review.Transcript
+	chain [sha256.Size]byte
+	count int
 	// onUser closes the run's reviewer's circuit breaker at a new user turn;
 	// onUserRun is which run set it (setOnUser).
 	onUser    func()
 	onUserRun uint64
-	// discarded is set at the session's first accepted /clear or rewind
-	// (markDiscarded) and never unset.
-	discarded bool
 
 	conv review.Conversation
 }
 
 func newTranscript(limits review.Limits) *transcript {
-	return &transcript{open: map[string]bool{}, limits: limits}
+	return &transcript{limits: limits}
+}
+
+// record classifies each external input the session store records
+// (a store observer).
+func (t *transcript) record(_ coresession.ID, item sessionstore.Item) {
+	in, ok := item.Data.(inbox.Input)
+	if !ok || in.Kind != inbox.InputExternal {
+		return
+	}
+	var text string
+	if json.Unmarshal(in.Payload, &text) != nil {
+		return
+	}
+	t.input(string(in.ID), text)
+}
+
+// input classifies an external input: the user's own words in text, if
+// any, as a request will carry text.
+func (t *transcript) input(id, text string) {
+	words := userWords(id, text)
+	if words == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.users == nil {
+		t.users = map[[sha256.Size]byte]string{}
+	}
+	t.users[sha256.Sum256([]byte(text))] = words
+}
+
+// userWords is the user's own words in an external input, "" when it
+// holds none.
+func userWords(id, text string) string {
+	words := session.UserText(id, text)
+	if words == "" {
+		return ""
+	}
+	if contextprep.IsPrepared(words) {
+		return "" // uah's, not the user's, in a session from before the developer role
+	}
+	if kind, _ := goal.Parse(words); kind != goal.KindNone && kind != goal.KindUser {
+		return "" // the goal's continuation or steering, uah's; the user's goal change stays
+	}
+	// The user's words without the MCP resources the message names,
+	// which a server wrote, and without any attached report.
+	return mcp.WithoutResources(strings.Clone(words))
 }
 
 func (t *transcript) observe(e core.Event) {
@@ -62,37 +128,25 @@ func (t *transcript) observe(e core.Event) {
 	defer t.mu.Unlock()
 	switch v := e.(type) {
 	case core.UserMessage:
-		text := session.UserText(v.ID, v.Text)
-		if text == "" {
-			return
-		}
-		if contextprep.IsPrepared(text) {
-			return // uah's, not the user's, in a session from before the developer role
-		}
-		if kind, _ := goal.Parse(text); kind != goal.KindNone && kind != goal.KindUser {
-			return // the goal's continuation or steering, uah's; the user's goal change stays
-		}
-		// The user's words without the MCP resources the message names,
-		// which a server wrote.
-		if len(text) < len(v.Text) {
-			text = strings.Clone(text) // leave any attached report behind
-		}
-		t.addLocked(review.Entry{Kind: review.EntryUser, Text: mcp.WithoutResources(text)})
-		if t.onUser != nil {
+		if t.onUser != nil && userWords(v.ID, v.Text) != "" {
 			t.onUser()
 		}
 	case engine.QuestionsAnswered:
 		// The user's own words, as Codex keeps request_user_input answers
 		// for its guardian (VerifiedAnswer).
 		if text := answeredText(v); text != "" {
-			t.addLocked(review.Entry{Kind: review.EntryUser, Text: text})
+			setKey(&t.answers, v.CallID, text)
 		}
-	case core.ToolCalled:
-		t.callLocked(v.CallID, v.Name, v.Arguments)
 	case core.ToolFinished:
-		delete(t.open, v.CallID)
-		t.addLocked(review.Entry{Kind: review.EntryResult, Tool: v.Name, Text: cmp.Or(v.Detail, "done")})
+		setKey(&t.details, v.CallID, v.Detail)
 	}
+}
+
+func setKey(m *map[string]string, key, value string) {
+	if *m == nil {
+		*m = map[string]string{}
+	}
+	(*m)[key] = value
 }
 
 // setOnUser makes reset the session's breaker reset until the returned
@@ -116,69 +170,97 @@ func (t *transcript) setOnUser(reset func()) (unset func()) {
 	}
 }
 
-// note records a model response's calls before their events arrive: the
-// calls' approvals start at once (prefetch.go), and each review sees all
-// of the response's calls, as a review in turn after the events would.
-func (t *transcript) note(calls []llm.ToolCall) {
+// seen makes the turn request the session sent, and its response, the
+// view. A response is seen before the session stores it, so before any of
+// its calls is decided.
+func (t *transcript) seen(req llm.Request, resp llm.Response) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, c := range calls {
-		t.callLocked(c.CallID, c.Name, c.Arguments)
+	prev, prevCount := t.chain, t.count
+	var (
+		chain   [sha256.Size]byte
+		entries []review.Entry
+		first   *review.Entry
+		firstAt int
+		same    = prevCount == 0
+		names   = map[string]string{}
+		calls   = map[string]bool{}
+	)
+	add := func(e review.Entry, identity ...string) {
+		h := sha256.New()
+		h.Write(chain[:])
+		h.Write([]byte{byte(len(e.Kind))})
+		h.Write([]byte(e.Kind))
+		for _, s := range identity {
+			h.Write([]byte(strconv.Itoa(len(s)) + ":" + s))
+		}
+		h.Sum(chain[:0])
+		if first == nil && e.Kind == review.EntryUser {
+			b := e.Bounded(t.limits)
+			first, firstAt = &b, len(entries)
+		}
+		entries = append(entries, e)
+		if len(entries) == prevCount && chain == prev {
+			same = true
+		}
 	}
-}
-
-// callLocked records a call once.
-func (t *transcript) callLocked(id, name, arguments string) {
-	if t.open[id] {
-		return
+	for _, items := range [][]llm.Item{req.Input, resp.Output} {
+		for _, item := range items {
+			switch v := item.Data.(type) {
+			case llm.Message:
+				if item.Type != llm.ItemMessage || v.Role != llm.RoleUser {
+					continue
+				}
+				if words, ok := t.users[sha256.Sum256([]byte(v.Text))]; ok {
+					add(review.Entry{Kind: review.EntryUser, Text: words}, words)
+				}
+			case llm.ToolCall:
+				if item.Type != llm.ItemToolCall {
+					continue
+				}
+				names[v.CallID], calls[v.CallID] = v.Name, true
+				add(review.Entry{Kind: review.EntryCall, Tool: v.Name, Text: v.Arguments}, v.CallID, v.Name, v.Arguments)
+			case llm.ToolResult:
+				if item.Type != llm.ItemToolResult {
+					continue
+				}
+				calls[v.CallID] = true
+				if answer := t.answers[v.CallID]; answer != "" {
+					add(review.Entry{Kind: review.EntryUser, Text: answer}, "answer", v.CallID)
+				}
+				add(review.Entry{Kind: review.EntryResult, Tool: names[v.CallID], Text: cmp.Or(t.details[v.CallID], "done")}, v.CallID)
+			}
+		}
 	}
-	t.open[id] = true
-	t.addLocked(review.Entry{Kind: review.EntryCall, Tool: name, Text: arguments})
-}
-
-// addLocked appends an entry, keeping the first user message and the
-// latest keepEntries.
-func (t *transcript) addLocked(e review.Entry) {
-	e = e.Bounded(t.limits)
-	if t.first == nil && e.Kind == review.EntryUser {
-		t.first, t.firstAt = &e, t.start+len(t.entries)
+	// Keep the calls the view can still show.
+	maps.DeleteFunc(t.answers, func(id, _ string) bool { return !calls[id] })
+	maps.DeleteFunc(t.details, func(id, _ string) bool { return !calls[id] })
+	start := max(0, len(entries)-keepEntries)
+	kept := entries[start:]
+	for i := range kept {
+		kept[i] = kept[i].Bounded(t.limits)
 	}
-	t.entries = append(t.entries, e)
-	if drop := len(t.entries) - keepEntries; drop > 0 {
-		t.entries = slices.Delete(t.entries, 0, drop)
-		t.start += drop
+	view := review.Transcript{Entries: slices.Clone(kept), Start: start, Base: t.view.Base}
+	if first != nil && firstAt < start {
+		view.First, view.FirstAt = first, firstAt
 	}
+	if !same {
+		view.Base++ // not the previous view and more: a review starts anew
+	}
+	t.view, t.chain, t.count = view, chain, len(entries)
 }
 
 func (t *transcript) snapshot() review.Transcript {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := review.Transcript{Entries: slices.Clone(t.entries), Start: t.start}
-	if t.first != nil && t.firstAt < t.start {
-		first := *t.first
-		out.First, out.FirstAt = &first, t.firstAt
+	out := t.view
+	out.Entries = slices.Clone(out.Entries)
+	if out.First != nil {
+		first := *out.First
+		out.First = &first
 	}
 
 	return out
-}
-
-// markDiscarded records that a /clear or a rewind discarded context in
-// the session. The main agent's context then no longer matches this
-// transcript, which still holds the discarded words, so desktop scripts
-// go to the user for the rest of the session (discardedContext).
-func (t *transcript) markDiscarded() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.discarded = true
-}
-
-// discardedContext reports whether a /clear or a rewind discarded
-// context in the session.
-func (t *transcript) discardedContext() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	return t.discarded
 }
 
 // answeredText is the user's answers to the agent's questions, as Codex

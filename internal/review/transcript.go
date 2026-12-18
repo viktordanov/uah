@@ -63,6 +63,10 @@ func (e Entry) Bounded(l Limits) Entry {
 type Transcript struct {
 	Entries []Entry
 	Start   int
+	// Base changes when the transcript is no longer the previous one with
+	// entries added, as after a /clear, a compaction or a rewind: a review
+	// conversation then starts anew instead of sending a delta.
+	Base uint64
 	// First is the session's first user message, entry FirstAt, when it
 	// fell out of Entries (FirstAt < Start); else nil.
 	First   *Entry

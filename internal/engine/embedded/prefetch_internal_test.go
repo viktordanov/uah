@@ -64,7 +64,7 @@ func (r gateRegistry) Resolve(name string) (tool.Translator, bool) {
 func newTestPrefetcher(ctx context.Context) (*prefetcher, tool.Registry, *atomic.Int32) {
 	var decided atomic.Int32
 	r := gateRegistry{gate: countingGate{decided: &decided}}
-	p := newPrefetcher(ctx, r, "s", true, nil, nil)
+	p := newPrefetcher(ctx, r, "s", true, nil)
 
 	return p, p.wrap(r), &decided
 }
@@ -153,7 +153,7 @@ func TestPrefetcherRestoredDesktop(t *testing.T) {
 	var decisions atomic.Int32
 	registry := gateRegistry{gate: countingGate{decided: &decisions}}
 	restored := []operation.Operation{{ID: "image", Status: operation.StatusAwaiting}, {ID: "finished", Status: operation.StatusCompleted}}
-	p := newPrefetcher(t.Context(), registry, "s", true, restored, nil)
+	p := newPrefetcher(t.Context(), registry, "s", true, restored)
 	turn := sessionstore.Item{Kind: sessionstore.ItemTurn}
 	p.observe("s", turn)
 	p.observe("s", sessionstore.Item{Kind: sessionstore.ItemToolCallStatus, Data: sessionstore.ToolCallStatus{Operations: []operation.Operation{{ID: "image", Status: operation.StatusCompleted}}}})

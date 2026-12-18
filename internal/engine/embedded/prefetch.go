@@ -53,10 +53,7 @@ type prefetcher struct {
 	// registry resolves the calls, hooks included.
 	registry  tool.Registry
 	sessionID session.ID
-	// note, when set, records a response's calls for the auto-reviewer
-	// before the decisions start.
-	note     func([]llm.ToolCall)
-	clearing func() bool
+	clearing  func() bool
 	// scriptContext snapshots, once per response, the desktop request its
 	// Bash calls make; snapshot takes it before the observer publishes the
 	// response (script).
@@ -81,8 +78,8 @@ type decision struct {
 	rest   submit
 }
 
-func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation, note func([]llm.ToolCall)) *prefetcher {
-	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, note: note, pending: map[string]*decision{}}
+func newPrefetcher(ctx context.Context, registry tool.Registry, sessionID session.ID, desktop bool, restored []operation.Operation) *prefetcher {
+	p := &prefetcher{ctx: ctx, registry: registry, sessionID: sessionID, pending: map[string]*decision{}}
 	// The coordinator also resumes jobs from the previous run. A pending
 	// job may finish before the first response but after its request.
 	if desktop {
@@ -222,9 +219,6 @@ func (p *prefetcher) start(calls []llm.ToolCall) {
 	for id, d := range p.pending {
 		d.cancel()
 		delete(p.pending, id)
-	}
-	if len(calls) > 0 && p.note != nil {
-		p.note(calls)
 	}
 	// A steer can arrive during desktop consent. No competing call
 	// may start a hook or run from a request missing the desktop result.
