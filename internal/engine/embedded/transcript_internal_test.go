@@ -2,6 +2,7 @@ package embedded
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -354,10 +355,11 @@ func TestTranscript_Occurrences(t *testing.T) {
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "continue"}}, tr.snapshot().Entries, "the user's, then the hook's")
 
 	tr.input(3, "u3", "continue")
-	tr.rewound()
-	tr.seed([]sessionstore.Item{storedInput(t, 1, "u1", "continue"), storedInput(t, 2, session.InjectedIDPrefix+"hook", "continue"), storedInput(t, 3, "u3", "continue")}, func(seq uint64) bool { return seq == 3 })
+	tr.rewound(3, 3)
 	send(tr, llm.Request{Input: []llm.Item{userItem("continue")}}, llm.Response{})
 	assert.Empty(t, tr.snapshot().Entries, "the rewound input is forgotten")
+	send(tr, llm.Request{Input: []llm.Item{userItem("continue"), userItem("continue")}}, llm.Response{})
+	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "continue"}}, tr.snapshot().Entries, "the earlier ones stay")
 }
 
 // TestTranscript_PastedImages: a request carries a message without the
@@ -446,6 +448,20 @@ func TestTranscript_Seed(t *testing.T) {
 	tr.seed(items, func(seq uint64) bool { return seq >= 2 })
 	send(tr, llm.Request{Input: []llm.Item{userItem("the parent's task"), userItem("keep Mail closed")}}, llm.Response{})
 	assert.Equal(t, []review.Entry{{Kind: review.EntryUser, Text: "the parent's task"}}, tr.snapshot().Entries)
+}
+
+// TestTranscript_PruneKeepsAnswerOrder: pruning what a rewind hid keeps
+// the remaining answers in the order recorded, each occurrence by its own
+// sequence, so the oldest is evicted first.
+func TestTranscript_PruneKeepsAnswerOrder(t *testing.T) {
+	tr := newTranscript(review.Limits{})
+	a, b := [sha256.Size]byte{1}, [sha256.Size]byte{2}
+	tr.answerLocked(a, recordedAnswer{seq: 1, text: "a1"})
+	tr.answerLocked(b, recordedAnswer{seq: 2, text: "b2"})
+	tr.answerLocked(b, recordedAnswer{seq: 3, text: "hidden"})
+	tr.answerLocked(a, recordedAnswer{seq: 500, text: "a500"})
+	tr.seed(nil, func(seq uint64) bool { return seq == 3 })
+	assert.Equal(t, [][sha256.Size]byte{a, b, a}, tr.answerOrder)
 }
 
 // TestTranscript_TruncatedAnswers: a question job whose result was cut to

@@ -162,26 +162,11 @@ func (t *transcript) record(_ coresession.ID, item sessionstore.Item) {
 }
 
 // seed forgets what a rewind hid, also one another process made, and
-// records the inputs and answers of a session's history that the
-// transcript has not recorded yet, without those a rewind hid.
+// records the inputs and answers among items (the run's first inputs) that
+// the transcript has not recorded yet, without those a rewind hid.
 func (t *transcript) seed(items []sessionstore.Item, hides func(uint64) bool) {
 	t.mu.Lock()
-	hidden := func(seq sessionstore.Sequence) bool { return seq != 0 && hides(uint64(seq)) }
-	t.inputs = slices.DeleteFunc(t.inputs, func(in recordedInput) bool { return hidden(in.seq) })
-	for key, as := range t.answers {
-		if as = slices.DeleteFunc(as, func(a recordedAnswer) bool { return hidden(a.seq) }); len(as) == 0 {
-			delete(t.answers, key)
-		} else {
-			t.answers[key] = as
-		}
-	}
-	t.answerOrder = t.answerOrder[:0]
-	for key, as := range t.answers {
-		for range as {
-			t.answerOrder = append(t.answerOrder, key)
-		}
-	}
-	slices.SortStableFunc(t.answerOrder, func(a, b [sha256.Size]byte) int { return cmp.Compare(t.answers[a][0].seq, t.answers[b][0].seq) })
+	t.pruneLocked(hides)
 	last := t.lastSeq
 	t.mu.Unlock()
 	for _, it := range items {
@@ -192,6 +177,34 @@ func (t *transcript) seed(items []sessionstore.Item, hides func(uint64) bool) {
 		case inbox.Input, sessionstore.ToolCallStatus:
 			t.record("", it)
 		}
+	}
+}
+
+// pruneLocked forgets the inputs and answers a rewind hid.
+func (t *transcript) pruneLocked(hides func(uint64) bool) {
+	hidden := func(seq sessionstore.Sequence) bool { return seq != 0 && hides(uint64(seq)) }
+	t.inputs = slices.DeleteFunc(t.inputs, func(in recordedInput) bool { return hidden(in.seq) })
+	for key, as := range t.answers {
+		if as = slices.DeleteFunc(as, func(a recordedAnswer) bool { return hidden(a.seq) }); len(as) == 0 {
+			delete(t.answers, key)
+		} else {
+			t.answers[key] = as
+		}
+	}
+	type occurrence struct {
+		seq sessionstore.Sequence
+		key [sha256.Size]byte
+	}
+	var order []occurrence
+	for key, as := range t.answers {
+		for _, a := range as {
+			order = append(order, occurrence{a.seq, key})
+		}
+	}
+	slices.SortStableFunc(order, func(a, b occurrence) int { return cmp.Compare(a.seq, b.seq) })
+	t.answerOrder = t.answerOrder[:0]
+	for _, o := range order {
+		t.answerOrder = append(t.answerOrder, o.key)
 	}
 }
 
@@ -281,14 +294,13 @@ func (t *transcript) input(seq sessionstore.Sequence, id, text string) {
 	}
 }
 
-// rewound forgets the inputs and answers, so the next run records them
-// again from the history the rewind left: a later message with the same
-// text as a dropped input is not taken for it, and an input the window had
-// let go of comes back.
-func (t *transcript) rewound() {
+// rewound forgets the inputs and answers a rewind dropped, the store
+// sequences from to to, so a later message with the same text as a dropped
+// input is not taken for it.
+func (t *transcript) rewound(from, to uint64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.inputs, t.lastSeq, t.answers, t.answerOrder = nil, 0, nil, nil
+	t.pruneLocked(func(seq uint64) bool { return seq >= from && seq <= to })
 }
 
 // userWords is the user's own words in an external input, "" when it

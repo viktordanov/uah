@@ -267,13 +267,10 @@ func (w *wiring) start(ctx context.Context, opts engine.Options) (*agent, error)
 	// records them, before any request can carry them, and takes a request
 	// as its view when the store records the response, before the
 	// prefetcher starts its calls' decisions.
-	// A reopened session's history is in the log; the run's first inputs
-	// follow it. A subagent's history is its parent model's words, and a
-	// fork's holds them after the parent's, so a subagent records only
-	// what its runs submit.
-	if !w.childSession(string(s.id)) {
-		view.seed(s.history, s.cuts.Hides)
-	}
+	// The run's first inputs were stored before the observer. Inputs from
+	// before the session was reopened are not recorded: their provenance
+	// is unknown (an older release, a subagent's parent model), so they
+	// are never the user's.
 	view.seed(s.early, s.cuts.Hides)
 	viewID := s.store.AddObserver(view.record)
 	snapshotID := s.store.AddObserver(prefetch.snapshot)

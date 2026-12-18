@@ -228,11 +228,13 @@ func TestAutoReviewAfterClear(t *testing.T) {
 	}
 }
 
-// TestAutoReviewSeesAnswersAndHistory: the reviewer gets the user's answer
-// to the agent's question, read from the stored question job, and, after
-// the session is reopened by a new engine, the user's earlier words, which
-// the run records from the session's history.
-func TestAutoReviewSeesAnswersAndHistory(t *testing.T) {
+// TestAutoReviewSeesAnswersNotReopenedHistory: the reviewer gets the
+// user's answer to the agent's question, read from the stored question
+// job. After a new engine reopens the session, the earlier input and answer
+// have no recorded provenance, so the reviewer does not take them for the
+// user's: it sees only what this process recorded, as a reopened reviewer
+// started empty before.
+func TestAutoReviewSeesAnswersNotReopenedHistory(t *testing.T) {
 	if !sandbox.ProcIsolated() {
 		t.Skip("requires bridge")
 	}
@@ -277,8 +279,8 @@ func TestAutoReviewSeesAnswersAndHistory(t *testing.T) {
 	require.NoError(t, err)
 	ev.finished()
 	require.Len(t, reviews(), 2)
-	require.Contains(t, reviews()[1], "Plan the migration in Notes", "the reopened session's earlier words")
-	require.Contains(t, reviews()[1], "Answer: Rename in place")
+	require.NotContains(t, reviews()[1], "Plan the migration in Notes", "the reopened session's earlier words are not the user's")
+	require.NotContains(t, reviews()[1], "Answer: Rename in place")
 	require.Contains(t, reviews()[1], "Try again")
 	require.NoFileExists(t, filepath.Join(e.Workspace, "blocked"))
 }
