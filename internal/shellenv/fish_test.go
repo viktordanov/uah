@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,13 +28,27 @@ func fishRun(t *testing.T, fish string, env ...string) shellenv.FishRun {
 	}
 }
 
-// configured runs fish in a new directory with config as its config.fish.
-func configured(t *testing.T, config string) shellenv.FishRun {
+// fish4 is fish 4 or later on PATH, which a snapshot needs, or skips.
+func fish4(t *testing.T) string {
 	t.Helper()
 	fish, err := exec.LookPath("fish")
 	if err != nil {
 		t.Skip("no fish here")
 	}
+	out, err := exec.Command(fish, "--no-config", "-c", "echo $version").Output()
+	require.NoError(t, err)
+	major, _, _ := strings.Cut(strings.TrimSpace(string(out)), ".")
+	if n, err := strconv.Atoi(major); err != nil || n < 4 {
+		t.Skipf("fish %s: the snapshot needs fish 4", strings.TrimSpace(string(out)))
+	}
+
+	return fish
+}
+
+// configured runs fish in a new directory with config as its config.fish.
+func configured(t *testing.T, config string) shellenv.FishRun {
+	t.Helper()
+	fish := fish4(t)
 	cfg := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(cfg, "fish"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(cfg, "fish", "config.fish"), []byte(config), 0o600))
@@ -58,10 +73,7 @@ func writeTo(dir string) func(string) (string, error) {
 }
 
 func TestFishSnapshotKeepsWhatTheConfigurationSetUp(t *testing.T) {
-	fish, err := exec.LookPath("fish")
-	if err != nil {
-		t.Skip("no fish here")
-	}
+	fish := fish4(t)
 	t.Parallel()
 	home := t.TempDir()
 	cfg := filepath.Join(home, "config")
@@ -149,6 +161,16 @@ func TestFishSnapshotRefusesAFunctionThatAsksForItsFile(t *testing.T) {
 	t.Parallel()
 	_, err := shellenv.FishSnapshot(t.Context(), configured(t, "function here; echo (status dirname); end\n"), writeTo(t.TempDir()))
 	require.ErrorIs(t, err, shellenv.ErrFishSnapshot)
+}
+
+func TestFishSnapshotNeedsFish4(t *testing.T) {
+	t.Parallel()
+	run := func(context.Context, []string, string) (string, error) {
+		return "g\x1fversion\x1f3.7.1\x1e\x1d\x1d\x1d\x1c", nil
+	}
+	_, err := shellenv.FishSnapshot(t.Context(), run, writeTo(t.TempDir()))
+	require.ErrorIs(t, err, shellenv.ErrFishSnapshot)
+	require.ErrorContains(t, err, "older than 4")
 }
 
 func TestFishSnapshotFailsForABrokenShell(t *testing.T) {

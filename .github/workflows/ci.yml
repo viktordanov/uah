@@ -28,7 +28,9 @@ jobs:
         with:
           go-version-file: go.mod
       # fish runs the fish snapshot tests (internal/shellenv, the embedded
-      # engine's), which skip without it.
+      # engine's), which skip without it. Ubuntu 24.04's is fish 3.7, older
+      # than the snapshot needs: its tests check that fish then reads its
+      # configuration.
       - name: Install bubblewrap and fish
         run: sudo apt-get update && sudo apt-get install -y bubblewrap fish
       # Ubuntu 24.04's AppArmor blocks the unprivileged user namespaces bwrap

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -46,6 +47,11 @@ func FishSnapshot(ctx context.Context, run FishRun, write func(string) (string, 
 	base, err := fishDump(ctx, run, []string{"--no-config"}, false)
 	if err != nil {
 		return "", err
+	}
+	// Only fish 4 was checked: its own functions are built in, and
+	// --no-config leaves fish_function_path empty.
+	if v := base.vars["version"].values; len(v) == 0 || !fishAtLeast4(v[0]) {
+		return "", fmt.Errorf("%w: fish %s is older than 4", ErrFishSnapshot, strings.Join(v, ""))
 	}
 	conf, err := fishDump(ctx, run, nil, true)
 	if err != nil {
@@ -374,6 +380,14 @@ func (s fishState) handlerNames() map[string]bool {
 	}
 
 	return names
+}
+
+// fishAtLeast4 reports whether version is fish 4 or later.
+func fishAtLeast4(version string) bool {
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+
+	return err == nil && n >= 4
 }
 
 // fishName reports whether name is a variable name fish accepts, so it
