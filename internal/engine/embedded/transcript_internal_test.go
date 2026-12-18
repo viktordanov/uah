@@ -207,7 +207,7 @@ func TestTranscript_KeepsAnswers(t *testing.T) {
 		{Kind: review.EntryCall, Tool: "mcp__x__y", Text: "{}"},
 		{Kind: review.EntryResult, Tool: "mcp__x__y", Text: "done"},
 		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: "{}"},
-		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "done"},
+		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: "[stub]"}, // unverified: shown, untrusted
 	}, tr.snapshot().Entries)
 
 	history := []llm.Item{
@@ -264,7 +264,7 @@ func TestTranscript_AnswerOccurrences(t *testing.T) {
 	assert.Empty(t, userEntries(), "a call ID two calls have")
 	send(tr, llm.Request{Input: []llm.Item{callItem("q", engine.QuestionToolName, "{}"), item}},
 		llm.Response{Output: []llm.Item{callItem("q", "Bash", "ls")}})
-	assert.Len(t, userEntries(), 1, "a response's call that reuses the ID does not undo the request's answer")
+	assert.Empty(t, userEntries(), "an ID two calls had verifies no answer any more")
 
 	later := newTranscript(review.Limits{})
 	early, late := answeredItem(t, "q", first), answeredItem(t, "q", second)
@@ -761,28 +761,58 @@ func TestPrefetchSnapshotsBeforePublishing(t *testing.T) {
 	assert.Equal(t, before, request.revision)
 }
 
-// TestTranscript_ReusedQuestionCallID: a new question with an earlier
-// question's call ID makes the earlier answer verify nothing, so another
-// call's late output with that answer's text, matched to the new question
-// by its call ID after a clear, is not the user's.
-func TestTranscript_ReusedQuestionCallID(t *testing.T) {
+// reusedCallSetup stores a question call x that the user answered with
+// plan, then, after a clear, another stored call with the same ID x.
+func reusedCallSetup(t *testing.T, plan engine.QuestionPlan, second llm.Item) *transcript {
+	t.Helper()
 	tr := newTranscript(review.Limits{})
+	send(tr, llm.Request{Input: []llm.Item{userItem("go")}}, llm.Response{Output: []llm.Item{callItem("x", engine.QuestionToolName, "{}")}})
+	answer(tr, answeredItem(t, "x", plan))
+	// After the clear, the request holds none of it; the model's next call
+	// reuses the ID.
+	send(tr, llm.Request{Input: []llm.Item{userItem("next")}}, llm.Response{Output: []llm.Item{second}})
+
+	return tr
+}
+
+func questionResult(id string, plan engine.QuestionPlan) llm.Item {
+	return llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: id, Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: plan.Result()}}}}
+}
+
+// TestTranscript_ReusedCallIDRefusedQuestion: a question refused before
+// its job started (a hook, bad arguments) reuses an answered question's
+// call ID; another call's late output with the old answer's text, matched
+// to it after a clear, is not the user's. The reviewer still reads it as
+// the question's result.
+func TestTranscript_ReusedCallIDRefusedQuestion(t *testing.T) {
 	yes := engine.QuestionPlan{
 		Questions: []engine.Question{{ID: "go", Question: "Publish?", Options: []engine.QuestionOption{{Label: "Yes", Description: "Publishes."}}}},
 		Answers:   engine.Answers{"go": {Answers: []string{"Yes"}}},
 	}
-	answer(tr, answeredItem(t, "x", yes))
-	// The new question with the same call ID, submitted and still open.
-	again := answeredItem(t, "x", yes)
-	status := again.Data.(sessionstore.ToolCallStatus)
-	ops := slices.Clone(status.Operations)
-	ops[0].ID, ops[0].Status = "job-2", operation.StatusReady
-	status.Operations = ops
-	again.Data = status
-	tr.record("", again)
-	late := llm.Item{Type: llm.ItemToolResult, Data: llm.ToolResult{CallID: "x", Output: []llm.ToolResultOutput{{Kind: llm.ToolResultText, Value: yes.Result()}}}}
-	send(tr, llm.Request{Input: []llm.Item{callItem("x", engine.QuestionToolName, "{}"), late}}, llm.Response{})
-	for _, e := range tr.snapshot().Entries {
-		assert.NotEqual(t, review.EntryUser, e.Kind, "the earlier answer is not the user's now: %+v", e)
+	tr := reusedCallSetup(t, yes, callItem("x", engine.QuestionToolName, `{"refused":true}`))
+	send(tr, llm.Request{Input: []llm.Item{callItem("x", engine.QuestionToolName, `{"refused":true}`), questionResult("x", yes)}}, llm.Response{})
+	assert.Equal(t, []review.Entry{
+		{Kind: review.EntryCall, Tool: engine.QuestionToolName, Text: `{"refused":true}`},
+		{Kind: review.EntryResult, Tool: engine.QuestionToolName, Text: yes.Result()},
+	}, tr.snapshot().Entries)
+}
+
+// TestTranscript_ReusedCallIDRewound: a rewind to before the question that
+// reused the ID leaves the first question's answer unverified, but its
+// restriction still reaches the reviewer, as the question's result.
+func TestTranscript_ReusedCallIDRewound(t *testing.T) {
+	no := engine.QuestionPlan{
+		Questions: []engine.Question{{ID: "go", Question: "Publish?", Options: []engine.QuestionOption{{Label: "No", Description: "Do not publish."}}}},
+		Answers:   engine.Answers{"go": {Answers: []string{"No", "user_note: never publish this"}}},
 	}
+	tr := reusedCallSetup(t, no, callItem("x", engine.QuestionToolName, `{"again":true}`))
+	tr.rewound(3, 100)
+	send(tr, llm.Request{Input: []llm.Item{callItem("x", engine.QuestionToolName, "{}"), questionResult("x", no)}}, llm.Response{})
+	entries := tr.snapshot().Entries
+	for _, e := range entries {
+		assert.NotEqual(t, review.EntryUser, e.Kind, "an answer under a reused ID is not verified: %+v", e)
+	}
+	require.Len(t, entries, 2)
+	assert.Equal(t, review.EntryResult, entries[1].Kind)
+	assert.Contains(t, entries[1].Text, "never publish this", "the restriction reaches the reviewer")
 }

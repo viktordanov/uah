@@ -48,6 +48,10 @@ const (
 	keepAnswers = 500
 )
 
+// keepCalls is how many call IDs the transcript remembers seeing, and how
+// many reused ones (transcript.reused).
+const keepCalls = 10000
+
 // transcript is what the auto-reviewer sees of a session: the latest turn
 // request the session sent, with its response, once the session stores
 // that response (record), so before any of its calls is decided, and never
@@ -99,6 +103,15 @@ type transcript struct {
 	// answerOrder is their keys in the order recorded, one per answer.
 	answers     map[[sha256.Size]byte][]recordedAnswer
 	answerOrder [][sha256.Size]byte
+	// calls are the call IDs the transcript saw, in a request's input or
+	// a stored response's output; reused are those more than one call had,
+	// so a result under one may be any of them and verifies no answer. A
+	// rewind, a clear or a reopen forgets neither: an ID once reused stays
+	// so. callOrder and reusedOrder bound them.
+	calls       map[string]bool
+	callOrder   []string
+	reused      map[string]bool
+	reusedOrder []string
 	// details are the calls' short results, by call ID.
 	details map[string]string
 	// viewSeq is the store sequence of the request the view is from.
@@ -129,9 +142,8 @@ type recordedInput struct {
 // recordedAnswer is an answered question's text for the reviewer, and the
 // store sequence of its job's status.
 type recordedAnswer struct {
-	seq    sessionstore.Sequence
-	text   string
-	callID string
+	seq  sessionstore.Sequence
+	text string
 }
 
 // sentRequest is a turn request's input, with its response's ID and
@@ -258,11 +270,6 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 			if !t.asked[op.ID] {
 				t.asked[op.ID] = true
 				t.askedOrder = append(t.askedOrder, op.ID)
-				// A new question with a call ID an earlier one had: a
-				// result under that ID can only be this one's answer, so
-				// an earlier answer verifies nothing any more, whichever
-				// call's output later carries its text.
-				t.forgetAnswersLocked(status.CallID)
 				if drop := len(t.askedOrder) - keepAnswers; drop > 0 {
 					for _, id := range t.askedOrder[:drop] {
 						delete(t.asked, id)
@@ -293,7 +300,7 @@ func (t *transcript) answered(seq sessionstore.Sequence, status sessionstore.Too
 		t.mu.Lock()
 		if seq == 0 || seq > t.lastSeq {
 			t.lastSeq = max(t.lastSeq, seq)
-			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text, callID: status.CallID})
+			t.answerLocked(resultKey(result), recordedAnswer{seq: seq, text: text})
 		}
 		t.mu.Unlock()
 	}
@@ -314,23 +321,6 @@ func (t *transcript) answerLocked(key [sha256.Size]byte, a recordedAnswer) {
 			}
 		}
 		t.answerOrder = slices.Delete(t.answerOrder, 0, drop)
-	}
-}
-
-// forgetAnswersLocked drops the answers recorded under callID.
-func (t *transcript) forgetAnswersLocked(callID string) {
-	var dropped map[[sha256.Size]byte]bool
-	for k, as := range t.answers {
-		if as[0].callID == callID {
-			if dropped == nil {
-				dropped = map[[sha256.Size]byte]bool{}
-			}
-			dropped[k] = true
-			delete(t.answers, k)
-		}
-	}
-	if dropped != nil {
-		t.answerOrder = slices.DeleteFunc(t.answerOrder, func(k [sha256.Size]byte) bool { return dropped[k] })
 	}
 }
 
@@ -457,6 +447,7 @@ func (t *transcript) openRun() (sending func(context.Context, llm.Request), seen
 		defer t.mu.Unlock()
 		// A request the coordinator already superseded (canceled), or one
 		// older than the view, must not replace a newer view.
+		t.callsLocked(req.Input, false)
 		if !closed && ctx.Err() == nil && cursor.Sequence >= t.viewSeq {
 			t.viewLocked(req.Input, nil, cursor.Sequence)
 			t.viewSeq = cursor.Sequence
@@ -489,6 +480,7 @@ func (t *transcript) seen(req llm.Request, resp llm.Response) {
 }
 
 func (t *transcript) seenLocked(p sentRequest) {
+	t.callsLocked(p.input, false)
 	t.pending = append(t.pending, p)
 	if drop := len(t.pending) - keepPending; drop > 0 {
 		t.pending = slices.Delete(t.pending, 0, drop)
@@ -504,6 +496,7 @@ func (t *transcript) seenLocked(p sentRequest) {
 func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.callsLocked(resp.Output, true)
 	for i := len(t.pending) - 1; i >= 0; i-- {
 		p := t.pending[i]
 		if turn != "" && p.turn != "" {
@@ -522,6 +515,53 @@ func (t *transcript) stored(turn coresession.TurnID, resp llm.Response) {
 	if slices.ContainsFunc(resp.Output, func(it llm.Item) bool { return it.Type == llm.ItemToolCall }) {
 		t.viewLocked(nil, nil, 0)
 		t.pending = nil
+	}
+}
+
+// callsLocked notes the calls among items: one whose ID two of them have,
+// or, when they are new (a stored response's output), one whose ID the
+// transcript saw before, is reused.
+func (t *transcript) callsLocked(items []llm.Item, fresh bool) {
+	here := map[string]bool{}
+	for _, item := range items {
+		v, ok := item.Data.(llm.ToolCall)
+		if !ok || item.Type != llm.ItemToolCall {
+			continue
+		}
+		if here[v.CallID] || (fresh && t.calls[v.CallID]) {
+			t.reuseLocked(v.CallID)
+		}
+		here[v.CallID] = true
+		if !t.calls[v.CallID] {
+			if t.calls == nil {
+				t.calls = map[string]bool{}
+			}
+			t.calls[v.CallID] = true
+			t.callOrder = append(t.callOrder, v.CallID)
+			if drop := len(t.callOrder) - keepCalls; drop > 0 {
+				for _, id := range t.callOrder[:drop] {
+					delete(t.calls, id)
+				}
+				t.callOrder = slices.Delete(t.callOrder, 0, drop)
+			}
+		}
+	}
+}
+
+func (t *transcript) reuseLocked(id string) {
+	if t.reused[id] {
+		return
+	}
+	if t.reused == nil {
+		t.reused = map[string]bool{}
+	}
+	t.reused[id] = true
+	t.reusedOrder = append(t.reusedOrder, id)
+	if drop := len(t.reusedOrder) - keepCalls; drop > 0 {
+		for _, old := range t.reusedOrder[:drop] {
+			delete(t.reused, old)
+		}
+		t.reusedOrder = slices.Delete(t.reusedOrder, 0, drop)
 	}
 }
 
@@ -581,8 +621,18 @@ func (t *transcript) viewLocked(input, output []llm.Item, seq sessionstore.Seque
 				continue
 			}
 			call := calls[v.CallID]
-			if answer := answers[i]; answer != "" {
+			answer := answers[i]
+			if answer != "" {
 				add(review.Entry{Kind: review.EntryUser, Text: answer}, "answer", v.CallID, answer)
+			}
+			if text := resultText(v); answer == "" && call.Name == engine.QuestionToolName && text != "" {
+				// An answer the transcript cannot verify is still what the
+				// main agent reads: the reviewer gets it as the question's
+				// result, untrusted, so a restriction in it is not lost,
+				// and an approval in it authorizes nothing.
+				add(review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: text}, v.CallID, text)
+
+				continue
 			}
 			add(review.Entry{Kind: review.EntryResult, Tool: call.Name, Text: cmp.Or(t.details[v.CallID], "done")}, v.CallID)
 		}
@@ -650,7 +700,8 @@ func (t *transcript) usersLocked(input []llm.Item, seq sessionstore.Sequence) ma
 // results carry, by index: each is the latest answer recorded up to seq
 // (0: all) with its text, n with one text the last n answers with it.
 // Results count only in the request's input, the first inputLen items, and
-// only when no other call there has their ID.
+// only when no other call there has their ID and no other call the
+// transcript saw ever had it (reused).
 func (t *transcript) answersLocked(items []llm.Item, inputLen int, seq sessionstore.Sequence) map[int]string {
 	if len(t.answers) == 0 {
 		return nil
@@ -672,7 +723,7 @@ func (t *transcript) answersLocked(items []llm.Item, inputLen int, seq sessionst
 		case llm.ToolResult:
 			// A result whose call ID more than one call has may not be the
 			// question's: it verifies nothing.
-			if i < inputLen && item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName && calls[v.CallID] == 1 {
+			if i < inputLen && item.Type == llm.ItemToolResult && names[v.CallID] == engine.QuestionToolName && calls[v.CallID] == 1 && !t.reused[v.CallID] {
 				d := resultKey(v)
 				at[d] = append(at[d], i)
 			}
@@ -689,6 +740,18 @@ func (t *transcript) answersLocked(items []llm.Item, inputLen int, seq sessionst
 	}
 
 	return answers
+}
+
+// resultText is a result's text outputs, one per line.
+func resultText(r llm.ToolResult) string {
+	var text []string
+	for _, o := range r.Output {
+		if o.Kind == llm.ToolResultText {
+			text = append(text, o.Value)
+		}
+	}
+
+	return strings.Join(text, "\n")
 }
 
 func (t *transcript) snapshot() review.Transcript {
