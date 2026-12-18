@@ -491,3 +491,32 @@ func TestPruneScratchNotesEveryEmptiedTMPDIR(t *testing.T) {
 	assert.Len(t, scratchNotes(t, sessions, "child"), 1)
 	assert.Empty(t, scratchNotes(t, sessions, "reviewed"), "the reviewer's scratch is not the session's $TMPDIR")
 }
+
+func TestScratchNoteSkipsASessionThatOpened(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	sessions := filepath.Join(state, "sessions")
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	require.NoError(t, writeSidecar(sessions, "nolease", Sidecar{Source: SourceRun, Created: old, LastActivity: old}))
+	cacheWrite(t, filepath.Join(sessions, "nolease"+sessionFileSuffix), "{}\n")
+	dir, err := openPruneSessions(state)
+	require.NoError(t, err)
+	defer dir.Close()
+	idx, err := indexCaches(t.Context(), dir)
+	require.NoError(t, err)
+	locks, reason := idx.lockFamilyWith(dir, "nolease", true)
+	defer locks.close()
+	require.Empty(t, reason)
+	// The session opens, which creates the lease the prune could not lock.
+	use, err := beginCacheUse(sessions, "nolease", "")
+	require.NoError(t, err)
+	defer use.close()
+	item := ScratchItem{Session: "nolease", scratch: TempDirName, took: true}
+	require.NoError(t, item.note(dir, idx, &locks))
+	assert.Equal(t, scratchOpened, item.Reason)
+	assert.Empty(t, scratchNotes(t, sessions, "nolease"))
+
+	item = ScratchItem{Session: "nolease", scratch: ReviewTempDirName, took: true}
+	require.NoError(t, item.note(dir, idx, &locks))
+	assert.Empty(t, item.Reason, "the reviewer's scratch needs no note")
+}

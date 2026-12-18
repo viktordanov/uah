@@ -437,14 +437,33 @@ func (item *ScratchItem) clean(ctx context.Context, sessions *os.File, idx cache
 	case err != nil:
 		item.Action, item.Reason, err = cacheInterrupted, "rerun to inspect the remaining scratch", cmp.Or(ctx.Err(), err)
 	}
-	// Under the same locks, so the session cannot open before the note.
-	if item.took && item.scratch == TempDirName {
-		if nerr := noteScratchEmptied(sessions, idx, item.Session, time.Now()); nerr != nil {
-			err = errors.Join(err, fmt.Errorf("failed to note the emptied $TMPDIR: %w", nerr))
-		}
+	if nerr := item.note(sessions, idx, &locks); nerr != nil {
+		err = errors.Join(err, fmt.Errorf("failed to note the emptied $TMPDIR: %w", nerr))
 	}
 
 	return err
+}
+
+// scratchOpened is the reason for a removal whose session opened, such
+// as one without a lease to lock, before its note was kept.
+const scratchOpened = "the session opened during cleanup; it was not told that its $TMPDIR was emptied"
+
+// note keeps the note for a removal that took anything from the
+// session's $TMPDIR, under the removal's locks: a leased session cannot
+// open before it. A session without a lease can, by creating one, which
+// the guards see: then the session and the note would both rewrite its
+// sidecar, so it keeps no note and says so.
+func (item *ScratchItem) note(sessions *os.File, idx cacheIndex, locks *cacheLocks) error {
+	if !item.took || item.scratch != TempDirName {
+		return nil
+	}
+	if !locks.guardsCurrent(sessions) {
+		item.Reason = scratchOpened
+
+		return nil
+	}
+
+	return noteScratchEmptied(sessions, idx, item.Session, time.Now())
 }
 
 // reopen opens the scratch directory again under the family's locks and
