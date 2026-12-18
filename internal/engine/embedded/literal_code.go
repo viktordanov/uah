@@ -17,22 +17,6 @@ type span struct{ from, to int }
 // single-quoted -c code to the reviewer.
 var literalInterpreter = regexp.MustCompile(`^(?:python(?:3(?:\.[0-9]+)?)?|node)$`)
 
-// environName is a variable that changes what a name runs or what Python
-// or Node runs before the code (NODE_OPTIONS, PYTHONPATH): the exemption
-// does not apply where one appears at all.
-var environName = regexp.MustCompile(`\b(?:PATH|NODE_[A-Z_]*|PYTHON[A-Z_]*)\b`)
-
-// shadowing are the builtins that change what a name runs (or, as
-// builtin, reach one): a command with one among its words, also after
-// builtin or command, gets no exemption.
-var shadowing = []string{"alias", "hash", "enable", "builtin"}
-
-// lookupTables are the variables a shell finds commands through: PATH,
-// zsh's tied path array and its commands, functions and aliases tables,
-// and Bash's BASH_CMDS and BASH_ALIASES. Assigning one, even as a
-// declaration, withholds the exemption.
-var lookupTables = []string{"PATH", "path", "commands", "functions", "aliases", "BASH_CMDS", "BASH_ALIASES"}
-
 // absoluteCommand is a bare absolute path to a command.
 var absoluteCommand = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 
@@ -59,55 +43,81 @@ var leadingOptions = map[string][]string{
 	kindNode:   {"--no-warnings", "--input-type=module", "--input-type=commonjs"},
 }
 
-// literalCode returns, for each command in a desktop Bash command that
-// passes Python or Node its code written out in full, the spans of the
-// interpreter's name and of its code option. Only one closed shape counts
-// (literalCall): the interpreter is the command word, the code is one
-// single-quoted word after its code option, and every other word is bare.
-// A command that does not parse, that defines a function, uses a
-// shadowing builtin or assigns a lookupTables variable, which can change
-// what a name runs, or that names PATH or a Python or Node variable
-// anywhere (environName), which can change what runs before the code,
-// gets no exemption. Matches of the inline-code patterns in these spans
-// do not count (unreadableCommand); the code itself is still scanned by
-// the other patterns.
+// literalCode returns, when a desktop Bash command passes Python or Node
+// its code written out in full, the spans of each such interpreter's name
+// and code option. The whole command must be exactly one pipeline
+// (pipelineCalls): one statement, no ;, &&, || or & and no newlines
+// between statements, no redirections, here-documents or here-strings,
+// no assignments, no subshells, blocks, functions, substitutions or
+// arithmetic, and every stage a simple call. A stage is either an
+// interpreter in literalCall's shape or a call whose words are all bare
+// or plain single-quoted, which expand nothing. Each stage of a pipeline
+// runs in a process of its own, so nothing another stage does can change
+// what the interpreter's name resolves to or what runs before its code;
+// a sequence could (a function, alias, hash, PATH or NODE_OPTIONS set
+// first), so it gets no exemption. A command that does not parse gets
+// none either. Matches of the inline-code patterns in these spans do not
+// count (unreadableCommand); the code itself is still scanned by the
+// other patterns.
 func literalCode(command string) []span {
-	if environName.MatchString(command) {
-		return nil
-	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
-	if err != nil {
+	if err != nil || len(file.Stmts) != 1 {
 		return nil
 	}
+	calls := pipelineCalls(file.Stmts[0])
 	var spans []span
-	shadowed := false
-	syntax.Walk(file, func(node syntax.Node) bool {
-		switch n := node.(type) {
-		case *syntax.FuncDecl:
-			shadowed = true
-		case *syntax.Assign:
-			shadowed = shadowed || n.Name != nil && slices.Contains(lookupTables, n.Name.Value)
-		case *syntax.Stmt:
-			call, ok := n.Cmd.(*syntax.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				break
-			}
-			shadowed = shadowed || slices.ContainsFunc(call.Args, func(w *syntax.Word) bool {
-				name, _ := bare(w)
-				return slices.Contains(shadowing, name)
-			})
-			if len(n.Redirs) == 0 && len(call.Assigns) == 0 {
-				spans = append(spans, literalCall(call.Args)...)
-			}
+	for _, call := range calls {
+		if code := literalCall(call.Args); code != nil {
+			spans = append(spans, code...)
+
+			continue
+		}
+		if !slices.ContainsFunc(call.Args, notPlainWord) {
+			continue
 		}
 
-		return !shadowed
-	})
-	if shadowed {
 		return nil
 	}
 
 	return spans
+}
+
+// notPlainWord reports a word that is neither bare nor plain
+// single-quoted.
+func notPlainWord(w *syntax.Word) bool {
+	_, isBare := bare(w)
+	_, quoted := singleQuoted(w)
+
+	return !isBare && !quoted
+}
+
+// pipelineCalls is the calls of a statement that is a plain pipeline of
+// simple calls joined by |, without redirections, assignments, negation
+// or backgrounding, or nil.
+func pipelineCalls(stmt *syntax.Stmt) []*syntax.CallExpr {
+	if len(stmt.Redirs) > 0 || stmt.Negated || stmt.Background || stmt.Coprocess {
+		return nil
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.CallExpr:
+		if len(cmd.Assigns) > 0 || len(cmd.Args) == 0 {
+			return nil
+		}
+
+		return []*syntax.CallExpr{cmd}
+	case *syntax.BinaryCmd:
+		if cmd.Op != syntax.Pipe {
+			return nil
+		}
+		left, right := pipelineCalls(cmd.X), pipelineCalls(cmd.Y)
+		if left == nil || right == nil {
+			return nil
+		}
+
+		return append(left, right...)
+	}
+
+	return nil
 }
 
 // literalCall is the spans of the interpreter's name and its code option
@@ -188,12 +198,22 @@ func bare(w *syntax.Word) (string, bool) {
 // is code: not empty and not starting with "-". Node's -p takes an
 // optional expression, so with an empty one or '-' it evaluates its input.
 func codeWord(w *syntax.Word) bool {
+	code, ok := singleQuoted(w)
+
+	return ok && code != "" && !strings.HasPrefix(code, "-")
+}
+
+// singleQuoted is a word's text when it is one plain single-quoted string.
+func singleQuoted(w *syntax.Word) (string, bool) {
 	if len(w.Parts) != 1 {
-		return false
+		return "", false
 	}
 	q, ok := w.Parts[0].(*syntax.SglQuoted)
+	if !ok || q.Dollar {
+		return "", false
+	}
 
-	return ok && !q.Dollar && q.Value != "" && !strings.HasPrefix(q.Value, "-")
+	return q.Value, true
 }
 
 func spanOf(n syntax.Node) span { return span{int(n.Pos().Offset()), int(n.End().Offset())} }

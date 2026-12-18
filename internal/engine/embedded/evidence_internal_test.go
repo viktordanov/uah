@@ -192,6 +192,9 @@ func TestAutoScriptDynamicCode(t *testing.T) {
 		`PYTHONPATH=evil; export PYTHONPATH; python3 -c 'import json'`, `node -e 'x' a`,
 		`path=(./bin $path); python3 -c 'print(1)'`, `builtin hash -p ./bin/run python3; python3 -c 'print(1)'`, `command alias python3=x; python3 -c 'x'`,
 		`commands[python3]=./bin/run; python3 -c 'x'`, `BASH_CMDS[python3]=./bin/run; python3 -c 'x'`, `typeset -a path; python3 -c 'x'`,
+		`read -r path < f; python3 -c 'print(1)'`, `fpath=(./f $fpath); autoload -Uz python3; python3 -c 'print(1)'`, `echo a; python3 -c 'x'`,
+		`true && python3 -c 'x'`, "set -e\npython3 -c 'import os'", `(python3 -c 'x')`, `{ python3 -c 'x'; }`, `echo "$X" | python3 -c 'x'`,
+		`! python3 -c 'x'`, `python3 -c 'x' &`, `python3 -c 'x' |& cat`, `cat <(date) | python3 -c 'x'`, `X=1 cat f | python3 -c 'x'`, `uah tool x 2>&1 | python3 -c 'x'`,
 	} {
 		reason, ok := decide(approval.ModeAuto, command).AskReason()
 		assert.True(t, ok, command)
@@ -202,10 +205,10 @@ func TestAutoScriptDynamicCode(t *testing.T) {
 	// file: the reviewer judges it.
 	for _, command := range []string{
 		"sh task.sh", `sh -c 'echo literal'`, `bash -e -c 'echo literal'`, "python3 -u task.py; osascript -e 'tell app \"Notes\" to activate'",
-		`python3 -c 'print("hello")'`, `node -e 'console.log(1)'`, `python3 task.py`, "set -e\npython3 -c 'import os'",
+		`python3 -c 'print("hello")'`, `node -e 'console.log(1)'`, `python3 task.py`, `uah tool x | python3 -c 'print(1)'`, `cat f | node -e 'x'`,
 		`python3 -u -c 'import os'`, `node --no-warnings -e 'x'`, `/usr/bin/python3 -c 'x'`, `python3.12 -c 'x' a b`, `node -p '1+1'`,
 		"python3 -\\\nc 'x'", "py\\\nthon3 -c 'x'", "python3 \\\n\t-c 'x'", `node --input-type=module -e 'x'`,
-		`uah tool computer_use '{"action":"inspect","app":"Safari"}' 2>&1 | python3 -c 'import json,sys; print([w["title"] for w in json.load(sys.stdin)["windows"]])'`,
+		`uah tool computer_use '{"action":"inspect","app":"Safari"}' | python3 -c 'import json,sys; print([w["title"] for w in json.load(sys.stdin)["windows"]])'`,
 	} {
 		assert.Equal(t, approval.Approve, decide(approval.ModeAuto, command), command)
 	}
@@ -295,7 +298,7 @@ func TestUnreadablePinnedChecksEveryFile(t *testing.T) {
 // out in full.
 func TestUnreadableCommandDifferential(t *testing.T) {
 	exempt := []string{
-		`node --eval 'x'`, `python3 -c 'print("hello")'`, `node -e 'console.log(1)'`, "set -e\npython3 -c 'import os'",
+		`node --eval 'x'`, `python3 -c 'print("hello")'`, `node -e 'console.log(1)'`, `uah tool x | python3 -c 'print(1)'`, `cat f | node -e 'x'`,
 		`python3 -u -c 'import os'`, `node --no-warnings -e 'x'`, "python3 -\\\nc 'x'", "py\\\nthon3 -c 'x'",
 		"python3 \\\n\t-c 'x'", `node --input-type=module -e 'x'`, `/usr/bin/python3 -c 'x'`,
 		`uah tool computer_use '{"action":"inspect"}' | python3 -c 'import json,sys; print(json.load(sys.stdin))'`,
@@ -306,6 +309,9 @@ func TestUnreadableCommandDifferential(t *testing.T) {
 		`PYTHONPATH=evil; export PYTHONPATH; python3 -c 'import json'`, `node -e 'x' a`,
 		`path=(./bin $path); python3 -c 'print(1)'`, `builtin hash -p ./bin/run python3; python3 -c 'print(1)'`, `command alias python3=x; python3 -c 'x'`,
 		`commands[python3]=./bin/run; python3 -c 'x'`, `BASH_CMDS[python3]=./bin/run; python3 -c 'x'`, `typeset -a path; python3 -c 'x'`,
+		`read -r path < f; python3 -c 'print(1)'`, `fpath=(./f $fpath); autoload -Uz python3; python3 -c 'print(1)'`, `echo a; python3 -c 'x'`,
+		`true && python3 -c 'x'`, "set -e\npython3 -c 'import os'", `(python3 -c 'x')`, `{ python3 -c 'x'; }`, `echo "$X" | python3 -c 'x'`,
+		`! python3 -c 'x'`, `python3 -c 'x' &`, `python3 -c 'x' |& cat`, `cat <(date) | python3 -c 'x'`, `X=1 cat f | python3 -c 'x'`, `uah tool x 2>&1 | python3 -c 'x'`,
 		`eval "$(cat x)"`, "set -e\npython3 -c \"$CODE\"", `node -e "$(cat x)"`, `bash -c "$CMD"`, `sh -c $(cat x)`, `python3 -c $X`,
 		`bash -ce "$CMD"`, "python3 -\\\nc \"$X\"", "py\\\nthon3 -c $X", "bash \\\n  -c \"$CMD\"", "python3 \\\n\t-c \"$(cat x)\"", `base64 -i payload.b64 -D`, `node -pe "$X"`, `python3 -uc "$X"`, `python3 -u -c "$X"`, `bash -e -c "$CMD"`, `node --no-warnings -e $X`, `python3 -W ignore -c "$X"`, `zsh -l -c $X`, `node --eval="$X"`,
 		`python3 -c 'print(1)'"$X"`, `python3 -c 'x'$Y`, "node -e \"`id`\"", `sh -c -e "$X"`, `bash -c +e "$X"`, `bash -c '-e' "$X"`, `bash -c ''"+e" "$X"`,
