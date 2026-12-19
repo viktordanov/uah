@@ -558,7 +558,7 @@ func (p *Program) draw() {
 			pre.WriteString(cursorColor(col))
 		}
 	}
-	frame := p.screen.Frame(strings.Split(v.Content, "\n"), v.Cursor)
+	frame := p.screen.frame(strings.Split(v.Content, "\n"), v.Cursor, v.Sixel)
 	if pre.Len() == 0 && frame == nil {
 		p.status = status
 		if v.OnDraw != nil {

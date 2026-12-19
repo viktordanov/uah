@@ -47,14 +47,19 @@ const (
 // A closed preview can reopen the same link before the old read arrives.
 // Only the update loop inspects owner, by identity.
 type peekResult struct {
-	owner  *state.Peek
-	loaded state.PeekLoaded
+	owner         *state.Peek
+	width, height int
+	loaded        state.PeekLoaded
 }
 
 func (m Model) onLinkResult(msg term.Msg) (term.Model, term.Cmd) {
 	if result, ok := msg.(peekResult); ok {
 		if result.owner != m.st.Peek {
 			return m, nil
+		}
+		if result.loaded.Link.Screenshot() && (result.width != m.w || result.height != m.h) {
+			cmd, _ := m.runLinks(state.EffPeekFile{Link: result.loaded.Link})
+			return m, cmd
 		}
 		msg = result.loaded
 	}
@@ -75,6 +80,10 @@ func (m Model) runLinks(e state.Effect) (term.Cmd, bool) {
 		return func() term.Msg {
 			if ctx.Err() != nil || active.Load() != gen {
 				return nil
+			}
+
+			if e.Link.Screenshot() {
+				return peekResult{owner: owner, width: m.w, height: m.h, loaded: readScreenshot(ctx, e.Link, m.w, m.h)}
 			}
 
 			return peekResult{owner: owner, loaded: readPeek(e.Link, styles, rows)}
@@ -176,7 +185,7 @@ func regularFile(path string) (string, error) {
 // file, or one that cannot be read, is a note.
 func readPeek(l state.FileLink, styles *render.Styles, rows int) state.PeekLoaded {
 	out := state.PeekLoaded{Link: l, Rows: rows}
-	data, cut, err := readHead(l.Path)
+	data, cut, err := readHead(l.Path, maxPeekBytes)
 	if err != nil {
 		out.Note = err.Error()
 
@@ -203,11 +212,11 @@ func readPeek(l state.FileLink, styles *render.Styles, rows int) state.PeekLoade
 	return out
 }
 
-// readHead reads up to maxPeekBytes of a regular file, opened without
+// readHead reads up to limit bytes of a regular file, opened without
 // blocking (a FIFO swapped in after the check does not hang it) and
 // checked again once open; cut says there was more, which is dropped at
 // the last whole line.
-func readHead(path string) (data []byte, cut bool, err error) {
+func readHead(path string, limit int) (data []byte, cut bool, err error) {
 	resolved, err := regularFile(path)
 	if err != nil {
 		return nil, false, err
@@ -220,12 +229,12 @@ func readHead(path string) (data []byte, cut bool, err error) {
 	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
 		return nil, false, fmt.Errorf("%s: %w", path, errNotFile)
 	}
-	data, err = io.ReadAll(io.LimitReader(f, maxPeekBytes+1))
+	data, err = io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to read %s: %w", path, err)
 	}
-	if len(data) > maxPeekBytes {
-		data = data[:maxPeekBytes]
+	if len(data) > limit {
+		data = data[:limit]
 		if i := bytes.LastIndexByte(data, '\n'); i > 0 {
 			data = data[:i]
 		}
@@ -453,7 +462,7 @@ func (m Model) onPeekMouse(msg term.Msg) (term.Model, term.Cmd) {
 			return m.dispatch(state.PeekScroll{Delta: wheelLines, Rows: rows})
 		}
 	case term.MouseClickMsg:
-		x, y, w, h := render.PeekRect(m.w, m.h)
+		x, y, w, h := render.PeekBounds(m.w, m.h, m.st.Peek)
 		if msg.X < x || msg.X >= x+w || msg.Y < y || msg.Y >= y+h {
 			return m.dispatch(state.PeekClose{})
 		}

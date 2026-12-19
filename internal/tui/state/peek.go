@@ -1,12 +1,27 @@
 package state
 
+import (
+	"path/filepath"
+	"strings"
+)
+
+// Screenshot reports whether this link uses the image preview loader.
+func (l FileLink) Screenshot() bool {
+	switch strings.ToLower(filepath.Ext(l.Path)) {
+	case ".png", ".jpg", ".jpeg":
+		return true
+	}
+	return false
+}
+
 // Peek is a file shown in an overlay over the session, the default for a
 // click on a file link ([tui] file_links = "peek"): centered, scrolled so
 // the link's line is near the top third, with that line or range on the
 // band. The session goes on behind it, and keys go to it until it closes.
 // The shell reads the file (EffPeekFile) and answers with PeekLoaded.
 type Peek struct {
-	Link FileLink
+	Picture *PeekImage
+	Link    FileLink
 	// Loading is set until the file is read.
 	Loading bool
 	// Lines are the file's lines as the shell read them, highlighted.
@@ -18,6 +33,12 @@ type Peek struct {
 	Top int
 }
 
+// PeekImage holds a locally encoded screenshot and its size in cells.
+type PeekImage struct {
+	Cols, Rows int
+	Seq        string
+}
+
 type (
 	// EffPeekFile reads the file for the overlay; the answer is PeekLoaded.
 	EffPeekFile struct{ Link FileLink }
@@ -25,10 +46,11 @@ type (
 	// when not all of it shows. Rows is how many lines the overlay shows,
 	// so the link's line can start near its top third.
 	PeekLoaded struct {
-		Link  FileLink
-		Lines []string
-		Note  string
-		Rows  int
+		Picture *PeekImage
+		Link    FileLink
+		Lines   []string
+		Note    string
+		Rows    int
 	}
 	// PeekScroll moves the overlay's text by Delta lines (positive is
 	// down), in an overlay that shows Rows lines.
@@ -49,6 +71,7 @@ func (s *State) onPeek(ev any) (effects []Effect, ok bool) {
 	case PeekLoaded:
 		if p := s.Peek; p != nil && p.Link == e.Link {
 			p.Loading, p.Lines, p.Note = false, e.Lines, e.Note
+			p.Picture = e.Picture
 			p.Top = 0
 			if l := e.Link.Line; l > 0 {
 				p.Top = clampTop(l-1-e.Rows/3, len(p.Lines), e.Rows)

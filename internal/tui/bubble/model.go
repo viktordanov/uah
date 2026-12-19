@@ -591,6 +591,11 @@ func (m Model) approvalFrame(a state.Approval) approvalFrame {
 func (m Model) View() term.View {
 	content, composerRow := render.Screen(m.st, m.cache, m.frame())
 	v := term.NewView(content)
+	if p := m.st.Peek; p != nil && p.Picture != nil && m.st.Mode != state.ModePicker && content != "" {
+		x, y, w, h := render.PeekBounds(m.w, m.h, m.st.Peek)
+		img := p.Picture
+		v.Sixel = term.Sixel{X: x + (w-img.Cols)/2, Y: y + (h-img.Rows)/2, Cols: img.Cols, Rows: img.Rows, Seq: img.Seq}
+	}
 	if a, ok := m.st.PendingApproval(); ok {
 		// View also measures layout (e.g. while scrolling). Only actual
 		// terminal draws change which approval the user has seen.
