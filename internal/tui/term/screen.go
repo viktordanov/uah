@@ -43,7 +43,9 @@ import (
 // output (mode 2026) when the terminal supports it, and the cursor hidden
 // until it is placed.
 type Screen struct {
-	w, h int
+	picture Sixel
+	repaint bool
+	w, h    int
 	// shown is each row's line as last written; nil forces a full redraw.
 	shown []string
 	// cursor is where the cursor was left, and whether it shows.
@@ -93,10 +95,31 @@ func (s *Screen) Size() (w, h int) { return s.w, s.h }
 // screen's height are dropped from the top. It returns nil when nothing
 // changed. The bytes are valid until the next call.
 func (s *Screen) Frame(lines []string, cur *Cursor) []byte {
+	return s.frame(lines, cur, Sixel{})
+}
+
+// Sixel is a generated image positioned in a reserved rectangle of the view.
+type Sixel struct {
+	X, Y, Cols, Rows int
+	Seq              string
+}
+
+func (s *Screen) frame(lines []string, cur *Cursor, pic Sixel) []byte {
+	if pic.X < 0 || pic.Y < 0 || pic.X+pic.Cols > s.w || pic.Y+pic.Rows > s.h {
+		pic = Sixel{}
+	}
+	if s.picture != pic {
+		s.Invalidate()
+		s.picture = pic
+	}
 	if len(lines) > s.h {
 		lines = lines[len(lines)-s.h:]
 	}
 	s.rows(lines)
+	if pic.Seq != "" && s.repaint {
+		s.move(pic.Y, pic.X)
+		s.buf.WriteString(pic.Seq)
+	}
 	show := cur != nil
 	var at Position
 	if show {
@@ -116,10 +139,11 @@ func (s *Screen) Frame(lines []string, cur *Cursor) []byte {
 func (s *Screen) rows(lines []string) {
 	s.buf.Reset()
 	full := s.shown == nil
+	s.repaint = full
 	if full {
 		s.shown = make([]string, s.h)
 		s.buf.WriteString("\x1b[m\x1b[H\x1b[2J")
-	} else if !s.noScroll {
+	} else if !s.noScroll && s.picture.Seq == "" {
 		s.scroll(lines)
 	}
 	for y := range s.h {
@@ -132,6 +156,9 @@ func (s *Screen) rows(lines []string) {
 		}
 		if !full {
 			s.writeRow(y, s.shown[y], line)
+			if y >= s.picture.Y && y < s.picture.Y+s.picture.Rows {
+				s.repaint = true
+			}
 		} else if line != "" {
 			s.move(y, 0)
 			s.writeClipped(line, s.w)

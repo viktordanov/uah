@@ -37,6 +37,21 @@ func PeekRect(w, h int) (x, y, pw, ph int) {
 	return (w - pw) / 2, (h - ph) / 2, pw, ph
 }
 
+// PeekBounds is the visible frame, shared by drawing, image placement and mouse hits.
+func PeekBounds(w, h int, p *state.Peek) (x, y, pw, ph int) {
+	// The final dimensions depend on encoding. Do not paint the text-file
+	// loading frame or give it a mouse target while the image is pending.
+	if p != nil && p.Loading && p.Link.Screenshot() {
+		return 0, 0, 0, 0
+	}
+	if p == nil || p.Picture == nil {
+		return PeekRect(w, h)
+	}
+	pw, ph = min(w, p.Picture.Cols+2), min(h, p.Picture.Rows+2)
+
+	return (w - pw) / 2, (h - ph) / 2, pw, ph
+}
+
 // PeekRows is how many of the file's lines the overlay shows on a w by h
 // screen: its height inside the frame.
 func PeekRows(w, h int) int {
@@ -56,8 +71,8 @@ func (st *Styles) Highlight(name string, lines []string) []string {
 
 // overlayPeek draws the overlay over a screen's lines.
 func (st *Styles) overlayPeek(lines []string, s state.State, w, h int) []string {
-	x, y, pw, ph := PeekRect(w, h)
-	if pw < 4 || ph < 3 {
+	x, y, pw, ph := PeekBounds(w, h, s.Peek)
+	if pw < 3 || ph < 3 || (pw == 3 && s.Peek.Picture == nil) {
 		return lines // no room for a frame and a line
 	}
 	return overlayAt(lines, st.peekLines(s, pw, ph), x, y, pw, h)
@@ -135,23 +150,31 @@ func (st *Styles) peekLines(s state.State, pw, ph int) []string {
 	}
 	title := st.accent.Render(state.Printable(peekTitle(s)))
 	hint := "esc close · e editor · o open · ↑↓ pgup pgdn g G scroll"
+	if p.Picture != nil {
+		hint = "esc close · o open"
+	}
 	if len(p.Lines) > 0 {
 		hint = fmt.Sprintf("%d-%d of %d · ", top+1, end, len(p.Lines)) + hint
 	}
 	if panelShown(s) {
 		hint = "waiting for you below · " + hint
 	}
-	if pw < panelMin {
+	if pw < panelMin && p.Picture == nil {
 		out := []string{title}
 
 		return append(out, body[:max(rows-1, 0)]...)
 	}
-	out := []string{st.edge("╭", "╮", ansi.Truncate(title, max(pw-7, 1), "…"), pw)}
+	title = ansi.Truncate(title, max(pw-7, 1), "…")
+	hint = st.dim.Render(ansi.Truncate(hint, max(pw-7, 1), "…"))
+	if pw < panelMin {
+		title, hint = "", ""
+	}
+	out := []string{st.edge("╭", "╮", title, pw)}
 	for _, l := range body {
 		out = append(out, st.tool.Render("│")+l+st.tool.Render("│"))
 	}
 
-	return append(out, st.edge("╰", "╯", st.dim.Render(ansi.Truncate(hint, max(pw-7, 1), "…")), pw))
+	return append(out, st.edge("╰", "╯", hint, pw))
 }
 
 // peekRow is one row inside the frame, w cells: a space, then the line cut

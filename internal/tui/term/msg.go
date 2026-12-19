@@ -30,6 +30,7 @@ type Model interface {
 
 // View is one frame.
 type View struct {
+	Sixel Sixel
 	// OnDraw runs on the event loop after this view has reached the
 	// terminal, including when it already matches the previous frame.
 	OnDraw func()

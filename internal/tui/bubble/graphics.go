@@ -48,6 +48,11 @@ func (m Model) onSize(msg term.WindowSizeMsg) (term.Model, term.Cmd) {
 	var effects []state.Effect
 	m.st, effects = state.Reduce(m.st, state.HistoryResize(m.h))
 	cmds := m.apply(effects)
+	if p := m.st.Peek; p != nil && !p.Loading && p.Link.Screenshot() {
+		m.st.Peek = &state.Peek{Link: p.Link, Loading: true}
+		refit, _ := m.runLinks(state.EffPeekFile{Link: p.Link})
+		cmds = append(cmds, refit)
+	}
 	m.resizeComposer()
 	if resized && m.st.Graphics.On {
 		next, refit := m.dispatch(state.ImagesRefit{})

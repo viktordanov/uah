@@ -234,3 +234,20 @@ func TestScreenClipsWideLines(t *testing.T) {
 	assert.Contains(t, out, "XYZ89")
 	assert.NotContains(t, out, "XYZ890")
 }
+
+func TestSixelPeekFrames(t *testing.T) {
+	s := NewScreen(30, 6)
+	lines := []string{"title", "left", "", "", "", "status"}
+	pic := Sixel{X: 5, Y: 1, Cols: 10, Rows: 3, Seq: "\x1bP0;1q#0;2;100;0;0!12~\x1b\\"}
+	require.Contains(t, string(s.frame(lines, nil, pic)), "\x1b[2;6H"+pic.Seq)
+	require.Empty(t, s.frame(lines, nil, pic))
+	lines[5] = "updated status"
+	require.NotContains(t, string(s.frame(lines, nil, pic)), pic.Seq)
+	lines[1] = "edge"
+	require.Contains(t, string(s.frame(lines, nil, pic)), pic.Seq)
+	s.Invalidate()
+	require.Contains(t, string(s.frame(lines, nil, pic)), pic.Seq)
+	closed := string(s.Frame(lines, nil))
+	require.Contains(t, closed, "\x1b[2J")
+	require.NotContains(t, closed, pic.Seq)
+}
