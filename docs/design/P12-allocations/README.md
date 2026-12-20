@@ -1,6 +1,6 @@
 # P12 · Allocation pressure during resume
 
-[Integration checks](../../ledger/192-runtime-integration/release-checks.md) · [Methods and samples](method.md) · [Previous trial](../P11-many-instances/README.md)
+[Integration checks](../192-runtime-integration/release-checks.md) · [Methods and samples](method.md) · [Previous trial](../P11-many-instances/README.md)
 
 **Keep the simpler Go changes.** Sixteen workers with 10,002 records each used 314 MiB less at the first peak and 227 MiB less at the second. Each worker allocated 12.6% fewer bytes and made 7.6% fewer allocations. CPU time and idle memory changed little.
 
@@ -12,9 +12,9 @@
 
 ## Try it
 
-The original demo was temporary. Use the [concurrent process test](../../../tools/perf/README.md#compare-concurrent-processes) for a matched comparison and the [offline checks](../../ledger/192-runtime-integration/handoff.md) to verify background compaction and a headless goal.
+The original demo was temporary. Use the [concurrent process test](../../../tools/perf/README.md#compare-concurrent-processes) for a matched comparison and the [offline checks](../192-runtime-integration/README.md#repeat-the-offline-checks) to verify background compaction and a headless goal.
 
-The two `ledger/P12-allocations` branches started from P11. UAH used the same application code at `76f554c8`. Only uah-core changed at runtime, from `1aad564` to `1eafdc1`. The selected core revision shipped in v0.13.0. The [runtime view](../../ledger/RUNTIME-VIEW.md) shows where the branches fit.
+The two `ledger/P12-allocations` branches started from P11. UAH used the same application code at `76f554c8`. Only uah-core changed at runtime, from `1aad564` to `1eafdc1`. The selected core revision shipped in v0.13.0. The [integration record](../192-runtime-integration/README.md#revisions-and-checks) shows where the branches fit.
 
 ## What the trial saves
 

@@ -1,0 +1,80 @@
+# Release evidence
+
+Use the [release guide](releasing.md) for the next release and [performance evidence](design/performance.md) for matched inputs. This archive records verified tags, checks and exceptions. The complete historical handoffs, including timings and P17–P19 branch details, are in `git show 1eafdb0e:docs/ledger/LEDGER.md`.
+
+1. [Shared runtime and performance](#release-v1243)
+2. [Computer Use](#release-v1233)
+3. [Checkpoint resume and compact output](#release-v1222)
+
+The handoffs record archive checksums, Homebrew audit and x86-64 Arch builds. A staged AUR change alone gave no proof of publication. Read the dated AUR check under v1.24.3.
+
+## Release v1.24.3
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.24.3) · [1eafe3d1](https://github.com/viktordanov/uah/commit/1eafe3d1c9859e4ab12867ed082fb15f167059c5) · [CI](https://github.com/viktordanov/uah/actions/runs/50403880686) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/50403880724) · [Assets](https://github.com/viktordanov/uah/actions/runs/50404792249) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/50404792230) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eafb9143df77da4f940bbf65067e7c4772be619)
+
+[P20](design/P20-baseline/README.md#release-v1243-compared-with-the-baseline) compares `1eaf6ffe` and `1eaf969f`. Core [v0.16.0](https://github.com/viktordanov/uah-core/releases/tag/v0.16.0) is `1eafb929`. The paired run took 6 min 37 s. Local build, uncached race suite and checks took 3 min 5 s, hosted CI 5 min 44 s, archive workflow 2 min 51 s and distribution 2 min 45 s. The proxy matched the tag and all four archives passed digest checks. Homebrew passed audit, upgrade and test. Arch built on x86-64. The [AUR listing](https://aur.archlinux.org/packages/uah-bin) reported `1.24.3-1` on 2026-12-20, superseding all earlier signing handoffs.
+
+## Release v1.24.2
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.24.2) · [1eafb89e](https://github.com/viktordanov/uah/commit/1eafb89ed82b49d1c435f1f794ffb69a6305ca43) · [CI](https://github.com/viktordanov/uah/actions/runs/50361596938) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/50361597038) · [Assets](https://github.com/viktordanov/uah/actions/runs/50362514287) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/50362514400) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf403d80dfb9e339a9819edae864f71a3e6f74)
+
+The [P17](design/P17-resume/README.md) → [P18](design/P18-workers/README.md) → [P19](design/P19-storage/README.md) integration used [core v0.15.2](https://github.com/viktordanov/uah-core/releases/tag/v0.15.2) (`1eaf1fa`, [CI](https://github.com/viktordanov/uah-core/actions/runs/50356627636), [archives](https://github.com/viktordanov/uah-core/actions/runs/50357143495)). [Linux CI](https://github.com/viktordanov/uah/actions/runs/50359193484/job/155356488678) caught an immediate second prune blocked by a retained descriptor. Explicit lock release passed five race-enabled runs and fresh CI. The clean clone took 3 min 10 s, release checks 3 min 57 s, hosted CI 4 min 38 s, archives 3 min 17 s and distribution 1 min 39 s. Both proxy checks and eight archive digests passed.
+
+## Release v1.24.1
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.24.1) · [1eaffb09](https://github.com/viktordanov/uah/commit/1eaffb092b175a32f7fa58ed4edeb7cb69676684) · [CI](https://github.com/viktordanov/uah/actions/runs/50194738971) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/50195563724) · [Assets](https://github.com/viktordanov/uah/actions/runs/50194738920) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/50195563619) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf6be9b56cc4641cd0efa9cef09437f2bd3624)
+
+The [Computer Use prompt change](https://github.com/viktordanov/uah/commit/1eaf155334a85b1282c8c7ecdef82a7e41fa5d70) retained approval rules and core v0.14.0. A simulated desktop exercised four inspections with one script review and one app prompt. Refusal and mismatch stopped the run. The local race suite took 3 min 44 s, hosted CI 4 min 46 s, archives 2 min 53 s and distribution 1 min 56 s.
+
+## Release v1.24.0
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) · [1eaf6b73](https://github.com/viktordanov/uah/commit/1eaf6b73283f2769ffaa4fc8772558fdfd83a192)
+
+[Release checks and timings](design/192-runtime-integration/release-checks.md#application-release) include the library and application workflow IDs, packaging, recovery test correction and archive notice. [196](design/196-runtime/README.md) consolidated the supervisor into core v0.14.0. [189](design/189-mcp-upgrade/README.md) shipped selective discovery. [Matched final samples](design/192-runtime-integration/release-checks.md#final-comparison-with-v1233) include PRs #19–21.
+
+## Release v1.23.3
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.23.3) · [1eaf6ca2](https://github.com/viktordanov/uah/commit/1eaf6ca26451651918c9e21a07a857e32be75fbb) · [CI](https://github.com/viktordanov/uah/actions/runs/49923814253) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/49923814597) · [Assets](https://github.com/viktordanov/uah/actions/runs/49924896860) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/49924896814) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eafb91731fe096ec948db6058c558ca64ab1bad)
+
+[PR #17](https://github.com/viktordanov/uah/pull/17) added foreground desktop scripting. [PR #18](https://github.com/viktordanov/uah/pull/18) limited retry after an idle reset to reads. Use a Go cache outside `/tmp` for the macOS sandbox fixture. The packaging rehearsal used native tar.
+
+## Release v1.23.2
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.23.2) · [1eafb84f](https://github.com/viktordanov/uah/commit/1eafb84fcfc8a50373e57a3de80e969fbec6207c) · [CI](https://github.com/viktordanov/uah/actions/runs/49813808908) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/49813809346) · [Assets](https://github.com/viktordanov/uah/actions/runs/49815009449) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/49815009482) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf43fc7226e51956412bf8d57474c77bf45d36)
+
+Clickable tool groups and the new-settings notice were checked in an isolated scripted terminal. This restored spacing after updates.
+
+## Release v1.23.1
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.23.1) · [1eafc6c7](https://github.com/viktordanov/uah/commit/1eafc6c77ae4244ba743ce9e3538e43208011a32) · [CI](https://github.com/viktordanov/uah/actions/runs/49797768849) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/49797768904) · [Assets](https://github.com/viktordanov/uah/actions/runs/49798697681) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/49798697797) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf81ea14758b7282e5076d2e42ce713a91adcc)
+
+[PR #16](https://github.com/viktordanov/uah/pull/16) isolated saved desktop approvals. One earlier PR job timed out in `TestSession_SteerQueued` and passed on rerun. Main and tag checks passed first time.
+
+## Release v1.23.0
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.23.0) · [1eaf7638](https://github.com/viktordanov/uah/commit/1eaf76382cae1a66baf74a17a9ae543225b5924d) · [CI](https://github.com/viktordanov/uah/actions/runs/49616379122) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/49616379105) · [Assets](https://github.com/viktordanov/uah/actions/runs/49617445284) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/49617445027) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf1eecc667709afea9dbd2e50790dad3df4c8f)
+
+[PR #15](https://github.com/viktordanov/uah/pull/15) introduced opt-in Computer Use. Canonicalizing `TMPDIR` avoided nine path-test failures also present on main. The four targets cross-built. AUR `1eaf4b7`.
+
+## Release v1.22.2
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.22.2) · [1eaf825c](https://github.com/viktordanov/uah/commit/1eaf825cacc2994bc1b558ae56d7473498515c1e) · [CI](https://github.com/viktordanov/uah/actions/runs/49151774574) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/49151774569) · [Assets](https://github.com/viktordanov/uah/actions/runs/49152409645) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/49152409642) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eafa668b509f787b13dd4466541b94166e2e40e)
+
+[PR #14](https://github.com/viktordanov/uah/pull/14) handled llama.cpp overflow during summaries and advisor calls. A 288,800-token request against a 102,400-token window reduced the estimated budget from 96,000 to 27,231 tokens. AUR `1eaf8a9`.
+
+## Release v1.22.1
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.22.1) · [1eaf7762](https://github.com/viktordanov/uah/commit/1eaf7762f27a8bda2134c9cd99499aa0bcb6f199) · [CI](https://github.com/viktordanov/uah/actions/runs/49136924356) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/49136924366) · [Assets](https://github.com/viktordanov/uah/actions/runs/49137485930) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/49137485945) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf937aa730a609c453f3d26e660e05e5527f83)
+
+On 7,200 generated runs with a cold search index, the picker opened in 0.53 s versus 10.70 s. Review by ID took 0.72 s versus 10.28 s. Expansion retained all seven parallel commands. AUR `1eaf8a7b` superseded the v1.22.0 staging.
+
+## Release v1.22.0
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.22.0) · [1eafe685](https://github.com/viktordanov/uah/commit/1eafe685c3f8c08ede519417acde4b76b6bed298) · [CI](https://github.com/viktordanov/uah/actions/runs/49100283825) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/49100283840) · [Assets](https://github.com/viktordanov/uah/actions/runs/49100859963) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/49100860028) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eafc13241b1803ccee2688520fef081ee8ca1dc)
+
+The [checkpoint comparison](design/state.md#checkpoint-resume) missed the 40 ms target with equivalent inputs. The owner accepted it. [Earlier CI](https://github.com/viktordanov/uah/actions/runs/49098504483) exposed a path-dependent wait fixture. [Tasks](https://github.com/viktordanov/uah/actions/runs/49098504454) and [Memoria](https://github.com/viktordanov/uah/actions/runs/49098504512) passed on `1eaf5d3b`. The corrected commit passed fresh CI.
+
+| Release | Commit | Main | Tag |
+| --- | --- | --- | --- |
+| [uah-core v0.12.0](https://github.com/viktordanov/uah-core/releases/tag/v0.12.0) | [`1eaf140963fc`](https://github.com/viktordanov/uah-core/commit/1eaf140963fc6d7f414c486927c36ccb86fc79c3) | [CI 49095066847](https://github.com/viktordanov/uah-core/actions/runs/49095066847) | [Release 49095272243](https://github.com/viktordanov/uah-core/actions/runs/49095272243) |
+| [uagent v0.10.0](https://github.com/viktordanov/uagent/releases/tag/v0.10.0) | [`1eaf7fe3347c`](https://github.com/viktordanov/uagent/commit/1eaf7fe3347c0c31319216f0e01b4df4176cfb03) | [CI 49095191202](https://github.com/viktordanov/uagent/actions/runs/49095191202) · [Memoria 49095191093](https://github.com/viktordanov/uagent/actions/runs/49095191093) | [Memoria 49095298668](https://github.com/viktordanov/uagent/actions/runs/49095298668) |

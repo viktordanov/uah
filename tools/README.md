@@ -6,7 +6,7 @@ Use the performance harness to measure local costs and the agent benchmark to co
 
 ## Choose a measurement
 
-Start with the smallest check that answers your question. Run commands from the repository root unless a guide says otherwise.
+Use the [performance evidence](../docs/design/performance.md) to choose a comparable baseline. Start with the smallest check that answers your question. Run commands from the repository root unless a guide says otherwise.
 
 | Question | Start here | Output |
 | --- | --- | --- |

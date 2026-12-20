@@ -2,7 +2,7 @@
 
 Status: decided and built 2026-09-24 (ledger item 5); validated and hardened, with OAuth, `uah mcp`, and the `/mcp` panel, the same day. Resources, prompts, restarts, tool list changes, and reconnecting after a login were built 2026-10-04 (ledger item 123; see [Resources, prompts, restarts, and logins](#resources-prompts-restarts-and-logins)). Codex facts are from openai/codex at rust-v0.156.1 (`codex-rs/`), and for the 2026-10-04 work from openai/codex main at b741e48 (2026-10-03); runner facts are from unreal-agent v0.1.1 (`RN/`); SDK facts are from `github.com/modelcontextprotocol/go-sdk` v1.8.0.
 
-[Item 189](../ledger/189-mcp-upgrade/README.md) updates the SDK to v1.9.1 and adds optional client-side discovery. The original comparisons below describe the versions examined at the time.
+[Item 189](189-mcp-upgrade/README.md) updates the SDK to v1.9.1 and adds optional client-side discovery. The original comparisons below describe the versions examined at the time.
 
 The rule, as for the sandbox: do what Codex does, unless the runner forces a difference.
 

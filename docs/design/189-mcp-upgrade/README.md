@@ -1,10 +1,10 @@
 # 189 · MCP, skills and plugin hooks
 
-- [research.md](research.md) compares the Go harness, MCP and Codex and proposes a sequence for [ledger item 189](../LEDGER.md#189--mcp-skills-and-plugin-hooks).
+[Research](research.md) compared the Go harness, MCP and Codex. [Item 189](../../ledger/LEDGER.md#done) shipped as part of [v1.24.0](../../releases.md#release-v1240).
 
 ## Implementation scope
 
-The owner selected the MCP SDK upgrade, a single filtered tool catalog, opt-in discovery, and reliability and performance checks. `ledger/189-mcp` was integrated locally into [item 196](../196-runtime/README.md) at `981c9fde`. Plugins and MCP background jobs are excluded. Grouped skills remain a research topic.
+The owner selected the MCP SDK upgrade, a single filtered tool catalog, opt-in discovery, and reliability and performance checks. `ledger/189-mcp` was integrated into [item 196](../196-runtime/README.md) at `981c9fde`. Plugins and MCP background jobs are excluded. Grouped skills remain a research topic.
 
 ## What changed
 

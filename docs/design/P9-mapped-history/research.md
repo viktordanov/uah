@@ -1,6 +1,8 @@
 # P9 · Memory-mapped history
 
-Researched at `1eafec5ec559120f715052573ea12bb20c3eae14` on 2026-12-16 for [P9](../../ledger/192-runtime-integration/results.md#history).
+Researched at `1eafec5ec559120f715052573ea12bb20c3eae14` on 2026-12-16 for [P9](../192-runtime-integration/results.md#history).
+
+The [implementation and measurements](README.md) followed this study. Memory mapping was an experiment.
 
 ## Summary
 

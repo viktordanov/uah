@@ -15,7 +15,7 @@ Stop and report a failed check. Get approval for a fix, then repeat the checks o
 
 ## Release checklist
 
-Copy this template to `docs/ledger/RELEASE-X.Y.md` for `vX.Y.Z`, including a patch release. Replace the version placeholders and write the public text below the marker. Finish edits to the tracked draft before testing the candidate. Keep later checkmarks, timings and run links in a scratch copy so progress updates never change the tested commit.
+The lead maintains the release draft on main. Keep implementation and pin changes in [isolated worktrees](ledger/AGENT-RULES.md#checkouts-and-records). Copy this template to `docs/ledger/RELEASE-X.Y.md` for `vX.Y.Z`, including a patch release. Replace the version placeholders and write the public text below the marker. Finish edits to the tracked draft before testing the candidate. Keep later checkmarks, timings and run links in a scratch copy so progress updates never change the tested commit.
 
 ```markdown
 # uah vX.Y.Z · release draft
@@ -140,6 +140,6 @@ gh release view "$tag" --json tagName,body,assets
 
 Follow [Homebrew and AUR](releasing-packages.md). Verify all four published archives by filename. Audit, upgrade and test Homebrew before pushing the tap. Leave only `PKGBUILD` and `.SRCINFO` staged on `minima` for the owner to sign.
 
-After verifying the tag, published notes and archives, replace links to the draft with the release URL and delete the draft in the ledger follow-up. Check `git grep -F "RELEASE-${version%.*}.md" -- '*.md'` for remaining references. Keep the measurements and reproduction steps. Review Memoria again. Remove owned scratch and accepted worktrees when they are no longer in use.
+After verifying the tag, published notes and archives, replace links to the draft with the release URL and delete the draft in the ledger follow-up. Check `git grep -F "RELEASE-${version%.*}.md" -- '*.md'` for remaining references. Keep measurements and reproduction steps with their [design study](design/performance.md). Link to the public result from the relevant ledger outcome. Review Memoria again. Remove owned scratch and accepted worktrees when they are no longer in use.
 
-Record the tags, commits, release links, workflow IDs and reruns, proxy and checksum results, measurements, package status, signing commands, gaps and local-only commits in the handoff. Include elapsed time for local checks, CI, packaging and distribution so the next release can target the longest wait.
+Record the tags, commits, release links, workflow IDs and reruns, proxy and checksum results, measurements, package status, signing commands, gaps and local-only commits in the handoff. See [past release evidence](releases.md) for examples. Include elapsed time for local checks, CI, packaging and distribution so the next release can target the longest wait.

@@ -1,10 +1,10 @@
 # UAH v1.24 local results
 
-[Try the build](handoff.md#try-it) · [What changed](#what-changed-in-core) · [Repeat the measurement](trial/method.md) · [Worktree map](../RUNTIME-VIEW.md)
+[Offline checks](README.md#repeat-the-offline-checks) · [What changed](#what-changed-in-core) · [Repeat the measurement](trial/method.md) · [Revisions](README.md#revisions-and-checks)
 
-**Keep the Go core separate and use the paired build for trial.** On a 10,002-record session, submit to the first model request fell from 275 to 203 ms. The full fork scenario allocated 476 MiB less. Opening the transcript still took about 34 ms. The largest gains are in replay, writing a child history and sending long follow-ups. Short conversations showed little change.
+**The trial supported keeping the Go runtime separate.** On a 10,002-record session, submit to the first model request fell from 275 to 203 ms. The full fork scenario allocated 476 MiB less. Opening the transcript still took about 34 ms. The largest gains are in replay, writing a child history and sending long follow-ups. Short conversations showed little change.
 
-These are local results from 2026-12-16 on an M4 Max with Go 1.27.5, two Go CPUs, AC power and a workspace-write sandbox. UAH `1eaf9e32` with uah-core v0.12.0 is the starting point. UAH `1eafb061` and core `1eafc93` use a temporary Go workspace. Both use uagent v0.10.0. The comparison includes the original product previews on both sides. The [updated preview](#current-main-and-checks) also includes the owner's Computer Use fix. A separate [handoff](handoff.md) covers exact versions, the local preview and the checks still required before publication.
+For the integrated build, use the [release comparison](release-checks.md#final-comparison-with-v1233). These are local results from 2026-12-16 on an M4 Max with Go 1.27.5, two Go CPUs, AC power and a workspace-write sandbox. UAH `1eaf9e32` with uah-core v0.12.0 is the starting point. UAH `1eafb061` and core `1eafc93` use a temporary Go workspace. Both use uagent v0.10.0. The comparison includes the original product previews on both sides. The [updated preview](#current-main-and-checks) also includes the owner's Computer Use fix. The [released build](release-checks.md#application-release) includes later changes.
 
 ## Product performance
 
@@ -119,7 +119,7 @@ Streaming compression saves about 11.9 MB in this warm 4 MiB case. It adds 0.62 
 
 A 32 MiB input could stay alive through the WebSocket continuation after clearing the adapter's input cache. Across [20 observations per build](trial/socket.csv), the median post-GC increase after that clear was 33,592,208 → 29,232 bytes. All three follow-ups in every observation still used the prior response. Median append time was 41.3 → 39.2 ms. The 1 MiB case kept its normal cached prefix.
 
-We discarded a two-pass digest that made the large append slower. The [accepted change](../RUNTIME-VIEW.md#worktree-map) checks an oversized prefix in one pass. This bounds the transport's reference to input. It does not bound every request field, output or application cache.
+We discarded a two-pass digest that made the large append slower. The [accepted change](README.md#revisions-and-checks) checks an oversized prefix in one pass. This bounds the transport's reference to input. It does not bound every request field, output or application cache.
 
 ## First visible answer
 
@@ -136,11 +136,11 @@ We discarded a two-pass digest that made the large append slower. The [accepted 
 
 All 360 pairs opened offline, generated once per submit and reused the connection on the follow-up. The 720 generations include no speculative requests. Missing-checkpoint restore dropped from 152 to 108 ms on the first submit. The cold answer arrived about 57 ms sooner on screen. There is little change with a valid checkpoint.
 
-The one-frame swings on short warm turns are inconclusive. The [earlier study](../../design/P10-resume-latency/research.md) guided a separate 100-pair socket repeat per build during development. A warm tail difference did not persist. Only the artificially delayed handshake was consistently expensive compared with normal connection setup. Keep existing session reuse. Neither login nor a cold OS file cache was timed.
+The one-frame swings on short warm turns are inconclusive. The [earlier study](../P10-resume-latency/research.md) guided a separate 100-pair socket repeat per build during development. A warm tail difference did not persist. Only the artificially delayed handshake was consistently expensive compared with normal connection setup. Keep existing session reuse. Neither login nor a cold OS file cache was timed.
 
 ## History
 
-Keep the borrowed line reader and evict decoded pages outside the working window. The [mapping study](../../design/P9-mapped-history/research.md) found similar allocation with a reusable reader and a mapping. A live log can be shortened. The reader needs no mapped window to invalidate.
+Keep the borrowed line reader and evict decoded pages outside the working window. The [mapping study](../P9-mapped-history/research.md) found similar allocation with a reusable reader and a mapping. A live log can be shortened. The reader needs no mapped window to invalidate.
 
 The [UI traversal](trial/history.csv) used the same files in paired processes. The ordered search keys, sampled terminal frames and return to the original tail matched. Median values below cover five processes per build and size.
 
@@ -226,4 +226,4 @@ After PR #18 landed, we merged the Computer Use idle reset fix into the integrat
 
 The clean preview revision passed the readonly build, the complete UAH race suite (57 packages with tests) and golangci-lint v2.15.0 on macOS and with `GOOS=linux`. Go built the test binaries in the local workspace. For the sandbox test only, the test process disabled that workspace so its own temporary modules could build. The separate runner, headless demo and two isolated interactive terminals all passed. Documentation and its review records follow the tested code.
 
-The [release handoff](handoff.md#release-only-after-approval) describes the remaining checks with published pins and no workspace.
+For the final checks use the [release record](release-checks.md#application-release).

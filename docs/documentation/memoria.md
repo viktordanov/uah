@@ -3,13 +3,15 @@
 [Memoria](https://github.com/viktordanov/rs-memoria) connects each README to the files it covers and reports when a README needs review.
 Use the same Memoria executable version as CI (currently 0.9.2, configuration `version = 3`). From the repository root, run `scripts/memoria-pin check` to check the installed version and the documentation. The wrapper needs Python 3 and reads the [managed workflow record](../../.github/memoria-workflows/memoria.yml.json). It stops before running a command with the wrong version. Use `scripts/memoria-pin` in place of `memoria` throughout the review loop.
 
-To change the pin, use the new binary to run `memoria integrations github upgrade --apply`, then check the workflow and its record together. The managed agent skill (`memoria agent install --target claude`) contains the full review contract.
+To change the pin, use the new binary to run `memoria integrations github upgrade --apply`, then check the workflow and its record together. The review packet specifies exactly what to read.
 
 ## Which README covers a file
 
-A README covers every selected file in its own folder and below it. It stops covering a subfolder only when it links to or imports a README in that subfolder: a handoff.
-The root README links every other README, so each module's README alone covers the module's files. A nested README without that link makes both READMEs pending for an edit there, and `memoria status` reports it as `handoff_absent`.
-`docs/README.md` covers all of `docs/`. The design records and the documentation rules have no Memoria markers, so they are not tracked documents. A marker in one of them would make it a tracked document of its own.
+A README covers selected files in its own folder and below it. It stops covering a subfolder only when it links to or imports a README in that subfolder: a handoff.
+The root README hands off to the package READMEs and [docs index](../README.md). The index covers the ledger, local rules, design records and release history. It hands off the [architecture](../architecture/README.md) and study folders to their linked READMEs. [Make and verify a change](../agents/changes.md) opts in separately with markers.
+
+A ledger change can make the docs index pending even when its description is still accurate. Review that file against the change. A new evidence folder with a README needs a link in its parent index. Keep `files=` paths current when material moves. A current lock establishes review of these inputs. It cannot certify that a design shipped or that a ledger condition passed.
+
 A section's `files=` must name files that its README covers, never another README or a file in a handed-off folder.
 The root [configuration](../../memoria.toml) normally excludes Go tests and fixtures. It includes the agent benchmark’s task definitions, setup scripts, generators, services and MCP server. The [performance guide’s local configuration](../../tools/perf/README.memoria.toml) includes the drivers for concurrent processes and runtime benchmarks. These files implement documented commands. Changes to them trigger a review of the owning guide.
 
@@ -55,5 +57,5 @@ Run `memoria guidance --changed` to list the READMEs reviewed under older guidan
 
 ## Adding a README
 
-Add a README only for a reader who needs a contract of its own. Give it a `summary` export, link it from the code map in the root README (the handoff), and run `memoria render README.md`.
+Add a README only for a reader who needs a contract of its own. Give it a `summary` export, link it from the README responsible for that directory (the handoff), and render affected imports. For study folders, link from `docs/README.md`.
 Then follow the review loop.

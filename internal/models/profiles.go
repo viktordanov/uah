@@ -20,7 +20,7 @@ package models
 //     OpenAI's reasoning guide
 //     (https://developers.openai.com/api/docs/guides/reasoning); not
 //     measured by uah.
-//   - B3: the fix of B3 on the Bugs list (docs/ledger/BUGS-VIEW.md),
+//   - B3: docs/design/compaction-quality/README.md,
 //     fix/compaction-bugs 1eaf0e40: on gpt-6.2-astra, the median of the
 //     usage's per-item attribution on the owner's six sessions is 32 bytes
 //     of encrypted content for each reasoning token. The estimate uses it

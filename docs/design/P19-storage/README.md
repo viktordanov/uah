@@ -1,6 +1,6 @@
 # P19 · Filesystem checks and session queries
 
-[Ledger](../LEDGER.md#p19--filesystem-checks-and-session-queries) · [Session index](../../../internal/store/README.md) · [Medians](medians.csv)
+[Ledger](../../ledger/LEDGER.md#done) · [Session index](../../../internal/store/README.md) · [Medians](medians.csv)
 
 On every open, uah still checks every run summary. Another process can rewrite a summary in place without touching either directory timestamp. A shortcut based on those timestamps could show old runs and search results.
 

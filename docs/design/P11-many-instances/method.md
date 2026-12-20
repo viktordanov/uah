@@ -1,6 +1,6 @@
 # Repeating P11
 
-[Interpretation](README.md) · [Local builds](../../ledger/192-runtime-integration/handoff.md#rebuild-the-cli) · [Concurrent process test](../../../tools/perf/README.md#compare-concurrent-processes)
+[Interpretation](README.md) · [Local builds](../192-runtime-integration/README.md#rebuild-the-cli) · [Concurrent process test](../../../tools/perf/README.md#compare-concurrent-processes)
 
 2026-12-17 · macOS arm64, Apple M4 Max, Go 1.27.5, `GOMAXPROCS=2` per process. One build or measurement group at a time. All inputs were generated locally. The model was scripted on loopback. Keep the fixture, environment and machine load as similar as possible. Compare the same binary twice to gauge noise.
 
@@ -59,7 +59,7 @@ The two medium runs using the original server each cost about 7–8% more CPU wi
 
 ## Separate process cost from Go heap
 
-[Embedded measurements](trial/embedded.csv) compare `1eafa82a` and `43fe09e7`, which bracket the runtime changes before v1.23.3 alignment. Follow the [fixed template procedure](../../ledger/192-runtime-integration/trial/method.md#controls-with-the-same-recorded-inputs). Measure `load` for all sizes and run each `memory/<size>` separately with `-count 1`. Each A/B pair uses identical server code. Compare allocation numbers only within a pair.
+[Embedded measurements](trial/embedded.csv) compare `1eafa82a` and `43fe09e7`, which bracket the runtime changes before v1.23.3 alignment. Follow the [fixed template procedure](../192-runtime-integration/trial/method.md#controls-with-the-same-recorded-inputs). Measure `load` for all sizes and run each `memory/<size>` separately with `-count 1`. Each A/B pair uses identical server code. Compare allocation numbers only within a pair.
 
 The memory case collects before three streamed turns, waits two seconds, then measures retained heap and footprint. It collects again for the live heap. Values are deltas above the open session. A combined pilot gave a negative delta on the smallest history after a large load. The table uses fresh processes for every memory observation so earlier cleanup cannot affect it. In raw JSON, `commit` names the working directory when the probe ran. Use the build identities here and the binary metadata in the trial folder to identify the code under test.
 

@@ -1,6 +1,6 @@
 # Compaction strategies: experiments
 
-Status: planned, 2026-12-02 (ledger item 164). Follows [compaction](compaction.md) and ledger items 69, 70 and 163.
+Item 164 closed on 2026-12-04. The [quality study](compaction-quality/README.md) records the outcomes and the limit chosen for v1.19.0. The sections below preserve the original hypotheses and decision rules from 2026-12-02.
 
 1. [The question](#the-question)
 2. [What the data says](#what-the-data-says)
@@ -12,7 +12,7 @@ Status: planned, 2026-12-02 (ledger item 164). Follows [compaction](compaction.m
 8. [Measures and decision rules](#measures-and-decision-rules)
 9. [Results](#results)
 10. [One strategy in the architecture](#one-strategy-in-the-architecture)
-11. [Done when](#done-when)
+11. [Original targets](#original-targets)
 
 ## The question
 
@@ -175,9 +175,11 @@ A small history, three tool calls each followed by two reasoning items (effort h
 
 ## One strategy in the architecture
 
-Today a compaction's logic is spread over `compactrun.go` (when to compact and the fallback order), `elide.go`, `keep.go` and `compactremote.go`, and `evalrun` builds its strategies from the same functions in its own way. The target is one `compaction.Strategy`: it takes the history, the latest record, and an environment (the window, the limit, a summarizer), and returns the next record. `Apply` rewrites a request from a record, as now. The engine's compactor decides only when to compact, and it and `evalrun` run the same strategy code. A strategy can then change, or a new one can come in, in isolation, measured by the harness before it is the default. This refactor comes first and changes no behavior; the existing tests prove that.
+Today a compaction's logic is spread over `compactrun.go` (when to compact and the fallback order), `elide.go`, `keep.go` and `compactremote.go`, and `evalrun` builds its strategies from the same functions in its own way. The target is one `compaction.Strategy`: it takes the history, the latest record, and an environment (the window, the limit, a summarizer), and returns the next record. `Apply` rewrites a request from a record, as now. The engine's compactor decides only when to compact, and it and `evalrun` run the same strategy code. A strategy can then change, or a new one can come in, in isolation, measured by the harness before it is the default. See the [current strategy contract](../../internal/compaction/README.md).
 
-## Done when
+## Original targets
+
+The study did not demonstrate every target below. S1c used more tokens. After the [task comparison](compaction-quality/e6.md) of 850 and 4,000 tokens, v1.19.0 shipped a larger 8,000-token cap (`1eaf8461`).
 
 - The chained harness and the six sessions give round-by-round numbers for every strategy above.
 - One strategy beats uah automatic and Codex remote on probe quality at round 3 and later, with no more tokens after and no more compactions per session.
