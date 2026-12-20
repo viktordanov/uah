@@ -263,8 +263,10 @@ This repository's own [.uah/config.toml](.uah/config.toml) is a working project 
 
 ---
 
-<!-- memoria:section id="development" files="AGENTS.md scripts/memoria-pin scripts/release-check.sh .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
+<!-- memoria:section id="development" files="AGENTS.md CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/bug.md .github/ISSUE_TEMPLATE/idea.md .github/workflows/pr-description.yml scripts/memoria-pin scripts/release-check.sh .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
 ## Development
+
+See [Contributing](CONTRIBUTING.md) to report a bug, suggest an idea or open a pull request. Drafts are welcome. For a PR ready for review, fill in **Change** and **Checks** in the [template](.github/pull_request_template.md).
 
 Start with the [agent index](AGENTS.md), [trace a turn through the modules](docs/agents/modules.md) or [make and verify a change](docs/agents/changes.md).
 

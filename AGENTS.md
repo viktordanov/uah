@@ -6,6 +6,7 @@ uah is a Go terminal harness. Start with `git status -sb` and the task’s base 
 | --- | --- |
 | Who owns this behavior? | [Trace a turn](docs/agents/modules.md) for the call path, package boundaries and a test for each area. |
 | How do I change it and know I’m done? | [Make and verify a change](docs/agents/changes.md) for isolation, focused checks, review and Memoria. |
+| How do I open a PR? | [Contributing](CONTRIBUTING.md) and the [PR template](.github/pull_request_template.md). Report only checks you ran and identify anything left for the maintainer. |
 | What should I measure or refresh? | [Tools and maintenance](tools/README.md) for local performance, paid comparisons, model updates and package checks. |
 | How do I release it? | [Release uah](docs/releasing.md) for library pins, checks, tags and packages. |
 

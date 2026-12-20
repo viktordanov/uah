@@ -1,0 +1,46 @@
+name: PR description
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  description:
+    name: PR description
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check the two required sections
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import sys
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              body = json.load(event)["pull_request"]["body"] or ""
+          # Ignore the template's prompts, including its optional handoff example.
+          body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.DOTALL)
+          missing = {
+              "## change": "Under ## Change, describe what changes and why.",
+              "## checks": "Under ## Checks, give results or explain what you skipped.",
+          }
+          section = ""
+          for line in body.splitlines():
+              line = line.strip().casefold()
+              if line.startswith(("# ", "## ")):
+                  section = " ".join(line.split())
+              elif line not in {"todo", "tbd", "n/a"} and any(c.isalnum() for c in line):
+                  missing.pop(section, None)
+
+          if missing:
+              for message in missing.values():
+                  print(f"::error::{message}")
+              sys.exit("Edit the PR description or keep the PR as a draft. See CONTRIBUTING.md.")
