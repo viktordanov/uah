@@ -175,7 +175,7 @@ These are parked choices. The owner decides when to promote one.
 
 **Progress.**
 - 2026-12-20 · `chore/contributor-guide` (`1eafda83`, `1eaf190b` off `1eafdb0e`) in `~/Projects/Code/uah-worktrees/contributor-guide` is clean and unmerged. See `git show 1eaf190b:CONTRIBUTING.md`. Inspected draft guard, triggers and templates and reran eight offline body cases. Hosted enforcement unverified. No branch protection changed.
-- 2026-12-20 · On approval, port the PR pointers into main’s `AGENTS.md` and `README.md`. Repeat the Memoria review on that tree. Draft #25 is independent.
+- 2026-12-21 · `git merge-tree --write-tree 1eaf4c4f 1eaf190b` reported conflicts in `AGENTS.md`, `README.md` and `memoria.lock`. On approval, keep main’s routes, port the PR links and repeat the [Memoria review](../documentation/memoria.md#review-loop). Draft #25 is independent.
 
 ## Parked work
 
