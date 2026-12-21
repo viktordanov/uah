@@ -20,6 +20,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
 | 200 | Tune the default prompt and terminal visuals | researching | Research: compare Codex templates and separate UAH requirements from changes worth testing. |
 | 201 | Reclaim historical usage space | ready | Agent: implement preview and opt-in cleanup with recovery tests for both logs. |
+| 202 | Evaluate agent delegation | researching | Research: GPT-6.3 Astra max, compare UAH with Claude Code subagents and teams. |
 
 ## Direction
 
@@ -32,7 +33,6 @@ These are parked choices. The owner decides when to promote one.
 - Compare a small model choosing per-turn effort against adaptive effort, including latency and cost (P7).
 - Replace default Codex instruction and skill sharing with a one-time `uah import codex` and `codex_home = true` for continued sharing.
 - Consider a history rewrite with generic names, a backup and moved tags (2026-09-29). No rewrite or tag movement is authorized.
-- [Subagents](../design/subagents.md) could support stopping an idle parent’s child and Codex v2 tools, `items`, `fork_context` and completion notifications.
 - Revisit API-key reviewer model selection and restarting the reviewer at 100,000 tokens (122).
 - Consider denial feedback and a session approval cache. The [hook allow](../../internal/approval/README.md) currently wins over `approval_policy = "never"`. Should that order change?
 - [MCP](../design/mcp.md) subscriptions and template mentions remain options. Grouped skills remain research. The owner excluded plugins and MCP background jobs from 189.
@@ -219,6 +219,17 @@ These are parked choices. The owner decides when to promote one.
 
 **Progress.**
 - 2026-12-21 · Promoted from Later. The [synthetic trial](199-usage-logs/legacy.md) saved 699,462 bytes. [Current cleanup](../../cmd/uah/sessionsprune.go) covers only caches and scratch. Use `ledger/201-usage-prune` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-201-usage-prune`.
+### 202 · Evaluate agent delegation
+
+**Intent.** Check how effectively UAH delegates today. Study Claude Code subagents and agent teams for ways to improve efficiency. Research only.
+
+**Done when.**
+- [ ] Evidence distinguishes how UAH currently delegates and coordinates from what its tools allow.
+- [ ] A sourced comparison identifies when Claude Code’s team model helps and what it costs.
+- [ ] The study ranks practical improvements and explains how to measure them.
+
+**Progress.**
+- 2026-12-21 · Revisit [the original study](../design/subagents.md), [current behavior](../../internal/agents/README.md) and 140. Earlier possibilities included idle-parent cancellation, Codex v2 tools, `items`, `fork_context` and completion notifications. Verify today’s gaps before recommending work.
 
 ## Parked work
 
