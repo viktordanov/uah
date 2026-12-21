@@ -17,7 +17,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
 | 198 | Refresh MCP access after login | ready | Agent: trace a login in another terminal through the running session’s next tool catalog. |
-| 199 | Stop quadratic usage logs | ready | Agent: reproduce both logs, fix in core and verify against the embedded host. |
+| 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
 
 ## Direction
 
@@ -179,12 +179,15 @@ These are parked choices. The owner decides when to promote one.
 **Intent.** Fix [#26](https://github.com/viktordanov/uah/issues/26). Stop writing the whole context’s per-item usage on every turn. Leave the implementation for the owner’s morning merge.
 
 **Done when.**
-- [ ] With the same growing context, doubling turns roughly doubles the bytes in both new session and event logs.
-- [ ] Old histories resume and [tool estimates](../../internal/compaction/estimate.go) and token totals survive in new runs.
+- [x] With the same growing context, doubling turns roughly doubles the bytes in both new session and event logs.
+- [x] Old histories resume and [tool estimates](../../internal/compaction/estimate.go) and token totals survive in new runs.
 
 **Progress.**
 - 2026-12-21 · The reporter measured 349 MB of raw usage in a 367.5 MB history and 346 MB more in events. [Core v0.16.0](https://github.com/viktordanov/uah-core/blob/v0.16.0/harness/llm/responsesapi/response.go#L28) carries `attribution.items`. Keep `attribution.request_fields.tools.input_tokens` for [resume](../../internal/engine/embedded/resume.go) and [compaction](../../internal/engine/embedded/compact.go). Operation capture retention is separate.
-- 2026-12-21 · Core `ledger/199-usage-logs` at `~/Projects/Code/uah-worktrees/core-199-usage-logs` starts from `1eafb929`. Compare both hosts before changing the public pin.
+- 2026-12-21 · Local core `ledger/199-usage-logs` (`1eaf14fd` off `1eafb929`) in `~/Projects/Code/uah-worktrees/core-199-usage-logs` filters only new records. `TestRunOmitsPerItemAttributionFromSessionAndEvents` failed on both logs before and passes now. Direct responses retain the map.
+- 2026-12-21 · Loopback Codex, four more synthetic items per turn, 64 → 128 turns. UAH session plus events grew 3.51 → 13.60 MB before and 165 → 325 kB after. Each log grew 1.97× after. Standalone logs grew 2.00× each.
+- 2026-12-21 · At 2,367 synthetic items, raw usage fell from 476,095 to 318 bytes per log entry. Both hosts resumed old histories with byte-identical prefixes. [Tool counts](../../internal/compaction/estimate_test.go) stayed at 217 on all 778 responses in both logs.
+- 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
 
 ## Parked work
 
@@ -201,7 +204,7 @@ Outcomes and commit references are historical. See [release evidence](../release
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
-| 2026-12-21 | 197 | [Contributor guide and PR checks](../../CONTRIBUTING.md) | Integrated `1eaf8ac0` and fixed fenced compiler output in `1eaf97c8`. Drafts welcome. Verified 30 offline cases. A hosted ready PR remains unobserved. |
+| 2026-12-21 | 197 | [Contributor guide and PR checks](../../CONTRIBUTING.md) | Drafts welcome, ready PRs checked. 30 offline cases passed (`1eaf8ac0`, `1eaf97c8`). [CI](https://github.com/viktordanov/uah/actions/runs/50712454014) and [docs](https://github.com/viktordanov/uah/actions/runs/50712453946) green. Hosted PR trigger unverified. |
 | 2026-12-18 | P19 | [Filesystem checks and session queries](../design/P19-storage/README.md) | Read summary stamps from a compact index and skip unnecessary sorting (`1eafd60b`). |
 | 2026-12-18 | P18 | [Concurrent turns and history costs](../design/P18-workers/README.md) | Batch search updates and reduce peak memory after idle (UAH `1eaf515f`, core `1eaf1fa`). |
 | 2026-12-18 | P17 | [Session loading and history reuse](../design/P17-resume/README.md) | Load the picker before setup, query selected IDs and cache hidden entries (`1eafdfa0`). |
