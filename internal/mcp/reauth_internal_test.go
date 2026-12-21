@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -114,4 +116,74 @@ func TestRequestsShareLoginCheck(t *testing.T) {
 		require.ErrorContains(t, <-pending, "not running")
 		close(store.gate)
 	})
+}
+
+// A late 401 for a request using token A must not invalidate token B.
+// A rejection of B itself still requires another login.
+func TestLoginRejectionDuringRefresh(t *testing.T) {
+	for _, order := range []string{"before", "after", "during stalled refresh"} {
+		t.Run(order, func(t *testing.T) {
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			endpoint := newRecorder(t, false, func(w http.ResponseWriter, _ *http.Request) {
+				close(entered)
+				<-release
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"access_token":"fresh","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`)
+			})
+			store := &FileStore{Path: filepath.Join(t.TempDir(), "login.json")}
+			c := Credentials{ServerName: "remote", ServerURL: endpoint.URL, ClientID: "test", TokenURL: endpoint.URL + "/token",
+				AccessToken: "original", RefreshToken: "initial", ExpiresAt: time.Now().Add(-time.Hour).UnixMilli()}
+			require.NoError(t, store.Save(c))
+			a := newStoredAuth(c.ServerName, c.ServerURL, Options{Credentials: store, Logger: discard})
+			source, err := a.TokenSource(t.Context())
+			require.NoError(t, err)
+			reject := func(token string) {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodPost, endpoint.URL, nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				resp := &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody, Header: http.Header{"Www-Authenticate": {`Bearer realm="fixture"`}}}
+				require.ErrorIs(t, a.Authorize(t.Context(), req, resp), ErrNeedsLogin)
+			}
+			if order != "after" {
+				reject("original")
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := source.Token()
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("refresh did not start")
+			}
+			if order == "during stalled refresh" {
+				c.AccessToken = "external"
+				c.ExpiresAt = time.Now().Add(time.Hour).UnixMilli()
+				require.NoError(t, store.Save(c))
+				checked := make(chan bool, 1)
+				go func() { checked <- a.loginChanged() }()
+				select {
+				case changed := <-checked:
+					require.True(t, changed)
+				case <-time.After(2 * time.Second):
+					t.Error("checking the new login waited on a blocked refresh")
+				}
+			}
+			unblock()
+			require.NoError(t, <-done)
+			if order == "after" {
+				reject("original")
+			}
+			require.True(t, a.loginChanged(), "a fresh request can use the replacement")
+			if order != "during stalled refresh" {
+				reject("fresh")
+				reject("original") // another delayed failure cannot revive a rejected token
+				require.False(t, a.loginChanged(), "the latest login was also rejected")
+			}
+		})
+	}
 }
