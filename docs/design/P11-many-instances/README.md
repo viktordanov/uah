@@ -1,6 +1,6 @@
 # P11 · Running many UAH processes
 
-[Integration checks](../../ledger/192-runtime-integration/release-checks.md) · [Run the comparison](../../../tools/perf/README.md#compare-concurrent-processes) · [Methods and raw samples](method.md) · [Local trial](../../ledger/192-runtime-integration/handoff.md#try-it)
+[Integration checks](../192-runtime-integration/release-checks.md) · [Run the comparison](../../../tools/perf/README.md#compare-concurrent-processes) · [Methods and raw samples](method.md) · [Local trial](../192-runtime-integration/README.md#repeat-the-offline-checks)
 
 **Sixteen workers with long histories used 1.12 GiB less memory at idle than on v1.23.3.** The largest savings came from releasing completed runs. For short-lived commands, deferring Unicode tables cut startup by about 12 ms.
 
@@ -75,4 +75,4 @@ A small Rust scanner read the same in-memory log in 17.0 ms versus Go's 27.6 ms.
 - **Core** · All 21 packages with tests passed a fresh standalone race run. Formatting, vet and the runner build passed. The embedded engine matched the separate runner, resumed its saved session and recovered interrupted commands in both directions.
 - **Trial** · Isolated terminal runs covered `/btw` follow-ups and return to the main conversation on short and long histories. The goal output matched the file. The compaction test kept both tool results exactly once through restart. The 197-run resume used one model request.
 - **Portability** · The CLI built with CGO disabled for macOS and Linux on arm64 and amd64. Only the macOS arm64 build ran here. The other three checks verified the binary formats.
-- **Scope** · Synthetic sessions, loopback services and local checks only. No live account, owner session or desktop input. This follow-up used focused regression checks and a local code review. No additional paid review or public CI run. See the [handoff](../../ledger/192-runtime-integration/handoff.md#release-only-after-approval) for the remaining release checks.
+- **Scope** · Synthetic sessions, loopback services and local checks only. No live account, owner session or desktop input. This follow-up used focused regression checks and a local code review. No additional paid review or public CI run. The [release checks](../192-runtime-integration/release-checks.md#application-release) cover the final build.

@@ -1,6 +1,6 @@
 # Performance before v1.24
 
-Measured 2026-12-16 for [192](../RUNTIME-VIEW.md). **Start with replay and shell state.** The large fork allocated 1.26 GiB across the operation. Its sampled peak heap was 472 MiB. On a large resume, half the sampled allocation bytes passed through shell state decoding. Count how often each operation is decoded before changing the parser.
+Measured 2026-12-16 for [192](README.md). **Start with replay and shell state.** The large fork allocated 1.26 GiB across the operation. Its sampled peak heap was 472 MiB. On a large resume, half the sampled allocation bytes passed through shell state decoding. Count how often each operation is decoded before changing the parser.
 
 ## What was measured
 
@@ -154,4 +154,4 @@ bench_core "$CORE_FINAL" core-final
 
 4. Check for identical case and metric sets before interpreting results. [Compare](../../../tools/perf/perf/compare.go) only sees common metrics. Verify run and record counts, request counts and sizes, tool results and fixture shape. Report changes in log bytes. Require 12 matching core cases × 5 observations including allocations, with any additional cases listed separately.
 5. The built-in alarm needs both **more than 25%** and the absolute floor, e.g. more than 5 ms latency, 30 ms CPU, 1 MiB or 200 wakeups. Exit 3 triggers investigation. For every alert **and** claimed win, repeat the affected cases in the same balanced order, substituting final for start and start for main. Keep all groups. Compare medians, spread and tails where available. Treat a gain smaller than run-to-run variation or dependent on execution order as inconclusive.
-6. Reprofile affected cases on both sides. Report absolute values and deltas for time, total allocation, peak and live heap, syncs, request bytes, leaked resources, RSS and faults where measured. Preserve correctness checks alongside the numbers. A repeated unexplained regression, lost data, leaked side text or repeated tool effect blocks the change regardless of thresholds. Archive the final comparison under 192 before [cleanup](plan.md#cleanup).
+6. Reprofile affected cases on both sides. Report absolute values and deltas for time, total allocation, peak and live heap, syncs, request bytes, leaked resources, RSS and faults where measured. Preserve correctness checks alongside the numbers. A repeated unexplained regression, lost data, leaked side text or repeated tool effect blocks the change regardless of thresholds. See the [final comparison](release-checks.md#final-comparison-with-v1233).

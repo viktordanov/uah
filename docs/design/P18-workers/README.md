@@ -1,6 +1,6 @@
 # P18 · Concurrent turns and history costs
 
-[Ledger](../LEDGER.md#p18--concurrent-turns-and-history-costs) · [Session loading study](../../design/P17-resume/README.md) · [Compare concurrent processes](../../../tools/perf/README.md#compare-concurrent-processes)
+[Ledger](../../ledger/LEDGER.md#done) · [Session loading study](../P17-resume/README.md) · [Compare concurrent processes](../../../tools/perf/README.md#compare-concurrent-processes)
 
 1. [Worker comparison](#worker-comparison)
 2. [Picker and SQLite](#picker-and-sqlite)
@@ -48,7 +48,7 @@ Peak memory during follow-ups fell 12–17%. First-turn peaks changed by less th
 
 ## Picker and SQLite
 
-On generated data with 4,226 runs, the startup picker was timed in separate detached tmux servers. Both binaries include the [P17 picker cache](../../design/P17-resume/README.md#skipping-unchanged-hidden-entries). The first frame accepts a filter. The wait ends when session rows appear. No chat was selected. The launch order alternates across pairs.
+On generated data with 4,226 runs, the startup picker was timed in separate detached tmux servers. Both binaries include the [P17 picker cache](../P17-resume/README.md#skipping-unchanged-hidden-entries). The first frame accepts a filter. The wait ends when session rows appear. No chat was selected. The launch order alternates across pairs.
 
 | Time after the first frame | Pairs | Original | Batched |
 | --- | ---: | ---: | ---: |

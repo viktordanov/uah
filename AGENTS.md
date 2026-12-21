@@ -1,12 +1,16 @@
 # Working on uah
 
-uah is a Go terminal harness. Start with `git status -sb` and the task’s base branch. Preserve existing edits. Before editing, read the latest relevant diff and the test that demonstrates the behavior.
+Start with `git status -sb` and the task’s base branch. Preserve existing edits. Before editing, read the latest relevant diff and the test for the behavior.
 
-| Question | Read |
+| When you need… | Read |
 | --- | --- |
-| Who owns this behavior? | [Trace a turn](docs/agents/modules.md) for the call path, package boundaries and a test for each area. |
-| How do I change it and know I’m done? | [Make and verify a change](docs/agents/changes.md) for isolation, focused checks, review and Memoria. |
-| What should I measure or refresh? | [Tools and maintenance](tools/README.md) for local performance, paid comparisons, model updates and package checks. |
-| How do I release it? | [Release uah](docs/releasing.md) for library pins, checks, tags and packages. |
+| Purpose, constraints or a decision | [Project model](docs/design/model.md) |
+| The current path, owner or test | [Architecture](docs/architecture/README.md) and [package contracts](README.md#code-map) |
+| Open work, evidence or the next actor | [Ledger](docs/ledger/LEDGER.md) in the `main` checkout |
+| Checkout, engineering and safety rules | [Local rules](docs/ledger/AGENT-RULES.md) and [verification](docs/agents/changes.md) |
+| Opening a PR | [Contributing](CONTRIBUTING.md) and the [PR template](.github/pull_request_template.md). Report the checks you ran, failures and any help needed. |
+| Benchmarks, model updates or packaging | [Tools](tools/README.md) and [release guide](docs/releasing.md) |
 
-Use the [package map](README.md#code-map) for detail on the affected module. Read the [agent rules](docs/ledger/AGENT-RULES.md). Use the owner’s current brief for scope, review limits and publishing authority. Keep experiments in disposable homes. Never inspect credentials or drive the owner’s desktop.
+Use `ctx cat @me/index` and `ctx cat @me/method/start` for the shared workflow. Use `@me/skills/grill` for consequential choices, `@me/skills/ledger` for tracked work and `@me/skills/reflect` at close. For status, see `@me/skills/ledger#status.md`. Contributors without CTX can use the local references directly.
+
+The lead maintains the ledger on main. Locate it with `git worktree list`. Implement in isolated sibling worktrees. The owner’s brief sets scope, review limits and publishing authority. Keep experiments in disposable homes. Never inspect credentials or drive the owner’s desktop.

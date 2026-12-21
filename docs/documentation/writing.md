@@ -5,7 +5,7 @@ Address the reader directly only in instructions.
 
 ## Start with the reader
 
-uah is the interactive harness on top of uagent: sessions, the embedded engine, instructions, configuration, hooks, and a TUI. Keep that framing visible, and keep uagent's own guards described in uagent.
+uah owns the interactive and headless product. Use the [runtime boundary](../design/model.md#runtime-boundary) when describing the embedded host. The uagent supervisor and its guards belong to uah-core. Cite the core version for runtime claims.
 The root README is written for someone deciding to use uah and getting started: what it is, where to start, install, keys, what carries over from Codex and Claude Code, context preparation, configuration, development, and a code map that links every package README.
 Task guides live in `docs/guide.md`, and how each part works lives in its package README; the root README links to them rather than repeating them.
 Design and decision records live in `docs/design`; the root README links to them rather than repeating them.

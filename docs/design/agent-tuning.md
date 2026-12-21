@@ -1,8 +1,8 @@
 # Agent tuning: uah against Codex
 
-Status: a running record, added to with each benchmark run.
+These dated experiments record the tasks and settings used in each comparison. The [benchmark guide](../../tools/agentbench/README.md) describes the current suite.
 
-This record collects every measurement made with the agent benchmark ([`tools/agentbench`](../../tools/agentbench/README.md)), what each experiment changed, and what was decided. It is the source for the performance part of release notes. Each experiment's raw results are in [`tools/agentbench/history`](../../tools/agentbench/history), one JSON line per run (local paths are shortened to `~` and `$TMPDIR`).
+For each release comparison, check what the experiment changed and which arms it kept. The [saved trials](../../tools/agentbench/history) hold one JSON line per run, with local paths shortened to `~` and `$TMPDIR`.
 
 ## Contents
 
@@ -20,7 +20,7 @@ This record collects every measurement made with the agent benchmark ([`tools/ag
 12. [Adaptive effort in chats](#adaptive-effort-in-chats)
 13. [Leaving subagents alone](#leaving-subagents-alone)
 14. [Decisions](#decisions)
-15. [Still running and next](#still-running-and-next)
+15. [Follow-up](#follow-up)
 16. [For release notes](#for-release-notes)
 
 ## How runs are measured
@@ -355,9 +355,9 @@ An earlier window, with the change before its last step (B), gave the same again
 | 2026-10-03 | Without network in the sandbox, `Bash`'s description tells the model that a network command, localhost included, fails there and should ask for `require_escalated` from the first try; the clause asking for separate calls in one response is left out, since it slowed tasks without network ([Network commands escalated up front](#network-commands-escalated-up-front)) | [106](../ledger/LEDGER.md#done) |
 | 2026-10-06 | Subagents are left alone: the completion notification goes into the parent's live run, `wait_agent` waits 4.5 minutes (at least 1) and says a timeout is normal, a child's status keeps every answer, a wait does not repeat an answer the parent was told, and the tool text says to message a running agent only with news from the user, an answer, or a failure ([Leaving subagents alone](#leaving-subagents-alone)) | [140](../ledger/LEDGER.md#done) |
 
-## Still running and next
+## Follow-up
 
-- Nothing is running. Next: adaptive effort's sticky rule for later user messages ([Adaptive effort in chats](#adaptive-effort-in-chats)), and a decision model for effort routing against adaptive effort ([ledger](../ledger/LEDGER.md#later)).
+[Adaptive effort in chats](#adaptive-effort-in-chats) records the sticky-rule trial. See [P7](../ledger/LEDGER.md#p7--an-agent-level-harness-and-improvement-loop) for the loop and [Later](../ledger/LEDGER.md#later) for model routing.
 
 ## For release notes
 
@@ -368,4 +368,4 @@ An earlier window, with the change before its last step (B), gave the same again
 - Escalations the model asks for together are reviewed together: four auto-reviews in one response now take about one review's time (3.5 s against 11.9 s), −24% wall time on that task, and an interrupt during reviews stops them at once.
 - Network commands go out of the sandbox on the first try: the `Bash` tool now tells the model that the sandbox blocks the network, localhost included, so it asks for the escalation up front instead of after a failed run. On a task of four API calls whose prompt does not mention the sandbox, −26% wall time and one model request fewer; no change on tasks without network.
 - Subagents are left alone: the main agent now hears that one finished during its own turn, waits instead of polling, and no longer messages running agents for status. On four subagent tasks × 8 against v1.9.5: no timed-out waits (39 of 90 before), 32% fewer parent requests while agents work, 11% fewer input tokens, the same pass rate and wall time.
-- The agent benchmark has 40 tasks, including a 27,000-line open-source repo, follow-up prompts, and a session long enough to compact ([ledger P7](../ledger/LEDGER.md#p7--an-agent-level-harness-and-improvement-loop), [agentbench](../../tools/agentbench/README.md)); its smoke run passed all 9 runs.
+- At the time of this comparison the agent benchmark had 40 tasks, including a 27,000-line open-source repo, follow-up prompts, and a session long enough to compact ([ledger P7](../ledger/LEDGER.md#p7--an-agent-level-harness-and-improvement-loop), [agentbench](../../tools/agentbench/README.md)); its smoke run passed all 9 runs.

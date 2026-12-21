@@ -1,6 +1,6 @@
 # Runtime integration for v1.24
 
-The owner selected the combined Go build for local integration. The tables below describe the measured builds. [Release notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) · [Runtime view](../RUNTIME-VIEW.md) · [Earlier stages](results.md)
+The owner selected the combined Go build for local integration. The tables below describe the measured builds. [Release notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) · [Revisions](README.md#revisions-and-checks) · [Earlier stages](results.md)
 
 ## Library releases
 
@@ -76,7 +76,7 @@ On 17 December 2026 the [process test](../../../tools/perf/README.md#compare-con
 
 These are medians of four groups per build on an Apple M4 Max running Go 1.27.5 with `GOMAXPROCS=2` per worker. In [the samples](trial/release-workers.csv), A is `before` and B is `after`. The order was BAABABBA for each size. `IdleMiB` and `FinalMiB` are the sums of physical footprints two seconds after the first and second answers. Sampling can miss brief peaks. CPU excludes the parent and local server. The Mac reported battery power during the short-session groups. Treat small timing differences as inconclusive.
 
-To repeat, use the [current driver](../../../tools/perf/perf/instances_internal_test.go) with absolute paths to both binaries. Repeat with `-instances-size small`. The [earlier measurements](results.md) and [concurrent worker trials](../../design/P16-scale/README.md) compare intermediate builds on different recordings. Their percentages do not add to these results.
+To repeat, use the [current driver](../../../tools/perf/perf/instances_internal_test.go) with absolute paths to both binaries. Repeat with `-instances-size small`. The [earlier measurements](results.md) and [concurrent worker trials](../P16-scale/README.md) compare intermediate builds on different recordings. Their percentages do not add to these results.
 
 ```sh
 GOWORK=off GOMAXPROCS=2 go test -mod=readonly -count=1 -v \

@@ -1,6 +1,6 @@
 # P13–P16 · Concurrent workers
 
-[Integration checks](../../ledger/192-runtime-integration/release-checks.md) · [Method and samples](method.md) · [P12 comparison build](../P12-allocations/README.md)
+[Integration checks](../192-runtime-integration/release-checks.md) · [Method and samples](method.md) · [P12 comparison build](../P12-allocations/README.md)
 
 **Keep the Go changes and stop here.** The largest savings came from reusing rendered text during streaming and releasing input between large prompts. Ordinary headless workers used about 2–3% less CPU in the four-turn groups. Some groups finished later or peaked higher. These results do not justify a rewrite or a claim that every response is faster.
 
@@ -18,7 +18,7 @@ The original P16 demo was temporary. Use the [concurrent process test](../../../
 go test -count=1 ./internal/tui/state ./internal/tui/bubble -run 'Stream|Side'
 ```
 
-The [runtime view](../../ledger/RUNTIME-VIEW.md) records the trial commits. The released application builds with `GOWORK=off` and the public uah-core tag.
+The [integration record](../192-runtime-integration/README.md#revisions-and-checks) records the trial commits. The released application builds with `GOWORK=off` and the public uah-core tag.
 
 ## What changes at scale
 
@@ -102,4 +102,4 @@ The [interruption tests](trial/interruptions.csv) covered 224 sessions in both d
 
 The combined CLI and offline demo passed local checks, including the full race suites, vet, rendering and memory limits. The two repositories with lint gates passed the pinned macOS and Linux lint configurations. No live model or external review was used in this round.
 
-The owner selected the combined build for local main. The [integration checks](../../ledger/192-runtime-integration/release-checks.md) record the released library versions, checksum verification and the new application pins. The [v1.24 release notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) include the comparisons.
+The owner selected the combined build for local main. The [integration checks](../192-runtime-integration/release-checks.md) record the released library versions, checksum verification and the new application pins. The [v1.24 release notes](https://github.com/viktordanov/uah/releases/tag/v1.24.0) include the comparisons.

@@ -46,7 +46,7 @@ reports=$(mktemp -d)
 go run ./tools/perf -compare "$reports/base.json" "$reports/candidate.json"
 ```
 
-Each invocation records a new workload. Check session size and request bytes, even when record counts match. For small differences, [compare two binaries on a shared fixture](#compare-concurrent-processes). The [runtime study](../../docs/ledger/192-runtime-integration/release-checks.md#matched-benchmarks-on-the-pins) shows how to investigate a warning.
+Each invocation records a new workload. Check session size and request bytes, even when record counts match. For small differences, [compare two binaries on a shared fixture](#compare-concurrent-processes). The [runtime study](../../docs/design/192-runtime-integration/release-checks.md#matched-benchmarks-on-the-pins) shows how to investigate a warning.
 
 Check the scenario names and metric sets first. The comparison sees only common metrics. A regression returns exit code 3 from the compiled harness. `go run` prints that exit status and exits with its own code.
 

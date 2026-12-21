@@ -2,7 +2,7 @@
 # Performance baseline for uah (ledger P20). Measures one or more revisions,
 # interleaved, and writes results.csv and summary.md to an output folder.
 #
-#   docs/ledger/P20-baseline/baseline.sh [-r ROUNDS] [-o OUT] [-q] REV [REV...]
+#   docs/design/P20-baseline/baseline.sh [-r ROUNDS] [-o OUT] [-q] REV [REV...]
 #
 # Each round runs every revision once; odd rounds go in the given order,
 # even rounds in reverse (A B, B A, ...), so drift in machine load falls on

@@ -2,6 +2,8 @@
 
 Researched at `1eafec5ec559120f715052573ea12bb20c3eae14` on 2026-12-16.
 
+The [paired measurements](../192-runtime-integration/results.md#first-visible-answer) came later. The overlap experiment below is a proposal.
+
 ## Summary
 
 uah reuses live connections, but a closed session loses its WebSocket and continuation. Measure the first visible answer after reopening, then try overlapping a single handshake with request preparation before considering any speculative upload. No timing or cost benefit has been established.

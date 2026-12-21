@@ -4,19 +4,21 @@
 Start with one observable behavior. Keep the failing example, fix it in the package that owns it and run the same check on the final revision.
 <!-- /memoria:export -->
 
+Read the [local rules](../ledger/AGENT-RULES.md) for checkout, privacy and commit boundaries. Use the [turn trace](../architecture/README.md) to choose the smallest relevant test.
+
 ## Test the change
 
 - For model input, script [fakellm](../../testing/fakellm/fakellm.go) and inspect the captured request. For session events, use [harnesstest](../../testing/harnesstest/harnesstest.go). For a display bug, exercise the reducer and rendered lines.
 - Isolate tests with `harnesstest.IsolatedMain`. For manual probes, set `UAH_HOME` on that invocation only. Use synthetic sessions for deletion tests. Leave shared caches and user data alone.
-- Run a focused check while editing, for example `go test -race -count=1 -run '^TestPreparedContextTransitions$' ./internal/engine/embedded`. Compare the same fixture before and after a performance change. For work that scales with the number of agents, [compare concurrent processes](../../tools/perf/README.md#compare-concurrent-processes) and record both idle memory and active CPU.
-- A [new setting](../../internal/config/newsettings.go) also needs the configuration reference, task guide, README and built-in customization skill. Run [`TestNewSettingsCoverNewKeys`](../../internal/config/newsettings_internal_test.go). Keep local module replacements on the experiment branch.
+- Run a focused check while editing, for example `go test -race -count=1 -run '^TestPreparedContextTransitions$' ./internal/engine/embedded`. Compare the same fixture before and after a performance change. Use the [performance record](../design/performance.md) to choose a baseline. For work that scales with the number of agents, [compare concurrent processes](../../tools/perf/README.md#compare-concurrent-processes) and record both idle memory and active CPU.
+- A [new setting](../../internal/config/newsettings.go) also needs the configuration reference, task guide, README and built-in customization skill. Run [`TestNewSettingsCoverNewKeys`](../../internal/config/newsettings_internal_test.go). Keep examples identical to the reference. Leave user configuration untouched. Keep local module replacements on the experiment branch.
 
 ## Finish and hand off
 
-1. Check `git diff <base>...HEAD` and any uncommitted changes. Fix demonstrated regressions and record why any finding was skipped. Verify corrections locally. Stop at the agreed review limit. Record unrelated ideas separately.
+1. Inspect `git diff <base>...HEAD`, uncommitted changes and `git log --format=%s <base>..HEAD`. For implementation work run `uah review --base main` on the final branch at normal effort, without `--fast`. Fix demonstrated regressions, verify corrections and explain skipped findings. Respect the owner’s review limit. Report any remaining gap.
 2. Run `scripts/memoria-pin review`. Follow the [packet procedure](../documentation/memoria.md#review-loop) in dependency order. Save packets outside the repository. Refresh the packet after any edit. Commit the generated `memoria.lock` with the change.
-3. Run the full race suite, native lint and documentation check below. On macOS also run `GOOS=linux golangci-lint run ./...`. Verify `go build ./...` and `git merge-tree --write-tree <base> HEAD` on the tested revision.
-4. Keep one change per commit, e.g. `fix(session): keep the queue ordered`. Record the branch, tested commit, behavior, checks, anything unverified and the next concrete action. Distinguish a local merge from CI and publication.
+3. Before merging, run the full race suite, native lint and documentation check below. Match CI’s lint version. Use `SHELL=/bin/bash go test -race ./...` for the shell fixtures and keep the Go build cache outside `/tmp` on macOS. On macOS also run `GOOS=linux golangci-lint run ./...`. Verify `go build ./...` and `git merge-tree --write-tree <base> HEAD` on the tested revision.
+4. Keep one change per commit, e.g. `fix(session): keep the queue ordered`. Record the branch, tested commit, behavior, checks, anything unverified and the next concrete action. Only merge or push when authorized. Verify hosted CI after a push. Record local verification, integration and publication separately.
 
 <!-- memoria:import src="../../README.md#development-commands" -->
 ```sh

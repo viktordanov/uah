@@ -1,8 +1,8 @@
 # P20 · Performance baseline for the optimization pass
 
-[Ledger](../LEDGER.md#p20--optimization-pass-after-v1242) · [Script](baseline.sh) · [Parser](parse.py) · [Probes](probes/) · [Samples](baseline-1eaf6ffe.csv)
+[Ledger](../../ledger/LEDGER.md#p20--optimization-pass-after-v1242) · [Script](baseline.sh) · [Parser](parse.py) · [Probes](probes/) · [Samples](baseline-1eaf6ffe.csv)
 
-This baseline records what the v1.24.2 optimization effort left. Each change in this pass is measured against it with the same script, base and candidate interleaved.
+The baseline and the paired release run answer different questions. Use the paired rows for release deltas. The saved rewind case isolates full replay with the same visible transcript.
 
 1. [Run it](#run-it)
 2. [What it measures](#what-it-measures)
@@ -12,10 +12,10 @@ This baseline records what the v1.24.2 optimization effort left. Each change in 
 
 ## Run it
 
-From any checkout, with `go`, `git`, `python3` and `hyperfine` installed, on macOS:
+The shell launch measurements use the real `HOME` and read shell startup files. Use an approved environment. The stub and sessions use scratch homes. To repeat the release comparison on macOS, install `go`, `git`, `python3` and `hyperfine`. Run from a checkout containing this script.
 
 ```sh
-docs/ledger/P20-baseline/baseline.sh -r 4 -o "$TMPDIR/ab-<topic>" origin/main <candidate>
+docs/design/P20-baseline/baseline.sh -r 4 1eaf6ffe 1eaf969f
 ```
 
 - The script makes a detached worktree for each revision under the output folder, copies the probes in as Go files, builds `uah` from it, and removes the worktrees at the end. The repository itself never contains the probes.
@@ -67,6 +67,8 @@ UAH `1eaf6ffe` (origin/main, 18 December 2026) pins uah-core v0.15.2. The run us
 | `uah exec` to its first request: wall, CPU | 63.8 ms, 46.5 ms |
 | Package init | 6.4 ms |
 
+The 2026-12-18 intermediate flush experiment used a different comparison, four interleaved rounds against `1eaf4c03`. A single command took 83.6 → 57.5 ms in sh and 150.3 → 116.7 ms in fish. Eight took 221.2 → 76.0 ms and 250.6 → 152.9 ms respectively. Sandboxed `sh -c true` took 15.5 → 14.3 ms. Grouping the remaining syncs offered less than 15% further savings and was left out. These figures come from `git show 1eafdb0e:docs/ledger/LEDGER.md` (P20), outside the release CSV. The [state record](../state.md#syncing-the-session-file) explains the accepted durability change.
+
 ## Release v1.24.3 compared with the baseline
 
 Four interleaved rounds compared the baseline `1eaf6ffe` (v1.24.2 with `/rename` and code cleanups, uah-core v0.15.2) with the release sources `1eaf969f` (uah-core v0.16.0) on 19 December 2026: `baseline.sh -r 4 1eaf6ffe 1eaf969f`. The run used Go 1.27.5 on an Apple M4 Max (Mac16,6) with macOS 27.4 and fish 4.9.3. The 1-minute load average was 1.22–3.17 for the baseline and 1.68–3.10 for the release. Values are medians of four; [the samples](release-1.24.3.csv) have every row.
@@ -81,6 +83,7 @@ Four interleaved rounds compared the baseline `1eaf6ffe` (v1.24.2 with `/rename`
 | Streaming frame, plain / cited | 0.107 / 0.523 ms | 0.055 / 0.054 ms |
 | Streaming frame, cited: allocated | 4.1 MB | 50 KB |
 | Tick frame, 50 subagents: time, allocated | 0.362 ms, 275 KB | 0.322 ms, 109 KB |
+| Resume, large, plain / saved rewind: first frame | 33.86 / 81.47 ms | 33.89 / 81.46 ms |
 | Resume, medium / large: peak heap | 9.5 / 10.3 MB | 6.9 / 7.1 MB |
 | Cache accounting for `/status`, large: time, peak heap | 73.9 ms, 15.7 MB | 74.7 ms, 9.8 MB |
 | Idle `uah exec`: live heap, heap in use, RSS | 3.78, 6.42, 53.3 MiB | 2.13, 4.56, 49.9 MiB |
@@ -99,7 +102,7 @@ Four interleaved rounds compared the baseline `1eaf6ffe` (v1.24.2 with `/rename`
 
 ## Limits
 
-- The `commands` sync count is the session log's only (`embedded.SessionSyncs`). uah-core flushes each command's operation files as well, about five F_FULLFSYNCs per command, which no counter reports. Compare turn and tool-span times for that work.
+- The `commands` sync count is the session log's only (`embedded.SessionSyncs`). The original core v0.15.2 also issued about five full flushes per command for operation files outside this counter. [Core v0.16.0 and the host](../state.md#syncing-the-session-file) changed the macOS sync policy. Compare turn and tool-span times for that work.
 - In a session the fish cost depends on the owner's `config.fish`. With uah's scratch XDG directories, fish read no configuration and cost about 4 ms more than sh per command. The fish row uses the real configuration and therefore changes when it does. This baseline predates fish snapshots and the settle option.
 - The fixtures and the fake model are synthetic. Times exclude the model. The perf scenarios take medians of three samples within each round.
 - The machine was loaded during this baseline. Turn times vary by about ±15% between rounds under that load; the interleaved A/B method exists for that reason.

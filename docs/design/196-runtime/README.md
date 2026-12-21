@@ -1,11 +1,11 @@
 # 196 · One reusable runtime
 
-[Ledger](../LEDGER.md#196--one-reusable-runtime) · [MCP decisions](../189-mcp-upgrade/README.md) · [Measurements](measurements.md) · [Raw samples](measurements.json)
+[Ledger](../../ledger/LEDGER.md#done) · [MCP decisions](../189-mcp-upgrade/README.md) · [Measurements](measurements.md) · [Raw samples](measurements.json)
 
 [uah-core v0.14.0](https://github.com/viktordanov/uah-core/releases/tag/v0.14.0) combines the uagent supervisor and the runtime in one Go module. The uah product stays separate. [UAH v1.24.0](https://github.com/viktordanov/uah/releases/tag/v1.24.0) includes this migration and MCP discovery.
 
 1. [Local branches](#local-branches)
-2. [Try the preview](#try-the-preview)
+2. [Build the pinned application](#build-the-pinned-application)
 3. [Maintain providers and bindings](#maintain-providers-and-bindings)
 4. [Checks and handoff](#checks-and-handoff)
 
@@ -20,21 +20,11 @@ These revisions identify the development builds. The release uses the public mod
 | uah | `1eaf5bee` | `ledger/196-runtime` | `1eaf07c0` | One runtime dependency, product wiring and integrated MCP change |
 | uah | `1eaf718e` | `ledger/189-mcp` | `1eafdc52` | Merged into the application branch at `981c9fde` |
 
-```text
-uah
-|-- login, model catalog, policy, approvals, MCP, sessions and UI
-`-- uah-core
-    |-- run/{core,harness,stream}   uagent supervisor and event stream
-    |-- harness/                   coordinator, store and operation loop
-    |-- harness/llm/               provider defaults and Responses clients
-    `-- cmd/                       uagent and uah-core-runner
-
-new imports for uagent users --> uah-core/run
-```
+[Trace a turn](../../architecture/README.md) for the current package boundaries and parity checks.
 
 The embedded host runs in process. Standalone `uagent` still supervises a runner. Both use the same event types, locks and records. Old library users can stay on [uagent v0.10.1](https://github.com/viktordanov/uagent/releases/tag/v0.10.1) or replace the import prefix `github.com/viktordanov/uagent/` with `github.com/viktordanov/uah-core/run/`. Keep the supervisor's Apache License 2.0 and notice alongside the MIT runtime license.
 
-## Try the preview
+## Build the pinned application
 
 Build against the version in `go.mod` from the uah checkout. No sibling repository is required.
 
@@ -52,17 +42,17 @@ A fresh home keeps preview history separate. To try [MCP tool search](../../conf
 defer_servers = ["docs"]
 ```
 
-Search is off by default. Check `uah config` for the effective list. Only supported OpenAI and Codex models use search. The bundled snapshot confirms 14 of 16 models, including `gpt-6.2-sol`. It lacks a search flag for `gpt-6.3-astra` and `gpt-reserve`, so these stay direct unless active provider metadata confirms support. Explicit false wins. Naming the server in a prompt keeps its eligible tools direct. Search can add a model round trip. It changes neither startup nor permission checks.
+Search is off by default. Check `uah config` for the effective list. Only supported OpenAI and Codex models use search. The snapshot in this trial confirmed 14 of 16 models, including `gpt-6.2-sol`. It lacked a search flag for `gpt-6.3-astra` and `gpt-reserve`, so these stayed direct unless active provider metadata confirmed support. Explicit false wins. Naming the server in a prompt keeps its eligible tools direct. Search can add a model round trip. It changes neither startup nor permission checks.
 
-Set `defer_servers = []` in the last applicable layer to restore direct definitions. To leave the trial, use the previous binary and its own home. Keep histories created with search in the trial home. Forward reading of new operation data by older releases has not been verified. No plugin runtime, grouped skill changes or MCP background tasks are included.
+Set `defer_servers = []` in the last applicable layer to restore direct definitions. For trials, use an isolated home. Forward reading of new operation data by older releases has not been verified. No plugin runtime, grouped skill changes or MCP background tasks are included.
 
 ## Maintain providers and bindings
 
-1. **Provider defaults** live in `uah-core/harness/llm/provider/catalog.go`. Start there for a compatible keyed Responses endpoint. `clients.ResponsesConfig` and `clients.OpenResponses` share the transport-independent behavior. Add a dedicated client only for differences. In uah check model listing, account rules and `TestClients_MatchTheRunner`.
-2. **OpenAI API bindings** live in `uah-core/internal/openaiapi`. Run `make openai-check` to reproduce the pinned output. Use `make openai-check OPENAI_REV="$revision"` to try a full upstream commit in scratch. Inspect the reported digest and changes. Only `make openai-update OPENAI_REV="$revision" OPENAI_SHA256="$digest"` promotes the schema, pin and generated types after testing. See `third_party/openai-openapi/README.md` in core.
-3. **Model capabilities** stay in the [uah model workflow](../../../internal/models/README.md). The [upstream review tool](../../../tools/upstreamreview/README.md) checks `supports_search_tool` as a boolean. Generating API types never updates the model bundle.
+[Core’s provider guide](https://github.com/viktordanov/uah-core/blob/main/CONTRIBUTING.md#providers-and-bindings) owns endpoint defaults, transport and wire checks. Use its [OpenAPI workflow](https://github.com/viktordanov/uah-core/blob/main/third_party/openai-openapi/README.md) for generation and pinning. In uah, verify model listing, account rules and [`TestClients_MatchTheRunner`](../../../internal/engine/embedded/clients_test.go) against that same core revision.
 
-The candidate schema `27e732009b7d2ffe7c642241a9c95e1799432550` exposed generated type changes in web search and tool search. The adapters now work with both the existing pin and that revision. The trial promotion ran only in a disposable checkout. The committed pin stays at `dc708bbe9a149bc35132c567ef3a3fdd7a24ab49`.
+**Model capabilities** stay in the [uah model workflow](../../../internal/models/README.md). The [upstream review tool](../../../tools/upstreamreview/README.md) checks `supports_search_tool` as a boolean. Generating API types never updates the model bundle.
+
+The candidate schema `27e732009b7d2ffe7c642241a9c95e1799432550` exposed generated type changes in web search and tool search. The trial exercised the adapters with both the then-current pin and that revision. The trial promotion ran only in a disposable checkout. The schema pin at that trial was `dc708bbe9a149bc35132c567ef3a3fdd7a24ab49`.
 
 ## Checks and handoff
 

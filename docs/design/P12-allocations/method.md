@@ -22,7 +22,7 @@ GOWORK="$WORK" go build -mod=readonly -p 2 \
   -ldflags '-X main.version=v1.24.0-dev.allocation' -o "$BIN" ./cmd/uah
 ```
 
-The [shared recording procedure](../../ledger/192-runtime-integration/trial/method.md#controls-with-the-same-recorded-inputs) freezes the two synthetic seed turns. Build `./tools/perf` with `recorded.patch` and leave `UAH_PERF_RECORDED` unset for the first run. In a disposable home with an empty scratch directory, create one recording for all comparisons.
+The [shared recording procedure](../192-runtime-integration/trial/method.md#controls-with-the-same-recorded-inputs) freezes the two synthetic seed turns. Build `./tools/perf` with `recorded.patch` and leave `UAH_PERF_RECORDED` unset for the first run. In a disposable home with an empty scratch directory, create one recording for all comparisons.
 
 ```sh
 TMPDIR="$SCRATCH" "$PERF" -keep -count 1 \
