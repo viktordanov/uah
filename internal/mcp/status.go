@@ -140,5 +140,5 @@ func (a *storedAuth) loggedIn() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	return a.hasLogin
+	return a.source != nil
 }

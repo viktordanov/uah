@@ -80,7 +80,7 @@ uah mcp list                                             # every server, its sta
 - **Choosing a server.** Name the tool, for example `mcp__docs__search`, or say `use docs` to wait for that server. A run also waits for servers named by its tool allowlist or role and any required servers it can use. A failed required server stops that run. Other servers share 250 ms to get ready. A notice names pending servers. Their tools become available on the next run once connected.
 - **Restarts and tool changes.** A disconnected server retries after 1, 2, 4, 8 and 16 seconds. The active run keeps its tools, and calls wait for a restart within the tool timeout. The next run picks up changes. The model and scripts using `uah tool` see the same set throughout a run.
 - **Calls** run in the background, so the agent keeps working, and each asks for approval by its tool's `approval_mode`.
-- **OAuth tokens** are kept in the OS keyring (or a 0600 file without one) and refreshed as they expire. A server that needs a login shows "needs login" in `/mcp` and `uah doctor`, and reconnects at the next message once `uah mcp login`, in any terminal, stored a new login.
+- **Signing in again.** uah keeps OAuth tokens in the OS keyring or a 0600 file and refreshes them when possible. If `/mcp` or `uah doctor` shows “needs login”, run `uah mcp login <name>` in another terminal. Keep the session open. Check `/mcp` again or ask for a fresh call to a tool already available in this run. uah never repeats a rejected call automatically. If the tool was missing when the run started, name it in a new prompt. Press Enter when idle or queue the prompt with Tab while busy.
 
 To stop a server's tools from asking for approval:
 

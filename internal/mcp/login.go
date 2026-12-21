@@ -163,7 +163,7 @@ func loginConfig(name string, c ServerConfig, opts LoginOptions, cb *callback, s
 
 			// The SDK reads the token again at once; a refresh then must be
 			// saved too, or the stored refresh token goes stale.
-			return &saving{base: oc.TokenSource(ctx, tok), store: opts.Store, logger: discard, creds: creds, last: tok.AccessToken}, nil
+			return &saving{base: oc.TokenSource(ctx, tok), store: opts.Store, logger: discard, creds: creds, last: tok}, nil
 		},
 	}
 	if c.OAuth != nil && c.OAuth.ClientID != "" {

@@ -138,13 +138,9 @@ type storedAuth struct {
 	client    *http.Client
 	logger    *slog.Logger
 
-	mu       sync.Mutex
-	loaded   bool
-	hasLogin bool
-	// tokens are the stored tokens the handler loaded, "" without a login;
-	// a login elsewhere changes what the store holds.
-	tokens string
-	source oauth2.TokenSource
+	mu     sync.Mutex
+	loaded bool
+	source *saving
 }
 
 var _ auth.OAuthHandler = (*storedAuth)(nil)
@@ -159,26 +155,41 @@ func (a *storedAuth) TokenSource(context.Context) (oauth2.TokenSource, error) {
 	if !a.loaded {
 		a.loaded = true
 		if creds, err := a.store.Load(a.name, a.url); err == nil && usable(creds) {
-			a.hasLogin, a.tokens = true, creds.AccessToken+"\x00"+creds.RefreshToken
 			a.source = savingSource(a.client, creds, a.store, a.logger) //nolint:contextcheck // the source outlives any request
 		}
 	}
 
-	return a.source, nil // nil without a login: the SDK then sends no token
+	if a.source == nil {
+		return nil, nil //nolint:nilnil // the SDK requires a nil source to send a request without a login
+	}
+
+	return a.source, nil
 }
 
-// loginChanged reports whether the store now holds a usable login other
-// than the one the handler loaded: `uah mcp login` ran since, as Codex's
-// oauth_credentials_changed checks a server that failed to authorize.
+// loginChanged distinguishes another login from this connection's own
+// refreshes. Compare against the last successful save, including expiry
+// when a server extends the same token.
 func (a *storedAuth) loginChanged() bool {
-	creds, err := a.store.Load(a.name, a.url)
-	if err != nil || !usable(creds) {
+	a.mu.Lock()
+	source := a.source
+	a.mu.Unlock()
+	if source != nil {
+		source.mu.Lock()
+		defer source.mu.Unlock()
+	}
+	c, err := a.store.Load(a.name, a.url)
+	if err != nil || !usable(c) {
 		return false
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	if source == nil {
+		return true
+	}
 
-	return creds.AccessToken+"\x00"+creds.RefreshToken != a.tokens
+	return !sameLogin(c, source.creds)
+}
+
+func sameLogin(a, b Credentials) bool {
+	return a.ClientID == b.ClientID && a.AccessToken == b.AccessToken && a.RefreshToken == b.RefreshToken && a.ExpiresAt == b.ExpiresAt
 }
 
 // Authorize is called on a 401, and on a 403 that asks for more scopes.
@@ -188,14 +199,11 @@ func (a *storedAuth) Authorize(ctx context.Context, _ *http.Request, resp *http.
 	if resp.StatusCode == http.StatusForbidden && challengeParam(challenges, "error") != "insufficient_scope" {
 		return nil // retried once, then fails as the server answered
 	}
-	a.mu.Lock()
-	relogin := a.hasLogin
-	a.mu.Unlock()
 	if challengeParam(challenges, "") == "" && !DiscoverOAuth(ctx, a.url, a.client) {
 		return fmt.Errorf("the server answered %s and does not advertise OAuth", resp.Status)
 	}
 
-	return &LoginError{Server: a.name, Relogin: relogin}
+	return &LoginError{Server: a.name, Relogin: a.loggedIn()}
 }
 
 // LoginError is a server that needs `uah mcp login`, with Codex's message.
@@ -237,15 +245,16 @@ func challengeParam(cs []oauthex.Challenge, key string) string {
 // savingSource refreshes the stored token through the oauth2 package and
 // saves each new token back to the store, as Codex persists refreshed
 // tokens.
-func savingSource(client *http.Client, creds Credentials, store CredentialStore, logger *slog.Logger) oauth2.TokenSource {
+func savingSource(client *http.Client, creds Credentials, store CredentialStore, logger *slog.Logger) *saving {
 	cfg := &oauth2.Config{
 		ClientID: creds.ClientID, ClientSecret: creds.ClientSecret, Scopes: creds.Scopes,
 		Endpoint: oauth2.Endpoint{TokenURL: creds.TokenURL, AuthStyle: oauth2.AuthStyle(creds.AuthStyle)},
 	}
 	// The source outlives any request, so it refreshes on a context of its own.
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, client)
+	token := creds.Token()
 
-	return &saving{base: cfg.TokenSource(ctx, creds.Token()), creds: creds, store: store, logger: logger, last: creds.AccessToken}
+	return &saving{base: cfg.TokenSource(ctx, token), creds: creds, store: store, logger: logger, last: token}
 }
 
 type saving struct {
@@ -254,21 +263,26 @@ type saving struct {
 	logger *slog.Logger
 
 	mu    sync.Mutex
-	creds Credentials
-	last  string
+	creds Credentials // last login loaded or saved
+	last  *oauth2.Token
 }
 
 func (s *saving) Token() (*oauth2.Token, error) {
-	t, err := s.base.Token()
-	if err != nil {
-		return nil, err // the SDK checks for *oauth2.RetrieveError
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if t.AccessToken != s.last {
-		s.last = t.AccessToken
-		s.creds = s.creds.withToken(t)
-		if err := s.store.Save(s.creds); err != nil { // the new token still works for this process
+	t, err := s.base.Token()
+	if err != nil {
+		if !usable(s.creds) {
+			// A token that expired without a refresh token fails
+			// locally, before the server can issue a 401.
+			return nil, &LoginError{Server: s.creds.ServerName, Relogin: true}
+		}
+
+		return nil, err // the SDK checks for *oauth2.RetrieveError
+	}
+	if t != s.last { // Config.TokenSource reuses the token until refresh
+		s.last = t
+		if err := s.saveRefresh(t); err != nil { // the new token still works for this process
 			s.logger.LogAttrs(context.Background(), slog.LevelWarn, "failed to save a refreshed MCP OAuth token",
 				slog.String("server", s.creds.ServerName),
 				slog.Any("err", err))
@@ -276,4 +290,27 @@ func (s *saving) Token() (*oauth2.Token, error) {
 	}
 
 	return t, nil
+}
+
+// An old connection can finish refreshing after another login or logout.
+// Recheck the store only on refresh, never on a normal authorized call.
+// The caller holds s.mu.
+func (s *saving) saveRefresh(t *oauth2.Token) error {
+	current, err := s.store.Load(s.creds.ServerName, s.creds.ServerURL)
+	if errors.Is(err, ErrNoCredentials) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !sameLogin(current, s.creds) {
+		return nil
+	}
+	next := s.creds.withToken(t)
+	if err := s.store.Save(next); err != nil {
+		return err
+	}
+	s.creds = next
+
+	return nil
 }

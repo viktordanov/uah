@@ -12,7 +12,7 @@
   • flaky: restarting (2 of 5) · stdio · 1 tool
       the server stopped: EOF
   • tracker: needs login · streamable_http
-      run `uah mcp login tracker`; the next message or /mcp then reconnects it
+      run `uah mcp login tracker` in another terminal, then check /mcp here
   • broken: failed · stdio
       failed to connect: exec: "missing": not found
   • off: disabled · stdio

@@ -91,7 +91,7 @@ func count(n int, what string) string {
 func serverHint(s mcp.ServerStatus) string {
 	switch s.State {
 	case mcp.StateNeedsLogin:
-		return "run `uah mcp login " + s.Name + "`; the next message or /mcp then reconnects it"
+		return "run `uah mcp login " + s.Name + "` in another terminal, then check /mcp here"
 	case mcp.StateFailed, mcp.StateRestarting:
 		return s.Error
 	case mcp.StateStarting, mcp.StateReady, mcp.StateDisabled:

@@ -9,7 +9,7 @@
       command: flaky
       mcp__flaky__ping · auto
   • tracker: needs login · streamable_http
-      run `uah mcp login tracker`; the next message or /mcp then reconnects it
+      run `uah mcp login tracker` in another terminal, then check /mcp here
       url: https://mcp.example.com/mcp
       auth: Not logged in
   • broken: failed · stdio

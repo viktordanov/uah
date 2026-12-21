@@ -703,7 +703,7 @@ Three ways set these keys without editing by hand, each in the file that configu
 
 ### 6.3 OAuth
 
-OAuth for streamable HTTP servers, with Codex's keys. A server that answers 401 and advertises OAuth, at startup, on a later call, or on its background stream, needs `uah mcp login <name>`; until then it shows "needs login" in `/mcp` and `uah doctor`, and its calls fail with that instruction. A running session reconnects it at the next message (or `/mcp`) once a new login is stored. A server with `bearer_token_env_var` or an `Authorization` header never uses OAuth.
+Streamable HTTP servers can use OAuth. When a server requests a login, run `uah mcp login <name>` in another terminal. The running session checks for a changed login on `/mcp`, on the next run and before a new request to that server. A tool first discovered after login is available from the next run. See [MCP servers](guide.md#12-mcp-servers) for how to continue. A server with `bearer_token_env_var` or an `Authorization` header never uses OAuth.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
