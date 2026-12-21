@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -67,7 +68,7 @@ func TestUsagePruneRejectsForeignStage(t *testing.T) {
 	for _, kind := range []string{"wrong prefix", "symlink", "hard link", "public", "too long", "no eligible usage", "invalid original"} {
 		t.Run(kind, func(t *testing.T) {
 			state, history, events := usageFixture(t)
-			path := history + usageStageSuffix
+			path := usageStageName(history)
 			other := filepath.Join(state, "foreign")
 			cacheWrite(t, other, usageHistory(""))
 			switch kind {
@@ -110,4 +111,26 @@ func TestUsagePruneRejectsForeignStage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUsagePruneLongImportedID(t *testing.T) {
+	t.Parallel()
+	// A valid 255-byte history name must also fit while staged.
+	state := t.TempDir()
+	sessions := filepath.Join(state, "sessions")
+	id := strings.Repeat("x", 255-len(sessionFileSuffix))
+	history := filepath.Join(sessions, id+sessionFileSuffix)
+	cacheWrite(t, history, strings.Replace(usageHistory(usageExtras), "example", id, 1))
+	cacheWrite(t, filepath.Join(sessions, id+sidecarSuffix), `{"source":"run","created":"2025-11-30T12:34:56Z"}`)
+	cacheWrite(t, filepath.Join(sessions, id+".lock"), "")
+	cacheWrite(t, filepath.Join(sessions, id+cacheLeaseSuffix), "")
+	for _, apply := range []bool{false, true} {
+		r, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: apply})
+		require.NoError(t, err)
+		require.Equal(t, int64(len(usageExtras)), r.Selected, "%+v", r.Logs)
+		if apply {
+			require.Equal(t, r.Selected, r.Removed)
+		}
+	}
+	checkUsageFile(t, history, strings.Replace(usageHistory(""), "example", id, 1))
 }

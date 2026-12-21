@@ -22,7 +22,7 @@ var ErrNoSession = errors.New("no such session")
 // sessionFiles are the files next to the runner's session file that belong
 // to a session, by suffix after its ID.
 var sessionFiles = []string{
-	sessionFileSuffix, sessionFileSuffix + usageStageSuffix, ".uah.json", ".checkpoint.json",
+	sessionFileSuffix, usageStageSuffix, ".uah.json", ".checkpoint.json",
 	".compaction.jsonl", ".rewind.jsonl", ".websearch.jsonl", ".effortupdates.json",
 	".agent.json", ".forktmp", engine.AdvisorLogSuffix, cacheRecordSuffix, cacheLeaseSuffix,
 }

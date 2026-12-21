@@ -36,7 +36,7 @@ func checkUsageFile(t *testing.T, path, want string) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, want, string(got))
-	require.NoFileExists(t, path+usageStageSuffix)
+	require.NoFileExists(t, usageStageName(path))
 }
 
 func TestUsagePruneRequiresIdleFamily(t *testing.T) {

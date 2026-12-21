@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -18,11 +19,17 @@ const usageStageSuffix = ".usage-prune"
 
 var errUsageStage = errors.New("unverified usage staging file")
 
+// Replace the journal suffix so even the longest imported ID fits.
+// Run directories have one fixed events filename.
+func usageStageName(log string) string {
+	return strings.TrimSuffix(log, sessionFileSuffix) + usageStageSuffix
+}
+
 // Never adopt a file on its name alone. An interrupted write is a
 // prefix of the exact output for this log. Compare it in bounded chunks
 // before retrying, including partial records. A preview never unlinks.
 func (f *usageFile) checkStage(ctx context.Context, b *usageBuffers, journal usageJournal, write bool) error {
-	name := f.name + usageStageSuffix
+	name := usageStageName(f.name)
 	stage, err := openDiskChild(f.dir, name, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

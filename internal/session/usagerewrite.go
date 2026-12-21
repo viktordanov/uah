@@ -145,7 +145,7 @@ func (f *usageFile) scan(ctx context.Context, b *usageBuffers, journal usageJour
 // Create nothing for previews and histories with no per-item maps.
 // Copy the verified, unchanged prefix once, in cancellable chunks.
 func (f *usageFile) start(ctx context.Context, w *bufio.Writer, prefix int64) error {
-	temp, err := createPrivateFile(f.dir, f.name+usageStageSuffix)
+	temp, err := createPrivateFile(f.dir, usageStageName(f.name))
 	if err != nil {
 		return err
 	}
