@@ -6,15 +6,19 @@
 
 An older benchmark recorded fewer parent polls and lower token use. On four small fixes, asking for four workers more than tripled median estimated cost at the same pass rate. Current-model selection and cost remain unmeasured.
 
+Fable 5.2’s lead assigned work and let helpers claim new pieces as the proof grew. The experiment leaves open whether shared claims reduce duplication or save tokens. In UAH’s historical fixed assignments, the parent sent no follow-up message in 23 of 24 runs in the final variant.
+
 ## What must be done
 
-**Owner decision.** Start with a small experiment on finishing and verifying delegated work, keeping the present permission rule. The lowest-cost alternative is to measure today’s behavior unchanged. Defer a shared queue and peer messages until parent relays measurably delay work. This study covers source, historical runs and offline tests.
+**Full owner review pending.** Start with a small experiment on finishing and verifying delegated work, keeping the present permission rule. The lowest-cost alternative is to measure today’s behavior unchanged. Test peer messages if relaying findings delays work. Test shared claims if checks get repeated or ready work waits for an assignment.
 
 1. [How often did UAH delegate, and at what cost?](#what-the-benchmark-shows)
 2. [What does a worker receive and return today?](#how-uah-hands-off-work)
 3. [Where would Claude Code teams help?](#what-claude-code-adds)
-4. [Which changes should we test first?](#experiments-in-priority-order)
-5. [How to repeat the offline check](#repeat-the-offline-check)
+4. [What did Fable’s shared database achieve?](#what-the-fable-run-shows)
+5. [Can two workers claim the same task?](#when-six-workers-see-the-same-task)
+6. [Which changes should we test first?](#experiments-in-priority-order)
+7. [How to repeat the offline check](#repeat-the-offline-check)
 
 ## What the benchmark shows
 
@@ -43,7 +47,7 @@ Even after subtracting cached tokens on each run, median input rose from 21,711 
 
 ## How UAH hands off work
 
-All local references are to `viktordanov/uah` at `1eaf4bd7523fd2126f8125ab68e7717e8c1d17f1`, with `uah-core v0.16.0` (`go.mod:27`).
+The original study uses `viktordanov/uah` at `1eaf4bd7523fd2126f8125ab68e7717e8c1d17f1`, with `uah-core v0.16.0` (`go.mod:27`). The Fable follow-up uses `1eaf0b121257eb076c04a7a6d155ed5ac87f6779` in the same repository.
 
 **Who decides.** The base prompt encourages parallel reads. The `spawn_agent` description requires a direct user request or applicable AGENTS.md or skill instruction. A request for thorough research or a role definition alone is insufficient. It asks the parent to keep immediate blockers, delegate independent work, separate write sets, avoid duplicate work and status pings, and collect changed paths. The dispatcher checks tool availability, depth, arguments, model, role and slots. It does not infer permission from user text. Tools default on. `--subagents off`, depth zero or denying `spawn_agent` can enforce a restriction. See `internal/instructions/default_prompt.md:120`, `internal/agents/prompt.go:20–65`, `internal/app/agents.go:30–100`, `internal/agents/ops.go:33–73,202–219` and `cmd/uah/exec_script_test.go:186–215`.
 
@@ -84,17 +88,61 @@ The comparison uses Anthropic’s living documentation from 2026-12-21, when [v2
 - **Coordination.** [Teams](https://code.claude.com/docs/en/agent-teams#how-claude-starts-agent-teams) are experimental, disabled by default and interactive only. Once enabled, naming a worker can create a teammate automatically, except for forks or a call requesting isolation. Each teammate loads project context and a brief without the lead’s conversation. Users and peers can contact it directly. [Local mailboxes](https://code.claude.com/docs/en/agent-teams#architecture) carry messages, idle reports and failures. With [Task tools](https://code.claude.com/docs/en/tools-reference#task-tool-availability), workers can [claim unblocked tasks under a file lock](https://code.claude.com/docs/en/agent-teams#assign-and-claim-tasks). Newer models can lack those tools by default. Claims protect ownership of a task, leaving concurrent file edits to the team.
 - **Cost and recovery.** Separate contexts, coordination turns and time spent active add cost. Anthropic’s [roughly sevenfold token estimate](https://code.claude.com/docs/en/costs) compares teams in plan mode with standard Claude sessions. No corresponding UAH estimate exists here. [Task state can lag and resuming can leave in-process teammates stopped](https://code.claude.com/docs/en/agent-teams#limitations). Messages cannot authorize actions on the user’s behalf. [Permission prompts](https://code.claude.com/docs/en/agent-teams#permissions) still reach the lead.
 
-**Where a team helps.** For `go-subagents-investigate`, launch three diagnoses and let the parent alone write `findings.json`. A shared queue adds little to three fixed assignments. When each diagnosis generates new checks, one worker could invalidate a peer’s hypothesis while the lead integrates another finding. Direct messages save a relay. Shared claims become useful when workers finish at different times and can pick up new checks. For one tightly coupled fix, start with parallel reads in a single session.
+**Where a team could help.** If one diagnosis rules out a peer’s hypothesis, sending the evidence directly could save a relay. If several new checks appear while the lead integrates an answer, a free worker could claim one. For one tightly coupled fix, start with parallel reads in a single session.
 
 **Codex offers an intermediate option.** In [rust-v0.179.0](https://github.com/openai/codex/releases/tag/rust-v0.179.0), the [feature registry](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/features/src/lib.rs#L1880-L1885) marks `multi_agent_v2` stable with its default flag false. Client settings can differ. The [tool definitions](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/handlers/multi_agents_spec.rs#L156-L281) separate a message that leaves an idle agent idle from a follow-up that starts work. [Mailbox waits, agent listing and interrupt](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/handlers/multi_agents_spec.rs#L324-L422) provide visibility without shared claims. [Structured `items` belong to v1 and v2 defaults to inheriting all turns](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/handlers/multi_agents_spec.rs#L606-L714). UAH could borrow task labels and separate message delivery from starting work while preserving fresh context by default.
+
+## What the Fable run shows
+
+[@vinrambone’s proposal](https://x.com/vinrambone/status/2135054329060966471) suggests giving agents a temporary SQL database to avoid overlap and save tokens. The supplied screenshot was the source for that claim. [Anthropic’s November 9, 2026 report](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/) describes **1,000 agents** reproducing a formal proof of Fermat’s Last Theorem with an early Fable 5.2. Git and Postgres were their only communication channels. Each had a monitored, offline VM, shell, editor, Lean tools and branch. A gateway tagged identities. SQL had a restricted role and a five-second timeout. A separate job merged changes and a grader checked main (Harness and Safety, figures 1–2).
+
+**The lead still assigned work.** Anthropic specified one lead and 999 helpers. The lead created five initial tables in ten minutes. It broadcast orders in `announce`, staffed crews through `assign` and kept reassigning helpers. Workers exchanged plans and progress in `notes` and recorded commits and checks in `landed`. Anyone could add work to `subtasks`. The first helper to claim a piece owned it. One statement grew into 2,418 tasks. The final theorem passed at 28.7 hours, after a restart near hour 18 (Results, figures 3–6).
+
+**The token comparison covers the whole proof.** [The December 8 follow-up, figure 5](https://claude.dev/blog/unhobbling-agent-harnesses/) shows 311,734 reads and 36,612 writes by hour 30. Notes alone drew 177,177 reads. The [original figure 4](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/) excludes most script calls. These counts cannot establish how many tokens coordination consumed. The team used one-third as many output tokens as the earlier Prove2Me effort. The model, team size, tools and starting material changed together. Fable received 60 statements and 47 proved lemmas. Neither article measures duplicate effort or compares messaging and SQL under matched conditions. Database lifetime is unspecified.
+
+**How much could UAH save on messages?** In variant C, all 24 explicit three- or four-worker runs passed. The parent made 80 spawn calls and 65 waits. Both `send_input` calls came in one investigation (repeat 5). After mixing up two packages, the parent requested a redo and then interrupted it. That suggests keeping each package tied to its owner and result. Few parent messages could have been replaced. Waits, status notifications and silent repetition have different costs. This archive cannot identify duplicated checks. See `tools/agentbench/history/2026-10-06-subagentcalm.jsonl:108–136`, especially line 124, `tools/agentbench/bench/agentuse.go:14–42,269–302` and `docs/design/subagents.md:247–264`.
+
+### When six workers see the same task
+
+In the [offline SQLite check](claims.py.txt), six connections competed for six ready tasks. The first two cases forced everyone to read task 1 before any worker wrote. The third let each worker select and claim inside a single update. Each row held for 25 races on each of SQLite 3.54.0 and 3.55.0.
+
+| Claim rule | Workers told they succeeded per race | Distinct tasks taken |
+|---|---:|---:|
+| Write the last task ID seen | 6 | 1 |
+| Take that ID only if still free | 1 | 1 |
+| Select and take the next free task in one statement | 6 | 6 |
+
+The second rule leaves five workers to ask again. In the third case the test also cancelled and reassigned task 1 to the same worker. Requiring the current owner, attempt number and an empty report slot accepted only the new report. It rejected reports after cancellation, from an earlier attempt, from a different owner or submitted twice (`claims.py.txt:9–16,23–51,54–71`).
+
+This tests bookkeeping on a local file. A late worker can still edit a file, and two task IDs can describe the same work. The probe measures neither model cost nor speedup. Run `rtk proxy python3 -I docs/ledger/202-agent-delegation/claims.py.txt` with SQLite 3.35 or later. It creates and removes a private temporary database.
 
 ## Experiments in priority order
 
 1. **Small, finish reliably.** Try a brief that names the owner, write scope, expected evidence and return format. Have the parent wait on all *remaining* IDs, record failures and verify the combined result before answering. Compare with today’s guidance. For headless scripts, test reporting unresolved worker IDs at exit before considering a stricter failure mode. An unconditional wait can hang on intentionally abandoned work. Include user stops, timeouts, worker errors and queued corrections in the offline checks. The [prompt comparison](../200-prompt/research.md#what-to-test-separately) identifies a conflict between minute-by-minute updates and long waits.
 2. **Medium, measure when splitting pays.** In a separately authorized trial, alternate solo, explicitly permitted discretionary and explicitly assigned runs on the same fixtures, with identical verification. Include small fixes, slow independent diagnoses, a shared-file control and a long prior conversation. Compare fresh briefs and same-effort forks separately. Hold model, effort, environment and provider load comparable. Start with eight repeats per case and report spread. Require equal or better verified outcomes and lower time to a correct answer or cost per pass. Track unauthorized spawns, early exits and incomplete handoffs independently.
-3. **Larger, only for demonstrated coordination delays.** Count parent relays and time blocked on another worker’s finding. Test named, bounded messages with no automatic wake first. Add claims only if skewed workloads still leave workers idle. Before any shared queue, specify single-owner transitions, cancellation, stale claim recovery and how to reconcile effects after a restart. Preserve the user’s permission boundary and surface sender identity.
+3. **Larger, only for demonstrated coordination delays.** Record who discovered, owned and verified each check in the parent-led runs. Use the [three-worker trial](#three-worker-trial) if repeated work or delays justify it. Neither the archive nor Fable establishes that UAH needs a database.
 
 UAH owns selection, prompts, lifecycle, UI and benchmark attribution. Extend `tools/agentbench/bench/agentuse.go:14–47,186–304` and `tools/agentbench/bench/parse_uah.go:287–310` to distinguish attempted spawns, accepted workers, waits, relays, duplicated work and verified reports. Include parent **and** children in requests, cached and uncached input, output and cost. Measure CPU and retained memory with multiple sessions. Provider usage and coordinator timing originate in core. Investigate runtime changes there only if traces point to a bottleneck, and verify both hosts (`docs/design/model.md:13–27,39–43`).
+
+### Three-worker trial
+
+This proposed pilot has not run. UAH defaults to six open workers at depth one. This repository allows three parallel agents (`internal/agents/manager.go:19–36,242–252`, `docs/ledger/AGENT-RULES.md:11`). With separate authorization, start all arms with one parent and three fresh workers, one per package. The parent alone writes and verifies `findings.json`.
+
+| Arm | How work moves | Possible gain and cost |
+|---|---|---|
+| Parent | Route findings and new assignments through the parent. Reuse finished workers with `send_input`. | One owner per check. New work can wait for a parent turn. |
+| Parent plus peer messages | Keep assignments. Allow bounded, attributed findings to reach a named peer on its next request, without waking it. | A dependency can clear sooner. The recipient pays for extra context. |
+| Shared claims | Keep parent reporting. Workers post ready checks by ID. Before returning, each may take the next free check in one step. No direct messages. | Free workers can take new work. Reads, contention and stale claims cost time. |
+
+Use the three independent diagnoses as the fixed control. In a synthetic copy, vary suite lengths and let two packages reveal the same follow-up check alongside distinct new checks. Make one finding useful to a worker still running. Give all arms the same IDs and evidence. Extend the grader to require every new result. See `tools/agentbench/testdata/tasks/go-subagents-investigate/` under `task.json:2–6` and `check/check_findings.py:5–10,22–32`.
+
+Run four matched triples per workload in randomized order (24 runs). Fix model, effort, budget, fixture revision and verification. Count repeated starts of the same check at the same revision across agents, excluding required independent verification. Record rejected claims separately. Time relays and periods with both a ready task and an idle worker. Include setup, polls, retries and failures in total team cost per verified pass.
+
+**Proposed threshold for a larger test.** On changing work, require fewer repeats or less blocked time and at least 10% lower median time to a verified answer at no higher cost per pass than the parent. Require no lost passes or permission violations on either workload. Report paired differences and the fixed-work overhead. A pilot cannot establish a general speedup. If messages match claims, prefer the simpler option.
+
+**Keep the trial disposable.** Use an in-memory list scoped to one team. UAH’s agent manager already knows the parent and children (`internal/agents/manager.go:72–91,225–252`). Let it supply the caller’s identity and check ownership. A submitted result needs independent verification by the parent. Shared notes confer no permissions. Stop accepting results from cancelled attempts. Reconcile uncertain effects before retrying after a restart.
+
+Keep claims out of `uah.db`, the rebuildable session index (`internal/store/README.md:4–7,16–18`, `docs/design/model.md:24–34`). If independent processes need the same list, compare a private temporary SQLite file under the same rules. Passing workers a path and unrestricted SQL would let them bypass ownership checks.
 
 ## Repeat the offline check
 
@@ -116,3 +164,15 @@ rtk proxy env -i PATH="$PATH" HOME="$job/home" SHELL=/bin/bash UAH_HOME="$job/ho
 ```
 
 For the historical table, use `tools/agentbench/history/2026-10-06-subagentcalm.jsonl:1–136`. Group by `task` and `metrics.subagents`. For the two matching fixtures, filter by `variant` and `repeat` as above and take medians of `metrics.requests`, `metrics.tokens.input`, `metrics.cost_usd` and `metrics.wall_ms / 1000`. Compare the directories with `rtk proxy diff -rq`. For uncached input, subtract `metrics.tokens.cached` from `metrics.tokens.input` per run before taking the median. Count `passed` within each group.
+
+To reproduce the fixed-assignment counts, select the explicit tasks in variant C.
+
+```sh
+rtk proxy git show 1eaf0b12:tools/agentbench/history/2026-10-06-subagentcalm.jsonl |
+  rtk proxy jq -s '
+    map(select(.variant == "C" and (.task | startswith("go-subagents-"))))
+    | {runs: length, passed: map(select(.passed)) | length,
+       spawns: map(.agent_use.spawns) | add, waits: map(.agent_use.waits) | add,
+       followups: map(select(.agent_use.messages + .agent_use.interrupts > 0) |
+         {task, repeat, calls: (.agent_use | {messages, interrupts})})}'
+```
