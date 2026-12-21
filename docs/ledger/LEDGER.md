@@ -20,7 +20,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
-| 202 | Evaluate agent delegation | ready for review | Owner: full review of [delegation and the proposed trial](202-agent-delegation/research.md#experiments-in-priority-order). |
+| 202 | Evaluate agent delegation | researching | Research: GPT-6.3 Astra max, test the delegation proposals with working subagents. |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: choose an [APFS preview or portable Zstandard study](203-idle-compression/research.md#what-must-be-done) for finished events. |
 
 ## Views
@@ -33,7 +33,7 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 201 · Reclaim historical usage space · ready for review
 - 198 · Refresh MCP access after login · ready for review
 - 200 · Tune the default prompt and terminal visuals · ready for review
-- 202 · Evaluate agent delegation · ready for review
+- 202 · Evaluate agent delegation · researching
 - 203 · Study lossless compression for idle sessions · ready for review
 
 ## Direction
@@ -250,6 +250,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - [x] A sourced comparison identifies when Claude Code’s team model helps and what it costs.
 - [x] The study ranks practical improvements and explains how to measure them.
 - [x] The Fable 5.2 follow-up checks the shared SQL claims against the source and defines how to compare shared tasks with parent assignments at UAH scale.
+- [ ] Practical tests exercise subagents on fixed and changing work, check the answers and record coordination costs, failures and which comparisons remain unverified.
 
 **Progress.**
 - 2026-12-21 · GPT-6.3 Astra max [compared UAH, Claude Code teams and Codex](202-agent-delegation/research.md) against [earlier work](../design/subagents.md). The historical four-worker case matched solo correctness at 3.3× median estimated cost. Current-model outcomes remain unmeasured.
@@ -257,6 +258,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · Keep parent-led assignments and existing authorization. Test clear reporting of unfinished work first. Measure coordination delays before adding direct messages or shared claims. Research only.
 - 2026-12-21 · For a second pass, check the [shared database proposal](https://x.com/vinrambone/status/2135054329060966471) against [Anthropic’s experiment](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/). Evaluate duplicate work and coordination cost. Keep the full review with the owner.
 - 2026-12-21 · GPT-6.3 Astra max [checked Fable’s five tables](202-agent-delegation/research.md#what-the-fable-run-shows). Fixed assignments had follow-ups in 1/24 runs. [Six concurrent clients](202-agent-delegation/research.md#when-six-workers-see-the-same-task) claimed six different tasks in one step. Test reliable handoff first (small). Shared claims for changing work need a separate trial.
+- 2026-12-21 · The owner authorized practical subagent trials before the full review. Compare the parent, peer and claim approaches in disposable fixtures. Distinguish built-in behavior from experimental helpers and live runs from simulations.
 
 ### 203 · Study lossless compression for idle sessions
 
