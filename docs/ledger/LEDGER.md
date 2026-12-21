@@ -16,9 +16,8 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 168 | Audio input | ready | Agent: separate catalog support from usable file input. Keep voice out of scope. |
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
-| 197 | Contributor guide and PR checks | ready for review | Owner: decide whether the local contribution workflow should go onto main. |
-
-The migration proposed completion checks from the recorded intents. Progress records the evidence for each tick and distinguishes missing behavior from checks still unverified. On 2026-12-20 at uah `1eafdb0e` and core `1eafb929`, only 197 had a separate implementation branch among these items.
+| 198 | Refresh MCP access after login | ready | Agent: trace a login in another terminal through the running session’s next tool catalog. |
+| 199 | Stop quadratic usage logs | ready | Agent: reproduce both logs, fix in core and verify against the embedded host. |
 
 ## Direction
 
@@ -165,17 +164,27 @@ These are parked choices. The owner decides when to promote one.
 **Progress.**
 - 2026-12-20 · [Workspace grants](../../internal/session/grants.go) recheck access on resume. The proposed display and handoff remain unbuilt. This is separate from the development worktree rules.
 
-### 197 · Contributor guide and PR checks
+### 198 · Refresh MCP access after login
 
-**Intent.** Make contributions easy to pick up. Welcome rough drafts and ask ready PRs for the change and what was checked, including failures.
+**Intent.** Study how a running uah session can use an MCP server after the user signs in again without restarting uah.
 
 **Done when.**
-- [x] The guide, issue prompts and PR template explain how to share a prototype or request help.
-- [x] The workflow guards drafts. Offline examples accept both filled sections and reject missing or empty ones.
+- [ ] A repeatable test shows when the open session sees the new login and can call a tool. The study explains any stale state and recommends how to refresh it.
 
 **Progress.**
-- 2026-12-20 · `chore/contributor-guide` (`1eafda83`, `1eaf190b` off `1eafdb0e`) in `~/Projects/Code/uah-worktrees/contributor-guide` is clean and unmerged. See `git show 1eaf190b:CONTRIBUTING.md`. Inspected draft guard, triggers and templates and reran eight offline body cases. Hosted enforcement unverified. No branch protection changed.
-- 2026-12-21 · `git merge-tree --write-tree 1eaf4c4f 1eaf190b` reported conflicts in `AGENTS.md`, `README.md` and `memoria.lock`. On approval, keep main’s routes, port the PR links and repeat the [Memoria review](../documentation/memoria.md#review-loop). Draft #25 is independent.
+- 2026-12-21 · [Relogin](../../internal/mcp/server.go) already rechecks servers in `needs_login`. [Lifecycle](../../internal/mcp/lifecycle_test.go) and [catalog](../../internal/mcp/catalog_login_test.go) tests cover reconnects. Compare `/mcp`, the next request in the same run and the next prompt after `uah mcp login` with a synthetic server. End-to-end behavior unverified. Study only.
+
+### 199 · Stop quadratic usage logs
+
+**Intent.** Fix [#26](https://github.com/viktordanov/uah/issues/26). Stop writing the whole context’s per-item usage on every turn. Leave the implementation for the owner’s morning merge.
+
+**Done when.**
+- [ ] With the same growing context, doubling turns roughly doubles the bytes in both new session and event logs.
+- [ ] Old histories resume and [tool estimates](../../internal/compaction/estimate.go) and token totals survive in new runs.
+
+**Progress.**
+- 2026-12-21 · The reporter measured 349 MB of raw usage in a 367.5 MB history and 346 MB more in events. [Core v0.16.0](https://github.com/viktordanov/uah-core/blob/v0.16.0/harness/llm/responsesapi/response.go#L28) carries `attribution.items`. Keep `attribution.request_fields.tools.input_tokens` for [resume](../../internal/engine/embedded/resume.go) and [compaction](../../internal/engine/embedded/compact.go). Operation capture retention is separate.
+- 2026-12-21 · Core `ledger/199-usage-logs` at `~/Projects/Code/uah-worktrees/core-199-usage-logs` starts from `1eafb929`. Compare both hosts before changing the public pin.
 
 ## Parked work
 
@@ -192,6 +201,7 @@ Outcomes and commit references are historical. See [release evidence](../release
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-21 | 197 | [Contributor guide and PR checks](../../CONTRIBUTING.md) | Integrated `1eaf8ac0` and fixed fenced compiler output in `1eaf97c8`. Drafts welcome. Verified 30 offline cases. A hosted ready PR remains unobserved. |
 | 2026-12-18 | P19 | [Filesystem checks and session queries](../design/P19-storage/README.md) | Read summary stamps from a compact index and skip unnecessary sorting (`1eafd60b`). |
 | 2026-12-18 | P18 | [Concurrent turns and history costs](../design/P18-workers/README.md) | Batch search updates and reduce peak memory after idle (UAH `1eaf515f`, core `1eaf1fa`). |
 | 2026-12-18 | P17 | [Session loading and history reuse](../design/P17-resume/README.md) | Load the picker before setup, query selected IDs and cache hidden entries (`1eafdfa0`). |

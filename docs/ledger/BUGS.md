@@ -4,7 +4,6 @@ Use a synthetic reproduction. Keep unverified reports distinct from behavior obs
 
 ## Storage and model accounting
 
-- [Issue #26](https://github.com/viktordanov/uah/issues/26) reports repeated per-item usage in session and event logs, including 349 MB of raw usage in one 367.5 MB history. The size is the reporter’s observation. Reproduce growth in both logs with generated input. [Core v0.16.0](https://github.com/viktordanov/uah-core/blob/v0.16.0/harness/llm/responsesapi/response.go#L28) retains raw usage. UAH [reads](../../internal/compaction/estimate.go) `attribution.request_fields.tools.input_tokens` during [resume](../../internal/engine/embedded/resume.go) and [compaction](../../internal/engine/embedded/compact.go). Compare omitting `attribution.items` with filtering at persistence, preserving [tool counts](../../internal/compaction/estimate_test.go), provider behavior and old-log replay. Retention of large operation captures is a separate question.
 - [Core’s summary reader](https://github.com/viktordanov/uah-core/blob/v0.16.0/run/stream/serialization.go#L278) deliberately restores metadata without stats. [Session summaries](../../internal/session/README.md#files-and-history) recover usage from `summary.json` (120). Verify parity before removing this workaround. Any shared change belongs in uah-core.
 
 ## Display and interaction
