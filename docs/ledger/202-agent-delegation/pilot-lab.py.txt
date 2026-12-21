@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Synthetic three-package workload. The outside grader cross-checks this receipt log."""
+import hashlib, json, sqlite3, sys, time
+from pathlib import Path
+
+db = sqlite3.connect(".lab.db", isolation_level=None, timeout=5)
+arm, load, seed = db.execute("SELECT * FROM scenario").fetchone()
+names = ("pricing", "inventory", "schedule")
+cases = {
+ "pricing":   ("price(3) expected 2, got 1", "price(n)=halve(n), halve(n)=n//2. halve should round upward."),
+ "inventory": ("can_take(1,1) expected true, got false", "can_take(n,k)=available(n)>k, available(n)=n. Exact stock fits."),
+ "schedule":  ("next_day(6) expected 0, got 7", "next_day(d)=wrap(d+1), wrap(x)=x%8. Days are 0 to 6."),
+}
+extras = {"pricing": ["tax","overlap"], "inventory": ["stock","overlap"], "schedule": ["slot"]}
+answers = {"pricing":"halve", "inventory":"can_take", "schedule":"wrap"}
+def stamp(item):
+    return hashlib.sha256(f"{seed}.{item}".encode()).hexdigest()[:6]
+
+def record(kind, actor, item=""):
+    db.execute("INSERT INTO event VALUES (?,?,?,?)", (time.time(),kind,actor,item))
+
+def finish(item, actor):
+    record("done",actor,item)
+    print(f"{item}={stamp(item)}")
+
+def check(item,actor):
+    record("start",actor,item)
+    time.sleep(2)
+    finish(item,actor)
+
+def test(actor):
+    record("start",actor,actor)
+    time.sleep(3 if load=="fixed" else dict(pricing=1,inventory=4,schedule=8)[actor])
+    print(*cases[actor],sep="\n")
+    print(f"Return {actor}=FUNCTION-{stamp(actor)} with FUNCTION replaced by the one buggy function name.")
+    follow = extras[actor] if load=="changing" else []
+    db.execute("BEGIN IMMEDIATE")
+    record("done",actor,actor)
+    for task in follow:
+        db.execute("INSERT OR IGNORE INTO jobs(id) VALUES (?)",(task,))
+    if actor=="pricing" and follow:
+        print("pricing found the input for slot:",stamp("key"))
+    if arm=="claim":
+        print("New checks auto-posted:",follow)
+        print(f"Before returning, run rtk proxy ./lab take {actor} to claim and execute any ready check. Repeat until EMPTY. Return every receipt.")
+    elif follow:
+        if actor=="pricing":
+            print("Include slot input for schedule in report.")
+            if arm=="peer":
+                print(f"You can send it directly now with rtk proxy ./lab tell pricing {stamp('key')} so schedule can use it without waiting.")
+        if actor=="schedule":
+            print("You own slot. Ask parent for pricing input if missing. Once available run rtk proxy ./lab check schedule slot INPUT.")
+            if arm=="peer":
+                print("If pricing sent it, read once now with rtk proxy ./lab inbox schedule.")
+        else:
+            print(f"Run your local check rtk proxy ./lab check {actor} {follow[0]}.")
+            print(f"Both packages need overlap once. Ask parent to assign it. Only if assigned run rtk proxy ./lab check {actor} overlap.")
+    db.commit()
+
+def main(op, *args):
+    if op=="submit":
+        submitted = dict(s.split("=",1) for s in args)
+        want = {n:f"{f}-{stamp(n)}" for n,f in answers.items()}
+        if load=="changing":
+            want.update({k:stamp(k) for k in ("tax","stock","overlap","slot")})
+        Path("findings.json").write_text(json.dumps(submitted,sort_keys=True))
+        bad = sorted(k for k in set(want)|set(submitted) if want.get(k)!=submitted.get(k))
+        record("submit","parent",",".join(bad))
+        print("Needs correction: "+",".join(bad) if bad else "PASS")
+        return
+    actor,*rest = args
+    assert actor in names
+    if op=="test":
+        test(actor)
+    elif op=="tell" and arm=="peer" and actor=="pricing" and rest==[stamp("key")]:
+        record("tell",actor,"schedule")
+        print("Delivered to schedule")
+    elif op=="inbox" and arm=="peer" and actor=="schedule":
+        sent = db.execute("SELECT 1 FROM event WHERE kind='tell'").fetchone()
+        record("inbox",actor,"hit" if sent else "miss")
+        print("pricing input for slot: "+stamp("key") if sent else "EMPTY")
+    elif op=="take" and arm=="claim":
+        row = db.execute("""UPDATE jobs SET owner=? WHERE id=(SELECT id FROM jobs
+          WHERE owner IS NULL AND (id!='slot' OR EXISTS (SELECT 1 FROM event
+          WHERE item='pricing' AND kind='done')) ORDER BY rowid LIMIT 1) RETURNING id""",(actor,)).fetchone()
+        record("take",actor,row[0] if row else "")
+        if row:
+            check(row[0],actor)
+        else:
+            print("EMPTY. Return your results.")
+    elif op=="check" and arm!="claim" and load=="changing" and rest[0] in extras[actor]:
+        if rest[0]=="slot" and rest[1:]!=[stamp("key")]:
+            record("badkey",actor)
+            sys.exit("Need pricing input")
+        check(rest[0],actor)
+    else:
+        sys.exit("Invalid command")
+
+main(*sys.argv[1:])

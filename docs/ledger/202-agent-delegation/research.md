@@ -4,13 +4,17 @@
 
 **Keep parent-led delegation. Test a clearer handoff before adding teams.** UAH can run independent workers together and collect results while the parent works. Its instructions require explicit authorization. A one-shot `uah exec` can still return success before a worker reports.
 
-An older benchmark recorded fewer parent polls and lower token use. On four small fixes, asking for four workers more than tripled median estimated cost at the same pass rate. Current-model selection and cost remain unmeasured.
+[All 28 live teams](pilot.md) passed, with 84 workers and 148 synthetic checks run exactly once. In the 24 planned runs, the queue slowed fixed work. When new work appeared, the queue also supplied a missing input. That combination cut median time to verification from 40.2 to 31.8 seconds. Peer messages alone took 41.5 seconds.
+
+**Was the queue necessary?** In [two extra pairs](pilot.md#could-a-fixed-owner-do-as-well), both approaches got the input automatically. Assigning the shared check to one worker up front finished 2.1 and 2.6 seconds sooner with 15 model requests instead of 19. These were predictable checks. Work discovered during open-ended coding may behave differently.
+
+The pilot required delegation. How often today’s model would choose it and whether it would beat solo work remain open. On four small fixes in an older benchmark, asking for four workers more than tripled median estimated cost at the same pass rate.
 
 Fable 5.2’s lead assigned work and let helpers claim new pieces as the proof grew. The experiment leaves open whether shared claims reduce duplication or save tokens. In UAH’s historical fixed assignments, the parent sent no follow-up message in 23 of 24 runs in the final variant.
 
 ## What must be done
 
-**Full owner review pending.** Start with a small experiment on finishing and verifying delegated work, keeping the present permission rule. The lowest-cost alternative is to measure today’s behavior unchanged. Test peer messages if relaying findings delays work. Test shared claims if checks get repeated or ready work waits for an assignment.
+**Full owner review pending.** The first decision is whether to test clearer reports of unfinished workers in headless runs. Keep the current permission rule. The alternative is to collect a baseline on normal work first. Defer a general queue and peer messages until real tasks show a delay that simpler assignments cannot address.
 
 1. [How often did UAH delegate, and at what cost?](#what-the-benchmark-shows)
 2. [What does a worker receive and return today?](#how-uah-hands-off-work)
@@ -18,7 +22,8 @@ Fable 5.2’s lead assigned work and let helpers claim new pieces as the proof g
 4. [What did Fable’s shared database achieve?](#what-the-fable-run-shows)
 5. [Can two workers claim the same task?](#when-six-workers-see-the-same-task)
 6. [Which changes should we test first?](#experiments-in-priority-order)
-7. [How to repeat the offline check](#repeat-the-offline-check)
+7. [How did live teams coordinate?](#three-worker-trial)
+8. [How to repeat the offline check](#repeat-the-offline-check)
 
 ## What the benchmark shows
 
@@ -120,27 +125,21 @@ This tests bookkeeping on a local file. A late worker can still edit a file, and
 
 1. **Small, finish reliably.** Try a brief that names the owner, write scope, expected evidence and return format. Have the parent wait on all *remaining* IDs, record failures and verify the combined result before answering. Compare with today’s guidance. For headless scripts, test reporting unresolved worker IDs at exit before considering a stricter failure mode. An unconditional wait can hang on intentionally abandoned work. Include user stops, timeouts, worker errors and queued corrections in the offline checks. The [prompt comparison](../200-prompt/research.md#what-to-test-separately) identifies a conflict between minute-by-minute updates and long waits.
 2. **Medium, measure when splitting pays.** In a separately authorized trial, alternate solo, explicitly permitted discretionary and explicitly assigned runs on the same fixtures, with identical verification. Include small fixes, slow independent diagnoses, a shared-file control and a long prior conversation. Compare fresh briefs and same-effort forks separately. Hold model, effort, environment and provider load comparable. Start with eight repeats per case and report spread. Require equal or better verified outcomes and lower time to a correct answer or cost per pass. Track unauthorized spawns, early exits and incomplete handoffs independently.
-3. **Larger, only for demonstrated coordination delays.** Record who discovered, owned and verified each check in the parent-led runs. Use the [three-worker trial](#three-worker-trial) if repeated work or delays justify it. Neither the archive nor Fable establishes that UAH needs a database.
+3. **Larger, only for demonstrated coordination delays.** In real investigations, trace who discovered, owned and verified each check. Compare explicit ownership with a shared queue on work whose dependencies are unknown at launch. Hold delivery of inputs and the cost of running a check equal. The [three-worker trial](#three-worker-trial) uses scripted dependencies.
 
 UAH owns selection, prompts, lifecycle, UI and benchmark attribution. Extend `tools/agentbench/bench/agentuse.go:14–47,186–304` and `tools/agentbench/bench/parse_uah.go:287–310` to distinguish attempted spawns, accepted workers, waits, relays, duplicated work and verified reports. Include parent **and** children in requests, cached and uncached input, output and cost. Measure CPU and retained memory with multiple sessions. Provider usage and coordinator timing originate in core. Investigate runtime changes there only if traces point to a bottleneck, and verify both hosts (`docs/design/model.md:13–27,39–43`).
 
 ### Three-worker trial
 
-This proposed pilot has not run. UAH defaults to six open workers at depth one. This repository allows three parallel agents (`internal/agents/manager.go:19–36,242–252`, `docs/ledger/AGENT-RULES.md:11`). With separate authorization, start all arms with one parent and three fresh workers, one per package. The parent alone writes and verifies `findings.json`.
+The [pilot](pilot.md#controls-and-checks) used UAH v1.24.3 and uah-core v0.16.0. UAH defaults to six open workers at depth one. This repository allows three parallel agents (`internal/agents/manager.go:19–36,242–252`, `docs/ledger/AGENT-RULES.md:11`). Each team had three fresh workers and one parent responsible for submitting `findings.json`. The fixture adapted `tools/agentbench/testdata/tasks/go-subagents-investigate/` (`task.json:2–6` and `check/check_findings.py:5–10,22–32`). A disposable SQLite file let the workers try peer delivery and shared claims outside the built-in tools.
 
-| Arm | How work moves | Possible gain and cost |
-|---|---|---|
-| Parent | Route findings and new assignments through the parent. Reuse finished workers with `send_input`. | One owner per check. New work can wait for a parent turn. |
-| Parent plus peer messages | Keep assignments. Allow bounded, attributed findings to reach a named peer on its next request, without waking it. | A dependency can clear sooner. The recipient pays for extra context. |
-| Shared claims | Keep parent reporting. Workers post ready checks by ID. Before returning, each may take the next free check in one step. No direct messages. | Free workers can take new work. Reads, contention and stale claims cost time. |
+**Checks on the grader.** An independent replay of a synthetic run rejected a wrong function, a timeout exit, an unfinished worker, a missing completion and an out-of-scope command. Injecting duplicate starts by the same and a different worker raised both counters while preserving a correct answer.
 
-Use the three independent diagnoses as the fixed control. In a synthetic copy, vary suite lengths and let two packages reveal the same follow-up check alongside distinct new checks. Make one finding useful to a worker still running. Give all arms the same IDs and evidence. Extend the grader to require every new result. See `tools/agentbench/testdata/tasks/go-subagents-investigate/` under `task.json:2–6` and `check/check_findings.py:5–10,22–32`.
+**Decision rule recorded before the trial (`1eaf47b3`).** Across four matched triples per workload, require no lost passes or permission violations. On changing work, require fewer repeats or less blocked time and at least 10% lower median time to a verified answer at no higher cost per pass than the parent. Count all attempts and all workers. The [results](pilot.md) use the benchmark’s relative token weights because plan charges are unknown. Only the queue with automatic inputs met the rule. The two extra pairs tested a simpler explanation. With the same input delivery, known owners could run their checks in parallel and report immediately.
 
-Run four matched triples per workload in randomized order (24 runs). Fix model, effort, budget, fixture revision and verification. Count repeated starts of the same check at the same revision across agents, excluding required independent verification. Record rejected claims separately. Time relays and periods with both a ready task and an idle worker. Include setup, polls, retries and failures in total team cost per verified pass.
+**Cache sensitivity.** Of 72 initial worker requests, 64 reused 5,632 tokens and eight reused zero. All three workers missed in the last changing-work parent run. Dropping that entire matched triple reduces the queue’s estimated cost advantage from 14.6% to 3.0%. The median time advantage remains 19.3%. On fixed work, giving every first worker request the same 5,632 cached tokens changes the queue from 2.2% cheaper to 15.7% costlier. This arithmetic check moves 5,632 tokens from uncached to cached per miss, holding everything else fixed. The [primary observations](pilot.csv) retain all 24 runs (`pilot-audit.py.txt:56–71,162–163`).
 
-**Proposed threshold for a larger test.** On changing work, require fewer repeats or less blocked time and at least 10% lower median time to a verified answer at no higher cost per pass than the parent. Require no lost passes or permission violations on either workload. Report paired differences and the fixed-work overhead. A pilot cannot establish a general speedup. If messages match claims, prefer the simpler option.
-
-**Keep the trial disposable.** Use an in-memory list scoped to one team. UAH’s agent manager already knows the parent and children (`internal/agents/manager.go:72–91,225–252`). Let it supply the caller’s identity and check ownership. A submitted result needs independent verification by the parent. Shared notes confer no permissions. Stop accepting results from cancelled attempts. Reconcile uncertain effects before retrying after a restart.
+**If UAH ever needs shared claims.** Start with an in-memory list scoped to one team. UAH’s agent manager already knows the parent and children (`internal/agents/manager.go:72–91,225–252`). Let it supply the caller’s identity and check ownership. A submitted result needs independent verification by the parent. Shared notes confer no permissions. Stop accepting results from cancelled attempts. Reconcile uncertain effects before retrying after a restart.
 
 Keep claims out of `uah.db`, the rebuildable session index (`internal/store/README.md:4–7,16–18`, `docs/design/model.md:24–34`). If independent processes need the same list, compare a private temporary SQLite file under the same rules. Passing workers a path and unrestricted SQL would let them bypass ownership checks.
 
