@@ -5,7 +5,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 ## Open
 
 | # | Item | Status | Next |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | P1 | Calibrate the performance harness against real use | ready | Agent: define the offline launch-to-prompt control before seeking live calibration. |
 | P7 | An agent-level harness and improvement loop | ready | Agent: replay one saved variant through a single-change decision loop. |
 | P8 | An open-source benchmark subset for harness comparisons | ready | Agent: compare public suites against the P7 harness and Harbor. |
@@ -167,6 +167,7 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-20 · [Workspace grants](../../internal/session/grants.go) recheck access on resume. The proposed display and handoff remain unbuilt. This is separate from the development worktree rules.
 
 ### 198 · Refresh MCP access after login
+Worktree: `../uah-worktrees/ledger-198-mcp-reauth` · Branch: `ledger/198-mcp-reauth` · Base: `main`
 
 **Intent.** Find and fix any gaps that keep an open uah session from using MCP after the user signs in again. Avoid requiring a uah restart.
 
@@ -176,11 +177,12 @@ These are parked choices. The owner decides when to promote one.
 
 **Progress.**
 - 2026-12-21 · [Codex study and reproduction](198-mcp-reauth/research.md). A fresh call to an offered tool could return a stale login error. First-time tools already joined on the next prompt. Keep one catalog per run.
-- 2026-12-21 · Uah only, six MCP source files and one panel hint. `ledger/198-mcp-reauth` off `1eaf333b` in `~/Projects/Code/uah-worktrees/ledger-198-mcp-reauth`. `1eafb7cd` rechecks login on a fresh request and handles a challenge during renewal. Failed calls stay failed. Approvals still apply.
+- 2026-12-21 · Uah only, six MCP source files and one panel hint. Based on `1eaf333b`. `1eafb7cd` rechecks login on a fresh request and handles a challenge during renewal. Failed calls stay failed. Approvals still apply.
 - 2026-12-21 · Reproduced all three timing findings from two scoped `uah review` passes. `1eaf4b62` handles stalled refresh and late rejection. `1eaf0c5b` keeps the local save and login comparison consistent.
 - 2026-12-21 · At `1eaf0c5b` the focused race suite passed 20 times. Build, full race suite (60 packages), macOS and Linux lint and Memoria passed. Loopback OAuth and temporary stores only. No live provider or system keyring test.
 
 ### 199 · Stop quadratic usage logs
+Core checkout: `../uah-worktrees/core-199-usage-logs` · Branch: `ledger/199-usage-logs` · Base: `main` in `../uah-core`
 
 **Intent.** Fix [#26](https://github.com/viktordanov/uah/issues/26). Stop writing the whole context’s per-item usage on every turn. Leave the implementation for the owner’s morning merge.
 
@@ -190,12 +192,13 @@ These are parked choices. The owner decides when to promote one.
 
 **Progress.**
 - 2026-12-21 · The reporter measured 349 MB of raw usage in a 367.5 MB history and 346 MB more in events. [Core v0.16.0](https://github.com/viktordanov/uah-core/blob/v0.16.0/harness/llm/responsesapi/response.go#L28) carries `attribution.items`. Keep `attribution.request_fields.tools.input_tokens` for [resume](../../internal/engine/embedded/resume.go) and [compaction](../../internal/engine/embedded/compact.go). Operation capture retention is separate.
-- 2026-12-21 · Local core `ledger/199-usage-logs` (`1eaf14fd` off `1eafb929`) in `~/Projects/Code/uah-worktrees/core-199-usage-logs` filters only new records. `TestRunOmitsPerItemAttributionFromSessionAndEvents` failed on both logs before and passes now. Direct responses retain the map.
+- 2026-12-21 · Core `1eaf14fd` off `1eafb929` filters only new records. `TestRunOmitsPerItemAttributionFromSessionAndEvents` failed on both logs before and passes now. Direct responses retain the map.
 - 2026-12-21 · Loopback Codex, four more synthetic items per turn, 64 → 128 turns. UAH session plus events grew 3.51 → 13.60 MB before and 165 → 325 kB after. Each log grew 1.97× after. Standalone logs grew 2.00× each.
 - 2026-12-21 · At 2,367 synthetic items, raw usage fell from 476,095 to 318 bytes per log entry. Both hosts resumed old histories with byte-identical prefixes. [Tool counts](../../internal/compaction/estimate_test.go) stayed at 217 on all 778 responses in both logs.
 - 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
 
 ### 200 · Tune the default prompt and terminal visuals
+Worktree: `../uah-worktrees/ledger-200-prompt` · Branch: `ledger/200-prompt` · Base: `main`
 
 **Intent.** Relax the default prompt’s ASCII-only rule. Respect the user’s visualization preferences in skills and project instructions. Compare with current Codex prompts and identify tuning opportunities while retaining UAH’s custom behavior.
 
@@ -205,11 +208,12 @@ These are parked choices. The owner decides when to promote one.
 - [x] A pinned comparison separates upstream changes from UAH requirements and recommends what to tune.
 
 **Progress.**
-- 2026-12-21 · Local `ledger/200-prompt` at `1eaffb56` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-200-prompt`. The user’s request takes priority over skill and project preferences. The compact terminal default allows Unicode and ASCII.
+- 2026-12-21 · Local `1eaffb56` off `1eafeb98`. The user’s request takes priority over skill and project preferences. The compact terminal default allows Unicode and ASCII.
 - 2026-12-21 · [Pinned comparison](200-prompt/research.md) through Codex 0.179.0 and main. Keep UAH’s tool and skill rules. Test quiet waits, final disclosures and recovery after partial failure separately. External messaging policy stayed unchanged.
 - 2026-12-21 · Verified exact prompt reconstruction, the assembled request and both tree styles at three widths. Build, full race suite, both lints, Memoria and scoped `uah review` passed. Live model compliance remains untested.
 
 ### 201 · Reclaim historical usage space
+Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage-prune` · Base: `main`
 
 **Intent.** Extend `uah sessions prune` to reclaim space from repeated per-item usage in old histories. Keep the conversation and its statistics intact. Item 199 only changes future writes.
 
@@ -219,7 +223,7 @@ These are parked choices. The owner decides when to promote one.
 - [x] Statistics, tool estimates, transcripts, resume and fork still work after cleanup.
 
 **Progress.**
-- 2026-12-21 · The [199 trial](199-usage-logs/legacy.md) led to `ledger/201-usage-prune` at `1eaf6100` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-201-usage-prune`. Preview `uah sessions prune --usage-items --bytes`. Only `--delete` rewrites logs.
+- 2026-12-21 · The [199 trial](199-usage-logs/legacy.md) led to `1eaf6100` off `1eafeb98`. Preview `uah sessions prune --usage-items --bytes`. Only `--delete` rewrites logs.
 - 2026-12-21 · [Offline checks and fixture](201-usage-prune/verification.md). Preserved statistics, summaries and command counts after compact, fork and resume. Removed 371,902,186 bytes from two synthetic logs, zero on retry. Personal data untouched.
 - 2026-12-21 · Two scoped reviews found three issues. `1eafc46c` guards unleased directory aliases and recovers interrupted copies. `1eaf6100` supports long IDs. All three failed before and pass now. Build, full race suite, both lints, Memoria and focused checks with core `1eaf14fd` passed.
 
