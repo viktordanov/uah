@@ -16,7 +16,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 168 | Audio input | ready | Agent: separate catalog support from usable file input. Keep voice out of scope. |
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
-| 198 | Refresh MCP access after login | researching | Research: trace reauthentication in an active run and on the next prompt. |
+| 198 | Refresh MCP access after login | ready for review | Owner: review local `1eaf0c5b` on `ledger/198-mcp-reauth` for the next release. |
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
 | 200 | Respect terminal visualization preferences | ready | Agent: revise the default prompt and its tracked diff, then verify both formats. |
 
@@ -28,7 +28,7 @@ The [project model](../design/model.md) owns direction and open choices. Uah kee
 
 These are parked choices. The owner decides when to promote one.
 
-- Consider `uah sessions prune --usage-items` for pre-199 histories. [Existing cleanup](../../cmd/uah/sessionsprune.go) covers Go caches and scratch. Preview reclaimable bytes in both logs. An explicit rewrite would need to skip busy sessions, preserve token totals and tool estimates, and verify [resume and fork](../../internal/engine/embedded/resume.go).
+- Consider `uah sessions prune --usage-items` for pre-199 histories. A [synthetic test](199-usage-logs/legacy.md) saved 699,462 bytes and preserved stats, resume and fork. Preview both logs first. Keep rewrites opt-in and limited to idle sessions.
 - Compare a small model choosing per-turn effort against adaptive effort, including latency and cost (P7).
 - Replace default Codex instruction and skill sharing with a one-time `uah import codex` and `codex_home = true` for continued sharing.
 - Consider a history rewrite with generic names, a backup and moved tags (2026-09-29). No rewrite or tag movement is authorized.
@@ -171,12 +171,14 @@ These are parked choices. The owner decides when to promote one.
 **Intent.** Find and fix any gaps that keep an open uah session from using MCP after the user signs in again. Avoid requiring a uah restart.
 
 **Done when.**
-- [ ] A repeatable test shows when the open session sees the new login and can call a tool. The study explains any stale state and recommends how to refresh it.
-- [ ] A regression test covers any confirmed gap and the same session can use the tool after login.
+- [x] A repeatable test shows when the open session sees the new login and can call a tool. The study explains any stale state and recommends how to refresh it.
+- [x] A regression test covers any confirmed gap and the same session can use the tool after login.
 
 **Progress.**
-- 2026-12-21 · [Relogin](../../internal/mcp/server.go) already rechecks servers in `needs_login`. [Lifecycle](../../internal/mcp/lifecycle_test.go) and [catalog](../../internal/mcp/catalog_login_test.go) tests cover reconnects. Compare `/mcp`, the next request in the same run and the next prompt after `uah mcp login` with a synthetic server. End-to-end behavior unverified.
-- 2026-12-21 · Owner authorized fixes. Use `ledger/198-mcp-reauth` off `1eaf333b` in `~/Projects/Code/uah-worktrees/ledger-198-mcp-reauth`.
+- 2026-12-21 · [Codex study and reproduction](198-mcp-reauth/research.md). A fresh call to an offered tool could return a stale login error. First-time tools already joined on the next prompt. Keep one catalog per run.
+- 2026-12-21 · Uah only, six MCP source files and one panel hint. `ledger/198-mcp-reauth` off `1eaf333b` in `~/Projects/Code/uah-worktrees/ledger-198-mcp-reauth`. `1eafb7cd` rechecks login on a fresh request and handles a challenge during renewal. Failed calls stay failed. Approvals still apply.
+- 2026-12-21 · Reproduced all three timing findings from two scoped `uah review` passes. `1eaf4b62` handles stalled refresh and late rejection. `1eaf0c5b` keeps the local save and login comparison consistent.
+- 2026-12-21 · At `1eaf0c5b` the focused race suite passed 20 times. Build, full race suite (60 packages), macOS and Linux lint and Memoria passed. Loopback OAuth and temporary stores only. No live provider or system keyring test.
 
 ### 199 · Stop quadratic usage logs
 
