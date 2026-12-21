@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 )
 
 func TestOwnRefreshIsNotANewLogin(t *testing.T) {
@@ -186,4 +187,49 @@ func TestLoginRejectionDuringRefresh(t *testing.T) {
 			}
 		})
 	}
+}
+
+type checkingSave struct {
+	CredentialStore
+	check func()
+}
+
+func (s checkingSave) Save(c Credentials) error {
+	if err := s.CredentialStore.Save(c); err != nil {
+		return err
+	}
+	s.check()
+
+	return nil
+}
+
+func TestLoginCheckDuringSave(t *testing.T) {
+	t.Parallel()
+	store := &checkingSave{CredentialStore: &FileStore{Path: filepath.Join(t.TempDir(), "login.json")}}
+	c := Credentials{ServerName: "remote", ServerURL: "https://example.invalid", AccessToken: "unchanged"}
+	require.NoError(t, store.CredentialStore.Save(c))
+	a := newStoredAuth(c.ServerName, c.ServerURL, Options{Credentials: store, Logger: discard})
+	src, err := a.TokenSource(t.Context())
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, c.ServerURL, nil)
+	req.Header.Set("Authorization", "Bearer unchanged")
+	a.source.reject(req)
+	tok := c.Token()
+	tok.Expiry = time.Now().Add(time.Hour)
+	a.source.base = oauth2.StaticTokenSource(tok)
+
+	// The store now exposes the new expiry, but Save has not yet returned.
+	// A reader must not be able to compare it to the old snapshot.
+	checked := false
+	store.check = func() {
+		checked = true
+		if a.source.mu.TryLock() {
+			a.source.mu.Unlock()
+			require.False(t, a.loginChanged(), "a partial save looked like a new login")
+		}
+	}
+	_, err = src.Token()
+	require.NoError(t, err)
+	require.True(t, checked)
+	require.False(t, a.loginChanged(), "extending the refused token during a local refresh is not a new login")
 }

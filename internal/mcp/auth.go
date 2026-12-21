@@ -173,6 +173,11 @@ func (a *storedAuth) loginChanged() bool {
 	a.mu.Lock()
 	source := a.source
 	a.mu.Unlock()
+	// Read the store and the snapshot on the same side of a local save.
+	if source != nil {
+		source.mu.Lock()
+		defer source.mu.Unlock()
+	}
 	c, err := a.store.Load(a.name, a.url)
 	if err != nil || !usable(c) {
 		return false
@@ -180,9 +185,6 @@ func (a *storedAuth) loginChanged() bool {
 	if source == nil {
 		return true
 	}
-
-	source.mu.Lock()
-	defer source.mu.Unlock()
 
 	return !sameLogin(c, source.creds) ||
 		(source.rejection == olderLoginRejected && c.AccessToken == source.last.AccessToken)
@@ -272,7 +274,7 @@ type saving struct {
 	// Serialize refreshes and saves separately. A slow token endpoint
 	// must not block a login check or the handling of an earlier 401.
 	refresh   sync.Mutex
-	mu        sync.Mutex  // protects the snapshot below, never held over I/O
+	mu        sync.Mutex  // pairs local store operations with the snapshot, never held over token requests
 	creds     Credentials // last login loaded or saved
 	last      *oauth2.Token
 	rejection loginRejection
@@ -314,12 +316,12 @@ func (s *saving) Token() (*oauth2.Token, error) {
 		return nil, err // the SDK checks for *oauth2.RetrieveError
 	}
 	if t != s.last { // Config.TokenSource reuses the token until refresh
-		saved, err := s.saveRefresh(t)
 		s.mu.Lock()
 		if s.rejection == currentLoginRejected && s.last.AccessToken != t.AccessToken {
 			s.rejection = olderLoginRejected
 		}
-		s.last, s.creds = t, saved
+		s.last = t
+		err := s.saveRefresh(t)
 		s.mu.Unlock()
 		if err != nil { // the new token still works for this process
 			s.logger.LogAttrs(context.Background(), slog.LevelWarn, "failed to save a refreshed MCP OAuth token",
@@ -333,22 +335,24 @@ func (s *saving) Token() (*oauth2.Token, error) {
 
 // An old connection can finish refreshing after another login or logout.
 // Recheck the store only on refresh, never on a normal authorized call.
-// The caller holds s.refresh, the only writer of s.creds and s.last.
-func (s *saving) saveRefresh(t *oauth2.Token) (Credentials, error) {
+// The caller holds both locks through publication of s.creds.
+func (s *saving) saveRefresh(t *oauth2.Token) error {
 	current, err := s.store.Load(s.creds.ServerName, s.creds.ServerURL)
 	if errors.Is(err, ErrNoCredentials) {
-		return s.creds, nil
+		return nil
 	}
 	if err != nil {
-		return s.creds, err
+		return err
 	}
 	if !sameLogin(current, s.creds) {
-		return s.creds, nil
+		return nil
 	}
 	next := s.creds.withToken(t)
 	if err := s.store.Save(next); err != nil {
-		return s.creds, err
+		return err
 	}
 
-	return next, nil
+	s.creds = next
+
+	return nil
 }
