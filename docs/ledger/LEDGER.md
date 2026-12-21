@@ -21,7 +21,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
 | 202 | Evaluate agent delegation | ready for review | Owner: decide whether to test [unfinished worker reporting](202-agent-delegation/research.md#experiments-in-priority-order) first. |
-| 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to try the [macOS preview](203-idle-compression/research.md#what-must-be-done) for finished run logs. |
+| 203 | Study lossless compression for idle sessions | ready for review | Owner: choose an [APFS preview or portable Zstandard study](203-idle-compression/research.md#what-must-be-done) for finished events. |
 
 ## Views
 
@@ -273,6 +273,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · The [storage probe](203-idle-compression/storage.py.txt) skipped exactly seven days and newer, busy locks and a racing append. A writer bypassing the lock lost an append in the control.
 - 2026-12-21 · [Both hosts resumed](203-idle-compression/wake.md) in all 30 warm CLI checks. UAH kept the image. Appending expanded the journal and left old events compressed.
 - 2026-12-21 · Codex subagent, max effort. The [study](203-idle-compression/research.md) measured disk, CPU, memory and wake time and checked interrupted replacement. Finished events saved 18.9% of synthetic log space without repeated usage maps. An opt-in APFS trial reusing 201 is a medium change.
+- 2026-12-21 · The [synthetic codec comparison](203-idle-compression/research.md#which-codec-to-try) identified LZVN in the original APFS trial. LZFSE saved 26.3% on the same fixtures with untouched journals. [Both hosts](203-idle-compression/wake.md) passed all 30 additional wake checks.
 
 ## Parked work
 
