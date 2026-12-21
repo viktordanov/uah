@@ -1,0 +1,164 @@
+package session
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestUsageScaleLarge(t *testing.T) {
+	state, history, events := usageFixture(t)
+	h, err := os.Create(history)
+	require.NoError(t, err)
+	e, err := os.Create(events)
+	require.NoError(t, err)
+	_, err = h.WriteString(usageHeader)
+	require.NoError(t, err)
+	var items bytes.Buffer
+	var expected int64
+	before := int64(len(usageHeader))
+	for k := 1; k <= 256; k++ {
+		for j := 96 * (k - 1); j < 96*k; j++ {
+			if j > 0 {
+				items.WriteByte(',')
+			}
+			fmt.Fprintf(&items, `"message_%04d":{"input_tokens":%d,"cached_tokens":%d}`, j, j+1, j)
+		}
+		extras := `"items":{` + items.String() + "},"
+		a := extras + `"request_fields":{"tools":{"input_tokens":7}}`
+		seq := fmt.Sprintf(`"Sequence":%d`, k)
+		b := strings.Replace(usageEvent(a), `"Sequence":1`, seq, 1)
+		n, err := e.WriteString(b)
+		require.NoError(t, err)
+		line := `{"type":"item","data":{"Item":` + strings.TrimSuffix(b, "\n") + "}}\n"
+		m, err := h.WriteString(line)
+		require.NoError(t, err)
+		before += int64(m + n)
+		expected += int64(2 * len(extras))
+	}
+	require.NoError(t, e.Close())
+	require.NoError(t, h.Close())
+	for _, apply := range []bool{false, true, true} {
+		runtime.GC()
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		done := make(chan struct{})
+		peak := make(chan uint64, 1)
+		go func() {
+			var sample runtime.MemStats
+			var high uint64
+			timer := time.NewTicker(5 * time.Millisecond)
+			defer timer.Stop()
+			for {
+				select {
+				case <-timer.C:
+					runtime.ReadMemStats(&sample)
+					high = max(high, sample.HeapAlloc)
+				case <-done:
+					peak <- high
+					return
+				}
+			}
+		}()
+		start := time.Now()
+		r, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: apply})
+		elapsed := time.Since(start)
+		close(done)
+		maxbytes := <-peak
+		if maxbytes > 0 {
+			t.Logf("peak sampled Go heap %.2f MiB (includes preexisting heap %.2f MiB)", float64(maxbytes)/(1<<20), float64(a.HeapAlloc)/(1<<20))
+		}
+		runtime.ReadMemStats(&b)
+		require.NoError(t, err)
+		t.Logf("delete=%t before=%d selected=%d removed=%d after=%d elapsed=%s alloc=%.2fMiB gc=%d", apply, before, r.Selected, r.Removed, before-r.Removed, elapsed, float64(b.TotalAlloc-a.TotalAlloc)/(1<<20), b.NumGC-a.NumGC)
+		require.Equal(t, expected, r.Selected, "%+v", r.Logs)
+		if apply {
+			require.Equal(t, expected, r.Removed)
+			before -= expected
+			expected = 0
+		} else {
+			require.Zero(t, r.Removed)
+		}
+		var size int64
+		for _, path := range []string{history, events} {
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			size += info.Size()
+		}
+		require.Equal(t, before, size)
+	}
+}
+
+func TestUsageScaleLimit(t *testing.T) {
+	state, history, events := usageFixture(t)
+	f, err := os.OpenFile(history, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	block := strings.Repeat("x", 1<<20)
+	_, err = f.WriteString(`{"type":"operation","data":{"Operation":{"ID":"op","info":"`)
+	require.NoError(t, err)
+	for range 32 {
+		_, err = f.WriteString(block)
+		require.NoError(t, err)
+	}
+	_, err = f.WriteString("\"}}}\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	a, err := os.Stat(history)
+	require.NoError(t, err)
+	r, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: true})
+	require.NoError(t, err)
+	b, err := os.Stat(history)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(a, b))
+	require.Zero(t, r.Selected)
+	checkUsageFile(t, events, usageEvent(usageExtras))
+	t.Logf("oversize left original in place, skipped files=%d", len(r.Logs))
+}
+
+func TestUsageScaleMany(t *testing.T) {
+	for _, c := range []struct{ owners, runs int }{{12, 5}, {120, 5}, {240, 5}} {
+		t.Run(fmt.Sprintf("%dx%d", c.owners, c.runs), func(t *testing.T) {
+			state := t.TempDir()
+			for i := range c.owners {
+				id := fmt.Sprintf("job-%d", i)
+				cacheWrite(t, filepath.Join(state, "sessions", id+sidecarSuffix), `{"source":"run","created":"2025-11-30T12:34:56Z"}`)
+				cacheWrite(t, filepath.Join(state, "sessions", id+".lock"), "")
+				cacheWrite(t, filepath.Join(state, "sessions", id+cacheLeaseSuffix), "")
+				cacheWrite(t, filepath.Join(state, "sessions", id+sessionFileSuffix), strings.Replace(usageHistory(usageExtras), "example", id, 1))
+				for j := range c.runs {
+					job := fmt.Sprintf("run-%d-%d", i, j)
+					dir := filepath.Join(state, "runs", job)
+					cacheWrite(t, filepath.Join(dir, "request.json"), fmt.Sprintf(`{"session_id":"%s"}`, id))
+					cacheWrite(t, filepath.Join(dir, "summary.json"), fmt.Sprintf(`{"v":1,"session_id":"%s","run_id":"%s","status":"ok"}`, id, job))
+					cacheWrite(t, filepath.Join(dir, "events.jsonl"), usageEvent(usageExtras))
+				}
+			}
+			want := int64(c.owners * (c.runs + 1) * len(usageExtras))
+			for _, apply := range []bool{false, true, false} {
+				var a, b runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&a)
+				start := time.Now()
+				r, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: apply})
+				dur := time.Since(start)
+				runtime.ReadMemStats(&b)
+				require.NoError(t, err)
+				require.Equal(t, want, r.Selected)
+				if apply {
+					require.Equal(t, want, r.Removed)
+					want = 0
+				} else {
+					require.Zero(t, r.Removed)
+				}
+				t.Logf("owners=%d runs=%d delete=%t selected=%d wall=%s allocated=%.2fMiB mallocs=%d", c.owners, c.owners*c.runs, apply, r.Selected, dur, float64(b.TotalAlloc-a.TotalAlloc)/(1<<20), b.Mallocs-a.Mallocs)
+			}
+		})
+	}
+}
