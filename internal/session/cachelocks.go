@@ -21,7 +21,7 @@ import (
 func lockCachePrune(sessions *os.File) error {
 	err := unix.Flock(int(sessions.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	if errors.Is(err, unix.EWOULDBLOCK) {
-		return errors.New("another cache deletion or preview is in progress, retry when it finishes")
+		return errors.New("another cache deletion, preview or session without a lease holds the store, retry after it closes")
 	}
 
 	return err

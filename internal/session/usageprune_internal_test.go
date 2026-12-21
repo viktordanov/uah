@@ -36,9 +36,7 @@ func checkUsageFile(t *testing.T, path, want string) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, want, string(got))
-	left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".usage-*"))
-	require.NoError(t, err)
-	require.Empty(t, left)
+	require.NoFileExists(t, path+usageStageSuffix)
 }
 
 func TestUsagePruneRequiresIdleFamily(t *testing.T) {
@@ -271,4 +269,48 @@ func TestUsagePruneRunErrors(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2*len(usageExtras)), r.Removed)
 	checkUsageFile(t, events, usageEvent("")+tail)
+}
+
+func TestUsagePruneLegacyAlias(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"state", "sessions"} {
+		t.Run(name, func(t *testing.T) {
+			state, history, events := usageFixture(t)
+			sessions := filepath.Dir(history)
+			lease := filepath.Join(sessions, "example"+cacheLeaseSuffix)
+			require.NoError(t, os.Remove(lease))
+			alias := filepath.Join(t.TempDir(), "alias")
+			if name == "state" {
+				require.NoError(t, os.Symlink(state, alias))
+			} else {
+				require.NoError(t, os.Mkdir(alias, 0700))
+				require.NoError(t, os.Symlink(sessions, filepath.Join(alias, "sessions")))
+			}
+			path := filepath.Join(alias, "sessions")
+			use, err := beginCacheUse(path, "example", "")
+			require.NoError(t, err)
+			defer func() { use.close() }()
+			require.Nil(t, use.managed("example"))
+			for _, apply := range []bool{false, true} {
+				r, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: apply})
+				require.ErrorContains(t, err, "session")
+				require.Zero(t, r.Selected)
+				require.Zero(t, r.Removed)
+				checkUsageFile(t, history, usageHistory(usageExtras))
+				checkUsageFile(t, events, usageEvent(usageExtras))
+			}
+			use.close()
+			use = nil
+			held, err := openPruneSessions(state)
+			require.NoError(t, err)
+			require.NoError(t, lockCachePrune(held))
+			_, err = beginCacheUse(path, "example", "")
+			closeLocked(held)
+			require.ErrorIs(t, err, errCacheBusy)
+			require.NoFileExists(t, lease)
+			r, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: true})
+			require.NoError(t, err)
+			require.Equal(t, int64(2*len(usageExtras)), r.Removed)
+		})
+	}
 }

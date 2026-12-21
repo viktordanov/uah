@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
 
@@ -93,6 +92,9 @@ func (f *usageFile) scan(ctx context.Context, b *usageBuffers, journal usageJour
 	if f.before.size == 0 && journal.id != "" {
 		return errUsageRecord
 	}
+	if err := f.checkStage(ctx, b, journal, write); err != nil {
+		return err
+	}
 	b.reader.Reset(io.NewSectionReader(f.source, 0, f.before.size))
 	for pos := int64(0); pos < f.before.size; {
 		line, err := b.line(ctx)
@@ -143,7 +145,7 @@ func (f *usageFile) scan(ctx context.Context, b *usageBuffers, journal usageJour
 // Create nothing for previews and histories with no per-item maps.
 // Copy the verified, unchanged prefix once, in cancellable chunks.
 func (f *usageFile) start(ctx context.Context, w *bufio.Writer, prefix int64) error {
-	temp, err := createPrivateFile(f.dir, ".usage-"+uuid.NewString())
+	temp, err := createPrivateFile(f.dir, f.name+usageStageSuffix)
 	if err != nil {
 		return err
 	}

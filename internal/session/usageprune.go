@@ -149,8 +149,8 @@ func (p *usagePruner) process(ctx context.Context, dir *os.File, name, id string
 		p.skip(path, cacheTooRecent)
 	default:
 		if err := f.scan(ctx, &p.buf, journal, !p.out.DryRun); err != nil {
-			if errors.Is(err, errUsageRecord) {
-				p.skip(path, errUsageRecord.Error())
+			if errors.Is(err, errUsageRecord) || errors.Is(err, errUsageStage) {
+				p.skip(path, err.Error())
 
 				return nil
 			}
