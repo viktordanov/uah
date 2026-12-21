@@ -21,7 +21,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
 | 202 | Evaluate agent delegation | ready for review | Owner: decide whether to test [unfinished worker reporting](202-agent-delegation/research.md#experiments-in-priority-order) first. |
-| 203 | Study lossless compression for idle sessions | researching | Research: Codex subagent, isolated storage and wake-up tests. |
+| 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to try the [macOS preview](203-idle-compression/research.md#what-must-be-done) for finished run logs. |
 
 ## Views
 
@@ -34,7 +34,7 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 198 · Refresh MCP access after login · ready for review
 - 200 · Tune the default prompt and terminal visuals · ready for review
 - 202 · Evaluate agent delegation · ready for review
-- 203 · Study lossless compression for idle sessions · researching
+- 203 · Study lossless compression for idle sessions · ready for review
 
 ## Direction
 
@@ -261,15 +261,18 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 
 **Done when.**
 
-- [ ] The study shows how to limit periodic work to sessions idle for more than seven days and leave open sessions alone.
-- [ ] Reopening a compressed session makes the full original context available on demand.
-- [ ] (agent proposal) A synthetic trial measures allocated disk space, background CPU and memory, and wake-up latency. A byte-for-byte check covers attachments, interruption and concurrent resume.
+- [x] The study shows how to limit periodic work to sessions idle for more than seven days and leave open sessions alone.
+- [x] Reopening a compressed session makes the full original context available on demand.
+- [x] (agent proposal) A synthetic trial measures allocated disk space, background CPU and memory, and wake-up latency. A byte-for-byte check covers attachments, interruption and concurrent resume.
 
 **Progress.**
 
 - 2026-12-21 · Added.
 - 2026-12-21 · The reference uses transparent macOS compression for text and a separate store for media. Compare against [UAH recovery](../design/model.md#conversation-and-recovery) with the history intact. Account for 199 and 201 separately so their savings are counted only once. Study only.
 - 2026-12-21 · Started the compression study with synthetic histories only. Compare full histories with histories that omit repeated usage maps.
+- 2026-12-21 · The [storage probe](203-idle-compression/storage.py.txt) skipped exactly seven days and newer, busy locks and a racing append. A writer bypassing the lock lost an append in the control.
+- 2026-12-21 · [Both hosts resumed](203-idle-compression/wake.md) in all 30 warm CLI checks. UAH kept the image. Appending expanded the journal and left old events compressed.
+- 2026-12-21 · Codex subagent, max effort. The [study](203-idle-compression/research.md) measured disk, CPU, memory and wake time and checked interrupted replacement. Finished events saved 18.9% of synthetic log space without repeated usage maps. An opt-in APFS trial reusing 201 is a medium change.
 
 ## Parked work
 

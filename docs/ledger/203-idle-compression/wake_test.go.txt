@@ -1,0 +1,188 @@
+//go:build darwin
+
+package main_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"image"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+
+	"github.com/viktordanov/uah-core/run/harness"
+	"github.com/viktordanov/uah/internal/images"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/store"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+var runnerDir = flag.String("runner-dir", "", "directory of pinned uagent and uah-core-runner binaries")
+
+func TestIdle203Wake(t *testing.T) {
+	for _, host := range []string{"uah", "standalone"} {
+		for _, mode := range []string{"plain", "events", "both"} {
+			t.Run(host+"/"+mode, func(t *testing.T) { testWake203(t, host, mode) })
+		}
+	}
+}
+
+// Fixture only. All writers have exited before we replace either file.
+func testWake203(t *testing.T, host, mode string) {
+	t.Helper()
+	const id = "5f0c9a2e-8d4b-4c7a-9e1f-2a3b4c5d6e7f"
+	answer := strings.Repeat("reviewed the same input ─ ", 2048) + "end"
+	llm := fakellm.New(t, fakellm.Reply{Text: answer})
+	e, env := modelEnv(t, llm)
+	run := func(prompt string, first bool) {
+		t.Helper()
+		if host == "uah" {
+			opt := "--session"
+			if first {
+				opt = "--session-id"
+			}
+			res := uahWith(t, env, "", "exec", "-q", opt, id, "-C", e.Workspace, prompt)
+			require.Zero(t, res.code, res.stderr)
+			return
+		}
+		require.NotEmpty(t, *runnerDir)
+		cmd := exec.Command(filepath.Join(*runnerDir, "uagent"),
+			"--runner", filepath.Join(*runnerDir, "uah-core-runner"),
+			"--state-dir", e.StateDir, "--session", id, "--base-url", llm.URL, "-C", e.Workspace, prompt)
+		cmd.Env = append(append(os.Environ(), env...), "UAH_LLM_PROVIDER=openai-codex", "UAH_LLM_MODEL=gpt-6-sol")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+
+	const question = "inspect this [Image #1]"
+	prompt := question
+	var urls []string
+	if host == "uah" {
+		var b bytes.Buffer
+		require.NoError(t, png.Encode(&b, image.NewNRGBA(image.Rect(0, 0, 9, 13))))
+		st := images.Store{Dir: images.DirIn(e.StateDir)}
+		img, err := st.Put(b.Bytes())
+		require.NoError(t, err)
+		img.Label = images.Label(1)
+		url, err := st.DataURL(img.Ref)
+		require.NoError(t, err)
+		urls = []string{url}
+		prompt = images.Join(question, []images.Image{img})
+	}
+	run(prompt, true)
+	require.Equal(t, urls, lastRequest(t, llm).ToolImages)
+	sessions := filepath.Join(e.StateDir, "sessions")
+	if host == "uah" {
+		// The interactive picker omits exec sessions. Change just the fixture's source.
+		sc, found, err := session.ReadSidecar(sessions, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		sc.Source = session.SourceTUI
+		b, err := json.Marshal(sc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(sessions, id+".uah.json"), b, 0o600))
+	}
+
+	before := listAll(t, env)
+	require.Len(t, before, 1)
+	history, err := session.Load(e.StateDir, id)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	events, err := filepath.Glob(filepath.Join(e.StateDir, "runs", "*", "events.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	log := filepath.Join(sessions, id+".session.jsonl")
+
+	read := func(p string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		require.NoError(t, err)
+		return b
+	}
+	stat := func(p string, compressed bool) int64 {
+		t.Helper()
+		fi, err := os.Stat(p)
+		require.NoError(t, err)
+		st := fi.Sys().(*syscall.Stat_t)
+		require.Equal(t, compressed, st.Flags&unix.UF_COMPRESSED != 0, filepath.Base(p))
+		return st.Blocks * 512
+	}
+
+	journal, event := read(log), read(events[0])
+	var paths []string
+	if mode != "plain" {
+		paths = append(paths, events[0])
+	}
+	if mode == "both" {
+		paths = append(paths, log)
+	}
+	for _, p := range paths {
+		tmp := p + ".test-only"
+		n := stat(p, false)
+		out, err := exec.Command("/usr/bin/ditto", "--noclone", "--hfsCompression", p, tmp).CombinedOutput()
+		require.NoError(t, err, string(out))
+		require.True(t, bytes.Equal(read(p), read(tmp)))
+		alloc := stat(tmp, true)
+		require.Less(t, alloc, n)
+		t.Logf("%s allocated %d -> %d", filepath.Base(p), n, alloc)
+		require.NoError(t, os.Rename(tmp, p))
+	}
+
+	require.Equal(t, before, listAll(t, env))
+	if host == "uah" {
+		require.NoError(t, os.Remove(filepath.Join(e.StateDir, "uah.db")))
+		rows, err := store.Picker(t.Context(), e.StateDir)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, id, rows[0].ID)
+		require.FileExists(t, filepath.Join(e.StateDir, "uah.db"))
+		require.Equal(t, before, listAll(t, env))
+	}
+	got, err := session.Load(e.StateDir, id)
+	require.NoError(t, err)
+	require.Equal(t, history, got)
+	stat(log, mode == "both")
+	stat(events[0], mode != "plain")
+
+	llm.Script(fakellm.Reply{From: func(fakellm.Request) fakellm.Reply {
+		// A cleanup worker must yield while either host is in the model call.
+		unlock, err := harness.LockSession(e.StateDir, id)
+		if err == nil {
+			_ = unlock()
+		}
+		if !errors.Is(err, harness.ErrSessionBusy) {
+			t.Errorf("wanted busy session, got %v", err)
+		}
+		return fakellm.Reply{Text: "awake"}
+	}})
+	start := time.Now()
+	run("continue", false)
+	t.Logf("resume_us=%d", time.Since(start).Microseconds())
+	require.Len(t, llm.Requests(), 2)
+
+	req := lastRequest(t, llm)
+	require.Equal(t, []string{question, "continue"}, req.UserTexts)
+	require.Equal(t, urls, req.ToolImages)
+	body, err := json.Marshal(req.Input)
+	require.NoError(t, err)
+	require.True(t, bytes.Contains(body, []byte(answer)))
+	after := read(log)
+	require.Greater(t, len(after), len(journal))
+	require.True(t, bytes.HasPrefix(after, journal))
+	require.True(t, bytes.Equal(event, read(events[0])))
+	t.Logf("after resume journal=%d events=%d", stat(log, false), stat(events[0], mode != "plain"))
+	got, err = session.Load(e.StateDir, id)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, history[0], got[0])
+}

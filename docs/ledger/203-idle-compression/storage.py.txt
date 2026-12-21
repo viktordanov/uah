@@ -1,0 +1,262 @@
+"""UAH 203, macOS synthetic storage experiment. Run in a disposable copy."""
+import base64, contextlib, fcntl, hashlib, json, os, random, resource, stat
+import struct, subprocess, sys, tempfile, time, zlib
+from pathlib import Path
+
+JOURNAL = Path("sessions/example.session.jsonl")
+LOGS = [JOURNAL] + [Path(f"runs/r{i}/events.jsonl") for i in range(4)]
+GUARDS = [Path(f"sessions/example.{s}") for s in ("cache-use", "lock")]
+WEEK = 7 * 86400 * 10**9
+NOW = 1800000000000000000
+END = b'{"type":"item","data":{"Item":{"Sequence":513}}}\n'
+CHUNK = 128 << 10
+
+
+def fixture(maps):
+    rng = random.Random(203)
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    pixels = b"".join(b"\0" + rng.randbytes(3*256) for _ in range(256))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    ref = hashlib.sha256(png).hexdigest() + ".png"
+    Path("images").mkdir()
+    Path("images", ref).write_bytes(png)
+    for p in LOGS:
+        p.parent.mkdir(parents=True)
+    for g in GUARDS:
+        g.touch()
+    items = {}
+    stamp = "2026-01-02T03:04:05Z"
+    with JOURNAL.open("w") as journal:
+        print(json.dumps({"type":"session", "data":{"Version":2, "Session":{"ID":"example","CreatedAt":stamp}}}), file=journal)
+        for group, path in enumerate(LOGS[1:]):
+            with path.open("w") as events:
+                for i in range(group*32, group*32+32):
+                    for j in range(16*i, 16*i+16):
+                        items[f"message_{j:04d}"] = {"input_tokens":j+1, "cached_tokens":j}
+                    attr = {"request_fields":{"tools":{"input_tokens":7}}}
+                    if maps:
+                        attr["items"] = items
+                    text = f"Check change {i}."
+                    output = "".join(f"pkg/unit{j%8}/handler.go:{i+j} TestRead case {j} passed {rng.getrandbits(64):016x}\n" for j in range(80))
+                    if i == 0:
+                        text += f'\n<uah-image label="[Image #1]" ref="{ref}" width="256" height="256"/>'
+                        output += "data:image/png;base64," + base64.b64encode(png).decode()
+                    answer = [{"Type":"reasoning","Data":{"Raw":{"encrypted_content": base64.b64encode(rng.randbytes(1536)).decode()}}},
+                              {"Type":"message","Data":{"Role":"assistant","Text":f"Checked {i}."}}]
+                    response = {"Output":answer, "Usage":{"InputTokens":9,"Raw":{"attribution":attr}}}
+                    records = [("input",{"Kind":"external","Payload":text}), ("turn",{"ID":str(i),"Type":"regular"}),
+                               ("model_response",{"TurnID":str(i),"Response":response}),
+                               ("tool_call_status",{"TurnID":str(i),"Status":{"Output":output}})]
+                    for n,(kind,data) in enumerate(records,1):
+                        item = json.dumps(dict(Sequence=i*4+n, RecordedAt=stamp, Kind=kind, Data=data), separators=(",",":"))
+                        print(item, file=events)
+                        print('{"type":"item","data":{"Item":' + item + '}}', file=journal)
+    for p in LOGS + GUARDS:
+        os.utime(p, ns=(NOW-WEEK-1, NOW-WEEK-1))
+    return Path("images", ref)
+
+
+def allocated(p):
+    return p.stat().st_blocks * 512
+
+
+def digest(p):
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for buf in iter(lambda: f.read(CHUNK), b""):
+            h.update(buf)
+    return h.digest()
+
+
+def equal(src, stream):
+    with src.open("rb") as f:
+        while True:
+            buf = f.read(CHUNK)
+            assert buf == stream.read(CHUNK)
+            if not buf:
+                assert not stream.read(1)
+                return
+
+
+def stage(src, dst, codec):
+    if codec == "native":
+        subprocess.run(["/usr/bin/ditto", "--noclone", "--hfsCompression", src, dst], check=True, env={})
+        a, b = src.stat(), dst.stat()
+        assert a.st_size == b.st_size and b.st_flags & stat.UF_COMPRESSED, (a.st_size, b.st_size, b.st_flags)
+        assert a.st_mtime_ns == b.st_mtime_ns and a.st_mode == b.st_mode and b.st_nlink == 1
+        with dst.open("rb") as f:
+            equal(src, f)
+    else:
+        with dst.open("xb") as f:
+            subprocess.run(["zstd", "--single-thread", "-q", "-3", "-c", src], stdout=f, check=True)
+        with subprocess.Popen(["zstd", "-qdc", dst], stdout=subprocess.PIPE) as dec:
+            equal(src, dec.stdout)
+            assert dec.wait() == 0
+    assert allocated(dst) < allocated(src)
+    with dst.open("rb") as f:
+        os.fsync(f.fileno())
+
+
+def syncdir(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def usage():
+    us = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (sum(u.ru_stime + u.ru_utime for u in us), *(u.ru_maxrss / 2**20 for u in us))
+
+
+def measure(codec):
+    cold = []
+    cpu0, *_ = usage()
+    start = time.perf_counter()
+    for p in LOGS:
+        dst = p.with_suffix(".stage")
+        if codec != "plain" and (codec != "events" or p != JOURNAL):
+            stage(p, dst, "native" if codec == "events" else codec)
+            if codec != "zstd":
+                dst.replace(p)
+                syncdir(p.parent)
+        cold.append(allocated(dst if codec == "zstd" else p))
+    elapsed = time.perf_counter() - start
+    cpu, rss, child = usage()
+    row = dict(journal=cold[0], events=sum(cold[1:]), cpu_ms=(cpu-cpu0)*1000, wall_ms=elapsed*1000,
+               worker_MiB=rss, child_MiB=child)
+    if codec != "zstd":
+        start = time.perf_counter()
+        for p in LOGS:
+            digest(p)
+        read = time.perf_counter()
+        with JOURNAL.open("a+b") as f:
+            f.truncate(JOURNAL.stat().st_size)
+            f.write(END)
+            f.flush()
+            os.fsync(f.fileno())
+        row.update(read_ms=(read-start)*1000, append_ms=(time.perf_counter()-read)*1000, awake=allocated(JOURNAL))
+        assert not JOURNAL.stat().st_flags & stat.UF_COMPRESSED
+    print(json.dumps(row))
+
+
+@contextlib.contextmanager
+def scratch(maps):
+    base = Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="uah-203-synthetic-", dir=base) as tmp:
+        os.chdir(tmp)
+        try:
+            yield fixture(maps)
+        finally:
+            os.chdir(base)
+
+
+def measure_all(script):
+    import statistics
+    for maps in (False, True):
+        for codec in ("plain", "events", "native", "zstd"):
+            rows = []
+            for _ in range(5):
+                with scratch(maps) as image:
+                    original = {p:p.read_bytes() for p in LOGS + [image]}
+                    arg = "import runpy,sys; runpy.run_path(sys.argv[1])['measure'](sys.argv[2])"
+                    result = subprocess.check_output([sys.executable, "-I", "-c", arg, script, codec])
+                    rows.append(json.loads(result))
+                    for p, data in original.items():
+                        tail = END if p == JOURNAL and codec != "zstd" else b""
+                        assert p.read_bytes() == data + tail
+            print("maps", maps, codec, "log bytes", sum(len(original[p]) for p in LOGS), "image", len(original[image]),
+                  {k:round((max if k.endswith("MiB") else statistics.median)(r[k] for r in rows), 3) for k in rows[0]}, flush=True)
+
+
+def capture_or_publish(expected=None, target=JOURNAL):
+    """Small lock model on known synthetic names. Not UAH's discovery or publishing code."""
+    try:
+        with contextlib.ExitStack() as stack:
+            for p in [JOURNAL.parent] + GUARDS:
+                fd = os.open(p, os.O_RDONLY)
+                stack.callback(os.close, fd)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            version = [(s.st_mtime_ns, s.st_ctime_ns, s.st_size, s.st_ino)
+                       for s in (p.stat() for p in LOGS + GUARDS)]
+            if max(version)[0] >= NOW - WEEK:
+                return None
+            if expected is not None:
+                if version != expected:
+                    return None
+                target.with_suffix(".stage").replace(target)
+            return version
+    except BlockingIOError:
+        return None
+
+
+def checks(target):
+    dst = target.with_suffix(".stage")
+    with scratch(False) as image:
+        for delta in (1, 0, -1):
+            t = NOW-WEEK+delta
+            os.utime(GUARDS[0], ns=(t,t))
+            assert bool(capture_or_publish()) == (delta < 0)
+        alias = Path("alias")
+        alias.symlink_to(JOURNAL.parent)
+        version = capture_or_publish()
+        data = {p:p.read_bytes() for p in LOGS + [image]}
+        stage(target, dst, "native")
+        for p, lock in ((alias/GUARDS[0].name, fcntl.LOCK_SH), (GUARDS[1], fcntl.LOCK_EX), (alias, fcntl.LOCK_SH)):
+            fd = os.open(p, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, lock)
+                assert capture_or_publish() is None and capture_or_publish(version, target) is None
+            finally:
+                os.close(fd)
+        with GUARDS[1].open("rb") as run, JOURNAL.open("ab") as writer:
+            fcntl.flock(run, fcntl.LOCK_EX)
+            writer.write(END)
+        assert capture_or_publish(version, target) is None
+        data[JOURNAL] += END
+        assert all(p.read_bytes() == v for p,v in data.items())
+
+    with scratch(False) as image:
+        data = {p:p.read_bytes() for p in LOGS + [image]}
+        for publish in (False, True):
+            version = capture_or_publish()
+            assert version
+            stage(target, dst, "native")
+            pid = os.fork()
+            if pid == 0:
+                ok = not publish or capture_or_publish(version, target)
+                os._exit(0 if ok else 1)  # exit before rename or after it, before directory sync
+            assert os.waitpid(pid, 0)[1] == 0
+            assert all(p.read_bytes() == v for p,v in data.items())
+            assert bool(target.stat().st_flags & stat.UF_COMPRESSED) == publish
+            if not publish:
+                assert dst.read_bytes() == data[target]
+                dst.unlink()  # only this fixture's known copy
+
+
+def negative_control():
+    dst = JOURNAL.with_suffix(".stage")
+    with scratch(False):
+        # Negative control. A writer bypassing the run lock can lose a later append.
+        data = JOURNAL.read_bytes()
+        with JOURNAL.open("a+b") as writer:
+            version = capture_or_publish()
+            stage(JOURNAL, dst, "native")
+            assert version and capture_or_publish(version)
+            writer.write(END)
+            writer.seek(0)
+            assert writer.read() == data + END and JOURNAL.read_bytes() == data
+    print("age, locks, resumed append, interrupted publish, unguarded writer control passed")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions")
+    os.umask(0o077)
+    checks(LOGS[1])
+    checks(JOURNAL)
+    negative_control()
+    measure_all(Path(__file__).resolve())
