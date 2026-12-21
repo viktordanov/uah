@@ -18,7 +18,8 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
 | 198 | Refresh MCP access after login | ready for review | Owner: review local `1eaf0c5b` on `ledger/198-mcp-reauth` for the next release. |
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
-| 200 | Respect terminal visualization preferences | ready | Agent: revise the default prompt and its tracked diff, then verify both formats. |
+| 200 | Tune the default prompt and terminal visuals | researching | Research: compare Codex templates and separate UAH requirements from changes worth testing. |
+| 201 | Reclaim historical usage space | ready | Agent: implement preview and opt-in cleanup with recovery tests for both logs. |
 
 ## Direction
 
@@ -28,7 +29,6 @@ The [project model](../design/model.md) owns direction and open choices. Uah kee
 
 These are parked choices. The owner decides when to promote one.
 
-- Consider `uah sessions prune --usage-items` for pre-199 histories. A [synthetic test](199-usage-logs/legacy.md) saved 699,462 bytes and preserved stats, resume and fork. Preview both logs first. Keep rewrites opt-in and limited to idle sessions.
 - Compare a small model choosing per-turn effort against adaptive effort, including latency and cost (P7).
 - Replace default Codex instruction and skill sharing with a one-time `uah import codex` and `codex_home = true` for continued sharing.
 - Consider a history rewrite with generic names, a backup and moved tags (2026-09-29). No rewrite or tag movement is authorized.
@@ -195,16 +195,30 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-21 · At 2,367 synthetic items, raw usage fell from 476,095 to 318 bytes per log entry. Both hosts resumed old histories with byte-identical prefixes. [Tool counts](../../internal/compaction/estimate_test.go) stayed at 217 on all 778 responses in both logs.
 - 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
 
-### 200 · Respect terminal visualization preferences
+### 200 · Tune the default prompt and terminal visuals
 
-**Intent.** Relax the default prompt’s ASCII-only rule. Respect the user’s visualization preferences in skills and project instructions.
+**Intent.** Relax the default prompt’s ASCII-only rule. Respect the user’s visualization preferences in skills and project instructions. Compare with current Codex prompts and identify tuning opportunities while retaining UAH’s custom behavior.
 
 **Done when.**
 - [ ] The default prompt allows Unicode box drawing and honors visualization preferences from both sources.
 - [ ] Plain ASCII remains available when the user requests it or the display needs it.
+- [ ] A pinned comparison separates upstream changes from UAH requirements and recommends what to tune.
 
 **Progress.**
 - 2026-12-21 · [The prompt](../../internal/instructions/default_prompt.md#visualizations) specifies ASCII twice. Keep the [patch](../../internal/instructions/default_prompt.diff), [prompt test](../../internal/instructions/default_prompt_test.go) and [design record](../design/system-prompt.md) in sync. No prompt changes yet.
+- 2026-12-21 · Owner widened the brief. Research and test the prompt separately on `ledger/200-prompt` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-200-prompt`.
+
+### 201 · Reclaim historical usage space
+
+**Intent.** Extend `uah sessions prune` to reclaim space from repeated per-item usage in old histories. Keep the conversation and its statistics intact. Item 199 only changes future writes.
+
+**Done when.**
+- [ ] The default preview measures reclaimable bytes in session and event logs without rewriting either.
+- [ ] Explicit cleanup skips active or unsafe histories, retains other fields and reclaims nothing on a second pass.
+- [ ] Statistics, tool estimates, transcripts, resume and fork still work after cleanup.
+
+**Progress.**
+- 2026-12-21 · Promoted from Later. The [synthetic trial](199-usage-logs/legacy.md) saved 699,462 bytes. [Current cleanup](../../cmd/uah/sessionsprune.go) covers only caches and scratch. Use `ledger/201-usage-prune` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-201-usage-prune`.
 
 ## Parked work
 
