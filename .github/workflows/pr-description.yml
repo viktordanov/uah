@@ -33,11 +33,21 @@ jobs:
               "## checks": "Under ## Checks, give results or explain what you skipped.",
           }
           section = ""
+          fence = ""
           for line in body.splitlines():
               line = line.strip().casefold()
-              if line.startswith(("# ", "## ")):
+              # A Go diagnostic can start with "# package" inside a code block.
+              if fence:
+                  if line.startswith(fence) and not line.strip(fence[0]):
+                      fence = ""
+                      continue
+              elif marker := re.match(r"`{3,}|~{3,}", line):
+                  fence = marker.group()
+                  continue
+              elif line.startswith(("# ", "## ")):
                   section = " ".join(line.split())
-              elif line not in {"todo", "tbd", "n/a"} and any(c.isalnum() for c in line):
+                  continue
+              if line not in {"todo", "tbd", "n/a"} and any(c.isalnum() for c in line):
                   missing.pop(section, None)
 
           if missing:
