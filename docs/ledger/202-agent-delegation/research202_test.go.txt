@@ -1,0 +1,103 @@
+package main_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// Keep the worker's reply back until the parent waits, or until exec exits.
+func TestResearch202(t *testing.T) {
+	for _, tc := range []struct{ fork, wait bool }{{}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("fork=%t/wait=%t", tc.fork, tc.wait), func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			finish := sync.OnceFunc(func() { close(release) })
+			defer finish()
+			timer := time.AfterFunc(10*time.Second, finish)
+			defer timer.Stop()
+			args := fmt.Sprintf(`{"message":"WORKER report","fork_context":%t}`, tc.fork)
+			llm := fakellm.New(t,
+				fakellm.Reply{Calls: []fakellm.Call{{Name: "spawn_agent", Args: args}}},
+				fakellm.Reply{From: func(r fakellm.Request) fakellm.Reply {
+					if !tc.wait {
+						return fakellm.Reply{Gate: started, Text: "parent finished early"}
+					}
+					var child struct {
+						ID string `json:"agent_id"`
+					}
+					if len(r.ToolOutputs) == 0 || json.Unmarshal([]byte(r.ToolOutputs[0]), &child) != nil || child.ID == "" {
+						return fakellm.Reply{Text: "missing child"}
+					}
+					finish()
+					return fakellm.Reply{Gate: started, Calls: []fakellm.Call{{Name: "wait_agent", Args: `{"targets":["` + child.ID + `"]}`}}}
+				}},
+				fakellm.Reply{From: func(r fakellm.Request) fakellm.Reply {
+					body, _ := json.Marshal(r.Input)
+					if strings.Contains(string(body), "worker report") {
+						return fakellm.Reply{Text: "parent received result"}
+					}
+					return fakellm.Reply{Text: "missing report"}
+				}},
+			)
+			llm.Route("WORKER", fakellm.Reply{From: func(fakellm.Request) fakellm.Reply {
+				close(started)
+				return fakellm.Reply{Gate: release, Text: "worker report"}
+			}})
+			e, env := modelEnv(t, llm)
+			marker := strings.Repeat("ABCD", 4000)
+			res := uahWith(t, env, "", "exec", "-C", e.Workspace, "--json", "Summarize "+marker)
+			require.Zero(t, res.code, res.stderr)
+			if tc.wait {
+				require.Contains(t, res.stdout, "parent received result")
+			} else {
+				require.Contains(t, res.stdout, "parent finished early")
+				select {
+				case <-release:
+					t.Fatal("worker released before exit")
+				default:
+				}
+			}
+			var states []string
+			for line := range strings.Lines(res.stdout) {
+				var ev struct{ Type, State string }
+				require.NoError(t, json.Unmarshal([]byte(line), &ev))
+				if ev.Type == "agent_updated" {
+					states = append(states, ev.State)
+				}
+			}
+			require.NotEmpty(t, states)
+			want := "running"
+			if tc.wait {
+				want = "completed"
+			}
+			require.Equal(t, want, states[len(states)-1])
+			reqs := llm.Requests()
+			names := []string{"spawn_agent", "send_input", "wait_agent", "close_agent", "resume_agent"}
+			for _, r := range reqs {
+				if !strings.Contains(strings.Join(r.UserTexts, " "), "WORKER") {
+					continue
+				}
+				n := 0
+				for _, name := range names {
+					i := slices.Index(r.ToolNames, name)
+					require.NotEqual(t, -1, i)
+					n += len(r.ToolDefs[i])
+				}
+				require.Equal(t, reqs[0].ToolDefs, r.ToolDefs)
+				require.Equal(t, reqs[0].CacheKey, r.CacheKey)
+				require.NotEmpty(t, r.CacheKey)
+				require.Equal(t, tc.fork, strings.Contains(strings.Join(r.UserTexts, " "), marker))
+				t.Logf("exit=%d states=%v parent marker=%t five tool definitions=%d bytes", res.code, states, tc.fork, n)
+				return
+			}
+			t.Fatal("no worker request")
+		})
+	}
+}
