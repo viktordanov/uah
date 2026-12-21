@@ -21,7 +21,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
 | 202 | Evaluate agent delegation | ready for review | Owner: decide whether to test [unfinished worker reporting](202-agent-delegation/research.md#experiments-in-priority-order) first. |
-| 203 | Study lossless compression for idle sessions | ready | Agent: measure savings on synthetic histories with and without repeated usage maps. |
+| 203 | Study lossless compression for idle sessions | researching | Research: Codex subagent, isolated storage and wake-up tests. |
 
 ## Views
 
@@ -34,7 +34,7 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 198 · Refresh MCP access after login · ready for review
 - 200 · Tune the default prompt and terminal visuals · ready for review
 - 202 · Evaluate agent delegation · ready for review
-- 203 · Study lossless compression for idle sessions · ready
+- 203 · Study lossless compression for idle sessions · researching
 
 ## Direction
 
@@ -269,6 +269,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 
 - 2026-12-21 · Added.
 - 2026-12-21 · The reference uses transparent macOS compression for text and a separate store for media. Compare against [UAH recovery](../design/model.md#conversation-and-recovery) with the history intact. Account for 199 and 201 separately so their savings are counted only once. Study only.
+- 2026-12-21 · Started the compression study with synthetic histories only. Compare full histories with histories that omit repeated usage maps.
 
 ## Parked work
 
