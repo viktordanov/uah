@@ -1,7 +1,7 @@
 <!-- memoria:section id="overview" files="sessionfile.go data.go" -->
 # The session file
 
-The runner (uah-core) writes each session's history to `sessions/<id>.session.jsonl` in uah's home. uah does not change the file. This README documents the file as a versioned format, so a program outside uah can read a session's history without starting uah. This package reads the file by these rules only, with no code from the runner.
+The runner (uah-core v0.16.0) writes each session’s history to `sessions/<id>.session.jsonl` in uah's home. This package only reads the file. This README documents the file as a versioned format, so a program outside uah can read a session's history without starting uah. It uses no runner code.
 
 <!-- memoria:export id="summary" -->
 The runner's session file, `sessions/<id>.session.jsonl`, is a versioned JSON-lines format: a version-2 header, then items numbered by `Sequence`, the stable cursor for paging. uah documents the format and reads it by the documented rules, and a test fails when the runner's output stops following them.
@@ -56,9 +56,9 @@ A message with images that the user pasted in the TUI has a tag line at its end 
 
 ## Paging with Sequence
 
-`Sequence` is the cursor. To read in pages, keep the `Sequence` of the last item you read, and next time read only the items with a higher `Sequence`. This is how the runner's own `Items` call pages: the cursor before the first item is 0. Because the runner only appends, a page never changes after you read it.
+`Sequence` is the cursor. To read in pages, keep the `Sequence` of the last item you read, and next time read only the items with a higher `Sequence`. This is how the runner's own `Items` call pages: the cursor before the first item is 0. During a run the runner appends. [Explicit usage cleanup](../../docs/guide.md#54-list-search-and-delete-sessions) can replace a closed file to omit repeated per-item token maps. The same `Sequence` still identifies the same item. Recheck file identity before reusing a byte offset.
 
-To find out whether a session changed, compare the last `Sequence`. uah also writes it to the sidecar, `sessions/<id>.uah.json`, as `last_sequence` at the end of each turn, so a reader can check it without opening the session file. It does not change while a turn runs; to see a turn that is still running, read the session file.
+To detect newly appended items, compare the last `Sequence`. uah also writes it to the sidecar, `sessions/<id>.uah.json`, as `last_sequence` at the end of each turn, so a reader can check it without opening the session file. It does not change while a turn runs; to see a turn that is still running, read the session file.
 
 ## A session that never ran
 
