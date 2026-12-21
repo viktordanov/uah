@@ -18,9 +18,9 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
 | 198 | Refresh MCP access after login | ready for review | Owner: review local `1eaf0c5b` on `ledger/198-mcp-reauth` for the next release. |
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
-| 200 | Tune the default prompt and terminal visuals | researching | Research: compare Codex templates and separate UAH requirements from changes worth testing. |
-| 201 | Reclaim historical usage space | ready | Agent: implement preview and opt-in cleanup with recovery tests for both logs. |
-| 202 | Evaluate agent delegation | researching | Research: GPT-6.3 Astra max, compare UAH with Claude Code subagents and teams. |
+| 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
+| 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
+| 202 | Evaluate agent delegation | ready for review | Owner: decide whether to test [unfinished worker reporting](202-agent-delegation/research.md#experiments-in-priority-order) first. |
 
 ## Direction
 
@@ -200,36 +200,42 @@ These are parked choices. The owner decides when to promote one.
 **Intent.** Relax the default prompt’s ASCII-only rule. Respect the user’s visualization preferences in skills and project instructions. Compare with current Codex prompts and identify tuning opportunities while retaining UAH’s custom behavior.
 
 **Done when.**
-- [ ] The default prompt allows Unicode box drawing and honors visualization preferences from both sources.
-- [ ] Plain ASCII remains available when the user requests it or the display needs it.
-- [ ] A pinned comparison separates upstream changes from UAH requirements and recommends what to tune.
+- [x] The default prompt allows Unicode box drawing and honors visualization preferences from both sources.
+- [x] Plain ASCII remains available when the user requests it or the display needs it.
+- [x] A pinned comparison separates upstream changes from UAH requirements and recommends what to tune.
 
 **Progress.**
-- 2026-12-21 · [The prompt](../../internal/instructions/default_prompt.md#visualizations) specifies ASCII twice. Keep the [patch](../../internal/instructions/default_prompt.diff), [prompt test](../../internal/instructions/default_prompt_test.go) and [design record](../design/system-prompt.md) in sync. No prompt changes yet.
-- 2026-12-21 · Owner widened the brief. Research and test the prompt separately on `ledger/200-prompt` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-200-prompt`.
+- 2026-12-21 · Local `ledger/200-prompt` at `1eaffb56` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-200-prompt`. The user’s request takes priority over skill and project preferences. The compact terminal default allows Unicode and ASCII.
+- 2026-12-21 · [Pinned comparison](200-prompt/research.md) through Codex 0.179.0 and main. Keep UAH’s tool and skill rules. Test quiet waits, final disclosures and recovery after partial failure separately. External messaging policy stayed unchanged.
+- 2026-12-21 · Verified exact prompt reconstruction, the assembled request and both tree styles at three widths. Build, full race suite, both lints, Memoria and scoped `uah review` passed. Live model compliance remains untested.
 
 ### 201 · Reclaim historical usage space
 
 **Intent.** Extend `uah sessions prune` to reclaim space from repeated per-item usage in old histories. Keep the conversation and its statistics intact. Item 199 only changes future writes.
 
 **Done when.**
-- [ ] The default preview measures reclaimable bytes in session and event logs without rewriting either.
-- [ ] Explicit cleanup skips active or unsafe histories, retains other fields and reclaims nothing on a second pass.
-- [ ] Statistics, tool estimates, transcripts, resume and fork still work after cleanup.
+- [x] The default preview measures reclaimable bytes in session and event logs without rewriting either.
+- [x] Explicit cleanup skips active or unsafe histories, retains other fields and reclaims nothing on a second pass.
+- [x] Statistics, tool estimates, transcripts, resume and fork still work after cleanup.
 
 **Progress.**
-- 2026-12-21 · Promoted from Later. The [synthetic trial](199-usage-logs/legacy.md) saved 699,462 bytes. [Current cleanup](../../cmd/uah/sessionsprune.go) covers only caches and scratch. Use `ledger/201-usage-prune` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-201-usage-prune`.
+- 2026-12-21 · The [199 trial](199-usage-logs/legacy.md) led to `ledger/201-usage-prune` at `1eaf6100` off `1eafeb98` in `~/Projects/Code/uah-worktrees/ledger-201-usage-prune`. Preview `uah sessions prune --usage-items --bytes`. Only `--delete` rewrites logs.
+- 2026-12-21 · [Offline checks and fixture](201-usage-prune/verification.md). Preserved statistics, summaries and command counts after compact, fork and resume. Removed 371,902,186 bytes from two synthetic logs, zero on retry. Personal data untouched.
+- 2026-12-21 · Two scoped reviews found three issues. `1eafc46c` guards unleased directory aliases and recovers interrupted copies. `1eaf6100` supports long IDs. All three failed before and pass now. Build, full race suite, both lints, Memoria and focused checks with core `1eaf14fd` passed.
+
 ### 202 · Evaluate agent delegation
 
 **Intent.** Check how effectively UAH delegates today. Study Claude Code subagents and agent teams for ways to improve efficiency. Research only.
 
 **Done when.**
-- [ ] Evidence distinguishes how UAH currently delegates and coordinates from what its tools allow.
-- [ ] A sourced comparison identifies when Claude Code’s team model helps and what it costs.
-- [ ] The study ranks practical improvements and explains how to measure them.
+- [x] Evidence distinguishes how UAH currently delegates and coordinates from what its tools allow.
+- [x] A sourced comparison identifies when Claude Code’s team model helps and what it costs.
+- [x] The study ranks practical improvements and explains how to measure them.
 
 **Progress.**
-- 2026-12-21 · Revisit [the original study](../design/subagents.md), [current behavior](../../internal/agents/README.md) and 140. Earlier possibilities included idle-parent cancellation, Codex v2 tools, `items`, `fork_context` and completion notifications. Verify today’s gaps before recommending work.
+- 2026-12-21 · GPT-6.3 Astra max [compared UAH, Claude Code teams and Codex](202-agent-delegation/research.md) against [earlier work](../design/subagents.md). The historical four-worker case matched solo correctness at 3.3× median estimated cost. Current-model outcomes remain unmeasured.
+- 2026-12-21 · [Scripted check](202-agent-delegation/research202_test.go.txt) at `1eaf4bd7`. Ten early headless exits reported success with a worker still running. All ten controls waited and received the result. The script cannot measure frequency in live use.
+- 2026-12-21 · Keep parent-led assignments and existing authorization. Test clear reporting of unfinished work first. Measure coordination delays before adding direct messages or shared claims. Research only.
 
 ## Parked work
 
