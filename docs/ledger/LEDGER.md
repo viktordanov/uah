@@ -16,8 +16,9 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 168 | Audio input | ready | Agent: separate catalog support from usable file input. Keep voice out of scope. |
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
-| 198 | Refresh MCP access after login | ready | Agent: trace a login in another terminal through the running session’s next tool catalog. |
+| 198 | Refresh MCP access after login | ready for review | Owner: review local `1eaf0c5b` on `ledger/198-mcp-reauth` for the next release. |
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
+| 200 | Respect terminal visualization preferences | ready | Agent: revise the default prompt and its tracked diff, then verify both formats. |
 
 ## Direction
 
@@ -27,6 +28,7 @@ The [project model](../design/model.md) owns direction and open choices. Uah kee
 
 These are parked choices. The owner decides when to promote one.
 
+- Consider `uah sessions prune --usage-items` for pre-199 histories. A [synthetic test](199-usage-logs/legacy.md) saved 699,462 bytes and preserved stats, resume and fork. Preview both logs first. Keep rewrites opt-in and limited to idle sessions.
 - Compare a small model choosing per-turn effort against adaptive effort, including latency and cost (P7).
 - Replace default Codex instruction and skill sharing with a one-time `uah import codex` and `codex_home = true` for continued sharing.
 - Consider a history rewrite with generic names, a backup and moved tags (2026-09-29). No rewrite or tag movement is authorized.
@@ -166,13 +168,17 @@ These are parked choices. The owner decides when to promote one.
 
 ### 198 · Refresh MCP access after login
 
-**Intent.** Study how a running uah session can use an MCP server after the user signs in again without restarting uah.
+**Intent.** Find and fix any gaps that keep an open uah session from using MCP after the user signs in again. Avoid requiring a uah restart.
 
 **Done when.**
-- [ ] A repeatable test shows when the open session sees the new login and can call a tool. The study explains any stale state and recommends how to refresh it.
+- [x] A repeatable test shows when the open session sees the new login and can call a tool. The study explains any stale state and recommends how to refresh it.
+- [x] A regression test covers any confirmed gap and the same session can use the tool after login.
 
 **Progress.**
-- 2026-12-21 · [Relogin](../../internal/mcp/server.go) already rechecks servers in `needs_login`. [Lifecycle](../../internal/mcp/lifecycle_test.go) and [catalog](../../internal/mcp/catalog_login_test.go) tests cover reconnects. Compare `/mcp`, the next request in the same run and the next prompt after `uah mcp login` with a synthetic server. End-to-end behavior unverified. Study only.
+- 2026-12-21 · [Codex study and reproduction](198-mcp-reauth/research.md). A fresh call to an offered tool could return a stale login error. First-time tools already joined on the next prompt. Keep one catalog per run.
+- 2026-12-21 · Uah only, six MCP source files and one panel hint. `ledger/198-mcp-reauth` off `1eaf333b` in `~/Projects/Code/uah-worktrees/ledger-198-mcp-reauth`. `1eafb7cd` rechecks login on a fresh request and handles a challenge during renewal. Failed calls stay failed. Approvals still apply.
+- 2026-12-21 · Reproduced all three timing findings from two scoped `uah review` passes. `1eaf4b62` handles stalled refresh and late rejection. `1eaf0c5b` keeps the local save and login comparison consistent.
+- 2026-12-21 · At `1eaf0c5b` the focused race suite passed 20 times. Build, full race suite (60 packages), macOS and Linux lint and Memoria passed. Loopback OAuth and temporary stores only. No live provider or system keyring test.
 
 ### 199 · Stop quadratic usage logs
 
@@ -188,6 +194,17 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-21 · Loopback Codex, four more synthetic items per turn, 64 → 128 turns. UAH session plus events grew 3.51 → 13.60 MB before and 165 → 325 kB after. Each log grew 1.97× after. Standalone logs grew 2.00× each.
 - 2026-12-21 · At 2,367 synthetic items, raw usage fell from 476,095 to 318 bytes per log entry. Both hosts resumed old histories with byte-identical prefixes. [Tool counts](../../internal/compaction/estimate_test.go) stayed at 217 on all 778 responses in both logs.
 - 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
+
+### 200 · Respect terminal visualization preferences
+
+**Intent.** Relax the default prompt’s ASCII-only rule. Respect the user’s visualization preferences in skills and project instructions.
+
+**Done when.**
+- [ ] The default prompt allows Unicode box drawing and honors visualization preferences from both sources.
+- [ ] Plain ASCII remains available when the user requests it or the display needs it.
+
+**Progress.**
+- 2026-12-21 · [The prompt](../../internal/instructions/default_prompt.md#visualizations) specifies ASCII twice. Keep the [patch](../../internal/instructions/default_prompt.diff), [prompt test](../../internal/instructions/default_prompt_test.go) and [design record](../design/system-prompt.md) in sync. No prompt changes yet.
 
 ## Parked work
 
