@@ -21,6 +21,20 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
 | 202 | Evaluate agent delegation | ready for review | Owner: decide whether to test [unfinished worker reporting](202-agent-delegation/research.md#experiments-in-priority-order) first. |
+| 203 | Study lossless compression for idle sessions | ready | Agent: measure savings on synthetic histories with and without repeated usage maps. |
+
+## Views
+
+### V01 · Review batch for 21 December
+
+Intent: Temporary group for reviewing the local changes and studies together and considering the idle-session compression proposal.
+
+- 199 · Stop quadratic usage logs · ready for review
+- 201 · Reclaim historical usage space · ready for review
+- 198 · Refresh MCP access after login · ready for review
+- 200 · Tune the default prompt and terminal visuals · ready for review
+- 202 · Evaluate agent delegation · ready for review
+- 203 · Study lossless compression for idle sessions · ready
 
 ## Direction
 
@@ -240,6 +254,21 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · GPT-6.3 Astra max [compared UAH, Claude Code teams and Codex](202-agent-delegation/research.md) against [earlier work](../design/subagents.md). The historical four-worker case matched solo correctness at 3.3× median estimated cost. Current-model outcomes remain unmeasured.
 - 2026-12-21 · [Scripted check](202-agent-delegation/research202_test.go.txt) at `1eaf4bd7`. Ten early headless exits reported success with a worker still running. All ten controls waited and received the result. The script cannot measure frequency in live use.
 - 2026-12-21 · Keep parent-led assignments and existing authorization. Test clear reporting of unfinished work first. Measure coordination delays before adding direct messages or shared claims. Research only.
+
+### 203 · Study lossless compression for idle sessions
+
+**Intent.** Save disk space without deleting old context. Consider [agent-compress](https://github.com/CryogenicPlanet/agent-compress) as a reference. Compress sessions on disk gradually in periodic batches once they have been idle for more than seven days. Restore them on demand when they wake up.
+
+**Done when.**
+
+- [ ] The study shows how to limit periodic work to sessions idle for more than seven days and leave open sessions alone.
+- [ ] Reopening a compressed session makes the full original context available on demand.
+- [ ] (agent proposal) A synthetic trial measures allocated disk space, background CPU and memory, and wake-up latency. A byte-for-byte check covers attachments, interruption and concurrent resume.
+
+**Progress.**
+
+- 2026-12-21 · Added.
+- 2026-12-21 · The reference uses transparent macOS compression for text and a separate store for media. Compare against [UAH recovery](../design/model.md#conversation-and-recovery) with the history intact. Account for 199 and 201 separately so their savings are counted only once. Study only.
 
 ## Parked work
 
