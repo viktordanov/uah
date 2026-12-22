@@ -16,10 +16,10 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 168 | Audio input | ready | Agent: separate catalog support from usable file input. Keep voice out of scope. |
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
-| 198 | Refresh MCP access after login | ready for review | Owner: set integration timing for `1eaf0c5b`. |
-| 199 | Stop quadratic usage logs | ready for review | Owner: set the integration timing for core `1eaf14fd`, ahead of the UAH pin. |
-| 200 | Tune the default prompt and terminal visuals | ready for review | Owner: set integration timing for `1eaffb56`. |
-| 201 | Reclaim historical usage space | ready for review | Owner: schedule integration of `1eaf6100` alongside 199. |
+| 198 | Refresh MCP access after login | ready for review | Owner: choose release timing for `1eafd0d3`. |
+| 199 | Stop quadratic usage logs | ready for review | Owner: authorize a core release before updating and verifying the UAH pin. |
+| 200 | Tune the default prompt and terminal visuals | ready for review | Owner: choose release timing for `1eaf26ad`. |
+| 201 | Reclaim historical usage space | ready for review | Owner: choose release timing for `1eaf4d28` alongside 199. |
 | 202 | Evaluate agent delegation | ready for review | Owner: choose whether to start with [unfinished worker reports](202-agent-delegation/research.md#experiments-in-priority-order) or a larger team trial. |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to build the [shared reader and restore path](203-idle-compression/foreground.md#reading-an-old-chat) before any writer. |
 | 204 | Group worktree notices and context updates | ready for review | Owner: decide when to implement grouped notices with the two-name preview. |
@@ -183,7 +183,6 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-20 · [Workspace grants](../../internal/session/grants.go) recheck access on resume. The proposed display and handoff remain unbuilt. This is separate from the development worktree rules.
 
 ### 198 · Refresh MCP access after login
-Worktree: `../uah-worktrees/ledger-198-mcp-reauth` · Branch: `ledger/198-mcp-reauth` · Base: `main`
 
 **Intent.** Find and fix any gaps that keep an open uah session from using MCP after the user signs in again. Avoid requiring a uah restart.
 
@@ -197,9 +196,9 @@ Worktree: `../uah-worktrees/ledger-198-mcp-reauth` · Branch: `ledger/198-mcp-re
 - 2026-12-21 · Reproduced all three timing findings from two scoped `uah review` passes. `1eaf4b62` handles stalled refresh and late rejection. `1eaf0c5b` keeps the local save and login comparison consistent.
 - 2026-12-21 · At `1eaf0c5b` the focused race suite passed 20 times. Build, full race suite (60 packages), macOS and Linux lint and Memoria passed. Loopback OAuth and temporary stores only. No live provider or system keyring test.
 - 2026-12-22 · V01 round 1. Owner approved `1eaf0c5b` for new calls after MCP login. Only `memoria.lock` conflicted in the trial merge.
+- 2026-12-22 · Merged `ledger/198-mcp-reauth` on local main at `1eafd0d3`. The next request can use an external login. Rejected calls stay failed. Checked the login hint and corrected the TUI result handler reference.
 
 ### 199 · Stop quadratic usage logs
-Core checkout: `../uah-worktrees/core-199-usage-logs` · Branch: `ledger/199-usage-logs` · Base: `main` in `../uah-core`
 
 **Intent.** Fix [#26](https://github.com/viktordanov/uah/issues/26). Stop writing the whole context’s per-item usage on every turn. Leave the implementation for the owner’s morning merge.
 
@@ -214,9 +213,9 @@ Core checkout: `../uah-worktrees/core-199-usage-logs` · Branch: `ledger/199-usa
 - 2026-12-21 · At 2,367 synthetic items, raw usage fell from 476,095 to 318 bytes per log entry. Both hosts resumed old histories with byte-identical prefixes. [Tool counts](../../internal/compaction/estimate_test.go) stayed at 217 on all 778 responses in both logs.
 - 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
 - 2026-12-22 · V01 round 1. Owner approved core `1eaf14fd` for new writes. A trial merge with core main was clean. Integration, publishing, the UAH pin and host checks remain separate.
+- 2026-12-22 · Fast-forwarded `uah-core/main` to `1eaf14fd` from `ledger/199-usage-logs`. Core race tests, vet, formatting and both builds passed. UAH `1eaf26ad` built and passed 60 race-tested packages with v0.16.0 and local core. For a combined run, use `go mod edit -replace=github.com/viktordanov/uah-core=../core` only in a disposable copy outside `/tmp`. A parent `go.work` hid three nested service modules in `TestTasksValid`. UAH still pins v0.16.0.
 
 ### 200 · Tune the default prompt and terminal visuals
-Worktree: `../uah-worktrees/ledger-200-prompt` · Branch: `ledger/200-prompt` · Base: `main`
 
 **Intent.** Relax the default prompt’s ASCII-only rule. Respect the user’s visualization preferences in skills and project instructions. Compare with current Codex prompts and identify tuning opportunities while retaining UAH’s custom behavior.
 
@@ -230,9 +229,9 @@ Worktree: `../uah-worktrees/ledger-200-prompt` · Branch: `ledger/200-prompt` ·
 - 2026-12-21 · [Pinned comparison](200-prompt/research.md) through Codex 0.179.0 and main. Keep UAH’s tool and skill rules. Test quiet waits, final disclosures and recovery after partial failure separately. External messaging policy stayed unchanged.
 - 2026-12-21 · Verified exact prompt reconstruction, the assembled request and both tree styles at three widths. Build, full race suite, both lints, Memoria and scoped `uah review` passed. Live model compliance remains untested.
 - 2026-12-22 · V01 round 1. Owner approved `1eaffb56` and the comparison. Only `memoria.lock` conflicted in the trial merge. Broader prompt changes remain separate.
+- 2026-12-22 · Merged `ledger/200-prompt` on local main at `1eaf26ad`. Confirmed nine prompt hunks, the local manifest digest and the skill and project preference tests. The upstream base is unchanged.
 
 ### 201 · Reclaim historical usage space
-Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage-prune` · Base: `main`
 
 **Intent.** Extend `uah sessions prune` to reclaim space from repeated per-item usage in old histories. Keep the conversation and its statistics intact. Item 199 only changes future writes.
 
@@ -246,6 +245,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · [Offline checks and fixture](201-usage-prune/verification.md). Preserved statistics, summaries and command counts after compact, fork and resume. Removed 371,902,186 bytes from two synthetic logs, zero on retry. Personal data untouched.
 - 2026-12-21 · Two scoped reviews found three issues. `1eafc46c` guards unleased directory aliases and recovers interrupted copies. `1eaf6100` supports long IDs. All three failed before and pass now. Build, full race suite, both lints, Memoria and focused checks with core `1eaf14fd` passed.
 - 2026-12-22 · V01 round 1. Owner approved `1eaf6100` for explicit historical cleanup. Only `memoria.lock` conflicted in the trial merge. No user history was changed.
+- 2026-12-22 · Merged `ledger/201-usage-prune` on local main at `1eaf4d28`. UAH `1eaf26ad` passed full race tests and macOS and Linux lint with both core versions (199). All 45 Memoria checks passed in a clean checkout. No user history was rewritten. Two earlier runs each failed a cache assertion (`TestPruneCachesExecutableHit` and `TestPruneCachesSidecarWriteDuringRemoval/child_lock`). Both passed 100 repeats and eight group runs each on main before the merge and on the combined tree. Cause unverified.
 
 ### 202 · Evaluate agent delegation
 
