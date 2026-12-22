@@ -6,12 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -48,6 +53,58 @@ func TestPreparedContextRewindFirstTask(t *testing.T) {
 			assert.Equal(t, []string{"check docs/guide.md"}, last.UserTexts)
 		})
 	}
+}
+
+func TestPreparedRewindKeepsSessionCorrectionsInTranscript(t *testing.T) {
+	ok := fakellm.Reply{Text: "done"}
+	e := newEnv(t, ok, ok, ok)
+	cfg := preparedConfig(e)
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	send(t, s, ev, "first")
+	id := s.ID()
+	require.NoError(t, s.Close())
+
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "old API rules")
+	settings = settings.WithMode(approval.ModeReadOnly)
+	s, ev = preparedSession(t, cfg, settings, id)
+	msg := send(t, s, ev, "check api/main.go")
+	var permissions, directory string
+	for _, evt := range ev.all {
+		if m, ok := evt.(core.DeveloperMessage); ok {
+			switch topic := contextprep.Topic(m.Text); topic {
+			case contextprep.SandboxTopic:
+				permissions = "msg:" + m.ID
+			default:
+				if contextprep.IsTaskUpdate(m.Text) {
+					directory = "msg:" + m.ID
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, permissions)
+	require.NotEmpty(t, directory)
+	require.NoError(t, s.Rewind(msg))
+	ev.until("rewound", isA[engine.Rewound])
+	require.NoError(t, s.Close())
+	runs, err := session.Load(e.StateDir, id)
+	require.NoError(t, err)
+	view, _ := state.Reduce(state.New(time.Now()), state.HistoryLoaded{SessionID: id, Runs: runs})
+
+	// The following request and the transcript must agree about the task.
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "unrelated")
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	require.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "old API rules")
+	for _, text := range req[2].DeveloperTexts {
+		require.NotContains(t, text, "old API rules")
+	}
+	require.Negative(t, view.Order("msg:"+msg))
+	i := view.Order(permissions)
+	require.GreaterOrEqual(t, i, 0)
+	require.Nil(t, view.ToolGroup(&view.Items[i]))
+	require.Negative(t, view.Order(directory), "task rules persisted in transcript after leaving the model context")
 }
 
 func TestPreparedContextInterruptedBeforeProjectCorrection(t *testing.T) {

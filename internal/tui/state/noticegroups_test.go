@@ -53,7 +53,9 @@ func TestCorrectionReplayAndCut(t *testing.T) {
 	c := correction("c", contextprep.DirectoryPrefix+"/api\n\x1b\u202efile")
 	d := correction("d", contextprep.WorkspaceTopic)
 	all := savedRuns(2)
-	all.Runs[0].Events = []core.Event{a, b, c, core.DeveloperMessage{ID: "empty", Text: contextprep.Empty}, d}
+	check := correction("check", contextprep.InstructionCheckTopic)
+	prompt := core.UserMessage{ID: "prompt", Text: "inspect api/main.go"}
+	all.Runs[0].Events = []core.Event{a, b, c, check, prompt, d}
 	tail := state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[1:], OlderRuns: 1}
 	s := fold(opened(), tail)
 	s.NoToolGroups, s.NoEditGroups = true, true // force a rebuild on prepend
@@ -68,15 +70,16 @@ func TestCorrectionReplayAndCut(t *testing.T) {
 	assert.False(t, s.TranscriptVisible(&last))
 	after := item(t, s, "msg:"+d.ID)
 	assert.Nil(t, s.ToolGroup(&after))
-	s = fold(s, engine.Rewound{MessageID: c.ID})
+	s = fold(s, engine.Rewound{MessageID: prompt.ID})
+	for _, id := range []string{c.ID, check.ID, prompt.ID, d.ID} {
+		assert.Negative(t, s.Order("msg:"+id))
+	}
 	head = item(t, s, head.Key)
 	group = s.ToolGroup(&head)
 	require.NotNil(t, group)
 	assert.Equal(t, 2, group.Count)
 	assert.Equal(t, "msg:"+b.ID, group.Last)
-	s = fold(s, engine.Rewound{MessageID: b.ID})
-	head = item(t, s, head.Key)
-	assert.Nil(t, s.ToolGroup(&head))
+	assert.Equal(t, []state.ToolCount{{Label: "permissions", Done: 2}}, group.Counts)
 	assert.True(t, s.TranscriptVisible(&head))
 }
 

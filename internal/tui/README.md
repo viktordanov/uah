@@ -123,7 +123,7 @@ The transcript is a list of `Item`s, each with a stable key. The reducer updates
 
 The compact view groups routine calls, applied edits and advisor calls between visible updates. The detailed view (ctrl+t) shows the original calls, full diffs, header, run dividers, turns, token totals and `LevelDebug` notices.
 
-`state/noticegroups.go` keeps two sequences separate from tool calls. On resume, consecutive `Notice.Restore` checks share a header. A warning shows the number of grants uah could not restore and previews up to two affected names. During a run or replay, consecutive tagged workspace, permission and instruction corrections share another header. An intervening event ends the sequence even when it adds no row. A redraw leaves the sequence intact.
+`state/noticegroups.go` keeps two sequences separate from tool calls. On resume, consecutive `Notice.Restore` checks share a header. A warning shows the number of grants uah could not restore and previews up to two affected names. During a run or replay, consecutive tagged workspace, permission and instruction corrections share another header. An intervening event ends the sequence even when it adds no row. A redraw leaves the sequence intact. When replaying a rewind, the transcript drops the tagged directory instructions and task checks immediately before the selected prompt. The summary keeps any earlier session-wide changes.
 
 `render/noticegroups.go` draws the summary on the first item. The tool group click and scroll behavior applies to these summaries even with tool grouping off. Open a group or use `/details` to read each escaped path and outcome or each topic and size. Instruction bodies stay hidden.
 

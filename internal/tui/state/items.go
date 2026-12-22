@@ -96,6 +96,7 @@ type Item struct {
 	// KindReasoning item (stream.go).
 	Streaming  bool
 	contextCut bool // an applied /clear, including one in a replayed page
+	taskRule   bool // a tagged directory update or instruction check that rewinds with the prompt
 	// Links are the words of a KindAssistant message that name files in
 	// the workspace (links.go), and linked the text they were looked up in.
 	Links  map[string]FileLink

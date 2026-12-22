@@ -229,6 +229,13 @@ func (s *State) onRewound(e engine.Rewound) {
 	if !ok {
 		return
 	}
+	// During replay, task rules precede the delivered user message.
+	// Match embedded.rewindPoint and keep session-wide corrections.
+	if s.Items[i].Kind == KindUser {
+		for i > 0 && s.Items[i-1].taskRule {
+			i--
+		}
+	}
 	if g := s.Items[i].group; g != nil && g.Notices != nil && g.First != s.Items[i].Key {
 		s.rebuildGroups(s.Order(g.First), i, g.Expanded)
 	}

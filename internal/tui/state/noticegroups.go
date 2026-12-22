@@ -56,33 +56,46 @@ func (s *State) collectNotice(ev any) bool {
 			Text: "worktree write grant " + status + " · " + noticeLabel(r.Path),
 		}
 	case core.DeveloperMessage:
-		if !strings.HasPrefix(e.ID, contextprep.MessageIDPrefix) || e.Text == contextprep.WithdrawRules() {
+		var ok bool
+		it, ok = correctionNotice(e)
+		if !ok {
 			return false
-		}
-		topic := contextprep.Topic(e.Text)
-		label := topic
-		switch {
-		case topic == contextprep.InstructionsTopic, strings.HasPrefix(topic, contextprep.DirectoryPrefix) && topic != contextprep.DirectoryPrefix:
-			label = "instructions"
-		case topic == contextprep.WorkspaceTopic, topic == contextprep.SandboxTopic:
-		default:
-			return false // baselines, check results, skills and unknowns keep their own rows
-		}
-		it = Item{
-			Kind: KindNotice, Key: "msg:" + e.ID, Level: session.LevelInfo,
-			Text:   fmt.Sprintf("context update · %s · %.1f KB", noticeLabel(topic), float64(len(e.Text))/1024),
-			notice: &noticePart{topic: label},
 		}
 	default:
 		return false
 	}
-	if _, exists := s.index.at(it.Key); !exists {
+	if _, exists := s.index.at(it.Key); !exists && it.notice != nil {
 		it.notice.previous = prior
 		s.noticeTail = it.Key
 	}
 	s.put(it)
 
 	return true
+}
+
+func correctionNotice(e core.DeveloperMessage) (Item, bool) {
+	if !strings.HasPrefix(e.ID, contextprep.MessageIDPrefix) || e.Text == contextprep.WithdrawRules() {
+		return Item{}, false
+	}
+	it := Item{Kind: KindNotice, Key: "msg:" + e.ID, Level: session.LevelInfo, taskRule: contextprep.IsTaskUpdate(e.Text)}
+	topic := contextprep.Topic(e.Text)
+	label := topic
+	switch {
+	case topic == contextprep.InstructionsTopic, strings.HasPrefix(topic, contextprep.DirectoryPrefix) && topic != contextprep.DirectoryPrefix:
+		label = "instructions"
+	case topic == contextprep.WorkspaceTopic, topic == contextprep.SandboxTopic:
+	case it.taskRule:
+		// A task check rewinds with the prompt but keeps its own row.
+		it.Text = preparedNote(e.Text)
+
+		return it, true
+	default:
+		return Item{}, false
+	}
+	it.Text = fmt.Sprintf("context update · %s · %.1f KB", noticeLabel(topic), float64(len(e.Text))/1024)
+	it.notice = &noticePart{topic: label}
+
+	return it, true
 }
 
 func noticeLabel(text string) string {
