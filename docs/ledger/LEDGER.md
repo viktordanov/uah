@@ -16,13 +16,13 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 168 | Audio input | ready | Agent: separate catalog support from usable file input. Keep voice out of scope. |
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
-| 198 | Refresh MCP access after login | ready for review | Owner: choose release timing for `1eafd0d3`. |
-| 199 | Stop quadratic usage logs | ready for review | Owner: authorize a core release before updating and verifying the UAH pin. |
-| 200 | Tune the default prompt and terminal visuals | ready for review | Owner: choose release timing for `1eaf26ad`. |
-| 201 | Reclaim historical usage space | ready for review | Owner: choose release timing for `1eaf4d28` alongside 199. |
+| 198 | Refresh MCP access after login | ready for review | Agent: ship with the verified patch after 204. |
+| 199 | Stop quadratic usage logs | ready for review | Agent: integrate the tested runtime pin with 204 and verify the UAH release. |
+| 200 | Tune the default prompt and terminal visuals | ready for review | Agent: ship with the verified patch after 204. |
+| 201 | Reclaim historical usage space | ready for review | Agent: ship with 199 and the verified patch after 204. |
 | 202 | Evaluate agent delegation | ready for review | Owner: choose whether to start with [unfinished worker reports](202-agent-delegation/research.md#experiments-in-priority-order) or a larger team trial. |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to build the [shared reader and restore path](203-idle-compression/foreground.md#reading-an-old-chat) before any writer. |
-| 204 | Group worktree notices and context updates | ready | Agent: test grouped notices and release the verified patch. |
+| 204 | Group worktree notices and context updates | in progress | Owner: approve the pre-tag rewind display fix. UAH v1.24.4 is on hold. |
 
 ## Views
 
@@ -36,7 +36,7 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 200 · Tune the default prompt and terminal visuals · ready for review
 - 202 · Evaluate agent delegation · ready for review
 - 203 · Study lossless compression for idle sessions · ready for review
-- 204 · Group worktree notices and context updates · ready
+- 204 · Group worktree notices and context updates · in progress
 
 ## Direction
 
@@ -197,6 +197,7 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-21 · At `1eaf0c5b` the focused race suite passed 20 times. Build, full race suite (60 packages), macOS and Linux lint and Memoria passed. Loopback OAuth and temporary stores only. No live provider or system keyring test.
 - 2026-12-22 · V01 round 1. Owner approved `1eaf0c5b` for new calls after MCP login. Only `memoria.lock` conflicted in the trial merge.
 - 2026-12-22 · Merged `ledger/198-mcp-reauth` on local main at `1eafd0d3`. The next request can use an external login. Rejected calls stay failed. Checked the login hint and corrected the TUI result handler reference.
+- 2026-12-22 · Owner approved v1.24.4. The merged MCP fix passed the combined race suite at `1eaf9fd0`.
 
 ### 199 · Stop quadratic usage logs
 
@@ -214,6 +215,7 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
 - 2026-12-22 · V01 round 1. Owner approved core `1eaf14fd` for new writes. A trial merge with core main was clean. Integration, publishing, the UAH pin and host checks remain separate.
 - 2026-12-22 · Fast-forwarded `uah-core/main` to `1eaf14fd` from `ledger/199-usage-logs`. Core race tests, vet, formatting and both builds passed. UAH `1eaf26ad` built and passed 60 race-tested packages with v0.16.0 and local core. For a combined run, use `go mod edit -replace=github.com/viktordanov/uah-core=../core` only in a disposable copy outside `/tmp`. A parent `go.work` hid three nested service modules in `TestTasksValid`. UAH still pins v0.16.0.
+- 2026-12-22 · Published [core v0.16.1](https://github.com/viktordanov/uah-core/releases/tag/v0.16.1) at `1eaf14fd` after CI. All four checksums and the public Go proxy matched. UAH pin `1eaf5f9e` built and passed 60 packages in a fresh clone. Combined race suite passed at `1eaf9fd0`.
 
 ### 200 · Tune the default prompt and terminal visuals
 
@@ -230,6 +232,7 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-21 · Verified exact prompt reconstruction, the assembled request and both tree styles at three widths. Build, full race suite, both lints, Memoria and scoped `uah review` passed. Live model compliance remains untested.
 - 2026-12-22 · V01 round 1. Owner approved `1eaffb56` and the comparison. Only `memoria.lock` conflicted in the trial merge. Broader prompt changes remain separate.
 - 2026-12-22 · Merged `ledger/200-prompt` on local main at `1eaf26ad`. Confirmed nine prompt hunks, the local manifest digest and the skill and project preference tests. The upstream base is unchanged.
+- 2026-12-22 · Owner approved v1.24.4. The merged visualization preferences passed the combined race suite at `1eaf9fd0`.
 
 ### 201 · Reclaim historical usage space
 
@@ -246,6 +249,7 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-21 · Two scoped reviews found three issues. `1eafc46c` guards unleased directory aliases and recovers interrupted copies. `1eaf6100` supports long IDs. All three failed before and pass now. Build, full race suite, both lints, Memoria and focused checks with core `1eaf14fd` passed.
 - 2026-12-22 · V01 round 1. Owner approved `1eaf6100` for explicit historical cleanup. Only `memoria.lock` conflicted in the trial merge. No user history was changed.
 - 2026-12-22 · Merged `ledger/201-usage-prune` on local main at `1eaf4d28`. UAH `1eaf26ad` passed full race tests and macOS and Linux lint with both core versions (199). All 45 Memoria checks passed in a clean checkout. No user history was rewritten. Two earlier runs each failed a cache assertion (`TestPruneCachesExecutableHit` and `TestPruneCachesSidecarWriteDuringRemoval/child_lock`). Both passed 100 repeats and eight group runs each on main before the merge and on the combined tree. Cause unverified.
+- 2026-12-22 · Owner approved v1.24.4. At `1eaf9fd0` the [synthetic trial](201-usage-prune/verification.md#reproduce) again removed 371,902,186 bytes, then zero. The oversized file retained its identity. The 1,200-run case also passed.
 
 ### 202 · Evaluate agent delegation
 
@@ -304,9 +308,9 @@ Worktree: `../uah-worktrees/ledger-204-group-notices` · Branch: `ledger/204-gro
 - [x] A trace explains retained and dropped write access and when several context updates appear, including whether the sources are related.
 - [x] Examples group the reported cases while keeping changed permissions visible and details available. (agent proposal)
 - [x] A reproducible check identifies safe grouping boundaries and what to verify before implementation. (agent proposal)
-- [ ] A resume shows one expandable summary with warning counts and up to two affected worktree names. Details retain every path and outcome in order.
+- [x] A resume shows one expandable summary with warning counts and up to two affected worktree names. Details retain every path and outcome in order.
 - [ ] Consecutive context corrections group separately, including on replay. Clicking or using the detailed transcript reveals topics and sizes without exposing developer text.
-- [ ] The two reported fixtures take fewer rows and leave permission decisions, stored events and headless output intact.
+- [x] The two reported fixtures take fewer rows and leave permission decisions, stored events and headless output intact.
 
 **Progress.**
 
@@ -317,6 +321,9 @@ Worktree: `../uah-worktrees/ledger-204-group-notices` · Branch: `ledger/204-gro
 - 2026-12-22 · The [synthetic probe](204-group-notices/probe204_test.go.txt) passed inside and outside implicit writable roots. Four context updates and two later skill inputs kept distinct IDs and order on replay. The actual burst is unattributed. No runtime change.
 - 2026-12-22 · V01 round 1. Owner approved the study and chose warning counts plus up to two affected worktree names on a second line. Keep all paths in expanded details. Context updates group separately. No implementation yet.
 - 2026-12-22 · Owner approved implementation, merge and a patch release. Include 198–201 and 204 in v1.24.4 with core v0.16.1. Leave 202 and 203 as studies.
+- 2026-12-22 · At `1eaf9fd0` the warning count and first two affected names stay visible. Click, selection, ordered details, narrow labels and a nested run fold passed.
+- 2026-12-22 · The [two resume cases](204-group-notices/research.md#reproduce-the-check) fell from 14 and 22 rows at 80 columns to two rows each. Both took two at 48 and 120 too. Grant ordering, context requests, developer IDs, saved events and headless JSONL passed inside and outside implicit writable roots.
+- 2026-12-22 · `1eaf9fd0` passed build, race (60 packages), both lints, Memoria (45) and preflight. `uah review` found one P2. Reproduced with loopback. Change permissions, submit a prompt about `api/main.go` under `api/AGENTS.md`, rewind the user prompt and replay. The model drops the task rules, but the transcript still counts and names the directory. Test the actual user ID, preserving the permission correction. No UAH merge or tag.
 
 ## Parked work
 
