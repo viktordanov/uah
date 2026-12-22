@@ -16,13 +16,13 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 168 | Audio input | ready | Agent: separate catalog support from usable file input. Keep voice out of scope. |
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
-| 198 | Refresh MCP access after login | ready for review | Owner: review local `1eaf0c5b` on `ledger/198-mcp-reauth` for the next release. |
-| 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
-| 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
-| 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
-| 202 | Evaluate agent delegation | ready for review | Owner: review the [team trials](202-agent-delegation/autonomy.md#when-the-workers-chose), [queue pilot](202-agent-delegation/pilot.md) and [priorities](202-agent-delegation/research.md#experiments-in-priority-order). |
-| 203 | Study lossless compression for idle sessions | researching | Research: Codex subagent, check Go Zstandard and a low-impact schedule for finished events. |
-| 204 | Group worktree notices and context updates | ready for review | Owner: review [one-line groups](204-group-notices/research.md#what-must-be-done) or show names on a second line. |
+| 198 | Refresh MCP access after login | ready for review | Owner: set integration timing for `1eaf0c5b`. |
+| 199 | Stop quadratic usage logs | ready for review | Owner: set the integration timing for core `1eaf14fd`, ahead of the UAH pin. |
+| 200 | Tune the default prompt and terminal visuals | ready for review | Owner: set integration timing for `1eaffb56`. |
+| 201 | Reclaim historical usage space | ready for review | Owner: schedule integration of `1eaf6100` alongside 199. |
+| 202 | Evaluate agent delegation | ready for review | Owner: choose whether to start with [unfinished worker reports](202-agent-delegation/research.md#experiments-in-priority-order) or a larger team trial. |
+| 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to build the [shared reader and restore path](203-idle-compression/foreground.md#reading-an-old-chat) before any writer. |
+| 204 | Group worktree notices and context updates | ready for review | Owner: decide when to implement grouped notices with the two-name preview. |
 
 ## Views
 
@@ -35,7 +35,7 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 198 · Refresh MCP access after login · ready for review
 - 200 · Tune the default prompt and terminal visuals · ready for review
 - 202 · Evaluate agent delegation · ready for review
-- 203 · Study lossless compression for idle sessions · researching
+- 203 · Study lossless compression for idle sessions · ready for review
 - 204 · Group worktree notices and context updates · ready for review
 
 ## Direction
@@ -196,6 +196,7 @@ Worktree: `../uah-worktrees/ledger-198-mcp-reauth` · Branch: `ledger/198-mcp-re
 - 2026-12-21 · Uah only, six MCP source files and one panel hint. Based on `1eaf333b`. `1eafb7cd` rechecks login on a fresh request and handles a challenge during renewal. Failed calls stay failed. Approvals still apply.
 - 2026-12-21 · Reproduced all three timing findings from two scoped `uah review` passes. `1eaf4b62` handles stalled refresh and late rejection. `1eaf0c5b` keeps the local save and login comparison consistent.
 - 2026-12-21 · At `1eaf0c5b` the focused race suite passed 20 times. Build, full race suite (60 packages), macOS and Linux lint and Memoria passed. Loopback OAuth and temporary stores only. No live provider or system keyring test.
+- 2026-12-22 · V01 round 1. Owner approved `1eaf0c5b` for new calls after MCP login. Only `memoria.lock` conflicted in the trial merge.
 
 ### 199 · Stop quadratic usage logs
 Core checkout: `../uah-worktrees/core-199-usage-logs` · Branch: `ledger/199-usage-logs` · Base: `main` in `../uah-core`
@@ -212,6 +213,7 @@ Core checkout: `../uah-worktrees/core-199-usage-logs` · Branch: `ledger/199-usa
 - 2026-12-21 · Loopback Codex, four more synthetic items per turn, 64 → 128 turns. UAH session plus events grew 3.51 → 13.60 MB before and 165 → 325 kB after. Each log grew 1.97× after. Standalone logs grew 2.00× each.
 - 2026-12-21 · At 2,367 synthetic items, raw usage fell from 476,095 to 318 bytes per log entry. Both hosts resumed old histories with byte-identical prefixes. [Tool counts](../../internal/compaction/estimate_test.go) stayed at 217 on all 778 responses in both logs.
 - 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
+- 2026-12-22 · V01 round 1. Owner approved core `1eaf14fd` for new writes. A trial merge with core main was clean. Integration, publishing, the UAH pin and host checks remain separate.
 
 ### 200 · Tune the default prompt and terminal visuals
 Worktree: `../uah-worktrees/ledger-200-prompt` · Branch: `ledger/200-prompt` · Base: `main`
@@ -227,6 +229,7 @@ Worktree: `../uah-worktrees/ledger-200-prompt` · Branch: `ledger/200-prompt` ·
 - 2026-12-21 · Local `1eaffb56` off `1eafeb98`. The user’s request takes priority over skill and project preferences. The compact terminal default allows Unicode and ASCII.
 - 2026-12-21 · [Pinned comparison](200-prompt/research.md) through Codex 0.179.0 and main. Keep UAH’s tool and skill rules. Test quiet waits, final disclosures and recovery after partial failure separately. External messaging policy stayed unchanged.
 - 2026-12-21 · Verified exact prompt reconstruction, the assembled request and both tree styles at three widths. Build, full race suite, both lints, Memoria and scoped `uah review` passed. Live model compliance remains untested.
+- 2026-12-22 · V01 round 1. Owner approved `1eaffb56` and the comparison. Only `memoria.lock` conflicted in the trial merge. Broader prompt changes remain separate.
 
 ### 201 · Reclaim historical usage space
 Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage-prune` · Base: `main`
@@ -242,6 +245,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · The [199 trial](199-usage-logs/legacy.md) led to `1eaf6100` off `1eafeb98`. Preview `uah sessions prune --usage-items --bytes`. Only `--delete` rewrites logs.
 - 2026-12-21 · [Offline checks and fixture](201-usage-prune/verification.md). Preserved statistics, summaries and command counts after compact, fork and resume. Removed 371,902,186 bytes from two synthetic logs, zero on retry. Personal data untouched.
 - 2026-12-21 · Two scoped reviews found three issues. `1eafc46c` guards unleased directory aliases and recovers interrupted copies. `1eaf6100` supports long IDs. All three failed before and pass now. Build, full race suite, both lints, Memoria and focused checks with core `1eaf14fd` passed.
+- 2026-12-22 · V01 round 1. Owner approved `1eaf6100` for explicit historical cleanup. Only `memoria.lock` conflicted in the trial merge. No user history was changed.
 
 ### 202 · Evaluate agent delegation
 
@@ -265,6 +269,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · Astra max tested [28 live teams at medium effort](202-agent-delegation/pilot.md). All 84 workers reported. Each of 148 checks ran once. On changing work, claims with automatic inputs beat parent relays. With equal input delivery a fixed owner won both extra pairs, using 15 vs 19 requests. Keep parent-led assignments and test unfinished-worker reporting first. No runtime change.
 - 2026-12-22 · The owner asked about teams that discover and revise the work within clear bounds. The first pilot supplied the division of labor and all possible follow-ups. Revisit that premise while keeping its evidence separate.
 - 2026-12-22 · GPT-6.3 Astra max ran [eight two-worker teams at medium effort](202-agent-delegation/autonomy.md). All 16 predictions matched executable fixtures. After six lead-directed runs, two pairs chose their own roles while the deployment changed. One peer explicitly accepted the split. All four workers read every file. Neither pair negotiated a handoff after the change. The shared notes were experimental. Speed gains remain unverified.
+- 2026-12-22 · V01 round 1. The owner asked for a verdict. Recommend a shared goal with one accountable lead, reliable headless completion first and a larger comparison before adding a queue. No follow-up chosen.
 
 ### 203 · Study lossless compression for idle sessions
 
@@ -275,7 +280,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - [x] The study shows how to limit periodic work to sessions idle for more than seven days and leave open sessions alone.
 - [x] Reopening a compressed session makes the full original context available on demand.
 - [x] (agent proposal) A synthetic trial measures allocated disk space, background CPU and memory, and wake-up latency. A byte-for-byte check covers attachments, interruption and concurrent resume.
-- [ ] A Go Zstandard trial checks exact recovery and foreground latency under competing work. The study identifies how to schedule it away from launch and resume and what each host would need to read compressed events.
+- [x] A Go Zstandard trial checks exact recovery and foreground latency under competing work. The study identifies how to schedule it away from launch and resume and what each host would need to read compressed events.
 
 **Progress.**
 
@@ -287,6 +292,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · Codex subagent, max effort. The [study](203-idle-compression/research.md) measured disk, CPU, memory and wake time and checked interrupted replacement. Finished events saved 18.9% of synthetic log space without repeated usage maps. An opt-in APFS trial reusing 201 is a medium change.
 - 2026-12-21 · The [synthetic codec comparison](203-idle-compression/research.md#which-codec-to-try) identified LZVN in the original APFS trial. LZFSE saved 26.3% on the same fixtures with untouched journals. [Both hosts](203-idle-compression/wake.md) passed all 30 additional wake checks.
 - 2026-12-22 · V01 review. The owner asked whether UAH can reuse Go Zstandard and how to keep maintenance out of startup and resume. Check the existing dependency, read paths, trigger and contention on synthetic logs. Study only.
+- 2026-12-22 · Codex and a subagent tested [Go Zstandard](203-idle-compression/zstd.md) and [576 terminal launches](203-idle-compression/foreground.md). Default saved 26.6% of synthetic log allocation after removing repeated maps. A competing batch added 0.80 ms to median paired direct resume, or 2.44 ms with maps. Current readers failed on archives. Restoring plain logs recovered exact events, answers and stats. The idle schedule is a proposal.
 
 ### 204 · Group worktree notices and context updates
 
@@ -305,6 +311,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-22 · The [resume study](204-group-notices/research.md) found seven failed grants occupied 14 rows at 80 columns. The mixed case took 22. Both caused one permission correction when effective roots changed. Branch, permission and directory instruction changes also produced four consecutive updates without sibling worktrees.
 - 2026-12-22 · [Proposed summaries](204-group-notices/research.md#what-must-be-done) keep the warning count visible. Expand one group for ordered paths or topics. Keep single warnings and unrelated messages separate.
 - 2026-12-22 · The [synthetic probe](204-group-notices/probe204_test.go.txt) passed inside and outside implicit writable roots. Four context updates and two later skill inputs kept distinct IDs and order on replay. The actual burst is unattributed. No runtime change.
+- 2026-12-22 · V01 round 1. Owner approved the study and chose warning counts plus up to two affected worktree names on a second line. Keep all paths in expanded details. Context updates group separately. No implementation yet.
 
 ## Parked work
 

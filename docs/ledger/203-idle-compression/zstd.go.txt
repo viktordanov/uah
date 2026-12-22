@@ -1,0 +1,215 @@
+// Standalone probe, run only in a new directory containing synthetic fixtures.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+)
+
+const limit = 16 << 20
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+func event(dir string, i int) string { return fmt.Sprintf("%s/events%d.jsonl", dir, i) }
+func usage() (int64, int64) {
+	var r syscall.Rusage
+	must(syscall.Getrusage(syscall.RUSAGE_SELF, &r))
+	return r.Utime.Nano() + r.Stime.Nano(), r.Maxrss
+}
+func size(name string) (int64, int64) {
+	s, err := os.Stat(name)
+	must(err)
+	return s.Size(), s.Sys().(*syscall.Stat_t).Blocks * 512
+}
+func encoder(level zstd.EncoderLevel) *zstd.Encoder {
+	e, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(level), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(2<<20), zstd.WithLowerEncoderMem(true), zstd.WithEncoderCRC(true))
+	must(err)
+	return e
+}
+func decoder() *zstd.Decoder {
+	d, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(2<<20))
+	must(err)
+	return d
+}
+
+type worker struct {
+	enc       *zstd.Encoder
+	dec       *zstd.Decoder
+	got, want [64 << 10]byte
+}
+
+// Check every byte and both EOFs. Reading the last payload byte alone
+// need not consume the frame checksum.
+func (w *worker) verify(src, archive io.Reader) error {
+	if err := w.dec.Reset(archive); err != nil {
+		return err
+	}
+	for {
+		n, err := w.dec.Read(w.got[:])
+		if _, e := io.ReadFull(src, w.want[:n]); e != nil {
+			return fmt.Errorf("source: %w", e)
+		}
+		if !bytes.Equal(w.want[:n], w.got[:n]) {
+			return errors.New("content mismatch")
+		}
+		if err == io.EOF {
+			if _, e := io.ReadFull(src, w.want[:1]); e != io.EOF {
+				return errors.New("source has extra bytes or failed")
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (w *worker) stage(name string, n int64, save bool) int64 {
+	in, err := os.Open(name)
+	must(err)
+	defer in.Close()
+	out, err := os.CreateTemp(".", "203-*.zst")
+	must(err)
+	defer os.Remove(out.Name())
+	defer out.Close()
+	w.enc.ResetContentSize(out, n)
+	wrote, err := w.enc.ReadFrom(io.LimitReader(in, n+1))
+	must(err)
+	must(w.enc.Close())
+	if wrote != n {
+		panic("source changed")
+	}
+	must(out.Sync())
+	_, err = in.Seek(0, 0)
+	must(err)
+	_, err = out.Seek(0, 0)
+	must(err)
+	must(w.verify(in, out))
+	_, allocated := size(out.Name())
+	if save {
+		must(os.Link(out.Name(), name+".zst"))
+	}
+	return allocated
+}
+
+func (w *worker) read(name string, n int64, compressed bool) {
+	if compressed {
+		name += ".zst"
+	}
+	f, err := os.Open(name)
+	must(err)
+	defer f.Close()
+	var r io.Reader = f
+	if compressed {
+		must(w.dec.Reset(f))
+		r = w.dec
+	}
+	got, err := io.Copy(io.Discard, io.LimitReader(r, n+1))
+	must(err)
+	if got != n {
+		panic("length mismatch")
+	}
+}
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "fixture" {
+		fixture("nomaps")
+		fixture("maps")
+		return
+	}
+	if len(os.Args) != 5 {
+		panic("use fixture or (load|fresh|save|plain|decode|check) level (nomaps|maps) batches")
+	}
+	mode, dir := os.Args[1], os.Args[3]
+	levels := map[string]zstd.EncoderLevel{"fastest": zstd.SpeedFastest, "default": zstd.SpeedDefault, "better": zstd.SpeedBetterCompression, "best": zstd.SpeedBestCompression}
+	level, ok := levels[os.Args[2]]
+	if !ok || (dir != "maps" && dir != "nomaps") {
+		panic("unknown level or fixture")
+	}
+	rounds, err := strconv.Atoi(os.Args[4])
+	must(err)
+	if mode == "check" {
+		check(dir)
+		return
+	}
+	_, journal := size(dir + "/journal")
+	fmt.Println("READY", journal)
+	var w worker
+	for batch := range rounds {
+		cpu, _ := usage()
+		start := time.Now()
+		var input, old, packed, peak int64
+		for i := range 4 {
+			name := event(dir, i)
+			n, blocks := size(name)
+			if n <= 0 || input+n > limit || time.Since(start) >= time.Second {
+				panic("batch limit exceeded")
+			}
+			input += n
+			old += blocks
+			if mode != "plain" && w.dec == nil {
+				w.dec = decoder()
+			}
+			switch mode {
+			case "decode", "plain":
+				w.read(name, n, mode == "decode")
+			case "load", "fresh", "save":
+				if w.enc == nil {
+					w.enc = encoder(level)
+				}
+				b := w.stage(name, n, mode == "save")
+				if b >= blocks {
+					panic("no savings")
+				}
+				packed += b
+				peak = max(peak, b)
+				if mode == "fresh" {
+					w.dec.Close()
+					w.enc = nil
+					w.dec = nil
+				}
+			default:
+				panic("unknown mode")
+			}
+		}
+		elapsed := time.Since(start)
+		end, rss := usage()
+		fmt.Printf("%d %d %d %d %d %.3f %.3f %.3f\n", batch+1, input, old, packed, peak, float64(end-cpu)/1e6, float64(elapsed)/1e6, float64(rss)/(1<<20))
+	}
+	if w.dec != nil {
+		w.dec.Close()
+	}
+}
+
+func check(dir string) {
+	w := worker{dec: decoder()}
+	defer w.dec.Close()
+	for i := range 4 {
+		name := event(dir, i)
+		src, err := os.ReadFile(name)
+		must(err)
+		data, err := os.ReadFile(name + ".zst")
+		must(err)
+		n := len(data)
+		bad := bytes.Clone(data)
+		bad[n-1] ^= 1
+		for _, broken := range [][]byte{nil, data[:n/2], data[:n-1], bad, append(data, data...)} {
+			if w.verify(bytes.NewReader(src), bytes.NewReader(broken)) == nil {
+				panic("accepted altered frame")
+			}
+		}
+		must(w.verify(bytes.NewReader(src), bytes.NewReader(data)))
+	}
+	fmt.Println("20 altered streams refused; 4 intact streams matched after reuse")
+}

@@ -1,0 +1,134 @@
+package main_test
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/run/core"
+	"github.com/viktordanov/uah-core/run/harness"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/store"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+// Use only on a fresh synthetic session. Model two incompatible on-disk
+// choices, then check recovery against both unmodified line parsers.
+func TestCompat203(t *testing.T) {
+	const id = "9f0c9a2e-8d4b-4c7a-9e1f-2a3b4c5d6e7f"
+	answer := strings.Repeat("old context ├── λ ", 4096) + "END203"
+	e, env := fakeEnv(t, fakellm.Reply{Text: answer})
+	result := uahWith(t, env, "", "exec", "-q", "--session-id", id, "-C", e.Workspace, "fixture")
+	require.Zero(t, result.code, result.stderr)
+	sessions := filepath.Join(e.StateDir, "sessions")
+	sc, ok, err := session.ReadSidecar(sessions, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	sc.Source = session.SourceTUI
+	side, err := json.Marshal(sc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(sessions, id+".uah.json"), side, 0600))
+	paths, err := filepath.Glob(filepath.Join(e.StateDir, "runs", "*", harness.EventsFile))
+	require.NoError(t, err)
+	require.Len(t, paths, 1)
+	path := paths[0]
+	dir := filepath.Dir(path)
+	picker := func() []session.Info {
+		rows, err := store.Picker(t.Context(), e.StateDir)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, id, rows[0].ID)
+		return rows
+	}
+	recent := func() (session.HistoryPage, error) { return store.Recent(t.Context(), e.StateDir, id, 8) }
+	before := picker()
+	plain, err := recent()
+	require.NoError(t, err)
+	require.Len(t, plain.Runs, 1)
+	require.NotEmpty(t, plain.Runs[0].Events)
+	original, err := harness.Load(dir)
+	require.NoError(t, err)
+	require.Equal(t, answer, original.Answer)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var want []core.Event
+	require.NoError(t, harness.LoadEvents(dir, func(e core.Event) { want = append(want, e) }))
+	require.NotEmpty(t, want)
+	var buf bytes.Buffer
+	enc, err := zstd.NewWriter(&buf, zstd.WithEncoderConcurrency(1), zstd.WithLowerEncoderMem(true), zstd.WithWindowSize(2<<20), zstd.WithEncoderCRC(true))
+	require.NoError(t, err)
+	enc.ResetContentSize(&buf, int64(len(raw)))
+	_, err = io.Copy(enc, bytes.NewReader(raw))
+	require.NoError(t, err)
+	require.NoError(t, enc.Close())
+	archive := buf.Bytes()
+	reader := func(b []byte) *zstd.Decoder {
+		d, err := zstd.NewReader(bytes.NewReader(b), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(2<<20))
+		require.NoError(t, err)
+		t.Cleanup(d.Close)
+		return d
+	}
+	decode := func(b []byte) ([]core.Event, error) {
+		return session.StudyDecode203(t.Context(), bufio.NewReaderSize(reader(b), 64<<10))
+	}
+	events, err := decode(archive)
+	require.NoError(t, err)
+	require.Equal(t, plain.Runs[0].Events, events)
+	var got []core.Event
+	require.NoError(t, harness.ReadEvents(reader(archive), func(e core.Event) { got = append(got, e) }))
+	require.Equal(t, want, got)
+	bad := archive[:len(archive)-1]
+	_, err = decode(bad)
+	require.Error(t, err)
+	emitted := 0
+	require.Error(t, harness.ReadEvents(reader(bad), func(core.Event) { emitted++ }))
+	t.Logf("streamed events match, core=%d UAH=%d. truncated input emitted %d core events before error", len(got), len(events), emitted)
+	// Keep a plain copy for the entire trial.
+	require.NoError(t, os.WriteFile(path+".zst", archive, 0600))
+	require.NoError(t, os.Rename(path, path+".parked"))
+	require.Equal(t, before, picker())
+	_, err = recent()
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = harness.Load(dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	t.Log("zst sibling only: picker finds chat, Recent and harness.Load report missing events")
+	require.NoError(t, os.Rename(path+".zst", path))
+	current, err := recent()
+	require.NoError(t, err)
+	require.Equal(t, 2, len(current.Runs))
+	require.True(t, current.Runs[0].IsPrior())
+	count := 0
+	for _, ev := range current.Runs[1].Events {
+		if _, bad := ev.(core.RunnerError); bad {
+			count++
+		}
+	}
+	broken, err := harness.Load(dir)
+	require.NoError(t, err)
+	require.NotEqual(t, answer, broken.Answer)
+	t.Logf("packed bytes at plain name: unexpected prior events=%d, UAH runner errors=%d, core answer length=%d", len(current.Runs[0].Events), count, len(broken.Answer))
+	require.Empty(t, broken.Answer)
+	require.Positive(t, count)
+	back, err := os.ReadFile(path)
+	require.NoError(t, err)
+	restored, err := io.ReadAll(reader(back))
+	require.NoError(t, err)
+	require.Equal(t, raw, restored)
+	require.NoError(t, os.WriteFile(path+".restore", restored, 0600))
+	require.NoError(t, os.Rename(path+".restore", path))
+	page, err := recent()
+	require.NoError(t, err)
+	require.Equal(t, plain.Runs[0].Events, page.Runs[0].Events)
+	reloaded, err := harness.Load(dir)
+	require.NoError(t, err)
+	require.Equal(t, original.Answer, reloaded.Answer)
+	require.Equal(t, original.Stats, reloaded.Stats)
+	t.Log("explicit restoration reproduced the original answer, statistics and UAH events")
+}
