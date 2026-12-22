@@ -60,13 +60,16 @@
       "selector": "gpt-6.1-sol",
       "reference": "internal/instructions/codex_prompt.md",
       "local": "internal/instructions/default_prompt.md",
-      "local_sha256": "505a50e49b4136dd451f9c6eea07f41f99d49b649ba6f1b660c8fa7f47909a43",
-      "adaptation": "Retain uah identity, Bash and SkillUse, final-message questions and terminal visuals. Exclude Codex Apps and Plugins. Run P7 before any adoption.",
+      "local_sha256": "86eb977ace8565f5c5af5b8f0d136dd3209280094cc166e35a8863d3315f40dc",
+      "adaptation": "Retain uah identity, Bash and SkillUse, final-message questions and terminal visuals that respect preferences with a plain ASCII fallback. Exclude Codex Apps and Plugins. Run P7 before any adoption.",
       "keep": [
         "You are uah, a coding agent in the user's terminal.",
         "Bash",
         "SkillUse",
-        "in the `final` channel"
+        "in the `final` channel",
+        "Unicode box-drawing",
+        "preferences in skills and project instructions",
+        "plain ASCII"
       ],
       "omit": [
         "functions.exec",
@@ -75,7 +78,8 @@
         "skills.list",
         "# Apps",
         "# Plugins",
-        "Mermaid"
+        "Mermaid",
+        "Use only ASCII characters in visuals"
       ],
       "watch": [
         "# Apps (Connectors)",

@@ -29,6 +29,20 @@ func TestDefaultPrompt(t *testing.T) {
 	assert.NotContains(t, instructions.DefaultPrompt, instructions.EnvironmentOpen)
 }
 
+// The generated and tool-free variants share the same terminal rules.
+func TestDefaultPromptVisualizations(t *testing.T) {
+	for _, prompt := range []string{instructions.DefaultPrompt, instructions.WithoutQuestionTool(instructions.DefaultPrompt)} {
+		_, section, ok := strings.Cut(prompt, "### Visualizations")
+		require.True(t, ok)
+		section, _, _ = strings.Cut(section, "\n# ")
+		assert.Contains(t, section, "Unicode box-drawing")
+		assert.Contains(t, section, "preferences in skills and project instructions")
+		assert.Contains(t, section, "plain ASCII")
+		assert.NotContains(t, section, "only ASCII")
+		assert.NotContains(t, section, "ASCII diagrams")
+	}
+}
+
 // applyDiff applies a unified diff to text, checking every context and
 // removed line against it.
 func applyDiff(t *testing.T, text, diff string) string {
