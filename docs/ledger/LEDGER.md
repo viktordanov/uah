@@ -18,8 +18,6 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
 | 202 | Evaluate agent delegation | ready for review | Owner: choose whether to start with [unfinished worker reports](202-agent-delegation/research.md#experiments-in-priority-order) or a larger team trial. |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to build the [shared reader and restore path](203-idle-compression/foreground.md#reading-an-old-chat) before any writer. |
-| 205 | Condense session cleanup previews | ready for review | Owner: try the v1.24.5 preview and confirm the script behavior before integration. |
-| 206 | Group settings saved in /config | ready for review | Owner: try grouped saves before integration. Refresh the shared Memoria lock when combining the branches. |
 
 ## Views
 
@@ -226,39 +224,6 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-22 · V01 review. The owner asked whether UAH can reuse Go Zstandard and how to keep maintenance out of startup and resume. Check the existing dependency, read paths, trigger and contention on synthetic logs. Study only.
 - 2026-12-22 · Codex and a subagent tested [Go Zstandard](203-idle-compression/zstd.md) and [576 terminal launches](203-idle-compression/foreground.md). Default saved 26.6% of synthetic log allocation after removing repeated maps. A competing batch added 0.80 ms to median paired direct resume, or 2.44 ms with maps. Current readers failed on archives. Restoring plain logs recovered exact events, answers and stats. The idle schedule is a proposal.
 
-### 205 · Condense session cleanup previews
-Worktree: `../uah-worktrees/ledger-205-prune-preview` · Branch: `ledger/205-prune-preview` · Base: `main`
-
-**Intent.** For v1.24.5, show what usage cleanup deletes, why it is usually a one-time operation and how much space it saves. Preview first and ask before applying in a terminal.
-
-**Done when.**
-
-- [x] A long list fits in a short summary with amounts, affected files, what stays and a way to inspect the details.
-- [x] An explicit dry run, a declined prompt or no confirmation preserves the files. A confirmed cleanup changes only the intended data.
-
-**Progress.**
-
-- 2026-12-22 · Added.
-- 2026-12-22 · `1eafe268` keeps 10,200 synthetic log entries within six lines. A terminal preview reported 72 bytes across two logs. `--details` accounted for 36 in each.
-- 2026-12-22 · PTY and CLI tests covered yes, decline, EOF, dry run and scripts. Stats and resume survived. A second preview found zero. Scoped review exposed a run reassignment during confirmation. Reproduced and fixed with an owner check. Replaced and new files also stay untouched.
-- 2026-12-22 · `1eafad2e` aligns the preview, details and prompt using the shared CLI colors. A 10,200-log fixture fit six lines at 80 columns. PTY tests matched plain and colored output, including NO_COLOR, and confirmed JSON stayed plain. CLI race tests and native lint passed. Scoped review found no issues.
-
-### 206 · Group settings saved in /config
-Worktree: `../uah-worktrees/ledger-206-config-notices` · Branch: `ledger/206-config-notices` · Base: `main`
-
-**Intent.** In v1.24.5, condense repeated /config saves like the worktree and context notices.
-
-**Done when.**
-
-- [x] One panel visit with several successful saves shows an expandable summary. Opening it or using the detailed transcript reveals each change in order.
-- [x] Failures, overrides and unrelated notices remain visible. Distinct visits stay separate. (agent proposal)
-
-**Progress.**
-
-- 2026-12-22 · Added.
-- 2026-12-22 · `1eaf1f22` groups repeated saves in first-use order. Bubble tests exercised real config writes, click expansion, Ctrl+T and a 27-column layout.
-- 2026-12-22 · Two scoped reviews across 205 and 206 led to regression tests for late and overlapping overrides, failed saves and next-run timing. All passed. Combined build, native and Linux lint, full race suite then fresh CLI, session and TUI race tests after the last reload fix passed. Memoria checked both branches separately.
-
 ## Parked work
 
 Checked on 2026-12-20 with `git worktree list` and `git rev-list --left-right --count main...<branch>` per repository. Unique commits describe ancestry. They do not prove that the behavior is absent from main. Do not merge or delete these refs based on this list.
@@ -274,6 +239,8 @@ Outcomes and commit references are historical. See [release evidence](../release
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-22 | 206 | Group settings saved in /config | [Grouped saves](../guide.md#15-config-and-uah-config) merged locally (`1eaf4ca9`). Each visit expands in order. Failed saves, deferred changes and overlapping overrides stay visible. Full race suite, native and Linux lint, build and Memoria passed for both merges. |
+| 2026-12-22 | 205 | Condense session cleanup previews | [Usage cleanup](../guide.md#54-list-search-and-delete-sessions) merged locally (`1eaf79e8`). A 10,200-log preview fits six lines. A terminal confirms only unchanged files with matching owners. Scripts retain explicit `--delete`. |
 | 2026-12-22 | 204 | Group worktree notices and context updates | [Expandable notices](../design/204-group-notices/research.md) cut both resume cases to two rows (`1eaf9fd0`). Direct and queued rewind tests passed after `1eaff589` and `1eaf01f2`. [v1.24.4](../releases.md#release-v1244) |
 | 2026-12-22 | 201 | Reclaim historical usage space | [Explicit usage cleanup](../design/201-usage-prune/verification.md) saved 371,902,186 bytes, then zero on retry (`1eaf6100`). Synthetic logs only. [v1.24.4](../releases.md#release-v1244) |
 | 2026-12-22 | 200 | Tune the default prompt and terminal visuals | [Diagram preferences](../design/200-prompt/research.md) allow Unicode and plain ASCII (`1eaffb56`). Broader prompt changes remain proposals. [v1.24.4](../releases.md#release-v1244) |
