@@ -2,11 +2,21 @@
 
 Use the [release guide](releasing.md) for the next release and [performance evidence](design/performance.md) for matched inputs. This archive records verified tags, checks and exceptions. The complete historical handoffs, including timings and P17–P19 branch details, are in `git show 1eafdb0e:docs/ledger/LEDGER.md`.
 
-1. [Shared runtime and performance](#release-v1244)
+1. [Shared runtime and performance](#release-v1245)
 2. [Computer Use](#release-v1233)
 3. [Checkpoint resume and compact output](#release-v1222)
 
 The handoffs record archive checksums, Homebrew audit and x86-64 Arch builds. A staged AUR change alone gave no proof of publication. Read the dated AUR check under v1.24.3.
+
+## Release v1.24.5
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.24.5) · [1eaf911f](https://github.com/viktordanov/uah/commit/1eaf911f314756b5bd5754bff1248d38bb242044) · [CI](https://github.com/viktordanov/uah/actions/runs/51099516752) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/51099516890) · [Assets](https://github.com/viktordanov/uah/actions/runs/51101028522) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/51101030524) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eafffe145b4f9f150b0287c138e0b0b5a433b20)
+
+The [synthetic cleanup preview](../cmd/uah/usageprune_internal_test.go) fits 10,200 logs in six lines at 80 columns. [Grouped settings](guide.md#15-config-and-uah-config) expand in save order. The uah-core pin stayed at v0.16.1.
+
+Local checks took 7 min 27 s, including 57 s for four archives and the host check. The first race run timed out in `TestTUI_DiffAndReviewMenu`. Its wait for `release` could match the temporary directory shown before the menu. With a neutral `TMPDIR`, eight repeats and the full race suite (60 packages) passed on the same commit. Build, native and Linux lint and Memoria (45 documents) passed. Hosted CI took 6 min 5 s and packaging took 4 min 6 s. All four hosted workflows passed on the first attempt.
+
+The published notes matched the draft. Distribution took 3 min 29 s. All four archive checksums matched. Homebrew passed strict audit, upgrade, test and version checks. Arch built `uah-bin 1.24.5-1` on x86-64 and passed version and completion checks. The previous unsigned v1.24.4 patch was backed up on `minima`. Only `PKGBUILD` and `.SRCINFO` were staged for the [owner’s signed push](releasing-packages.md#3-build-on-arch-and-hand-off-the-signed-aur-push). AUR publication was pending at handoff.
 
 ## Release v1.24.4
 

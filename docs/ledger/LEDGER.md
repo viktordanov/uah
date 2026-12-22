@@ -239,8 +239,8 @@ Outcomes and commit references are historical. See [release evidence](../release
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
-| 2026-12-22 | 206 | Group settings saved in /config | [Grouped saves](../guide.md#15-config-and-uah-config) merged locally (`1eaf4ca9`). Each visit expands in order. Failed saves, deferred changes and overlapping overrides stay visible. Full race suite, native and Linux lint, build and Memoria passed for both merges. |
-| 2026-12-22 | 205 | Condense session cleanup previews | [Usage cleanup](../guide.md#54-list-search-and-delete-sessions) merged locally (`1eaf79e8`). A 10,200-log preview fits six lines. A terminal confirms only unchanged files with matching owners. Scripts retain explicit `--delete`. |
+| 2026-12-22 | 206 | Group settings saved in /config | [Grouped saves](../guide.md#15-config-and-uah-config) expand in order within each visit (`1eaf4ca9`). Failed saves, deferred changes and overlapping overrides stay visible. [v1.24.5](https://github.com/viktordanov/uah/releases/tag/v1.24.5) |
+| 2026-12-22 | 205 | Condense session cleanup previews | [Usage cleanup](../guide.md#54-list-search-and-delete-sessions) fits 10,200 logs in six lines (`1eaf79e8`). UAH rechecks files and owners after confirmation. Scripts retain explicit `--delete`. [v1.24.5](https://github.com/viktordanov/uah/releases/tag/v1.24.5) |
 | 2026-12-22 | 204 | Group worktree notices and context updates | [Expandable notices](../design/204-group-notices/research.md) cut both resume cases to two rows (`1eaf9fd0`). Direct and queued rewind tests passed after `1eaff589` and `1eaf01f2`. [v1.24.4](../releases.md#release-v1244) |
 | 2026-12-22 | 201 | Reclaim historical usage space | [Explicit usage cleanup](../design/201-usage-prune/verification.md) saved 371,902,186 bytes, then zero on retry (`1eaf6100`). Synthetic logs only. [v1.24.4](../releases.md#release-v1244) |
 | 2026-12-22 | 200 | Tune the default prompt and terminal visuals | [Diagram preferences](../design/200-prompt/research.md) allow Unicode and plain ASCII (`1eaffb56`). Broader prompt changes remain proposals. [v1.24.4](../releases.md#release-v1244) |
