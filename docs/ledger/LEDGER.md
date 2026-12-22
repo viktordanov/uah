@@ -21,7 +21,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
 | 202 | Evaluate agent delegation | ready for review | Owner: review the [team trials](202-agent-delegation/autonomy.md#when-the-workers-chose), [queue pilot](202-agent-delegation/pilot.md) and [priorities](202-agent-delegation/research.md#experiments-in-priority-order). |
-| 203 | Study lossless compression for idle sessions | ready for review | Owner: choose an [APFS preview or portable Zstandard study](203-idle-compression/research.md#what-must-be-done) for finished events. |
+| 203 | Study lossless compression for idle sessions | researching | Research: Codex subagent, check Go Zstandard and a low-impact schedule for finished events. |
 | 204 | Group worktree notices and context updates | ready for review | Owner: review [one-line groups](204-group-notices/research.md#what-must-be-done) or show names on a second line. |
 
 ## Views
@@ -35,7 +35,7 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 198 · Refresh MCP access after login · ready for review
 - 200 · Tune the default prompt and terminal visuals · ready for review
 - 202 · Evaluate agent delegation · ready for review
-- 203 · Study lossless compression for idle sessions · ready for review
+- 203 · Study lossless compression for idle sessions · researching
 - 204 · Group worktree notices and context updates · ready for review
 
 ## Direction
@@ -275,6 +275,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - [x] The study shows how to limit periodic work to sessions idle for more than seven days and leave open sessions alone.
 - [x] Reopening a compressed session makes the full original context available on demand.
 - [x] (agent proposal) A synthetic trial measures allocated disk space, background CPU and memory, and wake-up latency. A byte-for-byte check covers attachments, interruption and concurrent resume.
+- [ ] A Go Zstandard trial checks exact recovery and foreground latency under competing work. The study identifies how to schedule it away from launch and resume and what each host would need to read compressed events.
 
 **Progress.**
 
@@ -285,6 +286,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · [Both hosts resumed](203-idle-compression/wake.md) in all 30 warm CLI checks. UAH kept the image. Appending expanded the journal and left old events compressed.
 - 2026-12-21 · Codex subagent, max effort. The [study](203-idle-compression/research.md) measured disk, CPU, memory and wake time and checked interrupted replacement. Finished events saved 18.9% of synthetic log space without repeated usage maps. An opt-in APFS trial reusing 201 is a medium change.
 - 2026-12-21 · The [synthetic codec comparison](203-idle-compression/research.md#which-codec-to-try) identified LZVN in the original APFS trial. LZFSE saved 26.3% on the same fixtures with untouched journals. [Both hosts](203-idle-compression/wake.md) passed all 30 additional wake checks.
+- 2026-12-22 · V01 review. The owner asked whether UAH can reuse Go Zstandard and how to keep maintenance out of startup and resume. Check the existing dependency, read paths, trigger and contention on synthetic logs. Study only.
 
 ### 204 · Group worktree notices and context updates
 
