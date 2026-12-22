@@ -142,6 +142,7 @@ uah context --show         # lists the context modules for this workspace and pr
 Open `/config` to see which settings the session uses and where each comes from. Choose a row with ↑ or ↓, press Enter or Space to change it and Esc to close. You can change compaction, the model and effort, fast mode, adaptive effort, permissions, the number of open subagents, web search, transcript grouping and pinning, the details view, the mouse and file links.
 
 - **Saving:** each change is saved to your user file, keeping its comments, and applies to the running session where it can; compaction settings apply from the next session.
+- **Compact view.** Two or more consecutive saves in one visit share a line such as `▸ 3 config changes · Mouse ×2, Web search`. Click it after closing the panel or press Ctrl+T to see each change in order. Errors and overrides stay visible.
 - **Precedence:** a flag, a configuration layer, or a trusted project file that sets the same key still wins, and `/config` says so.
 - **`uah config`** shows each setting's value and where it came from, and `uah doctor` checks that everything works.
 - **After an update:** the first session names each setting the update added, once. `uah config update` adds them to your user file as comments, with examples to uncomment, and the agent can set one up for you ([new settings](configuration.md#15-new-settings-after-an-update)).

@@ -16,7 +16,7 @@ func (st *Styles) noticeSummary(g *state.ToolGroup, w int) []string {
 		arrow = "▾ "
 	}
 	if !g.Notices.Grants {
-		label := contextSummary(g, w-4)
+		label := updateSummary(g, w-4)
 
 		return []string{st.dim.Render(ansi.Truncate("  "+arrow+label, w, "…"))}
 	}
@@ -74,8 +74,11 @@ func affectedNames(summary *state.NoticeSummary, w int) string {
 	return ansi.Truncate("      "+strings.Join(parts, ", ")+more, w, "…")
 }
 
-func contextSummary(g *state.ToolGroup, w int) string {
+func updateSummary(g *state.ToolGroup, w int) string {
 	base := fmt.Sprintf("%d context updates", g.Count)
+	if n := g.Notices.ConfigSaves; n > 0 {
+		base = fmt.Sprintf("%d config changes", n)
+	}
 	var topics []string
 	permissions := false
 	for _, topic := range g.Counts {

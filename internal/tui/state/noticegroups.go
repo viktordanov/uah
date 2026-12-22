@@ -11,9 +11,10 @@ import (
 	"github.com/viktordanov/uah/internal/session"
 )
 
-// NoticeSummary describes a resume's worktree checks or a sequence of
-// context corrections. For corrections, ToolGroup.Counts holds the topics.
+// NoticeSummary describes worktree checks, context corrections or /config
+// receipts. ToolGroup.Counts holds the topics or setting labels in order.
 type NoticeSummary struct {
+	ConfigSaves int // live timing messages do not count as additional saves
 	Grants      bool
 	NotRestored int
 	Names       []string // at most the first two affected worktree names
@@ -23,7 +24,8 @@ type NoticeSummary struct {
 // events that separated two notices without putting a row between them.
 type noticePart struct {
 	previous string
-	topic    string // empty for worktree grants
+	config   bool
+	topic    string // empty for worktree grants and live timing messages
 	index    int
 	name     string
 }
@@ -103,9 +105,37 @@ func noticeLabel(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(Escaped(text), "\n", "␊"), "\t", "␉")
 }
 
+// configNotice keeps the full receipt for expansion. A timing message has
+// no key, so saving one setting and applying it still counts once.
+func (s *State) configNotice(panel *ConfigPanel, timing, key, text string) {
+	if panel == nil {
+		s.notice(session.LevelInfo, text)
+		return
+	}
+	// Only adopt the immediately preceding timing row. Anything that
+	// interrupted the pair stays in place and breaks the group.
+	if i := len(s.Items) - 1; timing != "" && i >= 0 && s.Items[i].Key == timing {
+		s.Items[i].notice = &noticePart{previous: panel.lastNotice, config: true}
+		s.addNoticeGroup(i, false)
+		panel.lastNotice = timing
+	}
+	part := &noticePart{previous: panel.lastNotice, config: true, topic: key}
+	for _, row := range configKeys {
+		if row.key == key {
+			part.topic = row.label
+			break
+		}
+	}
+	panel.lastNotice = s.nextKey("notice")
+	s.put(Item{Kind: KindNotice, Key: panel.lastNotice, Level: session.LevelInfo, Text: text, notice: part})
+}
+
 func (p *noticePart) follows(prev *Item) bool {
 	if prev.Key != p.previous || prev.notice == nil || prev.group == nil {
 		return false
+	}
+	if p.config || prev.notice.config {
+		return p.config && prev.notice.config
 	}
 	if p.topic != "" {
 		return prev.notice.topic != ""
@@ -119,7 +149,7 @@ func (p *noticePart) follows(prev *Item) bool {
 func (s *State) addNoticeGroup(i int, expanded bool) {
 	it := &s.Items[i]
 	part := it.notice
-	grants := part.topic == ""
+	grants := !part.config && part.topic == ""
 	var g *ToolGroup
 	if i > 0 {
 		prev := &s.Items[i-1]
@@ -136,8 +166,11 @@ func (s *State) addNoticeGroup(i int, expanded bool) {
 	g.Last = it.Key
 	g.Count++
 	it.group = g
-	if !grants {
+	if part.topic != "" {
 		g.addCount(part.topic, 1)
+		if part.config {
+			g.Notices.ConfigSaves++
+		}
 	} else if it.Level == session.LevelWarning {
 		g.Notices.NotRestored++
 		if len(g.Notices.Names) < 2 {

@@ -115,7 +115,7 @@ func TestConfig_TogglesAndAppliesLive(t *testing.T) {
 	assert.Equal(t, state.SourceUser, mouse.Source)
 
 	s, effects = apply(s, state.ConfigSaved{Key: "tui.mouse", Value: true})
-	assert.Equal(t, []state.Effect{state.EffLoadConfig{}}, effects, "reload the sources")
+	assert.Equal(t, []state.Effect{state.EffLoadConfig{SavedKey: "tui.mouse"}}, effects, "reload the sources")
 	assert.Contains(t, s.Items[len(s.Items)-1].Text, "saved tui.mouse = true to /home/me/.config/uagent/config.toml; applies now")
 
 	s = openConfig(t, opened(), "Details view")
@@ -319,7 +319,7 @@ func TestConfig_WarnsWhenAnotherSourceWins(t *testing.T) {
 	s, _ = apply(s, state.ConfigChange{Delta: 1}, state.ConfigSaved{Key: "auto_compact_percent", Value: 95})
 	values := configValues()
 	values["auto_compact_percent"] = state.ConfigValue{Value: "80", Source: "config.d/x.toml"}
-	s, _ = apply(s, state.ConfigLoaded{Path: "/cfg.toml", Values: values})
+	s, _ = apply(s, state.ConfigLoaded{SavedKey: "auto_compact_percent", Path: "/cfg.toml", Values: values})
 	assert.Equal(t, session.LevelWarning, s.Items[len(s.Items)-1].Level)
 	assert.Contains(t, s.Items[len(s.Items)-1].Text, "auto_compact_percent still comes from config.d/x.toml, which wins over the user file")
 	assert.Contains(t, s.Items[len(s.Items)-2].Text, "applies to sessions opened from now on")
