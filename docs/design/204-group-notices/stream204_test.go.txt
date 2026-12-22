@@ -14,8 +14,8 @@ import (
 func Test204JSON(t *testing.T) {
 	text := contextprep.Update(contextprep.SandboxTopic, "synthetic guidance")
 	inputs := []core.Event{
-		session.Notice{Level: session.LevelInfo, Message: "kept"},
-		session.Notice{Level: session.LevelWarning, Message: "dropped"},
+		session.Notice{Level: session.LevelInfo, Message: "kept", Restore: &session.GrantRestore{Path: "/test/private-property"}},
+		session.Notice{Level: session.LevelWarning, Message: "dropped", Restore: &session.GrantRestore{Path: "/test/private-property", Index: 1}},
 		core.DeveloperMessage{ID: "first", Text: text},
 		core.DeveloperMessage{ID: "second", Text: text},
 		core.UserMessage{Text: "hello"},
@@ -26,6 +26,7 @@ func Test204JSON(t *testing.T) {
 		enc.write(e)
 	}
 	require.NoError(t, enc.err)
+	require.NotContains(t, wire.String(), "private-property")
 	lines := bytes.Split(bytes.TrimSpace(wire.Bytes()), []byte("\n"))
 	require.Len(t, lines, len(inputs))
 	for i, line := range lines {

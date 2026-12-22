@@ -4,13 +4,13 @@
 
 An open uah session can use a new OAuth login. Run `uah mcp login <name>` in another terminal with the same store, server name and URL. In the active run, ask for a fresh call to a tool that was already available. If the tool was absent at the start, name it in a new prompt. Use Enter when idle or Tab to queue it while busy. `/mcp` checks the login and shows a snapshot. It may show `starting` until the connection finishes.
 
-## What must be done
+## Decision
 
-Review `ledger/198-mcp-reauth` for the next release. Keep the existing per-run tool set, approval policy and no-replay rule. The change belongs to `viktordanov/uah`. It needs no uah-core release, data migration, background polling or new configuration.
+UAH v1.24.4 includes `1eaf0c5b`. Keep the existing per-run tool set, approval policy and no-replay rule. The change belongs to `viktordanov/uah`. It needs no uah-core release, data migration, background polling or new configuration.
 
 ## What failed and what changed
 
-Baseline `1eaf333b` in `viktordanov/uah`. The local fix starts at `1eafb7cd`. References below use the tested revision `1eaf0c5b` unless marked otherwise.
+Baseline `1eaf333b` in `viktordanov/uah`. The fix starts at `1eafb7cd`. References below use the tested revision `1eaf0c5b` unless marked otherwise.
 
 - **An offered tool lost access.** At baseline `internal/mcp/call.go:125–154` a new call returned the previous login error until a status or catalog request intervened. On the fixed branch, a request to a server in `needs_login` starts or joins one store check within its own timeout. The old action stays failed. In the same interactive run, a declined call still failed and the next approved call returned `authorized` (`internal/mcp/call.go:65–111,129–162`, `internal/mcp/server.go:294–325`, `internal/engine/embedded/mcplogin_test.go:53`).
 - **The server forgot the HTTP session.** A 404 followed by a login challenge on initialization left the server restarting. A late restart could replace the connection, and repeated renewals exhausted the crash budget in the regression fixture. Only an explicit session rejection permits another send. A login challenge ends the call. A superseded restart cannot install a result (`internal/mcp/server.go:166–213,239–274`, `internal/mcp/reauth_test.go:59,105`).

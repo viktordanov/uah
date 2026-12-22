@@ -48,7 +48,7 @@ Paths are relative to the uah state directory, which defaults to `~/.uah`. The [
 | `logs/uah-tui.log` | uah | TUI diagnostics | Diagnostics |
 | `history.jsonl` (in the home, also with `--state-dir`) | uah (TUI) | One line per prompt sent, in Codex's format, private (0600) and capped by `[history] max_bytes` | ↑ and ctrl+r recall it; see [prompt history](prompt-history.md) |
 
-**Historical usage cleanup.** [`uah sessions prune --usage-items`](../guide.md#54-list-search-and-delete-sessions) previews the bytes occupied by raw `attribution.items` maps in both logs. Only `--delete` replaces files. It preserves sequence numbers, messages, `request_fields.tools` and run totals. Future writes are a separate [uah-core responsibility](model.md#runtime-boundary). Readers that use byte offsets must validate their file before reuse.
+**Historical usage cleanup.** [`uah sessions prune --usage-items`](../guide.md#54-list-search-and-delete-sessions) previews the bytes occupied by raw `attribution.items` maps in both logs. Only `--delete` replaces files. It preserves sequence numbers, messages, `request_fields.tools` and run totals. [uah-core v0.16.1](https://github.com/viktordanov/uah-core/releases/tag/v0.16.1) omits these maps from new session and event records in both runners. The [cleanup trial](201-usage-prune/verification.md) covers existing logs. Readers that use byte offsets must validate their file before reuse.
 
 ### Checkpoint resume
 

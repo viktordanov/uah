@@ -4,38 +4,27 @@
 
 **Group the worktree notices per resume and the context messages per sequence of related updates.** UAH checks each saved grant once on open. Seven failed checks took 14 rows at 80 columns. Nine kept and two dropped took 22. In both tests the next submission added **one** permission update when the effective roots changed and **none** when the roots were already writable.
 
-The closest matching context line is `uah sent the model context (N KB)`. With no grants, four different context corrections produced four of those lines. Two skill mentions produced two more. Replay showed all six again. These checks show how bursts arise. The reported burst remains unattributed. [Synthetic check](#reproduce-the-check) · Research only.
+The closest matching context line is `uah sent the model context (N KB)`. With no grants, four different context corrections produced four of those lines. Two skill mentions produced two more. Replay showed all six again. These checks show how bursts arise. The reported burst remains unattributed. [Synthetic check](#reproduce-the-check)
 
-## What must be done
+## Shipped in v1.24.4
 
-**Recommendation.** Use one expandable row per group. Keep the warning and count visible even when collapsed. The owner can choose to preview the first two affected worktree names on a second line. Full paths inline would bring back most of the wrapping. This is a **medium UAH change** in session event metadata, TUI state, rendering and tests. The smaller first step is the resume group alone. Keep the existing permission checks and core protocol.
-
-Proposed compact rows for the two resumes and a separate four-message burst, respectively, at 80 columns.
+The owner chose to show warning counts and up to two affected names. [Click the summary](../../../internal/tui/bubble/noticegroups_internal_test.go) to expand it or press `Ctrl+T` for the detailed transcript. These are three independent groups at 80 columns.
 
 ```text
 ! ▸ Worktree write grants · 7 not restored
+    ledger-204-branch-01, ledger-204-branch-02 +5
+
 ! ▸ Worktree write grants · 2 not restored · 9 kept
+    ledger-204-branch-09, ledger-204-branch-11
+
   ▸ 4 context updates · workspace, permissions, instructions ×2
 ```
 
-Use the warning color and `!` whenever a grant fails to restore. Mute the kept count. A kept-only batch can read `▸ 9 worktree write grants kept`. At 48 columns, use `! ▸ 2 grants not restored · 9 kept` and `▸ 4 context updates · permissions included`. Count updates in order of first appearance. Two directory updates need not represent two files.
+[Group boundaries](../../../internal/tui/state/noticegroups_test.go) follow event order across redraws. Details keep the full paths and decisions, or each topic and size. At 48 columns the context label includes `permissions included` when needed. The TUI never displays the instruction bodies. A kept-only batch has one line. Single notices remain individual.
 
-Click the summary to expand just that group. Follow tool groups for click versus drag, scrolling to reveal the new rows and keeping the header in view. This interaction exists for tool groups today (`internal/tui/bubble/mouse.go:37–56`, `internal/tui/state/toolgroups.go:509–547`, `internal/tui/bubble/toolgroups_internal_test.go:109–193`).
+[Prompt rewind tests](../../../internal/engine/embedded/prepared_replay_test.go) reproduced a leftover instruction row for both direct and queued prompts. `1eaff589` and `1eaf01f2` remove the affected task instructions with the prompt and retain session corrections and earlier delivered prompts.
 
-**Ctrl+T** and `/details` already toggle the detailed transcript. Keep every result there, in sidecar order, with safely escaped full paths. In the proposed details view the last four entries of the mixed case read as follows.
-
-```text
-  kept          /work/demo/repository-worktrees/ledger-204-branch-08
-! not restored  /work/demo/repository-worktrees/ledger-204-branch-09
-  kept          /work/demo/repository-worktrees/ledger-204-branch-10
-! not restored  /work/demo/repository-worktrees/ledger-204-branch-11
-```
-
-Show each update's topic and size in order, for example `workspace 0.3 KB`, `permissions 0.8 KB`, `instructions under …/api 0.4 KB` and `instructions under …/docs 0.4 KB`. Use the full scope in details. Keep instruction bodies and hidden developer text out of the transcript. Today both views use the same notice text (`internal/tui/bubble/keys.go:207–208`, `internal/tui/state/commands.go:58`, `internal/tui/render/items.go:191–214`).
-
-1. [Why the lines appear](#two-sources-and-one-connection)
-2. [Where grouping is safe](#grouping-boundaries)
-3. [Reproduction and checks](#reproduce-the-check)
+The remaining analysis describes the original behavior and design choices. For the shipped implementation see [session events](../../../internal/session/README.md) and [the transcript](../../../internal/tui/README.md).
 
 ## Two sources and one connection
 
@@ -70,28 +59,33 @@ Changing inputs would affect rewind and which updates survive compaction (`inter
 
 ## Reproduce the check
 
-[Go probe](probe204_test.go.txt) on macOS arm64, Go 1.27.5, 2026-12-22. It seeds a disposable sidecar, opens real sessions against real linked Git worktrees and a loopback fake provider, removes the selected checkouts, then reopens and submits. For rendering only it replaces the parent with `/work/demo/repository-worktrees` and uses `ledger-204-branch-01` style names. Counts below cover the grant rows alone with `SessionOpened`, the Amber theme and a one-line composer (`probe204_test.go.txt:26–107`).
+[Go probe](probe204_test.go.txt) on macOS arm64, Go 1.27.5, 2026-12-22. It seeds a disposable sidecar, opens real sessions against real linked Git worktrees and a loopback fake provider, removes the selected checkouts, then reopens and submits. For rendering only it replaces the parent with `/work/demo/repository-worktrees` and uses `ledger-204-branch-01` style names. Counts below cover the grant rows alone with `SessionOpened`, the Amber theme and a one-line composer on the baseline.
 
-| Saved order | Rows at 48 / 80 / 120 columns | Visible at 80×24 | Grants left | New permission inputs outside / inside implicit roots |
+| Saved order | Baseline rows at 48 / 80 / 120 | Baseline visible at 80×24 | Grants left | New permission inputs outside / inside implicit roots |
 | --- | ---: | ---: | ---: | ---: |
 | 7 dropped | 28 / 14 / 14 | 14 | 0 | 1 / 0 |
 | 8 kept, 1 dropped, 1 kept, 1 dropped | 44 / 22 / 22 | 19 | 9 | 1 / 0 |
 
 Both passes matched the event order. Outside implicit roots the provider's new developer text matched the permission event and the Bash definition kept only surviving sibling paths. Under `/tmp` the same notices appeared without changing the model input's developer messages. On the next unchanged reopen, UAH issued no new correction and repeated no dropped warning. Saved runs contained no grant notices (`internal/sandbox/sandbox.go:114–145`, `probe204_test.go.txt:108–155`).
 
-With no grants, renaming the branch, switching to read-only and mentioning files under two directories with `AGENTS.md` produced the four corrections above. A subsequent `$alpha $beta` produced two generic lines of 0.2 KB each. All six messages matched the new provider inputs in order. Both sequences were contiguous and kept their distinct IDs on replay. Only the four corrections had the preparation marker (`probe204_test.go.txt:156–228`).
+With no grants, renaming the branch, switching to read-only and mentioning files under two directories with `AGENTS.md` produced the four corrections above. A subsequent `$alpha $beta` produced two generic lines of 0.2 KB each. All six messages matched the new provider inputs in order. Both sequences were contiguous and kept their distinct IDs on replay. Only the four corrections had the preparation marker on the baseline.
 
-Run from the checkout containing this note with cached Go modules, an available native sandbox and loopback access. The positive case places disposable worktrees outside the implicit writable roots. The control leaves `STUDY_ROOTS` empty.
+Both cases used **two rows each at all three widths** on `1eaf01f2`. Replay showed one group for four context corrections and kept two generic skill notices. The [JSONL check](stream204_test.go.txt) verifies that display metadata stays out of the headless stream.
+
+Run from the checkout containing this note with cached Go modules, an available native sandbox and loopback access. Repeat with a new job for each revision. `1eaf5f9e` has the same source and Go pin as the baseline trial. `v1.24.4` uses the updated display and JSONL assertions. The positive case places disposable worktrees outside the implicit writable roots. The control leaves `STUDY_ROOTS` empty.
 
 ```sh
+rev=v1.24.4  # or 1eaf5f9e
 job=$(rtk proxy mktemp -d /private/tmp/uah-204.XXXXXX)
 roots=$(rtk proxy mktemp -d "$PWD/../uah-worktrees/roots-204.XXXXXX")
 mods=$(rtk proxy go env GOMODCACHE)
 rtk proxy mkdir -p "$job/src" "$job/user" "$job/tmp" "$job/home-204" "$job/codex"
-rtk proxy git archive 1eaf7d44 | rtk proxy tar -x -C "$job/src"
-rtk proxy cp docs/ledger/204-group-notices/probe204_test.go.txt \
+rtk proxy git archive "$rev" | rtk proxy tar -x -C "$job/src"
+fixtures=docs/design/204-group-notices
+if [ "$rev" = 1eaf5f9e ]; then fixtures="$job/src/docs/ledger/204-group-notices"; fi
+rtk proxy cp "$fixtures/probe204_test.go.txt" \
   "$job/src/internal/engine/embedded/probe204_test.go"
-rtk proxy cp docs/ledger/204-group-notices/stream204_test.go.txt \
+rtk proxy cp "$fixtures/stream204_test.go.txt" \
   "$job/src/cmd/uah/stream204_test.go"
 for base in "$roots" ""; do
   rtk proxy env -i PATH="$PATH" SHELL=/bin/bash HOME="$job/user" \
@@ -99,10 +93,10 @@ for base in "$roots" ""; do
     GOPATH="$job/go" GOMODCACHE="$mods" GOCACHE="$job/build" GOENV=off \
     GOPROXY=off GOTELEMETRY=off GOWORK=off STUDY_ROOTS="$base" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-    go -C "$job/src" test -count=1 -v -run '^Test204(Probe|JSON)$' ./internal/engine/embedded ./cmd/uah
+    go -C "$job/src" test -race -count=1 -v -run '^Test204(Probe|JSON)$' ./internal/engine/embedded ./cmd/uah
 done
 ```
 
 Remove only the two disposable directories after verification. The two probes passed. Existing tests also passed for resume, context transitions, transcript output, group ordering, warnings, click and selection, including `TestSession_GrantsKeptAndCheckedOnResume`, `TestPreparedContextTransitions`, `TestPrintTranscript_Prepared`, `TestMixedGroupOrderBetweenUpdates`, `TestGroupShowsApprovalsWhenOpen`, `TestClickMixedGroupScrollsByRenderedHeight` and `TestGroupHeaderSelection`.
 
-**Before shipping**, compare ordered events, JSONL, CLI transcript, provider inputs, sidecars and Bash roots before and after the same fixtures. Test singletons, mixed severity, a failed sidecar write, unrelated interleaved rows, split delivery, identical sizes, long Unicode and control characters, resize, both themes, details round trips, selection and copy, run folds, replay, paging, clear and rewind. The proposed display has not been implemented. Testing excluded personal sessions, live models, desktop interaction, Linux and the full suite.
+The matched trial used disposable macOS worktrees and a loopback provider. It did not use personal sessions, live models or desktop interaction. It cannot identify the exact cause of the originally reported context burst.

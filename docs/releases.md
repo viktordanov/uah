@@ -2,11 +2,23 @@
 
 Use the [release guide](releasing.md) for the next release and [performance evidence](design/performance.md) for matched inputs. This archive records verified tags, checks and exceptions. The complete historical handoffs, including timings and P17–P19 branch details, are in `git show 1eafdb0e:docs/ledger/LEDGER.md`.
 
-1. [Shared runtime and performance](#release-v1243)
+1. [Shared runtime and performance](#release-v1244)
 2. [Computer Use](#release-v1233)
 3. [Checkpoint resume and compact output](#release-v1222)
 
 The handoffs record archive checksums, Homebrew audit and x86-64 Arch builds. A staged AUR change alone gave no proof of publication. Read the dated AUR check under v1.24.3.
+
+## Release v1.24.4
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.24.4) · [1eaf01f2](https://github.com/viktordanov/uah/commit/1eaf01f2403c593a037e3b6d22db2601ef2dadf6) · [CI](https://github.com/viktordanov/uah/actions/runs/51022623828) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/51022624270) · [Assets](https://github.com/viktordanov/uah/actions/runs/51023981875) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/51023981865) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eafeb6805ba3fd5db55b25800d2421306e78795)
+
+[Core v0.16.1](https://github.com/viktordanov/uah-core/releases/tag/v0.16.1) at [1eaf14fd](https://github.com/viktordanov/uah-core/commit/1eaf14fd441ccde4189943a735b0a010d5bf6bdf) fixes new writes for [#26](https://github.com/viktordanov/uah/issues/26). Local race tests, vet, formatting and builds took 43 s. The OpenAI generator check passed with module downloads enabled. [Core CI](https://github.com/viktordanov/uah-core/actions/runs/50959680218) took 2 min 6 s and [assets](https://github.com/viktordanov/uah-core/actions/runs/50960146228) took 3 min 5 s. The public Go proxy matched the tag and the [pinned checksum](../go.sum). A clean UAH checkout built and passed 60 packages with the published module.
+
+[Matched inputs](design/performance.md#release-comparisons) cover log growth, explicit cleanup and [resume groups](design/204-group-notices/research.md#reproduce-the-check). Scoped review caught stale directory instructions after prompt rewind. Direct and queued cases failed before the fixes and passed afterward. Final local build, race tests (60 packages), both lints and Memoria (45 documents) took 3 min 12 s. Four local archives and the host version check took 50 s. Hosted CI took 6 min 17 s and archives took 3 min 13 s. All release workflows passed on the first attempt.
+
+Earlier integration runs each saw one cache assertion fail, `TestPruneCachesExecutableHit` and `TestPruneCachesSidecarWriteDuringRemoval/child_lock`. Both passed 100 repeats and eight group runs on the baseline and merged tree. The cause remains unverified. [Integration record](https://github.com/viktordanov/uah/blob/v1.24.4/docs/ledger/LEDGER.md#201--reclaim-historical-usage-space).
+
+Both published changelogs matched the reviewed text. All four checksums passed for each release. UAH distribution from download through the last package check and tap push took 1 min 9 s. Homebrew passed strict audit, upgrade and test with formula-only trust in a temporary configuration. Arch built `uah-bin 1.24.4-1` on x86-64, including version and shell completions. Only `PKGBUILD` and `.SRCINFO` were staged on `minima` for the [owner’s signed push](releasing-packages.md#3-build-on-arch-and-hand-off-the-signed-aur-push). AUR publication was unverified at handoff.
 
 ## Release v1.24.3
 

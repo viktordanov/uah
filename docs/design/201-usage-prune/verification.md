@@ -6,9 +6,9 @@
 
 On a synthetic pair of logs built to reproduce [#26](https://github.com/viktordanov/uah/issues/26), the command removed **371,902,186 bytes**. A repeat removed zero. Actual savings depend on provider data. No personal logs were opened or changed.
 
-## What must be done
+## Decision
 
-Review `viktordanov/uah@1eaf6100` on `ledger/201-usage-prune`. This command is a local maintenance operation. To stop the same data accumulating in new runs, release [item 199](../LEDGER.md#199--stop-quadratic-usage-logs) in uah-core, then update the UAH pin. The cleanup works with the released core and needs no change to the journal format, SQLite schema or provider.
+UAH v1.24.4 includes the local cleanup from `1eaf6100` and pins [uah-core v0.16.1](../199-usage-logs/legacy.md#new-writes) for future writes. Cleanup needs no change to the journal format, SQLite schema or provider.
 
 ## What survives
 
@@ -46,8 +46,8 @@ From the checkout containing this note, use a temporary archive with the [synthe
 ```sh
 job=$(rtk proxy mktemp -d /private/tmp/uah-201.XXXXXXXX)
 rtk proxy git archive 1eaf6100 | rtk proxy tar -x -C "$job"
-rtk proxy cp docs/ledger/201-usage-prune/verification_test.go.txt "$job/internal/session/trial201_internal_test.go"
+rtk proxy cp docs/design/201-usage-prune/verification_test.go.txt "$job/internal/session/trial201_internal_test.go"
 rtk proxy env GOPROXY=off GOWORK=off SHELL=/bin/bash GOMAXPROCS=3 go -C "$job" test -mod=readonly -p 3 -count=1 -v -run '^TestUsageScale' ./internal/session
 ```
 
-Run `go test -race -count=1 -run '^Test(Usage|SessionsPrune|PruneUsageBeforeCheckpoint)' ./internal/session ./cmd/uah ./internal/engine/embedded` on the branch. Focused race checks passed with pinned uah-core v0.16.0 and with `viktordanov/uah-core@1eaf14fd` through a temporary `-modfile`. The committed module files stayed unchanged.
+Run `go test -race -count=1 -run '^Test(Usage|SessionsPrune|PruneUsageBeforeCheckpoint)' ./internal/session ./cmd/uah ./internal/engine/embedded` at `1eaf6100`. Focused race checks passed with pinned uah-core v0.16.0 and with `viktordanov/uah-core@1eaf14fd` through a temporary `-modfile`. The committed module files stayed unchanged.

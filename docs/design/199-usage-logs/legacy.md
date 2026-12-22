@@ -2,9 +2,15 @@
 
 ## Summary
 
-Yes, in a synthetic history. The repeated data is part of the session and event logs. Deleting those files would lose the conversation. The pending uah-core fix `1eaf14fd` filters new writes only (`harness/coordinator/usage.go:12`). This initial trial used fixture-only edits. [Item 201](../201-usage-prune/verification.md) now tests the cleanup command separately.
+Yes, in a synthetic history. The repeated data is part of the session and event logs. Deleting those files would lose the conversation. [uah-core v0.16.1](https://github.com/viktordanov/uah-core/releases/tag/v0.16.1) at `1eaf14fd` filters new writes only (`harness/coordinator/usage.go:12`). This initial trial used fixture-only edits. [Item 201](../201-usage-prune/verification.md) now tests the cleanup command separately.
 
-## What must be done
+## New writes
+
+[Issue #26](https://github.com/viktordanov/uah/issues/26) traced quadratic growth to a per-item map repeated in each log on every turn. Core keeps the direct response intact and omits only `attribution.items` when recording usage. UAH v1.24.4 pins that module. To check the shared behavior, run `go test -race -count=1 -run TestRunOmitsPerItemAttributionFromSessionAndEvents ./cmd/internal/agentrunner` in the core checkout at v0.16.1.
+
+The loopback Codex trial added four synthetic items per turn. At 64 and 128 turns UAH wrote 3.51 and 13.60 MB across the two logs with the old writer. With the new writer it wrote 165 and 325 kB. Each log grew 1.97× in UAH and 2.00× in the standalone runner. At 2,367 items a single raw usage record fell from 476,095 to 318 bytes. Both runners resumed older files without changing their prefixes. All 778 responses kept the tool estimate of 217 tokens in both logs.
+
+## Historical cleanup design
 
 The trial proposed extending `uah sessions prune` with `--usage-items`. At the tested revision the command targeted managed Go caches and idle scratch (`cmd/uah/sessionsprune.go:25`). Start with a read-only estimate of reclaimable bytes in both logs. Require explicit consent for any rewrite. Skip active or ambiguous files. Preserve every field except the model usage map `attribution.items`, including the [tool estimate](../../../internal/compaction/estimate.go#L92). [Token statistics](../../../internal/usage/tokstats/collect.go#L33) use indexed run totals and separate compaction and advisor records. Keep all three.
 
