@@ -19,15 +19,26 @@ import (
 type UsagePolicy struct {
 	OlderThan time.Duration
 	Delete    bool
+	// Confirmed limits an interactive cleanup to unchanged files in an
+	// earlier preview. All eligibility and ownership checks still run.
+	Confirmed *UsagePrune
 }
 
 // UsagePrune counts bytes in complete files. Logs lists candidates and
 // skipped files, omitting verified histories with nothing to reclaim.
 type UsagePrune struct {
-	DryRun   bool       `json:"dry_run"`
-	Selected int64      `json:"selected_bytes"`
-	Removed  int64      `json:"removed_bytes"`
-	Logs     []UsageLog `json:"logs"`
+	DryRun   bool                    `json:"dry_run"`
+	Selected int64                   `json:"selected_bytes"`
+	Removed  int64                   `json:"removed_bytes"`
+	Logs     []UsageLog              `json:"logs"`
+	checked  map[string]usagePreview // only in memory between preview and confirmation
+}
+
+// Both the file and its session must match the preview. A run can be
+// reassigned through its metadata without touching events.jsonl.
+type usagePreview struct {
+	stamp diskStamp
+	owner string
 }
 
 // UsageLog describes a file relative to the state directory.
@@ -48,6 +59,7 @@ type usagePruner struct {
 	out            UsagePrune
 	buf            usageBuffers
 	verified       map[string]diskStamp
+	confirmed      *UsagePrune
 }
 
 // PruneUsage removes just the raw per-item usage maps from closed journals
@@ -55,6 +67,11 @@ type usagePruner struct {
 // Each file commits independently. A later pass picks up after interruption.
 func PruneUsage(ctx context.Context, stateDir string, policy UsagePolicy) (UsagePrune, error) {
 	p := usagePruner{out: UsagePrune{DryRun: !policy.Delete, Logs: []UsageLog{}}, verified: make(map[string]diskStamp)}
+	if policy.Delete {
+		p.confirmed = policy.Confirmed
+	} else {
+		p.out.checked = make(map[string]usagePreview)
+	}
 	if stateDir == "" || policy.OlderThan < 0 {
 		return p.out, errors.New("usage cleanup needs a state directory and a nonnegative age")
 	}
@@ -123,6 +140,11 @@ func (p *usagePruner) skip(path, reason string) {
 
 func (p *usagePruner) process(ctx context.Context, dir *os.File, name, id string, run *usageRun) error {
 	path := strings.TrimPrefix(filepath.Join(dir.Name(), name), p.root.Name()+string(os.PathSeparator))
+	if p.confirmed != nil {
+		if _, ok := p.confirmed.checked[path]; !ok {
+			return nil
+		}
+	}
 	f := usageFile{dir: dir, name: name}
 	defer f.close()
 	if err := f.open(); err != nil {
@@ -139,6 +161,8 @@ func (p *usagePruner) process(ctx context.Context, dir *os.File, name, id string
 	locks, reason := p.index.lockFamilyWith(p.sessions, id, true)
 	locks.close() // never block a resume while reading a long history
 	switch {
+	case p.confirmed != nil && p.confirmed.checked[path] != (usagePreview{f.before, id}):
+		p.skip(path, "log changed since preview")
 	case reason != "":
 		p.skip(path, reason)
 	case locks.guards[id+".lock"] == (diskStamp{}):
@@ -174,6 +198,10 @@ func (p *usagePruner) finish(ctx context.Context, path, id string, run *usageRun
 	if f.selected == 0 {
 		if run == nil {
 			p.verified[id] = f.before
+			// A clean journal still gates its run logs.
+			if p.out.DryRun {
+				p.out.checked[path] = usagePreview{f.before, id}
+			}
 		}
 
 		return ctx.Err()
@@ -189,7 +217,9 @@ func (p *usagePruner) finish(ctx context.Context, path, id string, run *usageRun
 	item := UsageLog{Path: path, Action: "would trim", Selected: f.selected}
 	after := f.before
 	var err error
-	if !p.out.DryRun {
+	if p.out.DryRun {
+		p.out.checked[path] = usagePreview{f.before, id}
+	} else {
 		item.Removed, err = f.publish(ctx)
 		if errors.Is(err, errDiskReplacement) {
 			p.skip(path, usageChanged)
