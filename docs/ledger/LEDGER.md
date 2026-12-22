@@ -20,8 +20,9 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
-| 202 | Evaluate agent delegation | ready for review | Owner: full review of [the live pilot](202-agent-delegation/pilot.md) and [recommendations](202-agent-delegation/research.md#experiments-in-priority-order). |
+| 202 | Evaluate agent delegation | researching | Research: GPT-6.3 Astra max, compare an open objective with prescribed assignments. |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: choose an [APFS preview or portable Zstandard study](203-idle-compression/research.md#what-must-be-done) for finished events. |
+| 204 | Group worktree notices and context updates | researching | Research: Codex subagent, trace both kinds of messages and compare grouping options. |
 
 ## Views
 
@@ -33,8 +34,9 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 201 · Reclaim historical usage space · ready for review
 - 198 · Refresh MCP access after login · ready for review
 - 200 · Tune the default prompt and terminal visuals · ready for review
-- 202 · Evaluate agent delegation · ready for review
+- 202 · Evaluate agent delegation · researching
 - 203 · Study lossless compression for idle sessions · ready for review
+- 204 · Group worktree notices and context updates · researching
 
 ## Direction
 
@@ -251,6 +253,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - [x] The study ranks practical improvements and explains how to measure them.
 - [x] The Fable 5.2 follow-up checks the shared SQL claims against the source and defines how to compare shared tasks with parent assignments at UAH scale.
 - [x] Practical tests exercise subagents on fixed and changing work, check the answers and record coordination costs, failures and which comparisons remain unverified.
+- [ ] (agent proposal) A comparison distinguishes a team discovering and revising its own plan from executing supplied steps. Record actual behavior, outcome checks, resource use and limits.
 
 **Progress.**
 - 2026-12-21 · GPT-6.3 Astra max [compared UAH, Claude Code teams and Codex](202-agent-delegation/research.md) against [earlier work](../design/subagents.md). The historical four-worker case matched solo correctness at 3.3× median estimated cost. Current-model outcomes remain unmeasured.
@@ -260,6 +263,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · GPT-6.3 Astra max [checked Fable’s five tables](202-agent-delegation/research.md#what-the-fable-run-shows). Fixed assignments had follow-ups in 1/24 runs. [Six concurrent clients](202-agent-delegation/research.md#when-six-workers-see-the-same-task) claimed six different tasks in one step. Test reliable handoff first (small). Shared claims for changing work need a separate trial.
 - 2026-12-21 · The owner authorized practical subagent trials before the full review. Compare the parent, peer and claim approaches in disposable fixtures. Distinguish built-in behavior from experimental helpers and live runs from simulations.
 - 2026-12-21 · Astra max tested [28 live teams at medium effort](202-agent-delegation/pilot.md). All 84 workers reported. Each of 148 checks ran once. On changing work, claims with automatic inputs beat parent relays. With equal input delivery a fixed owner won both extra pairs, using 15 vs 19 requests. Keep parent-led assignments and test unfinished-worker reporting first. No runtime change.
+- 2026-12-22 · The owner asked about teams that discover and revise the work within clear bounds. The first pilot supplied the division of labor and all possible follow-ups. Revisit that premise while keeping its evidence separate.
 
 ### 203 · Study lossless compression for idle sessions
 
@@ -280,6 +284,21 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · [Both hosts resumed](203-idle-compression/wake.md) in all 30 warm CLI checks. UAH kept the image. Appending expanded the journal and left old events compressed.
 - 2026-12-21 · Codex subagent, max effort. The [study](203-idle-compression/research.md) measured disk, CPU, memory and wake time and checked interrupted replacement. Finished events saved 18.9% of synthetic log space without repeated usage maps. An opt-in APFS trial reusing 201 is a medium change.
 - 2026-12-21 · The [synthetic codec comparison](203-idle-compression/research.md#which-codec-to-try) identified LZVN in the original APFS trial. LZFSE saved 26.3% on the same fixtures with untouched journals. [Both hosts](203-idle-compression/wake.md) passed all 30 additional wake checks.
+
+### 204 · Group worktree notices and context updates
+
+**Intent.** Study how to group repeated worktree access notices on resume and bursts of UAH context updates. Check whether worktrees explain both. Research only.
+
+**Done when.**
+
+- [ ] A trace explains retained and dropped write access and when several context updates appear, including whether the sources are related.
+- [ ] Examples group the reported cases while keeping changed permissions visible and details available. (agent proposal)
+- [ ] A reproducible check identifies safe grouping boundaries and what to verify before implementation. (agent proposal)
+
+**Progress.**
+
+- 2026-12-22 · Added.
+- 2026-12-22 · One screenshot shows seven lost worktree grants. Another mixes eight retained grants with two lost grants. The reported bursts of context updates may have a separate cause. Keep this study separate from branch handoffs in 191.
 
 ## Parked work
 
