@@ -22,7 +22,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 201 | Reclaim historical usage space | ready for review | Owner: choose release timing for `1eaf4d28` alongside 199. |
 | 202 | Evaluate agent delegation | ready for review | Owner: choose whether to start with [unfinished worker reports](202-agent-delegation/research.md#experiments-in-priority-order) or a larger team trial. |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to build the [shared reader and restore path](203-idle-compression/foreground.md#reading-an-old-chat) before any writer. |
-| 204 | Group worktree notices and context updates | ready for review | Owner: decide when to implement grouped notices with the two-name preview. |
+| 204 | Group worktree notices and context updates | ready | Agent: test grouped notices and release the verified patch. |
 
 ## Views
 
@@ -36,7 +36,7 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 200 · Tune the default prompt and terminal visuals · ready for review
 - 202 · Evaluate agent delegation · ready for review
 - 203 · Study lossless compression for idle sessions · ready for review
-- 204 · Group worktree notices and context updates · ready for review
+- 204 · Group worktree notices and context updates · ready
 
 ## Direction
 
@@ -295,14 +295,18 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-22 · Codex and a subagent tested [Go Zstandard](203-idle-compression/zstd.md) and [576 terminal launches](203-idle-compression/foreground.md). Default saved 26.6% of synthetic log allocation after removing repeated maps. A competing batch added 0.80 ms to median paired direct resume, or 2.44 ms with maps. Current readers failed on archives. Restoring plain logs recovered exact events, answers and stats. The idle schedule is a proposal.
 
 ### 204 · Group worktree notices and context updates
+Worktree: `../uah-worktrees/ledger-204-group-notices` · Branch: `ledger/204-group-notices` · Base: `main`
 
-**Intent.** Study how to group repeated worktree access notices on resume and bursts of UAH context updates. Check whether worktrees explain both. Research only.
+**Intent.** Explain and group repeated worktree access notices on resume and bursts of UAH context updates. Keep permission changes visible and individual results available.
 
 **Done when.**
 
 - [x] A trace explains retained and dropped write access and when several context updates appear, including whether the sources are related.
 - [x] Examples group the reported cases while keeping changed permissions visible and details available. (agent proposal)
 - [x] A reproducible check identifies safe grouping boundaries and what to verify before implementation. (agent proposal)
+- [ ] A resume shows one expandable summary with warning counts and up to two affected worktree names. Details retain every path and outcome in order.
+- [ ] Consecutive context corrections group separately, including on replay. Clicking or using the detailed transcript reveals topics and sizes without exposing developer text.
+- [ ] The two reported fixtures take fewer rows and leave permission decisions, stored events and headless output intact.
 
 **Progress.**
 
@@ -312,6 +316,7 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-22 · [Proposed summaries](204-group-notices/research.md#what-must-be-done) keep the warning count visible. Expand one group for ordered paths or topics. Keep single warnings and unrelated messages separate.
 - 2026-12-22 · The [synthetic probe](204-group-notices/probe204_test.go.txt) passed inside and outside implicit writable roots. Four context updates and two later skill inputs kept distinct IDs and order on replay. The actual burst is unattributed. No runtime change.
 - 2026-12-22 · V01 round 1. Owner approved the study and chose warning counts plus up to two affected worktree names on a second line. Keep all paths in expanded details. Context updates group separately. No implementation yet.
+- 2026-12-22 · Owner approved implementation, merge and a patch release. Include 198–201 and 204 in v1.24.4 with core v0.16.1. Leave 202 and 203 as studies.
 
 ## Parked work
 
