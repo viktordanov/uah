@@ -229,6 +229,9 @@ func (s *State) onRewound(e engine.Rewound) {
 	if !ok {
 		return
 	}
+	if g := s.Items[i].group; g != nil && g.Notices != nil && g.First != s.Items[i].Key {
+		s.rebuildGroups(s.Order(g.First), i, g.Expanded)
+	}
 	for _, it := range s.Items[i:] {
 		s.countRunningShell(&it, -1)
 		delete(s.index.keys, it.Key)

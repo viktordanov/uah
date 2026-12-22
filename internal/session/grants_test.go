@@ -67,11 +67,11 @@ func TestSession_GrantsKeptAndCheckedOnResume(t *testing.T) {
 	run := h.nextRun()
 	require.NotNil(t, run.opts.Grants, "the run gets the session's grants")
 	require.True(t, run.opts.Grants.Add(bar, sandbox.GrantWorktree))
-	h.until(noticeMatching("writable for this session: " + bar + " (a git worktree of this repository)"))
+	assert.Nil(t, h.until(noticeMatching("writable for this session: "+bar+" (a git worktree of this repository)")).(session.Notice).Restore)
 	approved, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	require.True(t, run.opts.Grants.Add(approved, sandbox.GrantApproved))
-	h.until(noticeMatching("writable for this session: " + approved + " (your approval)"))
+	assert.Nil(t, h.until(noticeMatching("writable for this session: "+approved+" (your approval)")).(session.Notice).Restore)
 	sc, _, err := session.ReadSidecar(dir, s.ID())
 	require.NoError(t, err)
 	assert.Equal(t, []sandbox.Grant{{Path: bar, Reason: sandbox.GrantWorktree}}, sc.Grants, "an approval is not kept")
@@ -80,7 +80,7 @@ func TestSession_GrantsKeptAndCheckedOnResume(t *testing.T) {
 
 	s, eng = open(id)
 	h = &harness{t: t, eng: eng, s: s}
-	h.until(noticeMatching("writable for this session: " + bar + " (a git worktree of this repository), kept from before the resume"))
+	assert.Equal(t, &session.GrantRestore{Path: bar}, h.until(noticeMatching("writable for this session: "+bar+" (a git worktree of this repository), kept from before the resume")).(session.Notice).Restore)
 	_, err = s.Submit("again")
 	require.NoError(t, err)
 	assert.Equal(t, []string{bar}, h.nextRun().opts.Grants.Roots())
@@ -90,7 +90,7 @@ func TestSession_GrantsKeptAndCheckedOnResume(t *testing.T) {
 	require.NoError(t, os.MkdirAll(bar, 0o755))
 	s, eng = open(id)
 	h = &harness{t: t, eng: eng, s: s}
-	h.until(noticeMatching("no longer writable for this session: " + bar))
+	assert.Equal(t, &session.GrantRestore{Path: bar}, h.until(noticeMatching("no longer writable for this session: "+bar)).(session.Notice).Restore)
 	sc, _, err = session.ReadSidecar(dir, id)
 	require.NoError(t, err)
 	assert.Empty(t, sc.Grants, "dropped from the sidecar")

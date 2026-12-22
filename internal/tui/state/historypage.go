@@ -58,12 +58,16 @@ func (s *State) replayHistory(ctx context.Context, h HistoryLoaded) {
 			if ctx.Err() != nil {
 				return
 			}
+			if s.collectNotice(e) {
+				continue
+			}
 			if _, ok := e.(engine.Rewound); ok {
 				rewinds = append(rewinds, e)
 			} else if !s.onEngineEvent(e) {
 				s.onRunEvent(e)
 			}
 		}
+		s.noticeTail = ""
 		if run.Record.Complete {
 			s.onRunEvent(core.RunFinished{At: res.StartedAt.Add(res.Wall), Result: res})
 		} else {

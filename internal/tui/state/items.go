@@ -143,11 +143,12 @@ type Item struct {
 	// of the call whose line shows this one.
 	Group      []string
 	MergedInto string
-	group      *ToolGroup // compact commands or a patch, independent of SkillUse
-	fold       *RunFold   // a finished run's work under one row (runfolds.go)
-	decision   decision   // which way a routine decision went, which its group counts
-	run        string     // "run:<ID>" of the run that put the item last, which alone can fold it; "" outside runs
-	refolds    int        // fold changes, which change the item's height (HeightVersion)
+	group      *ToolGroup // compact calls, an edit or a notice sequence
+	notice     *noticePart
+	fold       *RunFold // a finished run's work under one row (runfolds.go)
+	decision   decision // which way a routine decision went, which its group counts
+	run        string   // "run:<ID>" of the run that put the item last, which alone can fold it; "" outside runs
+	refolds    int      // fold changes, which change the item's height (HeightVersion)
 
 	// KindContext
 	Context *contextusage.Usage
@@ -269,11 +270,11 @@ func (s *State) TranscriptVisible(it *Item) bool {
 	return true
 }
 
-// noticeVisible reports whether a notice shows: a routine one only in an
-// open group, a debug one only in the details view.
+// A notice sequence shows its own header. A routine notice attached to
+// a call shows with that call. Debug notices need the details view.
 func (s *State) noticeVisible(it *Item) bool {
 	if g := s.ToolGroup(it); g != nil {
-		return g.Expanded
+		return g.Expanded || g.First == it.Key
 	}
 
 	return s.Details || it.Level != LevelDebug

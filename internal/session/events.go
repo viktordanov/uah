@@ -102,6 +102,8 @@ type Notice struct {
 	At      time.Time
 	Level   string // "info", "warning", or "error"
 	Message string
+	// Restore identifies a worktree grant checked on resume for the interactive view.
+	Restore *GrantRestore `json:"-"`
 	// StartFailed marks the error of a run that could not start, also one
 	// started for injected messages alone, which fails no input.
 	StartFailed bool

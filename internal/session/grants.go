@@ -11,6 +11,12 @@ import (
 // any of its runs or its subagents' runs (sandbox.Grants).
 type evGrant struct{ grant sandbox.Grant }
 
+// GrantRestore identifies one check in the saved list, in sidecar order.
+type GrantRestore struct {
+	Path  string
+	Index int
+}
+
 // openGrants gives the session its grants: a subagent shares its parent's
 // (shared non-nil), and a root session makes its own, which its sidecar
 // keeps. A resumed root session gets back the grants of its sidecar that
@@ -25,12 +31,16 @@ func (s *Session) openGrants(shared *sandbox.Grants, workspace string, sc Sideca
 	s.ownGrants = true
 	s.grants = sandbox.NewGrants(workspace, func(g sandbox.Grant) { s.post(evGrant{grant: g}) })
 	var kept []sandbox.Grant
-	for _, g := range sc.Grants {
+	for i, g := range sc.Grants {
+		var restore *GrantRestore
+		if g.Reason == sandbox.GrantWorktree {
+			restore = &GrantRestore{Path: g.Path, Index: i}
+		}
 		if s.grants.Keep(g) {
 			kept = append(kept, g)
-			s.out <- Notice{At: time.Now(), Level: LevelInfo, Message: grantLine(g) + ", kept from before the resume"}
+			s.out <- Notice{At: time.Now(), Level: LevelInfo, Restore: restore, Message: grantLine(g) + ", kept from before the resume"}
 		} else {
-			s.out <- Notice{At: time.Now(), Level: LevelWarning, Message: droppedLine(g)}
+			s.out <- Notice{At: time.Now(), Level: LevelWarning, Restore: restore, Message: droppedLine(g)}
 		}
 	}
 	if s.sessionsDir != "" && len(kept) != len(sc.Grants) {
