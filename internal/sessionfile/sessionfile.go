@@ -1,9 +1,9 @@
 // Package sessionfile reads the runner's session file,
 // sessions/<id>.session.jsonl, by the rules its README documents, with no
 // code from the runner: a header, then items numbered by Sequence, the
-// cursor a reader pages with. The runner writes the file and uah never
-// changes it; the tests read recorded files through this package, so a
-// change in the runner's format fails here first.
+// cursor a reader pages with. This package is read-only. Explicit usage cleanup
+// can replace a closed log while preserving sequence numbers. Tests read
+// recorded files here to catch changes in the runner's format.
 package sessionfile
 
 import (

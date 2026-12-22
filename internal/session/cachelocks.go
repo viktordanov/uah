@@ -21,7 +21,7 @@ import (
 func lockCachePrune(sessions *os.File) error {
 	err := unix.Flock(int(sessions.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	if errors.Is(err, unix.EWOULDBLOCK) {
-		return errors.New("another cache deletion or preview is in progress, retry when it finishes")
+		return errors.New("another cache deletion, preview or session without a lease holds the store, retry after it closes")
 	}
 
 	return err
@@ -44,40 +44,60 @@ func indexCaches(ctx context.Context, sessions *os.File) (cacheIndex, error) {
 	return cacheIndex{}.refresh(ctx, sessions)
 }
 
-// A write to another session can require a new directory scan. Reuse
-// unchanged sidecar projections, including those with very large queues.
-func (old cacheIndex) refresh(ctx context.Context, sessions *os.File) (cacheIndex, error) {
+// sessionFamilies reads the sidecars and returns the same directory
+// listing for the caller. Log cleanup needs family locks but has no
+// dependency on the contents of build cache registrations.
+func (old cacheIndex) sessionFamilies(ctx context.Context, sessions *os.File) (cacheIndex, []string, error) {
 	idx := cacheIndex{
 		sidecars: make(map[string]cacheSidecar), children: make(map[string][]string),
-		records: make(map[string]diskStamp), entries: make(map[string][]cacheDirectory),
-		ids: make(map[string]int), dirs: make(map[diskIdentity]int),
 	}
 	stamp, err := stampOf(sessions)
 	if err != nil {
-		return idx, err
+		return idx, nil, err
 	}
 	idx.stamp = stamp
 	buf := make([]byte, 32<<10)
 	names, err := sessions.Readdirnames(-1)
 	if err != nil {
-		return idx, err
+		return idx, nil, err
 	}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
-			return idx, err
+			return idx, nil, err
 		}
 		if id, ok := strings.CutSuffix(name, sidecarSuffix); ok && diskSessionID(id) {
 			sc, known := old.sidecars[id]
 			if !known || !old.sidecarCurrent(sessions, id) {
 				sc, err = readCacheSidecar(ctx, sessions, name, buf)
 				if err != nil {
-					return idx, fmt.Errorf("cannot verify session family from %s (check the sidecar and retry): %w", name, err)
+					return idx, nil, fmt.Errorf("cannot verify session family from %s (check the sidecar and retry): %w", name, err)
 				}
 			}
 			idx.sidecars[id] = sc
 			if sc.parent != "" {
 				idx.children[sc.parent] = append(idx.children[sc.parent], id)
 			}
+		}
+	}
+	idx.orphans = idx.orphaned(names)
+
+	return idx, names, nil
+}
+
+// A write to another session can require a new directory scan. Reuse
+// unchanged sidecar projections, including those with very large queues.
+func (old cacheIndex) refresh(ctx context.Context, sessions *os.File) (cacheIndex, error) {
+	idx, names, err := old.sessionFamilies(ctx, sessions)
+	if err != nil {
+		return idx, err
+	}
+	idx.records = make(map[string]diskStamp)
+	idx.entries = make(map[string][]cacheDirectory)
+	idx.ids = make(map[string]int)
+	idx.dirs = make(map[diskIdentity]int)
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return idx, err
 		}
 		id, ok := strings.CutSuffix(name, cacheRecordSuffix)
 		if !ok || !diskSessionID(id) {
@@ -103,8 +123,6 @@ func (old cacheIndex) refresh(ctx context.Context, sessions *os.File) (cacheInde
 			idx.dirs[diskIdentity{entry.Device, entry.Inode}]++
 		}
 	}
-
-	idx.orphans = idx.orphaned(names)
 
 	return idx, nil
 }

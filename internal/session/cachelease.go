@@ -37,8 +37,8 @@ func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
 	if dir == nil {
 		return nil, nil
 	}
-	defer dir.Close()
 	var use cacheUse
+	var guardStore bool
 	for _, sid := range []string{parent, id} {
 		if !diskSessionID(sid) {
 			continue
@@ -47,7 +47,11 @@ func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
 		lease, err := sharedLease(dir, sid, create)
 		if errors.Is(err, errCacheBusy) {
 			use.close()
+			_ = dir.Close()
 			return nil, err
+		}
+		if err != nil && !writable && (sid == id || cacheParentPresent(dir, sid)) {
+			guardStore = true
 		}
 		if err == nil {
 			if lease.touch {
@@ -57,7 +61,20 @@ func beginCacheUse(sessionsDir, id, parent string) (cacheUse, error) {
 		}
 	}
 
-	return use, nil
+	if !guardStore {
+		_ = dir.Close()
+		return use, nil
+	}
+	// A legacy session opened through an alias has no lifetime lease
+	// and cannot create one. Hold the same directory a prune needs,
+	// shared and read-only, until this session shuts down.
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		_ = dir.Close()
+		use.close()
+		return nil, errCacheBusy
+	}
+
+	return append(use, cacheLease{file: dir}), nil
 }
 
 // An imported child can name a parent that was never stored here. Hold
@@ -137,7 +154,7 @@ func (use cacheUse) close() {
 		if lease.touch {
 			touchLease(lease.file)
 		}
-		_ = lease.file.Close()
+		closeLocked(lease.file)
 	}
 }
 

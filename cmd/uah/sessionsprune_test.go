@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -100,6 +101,8 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 		{"sessions", "--state-dir", state, "prune", "--caches", "--delete", "--budget", "1G"},
 		{"sessions", "prune", "--state-dir", state, "--caches", "--budget", "512MiB", "--older-than", "48h"},
 		{"sessions", "prune", "--scratch"},
+		{"sessions", "prune", "--usage-items"},
+		{"sessions", "--json", "prune", "--usage-items", "--delete", "--older-than", "1h"},
 		{"sessions", "prune", "--scratch", "--older-than", "30d", "--delete", "--json"},
 	} {
 		res := uahWith(t, env, "", args...)
@@ -108,6 +111,12 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 	for _, args := range [][]string{
 		{"sessions", "prune", "--delete"},
 		{"sessions", "prune", "--caches", "--scratch"},
+		{"sessions", "prune", "--caches", "--usage-items"},
+		{"sessions", "prune", "--scratch", "--usage-items"},
+		{"sessions", "prune", "--usage-items", "--budget", "1G"},
+		{"sessions", "prune", "--usage-items", "--older-than", "0d"},
+		{"sessions", "prune", "--usage-items", "--delete", "--dry-run=false"},
+		{"sessions", "prune", "--usage-items", "--delete", "-C", "."},
 		{"sessions", "prune", "--scratch", "--budget", "1G"},
 		{"sessions", "prune", "--scratch", "--delete", "--dry-run"},
 		{"sessions", "prune", "--scratch", "--older-than", "0d"},
@@ -202,4 +211,69 @@ func countContaining(req fakellm.Request, s string) int {
 	}
 
 	return n
+}
+
+// Seed the old wire shape after recording a real run. This also covers
+// using a newer uah-core that has already stopped writing the map.
+func TestSessionsPruneUsageItems(t *testing.T) {
+	t.Parallel()
+	const id = "11b0a1df-3a4b-4c5d-8e6f-7a8b9c0d1e2f"
+	e, env := fakeEnv(t, fakellm.Reply{Text: "answer"}, fakellm.Reply{Text: "resumed"})
+	run := func(args ...string) string {
+		t.Helper()
+		r := uahWith(t, env, "", args...)
+		require.Equal(t, 0, r.code, r.stderr)
+		return r.stdout
+	}
+	run("exec", "-q", "--session-id", id, "-C", e.Workspace, "first")
+	logs, err := filepath.Glob(filepath.Join(e.StateDir, "runs", "*", "events.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	logs = append(logs, filepath.Join(e.StateDir, "sessions", id+".session.jsonl"))
+	read := func(p string) []byte { t.Helper(); b, err := os.ReadFile(p); require.NoError(t, err); return b }
+	old := make(map[string][]byte)
+	const extras = `"items":{"msg":{"input_tokens":42}},`
+	const attribution = `"attribution":{` + extras + `"request_fields":{"tools":{"input_tokens":7}}},`
+	for _, p := range logs {
+		const start = `"Raw":{"input_tokens":`
+		b := read(p)
+		require.Equal(t, 1, bytes.Count(b, []byte(start)), filepath.Base(p))
+		old[p] = bytes.Replace(b, []byte(start), []byte(`"Raw":{`+attribution+`"input_tokens":`), 1)
+		require.NoError(t, os.WriteFile(p, old[p], 0600))
+	}
+	stats := run("stats", "--json")
+	preview := run("sessions", "prune", "--usage-items", "--bytes")
+	require.Contains(t, preview, "Preview")
+	require.Contains(t, preview, "--delete")
+	var report struct {
+		DryRun   bool `json:"dry_run"`
+		Selected int  `json:"selected_bytes"`
+		Removed  int  `json:"removed_bytes"`
+	}
+	measure := func(args ...string) {
+		t.Helper()
+		output := run(append([]string{"sessions", "prune", "--usage-items", "--json"}, args...)...)
+		require.NoError(t, json.Unmarshal([]byte(output), &report))
+		t.Log(output)
+	}
+	measure("--dry-run")
+	require.True(t, report.DryRun)
+	require.Equal(t, 2*len(extras), report.Selected)
+	require.Zero(t, report.Removed)
+	measure("--older-than", "1d", "--delete")
+	require.Zero(t, report.Removed)
+	for _, p := range logs {
+		require.Equal(t, old[p], read(p))
+	}
+	measure("--delete")
+	require.False(t, report.DryRun)
+	require.Equal(t, 2*len(extras), report.Removed)
+	for _, p := range logs {
+		require.Equal(t, bytes.Replace(old[p], []byte(extras), nil, 1), read(p))
+	}
+	measure("--delete")
+	require.Zero(t, report.Selected)
+	require.Zero(t, report.Removed)
+	require.Equal(t, stats, run("stats", "--json"))
+	require.Contains(t, run("exec", "-q", "--session", id, "second"), "resumed")
 }
