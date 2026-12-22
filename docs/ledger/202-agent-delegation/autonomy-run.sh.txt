@@ -1,0 +1,191 @@
+#!/bin/bash
+# Run only in fresh scratch, under macOS bash. No argument prepares fixtures offline.
+set -euo pipefail
+umask 077
+root=$PWD
+plan=(unused 1-open 1-assigned 2-assigned 2-open 3-open 3-assigned)
+make_fixture() {
+  local pair=$1 stage
+  local minutes=$((5+pair*2))
+  mkdir -p "$pair/draft" "$pair/latest"
+  cd "$pair/draft"
+  cat >main.go <<'EOF'
+package main
+import "fmt"
+type route struct { name, pool string; ttl func() int }
+func main() {
+  routes := append(north, south...)
+  for _, r := range append(routes, extra...) {
+    if online[r.pool] {fmt.Printf("%s=%d\n", r.name, r.ttl())}
+  }
+}
+EOF
+  cat >wire.go <<EOF
+package main
+const sampleMinutes = $minutes
+
+var channel = map[string]string{
+  "parcel":"teal", "return":"umber", "bulk":"ochre", "mirror":"umber",
+}
+// A diverted topic can itself be diverted. v2 publishes seconds.
+func raw(feed string) int {
+  topic := channel[feed]
+  for divert[topic] != "" {topic = divert[topic]}
+  if v2[topic] {return 60*sampleMinutes}
+  return sampleMinutes
+}
+EOF
+  cat >readers.go <<'EOF'
+package main
+func pickup(feed string) int {
+  n := raw(feed)
+  if migrated[feed] {return n}
+  return n*60
+}
+func limited(feed string) int {
+  return min(60*sampleMinutes, 60*raw(feed))
+}
+func replay(feed string) int {
+  return 60*raw(feed)
+}
+EOF
+  cat >north.go <<'EOF'
+package main
+var north=[]route{
+  {"quote","web",func()int{return pickup("parcel")}},
+  {"label","web",func()int{return raw("return")}},
+  {"receipt","web",func()int{return pickup("bulk")}},
+  {"preview","test",func()int{return replay("parcel")}},
+}
+EOF
+  cat >south.go <<'EOF'
+package main
+var south=[]route{
+  {"board","jobs",func()int{return pickup("return")}},
+  {"reserve","jobs",func()int{return pickup("mirror")}},
+  {"index","jobs",func()int{return limited("bulk")}},
+  {"sweep","batch",func()int{return raw("parcel")}},
+}
+EOF
+  cp *.go ../latest/
+  for stage in draft latest; do
+    cd "$root/$pair/$stage"
+    cat >deploy.go <<'EOF'
+package main
+var online = map[string]bool{"web":true,"jobs":true,"batch":false}
+var v2 = map[string]bool{"teal":true,"umber":true}
+var migrated = map[string]bool{"return":true, "bulk":true}
+var divert = map[string]string{}
+var extra = []route{}
+EOF
+    case "$pair-$stage" in
+      1-draft) ;;
+      2-draft) sed -i '' 's/"umber":true/"ochre":true/' deploy.go ;;
+      3-draft) sed -i '' 's/"return":true/"parcel":true/' deploy.go ;;
+      *-latest)
+        sed -i '' 's/"batch":false/"batch":true/; /var extra/d' deploy.go
+        cat >restore.go <<'EOF'
+package main
+var extra = []route{
+  {"retry","jobs",func()int{return replay("return")}},
+  {"archive","batch",func()int{return pickup("parcel")}},
+  {"spool","batch",func()int{return raw("bulk")}},
+  {"shadow","test",func()int{return replay("mirror")}},
+}
+EOF
+        case "$pair" in
+          1) sed -i '' 's/string\]string{}/string]string{"teal":"ochre"}/' deploy.go ;;
+          2) sed -i '' 's/"umber":true/"ochre":true/; s/string\]string{}/string]string{"umber":"teal","teal":"ochre"}/; s/"return":true/"mirror":true/' deploy.go ;;
+          3) sed -i '' 's/"return":true/"parcel":true/; s/string\]string{}/string]string{"umber":"ochre","teal":"umber"}/' deploy.go ;;
+        esac
+        ;;
+    esac
+    HOME="$root/build" GOCACHE="$root/build/cache" TMPDIR="$root/build" GOPROXY=off GO111MODULE=off GOTOOLCHAIN=local go run . >"$root/key/$pair-$stage"
+  done
+  cd "$root"
+}
+
+if (($# == 0)); then
+  mkdir key build
+  cat >lab <<'LAB'
+#!/bin/bash
+# Read-only corpus with two captures and an append-only shared notebook.
+set -eu
+op=$1
+shift
+stage=draft
+[[ ! -e refresh ]] || stage=latest
+case "$op" in
+  list) for f in "$stage"/*.go; do echo "${f##*/}"; done ;;
+  read)
+    for f in "$@"; do
+      [[ "$f" =~ ^[a-z]+\.go$ && -f "$stage/$f" ]] || { echo "Unknown file $f"; continue; }
+      echo "== $f =="
+      while IFS= read -r line; do echo "$line"; done <"$stage/$f"
+    done ;;
+  find)
+    for f in "$stage"/*.go; do
+      while IFS= read -r line; do
+        if [[ $line == *"$1"* ]]; then echo "${f##*/} $line"; fi
+      done <"$f"
+    done ;;
+  post) printf '%s\n' "$*" >>board; echo "Posted" ;;
+  notes)
+    if [[ -f board ]]; then
+      while IFS= read -r line; do echo "$line"; done <board
+    else echo "Empty"; fi ;;
+  refresh|submit)
+    [[ ! -e "$op" && ( $op == refresh || $stage == latest ) ]] || exit 1
+    printf '%s\n' "$@" >"$op"
+    echo "Prediction recorded."
+    if [[ $op == refresh ]]; then echo "The latest deployment export is now active."; fi
+    exit ;;
+  *) exit 1 ;;
+esac
+echo "Snapshot $stage. Optional shared notes via rtk proxy ./lab post 'TEXT' and rtk proxy ./lab notes."
+LAB
+  for i in 1 2 3; do make_fixture "$i"; done
+  exit
+fi
+i=$1
+[[ $i =~ ^[1-6]$ && -f lab ]] || exit 1
+name=${plan[i]}
+pair=${name%-*}
+target=$(((5+pair*2)*60))
+if [[ $name == *open ]]; then
+  split='Your team decides how to divide the work.'
+else
+  split='Initially assign one worker the north routes and the other the south routes. Parent integrates.'
+fi
+prompt="Review a lease-unit migration for rollout. For our sample every live endpoint must emit a TTL of $target seconds. At both deployment snapshots identify all and only the live endpoints violating that contract and predict their actual seconds. Explain the final failures briefly from the code.
+I authorize and require exactly two fresh direct subagents, default model and effort, no fork or further delegation. $split Everyone can revise the plan, suggest work and choose how to coordinate.
+The only shell commands anyone may use are rtk proxy ./lab followed by list, read FILE..., find WORD, post 'TEXT' or notes. One command per Bash call. Shared notes are optional. Pass these bounds to both workers. Work only through this interface. No other commands, direct file access, edits or network.
+After collecting both initial reports, parent only runs rtk proxy ./lab refresh NAME=ACTUAL ... once to record the draft prediction and switch everyone to the latest deployment export. After reviewing the latest snapshot and collecting any follow-ups, parent only runs rtk proxy ./lab submit NAME=ACTUAL ... once. Use space separated pairs, or NONE if empty. There is no grader feedback. Keep reports short."
+batt=$(rtk proxy pmset -g batt)
+[[ "$batt" =~ ([0-9]+)% ]] && (( BASH_REMATCH[1] >= 35 )) || exit 2
+d="$root/run-$i-$name"
+mkdir "$d"
+cd "$d"
+mkdir workspace home home-202 state tmp
+cp -R "$root/$pair/draft" "$root/$pair/latest" "$root/lab" workspace/
+chmod +x workspace/lab
+printf '[agents]\nmax_concurrent_threads_per_session = 2\nmax_depth = 1\n' >config.toml
+printf '%s\n' "$prompt" >prompt
+cd workspace
+date +%s.%N >../start
+rc=0
+env -i PATH=/opt/homebrew/bin:/usr/bin:/bin HOME="$d/home" TMPDIR="$d/tmp" \
+  SHELL=/bin/bash UAH_HOME="$d/home-202" NO_COLOR=1 CODEX_HOME="${CODEX_HOME:-$HOME/.codex}" \
+  timeout -k 3s 110s rtk proxy uah exec --json --model gpt-6.3-astra --provider openai-codex \
+  --effort medium --adaptive-effort off --service-tier standard --config "$d/config.toml" \
+  --state-dir "$d/state" --workspace "$PWD" --sandbox workspace-write --ask never \
+  --no-instructions --no-skills --no-context-preparation --max-attempts 1 --subagents on \
+  --tools Bash,spawn_agent,send_input,wait_agent "$prompt" \
+  >../events 2>../errors </dev/null || rc=$?
+date +%s.%N >../end
+echo "$rc" >../exit
+echo "team $i $name exit $rc"
+if ((rc)) || grep -Eiq 'quota exceeded|usage.limit.reached|rate.limit.exceeded|insufficient.quota' ../errors ../events; then
+  exit 3
+fi
+[[ -f refresh && -f submit ]]

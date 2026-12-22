@@ -20,9 +20,9 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
 | 200 | Tune the default prompt and terminal visuals | ready for review | Owner: review `1eaffb56` and the [Codex comparison](200-prompt/research.md). |
 | 201 | Reclaim historical usage space | ready for review | Owner: review `1eaf6100` and [cleanup evidence](201-usage-prune/verification.md) alongside 199. |
-| 202 | Evaluate agent delegation | researching | Research: GPT-6.3 Astra max, compare an open objective with prescribed assignments. |
+| 202 | Evaluate agent delegation | ready for review | Owner: review the [team trials](202-agent-delegation/autonomy.md#when-the-workers-chose), [queue pilot](202-agent-delegation/pilot.md) and [priorities](202-agent-delegation/research.md#experiments-in-priority-order). |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: choose an [APFS preview or portable Zstandard study](203-idle-compression/research.md#what-must-be-done) for finished events. |
-| 204 | Group worktree notices and context updates | researching | Research: Codex subagent, trace both kinds of messages and compare grouping options. |
+| 204 | Group worktree notices and context updates | ready for review | Owner: review [one-line groups](204-group-notices/research.md#what-must-be-done) or show names on a second line. |
 
 ## Views
 
@@ -34,9 +34,9 @@ Intent: Temporary group for reviewing the local changes and studies together and
 - 201 · Reclaim historical usage space · ready for review
 - 198 · Refresh MCP access after login · ready for review
 - 200 · Tune the default prompt and terminal visuals · ready for review
-- 202 · Evaluate agent delegation · researching
+- 202 · Evaluate agent delegation · ready for review
 - 203 · Study lossless compression for idle sessions · ready for review
-- 204 · Group worktree notices and context updates · researching
+- 204 · Group worktree notices and context updates · ready for review
 
 ## Direction
 
@@ -253,7 +253,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - [x] The study ranks practical improvements and explains how to measure them.
 - [x] The Fable 5.2 follow-up checks the shared SQL claims against the source and defines how to compare shared tasks with parent assignments at UAH scale.
 - [x] Practical tests exercise subagents on fixed and changing work, check the answers and record coordination costs, failures and which comparisons remain unverified.
-- [ ] (agent proposal) A comparison distinguishes a team discovering and revising its own plan from executing supplied steps. Record actual behavior, outcome checks, resource use and limits.
+- [x] (agent proposal) A comparison distinguishes a team discovering and revising its own plan from executing supplied steps. Record actual behavior, outcome checks, resource use and limits.
 
 **Progress.**
 - 2026-12-21 · GPT-6.3 Astra max [compared UAH, Claude Code teams and Codex](202-agent-delegation/research.md) against [earlier work](../design/subagents.md). The historical four-worker case matched solo correctness at 3.3× median estimated cost. Current-model outcomes remain unmeasured.
@@ -264,6 +264,7 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 - 2026-12-21 · The owner authorized practical subagent trials before the full review. Compare the parent, peer and claim approaches in disposable fixtures. Distinguish built-in behavior from experimental helpers and live runs from simulations.
 - 2026-12-21 · Astra max tested [28 live teams at medium effort](202-agent-delegation/pilot.md). All 84 workers reported. Each of 148 checks ran once. On changing work, claims with automatic inputs beat parent relays. With equal input delivery a fixed owner won both extra pairs, using 15 vs 19 requests. Keep parent-led assignments and test unfinished-worker reporting first. No runtime change.
 - 2026-12-22 · The owner asked about teams that discover and revise the work within clear bounds. The first pilot supplied the division of labor and all possible follow-ups. Revisit that premise while keeping its evidence separate.
+- 2026-12-22 · GPT-6.3 Astra max ran [eight two-worker teams at medium effort](202-agent-delegation/autonomy.md). All 16 predictions matched executable fixtures. After six lead-directed runs, two pairs chose their own roles while the deployment changed. One peer explicitly accepted the split. All four workers read every file. Neither pair negotiated a handoff after the change. The shared notes were experimental. Speed gains remain unverified.
 
 ### 203 · Study lossless compression for idle sessions
 
@@ -291,14 +292,17 @@ Worktree: `../uah-worktrees/ledger-201-usage-prune` · Branch: `ledger/201-usage
 
 **Done when.**
 
-- [ ] A trace explains retained and dropped write access and when several context updates appear, including whether the sources are related.
-- [ ] Examples group the reported cases while keeping changed permissions visible and details available. (agent proposal)
-- [ ] A reproducible check identifies safe grouping boundaries and what to verify before implementation. (agent proposal)
+- [x] A trace explains retained and dropped write access and when several context updates appear, including whether the sources are related.
+- [x] Examples group the reported cases while keeping changed permissions visible and details available. (agent proposal)
+- [x] A reproducible check identifies safe grouping boundaries and what to verify before implementation. (agent proposal)
 
 **Progress.**
 
 - 2026-12-22 · Added.
-- 2026-12-22 · One screenshot shows seven lost worktree grants. Another mixes eight retained grants with two lost grants. The reported bursts of context updates may have a separate cause. Keep this study separate from branch handoffs in 191.
+- 2026-12-22 · One screenshot shows seven worktree grants that were not restored. The other shows eight grants kept, one dropped, another kept and another dropped (nine kept, two dropped). The reported bursts of context updates may have a separate cause. Keep this study separate from branch handoffs in 191.
+- 2026-12-22 · The [resume study](204-group-notices/research.md) found seven failed grants occupied 14 rows at 80 columns. The mixed case took 22. Both caused one permission correction when effective roots changed. Branch, permission and directory instruction changes also produced four consecutive updates without sibling worktrees.
+- 2026-12-22 · [Proposed summaries](204-group-notices/research.md#what-must-be-done) keep the warning count visible. Expand one group for ordered paths or topics. Keep single warnings and unrelated messages separate.
+- 2026-12-22 · The [synthetic probe](204-group-notices/probe204_test.go.txt) passed inside and outside implicit writable roots. Four context updates and two later skill inputs kept distinct IDs and order on replay. The actual burst is unattributed. No runtime change.
 
 ## Parked work
 

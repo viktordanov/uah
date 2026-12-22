@@ -2,7 +2,9 @@
 
 ## Summary
 
-**Keep parent-led delegation. Test a clearer handoff before adding teams.** UAH can run independent workers together and collect results while the parent works. Its instructions require explicit authorization. A one-shot `uah exec` can still return success before a worker reports.
+**Give an authorized team a goal and keep one lead accountable for the result.** UAH can run independent workers and collect results while the parent works. Its instructions require explicit authorization. A one-shot `uah exec` can still return success before a worker reports.
+
+**Can workers organize themselves?** [Six teams](autonomy.md) got both snapshots right whether the lead chose the split or received regional assignments. In two further trials the workers got the same goal and a shared notebook while the deployment changed. One pair agreed on responsibilities. The other pair proposed complementary roles almost simultaneously, then both did the new work. Both pairs got the answers right. All four workers read every file. These tiny cases show cooperation is possible and leave its efficiency open.
 
 [All 28 live teams](pilot.md) passed, with 84 workers and 148 synthetic checks run exactly once. In the 24 planned runs, the queue slowed fixed work. When new work appeared, the queue also supplied a missing input. That combination cut median time to verification from 40.2 to 31.8 seconds. Peer messages alone took 41.5 seconds.
 
@@ -14,7 +16,7 @@ Fable 5.2’s lead assigned work and let helpers claim new pieces as the proof g
 
 ## What must be done
 
-**Full owner review pending.** The first decision is whether to test clearer reports of unfinished workers in headless runs. Keep the current permission rule. The alternative is to collect a baseline on normal work first. Defer a general queue and peer messages until real tasks show a delay that simpler assignments cannot address.
+**Full owner review pending.** I would test clearer reports of unfinished workers in headless runs first. For exploratory teams, compare a shared goal with prescribed assignments on a larger investigation. Keep the current permission rule. Defer a general queue and peer messages until traces show a delay or repeated work that matters.
 
 1. [How often did UAH delegate, and at what cost?](#what-the-benchmark-shows)
 2. [What does a worker receive and return today?](#how-uah-hands-off-work)
@@ -23,7 +25,8 @@ Fable 5.2’s lead assigned work and let helpers claim new pieces as the proof g
 5. [Can two workers claim the same task?](#when-six-workers-see-the-same-task)
 6. [Which changes should we test first?](#experiments-in-priority-order)
 7. [How did live teams coordinate?](#three-worker-trial)
-8. [How to repeat the offline check](#repeat-the-offline-check)
+8. [Who decided what to work on?](#who-decides-what-to-work-on)
+9. [How to repeat the offline check](#repeat-the-offline-check)
 
 ## What the benchmark shows
 
@@ -103,6 +106,8 @@ The comparison uses Anthropic’s living documentation from 2026-12-21, when [v2
 
 **The lead still assigned work.** Anthropic specified one lead and 999 helpers. The lead created five initial tables in ten minutes. It broadcast orders in `announce`, staffed crews through `assign` and kept reassigning helpers. Workers exchanged plans and progress in `notes` and recorded commits and checks in `landed`. Anyone could add work to `subtasks`. The first helper to claim a piece owned it. One statement grew into 2,418 tasks. The final theorem passed at 28.7 hours, after a restart near hour 18 (Results, figures 3–6).
 
+**Workers also created the plan.** By hour three the lead let free helpers switch statements on their own. By hour 5.6, 73 helpers had written 756 tasks. Only 16 of those authors were captains. That is evidence of workers defining new work while a lead stayed responsible for the whole proof ([Results, following figure 4](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/)).
+
 **The token comparison covers the whole proof.** [The December 8 follow-up, figure 5](https://claude.dev/blog/unhobbling-agent-harnesses/) shows 311,734 reads and 36,612 writes by hour 30. Notes alone drew 177,177 reads. The [original figure 4](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/) excludes most script calls. These counts cannot establish how many tokens coordination consumed. The team used one-third as many output tokens as the earlier Prove2Me effort. The model, team size, tools and starting material changed together. Fable received 60 statements and 47 proved lemmas. Neither article measures duplicate effort or compares messaging and SQL under matched conditions. Database lifetime is unspecified.
 
 **How much could UAH save on messages?** In variant C, all 24 explicit three- or four-worker runs passed. The parent made 80 spawn calls and 65 waits. Both `send_input` calls came in one investigation (repeat 5). After mixing up two packages, the parent requested a redo and then interrupted it. That suggests keeping each package tied to its owner and result. Few parent messages could have been replaced. Waits, status notifications and silent repetition have different costs. This archive cannot identify duplicated checks. See `tools/agentbench/history/2026-10-06-subagentcalm.jsonl:108–136`, especially line 124, `tools/agentbench/bench/agentuse.go:14–42,269–302` and `docs/design/subagents.md:247–264`.
@@ -142,6 +147,14 @@ The [pilot](pilot.md#controls-and-checks) used UAH v1.24.3 and uah-core v0.16.0.
 **If UAH ever needs shared claims.** Start with an in-memory list scoped to one team. UAH’s agent manager already knows the parent and children (`internal/agents/manager.go:72–91,225–252`). Let it supply the caller’s identity and check ownership. A submitted result needs independent verification by the parent. Shared notes confer no permissions. Stop accepting results from cancelled attempts. Reconcile uncertain effects before retrying after a restart.
 
 Keep claims out of `uah.db`, the rebuildable session index (`internal/store/README.md:4–7,16–18`, `docs/design/model.md:24–34`). If independent processes need the same list, compare a private temporary SQLite file under the same rules. Passing workers a path and unrestricted SQL would let them bypass ownership checks.
+
+### Who decides what to work on?
+
+**Goal, limits, proof.** A useful team brief defines the outcome, the authority to act, a resource budget and an independent acceptance check. The lead owns coverage and integration. Workers can propose a better split, take an unowned finding or drop a hypothesis with evidence. Keep one writer for each changed file. Independent verification is worthwhile when requested. A worker's proposal cannot enlarge the team's permissions.
+
+UAH's current prompt asks the lead to decompose work in advance (`internal/agents/prompt.go:20–44`). In the [two-worker study](autonomy.md), a broad request let the lead choose the split. Workers had more opportunity to organize when the same goal reached them directly and the update arrived while they were active. The notebook was a test fixture. Briefs, parent tools, reads and timing changed together, so compare behavior across these tests and timings only within the matched pairs.
+
+The missing observation is a worker discovering an unexpected dependency, another accepting it, and someone changing course as a result. Compare on a task large enough for each worker to skip substantial work. Give both arms the same communication channel, budget, input delivery and external checks. Record accepted handoffs, unresolved findings, duplicate **changes**, and time and model usage per verified result. Count deliberately independent checks separately.
 
 ## Repeat the offline check
 
