@@ -2,7 +2,7 @@
 
 ## Summary
 
-`uah sessions prune --usage-items --bytes` previews the space occupied by per-item usage in closed histories and finished run logs. Add `--older-than 14d` to exclude recent activity. Without an age filter it checks every age. Only `--delete` rewrites files. Keep a backup if the per-item breakdown matters.
+This trial used v1.24.4, where `uah sessions prune --usage-items --bytes` only previewed savings and `--delete` applied the cleanup. See the [current guide](../../guide.md#54-list-search-and-delete-sessions) for the confirmation prompt and `--dry-run`.
 
 On a synthetic pair of logs built to reproduce [#26](https://github.com/viktordanov/uah/issues/26), the command removed **371,902,186 bytes**. A repeat removed zero. Actual savings depend on provider data. No personal logs were opened or changed.
 

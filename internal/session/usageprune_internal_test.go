@@ -314,3 +314,76 @@ func TestUsagePruneLegacyAlias(t *testing.T) {
 		})
 	}
 }
+
+func TestUsagePruneConfirmationBounds(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"history", "run", "new run"} {
+		t.Run(target, func(t *testing.T) {
+			state, history, events := usageFixture(t)
+			preview, err := PruneUsage(t.Context(), state, UsagePolicy{})
+			require.NoError(t, err)
+			require.Len(t, preview.Logs, 2)
+			// A replacement can have the same size, name and content.
+			switch target {
+			case "history":
+				require.NoError(t, os.Remove(history))
+				cacheWrite(t, history, usageHistory(usageExtras))
+			case "run":
+				require.NoError(t, os.Remove(events))
+				cacheWrite(t, events, usageEvent(usageExtras))
+			case "new run":
+				dir := filepath.Join(state, "runs", "later")
+				cacheWrite(t, filepath.Join(dir, harness.SummaryFile), strings.ReplaceAll(usageSummary, "job", "later"))
+				cacheWrite(t, filepath.Join(dir, harness.RequestFile), `{"session_id":"example"}`)
+				events = filepath.Join(dir, harness.EventsFile)
+				cacheWrite(t, events, usageEvent(usageExtras))
+			}
+			result, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: true, Confirmed: &preview})
+			require.NoError(t, err)
+			checkUsageFile(t, events, usageEvent(usageExtras))
+			if target == "history" {
+				require.Zero(t, result.Removed)
+				checkUsageFile(t, history, usageHistory(usageExtras))
+			} else {
+				require.Positive(t, result.Removed)
+				checkUsageFile(t, history, usageHistory(""))
+			}
+		})
+	}
+}
+
+func TestUsagePruneConfirmedWithCleanJournal(t *testing.T) {
+	t.Parallel()
+	state, history, events := usageFixture(t)
+	cacheWrite(t, history, usageHistory(""))
+	preview, err := PruneUsage(t.Context(), state, UsagePolicy{})
+	require.NoError(t, err)
+	require.Len(t, preview.Logs, 1)
+	result, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: true, Confirmed: &preview})
+	require.NoError(t, err)
+	require.Positive(t, result.Removed)
+	require.Equal(t, preview.Selected, result.Removed)
+	checkUsageFile(t, history, usageHistory(""))
+	checkUsageFile(t, events, usageEvent(""))
+}
+
+func TestUsagePruneConfirmationRejectsNewOwner(t *testing.T) {
+	t.Parallel()
+	state, _, events := usageFixture(t)
+	other := cacheSession(t, state, "other", "", time.Hour)
+	cacheWrite(t, filepath.Join(other.sessions, "other"+sessionFileSuffix), strings.Replace(usageHeader, "example", "other", 1))
+	preview, err := PruneUsage(t.Context(), state, UsagePolicy{})
+	require.NoError(t, err)
+	require.Len(t, preview.Logs, 2)
+	// Both records agree with one another, but the original owner is now busy.
+	unlock, err := harness.LockSession(state, "example")
+	require.NoError(t, err)
+	defer unlock()
+	dir := filepath.Dir(events)
+	cacheWrite(t, filepath.Join(dir, harness.SummaryFile), strings.Replace(usageSummary, "example", "other", 1))
+	cacheWrite(t, filepath.Join(dir, harness.RequestFile), `{"session_id":"other"}`)
+	result, err := PruneUsage(t.Context(), state, UsagePolicy{Delete: true, Confirmed: &preview})
+	require.NoError(t, err)
+	require.Zero(t, result.Removed)
+	checkUsageFile(t, events, usageEvent(usageExtras))
+}

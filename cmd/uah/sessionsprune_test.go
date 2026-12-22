@@ -1,15 +1,20 @@
 package main_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -110,6 +115,8 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"sessions", "prune", "--delete"},
+		{"sessions", "prune", "--scratch", "--details"},
+		{"sessions", "prune", "--caches", "--details"},
 		{"sessions", "prune", "--caches", "--scratch"},
 		{"sessions", "prune", "--caches", "--usage-items"},
 		{"sessions", "prune", "--scratch", "--usage-items"},
@@ -244,7 +251,55 @@ func TestSessionsPruneUsageItems(t *testing.T) {
 	stats := run("stats", "--json")
 	preview := run("sessions", "prune", "--usage-items", "--bytes")
 	require.Contains(t, preview, "Preview")
-	require.Contains(t, preview, "--delete")
+	require.Contains(t, preview, "1 session log")
+	require.Contains(t, preview, "1 run log")
+	require.Contains(t, preview, "attribution.items")
+	require.Contains(t, preview, "token totals")
+	require.Contains(t, preview, "--details")
+	require.NotContains(t, preview, id)
+	require.NotContains(t, preview, "[y/N]")
+	require.NotContains(t, preview, "\x1b")
+	// Exercise the real terminal writer. Color changes neither layout nor confirmation.
+	colors := append(slices.Clone(env), "TERM=xterm-256color", "COLORTERM=truecolor", "CLICOLOR_FORCE=1", "NO_COLOR=")
+	plain := append(slices.Clone(colors), "NO_COLOR=1")
+	for _, flags := range [][]string{{"--dry-run", "--bytes"}, {"--details", "--dry-run"}, {"--json"}, {}} {
+		bright := usageTerminal(t, colors, "n\n", flags...)
+		muted := usageTerminal(t, plain, "n\n", flags...)
+		require.NotContains(t, muted, "\x1b")
+		require.Equal(t, muted, ansi.Strip(bright))
+		if slices.Contains(flags, "--json") {
+			require.NotContains(t, bright, "\x1b")
+		} else {
+			require.Contains(t, bright, "\x1b[")
+		}
+	}
+	details := run("sessions", "prune", "--usage-items", "--details", "--dry-run")
+	require.Contains(t, details, id+".session.jsonl")
+	require.Contains(t, details, "events.jsonl")
+
+	// Yes piped into a redirected command is not permission to write.
+	piped := uahWith(t, env, "yes\n", "sessions", "prune", "--usage-items")
+	require.Equal(t, 0, piped.code, piped.stderr)
+	require.Contains(t, piped.stdout, "Preview")
+	require.NotContains(t, piped.stdout, "[y/N]")
+	for _, answer := range []string{"\n", "n\n", "yesterday\n", "\x04"} {
+		screen := usageTerminal(t, env, answer)
+		require.Contains(t, screen, "[y/N]")
+		require.Contains(t, screen, "No changes")
+		for _, p := range logs {
+			require.Equal(t, old[p], read(p))
+		}
+	}
+	declined := usageTerminal(t, env, "n\n", "--delete")
+	require.Contains(t, declined, "[y/N]")
+	require.Contains(t, declined, "No changes")
+	for _, flags := range [][]string{{"--dry-run"}, {"--dry-run", "--details"}, {"--json"}, {"--older-than", "1d"}} {
+		screen := usageTerminal(t, env, "yes\n", flags...)
+		require.NotContains(t, screen, "[y/N]")
+		for _, p := range logs {
+			require.Equal(t, old[p], read(p))
+		}
+	}
 	var report struct {
 		DryRun   bool `json:"dry_run"`
 		Selected int  `json:"selected_bytes"`
@@ -275,5 +330,46 @@ func TestSessionsPruneUsageItems(t *testing.T) {
 	require.Zero(t, report.Selected)
 	require.Zero(t, report.Removed)
 	require.Equal(t, stats, run("stats", "--json"))
+	for _, p := range logs {
+		require.NoError(t, os.WriteFile(p, old[p], 0600))
+	}
+	screen := usageTerminal(t, env, "YES\n", "--bytes")
+	require.Contains(t, screen, "[y/N]")
+	require.Contains(t, screen, "Reclaimed")
+	for _, p := range logs {
+		require.Equal(t, bytes.Replace(old[p], []byte(extras), nil, 1), read(p))
+	}
+	noWork := usageTerminal(t, env, "yes\n")
+	require.Contains(t, noWork, "Nothing to reclaim")
+	require.NotContains(t, noWork, "[y/N]")
+	require.Equal(t, stats, run("stats", "--json"))
 	require.Contains(t, run("exec", "-q", "--session", id, "second"), "resumed")
+}
+
+// Exercise both terminal descriptors on a private PTY. Keep the fixture
+// small enough that the child can finish before the parent drains it.
+func usageTerminal(t *testing.T, env []string, answer string, flags ...string) string {
+	t.Helper()
+	master, slave, err := pty.Open()
+	require.NoError(t, err)
+	defer master.Close()
+	defer slave.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, uahBin, append([]string{"sessions", "prune", "--usage-items"}, flags...)...)
+	cmd.Env = append(os.Environ(), env...)
+	var stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, &stderr
+	require.NoError(t, cmd.Start())
+	_, err = master.WriteString(answer)
+	require.NoError(t, err)
+	err = cmd.Wait()
+	require.NoError(t, err, stderr.String())
+	// Darwin may discard unread output on the last close. Mark the end
+	// while both ends of the PTY are still open.
+	_, err = slave.WriteString("\x00")
+	require.NoError(t, err)
+	out, err := bufio.NewReader(master).ReadString(0)
+	require.NoError(t, err)
+	return strings.TrimSuffix(out, "\x00")
 }
