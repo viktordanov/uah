@@ -23,9 +23,8 @@ const (
 	StateReady    State = "ready"
 	StateFailed   State = "failed"
 	StateDisabled State = "disabled"
-	// StateNeedsLogin is an HTTP server that asked for OAuth without a
-	// usable login; `uah mcp login <name>` fixes it, and the next run or
-	// /mcp reconnects it.
+	// StateNeedsLogin is an HTTP server that needs `uah mcp login <name>`.
+	// A new request, the next run or /mcp checks for a changed login.
 	StateNeedsLogin State = "needs_login"
 	// StateRestarting is a server that stopped on its own and is being
 	// started again; calls wait for it.
