@@ -108,3 +108,91 @@ func TestGrantRestoreBoundaries(t *testing.T) {
 	assert.Equal(t, "sidecar error", s.Items[4].Text)
 	assert.Equal(t, "new grant", s.Items[6].Text)
 }
+
+func TestConfigNoticeBoundaries(t *testing.T) {
+	first := state.ConfigSaved{Key: "tui.mouse", Value: true}
+	second := state.ConfigSaved{Key: "web_search", Value: "disabled"}
+	for name, boundary := range map[string][]any{
+		"error":              {state.ConfigSaved{Key: "effort", Err: assert.AnError}},
+		"override":           {state.ConfigLoaded{SavedKey: "tui.mouse", Values: map[string]state.ConfigValue{"tui.mouse": {Source: "project file"}}}},
+		"separate panel":     {state.ConfigEsc{}, state.Submit{Text: "/config"}},
+		"other notice":       {session.Notice{Level: session.LevelInfo, Message: "saved unrelated"}},
+		"unrelated settings": {session.SettingsChanged{Settings: settings()}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openConfig(t, opened(), "Mouse")
+			s = fold(s, first)
+			s = fold(s, boundary...)
+			s = fold(s, second)
+			for i := range s.Items {
+				assert.Nil(t, s.ToolGroup(&s.Items[i]))
+			}
+		})
+	}
+}
+
+func TestConfigLiveNoticeCountsOnce(t *testing.T) {
+	s := openConfig(t, opened(), "Effort")
+	s.NoToolGroups = true
+	s, effects := apply(s, state.ConfigChange{Delta: 1})
+	change := session.SettingsChanged{Settings: effects[0].(state.EffSetSettings).Settings}
+	save := state.ConfigSaved{Key: "effort", Value: "xhigh"}
+	s = fold(s, change, save)
+	require.Len(t, s.Items, 2)
+	assert.Nil(t, s.ToolGroup(&s.Items[0]))
+	s = fold(s, state.ConfigSaved{Key: "web_search", Value: "disabled"}, state.ConfigEsc{})
+	require.Len(t, s.Items, 3)
+	g := s.ToolGroup(&s.Items[0])
+	require.NotNil(t, g)
+	assert.Equal(t, []state.ToolCount{{Label: "Effort", Done: 1}, {Label: "Web search", Done: 1}}, g.Counts)
+	assert.Same(t, g, s.ToolGroup(&s.Items[2]))
+	assert.Contains(t, s.Items[0].Text, "next run")
+}
+
+func TestConfigNoticeLateReceipt(t *testing.T) {
+	s := openConfig(t, opened(), "Mouse")
+	first := s.Config
+	s = fold(s, state.ConfigSaved{Panel: first, Key: "tui.mouse", Value: true}, state.ConfigEsc{}, state.Submit{Text: "/config"})
+	s = fold(s, state.ConfigSaved{Panel: first, Key: "web_search", Value: "disabled"}, state.ConfigSaved{Panel: s.Config, Key: "tui.mouse", Value: false})
+	require.Len(t, s.Items, 3)
+	g := s.ToolGroup(&s.Items[0])
+	require.NotNil(t, g)
+	assert.Same(t, g, s.ToolGroup(&s.Items[1]))
+	assert.Nil(t, s.ToolGroup(&s.Items[2]))
+}
+
+func TestConfigWaitingNoticeStaysVisible(t *testing.T) {
+	s := openConfig(t, opened(), "Effort")
+	s = fold(s, state.ConfigSaved{Key: "tui.mouse", Value: true})
+	s, effects := apply(s, state.ConfigChange{Delta: 1})
+	change := session.SettingsChanged{Settings: effects[0].(state.EffSetSettings).Settings, Waiting: []string{"effort"}}
+	s = fold(s, change, state.ConfigSaved{Key: "effort", Value: "xhigh"})
+	require.Len(t, s.Items, 3)
+	assert.Contains(t, s.Items[1].Text, "next run")
+	for i := range s.Items {
+		assert.Nil(t, s.ToolGroup(&s.Items[i]))
+	}
+}
+
+func TestConfigNoticeLiveChangeNeedsSuccessfulSave(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		busy bool
+		err  error
+	}{{"save failed", false, assert.AnError}, {"turn starting", true, nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openConfig(t, opened(), "Effort")
+			s = fold(s, state.ConfigSaved{Key: "tui.mouse", Value: true}, state.ConfigSaved{Key: "web_search", Value: "disabled"})
+			s.Busy = tc.busy
+			s, effects := apply(s, state.ConfigChange{Delta: 1})
+			next := effects[0].(state.EffSetSettings).Settings
+			change := session.SettingsChanged{Settings: next, Applied: session.AppliedNextRun}
+			s = fold(s, change, state.ConfigSaved{Key: "effort", Value: next.Effort, Err: tc.err})
+			require.Len(t, s.Items, 4)
+			require.NotNil(t, s.ToolGroup(&s.Items[0]))
+			assert.Contains(t, s.Items[2].Text, "next run")
+			assert.Nil(t, s.ToolGroup(&s.Items[2]))
+			assert.Nil(t, s.ToolGroup(&s.Items[3]))
+		})
+	}
+}

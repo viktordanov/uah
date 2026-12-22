@@ -86,6 +86,9 @@ func (s *State) ToolGroup(it *Item) *ToolGroup {
 	if g == nil || s.Details || (s.NoToolGroups && g.Notices == nil) {
 		return nil
 	}
+	if it.notice != nil && it.notice.config && g.Notices.ConfigSaves < 2 {
+		return nil
+	}
 	if g.Count == 1 {
 		// One call is a plain row, unless it is an edit, which folds on
 		// its own; a routine notice after it goes with it either way.

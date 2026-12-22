@@ -24,21 +24,46 @@ type ConfigPanel struct {
 	// Editing means the selected row takes typed text, kept in Input.
 	Editing bool
 	Input   string
-	// saved is the key of the last save, whose source the next load checks.
-	saved string
+	// Only adjacent receipts from this panel visit can share a summary.
+	lastNotice string
+	pending    []configLiveChange
+}
+
+// A live change and its save report separately. Keep the timing visible
+// until the corresponding save succeeds.
+type configLiveChange struct {
+	key      string
+	settings session.Settings
+	timing   string
+}
+
+func (p *ConfigPanel) takeTiming(key string) string {
+	if p != nil {
+		for i, change := range p.pending {
+			if change.key == key {
+				p.pending = slices.Delete(p.pending, i, i+1)
+				return change.timing
+			}
+		}
+	}
+
+	return ""
 }
 
 // Effects and events of the /config panel.
 type (
 	// EffLoadConfig loads the effective configuration.
-	EffLoadConfig struct{}
+	EffLoadConfig struct {
+		SavedKey string // check the effective source for this particular save
+	}
 	// ConfigLoaded carries it: the user file and each key's value and
 	// source for the open session.
 	ConfigLoaded struct {
-		Path   string
-		Values map[string]ConfigValue
-		New    []string
-		Err    error
+		SavedKey string
+		Path     string
+		Values   map[string]ConfigValue
+		New      []string
+		Err      error
 	}
 	// EffSaveConfig writes one key to the user file; a nil Value removes it.
 	EffSaveConfig struct {
@@ -47,6 +72,7 @@ type (
 	}
 	// ConfigSaved reports the save.
 	ConfigSaved struct {
+		Panel *ConfigPanel // originating visit, even if the user has since pressed Esc
 		Key   string
 		Value any
 		Err   error
@@ -143,8 +169,7 @@ func (s *State) configLoaded(e ConfigLoaded) {
 		return
 	}
 	s.Config.Path, s.Config.Values, s.Config.New = e.Path, e.Values, e.New
-	key := s.Config.saved
-	s.Config.saved = ""
+	key := e.SavedKey
 	if v, ok := e.Values[key]; ok && v.Source != SourceUser && v.Source != sourceDefault && v.Source != sourceSession {
 		s.notice(session.LevelWarning, fmt.Sprintf("%s still comes from %s, which wins over the user file", key, v.Source))
 	}
@@ -242,6 +267,7 @@ func (s *State) save(key string, value any) []Effect {
 	// the ones it now uses.
 	var effects []Effect
 	if next != s.Settings && (key != keyFast || s.Priority) {
+		p.pending = append(p.pending, configLiveChange{key: key, settings: next})
 		effects = append(effects, EffSetSettings{Settings: next})
 	}
 
@@ -251,6 +277,11 @@ func (s *State) save(key string, value any) []Effect {
 // configSaved reports the save and when it applies, then reloads the
 // values so their sources are current.
 func (s *State) configSaved(e ConfigSaved) []Effect {
+	panel := e.Panel
+	if panel == nil {
+		panel = s.Config
+	}
+	timing := panel.takeTiming(e.Key)
 	if e.Err != nil {
 		s.notice(session.LevelError, fmt.Sprintf("/config: %s was not saved: %v", e.Key, e.Err))
 		if s.Config != nil {
@@ -260,21 +291,22 @@ func (s *State) configSaved(e ConfigSaved) []Effect {
 		return nil
 	}
 	path := ""
-	if s.Config != nil {
-		path, s.Config.saved = " to "+s.Config.Path, e.Key
+	if panel != nil {
+		path = " to " + panel.Path
 	}
 	what := e.Key + " = " + valueText(e.Value)
 	if e.Value == nil {
 		what = e.Key + " removed (the default applies)"
 	}
-	s.notice(session.LevelInfo, fmt.Sprintf("saved %s%s; %s", what, path, appliesWhen(e.Key, s.Priority)))
+	s.configNotice(panel, timing, e.Key, fmt.Sprintf("saved %s%s; %s", what, path, appliesWhen(e.Key, s.Priority)))
 	var effects []Effect
 	if e.Key == keyAgentLimit {
 		n, _ := e.Value.(int64) // nil, the default, is 0
 		effects = append(effects, EffAgentLimit{Max: int(n)})
 	}
 	if s.Config != nil {
-		effects = append(effects, EffLoadConfig{})
+		// Reloads can finish out of order, even across visits.
+		effects = append(effects, EffLoadConfig{SavedKey: e.Key})
 	}
 
 	return effects

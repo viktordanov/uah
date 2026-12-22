@@ -1,6 +1,7 @@
 package bubble
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -136,4 +137,62 @@ func TestContextUpdatesInsideRunFold(t *testing.T) {
 	groupCell(t, &m, "▾ 3 context updates")
 	assert.Equal(t, 2, strings.Count(ansi.Strip(m.View().Content), "workspace instructions"))
 	assert.NotContains(t, m.View().Content, "hidden rules")
+}
+
+func TestConfigNoticeSummary(t *testing.T) {
+	m := New(t.Context(), Deps{Mouse: true})
+	pageUpdate(&m, term.WindowSizeMsg{Width: 96, Height: 25})
+	screen := func() string { return ansi.Strip(m.View().Content) }
+	send := func(e any) { m.st, _ = state.Reduce(m.st, e) }
+	send(state.Submit{Text: "/config"})
+	send(state.ConfigLoaded{Path: "/demo/config.toml", Values: map[string]state.ConfigValue{}})
+	send(state.ConfigSaved{Key: "tui.mouse", Value: false})
+	send(state.ConfigSaved{Key: "web_search", Value: "disabled"})
+	send(state.ConfigSaved{Key: "tui.mouse", Value: true})
+	send(state.ConfigEsc{})
+	const summary = "3 config changes · Mouse ×2, Web search"
+	require.Contains(t, screen(), "▸ "+summary)
+	assert.NotContains(t, screen(), "/demo/config.toml")
+	x, y := groupCell(t, &m, "▸ "+summary)
+	groupClickAt(&m, x, y)
+	open := screen()
+	assert.Contains(t, open, "▾ "+summary)
+	assert.Contains(t, open, "to /demo/config.toml")
+	assert.Regexp(t, "(?s)saved tui.mouse = false.*saved web_search = disabled.*saved tui.mouse = true", open)
+	pageUpdate(&m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
+	assert.NotContains(t, screen(), summary)
+	assert.Equal(t, 3, strings.Count(screen(), "to /demo/config.toml"))
+	pageUpdate(&m, term.KeyPressMsg{Code: 't', Mod: term.ModCtrl})
+	x, y = groupCell(t, &m, "▾ "+summary)
+	groupClickAt(&m, x, y)
+	pageUpdate(&m, term.WindowSizeMsg{Width: 27, Height: 20})
+	assert.Contains(t, screen(), "▸ 3 config changes")
+	assert.NotContains(t, screen(), "saved tui.mouse")
+}
+
+func TestConfigOverlapChecksEachSource(t *testing.T) {
+	m := New(t.Context(), Deps{Config: func(context.Context, string) state.ConfigLoaded {
+		return state.ConfigLoaded{Values: map[string]state.ConfigValue{
+			"web_search": {Source: "project file"}, "tui.mouse": {Source: "config.d/host.toml"},
+		}}
+	}})
+	send := func(e any) []state.Effect {
+		var effects []state.Effect
+		m.st, effects = state.Reduce(m.st, e)
+		return effects
+	}
+	send(state.Submit{Text: "/config"})
+	first := m.st.Config
+	send(state.ConfigEsc{})
+	send(state.Submit{Text: "/config"})
+	// Two receipts are pending when the reloads arrive in reverse order.
+	current := send(state.ConfigSaved{Panel: m.st.Config, Key: "web_search", Value: "disabled"})
+	late := send(state.ConfigSaved{Panel: first, Key: "tui.mouse", Value: true})
+	require.Len(t, current, 1)
+	require.Len(t, late, 1)
+	send(m.run(late[0])())
+	send(m.run(current[0])())
+	require.Len(t, m.st.Items, 4)
+	assert.Contains(t, m.st.Items[2].Text, "tui.mouse still comes from config.d/host.toml")
+	assert.Contains(t, m.st.Items[3].Text, "web_search still comes from project file")
 }
