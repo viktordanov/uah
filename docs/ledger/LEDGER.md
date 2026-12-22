@@ -241,6 +241,7 @@ Worktree: `../uah-worktrees/ledger-205-prune-preview` · Branch: `ledger/205-pru
 - 2026-12-22 · Added.
 - 2026-12-22 · `1eafe268` keeps 10,200 synthetic log entries within six lines. A terminal preview reported 72 bytes across two logs. `--details` accounted for 36 in each.
 - 2026-12-22 · PTY and CLI tests covered yes, decline, EOF, dry run and scripts. Stats and resume survived. A second preview found zero. Scoped review exposed a run reassignment during confirmation. Reproduced and fixed with an owner check. Replaced and new files also stay untouched.
+- 2026-12-22 · `1eafad2e` aligns the preview, details and prompt using the shared CLI colors. A 10,200-log fixture fit six lines at 80 columns. PTY tests matched plain and colored output, including NO_COLOR, and confirmed JSON stayed plain. CLI race tests and native lint passed. Scoped review found no issues.
 
 ### 206 · Group settings saved in /config
 Worktree: `../uah-worktrees/ledger-206-config-notices` · Branch: `ledger/206-config-notices` · Base: `main`
