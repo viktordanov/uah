@@ -18,6 +18,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
 | 202 | Evaluate agent delegation | ready for review | Owner: choose whether to start with [unfinished worker reports](202-agent-delegation/research.md#experiments-in-priority-order) or a larger team trial. |
 | 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to build the [shared reader and restore path](203-idle-compression/foreground.md#reading-an-old-chat) before any writer. |
+| 207 | Compact every session prune display | ready for review | Owner: confirm whether to publish v1.24.6 or hold after a local merge. |
 
 ## Views
 
@@ -223,6 +224,22 @@ These are parked choices. The owner decides when to promote one.
 - 2026-12-21 · The [synthetic codec comparison](203-idle-compression/research.md#which-codec-to-try) identified LZVN in the original APFS trial. LZFSE saved 26.3% on the same fixtures with untouched journals. [Both hosts](203-idle-compression/wake.md) passed all 30 additional wake checks.
 - 2026-12-22 · V01 review. The owner asked whether UAH can reuse Go Zstandard and how to keep maintenance out of startup and resume. Check the existing dependency, read paths, trigger and contention on synthetic logs. Study only.
 - 2026-12-22 · Codex and a subagent tested [Go Zstandard](203-idle-compression/zstd.md) and [576 terminal launches](203-idle-compression/foreground.md). Default saved 26.6% of synthetic log allocation after removing repeated maps. A competing batch added 0.80 ms to median paired direct resume, or 2.44 ms with maps. Current readers failed on archives. Restoring plain logs recovered exact events, answers and stats. The idle schedule is a proposal.
+
+### 207 · Compact every session prune display
+
+Worktree: `../uah-worktrees/fix-prune-output` · Branch: `fix/prune-output` · Base: `main`
+
+**Intent.** Finish 205 across the whole command. Keep deletion rules and machine output stable.
+
+**Done when.**
+- [x] All three targets show bounded summaries and support `--details` for paths. Running without a target gives a short guide without scanning.
+- [x] Tests cover terminal color, plain output, exact sizes, skipped entries, budget warnings, partial removal and zero-byte candidates.
+- [x] Verify the review corrections, race suite, lint, build and Memoria on the final revision. Confirm integration and release separately.
+
+**Progress.**
+- 2026-12-22 · v1.24.5 only condensed historical usage. The original CLI failed the new cache, scratch and no-target tests. At `1eafb463` in `uah-worktrees/fix-prune-output`, focused tests pass. A synthetic 10,201-entry summary fits eight lines at 80 columns including a budget warning. [Release draft](RELEASE-1.24.md).
+- 2026-12-22 · One scoped `uah review` found three issues. `1eaf30fa` labels partial removal and lower bounds and explains rejected filters. A synthetic unreadable directory reported at least 7 B out of 15 B. With an immutable entry, the preview binary reported partial cleanup and removed only the other 8 B. For 200 skipped directories, cache output fell from 202 lines to 2 and scratch from 202 to 3. All three JSON comparisons matched v1.24.5.
+- 2026-12-22 · At `1eaf30fa`, the build and full race suite passed (60 packages, 198 s), as did both v2.15.0 lints, Memoria (45 documents), four local archive checksums and the Mac arm64 version and scratch preview. No core change. Local preview only. Integration and publication pending.
 
 ## Parked work
 
