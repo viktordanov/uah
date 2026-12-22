@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -257,6 +258,21 @@ func TestSessionsPruneUsageItems(t *testing.T) {
 	require.Contains(t, preview, "--details")
 	require.NotContains(t, preview, id)
 	require.NotContains(t, preview, "[y/N]")
+	require.NotContains(t, preview, "\x1b")
+	// Exercise the real terminal writer. Color changes neither layout nor confirmation.
+	colors := append(slices.Clone(env), "TERM=xterm-256color", "COLORTERM=truecolor", "CLICOLOR_FORCE=1", "NO_COLOR=")
+	plain := append(slices.Clone(colors), "NO_COLOR=1")
+	for _, flags := range [][]string{{"--dry-run", "--bytes"}, {"--details", "--dry-run"}, {"--json"}, {}} {
+		bright := usageTerminal(t, colors, "n\n", flags...)
+		muted := usageTerminal(t, plain, "n\n", flags...)
+		require.NotContains(t, muted, "\x1b")
+		require.Equal(t, muted, ansi.Strip(bright))
+		if slices.Contains(flags, "--json") {
+			require.NotContains(t, bright, "\x1b")
+		} else {
+			require.Contains(t, bright, "\x1b[")
+		}
+	}
 	details := run("sessions", "prune", "--usage-items", "--details", "--dry-run")
 	require.Contains(t, details, id+".session.jsonl")
 	require.Contains(t, details, "events.jsonl")

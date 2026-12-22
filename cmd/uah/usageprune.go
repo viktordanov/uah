@@ -36,12 +36,12 @@ func sessionsPruneUsage(ctx context.Context, cmd *cli.Command) error {
 		if err != nil || !interactive || !report.DryRun || report.Selected == 0 {
 			return err
 		}
-		ok, err := confirmUsage(ctx, os.Stdin, os.Stdout)
+		ok, err := confirmUsage(ctx, os.Stdin, colorOut(os.Stdout))
 		if err != nil {
 			return err
 		}
 		if !ok {
-			_, err = fmt.Fprintln(os.Stdout, "No changes.")
+			_, err = fmt.Fprintln(colorOut(os.Stdout), "          "+cliStyles.dim.Render("No changes."))
 			return err
 		}
 		// The first scan released its locks before asking. Check ownership
@@ -51,7 +51,7 @@ func sessionsPruneUsage(ctx context.Context, cmd *cli.Command) error {
 }
 
 func confirmUsage(ctx context.Context, in io.Reader, out io.Writer) (bool, error) {
-	if _, err := fmt.Fprint(out, "Remove these per-item breakdowns? [y/N] "); err != nil {
+	if _, err := fmt.Fprintf(out, "\n  %s   Remove these per-item counts? %s ", cliStyles.accent.Render("Apply"), cliStyles.bold.Render("[y/N]")); err != nil {
 		return false, err
 	}
 	// The CLI catches interrupts. Let cancellation end the command even
@@ -80,19 +80,19 @@ func showUsagePrune(cmd *cli.Command, report session.UsagePrune) error {
 			return err
 		}
 	}
-	_, err := fmt.Fprint(os.Stdout, usageSummary(report, exact, details))
+	_, err := fmt.Fprint(colorOut(os.Stdout), usageSummary(report, exact, details))
 
 	return err
 }
 
-// Keep the normal output bounded even when thousands of runs are skipped.
-func usageSummary(report session.UsagePrune, exact, details bool) string {
-	var histories, runs, skipped, interrupted int
-	for _, log := range report.Logs {
+const usageInterrupted = "interrupted"
+
+func usageLogCounts(logs []session.UsageLog) (histories, runs, skipped, interrupted int) {
+	for _, log := range logs {
 		switch {
 		case log.Action == "skip":
 			skipped++
-		case log.Action == "interrupted":
+		case log.Action == usageInterrupted:
 			interrupted++
 		case strings.HasPrefix(log.Path, "sessions/"):
 			histories++
@@ -100,47 +100,70 @@ func usageSummary(report session.UsagePrune, exact, details bool) string {
 			runs++
 		}
 	}
-	var b strings.Builder
+
+	return histories, runs, skipped, interrupted
+}
+
+// Keep the normal output bounded even when thousands of runs are skipped.
+func usageSummary(report session.UsagePrune, exact, details bool) string {
+	histories, runs, skipped, interrupted := usageLogCounts(report.Logs)
+	st := cliStyles
+	sep := st.dim.Render(" · ")
 	var files []string
 	if histories > 0 {
-		files = append(files, plural(histories, "session log"))
+		files = append(files, count(histories, "session log"))
 	}
 	if runs > 0 {
-		files = append(files, plural(runs, "run log"))
-	}
-	size := func(n int64) string {
-		if exact {
-			return fmt.Sprintf("%d bytes", n)
-		}
-		return diskSize(false)(n)
-	}
-	if report.DryRun {
-		if report.Selected == 0 {
-			b.WriteString("Preview · Nothing to reclaim in eligible logs.\n")
-		} else {
-			fmt.Fprintf(&b, "Preview · Reclaim %s from %s.\n", size(report.Selected), strings.Join(files, " and "))
-			b.WriteString("Remove only per-item token counts (attribution.items).\n")
-			b.WriteString("Keep messages, commands, summaries, token totals and tool estimates.\n")
-		}
-		b.WriteString("UAH stopped recording per-item counts in v1.24.4.\n")
-	} else {
-		fmt.Fprintf(&b, "Reclaimed %s", size(report.Removed))
-		if len(files) > 0 {
-			fmt.Fprintf(&b, " from %s", strings.Join(files, " and "))
-		}
-		b.WriteString(".\n")
+		files = append(files, count(runs, "run log"))
 	}
 	if skipped > 0 {
-		fmt.Fprintf(&b, "Skipped %s.\n", plural(skipped, "log"))
+		files = append(files, st.warn.Render(commas(int64(skipped))+" skipped"))
+	}
+	if !details && (report.DryRun && report.Selected > 0 || skipped > 0 || interrupted > 0) {
+		files = append(files, st.dim.Render("--details"))
+	}
+
+	var b strings.Builder
+	if details && len(report.Logs) > 0 {
+		b.WriteByte('\n')
+	}
+	const indent = "          "
+	fmt.Fprint(&b, "  "+st.accent.Render("PRUNE")+"   ")
+	if report.DryRun {
+		fmt.Fprint(&b, st.bold.Render("Preview")+sep)
+		if report.Selected > 0 {
+			fmt.Fprintln(&b, usageSavings(report.Selected, exact)+" to reclaim")
+		} else {
+			fmt.Fprintln(&b, "Nothing to reclaim in eligible logs")
+		}
+	} else {
+		fmt.Fprintln(&b, st.bold.Render("Reclaimed")+" "+usageSavings(report.Removed, exact))
+	}
+	if len(files) > 0 {
+		fmt.Fprintln(&b, indent+strings.Join(files, sep))
 	}
 	if interrupted > 0 {
-		fmt.Fprintf(&b, "Interrupted on %s. Run the preview again.\n", plural(interrupted, "log"))
+		fmt.Fprintln(&b, indent+st.bad.Render("Interrupted on "+count(interrupted, "log"))+". Run the preview again.")
 	}
-	if !details && (report.DryRun && len(files) > 0 || skipped > 0 || interrupted > 0) {
-		b.WriteString("Use --details for paths and skip reasons.\n")
+	if report.DryRun && report.Selected > 0 {
+		fmt.Fprintln(&b, "\n  "+st.warn.Render("Remove")+"  Per-item token counts "+st.dim.Render("(attribution.items)"))
+		fmt.Fprintln(&b, indent+st.dim.Render("UAH stopped recording these in v1.24.4."))
+		fmt.Fprintln(&b, "  "+st.ok.Render("Keep")+"    Messages, commands, summaries, token totals and tool estimates")
 	}
 
 	return b.String()
+}
+
+func usageSavings(n int64, exact bool) string {
+	if n == 0 {
+		return cliStyles.dim.Render("0 bytes")
+	}
+	size := diskSize(false)(n)
+	if exact {
+		size = commas(n) + " bytes"
+	}
+
+	return cliStyles.ok.Bold(true).Render(size)
 }
 
 func usageDetails(report session.UsagePrune, exact bool) error {
@@ -150,14 +173,23 @@ func usageDetails(report session.UsagePrune, exact bool) error {
 	if exact {
 		unit = pruneBytes
 	}
-	t.header("ACTION", unit, "REASON", "PATH IN STATE DIRECTORY")
+	t.header("  ACTION", unit, "PATH IN STATE DIRECTORY", "REASON")
 	t.alignRight(1)
 	for _, item := range report.Logs {
 		n := item.Removed
 		if report.DryRun {
 			n = item.Selected
 		}
-		t.row(nil, item.Action, size(n), item.Reason, item.Path)
+		action := cliStyles.ok
+		switch item.Action {
+		case "would trim":
+			action = cliStyles.warn
+		case "skip":
+			action = cliStyles.dim
+		case usageInterrupted:
+			action = cliStyles.bad
+		}
+		t.row(nil, "  "+action.Render(item.Action), size(n), item.Path, styled(cliStyles.dim, item.Reason))
 	}
 
 	return t.write(os.Stdout)
