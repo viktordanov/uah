@@ -111,6 +111,10 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 	bare := uahWith(t, env, "", "sessions", "prune")
 	require.Equal(t, 2, bare.code)
 	assert.Empty(t, bare.stdout)
+	filtered := uahWith(t, env, "", "sessions", "prune", "--scratch", "-C", ".")
+	assert.Equal(t, 2, filtered.code)
+	assert.Contains(t, filtered.stderr, "all sessions")
+	assert.NotContains(t, filtered.stderr, "Choose one target")
 	for _, want := range []string{"PRUNE", "--caches", "--scratch", "--usage-items", "--details", "--dry-run"} {
 		assert.Contains(t, bare.stderr, want)
 	}

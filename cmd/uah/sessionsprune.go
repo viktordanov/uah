@@ -19,6 +19,7 @@ const (
 	pruneBytes       = "BYTES"
 	pruneLog         = "log"
 	pruneInterrupted = "interrupted"
+	pruneDeleted     = "deleted"
 	flagBudget       = "budget"
 	flagOlderThan    = "older-than"
 	flagDelete       = "delete"
@@ -85,14 +86,17 @@ func pruneUsage() error {
 }
 
 func sessionsPrune(ctx context.Context, cmd *cli.Command) error {
+	if !allSessionPaths(cmd) {
+		return cli.Exit("uah sessions prune applies to all sessions. Use a nonempty --state-dir without filters or extra arguments.", exitUsage)
+	}
 	if cmd.Bool(flagUsageItems) {
-		if cmd.Bool("caches") || cmd.Bool(flagScratch) || !allSessionPaths(cmd) {
+		if cmd.Bool("caches") || cmd.Bool(flagScratch) {
 			return pruneUsage()
 		}
 
 		return sessionsPruneUsage(ctx, cmd)
 	}
-	if cmd.Bool("caches") == cmd.Bool(flagScratch) || !allSessionPaths(cmd) {
+	if cmd.Bool("caches") == cmd.Bool(flagScratch) {
 		return pruneUsage()
 	}
 	if cmd.Bool(flagScratch) {
@@ -222,7 +226,7 @@ func printCachePrune(report session.CachePrune, exact, details bool) error {
 	}
 	for i := range report.Caches {
 		item := &report.Caches[i]
-		counts.add(item.Action)
+		counts.add(item.Action, item.Reason, item.Incomplete)
 		if details {
 			t.row(nil, pruneAction(item.Action), item.Kind, ago(item.LastUsed), size(item.Bytes), item.Path, styled(cliStyles.dim, item.Reason))
 		}
@@ -248,7 +252,7 @@ func printScratchPrune(report session.ScratchPrune, exact, details bool) error {
 	}
 	for i := range report.Items {
 		item := &report.Items[i]
-		counts.add(item.Action)
+		counts.add(item.Action, item.Reason, item.Incomplete)
 		if details {
 			t.row(nil, pruneAction(item.Action), ago(item.LastUsed), size(item.Bytes), item.Path, styled(cliStyles.dim, item.Reason))
 		}
@@ -277,7 +281,7 @@ func pruneAction(action string) string {
 	switch action {
 	case "would delete", "would trim":
 		style = cliStyles.warn
-	case "deleted", "trimmed":
+	case pruneDeleted, "trimmed":
 		style = cliStyles.ok
 	case pruneInterrupted:
 		style = cliStyles.bad
@@ -288,11 +292,14 @@ func pruneAction(action string) string {
 
 type pruneCounts struct {
 	affected, kept, skipped, interrupted int
+	partial, incomplete                  bool
 }
 
-func (c *pruneCounts) add(action string) {
+func (c *pruneCounts) add(action, reason string, incomplete bool) {
+	c.incomplete = c.incomplete || incomplete
+	c.partial = c.partial || action == pruneDeleted && reason != ""
 	switch action {
-	case "would delete", "deleted":
+	case "would delete", pruneDeleted:
 		c.affected++
 	case "keep":
 		c.kept++
@@ -305,6 +312,7 @@ func (c *pruneCounts) add(action string) {
 
 func (c pruneCounts) describe(summary *pruneSummary, unit string) {
 	summary.unit = unit
+	summary.partial, summary.incomplete = c.partial, c.incomplete
 	if c.affected > 0 {
 		summary.files = append(summary.files, count(c.affected, unit))
 	}
@@ -317,7 +325,7 @@ func (c pruneCounts) describe(summary *pruneSummary, unit string) {
 
 // Every target shares a bounded summary. Paths are formatted only on request.
 type pruneSummary struct {
-	dryRun, hasWork                      bool
+	dryRun, hasWork, partial, incomplete bool
 	selected, removed, total, overBudget int64
 	target, remove, keep, note, unit     string
 	files                                []string
@@ -351,6 +359,8 @@ func (p pruneSummary) render(exact, details bool) string {
 		fmt.Fprint(&b, st.bold.Render("Preview")+sep)
 		if p.hasWork {
 			fmt.Fprintln(&b, pruneSavings(p.selected, exact)+" to reclaim")
+		} else if p.incomplete {
+			fmt.Fprintln(&b, "Nothing selected in "+p.target)
 		} else {
 			fmt.Fprintln(&b, "Nothing to reclaim in "+p.target)
 		}
@@ -361,26 +371,37 @@ func (p pruneSummary) render(exact, details bool) string {
 		}
 		fmt.Fprintln(&b, st.bold.Render(verb)+" "+pruneSavings(p.removed, exact))
 	}
-	if !details && (p.dryRun && len(p.files) > 0 || p.skipped > 0 || p.interrupted > 0) {
+	if !details && (p.dryRun && len(p.files) > 0 || p.skipped > 0 || p.interrupted > 0 || p.partial) {
 		p.files = append(p.files, st.dim.Render("--details"))
 	}
 	if len(p.files) > 0 {
 		fmt.Fprintln(&b, indent+strings.Join(p.files, sep))
 	}
-	if p.total > 0 {
-		fmt.Fprintln(&b, indent+st.dim.Render(pruneSize(p.total, exact)+" in "+p.target+" before cleanup"))
-	}
-	if p.overBudget > 0 {
-		fmt.Fprintln(&b, indent+st.warn.Render(pruneSize(p.overBudget, exact)+" over budget after cleanup"))
-	}
-	if p.interrupted > 0 {
-		fmt.Fprintln(&b, indent+st.bad.Render("Interrupted on "+count(p.interrupted, p.unit))+". Run the preview again.")
-	}
+	p.writeTotals(&b, exact)
 	if p.dryRun && p.hasWork {
 		p.writeScope(&b)
 	}
 
 	return b.String()
+}
+
+func (p pruneSummary) writeTotals(b *strings.Builder, exact bool) {
+	st := cliStyles
+	const indent = "          "
+	if p.incomplete {
+		fmt.Fprintln(b, indent+st.warn.Render("Incomplete scan · at least "+pruneSize(p.total, exact)+" in "+p.target))
+	} else if p.total > 0 {
+		fmt.Fprintln(b, indent+st.dim.Render(pruneSize(p.total, exact)+" in "+p.target+" before cleanup"))
+	}
+	if p.overBudget > 0 {
+		fmt.Fprintln(b, indent+st.warn.Render(pruneSize(p.overBudget, exact)+" over budget after cleanup"))
+	}
+	if p.interrupted > 0 {
+		fmt.Fprintln(b, indent+st.bad.Render("Interrupted on "+count(p.interrupted, p.unit))+". Run the preview again.")
+	}
+	if p.partial {
+		fmt.Fprintln(b, indent+st.warn.Render("Partial cleanup · some entries could not be removed"))
+	}
 }
 
 func (p pruneSummary) writeScope(b *strings.Builder) {
