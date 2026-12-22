@@ -55,7 +55,8 @@ func TestCorrectionReplayAndCut(t *testing.T) {
 	all := savedRuns(2)
 	check := correction("check", contextprep.InstructionCheckTopic)
 	prompt := core.UserMessage{ID: "prompt", Text: "inspect api/main.go"}
-	all.Runs[0].Events = []core.Event{a, b, c, check, prompt, d}
+	earlier := core.UserMessage{ID: "first", Text: "keep me"}
+	all.Runs[0].Events = []core.Event{a, b, c, check, earlier, prompt, d}
 	tail := state.HistoryLoaded{SessionID: all.SessionID, Runs: all.Runs[1:], OlderRuns: 1}
 	s := fold(opened(), tail)
 	s.NoToolGroups, s.NoEditGroups = true, true // force a rebuild on prepend
@@ -79,6 +80,10 @@ func TestCorrectionReplayAndCut(t *testing.T) {
 	require.NotNil(t, group)
 	assert.Equal(t, 2, group.Count)
 	assert.Equal(t, "msg:"+b.ID, group.Last)
+	i := s.Order("msg:" + earlier.ID)
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, "keep me", s.Items[i].Text)
+	assert.Equal(t, &s.Items[i], s.PromptAt(i))
 	assert.Equal(t, []state.ToolCount{{Label: "permissions", Done: 2}}, group.Counts)
 	assert.True(t, s.TranscriptVisible(&head))
 }

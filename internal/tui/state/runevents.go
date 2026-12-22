@@ -32,6 +32,7 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			return
 		}
 		if it, ok := goalItem(e.ID, e.Text); ok {
+			it.Input = InputDelivered
 			s.put(it)
 
 			return
@@ -49,7 +50,7 @@ func (s *State) onRunEvent(ev core.Event) { //nolint:gocyclo // a dispatch switc
 			note, ok = preparedNote(e.Text), true // a session from before the developer role
 		}
 		if ok {
-			s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo, Routine: routine})
+			s.put(Item{Kind: KindNotice, Key: "msg:" + e.ID, Text: note, Level: session.LevelInfo, Routine: routine, Input: InputDelivered})
 
 			return
 		}
