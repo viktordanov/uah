@@ -197,8 +197,14 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 			id = sess.ID()
 		}
 
-		return func() term.Msg { return m.deps.Config(m.ctx, id) }
+		return func() term.Msg {
+			loaded := m.deps.Config(m.ctx, id)
+			loaded.SavedKey = e.SavedKey
+
+			return loaded
+		}
 	case state.EffSaveConfig:
+		panel := m.st.Config
 		if m.deps.SaveConfig == nil {
 			return func() term.Msg { return state.ConfigSaved{Key: e.Key, Value: e.Value, Err: errNoConfig} }
 		}
@@ -206,7 +212,7 @@ func (m Model) run(e state.Effect) term.Cmd { //nolint:gocyclo // a dispatch swi
 		// After the session calls before it, such as the save's own
 		// EffSetSettings: the values loaded once it is saved are current.
 		return m.calls.next(func() term.Msg {
-			return state.ConfigSaved{Key: e.Key, Value: e.Value, Err: m.deps.SaveConfig(e.Key, e.Value)}
+			return state.ConfigSaved{Panel: panel, Key: e.Key, Value: e.Value, Err: m.deps.SaveConfig(e.Key, e.Value)}
 		})
 	case state.EffListMCP:
 		return func() term.Msg {

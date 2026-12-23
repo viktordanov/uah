@@ -1,0 +1,94 @@
+"""Item 203. Compare verified copies of the storage probe's synthetic files on macOS."""
+import ctypes as C
+import os, runpy, stat, struct, subprocess, sys
+from pathlib import Path
+
+os.umask(0o077)
+if not __debug__ or sys.platform != "darwin":
+    raise RuntimeError("Run on macOS with assertions enabled")
+libc = C.CDLL(None, use_errno=True)
+lib = C.CDLL("/usr/lib/libcompression.dylib")
+lib.compression_encode_buffer.restype = C.c_size_t
+lib.compression_encode_buffer.argtypes = [C.c_void_p, C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p, C.c_int]
+lib.compression_encode_scratch_buffer_size.restype = C.c_size_t
+BLOCK, LZFSE, SHOW_COMPRESSION = 65536, 0x801, 0x20
+ATTR = b"com.apple.decmpfs"
+scratch = C.create_string_buffer(lib.compression_encode_scratch_buffer_size(LZFSE))
+encoded = C.create_string_buffer(BLOCK + 1024)
+
+
+def method(p):
+    data = C.create_string_buffer(8192)
+    assert libc.getxattr(os.fsencode(p), ATTR, data, len(data), 0, SHOW_COMPRESSION) >= 16
+    magic, codec, size = struct.unpack_from("<4sIQ", data)
+    assert magic == b"fpmc" and size == p.stat().st_size and p.stat().st_flags & stat.UF_COMPRESSED
+    return codec
+
+
+def lzfse(src, dst):
+    # Experimental APFS format. Only an exclusively created disposable copy gets metadata.
+    size = src.stat().st_size
+    offsets = [4 * (1 + (size + BLOCK - 1) // BLOCK)]
+    with dst.open("xb") as target, src.open("rb") as f:
+        with open(str(dst) + "/..namedfork/rsrc", "wb") as fork:
+            fork.seek(offsets[0])
+            while data := f.read(BLOCK):
+                n = lib.compression_encode_buffer(encoded, len(encoded), data, len(data), scratch, LZFSE)
+                assert n > 0
+                fork.write(encoded.raw[:n])
+                offsets.append(offsets[-1] + n)
+            fork.seek(0)
+            fork.write(struct.pack("<%dI" % len(offsets), *offsets))
+        header = struct.pack("<4sIQ", b"fpmc", 12, size)
+        if libc.fsetxattr(target.fileno(), ATTR, header, len(header), 0, SHOW_COMPRESSION):
+            raise OSError(C.get_errno(), "APFS metadata failed")
+        if libc.fchflags(target.fileno(), stat.UF_COMPRESSED):
+            raise OSError(C.get_errno(), "APFS compression flag failed")
+        os.fsync(target.fileno())
+    assert method(dst) == 12
+
+
+def compare():
+    probe = runpy.run_path(str(Path(__file__).with_name("storage.py.txt")))
+    commands = {"LZVN": None, "LZFSE": None, "gzip6": ["gzip", "-6"], "xz6": ["xz", "-6"],
+                "xz9": ["xz", "-9"], "xz9e": ["xz", "-9e"], "br11": ["brotli", "-q", "11"]}
+    for level in (1, 3, 6, 9, 15, 19, 22):
+        commands[f"zstd{level}"] = ["zstd", "--single-thread", "--ultra", f"-{level}"]
+    for maps in (False, True):
+        with probe["scratch"](maps):
+            paths = probe["LOGS"]
+            alloc = probe["allocated"]
+            total = sum(map(alloc, paths))
+            for label, cmd in commands.items():
+                packed = []
+                cpu = probe["usage"]()[0]
+                for src in paths:
+                    dst = src.with_suffix(".trial")
+                    if cmd:
+                        with dst.open("xb") as stream:
+                            subprocess.run(cmd + ["-c", str(src)], stdout=stream, check=True)
+                        with subprocess.Popen([cmd[0], "-dc", dst], stdout=subprocess.PIPE) as dec:
+                            probe["equal"](src, dec.stdout)
+                            assert dec.wait() == 0
+                    elif label == "LZVN":
+                        probe["stage"](src, dst, "native")
+                        assert method(dst) == 8
+                    else:
+                        lzfse(src, dst)
+                        with dst.open("rb") as f:
+                            probe["equal"](src, f)
+                    packed.append(min(alloc(src), alloc(dst)))
+                    dst.unlink()
+                elapsed = probe["usage"]()[0] - cpu
+                events = alloc(paths[0]) + sum(packed[1:])
+                print(maps, label, total, events, sum(packed), round(elapsed * 1000, 1), flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 1:
+        compare()
+    else:
+        # Optional second pass from the disposable CLI test.
+        src, dst = map(Path, sys.argv[1:])
+        assert dst == src.with_name(src.name + ".test-only")
+        lzfse(src, dst)

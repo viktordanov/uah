@@ -1,14 +1,20 @@
 package main_test
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -51,9 +57,16 @@ func TestSessionsPrune(t *testing.T) {
 	before, _ := sessionSnapshot(t, e.StateDir)
 	plain := uahWith(t, env, "", "sessions", "prune", "--caches")
 	require.Equal(t, 0, plain.code, plain.stderr)
-	assert.Contains(t, plain.stdout, "too recent")
-	assert.Contains(t, plain.stdout, "legacy cache, inspect manually")
-	assert.Contains(t, plain.stdout, "Preview")
+	assert.Contains(t, plain.stdout, "PRUNE   Preview")
+	assert.Contains(t, plain.stdout, "--details")
+	assert.NotContains(t, plain.stdout, id)
+	assert.NotContains(t, plain.stdout, "ACTION")
+	details := uahWith(t, env, "", "sessions", "prune", "--caches", "--details", "--dry-run")
+	require.Equal(t, 0, details.code, details.stderr)
+	assert.Contains(t, details.stdout, "too recent")
+	assert.Contains(t, details.stdout, "legacy cache, inspect manually")
+	assert.Contains(t, details.stdout, id)
+	checkPruneDisplay(t, env, "--caches", "--budget", "0")
 	for _, args := range [][]string{
 		{"sessions", "prune", "--caches", "--budget", "0", "--json"},
 		{"sessions", "--json", "prune", "--caches", "--dry-run", "--budget", "0B"},
@@ -95,11 +108,25 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 	state := filepath.Join(home, "other")
 	uahHome := filepath.Join(home, "uah-home")
 	env := []string{"HOME=" + home, "UAH_HOME=" + uahHome, "UAH_STATE_DIR=" + state, "XDG_CONFIG_HOME=", "XDG_STATE_HOME="}
+	bare := uahWith(t, env, "", "sessions", "prune")
+	require.Equal(t, 2, bare.code)
+	assert.Empty(t, bare.stdout)
+	filtered := uahWith(t, env, "", "sessions", "prune", "--scratch", "-C", ".")
+	assert.Equal(t, 2, filtered.code)
+	assert.Contains(t, filtered.stderr, "all sessions")
+	assert.NotContains(t, filtered.stderr, "Choose one target")
+	for _, want := range []string{"PRUNE", "--caches", "--scratch", "--usage-items", "--details", "--dry-run"} {
+		assert.Contains(t, bare.stderr, want)
+	}
 	for _, args := range [][]string{
 		{"sessions", "prune", "--caches", "--older-than", "14d", "--dry-run"},
 		{"sessions", "--state-dir", state, "prune", "--caches", "--delete", "--budget", "1G"},
 		{"sessions", "prune", "--state-dir", state, "--caches", "--budget", "512MiB", "--older-than", "48h"},
+		{"sessions", "prune", "--scratch", "--details"},
+		{"sessions", "prune", "--caches", "--details"},
 		{"sessions", "prune", "--scratch"},
+		{"sessions", "prune", "--usage-items"},
+		{"sessions", "--json", "prune", "--usage-items", "--delete", "--older-than", "1h"},
 		{"sessions", "prune", "--scratch", "--older-than", "30d", "--delete", "--json"},
 	} {
 		res := uahWith(t, env, "", args...)
@@ -107,7 +134,14 @@ func TestSessionsPruneFlagsAndNoMigration(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"sessions", "prune", "--delete"},
+		{"sessions", "prune", "--details"},
 		{"sessions", "prune", "--caches", "--scratch"},
+		{"sessions", "prune", "--caches", "--usage-items"},
+		{"sessions", "prune", "--scratch", "--usage-items"},
+		{"sessions", "prune", "--usage-items", "--budget", "1G"},
+		{"sessions", "prune", "--usage-items", "--older-than", "0d"},
+		{"sessions", "prune", "--usage-items", "--delete", "--dry-run=false"},
+		{"sessions", "prune", "--usage-items", "--delete", "-C", "."},
 		{"sessions", "prune", "--scratch", "--budget", "1G"},
 		{"sessions", "prune", "--scratch", "--delete", "--dry-run"},
 		{"sessions", "prune", "--scratch", "--older-than", "0d"},
@@ -160,8 +194,13 @@ func TestSessionsPruneScratch(t *testing.T) {
 
 	recent := uahWith(t, env, "", "sessions", "prune", "--scratch")
 	require.Equal(t, 0, recent.code, recent.stderr)
-	assert.Contains(t, recent.stdout, "too recent")
-	assert.Contains(t, recent.stdout, "Preview. Would delete 0 of 5 B in session scratch.")
+	assert.Contains(t, recent.stdout, "Nothing to reclaim in session scratch")
+	assert.Contains(t, recent.stdout, "--details")
+	assert.NotContains(t, recent.stdout, id)
+	details := uahWith(t, env, "", "sessions", "prune", "--scratch", "--details")
+	require.Equal(t, 0, details.code, details.stderr)
+	assert.Contains(t, details.stdout, "too recent")
+	assert.Contains(t, details.stdout, id)
 	time.Sleep(1100 * time.Millisecond)
 	preview := uahWith(t, env, "", "sessions", "prune", "--scratch", "--older-than", "1s", "--json")
 	require.Equal(t, 0, preview.code, preview.stderr)
@@ -171,9 +210,13 @@ func TestSessionsPruneScratch(t *testing.T) {
 	assert.Equal(t, int64(5), out.Selected, preview.stdout)
 	require.FileExists(t, app)
 
+	checkPruneDisplay(t, env, "--scratch", "--older-than", "1s")
+	require.FileExists(t, app)
 	deleted := uahWith(t, env, "", "sessions", "prune", "--scratch", "--older-than", "1s", "--delete")
 	require.Equal(t, 0, deleted.code, deleted.stderr)
-	assert.Contains(t, deleted.stdout, "deleted")
+	assert.Contains(t, deleted.stdout, "PRUNE")
+	assert.NotContains(t, deleted.stdout, id)
+	assert.NotContains(t, deleted.stdout, "--delete")
 	assert.Contains(t, deleted.stdout, "Deleted 5 B")
 	assert.NoFileExists(t, app)
 	assert.NoDirExists(t, filepath.Join(temp, "build"))
@@ -202,4 +245,186 @@ func countContaining(req fakellm.Request, s string) int {
 	}
 
 	return n
+}
+
+// Seed the old wire shape after recording a real run. This also covers
+// using a newer uah-core that has already stopped writing the map.
+func TestSessionsPruneUsageItems(t *testing.T) {
+	t.Parallel()
+	const id = "11b0a1df-3a4b-4c5d-8e6f-7a8b9c0d1e2f"
+	e, env := fakeEnv(t, fakellm.Reply{Text: "answer"}, fakellm.Reply{Text: "resumed"})
+	run := func(args ...string) string {
+		t.Helper()
+		r := uahWith(t, env, "", args...)
+		require.Equal(t, 0, r.code, r.stderr)
+		return r.stdout
+	}
+	run("exec", "-q", "--session-id", id, "-C", e.Workspace, "first")
+	logs, err := filepath.Glob(filepath.Join(e.StateDir, "runs", "*", "events.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	logs = append(logs, filepath.Join(e.StateDir, "sessions", id+".session.jsonl"))
+	read := func(p string) []byte { t.Helper(); b, err := os.ReadFile(p); require.NoError(t, err); return b }
+	old := make(map[string][]byte)
+	const extras = `"items":{"msg":{"input_tokens":42}},`
+	const attribution = `"attribution":{` + extras + `"request_fields":{"tools":{"input_tokens":7}}},`
+	for _, p := range logs {
+		const start = `"Raw":{"input_tokens":`
+		b := read(p)
+		require.Equal(t, 1, bytes.Count(b, []byte(start)), filepath.Base(p))
+		old[p] = bytes.Replace(b, []byte(start), []byte(`"Raw":{`+attribution+`"input_tokens":`), 1)
+		require.NoError(t, os.WriteFile(p, old[p], 0600))
+	}
+	stats := run("stats", "--json")
+	preview := run("sessions", "prune", "--usage-items", "--bytes")
+	require.Contains(t, preview, "Preview")
+	require.Contains(t, preview, "1 session log")
+	require.Contains(t, preview, "1 run log")
+	require.Contains(t, preview, "attribution.items")
+	require.Contains(t, preview, "token totals")
+	require.Contains(t, preview, "--details")
+	require.NotContains(t, preview, id)
+	require.NotContains(t, preview, "[y/N]")
+	require.NotContains(t, preview, "\x1b")
+	// Exercise the real terminal writer. Color changes neither layout nor confirmation.
+	colors := append(slices.Clone(env), "TERM=xterm-256color", "COLORTERM=truecolor", "CLICOLOR_FORCE=1", "NO_COLOR=")
+	plain := append(slices.Clone(colors), "NO_COLOR=1")
+	for _, flags := range [][]string{{"--dry-run", "--bytes"}, {"--details", "--dry-run"}, {"--json"}, {}} {
+		bright := usageTerminal(t, colors, "n\n", flags...)
+		muted := usageTerminal(t, plain, "n\n", flags...)
+		require.NotContains(t, muted, "\x1b")
+		require.Equal(t, muted, ansi.Strip(bright))
+		if slices.Contains(flags, "--json") {
+			require.NotContains(t, bright, "\x1b")
+		} else {
+			require.Contains(t, bright, "\x1b[")
+		}
+	}
+	details := run("sessions", "prune", "--usage-items", "--details", "--dry-run")
+	require.Contains(t, details, id+".session.jsonl")
+	require.Contains(t, details, "events.jsonl")
+
+	// Yes piped into a redirected command is not permission to write.
+	piped := uahWith(t, env, "yes\n", "sessions", "prune", "--usage-items")
+	require.Equal(t, 0, piped.code, piped.stderr)
+	require.Contains(t, piped.stdout, "Preview")
+	require.NotContains(t, piped.stdout, "[y/N]")
+	for _, answer := range []string{"\n", "n\n", "yesterday\n", "\x04"} {
+		screen := usageTerminal(t, env, answer)
+		require.Contains(t, screen, "[y/N]")
+		require.Contains(t, screen, "No changes")
+		for _, p := range logs {
+			require.Equal(t, old[p], read(p))
+		}
+	}
+	declined := usageTerminal(t, env, "n\n", "--delete")
+	require.Contains(t, declined, "[y/N]")
+	require.Contains(t, declined, "No changes")
+	for _, flags := range [][]string{{"--dry-run"}, {"--dry-run", "--details"}, {"--json"}, {"--older-than", "1d"}} {
+		screen := usageTerminal(t, env, "yes\n", flags...)
+		require.NotContains(t, screen, "[y/N]")
+		for _, p := range logs {
+			require.Equal(t, old[p], read(p))
+		}
+	}
+	var report struct {
+		DryRun   bool `json:"dry_run"`
+		Selected int  `json:"selected_bytes"`
+		Removed  int  `json:"removed_bytes"`
+	}
+	measure := func(args ...string) {
+		t.Helper()
+		output := run(append([]string{"sessions", "prune", "--usage-items", "--json"}, args...)...)
+		require.NoError(t, json.Unmarshal([]byte(output), &report))
+		t.Log(output)
+	}
+	measure("--dry-run")
+	require.True(t, report.DryRun)
+	require.Equal(t, 2*len(extras), report.Selected)
+	require.Zero(t, report.Removed)
+	measure("--older-than", "1d", "--delete")
+	require.Zero(t, report.Removed)
+	for _, p := range logs {
+		require.Equal(t, old[p], read(p))
+	}
+	measure("--delete")
+	require.False(t, report.DryRun)
+	require.Equal(t, 2*len(extras), report.Removed)
+	for _, p := range logs {
+		require.Equal(t, bytes.Replace(old[p], []byte(extras), nil, 1), read(p))
+	}
+	measure("--delete")
+	require.Zero(t, report.Selected)
+	require.Zero(t, report.Removed)
+	require.Equal(t, stats, run("stats", "--json"))
+	for _, p := range logs {
+		require.NoError(t, os.WriteFile(p, old[p], 0600))
+	}
+	screen := usageTerminal(t, env, "YES\n", "--bytes")
+	require.Contains(t, screen, "[y/N]")
+	require.Contains(t, screen, "Reclaimed")
+	for _, p := range logs {
+		require.Equal(t, bytes.Replace(old[p], []byte(extras), nil, 1), read(p))
+	}
+	noWork := usageTerminal(t, env, "yes\n")
+	require.Contains(t, noWork, "Nothing to reclaim")
+	require.NotContains(t, noWork, "[y/N]")
+	require.Equal(t, stats, run("stats", "--json"))
+	require.Contains(t, run("exec", "-q", "--session", id, "second"), "resumed")
+}
+
+func checkPruneDisplay(t *testing.T, env []string, flags ...string) {
+	t.Helper()
+	args := append([]string{"sessions", "prune"}, flags...)
+	preview := uahWith(t, env, "", append(args, "--dry-run", "--bytes")...)
+	require.Equal(t, 0, preview.code, preview.stderr)
+	for _, want := range []string{"PRUNE   Preview", "bytes to reclaim", "--details", "Remove", "Keep", "--delete"} {
+		assert.Contains(t, preview.stdout, want)
+	}
+	assert.NotContains(t, preview.stdout, "\x1b")
+	assert.NotContains(t, preview.stdout, "PATH IN STATE")
+	colors := append(slices.Clone(env), "TERM=xterm-256color", "COLORTERM=truecolor", "CLICOLOR_FORCE=1", "NO_COLOR=")
+	plain := append(slices.Clone(colors), "NO_COLOR=1")
+	for _, extra := range [][]string{{"--dry-run"}, {"--details", "--dry-run", "--bytes"}} {
+		opts := append(slices.Clone(flags), extra...)
+		bright := pruneTerminal(t, colors, "", opts...)
+		muted := pruneTerminal(t, plain, "", opts...)
+		assert.Contains(t, bright, "\x1b[")
+		assert.NotContains(t, muted, "\x1b")
+		assert.Equal(t, muted, ansi.Strip(bright))
+		assert.NotContains(t, muted, "[y/N]")
+	}
+}
+
+func usageTerminal(t *testing.T, env []string, answer string, flags ...string) string {
+	t.Helper()
+	return pruneTerminal(t, env, answer, append([]string{"--usage-items"}, flags...)...)
+}
+
+// Exercise both terminal descriptors on a private PTY. Keep the fixture
+// small enough that the child can finish before the parent drains it.
+func pruneTerminal(t *testing.T, env []string, answer string, flags ...string) string {
+	t.Helper()
+	master, slave, err := pty.Open()
+	require.NoError(t, err)
+	defer master.Close()
+	defer slave.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, uahBin, append([]string{"sessions", "prune"}, flags...)...)
+	cmd.Env = append(os.Environ(), env...)
+	var stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, &stderr
+	require.NoError(t, cmd.Start())
+	_, err = master.WriteString(answer)
+	require.NoError(t, err)
+	err = cmd.Wait()
+	require.NoError(t, err, stderr.String())
+	// Darwin may discard unread output on the last close. Mark the end
+	// while both ends of the PTY are still open.
+	_, err = slave.WriteString("\x00")
+	require.NoError(t, err)
+	out, err := bufio.NewReader(master).ReadString(0)
+	require.NoError(t, err)
+	return strings.TrimSuffix(out, "\x00")
 }

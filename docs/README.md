@@ -35,11 +35,11 @@ These records preserve the research and choices behind features. Check the versi
 | Area | Decisions and evidence |
 | --- | --- |
 | Runtime | [Supervisor migration](design/196-runtime/README.md), [session storage](design/state.md), [terminal hosting](design/hosting.md) |
-| Conversation | [Compaction](design/compaction.md), [strategy experiments](design/compaction-strategies.md), [quality results](design/compaction-quality/README.md), [rewind](design/rewind.md) |
+| Conversation | [Compaction](design/compaction.md), [strategy experiments](design/compaction-strategies.md), [quality results](design/compaction-quality/README.md), [rewind](design/rewind.md), [worktree notices and context updates](design/204-group-notices/research.md) |
 | Delegation | [Subagents](design/subagents.md), [child questions](design/subagent-questions.md), [questions](design/questions.md), [goals](design/goal.md), [persistent mode](design/persistent-mode.md) |
-| Model input | [Profiles](design/model-profile.md), [Astra comparison](design/gpt-6-3.md), [Codex login](design/codex-auth.md), [system prompt](design/system-prompt.md) |
-| Accounting | [Plan usage](design/usage.md), [token statistics](design/token-stats.md) |
-| Tools | [MCP](design/mcp.md), [selective discovery](design/189-mcp-upgrade/README.md), [tool bridge](design/tool-bridge.md), [web search](design/web-search.md), [advisor](design/advisor.md) |
+| Model input | [Profiles](design/model-profile.md), [Astra comparison](design/gpt-6-3.md), [Codex login](design/codex-auth.md), [system prompt](design/system-prompt.md), [terminal visuals and Codex comparison](design/200-prompt/research.md) |
+| Accounting | [Plan usage](design/usage.md), [token statistics](design/token-stats.md), [usage log growth](design/199-usage-logs/legacy.md), [historical cleanup](design/201-usage-prune/verification.md) |
+| Tools | [MCP](design/mcp.md), [login refresh](design/198-mcp-reauth/research.md), [selective discovery](design/189-mcp-upgrade/README.md), [tool bridge](design/tool-bridge.md), [web search](design/web-search.md), [advisor](design/advisor.md) |
 | Review and access | [Sandbox](design/sandbox.md), [code review](design/review.md), [password prompt study](design/shell-prompts.md) and [measurements](design/shell-prompts-measurements.md) |
 | Commands and input | [Background shells](design/background-shells.md), [shell mode](design/shell-mode.md), [keys](design/keys.md), [editor](design/editor.md), [prompt history](design/prompt-history.md) |
 | Files and selection | [File links](design/file-links.md), [selection](design/selection.md), [pasted images](design/images.md), [inline previews](design/inline-images.md) |

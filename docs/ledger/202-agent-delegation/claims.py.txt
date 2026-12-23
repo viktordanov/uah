@@ -1,0 +1,79 @@
+"""Item 202. Six clients share disposable work. Run with Python 3 and SQLite 3.35+."""
+import sqlite3
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+
+WORKERS, ROUNDS = 6, 25
+OFFER = "SELECT id FROM tasks WHERE owner IS NULL ORDER BY id LIMIT 1"
+TAKE = "UPDATE tasks SET owner=?, attempt=attempt+1 WHERE id="
+BLIND = TAKE + "?"
+GUARDED = BLIND + " AND owner IS NULL"
+NEXT = TAKE + "(" + OFFER + ") AND owner IS NULL"
+SUBMIT = """UPDATE tasks SET report=? WHERE id=1 AND owner=?
+            AND attempt=? AND report IS NULL"""
+
+
+def connect(path):
+    return closing(sqlite3.connect(path, isolation_level=None, timeout=5))
+
+
+def race(pool, path, sql):
+    ready = threading.Barrier(WORKERS, timeout=10)
+
+    def try_claim(worker):
+        with connect(path) as db:
+            args = (worker,)
+            if sql != NEXT:
+                # Model a stale offer. All readers finish before the first write.
+                task, = db.execute(OFFER).fetchall()[0]
+                assert task == 1
+                args += (task,)
+            ready.wait()
+            return db.execute(sql + " RETURNING id", args).fetchall()
+
+    return [task for reply in pool.map(try_claim, range(WORKERS)) for task, in reply]
+
+
+def retry(db):
+    owner, old = db.execute("SELECT owner, attempt FROM tasks WHERE id=1").fetchone()
+    assert owner is not None and old == 1
+    db.execute("UPDATE tasks SET owner=NULL WHERE id=1")
+    # The same worker can receive the same task after cancellation.
+    assert db.execute(SUBMIT, ("cancelled", owner, old)).rowcount == 0
+    assert db.execute(GUARDED, (owner, 1)).rowcount == 1
+    assert db.execute(SUBMIT, ("late", owner, old)).rowcount == 0
+    assert db.execute(SUBMIT, ("foreign", (owner + 1) % WORKERS, old + 1)).rowcount == 0
+    assert db.execute(SUBMIT, ("current", owner, old + 1)).rowcount == 1
+    assert db.execute(SUBMIT, ("duplicate", owner, old + 1)).rowcount == 0
+    assert db.execute("SELECT report FROM tasks WHERE id=1").fetchall() == [("current",)]
+
+
+def run(path):
+    with connect(path) as db, ThreadPoolExecutor(WORKERS) as pool:
+        db.execute("""CREATE TABLE tasks(id INTEGER PRIMARY KEY, owner INTEGER,
+                     attempt INTEGER DEFAULT 0, report TEXT)""")
+        db.executemany("INSERT INTO tasks(id) VALUES(?)", [(i + 1,) for i in range(WORKERS)])
+        for label, sql, expected in (("blind", BLIND, (WORKERS, 1)),
+                                     ("guarded", GUARDED, (1, 1)),
+                                     ("next", NEXT, (WORKERS, WORKERS))):
+            for _ in range(ROUNDS):
+                db.execute("UPDATE tasks SET owner=NULL, attempt=0, report=NULL")
+                claims = race(pool, path, sql)
+                actual = len(claims), len(set(claims))
+                assert actual == expected, actual
+                owners = db.execute("SELECT count(DISTINCT owner) FROM tasks").fetchone()[0]
+                assert owners == expected[1]
+                if sql == NEXT:
+                    retry(db)
+            print(label, ROUNDS, "races, successful updates and distinct tasks per race", expected)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
+    print("SQLite", sqlite3.sqlite_version)
+    with tempfile.TemporaryDirectory(prefix="uah-202-claims-") as directory:
+        run(Path(directory) / "claims.db")

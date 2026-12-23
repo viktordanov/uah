@@ -5,7 +5,7 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 ## Open
 
 | # | Item | Status | Next |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | P1 | Calibrate the performance harness against real use | ready | Agent: define the offline launch-to-prompt control before seeking live calibration. |
 | P7 | An agent-level harness and improvement loop | ready | Agent: replay one saved variant through a single-change decision loop. |
 | P8 | An open-source benchmark subset for harness comparisons | ready | Agent: compare public suites against the P7 harness and Harbor. |
@@ -16,8 +16,22 @@ Read this on `main`. [Decisions](../design/model.md) explain the constraints. [B
 | 168 | Audio input | ready | Agent: separate catalog support from usable file input. Keep voice out of scope. |
 | 190 | Multiple logins | ready | Agent: trace identity ownership through resume and compare explicit profile choices. |
 | 191 | Git worktrees | ready | Agent: map a detached checkout and a dirty handoff through session trust. |
-| 198 | Refresh MCP access after login | ready | Agent: trace a login in another terminal through the running session’s next tool catalog. |
-| 199 | Stop quadratic usage logs | ready for review | Owner: review local core `1eaf14fd` for the next release. Merge core first. |
+| 202 | Evaluate agent delegation | ready for review | Owner: choose whether to start with [unfinished worker reports](202-agent-delegation/research.md#experiments-in-priority-order) or a larger team trial. |
+| 203 | Study lossless compression for idle sessions | ready for review | Owner: decide whether to build the [shared reader and restore path](203-idle-compression/foreground.md#reading-an-old-chat) before any writer. |
+
+## Views
+
+### V01 · Review batch for 21 December
+
+Intent: Temporary group for reviewing the local changes and studies together and considering the idle-session compression proposal.
+
+- 199 · Stop quadratic usage logs · done
+- 201 · Reclaim historical usage space · done
+- 198 · Refresh MCP access after login · done
+- 200 · Tune the default prompt and terminal visuals · done
+- 202 · Evaluate agent delegation · ready for review
+- 203 · Study lossless compression for idle sessions · ready for review
+- 204 · Group worktree notices and context updates · done
 
 ## Direction
 
@@ -30,7 +44,6 @@ These are parked choices. The owner decides when to promote one.
 - Compare a small model choosing per-turn effort against adaptive effort, including latency and cost (P7).
 - Replace default Codex instruction and skill sharing with a one-time `uah import codex` and `codex_home = true` for continued sharing.
 - Consider a history rewrite with generic names, a backup and moved tags (2026-09-29). No rewrite or tag movement is authorized.
-- [Subagents](../design/subagents.md) could support stopping an idle parent’s child and Codex v2 tools, `items`, `fork_context` and completion notifications.
 - Revisit API-key reviewer model selection and restarting the reviewer at 100,000 tokens (122).
 - Consider denial feedback and a session approval cache. The [hook allow](../../internal/approval/README.md) currently wins over `approval_policy = "never"`. Should that order change?
 - [MCP](../design/mcp.md) subscriptions and template mentions remain options. Grouped skills remain research. The owner excluded plugins and MCP background jobs from 189.
@@ -164,30 +177,52 @@ These are parked choices. The owner decides when to promote one.
 **Progress.**
 - 2026-12-20 · [Workspace grants](../../internal/session/grants.go) recheck access on resume. The proposed display and handoff remain unbuilt. This is separate from the development worktree rules.
 
-### 198 · Refresh MCP access after login
+### 202 · Evaluate agent delegation
 
-**Intent.** Study how a running uah session can use an MCP server after the user signs in again without restarting uah.
-
-**Done when.**
-- [ ] A repeatable test shows when the open session sees the new login and can call a tool. The study explains any stale state and recommends how to refresh it.
-
-**Progress.**
-- 2026-12-21 · [Relogin](../../internal/mcp/server.go) already rechecks servers in `needs_login`. [Lifecycle](../../internal/mcp/lifecycle_test.go) and [catalog](../../internal/mcp/catalog_login_test.go) tests cover reconnects. Compare `/mcp`, the next request in the same run and the next prompt after `uah mcp login` with a synthetic server. End-to-end behavior unverified. Study only.
-
-### 199 · Stop quadratic usage logs
-
-**Intent.** Fix [#26](https://github.com/viktordanov/uah/issues/26). Stop writing the whole context’s per-item usage on every turn. Leave the implementation for the owner’s morning merge.
+**Intent.** Check how effectively UAH delegates today. Study Claude Code subagents and agent teams for ways to improve efficiency. Research only.
 
 **Done when.**
-- [x] With the same growing context, doubling turns roughly doubles the bytes in both new session and event logs.
-- [x] Old histories resume and [tool estimates](../../internal/compaction/estimate.go) and token totals survive in new runs.
+- [x] Evidence distinguishes how UAH currently delegates and coordinates from what its tools allow.
+- [x] A sourced comparison identifies when Claude Code’s team model helps and what it costs.
+- [x] The study ranks practical improvements and explains how to measure them.
+- [x] The Fable 5.2 follow-up checks the shared SQL claims against the source and defines how to compare shared tasks with parent assignments at UAH scale.
+- [x] Practical tests exercise subagents on fixed and changing work, check the answers and record coordination costs, failures and which comparisons remain unverified.
+- [x] (agent proposal) A comparison distinguishes a team discovering and revising its own plan from executing supplied steps. Record actual behavior, outcome checks, resource use and limits.
 
 **Progress.**
-- 2026-12-21 · The reporter measured 349 MB of raw usage in a 367.5 MB history and 346 MB more in events. [Core v0.16.0](https://github.com/viktordanov/uah-core/blob/v0.16.0/harness/llm/responsesapi/response.go#L28) carries `attribution.items`. Keep `attribution.request_fields.tools.input_tokens` for [resume](../../internal/engine/embedded/resume.go) and [compaction](../../internal/engine/embedded/compact.go). Operation capture retention is separate.
-- 2026-12-21 · Local core `ledger/199-usage-logs` (`1eaf14fd` off `1eafb929`) in `~/Projects/Code/uah-worktrees/core-199-usage-logs` filters only new records. `TestRunOmitsPerItemAttributionFromSessionAndEvents` failed on both logs before and passes now. Direct responses retain the map.
-- 2026-12-21 · Loopback Codex, four more synthetic items per turn, 64 → 128 turns. UAH session plus events grew 3.51 → 13.60 MB before and 165 → 325 kB after. Each log grew 1.97× after. Standalone logs grew 2.00× each.
-- 2026-12-21 · At 2,367 synthetic items, raw usage fell from 476,095 to 318 bytes per log entry. Both hosts resumed old histories with byte-identical prefixes. [Tool counts](../../internal/compaction/estimate_test.go) stayed at 217 on all 778 responses in both logs.
-- 2026-12-21 · Passed core `make test check build`, replay, scoped `uah review`, UAH `1eafde55` build, full race suite and both lints. Let Go discover the temporary `go.work` in the test checkout. Exporting `GOWORK` broke two sandbox fixtures. After core release, update [the pin](../../go.mod) and repeat host checks.
+- 2026-12-21 · GPT-6.3 Astra max [compared UAH, Claude Code teams and Codex](202-agent-delegation/research.md) against [earlier work](../design/subagents.md). The historical four-worker case matched solo correctness at 3.3× median estimated cost. Current-model outcomes remain unmeasured.
+- 2026-12-21 · [Scripted check](202-agent-delegation/research202_test.go.txt) at `1eaf4bd7`. Ten early headless exits reported success with a worker still running. All ten controls waited and received the result. The script cannot measure frequency in live use.
+- 2026-12-21 · Keep parent-led assignments and existing authorization. Test clear reporting of unfinished work first. Measure coordination delays before adding direct messages or shared claims. Research only.
+- 2026-12-21 · For a second pass, check the [shared database proposal](https://x.com/vinrambone/status/2135054329060966471) against [Anthropic’s experiment](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/). Evaluate duplicate work and coordination cost. Keep the full review with the owner.
+- 2026-12-21 · GPT-6.3 Astra max [checked Fable’s five tables](202-agent-delegation/research.md#what-the-fable-run-shows). Fixed assignments had follow-ups in 1/24 runs. [Six concurrent clients](202-agent-delegation/research.md#when-six-workers-see-the-same-task) claimed six different tasks in one step. Test reliable handoff first (small). Shared claims for changing work need a separate trial.
+- 2026-12-21 · The owner authorized practical subagent trials before the full review. Compare the parent, peer and claim approaches in disposable fixtures. Distinguish built-in behavior from experimental helpers and live runs from simulations.
+- 2026-12-21 · Astra max tested [28 live teams at medium effort](202-agent-delegation/pilot.md). All 84 workers reported. Each of 148 checks ran once. On changing work, claims with automatic inputs beat parent relays. With equal input delivery a fixed owner won both extra pairs, using 15 vs 19 requests. Keep parent-led assignments and test unfinished-worker reporting first. No runtime change.
+- 2026-12-22 · The owner asked about teams that discover and revise the work within clear bounds. The first pilot supplied the division of labor and all possible follow-ups. Revisit that premise while keeping its evidence separate.
+- 2026-12-22 · GPT-6.3 Astra max ran [eight two-worker teams at medium effort](202-agent-delegation/autonomy.md). All 16 predictions matched executable fixtures. After six lead-directed runs, two pairs chose their own roles while the deployment changed. One peer explicitly accepted the split. All four workers read every file. Neither pair negotiated a handoff after the change. The shared notes were experimental. Speed gains remain unverified.
+- 2026-12-22 · V01 round 1. The owner asked for a verdict. Recommend a shared goal with one accountable lead, reliable headless completion first and a larger comparison before adding a queue. No follow-up chosen.
+
+### 203 · Study lossless compression for idle sessions
+
+**Intent.** Save disk space without deleting old context. Consider [agent-compress](https://github.com/CryogenicPlanet/agent-compress) as a reference. Compress sessions on disk gradually in periodic batches once they have been idle for more than seven days. Restore them on demand when they wake up.
+
+**Done when.**
+
+- [x] The study shows how to limit periodic work to sessions idle for more than seven days and leave open sessions alone.
+- [x] Reopening a compressed session makes the full original context available on demand.
+- [x] (agent proposal) A synthetic trial measures allocated disk space, background CPU and memory, and wake-up latency. A byte-for-byte check covers attachments, interruption and concurrent resume.
+- [x] A Go Zstandard trial checks exact recovery and foreground latency under competing work. The study identifies how to schedule it away from launch and resume and what each host would need to read compressed events.
+
+**Progress.**
+
+- 2026-12-21 · Added.
+- 2026-12-21 · The reference uses transparent macOS compression for text and a separate store for media. Compare against [UAH recovery](../design/model.md#conversation-and-recovery) with the history intact. Account for 199 and 201 separately so their savings are counted only once. Study only.
+- 2026-12-21 · Started the compression study with synthetic histories only. Compare full histories with histories that omit repeated usage maps.
+- 2026-12-21 · The [storage probe](203-idle-compression/storage.py.txt) skipped exactly seven days and newer, busy locks and a racing append. A writer bypassing the lock lost an append in the control.
+- 2026-12-21 · [Both hosts resumed](203-idle-compression/wake.md) in all 30 warm CLI checks. UAH kept the image. Appending expanded the journal and left old events compressed.
+- 2026-12-21 · Codex subagent, max effort. The [study](203-idle-compression/research.md) measured disk, CPU, memory and wake time and checked interrupted replacement. Finished events saved 18.9% of synthetic log space without repeated usage maps. An opt-in APFS trial reusing 201 is a medium change.
+- 2026-12-21 · The [synthetic codec comparison](203-idle-compression/research.md#which-codec-to-try) identified LZVN in the original APFS trial. LZFSE saved 26.3% on the same fixtures with untouched journals. [Both hosts](203-idle-compression/wake.md) passed all 30 additional wake checks.
+- 2026-12-22 · V01 review. The owner asked whether UAH can reuse Go Zstandard and how to keep maintenance out of startup and resume. Check the existing dependency, read paths, trigger and contention on synthetic logs. Study only.
+- 2026-12-22 · Codex and a subagent tested [Go Zstandard](203-idle-compression/zstd.md) and [576 terminal launches](203-idle-compression/foreground.md). Default saved 26.6% of synthetic log allocation after removing repeated maps. A competing batch added 0.80 ms to median paired direct resume, or 2.44 ms with maps. Current readers failed on archives. Restoring plain logs recovered exact events, answers and stats. The idle schedule is a proposal.
 
 ## Parked work
 
@@ -204,6 +239,14 @@ Outcomes and commit references are historical. See [release evidence](../release
 
 | Date | # | Item | Outcome |
 |---|---|---|---|
+| 2026-12-23 | 207 | Compact every session prune display | [Cache and scratch summaries](../guide.md#54-list-search-and-delete-sessions) keep paths under `--details` and warn about partial results (`1eaf30fa`). [Checks](../releases.md#release-v1246) · [v1.24.6](https://github.com/viktordanov/uah/releases/tag/v1.24.6) |
+| 2026-12-22 | 206 | Group settings saved in /config | [Grouped saves](../guide.md#15-config-and-uah-config) expand in order within each visit (`1eaf4ca9`). Failed saves, deferred changes and overlapping overrides stay visible. [v1.24.5](https://github.com/viktordanov/uah/releases/tag/v1.24.5) |
+| 2026-12-22 | 205 | Condense session cleanup previews | [Usage cleanup](../guide.md#54-list-search-and-delete-sessions) fits 10,200 logs in six lines (`1eaf79e8`). UAH rechecks files and owners after confirmation. Scripts retain explicit `--delete`. [v1.24.5](https://github.com/viktordanov/uah/releases/tag/v1.24.5) |
+| 2026-12-22 | 204 | Group worktree notices and context updates | [Expandable notices](../design/204-group-notices/research.md) cut both resume cases to two rows (`1eaf9fd0`). Direct and queued rewind tests passed after `1eaff589` and `1eaf01f2`. [v1.24.4](../releases.md#release-v1244) |
+| 2026-12-22 | 201 | Reclaim historical usage space | [Explicit usage cleanup](../design/201-usage-prune/verification.md) saved 371,902,186 bytes, then zero on retry (`1eaf6100`). Synthetic logs only. [v1.24.4](../releases.md#release-v1244) |
+| 2026-12-22 | 200 | Tune the default prompt and terminal visuals | [Diagram preferences](../design/200-prompt/research.md) allow Unicode and plain ASCII (`1eaffb56`). Broader prompt changes remain proposals. [v1.24.4](../releases.md#release-v1244) |
+| 2026-12-22 | 199 | Stop quadratic usage logs | [Usage logs](../design/199-usage-logs/legacy.md#new-writes) now grow linearly in the fixture. Core v0.16.1 `1eaf14fd` and public UAH pin `1eaf5f9e`. [v1.24.4](../releases.md#release-v1244) |
+| 2026-12-22 | 198 | Refresh MCP access after login | [Fresh calls](../design/198-mcp-reauth/research.md) pick up a new login without replaying failures (`1eaf0c5b`). Loopback OAuth only. [v1.24.4](../releases.md#release-v1244) |
 | 2026-12-21 | 197 | [Contributor guide and PR checks](../../CONTRIBUTING.md) | Drafts welcome, ready PRs checked. 30 offline cases passed (`1eaf8ac0`, `1eaf97c8`). [CI](https://github.com/viktordanov/uah/actions/runs/50712454014) and [docs](https://github.com/viktordanov/uah/actions/runs/50712453946) green. Hosted PR trigger unverified. |
 | 2026-12-18 | P19 | [Filesystem checks and session queries](../design/P19-storage/README.md) | Read summary stamps from a compact index and skip unnecessary sorting (`1eafd60b`). |
 | 2026-12-18 | P18 | [Concurrent turns and history costs](../design/P18-workers/README.md) | Batch search updates and reduce peak memory after idle (UAH `1eaf515f`, core `1eaf1fa`). |

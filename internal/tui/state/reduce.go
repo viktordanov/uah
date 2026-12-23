@@ -46,6 +46,9 @@ func Reduce(s State, ev any) (State, []Effect) {
 }
 
 func reduce(s State, ev any) (State, []Effect) {
+	if s.collectNotice(ev) {
+		return s, nil
+	}
 	if s.onGraphics(ev) {
 		return s, nil
 	}
@@ -428,6 +431,7 @@ func (s *State) nextKey(prefix string) string {
 }
 
 func (s *State) resetTranscript() {
+	s.noticeTail = ""
 	if s.Find != nil || s.Backtrack != nil {
 		s.Find, s.Backtrack, s.Status = nil, nil, ""
 	}

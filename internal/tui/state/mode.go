@@ -78,4 +78,15 @@ func (s *State) settingsChanged(e session.SettingsChanged) {
 		text += " · waits for the next run: " + strings.Join(rest, ", ")
 	}
 	s.notice(session.LevelInfo, text)
+	// Never fold permission or deferred changes into a save. While a
+	// turn is starting, Waiting can be empty even for a next-run change.
+	if s.Config == nil || prev.Mode != e.Settings.Mode || len(e.Waiting) > 0 || (s.Busy || s.Live != nil) && e.Applied != session.AppliedLive {
+		return
+	}
+	for i, change := range s.Config.pending {
+		if change.settings == e.Settings && change.timing == "" {
+			s.Config.pending[i].timing = s.Items[len(s.Items)-1].Key
+			break
+		}
+	}
 }

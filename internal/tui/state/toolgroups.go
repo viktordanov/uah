@@ -7,13 +7,15 @@ import (
 )
 
 // ToolGroup is shared by adjacent routine calls and applied edits, or by
-// the header and diff of one edit on its own. Keys remain stable when earlier history arrives.
+// the header and diff of one edit on its own. An independent sequence
+// of notices uses the same fold. Keys remain stable when earlier history arrives.
 // Only the reducer edits a group. The underlying items keep their order,
 // output and IDs, so details can always show the original transcript.
 type ToolGroup struct {
 	First, Last string
 	Count       int
 	Counts      []ToolCount
+	Notices     *NoticeSummary
 	// Failed counts the calls that failed, Denied the rows of denials, and
 	// Approved the rows of approvals and the auto-approved calls.
 	Failed, Denied, Approved int
@@ -81,7 +83,10 @@ type ToggleToolGroup struct {
 // ToolGroup returns the group as shown in this view, nil for a plain row.
 func (s *State) ToolGroup(it *Item) *ToolGroup {
 	g := it.group
-	if g == nil || s.Details || s.NoToolGroups {
+	if g == nil || s.Details || (s.NoToolGroups && g.Notices == nil) {
+		return nil
+	}
+	if it.notice != nil && it.notice.config && g.Notices.ConfigSaves < 2 {
 		return nil
 	}
 	if g.Count == 1 {
@@ -126,7 +131,7 @@ func (s *State) joinsCalls(it *Item) bool {
 // joins the group of calls before it as a row of its own (addToGroup).
 func (s *State) groupable(it *Item) bool {
 	if it.Kind == KindNotice {
-		return it.Routine
+		return it.Routine || it.notice != nil
 	}
 	if it.Kind != KindTool || len(it.Answers) > 0 {
 		return false
@@ -284,8 +289,11 @@ func (s *State) renameSkills(start, end int) {
 func (s *State) addToGroup(i int, expanded bool) {
 	it := &s.Items[i]
 	if it.Kind == KindNotice {
-		// A routine notice never starts a group, so a header is always a
-		// call. Without calls before it, it keeps its own row.
+		if it.notice != nil {
+			s.addNoticeGroup(i, expanded)
+			return
+		}
+		// A routine notice without calls before it keeps its own row.
 		if left := s.groupBefore(i); left != nil {
 			s.adopt(left, i)
 		}
@@ -456,7 +464,7 @@ func (s *State) rejoinGroups(start int) {
 			s.addToGroup(i, false) // a line that stood alone can join now
 			continue
 		}
-		if it.group == nil || it.group.First != it.Key || !s.joinsCalls(it) {
+		if it.group == nil || it.notice != nil || it.group.First != it.Key || !s.joinsCalls(it) {
 			continue
 		}
 		if left := s.groupBefore(i); left != nil {

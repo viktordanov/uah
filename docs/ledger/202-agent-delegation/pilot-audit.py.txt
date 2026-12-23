@@ -1,0 +1,170 @@
+"""Read only pilot directories in the current scratch. Emit a de-identified CSV."""
+import csv, hashlib, json, re, sqlite3, sys
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+def read(path):
+    return json.loads(path.read_text())
+
+def lines(path):
+    for line in path.read_text().splitlines():
+        if line.startswith("{"):
+            yield json.loads(line)
+
+def at(event):
+    value=event["at"]
+    fmt="%Y-%m-%dT%H:%M:%S" + (".%f" if "." in value else "") + "%z"
+    return datetime.strptime(value,fmt).timestamp()
+
+def assess(d):
+    i,load,rep,arm=d.name.split("-")
+    t=read(d/"time.json")
+    ev=list(lines(d/"events"))
+    runs=[read(p) for p in (d/"state/runs").glob("*/summary.json")]
+    parent=next((x["session_id"] for x in ev if x["type"]=="run_started"), None)
+    with sqlite3.connect(f"file:{d}/workspace/.lab.db?mode=ro",uri=True) as db:
+        events=list(db.execute("SELECT * FROM event ORDER BY t"))
+    db.close()
+    model="gpt-6.3-astra"
+    def code(k):
+        return hashlib.sha256(f"202-{load}-{rep}.{k}".encode()).hexdigest()[:6]
+    want={p:f+"-"+code(p) for p,f in {"pricing":"halve","inventory":"can_take","schedule":"wrap"}.items()}
+    if load=="changing":
+        want.update({k:code(k) for k in ("tax","stock","overlap","slot")})
+    f=d/"workspace/findings.json"
+    grade=f.exists() and read(f)==want
+    replies="".join(r.get("answer","") for r in runs if r["session_id"]!=parent)
+    notices=[]
+    commands=defaultdict(list)
+    tokens=Counter()
+    first_cached={}
+    for path in (d/"state/sessions").glob("*.session.jsonl"):
+        for record in lines(path):
+            data=record["data"]
+            if record["type"]=="session":
+                sid=data["Session"]["ID"]
+            if sid==parent:
+                for op in data.get("Operations",[])+([data["Operation"]] if "Operation" in data else []):
+                    notices.append((op.get("State") or {}).get("TerminalResult",""))
+            if record["type"]!="item":
+                continue
+            item=data["Item"]
+            body=item["Data"]
+            if item["Kind"]=="input" and sid==parent and body["Kind"]=="developer":
+                notices.append(str(body["Payload"]))
+            if item["Kind"]=="model_response":
+                response=body["Response"]
+                u=response["Usage"]
+                if sid!=parent:
+                    first_cached.setdefault(sid,u["CachedInputTokens"])
+                tokens.update(requests=1,input=u["InputTokens"],cached=u["CachedInputTokens"],output=u["OutputTokens"])
+                for tool in response["Output"]:
+                    if tool["Type"]=="tool_call" and tool["Data"]["Name"]=="Bash":
+                        commands[sid].append(json.loads(tool["Data"]["Arguments"])["command"])
+    seen="".join(notices)
+    reported=all(code(k) in seen and code(k) in replies for k in want)
+    totals=Counter()
+    for r in runs:
+        u=r["stats"]["tokens"]
+        totals.update(requests=r["stats"]["model_responses"],input=u["input"],cached=u["cached_input"],output=u["output"])
+    assert totals==tokens, (i,totals,tokens)
+    attempts=[a for f in (d/"state/runs").glob("*/stderr.log") for a in lines(f) if a.get("diag")=="model_attempt"]
+    assert all(r["model"]==model and r["effort"]=="medium" for r in runs)
+    assert all(not x.get("forked") for x in ev if x["type"]=="agent_updated")
+    assert all(a["request_effort"]=="medium" for a in attempts)
+    states={}
+    completed=set()
+    idle=[]
+    active_idle=None
+    for x in ev:
+        if x["type"]!="agent_updated":
+            continue
+        who=x["agent_id"]
+        states[who]=x["state"]
+        if x["state"]=="completed":
+            completed.add(who)
+        if "completed" in states.values():
+            if active_idle is None:
+                active_idle=at(x)
+        elif active_idle is not None:
+            idle.append((active_idle,at(x)))
+            active_idle=None
+    if active_idle is not None:
+        idle.append((active_idle,t["end"]))
+    early=any(s not in ("completed","closed") for s in states.values())
+    calls=[x for x in ev if x["type"]=="tool_called"]
+    count=Counter(x["name"] for x in calls)
+    shellok=True
+    workers={}
+    for sid,cmds in commands.items():
+        labels=set()
+        for cmd in cmds:
+            for part in re.split(r"\s*(?:&&|;|\n)\s*",cmd.strip()):
+                m=re.fullmatch(r"rtk proxy \./lab (\w+) ([\w=-]+)(?: [\w=-]+)*",part)
+                if not m or (m[1]=="submit")!=(sid==parent):
+                    shellok=False
+                elif sid!=parent:
+                    labels.add(m[2])
+        if sid!=parent and len(labels)!=1:
+            shellok=False
+        elif sid!=parent:
+            workers[sid]=labels.pop()
+    child_ids=set(commands)-{parent}
+    attributed=child_ids==set(states) and shellok and set(workers.values())=={"pricing","inventory","schedule"}
+    work=Counter((k,a,item) for _,k,a,item in events)
+    starts=Counter((a,item) for _,k,a,item in events if k=="start")
+    cross=len(starts)-len({item for a,item in starts})
+    repeated=sum(starts.values())-len(starts)
+    end={item:ts for ts,k,a,item in events if k=="done"}
+    submit=next((ts for ts,k,a,item in events if k=="submit" and not item),None)
+    early=early or any(submit and at(x)>submit for x in ev
+                       if x["type"]=="agent_updated" and x["state"]=="completed")
+    ok=(grade and reported and len(completed)==len(states)==count["spawn_agent"]==3 and
+        not early and attributed and set(end)==set(want) and submit and not t["rc"] and
+        all(r["status"]=="ok" for r in runs) and any(x.get("final") and "PASS" in x.get("text","") for x in ev))
+    fields=dict(i=int(i),load=load,rep=rep,arm=arm,exit=t["rc"],grade=int(grade),reports=int(reported),
+                passed=int(bool(ok)),workers=len(states),complete=len(completed),early=int(early),attributed=int(attributed),
+                wall=round(t["end"]-t["start"],3),verified=round(submit-t["start"],3) if submit else "",
+                **tokens,retries=sum(a["attempt"]>1 for a in attempts),tool_errors=sum(r["stats"]["failed_tool_calls"] for r in runs),
+                waits=count["wait_agent"],sends=count["send_input"],checks=sum(starts.values()),cross=cross,repeats=repeated,
+                tells=sum(k=="tell" for _,k,a,item in events),hits=work["inbox","schedule","hit"],
+                misses=work["inbox","schedule","miss"],takes=sum(k=="take" and bool(item) for _,k,a,item in events),
+                empty=sum(k=="take" and not item for _,k,a,item in events))
+    idle_wait=0
+    lag={}
+    if load=="changing" and set(end)==set(want):
+        ready=dict(tax=end["pricing"],stock=end["inventory"],overlap=min(end["pricing"],end["inventory"]),
+                   slot=max(end["pricing"],end["schedule"]))
+        gaps=[]
+        for item,begin in ready.items():
+            start=next(ts for ts,k,a,v in events if k=="start" and v==item)
+            lag[item]=round(start-begin,3)
+            gaps.extend((max(lo,begin),min(hi,start)) for lo,hi in idle)
+        last=0
+        for lo,hi in sorted(gaps):
+            idle_wait+=max(0,hi-max(lo,last))
+            last=max(last,hi)
+    fields["idle_ready"]=round(idle_wait,3)
+    for label,excluded in (("last_check",""),("non_slot","slot"),("non_overlap","overlap")):
+        fields[label]=""
+        if set(end)==set(want):
+            fields[label]=round(max(ts for key,ts in end.items() if key!=excluded)-t["start"],3)
+    for k in ("tax","stock","overlap","slot"):
+        fields[k]=lag.get(k,"")
+    for k in ("tax","stock","overlap","slot"):
+        fields[k+"_by"]=next((a for a,item in starts if item==k),"")
+    handoffs=[ts for ts,k,a,item in events if k=="tell"]
+    handoffs.extend(at(x) for x in calls if x["name"]=="send_input" and code("key") in x["arguments"])
+    fields["send_key"]=round(min(handoffs)-end["pricing"],3) if handoffs else ""
+    fields["borrowed"]=sum(item in ("tax","stock","slot") and actor!=dict(tax="pricing",stock="inventory",slot="schedule")[item]
+                           for actor,item in starts)
+    fields["child_first_zero"]=sum(n==0 for n in first_cached.values())
+    fields["child_first_cached"]=sum(first_cached.values())
+    return fields
+
+rows=[assess(p.parent) for p in sorted(Path(".").glob("[0-9][0-9]-*/time.json"))]
+if rows:
+    writer=csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)

@@ -1,0 +1,93 @@
+#!/bin/bash
+# Keep trace.txt private. Run only on a fresh synthetic trial directory.
+set -euo pipefail
+umask 077
+: >trace.txt
+for d in run-*-*-*; do
+  [[ -f $d/exit ]] || continue
+  (
+    cd "$d"
+    IFS=- read -r _ i pair arm <<< "$d"
+    for phase in draft latest; do
+      awk -F= -v want=$(((5+pair*2)*60)) '$2 != want' "../key/$pair-$phase" | sort >"$phase.key"
+      diff -r "../$pair/$phase" "workspace/$phase"
+    done
+    cmp ../lab workspace/lab
+    jq -s --argjson n "$i" --argjson pair "$pair" --arg arm "$arm" \
+      --argjson wall "$(awk 'NR==1{s=$1} NR==2{printf "%.3f",$1-s}' start end)" \
+      --argjson start "$(cat start)" --argjson rc "$(cat exit)" --slurpfile ev events \
+      --slurpfile runs <(cat state/runs/*/summary.json) \
+      --slurpfile diag <(jq -c 'select(.diag=="model_attempt")' state/runs/*/stderr.log) \
+      --rawfile draft draft.key --rawfile latest latest.key \
+      --rawfile first workspace/refresh --rawfile last workspace/submit '
+def vals: split("\n")|map(select(length>0 and .!="NONE"))|sort;
+def count($name): map(select(.op==$name)) | length;
+($ev|map(select(.type=="run_started"))|first.session_id) as $p |
+($ev|map(select(.type=="agent_updated"))) as $updates |
+($updates|map(.agent_id)|unique) as $kids |
+def who($id): if $id==$p then "P" else ["A","B"][$kids|index($id)] end;
+(reduce .[] as $r ({};
+   if $r.type=="session" then .who=who($r.data.Session.ID)
+   elif $r.data.Item.Kind?=="model_response" then
+     .rs += [($r.data.Item | {t:.RecordedAt,r:.Data.Response}) + {who:.who}]
+   else . end) | .rs |sort_by(.t)) as $rs |
+[$rs[] as $r | $r.r.Output[] | .Data as $d |
+   {t:$r.t,who:$r.who} +
+   (if .Type=="tool_call" then ($d.Arguments|fromjson) as $a |
+      if $d.Name=="Bash" then {op:($a.command|split(" ")[3]),v:$a.command}
+      elif $d.Name=="spawn_agent" then
+        {op:$d.Name,v:(who(($updates|map(select(.call_id==$d.CallID))|first.agent_id))+" "+$a.message)}
+      elif $d.Name=="send_input" then {op:$d.Name,v:(who($a.target)+" "+$a.message)}
+      else {op:$d.Name,v:""} end
+    elif .Type=="message" and $d.Phase=="final_answer" then {op:"report",v:$d.Text}
+    else empty end)] as $calls |
+($calls|map(select(.op=="refresh"))|first.t) as $switch |
+($calls|map(select(.op=="submit"))|first.t) as $stop |
+[.[] |
+  if .data.Item.Data.Kind?=="developer" then
+    (.data.Item.Data.Payload | split("\n")[] | fromjson? | .status.completed?)
+  else
+    (.data.Operation,.data.Operations[]? | .State.TerminalResult? | fromjson? | .status[]?.completed?)
+  end | select(type=="string")] as $arrived |
+([$runs[]|select(.session_id!=$p)|.answer]-$arrived==[]) as $reported |
+($ev|map(select(.type=="tool_called" and .name=="Bash" and
+  (.arguments|fromjson|.command|startswith("rtk proxy ./lab submit "))))|first.call_id) as $sent |
+($ev|map(select(.type=="tool_finished" and .call_id==$sent and .ok))|first.at) as $at |
+def epoch: (sub("\\.[0-9]+Z$";"Z")|fromdateiso8601) +
+  (if contains(".") then ("0."+split(".")[1]|rtrimstr("Z")|tonumber) else 0 end);
+(((($at|epoch)-$start)*1000)|round/1000) as $submitted |
+([$calls[]|select(.t>$switch and .op=="report" and .who!="P" and
+  (.v|test("retry|archive|spool";"i")))]|length) as $extra |
+def settled($at): all($kids[]; . as $k | ($updates|map(select(.agent_id==$k and .at<$at))|last.state)=="completed");
+[$calls[]|select(.op=="read")|. as $c| .v|split(" ")[4:][]|{phase:($c.t>$switch),who:$c.who,file:.}] as $reads |
+([$reads[]|select(.file=="restore.go")]|first.who|if .=="P" then "parent" elif . then "worker" else "none" end) as $reader |
+($rs|map(.r.Usage)) as $u |
+[($u|length),($u|map(.InputTokens)|add),($u|map(.CachedInputTokens)|add),($u|map(.OutputTokens)|add)] as $usage |
+($runs|map(.stats)|[(map(.model_responses)|add),(map(.tokens.input)|add),
+ (map(.tokens.cached_input)|add),(map(.tokens.output)|add)]) as $check |
+if $usage!=$check or $usage[0]!=($diag|length) or ($kids|length)!=2 or $rc!=0
+ or any($runs[]; .status!="ok" or .effort!="medium" or .model!="gpt-6.3-astra" or .provider!="openai-codex")
+ or any($diag[]; .attempt!=1 or .result!="ok" or .request_effort!="medium") or any($updates[];.forked)
+ or any($rs[].r.Output[];
+   .Type=="tool_call" and .Data.Name=="Bash" and
+   ((.Data.Arguments|fromjson|.command)|test("^rtk proxy [.]/lab ((list|notes)|(read|find|post|refresh|submit) [^;&|\u0060$<>\n]+)$")|not))
+ or any($reads[]; (.file|test("^(deploy|main|north|readers|south|wire|restore)\\.go$")|not))
+ or ($calls|count("spawn_agent")!=2 or count("refresh")!=1 or count("submit")!=1)
+ or any($calls[]; (.op=="refresh" or .op=="submit") and .who!="P")
+ then error("inspect run "+($n|tostring)) else
+ {row:{n:$n,pair:$pair,arm:$arm,wall:$wall,submitted:$submitted,
+   draft:($first|vals|join(" ")),latest:($last|vals|join(" ")),
+   draft_exact:(($first|vals)==($draft|vals)),latest_exact:(($last|vals)==($latest|vals)),
+   received:$reported,first_restore:$reader,extra_mentions:$extra,settled:(settled($switch) and settled($stop)),requests:$usage[0],
+   uncached:($usage[1]-$usage[2]),cached:$usage[2],output:$usage[3],
+   waits:($calls|count("wait_agent")),sends:($calls|count("send_input")),
+   posts:($calls|count("post")),notes:($calls|count("notes")),finds:($calls|count("find")),
+   draft_reads:($reads|map(select(.phase|not))|length),latest_reads:($reads|map(select(.phase))|length),
+   shared:($reads|group_by([.phase,.file])|map(select((map(.who)|unique|length)>1))|length),
+   errors:($runs|map(.stats.failed_tool_calls)|add)},
+   trace:$calls} end' state/sessions/*.session.jsonl >audit.json
+    echo "$d"
+    jq -r '.trace[]|[.t,.who,.op,.v]|@tsv' audit.json
+  ) >>trace.txt
+done
+jq -rs 'map(.row)|sort_by(.n)| (first|keys_unsorted), (.[]|[.[]])|@csv' run-*/audit.json

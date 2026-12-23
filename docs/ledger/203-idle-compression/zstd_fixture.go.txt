@@ -1,0 +1,71 @@
+// Go analogue of storage.py.txt. Generate the same shapes and record counts
+// with Go's deterministic random stream and PNG writer in a separate process.
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"image/png"
+	"math/rand"
+	"os"
+	"strings"
+)
+
+func fixture(dir string) {
+	must(os.Mkdir(dir, 0700))
+	rng := rand.New(rand.NewSource(203))
+	picture := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+	_, err := rng.Read(picture.Pix)
+	must(err)
+	for i := 3; i < len(picture.Pix); i += 4 {
+		picture.Pix[i] = 255
+	}
+	var buf bytes.Buffer
+	must(png.Encode(&buf, picture))
+	ref := fmt.Sprintf("%x.png", sha256.Sum256(buf.Bytes()))
+	must(os.WriteFile(dir+"/"+ref, buf.Bytes(), 0600))
+	const stamp = "2026-01-02T03:04:05Z"
+	var journal, items strings.Builder
+	fmt.Fprintf(&journal, "{\"type\": \"session\", \"data\": {\"Version\": 2, \"Session\": {\"ID\": \"example\", \"CreatedAt\": %q}}}\n", stamp)
+	for run := range 4 {
+		var events strings.Builder
+		for i := run * 32; i < run*32+32; i++ {
+			attr := `{"request_fields":{"tools":{"input_tokens":7}}`
+			if dir == "maps" {
+				for j := 16 * i; j < 16*i+16; j++ {
+					if j > 0 {
+						items.WriteByte(',')
+					}
+					fmt.Fprintf(&items, `"message_%04d":{"input_tokens":%d,"cached_tokens":%d}`, j, j+1, j)
+				}
+				attr += `,"items":{` + items.String() + "}"
+			}
+			text := fmt.Sprintf("Check change %d.", i)
+			var output strings.Builder
+			for j := range 80 {
+				fmt.Fprintf(&output, "pkg/unit%d/handler.go:%d TestRead case %d passed %016x\n", j%8, i+j, j, rng.Uint64())
+			}
+			if i == 0 {
+				text += fmt.Sprintf("\n<uah-image label=\"[Image #1]\" ref=%q width=\"256\" height=\"256\"/>", ref)
+				output.WriteString("data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()))
+			}
+			raw := make([]byte, 1536)
+			_, err = rng.Read(raw)
+			must(err)
+			emit := func(n int, kind string, data string) {
+				item := fmt.Sprintf(`{"Sequence":%d,"RecordedAt":%q,"Kind":%q,"Data":%s}`, 4*i+n, stamp, kind, data)
+				fmt.Fprintln(&events, item)
+				fmt.Fprintf(&journal, "{\"type\":\"item\",\"data\":{\"Item\":%s}}\n", item)
+			}
+			emit(1, "input", fmt.Sprintf(`{"Kind":"external","Payload":%q}`, text))
+			emit(2, "turn", fmt.Sprintf(`{"ID":"%d","Type":"regular"}`, i))
+			emit(3, "model_response", fmt.Sprintf(`{"TurnID":"%d","Response":{"Output":[{"Type":"reasoning","Data":{"Raw":{"encrypted_content":%q}}},{"Type":"message","Data":{"Role":"assistant","Text":"Checked %d."}}],"Usage":{"InputTokens":9,"Raw":{"attribution":%s}}}}}`, i, base64.StdEncoding.EncodeToString(raw), i, attr))
+			emit(4, "tool_call_status", fmt.Sprintf(`{"TurnID":"%d","Status":{"Output":%q}}`, i, output.String()))
+		}
+		must(os.WriteFile(event(dir, run), []byte(events.String()), 0600))
+	}
+	must(os.WriteFile(dir+"/journal", []byte(journal.String()), 0600))
+}

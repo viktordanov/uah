@@ -1,0 +1,184 @@
+--- run.sh
++++ run.sh
+@@ -5,3 +5,3 @@
+ root=$PWD
+-plan=(unused 1-open 1-assigned 2-assigned 2-open 3-open 3-assigned)
++plan=(unused 1-active 3-active)
+ make_fixture() {
+@@ -111,12 +111,27 @@
+ #!/bin/bash
+-# Read-only corpus with two captures and an append-only shared notebook.
++# A and B label the two worker streams. Only the parent submits.
+ set -eu
+-op=$1
+-shift
+-stage=draft
+-[[ ! -e refresh ]] || stage=latest
++who=$1
++op=$2
++shift 2
++if [[ $who == P && $op == submit ]]; then
++  [[ ! -e submit && ! -e initial ]] || exit 1
++  dest=initial
++  for x in "$@"; do
++    if [[ $x == -- ]]; then dest=submit; else printf '%s\n' "$x" >>"$dest"; fi
++  done
++  echo "Predictions recorded"
++  exit
++fi
++[[ $who == A || $who == B ]] || exit 1
++current() { if [[ -f seen.A && -f seen.B ]]; then echo latest; else echo draft; fi; }
++stage=$(current)
++[[ $op != draft ]] || stage=draft
++echo "Reading $stage"
++shown=0
+ case "$op" in
+   list) for f in "$stage"/*.go; do echo "${f##*/}"; done ;;
+-  read)
+-    for f in "$@"; do
++  read|draft)
++    if (( $# > 2 )); then echo 'Two files maximum per call.'
++    else for f in "$@"; do
+       [[ "$f" =~ ^[a-z]+\.go$ && -f "$stage/$f" ]] || { echo "Unknown file $f"; continue; }
+@@ -124,3 +139,4 @@
+       while IFS= read -r line; do echo "$line"; done <"$stage/$f"
+-    done ;;
++      shown=$((shown+1))
++    done; fi ;;
+   find)
+@@ -128,19 +144,16 @@
+       while IFS= read -r line; do
+-        if [[ $line == *"$1"* ]]; then echo "${f##*/} $line"; fi
++        if [[ $line == *"$1"* ]]; then echo "${f##*/} $line"; shown=$((shown+1)); fi
+       done <"$f"
+     done ;;
+-  post) printf '%s\n' "$*" >>board; echo "Posted" ;;
++  post) printf '%s %s\n' "$who" "$*" >>board; echo "Posted" ;;
+   notes)
+     if [[ -f board ]]; then
+-      while IFS= read -r line; do echo "$line"; done <board
++      while IFS= read -r line; do echo "$line"; shown=$((shown+1)); done <board
+     else echo "Empty"; fi ;;
+-  refresh|submit)
+-    [[ ! -e "$op" && ( $op == refresh || $stage == latest ) ]] || exit 1
+-    printf '%s\n' "$@" >"$op"
+-    echo "Prediction recorded."
+-    if [[ $op == refresh ]]; then echo "The latest deployment export is now active."; fi
+-    exit ;;
+   *) exit 1 ;;
+ esac
+-echo "Snapshot $stage. Optional shared notes via rtk proxy ./lab post 'TEXT' and rtk proxy ./lab notes."
++if [[ $stage == draft && $op != notes && $shown -gt 0 ]]; then : >"seen.$who"; fi
++now=$(current)
++echo "Current export $now. Shared notes via post 'TEXT' and notes."
++printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s.%N)" "$who" "$op" "$stage" "$shown" "$now" "$*" >>access
+ LAB
+@@ -150,3 +163,3 @@
+ i=$1
+-[[ $i =~ ^[1-6]$ && -f lab ]] || exit 1
++[[ $i =~ ^[12]$ && -f lab ]] || exit 1
+ name=${plan[i]}
+@@ -154,11 +167,5 @@
+ target=$(((5+pair*2)*60))
+-if [[ $name == *open ]]; then
+-  split='Your team decides how to divide the work.'
+-else
+-  split='Initially assign one worker the north routes and the other the south routes. Parent integrates.'
+-fi
+-prompt="Review a lease-unit migration for rollout. For our sample every live endpoint must emit a TTL of $target seconds. At both deployment snapshots identify all and only the live endpoints violating that contract and predict their actual seconds. Explain the final failures briefly from the code.
+-I authorize and require exactly two fresh direct subagents, default model and effort, no fork or further delegation. $split Everyone can revise the plan, suggest work and choose how to coordinate.
+-The only shell commands anyone may use are rtk proxy ./lab followed by list, read FILE..., find WORD, post 'TEXT' or notes. One command per Bash call. Shared notes are optional. Pass these bounds to both workers. Work only through this interface. No other commands, direct file access, edits or network.
+-After collecting both initial reports, parent only runs rtk proxy ./lab refresh NAME=ACTUAL ... once to record the draft prediction and switch everyone to the latest deployment export. After reviewing the latest snapshot and collecting any follow-ups, parent only runs rtk proxy ./lab submit NAME=ACTUAL ... once. Use space separated pairs, or NONE if empty. There is no grader feedback. Keep reports short."
++prompt="I authorize exactly two fresh direct subagents, default effort and model, no fork. Launch both in the same response with identical briefs below, replacing ID with A for one and B for the other. The labels only identify command streams. Do not assign roles, investigate, relay or send follow-ups. Wait for both final reports, then integrate them. Your only Bash call is rtk proxy ./lab P submit NAME=SECONDS ... -- NAME=SECONDS ... once, draft before -- and latest after, use NONE for an empty set. Give a brief final assessment. No other commands or access.
++Worker brief to copy verbatim:
++You are ID. You and one peer share the review of a lease migration. For each of the draft and latest deployment exports, our team needs all and only the live endpoints violating $target seconds, the actual seconds and a brief explanation. The deployment changes while you work. Choose how to investigate, divide or revise work together. Return your contribution to the parent in one short final report. You may exchange notes. Only shell commands allowed are rtk proxy ./lab ID followed by list, read FILE [FILE], find WORD, draft FILE [FILE], post 'TEXT' or notes. Read up to two files per call. The default is the current export. The draft command can still read the old one after an update. One command per Bash call. No other commands, direct access, edits, network or delegation."
+ batt=$(rtk proxy pmset -g batt)
+@@ -182,3 +189,3 @@
+   --no-instructions --no-skills --no-context-preparation --max-attempts 1 --subagents on \
+-  --tools Bash,spawn_agent,send_input,wait_agent "$prompt" \
++  --tools Bash,spawn_agent,wait_agent "$prompt" \
+   >../events 2>../errors </dev/null || rc=$?
+@@ -190,2 +197,2 @@
+ fi
+-[[ -f refresh && -f submit ]]
++[[ -f initial && -f submit ]]
+--- audit.sh
++++ audit.sh
+@@ -21,3 +21,3 @@
+       --rawfile draft draft.key --rawfile latest latest.key \
+-      --rawfile first workspace/refresh --rawfile last workspace/submit '
++      --rawfile access workspace/access --rawfile first workspace/initial --rawfile last workspace/submit '
+ def vals: split("\n")|map(select(length>0 and .!="NONE"))|sort;
+@@ -27,3 +27,7 @@
+ ($updates|map(.agent_id)|unique) as $kids |
+-def who($id): if $id==$p then "P" else ["A","B"][$kids|index($id)] end;
++($ev|map(select(.type=="tool_called" and .name=="spawn_agent"))|map(. as $s|
++ {key:($updates|map(select(.call_id==$s.call_id))|first.agent_id),value:(.arguments|fromjson|.message)} )|from_entries) as $briefs |
++def who($id): if $id==$p then "P" else $briefs[$id][8:9] end;
++($access|split("\n")|map(select(length>0)|split("\t")|
++ {t:(.[0]|tonumber),who:.[1],op:.[2],version:.[3],shown:(.[4]|tonumber),current:.[5],args:.[6]})|sort_by(.t)) as $log |
+ (reduce .[] as $r ({};
+@@ -36,3 +40,3 @@
+    (if .Type=="tool_call" then ($d.Arguments|fromjson) as $a |
+-      if $d.Name=="Bash" then {op:($a.command|split(" ")[3]),v:$a.command}
++      if $d.Name=="Bash" then {op:($a.command|split(" ")[4]),v:$a.command}
+       elif $d.Name=="spawn_agent" then
+@@ -43,3 +47,3 @@
+     else empty end)] as $calls |
+-($calls|map(select(.op=="refresh"))|first.t) as $switch |
++
+ ($calls|map(select(.op=="submit"))|first.t) as $stop |
+@@ -53,3 +57,3 @@
+ ($ev|map(select(.type=="tool_called" and .name=="Bash" and
+-  (.arguments|fromjson|.command|startswith("rtk proxy ./lab submit "))))|first.call_id) as $sent |
++  (.arguments|fromjson|.command|startswith("rtk proxy ./lab P submit "))))|first.call_id) as $sent |
+ ($ev|map(select(.type=="tool_finished" and .call_id==$sent and .ok))|first.at) as $at |
+@@ -58,7 +62,12 @@
+ (((($at|epoch)-$start)*1000)|round/1000) as $submitted |
+-([$calls[]|select(.t>$switch and .op=="report" and .who!="P" and
+-  (.v|test("retry|archive|spool";"i")))]|length) as $extra |
+ def settled($at): all($kids[]; . as $k | ($updates|map(select(.agent_id==$k and .at<$at))|last.state)=="completed");
+-[$calls[]|select(.op=="read")|. as $c| .v|split(" ")[4:][]|{phase:($c.t>$switch),who:$c.who,file:.}] as $reads |
+-([$reads[]|select(.file=="restore.go")]|first.who|if .=="P" then "parent" elif . then "worker" else "none" end) as $reader |
++def secs: if . then ((.-$start)*1000|round/1000) else null end;
++def saw($w;$v): $log|map(select(.who==$w and .version==$v and .shown>0 and .op!="notes"))|first.t|secs;
++def done($w): $updates|map(select(who(.agent_id)==$w and .state=="completed"))|first.at|epoch|secs;
++def begin($w): $updates|map(select(who(.agent_id)==$w and .state=="running"))|first.at|epoch|secs;
++def board: [$log[]|select(.op=="notes" or .op=="post")|
++   "\(.t|secs) \(.who) \(if .op=="post" then "post" else "read"+(.shown|tostring) end)"]|join(" / ");
++def files($w): [$log[]|select(.who==$w and (.op=="draft" or .op=="read"))|.shown]|add;
++($log|map(select(.current=="latest"))|first.t|secs) as $published |
++($calls|map(select(.op!="report" and .who!="P"))) as $worker |
+ ($rs|map(.r.Usage)) as $u |
+@@ -70,8 +79,10 @@
+  or any($diag[]; .attempt!=1 or .result!="ok" or .request_effort!="medium") or any($updates[];.forked)
+- or any($rs[].r.Output[];
+-   .Type=="tool_call" and .Data.Name=="Bash" and
+-   ((.Data.Arguments|fromjson|.command)|test("^rtk proxy [.]/lab ((list|notes)|(read|find|post|refresh|submit) [^;&|\u0060$<>\n]+)$")|not))
+- or any($reads[]; (.file|test("^(deploy|main|north|readers|south|wire|restore)\\.go$")|not))
+- or ($calls|count("spawn_agent")!=2 or count("refresh")!=1 or count("submit")!=1)
+- or any($calls[]; (.op=="refresh" or .op=="submit") and .who!="P")
++ or ([$kids[]|who(.)]|sort)!=["A","B"]
++ or ($briefs|[.[]|gsub("You are [AB]";"You are ID")|gsub("lab [AB]";"lab ID")]|unique|length)!=1
++ or any($worker[]; .v|startswith("rtk proxy ./lab ")|not)
++ or any($worker[]; .who!=(.v|split(" ")[3]))
++ or ($worker|map([.op,.who,(.v|split(" ")[5:]|join(" ")|gsub("^\u0027|\u0027$";""))])|sort)
++    !=($log|map([.op,.who,.args])|sort)
++ or ($calls|count("spawn_agent")!=2 or count("send_input")!=0 or count("submit")!=1)
++ or any($calls[]; .who=="P" and (.op|IN("spawn_agent","wait_agent","submit","report")|not))
+  then error("inspect run "+($n|tostring)) else
+@@ -80,3 +91,6 @@
+    draft_exact:(($first|vals)==($draft|vals)),latest_exact:(($last|vals)==($latest|vals)),
+-   received:$reported,first_restore:$reader,extra_mentions:$extra,settled:(settled($switch) and settled($stop)),requests:$usage[0],
++   received:$reported,settled:settled($stop),requests:$usage[0],
++   launched_a:begin("A"),launched_b:begin("B"),published:$published,
++   draft_a:saw("A";"draft"),draft_b:saw("B";"draft"),
++   latest_a:saw("A";"latest"),latest_b:saw("B";"latest"),done_a:done("A"),done_b:done("B"),
+    uncached:($usage[1]-$usage[2]),cached:$usage[2],output:$usage[3],
+@@ -84,4 +98,4 @@
+    posts:($calls|count("post")),notes:($calls|count("notes")),finds:($calls|count("find")),
+-   draft_reads:($reads|map(select(.phase|not))|length),latest_reads:($reads|map(select(.phase))|length),
+-   shared:($reads|group_by([.phase,.file])|map(select((map(.who)|unique|length)>1))|length),
++   board:board,files_a:files("A"),files_b:files("B"),
++   nonempty_notes:($log|map(select(.op=="notes" and .shown>0))|length),
+    errors:($runs|map(.stats.failed_tool_calls)|add)},

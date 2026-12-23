@@ -1,0 +1,208 @@
+//go:build darwin
+
+package main_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/vt"
+	"github.com/creack/pty"
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/run/stream"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/store"
+	"github.com/viktordanov/uah/testing/fakellm"
+)
+
+var (
+	worker203 = flag.String("worker203", "", "absolute path to the study binary")
+	reps203   = flag.Int("reps203", 0, "matched blocks after warmup")
+	codec203  = flag.String("codec203", "default", "Go zstd setting")
+)
+
+const selected203 = "5f0c9a2e-8d4b-4c7a-9e1f-2a3b4c5d6e7f"
+
+// Mirror BenchmarkResumeLibrary with one additional real chat for direct resume.
+func library203(t *testing.T, dir, workspace string) {
+	t.Helper()
+	read := func(p string) []byte { b, e := os.ReadFile(p); require.NoError(t, e); return b }
+	write := func(p string, v any) {
+		b, e := json.Marshal(v)
+		require.NoError(t, e)
+		require.NoError(t, os.WriteFile(p, b, 0600))
+	}
+	sessions := filepath.Join(dir, "sessions")
+	p := filepath.Join(sessions, selected203+".uah.json")
+	var sc session.Sidecar
+	require.NoError(t, json.Unmarshal(read(p), &sc))
+	sc.Source = session.SourceTUI
+	write(p, sc)
+	paths, e := filepath.Glob(filepath.Join(dir, "runs", "*", "summary.json"))
+	require.NoError(t, e)
+	require.Len(t, paths, 1)
+	var sum stream.SummaryDTO
+	require.NoError(t, json.Unmarshal(read(paths[0]), &sum))
+	src := filepath.Dir(paths[0])
+	var req map[string]any
+	require.NoError(t, json.Unmarshal(read(filepath.Join(src, "request.json")), &req))
+	events := read(filepath.Join(src, "events.jsonl"))
+	sid := func(i int) string { return fmt.Sprintf("%08d-2103-4000-8000-%012d", i, i) }
+	for i := range 700 {
+		side := session.Sidecar{Source: session.SourceTUI, Workspace: workspace}
+		if i%4 == 0 {
+			side.Source = session.SourceSubagent
+		}
+		if i%13 == 0 {
+			side.Source = session.SourceReview
+			side.Held = []string{"review findings"}
+		}
+		write(filepath.Join(sessions, sid(i)+".uah.json"), side)
+	}
+	for i := range 2000 {
+		sum.RunID = fmt.Sprintf("run-%06d", i)
+		sum.SessionID = sid(i % 200)
+		sum.StartedAt = time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC)
+		req["session_id"] = sum.SessionID
+		root := filepath.Join(dir, "runs", sum.RunID)
+		require.NoError(t, os.MkdirAll(root, 0700))
+		write(filepath.Join(root, "request.json"), req)
+		write(filepath.Join(root, "summary.json"), sum)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "events.jsonl"), events, 0600))
+	}
+	rows, e := store.Picker(t.Context(), dir)
+	require.NoError(t, e)
+	require.Greater(t, len(rows), 150)
+	t.Logf("visible=%d", len(rows))
+}
+
+func TestForeground203(t *testing.T) {
+	llm := fakellm.New(t, fakellm.Reply{Text: "ZSTD203ANSWER"})
+	e, env := modelEnv(t, llm)
+	env = append(env, "TERM=xterm-256color", "UAH_LLM_MODEL=gpt-6-sol", "TMUX=", "TERM_PROGRAM=")
+	res := uahWith(t, env, "", "exec", "-q", "--session-id", selected203, "-C", e.Workspace, "ZSTD203CHAT")
+	require.Zero(t, res.code, res.stderr)
+	library203(t, e.StateDir, e.Workspace)
+	job := t.TempDir()
+	if *reps203 > 0 {
+		fx := exec.Command(*worker203, "fixture")
+		fx.Dir = job
+		msg, err := fx.CombinedOutput()
+		require.NoError(t, err, string(msg))
+	}
+	const width, height = 128, 42
+	screen := func(em *vt.Emulator) string {
+		var b strings.Builder
+		for y := range height {
+			for x := range width {
+				if c := em.CellAt(x, y); c != nil {
+					b.WriteString(c.Content)
+				}
+			}
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	measure := func(mode string, load string, rep int) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		args := map[string][]string{"new": nil, "picker": {"resume"}, "direct": {"resume", selected203}}[mode]
+		marker := map[string]string{"new": "gpt-6-sol", "picker": selected203[:8], "direct": "ZSTD203ANSWER"}[mode]
+		cmd := exec.CommandContext(ctx, uahBin, args...)
+		cmd.Dir = e.Workspace
+		cmd.Env = append(os.Environ(), env...)
+		master, slave, err := pty.Open()
+		require.NoError(t, err)
+		defer master.Close()
+		defer slave.Close()
+		require.NoError(t, pty.Setsize(master, &pty.Winsize{Rows: height, Cols: width}))
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+		em := vt.NewEmulator(width, height)
+		go func() { _, _ = io.Copy(master, em) }()
+		if c, ok := em.InputPipe().(io.Closer); ok {
+			defer c.Close()
+		}
+		var work *exec.Cmd
+		ended := make(chan time.Time, 1)
+		if load != "idle" {
+			shape, batches := load, 1
+			if load == "stress" {
+				shape, batches = "maps", 4
+			}
+			work = exec.CommandContext(ctx, "/usr/bin/nice", "-n", "10", *worker203, "load", *codec203, shape, strconv.Itoa(batches))
+			work.Dir = job
+			work.Env = append(os.Environ(), "GOMAXPROCS=1")
+			work.Stderr = os.Stderr
+			out, err := work.StdoutPipe()
+			require.NoError(t, err)
+			require.NoError(t, work.Start())
+			in := bufio.NewReader(out)
+			ready, err := in.ReadString('\n')
+			require.NoError(t, err)
+			require.Contains(t, ready, "READY")
+			go func() { _, _ = io.Copy(io.Discard, in); ended <- time.Now() }()
+		}
+		start := time.Now()
+		require.NoError(t, cmd.Start())
+		_ = slave.Close()
+		var shown string
+		buf := make([]byte, 65536)
+		for {
+			n, err := master.Read(buf)
+			if n > 0 {
+				_, _ = em.Write(buf[:n])
+				shown = screen(em)
+			}
+			if strings.Contains(shown, marker) && !strings.Contains(shown, "Opening the session") {
+				break
+			}
+			if err != nil {
+				_ = cmd.Wait()
+				t.Fatalf("%s: %v, got %s", mode, err, strings.Join(strings.Fields(shown), " "))
+			}
+		}
+		elapsed := time.Since(start)
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		go func() { _, _ = io.Copy(io.Discard, master) }()
+		_ = cmd.Wait()
+		require.NoError(t, ctx.Err())
+		var overlap time.Duration
+		if work != nil {
+			overlap = min(elapsed, (<-ended).Sub(start))
+			require.NoError(t, work.Wait())
+			require.Positive(t, int64(overlap))
+		}
+		t.Logf("PAIR %s,%d,%s,%d,%d,%d", mode, rep, load, elapsed.Microseconds(), overlap.Microseconds(), (cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()).Microseconds())
+	}
+	modes := []string{"new", "picker", "direct"}
+	for _, m := range modes {
+		measure(m, "idle", -1)
+	}
+	// Each condition occupies every position once and follows every other
+	// condition once per four blocks. Rotate the foreground order separately.
+	loads := []string{"idle", "nomaps", "maps", "stress"}
+	orders := [][]int{{0, 1, 3, 2}, {1, 2, 0, 3}, {2, 3, 1, 0}, {3, 0, 2, 1}}
+	for i := range *reps203 {
+		for j := range modes {
+			m := (j + i) % len(modes)
+			for _, k := range orders[(i+m)%len(orders)] {
+				measure(modes[m], loads[k], i)
+			}
+		}
+	}
+	require.Len(t, llm.Requests(), 1)
+}

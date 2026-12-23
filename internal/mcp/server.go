@@ -156,30 +156,39 @@ func (m *Manager) stopped(ctx context.Context, s *server, session *sdk.ClientSes
 		return
 	}
 	s.state, s.err, s.settled = StateRestarting, stopped, make(chan struct{})
-	go m.restart(ctx, s)
+	go m.restart(ctx, s, s.settled)
 }
 
 // restart reconnects a server that stopped, waiting longer before each
 // attempt. A server that now asks for a login becomes needs_login.
-func (m *Manager) restart(ctx context.Context, s *server) {
+// A concurrent HTTP renewal can supersede this restart during backoff
+// or while dialing. Only the owner of settled may install a connection.
+func (m *Manager) restart(ctx context.Context, s *server, settled <-chan struct{}) {
 	for {
 		m.mu.Lock()
+		if s.settled != settled {
+			m.mu.Unlock()
+			return
+		}
 		s.restarts++
 		n := s.restarts
 		m.mu.Unlock()
-		if !sleep(ctx, m.restartDelay(n)) {
-			m.settle(s)
-
+		select {
+		case <-settled: // closed or renewed
 			return
+		case <-time.After(m.restartDelay(n)):
 		}
 		c, err := m.dial(ctx, s)
 		m.mu.Lock()
-		var login *LoginError
-		switch {
-		case ctx.Err() != nil: // closed meanwhile
+		if s.settled != settled {
+			m.mu.Unlock()
 			if err == nil {
 				_ = c.session.Close()
 			}
+			return
+		}
+		var login *LoginError
+		switch {
 		case errors.As(err, &login):
 			s.state, s.err = StateNeedsLogin, login
 		case err == nil:
@@ -212,23 +221,6 @@ func (m *Manager) restartDelay(n int) time.Duration {
 	return min(d, maxRestartDelay)
 }
 
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
-func (m *Manager) settle(s *server) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.settleLocked(s)
-}
-
 // settleLocked wakes the calls waiting for a restart or reconnect; the
 // caller holds mu.
 func (m *Manager) settleLocked(s *server) {
@@ -258,20 +250,26 @@ func (m *Manager) reconnect(ctx context.Context, s *server, old *sdk.ClientSessi
 		return nil, fmt.Errorf("failed to reconnect to %s after its session expired: %w", s.name, err)
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var next *sdk.ClientSession
 	switch {
 	case serversCtx.Err() != nil:
-		_ = c.session.Close()
+		err = fmt.Errorf("the MCP server %s is not running", s.name)
+	case s.session != old && s.state == StateReady: // another call reconnected first
+		next = s.session
+	case s.session != old || (s.state != StateReady && s.state != StateRestarting):
+		err = fmt.Errorf("the MCP server %s is %s", s.name, s.state)
+	default:
+		s.restarts = 0         // HTTP session expiry does not consume the crash budget
+		m.up(serversCtx, s, c) //nolint:contextcheck // the servers' lifetime, not the call's
+		m.settleLocked(s)      // supersede any restart scheduled by the old session's watcher
+		m.mu.Unlock()
 
-		return nil, fmt.Errorf("the MCP server %s is not running", s.name)
-	case s.session != old: // another call reconnected first
-		_ = c.session.Close()
-
-		return s.session, nil
+		return c.session, nil
 	}
-	m.up(serversCtx, s, c) //nolint:contextcheck // the servers' lifetime, not the call's
+	m.mu.Unlock()
+	_ = c.session.Close()
 
-	return c.session, nil
+	return next, err
 }
 
 // relogin checks stored logins off the caller's path. A run can wait
@@ -320,6 +318,7 @@ func (m *Manager) checkLogin(ctx context.Context, s *server, auth *storedAuth) {
 		return
 	}
 	s.auth = newStoredAuth(s.name, s.cfg.URL, m.opts)
+	s.restarts = 0
 	s.state, s.err = StateStarting, nil
 	m.mu.Unlock()
 	m.connect(ctx, s)

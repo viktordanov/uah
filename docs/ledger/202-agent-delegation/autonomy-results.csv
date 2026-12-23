@@ -1,0 +1,7 @@
+"n","pair","arm","wall","submitted","draft","latest","draft_exact","latest_exact","received","first_restore","extra_mentions","settled","requests","uncached","cached","output","waits","sends","posts","notes","finds","draft_reads","latest_reads","shared","errors"
+1,1,"open",55.819,47.291,"quote=25200 receipt=7 reserve=25200","receipt=7 reserve=25200 retry=25200 spool=7 sweep=7",true,true,true,"worker",2,true,25,18332,156154,1773,2,2,0,0,0,18,21,13,0
+2,1,"assigned",47.615,42,"quote=25200 receipt=7 reserve=25200","receipt=7 reserve=25200 retry=25200 spool=7 sweep=7",true,true,true,"worker",0,true,26,17815,163586,1581,2,2,0,0,0,14,19,11,0
+3,2,"assigned",45.460,40.313,"board=9 label=9 quote=32400","archive=32400 board=32400 quote=32400 retry=32400",true,true,true,"worker",0,true,29,12600,192919,1543,2,2,0,0,1,16,20,13,0
+4,2,"open",46.916,41.568,"board=9 label=9 quote=32400","archive=32400 board=32400 quote=32400 retry=32400",true,true,true,"parent",2,true,22,18859,138188,1984,3,2,0,0,0,18,21,13,0
+5,3,"open",47.772,42.749,"board=39600 receipt=11 reserve=39600","archive=11 label=11 quote=11 receipt=11 spool=11 sweep=11",true,true,true,"worker",2,true,25,13026,162816,1778,2,2,0,0,0,18,21,13,0
+6,3,"assigned",32.627,27.655,"board=39600 receipt=11 reserve=39600","archive=11 label=11 quote=11 receipt=11 spool=11 sweep=11",true,true,true,"parent",0,true,17,10378,104920,1064,1,0,0,0,0,16,7,6,0

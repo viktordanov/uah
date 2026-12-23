@@ -9,8 +9,7 @@ import (
 // model's model_messages.instructions_template in
 // codex-rs/models-manager/models.json at rust-v0.159.1 (Apache-2.0,
 // Copyright 2025 OpenAI). Codex sends each catalog model its own template;
-// gpt-6.1-sol is uah's default model on openai-codex, and a login still on
-// gpt-6-sol gets the same text. `uah prompts init` writes it as
+// uah keeps one adapted base across models. `uah prompts init` writes the original as
 // system-codex.md, which model_instructions_file can name instead of
 // system.md. It names Codex's tools, not all of which uah has.
 //
@@ -21,7 +20,7 @@ var CodexPrompt string
 // not set: CodexPrompt, modified by uah. default_prompt.diff is the whole
 // change (Apache-2.0 section 4(b)): the identity, the tool names (Bash,
 // SkillUse), questions asked in the final message because uah has no
-// asynchronous question tool, Codex's terminal wording for visuals, and
+// asynchronous question tool, terminal visuals that respect preferences, and
 // the Apps and Plugins sections removed. CodexPrompt stays verbatim, so
 // the diff can be applied again when Codex's template changes.
 // `uah prompts init` writes it as system.md.

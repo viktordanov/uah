@@ -273,7 +273,8 @@ type State struct {
 	quitArmed   time.Time
 	Quitting    bool
 	nextNoticeN int
-	replayPage  int // private namespace for keys generated during background replay
+	noticeTail  string // last eligible notice in the current event sequence
+	replayPage  int    // private namespace for keys generated during background replay
 
 	// ended is how the last run ended, until the user types; runErr is
 	// the live run's first error; seen is, by subagent, the update that

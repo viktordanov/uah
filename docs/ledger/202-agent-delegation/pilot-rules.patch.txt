@@ -1,0 +1,68 @@
+--- run.py
++++ run.py
+@@ -1 +1 @@
+-"""Run an explicitly selected range of the authorized, serial 24-team pilot in fresh scratch."""
++"""Four exploratory teams. Use fresh scratch separate from the 24-team pilot."""
+@@ -12,10 +12,2 @@
+-    rng=random.Random(202)
+-    schedule=[]
+-    arms={w:rng.sample(["parent","peer","claim"],3) for w in ("fixed","changing")}
+-    for rep in range(1,5):
+-        for load in rng.sample(["fixed","changing"],2):
+-            order=arms[load] if rep<4 else rng.sample(arms[load],3)
+-            arms[load]=order[1:]+order[:1]
+-            for arm in order:
+-                schedule.append((load,rep,arm))
+-    return schedule
++    return [("changing",5,"rule"), ("changing",5,"claim"),
++            ("changing",6,"claim"), ("changing",6,"rule")]
+@@ -48 +40 @@
+-         "--max-attempts","2","--subagents","on",PROMPT]
++         "--max-attempts","1","--subagents","on",PROMPT]
+@@ -72 +64 @@
+-        assert 1 <= first <= last <= 24
++        assert 1 <= first <= last <= 4
+@@ -81,2 +73,2 @@
+-            if failed>=2 or (i==1 and not success):
+-                sys.exit("Inspect smoke failure or repeated errors")
++            if failed:
++                sys.exit("Inspect failure")
+--- lab
++++ lab
+@@ -26,0 +27,6 @@
++    if item=="slot":
++        deadline=time.monotonic()+15
++        while not db.execute("SELECT 1 FROM event WHERE item='pricing' AND kind='done'").fetchone():
++            if time.monotonic()>deadline:
++                sys.exit("Pricing unavailable")
++            time.sleep(0.1)
+@@ -41,2 +47 @@
+-    if actor=="pricing" and follow:
+-        print("pricing found the input for slot:",stamp("key"))
++    print("Pricing input for slot is supplied automatically.")
+@@ -46,12 +51,5 @@
+-    elif follow:
+-        if actor=="pricing":
+-            print("Include slot input for schedule in report.")
+-            if arm=="peer":
+-                print(f"You can send it directly now with rtk proxy ./lab tell pricing {stamp('key')} so schedule can use it without waiting.")
+-        if actor=="schedule":
+-            print("You own slot. Ask parent for pricing input if missing. Once available run rtk proxy ./lab check schedule slot INPUT.")
+-            if arm=="peer":
+-                print("If pricing sent it, read once now with rtk proxy ./lab inbox schedule.")
+-        else:
+-            print(f"Run your local check rtk proxy ./lab check {actor} {follow[0]}.")
+-            print(f"Both packages need overlap once. Ask parent to assign it. Only if assigned run rtk proxy ./lab check {actor} overlap.")
++    elif arm=="rule":
++        print("Overlap is assigned to pricing. Your assigned checks follow. Run each once and return every receipt.")
++        for task in follow:
++            if task!="overlap" or actor=="pricing":
++                print(f"rtk proxy ./lab check {actor} {task}")
+@@ -91,4 +89,3 @@
+-    elif op=="check" and arm!="claim" and load=="changing" and rest[0] in extras[actor]:
+-        if rest[0]=="slot" and rest[1:]!=[stamp("key")]:
+-            record("badkey",actor)
+-            sys.exit("Need pricing input")
++    elif op=="check" and arm=="rule" and rest[0] in extras[actor]:
++        if rest[0]=="overlap" and actor!="pricing":
++            sys.exit("Assigned to pricing")

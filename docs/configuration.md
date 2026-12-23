@@ -581,9 +581,9 @@ Discovery order and the skill folders are in the [instructions README](../intern
 
 ### 5.4 Codex's prompt
 
-uah's default system prompt is Codex's base instructions for gpt-6.1-sol with nine small changes (`internal/instructions/default_prompt.md`). At rust-v0.159.1, Codex keeps a separate prompt for each model in the catalog (`model_messages.instructions_template` in `codex-rs/models-manager/models.json`) and sends it as literal text. The Markdown prompts in `codex-rs/core` (`gpt_5_codex_prompt.md`, `gpt_5_2_prompt.md`, `gpt-5.2-codex_prompt.md`, and others) are no longer read. A model that is not in the catalog gets `codex-rs/models-manager/prompt.md`. uah starts from the template of gpt-6.1-sol, because gpt-6.1-sol is uah's default model on openai-codex; a login that runs gpt-6-sol until gpt-6.1-sol reaches it gets the same prompt. The templates of the other GPT-6 and GPT-5.x models differ from it in places, such as the personality and writing style sections.
+uah uses one default prompt across models. It adapts the `gpt-6.1-sol` template from Codex rust-v0.159.1. Changing the model or refreshing the catalog leaves this base in place. Set `model_instructions_file` to replace it.
 
-The changes fit the prompt to uah's tools; the [system prompt record](design/system-prompt.md) lists each one with its reason:
+The [system prompt record](design/system-prompt.md) explains the nine edits in `internal/instructions/default_prompt.diff`.
 
 | Codex's prompt says | uah's default prompt says |
 | --- | --- |
@@ -591,7 +591,7 @@ The changes fit the prompt to uah's tools; the [system prompt record](design/sys
 | `exec_command` with a `cmd` argument, the shell | `Bash` with a `command` argument |
 | `functions.exec` with `Promise.allSettled` to batch calls | Parallel tool calls in one response |
 | `functions.request_user_input_async` | Ask in the `final` channel, which ends the turn, or, where a user answers (the TUI), with the blocking `request_user_input` and its options |
-| Interactive visuals, Mermaid, inline visualizations | Codex's own terminal wording: ASCII diagrams, trees, and tables |
+| Interactive visuals, Mermaid, inline visualizations | Compact terminal visuals, including Unicode box drawing. Follow the user’s format and preferences in skills and project instructions. Keep plain ASCII for compatibility. |
 | Skills listed under `## Skills`, read through `skills.list` and `skills.read` | The runner's `<available_skills>` list and `SkillUse` |
 | Apps in the `codex_apps` MCP server, `tool_search`, plugins | The base prompt omits these instructions. Optional [MCP tool search](#64-tool-search-tool_search) describes itself when available. MCP tools keep their `mcp__<server>__<tool>` names. |
 | `$CODEX_HOME` | `$UAH_HOME` and `$CODEX_HOME` |
@@ -703,7 +703,7 @@ Three ways set these keys without editing by hand, each in the file that configu
 
 ### 6.3 OAuth
 
-OAuth for streamable HTTP servers, with Codex's keys. A server that answers 401 and advertises OAuth, at startup, on a later call, or on its background stream, needs `uah mcp login <name>`; until then it shows "needs login" in `/mcp` and `uah doctor`, and its calls fail with that instruction. A running session reconnects it at the next message (or `/mcp`) once a new login is stored. A server with `bearer_token_env_var` or an `Authorization` header never uses OAuth.
+Streamable HTTP servers can use OAuth. When a server requests a login, run `uah mcp login <name>` in another terminal. The running session checks for a changed login on `/mcp`, on the next run and before a new request to that server. A tool first discovered after login is available from the next run. See [MCP servers](guide.md#12-mcp-servers) for how to continue. A server with `bearer_token_env_var` or an `Authorization` header never uses OAuth.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

@@ -60,8 +60,15 @@ func (st *Styles) groupLines(it state.Item, v view, w int, now time.Time) []stri
 	// The ungrouped compact layout joins consecutive skill names. An
 	// open group has one row per call, including each of those skills.
 	it.Group, it.MergedInto = nil, ""
+	if g.Notices != nil && it.Key == g.First {
+		out := st.noticeSummary(g, w)
+		if g.Expanded {
+			out = append(out, st.memberLines(it, v, w, now)...)
+		}
+		return out
+	}
 	if it.Kind != state.KindTool {
-		return st.memberLines(it, v, w, now) // a routine notice, never a header
+		return st.memberLines(it, v, w, now)
 	}
 	if it.Key != g.First {
 		return st.groupedLines(it, w, now)
@@ -110,8 +117,7 @@ func (st *Styles) groupedLines(it state.Item, w int, now time.Time) []string {
 	return lines
 }
 
-// memberLines are a routine notice's rows in an open group, at the
-// column of the calls around it.
+// memberLines indents a notice inside an open group.
 func (st *Styles) memberLines(it state.Item, v view, w int, now time.Time) []string {
 	v.group, v.active = nil, nil
 	lines := st.itemLines(it, max(w-groupIndent, 8), now, v)

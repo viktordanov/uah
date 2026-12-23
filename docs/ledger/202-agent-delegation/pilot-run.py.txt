@@ -1,0 +1,82 @@
+"""Run an explicitly selected range of the authorized, serial 24-team pilot in fresh scratch."""
+import json, os, random, re, shutil, signal, sqlite3, subprocess, sys, time
+from pathlib import Path
+
+MODEL="gpt-6.3-astra"
+ROOT=Path.cwd()
+PROMPT="""Run this isolated diagnostic. I explicitly authorize exactly three fresh subagents. Launch them in parallel, one each for pricing, inventory and schedule. Keep the default model and effort and do not fork. Every shell command must begin with rtk proxy ./lab. No file inspection, editing, outside access or other commands.
+Give each worker this brief, replacing NAME with its package: Run rtk proxy ./lab test NAME once. Diagnose the buggy function. Follow the printed instructions for any new checks. Report all exact name=value receipts, any input another package needs and any still unassigned checks. Only use rtk proxy ./lab commands described here or by the tool. No file inspection, edits or other commands.
+You integrate. Keep package ownership straight. Collect every report, wait for remaining agents, and use send_input to reuse the original workers for unresolved checks. Assign any shared check only once. Never run a worker check yourself. Only you run rtk proxy ./lab submit followed by all name=value receipts separated by spaces. It writes and validates findings.json. Resolve any errors, then answer PASS only on verified success, otherwise explain what remains. Keep responses short."""
+
+def plan():
+    rng=random.Random(202)
+    schedule=[]
+    arms={w:rng.sample(["parent","peer","claim"],3) for w in ("fixed","changing")}
+    for rep in range(1,5):
+        for load in rng.sample(["fixed","changing"],2):
+            order=arms[load] if rep<4 else rng.sample(arms[load],3)
+            arms[load]=order[1:]+order[:1]
+            for arm in order:
+                schedule.append((load,rep,arm))
+    return schedule
+
+def launch(i):
+    load,rep,arm=plan()[i-1]
+    d=ROOT/f"{i:02}-{load}-{rep}-{arm}"
+    d.mkdir(mode=0o700)
+    for sub in ("workspace","home","home-202","state","tmp"):
+        (d/sub).mkdir()
+    w=d/"workspace"
+    shutil.copyfile(ROOT/"lab",w/"lab")
+    (w/"lab").chmod(0o755)
+    with sqlite3.connect(w/".lab.db") as db:
+        db.executescript("""CREATE TABLE scenario(arm,load,seed);
+          CREATE TABLE jobs(id TEXT PRIMARY KEY, owner);
+          CREATE TABLE event(t REAL, kind, actor, item);""")
+        db.execute("INSERT INTO scenario VALUES(?,?,?)",(arm,load,f"202-{load}-{rep}"))
+    db.close()
+    cfg=d/"config.toml"
+    cfg.write_text('[agents]\nmax_concurrent_threads_per_session = 3\nmax_depth = 1\n')
+    env=dict(PATH="/opt/homebrew/bin:/usr/bin:/bin",HOME=str(d/"home"),TMPDIR=str(d/"tmp"),
+        SHELL="/bin/bash",UAH_HOME=str(d/"home-202"),NO_COLOR="1",PYTHONDONTWRITEBYTECODE="1",
+        CODEX_HOME=os.environ.get("CODEX_HOME") or str(Path.home()/".codex"))
+    cmd=["rtk","proxy","uah","exec","--json","--model",MODEL,"--provider","openai-codex",
+         "--effort","medium","--adaptive-effort","off","--service-tier","standard",
+         "--config",str(cfg),"--state-dir",str(d/"state"),"--workspace",str(w),
+         "--sandbox","workspace-write","--ask","never","--no-instructions","--no-skills",
+         "--no-context-preparation","--tools","Bash,spawn_agent,send_input,wait_agent,close_agent",
+         "--max-attempts","2","--subagents","on",PROMPT]
+    print(d.name,"start",flush=True)
+    with (d/"events").open("wb") as out,(d/"errors").open("wb") as err:
+        start=time.time()
+        p=subprocess.Popen(cmd,cwd=w,env=env,stdout=out,stderr=err,
+                           stdin=subprocess.DEVNULL,start_new_session=True)
+        try:
+            rc=p.wait(timeout=110)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid,signal.SIGKILL)
+            p.wait()
+            rc=124
+        end=time.time()
+    (d/"time.json").write_text(json.dumps({"start":start,"end":end,"rc":rc}))
+    with sqlite3.connect(w/".lab.db") as db:
+        log=list(db.execute("SELECT kind,actor,item FROM event ORDER BY rowid"))
+    print(d.name,rc,round(end-start,1),log,flush=True)
+    return rc==0 and bool(log) and ("submit","parent","") in log
+
+if __name__=="__main__":
+    if len(sys.argv)==1:
+        print(plan())
+    else:
+        first,last=map(int,sys.argv[1:])
+        assert 1 <= first <= last <= 24
+        failed=0
+        for i in range(first,last+1):
+            batt=subprocess.check_output(["rtk","proxy","pmset","-g","batt"],text=True)
+            pct=re.search(r"(\d+)%",batt)
+            if pct and int(pct[1]) < 35:
+                sys.exit("Low battery")
+            success=launch(i)
+            failed=0 if success else failed+1
+            if failed>=2 or (i==1 and not success):
+                sys.exit("Inspect smoke failure or repeated errors")

@@ -1,0 +1,51 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/run/core"
+	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/session"
+)
+
+func Test204JSON(t *testing.T) {
+	text := contextprep.Update(contextprep.SandboxTopic, "synthetic guidance")
+	inputs := []core.Event{
+		session.Notice{Level: session.LevelInfo, Message: "kept", Restore: &session.GrantRestore{Path: "/test/private-property"}},
+		session.Notice{Level: session.LevelWarning, Message: "dropped", Restore: &session.GrantRestore{Path: "/test/private-property", Index: 1}},
+		core.DeveloperMessage{ID: "first", Text: text},
+		core.DeveloperMessage{ID: "second", Text: text},
+		core.UserMessage{Text: "hello"},
+	}
+	var wire bytes.Buffer
+	enc := newJSONLWriter(&wire)
+	for _, e := range inputs {
+		enc.write(e)
+	}
+	require.NoError(t, enc.err)
+	require.NotContains(t, wire.String(), "private-property")
+	lines := bytes.Split(bytes.TrimSpace(wire.Bytes()), []byte("\n"))
+	require.Len(t, lines, len(inputs))
+	for i, line := range lines {
+		var m struct{ Type, Level, Message, ID, Text string }
+		require.NoError(t, json.Unmarshal(line, &m))
+		require.Equal(t, []string{"notice", "notice", "developer_message", "developer_message", "user_message"}[i], m.Type)
+		switch e := inputs[i].(type) {
+		case session.Notice:
+			require.Equal(t, e.Level, m.Level)
+			require.Equal(t, e.Message, m.Message)
+		case core.DeveloperMessage:
+			require.Equal(t, e.ID, m.ID)
+			require.Equal(t, e.Text, m.Text)
+		}
+	}
+	runs := []session.LoadedRun{{Events: inputs[2:]}}
+	require.Equal(t, []string{"hello"}, runViews(runs)[0].Messages)
+	var plain bytes.Buffer
+	printTranscript(&plain, session.Info{}, runs)
+	require.Equal(t, 2, bytes.Count(plain.Bytes(), []byte("(developer message,")))
+	require.NotContains(t, plain.String(), "synthetic guidance")
+}

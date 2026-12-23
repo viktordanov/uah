@@ -118,3 +118,35 @@ func TestSetup_ModelInstructionsFileFromTheProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(res.Options.Settings.SystemPrompt, "PROJECT-PROMPT\n\n"+instructions.EnvironmentOpen), res.Options.Settings.SystemPrompt)
 }
+
+// The base sets terminal defaults. Project instructions and a mentioned
+// skill carry the user's actual preferences into the same model request.
+func TestSetup_VisualizationPreferences(t *testing.T) {
+	e, in := setupEnv(t)
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	const project = "Use connected box-drawing trees for directory layouts."
+	const skill = "Draw branch histories with ├── and └──."
+	writeFile(t, filepath.Join(e.Workspace, "AGENTS.md"), project)
+	writeFile(t, filepath.Join(e.Workspace, ".agents", "skills", "branches", "SKILL.md"),
+		"---\nname: branches\ndescription: Show a branch tree\n---\n"+skill+"\n")
+	llm := fakellm.New(t, fakellm.Reply{Text: "ok"})
+	in.Provider, in.Model, in.BaseURL = "openai", "gpt-test", llm.URL
+	res, err := app.Setup(t.Context(), in, io.Discard)
+	require.NoError(t, err)
+	s, err := session.Open(t.Context(), res.Engine, res.Options)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	_, err = s.Submit("Show $branches in plain ASCII this time.")
+	require.NoError(t, err)
+	waitFinished(t, s)
+
+	reqs := llm.Requests()
+	require.Len(t, reqs, 1)
+	req := reqs[0]
+	assert.Contains(t, req.System, "Unicode box-drawing")
+	assert.Contains(t, req.System, "plain ASCII")
+	assert.NotContains(t, req.System, "Use only ASCII characters in visuals")
+	assert.Contains(t, req.System, project)
+	assert.Contains(t, strings.Join(req.DeveloperTexts, "\n"), skill)
+	assert.Contains(t, req.UserTexts, "Show $branches in plain ASCII this time.")
+}

@@ -27,7 +27,7 @@ import (
 // This way copying a fork, interrupting a write, and hiding a range on
 // rewind all move the fingerprints with the corresponding messages.
 const (
-	preparedID   = "uah-context-v1:"
+	preparedID   = contextprep.MessageIDPrefix
 	liveBaseline = "live-"
 )
 

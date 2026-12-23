@@ -5,13 +5,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/viktordanov/uah-core/run/core"
 
 	"github.com/viktordanov/uah/internal/approval"
 	"github.com/viktordanov/uah/internal/contextprep"
+	"github.com/viktordanov/uah/internal/engine"
+	"github.com/viktordanov/uah/internal/session"
+	"github.com/viktordanov/uah/internal/tui/state"
 	"github.com/viktordanov/uah/testing/fakellm"
 )
 
@@ -48,6 +54,100 @@ func TestPreparedContextRewindFirstTask(t *testing.T) {
 			assert.Equal(t, []string{"check docs/guide.md"}, last.UserTexts)
 		})
 	}
+}
+
+func TestPreparedRewindKeepsSessionCorrectionsInTranscript(t *testing.T) {
+	ok := fakellm.Reply{Text: "done"}
+	e := newEnv(t, ok, ok, ok)
+	cfg := preparedConfig(e)
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	send(t, s, ev, "first")
+	id := s.ID()
+	require.NoError(t, s.Close())
+
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "old API rules")
+	settings = settings.WithMode(approval.ModeReadOnly)
+	s, ev = preparedSession(t, cfg, settings, id)
+	msg := send(t, s, ev, "check api/main.go")
+	var permissions, directory string
+	for _, evt := range ev.all {
+		if m, ok := evt.(core.DeveloperMessage); ok {
+			switch topic := contextprep.Topic(m.Text); topic {
+			case contextprep.SandboxTopic:
+				permissions = "msg:" + m.ID
+			default:
+				if contextprep.IsTaskUpdate(m.Text) {
+					directory = "msg:" + m.ID
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, permissions)
+	require.NotEmpty(t, directory)
+	require.NoError(t, s.Rewind(msg))
+	ev.until("rewound", isA[engine.Rewound])
+	require.NoError(t, s.Close())
+	runs, err := session.Load(e.StateDir, id)
+	require.NoError(t, err)
+	view, _ := state.Reduce(state.New(time.Now()), state.HistoryLoaded{SessionID: id, Runs: runs})
+
+	// The following request and the transcript must agree about the task.
+	s, ev = preparedSession(t, cfg, settings, id)
+	send(t, s, ev, "unrelated")
+	req := e.llm.Requests()
+	require.Len(t, req, 3)
+	require.Contains(t, strings.Join(req[1].DeveloperTexts, "\n"), "old API rules")
+	for _, text := range req[2].DeveloperTexts {
+		require.NotContains(t, text, "old API rules")
+	}
+	require.Negative(t, view.Order("msg:"+msg))
+	i := view.Order(permissions)
+	require.GreaterOrEqual(t, i, 0)
+	require.Nil(t, view.ToolGroup(&view.Items[i]))
+	require.Negative(t, view.Order(directory), "task rules persisted in transcript after leaving the model context")
+}
+
+func TestPreparedRewindBatchDropsOnlyTaskRules(t *testing.T) {
+	gate := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(gate) })
+	defer finish()
+	e := newEnv(t, fakellm.Reply{Text: "initial", Gate: gate}, fakellm.Reply{Text: "batch"}, fakellm.Reply{Text: "edited"})
+	ruleFile(t, e.Workspace, "api/AGENTS.md", "old API rules")
+	cfg := preparedConfig(e)
+	settings := e.settings().WithMode(approval.ModeWorkspace)
+	s, ev := preparedSession(t, cfg, settings, "")
+	id := s.ID()
+	_, err := s.Submit("wait")
+	require.NoError(t, err)
+	waitSeen(t, e.llm, 1)
+	first, err := s.SendWithContext("keep this", len("keep this"), session.SendAfterRun)
+	require.NoError(t, err)
+	last, err := s.Submit("inspect api/main.go")
+	require.NoError(t, err)
+	finish()
+	ev.finished()
+	ev.finished()
+	ev.idle()
+	var rule string
+	for _, evt := range ev.all {
+		if m, ok := evt.(core.DeveloperMessage); ok && contextprep.IsTaskUpdate(m.Text) {
+			rule = "msg:" + m.ID
+		}
+	}
+	require.NotEmpty(t, rule)
+	require.NoError(t, s.Rewind(last.ID))
+	ev.until("rewound", isA[engine.Rewound])
+	require.NoError(t, s.Close())
+	runs, err := session.Load(e.StateDir, id)
+	require.NoError(t, err)
+	view, _ := state.Reduce(state.New(time.Now()), state.HistoryLoaded{SessionID: id, Runs: runs})
+	require.Negative(t, view.Order("msg:"+last.ID))
+	kept := view.Order("msg:" + first.ID)
+	require.GreaterOrEqual(t, kept, 0)
+	require.Equal(t, "keep this", view.Items[kept].Text)
+	require.Equal(t, "msg:"+first.ID, view.PromptAt(kept).Key)
+	require.Negative(t, view.Order(rule), "the earlier queued prompt must not strand the task rules")
 }
 
 func TestPreparedContextInterruptedBeforeProjectCorrection(t *testing.T) {

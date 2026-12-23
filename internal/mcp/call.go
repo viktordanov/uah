@@ -69,12 +69,13 @@ func (m *Manager) send(ctx context.Context, s *server, fn func(*sdk.ClientSessio
 	}
 	err = fn(session)
 	if ctx.Err() == nil && errors.Is(err, sdk.ErrSessionMissing) {
-		next, reconnectErr := m.reconnect(ctx, s, session)
-		if reconnectErr != nil {
-			return reconnectErr
+		// Initialize itself can require a new login. Keep the old
+		// session for the identity check if the new one never opened.
+		var next *sdk.ClientSession
+		if next, err = m.reconnect(ctx, s, session); err == nil {
+			session = next
+			err = fn(session)
 		}
-		session = next
-		err = fn(session)
 	}
 	if errors.Is(err, sdk.ErrConnectionClosed) {
 		// The SDK reports the same error before a write and after a
@@ -96,16 +97,16 @@ func (m *Manager) send(ctx context.Context, s *server, fn func(*sdk.ClientSessio
 	return err
 }
 
-// needsLogin marks a running server needs_login when it answered a call
-// with a 401, as a 401 at startup does, so /mcp and `uah doctor` say to log
-// in and later calls fail at once.
+// needsLogin retires the rejected session. The SDK can also notify its
+// watcher of a lost HTTP session before renewal reports the login error.
 func (m *Manager) needsLogin(ctx context.Context, s *server, session *sdk.ClientSession, login *LoginError) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s.state != StateReady || s.session != session {
+	if m.closed || s.session != session || (s.state != StateReady && s.state != StateRestarting) {
 		return
 	}
 	s.state, s.err = StateNeedsLogin, login
+	m.settleLocked(s)
 	m.opts.Logger.LogAttrs(ctx, slog.LevelWarn, "MCP server needs a login",
 		slog.String("server", s.name),
 		slog.Any("err", login))
@@ -122,12 +123,19 @@ func (m *Manager) find(name string) (*server, error) {
 	return nil, fmt.Errorf("the MCP server %s is not running", name)
 }
 
-// await returns the server's session once it can take requests: at once
-// when it is ready, after the restart or reconnect under way, or never
-// when it failed or needs a login. ctx bounds the wait.
+// await waits for a usable session within the request's timeout. A new
+// request can pick up an external login even in the middle of a run.
+// Check at most once so unchanged credentials return the original error.
 func (m *Manager) await(ctx context.Context, s *server) (*sdk.ClientSession, error) {
+	checked := false
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		m.mu.Lock()
+		if !checked && !m.closed && m.reloginLocked(s) != nil {
+			checked = true
+		}
 		state, serr, session, settled := s.state, s.err, s.session, s.settled
 		closed := m.closed
 		m.mu.Unlock()

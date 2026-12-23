@@ -8,6 +8,10 @@ import (
 	"strings"
 )
 
+// MessageIDPrefix marks developer inputs prepared by uah. Their suffixes
+// are opaque to the UI.
+const MessageIDPrefix = "uah-context-v1:"
+
 // The topics of the developer messages that correct a prepared context.
 // Each correction stands on its own, so a compaction needs only the latest
 // per topic. Path-specific instructions have one topic per directory.

@@ -1,6 +1,6 @@
 # The system prompt
 
-Status: built (ledger items 63, 66, and 118). The package READMEs hold the current contract; this record keeps the research and the decisions.
+Status: built (ledger items 63, 66, 118 and 200). The package READMEs hold the current contract; this record keeps the research and the decisions.
 
 Ledger item 63: uah's default base instructions are Codex's prompt with only the changes uah needs, and Codex's `<environment_context>` block ends the system prompt. Item 66 moved the base from gpt-6-sol's template at Codex rust-v0.156.1 to gpt-6.1-sol's at rust-v0.159.1 (see [The move to gpt-6.1-sol](#the-move-to-gpt-61-sol)).
 
@@ -22,13 +22,13 @@ The runner's context builder (`harness/contextbuilder/builder.go`, `SetSystemPro
 2. The skill preamble and the `<available_skills>` block, only when the workspace has skills.
 3. uah's `SystemPrompt` (`instructions.HostPrompt`): the base instructions, then `# Project instructions` and the AGENTS.md files, then `<environment_context>`.
 
-Codex sends the model's template in the Responses `instructions` field, and sends AGENTS.md, the environment context, the permissions, and the collaboration mode as separate developer or user messages. uah puts all of it in one system message, in the same order.
+Codex sends the model's template in the Responses `instructions` field, and sends AGENTS.md, the environment context, the permissions, and the collaboration mode as separate developer or user messages. uah-core v0.16.0 puts the base, startup project files and environment in the system message. [Prepared context](../context-preparation.md) can add scoped instructions and permission changes later.
 
-The base instructions are, in order of precedence: the file that `model_instructions_file` names, else `instructions.DefaultPrompt`. Before this item the default was the runner's host prompt, about 50 tokens ("You are an AI agent running inside an isolated sandbox container"). The default is about 4,400 tokens (about 3,700 before item 66, 4,300 before item 118). The runner sends the same prefix with every request, so it is cached after the first one.
+The base instructions are, in order of precedence: the file that `model_instructions_file` names, else `instructions.DefaultPrompt`. Before this item the default was the runner's host prompt, about 50 tokens ("You are an AI agent running inside an isolated sandbox container"). The default is about 4,400 tokens (about 3,700 before item 66, 4,300 before item 118). The stable prefix allows a provider to reuse cached input. The [child cache measurements](subagents.md) show that hits can be partial.
 
 ## The prompt
 
-`internal/instructions/default_prompt.md` is `codex_prompt.md` (gpt-6.1-sol's `model_messages.instructions_template` in `codex-rs/models-manager/models.json` at rust-v0.159.1, word for word) with the nine hunks of `default_prompt.diff`. A test applies the diff to Codex's text and requires the default exactly, so the prompt cannot drift from this table. Size: 21,779 bytes before, 19,729 after.
+`internal/instructions/default_prompt.md` is `codex_prompt.md` (gpt-6.1-sol's `model_messages.instructions_template` in `codex-rs/models-manager/models.json` at rust-v0.159.1, word for word) with the nine hunks of `default_prompt.diff`. A test applies the diff to Codex's text and requires the default exactly, so the prompt cannot drift from this table. The original is 21,779 bytes. Item 200 changed the adapted prompt from 19,729 to 19,592 UTF-8 bytes.
 
 Risk **low** means that the change renames or deletes text about a mechanism that uah does not have. **Medium** means that it changes behavior the model was tuned with.
 
@@ -38,8 +38,8 @@ Risk **low** means that the change renames or deletes text about a mechanism tha
 | 2 | `@@ -22,3` | Autonomy and persistence | "ask the user for clarification while continuing independent work" becomes "... in your final message" | Without an asynchronous question tool, a question can only go in the final message, which ends the run. Otherwise the model could ask in commentary and keep going, and the user would never get a chance to answer | medium |
 | 3 | `@@ -28,3` | Personality | "As Codex" becomes "As uah" | Follows hunk 1 | low |
 | 4 | `@@ -66,3` | Working with the user | The `request_user_input_async` paragraph is replaced by uah's text of item 63: ask in the `final` channel; ask early only when most of the work depends on the answer, else finish the independent work first; for optional clarification, proceed with a stated assumption. Item 118 adds the blocking `request_user_input` tool: when it is available and the answer is a choice between a few plausible options, ask with it instead, at the end of the independent work or when the agent cannot proceed, never for permission or for files. The guidance on multiple-choice questions and bundling stays word for word | uah has no asynchronous question tool, and does not want one. The 60-second wait, "Elapsed time is not an answer", and "Do NOT ask the user to upload files ... using this tool" depend on it. Codex's blocking tool is offered only where a user answers (the TUI), so the text says "when available" and the prompt stays the same everywhere; with the tool turned off (`[tools.experimental_request_user_input] enabled = false`), `instructions.WithoutQuestionTool` gives back item 63's text ([questions](questions.md)) | medium, the riskiest: it changes when the model stops to ask |
-| 5 | `@@ -105,3` | Visualizations | Deletes "Prefer interactive visuals when explaining ..." and the line's trailing space | uah draws Markdown only, with no interactive surface | low |
-| 6 | `@@ -109,3` | Visualizations | The Mermaid and inline-visualization sentence becomes Codex's own terminal text, `TERMINAL_VISUALIZATION_INSTRUCTIONS` in `codex-rs/tui/src/terminal_visualization_instructions.rs`, word for word | uah shows a Mermaid block as code. Codex's TUI appends this text behind the `terminal_visualization_instructions` feature | low |
+| 5 | `@@ -105,3` | Visualizations | Use visuals when they help, even without an explicit request | The terminal displays static text | low |
+| 6 | `@@ -109,3` | Visualizations | Use compact terminal visuals. Follow the user’s format, then skill and project preferences. Allow Unicode box drawing and keep plain ASCII for compatibility | Codex’s optional terminal addendum required ASCII twice. Item 200 removes both restrictions so a requested tree can use connected branches. | low |
 | 7 | `@@ -116,9` | Rules for getting work done | (a) The two `functions.exec` / `Promise.allSettled` bullets become one: "Batch independent searches and reads as parallel tool calls in one response". (b) `exec_command` / `cmd` becomes `Bash` / `command`. (c) `$UAH_HOME` joins `$CODEX_HOME` | (a) Codex runs gpt-6-sol and gpt-6.1-sol in `tool_mode = "code_mode_only"`; uah offers plain function tools, which the runner runs in parallel. (b) The runner's tool is `Bash` with `command`. (c) uah's home variable; `$CODEX_HOME` stays, because uah still reads `~/.codex` | low |
 | 8 | `@@ -131,3` | Using skills | "listed in the "## Skills" section" becomes "listed in the `<available_skills>` block at the start of these instructions" | Where the runner puts the list | low |
 | 9 | `@@ -149,25` | How to use skills; Apps; Plugins | `skills.list` / `skills.read` becomes "call `SkillUse` with its exact name, or read its `SKILL.md`"; the `skill://` sentence, the `# Apps (Connectors)` and `# Plugins` sections, and the template's closing blank line are deleted | uah has no orchestrator skills, no `codex_apps` MCP server, no `tool_search`, and no plugins. MCP tools keep their `mcp__server__tool` names, which the model sees in the tool list | low |
@@ -68,7 +68,7 @@ Item 66 took Codex rust-v0.159.1's template for gpt-6.1-sol, uah's new default m
 
 Every hunk still applies with the same change. Hunks 2 and 3 swapped places, hunk 5 also drops the trailing space of its line, and hunk 9 also drops the closing blank line. No hunk needed new wording. The new text mentions "skill or plugin" twice outside the deleted `# Plugins` section; uah keeps it, since the permission rule reads correctly with skills alone.
 
-A login whose model list does not have gpt-6.1-sol yet runs gpt-6-sol with gpt-6.1-sol's prompt. Codex would send gpt-6-sol's own template; uah keeps one default prompt, and the difference is the writing guidance above.
+At the time of item 66, logins without gpt-6.1-sol ran gpt-6-sol with the same adapted prompt.
 
 ## The environment context
 
@@ -92,21 +92,23 @@ Codex's block can also carry `<filesystem>` (the sandbox's permission profile), 
 
 **Placement.** Codex sends the block as a user message after the AGENTS.md message, when a thread starts, and sends a new block when a value changes, such as the date after midnight (`render_diff`). Appending is cache-friendly for Codex, because the history grows at the end. uah has one system message and no hidden context messages: a user message would appear in the transcript, in `uah sessions`, as a session's first prompt, and in what compaction keeps. So the block goes at the end of the system message, after the AGENTS.md files, which keeps Codex's order.
 
-**When the values are taken.** `app.Setup` takes them once, when the session opens. Every request of the session then sends the same system message, and the prompt cache holds. A session that runs past midnight keeps its first date, where Codex would tell the model the new one. A resume on a later day takes the new date, which changes the system message once; a cache that old has usually expired anyway.
+**When the values are taken.** `app.Setup` takes them once, when the session opens. The session keeps the same environment block for later requests. A session that runs past midnight keeps its first date, where Codex would tell the model the new one. A resume on a later day takes the new date, which changes the system message once; a cache that old has usually expired anyway.
 
 The block follows `model_instructions_file` too, and it stays with `--no-instructions`, as Codex's `include_environment_context` is separate from AGENTS.md. `/context` counts it as the system prompt (`contextusage.splitSystem` cuts it off before splitting the files).
 
 ## Subagents
 
-A child gets its parent's system prompt, environment included, byte for byte, so its requests reuse the parent's prompt cache. One note from Codex's `multi_agent.role.subagent` text (`instructions.SubagentNote`) follows the task in its first message, as Codex puts role text in developer instructions rather than in the base instructions:
+A child gets its parent's system prompt, environment included, byte for byte, so the provider can reuse matching input. One note from Codex's `multi_agent.role.subagent` text (`instructions.SubagentNote`) follows the task in its first message, as Codex puts role text in developer instructions rather than in the base instructions:
 
 > When you provide a response in the final channel, that content is immediately delivered back to your parent agent.
 > In addition, your final answer may be read by a human, so ensure it is legible.
 
-A role's instructions follow the system prompt. The rest of Codex's role text names Codex's v2 tools (`followup_task`, `send_message`), which uah does not offer. A fork gets no note: its history and system prompt are its parent's, so that its first request reuses the parent's prompt cache (`internal/agents/fork_test.go`). `TestParity_ChildSharesTheParentsSystemPrompt` pins the same prompt and the note.
+A role's instructions follow the system prompt. The rest of Codex's role text names Codex's v2 tools (`followup_task`, `send_message`), which uah does not offer. A fork gets no note: its history and system prompt are its parent's, which preserves the parent’s prefix (`internal/agents/fork_test.go`). `TestParity_ChildSharesTheParentsSystemPrompt` pins the same prompt and the note.
 
 ## Decisions
 
+- **One base for all models.** Item 200 compared [Codex rust-v0.179.0](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/models-manager/models.json). The newer gpt-6.1-sol changes fall inside the skill section uah replaces. The gpt-6.3-astra template assumes different tools and a richer display. Keep the existing base and test individual changes against uah’s tools.
+- **Terminal visuals.** The [Codex TUI addendum](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/tui/src/terminal_visualization_instructions.rs) supplied both ASCII constraints. uah now respects a user’s requested format, including plain ASCII. `TestSetup_VisualizationPreferences` checks the base, project file, skill and request together.
 - **The identity is "uah"** (hunks 1 and 3). Dropping them keeps "Codex"; they have no effect on tools.
 - **No `request_user_input_async`** (hunks 2 and 4). The owner does not want the tool, so the model asks in its final message, or, where a user answers, with Codex's blocking `request_user_input` (item 118, [questions](questions.md)), which ends the model's turn until the answers arrive.
 - **The environment in the system message**, fixed at session start, as above.

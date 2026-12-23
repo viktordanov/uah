@@ -28,12 +28,12 @@ Paths are relative to the uah state directory, which defaults to `~/.uah`. The [
 
 | Path | Written by | Contents | Role |
 | --- | --- | --- | --- |
-| `sessions/<id>.session.jsonl` | the runner | Every input, turn, model response, and tool status of a session, append-only, and operation records with each operation's latest state. uah's embedded engine (`checkpointStore`) writes a command's `process` and `read_out` states only, the phases a resume cannot repeat, and its terminal state after the tool status that carries it, without the output the status already has, and syncs the file in groups (below) | The conversation. The runner replays it on resume. |
+| `sessions/<id>.session.jsonl` | the runner | Every input, turn, model response, and tool status of a session, appended during runs, and operation records with each operation's latest state. uah's embedded engine (`checkpointStore`) writes a command's `process` and `read_out` states only, the phases a resume cannot repeat, and its terminal state after the tool status that carries it, without the output the status already has, and syncs the file in groups (below) | The conversation. The runner replays it on resume. |
 | `sessions/operations/<id>/<op>/out`, `err` | the runner | Full output of each background command | Tool output |
 | `sessions/<id>.checkpoint.json` | the embedded engine | A validated projection through a durable compaction cursor | Speeds up request reconstruction. The log remains authoritative. See [checkpoint replay](../../internal/engine/README.md#resuming-a-compacted-session) |
 | `sessions/<id>.lock` | uagent | An advisory lock while a run is live | Keeps one runner per session |
 | `runs/<run-id>/request.json` | uagent | The request sent to the runner | Run record |
-| `runs/<run-id>/events.jsonl` | uagent | The runner's stdout, byte for byte | Run record; the harness rebuilds transcripts from these |
+| `runs/<run-id>/events.jsonl` | uagent | The runner’s stdout as recorded, subject to explicit usage cleanup below | Run record; the harness rebuilds transcripts from these |
 | `runs/<run-id>/summary.json` | uagent | Status (`running` until the run ends), settings, statistics, answer | Run record; history lists read these |
 | `runs/<run-id>/stderr.log` | uagent | The runner's stderr | Diagnostics |
 | `sessions/<id>.uah.json` | uah | Where the session started, recorded as `tui`, `run`, `review` or `subagent` with its `parent` | Shows `uah review` parents under Reviews, hides `uah exec` sessions and subagents from the picker, and puts subagents under their parent in `uah sessions` |
@@ -47,6 +47,8 @@ Paths are relative to the uah state directory, which defaults to `~/.uah`. The [
 | `cache/picker-v1` | uah | Fingerprints of skipped picker entries | Lets the [interactive picker](../../internal/session/README.md#files-and-history) skip unchanged hidden or empty entries. Deleting the file clears the cache |
 | `logs/uah-tui.log` | uah | TUI diagnostics | Diagnostics |
 | `history.jsonl` (in the home, also with `--state-dir`) | uah (TUI) | One line per prompt sent, in Codex's format, private (0600) and capped by `[history] max_bytes` | ↑ and ctrl+r recall it; see [prompt history](prompt-history.md) |
+
+**Historical usage cleanup.** [`uah sessions prune --usage-items`](../guide.md#54-list-search-and-delete-sessions) previews the bytes occupied by raw `attribution.items` maps in both logs. Use `--dry-run` to preview without a prompt. A terminal asks before replacing files. Noninteractive use requires `--delete` to write. It preserves sequence numbers, messages, `request_fields.tools` and run totals. [uah-core v0.16.1](https://github.com/viktordanov/uah-core/releases/tag/v0.16.1) omits these maps from new session and event records in both runners. The [cleanup trial](201-usage-prune/verification.md) covers existing logs. Readers that use byte offsets must validate their file before reuse.
 
 ### Checkpoint resume
 

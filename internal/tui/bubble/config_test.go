@@ -70,7 +70,7 @@ func TestTUI_ConfigSavesToTheUserFile(t *testing.T) {
 	dr.key(term.KeyEnter, 0)
 	dr.typeText("50000")
 	dr.key(term.KeyEnter, 0)
-	dr.waitFor("saved model_auto_compact_token_limit = 50000")
+	dr.waitFor("▸ 2 config changes · Mouse, Auto-compact token limit")
 	dr.waitFor("50000")
 
 	data, err := os.ReadFile(d.path)
@@ -109,11 +109,11 @@ func TestTUI_ConfigTranscript(t *testing.T) {
 		dr.waitFor("› " + row)
 	}
 	dr.key(term.KeySpace, 0)
-	dr.waitFor("saved transcript.fold_runs = false")
+	dr.waitFor("▸ 2 config changes · Group tool calls, Fold finished runs")
 	dr.key(term.KeyDown, 0)
 	dr.waitFor("› Pin prompt")
 	dr.key(term.KeySpace, 0)
-	dr.waitFor("saved transcript.pin_prompt = false")
+	dr.waitFor("▸ 3 config changes · Group tool calls, Fold finished runs, Pin prompt")
 	dr.key(term.KeyEscape, 0)
 	dr.waitFor("READ           a.txt")
 	assert.NotContains(t, dr.view(), "Ran 2 commands")

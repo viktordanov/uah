@@ -229,6 +229,7 @@ func (s *State) onRewound(e engine.Rewound) {
 	if !ok {
 		return
 	}
+	prompt := s.Items[i].Kind == KindUser
 	for _, it := range s.Items[i:] {
 		s.countRunningShell(&it, -1)
 		delete(s.index.keys, it.Key)
@@ -236,7 +237,10 @@ func (s *State) onRewound(e engine.Rewound) {
 	clear(s.Items[i:])
 	s.Items = s.Items[:i]
 	s.index.cut(i)
-	s.cutArchive(i)
+	if prompt {
+		s.removeTaskRules()
+	}
+	s.cutArchive(len(s.Items))
 	s.forgetImages()
 	s.streaming = nil // a rewind needs an idle session, so none is left; none may outlive its item
 	s.agentIDs = slices.DeleteFunc(s.agentIDs, func(id string) bool {
@@ -248,6 +252,34 @@ func (s *State) onRewound(e engine.Rewound) {
 	s.toBottom()
 	s.notice(LevelDebug, "went back to before a message; what followed left the context and stays in the session file")
 	s.RefillAfterRewind = s.needsRewindPage(len(s.Items))
+}
+
+// Task rules precede the whole batch of delivered inputs. On a rewind
+// the session holds earlier inputs for its next run (embedded.rewindPoint).
+// Keep their transcript rows, removing just the rules it will recalculate.
+func (s *State) removeTaskRules() {
+	end := len(s.Items)
+	for end > 0 && s.Items[end-1].Input == InputDelivered {
+		end--
+	}
+	first := end
+	for first > 0 && s.Items[first-1].taskRule {
+		first--
+	}
+	if first == end {
+		return
+	}
+	if g := s.Items[first].group; g != nil && g.First != s.Items[first].Key {
+		s.rebuildGroups(s.Order(g.First), first, g.Expanded)
+	}
+	for _, it := range s.Items[first:end] {
+		delete(s.index.keys, it.Key)
+	}
+	s.Items = slices.Delete(s.Items, first, end)
+	s.index.cut(first)
+	for i := first; i < len(s.Items); i++ {
+		s.index.appendItem(&s.Items[i], i)
+	}
 }
 
 // needsRewindPage checks the retained rows after a cut. Each subsequent
