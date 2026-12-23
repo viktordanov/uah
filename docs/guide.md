@@ -733,6 +733,7 @@ See the [selection design](design/selection.md).
 
 File paths in the transcript are underlined links: the files a READ line reads, a patch's and `/diff`'s files, a `/review` finding's place, and the files the agent names in its messages that exist in the workspace. A click shows the file in an overlay over the session, scrolled to the line, with that line or range marked.
 
+- **Screenshots:** In tmux with SIXEL support and reported cell dimensions, click a workspace PNG or JPEG to show it in a centered frame sized to the image. Large images shrink proportionally to fit the pane. Press Esc to return to the conversation or `o` to open the original. Previews are limited to 16 MiB and 24 megapixels.
 - **In the overlay:** ↑↓, pgup and pgdn, g and G, and the wheel scroll; `e` opens the file in your editor, `o` with the system; esc closes it.
 - **`[tui] file_links`:** `"editor"` opens a click in `$VISUAL` or `$EDITOR` at the line instead (code, cursor, zed, and subl in their own window), `"open"` with the system's default app, and `"off"` draws plain paths.
 - **OSC 8:** the paths are also hyperlinks, which the terminal's own cmd+click or ctrl+click opens, also with the mouse off.

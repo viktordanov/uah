@@ -173,3 +173,27 @@ func TestPeek_EdgeCases(t *testing.T) {
 	out := strings.Join(peekScreen(s, c, w, h), "\n")
 	assert.NotContains(t, out, "\x1b]52", "no escape from the path or the note")
 }
+
+func TestPictureFrameFitsImage(t *testing.T) {
+	const w, h = 100, 50
+	for _, size := range [][2]int{{92, 12}, {18, 42}, {1, 1}} {
+		c := render.NewCache(render.Amber)
+		s := peeking(c, h)
+		cols, rows := size[0], size[1]
+		s.Peek = &state.Peek{Link: state.FileLink{Path: "screenshot.png"}, Picture: &state.PeekImage{Cols: cols, Rows: rows}}
+		lines := peekScreen(s, c, w, h)
+		x, y := (w-cols-2)/2, (h-rows-2)/2
+		for i := 0; i < rows+2; i++ {
+			row := []rune(ansi.Strip(lines[y+i]))
+			require.GreaterOrEqual(t, len(row), x+cols+2)
+			left, right := '│', '│'
+			if i == 0 {
+				left, right = '╭', '╮'
+			} else if i == rows+1 {
+				left, right = '╰', '╯'
+			}
+			require.Equal(t, left, row[x])
+			require.Equal(t, right, row[x+cols+1])
+		}
+	}
+}
