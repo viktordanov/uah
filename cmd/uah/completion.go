@@ -23,8 +23,7 @@ import (
 // the completion scripts make.
 const completeFlag = "--generate-shell-completion"
 
-// withCompletion sets every command's completer: flag values and session
-// IDs, and otherwise urfave/cli's commands and flags.
+// withCompletion applies the same completion rules to every command.
 func withCompletion(cmd *cli.Command) *cli.Command {
 	cmd.ShellComplete = complete
 	for _, sub := range cmd.Commands {
@@ -35,59 +34,153 @@ func withCompletion(cmd *cli.Command) *cli.Command {
 }
 
 func complete(ctx context.Context, cmd *cli.Command) {
-	if values := completionValues(ctx, cmd, previousWord(os.Args)); values != nil {
-		for _, v := range values {
-			fmt.Fprintln(cmd.Root().Writer, v)
-		}
+	// urfave leaves partial flags and flags awaiting a value in Args.
+	// Handle those before positional completions such as sessions show.
+	args := cmd.Args()
+	var word string
+	if args.Present() {
+		word = args.Get(args.Len() - 1)
+	}
 
+	var values []string
+	target := cmd
+	if strings.HasPrefix(word, "-") {
+		// The default formatter adds every persistent flag from ancestors.
+		// Give it a parentless view to keep its prefix matching and shell
+		// formatting without inheriting unrelated options.
+		target = &cli.Command{Writer: cmd.Root().Writer, Flags: completionFlags(cmd)}
+		for _, f := range target.Flags {
+			if matchesOption(f, word) {
+				values = completionValues(ctx, cmd, f.Names()[0])
+				break
+			}
+		}
+	} else {
+		values = argValues(ctx, cmd)
+	}
+	if values == nil {
+		cli.DefaultCompleteWithFlags(ctx, target)
 		return
 	}
-	cli.DefaultCompleteWithFlags(ctx, cmd)
+	for _, v := range values {
+		fmt.Fprintln(cmd.Root().Writer, v)
+	}
 }
 
-// previousWord is the word before the one being completed: the argument just
-// before the completion flag.
-func previousWord(args []string) string {
-	i := slices.Index(args, completeFlag)
-	if i < 2 {
-		return ""
+// A short alias like -m takes a model, but --m is a long option prefix.
+func matchesOption(f cli.Flag, word string) bool {
+	for _, name := range f.Names() {
+		prefix := "--"
+		if len(name) == 1 {
+			prefix = "-"
+		}
+		if word == prefix+name {
+			return true
+		}
 	}
 
-	return args[i-1]
+	return false
 }
 
-// completionValues lists the values the word after prev can take, or nil
-// when prev is not a flag with known values.
-func completionValues(ctx context.Context, cmd *cli.Command, prev string) []string {
-	// du takes no session argument. The inherited --session completer
-	// opens the writable index, which a read-only command must avoid.
-	if cmd.Name == subDU {
-		return nil
+// An ancestor can have read an environment default (e.g. UAH_STATE_DIR)
+// before parsing a child. IsSet alone would hide a valid override.
+func optionEntered(f cli.Flag) bool {
+	if !f.IsSet() {
+		return false
 	}
-	switch strings.TrimLeft(prev, "-") {
+	for _, word := range os.Args[1:] {
+		name, _, _ := strings.Cut(word, "=")
+		if matchesOption(f, name) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Start with the command's declarations, including any session flags it
+// explicitly shares. The only exceptions are choices that rule others out.
+func completionFlags(cmd *cli.Command) []cli.Flag {
+	flags := cmd.VisibleFlags()
+	active := make(map[string]bool)
+	hide := make(map[string]bool)
+	for _, f := range flags {
+		if !optionEntered(f) {
+			continue
+		}
+		name := f.Names()[0]
+		multi, ok := f.(cli.DocGenerationMultiValueFlag)
+		hide[name] = !ok || !multi.IsMultiValueFlag()
+		active[name] = f.Get() != false
+	}
+
+	// Each conflict works in both directions, whichever option came first.
+	conflicts := func(name string, others ...string) {
+		for _, other := range others {
+			if active[name] {
+				hide[other] = true
+			}
+			if active[other] {
+				hide[name] = true
+			}
+		}
+	}
+	conflicts(flagYolo, "sandbox", "ask")
+	conflicts("session", flagSessionID)
+
+	switch cmd.FullName() {
+	case "uah sessions prune":
+		conflicts(flagScratch, "caches", flagBudget, flagUsageItems)
+		conflicts(flagUsageItems, "caches", flagBudget)
+		// Prune rejects even an explicit false alongside the other mode.
+		if cmd.IsSet(flagDryRun) || cmd.IsSet(flagDelete) {
+			hide[flagDryRun], hide[flagDelete] = true, true
+		}
+	case "uah exec":
+		conflicts(flagGoal, "stdin")
+		conflicts("last", "session", flagSessionID, flagEphemeral)
+		conflicts(flagAll, "session", flagSessionID, flagEphemeral)
+		conflicts("session", flagEphemeral)
+	case "uah resume":
+		// Resume takes the ID as an argument and cannot create a session.
+		hide["session"], hide[flagSessionID] = true, true
+	case "uah review":
+		hide["session"] = true
+		conflicts(flagUncommitted, flagBase, flagCommit, flagTitle)
+		conflicts(flagBase, flagCommit, flagTitle)
+	case "uah mcp add":
+		conflicts("env", "url", "bearer-token-env-var", "oauth-client-id", "oauth-resource")
+	}
+
+	return slices.DeleteFunc(flags, func(f cli.Flag) bool { return hide[f.Names()[0]] })
+}
+
+// completionValues gets the canonical name only after the flag passed
+// the same scope check as the menu. In particular, completing a stray
+// --session on a disk command must never open the writable session index.
+func completionValues(ctx context.Context, cmd *cli.Command, name string) []string {
+	switch name {
 	case "provider":
 		return session.Providers
-	case "effort", "e":
+	case "effort":
 		return session.SessionEfforts
 	case flagModelVerbosity:
 		return app.Verbosities
 	case flagSubagents:
-		if cmd.Name == "exec" {
-			return subagentModes
-		}
+		return subagentModes
 	case "sandbox":
 		return sandboxModes()
 	case "ask":
 		return approval.Policies
 	case "log-level":
 		return slices.Sorted(maps.Keys(app.LogLevels))
-	case "session", "s":
+	case "session":
 		return sessionIDs(ctx, cmd)
-	case "model", "m":
+	case "model":
 		return modelIDs(cmd)
 	}
 
-	return argValues(ctx, cmd)
+	return nil
 }
 
 // argValues lists a show command's arguments: the built-in prompts for
