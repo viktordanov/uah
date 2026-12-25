@@ -48,9 +48,10 @@ func complete(ctx context.Context, cmd *cli.Command) {
 		// The default formatter adds every persistent flag from ancestors.
 		// Give it a parentless view to keep its prefix matching and shell
 		// formatting without inheriting unrelated options.
-		target = &cli.Command{Writer: cmd.Root().Writer, Flags: completionFlags(cmd)}
+		name := optionName(word)
+		target = &cli.Command{Writer: cmd.Root().Writer, Flags: completionFlags(cmd, name)}
 		for _, f := range target.Flags {
-			if matchesOption(f, word) {
+			if slices.Contains(f.Names(), name) {
 				values = completionValues(ctx, cmd, f.Names()[0])
 				break
 			}
@@ -67,19 +68,15 @@ func complete(ctx context.Context, cmd *cli.Command) {
 	}
 }
 
-// A short alias like -m takes a model, but --m is a long option prefix.
-func matchesOption(f cli.Flag, word string) bool {
-	for _, name := range f.Names() {
-		prefix := "--"
-		if len(name) == 1 {
-			prefix = "-"
-		}
-		if word == prefix+name {
-			return true
-		}
+// urfave accepts -model as well as --model. While typing, --m is a
+// long option prefix and only -m should offer model IDs.
+func optionName(word string) string {
+	name := strings.TrimLeft(word, "-")
+	if len(name) == 1 && strings.HasPrefix(word, "--") {
+		return ""
 	}
 
-	return false
+	return name
 }
 
 // An ancestor can have read an environment default (e.g. UAH_STATE_DIR)
@@ -88,9 +85,13 @@ func optionEntered(f cli.Flag) bool {
 	if !f.IsSet() {
 		return false
 	}
+	names := f.Names()
 	for _, word := range os.Args[1:] {
-		name, _, _ := strings.Cut(word, "=")
-		if matchesOption(f, name) {
+		if !strings.HasPrefix(word, "-") {
+			continue
+		}
+		name, _, _ := strings.Cut(strings.TrimLeft(word, "-"), "=")
+		if slices.Contains(names, name) {
 			return true
 		}
 	}
@@ -100,7 +101,7 @@ func optionEntered(f cli.Flag) bool {
 
 // Start with the command's declarations, including any session flags it
 // explicitly shares. The only exceptions are choices that rule others out.
-func completionFlags(cmd *cli.Command) []cli.Flag {
+func completionFlags(cmd *cli.Command, current string) []cli.Flag {
 	flags := cmd.VisibleFlags()
 	active := make(map[string]bool)
 	hide := make(map[string]bool)
@@ -108,10 +109,13 @@ func completionFlags(cmd *cli.Command) []cli.Flag {
 		if !optionEntered(f) {
 			continue
 		}
-		name := f.Names()[0]
+		names := f.Names()
+		// Omit used scalars from the menu, but still complete their
+		// values if the user retypes the flag or an alias.
 		multi, ok := f.(cli.DocGenerationMultiValueFlag)
-		hide[name] = !ok || !multi.IsMultiValueFlag()
-		active[name] = f.Get() != false
+		hide[names[0]] = !slices.Contains(names, current) && (!ok || !multi.IsMultiValueFlag())
+		value := f.Get()
+		active[names[0]] = value != false && value != ""
 	}
 
 	// Each conflict works in both directions, whichever option came first.
@@ -130,6 +134,7 @@ func completionFlags(cmd *cli.Command) []cli.Flag {
 
 	switch cmd.FullName() {
 	case "uah sessions prune":
+		active[flagBudget] = cmd.IsSet(flagBudget)
 		conflicts(flagScratch, "caches", flagBudget, flagUsageItems)
 		conflicts(flagUsageItems, "caches", flagBudget)
 		// Prune rejects even an explicit false alongside the other mode.

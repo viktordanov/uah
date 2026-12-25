@@ -19,9 +19,12 @@ func TestCompletionScripts(t *testing.T) {
 
 func TestCompletionValues(t *testing.T) {
 	t.Parallel()
+	efforts := []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
 	for args, want := range map[string][]string{
-		"--effort":                 {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
-		"run -e":                   {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+		"--effort":                 efforts,
+		"run -e":                   efforts,
+		"exec --effort high -e":    efforts,
+		"exec -effort":             efforts,
 		"run --sandbox":            {"read-only", "workspace-write"},
 		"run --ask":                {"on-request", "never"},
 		"exec --subagents":         {"on", "off"},
@@ -58,6 +61,7 @@ func TestCompletionFlagChoices(t *testing.T) {
 		{"sessions --json prune --usage-items --dry-run --older-than=7d --", "--state-dir --details --bytes --help"},
 		{"--state-dir . sessions prune --caches --delete --", "--json --older-than --budget --details --bytes --help"},
 		{"sessions prune --budget 0 --", "--state-dir --json --caches --older-than --dry-run --delete --details --bytes --help"},
+		{"sessions prune -scratch --b", "--bytes"},
 		{"sessions prune --scratch --dry-run=false --d", "--details"},
 		{"sessions prune --d", "--dry-run --delete --details"},
 		{"sessions prune --usage-items --b", "--bytes"},
@@ -87,6 +91,9 @@ func TestCompletionKeepsEnvironmentOverrides(t *testing.T) {
 func TestCompletionSessionFlags(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ args, keep, omit string }{
+		{"review --base= --c", "--commit", ""},
+		{"exec --ask= --y", "--yolo", ""},
+		{"exec --effort high --e", "--ephemeral", "--effort"},
 		{"exec --m", "--model --max-disk --model-verbosity", ""},
 		{"--yolo --", "--effort", "--yolo --ask --sandbox"},
 		{"exec --ask never --", "--sandbox", "--yolo --ask"},
