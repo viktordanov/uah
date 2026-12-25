@@ -2,11 +2,21 @@
 
 Use the [release guide](releasing.md) for the next release and [performance evidence](design/performance.md) for matched inputs. This archive records verified tags, checks and exceptions. The complete historical handoffs, including timings and P17–P19 branch details, are in `git show 1eafdb0e:docs/ledger/LEDGER.md`.
 
-1. [Shared runtime and performance](#release-v1246)
+1. [Shared runtime and performance](#release-v1247)
 2. [Computer Use](#release-v1233)
 3. [Checkpoint resume and compact output](#release-v1222)
 
 The handoffs record archive checksums, Homebrew audit and x86-64 Arch builds. A staged AUR change alone gave no proof of publication. Read the dated AUR check under v1.24.3.
+
+## Release v1.24.7
+
+[Notes](https://github.com/viktordanov/uah/releases/tag/v1.24.7) · [1eaff890](https://github.com/viktordanov/uah/commit/1eaff89048a3e6be147ede99fe39a36d17ef36c6) · [CI](https://github.com/viktordanov/uah/actions/runs/51820108562) · [Main Memoria](https://github.com/viktordanov/uah/actions/runs/51820108439) · [Assets](https://github.com/viktordanov/uah/actions/runs/51820858836) · [Tag Memoria](https://github.com/viktordanov/uah/actions/runs/51820858854) · [Homebrew](https://github.com/viktordanov/homebrew-tap/commit/1eaf82e6764283812a73fcf904d5698512f5d355)
+
+The packaged Mac arm64 binary passed 16 completion cases in each of Fish, Bash and Zsh. `uah sessions prune --` went from 40 flags to 12, and `--scratch --` from 40 to eight. The [command tree test](../cmd/uah/completion_internal_test.go) checks the scope of future commands. The [CLI tests](../cmd/uah/completion_test.go) cover conflicts and the three review fixes in `1eaf3a9a`, including repeated flags, empty values and single-dash names. The uah-core pin stayed at v0.16.1.
+
+Local checks took 3 min 30 s. The build, uncached race suite (60 packages), native and Linux lint and Memoria (45 documents) passed. Building all four archives and checking the host version took 1 min 14 s in parallel. Hosted CI took 5 min 45 s. The archive workflow took 3 min 55 s. All four hosted workflows passed on the first attempt.
+
+The published notes, four checksums and eight GitHub digests matched. Distribution took 1 min 10 s. Homebrew passed strict audit, upgrade, test and version checks. Arch built `uah-bin 1.24.7-1` on x86-64. The extra archive check initially assumed `.zst`. A second build used `makepkg --packagelist` to locate the `.xz` archive with the same recipe. Fish on `minima` returned the expected counts for five cases using the extracted package. Only `PKGBUILD` and `.SRCINFO` were staged for the [owner’s signed push](releasing-packages.md#3-build-on-arch-and-hand-off-the-signed-aur-push). AUR publication was pending at handoff.
 
 ## Release v1.24.6
 

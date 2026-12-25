@@ -439,7 +439,7 @@ Outcomes and commit references are historical. See [release evidence](../release
 | 2026-09-24 | 17 | Subagents validated for production | Children identical to the main agent but their nested session ID (99fa77c0) |
 | 2026-09-24 | 16 | Compaction validated for production | Checked against Codex and hardened (3e32c024) |
 | 2026-09-24 | 15 | Module READMEs and the root README as a guide | Done (209a0dbb) |
-| 2026-09-24 | 14 | Shell completion: bash, zsh, fish, pwsh | `uah completion` (3e32c024) |
+| 2026-09-24 | 14 | Shell completion: bash, zsh, fish, pwsh | `uah completion` (3e32c024). [v1.24.7](https://github.com/viktordanov/uah/releases/tag/v1.24.7) scopes flags to the command and filters conflicting choices (`1eaf3794`, `1eaf3a9a`). [Shell and package checks](../releases.md#release-v1247) |
 | 2026-09-24 | 13 | `/context` like Claude Code | A 10×10 grid of the last request (3e32c024) |
 | 2026-09-24 | 12 | Subagents: research and plan | Plan in `docs/design/subagents.md`, then built (caec5480) |
 | 2026-09-24 | 11 | `uah doctor`, content-based hook trust, crash-recovery test | Doctor checks; crash cleanup in uagent v0.4.2 (04ab76bc) |
