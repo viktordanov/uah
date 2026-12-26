@@ -66,6 +66,9 @@ func (c Credentials) withToken(t *oauth2.Token) Credentials {
 type CredentialStore interface {
 	Load(server, url string) (Credentials, error)
 	Save(c Credentials) error
+	// Replace saves next if old is still the stored login, and reports
+	// whether it was: a refresh undoes no other login or logout.
+	Replace(old, next Credentials) (bool, error)
 	// Delete reports whether there was something to delete.
 	Delete(server, url string) (bool, error)
 }
@@ -147,6 +150,22 @@ func (keyringStore) Save(c Credentials) error {
 	return nil
 }
 
+// Replace checks and saves in two steps: the keyring has no lock.
+func (s keyringStore) Replace(old, next Credentials) (bool, error) {
+	current, err := s.Load(old.ServerName, old.ServerURL)
+	if errors.Is(err, ErrNoCredentials) || err == nil && !sameLogin(current, old) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := s.Save(next); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
 func (keyringStore) Delete(server, url string) (bool, error) {
 	err := keyring.Delete(KeyringService, storeKey(server, url))
 	if errors.Is(err, keyring.ErrNotFound) {
@@ -160,8 +179,7 @@ func (keyringStore) Delete(server, url string) (bool, error) {
 }
 
 // autoStore prefers the keyring. A save that the keyring refuses goes to
-// the file; a save to the keyring removes the file's copy. Loads fall back
-// to the file.
+// the file. Either removes the other's copy. Loads fall back to the file.
 type autoStore struct {
 	keyring CredentialStore
 	file    CredentialStore
@@ -178,11 +196,37 @@ func (s autoStore) Load(server, url string) (Credentials, error) {
 
 func (s autoStore) Save(c Credentials) error {
 	if err := s.keyring.Save(c); err != nil {
-		return s.file.Save(c) // the file store's own error
+		if err := s.file.Save(c); err != nil {
+			return err // the file store's own error
+		}
+		_, _ = s.keyring.Delete(c.ServerName, c.ServerURL) // Load would find the older one first
+
+		return nil
 	}
 	_, _ = s.file.Delete(c.ServerName, c.ServerURL)
 
 	return nil
+}
+
+// Replace replaces a login where Load finds it. The file it edits only
+// under its lock, so a file that cannot be written leaves the keyring.
+func (s autoStore) Replace(old, next Credentials) (bool, error) {
+	if current, err := s.keyring.Load(old.ServerName, old.ServerURL); err == nil {
+		if !sameLogin(current, old) {
+			return false, nil
+		}
+
+		return true, s.Save(next)
+	}
+	replaced, err := s.file.Replace(old, next)
+	if err == nil {
+		return replaced, nil
+	}
+	if current, lerr := s.file.Load(old.ServerName, old.ServerURL); lerr != nil || !sameLogin(current, old) || s.keyring.Save(next) != nil {
+		return false, err // the file store's own error
+	}
+
+	return true, nil
 }
 
 func (s autoStore) Delete(server, url string) (bool, error) {
@@ -199,9 +243,9 @@ func (s autoStore) Delete(server, url string) (bool, error) {
 }
 
 // FileStore keeps every server's credentials in one JSON file, readable
-// only by the user (0600), keyed as Codex's .credentials.json. Save and
-// Delete hold the file's lock from the read to the write, so uahs that log
-// in or out at once keep each other's changes.
+// only by the user (0600), keyed as Codex's .credentials.json. Each edit
+// holds the file's lock from the read to the write, so uahs that log in or
+// out at once keep each other's changes.
 type FileStore struct {
 	Path string
 
@@ -271,49 +315,73 @@ func (s *FileStore) Load(server, url string) (Credentials, error) {
 }
 
 func (s *FileStore) Save(c Credentials) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.edit(func(all map[string]Credentials) bool {
+		all[storeKey(c.ServerName, c.ServerURL)] = c
+
+		return true
+	})
+}
+
+func (s *FileStore) Replace(old, next Credentials) (replaced bool, err error) {
+	if s.empty() {
+		return false, nil
+	}
+	err = s.edit(func(all map[string]Credentials) bool {
+		key := storeKey(old.ServerName, old.ServerURL)
+		current, ok := all[key]
+		if replaced = ok && sameLogin(current, old); replaced {
+			all[key] = next
+		}
+
+		return replaced
+	})
+
+	return replaced && err == nil, err
+}
+
+func (s *FileStore) Delete(server, url string) (deleted bool, err error) {
+	if s.empty() {
+		return false, nil
+	}
+	err = s.edit(func(all map[string]Credentials) bool {
+		key := storeKey(server, url)
+		_, deleted = all[key]
+		delete(all, key)
+
+		return deleted
+	})
+
+	return deleted && err == nil, err
+}
+
+// empty reports whether no login is saved: there is no file to edit, no
+// folder to create for it, and no lock to wait for.
+func (s *FileStore) empty() bool {
+	_, err := os.Stat(s.Path)
+
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// edit writes what change makes of the saved logins, if it reports a
+// change. Without a login left, it removes the file.
+func (s *FileStore) edit(change func(all map[string]Credentials) bool) error {
 	unlock, err := tomledit.Lock(s.Path)
 	if err != nil {
 		return err // Lock names the file
 	}
 	defer unlock()
+	s.mu.Lock() // after the file's lock, which each edit waits for by its own clock
+	defer s.mu.Unlock()
 	all, err := s.read()
-	if err != nil {
+	if err != nil || !change(all) {
 		return err
 	}
-	all[storeKey(c.ServerName, c.ServerURL)] = c
-
-	return s.write(all)
-}
-
-func (s *FileStore) Delete(server, url string) (bool, error) {
-	if _, err := os.Stat(s.Path); errors.Is(err, os.ErrNotExist) {
-		return false, nil // Lock would create the folder
+	if len(all) > 0 {
+		return s.write(all)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unlock, err := tomledit.Lock(s.Path)
-	if err != nil {
-		return false, err // Lock names the file
-	}
-	defer unlock()
-	all, err := s.read()
-	if err != nil {
-		return false, err
-	}
-	key := storeKey(server, url)
-	if _, ok := all[key]; !ok {
-		return false, nil
-	}
-	delete(all, key)
-	if len(all) == 0 {
-		if err := os.Remove(s.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, fmt.Errorf("failed to remove %s: %w", s.Path, err)
-		}
-
-		return true, nil
+	if err := os.Remove(s.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to remove %s: %w", s.Path, err)
 	}
 
-	return true, s.write(all)
+	return nil
 }
