@@ -28,6 +28,28 @@ func BeforePatchWrite(t *testing.T, fn func()) {
 	t.Cleanup(func() { beforePatchWrite.Store(nil) })
 }
 
+// WaitForShellWait returns once a wait_shell call of one of the engine's
+// sessions waits on the shell id. The call's ToolStarted comes before that.
+func WaitForShellWait(t *testing.T, e *Engine, id string) {
+	t.Helper()
+	waits := func() bool {
+		e.shells.mu.Lock()
+		defer e.shells.mu.Unlock()
+		for _, ss := range e.shells.sessions {
+			if sh := ss.byID[id]; sh != nil && sh.waiters > 0 {
+				return true
+			}
+		}
+
+		return false
+	}
+	for deadline := time.Now().Add(30 * time.Second); !waits(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no wait_shell call waits on %s", id)
+		}
+	}
+}
+
 // WatchSyncs syncs session files only where a record needs it, never after
 // a window, until the test ends, and returns the sizes that each sync of a
 // session file made durable, by the file's name.

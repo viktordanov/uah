@@ -96,7 +96,7 @@ func TestShells_LongWaitStaysBlocked(t *testing.T) {
 	t.Parallel()
 
 	e := newEnv(t,
-		shellCall("Bash", `{"command":"sleep 1; echo finished","background":true}`),
+		shellCall("Bash", `{"command":"`+untilReleased("echo finished")+`","background":true}`),
 		shellCall("wait_shell", `{"shell_ids":["shell-1"]}`),
 		fakellm.Reply{Text: "done"},
 	)
@@ -104,6 +104,9 @@ func TestShells_LongWaitStaysBlocked(t *testing.T) {
 	s, ev := e.open(t, eng, "")
 	_, err := s.Submit("wait for the job")
 	require.NoError(t, err)
+	embedded.WaitForShellWait(t, eng, "shell-1")
+	time.Sleep(500 * time.Millisecond) // longer than the wake hold
+	e.release(t)
 	assert.Equal(t, "done", ev.finished().Answer)
 	reqs := e.llm.Requests()
 	require.Len(t, reqs, 3)
@@ -127,11 +130,12 @@ func TestShells_WaitAndKill(t *testing.T) {
 		shellCall("wait_shell", `{"shell_ids":["shell-9"]}`),
 		fakellm.Reply{Text: "done"},
 	)
-	s, ev := e.open(t, e.embedded(), "")
+	eng := e.embedded()
+	s, ev := e.open(t, eng, "")
 
 	_, err := s.Submit("run them")
 	require.NoError(t, err)
-	ev.until("the wait for shell-2", func(e core.Event) bool { v, ok := e.(core.ToolStarted); return ok && v.Name == "wait_shell" })
+	embedded.WaitForShellWait(t, eng, "shell-2")
 	e.release(t)
 	assert.Equal(t, "done", ev.finished().Answer)
 
