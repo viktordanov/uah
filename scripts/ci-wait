@@ -4,8 +4,10 @@
 usage: scripts/ci-wait [REVISION] [WORKFLOW ...]
 
 REVISION defaults to HEAD, the workflows to CI and Memoria documentation.
-Run it in the background and go on working. It exits 0 when every workflow
-passed, 1 at the first that did not, and 2 after 40 minutes.
+Run it in the background and go on working. It reads the runs that pushes
+started, on every branch or tag that has the commit. It exits 0 when every
+workflow passed, 1 at the first that did not, and 2 when it cannot tell: for
+an unknown revision, or after 40 minutes.
 """
 
 import json
@@ -26,30 +28,33 @@ workflows = sys.argv[2:] or ["CI", "Memoria documentation"]
 try:
     commit = output("git", "rev-parse", "--verify", "--quiet", revision + "^{commit}").strip()
 except subprocess.CalledProcessError:
-    sys.exit(f"ci-wait: no commit named {revision}")
+    print(f"ci-wait: no commit named {revision}", file=sys.stderr)
+    sys.exit(2)
 
 started, problem = time.monotonic(), ""
 while time.monotonic() - started < 40 * 60:
     latest = {}
     try:
-        listed = output("gh", "run", "list", "--commit", commit, "--limit", "50", "--json", "databaseId,workflowName,status,conclusion,url")
+        listed = output("gh", "run", "list", "--commit", commit, "--event", "push", "--limit", "50",
+                        "--json", "databaseId,workflowName,headBranch,status,conclusion,url")
         for run in sorted(json.loads(listed), key=lambda run: run["databaseId"]):
-            latest[run["workflowName"]] = run
+            latest[run["workflowName"], run["headBranch"]] = run
         problem = ""
     except subprocess.CalledProcessError as error:  # a lost connection: ask again
         problem = error.stderr.strip()
-    runs = [latest[name] for name in workflows if name in latest]
+    runs = [run for (name, _), run in latest.items() if name in workflows]
+    missing = set(workflows) - {name for name, _ in latest}
     for run in runs:
         if run["status"] == "completed" and run["conclusion"] != "success":
-            print(f"{run['workflowName']} ended with {run['conclusion']} on {commit[:8]}: {run['url']}")
+            print(f"{run['workflowName']} ended with {run['conclusion']} on {commit[:8]} ({run['headBranch']}): {run['url']}")
             log = subprocess.run(["gh", "run", "view", str(run["databaseId"]), "--log-failed"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, errors="replace").stdout
             print("\n".join(list(dict.fromkeys(re.findall(r"--- FAIL: \S+|##\[error\].*", log)))[:10]))
             sys.exit(1)
-    if len(runs) == len(workflows) and all(run["status"] == "completed" for run in runs):
-        print(f"{', '.join(workflows)} passed on {commit[:8]}")
+    if not missing and all(run["status"] == "completed" for run in runs):
+        print(f"{', '.join(workflows)} passed on {commit[:8]} ({', '.join(sorted({run['headBranch'] for run in runs}))})")
         sys.exit(0)
     time.sleep(15)
 
-waiting = [name for name in workflows if latest.get(name, {}).get("status") != "completed"]
+waiting = sorted(missing | {run["workflowName"] for run in runs if run["status"] != "completed"})
 print(f"ci-wait: still waiting for {', '.join(waiting)} on {commit[:8]} after 40 minutes. {problem}".strip())
 sys.exit(2)

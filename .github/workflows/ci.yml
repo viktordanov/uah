@@ -84,7 +84,7 @@ jobs:
           files=$(grep -rl --include='*_test.go' --exclude='*_darwin_test.go' --exclude-dir=testdata 'testing.Short()' .)
           packages=$(dirname $files | sort -u)
           # A helper that calls testing.Short() names no test to run here.
-          tests=$(awk '/^func /{name = $2; sub(/\(.*/, "", name)}
+          tests=$(awk '/^func /{name = $2; sub(/\(.*/, "", name)} /^}/{name = ""}
             /testing\.Short\(\)/{if (name !~ /^Test/) {print FILENAME ": call testing.Short() in the test itself" > "/dev/stderr"; exit 1}; print name}' $files | sort -u | paste -sd '|' -)
           echo "$tests"
           go test -race -run "^($tests)\$" -skip '^TestTasksValid$' $packages
