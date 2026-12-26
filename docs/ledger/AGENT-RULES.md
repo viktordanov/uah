@@ -16,6 +16,19 @@ Use the [import and size rules](../documentation/architecture.md#import-directio
 
 Use `<verb>(<area>): <imperative>` with `feat`, `fix`, `refactor`, `chore` or `wip`. Use a lowercase message without a trailing period or trailers. Name the bug in a review fix. Keep one logical change per commit, `chore(ledger): …` for ledger updates. Keep the `1eaf` post-commit hook enabled.
 
+## Build caches
+
+Before the first build, create a private scratch directory `S` outside the workspace and `/tmp`. Set `S` to its absolute, physical path in each build shell. Reuse it across worktrees and retries for the same job so Go can reuse compiled dependencies.
+
+```sh
+export GOCACHE="${S:?set S to the job directory}/build"
+export GOLANGCI_LINT_CACHE="$S/lint"
+mkdir -p "$S/tmp"
+export TMPDIR="$S/tmp"
+```
+
+Keep the caches through any planned publication. Rerun the [release checks](../releasing.md#3-check-the-release-candidate) when the candidate changes. Clean up after the final process exits and no follow-up is expected.
+
 ## Isolation
 
 - Set `UAH_HOME=<scratch>/home-<job>` on each uah invocation only. Prefix scratch names with the job name, synthetic data and a disposable home. Real model calls are small probes unless the brief approves more. Past benchmark or data access does not carry over.

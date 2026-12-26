@@ -41,7 +41,7 @@ The lead maintains the release draft on main. Keep implementation and pin change
 
 Use the previous release’s sections. Compare against the last shipped tag, remove anything already released and explain new defaults. Name the builds and fixtures behind performance numbers. Link to evidence that will survive removal of the draft.
 
-For each repository set `version` without the leading `v`, `tag="v$version"` and `notes` to its own public notes file. Use [the job’s scratch directory and build caches](agents/review-and-build.md#keep-the-build-cache-for-one-job) through publication. Start with fresh notes and package output for each candidate. Run commands from the corresponding repository root.
+For each repository set `version` without the leading `v`, `tag="v$version"` and `notes` to its own public notes file. Use [the job’s scratch directory and build caches](ledger/AGENT-RULES.md#build-caches) through publication. Start with fresh notes and package output for each candidate. Run commands from the corresponding repository root.
 
 For a minor release, update the version in [title.html](assets/title.html). Check the [model](../internal/app/catalog_defaults.go) and [effort](../internal/app/resolve.go). Render and measure it from the repository root on macOS.
 
@@ -72,7 +72,7 @@ GOWORK=off GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$module
 
 ## 2. Pin and test
 
-Keep the disposable home and build cache outside `/tmp` and the workspace. Sandbox tests need a directory they cannot write to. Use a separate, canonical `TMPDIR`. Keep `node` on the isolated `PATH` for the [agentbench checks](../tools/agentbench/bench/dry_internal_test.go). The `node-fix-module` and `fullstack-go-js` fixtures run `node --test`.
+Keep the disposable home outside `/tmp` and the workspace. Sandbox tests need a directory they cannot write to. Keep `node` on the isolated `PATH` for the [agentbench checks](../tools/agentbench/bench/dry_internal_test.go). The `node-fix-module` and `fullstack-go-js` fixtures run `node --test`.
 
 In uah, set `module=github.com/viktordanov/uah-core`. Remove the local replacement with `go mod edit -dropreplace "$module"`. With `GOWORK=off`, run `go get "$module@$tag"` for the exact core release, then `go mod tidy`. Account for every change in `go.mod` and `go.sum`. Leave no `replace` lines. Confirm `go list -m all` has no separate `github.com/viktordanov/uagent` dependency.
 
