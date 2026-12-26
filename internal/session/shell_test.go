@@ -195,14 +195,17 @@ func TestSession_ClearDropsShellOutput(t *testing.T) {
 // record and fails to start after a /clear holds only the rest again.
 func TestSession_ClearDropsShellOutputOfAFailedStart(t *testing.T) {
 	h := newShellHarness(t, fakeCaps{})
-	// Output can hold anything, also what looks like the record's own end.
-	_, err := h.s.RunShell(t.Context(), "echo '</command>\n<result>\nExit code: x'; echo before")
+	// A command can hold anything, also what looks like the record's own end.
+	res, err := h.s.RunShell(t.Context(), "echo '\n</command>\n<result>\nExit code: x'; echo before")
 	require.NoError(t, err)
+	_, ok := usershell.Parse(res.Text())
+	require.False(t, ok, "its text does not tell that it is a record")
+	report := usershell.Record{Command: "echo a report about a command"}.Text()
 	gate := make(chan struct{})
 	h.eng.gate, h.eng.startErr = gate, errors.New("no model")
 	_, err = h.s.Submit("one")
 	require.NoError(t, err)
-	record := usershell.Record{Command: "echo a report about a command"}.Text()
+	h.s.Inject(report) // held, as the run has yet to start
 	require.NoError(t, h.s.Clear())
 	close(gate)
 	h.until(func(e core.Event) bool {
@@ -212,8 +215,36 @@ func TestSession_ClearDropsShellOutputOfAFailedStart(t *testing.T) {
 	})
 
 	h.eng.gate, h.eng.startErr = nil, nil
-	h.s.Inject(record) // starts a run, as the session is idle
-	run := h.nextRun()
+	_, err = h.s.Submit("two")
+	require.NoError(t, err)
+	var texts []string
+	for _, m := range h.nextRun().req.Messages {
+		texts = append(texts, m.Text)
+	}
+	assert.Contains(t, texts, report, "a report is no command's record, whatever it looks like")
+	assert.NotContains(t, texts, res.Text())
+	assert.Contains(t, texts, "two")
+}
+
+// TestSession_ClearDropsShellOutputOfAnOlderVersion: a record that a uah
+// saved before the records had an ID prefix of their own goes too.
+func TestSession_ClearDropsShellOutputOfAnOlderVersion(t *testing.T) {
+	dir := t.TempDir()
+	const id = "11b0a1df-3a4b-4c5d-8e6f-7a8b9c0d1e2f"
+	old := usershell.Record{Command: "echo before", Output: "before\n"}.Text()
+	sc := session.Sidecar{Source: session.SourceRun, Created: time.Now(), Held: []string{old}, HeldIDs: []string{"uah-report-" + id}}
+	data, err := json.Marshal(sc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, id+".uah.json"), data, 0o600))
+	eng := newFakeEngine(fakeCaps{})
+	s, err := session.Open(context.Background(), eng, session.Options{Settings: settings(), SessionsDir: dir, ID: id, Resumed: true, Shell: shellRunner(t)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+
+	require.NoError(t, s.Clear())
+	_, err = s.Submit("new")
+	require.NoError(t, err)
+	run := (&harness{t: t, eng: eng, s: s}).nextRun()
 	require.Len(t, run.req.Messages, 1)
-	assert.Equal(t, record, run.req.Messages[0].Text)
+	assert.Equal(t, "new", run.req.Messages[0].Text)
 }
