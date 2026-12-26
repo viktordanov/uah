@@ -13,6 +13,8 @@ import (
 
 	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
+
+	"github.com/viktordanov/uah/internal/config/tomledit"
 )
 
 // Credentials are one server's OAuth login: the client uah registered (or
@@ -197,10 +199,13 @@ func (s autoStore) Delete(server, url string) (bool, error) {
 }
 
 // FileStore keeps every server's credentials in one JSON file, readable
-// only by the user (0600), keyed as Codex's .credentials.json.
+// only by the user (0600), keyed as Codex's .credentials.json. Save and
+// Delete hold the file's lock from the read to the write, so uahs that log
+// in or out at once keep each other's changes.
 type FileStore struct {
 	Path string
 
+	// mu keeps this process's edits apart where the folder has no locks.
 	mu sync.Mutex
 }
 
@@ -253,9 +258,7 @@ func (s *FileStore) write(all map[string]Credentials) error {
 }
 
 func (s *FileStore) Load(server, url string) (Credentials, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	all, err := s.read()
+	all, err := s.read() // whole at any time: write replaces the file
 	if err != nil {
 		return Credentials{}, err
 	}
@@ -270,6 +273,11 @@ func (s *FileStore) Load(server, url string) (Credentials, error) {
 func (s *FileStore) Save(c Credentials) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := tomledit.Lock(s.Path)
+	if err != nil {
+		return err // Lock names the file
+	}
+	defer unlock()
 	all, err := s.read()
 	if err != nil {
 		return err
@@ -280,8 +288,16 @@ func (s *FileStore) Save(c Credentials) error {
 }
 
 func (s *FileStore) Delete(server, url string) (bool, error) {
+	if _, err := os.Stat(s.Path); errors.Is(err, os.ErrNotExist) {
+		return false, nil // Lock would create the folder
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := tomledit.Lock(s.Path)
+	if err != nil {
+		return false, err // Lock names the file
+	}
+	defer unlock()
 	all, err := s.read()
 	if err != nil {
 		return false, err

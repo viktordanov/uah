@@ -27,6 +27,11 @@ func SetApproval(path, server, tool string, mode ApprovalMode) error {
 	if _, err := ParseApprovalMode(string(mode)); err != nil {
 		return err
 	}
+	unlock, err := tomledit.Lock(path)
+	if err != nil {
+		return err // Lock names the file
+	}
+	defer unlock()
 	data, perm, err := tomledit.Read(path)
 	if err != nil {
 		return err // Read names the file

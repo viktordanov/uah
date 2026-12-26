@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"regexp"
 
 	"github.com/BurntSushi/toml"
@@ -35,6 +37,11 @@ func AddServer(path, name string, c ServerConfig) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	unlock, err := tomledit.Lock(path)
+	if err != nil {
+		return err // Lock names the file
+	}
+	defer unlock()
 	data, mode, err := tomledit.Read(path)
 	if err != nil {
 		return err
@@ -64,6 +71,14 @@ func AddServer(path, name string, c ServerConfig) error {
 // configuration file, leaving the rest as it was. ok is false when the
 // file has no such server.
 func RemoveServer(path, name string) (bool, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil // no file has no server; Lock would make its folder
+	}
+	unlock, err := tomledit.Lock(path)
+	if err != nil {
+		return false, err // Lock names the file
+	}
+	defer unlock()
 	data, mode, err := tomledit.Read(path)
 	if err != nil {
 		return false, err

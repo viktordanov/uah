@@ -72,6 +72,12 @@ details = true
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "# my settings\nmodel = \"gpt-6-luna\" # inline comment\n\n# the tracker, keep this comment\n[tui]\ndetails = true\n", readFile(t, path))
+
+	missing := filepath.Join(t.TempDir(), "typo", "config.toml")
+	ok, err = mcp.RemoveServer(missing, "docs")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.NoDirExists(t, filepath.Dir(missing), "nothing to remove makes no folder")
 }
 
 func TestAddServer(t *testing.T) {

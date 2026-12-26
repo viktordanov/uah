@@ -113,7 +113,7 @@ Hooks in the user file and in the configuration layers (`~/.uah/config.d/*.toml`
 2. When the command's first word is a path to a local file (absolute, relative to the workspace, or through a variable such as `"$UAH_PROJECT_DIR"/check.sh`), the entry also records the script's path and SHA-256. An edited script is reported as untrusted ("the script changed") until `uah hooks trust` runs again.
 3. Entries written before uah hashed scripts still cover commands that run no script, in the workspace that the entry records; a command that runs a script needs trust again.
 
-An untrusted hook is skipped and reported once per command. The file is written atomically.
+An untrusted hook is skipped and reported once per command. The file is written atomically, under its folder’s lock, and a new approval is added to what the file holds by then, so approvals saved at once all stay.
 <!-- /memoria:section -->
 
 ## Tests
