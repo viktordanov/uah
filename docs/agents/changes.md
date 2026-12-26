@@ -25,7 +25,7 @@ Read the [local rules](../ledger/AGENT-RULES.md) for checkout, privacy and commi
 go run ./cmd/uah --version   # build and run
 go test -race ./...          # unit and end-to-end tests
 go test -race -short ./...   # the same without the slow ones (backoff waits, built runners, the bench dry run)
-golangci-lint run ./...      # lint (golangci-lint v2.15.0)
+scripts/lint                 # lint for Linux and macOS with CI's golangci-lint version
 scripts/memoria-pin check    # check docs with the CI version of Memoria (Python 3)
 ```
 <!-- /memoria:import -->

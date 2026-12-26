@@ -37,6 +37,7 @@ uah reads its configuration from TOML files and combines it with flags, the envi
    - [6.1 Server keys](#61-server-keys)
    - [6.2 Tool approval modes](#62-tool-approval-modes)
    - [6.3 OAuth](#63-oauth)
+   - [6.4 Tool search (`[tool_search]`)](#64-tool-search-tool_search)
 7. [Hooks](#7-hooks)
 8. [Subagents and `/review`](#8-subagents-and-review)
    - [8.1 Subagent defaults: `[agents]`](#81-subagent-defaults-agents)
@@ -982,10 +983,12 @@ The variables uah reads, with the flag and key each one matches; a variable with
 | `UAH_LLM_PROVIDER` | `--provider` | `provider` | The provider |
 | `UAH_LLM_MODEL` | `--model` | `model` | The model |
 | `UAH_LLM_BASE_URL` | `--base-url` | none | The LLM base URL |
+| `UAH_LLM_API_KEY` | none | none | The API key, used before the provider's own variable, such as `OPENAI_API_KEY`. `openai-codex` and `ollama` do not use it |
 | `UAH_LLM_MAX_ATTEMPTS` | `--max-attempts` | `request_max_attempts` | The attempts per model request. uah passes the resolved value to the runner's client, so the variable does not reach the runner directly |
 | `UAH_SANDBOX` | `--sandbox` | `sandbox_mode` | The sandbox mode, and the permission mode of that sandbox |
 | `UAH_ASK` | `--ask` | `approval_policy` | The approval policy |
 | `UAH_ADAPTIVE_EFFORT` | `--adaptive-effort` | `adaptive_effort` | Adaptive effort: off, 1-step, or 2-steps |
+| `UAH_EFFORT_UPDATES` | none | none | `off` turns off [effort updates](../internal/engine/README.md#adaptive-effort). A switch for tests and comparisons; it has no configuration key |
 | `UAH_CONTEXT_PREPARATION` | `--no-context-preparation` (off) | `context_preparation` | Context preparation: on or off |
 | `UAH_ELIDE_SHAPE` | none | none | How elision (`compact_elide_after_calls`) hides an old tool output: `stub` (the default) replaces it with a stub in place; `delete` removes whole model responses (their calls, outputs, and reasoning); `auto` stubs on every model, because on gpt-6.2 and later a deletion makes the provider drop the later reasoning as a stub does. A switch for comparing them; it has no configuration key |
 | `UAH_BACKGROUND_COMPACTION` | none | none | `on` or `off` (default). Allows one early summary per automatic compaction interval in the main run. Extra provider usage is possible even if the run ends first. See [the guide](guide.md#38-compaction-and-context). |
@@ -1022,7 +1025,7 @@ uah config --json | jq '.settings[] | select(.sources != ["default"])'
 - **Merged sources:** keys that append or OR list every file that set them in merge order, such as `user file + config.d/host.toml + project file`.
 - **JSON:** `--json` prints the same as JSON.
 - **Flags and the environment:** a flag equal to its environment variable's value is reported as `env`.
-- **`/config` in the TUI** shows the values and sources for the open session. It edits compaction, the model and effort, fast and adaptive modes, permissions, subagent limits and questions, web search, both `[transcript]` settings, `[tui] details`, `mouse` and `file_links`. It saves one key at a time in the user file, preserving comments and formatting. If a change would prevent a session from starting, uah undoes it. Layers and the project file still take precedence.
+- **`/config` in the TUI** shows the values and sources for the open session. It edits compaction, the model and effort, fast and adaptive modes, permissions, subagent limits and questions, web search, the `[transcript]` settings, `[tui] details`, `mouse` and `file_links`. It saves one key at a time in the user file, preserving comments and formatting. If a change would prevent a session from starting, uah undoes it. Layers and the project file still take precedence.
 
 <sub>[↑ Back to top](#configuration-reference)</sub>
 

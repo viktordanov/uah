@@ -15,6 +15,7 @@ Adapted in uah:
 | `internal/sandbox/seatbelt/base.sbpl`, `network.sbpl`, `internal/sandbox/seatbelt.go` | `codex-rs/sandboxing` (the Seatbelt profiles and their assembly) |
 | `internal/sandbox/bwrap.go` | `codex-rs/linux-sandbox/src/bwrap.rs` |
 | `internal/sandbox/env.go` | `codex-rs/protocol/src/shell_environment.rs`, `codex-rs/config/src/shell_environment_policy.rs` |
+| `internal/shellenv/shell.go` (`Login`) | The user's login shell from the user database, at `rust-v0.160.0` (`codex-rs/shell-command/src/shell_detect.rs`, `get_user_shell_path`) |
 | `internal/sandbox/denied.go` | `codex-rs/sandboxing/src/denial.rs` |
 | `internal/goal/prompts/*.md`, `internal/goal/context.go`, `internal/goal/tools.go` | The goal's continuation, budget-limit, and objective-updated templates verbatim, the `user_goal` record and the hidden-context wrapper, and the goal tools' names, descriptions, schemas, and messages, at `main` b741e48 (`codex-rs/ext/goal/templates/goals`, `codex-rs/ext/goal/src/spec.rs`, `tool.rs`, `codex-rs/core/src/context/user_goal.rs`, `internal_model_context.rs`) |
 | `internal/persistent/persistent.go`, `adapt.go` | Persistent mode's notices and message forms verbatim, at `main` d5532b08a1 (`codex-rs/core/src/context/world_state/persistent_mode.rs`, `core/src/session/time_reminder.rs`); the instructions come from the provider's catalog at runtime |
