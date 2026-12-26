@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -22,7 +23,8 @@ const lockWait = 15 * time.Second
 // up in a project's repository. It is not reentrant.
 //
 // Some network file systems have no folder locks: macOS refuses one on SMB
-// and ignores it on NFS. The edit then goes on without the lock.
+// and ignores it on NFS. A folder one may not list cannot be locked either.
+// The edit then goes on without the lock.
 func Lock(path string) (unlock func(), err error) {
 	dir, _ := filepath.Split(path) // as written: a .. after a symlink is the link's
 	dir = cmp.Or(dir, ".")
@@ -30,6 +32,9 @@ func Lock(path string) (unlock func(), err error) {
 		return nil, fmt.Errorf("failed to create %s: %w", dir, err)
 	}
 	f, err := os.Open(dir)
+	if errors.Is(err, fs.ErrPermission) {
+		return func() {}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to lock %s: %w", path, err)
 	}

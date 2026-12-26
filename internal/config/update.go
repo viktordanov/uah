@@ -104,21 +104,39 @@ func lockUserFile(path string) (unlock func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	unlockPath, err := tomledit.Lock(path)
-	if err != nil {
-		return nil, err // Lock names the file
-	}
 	if sameFolder(path, end) {
-		return unlockPath, nil // locking it again would wait for itself
+		return tomledit.Lock(path) // Lock names the file; twice would wait for itself
 	}
-	unlockEnd, err := tomledit.Lock(end)
+	first, second := path, end
+	if realFolder(second) < realFolder(first) { // one order for every uah, or two would wait for each other
+		first, second = second, first
+	}
+	unlockFirst, err := tomledit.Lock(first)
 	if err != nil {
-		unlockPath()
+		return nil, err // Lock names the file
+	}
+	unlockSecond, err := tomledit.Lock(second)
+	if err != nil {
+		unlockFirst()
 
 		return nil, err // Lock names the file
 	}
 
-	return func() { unlockEnd(); unlockPath() }, nil
+	return func() { unlockSecond(); unlockFirst() }, nil
+}
+
+// realFolder is the folder of the file at path without symlinks, or as
+// written when it does not exist.
+func realFolder(path string) string {
+	dir := cmp.Or(parentOf(path), ".")
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+
+	return dir
 }
 
 // sameFolder reports whether the files a and b are in one existing folder.

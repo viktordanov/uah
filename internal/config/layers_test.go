@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -326,5 +328,26 @@ func TestLayersWithoutHalfWrittenFiles(t *testing.T) {
 			return
 		default:
 		}
+	}
+}
+
+// TestUpdateThroughCrossedLinks updates two files at once, each through a
+// link in the other's folder: neither update waits for the other's lock
+// while holding the one the other needs.
+func TestUpdateThroughCrossedLinks(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Symlink(filepath.Join(b, "target.toml"), filepath.Join(a, "config.toml")))
+	require.NoError(t, os.Symlink(filepath.Join(a, "target.toml"), filepath.Join(b, "config.toml")))
+	for range 50 {
+		write(t, filepath.Join(a, "target.toml"), "model = \"m\"\n")
+		write(t, filepath.Join(b, "target.toml"), "model = \"m\"\n")
+		done := make(chan error, 2)
+		for _, dir := range []string{a, b} {
+			go func() {
+				_, err := config.AddNewSettings(filepath.Join(dir, "config.toml"), "main", false)
+				done <- err
+			}()
+		}
+		require.NoError(t, errors.Join(<-done, <-done))
 	}
 }
