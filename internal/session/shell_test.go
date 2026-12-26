@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,4 +152,34 @@ func TestSession_RunShellRunner(t *testing.T) {
 	assert.Equal(t, res.Text(), req.Messages[0].Content)
 	assert.Contains(t, req.Messages[0].Content, "Output:\nfrom the user\n")
 	assert.Equal(t, "see above", req.Messages[1].Content)
+}
+
+// TestSession_ClearDropsShellOutput: /clear also drops the record of a
+// command that waits for the next message, or that still ran at the clear.
+func TestSession_ClearDropsShellOutput(t *testing.T) {
+	h := newShellHarness(t, fakeCaps{})
+	_, err := h.s.RunShell(t.Context(), "echo before")
+	require.NoError(t, err)
+	during := make(chan error, 1)
+	go func() {
+		_, err := h.s.RunShell(t.Context(), "echo during; sleep 30")
+		during <- err
+	}()
+	h.until(func(e core.Event) bool {
+		s, ok := e.(session.ShellStarted)
+
+		return ok && strings.Contains(s.Command, "during")
+	})
+	require.NoError(t, h.s.Clear())
+	require.NoError(t, h.s.Interrupt()) // ends the command
+	require.NoError(t, <-during)
+	after, err := h.s.RunShell(t.Context(), "echo after")
+	require.NoError(t, err)
+
+	_, err = h.s.Submit("go on")
+	require.NoError(t, err)
+	run := h.nextRun()
+	require.Len(t, run.req.Messages, 2)
+	assert.Equal(t, after.Text(), run.req.Messages[0].Text)
+	assert.Equal(t, "go on", run.req.Messages[1].Text)
 }

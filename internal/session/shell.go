@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,12 +100,28 @@ func (s *Session) onShell(c cmdShell) shellStart {
 }
 
 // onShellDone reports the command and holds its record for the next run,
-// with the command's ID, so the runner's echo matches ShellFinished.
+// with the command's ID, so the runner's echo matches ShellFinished. A
+// command from before a clear leaves no record.
 func (s *Session) onShellDone(id string, res usershell.Result) {
 	delete(s.shells, id)
+	cleared := s.clearedShells[id]
+	delete(s.clearedShells, id)
 	s.emit(ShellFinished{At: time.Now(), ID: id, Result: res})
-	if s.state != StateClosed {
+	if s.state != StateClosed && !cleared {
 		s.held = append(s.held, core.UserInput{ID: id, Text: res.Text()})
+	}
+}
+
+// dropShellRecords drops the records that wait for the next message, and
+// those of the commands still running, for a clear.
+func (s *Session) dropShellRecords() {
+	s.held = slices.DeleteFunc(s.held, func(in core.UserInput) bool {
+		_, ok := usershell.Parse(in.Text)
+
+		return ok
+	})
+	for id := range s.shells {
+		s.clearedShells[id] = true
 	}
 }
 

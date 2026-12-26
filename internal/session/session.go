@@ -202,6 +202,8 @@ type Session struct {
 	// shell runs the user's commands; shells stops each running one by ID.
 	shell  *usershell.Runner
 	shells map[string]context.CancelFunc
+	// clearedShells are the running ones from before a clear.
+	clearedShells map[string]bool
 	// reviewStop stops the running /review (Review), nil when none runs.
 	reviewStop context.CancelFunc
 	// reviewerID is the running /review's reviewer, an agent of the main
@@ -277,7 +279,7 @@ func Open(ctx context.Context, eng engine.Engine, opts Options) (*Session, error
 		interactive: opts.Interactive, stream: opts.Stream, approvals: map[string]pending{}, questions: map[string]openQuestions{}, askOverride: opts.Ask, policy: opts.Tools,
 		askUserOverride: opts.AskUser,
 		subagent:        childSession(id, parent, opts.Source, sc.Source),
-		sessionsDir:     opts.SessionsDir, cacheLease: use.managed(id), shell: opts.Shell, shells: map[string]context.CancelFunc{},
+		sessionsDir:     opts.SessionsDir, cacheLease: use.managed(id), shell: opts.Shell, shells: map[string]context.CancelFunc{}, clearedShells: map[string]bool{},
 		// A resumed session that never ran has no first message yet.
 		firstPromptPending: !opts.Resumed || opts.FirstPrompt == "",
 	}
