@@ -99,8 +99,7 @@ Review the extracted text. Use the same [integration checks](agents/changes.md#f
 export GOWORK=off GOFLAGS=-mod=readonly
 go build ./...
 go test -race -count=1 ./...
-golangci-lint run ./...
-GOOS=linux golangci-lint run ./...
+scripts/lint
 scripts/memoria-pin check
 git merge-tree --write-tree main "$candidate"
 ```
@@ -117,7 +116,7 @@ Unpack the archive for the host and run its `uah --version`. Expect `uah version
 
 ## 5. Publish main, then the tag
 
-Fetch again and run `scripts/release-check.sh "$version"`. Match its commit with `$candidate`. Fast-forward a clean `main` to that exact commit and push only `main`. Match the branch **and commit** in `gh run list`. Wait for **CI** and **Memoria documentation** with `gh run watch "$id" --exit-status`. Watch **agentbench tasks** too if its workflow or `tools/agentbench/` changed in the push.
+Fetch again and run `scripts/release-check.sh "$version"`. Match its commit with `$candidate`. Fast-forward a clean `main` to that exact commit and push only `main`. Run `scripts/ci-wait "$candidate"` in the background. It waits for **CI** and **Memoria documentation** on that commit and reports once. If the agentbench workflow or `tools/agentbench/` changed in the push, run `scripts/ci-wait "$candidate" CI "Memoria documentation" "agentbench tasks"` instead.
 
 After the checks pass, verify that both main refs still point to the tested commit. Tag the recorded commit explicitly.
 
@@ -129,7 +128,7 @@ git fetch origin --tags &&
   git push origin "$tag"
 ```
 
-Poll `gh run list --branch "$tag" --workflow "Release assets"` until the run appears. Let the workflow create the release. Wait for the assets and the tag’s Memoria run. Replace the generated text with the reviewed body and verify it on GitHub before updating either package.
+Run `scripts/ci-wait "$tag" "Release assets"` in the background and let the workflow create the release. Check the tag’s Memoria run with `gh run list --branch "$tag"`. Replace the generated text with the reviewed body and verify it on GitHub before updating either package.
 
 ```sh
 test -s "$notes" && gh release edit "$tag" --notes-file "$notes"

@@ -263,7 +263,7 @@ This repository's own [.uah/config.toml](.uah/config.toml) is a working project 
 
 ---
 
-<!-- memoria:section id="development" files="AGENTS.md CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/bug.md .github/ISSUE_TEMPLATE/idea.md .github/workflows/pr-description.yml scripts/memoria-pin scripts/release-check.sh .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
+<!-- memoria:section id="development" files="AGENTS.md CONTRIBUTING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/bug.md .github/ISSUE_TEMPLATE/idea.md .github/workflows/pr-description.yml scripts/memoria-pin scripts/lint scripts/ci-wait scripts/release-check.sh .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/agentbench.yml scripts/package-release.sh .golangci.yml cmd/uah/compaction.go cmd/uah/compactionprobe.go testing/fakellm/fakellm.go testing/harnesstest/harnesstest.go testing/harnesstest/runner.go testing/harnesstest/home.go testing/harnesstest/git.go" -->
 ## Development
 
 See [Contributing](CONTRIBUTING.md) to report a bug, suggest an idea or open a pull request. Drafts are welcome. For a PR ready for review, fill in **Change** and **Checks** in the [template](.github/pull_request_template.md).
@@ -279,7 +279,7 @@ Tests need no model or tokens: the engine runs against `testing/fakellm`, a scri
 go run ./cmd/uah --version   # build and run
 go test -race ./...          # unit and end-to-end tests
 go test -race -short ./...   # the same without the slow ones (backoff waits, built runners, the bench dry run)
-golangci-lint run ./...      # lint (golangci-lint v2.15.0)
+scripts/lint                 # lint for Linux and macOS with CI's golangci-lint version
 scripts/memoria-pin check    # check docs with the CI version of Memoria (Python 3)
 ```
 <!-- /memoria:export -->

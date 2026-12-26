@@ -16,6 +16,8 @@ Use the [import and size rules](../documentation/architecture.md#import-directio
 
 Use `<verb>(<area>): <imperative>` with `feat`, `fix`, `refactor`, `chore` or `wip`. Use a lowercase message without a trailing period or trailers. Name the bug in a review fix. Keep one logical change per commit, `chore(ledger): …` for ledger updates. Keep the `1eaf` post-commit hook enabled.
 
+Quote globs and URLs in shell commands, since zsh stops at a pattern that matches nothing. After a push, start `scripts/ci-wait <commit>` in the background and go on with other work. It reports once, when CI has passed or at the first failure.
+
 ## Build caches
 
 Before the first build, create a private scratch directory `S` outside the workspace and `/tmp`. Set `S` to its absolute, physical path in each build shell. Reuse it across worktrees and retries for the same job so Go can reuse compiled dependencies.
@@ -29,8 +31,6 @@ export TMPDIR="$S/tmp"
 
 Keep the caches through any planned publication. Rerun the [release checks](../releasing.md#3-check-the-release-candidate) when the candidate changes. Clean up after the final process exits and no follow-up is expected.
 
-## Isolation
-
 ## Review rounds
 
 Review a change in at most three rounds, unless the owner’s brief sets another number. One round is a review, by `uah review` or by an agent, and the fixes for what it found.
@@ -39,6 +39,8 @@ Review a change in at most three rounds, unless the owner’s brief sets another
 2. In later rounds, review only the fixes, with the last reviewed commit as `--base`.
 3. Stop after the first round without a reproduced P0 or P1, and after the last round in any case.
 4. Report what is still open to the owner: each finding, how to reproduce it and what you suggest. Hand the lead small P2 and P3 findings for [Bugs](BUGS.md). None of them justifies another round.
+
+## Isolation
 
 - Set `UAH_HOME=<scratch>/home-<job>` on each uah invocation only. Prefix scratch names with the job name, synthetic data and a disposable home. Real model calls are small probes unless the brief approves more. Past benchmark or data access does not carry over.
 - Keep out of the owner’s sessions, transcripts, credentials, keychain and private harness homes. An explicitly approved data sample is read-only and limited to the agreed purpose. Never drive the desktop or send OS input. Use in-process tests or a disposable terminal.

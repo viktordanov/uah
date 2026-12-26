@@ -34,11 +34,11 @@ Could someone try two attached clients with different screen sizes and help revi
 
 Use the Go version in [go.mod](go.mod). Start with a test that demonstrates the behavior and run the affected package, for example `go test -race ./internal/tui/render`. The test suite needs no model account. For a docs change, check the text, links and Memoria.
 
-Use a short commit subject such as `fix(tui): keep the preview inside the pane`. Before merge, run the [full checks](docs/agents/changes.md#finish-and-hand-off). Use the `golangci-lint` version pinned in the [CI workflow](.github/workflows/ci.yml) for both Linux and macOS. A newer release can report issues on unchanged lines.
+Use a short commit subject such as `fix(tui): keep the preview inside the pane`. Before merge, run the [full checks](docs/agents/changes.md#finish-and-hand-off). [scripts/lint](scripts/lint) runs the `golangci-lint` version pinned in the [CI workflow](.github/workflows/ci.yml) for both Linux and macOS, and builds it the first time. A newer release can report issues on unchanged lines.
 
 ```sh
 env SHELL=/bin/bash go test -race ./...
-golangci-lint run ./...
+scripts/lint
 scripts/memoria-pin check
 ```
 
